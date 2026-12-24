@@ -2143,6 +2143,13 @@ python3 preprocessor/remote_llm.py init \
 python3 preprocessor/remote_llm.py ping      # one round trip: model name and latency
 ```
 
+On a new install `init` also sets `chat_reads` to `full`: a chat message
+you type lets the hosted model read any of your mail in full, mail you
+keep on this machine too. When a mailbox holds regulated data, turn it
+off: `python3 preprocessor/remote_llm.py set chat_reads off`
+(docs/remote-llm.md, "Chat reads"). A file that is already there keeps
+the setting it has.
+
 No restart is needed. `remote_llm.py switches` shows each switch.
 `remote_llm.py set drafting off` returns the bodies to Claude. The same
 file carries the larger lanes (the mail gate, digests, briefings, the

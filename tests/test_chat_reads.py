@@ -100,6 +100,22 @@ def test_the_rule_in_one_table(owner, level):
     assert ic.reads("bogus", "hosted", "chat_item") == "local"
 
 
+def test_a_new_install_opens_his_typed_turn_and_no_other(priv, monkeypatch):
+    """What `init` writes where no file was: his typed turn reads in full, a
+    scheduled run, a plugin and a tap read each message at its keep level,
+    and a hand-off file keeps its own setting."""
+    monkeypatch.setattr(ic._ot, "is_owner_process", lambda: True)
+    (priv / rl.CONFIG_FILE).unlink(missing_ok=True)
+    assert ic._setting("chat_reads") == "off"
+    assert rl.init_config("https://llm.example.edu/v1", "m-1")["created"]
+    _registry(priv)
+    assert ic.reads("local", "hosted", "chat_item", turn=ic.run_turn(TYPED)) == "full"
+    for level in pr.LEVELS:
+        for run in LANES_ON_THEIR_OWN:
+            assert ic.reads(level, "hosted", "chat_item", turn=ic.run_turn(run)) == level, run
+    assert rl.config()["handoff_reads"] == "off"
+
+
 def test_the_proof_is_the_registry_never_a_claim(owner, monkeypatch):
     assert ic.run_turn("") is None
     assert ic.run_turn(TYPED.upper()) is None

@@ -408,9 +408,9 @@ ask for its https endpoint, the model name and the API key, then:
 the `REMOTE_LLM_API_KEY=` line into `~/.ea-private/secrets.env`,
 `python3 preprocessor/remote_llm.py init --endpoint <https URL> --model <name> --drafting remote`,
 then `python3 preprocessor/remote_llm.py ping`. The endpoint must be
-https. Do not offer the mail, digest, briefing or scheduling switches in
-the same file; they are an owner's later decision (docs/SETUP.md "Remote
-writer", `docs/llm-lanes.md`).
+https. On a new install a chat message they type then reads any mail in full: say so,
+and on regulated data run `python3 preprocessor/remote_llm.py set chat_reads off`. Do not
+offer the file's other switches (docs/SETUP.md "Remote writer", `docs/llm-lanes.md`).
 
 ## 8. Acceptance
 

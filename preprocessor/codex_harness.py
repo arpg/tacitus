@@ -341,20 +341,20 @@ def active(kind: str | None = None, today: date | None = None, raw: dict | None 
 
 
 def start(days: int = DEFAULT_DAYS, kinds=KINDS, share: float = DEFAULT_SHARE, skip=None) -> dict:
-    raw = _raw_config()
-    if not raw:
+    if not _raw_config():
         raise SystemExit(f"{owner_trust.private_dir() / remote_llm.CONFIG_FILE} is missing or unreadable")
     today = date.today()
     w = {"from": today.isoformat(), "until": (today + timedelta(days=max(1, days) - 1)).isoformat(),
          "kinds": [k for k in kinds if k in KINDS] or list(KINDS),
          "share": min(1.0, max(0.0, float(share))),
          "skip": list(DEFAULT_SKIP) if skip is None else [s for s in skip if str(s).strip()]}
-    raw.setdefault("ghost", {})
-    if not isinstance(raw["ghost"], dict):
-        raw["ghost"] = {}
-    raw["ghost"]["codex"] = w
-    owner_trust.write_owner_file(owner_trust.private_dir() / remote_llm.CONFIG_FILE,
-                                 (json.dumps(raw, indent=2) + "\n").encode(), mode=0o600)
+
+    def change(raw: dict, _fresh: bool) -> None:
+        if not isinstance(raw.get("ghost"), dict):
+            raw["ghost"] = {}
+        raw["ghost"]["codex"] = w
+
+    remote_llm.edit_config(change)
     return w
 
 
@@ -402,9 +402,11 @@ def archive_window(runner=None) -> dict:
 def stop() -> None:
     raw = _raw_config()
     if isinstance(raw.get("ghost"), dict) and "codex" in raw["ghost"]:
-        del raw["ghost"]["codex"]
-        owner_trust.write_owner_file(owner_trust.private_dir() / remote_llm.CONFIG_FILE,
-                                     (json.dumps(raw, indent=2) + "\n").encode(), mode=0o600)
+        def change(now: dict, _fresh: bool) -> None:
+            if isinstance(now.get("ghost"), dict):
+                now["ghost"].pop("codex", None)
+
+        remote_llm.edit_config(change)
 
 
 # ── the quota ─────────────────────────────────────────────────────────

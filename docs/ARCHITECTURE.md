@@ -1406,11 +1406,11 @@ the briefing, the reconcile, any turn with no typed message of his) gets
 the fixed line for an item kept on the machine and each higher level as
 `keep_gate` gives it today; his own words go at every level. A chat turn
 the owner started reads every part at full, the keep list's mail too,
-when the owner-private `chat_reads` setting is `full`: that is the
-choice of this install's owner, for whom a chat turn he starts may read
-any of his mail.
-`chat_reads` `off`, the default, keeps the stricter rule for an owner who
-wants it: such a turn reads kept mail as the mail gate gives a chat read
+when the owner-private `chat_reads` setting is `full`:
+`remote_llm.py init` writes that where no config file is yet, and never
+adds it to a file that is there.
+`chat_reads` `off`, which a missing key and a file that does not read
+count as, keeps the stricter rule: such a turn reads kept mail as the mail gate gives a chat read
 today (the local model's record at `local`). "A chat turn the owner
 started" is proven, never claimed: `owner_turn(msg_id)` makes the proof
 only in the owner's process and only while the bot keeps his typed

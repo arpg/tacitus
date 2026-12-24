@@ -4,6 +4,7 @@ reaches the network or the real private dir."""
 import io
 import json
 import os
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -315,13 +316,15 @@ def test_key_has_one_generic_name(priv, monkeypatch):
     assert not hasattr(rl._owner_trust, "LEGACY_SECRET_ALIASES")
 
 
-def test_init_writes_config_with_switches_off(priv, monkeypatch):
+def test_init_writes_config_with_every_switch_off_but_chat_reads(priv, monkeypatch):
     monkeypatch.delenv("REMOTE_LLM_API_KEY", raising=False)
     out = rl.init_config("https://llm.example.edu/v1/", "m-2")
     assert out["created"] and out["endpoint"] == "https://llm.example.edu/v1"
-    assert out["switches"] == {k: "off" for k in rl.SWITCHES}
+    assert out["switches"] == {k: "off" for k in rl.SWITCHES} | {"chat_reads": "full"}
     assert out["key_present"] is False
     cfg = rl.config()
+    assert cfg["chat_reads"] == "full" and cfg["handoff_reads"] == "off"
+    assert (priv / rl.CONFIG_FILE).stat().st_mode & 0o777 == 0o600
     assert cfg["endpoint"] == "https://llm.example.edu/v1" and cfg["model"] == "m-2"
     assert cfg["drafting"] == "off" and cfg["mail"] == "off"
     # A second init keeps the switches already set and can turn the writer on.
@@ -339,6 +342,104 @@ def test_init_writes_config_with_switches_off(priv, monkeypatch):
 def test_init_cli_round_trip(priv, capsys):
     assert rl.main(["init", "--endpoint", "https://llm.example.edu/v1",
                     "--model", "m-1", "--drafting", "remote"]) == 0
-    out = json.loads(capsys.readouterr().out)
+    said = capsys.readouterr()
+    out = json.loads(said.out)
     assert out["switches"]["drafting"] == "remote"
+    note = [l for l in said.err.splitlines() if "set chat_reads off" in l]
+    assert len(note) == 1 and "chat message you type" in note[0]
+    # The command it names turns the reading off, and a second init keeps
+    # that and has nothing to say.
+    assert rl.main(["set", "chat_reads", "off"]) == 0
+    capsys.readouterr()
+    assert rl.main(["init", "--endpoint", "https://llm.example.edu/v1", "--model", "m-1"]) == 0
+    said = capsys.readouterr()
+    assert json.loads(said.out)["switches"]["chat_reads"] == "off" and "chat_reads" not in said.err
     assert rl.main(["init", "--endpoint", "http://nope/v1", "--model", "m"]) == 2
+
+
+INIT = ("https://llm.example.edu/v1", "m-1")
+
+
+@pytest.mark.parametrize("extra, want", [({}, "off"), ({"chat_reads": "off"}, "off"), ({"chat_reads": "full"}, "full")])
+def test_init_over_a_file_keeps_the_reading_it_has(priv, extra, want):
+    owner_file = priv / rl.CONFIG_FILE
+    owner_file.write_text(json.dumps({"endpoint": INIT[0], "model": "old"} | extra))
+    owner_file.chmod(0o600)
+    assert rl.config()["chat_reads"] == want
+    assert rl.init_config(*INIT)["created"] is False
+    assert json.loads(owner_file.read_text())["chat_reads"] == want and rl.config()["chat_reads"] == want
+
+
+def test_init_refuses_a_file_it_cannot_read_and_leaves_it(priv, capsys):
+    f = priv / rl.CONFIG_FILE
+    for body in ("", "{", "[]", '{"chat_reads": "full"'):
+        f.write_text(body)
+        f.chmod(0o600)
+        assert rl.config()["chat_reads"] == "off", body
+        with pytest.raises(rl.RemoteLLMError, match="nothing was changed"):
+            rl.init_config(*INIT)
+        assert f.read_text() == body
+    assert rl.main(["init", "--endpoint", INIT[0], "--model", INIT[1]]) == 2
+    assert "nothing was changed" in capsys.readouterr().err
+    # A file with no read right, and a link that leads nowhere: there, not fresh.
+    f.write_text(json.dumps({"endpoint": INIT[0], "model": "old", "chat_reads": "off"}))
+    if os.geteuid() != 0:
+        f.chmod(0o000)
+        assert rl.config()["chat_reads"] == "off"
+        with pytest.raises(rl.RemoteLLMError, match="nothing was changed"):
+            rl.init_config(*INIT)
+        f.chmod(0o600)
+        assert json.loads(f.read_text())["chat_reads"] == "off"
+    f.unlink()
+    f.symlink_to(priv / "elsewhere.json")
+    assert rl.config()["chat_reads"] == "off"
+    with pytest.raises(rl.RemoteLLMError, match="nothing was changed"):
+        rl.init_config(*INIT)
+    assert f.is_symlink() and not (priv / "elsewhere.json").exists()
+
+
+def test_init_never_replaces_a_file_that_appears_while_it_runs(priv, monkeypatch):
+    f, real = priv / rl.CONFIG_FILE, rl._owner_trust.append_owner_file
+    theirs = json.dumps({"endpoint": INIT[0], "model": "theirs", "chat_reads": "off"})
+
+    def beaten(path, data, **kw):
+        f.write_text(theirs)
+        f.chmod(0o600)
+        return real(path, data, **kw)
+
+    monkeypatch.setattr(rl._owner_trust, "append_owner_file", beaten)
+    with pytest.raises(rl.RemoteLLMError, match="another process"):
+        rl.init_config(*INIT)
+    assert f.read_text() == theirs
+
+
+def test_every_writer_of_the_file_waits_for_the_lock(priv):
+    """A switch set while another writer holds the file is not lost, so a
+    stale copy never puts `full` back over `off`."""
+    import threading
+    rl.init_config(*INIT)
+    inside, setter = threading.Event(), []
+
+    def slow(raw, fresh):
+        assert not fresh
+        t = threading.Thread(target=rl.set_switch, args=("chat_reads", "off"))
+        t.start()
+        setter.append(t)
+        inside.wait(0.3)
+        assert rl.config()["chat_reads"] == "full", "the setter waits"
+        raw["model"] = "m-2"
+
+    rl.edit_config(slow)
+    setter[0].join(10)
+    raw = json.loads((priv / rl.CONFIG_FILE).read_text())
+    assert raw["model"] == "m-2" and raw["chat_reads"] == "off"
+
+
+def test_only_one_place_writes_the_config_file():
+    """init is the only creator, and every change goes through edit_config."""
+    root = Path(rl.__file__).resolve().parent
+    writers = [p.name for p in sorted(root.rglob("*.py"))
+               if re.search(r"(write_owner_file|append_owner_file|update_owner_file)\([^\n]*CONFIG_FILE", p.read_text())]
+    assert writers == []
+    creators = [p.name for p in sorted(root.rglob("*.py")) if re.search(r"edit_config\([^\n]*create=True", p.read_text())]
+    assert creators == ["remote_llm.py"]

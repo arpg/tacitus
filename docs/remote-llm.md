@@ -19,8 +19,9 @@ this file is design history.
 
 ### Without a remote model (the default)
 
-A fresh install has no `remote-llm.json`, so every switch reads `off`. A
-file with an endpoint and every switch at `off` gives the same result.
+An install with no remote model has no `remote-llm.json`, so every switch
+reads `off`. A file with an endpoint and every lane's switch at `off`
+gives the same result.
 Each lane then takes its Claude path:
 
 | Lane | With the remote model off |
@@ -59,7 +60,20 @@ python3 preprocessor/remote_llm.py init --endpoint https://<host>/v1 --model <na
 python3 preprocessor/remote_llm.py ping
 ```
 
-`init` turns on the email writer only. The mail, digest, briefing and
+On a new install (no `remote-llm.json` yet) `init` sets two things: the
+email writer, and `chat_reads` at `full`, and it says so. With `full`, a
+chat message you type lets the hosted model read any of your mail in
+full, mail you keep on this machine too. Turn that off before you use the
+chat when a mailbox holds restricted or regulated data
+("Chat reads", below):
+
+```bash
+python3 preprocessor/remote_llm.py set chat_reads off
+```
+
+`init` over a file that is there keeps the reading that file has: a file
+with no `chat_reads` stays at `off`. A file that is damaged or cannot be
+read is refused and left as it is. The mail, digest, briefing and
 scheduling switches are separate decisions (`docs/llm-lanes.md`).
 
 ### The privacy trade-off of a hosted endpoint
@@ -319,7 +333,7 @@ chat turn, a Home note and a hand-off, and the resident's `ledger.py get`,
 | The turn | `chat_reads` | Mail kept at a level reads at |
 |---|---|---|
 | A chat turn the owner started (he typed the message, or a Home note) | `full` | full: the real text, keep-list mail and its files too |
-| A chat turn the owner started | `off` (the default) | its level, with `local` read as the record (the table above) |
+| A chat turn the owner started | `off` | its level, with `local` read as the record (the table above) |
 | A lane on its own: a scheduled run, a plugin, the briefing, the reconcile, a button's turn (Draft, Done, the reply queue), a turn the bot re-runs after a restart, any run id the bot did not register | either | its level: `local` is one fixed line with the date (a cron or plugin run: refused); a kept ledger row prints its dates and that line |
 
 The same rule holds where rows and mail reach a lane on its own in bulk:
@@ -347,17 +361,36 @@ in place of a seal or a keep view carries a `_note` that says it is the
 full text; a fixed line carries one that says why.
 
 `chat_reads` lives in the owner-private `remote-llm.json`
-(`remote_llm.py set chat_reads full`); the doctor says which rule is in
-force. Set it to `full` only when every mailbox the EA reads may go to a
-hosted model whenever you ask in chat: do not use it when a mailbox holds
+(`remote_llm.py set chat_reads full` or `off`); the doctor says which
+rule is in force. `init` writes `full` on a new install, where no file
+is yet. A missing file, a file with no `chat_reads`, a damaged file and
+one that cannot be read all count as `off`, and no update adds the key.
+`full` is right only when every mailbox the EA reads may go to a hosted
+model whenever you ask in chat. Do not use it when a mailbox holds
 restricted or regulated data (student records under FERPA, health
 information, export-controlled or classified work, anything your
-institution's data policy keeps off outside services). Lanes that run on
+institution's data policy keeps off outside services); turn it off with
+`python3 preprocessor/remote_llm.py set chat_reads off`. The hosted
+Gmail connector does not follow this setting ("The hosted Gmail
+connector", below). Lanes that run on
 their own read the same with either setting. The work record notes, per
 turn, whether the proof was there and the setting (`reads` on a `turn`
 record), and per mediated read of kept mail its level and what the turn
 got (a `mail_read` decision with the run id), so an export keeps what a
 hosted model read apart from what only the local model saw.
+
+### The hosted Gmail connector
+
+A chat turn and a cron agent are granted the connector's
+`search_threads` and `get_thread`, by choice; the grants are in
+`run-agent.sh` and `preprocessor/chatbot/turn_prompt.py`. These reads go
+from the hosted model to Gmail and do not pass the mail mediator, so no
+keep level applies to them. For kept Gmail mail that means a hosted
+model, in a turn you start or in a scheduled run, can read the message in
+full through the connector, with `chat_reads` at `off` too. The keep
+levels hold for every Gmail read the mediator runs. When a Gmail mailbox
+holds mail that must not reach a hosted model, do not connect it to the
+Claude account the EA runs on (claude.ai, Settings, Connectors).
 
 ### Files for the Claude app (`handoff_reads`)
 
@@ -918,7 +951,8 @@ thread when a lane acts on it or the user asks in a room or thread.
   the mediator reads the message and its thread first to decide. A row
   at `full` comes back as the Gmail verb printed it, in every mode. This
   is the rule for every Gmail read the mail mediator runs. It is not the
-  rule for the hosted Gmail connector (Not built, below).
+  rule for the hosted Gmail connector ("The hosted Gmail connector",
+  above).
 - **The tagger** (`mail_tagger.py`) calls the remote model instead of
   Claude Haiku. Under `off` or `shadow`, with a local model set up, the
   hosted tagger still never gets kept mail: those messages go to the
@@ -989,11 +1023,6 @@ the sealed inputs for a true A/B.
 The calendar shim live, pseudonymization, Teams DMs through the gate,
 the local model's stored records for Gmail mail (so `sealed` seals no
 ordinary Gmail mail, and a Gmail thread has no thread brief),
-the keep rules on the hosted Gmail connector (a chat turn and a cron
-agent are granted its `search_threads` and `get_thread`, which do not
-pass the mail mediator, so a hosted lane reads a kept Gmail message in
-full through them; the grants are in `run-agent.sh` and
-`preprocessor/chatbot/turn_prompt.py`),
 attachments (`scan-attachments` and `download-attachment` still
 return text and files in every mode), and the live agent for scheduling
 turns inside the EA channel, the DM and the project rooms, which stay on
