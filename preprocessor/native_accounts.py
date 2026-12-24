@@ -1833,6 +1833,17 @@ def _cli_helper(timeout: float = 60.0) -> NativeHelper:
     return helper_for_services(timeout)
 
 
+def request_access(helper: NativeHelper, seconds: float = 300) -> dict:
+    """Ask for the three permissions and wait for the person. The agent
+    answers `waiting` while a prompt is on the screen, so that it can serve
+    other requests in between."""
+    deadline = time.monotonic() + seconds
+    while True:
+        out = helper.call("request-access", {"calendar": True, "contacts": True, "mail": True})
+        if not out.get("waiting") or time.monotonic() >= deadline:
+            return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="macOS native accounts (owner, on the Mac)",
                                  allow_abbrev=False)
@@ -1849,8 +1860,7 @@ def main(argv=None) -> int:
         elif a.cmd == "request-access":
             # The prompts come from the agent, so they name Tacitus,
             # the app that keeps the grants.
-            out = _cli_helper(timeout=300).call("request-access",
-                                                {"calendar": True, "contacts": True, "mail": True})
+            out = request_access(_cli_helper())
         elif a.cmd == "accounts":
             h = _cli_helper()
             out = h.call("mail-status")

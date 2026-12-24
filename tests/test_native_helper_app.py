@@ -171,6 +171,13 @@ def test_the_app_confines_itself_before_it_serves():
     assert "ProcessInfo" not in _all_swift() and "getenv" not in _all_swift()
 
 
+def test_no_prompt_holds_the_agent_past_a_requests_deadline():
+    swift = _all_swift()
+    assert not re.search(r"\.wait\(\)", swift)    # each wait for a person has an end
+    wait = int(re.search(r"^    prompts\.wait = (\d+)$", _swift("Queue.swift"), re.M).group(1))
+    assert 2 * wait <= na.DEFAULT_TIMEOUT_S
+
+
 # ── the bundle ───────────────────────────────────────────────────────
 
 def test_the_bundle_is_named_tacitus_and_says_why_it_asks():

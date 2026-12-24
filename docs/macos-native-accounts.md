@@ -737,7 +737,10 @@ takes only a regular file that the owner owns, with one name, no write bit
 for others, and at most 1 MB. It writes an answer under a name it chose,
 with an exclusive create that follows no link, and renames it. Anything
 else is taken away, logged and answered with `bad-request`, so its sender
-does not wait for the deadline.
+does not wait for the deadline. Two things get that answer and the log
+line once and stay in the queue: a file macOS does not let the helper
+rename (a locked file), which is never served, and a folder with something
+in it, which the helper puts aside as `.<id>.work` and does not walk.
 
 **A send needs more than a request file (not built; issue #992).** The
 Python client refuses a gated verb without an approval. Before the helper
@@ -786,7 +789,8 @@ request is.
 
 **The helper's own folder** is `~/Library/Application Support/Tacitus/helper/`
 (the owner's, mode 0700). It holds the agent's log and `running.json`: the
-code hash, the version and the process of the app that runs now. It is
+code hash (from the kernel, not from the file on disk), the version and the
+process of the app that runs now. It is
 there and not under `~/.ea-private/` because the mediator's sandbox, as
 installed, already refuses every write there; a folder in `~/.ea-private/`
 would need a new root step on each Mac before the helper could trust it.
@@ -848,6 +852,12 @@ That is why setup's account list, which today asks from Terminal
 installed before the accounts step: no prompt names Terminal on a new
 install.
 
+The agent serves one request at a time, so it waits 15 seconds for a
+person at a prompt. Then it answers `request-access` with `waiting: true`
+and serves the next request; the prompt stays on the screen, and its answer
+counts when it comes. The owner's command asks again for five minutes. To
+verify at a Mac's screen: a prompt left open does not hold the agent.
+
 **The app is built once and shipped.** Issue #990 has the decision: no
 Apple Developer Program membership. The app is a bundle for Apple and
 Intel processors, signed ad hoc, with the name Tacitus and its icon, so a
@@ -864,7 +874,9 @@ person knows.
   its permissions stay. An update that changes it is a new code hash, and
   macOS is expected to ask again (to verify). The running helper sees once
   a second whether the app on disk is still the one it started from; when
-  it is another, it stops and the launch agent starts the new one.
+  it is another, it stops and the launch agent starts the new one. At
+  start it compares the code hash the kernel runs with the one on disk, so
+  a swap during the start stops it too.
 - **Not built yet:** the release job that builds it when that folder
   changes, and the step of the installer and the updater that fetches it
   and checks it against the signed release (issue #990).
@@ -1112,6 +1124,7 @@ are complete.
 | `deploy/macos/tacitus-native/app/main.swift` | the helper: the reads of EventKit and Contacts, the permission checks, the refused verbs, `call`, `serve` and `version` |
 | `deploy/macos/tacitus-native/app/Sandbox.swift` | the start checks of the folders, the profile, the proof that it holds |
 | `deploy/macos/tacitus-native/app/Queue.swift` | what the helper takes from the queue, `running.json`, the stop after an update |
+| `deploy/macos/tacitus-native/app/Prompt.swift` | how long a request waits for a person at a permission prompt |
 | `deploy/macos/tacitus-native/app/mail.js` | the Mail reads, JXA, built into the program |
 | `deploy/macos/tacitus-native/app/Info.plist`, `entitlements.plist`, `Tacitus.icns` | the bundle: name, icon, why it asks, what it may ask for |
 | `deploy/macos/tacitus-native/app/build-app.sh` | the app for both processors, signed ad hoc, and `app.json`; installs nothing |

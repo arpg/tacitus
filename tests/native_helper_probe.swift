@@ -133,12 +133,36 @@ func allowed(_ operation: String) -> String {
     return unsafeBitCast(symbol, to: Check.self)(getpid(), operation, 0) == 0 ? "allowed" : "denied"
 }
 
+/// Whether macOS saves a made-up preference. Tried under the profile only:
+/// macOS writes the file of one it saved again after it is deleted.
+func preference() -> String {
+    guard confined else { return "not tried" }
+    let domain = "org.ea-system.probe" as CFString
+    CFPreferencesSetAppValue("made-up" as CFString, "x" as CFString, domain)
+    return CFPreferencesAppSynchronize(domain) ? "saved" : "refused"
+}
+
+/// Prompt.swift with prompts nobody answers and one answered late: how long
+/// the first call waited, whether each call got an answer, how many prompts
+/// there were.
+func promptWaits() -> String {
+    let prompts = Prompts()
+    var shown = 0, answer: (() -> Void)?
+    let began = Date()
+    let first = prompts.answered("made-up", until: .now() + 0.5) { shown += 1; answer = $0 }
+    let waited = Date().timeIntervalSince(began)
+    let second = prompts.answered("made-up", until: .now() + 0.1) { shown += 1; answer = $0 }
+    answer?()
+    let third = prompts.answered("made-up", until: .now() + 5) { shown += 1; answer = $0 }
+    return "\(waited >= 0.4 && waited < 5) \(first) \(second) \(third) \(shown)"
+}
+
 func osascript(_ script: String) -> String {
     return spawn("/usr/bin/osascript", ["-l", "JavaScript", "-e", script])
 }
 
 if confined { try confine(home: home, writable: [queue, folder]) }
-var report = [
+let report = [
     "connect tcp": connectTCP(),
     "connect unix": connectUnix("/private/var/run/mDNSResponder"),
     "write home": create(in: home),
@@ -165,10 +189,7 @@ var report = [
     "download service": service("com.apple.nsurlsessiond"),
     "open apps": allowed("lsopen"),
     "make launchd jobs": allowed("job-creation"),
+    "save a preference": preference(),
+    "prompt waits": promptWaits(),
 ]
-// Tried under the profile only: without it this would ask another app.
-if confined {
-    report["ask Finder"] = spawn("/usr/bin/osascript",
-                                 ["-e", "tell application id \"com.apple.finder\" to count windows"])
-}
 print(String(decoding: try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted]), as: UTF8.self))

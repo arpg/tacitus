@@ -73,13 +73,24 @@ func readRequest(_ path: String) throws -> Data {
 }
 
 /// Takes a claimed name away: a file, a link itself, a pipe, an empty folder.
+/// A folder with something in it stays, put aside under its claimed name: the
+/// helper does not walk a tree another process made.
 func discard(_ path: String) {
     if remove(path) != 0 { say("\(path) was not removed: \(errorName(errno))") }
 }
 
-/// Every request in the queue now, each claimed, checked, answered.
-func serveRequests(queue: String, names: NSRegularExpression) {
+/// One log line and the answer to a request that is not served.
+func refused(_ id: String, _ reason: String) -> Data {
+    say("refused the request \(id): \(reason)")
+    return refusal(id: id, code: "bad-request", message: "the request was refused: \(reason)")
+}
+
+/// Every request in the queue now, each claimed, checked, answered. `locked`
+/// has the names macOS did not let it claim: each is refused once, not at
+/// every poll, and never served later.
+func serveRequests(queue: String, names: NSRegularExpression, locked: inout Set<String>) {
     let found = ((try? FileManager.default.contentsOfDirectory(atPath: queue)) ?? []).sorted()
+    locked.formIntersection(found)
     for name in found {
         guard let match = names.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
               let idRange = Range(match.range(at: 1), in: name) else { continue }
@@ -87,17 +98,25 @@ func serveRequests(queue: String, names: NSRegularExpression) {
         // The claim is a rename, so one server takes the request, to a name
         // nobody else knows.
         let claimed = "\(queue)/.\(UUID().uuidString).work"
-        guard rename("\(queue)/\(name)", claimed) == 0 else { continue }
+        let claim = rename("\(queue)/\(name)", claimed) == 0 ? 0 : errno
+        // ENOENT: its sender withdrew it.
+        if claim == ENOENT || (claim != 0 && locked.contains(name)) { continue }
         let reply: Data
-        do {
-            let data = try readRequest(claimed)
+        if claim != 0 {
+            locked.insert(name)
+            reply = refused(id, "it cannot be taken: \(errorName(claim))")
+        } else if locked.contains(name) {
             discard(claimed)
-            reply = answer(data)
-        } catch {
-            discard(claimed)
-            let reason = (error as? Refusal)?.reason ?? String(describing: error)
-            say("refused the request \(id): \(reason)")
-            reply = refusal(id: id, code: "bad-request", message: "the request was refused: \(reason)")
+            continue
+        } else {
+            do {
+                let data = try readRequest(claimed)
+                discard(claimed)
+                reply = answer(data)
+            } catch {
+                discard(claimed)
+                reply = refused(id, (error as? Refusal)?.reason ?? String(describing: error))
+            }
         }
         do {
             try writeWhole(reply, to: "resp-\(id).json", in: queue)
@@ -130,25 +149,46 @@ func executablePath() -> String? {
     return String(cString: buffer)
 }
 
-/// The code hash of this process as the kernel runs it, not of the file on
-/// disk, which an update may have replaced since.
+func hexadecimal(_ bytes: some Sequence<UInt8>) -> String {
+    return bytes.map { String(format: "%02x", $0) }.joined()
+}
+
+/// The code hash of this process, from the kernel. The Security framework
+/// answers from the file at the app's path, which an update may have
+/// replaced since.
 func runningCodeHash() throws -> String {
-    var code: SecCode?
-    var copy: SecStaticCode?
+    typealias CodeSigningOperation = @convention(c) (pid_t, UInt32, UnsafeMutableRawPointer, Int) -> Int32
+    var hash = [UInt8](repeating: 0, count: 20)
+    let everywhere = UnsafeMutableRawPointer(bitPattern: -2)  // RTLD_DEFAULT
+    guard let symbol = dlsym(everywhere, "csops"),
+          unsafeBitCast(symbol, to: CodeSigningOperation.self)(getpid(), 5, &hash, hash.count) == 0  // CS_OPS_CDHASH
+    else { throw StartError(message: "this copy of the app has no code signature to report") }
+    return hexadecimal(hash)
+}
+
+/// The code hash of the program at a path, for the processor this copy runs as.
+func codeHash(onDisk path: String) throws -> String {
+    #if arch(arm64)
+    let processor = "arm64"
+    #else
+    let processor = "x86_64"
+    #endif
+    var code: SecStaticCode?
     var info: CFDictionary?
-    guard SecCodeCopySelf([], &code) == errSecSuccess, let code = code,
-          SecCodeCopyStaticCode(code, [], &copy) == errSecSuccess, let copy = copy,
-          SecCodeCopySigningInformation(copy, [], &info) == errSecSuccess,
+    let url = URL(fileURLWithPath: path) as CFURL
+    let half = [kSecCodeAttributeArchitecture as String: processor] as CFDictionary
+    guard SecStaticCodeCreateWithPathAndAttributes(url, [], half, &code) == errSecSuccess, let code = code,
+          SecCodeCopySigningInformation(code, [], &info) == errSecSuccess,
           let hash = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data else {
-        throw StartError(message: "this copy of the app has no code signature to report")
+        throw StartError(message: "the app on disk has no code signature to read")
     }
-    return hash.map { String(format: "%02x", $0) }.joined()
+    return hexadecimal(hash)
 }
 
 /// helper/running.json: which app is running, for the doctor.
-func writeRunning(folder: String) throws {
+func writeRunning(_ codeHash: String, folder: String) throws {
     let record: JSONObject = [
-        "code_hash": try runningCodeHash(),
+        "code_hash": codeHash,
         "pid": Int(getpid()),
         "started": isoOut.string(from: Date()),
         "version": helperVersion,
@@ -158,6 +198,8 @@ func writeRunning(folder: String) throws {
 }
 
 // MARK: - Serving
+
+let replacedLine = "the app on disk was replaced; stopping so the new one starts"
 
 /// Confines the process, then answers requests until the app on disk is
 /// another one. It returns 0 then: the launch agent's KeepAlive starts the
@@ -170,17 +212,26 @@ func serve(queue: String) throws -> Int32 {
         throw StartError(message: "the app is not where it was started from")
     }
     try confine(home: home, writable: [queue, folder])
-    try writeRunning(folder: folder)
+    // An update may have come between the start and `started`, which then
+    // names the new app's file: what tells is the hash.
+    let running = try runningCodeHash()
+    guard try codeHash(onDisk: program) == running else {
+        say(replacedLine)
+        return 0
+    }
+    try writeRunning(running, folder: folder)
+    prompts.wait = 15
     say("serving, version \(helperVersion)")
     let names = try NSRegularExpression(pattern: "^req-([0-9a-f]{32})\\.json$")
     var looked = Date()
+    var locked: Set<String> = []
     while true {
-        autoreleasepool { serveRequests(queue: queue, names: names) }
+        autoreleasepool { serveRequests(queue: queue, names: names, locked: &locked) }
         if abs(looked.timeIntervalSinceNow) >= 1 {
             looked = Date()
             // No app at the path is the moment inside a swap, not an update.
             if let now = FileIdentity(program), now != started {
-                say("the app on disk was replaced; stopping so the new one starts")
+                say(replacedLine)
                 return 0
             }
         }

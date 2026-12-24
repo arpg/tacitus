@@ -15,7 +15,8 @@
 // The launch agent runs `serve` in the owner's login session, so the
 // permission prompts and grants (Calendars, Contacts, Automation of Mail)
 // belong to this app. Sandbox.swift confines the process before it serves
-// anything; Queue.swift reads the requests; build-app.sh builds the app.
+// anything; Queue.swift reads the requests; Prompt.swift waits for a person;
+// build-app.sh builds the app.
 
 import Contacts
 import CoreServices
@@ -30,11 +31,6 @@ typealias JSONObject = [String: Any]
 struct HelperError: Error {
     let code: String
     let message: String
-}
-
-final class Box<T>: @unchecked Sendable {
-    var value: T
-    init(_ value: T) { self.value = value }
 }
 
 // MARK: - Dates
@@ -114,28 +110,6 @@ func mailStatus(ask: Bool) -> String {
     case -600: return "mail-not-running"
     default: return "error \(status)"
     }
-}
-
-func requestCalendarAccess() -> Bool {
-    let done = DispatchSemaphore(value: 0)
-    let granted = Box(false)
-    Shared.store.requestFullAccessToEvents { ok, _ in
-        granted.value = ok
-        done.signal()
-    }
-    done.wait()
-    return granted.value
-}
-
-func requestContactsAccess() -> Bool {
-    let done = DispatchSemaphore(value: 0)
-    let granted = Box(false)
-    CNContactStore().requestAccess(for: .contacts) { ok, _ in
-        granted.value = ok
-        done.signal()
-    }
-    done.wait()
-    return granted.value
 }
 
 func requireCalendar() throws {
@@ -405,17 +379,35 @@ func status() -> JSONObject {
     ]
 }
 
+let prompts = Prompts()
+
+/// The prompts for what is not decided yet, one after the other. `waiting`
+/// in the answer: one is still on the screen, so ask again.
 func requestAccess(_ args: JSONObject) -> JSONObject {
+    let until = DispatchTime.now() + prompts.wait
+    var waiting = false
     if args["calendar"] as? Bool == true && calendarStatus() == "not-determined" {
-        _ = requestCalendarAccess()
+        waiting = !prompts.answered("calendar", until: until) { done in
+            Shared.store.requestFullAccessToEvents { _, _ in done() }
+        }
     }
-    if args["contacts"] as? Bool == true && contactsStatus() == "not-determined" {
-        _ = requestContactsAccess()
+    if !waiting && args["contacts"] as? Bool == true && contactsStatus() == "not-determined" {
+        waiting = !prompts.answered("contacts", until: until) { done in
+            CNContactStore().requestAccess(for: .contacts) { _, _ in done() }
+        }
     }
-    if args["mail"] as? Bool == true {
-        _ = mailStatus(ask: true)
+    if !waiting && args["mail"] as? Bool == true {
+        // This call itself waits for the person, so it has its own thread.
+        waiting = !prompts.answered("mail", until: until) { done in
+            Thread.detachNewThread {
+                _ = mailStatus(ask: true)
+                done()
+            }
+        }
     }
-    return status()
+    var answer = status()
+    answer["waiting"] = waiting
+    return answer
 }
 
 // MARK: - Dispatch

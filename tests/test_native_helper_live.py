@@ -21,6 +21,7 @@ Made-up values only.
 """
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import importlib.util
 import json
@@ -28,6 +29,7 @@ import os
 import platform
 import secrets
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -200,7 +202,8 @@ def probe(tmp_path, queue):
     src = tmp_path / "probe-src"
     src.mkdir()
     shutil.copy(PROBE, src / "main.swift")   # the one file name Swift lets start a program
-    r = _run("swiftc", "-swift-version", "5", "-o", src / "probe", src / "main.swift", APP_SRC / "Sandbox.swift")
+    r = _run("swiftc", "-swift-version", "5", "-o", src / "probe", src / "main.swift",
+             APP_SRC / "Sandbox.swift", APP_SRC / "Prompt.swift")
     assert r.returncode == 0, r.stderr
     folder, keychain = tmp_path / "helper", tmp_path / "probe.keychain-db"
     folder.mkdir(mode=0o700)
@@ -240,7 +243,38 @@ def test_each_way_out_is_open_without_the_profile_and_refused_under_it(probe):
         assert free[way] == "0" and held[way] == "1100", way
     for way in ("open apps", "make launchd jobs"):
         assert free[way] == "allowed" and held[way] == "denied", way
-    assert not held["ask Finder"].startswith("exit 0")
+    assert held["save a preference"] == "refused"
+
+
+def _kernel_allows(pid, operation, app=None):
+    """What the kernel answers for a process: sandbox_check(3). Filter 4 is
+    the app an Apple event goes to."""
+    check = ctypes.CDLL(None).sandbox_check
+    # The fixed arguments only: the app is a variable one, passed another way.
+    check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+    answer = check(pid, operation.encode(), 4, ctypes.c_char_p(app.encode())) if app else check(
+        pid, operation.encode(), 0)
+    assert answer in (0, 1), (operation, app, answer)
+    return answer == 0
+
+
+def test_the_running_app_may_ask_mail_and_no_other_app(program, queue, helper_folder, tmp_path):
+    """Asked of the kernel: with nobody logged in, an Apple event fails for
+    other reasons too. This process, with no profile, is the comparison."""
+    apps = {"com.apple.mail": True, "com.apple.finder": False, "com.apple.systemevents": False,
+            "com.apple.Terminal": False}
+    with Serving(program, queue, tmp_path / "log") as s:
+        for app, may in apps.items():
+            assert _kernel_allows(os.getpid(), "appleevent-send", app), app
+            assert _kernel_allows(s.proc.pid, "appleevent-send", app) is may, app
+        for operation in ("user-preference-write", "lsopen", "job-creation", "network-outbound"):
+            assert _kernel_allows(os.getpid(), operation) and not _kernel_allows(s.proc.pid, operation), operation
+
+
+def test_a_prompt_nobody_answers_does_not_hold_the_helper(probe):
+    """The first two calls give up, the third gets the late answer, and one
+    prompt was shown."""
+    assert probe("open")["prompt waits"] == "true false false true 1"
 
 
 # ── serving ──────────────────────────────────────────────────────────
@@ -320,6 +354,40 @@ def test_the_queue_reads_only_a_plain_file_of_this_user(program, queue, helper_f
     assert (tmp_path / "log").read_text().count("refused the request") == 6
 
 
+def test_what_cannot_be_taken_away_is_refused_once_and_not_served(program, queue, helper_folder, tmp_path):
+    """A locked file keeps its name, and a folder with something in it is
+    put aside: one answer and one log line each."""
+    good = {"v": 1, "verb": "status", "args": {}}
+    ids = {name: secrets.token_hex(16) for name in ("locked", "full")}
+    locked, full = (queue / f"req-{ids[name]}.json" for name in ("locked", "full"))
+    locked.write_text(json.dumps(good))
+    locked.chmod(0o600)
+    full.mkdir()
+    (full / "made-up").write_text("made-up")
+    log = tmp_path / "log"
+    os.chflags(locked, stat.UF_IMMUTABLE)
+    try:
+        with Serving(program, queue, log) as s:
+            for name, rid in ids.items():
+                answer = s.answer_to(rid)
+                assert answer["id"] == rid and answer["error"]["code"] == "bad-request", (name, answer)
+            time.sleep(1)    # five more polls
+            assert s.ask("status")["protocol"] == na.PROTOCOL_VERSION
+            assert log.read_text().count("refused the request") == 2
+            left = sorted(p.name for p in queue.iterdir())
+            assert len(left) == 2 and left[0].endswith(".work") and left[1] == locked.name, left
+            # Unlocked, it is taken away; its sender has its answer.
+            os.chflags(locked, 0)
+            deadline = time.time() + 15
+            while locked.exists() and time.time() < deadline:
+                time.sleep(0.05)
+            assert s.ask("status")["protocol"] == na.PROTOCOL_VERSION
+            assert [p.name for p in queue.iterdir()] == left[:1]
+    finally:
+        if locked.exists():
+            os.chflags(locked, 0)
+
+
 def _start(program, queue, *before):
     r = _run(*before, program, "serve", "--queue", queue, timeout=60)
     print(f"\n{r.stderr}")
@@ -368,6 +436,51 @@ def test_it_stops_when_the_app_on_disk_is_another(built, queue, helper_folder, t
         new.rename(here)
         assert s.proc.wait(15) == 0
     assert "was replaced" in (tmp_path / "log").read_text()
+
+
+# Becomes the program named, stopped before its first instruction.
+_STOPPED = """
+import ctypes, sys
+libc, how = ctypes.CDLL(None), ctypes.c_void_p()
+assert libc.posix_spawnattr_init(ctypes.byref(how)) == 0
+SETEXEC, START_SUSPENDED = 0x40, 0x80
+assert libc.posix_spawnattr_setflags(ctypes.byref(how), ctypes.c_short(SETEXEC | START_SUSPENDED)) == 0
+args = [a.encode() for a in sys.argv[1:]]
+argv = (ctypes.c_char_p * (len(args) + 1))(*args, None)
+sys.exit(libc.posix_spawn(None, args[0], None, ctypes.byref(how), argv, (ctypes.c_char_p * 1)(None)))
+"""
+
+
+@pytest.mark.parametrize("old_app_is", ["kept", "deleted"])
+def test_it_stops_when_the_app_was_replaced_as_it_started(built, queue, helper_folder, tmp_path, old_app_is):
+    """The swap comes before the helper's first look at the app on disk, so
+    the file it finds there is already the new app's."""
+    here, new = tmp_path / "Tacitus.app", tmp_path / "new.app"
+    for d in (here, new):
+        assert _run("ditto", built / "Tacitus.app", d).returncode == 0
+    r = _run("codesign", "--force", "--sign", "-", "--identifier", "org.ea-system.another", new)
+    assert r.returncode == 0, r.stderr
+    program = here / "Contents" / "MacOS" / "Tacitus"
+    with open(tmp_path / "log", "ab") as err:
+        proc = subprocess.Popen([sys.executable, "-c", _STOPPED, str(program), "serve", "--queue", str(queue)],
+                                stderr=err)
+    try:
+        deadline = time.time() + 15
+        while _run("ps", "-o", "comm=", "-p", proc.pid).stdout.strip() != str(program):
+            assert proc.poll() is None and time.time() < deadline, (tmp_path / "log").read_text()
+            time.sleep(0.05)
+        here.rename(tmp_path / "old.app")
+        new.rename(here)
+        if old_app_is == "deleted":
+            shutil.rmtree(tmp_path / "old.app")
+        proc.send_signal(signal.SIGCONT)
+        assert proc.wait(15) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(10)
+    assert "was replaced" in (tmp_path / "log").read_text()
+    assert not (helper_folder / "running.json").exists()
 
 
 if __name__ == "__main__":

@@ -760,5 +760,18 @@ def test_the_read_only_fake_refuses_what_the_app_refuses():
     assert h.call("status")["protocol"] == na.PROTOCOL_VERSION
 
 
+@pytest.mark.parametrize("seconds, asked", [(300, 3), (0, 1)])
+def test_request_access_asks_again_while_a_prompt_is_open(seconds, asked):
+    answers = [{"waiting": True}, {"waiting": True}, {"waiting": False}]
+    seen = []
+
+    class Helper:
+        def call(self, verb, args):
+            seen.append(verb)
+            return answers[len(seen) - 1]
+    assert na.request_access(Helper(), seconds) == answers[asked - 1]
+    assert seen == ["request-access"] * asked
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
