@@ -1336,11 +1336,36 @@ def test_only_a_process_known_to_be_the_residents_is_on_the_resident_side(monkey
     monkeypatch.setattr(T, "ea_dir", lambda: tmp_path / "scratch")
     assert T.known_resident_side()
 
+    # a tree that is not there is hosted by no one
+    monkeypatch.setattr(T, "ea_dir", lambda: tree)
+    monkeypatch.setattr(T, "owner_home", lambda: tmp_path)
+    assert T.known_resident_side()
+    tree.rmdir()
+    assert not T.known_resident_side()
+
     # an answer that cannot be had is no proof
     def boom():
         raise OSError("no passwd entry")
     monkeypatch.setattr(T, "install_ea_dir", boom)
     assert not T.known_resident_side()
+
+
+def test_the_residents_account_is_known_in_a_folder_that_is_gone(monkeypatch, tmp_path):
+    """The account decides before any path is looked at, and the current
+    folder matters to a relative path only."""
+    import owner_trust as T
+
+    def gone():
+        raise FileNotFoundError("getcwd")
+    base = os.path.realpath(tmp_path)
+    monkeypatch.setattr(T.os, "getcwd", gone)
+    assert T.held_path(Path(base) / "new") == (os.path.join(base, "new"), True)
+    with pytest.raises(FileNotFoundError):
+        T.held_path("new")
+    monkeypatch.setattr(T, "is_owner_process", lambda: False)
+    monkeypatch.setattr(T.pwd, "getpwnam", lambda name: types.SimpleNamespace(pw_uid=os.geteuid()))
+    monkeypatch.setattr(T, "install_ea_dir", gone)
+    assert T.known_resident_side()
 
 
 def _shared_home(monkeypatch, tmp_path):

@@ -1,9 +1,12 @@
 - **A paused assistant stays paused when the chat is down.** While
-  Tacitus is paused, a chat message starts no model run even when the
-  line that says "paused" cannot be posted. When your `policy.json` or
+  Tacitus is paused, a chat message starts no assistant turn even when
+  the line that says "paused" cannot be posted. When your `policy.json` or
   `ea-config.json` is there and cannot be used (damaged, or with the wrong
   permissions), the bot cannot tell whether you paused it: it answers with
-  a line that says so and starts no run.
+  a line that names the file and starts no turn. The doctor's `chat pause`
+  rows give the reason and the repair. `policy_switches.py resume` keeps a
+  damaged `ea-config.json` under another name and starts a new one, and it
+  reports an error while the chat stays blocked.
 - **An old-style plugin does not run for an account that cannot prove it
   is yours.** When your own account has no owner-private folder that it
   holds, it cannot read which plugins you adopted. It now runs none of

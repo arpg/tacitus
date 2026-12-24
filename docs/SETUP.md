@@ -1720,7 +1720,7 @@ own checks and reports ([docs/webchat.md](webchat.md#debug-mode)). The web chat'
 `diagnostics` count only in the owner-private `chat.json`. The web chat's Settings and
 `chat_notify.py debug on|off` write that file. The operational toggles: `ea_enabled` (the master
 pause: cron agents exit at once and the bot answers "EA is paused"; token refresh and ledger sync
-continue; the assistant's own account can write this file, so for a pause only you can lift run `python3 preprocessor/policy_switches.py pause`, and `resume` to lift it). `log_level` (`EA_DEBUG` overrides to DEBUG and does not turn on debug mode in the chat;
+continue; the assistant's own account can write this file, so for a pause only you can lift run `python3 preprocessor/policy_switches.py pause`, and `resume` to lift it, which also starts a new file when this one is damaged). `log_level` (`EA_DEBUG` overrides to DEBUG and does not turn on debug mode in the chat;
 the bot needs a restart for this one). `quiet_hours` and `travel_mode`. `admissions_filter`.
 `mail_gate`. `priority_alerts.mode`, which controls what new mail breaks through as a priority
 alert: `"people"` (the default: mail from someone in `vip_senders.txt` and mail you flagged),
@@ -2362,6 +2362,7 @@ $HOME/ea-system/.venv/bin/pip install -r $HOME/ea-system/requirements.txt
 (
   py=/usr/bin/python3   # on a Mac: /opt/homebrew/bin/python3.14, and /Users/ea-bot below
   umask 022             # ea-bot reads the venv; nobody but you writes it
+  cd / || exit 1        # `python3 -m` runs what it finds in the current folder
   made=$(mktemp -d) || exit 1
   trap 'rm -rf "$made"' EXIT
   "$py" -m venv "$made/venv" || exit 1

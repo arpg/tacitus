@@ -306,7 +306,10 @@ def held_path(path) -> tuple[str, bool]:
     part of it elsewhere. A directory that another account can change ends
     the walk; the rest is added as it is spelled and not looked at, so what
     that account does there changes no answer."""
-    todo = [p for p in os.path.join(os.getcwd(), path).split(os.sep) if p]
+    spelled = os.fspath(path)
+    if not os.path.isabs(spelled):
+        spelled = os.path.join(os.getcwd(), spelled)  # raises in a folder that is gone
+    todo = [p for p in spelled.split(os.sep) if p]
     at, links = os.sep, 0
     while todo:
         where = os.lstat(at)
@@ -344,20 +347,21 @@ def known_resident_side() -> bool:
     neither: one that cannot prove it is the owner's, on the install's own
     tree. Both trees are read with held_path and not by where they resolve
     at this moment: a way that another account can change proves nothing,
-    whatever it leads to when it is looked at. A check that asks this gives such a process nothing the owner did
-    not grant, since it may be the owner's with a private directory it
-    cannot use. An answer that cannot be had counts as False."""
+    whatever it leads to when it is looked at. A tree that is not there is
+    hosted by no one. A check that asks this gives such a process nothing
+    the owner did not grant, since it may be the owner's with a private
+    directory it cannot use. An answer that cannot be had counts as False."""
     try:
         if is_owner_process():
             return False
-        tree, held = held_path(install_ea_dir())
-        if held and os.path.dirname(tree) == os.path.realpath(owner_home()):
-            return True
         try:
             if os.geteuid() == pwd.getpwnam(RESIDENT_USER).pw_uid:
                 return True
         except KeyError:
             pass
+        tree, held = held_path(install_ea_dir())
+        if held and os.path.isdir(tree) and os.path.dirname(tree) == os.path.realpath(owner_home()):
+            return True
         mine, held = held_path(ea_dir())
         return held and mine != tree
     except Exception:

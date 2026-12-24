@@ -60,6 +60,11 @@ is no pause to owner_paused (the switches above read as off, and the line
 on stderr says so). The chat reads the pause with owner_paused_strict: a
 copy that cannot be used starts no turn there.
 
+An ea-config.json that cannot be used also starts no turn in chat. `resume`
+renames it to ea-config.json.damaged-<time> in the same folder and starts a
+new one, both as the resident (resident_io), so no link in that folder is
+followed. It exits 1 and names the file while chat stays blocked.
+
 Turning a switch off, or on, writes both copies, so what the assistant's
 own notes say (the install overlay reads its copy) is what applies.
 
@@ -72,6 +77,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import stat
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -160,9 +167,9 @@ def _parse(text: str) -> dict:
     try:
         doc = json.loads(text)
     except ValueError as e:
-        raise Refused(f"{POLICY_FILE} is not valid JSON: {e}") from None
+        raise Refused(f"{path()} is not valid JSON: {e}") from None
     if not isinstance(doc, dict) or not isinstance(doc.get("switches"), dict):
-        raise Refused(f"{POLICY_FILE} must be a JSON object with a \"switches\" object")
+        raise Refused(f"{path()} must be a JSON object with a \"switches\" object")
     return doc
 
 
@@ -361,12 +368,37 @@ def owner_paused_strict() -> bool:
     return value
 
 
+def pause_fix() -> str:
+    """What the owner runs to repair a policy.json that owner_paused_strict
+    refuses, for the state the file is in."""
+    p, cli = path(), "python3 preprocessor/policy_switches.py"
+    try:
+        _read()
+        return f"{cli} resume (or `pause`, to keep the assistant paused)"
+    except Refused:
+        pass
+    me = os.geteuid()
+    try:
+        st = os.lstat(p.parent)
+        if stat.S_ISDIR(st.st_mode) and st.st_uid == me and (
+                st.st_mode & 0o022 or st.st_mode & 0o700 != 0o700):
+            return f"chmod 700 {p.parent}"
+        st = os.lstat(p)
+        if stat.S_ISREG(st.st_mode) and st.st_uid == me and st.st_nlink == 1 and (
+                st.st_mode & 0o022 or not st.st_mode & 0o400):
+            return f"chmod 600 {p}"
+    except OSError:
+        pass
+    return (f"mv {p} {p}.damaged && {cli} adopt (your switches start again from the assistant's copy: "
+            f"look with `show`, turn off what you want off with `set`, and run `pause` if it was paused)")
+
+
 def _with_pause(old: str, on: bool) -> str | None:
     """policy.json's new text with the pause set or lifted (its switches
     filled first, as any write does). None when nothing changes."""
     text = _filled(old) or old
     doc = _parse(text)
-    if (doc.get(PAUSE_KEY) is True) == bool(on) and text == old:
+    if text == old and (doc.get(PAUSE_KEY) is True if on else PAUSE_KEY not in doc):
         return None
     if on:
         doc[PAUSE_KEY] = True
@@ -377,11 +409,28 @@ def _with_pause(old: str, on: bool) -> str | None:
     return _render(doc)
 
 
+def _set_aside() -> str:
+    """Rename ea-config.json to a name that says it is damaged, in its own
+    folder and as the resident when the owner runs this. A rename takes the
+    entry itself, so a link there is moved and not followed. The new path,
+    or "" when the rename failed."""
+    try:
+        import resident_io as _rio
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import resident_io as _rio
+    target = Path(_ea_config().CONFIG_FILE)
+    aside = target.with_name(f"{target.name}.damaged-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}")
+    return str(aside) if _rio.move(target, aside) else ""
+
+
 def set_paused(on: bool) -> dict:
     """The owner pauses or resumes the assistant. A pause is written to
     the owner's copy only; a resume lifts it there and turns `ea_enabled`
     on in ea-config.json too, so one command resumes whichever way the
-    pause was set. Owner processes only: raises Refused in any other."""
+    pause was set. An ea-config.json that cannot be used is renamed
+    ("set_aside") and a new one started; "blocked" says why chat still
+    starts no turn after that. Owner processes only: raises Refused in any
+    other."""
     if not _owner():
         raise Refused("only the part of Tacitus that runs as you may change this")
     try:
@@ -390,7 +439,18 @@ def set_paused(on: bool) -> dict:
         raise Refused(f"{path()} could not be written: {e}") from None
     out = {"paused": bool(on)}
     if not on:
+        ec = _ea_config()
+        config = Path(ec.CONFIG_FILE)
+        if any(p.file == config.name for p in ec.pause_state()[1]):
+            aside = _set_aside()
+            if aside:
+                out["set_aside"] = aside
         out["resident_opened"] = _set_resident(PAUSE_RESIDENT_KEY, True)
+        paused, problems = ec.pause_state()
+        if problems:
+            out["blocked"] = f"{problems[0]}. Correct that file by hand, or move it away, then run resume again"
+        elif paused:
+            out["blocked"] = f"{config} still says `ea_enabled: false`. Set it to true there"
     return out
 
 
@@ -503,11 +563,17 @@ def main(argv: list[str] | None = None) -> int:
             out = set_paused(a.cmd == "pause")
         except Refused as e:
             print(f"Nothing changed: {e}.")
+            if _owner():
+                print(f"To repair it: {pause_fix()}")
             return 1
         print(json.dumps(out, sort_keys=True))
-        if out.get("resident_opened") is False:
-            print("Your pause is lifted, but `ea_enabled` in ea-config.json could not be "
-                  "changed; set it to true there too.", file=sys.stderr)
+        if out.get("set_aside"):
+            print(f"ea-config.json could not be used. It is kept as {out['set_aside']}. The settings in it "
+                  f"read as the defaults until you copy them into a new ea-config.json.", file=sys.stderr)
+        if out.get("blocked"):
+            print(f"Your pause is lifted, but the chat still answers nothing: {out['blocked']}.",
+                  file=sys.stderr)
+            return 1
         return 0
     try:
         out = set_switch(a.switch, a.value == "on")

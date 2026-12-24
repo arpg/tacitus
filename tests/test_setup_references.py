@@ -324,7 +324,7 @@ def _venv_step() -> str:
     return block[:block.index("\n)\n") + 3]
 
 
-def _run_venv_step(tmp_path, tree: Path, swap: str = ""):
+def _run_venv_step(tmp_path, tree: Path, swap: str = "", cwd=None):
     """The step's own text, on a scratch tree in place of ea-bot's copy.
     The system Python is a stand-in that makes a real venv (with no pip in
     it) and puts a pip there that records what ran, from where. With
@@ -353,7 +353,7 @@ def _run_venv_step(tmp_path, tree: Path, swap: str = ""):
     step = _venv_step()
     assert "sudo" not in step and step.count("py=/usr/bin/python3 ") == 1
     step = step.replace("/home/ea-bot/ea-system", str(tree)).replace("py=/usr/bin/python3 ", f"py={fake} ")
-    r = subprocess.run(["bash", "-c", step], capture_output=True, text=True, timeout=120,
+    r = subprocess.run(["bash", "-c", step], capture_output=True, text=True, timeout=120, cwd=cwd,
                        env={**os.environ, "HOME": str(home), "TMPDIR": str(tmp)})
     assert not list(tmp.iterdir())  # the folder it was made in is gone
     return r, (log.read_text().splitlines() if log.exists() else [])
@@ -394,6 +394,25 @@ def test_the_venv_step_runs_nothing_that_is_put_in_the_copys_place(tmp_path):
     assert (tmp_path / "copy.aside").is_dir()  # the swap took place
     assert not ran_planted.exists(), ran_planted.read_text()
     assert not [line for line in ran if str(tree) in line], ran
+
+
+def test_the_venv_step_runs_nothing_from_the_folder_it_is_started_in(tmp_path):
+    """`python3 -m venv` takes a venv.py of the current folder first."""
+    tree, start = (tmp_path / "copy").resolve(), tmp_path / "start"
+    tree.mkdir(mode=0o755)
+    start.mkdir()
+    planted_ran = tmp_path / "planted-ran"
+    for name in ("venv", "pip"):
+        (start / f"{name}.py").write_text(f"open({str(planted_ran)!r}, 'a').write('{name}')\n")
+    r, _ = _run_venv_step(tmp_path, tree, cwd=start)
+    assert r.returncode == 0, r.stderr
+    assert not planted_ran.exists() and _is_a_whole_venv(tree / ".venv")
+
+
+def test_git_ignores_what_a_venv_step_leaves_when_it_stops():
+    names = set((SETUP.parent.parent / ".gitignore").read_text().splitlines())
+    made = set(re.findall(r"\.venv\.\w+", _venv_step()))
+    assert made and {f"{name}/" for name in made} <= names, made
 
 
 def test_the_venv_step_stops_when_it_cannot_trust_the_folder(tmp_path):

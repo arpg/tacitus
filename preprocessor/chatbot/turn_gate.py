@@ -51,13 +51,16 @@ def _paused_text(owner_paused: bool) -> str:
             f"`{RESUME_COMMAND}` as yourself in {name}'s folder.")
 
 
-def _unreadable_text() -> str:
+def _unreadable_text(file: str = "") -> str:
     """The line a message gets when the pause switch cannot be read: no
-    turn runs, since the assistant may be paused."""
+    turn runs, since the assistant may be paused. `file` is the name of
+    the settings file at fault, when it is known."""
     name = _brand.assistant()
-    return (f":double_vertical_bar: {name} cannot tell whether it is paused, so it does not answer "
-            f"this message. Send it again in a minute. If this line comes back, run "
-            f"`python3 scripts/ea-doctor.py` in {name}'s folder on the computer {name} runs on.")
+    which = f"its settings file `{file}`" if file else "one of its settings files"
+    return (f":double_vertical_bar: {name} cannot read {which}, so it cannot tell whether it is paused. "
+            f"It does not answer this message. Send it again in a minute. If this line comes back, run "
+            f"`python3 scripts/ea-doctor.py` in {name}'s folder on the computer {name} runs on. "
+            f"It says how to repair the file.")
 
 
 def _owner_paused() -> bool:
@@ -174,18 +177,19 @@ def _turn_gate(*, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_reply
     # built or posted still ends the turn. The read raises on a file it cannot
     # use, the owner's or ea-config.json: that switch cannot be told to be on,
     # and counts as off.
-    paused = unreadable = False
+    paused, unreadable, at_fault = False, False, ""
     try:
         from preprocessor.ea_config import is_ea_enabled as _is_ea_enabled
         if not _is_ea_enabled():
             paused = True
     except Exception as e:
-        log.error(f"the pause switch could not be read, so no turn runs: {type(e).__name__}")
-        paused = unreadable = True
+        log.error(f"the pause switch could not be read, so no turn runs: "
+                  f"{type(e).__name__}: {' '.join(str(e).split())[:400]}")
+        paused, unreadable, at_fault = True, True, getattr(e, "file", "")
     if paused:
         try:
             if unreadable:
-                FRONTEND.post(channel=channel, thread_ts=thread_ts, text=_unreadable_text())
+                FRONTEND.post(channel=channel, thread_ts=thread_ts, text=_unreadable_text(at_fault))
             else:
                 FRONTEND.post(
                     channel=channel, thread_ts=thread_ts,

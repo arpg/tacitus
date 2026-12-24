@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 
 EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
@@ -278,17 +279,78 @@ def load(config_path: Path | None = None) -> dict:
     if path.exists():
         try:
             data = json.loads(path.read_text())
+            if not isinstance(data, dict):
+                return dict(DEFAULTS)
             merged = dict(DEFAULTS)
             merged.update({k: v for k, v in data.items()
                            if not k.startswith("_")})
             return merged
-        except (json.JSONDecodeError, OSError):
+        except (ValueError, OSError):  # ValueError: no JSON, or no UTF-8
             pass
     return dict(DEFAULTS)
 
 
 class PauseUnreadable(RuntimeError):
-    """The pause switch cannot be read, so the assistant may be paused."""
+    """The pause switch cannot be read, so the assistant may be paused.
+    `file` is the name of the file at fault, `fix` how the owner repairs it."""
+
+    def __init__(self, why: str, file: str = "", fix: str = ""):
+        super().__init__(why)
+        self.file, self.fix = file, fix
+
+
+# How often, and how far apart, ea-config.json is read before it counts as
+# damaged: an editor can rewrite it in place, so a read can meet half a file.
+PAUSE_READS = 3
+PAUSE_READ_WAIT_S = 0.1
+
+
+def _file_paused(path: Path) -> bool:
+    """Whether ea-config.json pauses the assistant. A file that is not
+    there is no pause; one that cannot be used raises PauseUnreadable."""
+    resume = ("python3 preprocessor/policy_switches.py resume (as yourself: it keeps the file under "
+              "another name and starts a new one with the default settings)")
+
+    def bad(why: str, by_hand: str = "correct the file by hand, or run ") -> PauseUnreadable:
+        return PauseUnreadable(f"{path} {why}", path.name, by_hand + resume)
+
+    for left in range(PAUSE_READS - 1, -1, -1):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            break
+        except FileNotFoundError:
+            return False
+        except OSError as e:
+            raise bad(f"cannot be read: {e.strerror or type(e).__name__}", "") from None
+        except ValueError as e:
+            if left:
+                time.sleep(PAUSE_READ_WAIT_S)
+                continue
+            raise bad("is not UTF-8 text" if isinstance(e, UnicodeDecodeError)
+                      else f"is not valid JSON: {e}") from None
+    if not isinstance(data, dict):
+        raise bad("is not a JSON object")
+    return not bool(data.get("ea_enabled", True))
+
+
+def pause_state(config_file: Path | None = None) -> tuple[bool, list[PauseUnreadable]]:
+    """(whether a pause that can be read holds, a PauseUnreadable for each
+    file that cannot be used), from the owner's copy and ea-config.json
+    (`config_file`, default the install's own)."""
+    try:
+        import policy_switches
+    except ModuleNotFoundError:  # imported as preprocessor.ea_config
+        from preprocessor import policy_switches
+    paused, problems = False, []
+    try:
+        paused = policy_switches.owner_paused_strict()
+    except policy_switches.Refused as e:
+        problems.append(PauseUnreadable(str(e), policy_switches.POLICY_FILE, policy_switches.pause_fix()))
+    try:
+        paused = _file_paused(Path(config_file or CONFIG_FILE)) or paused
+    except PauseUnreadable as e:
+        problems.append(e)
+    return paused, problems
 
 
 def is_ea_enabled(config_path: Path | None = None) -> bool:
@@ -300,36 +362,16 @@ def is_ea_enabled(config_path: Path | None = None) -> bool:
 
     A file named by the caller is read as load() reads it. On the install's
     own files the answer is never a guess: a file that is not there is no
-    pause, but an ea-config.json that cannot be read or is not a JSON object
-    raises PauseUnreadable, and an owner's copy that cannot be used raises
-    policy_switches.Refused. The caller decides what "cannot tell" means;
-    in chat it is a pause. A pause that can be read holds even when the
-    other file cannot."""
+    pause, but one that is there and cannot be used raises PauseUnreadable,
+    which names it. The caller decides what "cannot tell" means; in chat it
+    is a pause. A pause that can be read holds even when the other file
+    cannot."""
     if config_path is not None:
         return bool(load(config_path).get("ea_enabled", True))
-    try:
-        import policy_switches
-    except ModuleNotFoundError:  # imported as preprocessor.ea_config
-        from preprocessor import policy_switches
-    refused = None
-    try:
-        if policy_switches.owner_paused_strict():
-            return False
-    except policy_switches.Refused as e:
-        refused = e
-    try:
-        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        data = {}
-    except (OSError, ValueError) as e:
-        raise PauseUnreadable(f"ea-config.json cannot be read: {type(e).__name__}") from None
-    if not isinstance(data, dict):
-        raise PauseUnreadable("ea-config.json is not a JSON object")
-    if not bool(data.get("ea_enabled", True)):
-        return False
-    if refused is not None:
-        raise refused
-    return True
+    paused, problems = pause_state()
+    if problems and not paused:
+        raise problems[0]
+    return not paused
 
 
 def is_eval_postcommit_enabled(config_path: Path | None = None) -> bool:

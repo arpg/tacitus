@@ -714,6 +714,157 @@ def test_a_pause_that_cannot_be_read_starts_no_chat_turn(tree, monkeypatch):
     assert ea_config.is_ea_enabled() is False
 
 
+def _doctor():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ea_doctor_pause", ROOT / "scripts" / "ea-doctor.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _pause_rows(tree) -> dict:
+    """The doctor's `chat pause` rows, after the reads that come before
+    them in a run on the same files."""
+    d = _doctor()
+    d.configure(tree["ea"])
+    d.check_config(tree["ea"])
+    d.check_pause(tree["ea"])
+    return {r["name"]: r for r in d.RESULTS if r["name"].startswith("chat pause")}
+
+
+@pytest.fixture
+def quick_reads(monkeypatch):
+    """No wait between two reads of ea-config.json, in either copy of the
+    module (the bot imports it as preprocessor.ea_config)."""
+    from preprocessor import ea_config as live_config
+    for mod in (ea_config, live_config):
+        monkeypatch.setattr(mod, "PAUSE_READ_WAIT_S", 0)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file of any mode")
+def test_the_doctor_names_the_file_that_keeps_chat_from_answering(tree, monkeypatch, quick_reads, capsys):
+    """Each state in which chat cannot tell whether it is paused is a FAIL
+    with the file, the reason and a repair, and the repair works."""
+    _as_owner(monkeypatch, ps)
+    config, policy = tree["ea"] / "config" / "ea-config.json", ps.path()
+    assert _pause_rows(tree)["chat pause"]["status"] == "PASS"  # neither file yet
+    _config(tree, ea_enabled=True)
+    assert ps.main(["pause"]) == 0
+    assert _pause_rows(tree)["chat pause"]["status"] == "WARN"
+    whole = policy.read_text()
+    states = [(m, whole) for m in (0o666, 0o000)] + [
+        (0o600, t) for t in (whole[:40], "[]", "\udcff\udcfe", whole.replace('"paused": true', '"paused": "yes"'),
+                             whole.replace('"paused": true', '"paused": null'))]
+    for mode, text in states:
+        policy.chmod(0o600)
+        policy.write_bytes(text.encode("utf-8", "surrogateescape"))
+        policy.chmod(mode)
+        assert not _gate_runs_a_turn(monkeypatch, tree)
+        rows = _pause_rows(tree)
+        row = rows.pop("chat pause: policy.json")
+        assert not rows and row["status"] == "FAIL" and str(policy) in row["detail"], (row, text)
+        if mode != 0o600:
+            assert row["fix"] == f"chmod 600 {policy}"
+            policy.chmod(0o600)
+            assert ps.owner_paused_strict() is True  # the repair keeps the pause
+        elif '"paused"' in text:
+            assert "policy_switches.py resume" in row["fix"]
+            assert ps.main(["resume"]) == 0 and _gate_runs_a_turn(monkeypatch, tree)
+        else:
+            capsys.readouterr()
+            assert ps.main(["resume"]) == 1
+            assert f"To repair it: mv {policy} {policy}.damaged" in capsys.readouterr().out
+            assert row["fix"].startswith(f"mv {policy} {policy}.damaged && ") and "adopt" in row["fix"]
+            os.replace(policy, f"{policy}.damaged")
+            assert ps.main(["adopt"]) == 0 and _gate_runs_a_turn(monkeypatch, tree)
+    assert "chmod 700" not in ps.pause_fix()
+    tree["priv"].chmod(0o777)
+    assert ps.pause_fix() == f"chmod 700 {tree['priv']}"
+    tree["priv"].chmod(0o700)
+    for raw, why in ((b'{"ea_en', "not valid JSON"), (b"", "not valid JSON"), (b"[]", "not a JSON object"),
+                     (b"\xff\xfe", "not UTF-8 text"), (None, "cannot be read")):
+        config.write_bytes(b"{}" if raw is None else raw)
+        config.chmod(0o644 if raw is not None else 0o000)
+        rows = _pause_rows(tree)
+        row = rows.pop("chat pause: ea-config.json")
+        assert not rows and row["status"] == "FAIL", row
+        assert str(config) in row["detail"] and why in row["detail"], row
+        assert "policy_switches.py resume" in row["fix"]
+        assert ps.main(["resume"]) == 0 and _gate_runs_a_turn(monkeypatch, tree)
+
+
+def test_resume_keeps_a_damaged_config_under_another_name(tree, monkeypatch, quick_reads, capsys):
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    config.write_text('{"ea_enabled": false, "mail_g')
+    assert ps.main(["resume"]) == 0
+    got = capsys.readouterr()
+    out = json.loads(got.out)
+    assert out["resident_opened"] is True and "blocked" not in out
+    aside = Path(out["set_aside"])
+    assert aside.parent == config.parent and aside.name.startswith("ea-config.json.damaged-")
+    assert aside.read_text() == '{"ea_enabled": false, "mail_g' and str(aside) in got.err
+    assert json.loads(config.read_text()) == {"ea_enabled": True}
+    # a link there is renamed, and what it leads to is not written
+    victim = tree["priv"] / "victim"
+    victim.write_text("not json")
+    config.unlink()
+    config.symlink_to(victim)
+    assert ps.main(["resume"]) == 0
+    aside = Path(json.loads(capsys.readouterr().out)["set_aside"])
+    assert aside.is_symlink() and victim.read_text() == "not json"
+    assert not config.is_symlink() and json.loads(config.read_text()) == {"ea_enabled": True}
+
+
+def test_resume_reports_an_error_while_chat_stays_blocked(tree, monkeypatch, quick_reads, capsys):
+    """The write in the assistant's folder fails: exit 1, with the file
+    and the repair, for a damaged file and for a pause set there."""
+    import resident_io
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    monkeypatch.setattr(resident_io, "move", lambda *a: False)
+    monkeypatch.setattr(resident_io, "update_text", lambda *a, **kw: False)
+    config.write_text("{broken")
+    assert ps.main(["resume"]) == 1
+    err = capsys.readouterr().err
+    assert str(config) in err and "still answers nothing" in err and "by hand" in err
+    assert config.read_text() == "{broken"
+    _config(tree, ea_enabled=False)
+    assert ps.main(["resume"]) == 1
+    err = capsys.readouterr().err
+    assert str(config) in err and "Set it to true there" in err
+
+
+def test_a_config_caught_in_the_middle_of_a_write_is_read_again(tree, monkeypatch):
+    config = tree["ea"] / "config" / "ea-config.json"
+    for enabled in (True, False):
+        config.write_text('{"ea_en')
+        monkeypatch.setattr(ea_config.time, "sleep",
+                            lambda s, on=enabled: config.write_text(json.dumps({"ea_enabled": on})))
+        assert ea_config.is_ea_enabled() is enabled
+
+
+def test_the_line_in_chat_and_the_log_name_the_file_at_fault(tree, monkeypatch, quick_reads):
+    from plain_words import JARGON
+    from preprocessor.chatbot import turn_gate
+    _as_owner(monkeypatch, ps)
+    logged, lines = [], []
+    real = turn_gate._unreadable_text
+    monkeypatch.setattr(turn_gate, "_unreadable_text", lambda *a: lines.append(real(*a)) or lines[-1])
+    monkeypatch.setattr(turn_gate.log, "error", lambda msg, *a, **kw: logged.append(msg))
+    config = tree["ea"] / "config" / "ea-config.json"
+    config.write_text("{broken")
+    assert not _gate_runs_a_turn(monkeypatch, tree)
+    assert "`ea-config.json`" in lines[-1] and f"{config} is not valid JSON" in logged[-1]
+    config.unlink()
+    ps.path().write_text("[]")
+    ps.path().chmod(0o600)
+    assert not _gate_runs_a_turn(monkeypatch, tree)
+    assert "`policy.json`" in lines[-1] and "must be a JSON object" in logged[-1]
+    for text in (*lines, real()):
+        assert not JARGON.search(text) and "\u2014" not in text
+
+
 def test_the_launchers_ask_for_the_owners_pause():
     """run-agent.sh and run-plugin.sh skip a run the owner paused."""
     for name in ("run-agent.sh", "run-plugin.sh"):
