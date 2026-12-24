@@ -453,8 +453,15 @@ of unified memory. With the native backend
 ([macos-native-accounts.md](macos-native-accounts.md)) and every task but
 `review` set to `local` in the Settings screen, mail and calendars stay on
 the Mac. Claude then sees only the `review` work, letters, the stakes
-turns and the owner's own `@opus` or `@fable` picks. The mail gate and the
-mediator's kept checks keep the keep list's mail from all of them.
+turns and the owner's own `@opus` or `@fable` picks. With `mail` at
+`local` the mail gate is on, and it keeps the text of the keep list's mail
+from every scheduled run and button tap. On a new install `init` writes
+`chat_reads` at `full`, so a turn the owner types that runs on a hosted
+model (a stakes turn, an `@opus` or `@fable` pick) can read any mail in
+full, the keep list's too. With `remote_llm.py set chat_reads off`, such a turn gets the
+local model's summary of kept mail and never its text
+([remote-llm.md](remote-llm.md), "Chat reads").
+
 ## Antigravity
 
 Antigravity can take chat and scheduling turns through Google's `agy` CLI.

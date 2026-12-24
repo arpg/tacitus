@@ -63,18 +63,40 @@ python3 preprocessor/remote_llm.py ping
 On a new install (no `remote-llm.json` yet) `init` sets two things: the
 email writer, and `chat_reads` at `full`, and it says so. With `full`, a
 chat message you type lets the hosted model read any of your mail in
-full, mail you keep on this machine too. Turn that off before you use the
-chat when a mailbox holds restricted or regulated data
-("Chat reads", below):
-
-```bash
-python3 preprocessor/remote_llm.py set chat_reads off
-```
+full, mail you keep on this machine too. The mail gate starts at `off`,
+and while it is off every run reads any mail in full, a scheduled run and
+a button tap too, whatever `chat_reads` says. When a mailbox holds
+restricted or regulated data, read the next section before you connect it.
 
 `init` over a file that is there keeps the reading that file has: a file
 with no `chat_reads` stays at `off`. A file that is damaged or cannot be
 read is refused and left as it is. The mail, digest, briefing and
 scheduling switches are separate decisions (`docs/llm-lanes.md`).
+
+### A mailbox with regulated data
+
+Restricted or regulated data is student records under FERPA, health
+information, export-controlled or classified work, and anything your
+institution's data policy keeps off outside services. `chat_reads` at
+`off` does not protect it alone. Do not connect such a mailbox unless all
+of these are true:
+
+1. The mail gate is on:
+   `python3 preprocessor/remote_llm.py set mail enforce` (or the `mail`
+   task is `local` in the routing table).
+2. Chat reads are off:
+   `python3 preprocessor/remote_llm.py set chat_reads off`.
+3. Every sender of such data is on the keep list (`keep_from_frontier`,
+   below). With `mail` at `enforce`, mail the keep list and the privacy
+   rules do not keep reaches a hosted model in full.
+4. A Gmail mailbox is not connected to the Claude account the EA runs on
+   ("The hosted Gmail connector", below).
+
+A hosted model then gets no text of a kept message. In a chat turn you
+type it still gets the summary your own model wrote; any other run gets
+one fixed line, or a refusal. If the summary may not leave this machine
+either, do not connect the mailbox. The doctor's line "chat reads of kept
+mail" says whether the gate is on.
 
 ### The privacy trade-off of a hosted endpoint
 
@@ -366,13 +388,12 @@ rule is in force. `init` writes `full` on a new install, where no file
 is yet. A missing file, a file with no `chat_reads`, a damaged file and
 one that cannot be read all count as `off`, and no update adds the key.
 `full` is right only when every mailbox the EA reads may go to a hosted
-model whenever you ask in chat. Do not use it when a mailbox holds
-restricted or regulated data (student records under FERPA, health
-information, export-controlled or classified work, anything your
-institution's data policy keeps off outside services); turn it off with
-`python3 preprocessor/remote_llm.py set chat_reads off`. The hosted
-Gmail connector does not follow this setting ("The hosted Gmail
-connector", below). Lanes that run on
+model whenever you ask in chat. For a read of mail, the table holds while
+the mail gate is on (`mail` at `enforce`, `ghost` or `sealed`, or the
+`mail` task `local`). With the gate off, as `init` leaves it, the mediator
+gives every run any mail in full with either setting. "A mailbox with
+regulated data", above, lists what to set. The hosted Gmail connector does
+not follow this setting ("The hosted Gmail connector", below). Lanes that run on
 their own read the same with either setting. The work record notes, per
 turn, whether the proof was there and the setting (`reads` on a `turn`
 record), and per mediated read of kept mail its level and what the turn
@@ -408,7 +429,9 @@ the ask was a tap or typed words:
 With `off`, a kept item the owner's own typed words in the ask name (its
 sender's name, address or domain) and ask to include ("include", "put",
 "add") goes in: code appends it, read at the level his `chat_reads` gives a
-turn he started, and the first lines say so. A tap names nothing. The bot
+turn he started, and the first lines say so. A new install has
+`chat_reads` at `full`, so there such an item goes into the file in full;
+with `off` a `local` item goes in as its summary. A tap names nothing. The bot
 attaches a `.claude.md` file only from such a turn, as code's copy with
 that header (`handoff_file.py`); any other turn's stays a path, and a file
 the resident stages for upload goes as plain Markdown. The work record

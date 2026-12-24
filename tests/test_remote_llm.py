@@ -346,11 +346,15 @@ def test_init_cli_round_trip(priv, capsys):
     out = json.loads(said.out)
     assert out["switches"]["drafting"] == "remote"
     note = [l for l in said.err.splitlines() if "set chat_reads off" in l]
-    assert len(note) == 1 and "chat message you type" in note[0]
-    # The command it names turns the reading off, and a second init keeps
-    # that and has nothing to say.
+    assert len(note) == 1 and "chat message you type" in note[0] and "set mail enforce" in note[0]
+    # chat_reads off holds nothing back while the mail gate is off, and `set`
+    # says so; with the gate on it has nothing to say.
     assert rl.main(["set", "chat_reads", "off"]) == 0
-    capsys.readouterr()
+    assert "the mail gate is off" in capsys.readouterr().err
+    assert rl.main(["set", "mail", "enforce"]) == 0
+    assert rl.main(["set", "chat_reads", "off"]) == 0
+    assert capsys.readouterr().err == ""
+    # A second init keeps the setting and has nothing to say.
     assert rl.main(["init", "--endpoint", "https://llm.example.edu/v1", "--model", "m-1"]) == 0
     said = capsys.readouterr()
     assert json.loads(said.out)["switches"]["chat_reads"] == "off" and "chat_reads" not in said.err
@@ -411,6 +415,39 @@ def test_init_never_replaces_a_file_that_appears_while_it_runs(priv, monkeypatch
     with pytest.raises(rl.RemoteLLMError, match="another process"):
         rl.init_config(*INIT)
     assert f.read_text() == theirs
+
+
+def test_a_first_init_that_cannot_write_leaves_no_file(priv, monkeypatch):
+    """A full disk leaves no empty or half-written file, which a later init
+    would refuse as damaged."""
+    real, wrote = os.write, []
+
+    def full_disk(fd, data):
+        if b"endpoint" in bytes(data):
+            wrote.append(True)
+            return real(fd, bytes(data)[:10])
+        if wrote:
+            raise OSError(28, "No space left on device")
+        return real(fd, data)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "write", full_disk)
+        with pytest.raises(rl.RemoteLLMError, match="nothing was changed"):
+            rl.init_config(*INIT)
+    assert wrote and not (priv / rl.CONFIG_FILE).exists()
+    assert rl.init_config(*INIT)["created"] is True
+
+
+@pytest.mark.parametrize("doc", ["docs/remote-llm.md", "docs/SETUP.md", "docs/model-routing.md",
+                                 ".claude/skills/setup/SKILL.md"])
+def test_no_text_names_chat_reads_off_without_the_gate(doc):
+    """`chat_reads off` limits a mail read only while the mail gate is on,
+    so a text that names the command names the gate beside it."""
+    text = " ".join((Path(rl.__file__).resolve().parent.parent / doc).read_text().split())
+    at = [m.start() for m in re.finditer("set chat_reads off", text)]
+    assert at
+    for i in at:
+        assert re.search(r"set mail enforce|mail gate is on", text[max(0, i - 700):i + 700]), text[i - 80:i + 80]
 
 
 def test_every_writer_of_the_file_waits_for_the_lock(priv):

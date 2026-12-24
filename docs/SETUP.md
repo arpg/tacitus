@@ -2145,10 +2145,17 @@ python3 preprocessor/remote_llm.py ping      # one round trip: model name and la
 
 On a new install `init` also sets `chat_reads` to `full`: a chat message
 you type lets the hosted model read any of your mail in full, mail you
-keep on this machine too. When a mailbox holds regulated data, turn it
-off: `python3 preprocessor/remote_llm.py set chat_reads off`
-(docs/remote-llm.md, "Chat reads"). A file that is already there keeps
-the setting it has.
+keep on this machine too. The same setting decides how much of a kept
+message goes into a file for the Claude app when you type an ask to
+include it. The mail gate stays off, and while it is off scheduled runs
+read any mail in full too.
+
+`set chat_reads off` alone does not protect a mailbox with regulated data.
+It holds back only the mail on your keep list, and only while the mail
+gate is on (`python3 preprocessor/remote_llm.py set mail enforce`). Before
+you connect such a mailbox, do each step in docs/remote-llm.md, "A mailbox
+with regulated data". A `remote-llm.json` that is already there keeps the
+setting it has.
 
 No restart is needed. `remote_llm.py switches` shows each switch.
 `remote_llm.py set drafting off` returns the bodies to Claude. The same

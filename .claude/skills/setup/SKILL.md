@@ -408,9 +408,12 @@ ask for its https endpoint, the model name and the API key, then:
 the `REMOTE_LLM_API_KEY=` line into `~/.ea-private/secrets.env`,
 `python3 preprocessor/remote_llm.py init --endpoint <https URL> --model <name> --drafting remote`,
 then `python3 preprocessor/remote_llm.py ping`. The endpoint must be
-https. On a new install a chat message they type then reads any mail in full: say so,
-and on regulated data run `python3 preprocessor/remote_llm.py set chat_reads off`. Do not
-offer the file's other switches (docs/SETUP.md "Remote writer", `docs/llm-lanes.md`).
+https. On a new install a chat message they type then reads any mail in full,
+and scheduled runs do too while the mail gate is off: say so. If a mailbox holds
+regulated data, `set chat_reads off` alone does not protect it: go through
+docs/remote-llm.md "A mailbox with regulated data" (`set mail enforce`, `set chat_reads
+off`, the keep list) with them before it is connected. Else do not offer the file's
+other switches (docs/SETUP.md "Remote writer", `docs/llm-lanes.md`).
 
 ## 8. Acceptance
 

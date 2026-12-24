@@ -1525,8 +1525,18 @@ SWITCHES = {"mail": ("off", "shadow", "enforce", "ghost", "sealed"),
 # every other switch starts `off`. Never a default at read time: config()
 # reads a missing key, a damaged file and an unreadable one as `off`.
 FRESH_SWITCHES = {"chat_reads": "full"}
-FRESH_NOTE = ("note: on this new install, a chat message you type lets the assistant read any of your mail "
-              "in full; to turn that off, run: python3 preprocessor/remote_llm.py set chat_reads off")
+# `chat_reads` limits a mail read only while the mail gate is on (mail_privacy
+# ._release returns every read as it is with the gate off), so no text may
+# name `set chat_reads off` as a protection without the gate and the keep list.
+FRESH_NOTE = ("note: on this new install, a chat message you type lets the assistant read any of your mail in "
+              "full. The mail gate starts off, and while it is off scheduled runs read any mail in full too. "
+              "To hold back mail from the senders on your keep list, run both: "
+              "python3 preprocessor/remote_llm.py set mail enforce, and "
+              "python3 preprocessor/remote_llm.py set chat_reads off. If a mailbox holds regulated data, read "
+              "\"A mailbox with regulated data\" in docs/remote-llm.md before you connect it")
+GATE_OFF_NOTE = ("note: the mail gate is off, so every run still reads any mail in full. `chat_reads off` holds "
+                 "back the mail on your keep list only while the gate is on; to turn it on, run: "
+                 "python3 preprocessor/remote_llm.py set mail enforce")
 
 
 # The switches the routing table can move (model_routing.py): the task
@@ -1584,6 +1594,9 @@ class ConfigUnreadable(RemoteLLMError):
     """The config file is there and does not read as one JSON object."""
 
 
+REPAIR = "Correct the file, or move it away and run init again, which starts a new one"
+
+
 def edit_config(change, *, create: bool = False) -> bool:
     """change(raw, fresh) edits the private config's dict in place, under
     the file's lock, so no writer puts back what another one replaced.
@@ -1613,9 +1626,9 @@ def edit_config(change, *, create: bool = False) -> bool:
         try:
             raw = json.loads(data)
         except ValueError as e:
-            raise ConfigUnreadable(f"{path} is not valid JSON ({e}); nothing was changed") from None
+            raise ConfigUnreadable(f"{path} is not valid JSON ({e}); nothing was changed. {REPAIR}") from None
         if not isinstance(raw, dict):
-            raise ConfigUnreadable(f"{path} is not a JSON object; nothing was changed")
+            raise ConfigUnreadable(f"{path} is not a JSON object; nothing was changed. {REPAIR}")
         change(raw, False)
         return json.dumps(raw, indent=2) + "\n"
 
@@ -1779,6 +1792,8 @@ def main(argv=None) -> int:
         except (ValueError, RemoteLLMError) as e:
             print(f"set refused: {e}", file=sys.stderr)
             return 2
+        if (a.switch, a.value) == ("chat_reads", "off") and not enforcing("mail"):
+            print(GATE_OFF_NOTE, file=sys.stderr)
         return 0
     if a.cmd == "status":
         print(json.dumps(_status(), indent=2))
