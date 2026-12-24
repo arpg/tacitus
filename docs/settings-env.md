@@ -10,6 +10,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 |---|---|---|
 | `EA_APPLY_HOST` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_AUDIT_NO_FETCH` | `preprocessor/open_claims_audit.py` |  |
+| `EA_AUDIT_REFRESH` | `deploy/apply-host.sh`, `deploy/audit-refresh.sh` |  |
 | `EA_BOT_CLAUDE` | `scripts/ea-bot-shell.sh`, `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_BOT_COLLECT_OUT` | `run-plugin.sh` |  |
 | `EA_BOT_CREDENTIALS` | `preprocessor/sentinel.py` |  |

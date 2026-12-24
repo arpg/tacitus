@@ -150,9 +150,13 @@ def _read_env(path: Path) -> dict:
 
 def _json_ok(path: Path) -> tuple[bool, str]:
     try:
-        json.loads(path.read_text())
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if path.name == "ea-config.json" and not isinstance(doc, dict):
+            return False, "not a JSON object"
         return True, ""
-    except json.JSONDecodeError as e:
+    except UnicodeDecodeError:
+        return False, "not UTF-8 text"
+    except ValueError as e:
         return False, f"invalid JSON: {e}"
     except OSError as e:
         return False, str(e)
@@ -579,6 +583,27 @@ def check_private(ea_dir: Path):
                  f"{priv / WEBHOOKS}; sudo -u ea-bot rm {ea_dir / 'config' / WEBHOOKS}")
 
 
+def check_pause(ea_dir: Path) -> None:
+    """Whether a chat message starts a turn, read as the bot reads it: a
+    FAIL for each file that cannot tell whether the assistant is paused,
+    which stops every turn, and a WARN for a pause that was set."""
+    name = "chat pause"
+    try:
+        import ea_config
+        paused, problems = ea_config.pause_state(ea_dir / "config" / "ea-config.json")
+    except Exception as e:
+        fail(name, f"the pause cannot be read, so no chat message is answered: {type(e).__name__}: {e}",
+             "python3 preprocessor/policy_switches.py show")
+        return
+    for p in problems:
+        fail(f"{name}: {p.file}", f"no chat message is answered: {p}", p.fix)
+    if paused:
+        warn(name, "the assistant is paused, so no chat message is answered",
+             "python3 preprocessor/policy_switches.py resume")
+    elif not problems:
+        ok(name, "not paused")
+
+
 def check_config(ea_dir: Path):
     cfg = ea_dir / "config"
     for name in REQUIRED_CONFIG:
@@ -650,9 +675,11 @@ def check_config(ea_dir: Path):
                     else:
                         ok("EA-Managed calendar (owner copy)", "matches")
                     if owner_cal and not owner_doc.get("ea_managed_account"):
-                        # The account then comes from the resident's config.
-                        warn("EA-Managed calendar (owner account)",
-                             f"{priv} names no ea_managed_account", seed)
+                        # No hold is written without it: the account
+                        # never comes from the resident's config.
+                        fail("EA-Managed calendar (owner account)",
+                             f"{priv} names no ea_managed_account, so no hold is written there",
+                             seed + " --calendar-account <the Google account that holds it>")
         except Exception:
             pass
     vc = REPO / "tests" / "validate_config.py"
@@ -3272,6 +3299,8 @@ def main() -> int:
     if not a.ci:
         check_users_and_dirs(ea_dir)
         check_config(ea_dir)
+        if NEEDS_CHAT:
+            check_pause(ea_dir)
         check_install_overlay(ea_dir)
         if NEEDS_CHAT:
             check_private(ea_dir)
