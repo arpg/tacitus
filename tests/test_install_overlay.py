@@ -274,9 +274,28 @@ def test_install_stops_after_two_empty_reads_and_says_to_run_it_again(ea, tmp_pa
         io_.install([str(tree)])
     assert len(calls) == 2
     said = str(stop.value)
-    assert "resident_io:" in said and "run this same step again" in said
-    assert "the file is missing: run `render`" in said
+    assert "`resident_io: could not read`" in said and "run this same step again" in said
+    assert "missing: run `render`" in said
     assert not (tree / "CLAUDE.local.md").exists()
+
+
+def test_a_missing_source_is_told_apart_from_a_failed_read(ea, tmp_path, monkeypatch, capsys):
+    """The message names the start of the line a failed read prints. A
+    missing file prints none, also where the sudo policy refuses the child
+    and resident_io says so in a line of its own."""
+    rio = io_.resident_io
+    monkeypatch.setattr(rio, "_owner_check", lambda: True)
+    monkeypatch.setattr(rio, "_availability", lambda: False)
+    monkeypatch.setattr(rio, "_WARNED", set())
+    missing, link = tmp_path / "missing.md", tmp_path / "link.md"
+    link.symlink_to(tmp_path / "planted.md")
+    for src, failed in ((missing, False), (link, True)):
+        with pytest.raises(SystemExit) as stop:
+            io_.install([], source=str(src))
+        start = str(stop.value).split("starts `")[1].split("`")[0]
+        err = capsys.readouterr().err
+        assert any(ln.startswith(start) for ln in err.splitlines()) is failed, err
+        assert failed or "resident_io: sudo" in err
 
 
 def test_a_gmail_install_is_told_where_its_mail_tools_are(ea):

@@ -363,9 +363,10 @@ def install(trees: list[str], source: str | None = None) -> list[Path]:
     if text is None:
         text = resident_io.read_text(src)
     if text is None:
-        raise SystemExit(f"install_overlay: cannot read {src} (tried twice). A `resident_io:` line "
-                         f"above says why: when it says the read did not finish in time, run this "
-                         f"same step again. With no such line the file is missing: run `render` first")
+        raise SystemExit(f"install_overlay: cannot read {src} (tried twice). A line above that starts "
+                         f"`resident_io: could not read` says why: when it says the child did not finish "
+                         f"in time, run this same step again. With no line that starts so, the file is "
+                         f"missing: run `render` first")
     written = []
     for tree in trees:
         target = Path(tree) / LOCAL_NAME
