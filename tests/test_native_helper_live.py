@@ -6,7 +6,9 @@ sandbox profile is tried from the inside by a probe built with the app's own
 Sandbox.swift (tests/native_helper_probe.swift): each way out works without
 the profile and is refused under it. Then the app serves a real queue: what
 it says about itself while it runs, each kind of file it must not read, each
-start it must refuse, and the exit that lets an update take over.
+start it must refuse, and the exit that lets an update take over. Last,
+scripts/native_app.py puts apps in each other's place under a real launch
+agent, and the app this tree's helper.json names is fetched and answers.
 
 Not here, because it needs a person at the screen: the permission prompts
 and what they say, and any read of a calendar, a contact or a message.
@@ -16,7 +18,10 @@ and what they say, and any read of a calendar, a contact or a message.
 away again. They run on a disposable GitHub-hosted runner
 (scripts/dev/vm_install_check.py ci_refusal), or on a test Mac with
 TACITUS_HELPER_LIVE=1, and never where that folder already is: a Mac with
-the helper installed. CI's `sandbox-live` job runs them with --noconftest.
+the helper installed. The cases with a launch agent use the login session,
+or the account's background session where nobody is logged in. CI's
+`sandbox-live` job runs this file with --noconftest, and mac-helper.yml runs
+it on the app it is about to release (TACITUS_HELPER_BUILT, its folder).
 Made-up values only.
 """
 from __future__ import annotations
@@ -27,6 +32,7 @@ import importlib.util
 import json
 import os
 import platform
+import plistlib
 import secrets
 import shutil
 import signal
@@ -47,10 +53,17 @@ HELPER = SUPPORT / "helper"
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import native_accounts as na  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("vm_install_check", ROOT / "scripts" / "dev" / "vm_install_check.py")
-vic = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = vic   # dataclasses look their module up
-_spec.loader.exec_module(vic)
+
+def _load(path):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module   # dataclasses look their module up
+    spec.loader.exec_module(module)
+    return module
+
+
+vic = _load(ROOT / "scripts" / "dev" / "vm_install_check.py")
+native_app = _load(ROOT / "scripts" / "native_app.py")
 
 
 def _why_not() -> str:
@@ -60,8 +73,10 @@ def _why_not() -> str:
         return "the wall refuses host tools; CI's sandbox-live job runs this file"
     if vic.ci_refusal() and os.environ.get("TACITUS_HELPER_LIVE") != "1":
         return "runs on a GitHub-hosted runner, or on a test Mac with TACITUS_HELPER_LIVE=1"
-    if os.path.lexists(HELPER):
-        return f"{HELPER} is there: this Mac has the helper"
+    for path in (HELPER, SUPPORT / "app", Path.home() / "Applications" / "Tacitus.app",
+                 Path.home() / "Library" / "LaunchAgents" / f"{native_app.LABEL}.plist"):
+        if os.path.lexists(path):
+            return f"{path} is there: this Mac has the helper"
     return ""
 
 
@@ -76,7 +91,13 @@ def _run(*cmd, timeout=600, **kw):
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
     out = tmp_path_factory.mktemp("built")
-    r = _run("bash", APP_SRC / "build-app.sh", out)
+    ready = os.environ.get("TACITUS_HELPER_BUILT")
+    if ready:
+        for name in ("app.json", native_app.ASSET):
+            shutil.copy(Path(ready) / name, out / name)
+        r = _run("ditto", "-x", "-k", out / native_app.ASSET, out)
+    else:
+        r = _run("bash", APP_SRC / "build-app.sh", out)
     assert r.returncode == 0, r.stdout + r.stderr
     print(f"\n{(out / 'app.json').read_text()}")
     return out
@@ -481,6 +502,117 @@ def test_it_stops_when_the_app_was_replaced_as_it_started(built, queue, helper_f
             proc.wait(10)
     assert "was replaced" in (tmp_path / "log").read_text()
     assert not (helper_folder / "running.json").exists()
+
+
+# ── one app in the place of another, under a launch agent ────────────
+
+@pytest.fixture
+def mac(tmp_path, queue, helper_folder, monkeypatch):
+    """scripts/native_app.py on this Mac, with a release tree of its own."""
+    tree, where = tmp_path / "tree", Path("deploy") / "macos" / "tacitus-native"
+    (tree / where).mkdir(parents=True)
+    template = f"{native_app.LABEL}.plist.in"
+    agent = plistlib.loads((ROOT / where / template).read_bytes())
+    domain = f"gui/{os.getuid()}"
+    if _run("launchctl", "print", domain).returncode != 0:
+        domain, agent["LimitLoadToSessionType"] = f"user/{os.getuid()}", "Background"
+    print(f"\n{domain}")
+    (tree / where / template).write_bytes(plistlib.dumps(agent))
+    made = [d for d in (Path.home() / "Applications", Path.home() / "Library" / "LaunchAgents") if not d.exists()]
+    it = native_app.Mac(tree=tree, home=Path.home(), queue=queue, domain=domain)
+    try:
+        yield it
+    finally:
+        log = HELPER / "helper.log"
+        print(log.read_text() if log.exists() else "no log")
+        it.remove()
+        for d in made:
+            if d.exists():
+                d.rmdir()
+
+
+def _release(mac, folder, app):
+    """A record in the release's tree for the app at a path, and its zip."""
+    folder.mkdir()
+    packed, source = folder / native_app.ASSET, secrets.token_hex(20)
+    assert _run("ditto", "-c", "-k", "--keepParent", app, packed).returncode == 0
+    record = {"release": native_app.release_name(source), "source": source, "size": packed.stat().st_size,
+              "sha256": hashlib.sha256(packed.read_bytes()).hexdigest(), "cdhash": native_app.code_hashes(app)}
+    (mac.tree / native_app.RECORD_PATH).write_text(json.dumps(record))
+    return packed, record["cdhash"]
+
+
+def _another(app, folder):
+    """The same app to a reader and another one to macOS."""
+    folder.mkdir()
+    new = folder / "Tacitus.app"
+    assert _run("ditto", app, new).returncode == 0
+    r = _run("codesign", "--force", "--sign", "-", "--preserve-metadata=entitlements,flags,runtime",
+             "--identifier", "org.ea-system.another", new)
+    assert r.returncode == 0, r.stderr
+    return new
+
+
+def _runs(mac, cdhash, wait=30):
+    deadline = time.time() + wait
+    while True:
+        now = mac.running()
+        if now and now["alive"] and now["code_hash"] in cdhash.values():
+            return now
+        assert time.time() < deadline, now
+        time.sleep(0.5)
+
+
+def test_an_update_starts_the_new_app_and_a_dead_one_gives_way(built, mac, tmp_path, monkeypatch):
+    files = {}
+
+    def fetch(release, dest, *, name=native_app.ASSET, limit=0):
+        shutil.copy(files["zip"], dest)
+    monkeypatch.setattr(native_app, "fetch", fetch)
+
+    files["zip"], first = _release(mac, tmp_path / "r1", built / "Tacitus.app")
+    assert first == json.loads((built / "app.json").read_text())["code_hashes"]
+    print(mac.bring_up(asked=True))
+    pid = _runs(mac, first)["pid"]
+    helper = na.NativeHelper(na.QueueTransport(mac.queue, timeout=30))
+    assert helper.call("status")["protocol"] == na.PROTOCOL_VERSION
+    assert mac.bring_up(asked=False) == "" and _runs(mac, first)["pid"] == pid
+
+    files["zip"], second = _release(mac, tmp_path / "r2", _another(built / "Tacitus.app", tmp_path / "a2"))
+    assert second != first
+    t0 = time.time()
+    print(mac.bring_up(asked=False), f"({time.time() - t0:.1f} s)")
+    assert _runs(mac, second)["pid"] != pid and native_app.code_hashes(mac.app) == second
+    assert helper.call("status")["protocol"] == na.PROTOCOL_VERSION
+    assert not mac.other.exists()
+
+    dead = _another(built / "Tacitus.app", tmp_path / "a3")
+    code = tmp_path / "dead.c"
+    code.write_text("int main(void) { return 78; }\n")
+    r = _run("cc", "-arch", "arm64", "-arch", "x86_64", "-o", dead / "Contents" / "MacOS" / "Tacitus", code)
+    assert r.returncode == 0, r.stderr
+    assert _run("codesign", "--force", "--sign", "-", dead).returncode == 0
+    files["zip"], _ = _release(mac, tmp_path / "r3", dead)
+    monkeypatch.setattr(native_app, "START_WAIT_S", 25)
+    with pytest.raises(native_app.AppError, match="did not start.*; the old app is back") as e:
+        mac.bring_up(asked=False)
+    print(e.value)
+    assert native_app.code_hashes(mac.app) == second
+    _runs(mac, second)
+    assert helper.call("status")["protocol"] == na.PROTOCOL_VERSION
+    assert mac.bring_up(asked=False) == ""
+
+
+def test_the_app_this_tree_names_is_on_github_and_answers(mac):
+    record = native_app.read_record(ROOT)
+    if record is None:
+        pytest.skip("this tree has no helper.json")
+    shutil.copy(ROOT / native_app.RECORD_PATH, mac.tree / native_app.RECORD_PATH)
+    print(mac.bring_up(asked=True))
+    assert native_app.code_hashes(mac.app) == record["cdhash"]
+    _runs(mac, record["cdhash"])
+    helper = na.NativeHelper(na.QueueTransport(mac.queue, timeout=30))
+    assert helper.call("status")["protocol"] == na.PROTOCOL_VERSION
 
 
 if __name__ == "__main__":

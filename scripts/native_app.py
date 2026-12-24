@@ -378,7 +378,8 @@ class Mac:
                 lines = fh.read().decode("utf-8", "replace").strip().splitlines()
         except OSError:
             return ""
-        return lines[-1][:200] if lines else ""
+        # Another line is the app's before it, on its way out.
+        return lines[-1][:300] if lines and "not started" in lines[-1] else ""
 
     # one app in the place of another
 
@@ -496,8 +497,8 @@ class Mac:
     def _line(self, came: str) -> str:
         if came == "back":
             raise AppError(self.state()["error"]["why"])
-        return {"running": "The new Tacitus app runs. macOS can ask for its permissions again: open Mail, then "
-                           "run python3 preprocessor/native_accounts.py request-access",
+        return {"running": "The new Tacitus app runs. macOS asks for the permissions it has not given to "
+                           "this one: open Mail, then run python3 preprocessor/native_accounts.py request-access",
                 "waiting": "The new Tacitus app is in place. It starts at the next login."}.get(came, "")
 
     def status(self) -> dict:

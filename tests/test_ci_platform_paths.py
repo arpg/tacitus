@@ -27,6 +27,7 @@ def _pattern():
     "preprocessor/graph_gate.py", "preprocessor/native_accounts.py", "preprocessor/owner_trust.py",
     "docs/dev/vm-install-check-macos-26.md", "tests/install/smoke.sh",
     "tests/test_native_helper_live.py", "tests/native_helper_probe.swift",
+    "scripts/native_app.py", "scripts/dev/mac_helper_record.py", "deploy/macos/tacitus-native/helper.json",
 ])
 def test_a_platform_path_is_matched(path):
     assert _pattern().search(path), path

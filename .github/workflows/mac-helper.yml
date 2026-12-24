@@ -1,0 +1,158 @@
+# Tacitus.app, the ready-built helper for the Mac's own mail, calendars and
+# contacts (docs/macos-native-accounts.md, "The helper", "The build on
+# GitHub"). It runs when the app's source changes on main and makes one
+# prerelease, mac-helper-<source>, with the app and its record. Nothing
+# installs it from there by itself: a Mac takes the app that
+# deploy/macos/tacitus-native/helper.json of a signed release names, and that
+# file changes in a pull request (scripts/dev/mac_helper_record.py fetch).
+#
+# A source is built once. macOS ties the owner's permissions to the exact app,
+# so a second build of the same source would ask for all of them again. When
+# the release or the record of a source is there, this workflow does nothing.
+#
+# The app has an ad hoc signature: no secret is in this file. `build` installs
+# nothing, so only Apple's compiler and this repository touch the bytes; `try`
+# runs the tests on them; `publish` checks out no code and runs none of ours.
+# The build passes the record on as its output, not as a file, so a later job
+# cannot exchange the app for another one.
+name: Mac helper
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - deploy/macos/tacitus-native/app/**
+      - .github/workflows/mac-helper.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mac-helper
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.due.outputs.build }}
+      release: ${{ steps.due.outputs.release }}
+      record: ${{ steps.app.outputs.record }}
+      artifact: ${{ steps.keep.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Is a build of this source missing
+        id: due
+        run: |
+          set -euo pipefail
+          python3 scripts/dev/mac_helper_record.py due | tee -a "$GITHUB_OUTPUT"
+
+      - name: Build the app and its record
+        id: app
+        if: steps.due.outputs.build == 'true'
+        env:
+          SOURCE: ${{ steps.due.outputs.source }}
+        run: |
+          set -euo pipefail
+          bash deploy/macos/tacitus-native/app/build-app.sh "$RUNNER_TEMP/app"
+          python3 scripts/dev/mac_helper_record.py make "$RUNNER_TEMP/app/app.json" "$SOURCE" > "$RUNNER_TEMP/helper.json"
+          echo "record=$(tr -d '\n' < "$RUNNER_TEMP/helper.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the app for the next jobs
+        id: keep
+        if: steps.due.outputs.build == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mac-helper
+          path: |
+            ${{ runner.temp }}/app/Tacitus.app.zip
+            ${{ runner.temp }}/app/app.json
+          if-no-files-found: error
+          retention-days: 7
+
+  try:
+    needs: build
+    if: needs.build.outputs.build == 'true'
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/app
+          merge-multiple: true
+
+      - run: python3 -m pip install -r requirements.txt pytest
+
+      - name: Run the app that is to be released
+        env:
+          TACITUS_HELPER_BUILT: ${{ runner.temp }}/app
+        run: python3 -m pytest --noconftest tests/test_native_helper_live.py -v -s -rs
+
+  publish:
+    needs: [build, try]
+    if: needs.build.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # the release and its tag
+      id-token: write        # the attestation's identity
+      attestations: write
+    env:
+      RELEASE: ${{ needs.build.outputs.release }}
+      RECORD: ${{ needs.build.outputs.record }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: app
+          merge-multiple: true
+
+      - name: The app is the one the build recorded, and its release is not there
+        id: ready
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$RECORD" | jq --indent 1 . > app/helper.json
+          echo "$(jq -r .sha256 app/helper.json)  app/Tacitus.app.zip" | sha256sum --check --strict
+          rc=0
+          git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/$RELEASE" || rc=$?
+          if [ "$rc" = 0 ]; then echo "::notice::$RELEASE is there already"; exit 0; fi
+          if [ "$rc" != 2 ]; then echo "::error::GitHub did not say whether $RELEASE is there"; exit 1; fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Attest where the app was built
+        if: steps.ready.outputs.publish == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: app/Tacitus.app.zip
+
+      - name: Make the release
+        if: steps.ready.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          {
+            echo "The Mac helper, Tacitus.app, built from \`deploy/macos/tacitus-native/app\` at $GITHUB_SHA."
+            echo "A Mac takes it when a release of Tacitus names it. There is no need to download it by hand."
+          } > notes.md
+          gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Mac helper ${RELEASE#mac-helper-}" --notes-file notes.md --prerelease --latest=false \
+            app/Tacitus.app.zip app/helper.json
+          {
+            echo "Next: a pull request with this as \`deploy/macos/tacitus-native/helper.json\`"
+            echo "(\`python3 scripts/dev/mac_helper_record.py fetch $RELEASE\` writes it)."
+            echo '```json'
+            cat app/helper.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
