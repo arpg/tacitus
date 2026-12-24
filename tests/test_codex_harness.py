@@ -432,6 +432,8 @@ def test_on_a_mac_a_turn_starts_the_residents_own_codex_by_its_path(monkeypatch)
     assert codex_cli.resident_program() == "codex"
     monkeypatch.setattr(codex_cli.sys, "platform", "darwin")
     assert codex_cli.resident_program() == "/Users/made-up/.local/bin/codex"
+    monkeypatch.setattr(codex_cli, "CODEX_BIN", "/made/up/codex")
+    assert codex_cli.resident_program() == "/made/up/codex"
 
 
 # ── grades, verdicts, the gate ───────────────────────────────────────

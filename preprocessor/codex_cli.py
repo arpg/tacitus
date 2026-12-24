@@ -50,11 +50,12 @@ def resident_program() -> str:
     """The codex a run behind a prefix (as the resident) starts: `codex` on
     the PATH the prefix sets. On a Mac that PATH also holds Homebrew's
     folders, where the owner's Codex can be, so there it is the resident's
-    own copy by its path: the one deploy/enable-codex.sh checked."""
-    if sys.platform != "darwin" or CODEX_BIN != "codex":
+    own copy by its path: the one deploy/enable-codex.sh checked. An
+    EA_CODEX_BIN that is a path is used as it is."""
+    if sys.platform != "darwin" or "/" in CODEX_BIN:
         return CODEX_BIN
     import owner_trust
-    return str(owner_trust.resident_home() / ".local" / "bin" / "codex")
+    return str(owner_trust.resident_home() / ".local" / "bin" / CODEX_BIN)
 
 
 def version() -> str:
