@@ -461,8 +461,9 @@ def test_an_open_settings_page_is_drawn_again_after_a_move_between_connections(b
             c.close()
 
 
-# Made-up answers for the Home, Models and Closed pages: each read is counted, and waits while `__hold` is set.
-SETTINGS_READS = """() => { window.__reads = 0; window.__hold = false; const real = call;
+# Made-up answers for the Home, Models and Closed pages: each read is counted, and waits while `__hold` is set;
+# `__drawn` counts the answers the page has had time to draw.
+SETTINGS_READS = """() => { window.__reads = 0; window.__drawn = 0; window.__hold = false; const real = call;
   const answers = {
     '/settings/home': () => ({}),
     '/settings/sky': () => ({ place: { name: 'Saved place', lat: 1, lon: 2 }, matched: `Read ${__reads}` }),
@@ -475,6 +476,7 @@ SETTINGS_READS = """() => { window.__reads = 0; window.__hold = false; const rea
     if (p !== '/settings/home') __reads += 1;
     const d = answers[p]();
     while (__hold) await new Promise((ok) => setTimeout(ok, 20));
+    if (p !== '/settings/home') setTimeout(() => { __drawn += 1; }, 100);
     return d;
   }; }"""
 
@@ -533,14 +535,14 @@ def test_an_unsaved_model_choice_stays_when_the_connection_moves(away_settings, 
     else:
         preset.click()
     move()
-    page.wait_for_timeout(200)  # the answer is in: it draws nothing
-    assert page.evaluate("$('settings-advanced').open") is True
+    wait_for(lambda: page.evaluate("__drawn"), equals=2)
+    wait_for(lambda: page.evaluate("$('settings-advanced').open"), equals=True)
     if pick == "row":
         expect(row).to_be_checked()
         expect(row).to_be_focused()
     else:
         expect(preset).to_have_attribute("aria-pressed", "true")
-        assert page.evaluate("presetPick") == "p1"
+        wait_for(lambda: page.evaluate("presetPick"), equals="p1")
 
 
 def test_a_models_page_with_nothing_unsaved_follows_the_move_and_keeps_the_place(away_settings):
@@ -557,9 +559,8 @@ def test_a_models_page_with_nothing_unsaved_follows_the_move_and_keeps_the_place
     page.evaluate("$('settings').scrollTop = 500")
     page.evaluate("__hold = false")
     expect(page.locator("#settings-local")).to_have_text("Read 2")
-    page.wait_for_timeout(100)
-    assert page.evaluate("$('settings').scrollTop") == 500
-    assert page.evaluate("$('settings-advanced').open") is True
+    wait_for(lambda: page.evaluate("__drawn"), equals=2)
+    wait_for(lambda: page.evaluate("[$('settings').scrollTop, $('settings-advanced').open]"), equals=[500, True])
     expect(page.locator("input[name='route-t1'][value='local']")).to_be_focused()
 
 
@@ -572,6 +573,6 @@ def test_a_change_made_while_the_page_is_read_again_wins_over_the_answer(away_se
     move()
     page.fill("#sky-name", "Typed place")
     page.evaluate("() => { document.activeElement.blur(); __hold = false; }")
-    page.wait_for_timeout(200)
+    wait_for(lambda: page.evaluate("__drawn"), equals=2)
     expect(page.locator("#sky-name")).to_have_value("Typed place")
     expect(page.locator("#sky-matched")).to_have_text("Read 1")
