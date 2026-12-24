@@ -401,19 +401,16 @@ as that account. Check, as ea-bot:
 
 ## 7b. Advanced: a model of their own (skipped by default)
 
-**Why:** an owner who runs a model of their own can have it write the
-bodies. Skip this section: do not offer it or ask about it. Run it only
-when the user brings it up themselves (a model they run or host). Then
-ask for its https endpoint, the model name and the API key, then:
-the `REMOTE_LLM_API_KEY=` line into `~/.ea-private/secrets.env`,
+**Why:** an owner who runs a model of their own can have it write the bodies. Skip this section:
+do not offer it. Run it only when the user brings up a model they run or host. Ask for its https
+endpoint, the model name and the API key: the `REMOTE_LLM_API_KEY=` line into `~/.ea-private/secrets.env`,
 `python3 preprocessor/remote_llm.py init --endpoint <https URL> --model <name> --drafting remote`,
-then `python3 preprocessor/remote_llm.py ping`. The endpoint must be
-https. On a new install a chat message they type then reads any mail in full,
-and scheduled runs do too while the mail gate is off: say so. If a mailbox holds
-regulated data, `set chat_reads off` alone does not protect it: go through
-docs/remote-llm.md "A mailbox with regulated data" (`set mail enforce`, `set chat_reads
-off`, the keep list, the backfill of older mail) with them before it is connected. Else do not offer the file's
-other switches (docs/SETUP.md "Remote writer", `docs/llm-lanes.md`).
+then `python3 preprocessor/remote_llm.py ping`. Say that on a new install a chat message they type
+then reads any mail in full, and scheduled runs do too while the mail gate is off. For a mailbox with
+regulated data, go through docs/remote-llm.md "A mailbox with regulated data" with them before it is
+connected, in its order: `set mail enforce`, `set chat_reads off`, the keep list, no Gmail connector on
+the Claude account. The backfill of older Outlook mail comes after that. Else do not offer the
+file's other switches (docs/SETUP.md "Remote writer", `docs/llm-lanes.md`).
 
 ## 8. Acceptance
 
