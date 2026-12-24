@@ -70,10 +70,11 @@ ea-bot has no route to any of these.
   path, staged and delivered like `download-attachment`'s; the child writes it only outside sealed
   mail. The verb waits on a model, so the mediator runs it on a thread of its own (`ASYNC_VERBS`).
   On a message kept from hosted models (any keep level below full, or applicant mail at every level;
-  `privacy_rules.py`), it is refused before it runs for every lane, a chat turn included, as its
-  `download-attachment` twin is. `ask`: one question about a message or a thread, answered
-  owner-side by the local model from the full text (forwarded parts included); the lane gets the
-  answer alone, in the thread's keep-level terms (`mail_ask.py`, docs/remote-llm.md). It runs on its
+  `privacy_rules.py`), it is refused before it runs for every lane, as its `download-attachment`
+  twin is, except in a chat turn the owner typed with `chat_reads` at `full`. `ask`: one question
+  about a message or a thread, answered owner-side by the local model from the full text (forwarded
+  parts included); the lane gets the answer alone, in the thread's keep-level terms (`mail_ask.py`,
+  docs/remote-llm.md). It runs on its
   own thread (`ASYNC_VERBS`), and a cron lane's question about a kept thread is refused before it
   runs. `read-attachment` is not in this set, so the mediator never parses a document. It runs in
   the resident's own process (`mail_actions.LOCAL_VERBS`) and makes the provider's mediated reads:

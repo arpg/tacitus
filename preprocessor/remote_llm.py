@@ -1594,7 +1594,8 @@ class ConfigUnreadable(RemoteLLMError):
     """The config file is there and does not read as one JSON object."""
 
 
-REPAIR = "Correct the file, or move it away and run init again, which starts a new one"
+REPAIR = ("Correct the file, or move it away and run init again. The new file starts with the mail gate off, "
+          "chat reads full and an empty keep list, so copy your settings back from the old file")
 
 
 def edit_config(change, *, create: bool = False) -> bool:

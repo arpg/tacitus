@@ -368,8 +368,9 @@ plugin runs as the owner (`"user": "owner"`).
 can close a ledger row. These correspond to
 `CONFIRMATION_SENDER_SUBSTRINGS` in `closure_scrubber.py`.
 `closure_exclude_senders` never count, even when a core substring matches.
-`keep_from_frontier_domains` join the keep list (`remote_llm.py`). No
-hosted model reads mail from these domains. A manifest that names them
+`keep_from_frontier_domains` join the keep list (`remote_llm.py`). With
+the mail gate on, no hosted model reads mail from these domains, except in
+a chat turn the user types, unless `chat_reads` is `off`. A manifest that names them
 `keep_from_anthropic_domains`, the old name, is read the same way.
 `letter_request_senders` and `letter_confirm_senders` name a recommendation
 or reference service. Mail from such a service asks for a letter about a

@@ -370,7 +370,8 @@ Three rules in code sit under every value. No file lowers them.
    the admissions rule, which is on unless it says `"admissions": false`), `hosted`
    on any of the three reads `auto`, and a save of `hosted` is refused. The mail gate
    and the mediator's kept checks then keep that mail from every other task, as
-   before the table. An install with no local model keeps the admissions rule on too,
+   before the table, except a chat turn the owner types, unless `chat_reads` is
+   `off`. An install with no local model keeps the admissions rule on too,
    so its Settings screen offers `local` and `auto` for these three. `auto` runs them
    on Claude there, as before. The line under these rows names admissions mail only
    while the admissions switch (`admissions_filter.enabled`) is on. Elsewhere it says

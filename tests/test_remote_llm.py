@@ -384,7 +384,11 @@ def test_init_refuses_a_file_it_cannot_read_and_leaves_it(priv, capsys):
             rl.init_config(*INIT)
         assert f.read_text() == body
     assert rl.main(["init", "--endpoint", INIT[0], "--model", INIT[1]]) == 2
-    assert "nothing was changed" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "nothing was changed" in err
+    # The advice to start a new file says what that file loses.
+    for words in ("mail gate off", "chat reads full", "empty keep list", "copy your settings back"):
+        assert words in err, words
     # A file with no read right, and a link that leads nowhere: there, not fresh.
     f.write_text(json.dumps({"endpoint": INIT[0], "model": "old", "chat_reads": "off"}))
     if os.geteuid() != 0:

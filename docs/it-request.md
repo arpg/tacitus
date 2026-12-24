@@ -58,7 +58,8 @@ out turns that feature off; nothing else breaks.
 - **The language model.** For this installation, the EA uses OpenAI
   Codex through my CU ChatGPT Edu subscription to understand mail and
   draft replies. An optional self-hosted model can process raw mail
-  locally and pass a summary to Codex. I can use the keep list to exclude
+  locally and pass a summary to Codex. With the mail gate on and the
+  `chat_reads` setting off, I can use the keep list to exclude the text of
   messages from selected domains and senders from hosted model processing.
 - **The chat interface.** I talk to the EA in a web chat that the EA's
   own service serves from the same machine over my private network

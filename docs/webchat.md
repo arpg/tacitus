@@ -2413,7 +2413,8 @@ buttons that need no model.
   headers) and its ledger id, and its turn's prompt names it by that line
   and its ids, never by its row's words or the owner's earlier word on
   the thread; the turn reads the mail through `mail_actions.py`, which
-  gives the level's record (`remote_record`), never the text. Its
+  gives the level's record (`remote_record`), never the text, or the full
+  text when `chat_reads` is `full`. Its
   conversation never opens in a room, and its quick answers are Yes and
   No alone (a question's own picks are words from its mail).
 - **The result, where he pressed.** The bot keeps each note's turn

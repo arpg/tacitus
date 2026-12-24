@@ -151,7 +151,8 @@ machine besides the calls to your mail and calendar provider:
   a model you host and the mail gate on ([docs/llm-lanes.md](docs/llm-lanes.md)),
   that model reads the mail first, the hosted model works from its
   summaries, and a keep list holds the senders you name away from the
-  hosted model.
+  hosted model, except in a chat message you type, unless `chat_reads`
+  is `off`.
 - **Notifications.** Each one is encrypted to your browser and goes
   through your browser's push service (Google, Apple, Mozilla or
   Microsoft), which cannot read it. A card's notification shows only the

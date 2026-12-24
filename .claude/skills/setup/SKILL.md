@@ -412,7 +412,7 @@ https. On a new install a chat message they type then reads any mail in full,
 and scheduled runs do too while the mail gate is off: say so. If a mailbox holds
 regulated data, `set chat_reads off` alone does not protect it: go through
 docs/remote-llm.md "A mailbox with regulated data" (`set mail enforce`, `set chat_reads
-off`, the keep list) with them before it is connected. Else do not offer the file's
+off`, the keep list, the backfill of older mail) with them before it is connected. Else do not offer the file's
 other switches (docs/SETUP.md "Remote writer", `docs/llm-lanes.md`).
 
 ## 8. Acceptance
