@@ -1440,7 +1440,9 @@ file in a folder of its own under `~/.ea/state/attachment-reads/` and
 removes the folder when the read ends (`attachment_reads.py`). The keep
 gate meets those reads as it met the verbs before: the files of kept mail
 are refused at the download, for every lane, unless the owner's own chat
-turn reads in full. An image decoder also runs as the resident. The resize
+turn reads in full. That is decided from the message and its thread in the
+mailbox, on Outlook and on Gmail, and an error while deciding refuses the
+read. An image decoder also runs as the resident. The resize
 or conversion the local image model needs (`describe-attachment`) and the
 shrink of a photo a Gmail draft attaches run in a child as ea-bot
 (`mail_images.as_resident`, `sudo -n -u ea-bot env -i ... python3 -I`, from
@@ -1550,8 +1552,8 @@ neither of these without root, and the child reports this. The child runs
 as the assistant account, through the sudo rule the install already has
 (`sudo -n -u ea-bot env -i ...`, checked first in list mode). It runs for
 a file the keep gate would hand that account anyway. This applies when the
-gate is off, or when the message's keep decision keeps no file
-(`mail_privacy.files_reach_resident`). Files from kept mail never go to
+gate is off, or when the keep decision of the message and its thread keeps
+no file (`mail_privacy.message_files_reach_resident`). Files from kept mail never go to
 the assistant account. For those files, the child runs as the owner, or
 where no such rule exists. The owner takes the child's stdout as mail
 content. This is untrusted text, converted to UTF-8 with replacement, with

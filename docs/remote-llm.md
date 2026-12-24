@@ -875,6 +875,22 @@ thread when a lane acts on it or the user asks in a room or thread.
   thread, the DM, on Claude or Codex), gets a kept message as its level's
   view and is refused the files of a kept message. An error while
   checking a cron lane's read refuses it.
+- **The files of an Outlook message.** Before a file is handed over
+  (`download-attachment`, `scan-attachments`, `read-attachment`,
+  `describe-attachment`, and the letter lane's own fetch), the mediator
+  reads the message and its thread from the mailbox and decides from
+  them (`mail_privacy.file_decision`): every address on each message, the
+  text, the people a quoted or forwarded text names, and any record of
+  the thread. The strictest message decides for the whole thread. An error, a message
+  that names no sender or a thread that cannot be read whole refuses the
+  file in every lane. The check is one Graph request for the thread, or
+  two when the mediator does not know the thread yet, and one more for a
+  thread over 100 messages; it has 20 seconds, runs under the Graph gate,
+  and serves the thread's next files for one minute. A download by a
+  file's id lists nothing first, so with a known thread it makes the same
+  number of requests as before the check. A cron lane's list of a
+  message's files passes the same check. A turn the user typed with
+  `chat_reads` at `full` gets the files with no check.
 - **Gmail reads.** A Gmail read through the mediator (`gmail_client.py`
   `search`, `get-message`, `get-thread`, `get-draft`, `list-attachments`
   and `download-attachment`, `mail_actions.py --provider gmail`, and
@@ -995,6 +1011,6 @@ pass the mail mediator, so a hosted lane reads a kept Gmail message in
 full through them; the grants are in `run-agent.sh` and
 `preprocessor/chatbot/turn_prompt.py`),
 attachments (`scan-attachments` and `download-attachment` still
-return text and files in every mode), and the live agent for scheduling
+return the text and files of normal mail in every mode), and the live agent for scheduling
 turns inside the EA channel, the DM and the project rooms, which stay on
 Claude because those sessions hold the rest of the conversation.
