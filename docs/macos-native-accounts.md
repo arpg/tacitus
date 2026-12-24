@@ -7,14 +7,21 @@
   backend" below is the plan for the product; "First tests on a Mac" is
   the order to try the helper in. The helper is Tacitus.app, which only
   reads and runs in its own sandbox; CI builds it and runs it on a Mac
-  with no account ("The helper").
+  with no account ("The helper"). GitHub builds the app that a Mac gets,
+  and `scripts/native_app.py` puts it there and keeps it current ("The
+  build on GitHub", "The app on a Mac"). No step of the setup asks for it
+  yet.
 - **Asked for by:** a Mac user who wants Tacitus to use the accounts the
   Mac already has, the way Mail and Calendar do, instead of an Azure app
   registration and a Google Cloud OAuth project.
 - **Code:** `preprocessor/native_accounts.py` (the protocol, the clients,
   the scope, the doctor rows), `preprocessor/availability.py` (other
   people's free/busy), `deploy/macos/tacitus-native/` (the helper app and
-  its launch agent), `tests/test_native_accounts.py`,
+  its launch agent), `scripts/native_app.py` (the app on a Mac),
+  `.github/workflows/mac-helper.yml` and
+  `scripts/dev/mac_helper_record.py` (the build and its record),
+  `tests/test_native_accounts.py`, `tests/test_native_app.py`,
+  `tests/test_mac_helper_release.py`,
   `tests/test_native_helper_app.py`, `tests/test_native_helper_live.py`,
   `tests/test_availability.py`.
 - **Companion:** [model-routing.md](model-routing.md), the per-task local
@@ -462,9 +469,10 @@ keep floors.
 
 ## Owner steps
 
-1. Nothing for the helper: the installer is to fetch the ready-built app
-   (issue #990; not built yet). A developer makes one by hand ("First
-   tests on a Mac", step 1).
+1. `python3 /opt/ea-system/scripts/native_app.py install`: the ready-built
+   app, checked and started ("The app on a Mac"). It needs no compiler.
+   In a release with no record of the app it says so and does nothing. A
+   developer can make an app by hand ("First tests on a Mac", step 1).
 2. Copy the example scope file to `~/.ea-private/native-accounts.json`
    and fill it from `native_accounts.py accounts` and `calendars`.
 3. `python3 preprocessor/native_accounts.py request-access`: three
@@ -877,12 +885,127 @@ person knows.
   it is another, it stops and the launch agent starts the new one. At
   start it compares the code hash the kernel runs with the one on disk, so
   a swap during the start stops it too.
-- **Not built yet:** the release job that builds it when that folder
-  changes, and the step of the installer and the updater that fetches it
-  and checks it against the signed release (issue #990).
+- **Who builds it and who brings it** are the next two sections.
 - **If the test at a Mac's screen fails** (a Gatekeeper warning, a prompt
   with another name, a permission lost over an update that left the app
   alone), Apple signing is looked at again.
+
+### The build on GitHub
+
+`.github/workflows/mac-helper.yml` builds the app when its source changes
+on `main`. It is not a job of `release.yml`: a release is made several
+times a day, and the app must stay the same bytes until its source
+changes.
+
+```mermaid
+flowchart TB
+    merge["A pull request that changes app/ is merged"] --> due{"Is there a build<br/>of this source?"}
+    due -->|yes| stop["Nothing to do"]
+    due -->|no| build["build: a macOS runner makes the app and its record"]
+    build --> try["try: another macOS runner starts that very app<br/>and runs the live tests on it"]
+    try --> publish["publish: attest the app,<br/>make the prerelease mac-helper-&lt;source&gt;"]
+    publish --> pr["A developer's pull request with the new helper.json"]
+    pr --> check{"CI: built by this workflow<br/>from a commit of main?"}
+    check -->|no| red["The pull request stays red"]
+    check -->|yes| signed["Merged; the next signed release names the new app"]
+    signed --> mac["Each Mac that has the app takes it<br/>within about an hour"]
+```
+
+*Figure 2. From a change of the app's source to the app on a Mac. The two
+merges are the two moments a person decides.*
+
+**One source, one build.** The name of a source is git's id of the folder
+`deploy/macos/tacitus-native/app/`, and its release is `mac-helper-` with
+the first 12 digits. The same source built by a newer compiler is another
+app to macOS, and every Mac would ask for its permissions again. So the
+workflow stops when the release or the record of a source is there. A
+release whose app is lost gets the same bytes back from a Mac or from the
+workflow's artifact (kept 7 days). It is not built again; if the bytes are
+gone everywhere, change the source.
+
+**The record** is `deploy/macos/tacitus-native/helper.json`, five fields
+and no others:
+
+```
+{
+ "release": "mac-helper-<first 12 digits of source>",
+ "sha256": "<of Tacitus.app.zip>",
+ "size": <bytes>,
+ "cdhash": {"arm64": "<40 digits>", "x86_64": "<40 digits>"},
+ "source": "<git's id of app/>"
+}
+```
+
+A Mac trusts the app because of this file, not because of the GitHub
+release: the file is in the tree of a signed release, so the app is
+checked against the same signature as the code ([updates.md](updates.md),
+"Supply chain"). Someone who can write to the repository's releases can
+make a download fail and cannot change what is installed.
+
+**Steps for a new app** (a developer, then the owner):
+
+1. Merge the change of `app/`. The workflow makes the prerelease; its
+   summary shows the record.
+2. On a branch: `python3 scripts/dev/mac_helper_record.py fetch
+   mac-helper-<source>`. It downloads the app, compares it with the record
+   in the release and writes `helper.json`. Open a pull request with that
+   one file.
+3. CI's `mac-helper-record` job downloads the app again and asks GitHub's
+   attestation which workflow built it, from which commit. It fails unless
+   the answer is this workflow, a GitHub runner, and a commit of `main`
+   whose `app/` is the recorded source. The macOS job starts that app and
+   exchanges it for another under a launch agent.
+4. The owner merges it. **This merge is the one that can cost every Mac
+   its permissions**, so a change of the app waits until it is worth that.
+   Between the two merges `app/` is newer than the app that Macs run; that
+   is allowed.
+
+**What the workflow does not trust.** It has no secret. The job that
+builds installs no package. The record goes from the build to the release
+as a job output, so the job that runs the tests cannot change it, and the
+job that can write a release checks out no code of this repository and
+compares the app with the record first. The runner's compiler and GitHub
+itself are trusted.
+
+### The app on a Mac
+
+`scripts/native_app.py` runs as the owner, never with `sudo`, and needs
+only what macOS brings (`curl`, `ditto`, `codesign`, `launchctl`).
+
+| Command | What it does |
+|---|---|
+| `install` | fetches the recorded app, checks it, puts it in `~/Applications`, writes the launch agent and starts it. Run again, it repairs what is missing |
+| `ensure` | what the hourly updater runs ([updates.md](updates.md), "The Mac app"): the same for a Mac that has the launch agent; nothing on any other |
+| `status [--json]` | the recorded, the installed and the running app, and the last error |
+| `remove` | stops the app and takes it and its launch agent away |
+
+**The owner asked for it** when the launch agent's file is there. No other
+setting says so, and an update never puts the app on a Mac that has none.
+
+**The check.** The size and the sha256 of the download, before it is
+unpacked; then macOS's own check that the unpacked app is whole, with one
+of the two recorded code hashes, for both processors.
+
+**The exchange.** The new app lies in
+`~/Library/Application Support/Tacitus/app/` (mode 0700) and changes places
+with the old one in one step (`renamex_np`, `RENAME_SWAP`), so there is a
+whole app at the path at every moment. The running app sees that it is
+another one, finishes its request and stops; the launch agent starts the
+new one. The script waits up to 90 seconds for the new app to run and to
+stay. Then the old one is deleted.
+
+| What goes wrong | What the Mac has after it |
+|---|---|
+| The download fails, or is not the recorded app | The old app, still running. The hourly run tries again after 1, 2, 4, 8, 16, then 24 hours; `install` tries at once |
+| The new app does not start, or does not stay | The old app is put back and runs. The hourly run does not try that app again; the next record or `install` does |
+| Power loss, or the script is stopped | One whole app, the old or the new. The next run finishes the exchange |
+| Nobody is logged in at the screen | The new app is in place and starts at the next login; the next run looks whether it did |
+| The record names an older app (a rollback) | That older app, by the same way |
+| GitHub has no build of the new source | Nothing changes: a release names the app it has a record for |
+| macOS drops the permissions | The app runs, and the doctor's row for the permission says what to do |
+
+The doctor's row is `the Tacitus app`. It fails when the app was asked for
+and does not run, and warns when another app runs than the release names.
 
 ### The gaps, and what the app says
 
@@ -1008,7 +1131,7 @@ Mac" is what only a person at a Mac with real accounts can prove.
 |---|---|---|---|
 | 0 | The probe (built; [dev/mac-accounts-probe.md](dev/mac-accounts-probe.md)) | masking and the report against a made-up Mac; the hand-over to Terminal with stand-ins; on the test Mac: the empty case, the SSH case, the start time | a contributor's report with an Exchange account: account type, mailbox names, bulk-read times, Message-ID form, threading headers, the prompt texts |
 | 1 | RFC ids on rows, the resolver, `thread_keys.py check` and `shadow` | lodge fills the columns on Graph and Gmail fixtures; the grep test that no join reads them; a duplicate Message-ID resolves to `ambiguous`, and a stranger's message that names a row's root is no evidence on the fallback join | the owner runs `check` and `shadow` on the Outlook mailbox (read-only; counts) |
-| 2 | The helper as a product part: an app that only reads, its own sandbox, the queue checks (built); the release job, the install and the update of it (issue #990) | CI's macOS job builds it, runs `version` and `status`, and checks that the profile refuses a write outside the queue and its own folder, any network, any program but `osascript`; that it does not start unconfined; that a verb that changes something, a link and a file with a second name are refused | no Gatekeeper warning; the prompts name Tacitus; a changed app asks again and the same app does not (First tests, items 1 to 4) |
+| 2 | The helper as a product part: an app that only reads, its own sandbox, the queue checks (built); the build on GitHub, the install and the update of it (built; the first record is still to come, issue #990) | CI's macOS job builds it, runs `version` and `status`, and checks that the profile refuses a write outside the queue and its own folder, any network, any program but `osascript`; that it does not start unconfined; that a verb that changes something, a link and a file with a second name are refused; an app exchanged for another under a launch agent, and a dead one exchanged back; the recorded app fetched, checked and started | no Gatekeeper warning; the prompts name Tacitus; a changed app asks again and the same app does not (First tests, items 1 to 4) |
 | 3 | Calendar read through the seam: `macos` in `accounts.WIRED` for calendars | `CALENDAR_CONTRACT` against the fake; the solver skips non-blocking calendars; doctor rows | Exchange, Google and iCloud calendars, recurring and all-day events (items 5 and 6). The first thing a Mac user sees work. |
 | 4 | Mail read: the mail contract and the readers' reads, with the time budgets | `tests/test_accounts.py` (it prints what the native client lacks) passes for `macos`; the budgets with a slow fake | a large inbox: every read inside its budget, Mail still usable meanwhile (items 8 to 12) |
 | 5 | Setup: the scope file from the picks (issue #862), the account list through the helper (issue #861, option B), the helper installed before the accounts step | setup against the fake helper; the install check on the test Mac to the accounts step | a new Mac, from install to a first briefing, with a throwaway account |
@@ -1062,22 +1185,27 @@ nobody logged in; `sdef` needs Xcode.
 The steps are listed in order. Each later step assumes the earlier ones
 are complete.
 
-1. `build-app.sh <out-dir>` builds with the Command Line Tools on macOS 14
-   and 15 (macOS 26 does). Copy the app to `~/Applications`, make
+1. With a record in the release: `python3 scripts/native_app.py install`.
+   The app starts with no Gatekeeper warning, and Login Items & Extensions
+   shows it once, as Tacitus.
+   With no record, by hand: `build-app.sh <out-dir>` builds with the
+   Command Line Tools on macOS 14 and 15 (macOS 26 does). Copy the app to
+   `~/Applications`, make
    `~/.ea-private/native-queue` and
    `~/Library/Application Support/Tacitus/helper` (both `mkdir -p`, then
    `chmod 700`), fill the two marks of `org.ea-system.tacitus-native.plist.in`,
    put it in `~/Library/LaunchAgents/` and load it with
-   `launchctl bootstrap gui/$(id -u) <plist>`. A copy that came as a
-   download (`Tacitus.app.zip`, fetched with `curl`) starts with no
-   Gatekeeper warning.
+   `launchctl bootstrap gui/$(id -u) <plist>`.
 2. `~/Applications/Tacitus.app/Contents/MacOS/Tacitus version`; `echo
    '{...status...}' | .../Tacitus call` from Terminal (expect
    Terminal-attributed answers).
 3. `request-access` through the agent shows three prompts that name
    Tacitus, with its icon; Privacy & Security lists it under Calendars,
    Contacts and Automation > Mail; Login Items & Extensions names it too.
-4. The same app put there again: are the grants kept? A changed app?
+4. An update of Tacitus that leaves the app alone keeps the grants (issue
+   #990 rests on this). A changed app: macOS asks again, and does not
+   refuse without a prompt. The hourly updater may exchange the app with
+   no prompt about managing other apps.
 5. `list-calendars` shows the Exchange, Google and iCloud calendars, and
    the ids survive a restart.
 6. `list-events` for a week: recurring occurrences, all-day end dates,
@@ -1128,6 +1256,10 @@ are complete.
 | `deploy/macos/tacitus-native/app/mail.js` | the Mail reads, JXA, built into the program |
 | `deploy/macos/tacitus-native/app/Info.plist`, `entitlements.plist`, `Tacitus.icns` | the bundle: name, icon, why it asks, what it may ask for |
 | `deploy/macos/tacitus-native/app/build-app.sh` | the app for both processors, signed ad hoc, and `app.json`; installs nothing |
+| `.github/workflows/mac-helper.yml` | the app built once for each source, tried, attested, and kept in the prerelease `mac-helper-<source>` |
+| `scripts/dev/mac_helper_record.py` | the record of a build: `due` and `make` for the workflow, `fetch` for a developer, `check` for CI |
+| `scripts/native_app.py` | the app on a Mac: `install`, `ensure`, `status`, `remove`, and the doctor's row |
+| `tests/test_native_app.py`, `tests/test_mac_helper_release.py` | the exchange and each way it fails, against a made-up Mac; the record, the workflow's rules and the check |
 | `tests/test_native_helper_app.py`, `tests/test_native_helper_live.py`, `tests/native_helper_probe.swift` | the app's files on any OS; the app built and run on a Mac; the probe that tries each way out of the profile |
 | `deploy/macos/tacitus-native/org.ea-system.tacitus-native.plist.in` | the owner's launch agent |
 | `deploy/macos/tacitus-native/native-accounts.example.json` | the scope file to copy |
