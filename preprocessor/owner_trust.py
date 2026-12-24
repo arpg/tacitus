@@ -54,6 +54,9 @@ resident's home), this euid owns the private dir, and the EA tree in use is
 the one the owner's own `~/.ea` names. A resident process fails the first
 test whatever it keeps at its own `.ea-private`; a test that points EA_DIR
 at a scratch tree fails the last, so it never reads the live private files.
+The trees are compared by the part of their paths that root and this euid
+hold (held_path), so nothing another account changes in its own folders
+moves the answer.
 
 CLI (run as the owner):
     owner_trust.py secret NAME          print one secret for capture, exit 1 if none
@@ -219,12 +222,24 @@ def hosts_ea_tree() -> bool:
     """True when the EA tree the install names lives in this euid's own
     passwd home: the process is the resident, whose `~/.ea` is the tree
     itself. The owner's `~/.ea` is a link into the resident's home, so for
-    the owner the resolved tree sits in another home. False when the tree
-    cannot be resolved."""
+    the owner the tree sits in another home. The way there is read with
+    held_path: a home that another account can change hosts the tree only
+    for the resident's own account, since for any other that way proves
+    nothing. False when the tree cannot be read."""
     try:
-        tree = os.path.realpath(install_ea_dir())
-        return os.path.dirname(tree) == os.path.realpath(owner_home())
+        tree, held = held_path(install_ea_dir())
+        if os.path.dirname(tree) != held_path(owner_home())[0]:
+            return False
+        return held or _is_resident_account()
     except (OSError, RuntimeError, ValueError, KeyError):
+        return False
+
+
+def _is_resident_account() -> bool:
+    """Whether this euid is the resident account's."""
+    try:
+        return os.geteuid() == pwd.getpwnam(RESIDENT_USER).pw_uid
+    except KeyError:
         return False
 
 
@@ -267,9 +282,12 @@ def is_owner_process() -> bool:
     """True when this process is the owner of the install: it does not host
     the EA tree in its own home (that process is the resident, whatever it
     keeps at its own `.ea-private`), its euid owns the private dir (lstat,
-    a directory, not a symlink) and its EA tree resolves to the one the
-    owner's `~/.ea` names. Unknown answers on the last test count as owner,
-    so the checks stay on."""
+    a directory, not a symlink) and its EA tree is the one the owner's
+    `~/.ea` names. Both trees are read with held_path, as far as root and
+    this euid hold the way. A tree of another name is a scratch tree only
+    when the whole way to it is held; one that another account can lead
+    elsewhere cannot be told apart from the install's. Unknown answers on
+    the last test count as owner, so the checks stay on."""
     if hosts_ea_tree():
         return False
     try:
@@ -279,7 +297,8 @@ def is_owner_process() -> bool:
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
         return False
     try:
-        return os.path.realpath(ea_dir()) == os.path.realpath(install_ea_dir())
+        mine, held = held_path(ea_dir())
+        return mine == held_path(install_ea_dir())[0] or not held
     except (OSError, RuntimeError, ValueError, KeyError):
         return True
 
@@ -354,11 +373,8 @@ def known_resident_side() -> bool:
     try:
         if is_owner_process():
             return False
-        try:
-            if os.geteuid() == pwd.getpwnam(RESIDENT_USER).pw_uid:
-                return True
-        except KeyError:
-            pass
+        if _is_resident_account():
+            return True
         tree, held = held_path(install_ea_dir())
         if held and os.path.isdir(tree) and os.path.dirname(tree) == os.path.realpath(owner_home()):
             return True
