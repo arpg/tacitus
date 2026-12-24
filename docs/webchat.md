@@ -4253,7 +4253,9 @@ under its name, in this order: Notifications, where `/api/me` says
 Tacitus works, the welcome; and the Debug mode switch, where `/api/me`
 names the `debug` page and the copy is not relayed (Debug mode). Under the rows a line says how this browser
 reaches Tacitus now, with the dot: "Connected on your own network.", or
-away from home through the relay's host; "Connecting" or "Reconnecting"
+away from home through the relay's host, then with "Try my own network"
+under it on the bot's own copy of the app (docs/webchat-relay.md, For the
+web app); "Connecting" or "Reconnecting"
 the same way while the stream opens; and, once it has been down past the
 grace, "Not connected since <time>. Trying again" and how. Notifications and Models open
 in the dialog as pages, with Back at the top left and Close at the top
