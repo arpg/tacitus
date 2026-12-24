@@ -7,12 +7,14 @@
 // What it prints is JSON with counts, yes/no answers, timings, the exact
 // text of each error, one row per calendar account (its kind, and its name
 // as x@<domain type> when the name is an address, else only its length) and
-// one row per event of today (start, end, how many attendees, whether an
-// organizer is there, which calendar by number). No calendar's name, event's
-// title, place, note or address leaves this script, with two exceptions the
-// person asks for: "samples" adds up to three events, each title cut to
-// three characters, and "personal" adds the real account names, calendar
-// names and titles, for the person's own screen.
+// one row per event of today (how many minutes it lasts, how many minutes
+// it starts after the day's first timed event, how many attendees, whether
+// an organizer is there, which calendar by number). No calendar's name,
+// event's title, place, note, address or clock time leaves this script,
+// with two exceptions the person asks for: "samples" adds up to three
+// events, each title cut to three characters, and "personal" adds the real
+// account names, calendar names and titles and each event's start and end,
+// for the person's own screen.
 //
 //     osascript -l JavaScript calendar.js '{"step": "request"}'
 //     osascript -l JavaScript calendar.js '{"step": "read", "samples": false}'
@@ -31,6 +33,7 @@ const EVENT = 0;                 // EKEntityTypeEvent
 const WAIT_MS = 120000;          // how long the request waits for a click
 const FIELD_CAP = 300;           // events whose fields are counted
 const SAMPLES = 3;
+const DAY_MS = 86400000;
 const DAY_ROWS = 25;             // events of today listed one a row
 const WEBMAIL = ['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com',
                  'icloud.com', 'me.com', 'mac.com', 'yahoo.com', 'aol.com', 'proton.me',
@@ -283,24 +286,75 @@ function eventFields(events, opts) {
   return out;
 }
 
-// One event of today: when, how many attendees, whether an organizer is
-// there, and its calendar by number.
-function dayRow(ev, calendarAt, opts) {
-  const start = attempt(() => Number(ev.startDate.timeIntervalSince1970) * 1000);
-  const end = attempt(() => Number(ev.endDate.timeIntervalSince1970) * 1000);
+function startMs(ev) {
+  return attempt(() => Number(ev.startDate.timeIntervalSince1970) * 1000);
+}
+
+function wholeDay(ev) {
+  return attempt(() => flag(ev, 'allDay', 'isAllDay'));
+}
+
+function endMs(ev) {
+  return attempt(() => Number(ev.endDate.timeIntervalSince1970) * 1000);
+}
+
+// True when an event's start says what the clock shows: an all-day event,
+// one that starts at local midnight, or one that lasts a day or longer (a
+// midnight to midnight block that a calendar holds without the all-day
+// flag). Such an event has no offset and the others never count from it.
+// An event whose flag or times cannot be read counts as one.
+function dayBound(ev) {
+  const allDay = wholeDay(ev);
+  const start = startMs(ev);
+  const end = endMs(ev);
+  if (!allDay.ok || allDay.value || !start.ok || isNaN(start.value)) return true;
+  const at = new Date(start.value);
+  if (at.getHours() === 0 && at.getMinutes() === 0) return true;
+  return !end.ok || isNaN(end.value) || end.value - start.value >= DAY_MS;
+}
+
+// The start of the earliest event of `events` that is not bound to the day
+// (dayBound), in milliseconds; null when there is none. An offset counted
+// from midnight would be the clock time.
+function firstTimedStart(events) {
+  let first = null;
+  events.forEach(ev => {
+    if (dayBound(ev)) return;
+    const start = startMs(ev).value;
+    if (first === null || start < first) first = start;
+  });
+  return first;
+}
+
+function minutesBetween(fromMs, toMs) {
+  const m = Math.round((toMs - fromMs) / 60000);
+  return isNaN(m) ? null : m;
+}
+
+// One event of today: how long it lasts, how long after the day's first
+// timed event it starts (`first`; none for an event bound to the day), how many
+// attendees, whether an organizer is there, and its calendar by number.
+// Its start and its end are written only with "personal".
+function dayRow(ev, calendarAt, opts, first) {
+  const start = startMs(ev);
+  const end = endMs(ev);
   const people = attempt(() => (isNil(ev.attendees) ? null : list(ev.attendees).length));
   const organizer = attempt(() => !isNil(ev.organizer));
-  const allDay = attempt(() => flag(ev, 'allDay', 'isAllDay'));
+  const allDay = wholeDay(ev);
   const calId = attempt(() => str(ev.calendar.calendarIdentifier));
   const cal = (calId.ok && calendarAt[calId.value]) || {number: null, kind: 'unknown'};
-  const row = {start: start.ok ? minute(start.value) : null, end: end.ok ? minute(end.value) : null,
-               all_day: allDay.ok ? allDay.value : null,
+  const timed = !dayBound(ev);
+  const row = {length_min: start.ok && end.ok ? minutesBetween(start.value, end.value) : null,
+               offset_min: timed && start.ok && first !== null ? minutesBetween(first, start.value) : null,
+               all_day: allDay.ok ? allDay.value : null, day_bound: !timed,
                attendees: people.ok ? people.value : null, attendees_readable: people.ok,
                organizer: organizer.ok ? organizer.value : null,
                calendar: cal.number, calendar_kind: cal.kind};
   if (opts.personal) {
     const title = attempt(() => str(ev.title));
     const calTitle = attempt(() => str(ev.calendar.title));
+    row['start'] = start.ok ? minute(start.value) : null;
+    row['end'] = end.ok ? minute(end.value) : null;
     row['personal'] = {title: title.ok ? title.value : '', calendar: calTitle.ok ? calTitle.value : ''};
   }
   return row;
@@ -367,7 +421,9 @@ function readStep(opts) {
                 error: day.error || null};
   out['month'] = {count: month.count === undefined ? null : month.count, seconds: month.seconds,
                   error: month.error || null};
-  out['day_rows'] = day.events.slice(0, DAY_ROWS).map(ev => dayRow(ev, calendarAt, opts));
+  const shown = day.events.slice(0, DAY_ROWS);
+  const first = firstTimedStart(shown);
+  out['day_rows'] = shown.map(ev => dayRow(ev, calendarAt, opts, first));
   out['events'] = eventFields(month.events, opts);
   return out;
 }

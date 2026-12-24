@@ -67,7 +67,7 @@ def _message(i: int, list_mail: bool = False) -> dict:
             "to": ["casey.sample@example.org"], "cc": ["pat@example.org"] if i % 3 == 0 else [],
             "read": i % 2 == 0, "flagged": i == 1, "attachments": 1 if i == 2 else 0,
             "body": f"The secret code is 4417-{i}.", "headers": headers,
-            "received": f"2026-11-{day:02d}T10:00:00Z", "mailId": 100 + i}
+            "received": f"2026-11-{day:02d}T10:37:00Z", "mailId": 100 + i}
 
 
 # The fake's clock: an hour before the first event, so that event falls in
@@ -76,7 +76,7 @@ NOW = "2099-01-01T12:00:00Z"
 
 
 def _event(title: str, day: int, **kw) -> dict:
-    ev = {"title": title, "start": f"2099-01-{day:02d}T13:00:00Z", "eventId": f"ev-{day}",
+    ev = {"title": title, "start": f"2099-01-{day:02d}T13:25:00Z", "eventId": f"ev-{day}",
           "externalId": f"AAMkRiverside{day}", "availability": 0}
     ev.update(kw)
     return ev
@@ -382,16 +382,65 @@ def test_each_message_and_each_event_of_today_has_a_masked_row(tmp_path):
     assert "account 1 (Exchange; x@edu)" in text and "account 2 (Google; no address)" in text
     rows = [ln for ln in text.splitlines() if "[M15 a1 #" in ln]
     assert len(rows) == 10
-    assert rows[0] == ("  [M15 a1 #1] 2026-11-28T10:00Z, from x@edu, subject 32 characters, "
+    assert rows[0] == ("  [M15 a1 #1] 2026-11-28T10Z, from x@edu, subject 32 characters, "
                        "Message-ID yes, References yes, In-Reply-To yes, Thread-Index yes, read yes, "
                        "mailbox inbox")
     assert sum("read no" in r for r in rows) > 0
     assert "  [M16 a1] read state after the probe's reads: unchanged on 10 of 10" in text
     assert "  [C4 s1] account: Exchange, x@edu, 1 calendar" in text
     assert "  [C4 s2] account: CalDAV (Google), <name, 6 characters>, 1 calendar" in text
-    assert ("  [C5 #1] 2099-01-01T13:00Z to 2099-01-01T14:00Z, all-day no, attendees exposed: yes (2), "
-            "organizer exposed: yes, calendar 1 (Exchange)") in text
+    assert ("  [C5 #1] lasts 60 min, starts 0 min after the day's first timed event, all-day no, "
+            "attendees exposed: yes (2), organizer exposed: yes, calendar 1 (Exchange)") in text
     assert len([ln for ln in text.splitlines() if "[C5 #" in ln]) == 1
+
+
+@needs_node
+def test_the_default_report_holds_no_minute_of_a_mail_and_no_clock_time_of_an_event(tmp_path):
+    """A message row has its date and hour; an event row has its length and
+    how long after the day's first timed event it starts. An all-day event
+    starts at midnight, so it gives no offset and the others never count
+    from it. --show-personal keeps the times to the minute."""
+    events = [_event("Hiking club", 1, start="2099-01-01T11:00:00Z", minutes=1440, allDay=True),
+              _event("Dentist", 1, start="2099-01-01T12:25:00Z", minutes=45),
+              _event("Budget review with Riverside", 1, start="2099-01-01T11:40:00Z", minutes=30)]
+    text, _calls, _state = _report(tmp_path, state_path=_with_events(_mac(tmp_path), events))
+    assert not re.search(r"T\d\d:\d\d", text), "no time to the minute in a default report"
+    assert not re.search(r"\b\d\d:\d\d\b", text)
+    rows = [ln.split("]", 1)[1].split(", all-day")[0].strip() for ln in text.splitlines() if "[C5 #" in ln]
+    assert sorted(rows) == ["lasts 1440 min, no offset (all-day)",
+                            "lasts 30 min, starts 0 min after the day's first timed event",
+                            "lasts 45 min, starts 45 min after the day's first timed event"]
+    assert len([ln for ln in text.splitlines() if re.search(r"\[M15 a1 #\d+\] 2026-11-\d\dT10Z, ", ln)]) == 10
+    shown, _calls, _state = _report(tmp_path, state_path=_with_events(_mac(tmp_path), events), show=True)
+    assert "2099-01-01T11:40Z to 2099-01-01T12:10Z" in shown and "T10:37Z, from x@edu" in shown
+    assert "times to the minute" in shown.splitlines()[1]
+
+
+@needs_node
+def test_an_event_from_midnight_or_a_day_long_is_never_what_the_others_count_from(tmp_path, monkeypatch):
+    """A calendar may hold a midnight to midnight block without the all-day
+    flag. An offset counted from it, or from any event that starts at local
+    midnight, would be the clock time: such an event has no offset and the
+    others count from the first event that starts later in the day."""
+    monkeypatch.setenv("TZ", "Etc/GMT+7")           # local midnight is 07:00Z
+    events = [_event("Hiking club", 1, start="2099-01-01T07:00:00Z", minutes=1440),
+              _event("Room 12", 1, start="2099-01-01T07:00:00Z", minutes=30),
+              _event("Quarterly", 1, start="2099-01-01T09:00:00Z", minutes=2880),
+              _event("Dentist", 1, start="2099-01-01T16:25:00Z", minutes=45),
+              _event("Budget review with Riverside", 1, start="2099-01-01T15:40:00Z", minutes=30)]
+    text, _calls, _state = _report(tmp_path, state_path=_with_events(_mac(tmp_path), events))
+    rows = [ln.split("]", 1)[1].split(", all-day")[0].strip() for ln in text.splitlines() if "[C5 #" in ln]
+    bound = "no offset (it starts with the day or lasts a day or longer)"
+    assert sorted(rows) == [f"lasts 1440 min, {bound}", f"lasts 2880 min, {bound}",
+                            f"lasts 30 min, {bound}",
+                            "lasts 30 min, starts 0 min after the day's first timed event",
+                            "lasts 45 min, starts 45 min after the day's first timed event"]
+    assert all(", all-day no, " in ln for ln in text.splitlines() if "[C5 #" in ln)
+    assert not re.search(r"\b\d\d:\d\d\b", text)
+    # A row that says so is believed over its offset.
+    assert probe.day_row_lines([{"length_min": 60, "offset_min": 520, "all_day": False,
+                                 "day_bound": True}], False)[0].startswith(
+        f"  [C5 #1] lasts 60 min, {bound}, all-day no")
 
 
 @needs_node
@@ -545,10 +594,23 @@ def test_a_row_value_that_is_not_in_its_form_is_not_printed():
             "In-Reply-To unreadable, Thread-Index no, read unreadable, mailbox x@edu") in text
     assert "jordan" not in text.lower() and "quarterly" not in text.lower()
     day = probe.day_row_lines([{"start": "noon", "end": "2099-01-01T14:00Z", "all_day": False,
+                                "length_min": "an hour", "offset_min": -30,
                                 "attendees": "Casey", "attendees_readable": True, "organizer": True,
                                 "calendar": "Home", "calendar_kind": "casey@example.org"}], False)
-    assert day == ["  [C5 #1] ? to 2099-01-01T14:00Z, all-day no, attendees exposed: yes (?), "
-                   "organizer exposed: yes, calendar ? (x@org)"]
+    assert day == ["  [C5 #1] lasts ? min, starts ? min after the day's first timed event, all-day no, "
+                   "attendees exposed: yes (?), organizer exposed: yes, calendar ? (x@org)"]
+    shown = probe.day_row_lines([{"start": "noon", "end": "2099-01-01T14:00Z", "all_day": False}], True)
+    assert shown[0].startswith("  [C5 #1] ? to 2099-01-01T14:00Z, all-day no")
+    # A time to the minute is not a message's form in a default report, and
+    # a count of minutes is a whole number in range.
+    assert probe.clean_hour("2099-01-01T13Z") == "2099-01-01T13Z"
+    assert probe.clean_hour("2099-01-01T13:25Z") == "?" and probe.clean_hour("13Z") == "?"
+    assert [probe.clean_minutes(v) for v in (0, 90, -5, 10 ** 9, 12.5, "90", True, None)] == \
+        ["0", "90", "?", "?", "?", "?", "?", "?"]
+    timed = dict(box["rows"][0], received="2099-01-01T13:25Z")
+    line = probe.account_lines(1, {"kind": "Exchange", "roles": {}, "inbox": dict(box, rows=[timed])},
+                               samples=False)
+    assert "[M15 a1 #1] ?, from" in "\n".join(line)
     assert probe.clean_name("x@edu") == "x@edu"
     assert probe.clean_name("<name, 6 characters>") == "<name, 6 characters>"
     assert probe.clean_name("Jordan's calendars") == "<name>"
@@ -706,14 +768,88 @@ def test_each_failure_is_a_finding_with_macos_text_and_no_address(tmp_path):
 
 
 def test_a_missing_sdef_tries_the_other_mail_path_and_says_why(tmp_path):
+    """sdef fails for both paths and neither bundle holds a dictionary
+    file: the line stays, in sdef's words."""
     calls = []
+    apps = (str(tmp_path / "System" / "Mail.app"), str(tmp_path / "Applications" / "Mail.app"))
 
     def run(name, args, timeout):
         calls.append((name, args))
-        return probe.Ran(1, "", f"sdef: could not open {args[0]}", 0.1)
-    lines = probe.dictionary_lines(run)
-    assert [a[0] for _n, a in calls] == list(probe.MAIL_APPS)
-    assert lines == ["[M12] Mail's dictionary could not be read: sdef: could not open /Applications/Mail.app"]
+        return probe.Ran(1, "", f"sdef: could not open {Path(args[0]).parent.name}/Mail.app", 0.1)
+    lines = probe.dictionary_lines(run, apps=apps, includes=str(tmp_path / "none"))
+    assert [a[0] for _n, a in calls] == list(apps)
+    assert lines == ["[M12] Mail's dictionary could not be read: sdef: could not open Applications/Mail.app"]
+
+
+NO_XCODE = ("xcode-select: error: tool 'sdef' requires Xcode, but active developer directory "
+            "'/Library/Developer/CommandLineTools' is a command line tools instance")
+BUNDLE_SDEF = """<?xml version="1.0" encoding="UTF-8"?>
+<dictionary title="Mail Terminology" xmlns:xi="http://www.w3.org/2003/XInclude">
+ <suite name="Standard Suite" code="????">
+  <xi:include href="file://localhost/System/Library/ScriptingDefinitions/CocoaStandard.sdef"
+              xpointer="xpointer(/dictionary/suite/node())"/>
+  <command name="delete" code="coredelo"/>
+ </suite>
+ <suite name="Mail" code="emal">
+  <command name="send" code="emalsend"/><command name="extract name from" code="emalenme"/>
+  <class name="message" code="mssg"><property name="message id" code="meid"/></class>
+ </suite>
+</dictionary>
+"""
+STANDARD_SDEF = """<?xml version="1.0" encoding="UTF-8"?>
+<dictionary title="Standard Terminology">
+ <suite name="Standard Suite" code="????">
+  <command name="make" code="corecrel"/><command name="count" code="corecnte"/>
+ </suite>
+</dictionary>
+"""
+
+
+def _bundle(tmp_path, text: str = BUNDLE_SDEF) -> tuple:
+    app = tmp_path / "Applications" / "Mail.app"
+    (app / "Contents" / "Resources").mkdir(parents=True)
+    (app / "Contents" / "Resources" / "Mail.sdef").write_text(text)
+    return (str(tmp_path / "System" / "Mail.app"), str(app))
+
+
+def _no_sdef(name, args, timeout):
+    assert name == "sdef"
+    return probe.Ran(1, "", NO_XCODE, 0.1)
+
+
+def test_without_xcode_the_dictionary_is_read_from_the_file_in_mails_bundle(tmp_path):
+    """sdef needs Xcode. Where it does not run, the dictionary file in the
+    app bundle gives the same lines, the commands of the standard
+    dictionary it includes among them, and [M12] names the source."""
+    includes = tmp_path / "ScriptingDefinitions"
+    includes.mkdir()
+    (includes / "CocoaStandard.sdef").write_text(STANDARD_SDEF)
+    lines = probe.dictionary_lines(_no_sdef, apps=_bundle(tmp_path), includes=str(includes))
+    assert lines[0].startswith("[M12] Mail's dictionary (read from the file in Mail's bundle, since sdef "
+                               "did not run: xcode-select: error: tool 'sdef' requires Xcode, but ")
+    assert ("; every command of a file it includes is listed, also where the include names only a "
+            "part of that file)") in lines[0]
+    assert lines[0].endswith("), its commands (none run; * changes something): "
+                             "Standard Suite: count, delete*, make*; Mail: extract name from, send*")
+    assert lines[1] == "[M13] properties of a message in the dictionary: message id"
+    assert lines[2].startswith("[M14] draft creation: not tested")
+
+
+def test_an_include_that_cannot_be_read_is_said_and_another_file_is_never_read(tmp_path):
+    lines = probe.dictionary_lines(_no_sdef, apps=_bundle(tmp_path), includes=str(tmp_path / "none"))
+    assert "; 1 included file could not be read, so its commands are not listed)" in lines[0]
+    assert "every command of a file it includes" not in lines[0]
+    assert "Standard Suite: delete*; Mail:" in lines[0]
+    # Only a file of macOS's own folder of standard dictionaries is an include.
+    secret = tmp_path / "secret.sdef"
+    secret.write_text(STANDARD_SDEF)
+    for href in (f"file://{secret}", "file://localhost/System/Library/ScriptingDefinitions/../../x.sdef",
+                 "https://example.test/CocoaStandard.sdef", ""):
+        assert probe.included_commands(href, str(tmp_path)) is None, href
+    # A bundle file that is not XML is a finding, not a traceback.
+    lines = probe.dictionary_lines(_no_sdef, apps=_bundle(tmp_path / "b", "not xml"),
+                                   includes=str(tmp_path / "none"))
+    assert lines[0].startswith("[M12] Mail's dictionary could not be parsed:")
 
 
 def test_run_tool_runs_only_the_three_programs():
@@ -806,11 +942,14 @@ def test_out_is_for_its_owner_only_and_never_through_a_link(tmp_path, monkeypatc
 
 
 @needs_node
-def test_the_report_and_the_doc_say_that_times_are_in_it(tmp_path):
+def test_the_report_and_the_doc_say_what_the_rows_hold_of_a_time(tmp_path):
     text, _calls, _state = _report(tmp_path)
-    assert "per event of today, with its times to the minute" in text.splitlines()[1]
+    second = text.splitlines()[1]
+    assert "a message's time as its date and hour" in second
+    assert "an event's as its length and its offset from the day's first timed event" in second
     doc = (ROOT / "docs" / "dev" / "mac-accounts-probe.md").read_text()
-    assert "**The report holds times.**" in doc
+    assert "**The report holds no clock time finer than the hour.**" in doc
+    assert "to the minute" not in doc.split("--show-personal", 1)[0]
 
 
 # ── the source, statically ────────────────────────────────────────────
