@@ -764,6 +764,12 @@ def _execute(rid, tool, verb, argv, run_id, child_argv, stage_dir, deliveries, r
                 err_txt, rc = json.dumps({"status": "error", "message": refusal}), 2
                 deliveries = []
                 _audit(tool, verb, "REFUSED-KEPT")
+        if rc == 0 or deliveries:
+            refusal = _gate_files(tool, verb, argv, run_id, out, deliveries)
+            if refusal:
+                out, err_txt, rc = "", json.dumps({"status": "error", "message": refusal}), 2
+                deliveries = []
+                _audit(tool, verb, "REFUSED-KEPT")
         errors = _deliver(deliveries)
         # The child reported the staging path it read/wrote; the caller asked
         # for its own path, and that is what now holds the bytes.
@@ -977,6 +983,20 @@ def _gate_filter(tool, verb, argv, run_id, out):
     except Exception as e:
         refusal = _gate_error(tool, verb, run_id, e, argv)
         return ("", refusal) if refusal else (out, "")
+
+
+def _gate_files(tool, verb, argv, run_id, out, deliveries) -> str:
+    """The mail gate's refusal for a file read after it ran, decided from
+    the staged bytes and the answer before either is handed over
+    (mail_privacy.release_files); '' to go on. An error refuses, as in
+    _gate_precheck."""
+    if (tool, verb) not in FILE_READS:
+        return ""
+    try:
+        import mail_privacy
+        return mail_privacy.release_files(tool, verb, list(argv), run_id, out, deliveries)
+    except Exception as e:
+        return _gate_error(tool, verb, run_id, e, argv)
 
 
 # The verbs that hand over a file of a message, on either provider, by the

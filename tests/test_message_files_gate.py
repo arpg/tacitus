@@ -5,8 +5,13 @@ refuses. Made-up people, domains and mail; the mailbox is
 file_check_mail's, and nothing reaches the network or the real private
 dir."""
 import base64
+import io
 import json
+import random
+import re
 import sys
+import time
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -14,6 +19,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import admissions_filter as af  # noqa: E402
 import file_check_mail  # noqa: E402
 import graph_actions as ga  # noqa: E402
 import graph_client  # noqa: E402
@@ -21,6 +27,7 @@ import mail_gate as mg  # noqa: E402
 import mail_mediator  # noqa: E402
 import mail_privacy as mp  # noqa: E402
 import owner_trust  # noqa: E402
+import preferences as prefs  # noqa: E402
 import privacy_rules as pr  # noqa: E402
 import remote_llm as rl  # noqa: E402
 
@@ -77,6 +84,17 @@ def record(mid, conv, frm, **more):
                                "received": "2026-11-03T16:00:00Z", "subject": "Slides", "status": "ok",
                                "result": {"summary": "s"}, **more})
     mp._INDEX_CACHE.update(mtime=None, index=None)
+
+
+def in_full(address):
+    """The owner's rule: this person's mail is read in full. The files of
+    applicant mail stay on the machine at every level."""
+    data = {"version": 1, "rules": [], "calibration": []}
+    pr.seed(data)
+    prefs.add_rule(data, kind="instruction", scopes=["privacy"], text="A normal correspondent.", quote="x",
+                   source="chat", match=f"person:{address}", level="full", date_str="2026-11-01")
+    pr.change(lambda d: d.update(rules=data["rules"]))
+    pr.reset()
 
 
 def read(mid="m1", run=CHAT, tool="graph_actions", verb="download-attachment"):
@@ -155,6 +173,145 @@ def test_the_message_decides_beside_a_record_that_was_not_read(env, monkeypatch)
     assert read("m1") == ""
 
 
+def test_a_record_of_the_thread_keeps_its_files_where_the_mail_reads_plain(env, monkeypatch):
+    """At level full the files can stay all the same: here they do by a
+    record of the thread, under an id no message has now and with another
+    received time."""
+    in_full(PLAIN)
+    mailbox(monkeypatch, msg("m1", "c1", PLAIN, text="Thanks.", hours=1))
+    assert read() == ""
+    record("before", "c1", PLAIN, keep_facts={"topic": "admissions", "participants": [PLAIN]})
+    mailbox(monkeypatch, msg("m1", "c1", PLAIN, text="Thanks.", hours=1))
+    assert mp.conversation_level("c1", mp.load_index(), mp.keep_context(rl.config())) == "full"
+    assert [read(run=run) for run in LANES] == [mp.FILES_REFUSAL] * 3
+
+
+def test_a_thread_message_read_in_full_can_keep_the_files(env, monkeypatch):
+    in_full(PLAIN)
+    box = mailbox(monkeypatch, msg("m1", "c1", "sam@partner.example.org"), msg("m0", "c1", PLAIN, text=APPLY))
+    dec = mp.file_decision("m1", index=mp.load_index(), cfg=rl.config(), ctx=mp.keep_context(rl.config()), graph=box)
+    assert dec["level"] == "full" and dec["files_kept"] is True
+    assert read() == mp.FILES_REFUSAL
+
+
+def test_a_record_with_no_keep_facts_leaves_the_files_to_the_row(env):
+    in_full(PLAIN)
+    record("m1", "c1", PLAIN, status="unread", result=None)
+    index, cfg = mp.load_index(), rl.config()
+    assert mp.decision_of(index["by_id"]["m1"], index=index, ctx=mp.keep_context(cfg))["files_kept"] is False
+    row = {"id": "m1", "conversation_id": "c1", "subject": "Slides", "from": {"address": PLAIN, "name": "Made Up"},
+           "to": [ME], "text": APPLY}
+    dec = mp.row_decision(row, index, cfg)[1]
+    assert dec["level"] == "full" and dec["files_kept"] is True
+    assert mp.row_decision({**row, "text": "Thanks."}, index, cfg)[1]["files_kept"] is False
+
+
+def test_messages_of_one_second_are_each_decided_from_themselves(env, monkeypatch):
+    in_full(PLAIN)
+    plain = {"keep_facts": {"participants": [PLAIN]}, "key": mp.message_key(msg("m1", "c1"))}
+    m1, m2 = msg("m1", "c1"), msg("m2", "c1", text=APPLY)
+    assert mp.message_key(m1) == mp.message_key(m2) == plain["key"]
+    record("m1", "c1", PLAIN, **plain)                 # the other message's record alone
+    mailbox(monkeypatch, m1, m2)
+    assert read("m2") == mp.FILES_REFUSAL
+    record("m2", "c1", PLAIN, **{**plain, "keep_facts": {"topic": "admissions", "participants": [PLAIN]}})
+    record("m1", "c1", PLAIN, **plain)                 # and one that stands in the place of its own
+    mailbox(monkeypatch, m1, m2)
+    assert mp.load_index()["by_id"]["m2"]["id"] == "m1"
+    assert read("m2") == mp.FILES_REFUSAL
+
+
+# ── the people a text quotes ──────────────────────────────────────────
+
+def _to_line(n, last=""):
+    people = [f"guest{i}@partner{i % 7}.example.org" for i in range(n)] + ([last] if last else [])
+    return "FYI\n\nFrom: Sam <sam@partner.example.org>\nTo: " + "; ".join(people) + "\n\nSee the file."
+
+
+def test_a_person_far_down_a_quoted_list_counts(env, monkeypatch):
+    mailbox(monkeypatch, msg(text=_to_line(120)))
+    assert read() == ""
+    mailbox(monkeypatch, msg(text=_to_line(120, KEPT)))
+    assert read() == mp.FILES_REFUSAL
+
+
+def test_more_people_than_the_check_decides_keep_the_files(env, monkeypatch):
+    assert mp.QUOTED_PEOPLE_CAP == 400
+    mailbox(monkeypatch, msg(text=_to_line(399)))                  # and the From line's one
+    assert read() == ""
+    mailbox(monkeypatch, msg(text=_to_line(400)))
+    assert read() == mp.FILES_REFUSAL
+    # the messages of a thread count together
+    mailbox(monkeypatch, msg("m1", text=_to_line(250)), msg("m2", text=_to_line(200).replace("guest", "visitor")))
+    assert read() == mp.FILES_REFUSAL
+
+
+@pytest.mark.parametrize("html", [
+    "<p>FYI</p><div><b>From:</b>\r\n Lee Rowan\r\n &lt;" + KEPT + "&gt;<br><b>Sent:</b> Monday</div>",
+    "<p>FYI, here is what I said to them about the slides last week.</p><pre>\nHello\nFrom: Lee Rowan &lt;" + KEPT + "&gt;\nSent: Monday\n</pre>",
+], ids=["wrapped-in-the-source", "laid-out-by-lines"])
+def test_a_quoted_header_is_found_however_the_html_breaks_its_lines(env, monkeypatch, html):
+    mailbox(monkeypatch, msg(html=html))
+    assert read() == mp.FILES_REFUSAL
+
+
+# ── the time a check takes ────────────────────────────────────────────
+
+def _shapes(n):
+    yield from ({
+        "spaces": " " * n + "y", "nbsp": "\xa0" * n + "y", "lines": "\n" * n + "y", "crlf": "\r\n" * (n // 2) + "y",
+        "open": "<" * n, "script": "<script " * (n // 8), "tag": "<br" + " " * n, "quote": ">" * n,
+        "from": "From: " + "a" * n, "dots": "From: a@" + "b." * (n // 2) + "1", "ats": "From: " + "a@" * (n // 2),
+        "on": "On wrote\n" * (n // 9), "wrote": "On " + "wrote " * (n // 6), "rule": "_" * n + "x",
+        "entity": "&nbsp;" * (n // 6) + "x", "paragraphs": "<p> </p>" * (n // 8) + "x",
+        "people": "From: " + " ".join(f"a{i}@b{i}.example" for i in range(n // 18)),
+    }).items()
+
+
+def test_reading_a_text_takes_time_in_proportion_to_it():
+    """No text a sender writes holds up the mail of others: far above the
+    time each shape takes, and far below what a quadratic step needs."""
+    for name, content in _shapes(200_000):
+        for kind in ("html", "text"):
+            start = time.process_time()
+            m = {**msg(), "body": {"contentType": kind, "content": "<p>x</p>" + content}}
+            mp._check_row(m)
+            assert time.process_time() - start < 3.0, (name, kind)
+
+
+def test_a_check_past_its_time_refuses(env, monkeypatch):
+    mailbox(monkeypatch, msg("m1"), msg("m2"))
+    assert read() == ""
+    mailbox(monkeypatch, msg("m1"), msg("m2"))
+    monkeypatch.setattr(mp, "FILE_CHECK_S", -1.0)
+    assert [read(run=run).startswith(CANNOT) for run in LANES] == [True] * 3
+
+
+# The plain forms of the text steps: what each must answer.
+_PLAIN_QUOTE = re.compile(
+    r"^(?:\s*>|\s*From:\s|\s*On .{4,120} wrote:\s*$|\s*-{2,}\s*Original Message|\s*_{8,}\s*$|\s*Sent from my )",
+    re.I | re.M)
+
+
+def _plain_html(html):
+    html = re.sub(r"(?is)<(script|style).*?</\1>", " ", html)
+    html = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>|</tr>", "\n", html)
+    return re.sub(r"<[^>]+>", " ", html)
+
+
+def test_the_text_steps_answer_as_their_plain_forms():
+    rng = random.Random(7)
+    bits = ["<", ">", "<script>", "</script>", "<STYLE a>", "</style>", "<br>", "</p>", "\n", "\r\n", " ", "\t",
+            "\xa0", "x", "From: ", "On May 3 Sam wrote:", "--", "-- Original Message", "________", "Sent from my ",
+            "a@b.example", "@", ".", "a", "a@b.c", "%+-", "-", "é", "a.b@c-d.example.org"]
+    for _ in range(4000):
+        text = "".join(rng.choice(bits) for _ in range(rng.randrange(14)))
+        assert mp._addresses(text) == mp._ADDR.findall(text), text
+        assert af.html_to_text(text) == _plain_html(text), text
+        m = _PLAIN_QUOTE.search(text)
+        assert af._quote_start(text) == (m.start() if m else -1), text
+
+
 # ── an error while deciding ───────────────────────────────────────────
 
 @pytest.mark.parametrize("run", LANES)
@@ -171,6 +328,19 @@ def test_a_check_that_cannot_be_done_refuses(env, monkeypatch, tool, verb, run):
     mailbox(monkeypatch, msg())
     monkeypatch.setattr(mp, "load_index", lambda: (_ for _ in ()).throw(ValueError("made up")))
     assert read("m1", run, tool, verb).startswith(CANNOT)
+
+
+@pytest.mark.parametrize("other", [
+    msg("m0", frm=""), msg("m0", frm="/O=EXCHANGELABS/OU=MADE UP/CN=RECIPIENTS/CN=0001"),
+    msg("m0", to=(ME, "/o=ExchangeLabs/ou=Made Up/cn=Recipients/cn=0002")),
+    msg("m0", cc=("/o=ExchangeLabs/cn=0003",)), msg("m0", frm=ME, bcc=("/o=ExchangeLabs/cn=0004",)),
+    msg("m0", sender=person("/o=ExchangeLabs/cn=0005")),
+], ids=["no-sender", "from", "to", "cc", "hidden", "sent-for"])
+def test_a_person_of_the_thread_with_no_mail_address_refuses(env, monkeypatch, other):
+    mailbox(monkeypatch, msg("m1"), other, msg("m2", "c2"))
+    for run in LANES:
+        assert read("m1", run).startswith(CANNOT) and read("m0", run).startswith(CANNOT)
+    assert read("m2") == ""
 
 
 def test_a_failed_check_is_not_remembered_as_an_answer(env, monkeypatch):
@@ -296,7 +466,8 @@ def test_a_download_by_file_id_takes_one_request(tmp_path, monkeypatch, capsys):
     out = tmp_path / "f.pdf"
     args = type("A", (), {"message_id": "m1", "attachment_id": att["id"], "name": None, "output": str(out)})()
     ga.cmd_download_attachment(args)
-    assert out.read_bytes() == b"made up" and json.loads(capsys.readouterr().out)["name"] == "slides.pdf"
+    said = json.loads(capsys.readouterr().out)
+    assert out.read_bytes() == b"made up" and said["name"] == "slides.pdf" and said["mime_type"] == ""
     assert listed == [] and len(asked) == 1
 
     def fails(code):
@@ -310,3 +481,99 @@ def test_a_download_by_file_id_takes_one_request(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(ga.graph, "graph_get", fails(503))
     with pytest.raises(_Status):
         ga._attachment_by_id("m1", att["id"])
+
+
+# ── a file that is itself mail ────────────────────────────────────────
+
+SAVED = (f"Received: from mx.example.org\r\nFrom: Lee Rowan <{KEPT}>\r\nTo: {PLAIN}\r\nSubject: Slides\r\n"
+         "Message-ID: <1@example.org>\r\n\r\nThe budget.").encode()
+NOTE = b"From the lab: the slides are done.\nTo do: print them.\n"
+
+
+def zipped(**members):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data in members.items():
+            z.writestr(name.replace("__", "."), data)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("data,name,mime", [
+    (b"x", "Fw slides.EML", ""), (b"x", "a.msg", ""), (b"x", "winmail.dat", ""), (b"x", "all.mbox", ""),
+    (b"x", "noext", "message/rfc822"), (b"x", "noext", "Message/RFC822; charset=utf-8"),
+    (SAVED, "slides.pdf", "application/pdf"), (b"\xef\xbb\xbf\r\n" + SAVED, "notes.txt", ""),
+    (SAVED.decode().encode("utf-16"), "notes.txt", ""),
+    (b"From lee Tue Nov  3 16:00:00 2026\n" + SAVED, "mail", ""), (b"512\n" + SAVED, "m", ""),
+    (f"From: Lee <{KEPT}>\nSent: Monday\nTo: Kim\n\nThe budget.".encode(), "saved.txt", ""),
+    (b"!BDN" + b"\0" * 60, "store", ""), (b"\x78\x9f\x3e\x22" + b"\0" * 9, "f", ""),
+    (b"\xd0\xcf\x11\xe0" + b"\0" * 600 + "__substg1.0_0C1F001F".encode("utf-16-le"), "doc.doc", ""),
+    (zipped(a__txt=NOTE, inner__eml=b"x"), "all.zip", ""), (zipped(a__txt=NOTE, b__txt=SAVED), "all.zip", ""),
+])
+def test_saved_mail_is_known_by_its_name_its_type_or_its_bytes(data, name, mime):
+    assert mp.is_mail_file(data, name, mime=mime)
+
+
+@pytest.mark.parametrize("data,name,mime", [
+    (NOTE, "notes.txt", "text/plain"), (b"%PDF-1.7 From: x", "slides.pdf", "application/pdf"),
+    (b"\xd0\xcf\x11\xe0" + b"\0" * 600, "old.doc", "application/msword"),
+    (zipped(word__xml=b"<w/>", notes__txt=NOTE), "paper.docx", ""), (b"", "empty", ""),
+    (b"From: Physics\nDate: Monday\n\nThe room moved.", "memo.txt", ""), (b"PK\x03\x04 broken", "a.zip", ""),
+])
+def test_an_ordinary_file_is_not_taken_for_mail(data, name, mime):
+    assert not mp.is_mail_file(data, name, mime=mime)
+
+
+DOWNLOADS = (("graph_actions", "download-attachment", []), ("gmail_client", "download-attachment", []),
+             ("mail_actions", "describe-attachment", ["--provider", "outlook"]),
+             ("mail_actions", "describe-attachment", ["--provider", "gmail"]))
+
+
+def released(tmp_path, tool, verb, argv, run, data=b"%PDF-1.7", dest="/x/slides.pdf", **said):
+    staged = tmp_path / "staged"
+    staged.write_bytes(data)
+    return mail_mediator._gate_files(tool, verb, [verb, *argv], run, json.dumps(said), [(str(staged), dest)])
+
+
+@pytest.mark.parametrize("run", LANES)
+@pytest.mark.parametrize("tool,verb,argv", DOWNLOADS)
+def test_a_file_that_is_mail_reaches_no_lane(env, tmp_path, tool, verb, argv, run):
+    def got(**kw):
+        return released(tmp_path, tool, verb, argv, run, **kw)
+    assert got(name="slides.pdf", mime_type="application/pdf") == ""
+    for kw in ({"data": SAVED}, {"name": "Fw.eml"}, {"mime_type": "message/rfc822"}, {"dest": "/x/Fw.eml"},
+               {"in_message": True}, {"images": [{"name": "a.png"}, {"name": "b.png", "in_message": True}]}):
+        assert got(**kw) == mp.MAIL_FILE_REFUSAL, kw
+    # a description hands over text and no file
+    assert mail_mediator._gate_files(tool, verb, [verb, *argv], run, json.dumps(
+        {"images": [{"in_message": True, "text": "a budget"}]}), []) == mp.MAIL_FILE_REFUSAL
+
+
+def test_the_owners_typed_turn_in_full_gets_saved_mail_and_the_gate_can_be_off(env, tmp_path, monkeypatch):
+    tool, verb, argv = DOWNLOADS[0]
+    monkeypatch.setattr(mp, "run_turn", lambda run: {"turn": run} if run == CHAT else None)
+    monkeypatch.setattr(mp, "reads_full", lambda turn: bool(turn))
+    assert released(tmp_path, tool, verb, argv, CHAT, SAVED) == ""
+    assert released(tmp_path, tool, verb, argv, CRON, SAVED) == mp.MAIL_FILE_REFUSAL
+    config(env, mail="off")
+    assert released(tmp_path, tool, verb, argv, CRON, SAVED) == ""
+
+
+def test_a_downloaded_file_the_gate_cannot_look_at_is_refused(env, tmp_path, monkeypatch):
+    monkeypatch.setattr(mp, "is_mail_file", lambda *a, **k: (_ for _ in ()).throw(ValueError("made up")))
+    for tool, verb, argv in DOWNLOADS:
+        for run in LANES:
+            assert released(tmp_path, tool, verb, argv, run).startswith("The mail gate failed"), (tool, run)
+
+
+def test_a_download_says_what_the_gate_needs_about_the_file(tmp_path, monkeypatch, capsys):
+    """The type the message gave the file, and whether it is a file of a
+    message that is itself attached, also when the file is found by name."""
+    row = {"id": "ATT-1", "name": "plan.csv", "contentType": "text/csv", "inMessage": True}
+    data = {"contentBytes": base64.b64encode(b"a,b").decode(), "@odata.type": "#microsoft.graph.fileAttachment"}
+    monkeypatch.setattr(ga.graph, "get_attachments", lambda mid: [{**row, **data}])
+    monkeypatch.setattr(ga.graph, "graph_get", lambda e, *a, **k: dict(data))
+    args = type("A", (), {"message_id": "m1", "attachment_id": None, "name": "plan", "name_pattern": "plan",
+                          "output": str(tmp_path / "f.csv")})()
+    ga.cmd_download_attachment(args)
+    said = json.loads(capsys.readouterr().out)
+    assert (said["mime_type"], said["in_message"]) == ("text/csv", True)

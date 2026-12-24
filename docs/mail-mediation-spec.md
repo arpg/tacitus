@@ -87,7 +87,8 @@ ea-bot has no route to any of these.
   per PDF it reads, into a folder of its own there. `pdf_utils` reads the text as the resident. The
   gate meets each read as it met the old verb (the files of kept mail refused at the download, a
   cron lane's kept thread at the listing; decided from the message and its thread,
-  `mail_privacy.file_decision`), and the hints are the owner-side scan's for the same
+  `mail_privacy.file_decision`; a file that is itself saved mail refused after the download and
+  before delivery, `mail_privacy.release_files`), and the hints are the owner-side scan's for the same
   files (`tests/test_scan_attachments.py`). Sealed mail gets the hints, as before.
 - Every mediated read's request carries the turn's model (`EA_TURN_MODEL`: `claude:<model>`, `codex`
   or `local`), which the release log counts as data. The resident writes it, so no check gates on

@@ -168,22 +168,56 @@ def message_key(msg: dict) -> str:
 
 # ── text ──────────────────────────────────────────────────────────────
 
+# Every step below takes time in proportion to the text, whatever its
+# shape: a sender writes it, and the mail gate reads it while other mail
+# waits (mail_privacy.file_decision).
+
 _QUOTE_START = re.compile(
-    r"^(?:\s*>|\s*From:\s|\s*On .{4,120} wrote:\s*$|\s*-{2,}\s*Original Message|\s*_{8,}\s*$|\s*Sent from my )",
+    r"^[^\S\n]*(?:>|From:\s|On .{4,120} wrote:\s*$|-{2,}\s*Original Message|_{8,}\s*$|Sent from my )",
     re.I | re.M)
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"[ \t\r\f\v]+")
+_UNSHOWN_OPEN = re.compile(r"<(script|style)", re.I)
+_UNSHOWN_CLOSE = {n: re.compile(f"</{n}>", re.I) for n in ("script", "style")}
+
+
+def _without_unshown(html: str) -> str:
+    """The HTML with each script and style element replaced by a space. An
+    element that is never closed stays."""
+    out, pos, unclosed = [], 0, set()
+    for m in _UNSHOWN_OPEN.finditer(html):
+        name = m.group(1).lower()
+        if m.start() < pos or name in unclosed or name not in _UNSHOWN_CLOSE:
+            continue
+        end = _UNSHOWN_CLOSE[name].search(html, m.end())
+        if end is None:
+            unclosed.add(name)
+            continue
+        out += [html[pos:m.start()], " "]
+        pos = end.end()
+    return "".join(out) + html[pos:]
 
 
 def html_to_text(html: str) -> str:
-    html = re.sub(r"(?is)<(script|style).*?</\1>", " ", html or "")
+    html = _without_unshown(html or "")
     html = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>|</tr>", "\n", html)
-    text = _TAG_RE.sub(" ", html)
+    last = html.rfind(">") + 1          # no tag ends after the last one
+    text = _TAG_RE.sub(" ", html[:last]) + html[last:]
     for a, b in (("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"),
                  ("&#39;", "'"), ("&quot;", '"'), ("&rsquo;", "'"), ("&ldquo;", '"'),
                  ("&rdquo;", '"'), ("&ndash;", "-"), ("&mdash;", "-")):
         text = text.replace(a, b)
     return text
+
+
+def _quote_start(text: str) -> int:
+    """Where the quoted history starts, the blank lines above it included,
+    or -1 when the text quotes nothing."""
+    m = _QUOTE_START.search(text)
+    if not m:
+        return -1
+    said = len(text[:m.start()].rstrip())
+    return text.index("\n", said) + 1 if said else 0
 
 
 def body_text(full: dict) -> str:
@@ -192,9 +226,9 @@ def body_text(full: dict) -> str:
     content = body.get("content") or ""
     if (body.get("contentType") or "").lower() == "html":
         content = html_to_text(content)
-    m = _QUOTE_START.search(content)
-    if m and m.start() > 40:
-        content = content[:m.start()]
+    quoted = _quote_start(content)
+    if quoted > 40:
+        content = content[:quoted]
     lines = [_WS_RE.sub(" ", ln).strip() for ln in content.splitlines()]
     return "\n".join(ln for ln in lines if ln)[:BODY_CHARS]
 

@@ -72,6 +72,7 @@ import json
 import os
 import random
 import re
+import string
 import subprocess
 import sys
 import time
@@ -215,6 +216,24 @@ Fields:
 - work: other work the user is asked to deliver by a date, that is not a letter. kind: review (he is asked to review or referee a paper, a proposal, a contract or a draft and return a report or a score; not when he is the editor who picks the reviewers, not when the notice is addressed to another reviewer, not reviews of his own paper), form (a form, a survey, a signature or a registration he must complete and submit), report (a document he owes: a progress or annual report, a section, slides, a budget). role: request, reminder (still due), confirmation (a service says it was received, submitted or completed), none. counterpart: who asks (<<record.counterpart>>), "" when unclear. part: what to return when there is more than one thing, else "". item: the item's own id (<<record.item>>), "" when none. due: YYYY-MM-DD, "" when none. For anything else fill kind none, role none and "". A letter goes in letter, never here.""").replace("{domain_words}", _DOMAIN_WORDS)
 
 _ADDR = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_ADDR_LOCAL = string.ascii_letters + string.digits + "._%+-"
+_ADDR_DOMAIN = re.compile(r"[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+
+
+def _addresses(text: str) -> list[str]:
+    """_ADDR.findall(text), read outward from each @ sign, so the time is
+    in proportion to the text whatever a sender wrote."""
+    out, pos = [], 0
+    at = text.find("@")
+    while at >= 0:
+        local = text[pos:at]
+        start = pos + len(local.rstrip(_ADDR_LOCAL))
+        m = _ADDR_DOMAIN.match(text, at + 1) if start < at else None
+        if m:
+            out.append(text[start:m.end()])
+        pos = m.end() if m else at + 1
+        at = text.find("@", pos)
+    return out
 
 
 # ── small helpers ─────────────────────────────────────────────────────
@@ -737,17 +756,18 @@ def message_files_reach_resident(message_id: str, *, conv: str = "", index: dict
         return False
 
 
-def _thread_files_reach_resident(msg: dict, dec: dict, cfg: dict) -> bool:
-    """files_reach_resident for a message being extracted, whose text and
-    decision are at hand: its thread's records count too, with no mail
-    read. False on any error."""
-    if not files_reach_resident(dec, cfg):
-        return False
-    conv = msg.get("conversationId") or ""
+def pdf_as_assistant(msg: dict, dec: dict | None, *, cfg: dict | None = None, graph=None) -> bool:
+    """Whether an owner process reads this message's PDFs as the assistant
+    account: only on a host that reads a PDF that way (pdf_child's level
+    SEPARATED), and only for files the gate would hand a lane. `dec` is
+    the decision the caller holds: one that keeps the files is the answer,
+    and any other is asked again of the message and its thread
+    (message_files_reach_resident). False on any error."""
     try:
-        if not conv or not remote_llm.enforcing("mail", cfg):
-            return True
-        return not _records_keep_files(conv, load_index(), keep_context(cfg))
+        import pdf_child
+        return (files_reach_resident(dec, cfg) and pdf_child.choose().get("level") == pdf_child.SEPARATED
+                and message_files_reach_resident(str(msg.get("id") or ""), conv=str(msg.get("conversationId") or ""),
+                                                 cfg=cfg, graph=graph))
     except Exception:
         return False
 
@@ -818,7 +838,7 @@ def _verbatim_times(times: list[str], text: str) -> list[str]:
     return out
 
 
-def attachments_of(msg: dict, graph, html: str = "", *, resident_ok: bool = False) -> tuple[list[dict], str]:
+def attachments_of(msg: dict, graph, html: str = "", *, resident_ok=False) -> tuple[list[dict], str]:
     """(attachment list, text) for a message with attachments: name, type,
     size, inline (the body shows it) and image for each, and the text of up
     to two PDFs of 2 MB or less, for the model to read beside the body.
@@ -829,7 +849,8 @@ def attachments_of(msg: dict, graph, html: str = "", *, resident_ok: bool = Fals
 
     A PDF is read as pdf_utils reads it for an owner process (pdf_child
     chooses the level); `resident_ok` says the keep gate would hand the
-    assistant account these files (files_reach_resident). A PDF this
+    assistant account these files (pdf_as_assistant), as an answer or as a
+    function that is asked once, when there is a PDF to read. A PDF this
     computer does not read carries pdf_utils.NOT_READ_LINE as its error,
     and the text says so in its place."""
     import mail_images
@@ -853,6 +874,8 @@ def attachments_of(msg: dict, graph, html: str = "", *, resident_ok: bool = Fals
             try:
                 import base64
                 import pdf_utils
+                if callable(resident_ok):
+                    resident_ok = resident_ok() is True
                 raw = a.get("contentBytes")
                 data = base64.b64decode(raw) if raw else graph.download_attachment(msg["id"], a.get("id"))
                 text, status = pdf_utils.extract_text_from_pdf(data, max_pages=6, resident_ok=resident_ok)
@@ -964,7 +987,8 @@ def process(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
     fb = (fetched or {}).get("body") if isinstance(fetched, dict) else None
     html = (fb.get("content") or "") if isinstance(fb, dict) and \
         str(fb.get("contentType") or "").lower() == "html" else ""
-    attachments, att_text = attachments_of(msg, graph, html=html, resident_ok=_thread_files_reach_resident(msg, dec, cfg))
+    attachments, att_text = attachments_of(msg, graph, html=html,
+                                           resident_ok=lambda: pdf_as_assistant(msg, dec, cfg=cfg, graph=graph))
     model_body = body + ("\n\n" + att_text if att_text else "")
     if own:
         model_body = OWN_NOTE + "\n\n" + model_body
@@ -1801,8 +1825,10 @@ QUOTED_PEOPLE_CAP = 400
 def _quoted_people(*texts) -> list[str]:
     """The addresses named where a text quotes or forwards other mail: on
     its header lines (From, To, Cc) and on a reply's "On ... wrote:"
-    line. Text from those people rides in the message, whoever sent it."""
-    out: list[str] = []
+    line. Text from those people rides in the message, whoever sent it. No
+    more than one over QUOTED_PEOPLE_CAP come back, which _people_level
+    reads as too many to decide."""
+    out: dict[str, None] = {}
     for text in texts:
         if isinstance(text, (list, tuple)):
             text = "\n".join(str(t) for t in text)
@@ -1810,10 +1836,10 @@ def _quoted_people(*texts) -> list[str]:
             continue
         for rx in _QUOTE_HEADS:
             for hit in rx.finditer(text):
-                for a in _ADDR.findall(hit.group(0)):
-                    if a.lower() not in out:
-                        out.append(a.lower())
-    return out[:QUOTED_PEOPLE_CAP]
+                out.update((a.lower(), None) for a in _addresses(hit.group(0)))
+                if len(out) > QUOTED_PEOPLE_CAP:
+                    return list(out)[:QUOTED_PEOPLE_CAP + 1]
+    return list(out)
 
 
 def _gmail_quoted(m: dict) -> list[str]:
@@ -1827,9 +1853,13 @@ def _gmail_quoted(m: dict) -> list[str]:
 def _people_level(people, index: dict, cfg: dict, ctx: dict) -> str:
     """The strictest keep level among `people` (addresses), each decided
     as the sender of a message would be; the user's own addresses count
-    for nothing."""
+    for nothing. More people than QUOTED_PEOPLE_CAP are not decided one by
+    one: the text stays on the machine."""
+    people = list(people or ())
+    if len(people) > QUOTED_PEOPLE_CAP:
+        return "local"
     level = "full"
-    for a in people or ():
+    for a in people:
         if a in (ctx.get("user") or set()):
             continue
         level = privacy_rules.stricter(
@@ -1852,9 +1882,11 @@ def _people_level(people, index: dict, cfg: dict, ctx: dict) -> str:
 # check; nothing is written.
 #
 # A message id changes when the message moves. The id asked for is looked
-# up in the mailbox itself, and a record of the message under an earlier
-# id is found by its key (message_key) and by its thread.
-FILE_CHECK_S = 20.0          # the Graph requests of one check, together
+# up in the mailbox itself, and a message with no record under the id it
+# has now is decided from its own headers and text. Every record of the
+# thread counts beside the messages, so a record under an earlier id only
+# ever keeps the files closer.
+FILE_CHECK_S = 20.0          # one check: its Graph requests and the reading of the thread
 FILE_HELD_S = 60.0           # a checked thread serves the next file this long
 FILE_HELD_CAP = 6
 SEEN_CONVS_CAP = 4000
@@ -1912,28 +1944,36 @@ def _message_in_thread(mid: str, conv: str, graph, **limits) -> tuple[dict, list
         _FILE_THREADS.pop(conv, None)
         _FILE_THREADS[conv] = (now, rows)
         while len(_FILE_THREADS) > FILE_HELD_CAP:
-            _FILE_THREADS.pop(next(iter(_FILE_THREADS)))
+            _FILE_THREADS.pop(next(iter(_FILE_THREADS)), None)
     return hit, rows
 
 
-def _check_row(m: dict, index: dict) -> tuple[dict, list[str]]:
+def _check_row(m: dict) -> tuple[dict, list[str]]:
     """(one Graph message in the read shape the keep checks read, the
-    people its text quotes). Its hidden recipients and the account that
-    sent it for someone count as people on it. A message whose record
-    stands under an earlier id takes that id."""
+    people its text quotes), held with the message. Its hidden recipients
+    and the account that sent it for someone count as people on it. Raises
+    where a person the decision needs has no mail address: a message that
+    names no sender, unless it is a draft, and any person given by a
+    directory name."""
+    if "_checked" in m:
+        return m["_checked"]
     import admissions_filter as af
     sender = _addr(m.get("sender"))
     frm = _addr(m.get("from"))
-    rec = index["by_id"].get(m.get("id")) or (index.get("by_key") or {}).get(message_key(m)) or {}
+    to, cc, bcc = (_addrs(m.get(k)) for k in ("toRecipients", "ccRecipients", "bccRecipients"))
+    if "@" not in frm and not (m.get("isDraft") and not frm):
+        raise RuntimeError("a message of the thread names no sender")
+    if any(a.startswith("/") and "@" not in a for a in (sender, *to, *cc, *bcc)):
+        raise RuntimeError("a person on the thread has no mail address")
     body = m.get("body") if isinstance(m.get("body"), dict) else {}
     text = af.body_text(m) if body.get("content") else str(m.get("bodyPreview") or "")
-    row = {"id": str(rec.get("id") or m.get("id") or ""), "subject": m.get("subject") or "",
+    row = {"id": str(m.get("id") or ""), "subject": m.get("subject") or "",
            "from": {"address": frm, "name": str(((m.get("from") or {}).get("emailAddress") or {}).get("name") or "")},
-           "to": _addrs(m.get("toRecipients")), "cc": _addrs(m.get("ccRecipients")),
-           "participants": _addrs(m.get("bccRecipients")) + ([sender] if sender and sender != frm else []),
+           "to": to, "cc": cc, "participants": bcc + ([sender] if sender and sender != frm else []),
            "received": m.get("receivedDateTime") or m.get("sentDateTime") or "",
            "conversation_id": m.get("conversationId") or "", "text": text}
-    return row, row["participants"] + _quoted_people(*_whole_texts(body, text))
+    m["_checked"] = (row, row["participants"] + _quoted_people(*_whole_texts(body, text)))
+    return m["_checked"]
 
 
 def _whole_texts(body: dict, text: str) -> list[str]:
@@ -1944,7 +1984,7 @@ def _whole_texts(body: dict, text: str) -> list[str]:
     if str(body.get("contentType") or "").lower() != "html":
         return [text, content]
     import admissions_filter as af
-    return [text, af.html_to_text(re.sub(r"\s*[\r\n]+\s*", " ", content)), af.html_to_text(content)]
+    return [text, af.html_to_text(re.sub(r"\s+", " ", content)), af.html_to_text(content)]
 
 
 def _records_keep_files(conv: str, index: dict, ctx: dict) -> bool:
@@ -1956,23 +1996,29 @@ def file_decision(mid: str, *, conv: str = "", index: dict, cfg: dict, ctx: dict
     """The keep decision for the files of one message, from the message and
     its thread as they are in the mailbox: the strictest level of the
     message, of every message in its thread and of the people their text
-    quotes; `files_kept` below full, and where any message of the thread
-    keeps its files at every level. Raises when the mail cannot be read or
-    does not say who sent it."""
+    quotes; `files_kept` below full, and where any message or record of the
+    thread keeps its files at every level. Raises when the mail cannot be
+    read, does not say who sent it (_check_row) or takes longer than
+    FILE_CHECK_S."""
     rec = index["by_id"].get(mid) or {}
     conv = conv or str(rec.get("conversation_id") or "") or _SEEN_CONVS.get(mid, "")
-    message, thread = _message_in_thread(mid, conv, graph, lane=lane,
-                                         deadline=time.monotonic() + FILE_CHECK_S)
-    if not _addr(message.get("from")) and not message.get("isDraft"):
-        raise RuntimeError("the message names no sender")
+    deadline = time.monotonic() + FILE_CHECK_S
+    message, thread = _message_in_thread(mid, conv, graph, lane=lane, deadline=deadline)
     conv = str(message.get("conversationId") or "")
-    level, files, people, plain = "full", False, [], {**ctx, "thread_levels": {}}
+    level, files, plain = "full", False, {**ctx, "thread_levels": {}}
+    people: dict[str, None] = {}
     for m in thread:
-        row, quoted = _check_row(m, index)
-        dec = row_decision(row, index, cfg, plain, conv=conv)[1]
+        if time.monotonic() > deadline:
+            raise RuntimeError("the thread takes too long to check")
+        row, quoted = _check_row(m)
+        # A record speaks for the message it was made from, by its own id:
+        # two messages of one second share a record key (message_key).
+        own = index["by_id"].get(row["id"]) or {}
+        by_id = {row["id"]: own} if own.get("id") == row["id"] else {}
+        dec = row_decision(row, {**index, "by_id": by_id}, cfg, plain, conv=conv)[1]
         level = privacy_rules.stricter(level, dec["level"])
         files = files or bool(dec.get("files_kept"))
-        people += [a for a in quoted if a not in people]
+        people.update((a, None) for a in quoted)
         if level == "local":
             break
     if level != "local":
@@ -2384,6 +2430,9 @@ KEPT_REFUSAL = ("This thread is kept on the user's machine (keep_from_frontier).
                 "for it in a room or thread.")
 FILES_REFUSAL = ("The files on this message stay on the user's machine (keep_from_frontier): "
                  "no lane downloads, scans or describes them. The user opens them in Outlook.")
+MAIL_FILE_REFUSAL = ("This file is saved e-mail, or an archive that holds some, and the message it came with does "
+                     "not name the people in it (keep_from_frontier): no lane downloads it. The user opens it in "
+                     "the mail program.")
 KEPT_NOTE = ("Kept mail: a message marked kept_level is shown as far as its keep level "
              "allows: the remote model's record in place of the text, or its facts alone. "
              "Do not ask for the text; the user reads it in Outlook.")
@@ -2544,7 +2593,7 @@ def row_decision(row: dict, index: dict, cfg: dict, ctx: dict | None = None,
         elif here["files_kept"]:
             dec = {**dec, "files_kept": True}
     heads = json.dumps({k: row.get(k) for k in _HEADER_KEYS if k in row}, default=str)
-    listed = next((w for w in (remote_llm.keep_reason(a, cfg) for a in _ADDR.findall(heads)) if w), "")
+    listed = next((w for w in (remote_llm.keep_reason(a, cfg) for a in _addresses(heads)) if w), "")
     if dec["level"] != "local" and listed:
         dec = {**dec, "level": "local", "reason": listed, "files_kept": True}
     conv = conv or row.get("conversation_id") or row.get("conversationId") or (rec or {}).get("conversation_id") or ""
@@ -2635,6 +2684,112 @@ def release_precheck(tool: str, verb: str, argv: list, run_id: str) -> str:
     if files:
         return FILES_REFUSAL if dec["files_kept"] else ""
     return KEPT_REFUSAL if dec["level"] == "local" else ""
+
+
+# ── a file that is itself mail ────────────────────────────────────────
+# A message saved as a file carries its own people and text, and the check
+# of a file reads the message the file came with. So the bytes are looked
+# at after the download and before a lane gets them, and a mail file stays
+# with the user. It is known by its name, its type or its own first bytes,
+# and in a ZIP file by each member's.
+MAIL_FILE_SUFFIXES = (".eml", ".emlx", ".msg", ".oft", ".mbox", ".mbx", ".pst", ".ost", ".olm", ".tnef")
+MAIL_FILE_NAMES = {"winmail.dat"}
+MAIL_FILE_TYPES = {"message/rfc822", "message/global", "application/mbox", "application/ms-tnef",
+                   "application/vnd.ms-tnef", "application/vnd.ms-outlook"}
+MAIL_HEAD_BYTES = 65536
+MAIL_ZIP_MEMBERS = 500
+_HEADER_LINE = re.compile(rb"[!-9;-~]+[ \t]*:")
+# Headers only mail has, and ones a written memo has too: those count
+# beside a mail address.
+_MAIL_MARKS = {b"message-id", b"received", b"mime-version", b"return-path"}
+_MEMO_MARKS = {b"date", b"sent", b"to", b"cc"}
+# The names of the streams an Outlook message file holds, as they are stored.
+_MSG_STREAMS = tuple(n.encode("utf-16-le") for n in ("__substg1.0_", "__properties_version1.0"))
+
+
+def _mail_name(name) -> bool:
+    n = str(name or "").strip().rstrip(". ").lower().replace("\\", "/").rsplit("/", 1)[-1]
+    return n in MAIL_FILE_NAMES or n.endswith(MAIL_FILE_SUFFIXES)
+
+
+def _mail_head(head: bytes) -> bool:
+    """Whether a file's first bytes are those of saved mail: a mailbox, a
+    message's header block, or an Outlook store."""
+    head = head.removeprefix(b"\xef\xbb\xbf")
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        head = head.decode("utf-16", "replace").encode("utf-8", "replace")
+    if head.startswith((b"!BDN", b"\x78\x9f\x3e\x22")):
+        return True
+    lines = head.lstrip().splitlines()
+    if lines and re.match(rb"\d+[ \t]*$", lines[0]):
+        lines = lines[1:]                     # an .emlx file starts with its length
+    if lines and lines[0].startswith((b"From ", b">From ")):
+        lines = lines[1:]
+    names, address = set(), False
+    for line in lines:
+        if line[:1] in (b" ", b"\t") and names:
+            address = address or b"@" in line
+            continue                          # a header goes on
+        if not _HEADER_LINE.match(line):
+            break
+        address = address or b"@" in line
+        names.add(line.split(b":", 1)[0].strip().lower())
+    return bool({b"from", b"sender"} & names and (_MAIL_MARKS & names or (address and _MEMO_MARKS & names)))
+
+
+def is_mail_file(data: bytes, *names, mime: str = "") -> bool:
+    """Whether a downloaded file is saved mail, or a ZIP file that holds
+    some."""
+    if any(_mail_name(n) for n in names) or mime.split(";", 1)[0].strip().lower() in MAIL_FILE_TYPES:
+        return True
+    if _mail_head(data[:MAIL_HEAD_BYTES]) or (
+            data.startswith(b"\xd0\xcf\x11\xe0") and any(n in data for n in _MSG_STREAMS)):
+        return True
+    import io
+    import zipfile
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except Exception:
+        return False
+    with z:
+        members = z.infolist()
+        if any(_mail_name(m.filename) for m in members):
+            return True
+        for m in members[:MAIL_ZIP_MEMBERS]:
+            try:
+                with z.open(m) as f:
+                    if _mail_head(f.read(MAIL_HEAD_BYTES)):
+                        return True
+            except Exception:
+                continue                      # a member that does not open has its name alone
+    return False
+
+
+def release_files(tool: str, verb: str, argv: list, run_id: str, stdout: str, files) -> str:
+    """'' or the refusal for a file read after it ran, decided before its
+    files and its answer are handed over: `files` are (the staged path, the
+    path the lane asked for). Saved mail (is_mail_file) and a file of a
+    message that is itself attached (`in_message` in the answer) are
+    refused in every lane but the owner's own typed turn that reads his
+    mail in full."""
+    graph_tool, graph_verb = as_graph_read(tool, verb, argv)
+    twin = gmail_read(tool, verb, argv) or (graph_verb if graph_tool == "graph_actions" else "")
+    if twin not in FILE_VERBS or not remote_llm.enforcing("mail"):
+        return ""
+    if not _cron_lane(run_id) and reads_full(run_turn(run_id)):
+        return ""
+    try:
+        said = json.loads(stdout or "null")
+    except ValueError:
+        said = None
+    said = said if isinstance(said, dict) else {}
+    if any(isinstance(r, dict) and r.get("in_message") for r in [said, *(said.get("images") or [])]):
+        return MAIL_FILE_REFUSAL
+    for staged, dest in files:
+        if Path(staged).exists() and is_mail_file(Path(staged).read_bytes(), said.get("name"), dest,
+                                                  mime=str(said.get("mime_type") or "")):
+            return MAIL_FILE_REFUSAL
+    return ""
 
 
 def _prune_kept(data, index: dict, cfg: dict, *, ctx: dict | None = None,
