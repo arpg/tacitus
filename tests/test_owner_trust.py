@@ -1454,6 +1454,41 @@ def test_who_the_owner_is_does_not_move_with_another_accounts_entries(monkeypatc
     assert T.is_owner_process()
 
 
+def test_the_owner_checks_apply_on_every_tree_that_may_be_the_installs(monkeypatch, tmp_path):
+    """The sign-in files, the scheduled-send key and the mail rules take one
+    answer about the tree in use, from the paths this account holds. A
+    scratch tree of one's own and the resident's account are the only two
+    that go without the owner checks."""
+    import drive_client, gmail_client, google_calendar_client, graph_client, mail_mediation, scheduled_sends
+    T, home, other = _shared_home(monkeypatch, tmp_path)
+    (home / "x").mkdir()
+    goals = [other / "tree", other / "second", home / "x", other / "gone", other / ".ea"]
+    answers = {m.__name__: m._checked_token_io
+               for m in (drive_client, gmail_client, google_calendar_client, graph_client)}
+    answers["scheduled_sends"] = lambda: not scheduled_sends._plain_key_read()
+    answers["mail_mediation"] = mail_mediation.owner_side
+    real, looks = os.path.realpath, []
+
+    def changing(path, **kw):
+        looks.append(path)
+        (other / ".ea").unlink()
+        (other / ".ea").symlink_to(goals[len(looks) % len(goals)])
+        return real(path, **kw)
+    for name, applies in answers.items():
+        monkeypatch.setattr(T.os.path, "realpath", changing)
+        got = [applies() for _ in range(2 * len(goals))]
+        monkeypatch.setattr(T.os.path, "realpath", real)
+        assert all(got), name
+        with monkeypatch.context() as m:
+            m.setattr(T, "ea_dir", lambda: tmp_path / "scratch")
+            assert not applies(), name
+            m.setattr(T, "install_ea_dir", lambda: 1 / 0)       # no answer keeps the checks on
+            assert applies(), name
+        with monkeypatch.context() as m:
+            m.setattr(T.pwd, "getpwnam", lambda n: types.SimpleNamespace(pw_uid=os.geteuid()))
+            assert not applies(), name
+
+
 def test_a_home_others_can_write_hosts_the_tree_for_the_residents_account_only(monkeypatch, tmp_path):
     import owner_trust as T
     home = tmp_path / "home"

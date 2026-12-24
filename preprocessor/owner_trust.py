@@ -283,11 +283,8 @@ def is_owner_process() -> bool:
     the EA tree in its own home (that process is the resident, whatever it
     keeps at its own `.ea-private`), its euid owns the private dir (lstat,
     a directory, not a symlink) and its EA tree is the one the owner's
-    `~/.ea` names. Both trees are read with held_path, as far as root and
-    this euid hold the way. A tree of another name is a scratch tree only
-    when the whole way to it is held; one that another account can lead
-    elsewhere cannot be told apart from the install's. Unknown answers on
-    the last test count as owner, so the checks stay on."""
+    `~/.ea` names (on_install_tree). Unknown answers on the last test count
+    as owner, so the checks stay on."""
     if hosts_ea_tree():
         return False
     try:
@@ -296,10 +293,31 @@ def is_owner_process() -> bool:
         return False
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
         return False
+    return on_install_tree()
+
+
+def on_install_tree() -> bool:
+    """Whether the EA tree in use is the one the install names, or cannot
+    be told apart from it. Both are read with held_path, as far as root and
+    this euid hold the way. A tree of another name is a scratch tree (a
+    test's) only when the whole way to it is held. An answer that cannot be
+    had counts as the install's tree."""
     try:
         mine, held = held_path(ea_dir())
         return mine == held_path(install_ea_dir())[0] or not held
     except (OSError, RuntimeError, ValueError, KeyError):
+        return True
+
+
+def owner_checks_apply() -> bool:
+    """Whether this process takes the owner checks on the owner's files in
+    the EA tree (the token files, the scheduled-send key): every process
+    but the resident account's and one on a scratch tree. It does not ask
+    is_owner_process(), so a missing private directory cannot switch the
+    checks off. An answer that cannot be had counts as checked."""
+    try:
+        return not _is_resident_account() and on_install_tree()
+    except Exception:
         return True
 
 

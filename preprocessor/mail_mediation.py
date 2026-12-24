@@ -813,8 +813,7 @@ def owner_side() -> bool:
             return True
         if _is_resident():
             return False
-        return (os.path.realpath(owner_trust.ea_dir())
-                == os.path.realpath(owner_trust.install_ea_dir()))
+        return owner_trust.on_install_tree()
     except Exception:
         return True
 
