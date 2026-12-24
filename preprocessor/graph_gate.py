@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The Graph gate: the one process that holds the Microsoft sign-in
-(docs/SECURITY.md, The Graph gate).
+(docs/security-model.md, The Graph gate).
 
 It runs as its own user from a tree only root can change. The owner's
 processes hold no Microsoft token: they hand each request to this gate on a
@@ -467,7 +467,7 @@ class Gate:
     # host, a loopback redirect, and the verifier and the tokens in here.
     # What an owner process set on it can still do is deny: take the taps'
     # tokens (SIGNIN_MINTS in SIGNIN_MINT_WINDOW_S) or the links (MAX_LINKS)
-    # for a while. It gets no token by it (docs/SECURITY.md, Layer 6).
+    # for a while. It gets no token by it (docs/security-model.md, Layer 6).
     def _signin_refused(self, reason: str, why: str, **facts) -> dict:
         return {"ok": False, "refused": True, "status": 403, "reason": reason, "why": why, **facts}
 
@@ -847,7 +847,7 @@ def chat_signin(env, graph_client) -> dict:
     """The Gate's sign-in from the chat, as main passes it: on only where
     root's gate.env says EA_GATE_CHAT_SIGNIN=on (`enable-graph-gate.sh
     --chat-sign-in on`). Off, or any other value: none, and `info` names
-    none, so the chat names the computer's step (docs/SECURITY.md, Layer
+    none, so the chat names the computer's step (docs/security-model.md, Layer
     6, "A sign-in from the chat", says what turning it on trades)."""
     if str(env.get("EA_GATE_CHAT_SIGNIN") or "").strip().lower() != "on":
         return {}

@@ -35,7 +35,7 @@ process the copy in the EA tree, ~/.ea/config/role-vocabulary.json. The
 words steer owner decisions: the confirmation senders close ledger rows,
 the automated senders and subjects keep mail out of the ledger, the domain
 and topic words become categories that route mail to plugins. So an owner
-process takes none of them from the resident's space (docs/SECURITY.md,
+process takes none of them from the resident's space (docs/security-model.md,
 Owner trust rules) and never opens the copy; a change made to the copy
 changes nothing an owner process does. `sync_view` (the bot, through
 owner_staged.sync_views, and `adopt`) rewrites the copy from the owner's

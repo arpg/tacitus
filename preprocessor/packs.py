@@ -44,7 +44,7 @@ file in the owner-private directory, which the resident cannot write; in
 any other process the copy in the EA tree, ~/.ea/config/pack-choice.json.
 The pack picks prompts, the senders whose mail closes items and the words
 that make a reply a decision, so an owner process takes the choice from
-nothing in the resident's space on trust (docs/SECURITY.md, Owner trust
+nothing in the resident's space on trust (docs/security-model.md, Owner trust
 rules) and never opens the copy. `sync_view` (the bot, through
 owner_staged.sync_views, and `choose`) rewrites the copy from the owner's
 file for the resident's own lanes. The pack's own files are in the

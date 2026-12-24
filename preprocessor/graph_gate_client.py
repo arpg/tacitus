@@ -1,4 +1,4 @@
-"""The owner's side of the Graph gate (graph_gate.py; docs/SECURITY.md, The
+"""The owner's side of the Graph gate (graph_gate.py; docs/security-model.md, The
 Graph gate): when the gate is installed, graph_client sends each Microsoft
 request here in place of the network, and holds no token.
 
