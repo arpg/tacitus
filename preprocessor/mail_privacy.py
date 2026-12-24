@@ -2619,6 +2619,19 @@ def _kept_chat(chat: dict) -> dict:
             "note": keep_gate.kept_chat_line(len(msgs), latest)}
 
 
+def _chat_book(chats: list[dict], ctx: dict):
+    """teams_directory's Book for these chats; None when no rule needs an
+    address, or on an error (only the addresses the chats give count)."""
+    try:
+        if ctx.get("unread") or not privacy_rules.chat_needs_address(ctx):
+            return None
+        import teams_directory
+        return teams_directory.book([m for c in chats for m in privacy_rules.chat_strangers(c)])
+    except Exception as e:
+        print(f"mail_privacy: no directory for the Teams chats: {type(e).__name__}", file=sys.stderr)
+        return None
+
+
 def chats_view(chats: list, *, full: bool = False) -> list[dict]:
     """Teams chats as a hosted lane may read them: the one place the keep
     list and the person, name and domain rules meet a chat. The briefing
@@ -2626,9 +2639,11 @@ def chats_view(chats: list, *, full: bool = False) -> list[dict]:
     chat with any person kept below full comes back as _kept_chat, and so
     does every chat when the rules, or the matcher of one, cannot be read
     (privacy_rules.chat_decision); the rest come back as
-    the source gave them, less `members`. It keeps nothing back with the
-    mail switch off or in shadow, as for mail, or with `full` (the owner's
-    own turn, reads_full)."""
+    the source gave them, less `members`. Where a rule needs an address,
+    teams_directory adds what it knows by each person's directory id; an
+    address it finds goes to the decision alone, never into the answer. It
+    keeps nothing back with the mail switch off or in shadow, as for mail,
+    or with `full` (the owner's own turn, reads_full)."""
     rows = [c for c in chats if isinstance(c, dict)]
     ctx, gate = None, not full and remote_llm.enforcing("mail")
     if gate:
@@ -2637,11 +2652,12 @@ def chats_view(chats: list, *, full: bool = False) -> list[dict]:
         except Exception as e:
             print(f"mail_privacy: the keep rules are unreadable, every Teams chat is kept: {str(e)[:120]}",
                   file=sys.stderr)
+    known = _chat_book(rows, ctx) if ctx is not None else None
     out = []
     for c in rows:
         if gate:
             try:
-                kept = ctx is None or privacy_rules.chat_decision(c, ctx)["level"] != "full"
+                kept = ctx is None or privacy_rules.chat_decision(c, ctx, known)["level"] != "full"
             except Exception:
                 kept = True
             if kept:

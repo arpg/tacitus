@@ -897,12 +897,12 @@ _OBJECT_ID = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGN
 ONE_TO_ONE = "oneOnOne"
 
 
-def _chat_people(chat: dict) -> list[tuple[str, str]]:
-    """(address, name) of each other person in a chat, '' for what its
-    source does not give. The user is not one of them."""
+def _chat_people(chat: dict) -> list[tuple[str, str, dict]]:
+    """(address, name, the source's entry) of each other person in a chat,
+    '' for what its source does not give. The user is not one of them."""
     members = chat.get("members")
     if not members:
-        members = [{"displayName": chat.get("display_name"), "email": chat.get("email")}
+        members = [{**chat, "displayName": chat.get("display_name")}
                    if chat.get("chat_type", ONE_TO_ONE) == ONE_TO_ONE else {}]
     out = []
     for m in members:
@@ -912,11 +912,30 @@ def _chat_people(chat: dict) -> list[tuple[str, str]]:
         if guest:
             addr = f"{guest.group(1)}@{guest.group(2)}"
         name = str(m.get("displayName") or "").strip()
-        out.append((addr if "@" in addr else "", "" if _OBJECT_ID.match(name) else name))
+        out.append((addr if "@" in addr else "", "" if _OBJECT_ID.match(name) else name, m))
     return out
 
 
-def chat_decision(chat: dict, ctx: dict) -> dict:
+def _closer(ctx: dict) -> set:
+    """What the rules that keep a person closer match on."""
+    return {r.get("match") for r in ctx.get("rules") or []
+            if r.get("match") in PERSON_MATCHES and r.get("level") != "full"}
+
+
+def chat_needs_address(ctx: dict) -> bool:
+    """True when the keep list or a rule names an address or a domain, so a
+    chat opens only when each person's address is known."""
+    keep = ctx.get("keep") or {}
+    return bool(keep.get("domains") or keep.get("addresses") or _closer(ctx) & {"person", "domain"})
+
+
+def chat_strangers(chat: dict) -> list[dict]:
+    """The source's entries of the people in a chat it gives no address
+    for."""
+    return [m for addr, _name, m in _chat_people(chat) if not addr]
+
+
+def chat_decision(chat: dict, ctx: dict, known=None) -> dict:
     """decide() for one Teams chat (graph_client.get_graph_teams_chats'
     shape): the strictest level any other person in it has under the keep
     list and the person, name and domain rules. The applicant rules do not
@@ -924,24 +943,28 @@ def chat_decision(chat: dict, ctx: dict) -> dict:
     not give counts as kept on the machine when the keep list or a rule
     names an address or a domain; one with no full name does too, when a
     rule names a person by name. So a rule that cannot be checked keeps
-    the chat, and rules that cannot be read (`unread`) keep every chat."""
+    the chat, and rules that cannot be read (`unread`) keep every chat.
+    `known(entry, address)` (teams_directory.Book) gives every known
+    address of a person, [] when there is none: each of them is held to
+    the rules, and the strictest answer stands."""
     if ctx.get("unread"):
         return {"level": "local", "reason": "the rules cannot be read", "rule": "", "files_kept": True,
                 "engaged": ""}
-    keep, rules = ctx.get("keep") or {}, ctx.get("rules") or []
-    closer = {r.get("match") for r in rules if r.get("match") in PERSON_MATCHES and r.get("level") != "full"}
-    by_address = bool(keep.get("domains") or keep.get("addresses") or closer & {"person", "domain"})
+    by_name, by_address = "name" in _closer(ctx), chat_needs_address(ctx)
     best = {"level": "full", "reason": "", "rule": "", "files_kept": False, "engaged": ""}
-    people = _chat_people(chat)
-    everyone = [addr for addr, _name in people if addr]
-    for addr, name in people:
-        if (by_address and not addr) or ("name" in closer and not name_key(name)):
-            got = {**best, "level": "local", "reason": "a person the rules cannot check", "rule": "",
-                   "files_kept": True}
+    people = [(known(entry, addr) if known else [addr] if addr else [], name)
+              for addr, name, entry in _chat_people(chat)]
+    everyone = [addr for addrs, _name in people for addr in addrs]
+    for addrs, name in people:
+        if (by_address and not addrs) or (by_name and not name_key(name)):
+            answers = [{**best, "level": "local", "reason": "a person the rules cannot check", "rule": "",
+                        "files_kept": True}]
         else:
-            got = decide({"participants": everyone}, sender=addr, name=name, ctx=ctx)
-        if rank(got["level"]) < rank(best["level"]):
-            best = got
+            answers = [decide({"participants": everyone}, sender=addr, name=name, ctx=ctx)
+                       for addr in addrs or [""]]
+        for got in answers:
+            if rank(got["level"]) < rank(best["level"]):
+                best = got
     return best
 
 
