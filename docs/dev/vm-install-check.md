@@ -53,7 +53,7 @@ Each step has a stable id, the exact command (in the report), a time
 limit and one of four results: **pass**; **person**, where it stopped at a
 point only a person can pass, which the step declares in advance; **fail**,
 with the last lines of output in the report (for the `root` step also the
-own lines of each unit it reports as failed); **skip**, when it does not
+own lines of each unit or audit script it reports as failed); **skip**, when it does not
 apply or a step it needs did not pass. The run exits 0 only when no step
 failed.
 
