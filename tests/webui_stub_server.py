@@ -1727,14 +1727,18 @@ class Stub:
             threading.Timer(0.3, receipts).start()
         return self.view(first)
 
-    def search(self, q: str, limit: int = 50) -> list[dict]:
-        """Every message that holds each word of `q`, newest first."""
+    def search(self, q: str, limit: int = 50, channel: str | None = None) -> list[dict]:
+        """Every message that holds each word of `q`, newest first; with
+        `channel`, only that place's messages, as the server's `channel`
+        parameter does."""
         words = q.lower().split()
-        self.owner_actions.append({"verb": "search", "q": q})
+        self.owner_actions.append({"verb": "search", "q": q, "channel": channel})
         out = []
         for m in sorted(self.messages, key=lambda m: -m["posted_at"]):
             text = m["text"] or ""
             if m["deleted"] or not words or not all(w in text.lower() for w in words):
+                continue
+            if channel and m["channel"] != channel:
                 continue
             first = self.thread(m["channel"], m["thread_key"])[0]
             at = max(0, text.lower().find(words[0]) - 50)
@@ -2039,7 +2043,8 @@ class Handler(BaseHTTPRequestHandler):
             text = q.get("q", [""])[0].strip()
             if not text:
                 return self._json(400, {"error": "q is required"})
-            return self._json(200, {"results": s.search(text, int(q.get("limit", ["50"])[0])), "mode": "like"})
+            return self._json(200, {"results": s.search(text, int(q.get("limit", ["50"])[0]),
+                                                        q.get("channel", [""])[0] or None), "mode": "like"})
         if parts == ["find"]:
             text = q.get("q", [""])[0].strip()
             if not text:

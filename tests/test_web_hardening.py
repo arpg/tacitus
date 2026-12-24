@@ -1168,6 +1168,21 @@ def test_the_daemon_is_read_from_a_trusted_cli_as_json(tmp_path, monkeypatch):
     assert facts is None and why.startswith("no Tailscale command") and len(seen) == n
 
 
+def test_parse_serve_unix_reads_the_status_of_a_real_tailscale():
+    """`tests/fixtures/tailscale_serve/captured-*-socket.json` is the output
+    of `tailscale serve status --json` from a real client with a route to a
+    Unix socket; the TCP capture names no socket."""
+    fixtures = Path(__file__).resolve().parent / "fixtures" / "tailscale_serve"
+    sockets = sorted(fixtures.glob("captured-*-socket.json"))
+    tcps = sorted(fixtures.glob("captured-*-tcp.json"))
+    assert sockets and tcps
+    for f in sockets:
+        text = f.read_text().replace("@SOCKET@", "/home/owner/.ea-private/webchat-serve.sock")
+        assert ts.parse_serve_unix(text) == frozenset({"/home/owner/.ea-private/webchat-serve.sock"}), f.name
+    for f in tcps:
+        assert ts.parse_serve_unix(f.read_text()) == frozenset(), f.name
+
+
 def test_only_a_cli_that_root_or_the_bot_alone_can_change_is_run(tmp_path):
     d = tmp_path / "bin"
     d.mkdir()
