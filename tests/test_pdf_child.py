@@ -37,6 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "preprocessor"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import file_check_mail  # noqa: E402
 import host_tools  # noqa: E402
 import mail_ask  # noqa: E402
 import mail_privacy as mp  # noqa: E402
@@ -339,11 +340,17 @@ def test_files_reach_the_assistant_as_the_keep_gate_hands_them(env, monkeypatch)
     assert mp.files_reach_resident({"files_kept": True}, off) is True
 
     rec = {"id": "m1", "from": "sam.organizer@consortium.example.org"}
-    monkeypatch.setattr(mp, "load_index", lambda: {"by_id": {"m1": rec}, "by_conv": {}})
+    monkeypatch.setattr(mp, "load_index", lambda: {"by_id": {"m1": rec}, "by_conv": {}, "by_key": {}})
+    mail = [{"id": mid, "conversationId": f"c-{mid}", "subject": "Call", "receivedDateTime": "2026-11-03T16:00:00Z",
+             "from": {"emailAddress": {"address": "sam.organizer@consortium.example.org"}}}
+            for mid in ("m1", "m-unread")]
+    file_check_mail.install(monkeypatch, mp, mail)
     for kept in (True, False):
-        monkeypatch.setattr(mp, "decision_of", lambda r, **k: {"files_kept": kept})
+        monkeypatch.setattr(mp, "decision_of", lambda r, **k: {"level": "full", "reason": "", "files_kept": kept})
         assert mp.message_files_reach_resident("m1") is (not kept)
-    assert mp.message_files_reach_resident("m-unknown") is True     # the gate hands a lane these too
+    assert mp.message_files_reach_resident("m-unread") is True      # no record: the message itself decides
+    assert mp.message_files_reach_resident("m-unknown") is False    # nothing to decide it from
+    assert mp.message_files_reach_resident("") is False
     assert mp.message_files_reach_resident("m1", cfg=off) is True
 
     def broken():

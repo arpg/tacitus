@@ -958,9 +958,11 @@ def _ghost_body(argv) -> str:
 
 
 def _gate_precheck(tool, verb, argv, run_id) -> str:
-    """The mail gate's refusal for a cron lane's read of a kept thread
-    (mail_privacy.release_precheck); '' to let the read run. An error
-    with the mail switch at enforce refuses a cron lane's read."""
+    """The mail gate's refusal for a cron lane's read of a kept thread and
+    for any lane's read of a kept message's files
+    (mail_privacy.release_precheck); '' to let the read run. An error with
+    the mail switch at enforce refuses a cron lane's read, and a read of
+    files in every lane."""
     try:
         import mail_privacy
         return mail_privacy.release_precheck(tool, verb, list(argv), run_id)
@@ -977,7 +979,18 @@ def _gate_filter(tool, verb, argv, run_id, out):
         return ("", refusal) if refusal else (out, "")
 
 
+# The verbs that hand over a file of a message, on either provider, by the
+# names a request carries: known here without the gate's own module, so a
+# gate that does not load refuses them too.
+FILE_READS = {(t, v) for t, verbs in {
+    "graph_actions": ("download-attachment", "scan-attachments"),
+    "gmail_client": ("download-attachment",),
+    "mail_actions": ("describe-attachment",)}.items() for v in verbs}
+
+
 def _gate_error(tool, verb, run_id, e, argv=()) -> str:
+    files = (tool, verb) in FILE_READS
+    cron = str(run_id or "").startswith("cron-")
     gmail = False
     try:
         import mail_privacy
@@ -986,7 +999,7 @@ def _gate_error(tool, verb, run_id, e, argv=()) -> str:
         tool, verb = mail_privacy.as_graph_read(tool, verb, list(argv))
     except Exception:
         pass
-    if not str(run_id or "").startswith("cron-") or not (gmail or tool == "graph_actions"):
+    if not files and (not cron or not (gmail or tool == "graph_actions")):
         return ""
     try:
         import remote_llm
@@ -994,7 +1007,7 @@ def _gate_error(tool, verb, run_id, e, argv=()) -> str:
             return ""
     except Exception:
         pass
-    return f"The mail gate failed ({str(e)[:100]}); refused for a cron lane."
+    return f"The mail gate failed ({str(e)[:100]}); refused{' for a cron lane' if cron else ''}."
 
 
 def _note_release(tool, verb, argv, run_id, out, model=""):
