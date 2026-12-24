@@ -138,6 +138,7 @@ def _register_dispatch(run_id: str, channel: str, thread_ts: str | None,
             "room_project": room_project, "owner_typed": owner_typed,
             "owner_words": words[:4000], "work_order": said.get("kind") == "order",
             "handoff": bool(said.get("handoff")),
+            "owner_sent": str(msg_ts or "") in _OWNER_SENT,
             "started_at": time.time(), "expires_at": time.time() + ttl_s,
         }
         _persist_inflight_locked()
@@ -218,6 +219,23 @@ def _dispatch_that_could_have_written(mtime: float) -> dict | None:
 # and the proof on his typed words (handoff_file.py). By message id.
 _TURN_WORDS: dict[str, dict] = {}
 _TURN_WORDS_MAX = 256
+
+
+# The messages the owner sent himself, by message id: the live handler, the
+# restart catch-up and a replayed turn note each one. A turn whose message
+# is not here is one the bot built (a hand-off, a scheduling follow-up, a
+# card's turn): its text may quote mail, so nothing in it is a pasted link
+# or a command of his (turn_gate._turn_gate).
+_OWNER_SENT: dict[str, bool] = {}
+
+
+def _note_owner_sent(ts: str) -> None:
+    """Note that the owner sent the message `ts` himself."""
+    if not ts:
+        return
+    while len(_OWNER_SENT) >= _TURN_WORDS_MAX:
+        _OWNER_SENT.pop(next(iter(_OWNER_SENT)))
+    _OWNER_SENT[str(ts)] = True
 
 
 def _keep_owner_words(ts: str, text: str, raw: dict | None, files: bool = False) -> dict:

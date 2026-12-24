@@ -35,9 +35,15 @@ docs/webchat.md, Pairing) is left out in the same places: its code signs a
 browser in as the owner, once, for ten minutes. The web chat refuses the
 owner's words that hold one before it stores them or hands them on, and
 ends the code (web_frontend.PAIR_LINK_RE). On every other front end the
-bot answers such a message itself, with no model call, and ends the code
-where it serves the web chat's store (chatbot/rooms.py _handle_pair_link);
-`redact` is the second lock, for every reader above.
+bot answers such a message of the owner's itself, with no model call, and
+ends the code where it serves the web chat's store (chatbot/rooms.py
+_handle_pair_link); `redact` is the second lock, for every reader above.
+
+Only a message the owner sent is a paste. A turn the bot built (a
+hand-off, a scheduling follow-up) quotes subjects and names from mail,
+and mail can hold text that reads as a pairing link or a sign-in address:
+the turn's gate passes such a turn's text through `redact` and answers
+nothing in it as the bot's own (chatbot/turn_gate.py).
 
 An address is found with or without its scheme (a copy from a phone's
 address bar may drop it), on either loopback name and any port, and is a
@@ -66,8 +72,10 @@ LEFT_OUT = "[a sign-in address, its code left out]"
 # name is web_frontend.PAIR_CODE_FRAGMENT.
 # PAIR_LINK_RE finds the fragment alone; the address before it is the run
 # back to the nearest space, quote or bracket (_pair_links), found in one
-# pass, so a long run of text costs time in proportion to its length.
-PAIR_LINK_RE = re.compile(r"(?:#|%23)tp=[A-Za-z0-9_-]{16,}", re.I)
+# pass, so a long run of text costs time in proportion to its length. The
+# code is read as the web chat reads it (web_frontend.PAIR_LINK_RE: 16 to
+# 128 characters), so both name the same code in one text.
+PAIR_LINK_RE = re.compile(r"(?:#|%23)tp=[A-Za-z0-9_-]{16,128}", re.I)
 _PAIR_MARKS = ("#tp=", "%23tp=")
 _RUN_END_RE = re.compile(r"[\s<>|\"']")
 PAIR_LEFT_OUT = "[a pairing link, its code left out]"
@@ -134,13 +142,18 @@ def pair_codes(text: str) -> list[str]:
     return [m.group(0).partition("=")[2] for m in PAIR_LINK_RE.finditer(_normal(text))]
 
 
-def pair_link_text(ended: bool) -> str:
+def pair_link_text(ended: bool, replaced: bool = True) -> str:
     """The answer to a message that holds a pairing link: what happened to
-    it and how to make a new code. `ended` says the bot ended the code."""
+    it and how to make a new code. `ended` says the bot ended the code;
+    `replaced` that the message now shows its text with the link left out
+    (False where the front end lets the bot change only its own posts: the
+    link is still there to see, so the answer asks him to delete it)."""
     code = ("Its code no longer works." if ended else
             "Its code stops working ten minutes after it was made, and a new code ends it at once.")
+    still = "" if replaced else " Your message still shows the link, so delete that message yourself."
     return (f":warning: That message holds a pairing link, so I did not read it or pass it on. A "
-            f"pairing link opens only in the browser you want to pair, never in the chat. {code} "
+            f"pairing link opens only in the browser you want to pair, never in the chat. {code}"
+            f"{still} "
             f"For a new one, open Settings, then Pair a browser, in {_brand.product()} on the "
             f"computer, or run `python3 scripts/webchat-pair.py` there.")
 
