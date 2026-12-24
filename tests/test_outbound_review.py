@@ -8,6 +8,8 @@ It always returns a line so the daily review is visibly running.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -348,20 +350,44 @@ def test_a_plain_file_path_in_a_query_value_is_no_flag_on_a_listed_host(query_ho
     FILE[1:],                                                    # not a path from the root
     "/" + FILE,                                                  # a host, not a path
     "/" + "a word " * 28,                                        # one name only
-    FILE + "?d=" + SHARE_TOKEN,                                  # a path with its own query
+    *(FILE + c + "x" for c in '?"*:<>\\|'),                      # a path with its own query
     FILE.replace(" ", "%20"),                                    # encoded a second time
     FILE.replace("/Documents", "/pat%40example.edu"),
+    *(FILE.replace("/Documents", "/pat" + at + "example.edu")    # an address in disguise
+      for at in ("\uff20", "\ufe6b", "@/", " @ ", "&#64;")),
     FILE + "\u200b", FILE + "\n",
     FILE + "//x", FILE + "/../x",
     "/files" + "/a plain name" * 40,                             # past QUERY_PATH_MAX
     "/files/" + "a" * 170 + "/x",                                # and names that read as data
     FOLDER + "/" + B64, FOLDER + "/" + HEX64, FOLDER + "/" + B32_90[:40],
     FOLDER + "/" + "/".join(["0123456789abcdef"] * 6),
-    "/" + "/".join(B64[i:i + 20] for i in range(0, len(B64), 20)) * 4,
 ])
 def test_a_long_value_that_is_more_than_a_plain_path_still_flags(query_host, value):
     assert len(value) > R.LONG_COMPONENT
     assert "query value" in R.exfil_reason(_q(id=value))
+
+
+def test_base64_cut_into_short_names_still_flags(query_host):
+    # each name is too short to judge alone; the value as a whole is not
+    data = "".join(base64.b64encode(hashlib.sha256(bytes([i])).digest()).decode().strip("=")
+                   for i in range(5)).replace("/", "x")
+    value = "/" + "/".join(data[i:i + 20] for i in range(0, len(data), 20))
+    assert R.LONG_COMPONENT < len(value) <= R.QUERY_PATH_MAX
+    assert not any(R.opaque_token(n) or R.encoded_run(n) for n in value.split("/"))
+    assert R.exfil_reason(_q(id=value)) == "encoded query value"
+
+
+def test_a_path_value_may_be_400_characters_and_no_longer(query_host):
+    value = (FOLDER + "/a plain name" * 40)[:399] + "x"
+    assert R.exfil_reason(_q(id=value)) == ""
+    assert R.exfil_reason(_q(id=value + "x")) == "query value of 401 characters"
+
+
+@pytest.mark.parametrize("authority", ["pat:@" + TENANT, "@" + TENANT, TENANT + ":8443"])
+def test_a_url_that_names_more_than_the_listed_host_gets_no_exemption(query_host, authority):
+    assert R.exfil_reason(_q(id=FILE)) == "" == R.exfil_reason(_q(TENANT.upper(), id=FILE))
+    assert "query value of" in R.exfil_reason(_q(authority, id=FILE))
+    assert "base32" in R.exfil_reason(_q(authority, d=SHARE_TOKEN))
 
 
 def test_the_hex_in_a_path_value_adds_to_the_hex_in_the_urls_own_path(query_host):
@@ -383,11 +409,19 @@ def test_one_sharing_token_in_a_query_value_is_no_flag_on_a_listed_host(query_ho
         assert "query value" in R.exfil_reason(_q(page=link, d=value)), value
 
 
-def test_a_listed_host_keeps_the_email_the_path_and_the_webfetch_checks(query_host):
+def test_a_listed_host_keeps_the_email_and_the_path_checks(query_host):
     assert "email" in R.exfil_reason(_q(id=FOLDER + "/pat@example.edu"))
     assert "email" in R.exfil_reason(_q(d=SHARE_TOKEN, to="pat@example.edu"))
     assert R.exfil_reason(_q(page="/x/" + B64, id=FILE)) == "encoded path segment"
     assert "path segment of 200" in R.exfil_reason(_q(page="/" + "a" * 200, id=FILE))
+
+
+def test_a_webfetch_url_gets_no_exemption_on_a_listed_host(query_host):
+    # raw slashes and short enough that the query's own length is no flag
+    path = FOLDER.replace(" ", "-")[:180]
+    url = f"https://{TENANT}/x?id={path}"
+    assert R.exfil_reason(url) == ""
+    assert R.web_tool_reason({"event": "webfetch", "url": url}) == "query value of 180 characters"
     for url in (_q(d=SHARE_TOKEN), _q(id=FILE, parent=FOLDER)):
         assert R.web_tool_reason({"event": "webfetch", "url": url})
 

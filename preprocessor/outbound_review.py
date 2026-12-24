@@ -50,8 +50,9 @@ What it flags:
     hosts skip the entropy check on the path, where their ids live. A
     tenant host (a SharePoint site) is exempt only when the owner names it
     exactly in the owner-private OWNER_HOSTS_FILE. Its `id_query_hosts`
-    key is the narrow exemption: on such a host a plain file path or a
-    document's sharing token in a query value is no flag (component_reason).
+    key is the narrow exemption: on such a host a file path or a document's
+    sharing token in a query value is no flag (component_reason). It does
+    not apply to a WebFetch URL.
   * exfil-shaped model requests: a WebFetch URL or a WebSearch query with
     an email address, a long query string or an encoded payload.
   * many subdomains: more than SUBDOMAIN_N distinct hosts under one
@@ -523,13 +524,14 @@ ID_PATH_EXACT = ("zoom.us", "www.zoom.us", "box.com", "www.box.com", "app.box.co
 # SharePoint allows), each name judged as a segment of the URL's own path.
 QUERY_PATH_MAX = 400
 QUERY_PATHS_N = 2       # the file and its folder (`id=`, `parent=`)
-# A sharing token: `w` and a document's 32 hex digits. The digits alone are
-# no flag on any host; the letter makes them read as base32.
+# A sharing token: `w` and a document's 32 hex digits. component_reason lets
+# the digits alone pass on any host; the letter makes them read as base32.
 SHARE_TOKEN_RE = re.compile(r"w[0-9a-f]{32}")
 SHARE_TOKENS_N = 1
-# Not in a file name there, or a sign that the value holds more than a path
-# (its own query, a second layer of percent-encoding).
-_NOT_IN_NAME_RE = re.compile(r'["*:<>?\\|]|%[0-9A-Fa-f]{2}')
+# Not in a file name there, or a sign that the value holds more than a path:
+# its own query, a second layer of percent-encoding, an at sign (its
+# full-width and small forms too) or a character reference that can hide one.
+_NOT_IN_NAME_RE = re.compile(r'["*:<>?\\|@\uff20\ufe6b]|&#|%[0-9A-Fa-f]{2}')
 # Code hosts: a path segment that is a commit id (up to 64 hex) or a
 # compare range of two (`a...b`) is not a hex payload.
 CODE_HOSTS = ("github.com", "gitlab.com", "githubusercontent.com")
@@ -713,23 +715,25 @@ def _segments_reason(segments, *, id_path: bool = False, code: bool = False,
 
 
 def _plain_path(value: str) -> list[str]:
-    """The names in a decoded query value that is a file path and nothing
-    more (`/personal/pat/Documents/notes.pdf`), else []."""
+    """The names in a decoded query value that has the form of a file path
+    and nothing more (`/personal/pat/Documents/notes.pdf`), else []."""
     if (len(value) > QUERY_PATH_MAX or not value.startswith("/") or not value.isprintable()
             or _NOT_IN_NAME_RE.search(value)):
         return []
     names = value[1:].split("/")
-    return names if len(names) > 1 and all(n.strip(" .") for n in names) else []
+    return names if all(n.strip(" .") for n in names) else []
 
 
-def component_reason(url: str) -> str:
+def component_reason(url: str, *, id_query: bool = False) -> str:
     """A long or encoded path segment or query value, or a DNS label that
     reads as data; '' when none.
 
-    On a host the owner lists in `id_query_hosts`, QUERY_PATHS_N values may
-    be a plain file path past the length limit, when every name in it passes
-    the tests of the URL's own path, and SHARE_TOKENS_N value may be a
-    sharing token. Every other check runs there as on any host."""
+    With `id_query`, on a host the owner lists in `id_query_hosts`,
+    QUERY_PATHS_N values may be a file path past the length limit, when
+    every name in it passes the tests of the URL's own path, and
+    SHARE_TOKENS_N value may be a sharing token. The URL must name the host
+    alone, with no user info and no port. Every other check runs there as
+    on any host."""
     try:
         parts = urllib.parse.urlsplit(url or "")
     except ValueError:
@@ -746,7 +750,7 @@ def component_reason(url: str) -> str:
                                       id_path=id_path, code=code)
     if why:
         return why
-    listed = host in owner_hosts()["id_query_hosts"]
+    listed = id_query and parts.netloc.lower() in owner_hosts()["id_query_hosts"]
     paths_left, tokens_left = (QUERY_PATHS_N, SHARE_TOKENS_N) if listed else (0, 0)
     for _key, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
         if tokens_left and SHARE_TOKEN_RE.fullmatch(value):
@@ -801,7 +805,7 @@ def exfil_reason(url: str) -> str:
     reports length alone as an informational stat, not a flag."""
     if not url:
         return ""
-    return _email_reason(url) or component_reason(url)
+    return _email_reason(url) or component_reason(url, id_query=True)
 
 
 def long_url(url: str) -> bool:
@@ -927,7 +931,7 @@ def web_tool_reason(rec: dict) -> str:
     if _opaque(query) or _opaque(path, hex_runs=False):
         return "encoded payload in the URL"
     # Hex on the path (HEX_MIN, with the commit-id exception) and the
-    # segment, value and DNS label checks.
+    # segment, value and DNS label checks, with no `id_query_hosts` exemption.
     return component_reason(url)
 
 
