@@ -2116,7 +2116,18 @@ Microsoft and Google sign-in hosts, Safe Links, URL Defense) skip the
 length and encoding checks, not the email check. A tenant's host (a
 SharePoint site, a Zoom or Box vanity name) is anyone's who buys a tenant,
 so it is exempt only when the owner lists that exact host in the
-owner-private `outbound-hosts.json` (`token_hosts`, `id_path_hosts`).
+owner-private `outbound-hosts.json` (`token_hosts`, `id_path_hosts`,
+`id_query_hosts`). `token_hosts` skips every length and encoding check on
+that host, and `id_path_hosts` skips the entropy check on its paths.
+`id_query_hosts` is the narrow one, for a document host whose links carry a
+file's path and its sharing token. In one URL there, two query values may
+be a plain file path of up to 400 characters, each name in it judged as a
+segment of the URL's own path, and one may be a sharing token (`w` and 32
+hex digits). A path with a query of its own, a value encoded twice, a
+longer value, the email check, the path checks and the stricter checks on
+`WebFetch` all stay. What a convinced model gains on a listed host is room
+for two paths of ordinary words, which the URL's own path already gives it
+on every host. A name with a wildcard is not used.
 `own_addresses` there names the mailboxes a Safe Links `data=` value may
 carry. The session transcripts under ea-bot's home hold the same calls,
 but ea-bot can rewrite them, so the review reads only the owner-side copy.

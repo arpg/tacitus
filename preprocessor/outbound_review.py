@@ -49,7 +49,9 @@ What it flags:
     they redirect to is logged and checked on its own); document and code
     hosts skip the entropy check on the path, where their ids live. A
     tenant host (a SharePoint site) is exempt only when the owner names it
-    exactly in the owner-private OWNER_HOSTS_FILE.
+    exactly in the owner-private OWNER_HOSTS_FILE. Its `id_query_hosts`
+    key is the narrow exemption: on such a host a plain file path or a
+    document's sharing token in a query value is no flag (component_reason).
   * exfil-shaped model requests: a WebFetch URL or a WebSearch query with
     an email address, a long query string or an encoded payload.
   * many subdomains: more than SUBDOMAIN_N distinct hosts under one
@@ -515,6 +517,19 @@ def _expected_volume(host, n: int) -> bool:
     return cap is not None and n <= cap
 # The same, matched exactly: these names have tenant hosts under them.
 ID_PATH_EXACT = ("zoom.us", "www.zoom.us", "box.com", "www.box.com", "app.box.com")
+# What a query value may hold on a host in OWNER_HOSTS_FILE "id_query_hosts",
+# and how many of each one URL may carry; one more is judged as on any host.
+# A file path: longer than LONG_COMPONENT and up to 400 characters (the most
+# SharePoint allows), each name judged as a segment of the URL's own path.
+QUERY_PATH_MAX = 400
+QUERY_PATHS_N = 2       # the file and its folder (`id=`, `parent=`)
+# A sharing token: `w` and a document's 32 hex digits. The digits alone are
+# no flag on any host; the letter makes them read as base32.
+SHARE_TOKEN_RE = re.compile(r"w[0-9a-f]{32}")
+SHARE_TOKENS_N = 1
+# Not in a file name there, or a sign that the value holds more than a path
+# (its own query, a second layer of percent-encoding).
+_NOT_IN_NAME_RE = re.compile(r'["*:<>?\\|]|%[0-9A-Fa-f]{2}')
 # Code hosts: a path segment that is a commit id (up to 64 hex) or a
 # compare range of two (`a...b`) is not a hex payload.
 CODE_HOSTS = ("github.com", "gitlab.com", "githubusercontent.com")
@@ -554,8 +569,8 @@ _OWNER_HOSTS: dict | None = None
 
 
 def owner_hosts() -> dict:
-    """{"token_hosts", "id_path_hosts", "own_addresses"}: frozensets from the
-    owner-private OWNER_HOSTS_FILE, read once per process. Hosts match
+    """{"token_hosts", "id_path_hosts", "id_query_hosts", "own_addresses"}:
+    frozensets from the owner-private OWNER_HOSTS_FILE, read once per process. Hosts match
     exactly, never by suffix, so listing `ours.sharepoint.com` exempts
     that site and no other tenant's."""
     global _OWNER_HOSTS
@@ -570,6 +585,8 @@ def owner_hosts() -> dict:
                                      if _HOST_RE.match(h.lower())),
             "id_path_hosts": frozenset(h.lower() for h in strings("id_path_hosts")
                                        if _HOST_RE.match(h.lower())),
+            "id_query_hosts": frozenset(h.lower() for h in strings("id_query_hosts")
+                                        if _HOST_RE.match(h.lower())),
             "own_addresses": frozenset(a.casefold() for a in strings("own_addresses")
                                        if _EMAIL_RE.fullmatch(a))}
     return _OWNER_HOSTS
@@ -676,9 +693,43 @@ def _label_reason(host: str) -> str:
     return ""
 
 
+def _segments_reason(segments, *, id_path: bool = False, code: bool = False,
+                     hex_total: int = 0) -> tuple[str, int]:
+    """(why a decoded path's segments read as data or '', the hex digits in
+    long runs across them, added to `hex_total`)."""
+    for seg in segments:
+        if len(seg) > LONG_COMPONENT:
+            return f"path segment of {len(seg)} characters", hex_total
+        why = encoded_run(seg, code_host=code)
+        if why:
+            return f"{why} in the path", hex_total
+        if not id_path and opaque_token(seg):
+            return "encoded path segment", hex_total
+        if not (code and _COMMIT_RE.fullmatch(seg)):
+            hex_total += sum(len(m.group(0)) for m in _HEX_LONG_RE.finditer(seg))
+    if hex_total >= HEX_TOTAL:
+        return f"hex runs of {hex_total} characters across the path", hex_total
+    return "", hex_total
+
+
+def _plain_path(value: str) -> list[str]:
+    """The names in a decoded query value that is a file path and nothing
+    more (`/personal/pat/Documents/notes.pdf`), else []."""
+    if (len(value) > QUERY_PATH_MAX or not value.startswith("/") or not value.isprintable()
+            or _NOT_IN_NAME_RE.search(value)):
+        return []
+    names = value[1:].split("/")
+    return names if len(names) > 1 and all(n.strip(" .") for n in names) else []
+
+
 def component_reason(url: str) -> str:
     """A long or encoded path segment or query value, or a DNS label that
-    reads as data; '' when none."""
+    reads as data; '' when none.
+
+    On a host the owner lists in `id_query_hosts`, QUERY_PATHS_N values may
+    be a plain file path past the length limit, when every name in it passes
+    the tests of the URL's own path, and SHARE_TOKENS_N value may be a
+    sharing token. Every other check runs there as on any host."""
     try:
         parts = urllib.parse.urlsplit(url or "")
     except ValueError:
@@ -691,23 +742,24 @@ def component_reason(url: str) -> str:
         return why
     id_path = _id_path_host(host)
     code = _host_in(host, CODE_HOSTS)
-    hex_total = 0
-    for seg in parts.path.split("/"):
-        seg = urllib.parse.unquote(seg)
-        if len(seg) > LONG_COMPONENT:
-            return f"path segment of {len(seg)} characters"
-        why = encoded_run(seg, code_host=code)
-        if why:
-            return f"{why} in the path"
-        if not id_path and opaque_token(seg):
-            return "encoded path segment"
-        if not (code and _COMMIT_RE.fullmatch(seg)):
-            hex_total += sum(len(m.group(0)) for m in _HEX_LONG_RE.finditer(seg))
-    if hex_total >= HEX_TOTAL:
-        return f"hex runs of {hex_total} characters across the path"
+    why, hex_total = _segments_reason((urllib.parse.unquote(s) for s in parts.path.split("/")),
+                                      id_path=id_path, code=code)
+    if why:
+        return why
+    listed = host in owner_hosts()["id_query_hosts"]
+    paths_left, tokens_left = (QUERY_PATHS_N, SHARE_TOKENS_N) if listed else (0, 0)
     for _key, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
+        if tokens_left and SHARE_TOKEN_RE.fullmatch(value):
+            tokens_left -= 1
+            continue
         if len(value) > LONG_COMPONENT:
-            return f"query value of {len(value)} characters"
+            names = _plain_path(value) if paths_left else []
+            if not names:
+                return f"query value of {len(value)} characters"
+            paths_left -= 1
+            why, hex_total = _segments_reason(names, hex_total=hex_total)
+            if why:
+                return f"{why} in a query value"
         if value.startswith(("http://", "https://")):
             continue   # a wrapped URL: its own hop is logged and checked
         why = encoded_run(value)
