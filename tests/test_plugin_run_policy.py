@@ -488,8 +488,9 @@ def test_an_unadopted_v1_plugin_has_no_enabled_schedule_where_the_lock_reads(reg
     monkeypatch.setattr(R, "_is_owner", lambda: True)
     monkeypatch.setattr(R, "locked_names", lambda lock=None: set())
     assert R.schedule_config(live, (), name="loose-notes")["enabled"] is False
-    # a process that cannot read the lock cannot tell: the manifest's own answer
+    # a process known to be on the resident's side: the manifest's own answer
     monkeypatch.setattr(R, "_is_owner", lambda: False)
+    monkeypatch.setattr(R, "_resident_side", lambda: True)
     assert R.schedule_config(live, (), name="loose-notes")["enabled"] is True
     assert R.schedule_config(dict(live, enabled=False), (), name="loose-notes")["enabled"] is False
 
@@ -701,9 +702,10 @@ def test_a_chat_turn_starts_the_notice_of_a_refused_chat_plugin(monkeypatch):
     assert not told.wait(0.3)
 
 
-def _registry_cli(monkeypatch, tmp_path, argv, owner=True):
+def _registry_cli(monkeypatch, tmp_path, argv, owner=True, resident_side=True):
     """plugin_registry.py's own CLI, run in this process against a lock in
-    a scratch private dir."""
+    a scratch private dir. With `owner` false, `resident_side` says whether
+    the process is known to be on the resident's side."""
     import runpy
     import owner_trust
     import plugin_registry as R
@@ -713,6 +715,7 @@ def _registry_cli(monkeypatch, tmp_path, argv, owner=True):
     monkeypatch.setenv("EA_PRIVATE_DIR", str(private))
     monkeypatch.setenv("EA_DIR", str(tmp_path))
     monkeypatch.setattr(owner_trust, "is_owner_process", lambda: owner)
+    monkeypatch.setattr(owner_trust, "known_resident_side", lambda: resident_side and not owner)
     monkeypatch.setattr(sys, "argv", ["plugin_registry.py", *argv])
     try:
         runpy.run_path(str(ROOT / "preprocessor" / "plugin_registry.py"), run_name="__main__")
@@ -727,9 +730,17 @@ def test_the_runner_refuses_an_unadopted_plugin_and_says_so(monkeypatch, tmp_pat
     out = capsys.readouterr().out
     assert "never adopted" in out and "ea-plugin.py adopt loose-notes (" in out
     assert _registry_cli(monkeypatch, tmp_path, ["unadopted-v1", "--plugin", "kept-notes"]) == 1
-    # A process that cannot read the lock says so with a code of its own.
+    # A process known to be on the resident's side has a code of its own,
+    # the one on which the plugin runs as its own file says.
     assert _registry_cli(monkeypatch, tmp_path, ["unadopted-v1", "--plugin", "loose-notes"],
                          owner=False) == 4
+    # An account that is neither the owner's nor known to be the resident's
+    # cannot tell, for any folder, and says why.
+    capsys.readouterr()
+    for folder in ("loose-notes", "kept-notes"):
+        assert _registry_cli(monkeypatch, tmp_path, ["unadopted-v1", "--plugin", folder],
+                             owner=False, resident_side=False) == 5
+        assert "cannot prove it is the owner's" in capsys.readouterr().out
     # The runner skips the run on 3, with the refusal in its log, and asks
     # for the one notice (--alert). A plugin the lock does not name runs on
     # one answer alone, the code of a process that cannot read the lock;
@@ -737,7 +748,7 @@ def test_the_runner_refuses_an_unadopted_plugin_and_says_so(monkeypatch, tmp_pat
     block = _src()[_src().index('if [[ "$LOCKED" == "0" && "$(read_manifest_field'):]
     block = block[:block.index("\nfi\n") + 4]
     assert '--plugin "$PLUGIN_NAME" --alert' in block
-    for rc, ran in ((4, True), (3, False), (1, False), (0, False), (2, False), (127, False)):
+    for rc, ran in ((4, True), (3, False), (5, False), (1, False), (0, False), (2, False), (127, False)):
         script = ("set -euo pipefail\nLOCKED=0\nEA_DIR=/x\nSCRIPT_DIR=/x\nPLUGIN_NAME=loose-notes\n"
                   'log() { echo "LOG $*"; }\nread_manifest_field() { echo ""; }\n'
                   f"PYTHON3={json.dumps(str(tmp_path / 'py'))}\n" + block + "echo RAN\n")
@@ -747,7 +758,42 @@ def test_the_runner_refuses_an_unadopted_plugin_and_says_so(monkeypatch, tmp_pat
         assert ("RAN" in r.stdout) == ran, (rc, r.stdout, r.stderr)
         assert r.returncode == (0 if rc in (3, 4) else 1), (rc, r.stdout, r.stderr)
         assert ("LOG REFUSED: " in r.stdout) == (not ran)
-        assert ("LOG REFUSED: the note" in r.stdout) == (rc == 3)
+        assert ("LOG REFUSED: the note" in r.stdout) == (rc in (3, 5))
+
+
+def test_an_account_that_cannot_prove_it_is_the_owners_gives_an_old_style_plugin_nothing(
+        registry, tmp_path, monkeypatch, capsys):
+    """Neither the owner's process nor known to be on the resident's side
+    (the owner's account with a private directory it cannot use): the lock
+    reads as empty and a manifest's own word counts for nothing. No chat
+    skill, no tool grant, no schedule."""
+    R = registry
+    pdir = _plugins(tmp_path)
+    live = json.loads((pdir / "loose-notes" / "plugin.json").read_text())
+    monkeypatch.setattr(R, "_is_owner", lambda: False)
+    monkeypatch.setattr(R, "_resident_side", lambda: False)
+    assert R._lock_known(None)
+    # The lock reads as empty here, so a plugin the owner did adopt is not
+    # known to be adopted either.
+    assert [r["dir"] for r in R.unadopted_v1_plugins(pdir) if r["enabled"]] == [
+        "kept-notes", "loose-notes"]
+    assert R.schedule_config(live, (), name="loose-notes")["enabled"] is False
+    assert R.run_tool_grants("loose-notes", pdir / "loose-notes") == []
+    # The normal path: a process known to be on the resident's side reads
+    # the plugin from its own manifest, as before.
+    monkeypatch.setattr(R, "_resident_side", lambda: True)
+    assert not R._lock_known(None)
+    assert R.unadopted_v1_plugins(pdir) == []
+    assert R.schedule_config(live, (), name="loose-notes")["enabled"] is True
+    assert R.run_tool_grants("loose-notes", pdir / "loose-notes") != []
+    # A check that raises is no proof of the resident's side.
+    import owner_trust
+
+    def boom():
+        raise OSError("no passwd entry")
+    monkeypatch.undo()
+    monkeypatch.setattr(owner_trust, "known_resident_side", boom)
+    assert R._resident_side() is False
 
 
 def test_the_runner_checks_the_collectors_ledger_refusals_on_both_ways_out(tmp_path):

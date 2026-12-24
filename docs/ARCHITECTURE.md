@@ -3563,7 +3563,7 @@ first and needs no attendees and EA-Managed as its organizer.
 Which calendar is EA-Managed: on the owner side (the mediator, its
 children, the reconciler, and any process not known to be the resident)
 the id and account in the owner-private `calendars.json`, and no calendar
-write without that file; on the resident side the copy in
+write without that file or without an account in it; on the resident side the copy in
 scheduling-preferences.json, a hint for the shim's pre-check.
 
 `list-ea-managed` exists because the mutating verbs need an event id and

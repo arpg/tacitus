@@ -31,6 +31,24 @@ DARWIN=0
 # sshd lives in /usr/sbin, which a Mac's sudo may leave off PATH.
 PATH="$PATH:/usr/sbin:/sbin"
 
+REAL_USER="${SUDO_USER:-}"
+_here="${BASH_SOURCE[0]}"; case "$_here" in */*) _here="${_here%/*}" ;; *) _here=. ;; esac
+CODE="$(cd "$_here/.." && pwd)"
+
+# The audit helper is code root runs: not from a tree the resident can write.
+audit_after_step(){
+  local code="$1" owner="$2" rh
+  rh="$(eval echo ~ea-bot 2>/dev/null)"
+  rh="$(cd "$rh" 2>/dev/null && pwd -P)"
+  if [ -n "$rh" ]; then
+    case "$(cd "$code" && pwd -P)/" in
+      "$rh"/*) echo "[audit] run  python3 $code/scripts/boundary-audit.py  yourself, so the status light follows this step" >&2; return 0 ;;
+    esac
+  fi
+  . "$code/deploy/audit-refresh.sh"
+  audit_refresh "$owner" "$code"
+}
+
 red(){ printf '\033[31m%s\033[0m\n' "$*"; }
 grn(){ printf '\033[32m%s\033[0m\n' "$*"; }
 ylw(){ printf '\033[33m%s\033[0m\n' "$*"; }
@@ -113,9 +131,11 @@ rollback(){
   fi
 }
 
+AUDIT_AFTER=""
 case "${1:-}" in
-  "")          stage ;;
+  "")          AUDIT_AFTER=1; stage ;;
   --status)    status ;;
-  --rollback)  rollback ;;
+  --rollback)  AUDIT_AFTER=1; rollback ;;
   *) echo "usage: sudo bash $0 [--status | --rollback]"; exit 2 ;;
 esac
+[ -z "$AUDIT_AFTER" ] || audit_after_step "$CODE" "$REAL_USER"

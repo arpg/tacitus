@@ -427,6 +427,13 @@ def test_the_live_run_targets_only_the_owner_private_calendar(tmp_path, monkeypa
                         lambda email, *a, **k: built.append(email) or None)
     r = cr._live_run(apply=True, horizon_days=7)
     assert "calendars.json" in r["error"] and built == []
+    # The file names the calendar and no account: the account is not taken
+    # from the resident's config, so still nothing is built or written.
+    (priv / "calendars.json").write_text(json.dumps({
+        "ea_managed_calendar_id": "owner-ea@group.calendar.google.com"}))
+    os.chmod(priv / "calendars.json", 0o600)
+    r = cr._live_run(apply=True, horizon_days=7)
+    assert "names no account" in r["error"] and built == []
 
     (priv / "calendars.json").write_text(json.dumps({
         "ea_managed_calendar_id": "owner-ea@group.calendar.google.com",

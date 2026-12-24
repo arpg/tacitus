@@ -1349,12 +1349,14 @@ def _live_run(apply: bool, horizon_days: int) -> dict:
     # The target this run writes with the owner's token. In the owner's
     # cron it comes from the owner-private calendars.json only, never from
     # the resident's scheduling-preferences.json, and without that file
-    # nothing is written (google_calendar_client.ea_managed_target).
-    ea = gcal.ea_managed_target()
+    # nothing is written (google_calendar_client.ea_managed_target). The
+    # account that signs in comes from that file too.
+    ea = gcal.ea_managed_target(write=True)
     if not ea:
         return {"error": "EA-Managed calendar not configured: the owner-private "
-                         "calendars.json is missing or refused "
-                         "(python3 preprocessor/owner_trust.py seed --calendar)"}
+                         "calendars.json is missing, refused or names no account "
+                         "(python3 preprocessor/owner_trust.py seed --calendar "
+                         "--calendar-account <the Google account that holds it>)"}
 
     now_local = datetime.now(USER_TZ)
     view_start, view_end, span_utc = horizon_window(now_local, horizon_days)

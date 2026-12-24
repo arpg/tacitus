@@ -1509,7 +1509,7 @@ _chatbot.bind(
     _usage_refresh_run=_usage_refresh_run,
 )
 from preprocessor.chatbot.turn_gate import (  # noqa: E402,F401
-    RESUME_COMMAND, _paused_text, _owner_paused, _turn_gate,
+    RESUME_COMMAND, _paused_text, _unreadable_text, _owner_paused, _turn_gate,
 )
 
 

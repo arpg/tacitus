@@ -57,6 +57,8 @@ PYBIN="$SRC/.venv/bin/python3"; [ -x "$PYBIN" ] || PYBIN=/usr/bin/python3
 . "$SRC/deploy/mediator-sandbox.sh"
 # tc_enter and the auth lock, shared with the setup scripts.
 . "$SRC/deploy/tree-custody.sh"
+# The daily boundary audit, run once more when a step that changes its result ends well.
+. "$SRC/deploy/audit-refresh.sh"
 # The owner's primary group: macOS has no per-user group named after the login.
 REAL_GROUP="$(id -gn "$REAL_USER")"
 # The owner's uid: the auth lock adopts nothing this uid does not own.
@@ -237,6 +239,7 @@ rollback(){
   svc_stop
   grn "Rolled back: mediation off, service stopped. The tokens stay ${REAL_USER}-only, so the"
   grn "resident has no mail access until mediation is on again (re-run without --rollback)."
+  audit_refresh "$REAL_USER" "$SRC"
   exit 0
 }
 
@@ -288,6 +291,7 @@ enable(){
   echo "  rollback anytime:  sudo bash $0 --rollback"
   echo
   status
+  audit_refresh "$REAL_USER" "$SRC"
 }
 
 case "${1:-}" in
