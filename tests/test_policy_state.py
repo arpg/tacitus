@@ -22,6 +22,7 @@ Every path is in a scratch tree, every clock is pinned.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -629,6 +630,88 @@ def test_the_paused_line_in_chat_names_the_pause_that_holds(tree, monkeypatch):
     assert ps.main(["pause"]) == 0 and ps.owner_paused()
     assert ps.main(turn_gate.RESUME_COMMAND.split()[2:]) == 0
     assert not ps.owner_paused() and ea_config.is_ea_enabled()
+
+
+def _gate_runs_a_turn(monkeypatch, tree) -> bool:
+    """One chat message through the real gate, with the pause read from the
+    real files of the scratch tree. True when the turn goes on to a model;
+    else the message got one line."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    import bot_source
+    bot_source.bind_private_state()
+    from preprocessor import ea_config as live_config
+    from preprocessor.chatbot import turn_gate
+    monkeypatch.setattr(live_config, "CONFIG_FILE", tree["ea"] / "config" / "ea-config.json")
+    posts = []
+
+    class Front:
+        def react(self, *a, **kw):
+            return True
+
+        def post(self, **kw):
+            posts.append(kw["text"])
+    for name, value in {"FRONTEND": Front(), "_purge_stale_bodies": lambda: None,
+                        "_thread_busy": lambda *a: False, "_handle_bot_command": lambda *a, **kw: False,
+                        "_swap_reaction": lambda *a: None}.items():
+        monkeypatch.setattr(turn_gate, name, value)
+
+    class ToTheModel(BaseException):
+        pass
+
+    def goes_on(*a, **kw):
+        raise ToTheModel
+    monkeypatch.setattr(turn_gate, "_quick_answer", goes_on)
+    try:
+        turn_gate._turn_gate(channel="C", thread_ts="1.1", msg_ts="1.1", user_msg="What is on today?",
+                             user_id="U", is_thread_reply=False, session_key="", draining=False)
+    except ToTheModel:
+        assert not posts
+        return True
+    assert len(posts) == 1
+    return False
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file of any mode")
+def test_a_pause_that_cannot_be_read_starts_no_chat_turn(tree, monkeypatch):
+    """The owner's pause and the one in ea-config.json, each through its
+    real file: a file that is damaged or that fails the checks is no
+    permission to run. A file that is not there is no pause."""
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    assert _gate_runs_a_turn(monkeypatch, tree)  # neither file yet
+    _config(tree, ea_enabled=True)
+    assert _gate_runs_a_turn(monkeypatch, tree)
+    assert ps.main(["pause"]) == 0
+    policy, whole = ps.path(), ps.path().read_text()
+    assert not _gate_runs_a_turn(monkeypatch, tree)
+    for mode in (0o666, 0o000):
+        policy.chmod(mode)
+        assert not _gate_runs_a_turn(monkeypatch, tree), oct(mode)
+    policy.chmod(0o600)
+    for text in (whole[:40], "", "[]", whole.replace('"paused": true', '"paused": "yes"')):
+        policy.write_text(text)
+        assert not _gate_runs_a_turn(monkeypatch, tree), text
+    # a process that cannot prove it is the owner's reads the pause too
+    policy.write_text(whole)
+    monkeypatch.setattr(ps, "_is_owner", lambda: False)
+    monkeypatch.setattr(ps._owner_trust, "known_resident_side", lambda: False)
+    assert not _gate_runs_a_turn(monkeypatch, tree)
+    _as_owner(monkeypatch, ps)
+    assert ps.main(["resume"]) == 0
+    assert _gate_runs_a_turn(monkeypatch, tree)
+    # the pause in ea-config.json
+    _config(tree, ea_enabled=False)
+    paused = config.read_text()
+    assert not _gate_runs_a_turn(monkeypatch, tree)
+    config.chmod(0o000)
+    assert not _gate_runs_a_turn(monkeypatch, tree)
+    config.chmod(0o644)
+    for raw in (paused[:-3].encode(), b"", b"[]", b"\xff\xfe"):
+        config.write_bytes(raw)
+        assert not _gate_runs_a_turn(monkeypatch, tree), raw
+    # a pause that can be read holds beside a file that cannot
+    assert ps.main(["pause"]) == 0
+    assert ea_config.is_ea_enabled() is False
 
 
 def test_the_launchers_ask_for_the_owners_pause():

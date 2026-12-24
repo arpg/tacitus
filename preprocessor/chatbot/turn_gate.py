@@ -171,8 +171,9 @@ def _turn_gate(*, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_reply
 
     # Check master EA switch. While it is off no model turn runs, whatever else
     # fails here: the paused line is a courtesy, so a line that cannot be
-    # built or posted still ends the turn. A switch that cannot be read is
-    # one that cannot be told to be on, and counts as off.
+    # built or posted still ends the turn. The read raises on a file it cannot
+    # use, the owner's or ea-config.json: that switch cannot be told to be on,
+    # and counts as off.
     paused = unreadable = False
     try:
         from preprocessor.ea_config import is_ea_enabled as _is_ea_enabled

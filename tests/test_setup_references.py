@@ -12,7 +12,11 @@ old scheme; none may remain where this tree points into docs/SETUP.md.
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
+
 import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 REPO = Path(__file__).resolve().parent.parent
@@ -236,41 +240,81 @@ def test_the_skill_runs_nothing_that_reads_the_terminal():
     assert "mkdir -p ~/.ea" not in skill
 
 
-# ── no step has root or the owner run a file by a path in ea-bot's home ──
-RESIDENT_HOME = re.compile(r"(?:/home|/Users)/ea-bot/")
+# ── no step has root or the owner run a file in ea-bot's home ─────────
+RESIDENT_HOME = re.compile(r"(?:/home|/Users)/ea-bot(?:/|\b)")
 AS_RESIDENT = re.compile(r"\bsudo\s+(?:-n\s+)?-u\s+ea-bot\b")
+RUNNERS = re.compile(r"(?:.*/)?(?:python[\d.]*|pip[\d.]*|bash|sh|zsh|node|perl|source|\.)$")
+# What a step may call from inside a folder of that home: these read, copy
+# and move entries, and run none.
+FILE_TOOLS = {"[", "echo", "exit", "rm", "cp", "mv", "if", "then", "fi", "(", ")", "cd"}
 
 
-def _shell_lines(text: str) -> list[str]:
-    """The command lines of the fenced bash blocks of a doc, continuation
+def _shell_blocks(text: str) -> list[list[str]]:
+    """The command lines of each fenced bash block of a doc, continuation
     lines joined, comments dropped."""
     out = []
     for block in re.findall(r"```(?:bash|sh|shell)\n(.*?)```", text, re.S):
-        for line in block.replace("\\\n", " ").splitlines():
-            line = line.strip()
-            if line and not line.startswith("#"):
-                out.append(line)
+        lines = (line.strip() for line in block.replace("\\\n", " ").splitlines())
+        out.append([line for line in lines if line and not line.startswith("#")])
     return out
+
+
+def _runs_in_the_assistants_home(lines: list[str]) -> list[str]:
+    """The lines of one block that have root or the owner run a file in
+    ea-bot's home: named as the program, handed to an interpreter or a
+    shell, a venv or pip step on a path there, or any program that is no
+    file tool after a `cd` into that home."""
+    bad, inside = [], False
+    for line in lines:
+        if AS_RESIDENT.search(line):
+            continue
+        for cmd in re.split(r"&&|\|\||;|\|", re.sub(r"\s#.*$", "", line)):
+            words = [w.strip("\"'") for w in cmd.split()]
+            while words and (words[0] in ("sudo", "env", "exec", "if", "then")
+                             or (words[0].startswith("-") and len(words) > 1)
+                             or re.match(r"\w+=", words[0])):
+                words = words[1:]
+            if not words:
+                continue
+            program, args = words[0], words[1:]
+            if program == "cd":
+                inside = any(RESIDENT_HOME.match(w) for w in args)
+                continue
+            script = next((w for w in args if not w.startswith("-")), "")
+            module = args[1] if args[:1] == ["-m"] and len(args) > 1 else ""
+            if (RESIDENT_HOME.match(program)
+                    or (RUNNERS.match(program) and RESIDENT_HOME.match(script))
+                    or (module in ("venv", "pip", "ensurepip")
+                        and any(RESIDENT_HOME.search(w) for w in args))
+                    or (inside and program not in FILE_TOOLS)):
+                bad.append(line)
+        if line == ")":
+            inside = False
+    return bad
 
 
 def test_no_setup_step_runs_a_file_in_the_assistants_home_as_root_or_the_owner():
     """ea-bot holds its home, so a path under it can lead to a file of its
-    choosing by the time a command runs. A step in SETUP.md names such a
-    path only as ea-bot (`sudo -u ea-bot`), or from inside a folder it has
-    entered and checked. Root never makes or fills a venv there."""
-    bad = []
-    for line in _shell_lines(SETUP.read_text()):
-        if AS_RESIDENT.search(line):
-            continue
-        words = line.split()
-        if words[0] == "sudo":
-            words = [w for w in words[1:] if not w.startswith("-")]
-        program = words[0] if words else ""
-        if RESIDENT_HOME.match(program):
-            bad.append(line)
-        elif line.startswith("sudo") and re.search(r"/ea-bot/\S*\.venv|/ea-bot/\S*/bin/", line):
-            bad.append(line)
+    choosing by the time a command runs. SETUP.md has such a file run only
+    as ea-bot (`sudo -u ea-bot`)."""
+    bad = [line for block in _shell_blocks(SETUP.read_text())
+           for line in _runs_in_the_assistants_home(block)]
     assert not bad, bad
+
+
+@pytest.mark.parametrize("block", [
+    ["/home/ea-bot/ea-system/.venv/bin/pip install x"],
+    ["sudo python3 -m venv /home/ea-bot/ea-system/.venv"],
+    ["python3 /home/ea-bot/ea-system/preprocessor/x.py"],
+    ["sudo bash /home/ea-bot/ea-system/x.sh"],
+    ["true && . /Users/ea-bot/x.sh"],
+    ["(", "cd -P /home/ea-bot/ea-system || exit 1", "./.venv/bin/python3 -m pip install x", ")"],
+    ["(", "cd -P /home/ea-bot/ea-system || exit 1", "/usr/bin/python3 -m venv .venv || exit 1", ")"],
+])
+def test_the_guard_sees_each_way_to_run_a_file_there(block):
+    assert _runs_in_the_assistants_home(block)
+    assert not _runs_in_the_assistants_home(["sudo -u ea-bot " + line for line in block[:1]
+                                             if not line.startswith("(")])
 
 
 def _venv_step() -> str:
@@ -280,42 +324,81 @@ def _venv_step() -> str:
     return block[:block.index("\n)\n") + 3]
 
 
-def _run_venv_step(tmp_path, tree: Path):
-    """The step's own text, on a scratch tree in place of ea-bot's copy,
-    with a stand-in for the system Python that records what it was asked
-    and leaves a stand-in interpreter in the venv."""
-    log = tmp_path / "ran.log"
+def _run_venv_step(tmp_path, tree: Path, swap: str = ""):
+    """The step's own text, on a scratch tree in place of ea-bot's copy.
+    The system Python is a stand-in that makes a real venv (with no pip in
+    it) and puts a pip there that records what ran, from where. With
+    `swap`, the copy is renamed aside and `swap` put at its name while the
+    venv is filled, as the holder of the folder above can do."""
+    log, home, tmp = tmp_path / "ran.log", tmp_path / "home", tmp_path / "tmp"
+    (home / "ea-system").mkdir(parents=True, exist_ok=True)
+    (home / "ea-system" / "requirements.txt").write_text("")
+    tmp.mkdir(exist_ok=True)
+    pip = tmp_path / "pip.py"
+    pip.write_text(
+        "import os, sys\n"
+        f"open({str(log)!r}, 'a').write(' '.join(['pip', *sys.argv[1:], 'in', sys.prefix]) + '\\n')\n"
+        "script = os.path.join(sys.prefix, 'bin', 'some-tool')\n"
+        "open(script, 'w').write('#!' + sys.executable + '\\n')\n"
+        "os.chmod(script, 0o755)\n"
+        f"tree, swap = {str(tree)!r}, {swap!r}\n"
+        "if swap:\n"
+        "    os.rename(tree, tree + '.aside')\n"
+        "    os.rename(swap, tree)\n")
     fake = tmp_path / "fake-python3"
-    fake.write_text('#!/bin/bash\necho "python3 $* in $(pwd -P)" >> ' + f'"{log}"\n'
-                    'mkdir -p .venv/bin\n'
-                    'printf \'#!/bin/bash\\necho "venv-python $* in $(pwd -P)" >> "%s"\\n\' '
-                    f'"{log}" > .venv/bin/python3\nchmod 755 .venv/bin/python3\n')
+    fake.write_text(f'#!/bin/bash\necho "python3 $1 $2 in $3" >> "{log}"\n'
+                    f'"{sys.executable}" -m venv --without-pip "$3" || exit 1\n'
+                    f'cp "{pip}" "$(echo "$3"/lib/python*/site-packages)/pip.py"\n')
     fake.chmod(0o755)
     step = _venv_step()
-    assert step.count("/home/ea-bot/ea-system") == 2 and "/usr/bin/python3 -m venv .venv" in step
-    assert "sudo" not in step
-    step = step.replace("/home/ea-bot/ea-system", str(tree)).replace("/usr/bin/python3", str(fake))
-    r = subprocess.run(["bash", "-c", step], capture_output=True, text=True, timeout=60)
-    return r, (log.read_text() if log.exists() else "")
+    assert "sudo" not in step and step.count("py=/usr/bin/python3 ") == 1
+    step = step.replace("/home/ea-bot/ea-system", str(tree)).replace("py=/usr/bin/python3 ", f"py={fake} ")
+    r = subprocess.run(["bash", "-c", step], capture_output=True, text=True, timeout=120,
+                       env={**os.environ, "HOME": str(home), "TMPDIR": str(tmp)})
+    assert not list(tmp.iterdir())  # the folder it was made in is gone
+    return r, (log.read_text().splitlines() if log.exists() else [])
 
 
-def test_the_venv_step_runs_in_a_folder_that_is_the_owners_alone(tmp_path):
+def _is_a_whole_venv(venv: Path) -> bool:
+    out = subprocess.run([str(venv / "bin" / "python3"), "-c", "import sys; print(sys.prefix)"],
+                         capture_output=True, text=True, timeout=60).stdout.strip()
+    return out == str(venv) and not (venv / "bin" / "some-tool").exists()
+
+
+def test_the_venv_step_fills_the_copy_and_runs_again(tmp_path):
     tree = (tmp_path / "copy").resolve()
     tree.mkdir(mode=0o755)
-    (tree / "requirements.txt").write_text("")
-    r, ran = _run_venv_step(tmp_path, tree)
-    assert r.returncode == 0, r.stderr
-    assert ran.splitlines() == [f"python3 -m venv .venv in {tree}",
-                                f"venv-python -m pip install -r ./requirements.txt in {tree}"]
-    # What it made is the owner's alone to write, so the step runs again.
-    assert (tree / ".venv").stat().st_mode & 0o022 == 0
-    r, ran = _run_venv_step(tmp_path, tree)
-    assert r.returncode == 0 and len(ran.splitlines()) == 4, (r.stderr, ran)
+    for _ in range(2):
+        r, ran = _run_venv_step(tmp_path, tree)
+        assert r.returncode == 0, r.stderr
+        assert sorted(p.name for p in tree.iterdir()) == [".venv"]
+        assert _is_a_whole_venv(tree / ".venv")
+        assert (tree / ".venv").stat().st_mode & 0o777 == 0o755
+    # nothing ran from the copy, the interpreter's own folder included
+    assert len(ran) == 4 and not [line for line in ran if str(tree) in line], ran
 
 
-def test_the_venv_step_stops_before_it_runs_anything_when_it_cannot_trust_the_folder(tmp_path):
-    """A link in place of the copy, a copy another account can write, a
-    venv that is a link or that others can write: the step runs nothing."""
+def test_the_venv_step_runs_nothing_that_is_put_in_the_copys_place(tmp_path):
+    """The folder above the copy is ea-bot's: it can put another tree at the
+    copy's name at any moment of the step. None of that tree is run."""
+    tree = (tmp_path / "copy").resolve()
+    tree.mkdir(mode=0o755)
+    planted, ran_planted = tmp_path / "planted", tmp_path / "planted-ran"
+    bindir = planted / ".venv" / "bin"
+    bindir.mkdir(parents=True)
+    for name in ("python3", "python", "pip"):
+        (bindir / name).write_text(f'#!/bin/bash\necho "$0 $*" >> "{ran_planted}"\n')
+        (bindir / name).chmod(0o755)
+    planted.chmod(0o755)
+    r, ran = _run_venv_step(tmp_path, tree, swap=str(planted))
+    assert (tmp_path / "copy.aside").is_dir()  # the swap took place
+    assert not ran_planted.exists(), ran_planted.read_text()
+    assert not [line for line in ran if str(tree) in line], ran
+
+
+def test_the_venv_step_stops_when_it_cannot_trust_the_folder(tmp_path):
+    """A link in place of the copy, a copy another account can write, no
+    copy: the step puts nothing there."""
     real = (tmp_path / "real").resolve()
     real.mkdir(mode=0o755)
     link = tmp_path / "copy-link"
@@ -323,22 +406,11 @@ def test_the_venv_step_stops_before_it_runs_anything_when_it_cannot_trust_the_fo
     open_tree = (tmp_path / "open").resolve()
     open_tree.mkdir()
     open_tree.chmod(0o775)
-    linked_venv = (tmp_path / "linked-venv").resolve()
-    linked_venv.mkdir(mode=0o755)
-    (tmp_path / "elsewhere").mkdir()
-    (linked_venv / ".venv").symlink_to(tmp_path / "elsewhere")
-    open_venv = (tmp_path / "open-venv").resolve()
-    open_venv.mkdir(mode=0o755)
-    (open_venv / ".venv").mkdir()
-    (open_venv / ".venv").chmod(0o777)
-    for tree in (link, open_tree, linked_venv, open_venv, tmp_path / "missing"):
-        r, ran = _run_venv_step(tmp_path, tree)
-        assert r.returncode != 0 and ran == "", (tree, r.stdout, r.stderr, ran)
+    for tree in (link, open_tree, tmp_path / "missing"):
+        r, _ = _run_venv_step(tmp_path, tree)
+        assert r.returncode != 0, (tree, r.stdout, r.stderr)
+    assert not list(real.iterdir()) and not list(open_tree.iterdir())
 
 
 if __name__ == "__main__":
-    import sys
-
-    import pytest
-
     sys.exit(pytest.main([__file__, "-q"]))

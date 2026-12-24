@@ -287,21 +287,49 @@ def load(config_path: Path | None = None) -> dict:
     return dict(DEFAULTS)
 
 
+class PauseUnreadable(RuntimeError):
+    """The pause switch cannot be read, so the assistant may be paused."""
+
+
 def is_ea_enabled(config_path: Path | None = None) -> bool:
     """Master switch. When False, cron agents and chat Claude calls pause.
     ea-config.json is the resident's to write, so a pause set there is one
     the resident can lift. An owner process reading the install's own file
     is also paused by the owner's own pause (policy_switches.py pause),
-    which only the owner lifts."""
-    if not bool(load(config_path).get("ea_enabled", True)):
-        return False
+    which only the owner lifts.
+
+    A file named by the caller is read as load() reads it. On the install's
+    own files the answer is never a guess: a file that is not there is no
+    pause, but an ea-config.json that cannot be read or is not a JSON object
+    raises PauseUnreadable, and an owner's copy that cannot be used raises
+    policy_switches.Refused. The caller decides what "cannot tell" means;
+    in chat it is a pause. A pause that can be read holds even when the
+    other file cannot."""
     if config_path is not None:
-        return True
+        return bool(load(config_path).get("ea_enabled", True))
     try:
         import policy_switches
     except ModuleNotFoundError:  # imported as preprocessor.ea_config
         from preprocessor import policy_switches
-    return not policy_switches.owner_paused()
+    refused = None
+    try:
+        if policy_switches.owner_paused_strict():
+            return False
+    except policy_switches.Refused as e:
+        refused = e
+    try:
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = {}
+    except (OSError, ValueError) as e:
+        raise PauseUnreadable(f"ea-config.json cannot be read: {type(e).__name__}") from None
+    if not isinstance(data, dict):
+        raise PauseUnreadable("ea-config.json is not a JSON object")
+    if not bool(data.get("ea_enabled", True)):
+        return False
+    if refused is not None:
+        raise refused
+    return True
 
 
 def is_eval_postcommit_enabled(config_path: Path | None = None) -> bool:

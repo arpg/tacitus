@@ -2251,8 +2251,10 @@ rules, and where each is enforced:
   both. The line a chat message gets while paused names the pause that
   holds: under the owner's own it names `resume` and not ea-config.json.
   While a pause holds, a chat message starts no model run even when that
-  line cannot be posted, and a switch the bot cannot read counts as a
-  pause: the message gets a line that says so, and no model run.
+  line cannot be posted. In chat, a policy.json or an ea-config.json that
+  is there and cannot be used (damaged, or with an owner or a mode that
+  fails the checks) counts as a pause: the message gets a line that says
+  so, and no model run. A file that is not there is no pause.
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
   (`closure.claim_heard`). A repeat folds at once only into the row

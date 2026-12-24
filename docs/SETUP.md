@@ -2353,23 +2353,28 @@ $HOME/ea-system/.venv/bin/pip install -r $HOME/ea-system/requirements.txt
 
 # 2. ea-bot's project venv, used by ea-bot subprocesses (run-agent.sh puts
 #    $SCRIPT_DIR/.venv/bin first on PATH). Run this as yourself, with no
-#    sudo. ea-bot's home is ea-bot's to rearrange, so the step enters the
-#    copy of the code, checks that the folder it stands in is yours and
-#    that nobody else can write it, and only then names files, from inside
-#    that folder. When the check fails it stops: run nothing there by hand.
+#    sudo. ea-bot can rearrange its own home at any moment, so nothing there
+#    is run: the venv is built and filled in a folder of yours, then copied
+#    in as files, into the folder the step stands in once that folder is
+#    seen to be yours alone to write. The scripts in the venv's bin name the
+#    folder they were made in, so only its python goes along (use
+#    `python3 -m pip`, `python3 -m playwright`).
 (
+  py=/usr/bin/python3   # on a Mac: /opt/homebrew/bin/python3.14, and /Users/ea-bot below
+  umask 022             # ea-bot reads the venv; nobody but you writes it
+  made=$(mktemp -d) || exit 1
+  trap 'rm -rf "$made"' EXIT
+  "$py" -m venv "$made/venv" || exit 1
+  "$made/venv/bin/python3" -m pip install -r "$HOME/ea-system/requirements.txt" || exit 1
+  find "$made/venv/bin" -type f ! -name 'python*' -delete || exit 1
   cd -P /home/ea-bot/ea-system || exit 1
-  [ "$(pwd -P)" = /home/ea-bot/ea-system ] || { echo "stop: a link led somewhere else" >&2; exit 1; }
-  for d in . .venv; do
-    [ -e "$d" ] || [ -L "$d" ] || continue
-    if [ -L "$d" ] || [ ! -d "$d" ] || [ ! -O "$d" ] \
-        || [ -n "$(find "$d" -maxdepth 0 \( -perm -020 -o -perm -002 \))" ]; then
-      echo "stop: $d here is not a folder that is yours alone to write" >&2; exit 1
-    fi
-  done
-  umask 022   # ea-bot reads the venv; nobody but you writes it
-  /usr/bin/python3 -m venv .venv || exit 1
-  ./.venv/bin/python3 -m pip install -r ./requirements.txt || exit 1
+  if [ "$(pwd -P)" != /home/ea-bot/ea-system ] || [ ! -O . ] \
+      || [ -n "$(find . -maxdepth 0 \( -perm -020 -o -perm -002 \))" ]; then
+    echo "stop: the copy of the code is not a folder that is yours alone to write" >&2; exit 1
+  fi
+  rm -rf ./.venv.new ./.venv.old && cp -RPp "$made/venv" ./.venv.new || exit 1
+  if [ -e ./.venv ] || [ -L ./.venv ]; then mv ./.venv ./.venv.old || exit 1; fi
+  mv ./.venv.new ./.venv && rm -rf ./.venv.old
 )
 
 # 3. user-site for both users: the post-draft hook and claude's bash

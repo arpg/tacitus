@@ -1,8 +1,9 @@
 - **A paused assistant stays paused when the chat is down.** While
   Tacitus is paused, a chat message starts no model run even when the
-  line that says "paused" cannot be posted. When the bot cannot read the
-  pause switch at all, it answers with a line that says so and starts no
-  run.
+  line that says "paused" cannot be posted. When your `policy.json` or
+  `ea-config.json` is there and cannot be used (damaged, or with the wrong
+  permissions), the bot cannot tell whether you paused it: it answers with
+  a line that says so and starts no run.
 - **An old-style plugin does not run for an account that cannot prove it
   is yours.** When your own account has no owner-private folder that it
   holds, it cannot read which plugins you adopted. It now runs none of
@@ -17,6 +18,6 @@
   account)` is a FAIL until then.
 - **The manual step for the assistant's Python environment uses no
   sudo.** In docs/SETUP.md, "Python packages in three places", step 2
-  runs as you: it enters the assistant's copy of the code, checks that
-  the folder is yours alone to write, and names files only from inside
-  it.
+  runs as you: it builds the environment in a folder of yours and copies
+  it into the assistant's copy of the code as files. It runs nothing from
+  the assistant's home.

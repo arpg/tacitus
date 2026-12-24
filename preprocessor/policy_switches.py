@@ -56,8 +56,9 @@ an owner process (the bot, the scheduled runs) then reads the assistant as
 paused whatever ea-config.json says (ea_config.is_ea_enabled), and only
 `resume`, run as the owner, lifts it. An install that never ran `pause`
 has no owner pause and reads as before. A policy.json that cannot be used
-is no pause (the switches above read as off, and the line on stderr says
-so).
+is no pause to owner_paused (the switches above read as off, and the line
+on stderr says so). The chat reads the pause with owner_paused_strict: a
+copy that cannot be used starts no turn there.
 
 Turning a switch off, or on, writes both copies, so what the assistant's
 own notes say (the install overlay reads its copy) is what applies.
@@ -344,6 +345,20 @@ def owner_paused() -> bool:
         _warn(f"{e}; every policy switch reads as off until it is fixed "
               f"(policy_switches.py show)")
         return False
+
+
+def owner_paused_strict() -> bool:
+    """owner_paused for a check that must not take "cannot tell" for "not
+    paused". No copy yet is no pause. Raises Refused when the copy cannot
+    be used or its pause is not true or false. Only a process known to be
+    on the resident's side skips the owner's copy: any other reads it, also
+    one that cannot prove it is the owner's."""
+    if not _owner() and _owner_trust.known_resident_side():
+        return False
+    value = _read().get(PAUSE_KEY, False)
+    if not isinstance(value, bool):
+        raise Refused(f"{path()}: \"{PAUSE_KEY}\" is not true or false")
+    return value
 
 
 def _with_pause(old: str, on: bool) -> str | None:

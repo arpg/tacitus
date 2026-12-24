@@ -284,26 +284,82 @@ def is_owner_process() -> bool:
         return True
 
 
+def _others_cannot_move(st: os.stat_result) -> bool:
+    """Whether only root and this euid can move an entry of theirs out of
+    the directory `st` describes, or put another in its place."""
+    if st.st_uid not in (0, os.geteuid()):
+        return False
+    return bool(st.st_mode & stat.S_ISVTX) or _others_cannot_add(st)
+
+
+def _others_cannot_add(st: os.stat_result) -> bool:
+    """Whether only root and this euid can write the directory `st`
+    describes."""
+    if st.st_uid not in (0, os.geteuid()) or st.st_mode & stat.S_IWOTH:
+        return False
+    return not st.st_mode & stat.S_IWGRP or not _group_has_others(st.st_gid, os.geteuid())
+
+
+def held_path(path) -> tuple[str, bool]:
+    """`path` with the links followed that root or this euid holds, and
+    whether that is the whole way: True when no other account can lead any
+    part of it elsewhere. A directory that another account can change ends
+    the walk; the rest is added as it is spelled and not looked at, so what
+    that account does there changes no answer."""
+    todo = [p for p in os.path.join(os.getcwd(), path).split(os.sep) if p]
+    at, links = os.sep, 0
+    while todo:
+        where = os.lstat(at)
+        if not _others_cannot_move(where):
+            return os.path.normpath(os.path.join(at, *todo)), False
+        name = todo.pop(0)
+        if name in (".", ".."):
+            at = os.path.dirname(at) if name == ".." else at
+            continue
+        here = os.path.join(at, name)
+        try:
+            st = os.lstat(here)
+        except FileNotFoundError:
+            return os.path.normpath(os.path.join(here, *todo)), _others_cannot_add(where)
+        if st.st_uid not in (0, os.geteuid()):
+            return os.path.normpath(os.path.join(here, *todo)), False
+        if not stat.S_ISLNK(st.st_mode):
+            at = here
+            continue
+        links += 1
+        if links > 40:
+            raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path))
+        target = os.readlink(here)
+        if os.path.isabs(target):
+            at = os.sep
+        todo = [p for p in target.split(os.sep) if p] + todo
+    return at, True
+
+
 def known_resident_side() -> bool:
     """True only when this process is known not to act for the owner on
     the install: it hosts the EA tree in its own home, its euid is the
     resident account's, or it is no owner process and runs on a scratch EA
     tree (a test). False for an owner process, and for a process that is
     neither: one that cannot prove it is the owner's, on the install's own
-    tree. A check that asks this gives such a process nothing the owner did
+    tree. Both trees are read with held_path and not by where they resolve
+    at this moment: a way that another account can change proves nothing,
+    whatever it leads to when it is looked at. A check that asks this gives such a process nothing the owner did
     not grant, since it may be the owner's with a private directory it
     cannot use. An answer that cannot be had counts as False."""
     try:
         if is_owner_process():
             return False
-        if hosts_ea_tree():
+        tree, held = held_path(install_ea_dir())
+        if held and os.path.dirname(tree) == os.path.realpath(owner_home()):
             return True
         try:
             if os.geteuid() == pwd.getpwnam(RESIDENT_USER).pw_uid:
                 return True
         except KeyError:
             pass
-        return os.path.realpath(ea_dir()) != os.path.realpath(install_ea_dir())
+        mine, held = held_path(ea_dir())
+        return held and mine != tree
     except Exception:
         return False
 

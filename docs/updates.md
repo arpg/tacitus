@@ -654,9 +654,9 @@ the install step for that environment ([SETUP.md](SETUP.md), "Python
 packages in three places", step 2) and says the choice is yours. The
 assistant's home is the assistant's to rearrange, so the doctor and the
 status light name no command that has you or root run a file by a path
-there. That step runs as you, with no sudo: it enters the copy, checks
-that the folder is yours alone to write, and names files only from
-inside it. The doctor's row adds why the update left
+there. That step runs as you, with no sudo: it builds the environment in
+a folder of yours and copies it in as files, so it runs nothing from the
+assistant's home. The doctor's row adds why the update left
 it out, names what came from the list, and says when the copy is at
 another commit than the installed release. `sudo -u ea-bot
 <venv>/bin/python3 <its home>/ea-system/preprocessor/release_packages.py`
