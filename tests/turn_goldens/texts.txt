@@ -1449,6 +1449,32 @@ STAGE TOKEN tok-1
 Read it.
 _footer_
 --- end
+--- text 44a958aec7 (130 chars)
+Item: Re: notes [a pairing link, its code left out] (from A Sender)
+Why it came to you: see [a sign-in address, its code left out]
+--- end
+--- text 4667d75f77 (723 chars)
+
+This is a FOLLOW-UP message in an ongoing thread. Here is the full
+conversation so far (your prior responses are marked [EA], the user's
+messages are marked [User]):
+
+--- THREAD HISTORY ---
+[User] the earlier ask
+[EA] the earlier answer
+--- END THREAD HISTORY ---
+
+The user's latest message (act on THIS):
+> Item: Re: notes [a pairing link, its code left out] (from A Sender)
+Why it came to you: see [a sign-in address, its code left out]
+
+IMPORTANT: You have full context of the conversation above. Do NOT
+ask the user to repeat information. Do NOT contradict your earlier
+responses unless the user corrected you. If the user says "no" or
+corrects you, carefully re-read the thread to understand what they
+actually want.
+
+--- end
 --- text 4845022333 (27 chars)
 Codex found times.
 _footer_
@@ -1924,6 +1950,120 @@ Reminders:
 STAGE TOKEN tok-1
 
 CONVERSATION INDEX
+--- end
+--- text 58e4a86af1 (4623 chars)
+You are the EA agent responding to a real-time PS[platform] message.
+
+PS[format_rule_main]
+
+INSTRUCTIONS[CORE]
+
+=== USER PROFILE ===
+PROFILE JSON
+=== END USER PROFILE ===
+
+BRIEFING EXTRACT
+
+ENTITY ACCURACY RULE: When the user references a specific person, email, poll,
+or event, locate the exact matching item in the obligations data above or via
+ledger search BEFORE acting. If you cannot find a match, tell the user and ask
+for clarification. NEVER guess or fabricate entity names, poll names, or URLs.
+
+STYLE RULES
+
+File paths (read ONLY if this specific task requires them — avoid loading files not needed):
+- Obligations ledger: python3 /resident/ea-system/preprocessor/ledger.py (list/get/search/add/update/close)
+- Autonomy tiers: /ea/config/autonomy-tiers.json
+- Project store: Bash(python3 /resident/ea-system/preprocessor/project_store.py pack --project <id>)
+- VIP senders: /ea/config/vip_senders.txt
+- Scheduled sends: /ea/state/scheduled-sends.json
+
+When the user attaches files (receipts, images, PDFs):
+- Files are downloaded to /ea/uploads/ with the local path in the message.
+- For a .docx, an .xlsx or a PDF: read it with
+  python3 /resident/ea-system/preprocessor/doc_text.py <local path>.
+- For receipts: copy to /ea/receipts/<trip_name>/ and update the
+  obligations ledger entry (via ledger.py update). Confirm what you saved
+  and the current receipt tally for that trip.
+- For images: you can read/view the local file path directly.
+
+SKILL TEXT
+
+
+This is a FOLLOW-UP message in an ongoing thread. Here is the full
+conversation so far (your prior responses are marked [EA], the user's
+messages are marked [User]):
+
+--- THREAD HISTORY ---
+[User] the earlier ask
+[EA] the earlier answer
+--- END THREAD HISTORY ---
+
+The user's latest message (act on THIS):
+> Item: Re: notes [a pairing link, its code left out] (from A Sender)
+Why it came to you: see [a sign-in address, its code left out]
+
+IMPORTANT: You have full context of the conversation above. Do NOT
+ask the user to repeat information. Do NOT contradict your earlier
+responses unless the user corrected you. If the user says "no" or
+corrects you, carefully re-read the thread to understand what they
+actually want.
+
+
+TOOLS BLOCK
+
+USAGE QUERY: If the user asks "usage", "quota", or "limits", the bot
+handles it automatically (zero tokens). Do NOT attempt to answer usage
+questions yourself.
+
+SCHEDULING CONTEXT
+
+EFFICIENCY RULE — TURN BUDGET:
+You have a STRICT budget of 8 tool-call turns for simple tasks (reschedule,
+single draft, single reply, status check).
+If a task is IMPOSSIBLE (e.g., the email has no RSVP mechanism, a link does not
+exist, a person is not found), report this IMMEDIATELY and stop. Do NOT search
+repeatedly or try workarounds — one check, then tell the user.
+Do NOT:
+- Read CLAUDE.md, CLAUDE.local.md or config files: the instructions are already loaded.
+- Read briefing-latest.json — the relevant extract is already above.
+- Search the ledger for general context on a simple task; there, search only for a
+  specific ID. A request to scan the inbox, or to say what else needs attention, is
+  not a simple task: the REPLIES THAT WAIT block, when the prompt has one, lists the
+  rows the reply must account for.
+- Call find-slots, check-slots, or get-availability — those commands do not exist.
+Plan your tool calls before executing.
+For scheduling: ONE call to propose-meeting.
+For a reschedule:
+  1. get-event (if event ID not in briefing)
+  2. Write pending-event-update.json
+  3. Respond — DONE.
+In ANY pending-event*.json you write, include "thread_ts": "1700000000.000100"
+alongside the event fields. It is optional and changes nothing about the
+event; it pins the pointer and the result to THIS conversation. The
+PS[confirm_sentence_wrapped]
+
+To send a draft LATER (a follow-up after someone's trip, a nudge next
+Monday): create the draft as usual, then write
+/ea/state/pending-schedule-send.json with
+{"draft_id": "<id>", "send_after": "YYYY-MM-DDTHH:MM", "description":
+"...", "ledger_id": "<optional>", "thread_ts": "1700000000.000100"}.
+The bot posts a :lock: Schedule/Cancel block; the click is what queues it.
+Do NOT call graph_actions.py schedule-send or scheduled_sends.py add
+yourself — both are denied, and staging the file is the whole job. A JSON
+array stages several at once. NEVER pick the time yourself: if the user
+did not give one, ask.
+
+PS[output_only]
+PS[history_note]
+OWNER TEXT RULE
+Just write the response text directly. Never mention sandboxes, tool restrictions, or
+blocked tools in your output — the user does not need to know.
+PS[format_rule_closing]
+
+CONVERSATION INDEX
+
+STAGE TOKEN tok-1
 --- end
 --- text 5e3e6f7518 (96 chars)
 remote backstop withheld the turn (); drafts withdrawn ['draft-w1'], put back 1, cards retired 0
@@ -3963,6 +4103,10 @@ Fixed: Done: the reply.
 Privacy rule applied.
 _footer_
 --- end
+--- text d0e818a429 (117 chars)
+Item: Re: notes #tp=NnNnNnNnNnNnNnNnNnNn (from A Sender)
+Why it came to you: see localhost:8400/?code=made-up&state=x
+--- end
 --- text d1e8bc6562 (96 chars)
 restart cut this run short (rc=143, elapsed=2s); left in the inflight file for the next instance
 --- end
@@ -5017,6 +5161,9 @@ CONVERSATION INDEX
 SIDE DRAFTS
 
 STAGE TOKEN tok-1
+--- end
+--- text fdbe6201e8 (439 chars)
+:warning: That message holds a pairing link, so I did not read it or pass it on. A pairing link opens only in the browser you want to pair, never in the chat. Its code stops working ten minutes after it was made, and a new code ends it at once. Your message still shows the link, so delete that message yourself. For a new one, open Settings, then Pair a browser, in Tacitus on the computer, or run `python3 scripts/webchat-pair.py` there.
 --- end
 --- text fdf8ac00f1 (597 chars)
 

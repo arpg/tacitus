@@ -862,6 +862,10 @@ def test_every_reader_that_leaves_out_a_sign_in_address_leaves_out_a_pairing_lin
     for plain in ("the step tp=1 is next", "a #tp tag", "", "https://example.test/#top=1"):
         assert A.redact(plain) == plain and not A.has_pair_link(plain)
     assert A.PAIR_LINK_RE.pattern.count("tp=") == 1 and wf.PAIR_CODE_FRAGMENT == "tp"
+    # the bot and the web chat read the same code out of one text, however long its run
+    for run in ("a" * 15, code, "b" * 128, "c" * 129, "d" * 500):
+        text = f"see {PUBLIC_URL}/#tp={run} now"
+        assert A.pair_codes(text) == wf.PAIR_LINK_RE.findall(text), len(run)
 
 
 # the command's store, checked as the server's is

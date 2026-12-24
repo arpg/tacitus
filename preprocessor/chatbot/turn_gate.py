@@ -9,9 +9,12 @@ import logging
 import time
 import turn_usage as _turn_usage
 from claude_usage import format_usage_report, report_usage
-from preprocessor import brand as _brand, model_tiers as _tiers, quick_answers as _quick
+from preprocessor import (
+    brand as _brand, model_tiers as _tiers, quick_answers as _quick,
+    signin_addresses as _addresses,
+)
 from preprocessor.chatbot.turns import (
-    _TURN_WORDS, _active_lock, _active_threads, _register_dispatch,
+    _OWNER_SENT, _TURN_WORDS, _active_lock, _active_threads, _register_dispatch,
 )
 from preprocessor.chatbot.claude_run import _cancel_thread_runs, _turn_cancel
 from preprocessor.chatbot.turn_prompt import _purge_stale_bodies
@@ -60,17 +63,23 @@ def _owner_paused() -> bool:
 
 def _turn_gate(*, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_reply, session_key,
                draining):
-    """1. The gate, before any model turn (handle_message_async): a pasted
-    pairing link, the hand-off's side session, the message parked while the
+    """1. The gate, before any model turn (handle_message_async): a pairing
+    link the owner pasted, the hand-off's side session, the message parked while the
     bot drains for a restart, the ack reaction, `stop`, `usage`, the bot's
     own commands, the tier tag, the EA switch and the quick answers. None
     when one of them answered the message; else what the rest of the turn
     runs on. `draining` is the bot's _DRAINING as the message reached the
     turn: the SIGTERM handler sets it again, so the gate takes it from the
     bot."""
-    # A pairing link of the web chat is the bot's own to answer on every
-    # front end, before the message is parked, kept or handed to a model.
-    if _handle_pair_link(channel, thread_ts, msg_ts, user_msg):
+    # A pairing link of the web chat in a message the owner sent is the
+    # bot's own to answer on every front end, before the message is parked,
+    # kept or handed to a model. A turn the bot built (a hand-off, a
+    # scheduling follow-up, a card's turn) quotes text from mail, and its
+    # message is the bot's own post: a link or a sign-in address in it is
+    # no paste of his, so the turn runs on the text with each one left out.
+    if str(msg_ts or "") not in _OWNER_SENT:
+        user_msg = _addresses.redact(user_msg)
+    elif _handle_pair_link(channel, thread_ts, msg_ts, user_msg):
         return
     asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
     if asked.get("handoff") and asked.get("mode") != "full" and not session_key:

@@ -924,6 +924,32 @@ def test_a_pasted_pairing_link_gets_the_warning_and_no_model(bot, channel, shape
     assert (ref.channel, ref.id) == (channel, "m1") and PAIR_CODE not in shown and A.PAIR_LEFT_OUT in shown
 
 
+def test_where_the_message_stays_as_sent_the_answer_asks_the_owner_to_delete_it(bot):
+    """A front end that lets the bot change only its own posts leaves the
+    link in the owner's message: the answer says so and asks him to delete
+    the message. Where the message was replaced, it asks nothing."""
+    from preprocessor import signin_addresses as A
+
+    class _Fixed(_Reacts):
+        def update(self, ref, text):
+            super().update(ref, text)
+            return False
+
+    class _Refuses(_Reacts):
+        def update(self, ref, text):
+            raise RuntimeError("cannot change this message")
+
+    for front in (_Fixed(), _Refuses()):
+        bot["ns"]["FRONTEND"] = front
+        assert bot["ns"]["_handle_pair_link"]("C-main", "t1", "m1", f"here {PAIR_LINK}") is True
+        [(_, _, said)] = front.posts
+        assert said == A.pair_link_text(False, False) and "delete that message yourself" in said
+        assert PAIR_CODE not in said
+    assert "delete" not in A.pair_link_text(False) and "delete" not in A.pair_link_text(True, True)
+    from plain_words import JARGON
+    assert not JARGON.search(A.pair_link_text(False, False))
+
+
 def test_a_message_with_no_pairing_link_is_unchanged(bot):
     ns, front = bot["ns"], _Reacts()
     ns["FRONTEND"] = front
@@ -965,11 +991,9 @@ def test_a_pairing_link_answer_that_fails_still_starts_no_model(bot):
 
 
 def test_the_gate_answers_a_pairing_link_before_anything_else_reads_it():
-    """The turn's gate asks for a pairing link first: before the message is
-    parked for a restart, before the bot's commands and before any model.
-    Room and DM messages that hold one keep their own text (no prefix)."""
-    gate = bot_source.block("def _turn_gate", "    _purge_stale_bodies()")
-    assert gate.index("_handle_pair_link(channel, thread_ts, msg_ts, user_msg)") < gate.index("if draining:")
+    """The turn's gate asks for a pairing link first (the `pair_link` turn
+    recording runs it while the bot drains for a restart). Room and DM
+    messages that hold one keep their own text (no prefix)."""
     bot_source.bind_private_state()
     from preprocessor.chatbot import room_scope
     assert room_scope._is_bot_command(PAIR_LINK) and room_scope._is_bot_command(f"see {PAIR_LINK} now")

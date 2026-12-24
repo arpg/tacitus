@@ -49,6 +49,11 @@ directory must be a real directory owned by the owner. It must not be
 writable by group or others. The process also runs a clean integrity
 check. It never loads code from a path the resident can write.
 
+An owner-zone verb or auth source runs inside the mail mediator, which has
+a process list of its own on some hosts (`PrivatePIDs=yes`). Such a verb sees
+no process from outside the unit, so a lock there is an `flock`, never a test
+of the holder's pid (`os.kill(pid, 0)` or `/proc/<pid>`).
+
 In the agent zone, the integrity check controls what the owner's processes
 grant. A plugin whose files no longer match the lock receives no tool grant
 and no chat skill from the bot. The `run-plugin.sh` script refuses its

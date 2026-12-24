@@ -1,4 +1,4 @@
-"""The Graph gate's list: what one Microsoft request may do (docs/SECURITY.md,
+"""The Graph gate's list: what one Microsoft request may do (docs/security-model.md,
 The Graph gate). Pure: no network, no file, no clock, so the list is tested
 as a table and read in one sitting.
 

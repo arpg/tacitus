@@ -296,7 +296,14 @@ message, so the bot answers it itself as the first step of the turn's
 gate (`chatbot/rooms.py`, `_handle_pair_link`): a warning that says how
 to make a new code, no model turn, the code ended where the bot serves
 the web chat's store, and the message replaced by its text with the link
-left out where the front end lets the bot change it. The
+left out where the front end lets the bot change it; where it does not,
+the warning asks the owner to delete the message. The gate answers only
+a message the owner sent (the live handler, the restart catch-up and a
+replayed turn note each one, `chatbot/turns.py` `_OWNER_SENT`). A turn
+the bot built (a hand-off, a scheduling follow-up, a card's turn) quotes
+text from mail, so text there that reads as a pairing link or a sign-in
+address is no paste of his: the turn runs on its text with each one left
+out (`signin_addresses.redact`), and the bot's own post stays as it is. The
 Pair a browser dialog clears its link and QR code when it closes.
 
 *The command's store.* `scripts/webchat-pair.py` opens the store
@@ -1008,8 +1015,10 @@ read. `status_light.NOTICE_CHECKS` is the one table of those kinds. It
 holds `signin-grace`, which clears once the sign-in's posture
 (`tailnet_source.current_posture`) judged the sign-in and is no longer
 the grace; the `signin` condition goes on showing the posture as it
-stands. A posture that could not read the Tailscale daemon judged
-nothing, and a check that cannot answer leaves the notice. A notice whose
+stands. A posture says whether it judged the sign-in
+(`tailnet_source.Posture`, `judged`): one that could not read the
+Tailscale daemon judged nothing, an answer with no such mark counts as
+not judged, and a check that cannot answer leaves the notice. A notice whose
 check passes at the first look that sees it still gets its entry in the
 history. Every other kind has no check behind it, since
 reading it is the point, and waits for Got it. The boundary audit's
@@ -2861,7 +2870,11 @@ coming. There is no New topic and no Earlier: the channel's scroll is the
 history. Show earlier at the top, or the scroll reaching it, reads the
 threads before (50 at a time), the rows on screen kept where they were.
 The magnifier in the header opens a field that narrows the rows by their
-words (Escape puts the name back); Find or ask searches everything. A
+words (Escape puts the name back). A word counts at once when it is in a
+row's title, first message or newest reply; each word is also looked up
+through `GET /api/search`, which reads every message of every
+thread, cards included, for the place on show (up to 200 hits), so a word in
+the middle of a thread finds its row. Find or ask searches everything. A
 reply in an old thread moves no row: the row stays at its first
 message's time, and its line and count change. A row whole on screen (a
 thread with no replies) is read once seen; a thread with replies is read
@@ -4244,7 +4257,9 @@ under its name, in this order: Notifications, where `/api/me` says
 Tacitus works, the welcome; and the Debug mode switch, where `/api/me`
 names the `debug` page and the copy is not relayed (Debug mode). Under the rows a line says how this browser
 reaches Tacitus now, with the dot: "Connected on your own network.", or
-away from home through the relay's host; "Connecting" or "Reconnecting"
+away from home through the relay's host, then with "Try my own network"
+under it on the bot's own copy of the app (docs/webchat-relay.md, For the
+web app); "Connecting" or "Reconnecting"
 the same way while the stream opens; and, once it has been down past the
 grace, "Not connected since <time>. Trying again" and how. Notifications and Models open
 in the dialog as pages, with Back at the top left and Close at the top

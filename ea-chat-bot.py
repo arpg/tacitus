@@ -241,7 +241,7 @@ from preprocessor.chatbot.turns import (  # noqa: E402,F401
     _prune_dispatches_locked, _inflight_file, _persist_inflight_locked, _register_dispatch,
     ROOM_PROJECT_ENV, _room_env, _extend_dispatch, _unregister_dispatch, _resident_dispatch_live,
     _mono_dispatches_active, _dispatches_active, _dispatch_that_could_have_written, _TURN_WORDS,
-    _TURN_WORDS_MAX, _keep_owner_words,
+    _TURN_WORDS_MAX, _keep_owner_words, _OWNER_SENT, _note_owner_sent,
 )
 # The heartbeat adds "say cancel" once a turn has run this long.
 CANCEL_HINT_S = 540
@@ -2003,6 +2003,7 @@ def on_message(msg: "_chat.InboundMessage"):
         if ts in _active_threads:
             return
         _active_threads.add(ts)
+    _note_owner_sent(ts)
     # The words the owner typed, before any line the bot adds: the one text
     # a staged privacy or tier change, a close on his word or a letter
     # decision may quote (owner_staged.py, owner_words.py). A tap's fixed
@@ -2462,6 +2463,8 @@ if __name__ == "__main__":
                         text=":recycle: I was restarted while working on this; picking it back up.")
                 except Exception as e:
                     log.warning(f"restart note failed: {e}")
+            if d.get("owner_sent"):
+                _note_owner_sent(ts)
             log.info(f"restart catch-up: re-dispatching interrupted {d.get('lane')} run {rid} "
                      f"in {d['channel']}/{d.get('thread_ts')}")
             threading.Thread(

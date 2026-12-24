@@ -207,7 +207,7 @@ def bot(tmp_path, monkeypatch):
           "_post_card": post_card, "_note_run_post": lambda kind: None,
           "threading": types.SimpleNamespace(Thread=_Thread, Lock=threading.Lock),
           "_last_message_lock": threading.Lock(), "_last_message_time": 0.0,
-          "_active_lock": threading.Lock(), "_active_threads": set(),
+          "_active_lock": threading.Lock(), "_active_threads": set(), "_note_owner_sent": lambda ts: None,
           "_is_bot_command": lambda t: False, "handle_message_async": lambda *a: None,
           "filedrop_is_intake": filedrop_is_intake,
           "posted_cards": posted_cards}

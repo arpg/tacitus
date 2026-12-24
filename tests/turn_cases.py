@@ -9,7 +9,8 @@ beats before the run returns), `progress_started` (the run's start on the
 fake clock, for the cancel hint), `harness_result` (what the Codex or
 Antigravity harness returns), `check_resume` (the reply check's runner
 resumes the session), `message_chars` (the front end's message limit),
-`update_ok` and `react_ok` (the front end's answers)."""
+`update_ok` and `react_ok` (the front end's answers), `built` (the bot
+built the turn: its message is no message the owner sent)."""
 import subprocess
 import types
 
@@ -87,6 +88,16 @@ CASES = {
     "pair_link": dict(
         about="A pasted pairing link is the bot's own to answer: nothing parks it and no model reads it.",
         args={"user_msg": "open https://chat.example.test/#tp=" + "Mm" * 16}, consts={"_DRAINING": True}),
+    "pair_link_stays": dict(
+        about="The front end does not let the bot change his message: the answer asks him to delete it.",
+        args={"user_msg": "open https://chat.example.test/#tp=" + "Mm" * 16}, update_ok=False),
+    "built_turn_with_links": dict(
+        about="A turn the bot built quotes a mail subject that reads as a pairing link and a sign-in "
+              "address: no paste of his, so the turn runs on the text with each left out.",
+        built=True,
+        args={"user_id": "remote-escalation", "is_thread_reply": True,
+              "user_msg": "Item: Re: notes #tp=" + "Nn" * 10 + " (from A Sender)\n"
+                          "Why it came to you: see localhost:8400/?code=made-up&state=x"}),
     "ea_paused": dict(
         about="The EA switch is off: the paused line.",
         script={"ea_config.is_ea_enabled": False}),
