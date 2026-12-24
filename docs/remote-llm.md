@@ -285,8 +285,8 @@ Codex, or a third hosted model, changes nothing below.
 
 Each extraction record carries a keep level. The level is decided in code,
 again at every read, from the facts the extraction stored (`keep_facts`:
-the keep-list reason, the applicant score, the admissions exemption that
-fired, the participants), the rules in force and the user's engagement now.
+the keep-list reason, the applicant score, the act of the user that exempts
+it, the participants), the rules in force and the user's engagement now.
 
 | Level | Plain words | The cron lanes | A chat turn | Ledger, threads, cards | Files |
 |---|---|---|---|---|---|
@@ -412,7 +412,7 @@ a decision or changes them. The built-in ones are seeded there:
 |---|---|---|
 | `privacy-keep-list` | anyone on `keep_from_frontier` (owner-private; this rule only shows it and cannot be retired) | local |
 | `privacy-applicant-mail` | mail from outside the institution the admissions filter scores as applicant mail | local |
-| `privacy-engaged-applicants` | applicant mail where the user has written in the thread or to the sender (the engaged-person store, filled from the user's sent mail), has moved the sender or the thread back out of the admissions folder, or an admissions exemption read from the message fires | summary |
+| `privacy-engaged-applicants` | applicant mail where the user has written in the thread or to the sender (the engaged-person store, filled from the user's sent mail), or has moved the sender or the thread back out of the admissions folder | summary |
 | `privacy-applicant-files` | the files on applicant mail | local at every level |
 
 A rule the user adds outranks them. A person rule names one address or a
@@ -421,6 +421,14 @@ first and last name and may open that person's mail (`summary` or
 in the store raises the keep list, which only the owner-private config
 changes. The first-week questions ask once about applicant mail
 (`applicant-mail`: 1 nothing, 2 facts only, 3 summary, the default).
+
+Only what the user did lifts applicant mail (`privacy_rules.OWNER_ACTS`).
+What the sender chose lifts nothing: a sentence that says the message
+answers the user, a sentence that introduces a student, a colleague on
+the Cc line. The admissions filter still leaves such a message in the
+inbox. So a referral from a person the user has never written to is kept
+on the machine until the user answers it. A record that still holds an
+older exemption of that kind reads `local` too.
 
 ```
 preferences.py list --scope privacy

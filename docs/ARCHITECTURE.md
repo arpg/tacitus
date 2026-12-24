@@ -638,8 +638,8 @@ seeded there; a resident process only stages a change, which the bot
 applies after the turn on the owner's own words, `owner_staged.py`) and the
 engagement now, from evidence the resident cannot write (the user wrote in
 the thread or to the person: the engaged-person store, filled from sent
-mail; a sender the user moved back out of the admissions folder; the
-filter's exemptions read from the message). The keep list in the
+mail; a sender the user moved back out of the admissions folder; never the
+message's own words or its Cc line). The keep list in the
 owner-private config is a floor no stored rule raises. Applicant mail is `local` until the user writes back, then
 `summary`, the owner's ceiling, so the ledger, the scheduling sweep and the
 thread brief track it. The files of kept mail, and of applicant mail at every

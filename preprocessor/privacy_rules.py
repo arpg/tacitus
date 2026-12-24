@@ -34,11 +34,15 @@ The level comes from matchers checked in this order:
   engaged      evidence the resident cannot write: the user's own message,
                a thread the user has sent in, an address the user has sent
                mail to (the engaged-person store, filled from the user's
-               sent mail by an owner process), a sender or thread the user
-               moved back from the admissions folder, or one of the
-               admissions filter's exemptions read from the message itself:
-               topic mail rises to the engaged rule's level (summary, the
-               ceiling the owner chose). The project store, the style
+               sent mail by an owner process), or a sender or thread the
+               user moved back from the admissions folder: topic mail
+               rises to the engaged rule's level (summary, the ceiling the
+               owner chose). Only the user's own acts count (OWNER_ACTS).
+               What the sender chose is no evidence: words that say the
+               message answers the user, words that introduce a student,
+               a colleague copied on it. The admissions filter still
+               leaves such a message in the inbox, and it stays kept
+               until the user answers. The project store, the style
                profiles, the VIP file and the list settings are resident
                space and never count. (Which addresses are the user's and
                which domains are internal still comes from the profile,
@@ -644,9 +648,13 @@ def _own_convs() -> set[str]:
         return set()
 
 
-# Exemptions of the admissions filter that say nothing about engagement:
-# the filter reads them from the profile, which is resident space.
-NOT_ENGAGED = ("no sender", "internal sender", "from the user")
+# The admissions filter's exemptions that record an act of the user, the
+# only ones that lift a keep level. Its others come from what the sender
+# wrote (the text, the name, who is copied) or from resident space (the
+# profile, the VIP file, the list settings). A record may hold any of them
+# (`keep_facts.exempt`), so engaged_reason checks this list at every read.
+OWNER_ACTS = ("sender restored by the user", "conversation restored by the user",
+              "the user sent in this conversation", "the user has written to this sender")
 
 
 def _admissions_context(user: set[str], known: set[str], convs: set[str]) -> dict:
@@ -728,24 +736,11 @@ def participants(msg: dict) -> list[str]:
     return out[:PARTICIPANT_CAP]
 
 
-def _body_exemption(body: str) -> str:
-    try:
-        import admissions_filter as af
-        text = af._norm(body or "")
-        if af._ANSWERS_USER.search(text):
-            return "answers something the user wrote"
-        if af._REFERRAL.search(text):
-            return "a third party introduces a student"
-    except Exception:
-        pass
-    return ""
-
-
 def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = False,
                   ctx: dict | None = None) -> dict:
     """What a decision needs of one Graph-shaped message, from its headers
     and text, in code: the keep-list reason, whether it is applicant mail
-    (and its score), the admissions filter's exemption that fires, the
+    (and its score), the act of the user that exempts it (OWNER_ACTS), the
     participants and the sender's name. Stored on the record as
     keep_facts; no text is kept."""
     cfg = cfg if cfg is not None else remote_llm.config()
@@ -770,14 +765,12 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
     facts["score"] = score
     if score >= af.MATCH_SCORE:
         facts["topic"] = True
-        why = _body_exemption(body)
-        if not why:
-            try:
-                ctx = ctx if ctx is not None else context()
-                why = af.exclusion(msg, ctx["af"]) if ctx.get("af") else ""
-            except Exception:
-                why = ""
-        facts["exempt"] = "" if why in NOT_ENGAGED else why
+        try:
+            ctx = ctx if ctx is not None else context()
+            why = af.exclusion(msg, ctx["af"]) if ctx.get("af") else ""
+        except Exception:
+            why = ""
+        facts["exempt"] = why if why in OWNER_ACTS else ""
     return facts
 
 
@@ -787,7 +780,7 @@ def engaged_reason(facts: dict, *, sender: str, name: str = "", conv: str = "", 
     reason is evidence the resident cannot write (_admissions_context)."""
     if own:
         return "the user's own message"
-    if facts.get("exempt"):
+    if facts.get("exempt") in OWNER_ACTS:
         return str(facts["exempt"])
     s = (sender or "").strip().lower()
     if conv and conv in ctx.get("own_convs", ()):
@@ -800,7 +793,7 @@ def engaged_reason(facts: dict, *, sender: str, name: str = "", conv: str = "", 
             import admissions_filter as af
             why = af.exclusion({"from": {"emailAddress": {"address": s, "name": name or ""}},
                                 "conversationId": conv or ""}, af_ctx)
-            if why and why not in NOT_ENGAGED:
+            if why in OWNER_ACTS:
                 return why
         except Exception:
             pass

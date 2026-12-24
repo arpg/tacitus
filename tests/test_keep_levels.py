@@ -171,13 +171,13 @@ def test_each_matcher_and_the_order(env):
     d = _decide(applicant)
     assert (d["level"], d["reason"], d["rule"]) == ("local", "admissions", "privacy-applicant-mail")
     assert d["files_kept"]
-    # engaged: the user wrote in the thread or to the person, or an
-    # admissions exemption fired: summary, the ceiling
+    # engaged: the user wrote in the thread or to the person, or restored
+    # the sender: summary, the ceiling
     for kw in ({"own_convs": {"c1"}}, {"engaged": {APPLICANT}}):
         d = _decide(applicant, **kw)
         assert (d["level"], d["rule"]) == ("summary", "privacy-engaged-applicants"), kw
         assert d["files_kept"] and d["engaged"]
-    d = _decide(dict(applicant, exempt="answers something the user wrote"))
+    d = _decide(dict(applicant, exempt="sender restored by the user"))
     assert d["level"] == "summary"
     # participant: the keep list wins over everything, a person rule included
     _rules({"text": "Treat Morgan as a normal correspondent.", "match": f"person:{APPLICANT}", "level": "full"})
@@ -327,6 +327,64 @@ def test_who_a_sender_copies_never_opens_their_mail(env):
     # the rule for a person still decides for mail that person sends
     own = pr.message_facts(_msg("m8", "c8", frm="pat@other.example.org"), APPLY_BODY, rl.config())
     assert _decide(own, sender="pat@other.example.org")["level"] == "facts"
+
+
+# A line the sender writes, or a person the sender copies, that the
+# admissions filter reads as an exemption: (its reason, the line, the Cc).
+SENDER_MADE = (
+    ("answers something the user wrote", "Thank you for your reply.", ()),
+    ("a third party introduces a student", "I am writing to introduce my student Rowan to you.", ()),
+    ("an internal colleague is on the message", "", ("dean@example.edu",)),
+)
+
+
+def test_what_the_sender_wrote_or_whom_they_copied_lifts_nothing(env):
+    """The sender picks the words and the Cc line, so neither is evidence
+    that the user knows them. The user's own acts still lift the mail."""
+    import admissions_filter as af
+    for why, line, cc in SENDER_MADE:
+        body = f"{line} {APPLY_BODY}"
+        msg = _msg("m1", "c1", cc=cc)
+        # the admissions filter still leaves the message in the inbox
+        af_ctx = {**pr._admissions_context({ME}, set(), set())}
+        assert af.classify(msg, body, af_ctx)["excluded"] == why
+        assert pr.for_message(msg, body)["level"] == "local", why
+        facts = pr.message_facts(msg, body, rl.config())
+        assert facts["topic"] and facts["exempt"] == "", why
+        # an older record that stores the exemption reads closed as well
+        old = dict(facts, exempt=why)
+        d = _decide(old)
+        assert (d["level"], d["rule"], d["engaged"]) == ("local", "privacy-applicant-mail", ""), why
+        # the user wrote in the thread, or to the sender
+        assert _decide(old, own_convs={"c1"})["level"] == "summary", why
+        assert _decide(old, engaged={APPLICANT})["level"] == "summary", why
+        # the user moved the sender or the thread back
+        for back in ({"allowed_senders": {APPLICANT}}, {"allowed_convs": {"c1"}}):
+            ctx = pr.build_context(rl.config(), own_convs=(), engaged=(), user={ME}, af_ctx={**af_ctx, **back})
+            got = pr.message_facts(msg, body, rl.config(), ctx=ctx)
+            assert pr.OWNER_ACTS and got["exempt"] in pr.OWNER_ACTS, why
+            assert pr.decide(got, sender=APPLICANT, conv="c1", ctx=ctx)["level"] == "summary", why
+
+
+def test_a_stored_record_lifts_only_on_an_act_of_the_user(env):
+    applicant = pr.message_facts(_msg("m1", "c1"), APPLY_BODY, rl.config())
+    for why in ("mailing list", "VIP sender", "the user has written to someone of this name",
+                "no sender", "internal sender", "from the user", "anything else"):
+        assert _decide(dict(applicant, exempt=why))["level"] == "local", why
+    for why in pr.OWNER_ACTS:
+        assert _decide(dict(applicant, exempt=why))["level"] == "summary", why
+
+
+def test_the_owner_acts_are_the_words_the_admissions_filter_says(env):
+    """OWNER_ACTS names reasons admissions_filter.exclusion returns; a
+    reworded reason there would close real correspondents."""
+    import admissions_filter as af
+    base = {**pr._admissions_context({ME}, set(), set())}
+    msg = _msg("m1", "c1")
+    said = {af.exclusion(msg, {**base, k: v}) for k, v in (
+        ("allowed_senders", {APPLICANT}), ("allowed_convs", {"c1"}), ("sent_convs", {"c1"}),
+        ("known_addrs", {APPLICANT}))}
+    assert said == set(pr.OWNER_ACTS)
 
 
 def test_seeding_listing_retiring_and_a_user_rule_outranking_a_default(env, capsys):
