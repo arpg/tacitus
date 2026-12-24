@@ -67,6 +67,9 @@ def main() -> int:
     text = R.render(report)
     flagged = R.has_flags(report)
     print(text)
+    # The post has one line for the redirects of one link; this log has each.
+    for line in R.grouped_requests(report):
+        print(line)
     # A protection that did not hold is an alert, which the web chat's status
     # light keeps until the owner marks it read (chat_notify, `light`).
     failed = protection_failed(report, R.NO_CURSOR)

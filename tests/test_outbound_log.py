@@ -196,6 +196,9 @@ def test_each_redirect_hop_is_logged(tree, monkeypatch):
         ("blocked", "10.0.0.1")]
     assert all(r["source"] == "list_digest" for r in recs)
     assert recs[0]["method"] == "HEAD" and recs[0]["status"] == 302 and recs[1]["hop"] == 1
+    # one id per call, on every hop of it (outbound_review reads it)
+    ids = [r.get("walk") for r in recs if r["event"] == "fetch"]
+    assert all(ids) and ids[0] == ids[1] != ids[2]
 
 
 # ── email_to_pdf ──────────────────────────────────────────────────────
