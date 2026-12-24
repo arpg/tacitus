@@ -2187,7 +2187,7 @@ differences.
   the overlay render as ea-bot. `ortools` has no wheel for the newest
   CPython yet, so the interpreter is 3.14 at most (install.sh installs
   `python@3.12` when the Homebrew one is newer).
-- **Python packages**: a Mac install has no venv. `install.sh` and
+- **Python packages**: the setup on a Mac makes no venv. `install.sh` and
   `scripts/install/setup.sh` run `pip install --break-system-packages -r
   requirements.txt` (Homebrew's Python is marked externally managed, so pip
   needs that flag), and the packages go into Homebrew's own
@@ -2199,7 +2199,11 @@ differences.
   The assistant's tool calls in the chat run the first `python3` in
   `/usr/local/bin` and `/opt/homebrew/bin`, which can be another version
   than the one setup filled. The doctor's `ea-bot: packages` row then names
-  what it lacks and the `pip` command for that `python3`.
+  what it lacks and the `pip` command for that `python3`. When that
+  `python3` is Apple's 3.9 or newer than 3.14, the packages do not install
+  on it. The row then names step 2 of "Python packages in three places",
+  which gives the assistant an environment of its own; its tool calls in
+  the chat use it once it holds every package.
 - **ea-bot's Claude Code** is its own native install at
   `/Users/ea-bot/.local/bin/claude`; ea-bot has no keychain, so its login
   is a `CLAUDE_CODE_OAUTH_TOKEN` in `/Users/ea-bot/.claude/settings.json`
@@ -2364,7 +2368,8 @@ $HOME/ea-system/.venv/bin/pip install -r $HOME/ea-system/requirements.txt
 #    folder they were made in, so only its python goes along (use
 #    `python3 -m pip`, `python3 -m playwright`).
 (
-  py=/usr/bin/python3   # on a Mac: /opt/homebrew/bin/python3.14, and /Users/ea-bot below
+  py=/usr/bin/python3   # on a Mac: Homebrew's python3.10 to 3.14, such as
+                        # /opt/homebrew/bin/python3.12, and /Users/ea-bot below
   umask 022             # ea-bot reads the venv; nobody but you writes it
   cd / || exit 1        # `python3 -m` runs what it finds in the current folder
   made=$(mktemp -d) || exit 1

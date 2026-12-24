@@ -2863,6 +2863,30 @@ _HELD_LINE = re.compile(r"([\w.-]{1,100}) (\d{1,9}(?:\.\d{1,9}){0,5})")
 # PATH less the owner's venv, which ea-bot cannot enter.
 _SYSTEM_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
 _HELD_WAIT_S = 30
+_HELD_MAX_BYTES = 65536
+
+
+def _read_answer(p: subprocess.Popen, wait_s: float, limit: int) -> bytes | None:
+    """What the child `p` prints, when it ends with exit code 0 within
+    `wait_s` and prints at most `limit` bytes; else None. The pipe is then
+    closed and the child left as it is: it runs as another account, so the
+    owner cannot kill it and never waits for it."""
+    import select
+    import time
+    end = time.monotonic() + wait_s
+    out = b""
+    try:
+        while len(out) <= limit:
+            left = end - time.monotonic()
+            if left <= 0 or not select.select([p.stdout], [], [], left)[0]:
+                return None
+            part = os.read(p.stdout.fileno(), 8192)
+            if not part:
+                return out if p.wait(timeout=max(end - time.monotonic(), 0.1)) == 0 else None
+            out += part
+        return None
+    finally:
+        p.stdout.close()
 
 
 def _lacking(requirements, version) -> list[str]:
@@ -2881,12 +2905,15 @@ def _check_resident_system_python(home: Path, req: Path) -> None:
     package below its `>=` floor counts as lacking. The answer is ea-bot's
     word: only names that were asked about, and the leading numbers of a
     version, are taken from it, for this row alone. WARN names the packages
-    it lacks. No row when sudo refuses or the interpreter does not run or
-    answer in time.
+    it lacks. No row when sudo refuses or the interpreter does not run,
+    does not answer in time or answers at length (_read_answer).
 
-    A Mac install has no venv by design, and its scheduled runs take the
+    The setup on a Mac makes no venv, and its scheduled runs take the
     python3 of cron's block (check_cron_python), so there the row is about
-    the chat's tool calls, and an install with no chat has none."""
+    the chat's tool calls, and an install with no chat has none. Its fix is
+    a pip command only for a python3 the packages install on; for another
+    (Apple's 3.9, one newer than 3.14) it is the step that makes the venv,
+    which the chat's tool calls then use."""
     mac = sys.platform == "darwin"
     if mac and not NEEDS_CHAT:
         return
@@ -2896,19 +2923,17 @@ def _check_resident_system_python(home: Path, req: Path) -> None:
         from importlib.metadata import PackageNotFoundError
         wanted = [r for r in install_plan.requirement_lines(req.read_text()) if not r[2]]
         # Without -I, which would hide ea-bot's user site. ea-bot can write
-        # that site, so it can stall the start, and the child is sudo, which
-        # the owner cannot kill: after the limit it is left, never waited for
-        # (subprocess.run would wait).
+        # that site, so the answer has a limit in time and in size.
         p = subprocess.Popen(["sudo", "-n", "-u", "ea-bot", "env", f"HOME={home}", f"PATH={_SYSTEM_PATH}",
                               "python3", "-c", _HELD_PROBE, *(n for n, _, _ in wanted)],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              cwd="/")
-        out, _ = p.communicate(timeout=_HELD_WAIT_S)
+        out = _read_answer(p, _HELD_WAIT_S, _HELD_MAX_BYTES)
     except (ImportError, OSError, ValueError, subprocess.TimeoutExpired):
         return
-    if p.returncode != 0:
+    if out is None:
         return
-    said = dict(m.groups() for ln in out[:65536].decode("utf-8", "replace").splitlines()
+    said = dict(m.groups() for ln in out.decode("utf-8", "replace").splitlines()
                 if (m := _HELD_LINE.match(ln)))
 
     def version(name):
@@ -2923,9 +2948,13 @@ def _check_resident_system_python(home: Path, req: Path) -> None:
         return
     fix = 'docs/SETUP.md, "Python packages in three places": step 2 makes its environment'
     if mac:
-        fix = (f"run: {shutil.which('python3', path=_SYSTEM_PATH) or 'python3'} -m pip install "
-               f"--break-system-packages -r {req} (that Python must be 3.10 to 3.14; "
-               'docs/SETUP.md, "macOS notes")')
+        py = shutil.which("python3", path=_SYSTEM_PATH)
+        ver = _python_version(py) if py else None
+        if ver and (3, 10) <= ver <= (3, 14):
+            fix = f'run: {py} -m pip install --break-system-packages -r {req} (docs/SETUP.md, "macOS notes")'
+        else:
+            shown = f"{py} is Python {ver[0]}.{ver[1]}" if ver else "the version of that python3 is not known"
+            fix += f" ({shown}, and the packages need 3.10 to 3.14)"
     warn("ea-bot: packages", f"{where}, which lacks {', '.join(lacks)}", fix)
 
 

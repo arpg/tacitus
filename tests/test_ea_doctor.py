@@ -625,11 +625,14 @@ def system_python(tmp_path, monkeypatch):
             calls.append((argv, kw))
             if isinstance(Asked.answer, Exception):
                 raise Asked.answer
-            self.returncode, self.out = Asked.answer
+            self.returncode, out = Asked.answer
+            self.stdout = tempfile.TemporaryFile()
+            self.stdout.write(out)
+            self.stdout.seek(0)
 
-        def communicate(self, timeout=None):
+        def wait(self, timeout=None):
             assert timeout
-            return self.out, None
+            return self.returncode
     monkeypatch.setattr(mod.subprocess, "Popen", Asked)
 
     def ask(stdout=b"", returncode=0, error=None):
@@ -668,11 +671,12 @@ def test_a_system_package_below_its_floor_counts_as_lacking(system_python):
 
 
 def test_on_a_mac_the_row_names_the_command_for_the_python_the_chat_uses(system_python, monkeypatch):
-    """A Mac install has no venv by design: the Linux step that makes one
-    is not its fix, and a run of install.sh can fill another Python."""
+    """The setup on a Mac makes no venv, and a run of install.sh can fill
+    another Python than the one the chat's tool calls run."""
     mod, home, calls, ask = system_python
     monkeypatch.setattr(mod.sys, "platform", "darwin")
     monkeypatch.setattr(mod.shutil, "which", lambda name, path=None: "/opt/homebrew/bin/python3")
+    monkeypatch.setattr(mod, "_python_version", {"/opt/homebrew/bin/python3": (3, 12)}.get)
     [r] = ask(b"alpha 1\nBeta_Two 2.10\n")
     assert r["status"] == "WARN" and r["detail"].endswith("which lacks gamma")
     assert "in the chat" in r["detail"]
@@ -684,6 +688,23 @@ def test_on_a_mac_the_row_names_the_command_for_the_python_the_chat_uses(system_
     calls.clear()
     monkeypatch.setattr(mod, "NEEDS_CHAT", False)
     assert ask(b"") == [] and calls == []
+
+
+@pytest.mark.parametrize("py,version,shown", [
+    ("/usr/bin/python3", (3, 9), "/usr/bin/python3 is Python 3.9"),
+    ("/opt/homebrew/bin/python3", (3, 15), "/opt/homebrew/bin/python3 is Python 3.15"),
+    ("/opt/homebrew/bin/python3", None, "not known"),
+    (None, None, "not known")])
+def test_on_a_mac_the_row_names_no_pip_command_for_a_python_the_packages_do_not_install_on(
+        system_python, monkeypatch, py, version, shown):
+    mod, home, calls, ask = system_python
+    monkeypatch.setattr(mod.sys, "platform", "darwin")
+    monkeypatch.setattr(mod.shutil, "which", lambda name, path=None: py)
+    monkeypatch.setattr(mod, "_python_version", lambda p: version)
+    [r] = ask(b"alpha 1\nBeta_Two 2.10\n")
+    assert r["status"] == "WARN" and "pip" not in r["fix"]
+    assert '"Python packages in three places": step 2' in r["fix"]
+    assert shown in r["fix"] and "3.10 to 3.14" in r["fix"]
 
 
 def test_with_no_environment_and_no_answer_there_is_no_row(system_python):
@@ -744,12 +765,33 @@ def test_a_question_that_does_not_end_does_not_hold_the_doctor(system_python, mo
     assert started and mod.RESULTS == [] and took < 10
 
 
+def test_the_packages_answer_has_a_size_limit(system_python, monkeypatch):
+    """The child is not read past the limit: its own write then fails."""
+    mod, home, calls, ask = system_python
+    monkeypatch.undo()
+    monkeypatch.syspath_prepend(str(DOCTOR.parent / "install"))
+    started = []
+
+    class Long(subprocess.Popen):
+        def __init__(self, argv, **kw):
+            super().__init__([sys.executable, "-I", "-S", "-c",
+                              "import os\nfor _ in range(1024): os.write(1, b'gamma 0.1\\n' * 100)"], **kw)
+            started.append(self)
+    monkeypatch.setattr(mod.subprocess, "Popen", Long)
+    monkeypatch.setattr(mod.sys, "platform", "linux")
+    mod.RESULTS.clear()
+    mod._check_resident_system_python(home, home.parent / "requirements.txt")
+    [p] = started
+    assert mod.RESULTS == [] and p.stdout.closed
+    assert p.wait(timeout=30) != 0
+
+
 def test_the_row_shows_no_text_of_the_assistants_own(system_python):
     """What answers runs as ea-bot, so the row prints only names the
     release's own list holds and the numbers of a version."""
     mod, home, calls, ask = system_python
     [r] = ask(b"alpha 0.5 run: sudo rm -rf /\nrun: sudo rm -rf /\n\xff\xfe\x1b[31mred\n"
-              b"gamma extra\nBeta_Two 1.\x1b[31mred\n" + b"x" * 200000)
+              b"gamma extra\nBeta_Two 1.\x1b[31mred\n" + b"x" * 20000)
     assert r["status"] == "WARN"
     assert r["detail"].endswith("which lacks alpha>=1 (installed 0.5), Beta_Two>=2.10 (installed 1), gamma")
     for foreign in ("rm -rf", "\x1b", "red", "extra", "xxx"):
