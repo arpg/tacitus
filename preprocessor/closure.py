@@ -73,6 +73,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -1009,7 +1010,8 @@ def propose(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
     """Mark an open row as looking done. Its status does not change.
     Evidence the user already refused for this row (vetoed()) proposes
     nothing. The event's tier is DEMOTED for decisive evidence the hill
-    climb holds back."""
+    climb holds back. A proposal a run makes on a row that carried none
+    keeps that run's id in `first_run` (_stood_before)."""
     ensure_schema(conn)
     conn.row_factory = sqlite3.Row
     row = _row or conn.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
@@ -1042,6 +1044,11 @@ def propose(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
         "first_at": current.get("first_at") or _now(), "at": _now(),
         "carded": current.get("carded", ""),
     }
+    first_run = (current.get("first_run") if current else
+                 (evidence.get("claim") if isinstance(evidence, dict) else "")
+                 or (os.environ.get("EA_RUN_ID") or "").strip())
+    if first_run:
+        meta["close_proposal"]["first_run"] = str(first_run)
     _write_meta(conn, row["id"], meta, row)
     if signal not in (current.get("signals") or []):
         record_event(conn, row["id"], "propose", tier=_tier, signal=signal,
@@ -1238,7 +1245,7 @@ def _cut(text: str, n: int = 160) -> str:
 def claim(conn: sqlite3.Connection, entry_id: str, *, quote: str, run: str, lane: str,
           actor: str, note: str, duplicate_of: str = "", skip_archive: bool = False,
           sweep: bool | None = None, rule: str = "", rule_text: str = "",
-          fold: str = "") -> dict:
+          fold: str = "", not_mine: bool = False) -> dict:
     """A model lane's close of `entry_id` on the user's words `quote`, or
     by the standing rule `rule` (its words `rule_text`): the proposal, and
     with `run` (its run's id) the claim that check_claims settles when the
@@ -1246,7 +1253,8 @@ def claim(conn: sqlite3.Connection, entry_id: str, *, quote: str, run: str, lane
     closes as that repeat, his words folded in, once found). `fold`
     (CASE_FOLD) marks a repeat inside one work case: it closes as that
     repeat, words or none, when the owner's record holds both rows in the
-    case. Returns
+    case. `not_mine`: his words say the row was never his work, so its
+    close is no missed closure (check_claims). Returns
     {"action": "claimed"} (a claim waits for its check) or the proposal's
     result. The caller commits."""
     ensure_schema(conn)
@@ -1278,6 +1286,8 @@ def claim(conn: sqlite3.Connection, entry_id: str, *, quote: str, run: str, lane
         meta[CLAIM_KEY].update(rule=rule, rule_text=_cut(rule_text or rule, 300))
     if fold:
         meta[CLAIM_KEY]["fold"] = fold
+    if not_mine:
+        meta[CLAIM_KEY]["not_mine"] = True
     _write_meta(conn, entry_id, meta, row)
     _ledger.record_change(conn, entry_id, "update", before=before,
                           after=conn.execute("SELECT * FROM ledger WHERE id = ?",
@@ -1345,6 +1355,13 @@ def claim_done(conn: sqlite3.Connection, entry_id: str, *, signal: str, case_id:
             "proposal": res.get("action")}
 
 
+def _stood_before(row, run: str) -> bool:
+    """Whether the row carried a close proposal before the run `run`: one
+    whose first proposal another process made (propose's `first_run`)."""
+    prop = _meta(row).get("close_proposal")
+    return isinstance(prop, dict) and str(prop.get("first_run") or "") != run
+
+
 def _done_stands(conn, row, done: dict, heard: bool, done_check) -> bool:
     """Whether a lane's delivered or declined mark counts. The signal is
     one of the row's own case kind (never a word of the owner's a lane
@@ -1382,7 +1399,10 @@ def _check_done_claim(conn, row, c: dict, run: str, heard: bool, done_check, act
                      evidence={**ev, "claim": run, "found": True}, sweep=False)
         if res.get("action") == "closed":
             out["closed"].append({"id": rid, "ids": res.get("ids") or [rid], "folded": {},
-                                  "skip_archive": False})
+                                  "skip_archive": False, "quote": quote if heard else "",
+                                  "missed": not (declined or cases.is_decline_signal(
+                                      str(done.get("signal") or ""), _ledger._row_to_dict(row))
+                                      or _stood_before(row, run))})
             return
         out["kept"].append({**kept, "why": res.get("why") or res.get("action") or ""})
         return
@@ -1489,9 +1509,13 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
     (_done_stands); else the proposal stays. A reject claim
     found rejects the proposal; not
     found, it is dropped with its event. Returns {"closed": [{"id", "ids",
-    "folded", "skip_archive"}], "kept": [{"id", "quote", "description"}],
-    "rejected": [...], "unheard": [...]} (unheard: reject claims not
-    found). The caller commits and archives the closed rows' mail."""
+    "folded", "skip_archive", "quote", "missed"}], "kept": [{"id", "quote",
+    "description"}], "rejected": [...], "unheard": [...]} (unheard: reject
+    claims not found). `missed` is a missed closure, which the bot logs
+    (log_missed_closure.py): work he had to say was done, or a delivery
+    marked in the chat, with no proposal on the row before the run. A
+    close by a rule, of a repeat, of a decline or of a row that was never
+    his work (`not_mine`) is none. The caller commits and archives the closed rows' mail."""
     out: dict = {"closed": [], "kept": [], "rejected": [], "unheard": []}
     if not run:
         return out
@@ -1551,7 +1575,10 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
             if res.get("action") == "closed":
                 out["closed"].append({"id": rid, "ids": res.get("ids") or [rid],
                                       "folded": res.get("folded") or {},
-                                      "skip_archive": bool(c.get("skip_archive"))})
+                                      "skip_archive": bool(c.get("skip_archive")),
+                                      "quote": quote if heard else "",
+                                      "missed": target is None and not c.get("not_mine")
+                                      and not _stood_before(row, run)})
                 continue
             out["kept"].append({"id": rid, "quote": quote, "description": row["description"] or "",
                                 "why": res.get("why") or res.get("action") or ""})
@@ -1591,7 +1618,8 @@ def _check_rule_claim(conn, row, c: dict, run: str, rule_check, actor: str, chec
                      sweep=c.get("sweep"))
         if res.get("action") == "closed":
             out["closed"].append({"id": rid, "ids": res.get("ids") or [rid], "folded": res.get("folded") or {},
-                                  "skip_archive": bool(c.get("skip_archive")), "rule": rule_id})
+                                  "skip_archive": bool(c.get("skip_archive")), "rule": rule_id,
+                                  "quote": "", "missed": False})
             return
         out["kept"].append({"id": rid, "rule": rule_id, "description": row["description"] or "",
                             "why": res.get("why") or res.get("action") or ""})

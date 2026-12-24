@@ -6,8 +6,9 @@ closure pipeline. Every such event is logged with the candidate signals
 that ARE present in the data, so the closure_scrubber can grow to catch
 them next time.
 
-This script is called by the EA chat bot's skill flow immediately
-after closing a ledger item in response to a user-stated completion.
+The code that closes a row on the user's word runs this script, never a
+model: the bot after it settles a chat turn's claims (_settle_turn_claims),
+the web chat's Done, Home and item_feedback.py.
 
 Usage:
     python3 preprocessor/log_missed_closure.py \\
@@ -608,7 +609,7 @@ def _append(record: dict) -> bool:
 
     Never raises: a logging failure must not break the close that
     triggered it. It is not silent either. This log is the only feedback
-    signal the project has on closure-scrubber gaps (see CLAUDE.md,
+    signal the project has on closure-scrubber gaps (docs/ea/incidents.md,
     "User-stated closure is a bug"), so a write that quietly does nothing
     would retire the feedback loop while every caller still reports
     success. A permission failure on the log file is the usual cause.

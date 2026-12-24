@@ -35,5 +35,10 @@ Set 2026-06-01. When the user has to say an item is done, the closure
 pipeline missed evidence it should have found (a reply, a calendar event,
 a confirmation email). Every such close is logged with
 `log_missed_closure.py` to `~/.ea/logs/missed-closures.log`, which is the
-backlog for new closure_scrubber signals. Closes the data would have
+backlog for new closure_scrubber signals. The code that closes the row
+writes the line, never a model: for a close in chat, the bot, when it has
+found the user's words after the turn (`_settle_turn_claims`). A row that
+already looked done (it carried a close proposal before that turn) gets no
+line, since a signal fired; nor does a close by a standing rule, a
+repeat, a decline or a row that was never the user's work. Closes the data would have
 supported anyway are logged too: they tune how aggressive the scrubber is.

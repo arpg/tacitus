@@ -108,7 +108,8 @@ a morning queue whose top three items were already done):
    --source chat`. From a lane, the note of `done` and `not_mine` is the
    user's own words: the row closes when the turn ends, once they are
    found in his message (its `close` field says `claimed`), and stays on
-   his card otherwise.
+   his card otherwise. The bot logs the missed closure of a `done` when it
+   finds the words; do not log it yourself.
 
 ## The nightly reconcile
 
