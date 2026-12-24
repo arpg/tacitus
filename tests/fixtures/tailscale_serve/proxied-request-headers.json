@@ -1,0 +1,31 @@
+{
+  "read_from": "Tailscale v1.106.6, ipn/ipnlocal/serve.go: reverseProxy.ServeHTTP (the Rewrite), addProxyForwardedHeaders, addTailscaleIdentityHeaders",
+  "how": "read in the source at that tag, not captured from a running daemon; every value below is made up",
+  "browser_asked": {"Host": "host.example.test:8444"},
+  "unix": {
+    "note": "for a `unix:` target the proxy sends the backend URL's host, never the browser's Host; each header below is set with Header.Set, so one a client sent is replaced",
+    "headers": {
+      "Host": "localhost",
+      "X-Forwarded-Host": "host.example.test:8444",
+      "X-Forwarded-Proto": "https",
+      "X-Forwarded-For": "100.101.102.103",
+      "Tailscale-User-Login": "owner@example.test",
+      "Tailscale-User-Name": "Made Up Owner",
+      "Tailscale-User-Profile-Pic": "",
+      "Tailscale-Headers-Info": "https://tailscale.com/s/serve-headers"
+    }
+  },
+  "tcp": {
+    "note": "for a TCP target the proxy keeps the browser's Host; the other headers are the same",
+    "headers": {
+      "Host": "host.example.test:8444",
+      "X-Forwarded-Host": "host.example.test:8444",
+      "X-Forwarded-Proto": "https",
+      "X-Forwarded-For": "100.101.102.103",
+      "Tailscale-User-Login": "owner@example.test",
+      "Tailscale-User-Name": "Made Up Owner",
+      "Tailscale-User-Profile-Pic": "",
+      "Tailscale-Headers-Info": "https://tailscale.com/s/serve-headers"
+    }
+  }
+}

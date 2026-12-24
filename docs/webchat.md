@@ -335,6 +335,18 @@ origin, so a deck on another port of the host is another origin):
 
 - `Host` is exactly `public_url`'s host and port, or `127.0.0.1`,
   `[::1]` or `localhost` with the server's port; else 421.
+  On the Unix socket, on the Tailscale daemon's own connection, the
+  name is the one `X-Forwarded-Host` the daemon sets (it sends `Host:
+  localhost` there); everywhere else `X-Forwarded-Host` is ignored. The
+  doctor's `web chat: direct address` row asks `public_url` for an API
+  answer with no sign-in: 401 passes, 421 fails.
+  The bot's log says once why a request on the socket got 421: the
+  daemon named a host that is not `public_url`'s, or the request carries
+  `X-Forwarded-Host` on a connection that did not pass as the daemon's
+  (with the peer's uid). The doctor's request comes from this computer,
+  so the bot may log one line "the Tailscale login header did not count:
+  this request came from this computer" per start; that line is expected
+  and the row still passes.
 - `Sec-Fetch-Site` of `cross-site` or `same-site` is refused (403), a
   GET too.
 - A POST, PATCH or DELETE carries an `Origin` equal to `public_url`'s

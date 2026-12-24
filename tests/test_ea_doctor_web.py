@@ -471,6 +471,118 @@ def test_on_a_mac_the_sign_in_row_names_the_tailscale_it_finds(monkeypatch):
     assert "could not be read" in doctor._mac_tailscale_note()
 
 
+def test_the_direct_address_row_asks_the_api_and_not_only_the_page(monkeypatch):
+    """The row makes one request with no sign-in to public_url's API, as
+    the person who runs the doctor and never as the assistant's account:
+    401 is the API answering; 421 is the chat refusing the name its own
+    address arrives under, a FAIL; no answer is a note, not a warning."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ea_doctor_for_direct_row", DOCTOR)
+    doctor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(doctor)
+    asked: list[str] = []
+
+    def row(status, why="", url=URL):
+        doctor.RESULTS.clear()
+
+        def answer(u):
+            asked.append(u)
+            return status, why
+        doctor.check_web_direct({"public_url": url}, answer=answer)
+        return doctor.RESULTS[-1] if doctor.RESULTS else None
+    monkeypatch.setattr(doctor, "_runs_as_resident", lambda: False)
+    got = row(401)
+    assert got["name"] == "web chat: direct address" and got["status"] == "PASS", got
+    assert asked == [URL]
+    got = row(421)
+    assert got["status"] == "FAIL" and "421" in got["detail"] and "restart the bot" in got["fix"]
+    got = row(502)
+    assert got["status"] == "WARN" and "502" in got["detail"]
+    got = row(None, "name not resolved")
+    assert got["status"] == "INFO" and "name not resolved" in got["detail"]
+    asked.clear()
+    assert row(401, url="http://127.0.0.1:8470/chat") is None and not asked   # no public address
+    monkeypatch.setattr(doctor, "_runs_as_resident", lambda: True)
+    assert row(421) is None and not asked                 # never from the assistant's account
+    # the request itself: no cookie, no redirect followed, the status as it came
+    import http.server
+    import threading
+    seen: list[dict] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            seen.append({"path": self.path, "cookie": self.headers.get("Cookie"),
+                         "auth": self.headers.get("Authorization")})
+            self.send_response(302 if self.path.startswith("/moved") else 421)
+            self.send_header("Location", "/chat/api/me")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        assert doctor._direct_api_answer(base + "/chat/") == (421, "")
+        assert doctor._direct_api_answer(base + "/moved") == (302, "")
+        assert seen == [{"path": "/chat/api/me", "cookie": None, "auth": None},
+                        {"path": "/moved/api/me", "cookie": None, "auth": None}]
+    finally:
+        server.shutdown()
+        server.server_close()
+    status, why = doctor._direct_api_answer("http://127.0.0.1:1/chat")
+    assert status is None and why
+
+
+def test_the_direct_address_row_is_skipped_when_the_account_cannot_be_told(monkeypatch):
+    """The row is never made as the assistant's account: a configured
+    account name this computer does not know, or a lookup that fails,
+    skips it; the default account name counts whatever the environment
+    says; and the 421 fix sends the reader to the bot's log first."""
+    import importlib.util
+    import os
+    import pwd
+    import types
+    spec = importlib.util.spec_from_file_location("ea_doctor_for_resident_guard", DOCTOR)
+    doctor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(doctor)
+    default = doctor._owner_trust().RESIDENT_USER
+    me = os.geteuid()
+    accounts: dict = {}
+
+    def getpwnam(name):
+        if isinstance(accounts.get(name), Exception):
+            raise accounts[name]
+        if name not in accounts:
+            raise KeyError(name)
+        return types.SimpleNamespace(pw_uid=accounts[name])
+    monkeypatch.setattr(pwd, "getpwnam", getpwnam)
+    monkeypatch.delenv("EA_RESIDENT_USER", raising=False)
+    assert doctor._runs_as_resident() is False            # no such account on this computer
+    accounts[default] = me + 1
+    assert doctor._runs_as_resident() is False            # another account runs the doctor
+    accounts[default] = me
+    assert doctor._runs_as_resident() is True
+    monkeypatch.setenv("EA_RESIDENT_USER", "made-up-name")
+    assert doctor._runs_as_resident() is True             # an unknown configured name: skipped
+    accounts["made-up-name"] = me + 1
+    assert doctor._runs_as_resident() is True             # the default name still counts
+    accounts[default] = me + 2
+    assert doctor._runs_as_resident() is False
+    accounts["made-up-name"] = me
+    assert doctor._runs_as_resident() is True
+    accounts["made-up-name"] = OSError("no passwd")
+    assert doctor._runs_as_resident() is True             # a lookup that fails: skipped
+    # the 421 row points at the log for the reason, before "update"
+    monkeypatch.setattr(doctor, "_runs_as_resident", lambda: False)
+    doctor.RESULTS.clear()
+    doctor.check_web_direct({"public_url": URL}, answer=lambda u: (421, ""))
+    fix = doctor.RESULTS[-1]["fix"]
+    assert "grep 'web chat'" in fix and "X-Forwarded-Host" in fix
+    assert fix.index("log says why") < fix.index("update Tacitus")
+
+
 def test_the_tailscale_sign_in_row_names_the_transport_and_the_fixes(monkeypatch, tmp_path):
     """The row reads the daemon and its serve routes as the owner
     (botcore/botcore/chat/tailnet_source.py): PASS once tailscale serve

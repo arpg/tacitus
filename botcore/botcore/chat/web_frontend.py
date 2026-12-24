@@ -61,7 +61,8 @@ files come from `webui/` beside this module without auth; every `/api/`
 route needs the owner (the Tailscale login header on a connection from
 tailscaled itself, or the pairing cookie). Before that, an `/api/`
 request must name this server in `Host` (public_url's host and port, or
-the loopback port), must not come from another site (`Sec-Fetch-Site`),
+the loopback port; on the Tailscale daemon's own connection to the Unix
+socket the name is the `X-Forwarded-Host` it sets, effective_host), must not come from another site (`Sec-Fetch-Site`),
 and a POST or a PATCH must carry the exact `Origin` of public_url (a loopback
 client without the identity header may use the loopback origin). The
 app is one per origin: a page from another port of the same host (a
@@ -370,6 +371,11 @@ UNIX_SOCKET_FILE = "webchat-serve.sock"
 WEB_SERVE_PORT = 8444
 # The client address a request on the Unix socket carries in the handler.
 UNIX_PEER = ("unix", 0)
+# The kinds of host refusal on the Unix socket the log has said once:
+# "daemon" (the daemon's own connection named a host this chat refuses) and
+# "peer" (a forwarded host on a connection the peer check did not take for
+# the daemon's).
+_HOST_REFUSAL_LOGGED: set[str] = set()
 # The web block's tailscale_header_tcp: the header over loopback TCP.
 TCP_HEADER_MODES = ("auto", "on", "off")
 # Seconds a reading of whether the assistant's account can use tailscaled's
@@ -1231,9 +1237,7 @@ def login_refusal(conn: Any, client_address: Any, headers: Any, login: str, *,
     judge = header_refusal or default_header_refusal()
     forwarded = headers.get_all("X-Forwarded-For") or []
     if client_address == UNIX_PEER:
-        cred = tailnet_source.unix_peer(conn)
-        if cred is None or not tailnet_source.is_daemon(cred[0], cred[1]) \
-                or not connection_up(conn):
+        if not daemon_on_socket(conn, client_address):
             return False, ""
         why = judge(forwarded, transport="unix")
         return not why, why
@@ -1253,6 +1257,51 @@ def login_refusal(conn: Any, client_address: Any, headers: Any, login: str, *,
     # The owner's own login, refused by the peer check: off Linux the 401
     # says what to do (header_off_hint).
     return False, header_off_hint()
+
+
+def effective_host(conn: Any, client_address: Any, headers: Any) -> str:
+    """The host a request names, for every decision that reads it (the
+    Host check, the redirect to the install's one address): the `Host`
+    header, on every listener but one. On the Unix socket, on a connection
+    the kernel says a root Tailscale daemon process opened
+    (tailnet_source.unix_peer, is_daemon), tailscale serve sends `Host:
+    localhost` and puts the name and port the browser asked for in
+    `X-Forwarded-Host`, replacing any a client sent
+    (tests/fixtures/tailscale_serve/proxied-request-headers.json). There
+    the answer is that header when the request carries exactly one with
+    one value, else "" (no host: refused). From any other peer and on
+    every TCP listener `X-Forwarded-Host` is a client's own text and is
+    never read."""
+    if daemon_on_socket(conn, client_address):
+        values = headers.get_all("X-Forwarded-Host") or []
+        if len(values) != 1 or "," in values[0]:
+            return ""
+        return values[0].strip()
+    return headers.get("Host") or ""
+
+
+def daemon_on_socket(conn: Any, client_address: Any) -> bool:
+    """True for a connection on the Unix socket whose other end the kernel
+    names as a root Tailscale daemon process, still up after the lookup.
+    The one peer check of the socket: the sign-in (login_refusal) and the
+    host a request names (effective_host) both ask it."""
+    if client_address != UNIX_PEER:
+        return False
+    cred = tailnet_source.unix_peer(conn)
+    return cred is not None and tailnet_source.is_daemon(cred[0], cred[1]) \
+        and connection_up(conn)
+
+
+def socket_peer_note(conn: Any) -> str:
+    """What the kernel says of the other end of a Unix socket connection
+    that daemon_on_socket refused, for the log: its uid and that the
+    daemon check said no, or that no peer was named. Never a header's text."""
+    cred = tailnet_source.unix_peer(conn)
+    if cred is None:
+        return "the kernel named no peer process"
+    if cred[1] != 0:
+        return f"the peer process runs as uid {cred[1]}, not as root"
+    return "the peer process runs as uid 0, and the check for the Tailscale daemon said no"
 
 
 def serve_login_refusal(handler: Any, login: str, *, resident_user: str = "",
@@ -7187,7 +7236,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 query = urllib.parse.parse_qs(parts.query)
                 after = self._api(method, segs, query)
             elif method == "GET" and rest in ("/", "/index.html") and self._navigation() and (
-                    to := self.fe.canonical_page(self.headers.get("Host") or "", rest, parts.query)):
+                    to := self.fe.canonical_page(self._host(), rest, parts.query)):
                 # The app's page asked for by another name of this server: the
                 # install's one address, before the app loads.
                 self._send(302, b"", "text/plain", (("Location", to), ("Cache-Control", "no-store")))
@@ -8157,12 +8206,43 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         opening), never a script's fetch: Sec-Fetch-Mode navigate."""
         return (self.headers.get("Sec-Fetch-Mode") or "").strip().lower() == "navigate"
 
+    def _host(self) -> str:
+        """The host this request names (effective_host): `Host`, or on the
+        Tailscale daemon's own connection to the Unix socket the one
+        `X-Forwarded-Host` it sets."""
+        return effective_host(self.connection, self.client_address, self.headers)
+
     def _check_host(self) -> None:
         """An API request names this server: public_url's host and port, or
         a loopback name with this server's port. Anything else (a page on a
         name rebound to this host) is misdirected."""
-        if not self.fe.host_allowed(self.headers.get("Host") or ""):
+        host = self._host()
+        if not self.fe.host_allowed(host):
+            self._log_host_refusal()
             raise _HttpError(421, "this server does not answer for that host")
+
+    def _log_host_refusal(self) -> None:
+        """One log line per kind for a host refused on the Unix socket,
+        where a refusal can mean the direct address is broken for every
+        browser: the daemon's own connection named a host this chat does
+        not answer for, or the request carries X-Forwarded-Host (as
+        tailscale serve's do) on a connection the peer check did not take
+        for the daemon's, so `Host` was read."""
+        if self.client_address != UNIX_PEER:
+            return
+        if daemon_on_socket(self.connection, self.client_address):
+            if "daemon" not in _HOST_REFUSAL_LOGGED:
+                _HOST_REFUSAL_LOGGED.add("daemon")
+                log.warning("web chat: tailscale serve asked for a host this chat does not "
+                            "answer for (X-Forwarded-Host is absent, or is not public_url's "
+                            "host and port); browsers on the direct address get 421")
+        elif "peer" not in _HOST_REFUSAL_LOGGED and self.headers.get_all("X-Forwarded-Host"):
+            _HOST_REFUSAL_LOGGED.add("peer")
+            log.warning("web chat: a request on the Unix socket carries X-Forwarded-Host, but "
+                        "its connection did not pass as the Tailscale daemon's (%s), so `Host` "
+                        "was read and the request got 421; if this was tailscale serve, "
+                        "browsers on the direct address get 421",
+                        socket_peer_note(self.connection))
 
     def _check_fetch_site(self) -> None:
         """A request a page of another origin made (a deck on another port
