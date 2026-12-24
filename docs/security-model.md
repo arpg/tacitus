@@ -1273,8 +1273,26 @@ mediator's mount table for it and names it when no mount is on it. The
 warning says why the profile is not in use, names what else is open, and
 names a fix only when one changes the level: the root step on a host that
 can run the profile or whose unit lacks a line, a restart of the mediator
-when a mount went, none when the mounts are all the host has. The status
-light shows the audit's row.
+when a mount went, none when the mounts are all the host has. A host whose
+AppArmor runs can still not hold the profile: the root step declines it
+when the parser takes no form of it, when no form serves under the kernel,
+or when the home's path has a character a profile does not carry plainly.
+A try that gave no answer is none of these: the step keeps no reason for
+it and stays the fix. One case of no answer does become a reason: a socket
+the mediator's work needs that fails under the profile with the same error
+number, in the same forms, on two runs of the step in a row.
+The step then leaves its reason in
+`/etc/ea/mediator-apparmor.declined`, a file of root's that the mediator
+cannot write, and takes the file away when a later run loads the profile.
+Beside the reason it keeps what the reason is tied to: the kernel, the
+parser, and one word for what the step asked (its forms, each form's
+profile text, the code that asks). The guard reads the file only as a
+regular file that root holds and no one else can write, and makes that
+word again from the code it runs. The warning then gives the step's reason
+and names the step as one to run again after an AppArmor or kernel update,
+not as a fix for now. Once the running kernel or the parser is another one
+than the step asked, or an update of Tacitus changes what the step asks,
+the step is the fix again. The status light shows the audit's row.
 
 The mounts are the mediator's own, and it runs as you, so two ways lead
 past them to everything you may write (#941). Each is closed twice where

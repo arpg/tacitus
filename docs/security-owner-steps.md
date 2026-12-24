@@ -129,7 +129,10 @@ script has its own undo:
 `enable-graph-gate.sh --rollback`, each run with `sudo bash` from the
 same folder. The mediator's AppArmor profile is
 `/etc/apparmor.d/ea-mail-mediator`: unload it with `sudo apparmor_parser
--R /etc/apparmor.d/ea-mail-mediator`, then remove the file. Each undo
+-R /etc/apparmor.d/ea-mail-mediator`, then remove the file. On a host
+where the step declined the profile, its reason is in
+`/etc/ea/mediator-apparmor.declined`; the audit shows it, and `sudo rm`
+of that file makes the audit name the step as the fix again. Each undo
 takes a protection away; the next audit names it again.
 
 ## 2. The assistant's network limit
@@ -360,6 +363,6 @@ lock entry; an adopted v1 plugin keeps its folder.
 | Row | Where it is described |
 |---|---|
 | `updates`, and the briefing's `Owner step: run ...` line (a package a release needs and its pinned list does not cover) | [updates.md](updates.md), "New packages" |
-| `ea-bot: packages` (the assistant's own Python environment lacks a package) | the row's fix line names the one command to run as the assistant's account |
+| `ea-bot: packages` (the assistant's own Python environment lacks a package) | the row's fix line: pip as the assistant's account when that account holds the environment; the updater's run where the updater has a try to make; else no command, with the install step named ([updates.md](updates.md), "New packages"). The doctor and the status light name no command that has you or root run a file in the assistant's home |
 | `PDF reader` (PDFs read with less protection, or not read) | [security-model.md](security-model.md), "Mail attachments" |
 | `graph gate:` lines other than its list | [security-model.md](security-model.md), Layer 6 |

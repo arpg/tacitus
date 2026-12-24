@@ -313,7 +313,9 @@ def resident_venv_missing(venv, requirements) -> list[str] | None:
 
     Read from the names of the venv's *.dist-info directories. The venv
     is in ea-bot's home, so the owner reads the listing and never runs
-    that interpreter; a false listing changes only ea-bot's own PATH.
+    that interpreter, and no fix named from this listing has the owner or
+    root run a file there (resident_fix); a false listing
+    changes only ea-bot's own PATH and which fix is named.
 
     A package the release beside `requirements` holds for that venv in
     its own folder, from its pinned list (`.packages.resident`,
@@ -346,11 +348,113 @@ def resident_venv_missing(venv, requirements) -> list[str] | None:
     return gone
 
 
-def resident_install_command(venv, requirements) -> str:
-    """The one command that gives ea-bot's venv every package of
-    `requirements`: the owner runs it, as ea-bot. Named in the doctor and the
-    status light; no process here runs it."""
-    return f"sudo -u ea-bot {Path(venv) / 'bin' / 'python3'} -m pip install -r {requirements}"
+def resident_venv_holder(venv) -> str:
+    """The account that holds ea-bot's venv folder when it is not ea-bot
+    (its name, else `#<number>`); "" when ea-bot holds it or it cannot be
+    told. One look at a folder in ea-bot's home: it says which fix to name
+    and gives nobody a right (resident_fix)."""
+    import pwd
+    try:
+        uid, want = os.lstat(venv).st_uid, pwd.getpwnam("ea-bot").pw_uid
+    except (OSError, KeyError):
+        return ""
+    if uid == want:
+        return ""
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return f"#{uid}"
+
+
+def _update_status():
+    try:
+        import update_status
+    except ModuleNotFoundError:
+        from preprocessor import update_status
+    return update_status
+
+
+def _resident_updater_try(live, private, ea) -> dict | None:
+    """The updater's status entry for a fill of the installed release that
+    its own run tries again, or None when no run of the updater installs
+    anything for ea-bot here. The conditions are the updater's own
+    (scripts/update.py: `run`, retry_resident): a release layout, a
+    channel that is not off, and an entry for the installed release that
+    failed in a way another try can pass (`"final": false`). A plain
+    tree, a channel that is off, and a package the pinned list does not
+    cover (an entry with no `final`) have no such try."""
+    try:
+        us = _update_status()
+        live = Path(live)
+        if us.tree_kind(live) != "layout" or us.effective_channel(live, Path(private), Path(ea))[0] == "off":
+            return None
+        st = us.load_status(Path(private))
+        entry = st.get("resident_packages")
+        if not isinstance(entry, dict) or entry.get("final") is not False or not entry.get("why"):
+            return None
+        tag = str(entry.get("version") or "")
+        if not tag or tag != st.get("installed"):
+            return None
+        return entry
+    except Exception:
+        return None
+
+
+def resident_fix(venv, live=None, private=None, ea=None, holder: str | None = None,
+                 now: float | None = None) -> tuple[str, str]:
+    """(kind, text): the fix for a package ea-bot's venv lacks, for the
+    layout found (`holder` is resident_venv_holder's answer; read from the
+    folder when not given). Named in the doctor and the status light; no
+    process here runs it. Each kind names a step that can change something:
+
+    "pip", when ea-bot holds the venv: its own pip, as ea-bot, on the copy
+    of requirements.txt beside the venv. That is the only command that
+    names a path in ea-bot's home, and it runs with ea-bot's rights alone.
+
+    "updater", when another account holds it and the updater has a try to
+    make (_resident_updater_try; `live` is the code tree, `private` and
+    `ea` the owner-private and the EA directory): the updater's run, which
+    fills the release's `.packages.resident` folder from the signed pinned
+    list. Before the entry's `retry_at` a run makes no try, so the text
+    says after when.
+
+    "owner", when another account holds it and the updater has no try:
+    no command. ea-bot's home is ea-bot's to rearrange, so a path under it
+    can lead to a file of ea-bot's choosing by the time a command runs;
+    this code names the owner or root no command on such a path. The text
+    names the install step that fills that venv and says that the choice
+    to run it is the owner's. In a container the code and its packages
+    are the image's, so the text names the image's own step."""
+    venv = Path(venv)
+    if holder is None:
+        holder = resident_venv_holder(venv)
+    if not holder:
+        return "pip", ("run: sudo -u ea-bot " + shlex.quote(str(venv / "bin" / "python3"))
+                       + " -m pip install -r " + shlex.quote(str(venv.parent / "requirements.txt")))
+    if live is None:
+        live = Path(__file__).resolve().parent.parent
+    entry = _resident_updater_try(live, private, ea) if private is not None and ea is not None else None
+    if entry is not None:
+        cmd = f"python3 {shlex.quote(str(Path(live) / 'scripts' / 'update.py'))} run"
+        try:
+            due = float(entry.get("retry_at") or 0)
+        except (TypeError, ValueError):
+            due = 0.0
+        if (time.time() if now is None else now) >= due:
+            return "updater", f"run: {cmd}"
+        after = str(entry.get("retry_after") or "")
+        when = after if re.fullmatch(r"[0-9T:Z-]{1,25}", after) else "its next try is due"
+        return "updater", f"the updater tries again by itself; by hand, after {when}, run: {cmd}"
+    try:
+        in_image = bool(_update_status().in_container())
+    except Exception:
+        in_image = False
+    if in_image:
+        return "owner", ("no command: the code and its packages are in the image, so the updater installs "
+                         "nothing here; docs/docker.md, \"Upgrade\", builds the image again")
+    return "owner", ("no command: the updater has no fill for that environment on this install, and the "
+                     "install step that fills it (docs/SETUP.md, \"Python packages in three places\", step 2) "
+                     "runs a file in the assistant's home, so whether to run it is your decision")
 
 
 def resident_path_dirs(venv, local_bin, requirements) -> list[str]:

@@ -562,28 +562,210 @@ def _bot_venv(tmp_path, present):
     return home, venv, req
 
 
-def test_the_doctor_checks_the_assistants_packages_and_names_the_command(tmp_path, monkeypatch):
+def _ea_bot_is(monkeypatch, uid):
+    """The account ea-bot has this number, whatever this machine's accounts are."""
+    import pwd
+    import types
+    real = pwd.getpwnam
+    monkeypatch.setattr(pwd, "getpwnam",
+                        lambda n: types.SimpleNamespace(pw_uid=uid) if n == "ea-bot" else real(n))
+
+
+def _packages_doctor(tmp_path, monkeypatch, present):
     import importlib.util
     spec = importlib.util.spec_from_file_location("ea_doctor_pk", DOCTOR)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    home, venv, req = _bot_venv(tmp_path, ["alpha", "beta"])
+    home, venv, req = _bot_venv(tmp_path, present)
+    (home / "ea-system" / "requirements.txt").write_text(req.read_text())
     monkeypatch.setattr(mod, "_resident_home", lambda: home)
     monkeypatch.setattr(mod, "REPO", tmp_path)
-    mod.RESULTS.clear()
-    mod.check_resident_packages()
-    assert [(r["name"], r["status"]) for r in mod.RESULTS] == [("ea-bot: packages", "PASS")]
+
+    def rows():
+        mod.RESULTS.clear()
+        mod.check_resident_packages()
+        return list(mod.RESULTS)
+    return mod, home, venv, req, rows
+
+
+def test_the_doctor_checks_the_assistants_packages_and_names_the_command(tmp_path, monkeypatch):
+    mod, home, venv, req, rows = _packages_doctor(tmp_path, monkeypatch, ["alpha", "beta"])
+    _ea_bot_is(monkeypatch, os.geteuid())
+    assert [(r["name"], r["status"]) for r in rows()] == [("ea-bot: packages", "PASS")]
     (venv / "lib" / "python3.12" / "site-packages" / "beta-1.0.dist-info").rmdir()
-    mod.RESULTS.clear()
-    mod.check_resident_packages()
-    [r] = mod.RESULTS
+    [r] = rows()
     assert r["status"] == "WARN" and "beta" in r["detail"] and "alpha" not in r["detail"]
-    assert r["fix"] == f"run: sudo -u ea-bot {venv}/bin/python3 -m pip install -r {req}"
+    assert r["fix"] == f"run: sudo -u ea-bot {venv}/bin/python3 -m pip install -r " \
+                       f"{home / 'ea-system' / 'requirements.txt'}"
     # no venv: no row
     monkeypatch.setattr(mod, "_resident_home", lambda: tmp_path / "nowhere")
-    mod.RESULTS.clear()
-    mod.check_resident_packages()
-    assert mod.RESULTS == []
+    assert rows() == []
+
+
+def test_the_packages_fix_gives_the_owner_no_command_on_a_path_in_the_assistants_home(tmp_path, monkeypatch):
+    """Two layouts on a plain tree. The assistant's home is the assistant's
+    to rearrange, so a command that names a path there runs as ea-bot or
+    is not named. When another account holds the environment and the tree
+    is plain, the updater's run installs nothing, so the row names no
+    command at all."""
+    import pwd
+    import shlex
+    me = pwd.getpwuid(os.geteuid()).pw_name
+    mod, home, venv, req, rows = _packages_doctor(tmp_path, monkeypatch, ["alpha"])
+    monkeypatch.setenv("EA_LIVE_DIR", str(tmp_path))
+    copy = home / "ea-system" / "requirements.txt"
+
+    # this account holds the folder, ea-bot is another account
+    _ea_bot_is(monkeypatch, os.geteuid() + 4242)
+    [r] = rows()
+    assert r["status"] == "WARN"
+    assert f"the account {me} holds that environment's folder, not ea-bot" in r["detail"]
+    assert "the updater fills" not in r["detail"]
+    assert r["fix"].startswith("no command: ") and "run:" not in r["fix"]
+    assert "update.py" not in r["fix"] and "sudo" not in r["fix"]
+    assert ("docs/SETUP.md" in r["fix"] and "your decision" in r["fix"]) or "docs/docker.md" in r["fix"]
+    assert str(home) not in r["fix"] and str(tmp_path) not in r["fix"]
+    # the copy of the list is not part of that fix, so the row says nothing of it
+    copy.write_text("alpha>=1\n")
+    [r] = rows()
+    assert "not the release's list" not in r["detail"] and str(home) not in r["fix"]
+    copy.write_text(req.read_text())
+
+    # ea-bot holds the folder: as ea-bot, with the copy in its own home
+    _ea_bot_is(monkeypatch, os.geteuid())
+    [r] = rows()
+    assert "holds that environment's folder" not in r["detail"]
+    words = shlex.split(r["fix"].removeprefix("run: "))
+    assert words == ["sudo", "-u", "ea-bot", f"{venv}/bin/python3", "-m", "pip", "install", "-r", str(copy)]
+    assert str(req) not in r["fix"]
+    assert os.stat(venv).st_uid == os.stat(copy).st_uid == pwd.getpwnam("ea-bot").pw_uid
+
+    # a copy that is not the release's list: the row says what the command installs
+    assert "not the release's list" not in r["detail"]
+    copy.write_text("alpha>=1\n")
+    [r] = rows()
+    assert "its copy of requirements.txt is not the release's list" in r["detail"]
+    copy.unlink()
+    [r] = rows()
+    assert "its copy of requirements.txt is not the release's list" in r["detail"]
+
+
+def _updater_layout(tmp_path, entry, installed="v9.9.1", channel=None):
+    """A made-up release layout (the live tree is a link into its release
+    folder), the owner-private directory with the updater's status, and an
+    EA directory. `entry` is the status entry `resident_packages`."""
+    release = tmp_path / "opt" / "made-up.releases" / installed
+    release.mkdir(parents=True)
+    live = tmp_path / "opt" / "made up"
+    live.symlink_to(release)
+    private, ea = tmp_path / "private", tmp_path / "ea"
+    (private / "update").mkdir(parents=True)
+    (ea / "config").mkdir(parents=True)
+    status = private / "update" / "status.json"
+    status.write_text(json.dumps({"installed": installed, "resident_packages": entry}))
+    status.chmod(0o600)
+    if channel:
+        (private / "update.json").write_text(json.dumps({"channel": channel}))
+        (private / "update.json").chmod(0o600)
+    return live, private, ea
+
+
+def test_the_packages_fix_is_the_updaters_run_only_where_that_run_makes_a_try(tmp_path, monkeypatch):
+    """Another account holds the environment. The updater's run is the fix
+    only where the run can install something: a release layout, a channel
+    that is on, and a fill of the installed release that it tries again.
+    On a plain tree, with the channel off, and for a package the pinned
+    list does not cover, that run exits 0 and changes nothing, so it is
+    not named."""
+    import shlex
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    import claude_cli
+    # these layouts are a host's, also when the tests run in a container
+    monkeypatch.setattr(claude_cli._update_status(), "in_container", lambda: False)
+    venv = tmp_path / "bothome" / "ea-system" / ".venv"
+    venv.mkdir(parents=True)
+    again = {"version": "v9.9.1", "why": "the pinned install failed [index]", "final": False,
+             "attempts": 1, "retry_at": 5000.0, "retry_after": "2031-02-03T04:05:06Z"}
+
+    def fix(entry, now=6000.0, **kw):
+        base = tmp_path / f"case{len(list(tmp_path.iterdir()))}"
+        base.mkdir()
+        live, private, ea = _updater_layout(base, entry, **kw)
+        return live, claude_cli.resident_fix(venv, live, private, ea, holder="made-up-admin", now=now)
+
+    # a try is due: the run, by the live tree's path (quoted: it holds a space)
+    live, (kind, text) = fix(again)
+    assert kind == "updater"
+    assert shlex.split(text.removeprefix("run: ")) == ["python3", str(live / "scripts" / "update.py"), "run"]
+    # not due yet: a run now makes no try, so the text says after when
+    live, (kind, text) = fix(again, now=4000.0)
+    assert kind == "updater" and not text.startswith("run: ")
+    assert "after 2031-02-03T04:05:06Z, run: python3 " in text and "tries again by itself" in text
+    live, (kind, text) = fix(dict(again, retry_after="$(made up)"), now=4000.0)
+    assert "made up)" not in text and "after its next try is due, run: python3 " in text
+
+    def no_updater(got):
+        kind, text = got[1]
+        assert kind == "owner" and text.startswith("no command: "), text
+        assert "update.py" not in text and "run:" not in text and str(venv.parent.parent) not in text
+
+    # the pinned list does not cover the package: the entry promises no try
+    no_updater(fix({"version": "v9.9.1", "why": "made-up-pkg is not in the pinned list", "attempts": 2}))
+    no_updater(fix(dict(again, final=True)))
+    no_updater(fix(dict(again, why="")))
+    no_updater(fix(None))
+    # an entry for another release than the installed one
+    no_updater(fix(dict(again, version="v9.9.0")))
+    # updates are off: the run saves its status and returns
+    no_updater(fix(again, channel="off"))
+    # a plain tree: the same entry, and the code tree is a folder
+    base = tmp_path / "plain"
+    base.mkdir()
+    live, private, ea = _updater_layout(base, again)
+    plain = live.resolve()
+    no_updater((plain, claude_cli.resident_fix(venv, plain, private, ea, holder="made-up-admin", now=6000.0)))
+    # with no status to read, no updater path is assumed
+    no_updater((live, claude_cli.resident_fix(venv, live, holder="made-up-admin")))
+    no_updater((None, claude_cli.resident_fix(venv, holder="made-up-admin")))
+    # in a container the code is the image's: the same entry names no run,
+    # and the text names the image's own step
+    monkeypatch.setattr(claude_cli._update_status(), "in_container", lambda: True)
+    live, got = fix(again)
+    no_updater((live, got))
+    assert "docs/docker.md" in got[1] and "SETUP.md" not in got[1]
+
+
+def test_only_ea_bot_runs_a_command_that_names_a_path_in_its_home(tmp_path, monkeypatch):
+    """Whoever the environment's holder reads as, a command that names a
+    path under the assistant's home starts with `sudo -u ea-bot`, and that
+    command pastes whole when the home's path holds a space."""
+    import pwd
+    import shlex
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    import claude_cli
+    monkeypatch.setattr(claude_cli._update_status(), "in_container", lambda: False)
+    home = tmp_path / "bot home"
+    venv = home / "ea-system" / ".venv"
+    venv.mkdir(parents=True)
+    me = pwd.getpwuid(os.geteuid()).pw_name
+    again = {"version": "v9.9.1", "why": "the pinned install failed [index]", "final": False, "retry_at": 0}
+    live, private, ea = _updater_layout(tmp_path, again)
+
+    for holder in (me, "root", "made-up-admin", "#4242"):
+        for args in ((live, private, ea), ()):
+            kind, text = claude_cli.resident_fix(venv, *args, holder=holder)
+            assert kind in ("updater", "owner") and str(home) not in text and "sudo" not in text, text
+    kind, text = claude_cli.resident_fix(venv, live, private, ea, holder="")
+    assert kind == "pip"
+    assert shlex.split(text.removeprefix("run: ")) == [
+        "sudo", "-u", "ea-bot", str(venv / "bin" / "python3"), "-m", "pip", "install", "-r",
+        str(venv.parent / "requirements.txt")]
+    # the holder read from the folder: this account holds it, ea-bot is another
+    _ea_bot_is(monkeypatch, os.geteuid() + 4242)
+    kind, text = claude_cli.resident_fix(venv, live, private, ea)
+    assert kind == "updater" and str(home) not in text and "pip" not in text, text
+    _ea_bot_is(monkeypatch, os.geteuid())
+    assert claude_cli.resident_fix(venv, live, private, ea)[0] == "pip"
 
 
 def _pdf_level(monkeypatch, choice):

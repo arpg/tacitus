@@ -308,7 +308,14 @@ def test_the_relay_down_and_connected(ctx):
     assert L.src_relay(ctx) == []
 
 
-def test_a_package_the_assistants_venv_lacks_is_a_notice_with_the_command(ctx, tmp_path):
+def test_a_package_the_assistants_venv_lacks_is_a_notice_with_the_command(ctx, tmp_path, monkeypatch):
+    import pwd
+    real = pwd.getpwnam
+
+    def ea_bot_is(uid):
+        monkeypatch.setattr(pwd, "getpwnam",
+                            lambda n: types.SimpleNamespace(pw_uid=uid) if n == "ea-bot" else real(n))
+    ea_bot_is(os.geteuid())
     home = tmp_path / "bothome"
     venv = home / "ea-system" / ".venv"
     (venv / "bin").mkdir(parents=True)
@@ -321,7 +328,43 @@ def test_a_package_the_assistants_venv_lacks_is_a_notice_with_the_command(ctx, t
     ctx.resident_home = home
     [c] = L.src_resident_packages(ctx)
     assert (c.level, c.title) == ("warn", "The assistant needs a package")
-    assert "alpha" in c.detail and f"sudo -u ea-bot {venv}/bin/python3 -m pip install -r" in c.detail
+    assert "alpha" in c.detail
+    # the assistant holds the environment: its pip, as ea-bot, with the list beside it
+    assert (f"Fix: run: sudo -u ea-bot {venv}/bin/python3 -m pip install -r "
+            f"{home / 'ea-system' / 'requirements.txt'}") in c.detail
+    assert str(ctx.live / "requirements.txt") not in c.detail
+    assert "with one command" in c.todo
+    # another account holds it and the code tree is plain: the updater's run
+    # installs nothing there, so no command is named
+    ea_bot_is(os.geteuid() + 4242)
+    [c] = L.src_resident_packages(ctx)
+    fix = c.detail.split("Fix: ")[1]
+    assert fix.startswith("no command: ") and "update.py" not in fix and "run:" not in fix
+    assert str(home) not in c.detail and "sudo" not in c.detail
+    assert "one command" not in c.todo and "decide" in c.todo
+    # a release layout with a fill the updater tries again: its run (a
+    # host's layout, also when the tests run in a container)
+    cli = sys.modules.get("claude_cli") or sys.modules["preprocessor.claude_cli"]
+    monkeypatch.setattr(cli._update_status(), "in_container", lambda: False)
+    release = tmp_path / "releases" / "v9.9.1"
+    release.mkdir(parents=True)
+    (release / "requirements.txt").write_text("alpha>=1\n")
+    ctx.live = tmp_path / "live-link"
+    ctx.live.symlink_to(release)
+    (ctx.private / "update").mkdir()
+    status = ctx.private / "update" / "status.json"
+    entry = {"version": "v9.9.1", "why": "the pinned install failed [index]", "final": False,
+             "retry_at": NOW - 60, "retry_after": "2031-02-03T04:05:06Z"}
+    status.write_text(json.dumps({"installed": "v9.9.1", "resident_packages": entry}))
+    status.chmod(0o600)
+    [c] = L.src_resident_packages(ctx)
+    assert c.detail.endswith(f"Fix: run: python3 {ctx.live / 'scripts' / 'update.py'} run")
+    assert "with one command" in c.todo and str(home) not in c.detail
+    # the pinned list does not cover it: the entry promises no try, so no run is named
+    status.write_text(json.dumps({"installed": "v9.9.1", "resident_packages": {
+        "version": "v9.9.1", "why": "alpha is not in the pinned list"}}))
+    [c] = L.src_resident_packages(ctx)
+    assert "update.py" not in c.detail and "Fix: no command: " in c.detail
     (site / "alpha-1.0.dist-info").mkdir()
     assert L.src_resident_packages(ctx) == []
 

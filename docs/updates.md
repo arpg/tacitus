@@ -641,8 +641,20 @@ a second folder of the same release:
 The doctor's `ea-bot: packages` row and a status light notice read the
 same listing and, for a package of `requirements.txt` the environment
 lacks (or holds below its floor, the doctor only) and the release's
-folder does not bring, name `sudo -u ea-bot <venv>/bin/python3 -m pip
-install -r requirements.txt`. The doctor's row adds why the update left
+folder does not bring, name the fix that can work on the install. When
+the assistant's account holds its environment, that is `sudo -u ea-bot
+<venv>/bin/python3 -m pip install -r <its copy of requirements.txt>`.
+When another account holds the environment, it is `python3
+scripts/update.py run` only where that run has a try to make: a release
+layout, updates on, and a fill of the installed release that the updater
+tries again (before that try is due, the fix says after when). On a
+plain tree, with updates off, or for a package the pinned list does not
+cover, that run installs nothing, so no command is named: the fix names
+the install step for that environment ([SETUP.md](SETUP.md), "Python
+packages in three places", step 2) and says the choice is yours. The
+assistant's home is the assistant's to rearrange, so the doctor and the
+status light name no command that has you or root run a file by a path
+there. The doctor's row adds why the update left
 it out, names what came from the list, and says when the copy is at
 another commit than the installed release. `sudo -u ea-bot
 <venv>/bin/python3 <its home>/ea-system/preprocessor/release_packages.py`

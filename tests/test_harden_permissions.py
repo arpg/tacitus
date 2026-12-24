@@ -421,6 +421,14 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     fake = bin_dir / "apparmor_parser"
     target = tmp_path / "etc" / "ea-mail-mediator"
     target.parent.mkdir()
+    # the step's reason goes to a file in a folder the step makes
+    left = tmp_path / "etc" / "ea" / "mediator-apparmor.declined"
+    import sys
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    import mediator_guard
+    # what this code's step asks, as the guard check makes it for this home
+    code = mediator_guard.asked_now(Path(home))
+    assert len(code) == 64
 
     asks = bin_dir / "aa-exec"
 
@@ -431,8 +439,9 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
         asks.chmod(0o755)
         # install(1) as a function: the real one sets root as the owner.
         return subprocess.run(
-            ["bash", "-c", f'. "{SANDBOX_SH}"; MEDIATOR_AA_FILE="$1"; install() {{ cp "${{@: -2:1}}" "${{@: -1}}"; }}; '
-             f'{define}mediator_apparmor_install "$0"', home, str(target)],
+            ["bash", "-c", f'. "{SANDBOX_SH}"; MEDIATOR_AA_FILE="$1"; MEDIATOR_AA_DECLINED="$2"; '
+             f'install() {{ cp "${{@: -2:1}}" "${{@: -1}}"; }}; '
+             f'{define}mediator_apparmor_install "$0"', home, str(target), str(left)],
             capture_output=True, text=True, env=dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}"))
     old_parser = '#!/bin/bash\nfor a in "$@"; do f="$a"; done\n[ "$1" = --version ] && { echo "made-up parser 3"; exit 0; }\n! grep -q "allow all" "$f"\n'
     r = run(old_parser)
@@ -483,6 +492,13 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     r = run('#!/bin/bash\n[ "$1" = --version ] && { echo "made-up parser 2"; exit 0; }\nexit 1\n')
     assert r.returncode == 1 and "it needs 3.0 or later" in r.stdout and "made-up parser 2" in r.stdout
     assert not target.exists()
+    # The step keeps that reason, with the kernel it asked, for the guard
+    # check, and says that another run changes nothing.
+    assert left.read_text() == ("this host's AppArmor (made-up parser 2) does not take the profile; it needs "
+                                f"3.0 or later\nkernel={os.uname().release}\nparser=made-up parser 2\n"
+                                f"asked={code}\n")
+    assert os.stat(left).st_mode & 0o777 == 0o644 and not left.with_name(left.name + ".new").exists()
+    assert "run it again after an AppArmor or kernel update" in r.stdout
     # A parser that takes both forms, under a kernel where the newer one
     # refuses a unix socket: the other form is the one that stays. Each
     # form is asked under a trial name, so the profile a running mediator
@@ -495,6 +511,7 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     assert r.returncode == 0, (r.stdout, r.stderr)
     assert "loaded in its form for AppArmor 3.0" in r.stdout
     assert "the form for 4.0 refuses a process a unix socket of its own" in r.stdout
+    assert not left.exists(), "a run that loads the profile takes the reason away"
     assert "abi <abi/3.0>," in target.read_text()
     assert "profile ea-mail-mediator flags" in target.read_text()
     # The loads: each form under the trial name, the one that serves once
@@ -511,7 +528,92 @@ def test_install_takes_the_first_form_the_parser_takes(tmp_path):
     assert "is refused a unix socket of its own, in the form for 4.0 3.0" in r.stdout
     assert "made-up parser 4, kernel " in r.stdout and "read-only by mount alone" in r.stdout
     assert not target.exists()
+    why = left.read_text().splitlines()
+    assert why[0].endswith("is refused a unix socket of its own, in the form for 4.0 3.0")
+    assert why[1] == f"kernel={os.uname().release}" and f"not used ({why[0]})." in r.stdout
+    assert why[2] == "parser=made-up parser 4" and why[3] == f"asked={code}" and len(why) == 4
     assert "profile ea-mail-mediator flags" not in log.read_text()
+    here = dict(holder=os.geteuid(), home=Path(home))
+    assert mediator_guard.declined(left, parser="made-up parser 4", **here) == (why[0], True)
+    assert mediator_guard.declined(left, parser="made-up parser 5", **here) == (why[0], False)
+    # the reason is for this home's profile and this code's forms
+    assert mediator_guard.declined(left, holder=os.geteuid(), home=Path("/home/other-made-up"),
+                                   parser="made-up parser 4") == (why[0], False)
+    # A try that gave no answer is no reason that lasts: an aa-exec that
+    # does not start the try, or a try that ends some way of its own,
+    # leaves no profile and no reason file, so the guard check goes on
+    # naming this step. A reason kept by an earlier run goes too.
+    for serves in ("exit 2", "exit 126", "kill -9 $$", f'grep -q "allow all" "{loaded}" && exit 1; exit 2'):
+        assert left.exists() or serves != "exit 2"
+        r = run(both, serves=serves)
+        assert r.returncode == 1, (serves, r.stdout, r.stderr)
+        assert "the step got no answer" in r.stdout and "run this step again" in r.stdout, (serves, r.stdout)
+        assert "Another run of this step on this host changes nothing" not in r.stdout, serves
+        assert not left.exists() and not target.exists(), serves
+    # One form with no answer and one that serves: the one that serves stays.
+    r = run(both, serves=f'grep -q "allow all" "{loaded}" && exit 2; exit 0')
+    assert r.returncode == 0 and "loaded in its form for AppArmor 3.0" in r.stdout, (r.stdout, r.stderr)
+    assert "the step got no answer for the form for 4.0" in r.stdout
+    assert not left.exists()
+    # A socket the work needs that fails for a cause that is no refusal
+    # leaves an errno. Once is no answer: the run keeps what it saw under
+    # an empty first line, which the guard check reads as no reason. The
+    # same on the next run, under the same kernel, parser and code, is
+    # this host's reason and stays.
+    saw = "noanswer=4.0:errno 22 3.0:errno 22;refused;open"
+    r = run(both, serves='echo "errno 22"; exit 5')
+    assert r.returncode == 1 and "the step got no answer" in r.stdout and "run this step again" in r.stdout
+    assert "4.0:errno 22 3.0:errno 22" in r.stdout and "changes nothing" not in r.stdout
+    assert left.read_text().splitlines() == ["", f"kernel={os.uname().release}", "parser=made-up parser 4",
+                                             f"asked={code}", saw]
+    assert mediator_guard.declined(left, parser="made-up parser 4", **here) == ("", False)
+    for _ in range(2):
+        r = run(both, serves='echo "errno 22"; exit 5')
+        assert r.returncode == 1 and "the same on two runs of this step (4.0:errno 22 3.0:errno 22)" in r.stdout
+        assert "Another run of this step on this host changes nothing" in r.stdout
+        said = left.read_text().splitlines()
+        assert said[0].endswith("the same on two runs of this step (4.0:errno 22 3.0:errno 22)") and said[4] == saw
+        assert mediator_guard.declined(left, parser="made-up parser 4", **here) == (said[0], True)
+        assert left.stat().st_size <= mediator_guard.MAX_DECLINED
+    # another errno, another parser, or one form refused where it gave no
+    # answer before: what was seen is new, so it is no reason yet
+    other_parser = both.replace("made-up parser 4", "made-up parser 4.1")
+    for script, serves in ((both, 'echo "errno 13"; exit 5'), (both, 'echo "errno 22"; exit 5'),
+                           (other_parser, 'echo "errno 22"; exit 5'),
+                           (other_parser, f'grep -q "allow all" "{loaded}" && exit 1; echo "errno 22"; exit 5')):
+        r = run(script, serves=serves)
+        assert r.returncode == 1 and "run this step again" in r.stdout, (serves, r.stdout)
+        assert left.read_text().splitlines()[0] == "" and "changes nothing" not in r.stdout, serves
+    assert left.read_text().splitlines()[4] == "noanswer=3.0:errno 22;refused 4.0;open"
+    # an errno from one form only, or words that are no errno: nothing to compare, nothing kept
+    for serves in (f'grep -q "allow all" "{loaded}" && exit 2; echo "errno 22"; exit 5',
+                   'echo "errno 22; made up"; exit 5', 'echo "errno 0"; exit 5', 'echo "errno 22"; exit 2'):
+        for _ in range(2):
+            r = run(both, serves=serves)
+            assert r.returncode == 1 and "run this step again" in r.stdout and not left.exists(), (serves, r.stdout)
+    # the words of a try that gave an answer are not read
+    r = run(both, serves='echo "errno 22"; exit 1')
+    assert "is refused a unix socket of its own, in the form for 4.0 3.0" in r.stdout
+    assert "noanswer" not in left.read_text()
+    # a file another run of the step cannot have written decides nothing
+    run(both, serves='echo "errno 22"; exit 5')
+    kept = left.read_text()
+    left.unlink()
+    (tmp_path / "elsewhere").write_text(kept)
+    left.symlink_to(tmp_path / "elsewhere")
+    r = run(both, serves='echo "errno 22"; exit 5')
+    assert "run this step again" in r.stdout and "changes nothing" not in r.stdout
+    left.unlink(missing_ok=True)
+    # A reason longer than the guard reads, with characters of several
+    # bytes: the step cuts by bytes, so the guard still takes the file.
+    r = subprocess.run(
+        ["bash", "-c", f'. "{SANDBOX_SH}"; MEDIATOR_AA_DECLINED="$0"; _aa_declined "$1" "$2" "$3"', str(left),
+         "the home /home/" + "\u00e9" * 900 + " has a character", home, "4.0:errno 22 " * 40],
+        capture_output=True, text=True, env=dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}"))
+    assert r.returncode == 0 and left.stat().st_size <= mediator_guard.MAX_DECLINED, left.stat().st_size
+    kept, same = mediator_guard.declined(left, parser="made-up parser 4", **here)
+    assert kept.startswith("the home /home/") and same
+    left.unlink()
     # A form under which a look into another process is not refused (the
     # check's exit 3) is not taken either: the rule is what the profile is for.
     r = run(both, serves=f'grep -q "allow all" "{loaded}" && exit 3; exit 0')
@@ -595,6 +697,20 @@ def test_the_question_about_abstract_addresses_uses_a_name_no_other_account_can_
     starved = ('exec /usr/bin/python3 -I -c "import os, resource, shutil, socket, sys, tempfile\n'
                'resource.setrlimit(resource.RLIMIT_NOFILE, (3, 3))\n$7" "$8"')
     assert ask(starved)[0] == 5
+    # and the errno is left for the step to compare with its next run's
+    r = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; mediator_apparmor_serves made-up-profile; '
+                                      'echo "rc=$? saw=$MEDIATOR_AA_NOANSWER"'],
+                       capture_output=True, text=True, timeout=120,
+                       env=dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}"))
+    assert r.stdout == "rc=5 saw=errno 24\n", (r.stdout, r.stderr)
+    for body, said in (("exit 5", "rc=5 saw=\n"), ('echo "errno 24"; exit 1', "rc=1 saw=\n"),
+                       ('echo "errno 24"; exit 0', "rc=0 saw=\n"), ('echo "errno 24"; kill -9 $$', "rc=5 saw=\n")):
+        fake.write_text(f"#!/bin/bash\n{body}\n")
+        r = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; mediator_apparmor_serves made-up-profile; '
+                                          'echo "rc=$? saw=$MEDIATOR_AA_NOANSWER"'],
+                           capture_output=True, text=True, timeout=120,
+                           env=dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}"))
+        assert r.stdout == said, (body, r.stdout, r.stderr)
     # The listeners are gone once the question is answered.
     probe = subprocess.run(["/usr/bin/python3", "-I", "-c",
                             'import socket, sys\ns = socket.socket(socket.AF_UNIX)\n'
@@ -614,12 +730,49 @@ def test_install_refuses_a_home_a_profile_cannot_carry_and_leaves_no_profile(tmp
     stale = tmp_path / "ea-mail-mediator"
     stale.write_text("an older profile\n")
     for home in ("/home/owner made up", "relative/home", "/home/o{wn}er"):
-        r = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; MEDIATOR_AA_FILE="$1"; '
-                            'PATH=/nonexistent:"$PATH" mediator_apparmor_install "$0"', home, str(stale)],
+        r = subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; MEDIATOR_AA_FILE="$1"; MEDIATOR_AA_DECLINED="$2"; '
+                            'PATH=/nonexistent:"$PATH" mediator_apparmor_install "$0"', home, str(stale),
+                            str(tmp_path / "declined")],
                            capture_output=True, text=True)
         assert r.returncode == 1, (home, r.stdout, r.stderr)
         assert "not used (" in r.stdout and "read-only by mount alone" in r.stdout
     assert not stale.exists()
+
+
+def test_the_step_keeps_its_reason_only_while_it_declines(tmp_path):
+    """The reason file: one line and the kernel, for all to read and its
+    writer alone to write; no reason takes it away; a folder that cannot
+    be made costs the step nothing. A reason no run of the step changes
+    on a host with no AppArmor is the guard's own to read, so none is
+    kept for it."""
+    import os
+    import subprocess
+    left = tmp_path / "ea" / "mediator-apparmor.declined"
+
+    def keep(why: str, path=left) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", "-c", f'. "{SANDBOX_SH}"; MEDIATOR_AA_DECLINED="$1"; '
+                               '_aa_declined "$0" /home/owner-made-up', why, str(path)],
+                              capture_output=True, text=True)
+    r = keep("a made-up reason\nwith a second line")
+    assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+    said = left.read_text().splitlines()
+    assert said[:2] == ["a made-up reasonwith a second line", f"kernel={os.uname().release}"]
+    assert len(said) == 4 and said[2].startswith("parser=") and left.read_text().endswith("\n")
+    import re
+    assert re.fullmatch(r"asked=[0-9a-f]{64}", said[3])
+    assert os.stat(left).st_mode & 0o777 == 0o644 and os.stat(left.parent).st_mode & 0o777 == 0o755
+    assert keep("x" * 900).returncode == 0 and len(left.read_text().splitlines()[0]) == 400
+    assert keep("").returncode == 0 and not left.exists()
+    assert keep("").returncode == 0
+    r = keep("a made-up reason", tmp_path / "none" / "deeper" / "declined")
+    assert r.returncode == 0 and r.stderr == "" and not (tmp_path / "none").exists()
+    SANDBOX = SANDBOX_SH.read_text()
+    step = SANDBOX[SANDBOX.index("mediator_apparmor_install() {"):SANDBOX.index("# What a try of mediator_settle left out")]
+    assert '_aa_declined "${stays:+$why}" "$home" "$seen"' in step
+    assert step.rstrip().count('_aa_declined ""') == 1
+    assert step.index('why="AppArmor is not enabled on this host"') < step.index("stays=1")
+    # outside /etc/apparmor.d, where the boot would load it as a profile
+    assert "MEDIATOR_AA_DECLINED=/etc/ea/mediator-apparmor.declined\n" in SANDBOX
 
 
 def test_harden_checks_the_mediator_answers_and_keeps_the_way_back():
