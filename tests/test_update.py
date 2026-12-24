@@ -823,6 +823,40 @@ def test_a_busy_install_defers_and_every_release_restarts_the_services(install):
     assert os.readlink(releases / "previous") == "v0.1.2"
 
 
+def test_on_a_mac_each_run_asks_the_installed_release_for_its_app(install, monkeypatch, capsys):
+    """`native_app.py ensure` of the release that is installed at the end of
+    the run; what it does never changes the run's answer."""
+    script = "print('ensure of ' + __file__.split('/')[-3])\nraise SystemExit(1)\n"
+    commit(install["origin"], "scripts/native_app.py", script, "the app")
+    sign_tag(install["origin"], "v0.1.3", install["key"])
+    paths, host = install["paths"], FakeHost()
+    real, ran = subprocess.run, []
+
+    def run(cmd, *a, **kw):
+        if "native_app.py" in str(cmd):
+            ran.append((cmd, us.installed(paths.live)["version"]))
+        return real(cmd, *a, **kw)
+    monkeypatch.setattr(update.subprocess, "run", run)
+
+    def once(idle=(), **kw):
+        ran.clear()
+        kw = {"gate_kw": fast_gate(), "idle_timeout": 0, "idle_probe": lambda: list(idle), **kw}
+        assert update.apply(paths, host, channel="latest", **kw) == 0
+        return ran
+    assert once() == []                                     # not a Mac
+    assert us.installed(paths.live)["version"] == "v0.1.3"
+    monkeypatch.setattr(update.sys, "platform", "darwin")
+    assert once() == [([sys.executable, str(paths.live / "scripts" / "native_app.py"), "ensure"], "v0.1.3")]
+    assert "the Tacitus app: ensure of" in capsys.readouterr().out
+    commit(install["origin"], "preprocessor/thing.py", "X = 4\n", "the next")
+    sign_tag(install["origin"], "v0.1.4", install["key"])
+    assert once(dry_run=True) == []
+    assert [v for _, v in once(idle=["1 cron lane(s) running"])] == ["v0.1.3"]    # deferred
+    assert [v for _, v in once()] == ["v0.1.4"]
+    monkeypatch.setattr(update, "NATIVE_APP_TIMEOUT_S", 0.0001)
+    assert len(once()) == 1 and "the check did not run (TimeoutExpired" in capsys.readouterr().out
+
+
 def test_a_dry_run_switches_nothing(install, capsys):
     paths, host = install["paths"], FakeHost()
     assert update.apply(paths, host, channel="latest", dry_run=True, idle_probe=lambda: []) == 0

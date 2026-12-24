@@ -1759,8 +1759,8 @@ def doctor_rows(*, config_path=None, scope: NativeScope | None = None, scope_fil
         status = helper.call("status")
     except NativeError as e:
         row("FAIL", "native accounts: helper", str(e),
-            "log in to the Mac as the owner; docs/macos-native-accounts.md 'The helper' says how the "
-            "Tacitus app gets there")
+            "log in to the Mac as the owner; if the Tacitus app is not there: "
+            "python3 scripts/native_app.py install")
         return rows
     row("PASS", "native accounts: helper", f"version {status.get('version', '?')}")
     perms = status.get("permissions") or {}

@@ -1358,6 +1358,9 @@ def _plain(text: str, limit: int = 200) -> str:
 # (the attempt's number picks one; the last repeats), unless the failure
 # is one the same release always gives on this interpreter.
 PIN_BACKOFF_H = (1, 2, 4, 8, 16, 24)
+# `native_app.py ensure` stops by itself long before this: a download and
+# the wait for the new app each have their own limit.
+NATIVE_APP_TIMEOUT_S = 900
 
 
 def install_key(commit: str, gap: dict) -> str:
@@ -1845,6 +1848,29 @@ def _try_resident(paths: "Paths", st: dict) -> None:
         say(f"the assistant's packages: the retry did not run ({type(e).__name__}: {str(e)[:200]})")
 
 
+def _keep_native_app(paths: "Paths") -> None:
+    """On a Mac: `native_app.py ensure` of the installed release, which
+    brings the ready-built app that release names (docs/macos-native-accounts.md
+    "The helper"). It does nothing where the owner did not ask for the app.
+    What it says goes to this log; it never fails a run."""
+    script = paths.live / "scripts" / "native_app.py"
+    if sys.platform != "darwin" or not script.is_file():
+        return
+    try:
+        r = subprocess.run([sys.executable, str(script), "ensure"], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, errors="replace", timeout=NATIVE_APP_TIMEOUT_S)
+        for line in (r.stdout + r.stderr).splitlines():
+            say(f"the Tacitus app: {line[:400]}")
+    except Exception as e:
+        say(f"the Tacitus app: the check did not run ({type(e).__name__}: {str(e)[:200]})")
+
+
+def _between_releases(paths: "Paths", st: dict) -> None:
+    """What a run that installs no release still does."""
+    _try_resident(paths, st)
+    _keep_native_app(paths)
+
+
 def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_run: bool = False,
           idle_timeout: float = IDLE_WAIT_S, gate_kw: dict | None = None, quiet: bool = False,
           idle_probe=None) -> int:
@@ -1864,7 +1890,7 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
         st.pop("last_error", None)
         if target is None:
             if not dry_run:
-                _try_resident(paths, st)
+                _between_releases(paths, st)
             save_status(paths, st)
             if not quiet:
                 say(f"up to date: {st.get('installed') or st.get('installed_commit') or '?'} "
@@ -1926,7 +1952,7 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
             was = st.get("held_back") or {}
             if was.get("version") == new_tag and was.get("packages") == gap["packages"] \
                     and was.get("pinned", "") == why[:300]:
-                _try_resident(paths, st)
+                _between_releases(paths, st)
                 save_status(paths, st)
                 say(f"{new_tag} still waits for {', '.join(gap['packages'])} ({why}); run: {gap['command']}")
                 return 0
@@ -1940,7 +1966,7 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
             was = st.get("held_back") or {}
             if was.get("version") == new_tag and was.get("install_key") == key and (
                     was.get("unsatisfiable") or time.time() < float(was.get("retry_at") or 0)):
-                _try_resident(paths, st)
+                _between_releases(paths, st)
                 save_status(paths, st)
                 say(f"{new_tag} still waits for {', '.join(gap['packages'])} ({was.get('pinned')}); "
                     + ("the same release fails the same way here" if was.get("unsatisfiable")
@@ -1988,7 +2014,7 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
             shutil.rmtree(staged, ignore_errors=True)
             st["last_apply"] = {"at": now_iso(), "from": old_tag, "to": new_tag, "result": "deferred",
                                 "detail": ", ".join(busy)}
-            _try_resident(paths, st)
+            _between_releases(paths, st)
             save_status(paths, st)
             say("still busy after the wait (" + ", ".join(busy) + "); the next run tries again")
             return 0
@@ -2070,6 +2096,7 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
             prune(paths.releases)
             prune_pinned(paths.dir)
             save_status(paths, st)
+            _keep_native_app(paths)
             return 0
         say(f"{new_tag} failed the health gate ({detail}); switching back")
         if old_current:
