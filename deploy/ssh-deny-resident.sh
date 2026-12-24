@@ -71,8 +71,9 @@ privsep_dir(){
   # directory is missing. ssh.service makes it when it starts, so where a
   # socket starts sshd (Ubuntu 24.04) it is missing until the first login.
   # Make the one sshd names, as the service does; it goes at the next boot.
+  # sshd ends a line on stderr with CR LF.
   local d
-  d="$(sshd -t 2>&1 | sed -n 's/^Missing privilege separation directory: *//p' | head -1)"
+  d="$(sshd -t 2>&1 | tr -d '\r' | sed -n 's/^Missing privilege separation directory: *//p' | head -1)"
   [ -n "$d" ] || return 0
   install -d -m 755 "$d" || fail "mkdir $d"
   echo "  made $d, which sshd needs to check its configuration"

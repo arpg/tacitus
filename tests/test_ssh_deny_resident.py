@@ -54,8 +54,8 @@ def _privsep_dir(tmp_path, sshd: str) -> subprocess.CompletedProcess:
 def test_the_runtime_directory_sshd_names_is_made_before_the_check(tmp_path):
     # Ubuntu 24.04: a socket starts sshd, so the directory is missing until the first login.
     run_dir = tmp_path / "run" / "sshd"
-    r = _privsep_dir(tmp_path, f'[ -d "{run_dir}" ] || {{ echo "Missing privilege separation directory: {run_dir}" >&2; exit 255; }}\n')
-    assert r.returncode == 0 and run_dir.is_dir(), r.stdout + r.stderr
+    r = _privsep_dir(tmp_path, f'[ -d "{run_dir}" ] || {{ printf "Missing privilege separation directory: {run_dir}\\r\\n" >&2; exit 255; }}\n')
+    assert r.returncode == 0 and [p.name for p in run_dir.parent.iterdir()] == ["sshd"], r.stdout + r.stderr
     assert run_dir.stat().st_mode & 0o777 == 0o755
 
 
