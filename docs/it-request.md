@@ -40,7 +40,7 @@ and for a confidential client the client secret value.
 | `Calendars.ReadWrite` | Read my free time; create an event only after I click Create | Yes (`Calendars.Read` gives a read-only install) |
 | `Mail.Send` | Send a draft only after I click Send | No: without it, I send every draft from Outlook myself |
 | `Tasks.ReadWrite` | Add items to my Microsoft To Do lists | No |
-| `People.Read` | Look up a person's address by name | No |
+| `People.Read` | Look up a person's address by name, or by directory id for the Teams privacy rules | No |
 | `Contacts.Read`, `Files.Read` | Not used; the EA does not ask for them | No: leave them out |
 
 With a confidential client, the setup step signs in once, reads which

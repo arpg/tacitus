@@ -962,8 +962,35 @@ A rule needs the person's address. Graph gives one for each member of a
 1:1 or group chat; an entry without one, an author who has left the chat
 and a member list Graph cut short count as a person the rules cannot
 check. When the keep list or a rule names an address or a domain, a chat
-with such a person is kept. The teams-dms plugin gives no address for
-anyone, so with such a rule every chat it reads is kept in the briefing.
+with such a person is kept.
+
+Some sources give a person's directory id and no address: the teams-dms
+plugin from version 1.1.0 for everyone, Graph for an author who has left.
+`preprocessor/teams_directory.py` then finds the address in the list
+Microsoft keeps of the people you work with (`/me/people`, permission
+`People.Read`, on the mail sign-in), by the exact id. Microsoft's page for
+that list calls the id only "the person's unique identifier". For a user of
+your organization it was the directory object id in every case measured, and
+an id of another kind would match nobody. A name never proves who a person is. The entry must be
+a user of your organization with an address, and every address on it must be
+readable. A guest, an outside contact, an id the list does not hold and a
+group with one unknown member stay kept. So does every such chat when the
+list cannot be read, when the sign-in has no `People.Read` (the published
+app does not ask for it), and with a plugin older than 1.1.0, which gives
+no ids.
+
+Every known address of a person is held to the rules, and the strictest
+answer stands: the addresses in the list, the sign-in name, those the list
+has under the same full name, and those the people store holds for the same
+person. The last two can hold a chat back but never open one. An address
+found this way is used for the decision and is not added to the chat.
+
+The list is one request, kept in `teams-directory.json` in the owner's
+private directory for 24 hours. An id it does not hold starts a new read,
+at most once an hour, and a failed read is tried again after 15 minutes. An
+older list is not used. No request is made when no rule names an address or
+a domain, or when every chat gives its addresses.
+
 When the rules file or the matcher of an active rule cannot be read, every
 chat is kept, and `ea-doctor.py` says what to repair. A Teams answer with
 content outside its list of chats is refused.

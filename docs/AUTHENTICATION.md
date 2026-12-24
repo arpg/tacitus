@@ -362,8 +362,11 @@ consent only leaves Teams empty. A tenant that blocks `Chat.Read` can use
 the teams-dms owner plugin instead (docs/plugins.md). The plugin wins when
 it is installed. Your keep list and your rules for people hold for Teams
 chats from either source (docs/remote-llm.md, "Teams chats"). Graph gives
-the address of each person in a chat. The plugin does not, so with a keep
-list every chat it reads is kept.
+the address of each person in a chat. The plugin gives a directory id in
+its place (from version 1.1.0), and Tacitus finds the address by that id in
+Microsoft's list of the people you work with (`People.Read`). A chat with a
+person it does not find there is kept, and so is every chat of an older
+plugin when your keep list names an address or a domain.
 
 ### REST API vs Graph API Compatibility
 
