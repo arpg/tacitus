@@ -459,3 +459,119 @@ def test_an_open_settings_page_is_drawn_again_after_a_move_between_connections(b
     finally:
         for c in contexts:
             c.close()
+
+
+# Made-up answers for the Home, Models and Closed pages: each read is counted, and waits while `__hold` is set.
+SETTINGS_READS = """() => { window.__reads = 0; window.__hold = false; const real = call;
+  const answers = {
+    '/settings/home': () => ({}),
+    '/settings/sky': () => ({ place: { name: 'Saved place', lat: 1, lon: 2 }, matched: `Read ${__reads}` }),
+    '/settings/routing': () => ({ local: { configured: false, detail: `Read ${__reads}` }, values: ['local', 'hosted'], hosted_names: {},
+      simple: { choices: [], line: '' }, presets: [{ name: 'p1', label: 'Preset one', note: '' }], preset_now: '',
+      rows: Array.from({ length: 40 }, (_, i) => ({ task: `t${i}`, label: `Made-up task ${i}`, value: 'local', allowed: ['local', 'hosted'],
+        hosted_allowed: [], hosted: 'm', what: 'A made-up task.', effective: 'local', why: 'made up' })) }) };
+  call = async (m, p, ...r) => {
+    if (!answers[p]) return real(m, p, ...r);
+    if (p !== '/settings/home') __reads += 1;
+    const d = answers[p]();
+    while (__hold) await new Promise((ok) => setTimeout(ok, 20));
+    return d;
+  }; }"""
+
+
+@pytest.fixture
+def away_settings(browser, relay_bot):
+    """A page on the away-from-home connection with SETTINGS_READS in place,
+    and the move back to the owner's network."""
+    contexts = []
+    _tail, page, errors, _asked = _pair_and_approve(browser, relay_bot, contexts)
+    page.evaluate("() => { tryDirect.steps = [3600000]; PATH.tries = 0; watchDirect(); }")  # no try of its own
+    wait_for(lambda: page.evaluate("[T.relay, PATH.ui]"), equals=[True, True])
+    page.evaluate(SETTINGS_READS)
+
+    def move():
+        page.context.unroute(API)
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        wait_for(lambda: page.evaluate("T.relay") is False, 15)
+        wait_for(lambda: page.evaluate("__reads"), equals=2)
+
+    page.click("#open-settings")
+    yield page, move
+    for c in contexts:
+        c.close()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("focused", [True, False])
+def test_a_place_being_typed_stays_when_the_connection_moves(away_settings, focused):
+    """The rows that take no input still follow the new connection."""
+    from playwright.sync_api import expect
+    page, move = away_settings
+    page.evaluate("settingsPage('home')")
+    expect(page.locator("#sky-name")).to_have_value("Saved place")
+    page.fill("#sky-name", "Typed place")
+    if not focused:
+        page.evaluate("document.activeElement.blur()")
+    move()
+    expect(page.locator("#sky-matched")).to_have_text("Read 2")
+    expect(page.locator("#sky-name")).to_have_value("Typed place")
+    expect(page.locator("#sky-lat")).to_have_value("1")
+    if focused:
+        expect(page.locator("#sky-name")).to_be_focused()
+
+
+@pytest.mark.parametrize("pick", ["row", "preset"])
+def test_an_unsaved_model_choice_stays_when_the_connection_moves(away_settings, pick):
+    from playwright.sync_api import expect
+    page, move = away_settings
+    page.evaluate("settingsPage('routing')")
+    page.click("#settings-advanced > summary")
+    row = page.locator("input[name='route-t1'][value='hosted']")
+    preset = page.locator("#settings-presets button", has_text="Preset one")
+    if pick == "row":
+        row.check(force=True)
+    else:
+        preset.click()
+    move()
+    page.wait_for_timeout(200)  # the answer is in: it draws nothing
+    assert page.evaluate("$('settings-advanced').open") is True
+    if pick == "row":
+        expect(row).to_be_checked()
+        expect(row).to_be_focused()
+    else:
+        expect(preset).to_have_attribute("aria-pressed", "true")
+        assert page.evaluate("presetPick") == "p1"
+
+
+def test_a_models_page_with_nothing_unsaved_follows_the_move_and_keeps_the_place(away_settings):
+    """The redraw keeps Advanced open and the focus on its choice, and a
+    scroll made while the read is on its way stays."""
+    from playwright.sync_api import expect
+    page, move = away_settings
+    page.evaluate("settingsPage('routing')")
+    page.click("#settings-advanced > summary")
+    page.evaluate("document.querySelector(\"input[name='route-t1']:checked\").focus()")
+    page.evaluate("() => { __hold = true; $('settings').scrollTop = 100; }")
+    wait_for(lambda: page.evaluate("$('settings').scrollTop"), equals=100)
+    move()
+    page.evaluate("$('settings').scrollTop = 500")
+    page.evaluate("__hold = false")
+    expect(page.locator("#settings-local")).to_have_text("Read 2")
+    page.wait_for_timeout(100)
+    assert page.evaluate("$('settings').scrollTop") == 500
+    assert page.evaluate("$('settings-advanced').open") is True
+    expect(page.locator("input[name='route-t1'][value='local']")).to_be_focused()
+
+
+def test_a_change_made_while_the_page_is_read_again_wins_over_the_answer(away_settings):
+    from playwright.sync_api import expect
+    page, move = away_settings
+    page.evaluate("settingsPage('home')")
+    expect(page.locator("#sky-name")).to_have_value("Saved place")
+    page.evaluate("__hold = true")
+    move()
+    page.fill("#sky-name", "Typed place")
+    page.evaluate("() => { document.activeElement.blur(); __hold = false; }")
+    page.wait_for_timeout(200)
+    expect(page.locator("#sky-name")).to_have_value("Typed place")
+    expect(page.locator("#sky-matched")).to_have_text("Read 1")

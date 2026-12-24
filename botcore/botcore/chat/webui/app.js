@@ -4617,12 +4617,20 @@ function followPath(me) {
   return PATH.moving;
 }
 
-// An open Settings page is read and drawn again for the new path, where it was.
+// An open Settings page is read and drawn again for the new path, where it was. What the person typed, picked or
+// scrolled to wins over the redraw.
 function settingsAgain() {
-  const page = $('settings').dataset.page, top = $('settings').scrollTop;
+  const box = $('settings'), page = box.dataset.page, top = box.scrollTop, at = document.activeElement;
   if (!page || page === 'menu') return;
-  // The rows are drawn when the read is in: the scroll goes back then, and only on the page still open.
-  settingsPage(page, true).then(() => { if ($('settings').dataset.page === page) $('settings').scrollTop = top; }, () => {});
+  const drawn = settingsPage(page, true), low = box.scrollTop; // lower than `top` where the page is emptied for the read
+  drawn.then(() => {
+    if (box.dataset.page !== page) return;
+    if (box.scrollTop === low) box.scrollTop = top; // else the person scrolled meanwhile
+    if (!box.contains(at) && document.activeElement === document.body) { // the redraw took the focus: on the same choice, or on Back
+      const same = at.name && [...box.querySelectorAll('input')].find((el) => el.name === at.name && el.value === at.value);
+      (same || $('settings-back')).focus({ preventScroll: true });
+    }
+  }, () => {});
 }
 
 // The path in words, when it is the relay on the bot's own origin, with the way to the other one. `failed`: a try of
@@ -5049,7 +5057,11 @@ function renderSettings(data) {
     r.hosted_note ? h('p', { class: 's-note' }, r.hosted_note) : null,
     h('p', { class: 's-now' }, `Now on ${r.runs_on || r.effective}. ${cap(r.why)}.`),
     r.floor ? h('p', { class: 's-floor' }, r.floor) : null); }));
+  routeDrawn = routePicks();
 }
+// Advanced's choices as they stand, and as the last answer drew them: apart, a pick is not saved yet.
+const routePicks = () => JSON.stringify([presetPick, ...[...$('settings-rows').querySelectorAll('input:checked')].map((el) => [el.name, el.value, el.closest('li').dataset.follow])]);
+let routeDrawn = '';
 
 // The sections the bot serves: the routing table, and the notification switches where push works.
 const settingsShown = () => {
@@ -5101,10 +5113,17 @@ function openSettings(page = 'menu') {
   settingsPage(page);
 }
 
-// Resolves once the page's rows are read and drawn. `again`: the page is drawn again where it is (the scroll and the
-// focus stay); the caller puts the scroll back after the rows are in.
+// Resolves once the page's rows are read and drawn. `again`: the page is drawn again where it is (settingsAgain), and
+// what holds unsaved input stays: an answer that comes after a press or a key on the page is not drawn.
 async function settingsPage(page, again = false) {
-  const from = $('settings').dataset.page;
+  const from = $('settings').dataset.page, touched = settingsPage.touched;
+  const draw = (f) => (d) => {
+    if (!again) { f(d); return; }
+    if (settingsPage.touched !== touched) return;
+    const y = $('settings').scrollTop;
+    f(d);
+    $('settings').scrollTop = y; // the browser may move the scroll as it lays out the new rows
+  };
   for (const [name, [id]] of Object.entries(PAGES)) $(id).hidden = name !== page;
   $('settings-title').textContent = PAGES[page][1];
   $('settings-back').hidden = page === 'menu';
@@ -5123,7 +5142,7 @@ async function settingsPage(page, again = false) {
     notifyState();
     listSubs();
     if (!$('notify-kinds').hidden) {
-      await call('GET', '/settings/notify').then(renderNotify,
+      await call('GET', '/settings/notify').then(draw(renderNotify),
         (e) => { $('notify-note').textContent = `Could not read the settings: ${e.message}`; });
     }
     return;
@@ -5131,10 +5150,11 @@ async function settingsPage(page, again = false) {
   if (page === 'home') {
     $('home-note').textContent = '';
     const reads = [
-      call('GET', '/settings/home').then(renderHomeSettings, (e) => { $('home-note').textContent = `Could not read the settings: ${e.message}`; }),
-      call('GET', '/settings/sky').then(renderSky, () => { $('sky-rows').hidden = true; })]; // a bot without the sky has no page
-    $('tidy-rows').hidden = true;
-    if (((S.me && S.me.settings) || []).includes('tidy')) reads.push(call('GET', '/settings/tidy').then(renderTidy, () => {})); // the owner's own copy
+      call('GET', '/settings/home').then(draw(renderHomeSettings), (e) => { $('home-note').textContent = `Could not read the settings: ${e.message}`; }),
+      call('GET', '/settings/sky').then(draw((d) => renderSky(d, !again || !skyTyped())), () => { if (!again) $('sky-rows').hidden = true; })]; // a bot without the sky has no page
+    const tidy = ((S.me && S.me.settings) || []).includes('tidy'); // the owner's own copy
+    if (!again || !tidy) $('tidy-rows').hidden = true;
+    if (tidy) reads.push(call('GET', '/settings/tidy').then(draw(renderTidy), () => {}));
     await Promise.all(reads);
     return;
   }
@@ -5156,13 +5176,15 @@ async function settingsPage(page, again = false) {
   }
   if (page === 'transcripts') {
     $('tr-note').textContent = '';
-    await call('GET', '/settings/transcripts').then(renderTranscripts, (e) => { $('tr-note').textContent = `Could not read the settings: ${e.message}`; });
+    await call('GET', '/settings/transcripts').then(draw(renderTranscripts), (e) => { $('tr-note').textContent = `Could not read the settings: ${e.message}`; });
     return;
   }
-  $('settings-note').textContent = $('simple-note').textContent = '';
-  $('settings-advanced').open = false;
-  try { renderSettings(await call('GET', '/settings/routing')); } catch (e) { $('simple-note').textContent = `Could not read the settings: ${e.message}`; }
+  if (!again) { $('settings-note').textContent = ''; $('settings-advanced').open = false; }
+  $('simple-note').textContent = '';
+  try { draw((d) => { if (!again || routePicks() === routeDrawn) renderSettings(d); })(await call('GET', '/settings/routing')); } catch (e) { $('simple-note').textContent = `Could not read the settings: ${e.message}`; }
 }
+
+settingsPage.touched = 0; // the presses and keys on Settings so far (settingsMenu)
 
 // The menu's last line, and the status light's while the stream is not open: how this browser reaches
 // Tacitus now, the live dot (or the light that carries it) in words.
@@ -5181,6 +5203,7 @@ function connLine() {
 }
 
 function settingsMenu() {
+  for (const kind of ['input', 'change', 'click']) $('settings').addEventListener(kind, () => { settingsPage.touched += 1; }, true);
   $('open-settings').addEventListener('click', () => openSettings());
   $('settings-back').addEventListener('click', () => settingsPage('menu'));
   $('go-notify').addEventListener('click', () => settingsPage('notify'));
@@ -5371,7 +5394,7 @@ function renderSky(d, boxes = true) {
   if (d.sceneries) { $('sky-sceneries').replaceChildren(...[{ id: 'match', name: 'Match my place' }, ...d.sceneries.filter((c) => !c.group)].map(pick)); $('sky-cities').replaceChildren(...groups.map(pick)); }
   $('sky-group').textContent = (groups[0] || {}).group || ''; $('sky-group').hidden = $('sky-cities').hidden = !groups.length;
   $('sky-rows').querySelectorAll('[name]').forEach((el) => { el.checked = el.type === 'checkbox' ? d[el.name] === true : d[el.name] === el.value; });
-  if (boxes) ['name', 'lat', 'lon'].forEach((k) => { $(`sky-${k}`).value = (d.place || {})[k] ?? ''; });
+  skyBoxes().forEach((el) => { el.defaultValue = (d.place || {})[el.id.slice(4)] ?? ''; if (boxes) el.value = el.defaultValue; });
   $('sky-note').textContent = d.note || '';
   $('sky-matched').textContent = d.matched || '';
   geoState().then((g) => { // the tap that lets Tacitus follow this device, unless the browser says it may already, or never
@@ -5379,6 +5402,8 @@ function renderSky(d, boxes = true) {
     $('sky-following').textContent = [d.following, d.follow && g === 'denied' ? `This browser does not let ${B.product} know where this device is; you can allow it in its settings for this site.` : ''].filter(Boolean).join(' ');
   });
 }
+const skyBoxes = () => ['name', 'lat', 'lon'].map((k) => $(`sky-${k}`)); // each with the saved value as its default
+const skyTyped = () => skyBoxes().some((el) => el.value !== el.defaultValue || el === document.activeElement);
 const skyPlace = () => saveSky({ place: { name: $('sky-name').value, lat: $('sky-lat').value, lon: $('sky-lon').value } });
 async function saveSky(body) {
   $('sky-note').textContent = ''; // "Saved." is this save's word, never the last one's
