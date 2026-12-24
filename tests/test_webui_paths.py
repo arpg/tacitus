@@ -614,7 +614,7 @@ def test_a_press_that_changes_nothing_does_not_drop_the_new_answer(away_settings
         page.click("#settings-advanced > summary")
     page.evaluate("__hold = false")
     expect(page.locator("#settings-local")).to_have_text("Read 2")
-    assert page.evaluate("$('settings-advanced').open") is True
+    wait_for(lambda: page.evaluate("$('settings-advanced').open"), equals=True)
     if press == "help":
         expect(page.locator("#help-t1")).to_be_visible()
         expect(button).to_have_attribute("aria-expanded", "true")
