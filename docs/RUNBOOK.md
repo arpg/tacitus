@@ -425,8 +425,8 @@ there and cannot be used, so a pause in it could be missed.
 **Fix:** `python3 scripts/ea-doctor.py`. Its `chat pause` rows (`pause` in a
 mode with no chat) name the file, the reason and the repair.
 
-**Detection:** sentinel check `pause_readable`; the status light says the
-work is held.
+**Detection:** the status light says the work is held, with or without the
+sentinel; sentinel check `pause_readable` where it is scheduled.
 
 ## Incident-note template (`docs/_local/incidents/YYYY-MM-DD-slug.md`)
 

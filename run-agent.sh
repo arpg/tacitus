@@ -127,7 +127,8 @@ EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/policy_switches.py" adopt 
 # lift; the owner's own sits in his private copy and only `resume` lifts
 # it. A file that is not there is no pause. A pause that cannot be read, or
 # a check that gives no answer, refuses the run with one line; the doctor's
-# pause rows and the sentinel's pause_readable check say so too.
+# pause rows, the status light and the sentinel's pause_readable check say
+# so too.
 PAUSE="$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ea_config.py" pause 2>/dev/null)" || true
 case "$PAUSE" in
     running) ;;
