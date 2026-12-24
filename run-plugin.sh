@@ -96,7 +96,7 @@ def schedule_of(line):
 import plugin_registry
 locked = plugin_registry.locked_names()
 # Old-style plugins the owner never adopted: an owner process runs none of
-# them (empty when this process cannot read the lock).
+# them (empty only for a process known to be on the resident's side).
 refused = {r["dir"]: r["name"] for r in plugin_registry.unadopted_v1_plugins(plugins_dir)
            if r["enabled"]}
 
@@ -358,9 +358,10 @@ log "Starting plugin run: $PLUGIN_NAME (model=$MODEL, channel=$CHANNEL_KEY, run=
 # It gets no scheduled run (plugin_registry.py unadopted-v1, exit 3). The
 # refusal names the command that shows what it may do, here in the log and,
 # once, on the health channel or the status light (--alert). A plugin the
-# lock does not name runs on one answer alone: exit 4, a process that cannot
-# read the owner's lock and so cannot tell. Every other answer refuses the
-# run, an error of the check among them.
+# lock does not name runs on one answer alone: exit 4, a process known to be
+# on the resident's side. Every other answer refuses the run: an account
+# that cannot prove it is the owner's (exit 5) and an error of the check
+# among them.
 if [[ "$LOCKED" == "0" && "$(read_manifest_field "manifest_version")" != "2" ]]; then
     set +e
     V1_NOTE=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/plugin_registry.py" unadopted-v1 \
@@ -371,6 +372,9 @@ if [[ "$LOCKED" == "0" && "$(read_manifest_field "manifest_version")" != "2" ]];
         log "REFUSED: ${V1_NOTE:-this plugin was never adopted by the owner}"
         log "Skipping: an old-style plugin runs only once the owner adopts it."
         exit 0
+    elif [[ "$V1_RC" == "5" ]]; then
+        log "REFUSED: ${V1_NOTE:-this account cannot prove it is the account of the owner, so this plugin does not run.}"
+        exit 1
     elif [[ "$V1_RC" != "4" ]]; then
         log "REFUSED: the check of the owner's plugin lock gave no answer (exit $V1_RC), so this plugin does not run."
         exit 1

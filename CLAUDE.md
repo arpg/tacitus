@@ -269,20 +269,6 @@ before work another conversation may be doing, and name that room
 (`python3 /home/ea-bot/ea-system/preprocessor/session_index.py [--json]`).
 The PROJECT INDEX block says which project work belongs to.
 
-## User-stated closure is a bug: log it
-
-When the user has to tell you a ledger item is done ("X was submitted",
-"handled Y"), the closure pipeline missed it. After `ledger.py close
---user-said "<their words>"`, ALSO run:
-
-```bash
-python3 /home/ea-bot/ea-system/preprocessor/log_missed_closure.py \
-  --ledger-id <id> --user-message "<the user's exact words>" --source chat --quiet
-```
-
-It feeds the closure_scrubber backlog. Never skip it, even for an item
-the data would have closed anyway.
-
 ## Safety rules
 
 ### Process isolation (OS-enforced)

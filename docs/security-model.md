@@ -2116,7 +2116,30 @@ Microsoft and Google sign-in hosts, Safe Links, URL Defense) skip the
 length and encoding checks, not the email check. A tenant's host (a
 SharePoint site, a Zoom or Box vanity name) is anyone's who buys a tenant,
 so it is exempt only when the owner lists that exact host in the
-owner-private `outbound-hosts.json` (`token_hosts`, `id_path_hosts`).
+owner-private `outbound-hosts.json` (`token_hosts`, `id_path_hosts`,
+`id_query_hosts`). `token_hosts` skips every length and encoding check on
+that host, and `id_path_hosts` skips the entropy check on its paths.
+`id_query_hosts` is the narrow one, for a document host whose links carry a
+file's path and its sharing token. In one URL there, two query values may
+have the form of a file path of up to 400 characters, each name in it
+judged as a segment of the URL's own path, and one may be a sharing token
+(`w` and 32 hex digits). A path with a query of its own, with an at sign or
+with a second layer of percent-encoding is flagged, and so is a longer
+value. The email check and the path checks stay. A URL that names the host
+with user info or a port gets no exemption, and neither does a `WebFetch`
+URL. The checks catch common encodings, not every one, so list only a host
+whose operator may see that data. A name with a wildcard is not used.
+The post gives one CHECK line to the flagged redirects of one link on such a
+host. The fetcher and the list digest write one random id on every hop of one
+call, and only hops with the same id share a line. They must also be inside a
+minute, be flagged for the same kind of reason about a query value, and add
+to the first URL no more than the few short values that a redirect adds. The
+line gives the number of different URLs and the first of them.
+The review's own log, `~/.ea-private/logs/outbound-review.log`, has each one
+whole. No check changes, and the number at the end of a long list counts
+flagged URLs, not lines. Another host, an email address, another reason, a
+record with no id, a request of the assistant's browser and a `WebFetch` keep
+a line each.
 `own_addresses` there names the mailboxes a Safe Links `data=` value may
 carry. The session transcripts under ea-bot's home hold the same calls,
 but ea-bot can rewrite them, so the review reads only the owner-side copy.
@@ -2230,8 +2253,10 @@ rules, and where each is enforced:
   children, the calendar reconciler and every other process not known to
   be the resident take the EA-Managed calendar id (and the account that
   holds it) from `~/.ea-private/calendars.json` only, and write no
-  calendar without it. scheduling-preferences.json keeps a copy for the
-  lanes' wording.
+  calendar without it. A write with no button signs in as the account
+  that file names, whatever account the request names; a file that names
+  the calendar and no account gets no such write, and the doctor says so.
+  scheduling-preferences.json keeps a copy for the lanes' wording.
 - **Whose mail is the owner's comes from the owner.** user-profile.json
   names the owner's addresses and the institution's mail domains, and the
   resident can write it. An owner process counts an address as his, or a
@@ -2248,6 +2273,15 @@ rules, and where each is enforced:
   whatever the resident's file says; `policy_switches.py resume` lifts
   both. The line a chat message gets while paused names the pause that
   holds: under the owner's own it names `resume` and not ea-config.json.
+  While a pause holds, a chat message starts no assistant turn even when
+  that line cannot be posted. In chat, a policy.json or an ea-config.json
+  that is there and cannot be used (damaged, or with an owner or a mode
+  that fails the checks) counts as a pause: the message gets a line that
+  names the file, and no assistant turn. The doctor's `chat pause` rows
+  name the file, the reason and the repair. `resume` renames an
+  ea-config.json that cannot be used to `ea-config.json.damaged-<time>`,
+  as the resident and with no link followed, and starts a new one. It
+  exits 1 while chat stays blocked. A file that is not there is no pause.
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
   (`closure.claim_heard`). A repeat folds at once only into the row
@@ -2506,7 +2540,9 @@ log lines come from owner logs that hold no mail. They are bounded and masked
 sshd refuses logins for the resident, which controls its own
 `authorized_keys`. `deploy/ssh-deny-resident.sh` (root; --status,
 --rollback) adds a `DenyUsers` drop-in. The script validates the drop-in
-with `sshd -t` before the reload. The audit checks it. On macOS the same
+with `sshd -t` before the reload. Where a socket starts sshd (Ubuntu 24.04),
+it first makes the runtime directory that check needs. The audit checks the
+drop-in. On macOS the same
 drop-in is read, because its `sshd_config` includes `sshd_config.d/*`.
 Launchd starts sshd per connection, so there is nothing to reload. On
 macOS, PAM also refuses an account whose shell is `/usr/bin/false`, which

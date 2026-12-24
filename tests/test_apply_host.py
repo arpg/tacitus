@@ -2,9 +2,12 @@
 boundary audit names for a failing check, in a fixed order, and audits again."""
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_tools  # noqa: E402
@@ -346,6 +349,9 @@ def _host(tmp_path, chat=None, web=None):
     log = state / "log"
     (code / "deploy").mkdir(parents=True)
     (code / "deploy" / "apply-host.sh").write_bytes(SCRIPT.read_bytes())
+    (code / "deploy" / "audit-refresh.sh").write_bytes((ROOT / "deploy" / "audit-refresh.sh").read_bytes())
+    (code / "scripts").mkdir()
+    (code / "scripts" / "boundary-audit.py").write_text("")  # the fake sudo answers for it
     (code / "preprocessor").mkdir()
     for name in ("owner_trust.py", "ea_config.py"):
         (code / "preprocessor" / name).write_bytes((ROOT / "preprocessor" / name).read_bytes())
@@ -372,6 +378,7 @@ def _host(tmp_path, chat=None, web=None):
     # real script's step 3 does.
     _sh(code / "deploy" / "harden-permissions.sh",
         f'echo "harden $*" >> {log}\n'
+        f'echo "${{EA_AUDIT_REFRESH:-unset}}" >> {state}/harden-audit-env\n'
         f'[ "$1" = --confirmed ] && cp "$2" {state}/confirmed-seen.json\n'
         f'EA_PRIVATE_DIR={owner}/.ea-private EA_BOT_HOME={bot} {sys.executable} {code}/preprocessor/owner_trust.py '
         f'seed --ea-dir {bot}/.ea "$@" || exit 1\n'
@@ -384,7 +391,10 @@ def _host(tmp_path, chat=None, web=None):
                          f'[ "$2" = ea-bot ] && [ -e {state}/ea-bot ] && echo "ea-bot:x:999:999::{bot}:/usr/sbin/nologin"\n'
                          'exit 0\n')
     _sh(fake / "runuser", 'while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; shift; exec "$@"\n')
-    _sh(fake / "sudo", 'case "$*" in *boundary-audit.py*) echo \'{"results": []}\' ;;\n'
+    # Each audit call is kept in {state}/audit-calls; only a dry run prints the JSON, as the real audit does.
+    _sh(fake / "sudo", f'case "$*" in *boundary-audit.py*) echo "$*" >> {state}/audit-calls\n'
+                       '  case "$*" in *--dry-run*) echo \'{"results": []}\' ;; esac ;;\n'
+                       '  *getmtime*) ;;\n'
                        f'  "-n -u ea-bot true") [ -e {state}/ea-bot ] ;;\n'
                        f'  *) echo "sudo $*" >> {log}; exit 1 ;; esac\n')
     _sh(fake / "tailscale", fake_tailscale(state, log))
@@ -906,3 +916,172 @@ def test_every_host_command_a_step_check_runs_has_a_stub(tmp_path):
     stubbed = {p.name for p in (tmp_path / "bin").iterdir()}
     used = _commands_a_check_runs(SCRIPT.read_text(), ("unit_done", "bot_home", "as_bot"))
     assert used and used <= stubbed, sorted(used - stubbed)
+
+
+# ── the audit after a step (deploy/audit-refresh.sh) ─────────────────────
+# The status light follows the state file a run of the audit without --dry-run
+# writes. A root step that changes what the audit checks ends by running it
+# once, as the owner; apply-host.sh runs it once for all its steps.
+
+REFRESH = ROOT / "deploy" / "audit-refresh.sh"
+
+
+def _calls(state) -> list[str]:
+    path = state / "audit-calls"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def test_apply_host_runs_the_audit_once_as_the_owner_after_its_last_step(tmp_path):
+    script, env, log, state, owner = _host(tmp_path)
+    rc, out = _on_a_terminal(script, env, TYPED)
+    assert rc == 0, out
+    calls = _calls(state)
+    wet = [c for c in calls if "--dry-run" not in c]
+    assert len(wet) == 1 and calls[-1] == wet[0], calls
+    assert wet[0].startswith("-u owner -H sh -c ") and wet[0].endswith("/scripts/boundary-audit.py"), wet
+    assert set((state / "harden-audit-env").read_text().split()) == {"later"}, \
+        "a step run by apply-host leaves the audit to it"
+
+
+def test_plan_runs_no_audit_that_writes_the_state_file(tmp_path):
+    script, env, log, state, owner = _host(tmp_path)
+    r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = _calls(state)
+    assert calls and all("--dry-run" in c for c in calls), calls
+
+
+def _refresh(tmp_path, args: str, sudo_status: int = 0, env_extra=None, saved: int = 0):
+    """audit_refresh with a sudo of the test's own that logs its arguments.
+    `saved` is the status of the state-file check (0: the audit saved its state)."""
+    import os
+    fake = tmp_path / "fakebin"
+    _sh(fake / "sudo", f'echo "$*" >> {tmp_path}/sudo-calls\n'
+                       f'case "$*" in *getmtime*) exit {saved} ;; esac\nexit {sudo_status}\n')
+    env = dict(os.environ, PATH=host_tools.stub_path(fake), **(env_extra or {}))
+    r = subprocess.run(["bash", "-c", f'. "{REFRESH}"; audit_refresh {args}; echo "returned $?"'],
+                       capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+    seen = tmp_path / "sudo-calls"
+    return r, (seen.read_text().splitlines() if seen.exists() else [])
+
+
+def _code(tmp_path) -> Path:
+    code = tmp_path / "code"
+    (code / "scripts").mkdir(parents=True)
+    (code / "scripts" / "boundary-audit.py").write_text("")
+    return code
+
+
+def test_the_audit_refresh_runs_the_real_audit_as_the_owner(tmp_path):
+    code = _code(tmp_path)
+    r, calls = _refresh(tmp_path, f"nobody {code}")
+    assert r.returncode == 0 and "returned 0" in r.stdout, r.stdout + r.stderr
+    assert len(calls) == 2 and calls[0].startswith("-u nobody -H sh -c ")
+    assert calls[0].endswith(f"{code}/scripts/boundary-audit.py") and "--dry-run" not in calls[0]
+    assert "getmtime" in calls[1] and "ea-boundary-audit/state.json" in calls[1]
+    assert "[audit] done" in r.stdout
+
+
+def test_an_audit_that_cannot_run_is_one_line_and_the_step_keeps_its_status(tmp_path):
+    code = _code(tmp_path)
+    r, _calls_made = _refresh(tmp_path, f"nobody {code}", sudo_status=127)
+    assert "returned 0" in r.stdout and "the audit did not run (status 127)" in r.stderr, r.stdout + r.stderr
+    # The audit's own exit 1 is a check that fails: a result, not a failed run.
+    r, _calls_made = _refresh(tmp_path / "two", f"nobody {code}", sudo_status=1)
+    assert "[audit] done" in r.stdout and "did not run" not in r.stderr
+
+
+def test_an_audit_that_crashes_or_saves_no_state_is_not_reported_as_done(tmp_path):
+    # A traceback exits 1, like a check that fails; the state file tells them apart.
+    code = _code(tmp_path)
+    r, _calls_made = _refresh(tmp_path, f"nobody {code}", sudo_status=1, saved=1)
+    assert "returned 0" in r.stdout and "[audit] done" not in r.stdout, r.stdout + r.stderr
+    assert "the audit did not save its result, so the light still shows the old one" in r.stderr
+    assert "did not run" not in r.stderr and "status 3" not in r.stderr
+
+
+def test_an_audit_that_ran_in_full_but_saved_nothing_is_not_said_to_have_not_run(tmp_path):
+    # Its chat post failed: it exits 0 and keeps the old state, so the next run tries again.
+    r, _calls_made = _refresh(tmp_path, f"nobody {_code(tmp_path)}", saved=1)
+    assert "returned 0" in r.stdout and "[audit] done" not in r.stdout, r.stdout + r.stderr
+    assert "did not save its result" in r.stderr and "did not run" not in r.stderr
+
+
+@pytest.mark.parametrize("bounded", [True, False])
+def test_the_audit_run_is_bounded_where_the_timeout_command_exists(tmp_path, bounded):
+    """The sudo here runs the owner's shell for real, and a `timeout` or the
+    bare python answers for the audit. PATH holds only the test's own tools."""
+    code, bin_ = _code(tmp_path), tmp_path / "only"
+    bin_.mkdir()
+    for tool in ("bash", "sh", "date"):
+        (bin_ / tool).symlink_to(shutil.which(tool))
+    _sh(bin_ / "sudo", 'case "$*" in *getmtime*) exit 0 ;; esac\nshift 3\nexec "$@"\n')
+    if bounded:
+        _sh(bin_ / "timeout", f'echo "$*" > {tmp_path}/timeout-args\nexit 124\n')
+    r = subprocess.run([shutil.which("bash"), "-c", f'set -euo pipefail; . "{REFRESH}"; audit_refresh nobody {code}; echo "returned $?"'],
+                       capture_output=True, text=True, env={"PATH": str(bin_)}, stdin=subprocess.DEVNULL)
+    assert "returned 0" in r.stdout and "it can take a few minutes" in r.stdout.splitlines()[0], r.stdout + r.stderr
+    if bounded:
+        args = (tmp_path / "timeout-args").read_text().split()
+        assert args[:4] == ["--foreground", "-k", "10", "300"] and args[-1] == f"{code}/scripts/boundary-audit.py"
+        assert "the audit did not finish" in r.stderr and "[audit] done" not in r.stdout
+    else:
+        assert "[audit] done" in r.stdout and not r.stderr, r.stdout + r.stderr
+
+
+def test_the_audit_refresh_skips_what_it_must_not_run(tmp_path):
+    code = _code(tmp_path)
+    for n, who in enumerate(("root", "''", "'a;b'")):
+        r, calls = _refresh(tmp_path / f"who{n}", f"{who} {code}")
+        assert calls == [] and "returned 0" in r.stdout, (who, r.stdout, r.stderr)
+    r, calls = _refresh(tmp_path / "later", f"nobody {code}", env_extra={"EA_AUDIT_REFRESH": "later"})
+    assert calls == [] and r.stdout.strip() == "returned 0"
+    r, calls = _refresh(tmp_path / "missing", f"nobody {tmp_path / 'nowhere'}")
+    assert calls == [] and "is missing" in r.stderr
+
+
+# The arms of each step's dispatch that change what the audit checks (a rollback
+# does too: it opens what the step closed) and the ones that must not run it.
+DISPATCH = {
+    "enable-graph-gate.sh": ('"")', "--enforce)", "--observe)", "--update)", "--rollback)"),
+    "enable-resident-netpolicy.sh": ('""|--enable)', "--rollback)"),
+    "pin-auth-dir.sh": ('""|--enable)', "--rollback)"),
+    "macos/resident-netpolicy.sh": ('""|--enable)', "--rollback)"),
+}
+
+
+def test_each_step_runs_the_audit_on_its_success_paths_and_not_on_status_or_print():
+    for name, arms in DISPATCH.items():
+        text = (ROOT / "deploy" / name).read_text()
+        case = text[text.rindex('AUDIT_AFTER=""\ncase'):]
+        lines = case.splitlines()
+        for arm in arms:
+            line = next(ln for ln in lines if ln.strip().startswith(arm))
+            at = lines.index(line)
+            assert "AUDIT_AFTER=1" in "\n".join(lines[at:at + 2]), (name, arm)
+        for arm in ("--status)", "--print)"):
+            for line in lines:
+                if line.strip().startswith(arm):
+                    assert "AUDIT_AFTER" not in line, (name, arm)
+        assert re.search(r'\[ "\$rc" (!= 0 \] \|\||= 0 \] &&)', case), name  # only after a step that ended well
+    # One call per success path: harden ends two ways, mediation has enable and rollback.
+    for name, calls in (("harden-permissions.sh", 2), ("enable-mail-mediation.sh", 2),
+                        ("macos/install-services.sh", 1)):
+        text = (ROOT / "deploy" / name).read_text()
+        assert "audit-refresh.sh" in text, name
+        assert len(re.findall(r'^\s+audit_refresh "\$', text, re.M)) == calls, name
+    for name in ("ssh-deny-resident.sh", "deny-resident-cron.sh"):
+        text = (ROOT / "deploy" / name).read_text()
+        assert text.count("AUDIT_AFTER=1") >= 1 and 'audit_after_step "$CODE"' in text, name
+        assert not re.search(r"--status\)[^\n]*AUDIT_AFTER", text), name
+    gate = (ROOT / "deploy" / "enable-graph-gate.sh").read_text()
+    assert "--sign-in)   AUDIT_AFTER=1; sign_in" in gate
+    hide = (ROOT / "deploy" / "stage-proc-hidepid.sh").read_text()
+    assert "--stage)    after=1; stage" in hide and "--rollback) after=1; rollback" in hide
+    assert "--status)   status ;;" in hide
+    # A helper root runs does not come from a checkout the resident could write.
+    for name in ("enable-resident-netpolicy.sh", "macos/resident-netpolicy.sh"):
+        assert "( trusted_repo )" in (ROOT / "deploy" / name).read_text(), name
+    for name in ("pin-auth-dir.sh", "stage-proc-hidepid.sh", "ssh-deny-resident.sh", "deny-resident-cron.sh"):
+        assert "audit_after_step(){" in (ROOT / "deploy" / name).read_text(), name

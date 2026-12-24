@@ -5,7 +5,7 @@ it teaches something.
 Closing an item from the dashboard only changes the ledger. A
 disposition also says WHY the item was wrong, and that reaches the two
 places that learn from it: the missed-closure log (the scrubber's bug
-backlog, CLAUDE.md "User-stated closure is a bug") and the preferences
+backlog, docs/ea/incidents.md "User-stated closure is a bug") and the preferences
 store (what to surface at all).
 
 One disposition per click, each with an optional note:
@@ -13,6 +13,7 @@ One disposition per click, each with an optional note:
   done        the user finished it. Close through `ledger.py close` (the
               email is archived, the note lands in last_action) and log a
               missed closure: a human had to say it, so a signal is missing.
+              From a chat lane both wait for the bot's check of his words.
   not_mine    not the user's obligation, or never open. Close without
               archiving the mail, and add a calibration line to the
               preferences store so the briefing learns the shape.
@@ -117,20 +118,25 @@ def apply_disposition(ledger_id: str, kind: str, note: str = "",
         if not ok:
             return {"ok": False, "error": err}
         result["close"] = out.get("action") or ""
-        # A human had to say it: that is a scrubber gap, on the record.
-        try:
-            import log_missed_closure as lmc
-            lmc.log_missed_closure(
-                ledger_id=ledger_id,
-                user_message=note or f"marked done from the {source}",
-                source=source, no_fetch=not fetch_for_log)
-            result["missed_closure_logged"] = True
-        except Exception as e:
+        if result["close"] == "claimed":
+            # One close, one line: the bot logs it when it settles the claim
+            # (_settle_turn_claims), with the words it found.
             result["missed_closure_logged"] = False
-            print(f"item_feedback: missed-closure log failed: {e}", file=sys.stderr)
+        else:
+            # A human had to say it: that is a scrubber gap, on the record.
+            try:
+                import log_missed_closure as lmc
+                lmc.log_missed_closure(
+                    ledger_id=ledger_id,
+                    user_message=note or f"marked done from the {source}",
+                    source=source, no_fetch=not fetch_for_log)
+                result["missed_closure_logged"] = True
+            except Exception as e:
+                result["missed_closure_logged"] = False
+                print(f"item_feedback: missed-closure log failed: {e}", file=sys.stderr)
 
     elif kind == "not_mine":
-        ok, out, err = _ledger("close", "--id", ledger_id, "--skip-archive",
+        ok, out, err = _ledger("close", "--id", ledger_id, "--skip-archive", "--not-mine",
                                "--user-said", note or f"not my obligation, from the {source}",
                                "--note", f"not my obligation, per user ({source})"
                                          f"{': ' + note if note else ''}")

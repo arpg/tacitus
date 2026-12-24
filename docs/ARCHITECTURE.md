@@ -3563,7 +3563,7 @@ first and needs no attendees and EA-Managed as its organizer.
 Which calendar is EA-Managed: on the owner side (the mediator, its
 children, the reconciler, and any process not known to be the resident)
 the id and account in the owner-private `calendars.json`, and no calendar
-write without that file; on the resident side the copy in
+write without that file or without an account in it; on the resident side the copy in
 scheduling-preferences.json, a hint for the shim's pre-check.
 
 `list-ea-managed` exists because the mutating verbs need an event id and
@@ -4580,7 +4580,11 @@ process) reads the owner's own messages in that conversation from the
 chat and runs `ledger.py check-claims`: words found close the row on them
 (`user_stated`, its mail archived), words not found leave the proposal
 for his tap, with a line in the thread and an `update` event that says
-why. His own messages are the words he typed: never a tap's fixed text,
+why. The check marks each closed row `missed` when no proposal stood on it
+before the turn (`first_run` on the proposal names the run that made the
+first one); a rule, a repeat, a decline and a close with `--not-mine` are
+never missed. The bot then runs `log_missed_closure.py` for each missed
+row, source `chat`; no lane may run that script. His own messages are the words he typed: never a tap's fixed text,
 a pasted block or a file's name. In shadow mode a web message reaches the
 primary as the bot's post, and with the web chat alone his message is a
 row of the web chat's own store whose text is what was sent (a tap's or
