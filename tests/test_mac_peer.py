@@ -17,6 +17,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -50,9 +51,10 @@ def _addr(ip: str) -> bytes:
 
 
 def sock(local=PEER, remote=LOCAL, *, state=ESTABLISHED, uid=0, pid=495, epid=0, kernel=True,
-         inp_len=104, so_len=104, kinds=None) -> bytes:
+         inp_len=104, so_len=104, kinds=None, gen=7) -> bytes:
     """One socket's records as get_pcblist_n writes them (xnu's layout,
-    pack(4)): the client end is `local`, the server end `remote`."""
+    pack(4)): the client end is `local`, the server end `remote`; `gen`
+    is the socket's own generation."""
     v6 = ":" in local[0]
     inp = bytearray(inp_len)
     struct.pack_into("=II", inp, 0, inp_len, 0x10)                 # xi_len, XSO_INPCB
@@ -65,7 +67,7 @@ def sock(local=PEER, remote=LOCAL, *, state=ESTABLISHED, uid=0, pid=495, epid=0,
     struct.pack_into("=Iii", so, 64, uid, pid, epid)               # so_uid, so_last_pid, so_e_pid
     if kernel:      # a user-space flow's records carry no kernel handle
         struct.pack_into("=Q", inp, 8, 0x1111)                     # xi_inpp
-        struct.pack_into("=Q", inp, 28, 7)                         # inp_gencnt
+        struct.pack_into("=Q", inp, 28, gen)                       # inp_gencnt
         struct.pack_into("=Q", so, 8, 0x2222)                      # xso_so
         struct.pack_into("=Q", so, 28, 0x3333)                     # so_pcb
     tcp = bytearray(204)
@@ -176,6 +178,99 @@ def test_a_list_in_another_layout_or_one_that_changed_gives_none(caplog, monkeyp
     assert mp.sockets() is None and mp.sockets() is None
     lines = [r.getMessage() for r in caplog.records if "does not parse" in r.getMessage()]
     assert len(lines) == 1
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    """Stand-in reads of the kernel's list for client_socket(): the answers
+    in order, then the last one again for every later read, or with
+    `cycle` the answers from the first again; `seen` counts the reads."""
+    seen = []
+
+    def give(*answers, budget=0.05, cycle=False):
+        seen.clear()
+
+        def socket_table():
+            seen.append(1)
+            at = len(seen) - 1
+            return answers[at % len(answers)] if cycle else answers[min(at, len(answers) - 1)]
+        monkeypatch.setattr(mp, "DARWIN", True)
+        monkeypatch.setattr(mp, "socket_table", socket_table)
+        monkeypatch.setattr(mp, "READ_BUDGET_S", budget)
+        monkeypatch.setattr(mp, "READ_PAUSE_S", 0.001)
+        return seen
+    return give
+
+
+def changed(*socks: bytes) -> bytes:
+    """A list whose generation moved while the kernel wrote it."""
+    return table(*socks, tail_gen=6)
+
+
+def test_a_list_that_never_holds_still_answers_when_two_reads_in_a_row_name_one_socket(reads):
+    """On a machine that makes and frees sockets all the time no read holds
+    still. One changed read is never an answer; two in a row that show the
+    same one socket for the pair are."""
+    other = sock(("127.0.0.1", 50001), LOCAL, uid=7)
+    seen = reads(changed(sock(uid=0, pid=495)), changed(other, sock(uid=0, pid=495)))
+    got = mp.client_socket(PEER, LOCAL)
+    assert (got.uid, got.pid, got.state, got.kernel) == (0, 495, ESTABLISHED, True) and len(seen) == 2
+    assert mp.last_reason() == ""
+    # a read that held still decides alone, yes or no, whatever came before
+    seen = reads(changed(sock(uid=0)), table(other), budget=30)
+    assert mp.client_socket(PEER, LOCAL) is None and len(seen) == 2
+    assert mp.last_reason() == "the list holds no socket for the pair"
+    seen = reads(changed(other), changed(other), table(sock(uid=497, pid=3)), budget=30)
+    assert mp.client_socket(PEER, LOCAL).uid == 497 and len(seen) == 3
+
+
+@pytest.mark.parametrize("first, then", [
+    (sock(uid=0, pid=495), sock(uid=0, pid=495, gen=8)),        # freed and made again
+    (sock(uid=0, pid=495), sock(uid=0, pid=496)),               # another process used it
+    (sock(uid=0, pid=495), sock(uid=497, pid=495)),             # another uid
+    (sock(uid=0, pid=495), sock(uid=0, pid=495, epid=20)),      # now another's delegate
+])
+def test_two_changed_reads_that_differ_on_the_socket_are_no_answer(reads, first, then):
+    """The two reads must show the same socket: its kernel handles and its
+    own generation, its uid, its pids. Reads that keep differing end in no
+    answer when the time is up, and the reason names no address."""
+    # the two alternate for the whole budget: never two alike in a row
+    seen = reads(changed(first), changed(then), budget=0.05, cycle=True)
+    assert mp.client_socket(PEER, LOCAL) is None and len(seen) >= 3
+    why = mp.last_reason()
+    assert why.startswith(f"the socket list changed under each of {len(seen)} reads")
+    assert "127.0.0.1" not in why and "50000" not in why and "8470" not in why
+
+
+def test_changed_reads_never_lift_the_rule_of_one_established_kernel_socket(reads):
+    """What client_socket accepts stays what it was, however often the
+    reads agree: one kernel socket, established, and no flow for the pair."""
+    for socks in ((sock(state=SYN_SENT),), (sock(state=TIME_WAIT),), (sock(kernel=False),),
+                  (sock(), sock(kernel=False)), (sock(uid=0), sock(uid=0, gen=8)),
+                  (sock(("127.0.0.1", 50001), LOCAL),), ()):
+        seen = reads(changed(*socks))
+        assert mp.client_socket(PEER, LOCAL) is None, socks
+        assert len(seen) >= 3 and mp.last_reason().startswith("the socket list changed under each of")
+    # a socket seen once and then gone
+    reads(changed(sock()), changed())
+    assert mp.client_socket(PEER, LOCAL) is None
+    # the same socket seen only in every other read is never "in a row":
+    # the read between shows no socket, two of them, or a flow beside it
+    for gap in (changed(), changed(sock(), sock(gen=8)), changed(sock(), sock(kernel=False)),
+                changed(sock(state=TIME_WAIT))):
+        seen = reads(changed(sock()), gap, cycle=True)
+        assert mp.client_socket(PEER, LOCAL) is None, gap
+        assert len(seen) >= 3 and mp.last_reason().startswith("the socket list changed under each of")
+    # a list that cannot be read, or in another layout, after a changed read
+    reads(changed(sock()), None)
+    assert mp.client_socket(PEER, LOCAL) is None
+    assert mp.last_reason() == "the socket list could not be read"
+    reads(changed(sock()), table(sock(so_len=96)))
+    assert mp.client_socket(PEER, LOCAL) is None
+    assert mp.last_reason() == "the socket list does not parse"
+    # the daemon check follows as for a still list: this socket is no daemon's
+    reads(changed(sock(uid=497, pid=3)))
+    assert mp.opened_by_tailscale(PEER, LOCAL) is False
 
 
 @pytest.fixture
@@ -419,6 +514,60 @@ def test_on_a_mac_the_kernels_list_names_this_process_as_the_client():
         for s in (cli, conn, srv):
             s.close()
     assert isinstance(mp.tailscale_daemons(), list)
+
+
+@pytest.mark.skipif(not mp.DARWIN, reason="the kernel's socket list is a Mac's")
+def test_on_a_busy_mac_a_live_pair_always_resolves_and_a_dead_one_never():
+    """While other threads open and close loopback connections, which
+    changes the kernel's list under the reads, every lookup of a live
+    connection names this process's socket, and a pair its client has
+    reset, or one nobody holds, names none."""
+    stop = threading.Event()
+
+    def churn():
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(16)
+        while not stop.is_set():
+            try:
+                c = socket.create_connection(srv.getsockname(), timeout=5)
+                a, _ = srv.accept()
+                a.close()
+                c.close()
+            except OSError:
+                pass
+            time.sleep(0.002)
+        srv.close()
+
+    threads = [threading.Thread(target=churn, daemon=True) for _ in range(2)]
+    for t in threads:
+        t.start()
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+    missed, dead = [], []
+    try:
+        for i in range(150):
+            cli = socket.create_connection(srv.getsockname())
+            cli.sendall(b"x")
+            conn, peer = srv.accept()
+            local = conn.getsockname()
+            got = mp.client_socket(peer, local)
+            if got is None or (got.uid, got.pid, got.state) != (os.geteuid(), os.getpid(), ESTABLISHED):
+                missed.append((i, mp.last_reason()))
+            cli.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            cli.close()                                   # a reset: the pair is free again
+            if i % 50 == 0 and (mp.client_socket(peer, local) is not None
+                                or mp.client_socket((peer[0], 1), local) is not None):
+                dead.append(i)
+            conn.close()
+    finally:
+        stop.set()
+        srv.close()
+        for t in threads:
+            t.join(10)
+    assert not missed, missed[:5]
+    assert not dead, dead
 
 
 # ── the assistant's direct access on a Mac (resident_direct_access_denied_mac) ──

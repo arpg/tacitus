@@ -2781,6 +2781,10 @@ machine never counts as the owner's login.*
      may read) gives the client socket's record, and at each request the
      pair must have exactly one established kernel socket (a user-space
      network stack's flow is listed with no uid and makes the answer no);
+     the list held still while the kernel wrote it, or, on a machine whose
+     sockets change under every read, two reads in a row show the same
+     socket for the pair (the same kernel handles and socket generation,
+     uid and processes), and one changed read alone is never an answer;
      root made it; the process that last used it is, at that moment,
      Tailscale's daemon itself, a root process running from the daemon's
      installed path (the standalone app's extension, whose bundle must

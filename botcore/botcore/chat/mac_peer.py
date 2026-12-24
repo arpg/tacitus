@@ -26,6 +26,10 @@ opened_by_tailscale() is the check. Every part must hold:
   socket. A user-space network stack's flow (Skywalk) is listed too,
   built from the stack's own report, with no uid (0, root's) and no
   kernel handle: one that names the pair makes the answer no;
+- the list held still while the kernel wrote it, or two reads in a row
+  name the same socket for the pair (client_socket). On a machine that
+  opens and closes sockets all the time (a test wall, a build, a sync)
+  no read holds still, and one changed read alone is never an answer;
 - root made it (so_uid 0);
 - the process that last used it (so_last_pid) is, when the check runs,
   Tailscale's daemon itself: a root process running from the daemon's
@@ -124,6 +128,8 @@ CODESIGN = "/usr/bin/codesign"
 
 _libc = None
 _layout_logged: list[str] = []
+# Why the last lookup on this thread gave no socket (last_reason).
+_last = threading.local()
 _sig_lock = threading.Lock()
 _sig_cache: dict[tuple, bool] = {}
 # Signature checks running in the background, and when one last gave no
@@ -137,7 +143,10 @@ SIG_RETRY_S = 60.0
 class Sock(NamedTuple):
     """One TCP socket of the list: `kernel` is False for a user-space
     stack's flow; `pid` is the process that last used it, `epid` the one
-    it is a delegate for (0 when none)."""
+    it is a delegate for (0 when none). `ident` holds the kernel's
+    handles for the socket and the socket's own generation, which the
+    kernel changes when it frees the socket: the same `ident` in two
+    reads is the same socket, never one made later at the same place."""
     kernel: bool
     laddr: bytes
     lport: int
@@ -147,6 +156,7 @@ class Sock(NamedTuple):
     uid: int
     pid: int
     epid: int
+    ident: tuple = ()
 
 
 class Daemon(NamedTuple):
@@ -185,6 +195,19 @@ class Changed(ValueError):
     is not the head's): read it again."""
 
 
+def _none(why: str) -> None:
+    """Keep why a lookup gave no socket, for this thread, and log it at
+    debug level. The text names a cause, never an address or a port."""
+    _last.why = why
+    log.debug("web chat: the macOS peer lookup gave no socket: %s", why)
+
+
+def last_reason() -> str:
+    """Why the last client_socket() call on this thread gave None; "" when
+    it gave a socket. For a log line or a test's message."""
+    return getattr(_last, "why", "")
+
+
 def ip_key(ip: str) -> bytes | None:
     """An address as packed bytes: 4 for IPv4 and an IPv4-mapped IPv6
     address, 16 for other IPv6; None when it is not an address."""
@@ -210,10 +233,21 @@ def parse_pcblist(buf: bytes) -> list[Sock]:
     read; the counts are not compared, since the user-space flows they
     include are gathered before the lock); ValueError when it is not a
     list in the layout this code knows."""
+    socks, changed = _parse(buf)
+    if changed:
+        raise Changed("the list changed while it was read")
+    return socks
+
+
+def _parse(buf: bytes) -> tuple[list[Sock], bool]:
+    """parse_pcblist's sockets, and whether the list changed while the
+    kernel wrote it, for a caller that reads a changed list too
+    (client_socket)."""
     if len(buf) < XIG_LEN or struct.unpack_from("=I", buf, 0)[0] != XIG_LEN:
         raise ValueError("no list head")
     head_gen = struct.unpack_from("=Q", buf, 8)[0]
     out: list[Sock] = []
+    changed = False
     off, seen, at = XIG_LEN, 0, {}
     while True:
         if off + 8 > len(buf):
@@ -223,8 +257,7 @@ def parse_pcblist(buf: bytes) -> list[Sock]:
             # The tail: a whole xinpgen that ends the answer.
             if size != XIG_LEN or off + XIG_LEN != len(buf):
                 raise ValueError("a short record before the end")
-            if struct.unpack_from("=Q", buf, off + 8)[0] != head_gen:
-                raise Changed("the list changed while it was read")
+            changed = struct.unpack_from("=Q", buf, off + 8)[0] != head_gen
             break
         if off + size > len(buf):
             raise ValueError("a record runs past the end")
@@ -241,7 +274,7 @@ def parse_pcblist(buf: bytes) -> list[Sock]:
         off += (size + 7) & ~7
     if seen:
         raise ValueError("the list ends inside a socket's records")
-    return out
+    return out, changed
 
 
 def _sock(buf: bytes, inp: int, so: int, tcp: int) -> Sock:
@@ -256,7 +289,7 @@ def _sock(buf: bytes, inp: int, so: int, tcp: int) -> Sock:
                 laddr=_addr(bytes(buf[inp + _INP_LADDR:inp + _INP_LADDR + 16]), v4), lport=lport,
                 faddr=_addr(bytes(buf[inp + _INP_FADDR:inp + _INP_FADDR + 16]), v4), fport=fport,
                 state=struct.unpack_from("=i", buf, tcp + _TCP_STATE)[0],
-                uid=uid, pid=pid, epid=epid)
+                uid=uid, pid=pid, epid=epid, ident=handles)
 
 
 def socket_table() -> bytes | None:
@@ -280,10 +313,10 @@ def socket_table() -> bytes | None:
     return None
 
 
-# How long sockets() keeps reading while the list changes under it, and
-# the pause between reads. Every socket opened or closed on the machine
-# changes the list's generation, so a busy machine (a test wall, a build)
-# can change it before three reads in a row finish.
+# How long sockets() and client_socket() keep reading while the list
+# changes under them, and the pause between reads. Every socket opened or
+# closed on the machine changes the list's generation, so a busy machine
+# (a test wall, a build) can change it under every read for seconds.
 READ_BUDGET_S = 2.0
 READ_PAUSE_S = 0.005
 
@@ -310,27 +343,90 @@ def sockets() -> list[Sock] | None:
             return None
 
 
+def _pick(socks: list[Sock], key: tuple) -> tuple[Sock | None, str]:
+    """The one established kernel socket of `socks` for the address pair
+    `key`, or None and why not."""
+    matches = [s for s in socks if (s.laddr, s.lport, s.faddr, s.fport) == key]
+    if not matches:
+        return None, "the list holds no socket for the pair"
+    if any(not s.kernel for s in matches):
+        return None, "a user-space flow names the pair"
+    live = [s for s in matches if s.state == TCPS_ESTABLISHED]
+    if len(live) != 1:
+        return None, f"the pair has {len(live)} established sockets of {len(matches)}, not one"
+    return live[0], ""
+
+
+def _read() -> tuple[list[Sock], bool] | None:
+    """One read of the kernel's list: its sockets, and whether the list
+    changed while the kernel wrote it; None when it cannot be read or
+    parsed."""
+    table = socket_table()
+    if table is None:
+        _none("the socket list could not be read")
+        return None
+    try:
+        return _parse(table)
+    except (ValueError, struct.error) as e:
+        _layout(str(e))
+        _none("the socket list does not parse")
+        return None
+
+
+def _lookup(key: tuple) -> Sock | None:
+    """client_socket's answer from the kernel's own list.
+
+    A read that held still decides alone, yes or no. A read that changed
+    under the kernel's hand (some socket on the machine was made or freed
+    meanwhile) may not be whole, so it decides nothing alone: the answer
+    then needs two reads in a row that each show one established kernel
+    socket for the pair and no flow, and show the same socket, by its
+    kernel handles, its own generation, its uid, its pids and its state.
+    Anything else is read again, at least three times and until
+    READ_BUDGET_S has passed, and then the answer is None."""
+    deadline = time.monotonic() + READ_BUDGET_S
+    tries, before = 0, None
+    while True:
+        tries += 1
+        got = _read()
+        if got is None:
+            return None
+        socks, changed = got
+        s, why = _pick(socks, key)
+        if not changed:
+            if s is None:
+                _none(why)
+            return s
+        if s is not None and s == before:
+            return s
+        before = s
+        if tries >= 3 and time.monotonic() >= deadline:
+            _none(f"the socket list changed under each of {tries} reads, and no two in a row "
+                  "showed the same socket for the pair (the last: " + (why or "one socket") + ")")
+            return None
+        time.sleep(READ_PAUSE_S)
+
+
 def client_socket(peer: tuple, local: tuple, socks: list[Sock] | None = None) -> Sock | None:
     """The client socket of a TCP connection: the one established kernel
     socket whose local end is `peer` and whose remote end is `local`
     (this server's end). None when there is none or more than one, when
-    a user-space flow names the pair, or when the list cannot be read.
+    a user-space flow names the pair, or when the list cannot be read or
+    never gave a proof (_lookup); last_reason() then says which.
     `socks` stands in for the kernel's list (tests)."""
+    _last.why = ""
     try:
         key = (ip_key(str(peer[0])), int(peer[1]), ip_key(str(local[0])), int(local[1]))
     except (IndexError, TypeError, ValueError):
-        return None
+        return _none("the pair is not two addresses with ports")
     if key[0] is None or key[2] is None:
-        return None
+        return _none("the pair is not two addresses with ports")
     if socks is None:
-        socks = sockets()
-        if socks is None:
-            return None
-    matches = [s for s in socks if (s.laddr, s.lport, s.faddr, s.fport) == key]
-    if any(not s.kernel for s in matches):
-        return None
-    live = [s for s in matches if s.state == TCPS_ESTABLISHED]
-    return live[0] if len(live) == 1 else None
+        return _lookup(key)
+    s, why = _pick(socks, key)
+    if s is None:
+        _none(why)
+    return s
 
 
 def peer_uid(peer: tuple, local: tuple, socks: list[Sock] | None = None) -> int | None:
