@@ -1,1 +1,1 @@
-+18  the status sheet offers the way back to the owner's network, says when a try fails, and an open Settings page is read again after a move between connections
++24  the status sheet offers the way back to the owner's network, says when a try fails or is refused, and an open Settings page is read again after a move between connections and keeps its scroll

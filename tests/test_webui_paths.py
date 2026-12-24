@@ -392,9 +392,43 @@ def test_the_status_sheet_offers_the_way_back_and_says_when_it_fails(browser, re
             c.close()
 
 
+def test_a_try_of_the_status_sheet_that_meets_a_401_offers_the_sign_in(browser, relay_bot):
+    """The owner's network answers a try with 401: the sheet draws again at
+    once with "Sign in on my own network", and says nothing of an error."""
+    from playwright.sync_api import expect
+    contexts = []
+    try:
+        _tail, page, errors, _asked = _pair_and_approve(browser, relay_bot, contexts)
+        page.evaluate("() => { tryDirect.steps = [3600000]; PATH.tries = 0; watchDirect(); }")  # no try of its own
+        wait_for(lambda: page.evaluate("[T.relay, PATH.ui]"), equals=[True, True])
+        page.evaluate("directGet = async () => ({ status: 401 })")
+        page.evaluate(LIGHT)
+        page.click("#light-nav")
+        button = page.locator("#status-direct")
+        expect(button).to_have_text("Try my own network")
+        button.click()
+        expect(button).to_have_text("Sign in on my own network")
+        expect(page.locator("#status-direct-note")).to_have_text("")
+        assert not errors, errors
+    finally:
+        for c in contexts:
+            c.close()
+
+
+# The Closed page's answer after 100 ms, with 200 rows; the note below says which connection drew it.
+SLOW_CLOSED = """() => { window.__drawn = []; const real = call;
+  call = (m, p, ...r) => {
+    if (p !== '/settings/closed') return real(m, p, ...r);
+    __drawn.push(Boolean(T.relay));
+    const closes = Array.from({ length: 200 }, (_, i) => ({ id: `c${i}`, title: `Made-up item ${i}`, at: 1700000000, why: 'a made-up reason', state: 'done' }));
+    return new Promise((ok) => { setTimeout(() => ok({ closes, signals: [], days: 30, on: true }), 100); });
+  }; }"""
+
+
 def test_an_open_settings_page_is_drawn_again_after_a_move_between_connections(browser, relay_bot):
     """A Settings page left open on the away-from-home connection reads again
-    and draws for the owner's network when the app moves back."""
+    and draws for the owner's network when the app moves back: its rows and
+    note are the new connection's, and the page stays where it was scrolled."""
     from playwright.sync_api import expect
     contexts = []
     try:
@@ -402,16 +436,25 @@ def test_an_open_settings_page_is_drawn_again_after_a_move_between_connections(b
         ctx = page.context
         page.evaluate("() => { tryDirect.steps = [3600000]; PATH.tries = 0; watchDirect(); }")  # no try of its own
         wait_for(lambda: page.evaluate("[T.relay, PATH.ui]"), equals=[True, True])
-        page.evaluate("() => { window.__drawn = []; const real = call;"
-                      " call = (m, p, ...r) => { if (p === '/settings/closed') __drawn.push(Boolean(T.relay)); return real(m, p, ...r); }; }")
+        page.evaluate(SLOW_CLOSED)
         page.click("#open-settings")
         page.evaluate("settingsPage('closed')")
         wait_for(lambda: page.evaluate("__drawn"), equals=[True])
+        expect(page.locator("#cl-list li")).to_have_count(200)
+        expect(page.locator("#cl-note")).to_contain_text("open ")  # the away-from-home note
+        expect(page.locator("#cl-list li button")).to_have_count(0)  # no Not done away from home
+        page.evaluate("$('settings').scrollTop = 900")
+        wait_for(lambda: page.evaluate("$('settings').scrollTop") > 0)
+        before = page.evaluate("$('settings').scrollTop")
         ctx.unroute(API)
         page.evaluate("window.dispatchEvent(new Event('online'))")
         wait_for(lambda: page.evaluate("T.relay") is False, 15)
         wait_for(lambda: page.evaluate("__drawn"), equals=[True, False])
         expect(page.locator("#closed-settings")).to_be_visible()
+        expect(page.locator("#cl-note")).to_have_text("")  # the owner's network: nothing to say
+        expect(page.locator("#cl-list li").first).to_be_visible()
+        expect(page.locator("#cl-list li")).to_have_count(200)
+        wait_for(lambda: page.evaluate("$('settings').scrollTop"), equals=before)
         assert not errors, errors
     finally:
         for c in contexts:

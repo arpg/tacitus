@@ -4621,7 +4621,8 @@ function followPath(me) {
 function settingsAgain() {
   const page = $('settings').dataset.page, top = $('settings').scrollTop;
   if (!page || page === 'menu') return;
-  settingsPage(page).then(() => { $('settings').scrollTop = top; }, () => {});
+  // The rows are drawn when the read is in: the scroll goes back then, and only on the page still open.
+  settingsPage(page, true).then(() => { if ($('settings').dataset.page === page) $('settings').scrollTop = top; }, () => {});
 }
 
 // The path in words, when it is the relay on the bot's own origin, with the way to the other one. `failed`: a try of
@@ -5100,13 +5101,15 @@ function openSettings(page = 'menu') {
   settingsPage(page);
 }
 
-async function settingsPage(page) {
+// Resolves once the page's rows are read and drawn. `again`: the page is drawn again where it is (the scroll and the
+// focus stay); the caller puts the scroll back after the rows are in.
+async function settingsPage(page, again = false) {
   const from = $('settings').dataset.page;
   for (const [name, [id]] of Object.entries(PAGES)) $(id).hidden = name !== page;
   $('settings-title').textContent = PAGES[page][1];
   $('settings-back').hidden = page === 'menu';
   $('settings').dataset.page = page;
-  $('settings').scrollTop = 0;
+  if (!again) $('settings').scrollTop = 0;
   if (page === 'menu') {
     connLine();
     for (const k of ['debug', 'quick']) if (!$(`${k}-row`).hidden) call('GET', `/settings/${k}`).then((d) => { $(k).checked = d.on === true; }, () => {});
@@ -5114,29 +5117,31 @@ async function settingsPage(page) {
     if (from && from !== 'menu') $(`go-${from}`).focus(); // back where Back came from
     return;
   }
-  $('settings-back').focus();
+  if (!again) $('settings-back').focus();
   if (page === 'notify') {
     $('notify-note').textContent = '';
     notifyState();
     listSubs();
     if (!$('notify-kinds').hidden) {
-      call('GET', '/settings/notify').then(renderNotify,
+      await call('GET', '/settings/notify').then(renderNotify,
         (e) => { $('notify-note').textContent = `Could not read the settings: ${e.message}`; });
     }
     return;
   }
   if (page === 'home') {
     $('home-note').textContent = '';
-    call('GET', '/settings/home').then(renderHomeSettings, (e) => { $('home-note').textContent = `Could not read the settings: ${e.message}`; });
-    call('GET', '/settings/sky').then(renderSky, () => { $('sky-rows').hidden = true; }); // a bot without the sky has no page
+    const reads = [
+      call('GET', '/settings/home').then(renderHomeSettings, (e) => { $('home-note').textContent = `Could not read the settings: ${e.message}`; }),
+      call('GET', '/settings/sky').then(renderSky, () => { $('sky-rows').hidden = true; })]; // a bot without the sky has no page
     $('tidy-rows').hidden = true;
-    if (((S.me && S.me.settings) || []).includes('tidy')) call('GET', '/settings/tidy').then(renderTidy, () => {}); // the owner's own copy
+    if (((S.me && S.me.settings) || []).includes('tidy')) reads.push(call('GET', '/settings/tidy').then(renderTidy, () => {})); // the owner's own copy
+    await Promise.all(reads);
     return;
   }
   if (page === 'week') { // This week: the measured facts Today no longer says, each a line; only reads
     $('week-note').textContent = '';
     $('week-rows').replaceChildren();
-    call('GET', '/settings/week').then((d) => {
+    await call('GET', '/settings/week').then((d) => {
       const all = [...(d.lines || []), ...(d.patterns || [])];
       $('week-rows').replaceChildren(...all.map((t) => h('li', {}, t)));
       if (!all.length) $('week-note').textContent = 'Nothing to report yet this week.';
@@ -5146,12 +5151,12 @@ async function settingsPage(page) {
   if (page === 'closed') {
     $('cl-note').textContent = '';
     $('cl-list').replaceChildren(); $('cl-kinds').replaceChildren();
-    call('GET', '/settings/closed').then(renderClosed, (e) => { $('cl-note').textContent = `Could not read the list: ${e.message}`; });
+    await call('GET', '/settings/closed').then(renderClosed, (e) => { $('cl-note').textContent = `Could not read the list: ${e.message}`; });
     return;
   }
   if (page === 'transcripts') {
     $('tr-note').textContent = '';
-    call('GET', '/settings/transcripts').then(renderTranscripts, (e) => { $('tr-note').textContent = `Could not read the settings: ${e.message}`; });
+    await call('GET', '/settings/transcripts').then(renderTranscripts, (e) => { $('tr-note').textContent = `Could not read the settings: ${e.message}`; });
     return;
   }
   $('settings-note').textContent = $('simple-note').textContent = '';
@@ -6355,7 +6360,8 @@ async function init() {
   $('status-direct').addEventListener('click', async () => {
     if (PATH.status === 401) { $('status').close(); signInDirect(); return; }
     await tryDirect(true);
-    $('status-direct-note').textContent = awayHere() ? pathWhy() : '';
+    drawStatus();
+    $('status-direct-note').textContent = awayHere() && PATH.status !== 401 ? pathWhy() : '';
   });
   $('settings-direct').addEventListener('click', () => { $('settings').close(); if (PATH.status === 401) signInDirect(); else tryDirect(true); });
   $('pair-later').addEventListener('click', signInLater);
