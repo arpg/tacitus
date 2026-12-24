@@ -471,7 +471,8 @@ def check_codex_confined():
     else:
         fail(name, detail,
              "put Claude back (python3 preprocessor/model_routing.py set-hosted claude), then update "
-             "macOS and Codex and run: bash deploy/enable-codex.sh")
+             "macOS and Codex and run: bash deploy/enable-codex.sh (it takes a Codex that still does not "
+             "pass off ea-bot's account, and this row goes)")
 
 
 def check_users_and_dirs(ea_dir: Path):

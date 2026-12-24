@@ -439,7 +439,7 @@ def read_limits(timeout: int = 30, runner=None) -> dict:
     "resets_at"}, "secondary": {...}, "read_at"} or {"error"}."""
     if runner is not None:
         return runner()
-    cmd = _bot_env() + ["codex", "app-server"]
+    cmd = _bot_env() + [codex_cli.resident_program(), "app-server"]
     try:
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, text=True, cwd=str(BOT_HOME))

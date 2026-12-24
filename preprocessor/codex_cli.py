@@ -46,6 +46,17 @@ def binary() -> str | None:
     return shutil.which(CODEX_BIN)
 
 
+def resident_program() -> str:
+    """The codex a run behind a prefix (as the resident) starts: `codex` on
+    the PATH the prefix sets. On a Mac that PATH also holds Homebrew's
+    folders, where the owner's Codex can be, so there it is the resident's
+    own copy by its path: the one deploy/enable-codex.sh checked."""
+    if sys.platform != "darwin" or CODEX_BIN != "codex":
+        return CODEX_BIN
+    import owner_trust
+    return str(owner_trust.resident_home() / ".local" / "bin" / "codex")
+
+
 def version() -> str:
     b = binary()
     if not b:
@@ -320,8 +331,8 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
     events as codex wrote them, for the work record (item_work).
 
     `prefix` goes before the command (`sudo -u ea-bot env ...` runs codex
-    as the resident; the binary is then the resident's, found on the PATH
-    the prefix sets, so the owner's `binary()` check is skipped);
+    as the resident; the binary is then the resident's
+    (resident_program), so the owner's `binary()` check is skipped);
     `last_message_dir` is where the `-o` file goes, a directory that user
     can write (the owner's temp dir is not). `on_event`, when given, gets
     each JSONL event as it arrives (the turn's progress line reads the
@@ -351,7 +362,7 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
                     last_message_file=last, ephemeral=ephemeral, resume=resume,
                     tmp_dir=tmp_dir, disable=disable, codex_bin=codex_bin, search=search)
         if prefix:
-            cmd = prefix + [CODEX_BIN] + cmd[1:]
+            cmd = prefix + [resident_program()] + cmd[1:]
         start = time.time()
         try:
             # cwd is the thread's root: a resumed thread takes it from the

@@ -1123,8 +1123,8 @@ steps for the terminal. On Codex, you type
 setup runs on the page). This copies your Codex into ea-bot's space,
 signs ea-bot in with a link and a code for any browser, and ends with a
 probe. On a Mac it first shows that Codex's own sandbox keeps a command in
-its folder and off the network, and stops before the sign-in when it does
-not ([docs/codex-harness.md](codex-harness.md), "On a Mac"). Setup then runs
+its folder and off the network. When it does not, the step installs
+nothing and stops before the sign-in ([docs/codex-harness.md](codex-harness.md), "On a Mac"). Setup then runs
 `python3 preprocessor/model_routing.py set-hosted codex`. On Claude it
 runs `set-hosted claude`.
 

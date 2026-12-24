@@ -20,20 +20,27 @@ import host_tools  # noqa: E402
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "deploy" / "enable-codex.sh"
 CODEX = """#!/bin/sh
+# sandbox: {word}
 echo "codex $* from=$0" >> "{log}"
 case "$1 $2" in
     "--version ") echo "codex-cli 0.0.0-test" ;;
     "login status") {status} ;;
 esac
 """
-# The assistant's python3: it logs the script it was handed; the check's
-# answer is the test's.
+# The assistant's python3: it logs the script it was handed; the check
+# passes for a Codex whose own text says that its sandbox holds.
 PYTHON = """#!/bin/sh
 echo "python3 $(basename "$1") $2" >> "{log}"
 case "$1" in
-    *codex_confined.py) echo '{{"ok": {ok}, "detail": "made up"}}'; exit {rc} ;;
+    *codex_confined.py)
+        f="$EA_CODEX_BIN"
+        [ "$f" != "$HOME/.local/bin/codex" ] || f="$HOME/.local/codex-vendor/bin/codex"
+        if grep -q "sandbox: holds" "$f"; then echo '{{"ok": true, "detail": "made up"}}'; exit 0; fi
+        echo '{{"ok": false, "detail": "made up"}}'; exit 1 ;;
 esac
 """
+# Where the step looks for Homebrew; the tests' copy of it looks in tmp_path.
+BREW = "/opt/homebrew /usr/local"
 
 
 def _exe(path: Path, body: str) -> Path:
@@ -43,9 +50,14 @@ def _exe(path: Path, body: str) -> Path:
     return path
 
 
-def _package(root: Path, log: Path, status: str) -> Path:
+def _program(root: Path, log: Path, status: str, ok: bool = True) -> Path:
+    return _exe(root / "bin" / "codex",
+                CODEX.format(log=log, status=status, word="holds" if ok else "open"))
+
+
+def _package(root: Path, log: Path, status: str, ok: bool = True) -> Path:
     """Codex's package as each installer lays it down."""
-    _exe(root / "bin" / "codex", CODEX.format(log=log, status=status))
+    _program(root, log, status, ok)
     _exe(root / "bin" / "codex-code-mode-host", "#!/bin/sh\n")
     (root / "codex-package.json").write_text("{}\n")
     _exe(root / "codex-path" / "rg", "#!/bin/sh\n")
@@ -54,28 +66,31 @@ def _package(root: Path, log: Path, status: str) -> Path:
     return root
 
 
-def _install(kind: str, tmp_path: Path, log: Path, status: str) -> tuple[Path, Path]:
+def _install(kind: str, tmp_path: Path, log: Path, status: str, ok: bool) -> tuple[Path, Path]:
     """(the folder on the owner's PATH, the package behind it)."""
     if kind == "npm":
         pkg = tmp_path / "npm" / "lib" / "node_modules" / "@openai" / "codex"
         src = _package(pkg / "node_modules" / "@openai" / "codex-darwin-arm64" / "vendor"
-                       / "aarch64-apple-darwin", log, status)
+                       / "aarch64-apple-darwin", log, status, ok)
         first = _exe(pkg / "bin" / "codex.js", "// launcher\n")
         on_path = tmp_path / "npm" / "bin"
         to = "../lib/node_modules/@openai/codex/bin/codex.js"
     elif kind == "homebrew":
-        src = _package(tmp_path / "brew" / "Caskroom" / "codex" / "0.0.0", log, status)
+        src = _package(tmp_path / "brew" / "Caskroom" / "codex" / "0.0.0", log, status, ok)
         first, on_path = src / "bin" / "codex", tmp_path / "brew" / "bin"
         to = "../Caskroom/codex/0.0.0/bin/codex"
     else:
         src = _package(tmp_path / "home" / ".codex" / "packages" / "standalone" / "releases"
-                       / "0.0.0-aarch64-apple-darwin", log, status)
+                       / "0.0.0-aarch64-apple-darwin", log, status, ok)
         first, on_path = src / "bin" / "codex", tmp_path / "home" / ".local" / "bin"
         to = str(first)
     on_path.mkdir(parents=True, exist_ok=True)
     (on_path / "codex").symlink_to(to)
     assert (on_path / "codex").resolve() == first.resolve()
     return on_path, src
+
+
+SIGNED_IN = 'echo "Logged in"'
 
 
 def _mac(tmp_path, kind="npm", ok=True, python="3.12", signed_in=False, model='model = "m-test"\n'):
@@ -87,25 +102,29 @@ def _mac(tmp_path, kind="npm", ok=True, python="3.12", signed_in=False, model='m
         p = bot / "ea-system" / "preprocessor" / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("")
-    on_path, src = _install(kind, tmp_path, log, 'echo "Logged in"' if signed_in else "exit 1")
+    on_path, src = _install(kind, tmp_path, log, SIGNED_IN if signed_in else "exit 1", ok)
     _exe(fake / "uname", "#!/bin/sh\necho Darwin\n")
     _exe(fake / "dscl", f'#!/bin/sh\necho "NFSHomeDirectory: {bot}"\n')
     _exe(fake / "sudo", '#!/bin/sh\n[ "$1 $2" = "-u ea-bot" ] || { echo "sudo $*" >&2; exit 9; }\n'
                         'shift 2\nexec "$@"\n')
     if python:
         _exe(brew / "opt" / f"python@{python}" / "libexec" / "bin" / "python3",
-             PYTHON.format(log=log, ok="true" if ok else "false", rc=0 if ok else 1))
+             PYTHON.format(log=log))
+    text = SCRIPT.read_text()
+    assert text.count(BREW) == 1
+    (tmp_path / "deploy").mkdir()
+    (tmp_path / "deploy" / SCRIPT.name).write_text(text.replace(BREW, str(brew)))
     (tmp_path / "home" / ".codex").mkdir(parents=True, exist_ok=True)
     (tmp_path / "home" / ".codex" / "config.toml").write_text(model)
     # Made up, and never to be read: the owner's own login.
     (tmp_path / "home" / ".codex" / "auth.json").write_text("MADE-UP-LOGIN\n")
-    env = {"HOME": str(tmp_path / "home"), "EA_BREW_PREFIXES": str(brew),
+    env = {"HOME": str(tmp_path / "home"), "STEP": str(tmp_path / "deploy" / SCRIPT.name),
            "PATH": host_tools.stub_path(fake, on_path, base="/usr/bin:/bin")}
     return bot, src, log, env
 
 
 def _run(env, *args):
-    return subprocess.run(["/bin/bash", str(SCRIPT), *args], capture_output=True, text=True,
+    return subprocess.run(["/bin/bash", env["STEP"], *args], capture_output=True, text=True,
                           env=env, timeout=60)
 
 
@@ -144,7 +163,7 @@ def test_codex_starts_from_its_package_never_through_a_link(tmp_path):
     assert _run(env).returncode == 0
     first = bot / ".local" / "bin" / "codex"
     assert first.is_file() and not first.is_symlink()
-    assert f"codex --version from={bot}/.local/codex-vendor/bin/codex" in log.read_text()
+    assert f"codex login status from={bot}/.local/codex-vendor/bin/codex" in log.read_text()
 
 
 def test_a_second_run_replaces_the_programs_and_keeps_the_sign_in(tmp_path):
@@ -154,25 +173,75 @@ def test_a_second_run_replaces_the_programs_and_keeps_the_sign_in(tmp_path):
     assert _run(env).returncode == 0
     vendor = bot / ".local" / "codex-vendor"
     prog = vendor / "bin" / "codex"
+    prog.write_text(prog.read_text() + "# an older one\n")
     (vendor / "codex-resources" / "of-an-older-codex").write_text("x")
     with prog.open() as held:   # the old file stays, so its number is not given out again
         old = os.fstat(held.fileno()).st_ino
         r = _run(env)
         assert r.returncode == 0, r.stdout + r.stderr
         assert prog.stat().st_ino != old
-    assert not list(bot.rglob("*.new"))
+    assert "an older one" not in prog.read_text()
+    assert not list(bot.rglob("*.new")) and not list(bot.rglob("*.old"))
     assert sorted(p.name for p in vendor.iterdir()) == ["bin", "codex-package.json", "codex-path", "codex-resources"]
     assert [p.name for p in (vendor / "codex-resources").iterdir()] == ["notes"]
     assert "already logged in" in r.stdout and "device-auth" not in log.read_text()
 
 
 def test_a_mac_where_the_sandbox_is_not_shown_to_hold_gets_no_sign_in(tmp_path):
-    _bot, _src, log, env = _mac(tmp_path, ok=False)
+    bot, _src, log, env = _mac(tmp_path, ok=False)
     r = _run(env)
     assert r.returncode == 1
     assert '"detail": "made up"' in r.stdout
     assert "stopped before the sign-in" in r.stderr and "Claude can" in r.stderr
     assert "login" not in log.read_text() and "probe" not in log.read_text()
+    assert _codex_files(bot) == [], "the doctor asks about a Codex that is there"
+
+
+def _codex_files(bot: Path) -> list[str]:
+    return sorted(str(p.relative_to(bot)) for d in (".local/bin", ".local") for p in (bot / d).glob("codex*"))
+
+
+def test_an_update_that_does_not_hold_never_replaces_the_codex_that_does(tmp_path):
+    bot, src, log, env = _mac(tmp_path, signed_in=True)
+    assert _run(env).returncode == 0
+    before = (bot / ".local" / "codex-vendor" / "bin" / "codex").read_bytes()
+    _program(src, log, SIGNED_IN, ok=False)
+    log.write_text("")
+    r = _run(env)
+    assert r.returncode == 1 and "stopped before the sign-in" in r.stderr and "it stays" in r.stderr
+    assert (bot / ".local" / "codex-vendor" / "bin" / "codex").read_bytes() == before
+    assert _codex_files(bot) == [".local/bin/codex", ".local/codex-vendor"]
+    assert "login" not in log.read_text() and "probe" not in log.read_text()
+
+
+def test_a_codex_already_there_that_does_not_hold_is_removed(tmp_path):
+    """The sign-in stays, so nothing but the program keeps a turn from it."""
+    bot, src, log, env = _mac(tmp_path, signed_in=True)
+    assert _run(env).returncode == 0
+    login = bot / ".codex" / "auth.json"
+    login.write_text("made up")
+    _program(src, log, SIGNED_IN, ok=False)
+    _program(bot / ".local" / "codex-vendor", log, SIGNED_IN, ok=False)
+    r = _run(env)
+    assert r.returncode == 1 and "is removed" in r.stderr and "set-hosted claude" in r.stderr
+    assert _codex_files(bot) == [] and login.exists()
+
+
+def test_an_older_copy_of_the_code_is_named_as_the_cause(tmp_path):
+    bot, _src, log, env = _mac(tmp_path)
+    (bot / "ea-system" / "preprocessor" / "codex_confined.py").unlink()
+    r = _run(env)
+    assert r.returncode == 1 and "scripts/deploy.sh" in r.stderr
+    assert "cannot do the work" not in r.stderr
+    assert not (bot / ".local").exists() and log.read_text() == ""
+
+
+def test_the_step_and_the_turns_look_for_homebrew_in_the_same_places():
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    import codex_harness
+    text = SCRIPT.read_text()
+    assert f"for p in {' '.join(codex_harness.BREW_PREFIXES)}; do" in text
+    assert f"for v in {' '.join(codex_harness.BREW_PYTHONS)}; do" in text
 
 
 def test_with_no_homebrew_python_the_step_changes_nothing(tmp_path):

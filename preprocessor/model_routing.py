@@ -999,7 +999,10 @@ def hosted_ready(home: Path | None = None) -> dict[str, bool]:
         if home is None or not prog:
             out[key] = True
             continue
-        found = [_there((Path(d) if d.startswith("/") else home / d) / prog) for d in RESIDENT_PATH]
+        # On a Mac a Codex turn runs the resident's own copy and no other
+        # (codex_cli.resident_program).
+        dirs = (".local/bin",) if prog == "codex" and sys.platform == "darwin" else RESIDENT_PATH
+        found = [_there((Path(d) if d.startswith("/") else home / d) / prog) for d in dirs]
         has = True if True in found else (None if None in found else False)
         out[key] = (has is not False and (not login or _there(home / login) is not False)
                     and _sandbox_shown_closed(m["harness"]) is not False)

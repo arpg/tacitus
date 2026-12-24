@@ -22,8 +22,10 @@
 # On a Mac it checks one more thing between 2 and 3: a command in Codex's
 # own sandbox, run as ea-bot, writes only in its working folder and has no
 # network (preprocessor/codex_confined.py). There Codex's sandbox is the
-# only one around the work, so when that cannot be shown the script stops
-# before the sign-in.
+# only one around the work, so the new copy waits in a folder of its own
+# until that is shown. When it is not, the script removes the new copy and
+# stops before the sign-in; a Codex that ea-bot had before stays only when
+# it passes the same check.
 #
 # The ghost runs as ea-bot because Codex's sandbox confines writes, not
 # reads: a model shell started as the owner could read the owner's
@@ -31,8 +33,6 @@
 #
 #   EA_CODEX_SRC   the directory holding bin/codex (default: resolved from
 #                  the owner's `codex` on PATH)
-#   EA_BREW_PREFIXES  where Homebrew is on a Mac (default: /opt/homebrew
-#                  /usr/local); its Python runs the check and the probe
 #   EA_CODEX_MODEL the model to write into ea-bot's config (default: the
 #                  owner's config.toml model, else gpt-5.6-sol)
 set -euo pipefail
@@ -112,11 +112,11 @@ echo "[codex] source: $EA_CODEX_SRC"
 BOT_PATH="$EA_BOT_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 if [ "$ON_MAC" = 1 ]; then
     # Apple's /usr/bin/python3 is 3.9, too old for the check and the probe:
-    # the Homebrew one ea-bot can run comes first, as in the harness
-    # (codex_harness.resident_path).
+    # the Homebrew one ea-bot can run comes first, looked for in the same
+    # two places as a turn's (codex_harness.resident_path).
     BOT_PY=""
     for v in 3.13 3.12 3.14 3.11 3.10; do
-        for p in ${EA_BREW_PREFIXES:-/opt/homebrew /usr/local}; do
+        for p in /opt/homebrew /usr/local; do
             if [ -z "$BOT_PY" ] && [ -x "$p/opt/python@$v/libexec/bin/python3" ]; then
                 BOT_PY="$p/opt/python@$v/libexec/bin"
             fi
@@ -132,40 +132,67 @@ if [ "$ON_MAC" = 1 ]; then
 fi
 as_bot() { sudo -u ea-bot env HOME="$EA_BOT_HOME" PATH="$BOT_PATH" "$@"; }
 
-# On a Mac: Codex's package as it was, under codex-vendor, and in
-# .local/bin a small script that starts it. A Mac program sees the path it
-# was started by, so through a link Codex looks for its other programs in
-# .local/bin and can run no command. A new file takes the old one's place:
-# macOS kills a signed program whose file was written over.
-bot_file() {  # bot_file <path> <mode>, the content on stdin
-    as_bot sh -c 'cat > "$1.new" && chmod "$2" "$1.new" && mv -f "$1.new" "$1"' sh "$1" "$2"
-}
+# On a Mac: Codex's package as it was, in a folder beside the one in use
+# (VENDOR_NEW). It takes that one's place only after the check (use_new_copy),
+# so a Codex that does not hold a command never replaces one that does.
+VENDOR="$EA_BOT_HOME/.local/codex-vendor"
+VENDOR_NEW="$VENDOR.new"
+LAUNCHER="$EA_BOT_HOME/.local/bin/codex"
 copy_on_mac() {
-    local vendor="$EA_BOT_HOME/.local/codex-vendor" f d
-    as_bot mkdir -p "$EA_BOT_HOME/.local/bin" "$vendor/bin"
+    local f d
+    as_bot rm -rf "$VENDOR_NEW"
+    as_bot mkdir -p "$EA_BOT_HOME/.local/bin" "$VENDOR_NEW/bin"
     for f in codex codex-code-mode-host; do
-        [ ! -f "$BIN_DIR/$f" ] || bot_file "$vendor/bin/$f" 755 < "$BIN_DIR/$f"
+        [ -f "$BIN_DIR/$f" ] || continue
+        as_bot sh -c 'cat > "$1" && chmod 755 "$1"' sh "$VENDOR_NEW/bin/$f" < "$BIN_DIR/$f"
     done
     f=codex-package.json
-    [ ! -f "$EA_CODEX_SRC/$f" ] || bot_file "$vendor/$f" 644 < "$EA_CODEX_SRC/$f"
+    [ ! -f "$EA_CODEX_SRC/$f" ] || as_bot sh -c 'cat > "$1"' sh "$VENDOR_NEW/$f" < "$EA_CODEX_SRC/$f"
     for d in codex-resources codex-path; do
         [ -d "$EA_CODEX_SRC/$d" ] || continue
-        # Into a new folder, then in place of the old one: new files here too.
-        as_bot rm -rf "$vendor/new"
-        as_bot mkdir "$vendor/new"
-        tar -C "$EA_CODEX_SRC" -cf - "$d" | as_bot tar -C "$vendor/new" -xf -
-        as_bot rm -rf "${vendor:?}/$d"
-        as_bot mv "$vendor/new/$d" "$vendor/$d"
-        as_bot rmdir "$vendor/new"
+        tar -C "$EA_CODEX_SRC" -cf - "$d" | as_bot tar -C "$VENDOR_NEW" -xf -
     done
-    printf '#!/bin/sh\nexec "%s" "$@"\n' "$vendor/bin/codex" | bot_file "$EA_BOT_HOME/.local/bin/codex" 755
     # A turn's last message goes here (codex_cli.run, last_message_dir).
     as_bot mkdir -p "$EA_BOT_HOME/.local/state/ea-lanes"
 }
+# The checked copy in place of the old one, and in .local/bin a small script
+# that starts it. A Mac program sees the path it was started by, so through
+# a link Codex looks for its other programs in .local/bin and can run no
+# command. The files are new ones, never the old ones written over: macOS
+# kills a signed program whose file was written over.
+use_new_copy() {
+    as_bot rm -rf "$VENDOR.old"
+    ! as_bot test -e "$VENDOR" || as_bot mv "$VENDOR" "$VENDOR.old"
+    as_bot mv "$VENDOR_NEW" "$VENDOR"
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$VENDOR/bin/codex" \
+        | as_bot sh -c 'cat > "$1.new" && chmod 755 "$1.new" && mv -f "$1.new" "$1"' sh "$LAUNCHER"
+    as_bot rm -rf "$VENDOR.old"
+}
+# holds <program>: a command in that Codex's own sandbox stays in its folder
+# and off the network, shown as ea-bot; prints the reason either way.
+holds() {
+    as_bot sh -c 'cd "$1" && EA_CODEX_BIN="$2" exec python3 "$3" check' \
+        sh "$EA_BOT_HOME" "$1" "$BOT_TREE/preprocessor/codex_confined.py"
+}
+
+# The resident's own copy of the code: ea-bot cannot read the owner's
+# checkout, and the lanes run from its copy anyway.
+BOT_TREE="$EA_BOT_HOME/ea-system"
+if [ "$ON_MAC" = 1 ]; then
+    as_bot test -r "$BOT_TREE/preprocessor/codex_cli.py" || BOT_TREE="/opt/ea-system"
+    if ! as_bot test -r "$BOT_TREE/preprocessor/codex_confined.py"; then
+        echo "[codex] ea-bot's copy of the code is older than this step: it has no check of Codex's sandbox." >&2
+        echo "        Run: bash scripts/deploy.sh --to $EA_BOT_HOME/ea-system   Then run this again. Nothing was changed." >&2
+        exit 1
+    fi
+else
+    [ -r "$BOT_TREE/preprocessor/codex_cli.py" ] || BOT_TREE="/opt/ea-system"
+fi
 
 echo "[codex] 1/4 binary -> $EA_BOT_HOME/.local/codex-vendor"
 if [ "$ON_MAC" = 1 ]; then
     copy_on_mac
+    as_bot "$VENDOR_NEW/bin/codex" --version
 else
     as_bot mkdir -p "$EA_BOT_HOME/.local/bin" "$EA_BOT_HOME/.local/codex-vendor"
     for f in "$BIN_DIR"/codex "$BIN_DIR"/codex-code-mode-host; do
@@ -177,8 +204,8 @@ else
         tar -C "$EA_CODEX_SRC" -cf - "$d" | as_bot tar -C "$EA_BOT_HOME/.local/codex-vendor" -xf -
     done
     as_bot ln -sfn "$EA_BOT_HOME/.local/codex-vendor/codex" "$EA_BOT_HOME/.local/bin/codex"
+    as_bot codex --version
 fi
-as_bot codex --version
 
 MODEL="${EA_CODEX_MODEL:-$(grep -E '^model[[:space:]]*=' "$HOME/.codex/config.toml" 2>/dev/null | head -1 | sed -E 's/^[^"]*"([^"]+)".*/\1/' || true)}"
 MODEL="${MODEL:-gpt-5.6-sol}"
@@ -198,16 +225,26 @@ trust_level = "trusted"
 CFG
 as_bot chmod 600 "$EA_BOT_HOME/.codex/config.toml"
 
-# From the resident's own copy of the code: ea-bot cannot read the
-# owner's checkout, and the lanes run from its copy anyway.
-BOT_TREE="$EA_BOT_HOME/ea-system"
-[ -r "$BOT_TREE/preprocessor/codex_cli.py" ] || BOT_TREE="/opt/ea-system"
 if [ "$ON_MAC" = 1 ]; then
     echo "[codex] check: does Codex's own sandbox hold a command on this Mac"
-    if ! as_bot sh -c "cd '$EA_BOT_HOME' && python3 '$BOT_TREE/preprocessor/codex_confined.py' check"; then
-        echo "[codex] stopped before the sign-in: on this Mac it is not shown that Codex keeps a command" >&2
-        echo "        inside its own folder and off the network (the line above says what failed)." >&2
-        echo "        Codex cannot do the work here. Claude can. Update macOS and Codex, then run this again." >&2
+    if holds "$VENDOR_NEW/bin/codex"; then
+        use_new_copy
+    else
+        as_bot rm -rf "$VENDOR_NEW"
+        echo "[codex] stopped before the sign-in: on this Mac it is not shown that this Codex keeps a command" >&2
+        echo "        inside its own folder and off the network (the line above says what failed). It is not installed." >&2
+        if as_bot test -e "$LAUNCHER"; then
+            echo "[codex] check: the Codex ea-bot has already"
+            if holds "$LAUNCHER"; then
+                echo "        The Codex ea-bot had before passes the same check, and it stays." >&2
+                exit 1
+            fi
+            # A turn would go on with it, so it goes.
+            as_bot rm -rf "$LAUNCHER" "$VENDOR"
+            echo "        The Codex ea-bot had before does not pass it either, and it is removed." >&2
+        fi
+        echo "        Codex cannot do the work here. Claude can: python3 preprocessor/model_routing.py set-hosted claude" >&2
+        echo "        To try Codex again, update macOS and Codex, then run this again." >&2
         exit 1
     fi
 fi

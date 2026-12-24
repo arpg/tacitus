@@ -334,10 +334,16 @@ do: write beside its folder, in ea-bot's home, in its Codex settings, in
 the Mac over TCP, UDP and a socket file; reach the internet and look up a
 name. The same command runs once outside the sandbox, so an attempt that
 fails there too counts as no proof. `deploy/enable-codex.sh` runs it
-before the sign-in and stops when it does not pass. The doctor runs it
-each time (`codex: sandbox`), and a FAIL there means: put Claude back
-(`python3 preprocessor/model_routing.py set-hosted claude`), then update
-macOS and Codex and run the step again. CI runs it against a real Codex on
+on the new copy, in a folder of its own (`~ea-bot/.local/codex-vendor.new`),
+before that copy takes the place of the one in use. When it does not pass,
+the step removes the new copy, stops before the sign-in and runs the check
+on the Codex ea-bot had before, if any: one that passes stays, one that
+does not is removed too. ea-bot's sign-in is kept. While Codex is the pick
+and ea-bot has none, its turns fail, so put Claude back
+(`python3 preprocessor/model_routing.py set-hosted claude`). The doctor
+runs the check each time (`codex: sandbox`). A FAIL there means: put Claude
+back, then update macOS and Codex and run the step again, which clears the
+row either way. CI runs it against a real Codex on
 a Mac (`tests/test_codex_confined.py`, the `sandbox-live` job).
 
 What else differs on a Mac:
@@ -347,7 +353,9 @@ What else differs on a Mac:
   is a two-line script that starts it. A Mac program sees the path it was
   started by, so through a link Codex looks for its other programs in
   `.local/bin` and runs no command. The step finds your Codex from npm,
-  Homebrew or Codex's own installer.
+  Homebrew or Codex's own installer. A turn starts that script by its
+  path (`codex_cli.resident_program`), since ea-bot's PATH also holds
+  Homebrew's folders, where your own Codex can be.
 - **Python.** Apple's `/usr/bin/python3` is 3.9, too old for the tools, so
   the resident's PATH names Homebrew's Python before the system folders
   (`codex_harness.resident_path`), and the step refuses a Mac with no

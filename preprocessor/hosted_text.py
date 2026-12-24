@@ -150,16 +150,16 @@ def _ensure_text_cwd(runner=None) -> None:
 
 
 def owner_binary() -> str:
-    """The owner's codex: EA_CODEX_BIN or `codex` on PATH, else the one
-    Codex's own installer links in ~/.local/bin, else the newest one an nvm
-    install put under ~/.nvm (cron's PATH has neither); '' when there is
-    none."""
+    """The owner's codex: EA_CODEX_BIN or `codex` on PATH, else on a Mac the
+    one Codex's own installer links in ~/.local/bin, else the newest one an
+    nvm install put under ~/.nvm (cron's PATH has neither); '' when there
+    is none."""
     import codex_cli
     found = codex_cli.binary()
     if found:
         return found
     direct = Path.home() / ".local" / "bin" / "codex"
-    if os.access(direct, os.X_OK):
+    if sys.platform == "darwin" and os.access(direct, os.X_OK):
         return str(direct)
     paths = sorted(glob.glob(str(Path.home() / ".nvm" / "versions" / "node" / "*" / "bin" / "codex")))
     return paths[-1] if paths else ""

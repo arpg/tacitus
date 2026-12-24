@@ -25,7 +25,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_BOT_UID` | `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_BOT_USER` | `deploy/enable-deck-builder.sh`, `deploy/pin-auth-dir.sh`, `ea-chat-bot.py`, `preprocessor/chatbot/claude_run.py`, `preprocessor/chatbot/file_drop.py`, `preprocessor/chatbot/room_sessions.py`, and 5 more | `ea-bot` |
 | `EA_BRAND_FILE` | `install.sh`, `preprocessor/brand.py`, `scripts/install/product_name.py`, `scripts/install/setup_questions.py` |  |
-| `EA_BREW_PREFIXES` | `deploy/apply-host-macos.sh`, `deploy/enable-codex.sh` | `/opt/homebrew /usr/local` |
+| `EA_BREW_PREFIXES` | `deploy/apply-host-macos.sh` | `/opt/homebrew /usr/local` |
 | `EA_BRIEFING_MODEL` | `run-agent.sh`, `scripts/ea-doctor.py`, `scripts/owner-io.sh` | `${EA_MODEL:-claude-opus-5-5}` |
 | `EA_BROWSER_APPROVAL` | `preprocessor/browser_gate.py` |  |
 | `EA_BROWSER_DIRECT` | `preprocessor/browser_gate.py`, `preprocessor/mail_mediator.py`, `preprocessor/web_browser.py` |  |
@@ -42,7 +42,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_CLAUDE_PROJECT_DIR` | `preprocessor/session_index.py` |  |
 | `EA_CLAUDE_SESSIONS_DIR` | `preprocessor/session_registry.py` |  |
 | `EA_CLOSURE_CORPUS_REAL` | `preprocessor/closure_harness.py` |  |
-| `EA_CODEX_BIN` | `preprocessor/codex_cli.py`, `preprocessor/hosted_text.py` | `'codex'` |
+| `EA_CODEX_BIN` | `deploy/enable-codex.sh`, `preprocessor/codex_cli.py`, `preprocessor/hosted_text.py` | `'codex'` |
 | `EA_CODEX_CLI` | `scripts/ea-doctor.py` |  |
 | `EA_CODEX_MODEL` | `deploy/enable-codex.sh` |  |
 | `EA_CODEX_SRC` | `deploy/enable-codex.sh` |  |

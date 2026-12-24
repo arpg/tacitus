@@ -417,10 +417,21 @@ def test_codex_cli_runs_the_residents_codex_behind_the_prefix(tmp_path, monkeypa
     prefix = ["env", "HOME=/x"]
     res = codex_cli.run("hi", cwd=tmp_path, sandbox="workspace-write", add_dirs=[tmp_path / "q"],
                         prefix=prefix, last_message_dir=tmp_path)
-    assert seen["cmd"][:2] == prefix and seen["cmd"][2] == codex_cli.CODEX_BIN
+    assert seen["cmd"][:2] == prefix and seen["cmd"][2] == codex_cli.resident_program()
     assert "--add-dir" in seen["cmd"] and seen["cwd"] == str(tmp_path) and seen["input"] == "hi"
     assert res["output"] == "final answer" and res["usage"] == {"input_tokens": 3} and not res["harness_error"]
     assert Path(seen["cmd"][seen["cmd"].index("-o") + 1]).parent == tmp_path
+
+
+def test_on_a_mac_a_turn_starts_the_residents_own_codex_by_its_path(monkeypatch):
+    """The PATH there also holds Homebrew's folders, where the owner's
+    Codex can be: one no check has seen."""
+    monkeypatch.setenv("EA_BOT_HOME", "/Users/made-up")
+    monkeypatch.setattr(codex_cli, "CODEX_BIN", "codex")
+    monkeypatch.setattr(codex_cli.sys, "platform", "linux")
+    assert codex_cli.resident_program() == "codex"
+    monkeypatch.setattr(codex_cli.sys, "platform", "darwin")
+    assert codex_cli.resident_program() == "/Users/made-up/.local/bin/codex"
 
 
 # ── grades, verdicts, the gate ───────────────────────────────────────

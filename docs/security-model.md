@@ -706,8 +706,13 @@ no network, under the policy `deploy/enable-codex.sh` writes
 (`network_access = false`). On a Mac, Codex's own sandbox is the only one
 around a turn, since macOS sandboxes do not nest. `codex_confined.py` runs
 one command in it as ea-bot and shows that the command writes only in its
-folder and has no network. `deploy/enable-codex.sh` stops before the
-sign-in when that is not shown, and the doctor FAILs. The `agy` CLI states nothing. An Antigravity
+folder and has no network. `deploy/enable-codex.sh` runs it on the
+new copy before that copy replaces the one in use. When it does not pass,
+the step removes the new copy and stops before the sign-in. A Codex that
+ea-bot had before then stays only when it passes the same check. A turn on
+a Mac starts ea-bot's own copy by its path, so no other Codex on the
+machine runs one (`codex_cli.resident_program`). The doctor repeats the
+check and FAILs. The `agy` CLI states nothing. An Antigravity
 turn starts only on a network probe that passed
 (`antigravity_turn.net_probe`). The probe runs one command in the `agy`
 sandbox, in the live turns' mode and policy. That command must reach no
