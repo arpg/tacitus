@@ -35,7 +35,8 @@ compose.override.yaml
 tests/fixtures/closure_corpus.real.json
 *.real.json
 
-# The macOS helper's build output (deploy/macos/tacitus-native/build.sh)
+# The macOS helper's build output, when built inside the repository
+# (deploy/macos/tacitus-native/app/build-app.sh <out-dir>)
 deploy/macos/tacitus-native/build/
 
 # A release's own Python packages and their record, which the updater

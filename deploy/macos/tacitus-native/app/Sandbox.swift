@@ -104,8 +104,8 @@ func sbplQuote(_ text: String) -> String {
 /// earlier one, so each denial follows the grant it narrows.
 ///
 /// It reads the owner's other files as before: EventKit, Contacts and
-/// osascript read more places than a list could hold. What it reads can
-/// leave only as an answer in the queue.
+/// osascript read more places than a list could hold. The ways out it leaves
+/// are an answer in the queue and Mail, and no verb tells Mail to send.
 func helperProfile(home: String, writable: [String]) -> String {
     let folders = writable.map { "\n    (subpath \(sbplQuote($0)))" }.joined()
     let hidden = hiddenPaths.map { name -> String in
