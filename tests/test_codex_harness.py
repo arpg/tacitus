@@ -620,6 +620,22 @@ def test_the_bot_and_the_lane_runner_hand_turns_to_the_ghost():
     assert (REPO / "deploy" / "enable-codex.sh").exists()
 
 
+def test_the_residents_path_names_homebrews_python_first_on_a_mac(tmp_path, monkeypatch):
+    own = [f"{cg.BOT_TREE}/.venv/bin", f"{cg.BOT_HOME}/.local/bin"]
+    monkeypatch.setattr(cg.sys, "platform", "linux")
+    assert cg.resident_path() == own + ["/usr/local/bin", "/usr/bin", "/bin"]
+    assert f"PATH={':'.join(cg.resident_path())}" in cg._bot_env()
+    monkeypatch.setattr(cg.sys, "platform", "darwin")
+    monkeypatch.setattr(cg, "BREW_PREFIXES", (str(tmp_path),))
+    system = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+    assert cg.resident_path() == own + system
+    for v in ("3.12", "3.14", "3.15"):
+        d = tmp_path / "opt" / f"python@{v}" / "libexec" / "bin"
+        d.mkdir(parents=True)
+        (d / "python3").touch(mode=0o755)
+    assert cg.resident_path() == own + [str(tmp_path / "opt/python@3.12/libexec/bin")] + system
+
+
 def test_the_enable_script_finds_the_binary_behind_npms_launcher(tmp_path):
     """npm puts a JavaScript launcher on PATH and the static binary in the
     platform package beside it; the script copies the binary, never the

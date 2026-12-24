@@ -430,6 +430,46 @@ def check_codex_probe():
         warn(name, f"rc={p.returncode}: {out}", "codex is optional; the script's own output says what is missing")
 
 
+def check_codex_confined():
+    """On a Mac where ea-bot has Codex: a command in Codex's own sandbox
+    writes only in its folder and has no network
+    (preprocessor/codex_confined.py, run as ea-bot; no model call). Nothing
+    else confines a Codex turn there, so a check that does not pass FAILs.
+    No row on Linux, or where ea-bot has no Codex."""
+    if sys.platform != "darwin":
+        return
+    name = "codex: sandbox"
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    try:
+        home = _resident_home()
+        import codex_harness
+        bin_path = ":".join(codex_harness.resident_path())
+    except (KeyError, ImportError):
+        return
+    there = _as_ea_bot("test", "-x", str(home / ".local/bin/codex"))
+    if there is None:
+        warn(name, "not checked: sudo asks for a password", "sudo -v, then run the doctor again")
+        return
+    if there.returncode != 0:
+        return
+    script = home / "ea-system/preprocessor/codex_confined.py"
+    r = _as_ea_bot("env", f"HOME={home}", f"PATH={bin_path}", "python3", str(script), "check")
+    try:
+        said = json.loads(r.stdout)
+        held, detail = said["ok"] is True, str(said["detail"])
+    except (AttributeError, ValueError, KeyError, TypeError):
+        why = " ".join(r.stderr.split())[-160:] if r is not None else "it did not finish"
+        warn(name, f"the check gave no answer: {why}",
+             f"sudo -u ea-bot env HOME={home} PATH={bin_path} python3 {script} check")
+        return
+    if held:
+        ok(name, detail)
+    else:
+        fail(name, detail,
+             "put Claude back (python3 preprocessor/model_routing.py set-hosted claude), then update "
+             "macOS and Codex and run: bash deploy/enable-codex.sh")
+
+
 def check_users_and_dirs(ea_dir: Path):
     try:
         pw = pwd.getpwnam("ea-bot")
@@ -3257,6 +3297,7 @@ def main() -> int:
         check_pdf_reader()
         check_chat_reads()
         check_model_routing()
+        check_codex_confined()
         if not NEEDS_CHAT:
             check_push()
         check_cron()

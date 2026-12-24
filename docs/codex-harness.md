@@ -20,7 +20,8 @@ a production lane.
   eval sets the root to the run's throwaway EA_DIR, so the test ledger and
   a staged event land there and the code tree stays read-only. Network is
   off inside the sandbox; a live turn's tools reach it through the
-  mediator (see "The network" below).
+  mediator (see "The network" below). On a Mac the sandbox is macOS's own
+  (see "On a Mac" below).
 - **Output.** The final agent message (`-o`) is the result; the JSONL
   event stream gives the commands it ran (`command_execution` items,
   reported as Bash tool calls), the files it changed, and the token usage.
@@ -312,6 +313,52 @@ is ignored, and resume takes no `--add-dir` (verified on 0.166). Every
 turn is a new Codex thread on the bot's fresh prompt, which carries the
 chat thread's history; the registry keeps the last thread id and the turn
 count.
+
+## On a Mac
+
+Codex confines a command on a Mac with Seatbelt (`/usr/bin/sandbox-exec`),
+under the same settings as on Linux and with the same result: a command
+writes only in the folders the turn names and has no network, loopback
+and DNS included. It reads what ea-bot may read, as on Linux: ea-bot
+cannot read your home, and that comes from the two accounts, not from
+Codex.
+
+Nothing goes around it. macOS does not let a sandbox start another one,
+so a Codex turn runs in no profile of ours; inside one, Codex can run no
+command at all. So the whole claim rests on Codex's own sandbox, and
+`preprocessor/codex_confined.py` tests it, with no sign-in and no model
+call. It runs one command through `codex sandbox`, with a live turn's
+settings and ea-bot's own `config.toml`, and tries what a turn may not
+do: write beside its folder, in ea-bot's home, in its Codex settings, in
+/tmp, in the system's temp folder and through a link; reach a program on
+the Mac over TCP, UDP and a socket file; reach the internet and look up a
+name. The same command runs once outside the sandbox, so an attempt that
+fails there too counts as no proof. `deploy/enable-codex.sh` runs it
+before the sign-in and stops when it does not pass. The doctor runs it
+each time (`codex: sandbox`), and a FAIL there means: put Claude back
+(`python3 preprocessor/model_routing.py set-hosted claude`), then update
+macOS and Codex and run the step again. CI runs it against a real Codex on
+a Mac (`tests/test_codex_confined.py`, the `sandbox-live` job).
+
+What else differs on a Mac:
+
+- **The copy.** ea-bot gets Codex's package as it was
+  (`~ea-bot/.local/codex-vendor`, with `bin/`), and `~ea-bot/.local/bin/codex`
+  is a two-line script that starts it. A Mac program sees the path it was
+  started by, so through a link Codex looks for its other programs in
+  `.local/bin` and runs no command. The step finds your Codex from npm,
+  Homebrew or Codex's own installer.
+- **Python.** Apple's `/usr/bin/python3` is 3.9, too old for the tools, so
+  the resident's PATH names Homebrew's Python before the system folders
+  (`codex_harness.resident_path`), and the step refuses a Mac with no
+  Homebrew Python from 3.10 to 3.14.
+- **The shell.** A turn's commands run in a shell that is no login shell
+  (`codex_cli.shell_flags`): macOS's login files put `/usr/bin` first
+  again.
+
+Not shown yet: a finished sign-in, and with it the probe's answer and a
+turn on a real model. The step was run on a Mac up to the sign-in's link
+and code, and a live turn ran there against a stand-in for the model.
 
 ## Tool-less calls
 

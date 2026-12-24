@@ -151,3 +151,14 @@ def test_the_tagger_asks_codex_as_the_owner_and_falls_back_to_claude(monkeypatch
     monkeypatch.setattr(mt.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or R())
     verdicts, usage = mt.ask_model("mail text", "haiku")
     assert verdicts == {"1": ["Action"]} and usage["model"] == "haiku" and "-p" in ran[0]
+
+
+def test_the_owners_codex_is_found_where_its_own_installer_links_it(tmp_path, monkeypatch):
+    import codex_cli
+    monkeypatch.setattr(codex_cli, "binary", lambda: "")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert ht.owner_binary() == ""
+    direct = tmp_path / ".local" / "bin" / "codex"
+    direct.parent.mkdir(parents=True)
+    direct.touch(mode=0o755)
+    assert ht.owner_binary() == str(direct)

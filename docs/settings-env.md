@@ -24,7 +24,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_BOT_UID` | `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_BOT_USER` | `deploy/enable-deck-builder.sh`, `deploy/pin-auth-dir.sh`, `ea-chat-bot.py`, `preprocessor/chatbot/claude_run.py`, `preprocessor/chatbot/file_drop.py`, `preprocessor/chatbot/room_sessions.py`, and 5 more | `ea-bot` |
 | `EA_BRAND_FILE` | `install.sh`, `preprocessor/brand.py`, `scripts/install/product_name.py`, `scripts/install/setup_questions.py` |  |
-| `EA_BREW_PREFIXES` | `deploy/apply-host-macos.sh` | `/opt/homebrew /usr/local` |
+| `EA_BREW_PREFIXES` | `deploy/apply-host-macos.sh`, `deploy/enable-codex.sh` | `/opt/homebrew /usr/local` |
 | `EA_BRIEFING_MODEL` | `run-agent.sh`, `scripts/ea-doctor.py`, `scripts/owner-io.sh` | `${EA_MODEL:-claude-opus-5-5}` |
 | `EA_BROWSER_APPROVAL` | `preprocessor/browser_gate.py` |  |
 | `EA_BROWSER_DIRECT` | `preprocessor/browser_gate.py`, `preprocessor/mail_mediator.py`, `preprocessor/web_browser.py` |  |
@@ -54,7 +54,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_DASH_TOKEN` | `deploy/enable-dashboard.sh`, `deploy/macos/ea-service-run.sh`, `preprocessor/owner_trust.py`, `preprocessor/project_dashboard.py`, `scripts/ea-doctor.py` | `''` |
 | `EA_DEBUG` | `ea-chat-bot.py`, `preprocessor/graph_client.py`, `scripts/owner-io.sh` |  |
 | `EA_DECKS_ROOT` | `preprocessor/fetch_url.py`, `preprocessor/mail_mediation.py` | `str(Path.home() / 'presentations')` |
-| `EA_DIR` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/crontab.py`, `deploy/docker/entrypoint.sh`, `deploy/enable-dashboard.sh`, `deploy/enable-deck-builder.sh`, and 152 more | `Path.home() / '.ea'` |
+| `EA_DIR` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/crontab.py`, `deploy/docker/entrypoint.sh`, `deploy/enable-dashboard.sh`, `deploy/enable-deck-builder.sh`, and 153 more | `Path.home() / '.ea'` |
 | `EA_DIR_PHYS` | `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_DRAFT_BOT_REWRITE` | `preprocessor/draft_capture.py`, `preprocessor/draft_owner.py`, `preprocessor/email_writer.py` |  |
 | `EA_DRAFT_OWNER_EDIT` | `preprocessor/draft_capture.py`, `preprocessor/draft_owner.py`, `preprocessor/email_writer.py` |  |

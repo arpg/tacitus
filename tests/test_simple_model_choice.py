@@ -216,13 +216,13 @@ def _section(title: str) -> str:
 
 def test_setup_asks_only_claude_or_codex_and_only_when_codex_is_there():
     """Section 5b offers exactly Claude and Codex, recommends Claude, asks
-    only when `codex` is on the PATH (and not on macOS), asks nothing else
+    only when `codex` is on the PATH, on Linux and macOS, asks nothing else
     about models, and records the answer through the switch."""
     s = _section("5b. Claude or Codex")
     offered = re.findall(r"^- `([A-Za-z]+)`: (.+)$", s, re.M)
     assert [name for name, _ in offered] == ["Claude", "Codex"]
     words = " ".join(s.split())
-    assert "recommend Claude" in words and "command -v codex" in words and "not on macOS" in words
+    assert "recommend Claude" in words and "command -v codex" in words and "not on macOS" not in words
     assert "otherwise ask nothing" in words and "Ask nothing else about models" in words
     assert "set-hosted claude" in words and "set-hosted codex" in words and "deploy/enable-codex.sh" in words
     for _name, line in offered:
