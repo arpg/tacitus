@@ -461,19 +461,25 @@ def test_an_open_settings_page_is_drawn_again_after_a_move_between_connections(b
             c.close()
 
 
-# Made-up answers for the Home, Models and Closed pages: each read is counted, and waits while `__hold` is set;
-# `__drawn` counts the answers the page has had time to draw.
-SETTINGS_READS = """() => { window.__reads = 0; window.__drawn = 0; window.__hold = false; const real = call;
+# Made-up answers for the Home and Models pages: each read is counted, and waits while `__hold` is set; `__drawn`
+# counts the answers the page has had time to draw. With `__first` set, the first read fails: at once ('fails'), or
+# when the test sets it to that ('open' until then); `__failed` says that the page has had time to hear it.
+SETTINGS_READS = """() => { window.__reads = 0; window.__drawn = 0; window.__hold = false; window.__first = ''; window.__failed = false; const real = call;
   const answers = {
     '/settings/home': () => ({}),
     '/settings/sky': () => ({ place: { name: 'Saved place', lat: 1, lon: 2 }, matched: `Read ${__reads}` }),
     '/settings/routing': () => ({ local: { configured: false, detail: `Read ${__reads}` }, values: ['local', 'hosted'], hosted_names: {},
       simple: { choices: [], line: '' }, presets: [{ name: 'p1', label: 'Preset one', note: '' }], preset_now: '',
       rows: Array.from({ length: 40 }, (_, i) => ({ task: `t${i}`, label: `Made-up task ${i}`, value: 'local', allowed: ['local', 'hosted'],
-        hosted_allowed: [], hosted: 'm', what: 'A made-up task.', effective: 'local', why: 'made up' })) }) };
+        hosted_allowed: [], hosted: 'm', what: 'A made-up task.', help: `Made-up help ${i}`, effective: 'local', why: 'made up' })) }) };
   call = async (m, p, ...r) => {
     if (!answers[p]) return real(m, p, ...r);
     if (p !== '/settings/home') __reads += 1;
+    if (__first && p !== '/settings/home' && __reads === 1) {
+      while (__first !== 'fails') await new Promise((ok) => setTimeout(ok, 20));
+      setTimeout(() => { __failed = true; }, 100);
+      throw new Error('a made-up failure');
+    }
     const d = answers[p]();
     while (__hold) await new Promise((ok) => setTimeout(ok, 20));
     if (p !== '/settings/home') setTimeout(() => { __drawn += 1; }, 100);
@@ -564,7 +570,100 @@ def test_a_models_page_with_nothing_unsaved_follows_the_move_and_keeps_the_place
     expect(page.locator("input[name='route-t1'][value='local']")).to_be_focused()
 
 
-def test_a_change_made_while_the_page_is_read_again_wins_over_the_answer(away_settings):
+@pytest.mark.parametrize("fails", ["before the move", "after the new answer", "before the new answer"])
+def test_a_models_page_that_drew_nothing_yet_draws_after_the_move(away_settings, fails):
+    """The page's first read fails, before the connection moves or while the
+    new connection's read is on its way or drawn: the new answer is drawn, and
+    the page says nothing of the old read."""
+    from playwright.sync_api import expect
+    page, move = away_settings
+    before = fails == "before the move"
+    page.evaluate("(first) => { __first = first; }", "fails" if before else "open")
+    page.evaluate("() => { settingsPage('routing'); }")
+    wait_for(lambda: page.evaluate("__reads"), equals=1)
+    if before:
+        expect(page.locator("#simple-note")).to_have_text("Could not read the settings: a made-up failure")
+    page.evaluate("(hold) => { __hold = hold; }", fails == "before the new answer")
+    move()
+    if fails == "after the new answer":
+        wait_for(lambda: page.evaluate("__drawn"), equals=1)
+    page.evaluate("__first = 'fails'")
+    wait_for(lambda: page.evaluate("__failed"), equals=True)
+    page.evaluate("__hold = false")
+    expect(page.locator("#settings-rows > li")).to_have_count(40)
+    expect(page.locator("#settings-local")).to_have_text("Read 2")
+    expect(page.locator("#simple-note")).to_have_text("")
+
+
+@pytest.mark.parametrize("press", ["advanced", "help"])
+def test_a_press_that_changes_nothing_does_not_drop_the_new_answer(away_settings, press):
+    """Advanced or a "?" help opened while the page is read again: the answer
+    is drawn, and what was opened stays open."""
+    from playwright.sync_api import expect
+    page, move = away_settings
+    page.evaluate("settingsPage('routing')")
+    expect(page.locator("#settings-local")).to_have_text("Read 1")
+    if press == "help":
+        page.click("#settings-advanced > summary")
+    page.evaluate("__hold = true")
+    move()
+    button = page.locator("button[aria-controls='help-t1']")
+    if press == "help":
+        button.click()
+    else:
+        page.click("#settings-advanced > summary")
+    page.evaluate("__hold = false")
+    expect(page.locator("#settings-local")).to_have_text("Read 2")
+    assert page.evaluate("$('settings-advanced').open") is True
+    if press == "help":
+        expect(page.locator("#help-t1")).to_be_visible()
+        expect(button).to_have_attribute("aria-expanded", "true")
+        expect(button).to_be_focused()
+
+
+@pytest.mark.parametrize("pick", ["row", "preset"])
+def test_a_model_picked_while_the_page_is_read_again_stays(away_settings, pick):
+    from playwright.sync_api import expect
+    page, move = away_settings
+    page.evaluate("settingsPage('routing')")
+    page.click("#settings-advanced > summary")
+    page.evaluate("__hold = true")
+    move()
+    row = page.locator("input[name='route-t1'][value='hosted']")
+    preset = page.locator("#settings-presets button", has_text="Preset one")
+    if pick == "row":
+        row.check(force=True)
+    else:
+        preset.click()
+    page.evaluate("__hold = false")
+    wait_for(lambda: page.evaluate("__drawn"), equals=2)
+    expect(page.locator("#settings-local")).to_have_text("Read 1")
+    if pick == "row":
+        expect(row).to_be_checked()
+    else:
+        expect(preset).to_have_attribute("aria-pressed", "true")
+
+
+def test_a_save_while_the_page_is_read_again_keeps_its_word(away_settings):
+    """A save on Home's page that fails while the page is read again: the
+    answer is drawn, and "Not saved" stays."""
+    from playwright.sync_api import expect
+    page, move = away_settings
+    page.evaluate("settingsPage('home')")
+    expect(page.locator("#sky-matched")).to_have_text("Read 1")
+    page.evaluate("__hold = true")
+    move()
+    page.evaluate("""() => { const reads = call;
+      call = async (m, p, ...r) => { if (m === 'POST' && p === '/settings/sky') throw new Error('a made-up failure'); return reads(m, p, ...r); }; }""")
+    page.click("#sky-save")
+    expect(page.locator("#sky-note")).to_have_text("Not saved: a made-up failure")
+    page.evaluate("__hold = false")
+    expect(page.locator("#sky-matched")).to_have_text("Read 2")
+    expect(page.locator("#sky-note")).to_have_text("Not saved: a made-up failure")
+
+
+def test_a_place_typed_while_the_page_is_read_again_wins_over_the_answer(away_settings):
+    """The rows that take no input still follow the new connection."""
     from playwright.sync_api import expect
     page, move = away_settings
     page.evaluate("settingsPage('home')")
@@ -575,4 +674,4 @@ def test_a_change_made_while_the_page_is_read_again_wins_over_the_answer(away_se
     page.evaluate("() => { document.activeElement.blur(); __hold = false; }")
     wait_for(lambda: page.evaluate("__drawn"), equals=2)
     expect(page.locator("#sky-name")).to_have_value("Typed place")
-    expect(page.locator("#sky-matched")).to_have_text("Read 1")
+    expect(page.locator("#sky-matched")).to_have_text("Read 2")

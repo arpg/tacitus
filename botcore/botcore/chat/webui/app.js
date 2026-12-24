@@ -4626,11 +4626,17 @@ function settingsAgain() {
   drawn.then(() => {
     if (box.dataset.page !== page) return;
     if (box.scrollTop === low) box.scrollTop = top; // else the person scrolled meanwhile
-    if (!box.contains(at) && document.activeElement === document.body) { // the redraw took the focus: on the same choice, or on Back
-      const same = at.name && [...box.querySelectorAll('input')].find((el) => el.name === at.name && el.value === at.value);
-      (same || $('settings-back')).focus({ preventScroll: true });
-    }
+    settingsFocus(at);
   }, () => {});
+}
+// Where a redraw of a Settings page took the focus: on the same choice or "?" help again, or on Back.
+function settingsFocus(at) {
+  const box = $('settings');
+  if (!at || at === document.body || box.contains(at) || document.activeElement !== document.body) return;
+  const help = at.getAttribute('aria-controls');
+  const same = [...box.querySelectorAll('input, .s-help-btn')].find((el) => (at.name ? el.name === at.name && el.value === at.value
+    : help && el.getAttribute('aria-controls') === help));
+  (same || $('settings-back')).focus({ preventScroll: true });
 }
 
 // The path in words, when it is the relay on the bot's own origin, with the way to the other one. `failed`: a try of
@@ -5059,9 +5065,16 @@ function renderSettings(data) {
     r.floor ? h('p', { class: 's-floor' }, r.floor) : null); }));
   routeDrawn = routePicks();
 }
-// Advanced's choices as they stand, and as the last answer drew them: apart, a pick is not saved yet.
+// Advanced's choices as they stand, and as the last answer drew them ('' until one did since the page opened): apart, a
+// pick is not saved yet, and an answer read again leaves the page as it is. An open "?" help stays open over a redraw.
 const routePicks = () => JSON.stringify([presetPick, ...[...$('settings-rows').querySelectorAll('input:checked')].map((el) => [el.name, el.value, el.closest('li').dataset.follow])]);
 let routeDrawn = '';
+function drawRouting(data) {
+  if (routeDrawn && routePicks() !== routeDrawn) return;
+  const rows = $('settings-rows'), open = [...rows.querySelectorAll('.s-help-btn[aria-expanded="true"]')].map((b) => b.getAttribute('aria-controls'));
+  renderSettings(data);
+  rows.querySelectorAll('.s-help-btn').forEach((b) => { if (open.includes(b.getAttribute('aria-controls'))) b.click(); });
+}
 
 // The sections the bot serves: the routing table, and the notification switches where push works.
 const settingsShown = () => {
@@ -5114,16 +5127,17 @@ function openSettings(page = 'menu') {
 }
 
 // Resolves once the page's rows are read and drawn. `again`: the page is drawn again where it is (settingsAgain), and
-// what holds unsaved input stays: an answer that comes after a press or a key on the page is not drawn.
+// what is not saved stays: drawRouting and skyTyped look for it as the answer comes, and `call` gives a read that a save
+// overtook the save's answer. Only the last call draws or says that its read failed.
 async function settingsPage(page, again = false) {
-  const from = $('settings').dataset.page, touched = settingsPage.touched;
+  const from = $('settings').dataset.page, run = (settingsPage.run = (settingsPage.run || 0) + 1);
   const draw = (f) => (d) => {
-    if (!again) { f(d); return; }
-    if (settingsPage.touched !== touched) return;
-    const y = $('settings').scrollTop;
+    if (settingsPage.run !== run) return;
+    const y = $('settings').scrollTop, at = document.activeElement;
     f(d);
-    $('settings').scrollTop = y; // the browser may move the scroll as it lays out the new rows
+    if (again) { $('settings').scrollTop = y; settingsFocus(at); } // the browser may move the scroll as it lays out the new rows
   };
+  const failed = (id, what = 'the settings') => (e) => { if (settingsPage.run === run) $(id).textContent = `Could not read ${what}: ${e.message}`; };
   for (const [name, [id]] of Object.entries(PAGES)) $(id).hidden = name !== page;
   $('settings-title').textContent = PAGES[page][1];
   $('settings-back').hidden = page === 'menu';
@@ -5142,16 +5156,15 @@ async function settingsPage(page, again = false) {
     notifyState();
     listSubs();
     if (!$('notify-kinds').hidden) {
-      await call('GET', '/settings/notify').then(draw(renderNotify),
-        (e) => { $('notify-note').textContent = `Could not read the settings: ${e.message}`; });
+      await call('GET', '/settings/notify').then(draw(renderNotify), failed('notify-note'));
     }
     return;
   }
   if (page === 'home') {
     $('home-note').textContent = '';
     const reads = [
-      call('GET', '/settings/home').then(draw(renderHomeSettings), (e) => { $('home-note').textContent = `Could not read the settings: ${e.message}`; }),
-      call('GET', '/settings/sky').then(draw((d) => renderSky(d, !again || !skyTyped())), () => { if (!again) $('sky-rows').hidden = true; })]; // a bot without the sky has no page
+      call('GET', '/settings/home').then(draw(renderHomeSettings), failed('home-note')),
+      call('GET', '/settings/sky').then(draw(again ? skyAgain : renderSky), () => { if (!again && settingsPage.run === run) $('sky-rows').hidden = true; })]; // a bot without the sky has no page
     const tidy = ((S.me && S.me.settings) || []).includes('tidy'); // the owner's own copy
     if (!again || !tidy) $('tidy-rows').hidden = true;
     if (tidy) reads.push(call('GET', '/settings/tidy').then(draw(renderTidy), () => {}));
@@ -5161,30 +5174,28 @@ async function settingsPage(page, again = false) {
   if (page === 'week') { // This week: the measured facts Today no longer says, each a line; only reads
     $('week-note').textContent = '';
     $('week-rows').replaceChildren();
-    await call('GET', '/settings/week').then((d) => {
+    await call('GET', '/settings/week').then(draw((d) => {
       const all = [...(d.lines || []), ...(d.patterns || [])];
       $('week-rows').replaceChildren(...all.map((t) => h('li', {}, t)));
       if (!all.length) $('week-note').textContent = 'Nothing to report yet this week.';
-    }, (e) => { $('week-note').textContent = `Could not read this week: ${e.message}`; });
+    }), failed('week-note', 'this week'));
     return;
   }
   if (page === 'closed') {
     $('cl-note').textContent = '';
     $('cl-list').replaceChildren(); $('cl-kinds').replaceChildren();
-    await call('GET', '/settings/closed').then(renderClosed, (e) => { $('cl-note').textContent = `Could not read the list: ${e.message}`; });
+    await call('GET', '/settings/closed').then(draw(renderClosed), failed('cl-note', 'the list'));
     return;
   }
   if (page === 'transcripts') {
     $('tr-note').textContent = '';
-    await call('GET', '/settings/transcripts').then(draw(renderTranscripts), (e) => { $('tr-note').textContent = `Could not read the settings: ${e.message}`; });
+    await call('GET', '/settings/transcripts').then(draw(renderTranscripts), failed('tr-note'));
     return;
   }
-  if (!again) { $('settings-note').textContent = ''; $('settings-advanced').open = false; }
+  if (!again) { $('settings-note').textContent = ''; $('settings-advanced').open = false; routeDrawn = ''; }
   $('simple-note').textContent = '';
-  try { draw((d) => { if (!again || routePicks() === routeDrawn) renderSettings(d); })(await call('GET', '/settings/routing')); } catch (e) { $('simple-note').textContent = `Could not read the settings: ${e.message}`; }
+  await call('GET', '/settings/routing').then(draw(drawRouting)).catch(failed('simple-note'));
 }
-
-settingsPage.touched = 0; // the presses and keys on Settings so far (settingsMenu)
 
 // The menu's last line, and the status light's while the stream is not open: how this browser reaches
 // Tacitus now, the live dot (or the light that carries it) in words.
@@ -5203,7 +5214,6 @@ function connLine() {
 }
 
 function settingsMenu() {
-  for (const kind of ['input', 'change', 'click']) $('settings').addEventListener(kind, () => { settingsPage.touched += 1; }, true);
   $('open-settings').addEventListener('click', () => openSettings());
   $('settings-back').addEventListener('click', () => settingsPage('menu'));
   $('go-notify').addEventListener('click', () => settingsPage('notify'));
@@ -5404,6 +5414,11 @@ function renderSky(d, boxes = true) {
 }
 const skyBoxes = () => ['name', 'lat', 'lon'].map((k) => $(`sky-${k}`)); // each with the saved value as its default
 const skyTyped = () => skyBoxes().some((el) => el.value !== el.defaultValue || el === document.activeElement);
+function skyAgain(d) { // a page read again: what a save made meanwhile said of itself stays
+  const said = $('sky-note').textContent;
+  renderSky(d, !skyTyped());
+  if (/^(Saved|Not saved)/.test(said)) $('sky-note').textContent = said;
+}
 const skyPlace = () => saveSky({ place: { name: $('sky-name').value, lat: $('sky-lat').value, lon: $('sky-lon').value } });
 async function saveSky(body) {
   $('sky-note').textContent = ''; // "Saved." is this save's word, never the last one's
