@@ -176,6 +176,7 @@
       <label id="details-row" class="s-item" hidden><span class="s-label">Show agent and model details</span><span class="s-detail">Under each reply, which model wrote it, how long it took, and the calendar tools it used.</span><input type="checkbox" role="switch" id="show-details"></label>
       <label id="quick-row" class="s-item" hidden><span class="s-label">Answer done, cancel and try again at once</span><span class="s-detail">When your whole message is one of those and the conversation shows what it means, <span data-brand="assistant">Tacitus</span> answers in a second instead of thinking it over.</span><input type="checkbox" role="switch" id="quick"></label>
       <p id="settings-conn" class="s-key"></p>
+      <button type="button" id="settings-direct" class="btn small plain" hidden>Try my own network</button>
       <p id="powered-by" class="s-key" hidden></p>
     </div>
     <section id="notify-settings" aria-labelledby="settings-title" hidden>
@@ -364,6 +365,7 @@
     <p>On the computer where <span data-brand="product">Tacitus</span> runs, open Settings, then Pair a browser, or run <code>python3 scripts/webchat-pair.py</code>, and scan the code it shows. Or paste the sign-in code from the file <code>webchat-pair.token</code> in <span data-brand="product">Tacitus</span>'s private folder.</p>
     <input id="pair-token" type="password" autocomplete="off" spellcheck="false" aria-label="Sign-in code">
     <button type="submit" class="btn primary">Sign in</button>
+    <button type="button" id="pair-later" class="btn plain" hidden>Not now</button>
     <p id="pair-error" class="error" aria-live="polite"></p>
   </form>
 </div>

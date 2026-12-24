@@ -8,7 +8,7 @@ import logging
 import sys
 import threading
 import time
-from preprocessor.chatbot.turns import _active_lock, _active_threads
+from preprocessor.chatbot.turns import _active_lock, _active_threads, _note_owner_sent
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -35,6 +35,7 @@ def _catchup_spawn(ts, thread_ts, msg, user, is_reply):
         if ts in _active_threads:
             return
         _active_threads.add(ts)
+    _note_owner_sent(ts)  # the walk hands in only the owner's messages
     log.info(f"restart catch-up: dispatching {ts}")
     threading.Thread(
         target=handle_message_async,

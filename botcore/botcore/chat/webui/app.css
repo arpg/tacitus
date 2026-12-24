@@ -669,6 +669,9 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
   z-index: 45;
 }
 
+#relay-note .btn { margin-left: 4px; }
+#settings-direct { margin-top: 6px; }
+
 /* pairing a phone: the code is dark on light in either scheme */
 
 #phone, #settings, #status, #room, #welcome, #modal {

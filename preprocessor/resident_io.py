@@ -6,7 +6,7 @@ included, is resident space: the resident owns the directories there, so it
 can put a symlink or a hard link at any name in them. An owner process (the
 bot, the dashboard, the crons) that appends to, rewrites, creates or renames
 an entry there by path can be steered by such a link onto a file only the
-owner may change. The rule (docs/SECURITY.md, "Owner trust rules"): an owner
+owner may change. The rule (docs/security-model.md, "Owner trust rules"): an owner
 process writes into resident space only with the resident's own access. This
 module is that rule for the Python writers:
 

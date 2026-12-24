@@ -6,14 +6,15 @@
 // tests/test_mac_accounts_probe.py checks both). It never launches Mail.
 //
 // What it prints is JSON with counts, yes/no answers, timings, the exact
-// text of each error, and one row per message read: its date, its sender as
-// x@<domain type>, the length of its subject, which threading headers it
-// carries, its read state and its mailbox's role. Each account's own
-// addresses are written as x@<domain type> too. No address, name, subject or
-// body leaves this script, with two exceptions the person asks for:
-// "samples" adds up to three samples per account, each subject cut to three
-// characters, and "personal" adds the real account names, addresses,
-// senders, subjects and mailbox names, for the person's own screen.
+// text of each error, and one row per message read: its date and the hour
+// it arrived in, its sender as x@<domain type>, the length of its subject,
+// which threading headers it carries, its read state and its mailbox's
+// role. Each account's own addresses are written as x@<domain type> too. No
+// address, name, subject, body or minute of arrival leaves this script,
+// with two exceptions the person asks for: "samples" adds up to three
+// samples per account, each subject cut to three characters, and "personal"
+// adds the real account names, addresses, senders, subjects and mailbox
+// names and each message's time to the minute, for the person's own screen.
 //
 //     osascript -l JavaScript mail.js '{"step": "status"}'
 //     osascript -l JavaScript mail.js '{"step": "read", "samples": false}'
@@ -220,6 +221,13 @@ function minute(date) {
   return isNaN(t) ? null : new Date(t).toISOString().slice(0, 16) + 'Z';
 }
 
+// The date and the hour a time falls in (2026-01-31T09Z): the order of the
+// messages and their spread stay readable, the minute does not.
+function hour(date) {
+  const t = new Date(date).getTime();
+  return isNaN(t) ? null : new Date(t).toISOString().slice(0, 13) + 'Z';
+}
+
 function messagesReport(box, opts) {
   const r = {};
   const total = attempt(() => box.messages.length);
@@ -297,7 +305,8 @@ function messagesReport(box, opts) {
     count(f['size'], () => m.messageSize());
     count(f['mail_id'], () => m.id());
     const subject = attempt(() => m.subject());
-    const row = {received: minute(received), from: maskAddress(sender),
+    const row = {received: opts.personal ? minute(received) : hour(received),
+                 from: maskAddress(sender),
                  subject_chars: subject.ok ? String(subject.value || '').length : null,
                  message_id: filled(id), references: flags['references'],
                  in_reply_to: flags['in-reply-to'], thread_index: flags['thread-index'],

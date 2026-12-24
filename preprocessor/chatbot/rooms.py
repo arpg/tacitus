@@ -877,22 +877,23 @@ def _end_pair_codes(user_msg: str) -> int:
 def _handle_pair_link(channel: str, thread_ts: str, msg_ts: str, user_msg: str) -> bool:
     """A message that holds a pairing link of the web chat
     (signin_addresses.py): the bot's own to answer on every front end, with
-    no model call. Its code is ended where the bot can, the answer says how
-    to make a new one, and the message gives way to its text with the link
-    left out where the front end allows. True when the message held one.
-    The web chat refuses such a message itself, so this is every other
-    front end's rule."""
+    no model call. Its code is ended where the bot can, the message gives
+    way to its text with the link left out where the front end allows, and
+    the answer says how to make a new code (and, where the message stays as
+    sent, to delete it). True when the message held one. The web chat
+    refuses such a message itself, so this is every other front end's
+    rule. The gate asks only for a message the owner sent."""
     from preprocessor import signin_addresses as _addresses
     if not _addresses.has_pair_link(user_msg):
         return False
     try:
         ended = _end_pair_codes(user_msg)
+        replaced = _leave_out_signin_address(channel, thread_ts, msg_ts, user_msg)
         FRONTEND.post(channel=channel, thread_ts=thread_ts,
-                      text=_addresses.pair_link_text(bool(ended)))
+                      text=_addresses.pair_link_text(bool(ended), replaced))
         log.info("pairing link: pasted in the chat; warned, no model turn"
                  + (", its code ended" if ended else ""))
         FRONTEND.react(channel, msg_ts, "x")
-        _leave_out_signin_address(channel, thread_ts, msg_ts, user_msg)
     except Exception as e:
         log.error(f"pairing link: the answer failed ({type(e).__name__}); no model turn")
     finally:
@@ -901,12 +902,13 @@ def _handle_pair_link(channel: str, thread_ts: str, msg_ts: str, user_msg: str) 
     return True
 
 
-def _leave_out_signin_address(channel: str, thread_ts: str, msg_ts: str, user_msg: str) -> None:
+def _leave_out_signin_address(channel: str, thread_ts: str, msg_ts: str, user_msg: str) -> bool:
     """Once the bot answered a pasted sign-in address, the message itself
     gives way to its text with the address left out, where the front end
     lets the bot change the owner's message (the web chat). Slack lets a
     bot change only its own posts; there every reader that hands chat text
-    on leaves the code out (signin_addresses.py)."""
+    on leaves the code out (signin_addresses.py). True when the message
+    now shows the redacted text."""
     from preprocessor import signin_addresses as _addresses
     try:
         changed = FRONTEND.update(_chat.MessageRef(channel, msg_ts, thread_ts or msg_ts),
@@ -916,6 +918,7 @@ def _leave_out_signin_address(channel: str, thread_ts: str, msg_ts: str, user_ms
         log.info(f"sign-in address: the pasted message stays as sent ({type(e).__name__})")
     if changed:
         log.info("sign-in address: the pasted message now leaves its code out")
+    return bool(changed)
 
 
 @app.action("outlook_signin_start")

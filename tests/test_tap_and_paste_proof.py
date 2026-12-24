@@ -270,7 +270,8 @@ class _Log:
 
 
 def _keep_ns() -> dict:
-    ns = {"_owner_staged": owner_staged, "_TURN_WORDS": {}, "_TURN_WORDS_MAX": 256, "log": _Log()}
+    ns = {"_owner_staged": owner_staged, "_TURN_WORDS": {}, "_TURN_WORDS_MAX": 256, "_OWNER_SENT": {},
+          "log": _Log()}
     _bot_fn("_keep_owner_words", ns)
     return ns
 

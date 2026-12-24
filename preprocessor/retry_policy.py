@@ -19,7 +19,7 @@ best-effort atomic (tmp+rename); a lost race miscounts by one, which the
 threshold makes harmless. sentinel.py reads the same file and alerts
 when a breaker is open (check: circuit_breakers).
 
-The file is in the resident's space (docs/SECURITY.md, "Owner trust
+The file is in the resident's space (docs/security-model.md, "Owner trust
 rules"), and a write carries every service's entry back into it. So the
 read goes through resident_io.read_text, with the resident's access, and
 keeps only entries in the shape this module writes; the write goes
