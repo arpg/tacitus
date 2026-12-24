@@ -69,8 +69,8 @@ PROTOCOL_VERSION = 1
 SCOPE_FILE = "native-accounts.json"
 DRAFTS_FILE = "native-drafts.json"
 QUEUE_DIR = "native-queue"
-HELPER_DIR = Path("/usr/local/libexec/tacitus-native")
-HELPER_BIN = HELPER_DIR / "tacitus-native"
+# The helper app, in the owner's own Applications folder.
+HELPER_BIN = Path.home() / "Applications" / "Tacitus.app" / "Contents" / "MacOS" / "Tacitus"
 RESIDENT_USER = "ea-bot"
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 DEFAULT_TIMEOUT_S = 60.0
@@ -96,6 +96,9 @@ HELPER_VERBS = {
     "move-message": "inbox", "set-flags": "inbox",
     "send-message": "gated",
 }
+# The classes the helper app serves. It answers a verb of any other class
+# with permission-denied (`refusedVerbs` in app/main.swift).
+SERVED_CLASSES = frozenset({"read", "setup"})
 MAIL_HELPER_VERBS = frozenset({
     "mail-status", "list-mailboxes", "list-messages", "search-messages",
     "get-message", "find-thread", "save-draft", "delete-draft",
@@ -221,7 +224,7 @@ def parse_response(req: dict, raw) -> dict:
 # ── transports ───────────────────────────────────────────────────────
 
 class SubprocessTransport:
-    """One helper process per call: `tacitus-native call`, the request on
+    """One helper process per call: `Tacitus call`, the request on
     stdin and the answer on stdout. For an owner shell on the Mac; the
     services use QueueTransport, since the helper must run in the owner's
     login session to reach EventKit and Mail."""
@@ -1398,10 +1401,13 @@ class FakeNativeHelper:
     """An in-memory helper that speaks the protocol: a transport for the
     tests. It keeps Mail accounts with mailboxes of message records,
     calendars with events, contacts and the three permissions, and answers
-    each request the way deploy/macos/tacitus-native does, refusals
-    included. `calls` lists every verb it served."""
+    each request the way deploy/macos/tacitus-native/app does, refusals
+    included. With `read_only` it refuses the verbs the app refuses; without,
+    it also plays the changes and sends the app does not have. `calls` lists
+    every verb it was asked."""
 
-    def __init__(self):
+    def __init__(self, read_only: bool = False):
+        self.read_only = read_only
         self.permissions = {"calendar": "authorized", "contacts": "authorized", "mail": "authorized"}
         self.mail_running = True
         self.accounts: dict[str, dict] = {}
@@ -1461,6 +1467,8 @@ class FakeNativeHelper:
             handler = getattr(self, "_v_" + req["verb"].replace("-", "_"), None)
             if handler is None:
                 raise NativeError("unknown-verb", f"unknown verb {req['verb']}")
+            if self.read_only and HELPER_VERBS.get(req["verb"]) not in SERVED_CLASSES:
+                raise NativeError("permission-denied", "this version of the helper only reads")
             resp.update(ok=True, result=handler(req.get("args") or {}))
         except NativeError as e:
             resp.update(ok=False, error={"code": e.code, "message": str(e).split(": ", 1)[-1]})
@@ -1687,9 +1695,9 @@ class FakeNativeHelper:
 # ── the doctor ───────────────────────────────────────────────────────
 
 _PERMISSION_FIX = {
-    "calendar": "System Settings > Privacy & Security > Calendars: turn on tacitus-native",
-    "contacts": "System Settings > Privacy & Security > Contacts: turn on tacitus-native",
-    "mail": "System Settings > Privacy & Security > Automation > tacitus-native: turn on Mail",
+    "calendar": "System Settings > Privacy & Security > Calendars: turn on Tacitus (full access)",
+    "contacts": "System Settings > Privacy & Security > Contacts: turn on Tacitus",
+    "mail": "System Settings > Privacy & Security > Automation > Tacitus: turn on Mail",
 }
 
 
@@ -1751,7 +1759,8 @@ def doctor_rows(*, config_path=None, scope: NativeScope | None = None, scope_fil
         status = helper.call("status")
     except NativeError as e:
         row("FAIL", "native accounts: helper", str(e),
-            "sudo bash deploy/macos/tacitus-native/build.sh --install, then log in as the owner")
+            "log in to the Mac as the owner; docs/macos-native-accounts.md 'The helper' says how the "
+            "Tacitus app gets there")
         return rows
     row("PASS", "native accounts: helper", f"version {status.get('version', '?')}")
     perms = status.get("permissions") or {}
@@ -1838,8 +1847,8 @@ def main(argv=None) -> int:
         if a.cmd == "doctor":
             out = doctor_rows(scope_file=scope_path())
         elif a.cmd == "request-access":
-            # The prompts come from the agent, so they name tacitus-native,
-            # the binary that keeps the grants.
+            # The prompts come from the agent, so they name Tacitus,
+            # the app that keeps the grants.
             out = _cli_helper(timeout=300).call("request-access",
                                                 {"calendar": True, "contacts": True, "mail": True})
         elif a.cmd == "accounts":

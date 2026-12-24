@@ -1,0 +1,236 @@
+"""The files of Tacitus.app, the macOS helper, read on any OS
+(deploy/macos/tacitus-native/app/).
+
+It only reads: each verb of the protocol that changes something is refused
+in the Swift, in mail.js and in the fake, and none of the code that would do
+it is there. Its sandbox profile hides the same credential stores as the
+mail mediator's. The bundle, the entitlements, the build script and the
+launch agent have the shape the design gives them. The app built and run is
+in tests/test_native_helper_live.py."""
+import json
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "preprocessor"))
+import native_accounts as na  # noqa: E402
+
+HELPER_DIR = ROOT / "deploy" / "macos" / "tacitus-native"
+APP = HELPER_DIR / "app"
+LABEL = "org.ea-system.tacitus-native"
+REFUSED = {v for v, kind in na.HELPER_VERBS.items() if kind not in na.SERVED_CLASSES}
+SERVED = set(na.HELPER_VERBS) - REFUSED
+
+
+def _swift(name="main.swift"):
+    return (APP / name).read_text()
+
+
+def _all_swift():
+    return "\n".join(_swift(p.name) for p in sorted(APP.glob("*.swift")))
+
+
+def _verb_set(src, name):
+    return set(re.findall(r'"([a-z-]+)"', src.split(f"let {name}: Set<String> = [", 1)[1].split("]", 1)[0]))
+
+
+# ── only reads ───────────────────────────────────────────────────────
+
+def test_the_app_serves_the_reads_and_refuses_every_other_verb():
+    src = _swift()
+    assert REFUSED == {"save-draft", "delete-draft", "move-message", "set-flags", "send-message",
+                       "create-event", "update-event", "delete-event"}
+    assert _verb_set(src, "refusedVerbs") == REFUSED
+    assert _verb_set(src, "mailVerbs") == SERVED & na.MAIL_HELPER_VERBS
+    assert _verb_set(src, "appVerbs") == SERVED - na.MAIL_HELPER_VERBS
+    for verb in SERVED - na.MAIL_HELPER_VERBS:
+        assert f'case "{verb}"' in src, verb
+    for verb in REFUSED:
+        assert f'case "{verb}"' not in src, verb
+
+
+def test_a_refusal_comes_before_any_argument_is_read():
+    body = _swift().split("func handle(", 1)[1].split("\nfunc ", 1)[0]
+    refuse, unknown = body.index("refusedVerbs.contains"), body.index('"unknown-verb"')
+    assert refuse < unknown < body.index('request["args"]')
+    assert '"permission-denied"' in body[refuse:unknown]
+
+
+def test_no_code_in_the_app_writes_to_a_calendar_or_to_mail():
+    swift = _all_swift()
+    for call in (r"\.save\(", r"\.remove\(", r"EKEvent\(", r"EKParticipant\(", r"CNSaveRequest",
+                 r"\.commit\(", r"\.saveCalendar"):
+        assert not re.search(call, swift), call
+    js = (APP / "mail.js").read_text()
+    for call in (r"\.save\(", r"\.send\(", r"Mail\.(delete|move|reply|forward|make)\(", r"OutgoingMessage",
+                 r"\.push\(Mail", r"readStatus =", r"flaggedStatus =", r"\.close\("):
+        assert not re.search(call, js), call
+
+
+def test_the_mail_script_serves_the_mail_reads_and_refuses_the_rest():
+    src = (APP / "mail.js").read_text()
+    served = src.split("const VERBS = {", 1)[1].split("};", 1)[0]
+    assert set(re.findall(r"^  '([a-z-]+)': ", served, re.M)) == SERVED & na.MAIL_HELPER_VERBS
+    refused = src.split("const REFUSED = [", 1)[1].split("]", 1)[0]
+    assert set(re.findall(r"'([a-z-]+)'", refused)) == REFUSED & na.MAIL_HELPER_VERBS
+    assert "fileHandleWithStandardInput" in src and "function run(argv)" in src
+    for forbidden in ("doShellScript", "eval(", "Function(", "runScript"):
+        assert forbidden not in src, forbidden
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_the_mail_script_answers_a_refused_and_an_unknown_verb():
+    """mail.js itself, with stand-ins for the two macOS objects."""
+    js = f"""
+const vm = require('vm');
+let asked = '';
+const text = {{js: ''}};
+const c = vm.createContext({{
+  ObjC: {{import: () => 0}}, Application: () => ({{running: () => false}}),
+  $: {{NSFileHandle: {{fileHandleWithStandardInput: {{readDataToEndOfFile: 0}}}}, NSUTF8StringEncoding: 4,
+      NSString: {{alloc: {{initWithDataEncoding: () => ({{js: asked}})}}}}}},
+}});
+vm.runInContext(require('fs').readFileSync({json.dumps(str(APP / 'mail.js'))}, 'utf8'), c);
+const out = {{}};
+for (const verb of {json.dumps(sorted(REFUSED & na.MAIL_HELPER_VERBS) + ['toString', 'mail-status', 'list-messages'])}) {{
+  asked = JSON.stringify({{verb: verb}});
+  out[verb] = JSON.parse(vm.runInContext('run([])', c));
+}}
+console.log(JSON.stringify(out));
+"""
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    for verb in REFUSED & na.MAIL_HELPER_VERBS:
+        assert out[verb]["error"]["code"] == "permission-denied", verb
+    assert out["toString"]["error"]["code"] == "unknown-verb"
+    assert out["mail-status"] == {"ok": True, "result": {"running": False, "accounts": []}}
+    assert out["list-messages"]["error"]["code"] == "mail-not-running"
+
+
+def test_every_error_code_is_one_of_the_protocols():
+    swift, js = _all_swift(), (APP / "mail.js").read_text()
+    codes = set(re.findall(r'code: "([a-z-]+)"', swift))
+    codes |= set(re.findall(r"fail\('([a-z-]+)'", js)) | set(re.findall(r"code: '([a-z-]+)'", js))
+    assert codes and codes <= na.ERROR_CODES, codes - na.ERROR_CODES
+    assert f"let protocolVersion = {na.PROTOCOL_VERSION}" in swift
+
+
+# ── confined ─────────────────────────────────────────────────────────
+
+def _hidden():
+    r = subprocess.run(["bash", "-c", f'. "{ROOT}/deploy/macos/mediator-sandbox.sh"; printf %s "$HIDDEN"'],
+                       capture_output=True, text=True, check=True)
+    return r.stdout.splitlines()
+
+
+def test_the_profile_hides_the_credential_stores_the_mediators_hides():
+    listed = _swift("Sandbox.swift").split("let hiddenPaths = [", 1)[1].split("\n]", 1)[0]
+    ours = re.findall(r'^    "([^"]+)",$', listed, re.M)
+    assert ours == _hidden() and len(ours) > 20
+    # The two forms the Swift knows; the shell file's third is a prefix.
+    assert not [name for name in ours if name.endswith("*")]
+
+
+def test_the_profile_denies_what_a_reader_does_not_need():
+    profile = _swift("Sandbox.swift").split("func helperProfile(", 1)[1].split('return """', 1)[1].split('"""', 1)[0]
+    rules = " ".join(profile.split())
+    for rule in ('(deny network*)', '(deny file-write* (subpath "/"))', '(deny appleevent-send)',
+                 '(allow appleevent-send (appleevent-destination "com.apple.mail"))', '(deny process-exec)',
+                 '(allow process-exec (literal "/usr/bin/osascript"))', '(deny lsopen)', '(deny job-creation)',
+                 '(deny user-preference-write)'):
+        assert rule in rules, rule
+    # A later rule wins, so each denial stands after the grant it narrows and
+    # each grant after the denial it opens.
+    order = [rules.index(x) for x in ("(allow default)", "(deny file-write*", "(allow file-write*",
+                                      "(deny file-read* file-write*")]
+    assert order == sorted(order)
+    assert rules.count("(allow ") == 4  # default, the two folders, Mail, osascript
+    for name in ("nsurlsessiond", "SecurityServer", "securityd.xpc", "security.agent", "security.authhost"):
+        assert f'(global-name "com.apple.{name}")' in rules, name
+
+
+def test_the_app_confines_itself_before_it_serves():
+    serve = _swift("Queue.swift").split("func serve(queue: String)", 1)[1]
+    steps = [serve.index(x) for x in ("ownerHome()", "privateFolder(queue)", "privateFolder(\"\\(home)/",
+                                      "try confine(", "try writeRunning(", "serveRequests(")]
+    assert steps == sorted(steps)
+    call = _swift().split('case "call":', 1)[1]
+    assert call.index("confine(") < call.index("standardInput")
+    assert "exit(78)" in _swift()
+    # No store of calendars exists before the profile: main.swift runs its
+    # top-level lines at start.
+    assert not re.search(r"^let \w+ = (EK|CN)\w+\(", _swift(), re.M)
+    assert "ProcessInfo" not in _all_swift() and "getenv" not in _all_swift()
+
+
+# ── the bundle ───────────────────────────────────────────────────────
+
+def test_the_bundle_is_named_tacitus_and_says_why_it_asks():
+    info = plistlib.loads((APP / "Info.plist").read_bytes())
+    for key in ("CFBundleName", "CFBundleDisplayName", "CFBundleExecutable", "CFBundleIconFile"):
+        assert info[key] == "Tacitus", key
+    assert info["CFBundleIdentifier"] == LABEL and info["CFBundlePackageType"] == "APPL"
+    assert info["LSUIElement"] is True and info["LSMinimumSystemVersion"] == "14.0"
+    for key in ("NSCalendarsFullAccessUsageDescription", "NSContactsUsageDescription",
+                "NSAppleEventsUsageDescription"):
+        assert info[key].startswith("Tacitus "), key
+    assert f'let helperVersion = "{info["CFBundleShortVersionString"]}"' in _swift()
+
+
+def test_the_entitlements_are_the_three_the_app_needs():
+    assert plistlib.loads((APP / "entitlements.plist").read_bytes()) == {
+        "com.apple.security.automation.apple-events": True,
+        "com.apple.security.personal-information.calendars": True,
+        "com.apple.security.personal-information.addressbook": True,
+    }
+
+
+def test_the_icon_is_an_icns_file():
+    head = (APP / "Tacitus.icns").read_bytes()
+    assert head[:4] == b"icns" and int.from_bytes(head[4:8], "big") == len(head)
+
+
+def test_the_build_script_builds_for_both_processors_and_installs_nothing():
+    script = APP / "build-app.sh"
+    src = script.read_text()
+    assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
+    assert os.access(script, os.X_OK) and "set -euo pipefail" in src
+    for part in ("for arch in arm64 x86_64", "-apple-macos14.0", "lipo -create", "--sign -", "--options runtime",
+                 "--entitlements", "--verify --strict --all-architectures", "ditto -c -k --keepParent",
+                 "shasum -a 256"):
+        assert part in src, part
+    assert "sudo " not in src and "launchctl" not in src
+    # Every source of the app is one the script names, and the app loads no
+    # script from beside itself.
+    for path in APP.iterdir():
+        assert path.name in src, path.name
+    assert "mailScriptSource" in _swift() and '"mail.js"' not in _all_swift()
+    # What the script refuses to put in a Swift raw string.
+    js = (APP / "mail.js").read_text()
+    assert '"""' not in js and "\\#" not in js
+
+
+def test_the_launch_agent_runs_the_app_in_the_owners_session():
+    text = (HELPER_DIR / f"{LABEL}.plist.in").read_text()
+    text = text.replace("@QUEUE@", "/Users/owner/.ea-private/native-queue").replace("@OWNER_HOME@", "/Users/owner")
+    agent = plistlib.loads(text.encode())
+    program = "/Users/owner/Applications/Tacitus.app/Contents/MacOS/Tacitus"
+    assert agent["ProgramArguments"] == [program, "serve", "--queue", "/Users/owner/.ea-private/native-queue"]
+    assert na.HELPER_BIN.parts[-5:] == Path(program).parts[-5:]
+    assert na.QUEUE_DIR in agent["ProgramArguments"][-1]
+    assert agent["Label"] == LABEL and agent["LimitLoadToSessionType"] == "Aqua"
+    assert agent["KeepAlive"] is True and agent["RunAtLoad"] is True and agent["ThrottleInterval"] == 10
+    folder = re.search(r'let helperFolderName = "([^"]+)"', _swift("Sandbox.swift")).group(1)
+    assert agent["StandardErrorPath"] == f"/Users/owner/{folder}/helper.log"
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-q"]))
