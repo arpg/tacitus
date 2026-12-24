@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import pwd
 import re
 import shlex
 import shutil
@@ -99,13 +100,63 @@ def test_what_services_outside_the_sandbox_trust_is_read_only_to_the_mediator():
         assert f'(literal "{priv}/{name}")' in ro, name
     for name in ("plugins-staging", "plugin-backups", "release-signing", "update"):
         assert f'(subpath "{priv}/{name}")' in ro, name
-    linux = re.search(r'^PRIVATE_READONLY="([^"]*)"', LINUX_SH.read_text(), re.M).group(1).split()
-    mac = re.search(r'^PRIVATE_READONLY="([^"]*)"', SANDBOX_SH.read_text(), re.M).group(1).split("\n")
+    linux, mac = _lists()
+    assert len(set(linux)) == len(linux) and len(set(mac)) == len(mac), "a name is listed twice"
     for word in mac:
         stem = word.rstrip("/*")
         assert any(w == stem or (word.endswith("*") and w.startswith(stem)) for w in linux), word
     for w in linux:
         assert any(w == m.rstrip("/*") or (m.endswith("*") and w.startswith(m[:-1])) for m in mac), w
+
+
+def _lists() -> tuple[list[str], list[str]]:
+    """(the Linux unit's read-only names, the macOS profile's entries)."""
+    linux, mac = (re.search(r'^PRIVATE_READONLY="([^"]*)"', sh.read_text(), re.M).group(1)
+                  for sh in (LINUX_SH, SANDBOX_SH))
+    return linux.split(), mac.split("\n")
+
+
+# What owner processes outside the mediator's sandbox write in the
+# owner-private folder and read back as settings, as the owner's word or as
+# what a button does, each with the file that names it.
+OWNER_WRITTEN = {
+    "scripts/update.py": ("update.json", "deploy-pending.json"),
+    "preprocessor/accounts.py": ("accounts.json", "native-accounts.json"),
+    "preprocessor/brand.py": ("brand.json",),
+    "preprocessor/claude_cli.py": ("claude.json", "claude-cli-cache.json"),
+    "preprocessor/status_light.py": ("evals.json",),
+    "scripts/dev/install_check_scheduled.py": ("install-check-targets.json",),
+    "preprocessor/ledger_sync.py": ("ledger-sync.json",),
+    "preprocessor/mcp_server.py": ("mcp.json",),
+    "preprocessor/outbound_review.py": ("outbound-hosts.json", "outbound-review-seen.json"),
+    "preprocessor/owner_rooms.py": ("owner-rooms.json",),
+    "preprocessor/packs.py": ("pack-choice.json",),
+    "preprocessor/push_notify.py": ("push.json",),
+    "preprocessor/role_vocabulary.py": ("role-vocabulary.json",),
+    "preprocessor/publish_gate.py": ("sites.json",),
+    "preprocessor/chat_notify.py": ("slack_webhooks.json",),
+    "preprocessor/state_tidy.py": ("state-tidy.json",),
+    "preprocessor/transcript_watch.py": ("transcripts.json",),
+    "preprocessor/sandbox_proof.py": ("antigravity-net.json",),
+    "preprocessor/gate_passkey_page.py": ("gate-passkey-pending.json",),
+    "preprocessor/scheduled_sends.py": ("scheduled-send-rows.json",),
+    "preprocessor/chatbot/turns.py": ("bot-inflight.json",),
+    "preprocessor/draft_outcomes.py": ("chat-cards.json",),
+    "preprocessor/chatbot/cases.py": ("letter-cards.json", "case-cards.json"),
+    "preprocessor/chatbot/close_cards.py": ("close-proposal-batches.json",),
+    "preprocessor/chatbot/replies.py": ("reply-queue-cards.json",),
+    "preprocessor/chatbot/event_cards.py": ("guestless-events.json",),
+    "preprocessor/persistence_digest.py": ("persistence-digest.json",),
+}
+
+
+@pytest.mark.parametrize("source", sorted(OWNER_WRITTEN))
+def test_what_an_owner_process_writes_and_trusts_is_in_both_lists(source):
+    linux, mac = _lists()
+    text = (ROOT / source).read_text()
+    for name in OWNER_WRITTEN[source]:
+        assert name in text, f"{source} no longer names {name}: move or drop it here and in both lists"
+        assert name in linux and name in mac, name
 
 
 def test_the_profile_denies_the_macos_services_a_mediator_never_needs():
@@ -396,7 +447,6 @@ def _doctor():
 def test_the_doctor_wants_an_answer_from_the_mediator_in_its_sandbox(monkeypatch, tmp_path):
     doctor = _doctor()
     import plistlib
-    import pwd
     me = pwd.getpwuid(os.getuid())
     monkeypatch.setattr(doctor.pwd, "getpwnam", lambda name: me)
     roots = next((p for p in ("/etc/hosts", "/etc/passwd") if os.path.isfile(p)
@@ -417,6 +467,14 @@ def test_the_doctor_wants_an_answer_from_the_mediator_in_its_sandbox(monkeypatch
         def stat(self, **kw):
             return root_owned if str(self) == str(plist) else super().stat(**kw)
     monkeypatch.setattr(doctor, "Path", RootPlist)
+    # A profile that is not the one this code writes: the update that added
+    # a name reaches the Mac with the root step, and the row says so.
+    doctor.RESULTS.clear()
+    doctor.check_launchd_hardening(ping=lambda: (True, "the mediator answered a request within 10 s"))
+    (row,) = doctor.RESULTS
+    assert row["status"] == "WARN" and "an older list" in row["detail"], row
+    assert row["fix"] == "sudo bash deploy/macos/install-services.sh", row
+    monkeypatch.setattr(doctor, "_launchd_sandbox_current", lambda profile: True)
     doctor.RESULTS.clear()
     doctor.check_launchd_hardening(ping=lambda: (True, "the mediator answered a request within 10 s"))
     (row,) = doctor.RESULTS
@@ -441,6 +499,29 @@ def test_the_doctor_names_the_sandbox_or_says_it_is_missing(tmp_path):
                   and os.lstat(p).st_uid == 0 and not os.lstat(p).st_mode & 0o022), None)
     if roots:
         assert doctor._launchd_sandbox(base + ["--sandbox", roots] + tail) == roots
+
+
+def test_an_installed_profile_is_compared_with_the_one_the_code_writes_now(monkeypatch, tmp_path):
+    """The temporary and cache folders only the root step knows do not
+    count; a name the installed profile lacks does, wherever it sits."""
+    doctor = _doctor()
+    home, bot = pwd.getpwuid(os.getuid()).pw_dir, tmp_path / "ea-bot"
+    bot.mkdir()
+    monkeypatch.setattr(doctor, "_resident_home", lambda: bot)
+    prof = tmp_path / "mediator.sb"
+    now = _profile(home, os.path.realpath(bot), "/made/up/T", "/made/up/C")
+    prof.write_text(now)
+    assert doctor._launchd_sandbox_current(str(prof))
+    for name in ("update.json", "chat.json", "event-claims"):
+        older = "\n".join(ln for ln in now.splitlines() if f'/{name}")' not in ln) + "\n"
+        assert older != now, name
+        prof.write_text(older)
+        assert not doctor._launchd_sandbox_current(str(prof)), name
+        prof.write_text(older + f'; (literal "{home}/.ea-private/{name}")\n')
+        assert not doctor._launchd_sandbox_current(str(prof)), name
+    prof.write_text("")
+    assert not doctor._launchd_sandbox_current(str(prof))
+    assert not doctor._launchd_sandbox_current(str(tmp_path / "none.sb"))
 
 
 def test_what_the_mediator_itself_writes_is_not_read_only_to_it():
@@ -469,3 +550,9 @@ def test_what_the_mediator_itself_writes_is_not_read_only_to_it():
     linux = re.search(r'^PRIVATE_READONLY="([^"]*)"', LINUX_SH.read_text(), re.M).group(1).split()
     assert plugin_cards.TOKEN_FILE not in linux and plugin_registry.OWNER_PLUGINS_DIRNAME not in linux
     assert plugin_registry.LOCK_FILE in linux
+    # Its own stores: what the mail tools in it write.
+    for name in ("draft-ledger-links.json", "draft-locks", "draft-owner-edits.json", "offer-holds.json",
+                 "calendar-reads.json", "native-queue", "native-drafts.json", "sent-index.db",
+                 "style-kept.db", "remote-llm", "logs"):
+        assert not any(name == w.rstrip("/*") or (w.endswith("*") and name.startswith(w[:-1]))
+                       for words in _lists() for w in words), name
