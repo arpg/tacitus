@@ -1,0 +1,1 @@
++10  a picture keeps its room while it loads: its size from the file's record, the same limits as one width in the CSS, and through the relay an empty picture of that size until the bytes are in

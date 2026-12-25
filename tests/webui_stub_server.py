@@ -1617,8 +1617,7 @@ class Stub:
         self.files["f1"] = ("figure.png", "image/png", png)
         self.files["f2"] = ("notes.pdf", "application/pdf", b"%PDF-1.4 made-up\n")
         fig = self.add(MAIN, "Here is the figure.", author="owner", kind="file", at=t0 + 9000,
-                       file={"id": "f1", "name": "figure.png", "url": "", "mimetype": "image/png",
-                             "size": len(png)})
+                       file=self.file_ref("f1"))
         self.add(MAIN, "", kind="file", thread_key=fig["thread_key"], at=t0 + 9100,
                  file={"id": "f2", "name": "notes.pdf", "url": "", "mimetype": "application/pdf",
                        "size": 17})
@@ -1673,6 +1672,16 @@ class Stub:
                                                 "name": (room.get("project") or {}).get("name", room["name"])}}
         return self.view(m)
 
+    def file_ref(self, fid: str) -> dict:
+        """The record of a file the stub holds, with a picture's size read as the bot reads it."""
+        if str(WEBUI.parents[2]) not in sys.path:
+            sys.path.insert(0, str(WEBUI.parents[2]))
+        from botcore.chat.picture_size import picture_size
+        name, mime, data = self.files[fid]
+        shown = picture_size(data) if mime.startswith("image/") else None
+        return {"id": fid, "name": name, "url": "", "mimetype": mime, "size": len(data),
+                **(dict(zip(("width", "height"), shown)) if shown else {})}
+
     def intake(self, files: list[tuple[str, bytes]], text: str, nonce: str | None = None) -> dict:
         """POST /api/intake as the bot answers it: the files start a new
         conversation in the EA channel (the first carries the text), and
@@ -1686,7 +1695,7 @@ class Stub:
             fid = f"f{len(self.files) + 1}"
             mime = "image/png" if data.startswith(b"\x89PNG") else "application/octet-stream"
             self.files[fid] = (fname or "upload", mime, data)
-            refs.append({"id": fid, "name": fname, "url": "", "mimetype": mime, "size": len(data)})
+            refs.append(self.file_ref(fid))
         first = self.add(MAIN, text, author="owner", kind="file", file=refs[0], event="file")
         self.post_nonces.append(nonce)
         for ref in refs[1:]:
@@ -2155,7 +2164,7 @@ class Handler(BaseHTTPRequestHandler):
                     fid = f"f{len(s.files) + 1}"
                     mime = "image/png" if data.startswith(b"\x89PNG") else "application/octet-stream"
                     s.files[fid] = (fname or "upload", mime, data)
-                    refs.append({"id": fid, "name": fname, "url": "", "mimetype": mime, "size": len(data)})
+                    refs.append(s.file_ref(fid))
                 first = s.post(parts[1], text, tk, file=refs[0], nonce=nonce)
                 for ref in refs[1:]:
                     s.add(parts[1], "", author="owner", kind="file", thread_key=first["thread_key"], file=ref,

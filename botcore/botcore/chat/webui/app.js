@@ -615,6 +615,14 @@ function fileUrl(f) {
   return /^https?:/i.test(f.url || '') ? f.url : null;
 }
 
+// A picture whose size the server read keeps its room while it loads, so nothing under it moves (app.css). Through the
+// relay it has no address yet, and a browser gives a picture with none the room of its alt text: an empty one of its size waits.
+function pictureRoom({ width: w, height: hi }, viaRelay) {
+  if (![w, hi].every((n) => Number.isInteger(n) && n > 0)) return {};
+  return { width: w, height: hi, css: { '--ratio': w / hi },
+    ...(viaRelay ? { src: `data:image/svg+xml,${enc(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hi}"/>`)}` } : {}) };
+}
+
 function renderFile(f) {
   const url = fileUrl(f);
   const viaRelay = Boolean(T.relay && f.id); // the bytes come through the transport
@@ -622,7 +630,7 @@ function renderFile(f) {
   const box = h('div', { class: 'file' });
   if (url && /^image\//.test(f.mimetype || '')) {
     box.append(h('a', { href, target: '_blank', rel: 'noopener' },
-      h('img', { src: viaRelay ? null : url, alt: f.name || 'image', loading: 'lazy' })));
+      h('img', { src: viaRelay ? null : url, alt: f.name || 'image', loading: 'lazy', ...pictureRoom(f, viaRelay) })));
   }
   const label = [emojiNode('paperclip'), ' ', h('span', { class: 'file-name' }, f.name || 'file'),
     f.size != null ? h('span', { class: 'size' }, size(f.size)) : null];
@@ -747,7 +755,7 @@ function relayFile(f, box, links = true) {
     return URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: RASTER.test(type) ? type : 'application/octet-stream' }));
   }).catch((e) => { got = null; throw e; }));
   const img = box.querySelector('img');
-  if (img) blob().then((u) => { img.src = u; if (links) img.parentElement.href = u; }).catch(() => {});
+  if (img) blob().then((u) => { img.src = u; if (links) img.parentElement.href = u; }).catch(() => img.removeAttribute('src'));
   if (!links) return; // the home-screen file sheet takes the taps (fileSheet)
   for (const a of box.querySelectorAll('a')) {
     a.setAttribute('download', f.name || 'file');
