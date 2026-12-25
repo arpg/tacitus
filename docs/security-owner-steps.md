@@ -43,9 +43,10 @@ the same commands with the checkout's path.
 | [5. A plugin's secrets](#5-a-plugins-secrets) | when the doctor shows `plugin <name>: rotate its secrets` | new values in the plugin's `.env.secrets` |
 | [6. A plugin you never adopted](#6-a-plugin-you-never-adopted) | when the doctor shows `plugin <name>: not adopted` or `plugin <name>: ledger access refused` | `python3 /opt/ea-system/scripts/ea-plugin.py adopt <name> --accept-capabilities` |
 
-Steps 1, 2 and 4 are root commands. Step 1 runs steps 2 and 4 itself
-when its audit finds them due, so on most days step 1 is the only
-command you type.
+Steps 1, 2 and 4 are root commands. Step 1 runs step 2 itself when its
+audit finds it due, so on most days step 1 is the only command you
+type. Run from `/opt/ea-system`, it does not start step 4: it prints
+that step's command for you to run from your git checkout.
 
 ## 1. The root step
 
@@ -80,7 +81,7 @@ run. On Linux the scripts are, in order:
 | `enable-resident-netpolicy.sh` | step 2 |
 | `ssh-deny-resident.sh` | nobody logs in over ssh as the assistant |
 | `stage-proc-hidepid.sh` | the assistant cannot see other users' processes (after a reboot) |
-| `enable-graph-gate.sh` | step 4, on an install that has the gate |
+| `enable-graph-gate.sh` | step 4, on an install that has the gate; from `/opt/ea-system`, step 1 prints the command for you to run from your git checkout |
 
 On a Mac the same command runs the Mac order: the services as
 LaunchDaemons, mail mediation with the mediator's sandbox, the network
@@ -271,7 +272,9 @@ bash /opt/ea-system/deploy/enable-graph-gate.sh --status          # no sudo need
 The gate runs from its own tree in `/opt/ea-gate`, which updates do
 not touch. When a release changes the gate or its list, the audit's
 `graph gate: its list is the committed one` line warns until you run
-this. Step 1 does the same when it repairs the gate.
+this. The script installs from a git commit, and `/opt/ea-system` holds
+no git data: step 1 run from there prints the command for you, and step 1
+run from your git checkout does the same as this step.
 
 **What it does.** It installs the release's gate and list into the
 gate's tree and restarts the gate. The gate's settings in

@@ -798,6 +798,57 @@ def test_the_doctor_names_the_file_that_keeps_chat_from_answering(tree, monkeypa
         assert ps.main(["resume"]) == 0 and _gate_runs_a_turn(monkeypatch, tree)
 
 
+def test_resume_keeps_a_damaged_config_under_another_name(tree, monkeypatch, quick_reads, capsys):
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    config.write_text('{"ea_enabled": false, "mail_g')
+    assert ps.main(["resume"]) == 0
+    got = capsys.readouterr()
+    out = json.loads(got.out)
+    assert out["resident_opened"] is True and "blocked" not in out
+    aside = Path(out["set_aside"])
+    assert aside.parent == config.parent and aside.name.startswith("ea-config.json.damaged-")
+    assert aside.read_text() == '{"ea_enabled": false, "mail_g' and str(aside) in got.err
+    assert json.loads(config.read_text()) == {"ea_enabled": True}
+    # a link there is renamed, and what it leads to is not written
+    victim = tree["priv"] / "victim"
+    victim.write_text("not json")
+    config.unlink()
+    config.symlink_to(victim)
+    assert ps.main(["resume"]) == 0
+    aside = Path(json.loads(capsys.readouterr().out)["set_aside"])
+    assert aside.is_symlink() and victim.read_text() == "not json"
+    assert not config.is_symlink() and json.loads(config.read_text()) == {"ea_enabled": True}
+
+
+def test_resume_reports_an_error_while_chat_stays_blocked(tree, monkeypatch, quick_reads, capsys):
+    """The write in the assistant's folder fails: exit 1, with the file
+    and the repair, for a damaged file and for a pause set there."""
+    import resident_io
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    monkeypatch.setattr(resident_io, "move", lambda *a: False)
+    monkeypatch.setattr(resident_io, "update_text", lambda *a, **kw: False)
+    config.write_text("{broken")
+    assert ps.main(["resume"]) == 1
+    err = capsys.readouterr().err
+    assert str(config) in err and "still answers nothing" in err and "by hand" in err
+    assert config.read_text() == "{broken"
+    _config(tree, ea_enabled=False)
+    assert ps.main(["resume"]) == 1
+    err = capsys.readouterr().err
+    assert str(config) in err and "Set it to true there" in err
+
+
+def test_a_config_caught_in_the_middle_of_a_write_is_read_again(tree, monkeypatch):
+    config = tree["ea"] / "config" / "ea-config.json"
+    for enabled in (True, False):
+        config.write_text('{"ea_en')
+        monkeypatch.setattr(ea_config.time, "sleep",
+                            lambda s, on=enabled: config.write_text(json.dumps({"ea_enabled": on})))
+        assert ea_config.is_ea_enabled() is enabled
+
+
 @pytest.mark.parametrize("state", [
     pytest.param("closed", marks=pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file of any mode")),
     "damaged"])
@@ -857,57 +908,6 @@ def test_show_tells_a_copy_that_names_no_switch_from_no_copy(tree, monkeypatch, 
     ps.set_paused(True)
     said = ps.render(ps.report())
     assert "You have no copy yet." not in said and "They count as off" in said
-
-
-def test_resume_keeps_a_damaged_config_under_another_name(tree, monkeypatch, quick_reads, capsys):
-    _as_owner(monkeypatch, ps)
-    config = tree["ea"] / "config" / "ea-config.json"
-    config.write_text('{"ea_enabled": false, "mail_g')
-    assert ps.main(["resume"]) == 0
-    got = capsys.readouterr()
-    out = json.loads(got.out)
-    assert out["resident_opened"] is True and "blocked" not in out
-    aside = Path(out["set_aside"])
-    assert aside.parent == config.parent and aside.name.startswith("ea-config.json.damaged-")
-    assert aside.read_text() == '{"ea_enabled": false, "mail_g' and str(aside) in got.err
-    assert json.loads(config.read_text()) == {"ea_enabled": True}
-    # a link there is renamed, and what it leads to is not written
-    victim = tree["priv"] / "victim"
-    victim.write_text("not json")
-    config.unlink()
-    config.symlink_to(victim)
-    assert ps.main(["resume"]) == 0
-    aside = Path(json.loads(capsys.readouterr().out)["set_aside"])
-    assert aside.is_symlink() and victim.read_text() == "not json"
-    assert not config.is_symlink() and json.loads(config.read_text()) == {"ea_enabled": True}
-
-
-def test_resume_reports_an_error_while_chat_stays_blocked(tree, monkeypatch, quick_reads, capsys):
-    """The write in the assistant's folder fails: exit 1, with the file
-    and the repair, for a damaged file and for a pause set there."""
-    import resident_io
-    _as_owner(monkeypatch, ps)
-    config = tree["ea"] / "config" / "ea-config.json"
-    monkeypatch.setattr(resident_io, "move", lambda *a: False)
-    monkeypatch.setattr(resident_io, "update_text", lambda *a, **kw: False)
-    config.write_text("{broken")
-    assert ps.main(["resume"]) == 1
-    err = capsys.readouterr().err
-    assert str(config) in err and "still answers nothing" in err and "by hand" in err
-    assert config.read_text() == "{broken"
-    _config(tree, ea_enabled=False)
-    assert ps.main(["resume"]) == 1
-    err = capsys.readouterr().err
-    assert str(config) in err and "Set it to true there" in err
-
-
-def test_a_config_caught_in_the_middle_of_a_write_is_read_again(tree, monkeypatch):
-    config = tree["ea"] / "config" / "ea-config.json"
-    for enabled in (True, False):
-        config.write_text('{"ea_en')
-        monkeypatch.setattr(ea_config.time, "sleep",
-                            lambda s, on=enabled: config.write_text(json.dumps({"ea_enabled": on})))
-        assert ea_config.is_ea_enabled() is enabled
 
 
 def test_the_line_in_chat_and_the_log_name_the_file_at_fault(tree, monkeypatch, quick_reads):
