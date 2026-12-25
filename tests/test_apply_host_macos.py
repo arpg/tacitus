@@ -326,6 +326,28 @@ def test_a_mediator_with_no_sandbox_makes_the_services_a_step_again(tmp_path):
     assert re.findall(r"^  to do  (the hardened services):", section, re.M) == ["the hardened services"], section
 
 
+def test_a_service_path_without_the_filled_python_makes_the_services_a_step_again(tmp_path):
+    """An installed Mac gets the new service file from this one command. With
+    no answer about the Python there is nothing to compare."""
+    script, env, log, state, owner = _installed_mac(tmp_path)
+    helper = tmp_path / "code" / "preprocessor" / "resident_python.py"
+    plist = tmp_path / "LaunchDaemons" / "org.ea-system.ea-mail-mediator.plist"
+    written = plist.read_text()
+
+    def step():
+        r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                           stdin=subprocess.DEVNULL)
+        section = r.stdout.split("The install's root steps on macOS", 1)[1].split("Checking this machine", 1)[0]
+        return re.findall(r"^  (to do|done)  +the hardened services", section, re.M)
+    helper.write_text("print('')\n")
+    assert step() == ["done"]
+    helper.write_text("print('/made/up/bin')\n")
+    plist.write_text(written + "<string>/x/.venv/bin:/usr/local/bin:/made/up/bin:/bin</string>\n")
+    assert step() == ["to do"]
+    plist.write_text(written + "<string>/x/.venv/bin:/made/up/bin:/usr/local/bin:/bin</string>\n")
+    assert step() == ["done"]
+
+
 def test_a_sandbox_profile_from_an_older_list_makes_the_services_a_step_again(tmp_path):
     """The mediator's sandbox profile is the root step's to write, so a name
     an update adds to its list reaches the Mac when the step runs again."""
