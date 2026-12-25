@@ -900,8 +900,8 @@ def harness(agent: str, routing: dict | None = None) -> str:
     An agent with no task runs on the base, or where the base is not set
     up on the first model that is, unless the switch names the base and it
     is `held`. Raises NotSetUp when none can run it.
-    run-agent.sh asks before it starts the lane; EA_HARNESS still forces
-    Codex."""
+    run-agent.sh asks before it starts the lane, and takes no other
+    word."""
     task = AGENT_TASK.get(agent)
     model = hosted_map(routing)[task] if task else _pick("", BASE, set_up(), hosted_default(routing) == BASE)
     need_set_up(model, task or "")

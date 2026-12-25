@@ -7,8 +7,15 @@ it gives one, the line says which model answers in place of the first
 the work ends, and the line names that model, the reason and what to do
 (`ended`). The lines carry no raw provider text and no host path.
 
+`kind` names what happened. A spent limit, a sign-in that ended and a
+missing program are the kinds that a second run a moment later would meet
+again, so run-agent.sh makes none. A busy service (too many requests or
+tokens in one minute) is another kind: it passes, so it gets the second
+run.
+
 `python3 hosted_failure.py ended --model codex` reads the error on stdin
 and prints that line, for a scheduled run (run-agent.sh, run-plugin.sh).
+With `--kind` it prints `<kind>|<line>`.
 
 A run that already changed something is never handed to a second model,
 which would do the same work twice. `Watch` reads a Codex run's events as
@@ -26,45 +33,67 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cli_limit  # noqa: E402
 
-LIMIT_HINTS = ("usage limit", "rate limit", "weekly limit", "session limit", "quota", "out of credits",
-               "resource_exhausted", "hit your limit")
-SIGN_IN_HINTS = ("401", "unauthorized", "not logged in", "sign in", "authentication required",
-                 "authentication failed", "failed to authenticate", "unauthenticated",
-                 "oauth access token is invalid")
+LIMIT, BUSY, SIGN_IN, MISSING, PERMISSION, TIMEOUT, OTHER = (
+    "limit", "busy", "sign-in", "missing", "permission", "timeout", "error")
+
+# In this order: the first kind with a hint in the error is the answer.
+_HINTS = (
+    (LIMIT, re.compile(r"usage[ _]limit|weekly limit|session limit|hit your limit|(?<!disk )quota|out of credits"
+                       r"|credit balance is too low|resource_exhausted")),
+    (BUSY, re.compile(r"rate[ _]limit|too many requests|\b429\b|overloaded")),
+    (SIGN_IN, re.compile(r"\b401\b|unauthorized|not logged in|\bsign in\b|\blog in again\b|codex login|run /login"
+                         r"|refresh token|token (?:has|is) expired|access token is invalid|invalid api key"
+                         r"|authentication required|authentication failed|authentication_error"
+                         r"|failed to authenticate|unauthenticated")),
+    (MISSING, re.compile(r"codex not found|command not found|exit 127\b")),
+    (PERMISSION, re.compile(r"permission denied")),
+    (TIMEOUT, re.compile(r"timed out|print_timeout")),
+)
+# "... or try again at 5:05 PM.", "Please try again in 3 days 2 hours.",
+# "try again in 2.5 hours". A match ends where a word or a number ends, so
+# a form that it does not know gives no time.
+_AGAIN = re.compile(r"try again (at|in) ([A-Za-z0-9](?:[A-Za-z0-9:, ]|(?<=\d)\.(?=\d)){1,40})(?!\w|[^\s\w]\w)", re.I)
+TAIL = 600      # the error is the last thing a run writes
 
 
 def kind(error: str) -> str:
-    """`limit`, `sign-in`, `permission`, `time` or '' for a run's error."""
-    reason = str(error or "").lower()
-    if any(hint in reason for hint in LIMIT_HINTS):
-        return "limit"
-    if any(hint in reason for hint in SIGN_IN_HINTS):
-        return "sign-in"
-    if "permission denied" in reason:
-        return "permission"
-    if "timed out" in reason or "print_timeout" in reason:
-        return "time"
-    return ""
+    """What happened: LIMIT, BUSY, SIGN_IN, MISSING, PERMISSION, TIMEOUT or
+    OTHER."""
+    text = str(error or "").lower()
+    return next((k for k, hint in _HINTS if hint.search(text)), OTHER)
+
+
+def _until(error: str, provider: str) -> str:
+    """When a spent limit ends, in one sentence, where the error says it."""
+    resets = cli_limit.resets_text(cli_limit.classify(stderr=str(error or ""))).rstrip(".")
+    if resets:
+        return f" It resets {resets}."
+    again = _AGAIN.search(str(error or ""))
+    return f" {provider} says to try again {again.group(1).lower()} {again.group(2).strip(' ,')}." if again else ""
 
 
 def detail(error: str, provider: str) -> str:
-    """Why the run gave no answer, in one plain sentence, and when a limit
-    resets where the run says it."""
-    resets = cli_limit.resets_text(cli_limit.classify(stderr=str(error or ""))).rstrip(".")
+    """Why the run gave no answer, in plain words, with the time a spent
+    limit ends where the error says it. Never the error's own text."""
+    k = kind(error)
     return {
-        "limit": f"{provider} hit a usage limit." + (f" It resets {resets}." if resets else ""),
-        "sign-in": f"The bot’s {provider} account needs to sign in.",
-        "permission": f"{provider} could not access a file it needed on the bot’s host.",
-        "time": f"{provider} timed out.",
-    }.get(kind(error), f"{provider} could not complete the request. The bot log has the details.")
+        LIMIT: f"{provider} hit a usage limit." + (_until(error, provider) if k == LIMIT else ""),
+        BUSY: f"{provider} was too busy.",
+        SIGN_IN: f"The bot’s {provider} account needs to sign in.",
+        MISSING: f"The bot has no {provider} program that it can run.",
+        PERMISSION: f"{provider} could not access a file it needed on the bot’s host.",
+        TIMEOUT: f"{provider} timed out.",
+    }.get(k, f"{provider} could not complete the request. The bot log has the details.")
 
 
 def todo(error: str, provider: str, again: str = "ask again") -> str:
     """What the person can do about it, in one plain sentence. `again` is
     how this work is started once more."""
     return {
-        "limit": f"Wait until the limit resets, then {again}.",
-        "sign-in": f"Sign in to {provider} again on the computer that runs it, then {again}.",
+        LIMIT: f"Wait until the limit resets, then {again}.",
+        BUSY: f"Wait a few minutes, then {again}.",
+        SIGN_IN: f"Sign in to {provider} again on the computer that runs it, then {again}.",
+        MISSING: f"Set up {provider} on the computer that runs the bot, then {again}.",
     }.get(kind(error), f"{again[:1].upper()}{again[1:]}. If it fails again, the computer that runs it needs a look.")
 
 
@@ -207,8 +236,10 @@ def main(argv=None) -> int:
     e = sub.add_parser("ended", help="the line for a run no other model takes over; its error on stdin")
     e.add_argument("--model", required=True, choices=list(model_routing.MODEL_NAMES))
     e.add_argument("--again", default="ask again", help="how a person starts this work once more")
+    e.add_argument("--kind", action="store_true", help="print `<kind>|<line>`")
     a = ap.parse_args(argv)
-    print(ended(sys.stdin.read(), model_routing.MODEL_NAMES[a.model], again=a.again))
+    text = sys.stdin.read()[-TAIL:]
+    print((f"{kind(text)}|" if a.kind else "") + ended(text, model_routing.MODEL_NAMES[a.model], again=a.again))
     return 0
 
 

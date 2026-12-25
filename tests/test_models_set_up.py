@@ -557,16 +557,16 @@ def _python(computer) -> str:
     return str(exe)
 
 
-def _route(computer, agent="morning-briefing", harness=""):
+def _route(computer, agent="morning-briefing"):
     """The part of run-agent.sh that picks the model, run for real."""
     src = (ROOT / "run-agent.sh").read_text()
-    start = src.index('CODEX_LANE=0\nROUTED_HARNESS=""\n')
+    start = src.index('CODEX_LANE=0\nLANE_NAME=')
     block = src[start:src.index('if [[ "$CODEX_LANE" == 1 ]]; then\n    log "Invoking', start)]
-    script = ("set -euo pipefail\nlog() { :; }\nCLAUDE_OUTPUT=''; RUN_FAILED_WHY=''; REMOTE_BRIEFING=0\n"
+    script = ("set -euo pipefail\nlog() { :; }\nCLAUDE_OUTPUT=''; RUN_FAILED_WHY=''; REMOTE_BRIEFING=0; MODEL=m\n"
               + block + 'echo "codex=$CODEX_LANE done=$REMOTE_BRIEFING"\necho "$CLAUDE_OUTPUT"\n')
     r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env={
         **os.environ, "AGENT": agent, "PYTHON3": _python(computer), "SCRIPT_DIR": str(ROOT),
-        "EA_DIR": str(computer.tmp / "ea"), "LOG_FILE": str(computer.tmp / "log"), "EA_HARNESS": harness})
+        "EA_DIR": str(computer.tmp / "ea"), "LOG_FILE": str(computer.tmp / "log")})
     assert r.returncode == 0, r.stderr
     first, _, said = r.stdout.partition("\n")
     return first, said.strip()
@@ -585,9 +585,13 @@ def test_a_scheduled_run_starts_the_model_that_is_set_up_or_none(computer):
         assert _route(computer, agent) == ("codex=1 done=0", ""), agent
         _record(computer, claude=True)
         assert _route(computer, agent) == ("codex=0 done=0", ""), agent
-    assert _route(computer, harness="codex") == ("codex=0 done=0", ""), "EA_HARNESS names a model that is not here"
     _record(computer, claude=True, codex=True)
-    assert _route(computer, harness="codex") == ("codex=1 done=0", "")
+    assert _route(computer) == ("codex=0 done=0", ""), "with both, the owner's choice"
+    choice = computer.private / "routing.json"
+    choice.write_text('{"hosted_default": "codex"}')
+    choice.chmod(0o600)
+    assert _route(computer) == ("codex=1 done=0", "")
+    choice.unlink()
     _record(computer)
     assert _route(computer) == ("codex=0 done=1", ":warning: morning-briefing did not run. "
                                                   "Claude is not set up on this computer.")

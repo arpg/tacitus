@@ -2227,7 +2227,7 @@ _chatbot.bind(
 )
 from preprocessor.chatbot.handoffs import (  # noqa: E402,F401
     REMOTE_ESCALATION_INTERVAL_S, REMOTE_ESCALATION_BATCH_MAX, _CONV_ID_RE, _HANDOFF_TURNS,
-    _drafts_naming_rows, _handoff_turn_ended, _remote_escalations_seen, _remote_escalation_prompt,
+    _drafts_naming_rows, _handoff_turn_ended, _sent_to, _remote_escalations_seen, _remote_escalation_prompt,
     _remote_escalation_batch_prompt, _handoff_block, _remote_escalation_item, _keep_split,
     _item_thread, _item_thread_record, _remote_escalation_tick, remote_escalation_loop,
 )

@@ -77,7 +77,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_GRAPH_GATE_MARKER` | `preprocessor/graph_gate_client.py`, `preprocessor/outlook_signin.py` |  |
 | `EA_GRAPH_GATE_SOCKET` | `preprocessor/graph_gate_client.py` |  |
 | `EA_GRAPH_LANE` | `ea-chat-bot.py`, `preprocessor/codex_harness.py`, `preprocessor/mail_mediation.py`, `preprocessor/plugin_env.py`, `preprocessor/retry_policy.py`, `preprocessor/sched_agent.py`, and 2 more |  |
-| `EA_HARNESS` | `install.sh`, `preprocessor/codex_harness.py`, `preprocessor/model_routing.py`, `run-agent.sh`, `scripts/dev/rename_names.py` |  |
+| `EA_HARNESS` | `install.sh`, `run-agent.sh`, `scripts/dev/rename_names.py` |  |
 | `EA_HARNESS_FILE` | `install.sh`, `scripts/install/owner_steps.py` |  |
 | `EA_HOLD_CATEGORY` | `preprocessor/calendar_people.py`, `preprocessor/graph_client.py`, `preprocessor/native_accounts.py` |  |
 | `EA_HOME` | `deploy/install-overleaf-token.sh` |  |

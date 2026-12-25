@@ -3,9 +3,9 @@
 The EA's agent lanes run on Claude Code (`claude -p`, built by
 `preprocessor/claude_cli.py`). The same skill can be measured on OpenAI's
 Codex CLI (`codex exec`) through `preprocessor/codex_cli.py`, the one
-builder for a non-interactive Codex run. Today that covers the briefing
-lane of the evals and the release suite; it is a measurement harness, not
-a production lane.
+builder for a non-interactive Codex run: in the evals and the release
+suite, which measure it, and in production when the owner chooses Codex
+in Settings ("Production" below).
 
 ## What differs
 
@@ -157,7 +157,8 @@ grades it against Claude. Claude stays the workhorse throughout.
   and major lists and the judge's enhancement lines. Chat is measured
   against Claude on the same turns: Codex's send share may trail
   Claude's, and its wrong share exceed Claude's, by at most 10 points.
-  `final` writes the verdict files that `gate` reads.
+  `final` writes the verdict files that `gate` reads. The verdict is a
+  measure: no lane asks for it before it runs on Codex.
 - **Quota.** `limits` reads the account's 5-hour and weekly windows
   through `codex app-server`; `enqueue` skips, and records the skip, once
   a window passes `QUOTA_STOP`.
@@ -178,8 +179,7 @@ set-hosted codex|claude` (the routing table's `hosted_default`,
 docs/model-routing.md, "The hosted model: one switch"). A task can be
 set apart from it (an override). `chat` and `scheduling` then run their
 lanes on the `codex` tier, `briefing`, `audit` and `digests` run their
-Claude lane on Codex as below, with no gate (`model_routing.py
-harness`), and `tagging`, `thread_state` and `review` make their
+lane on Codex as below (`model_routing.py harness`), and `tagging`, `thread_state` and `review` make their
 tool-less call on Codex ("Tool-less calls" below). `mail` and `drafting`
 have no hosted model of their own: the model that runs the turn reads
 the mail and writes the reply, so on a Codex turn that is Codex.
@@ -196,11 +196,9 @@ on the Codex CLI is one more entry there.
 Codex when the routing table's hosted model for the lane's task is Codex:
 the switch in Settings says so, or Codex alone is set up on this computer
 (docs/model-routing.md). `run-agent.sh` asks `model_routing.py harness`
-once, before it builds the prompt, and a run that Codex does not finish
-ends with a line that names Codex, the reason and what to do; no other
-model does the work a second time. `EA_HARNESS=codex` in the environment
-of `run-agent.sh` picks Codex for one run whatever Settings says, while
-Codex is set up. A lane on Codex is `codex_harness.py run-lane --live` as the resident
+once, before it builds the prompt. That is the only way to choose, and no
+comparison holds a lane back. A lane on Codex is
+`codex_harness.py run-lane --live` as the resident
 against the real EA_DIR, from `~/.ea/state/codex-lane` (`LANE_CWD`, made
 as the resident, mode 750), writes confined to its state and docs, the
 same output handling, and the same prompt less the Claude lane's fifth
@@ -208,8 +206,27 @@ rule (one granted command per shell call, `EA_LITERAL_COMMANDS`): Codex
 has no allowlist to match a command against. The Claude lane starts in the
 resident's home; the Codex lane does not, because Codex makes its working
 directory writable (see "Temp files"). The prompt names every file by
-its full path, and a line after it says where the Codex run starts. No
-verdict of the ghost arm holds a lane back.
+its full path, and a line after it says where the Codex run starts.
+
+What Codex wrote goes through the checks of a Claude run
+(`CODEX_LANE` in `run-agent.sh`):
+
+- **Validation and one retry.** A text that is no report gets one more
+  run on Codex with the same retry notice and the same time limit, under
+  the label `<agent>-retry` in the work record.
+- **The open-claim audit.** A row that the draft calls open and that has
+  evidence against it gets a verdict, and the draft one rewrite. Both are
+  tool-less calls on the hosted model of the `review` task
+  (`open_claims_audit.py ask`). With no answer from any model the draft
+  posts as it was.
+- **A run that failed.** The post is one line that names the agent and
+  Codex, the reason, and what to do about it (`hosted_failure.py`). The
+  program's own error is in the run log alone. A usage limit, a missing
+  sign-in and a missing program get no second run, since it would meet the
+  same. A busy service (HTTP 429, too many requests or tokens in one
+  minute) gets it. No other model does the work a second time. The run
+  counts as failed, so a list digest leaves its mail in the inbox for the
+  next run.
 
 **Chat turns** (`preprocessor/codex_turn.py`): the arm `codex` runs a
 chat turn on Codex as the resident. The bot builds the turn's fresh
@@ -466,8 +483,9 @@ and code, and a live turn ran there against a stand-in for the model.
 
 Three routing tasks make one tool-less call to a hosted model and read
 its text: `tagging` (`mail_tagger`), `thread_state` (`web_thread_state`)
-and `review` (the briefing's pre-send review, the nightly reconcile and
-the backstop on local scheduling writes). Each goes through
+and `review` (the briefing's pre-send review, the verdict and the rewrite
+of the open-claim audit, the nightly reconcile and the backstop on local
+scheduling writes). Each goes through
 `preprocessor/hosted_text.py`, which asks the routing table for the
 task's hosted model. On Codex the call is `codex exec` with every tool
 off (the shell, the image viewer, the browser, the computer, the image
