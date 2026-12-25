@@ -15,12 +15,14 @@ and runs the thread-state rules at once. A page that shows the thread
 owner's Mark done clear the thread the same way. A browser no clear
 reaches (Apple's push service, one past its budget) keeps the tag as
 unclosed: its next push or clear carries it, and the app's sweep takes
-it."""
+it. A push still on its way when its thread is cleared goes to no further
+browser and is cleared after it where it went."""
 from __future__ import annotations
 
 import json
 import logging
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -969,6 +971,192 @@ def test_the_apps_sweep_takes_the_tags_and_a_gone_subscription_takes_its_own(pus
     assert f.store.push_unclosed(APPLE, 10) == []
     f.store.push_unclosed_add(APPLE, "main/t6", now - wp.UNCLOSED_KEEP_S - 1)
     assert f.store.push_unclosed(APPLE, 10) == []        # too old to close
+
+
+# a clear while a push is on its way
+
+
+class Slow:
+    """A push service that takes the notifications to `endpoint` only when
+    the test says `go`; `began` is set while one waits there."""
+
+    def __init__(self, f, endpoint: str) -> None:
+        self.began, self.go = threading.Event(), threading.Event()
+        real = f.push.send_one
+
+        def send_one(sub, payload, urgency="normal"):
+            if sub["endpoint"] == endpoint and json.loads(payload).get("type") != "clear":
+                self.began.set()
+                assert self.go.wait(10)
+            return real(sub, payload, urgency)
+        f.push.send_one = send_one
+
+
+def idle(f) -> bool:
+    """Wait until no push is on its way and nothing is left to send."""
+    return until(lambda: not f.push._on_way and f.push._jobs.empty())
+
+
+def went(f) -> list[tuple[str, str, str]]:
+    """(endpoint, "clear" or "push", tag) of each send, in order."""
+    return [(to, "clear" if p.get("type") == "clear" else "push", p["tag"])
+            for to, (p, _u) in zip(f.to, f.sent)]
+
+
+@needs_push
+def test_an_answer_while_the_push_is_sent_leads_to_one_clear_after_it(pushing):
+    """The later answer of the bot in the thread, made while the first push
+    is still on its way, goes after that clear and keeps its notification."""
+    f = pushing
+    slow = Slow(f, FCM)
+    key = owner_says(f, "main", "What is on tomorrow?")
+    tag = f"main/{key}"
+    f.post("main", "Two meetings.", thread_ts=key)
+    assert slow.began.wait(5)
+    owner_says(f, "main", "Move the first one.", key)
+    f.push._last.clear()                                 # past the thread's two minutes
+    f.post("main", "Moved.", thread_ts=key)
+    assert f.sent == []                                  # nothing before the push itself
+    slow.go.set()
+    assert recorded(f, 2) and idle(f)
+    assert went(f) == [(FCM, "push", tag), (FCM, "clear", tag), (FCM, "push", tag)]
+    assert shown(f)[1]["body"] == "Moved."
+    assert [r["title"] for r in f.store.push_shown_take(tag)] == ["Tacitus replied"]  # still shows
+
+
+@needs_push
+def test_an_answer_before_the_send_begins_stops_the_push_and_frees_its_window(pushing):
+    """The worker is busy with another thread's push: the one behind it
+    never goes, no clear goes, and the next answer pushes at once."""
+    f = pushing
+    slow = Slow(f, FCM)
+    busy = owner_says(f, "r1", "Status of the draft?")
+    f.post("r1", "With the coauthors.", thread_ts=busy)
+    assert slow.began.wait(5)
+    key = owner_says(f, "main", "What is on tomorrow?")
+    f.post("main", "Two meetings.", thread_ts=key)
+    owner_says(f, "main", "Move the first one.", key)
+    slow.go.set()
+    assert idle(f)
+    assert went(f) == [(FCM, "push", f"r1/{busy}")]
+    f.post("main", "Moved.", thread_ts=key)
+    assert until(lambda: len(f.sent) == 2) and shown(f)[1]["body"] == "Moved."
+    assert clears(f) == []
+
+
+@needs_push
+def test_a_clear_between_two_browsers_stops_the_second_and_clears_the_first(pushing):
+    f = pushing
+    subscribe(f, MOZ, WNS)
+    slow = Slow(f, MOZ)
+    order = [s["endpoint"] for s in f.store.push_subscriptions()]
+    assert order == [FCM, MOZ, WNS]
+    key = owner_says(f, "main", "What is on tomorrow?")
+    tag = f"main/{key}"
+    f.post("main", "Two meetings.", thread_ts=key)
+    assert slow.began.wait(5) and recorded(f, 1)
+    owner_says(f, "main", "Move the first one.", key)
+    slow.go.set()
+    assert until(lambda: len(clears(f)) == 2) and idle(f)
+    # the slow one gets its clear right after its push, the last one nothing
+    assert went(f) == [(FCM, "push", tag), (MOZ, "push", tag), (MOZ, "clear", tag),
+                       (FCM, "clear", tag)]
+    assert f.store.push_shown_take(tag) == []
+
+
+@needs_push
+def test_a_clear_of_a_push_on_its_way_keeps_the_budget_and_spares_the_iphone(pushing, caplog):
+    """Apple's push service gets no clear, and a browser past its budget
+    none either: the tag waits as unclosed for both."""
+    f = pushing
+    caplog.set_level(logging.INFO, logger="chat.web.push")
+    assert f.store.push_clear_slot(FCM, time.time(), wp.CLEAR_GAP_S, wp.CLEAR_DAY_CAP) == ""
+    for endpoint, why in ((FCM, "gap"), (APPLE, "safari")):
+        if endpoint == APPLE:
+            f.store.push_unsubscribe(FCM)
+            subscribe(f, APPLE)
+        slow = Slow(f, endpoint)
+        key = owner_says(f, "main", "What is on tomorrow?")
+        f.post("main", f"Two meetings ({why}).", thread_ts=key)     # one text pushes once
+        assert slow.began.wait(5)
+        owner_says(f, "main", "Move the first one.", key)
+        slow.go.set()
+        assert until(lambda: f.store.push_unclosed(endpoint, 10) == [f"main/{key}"])
+        assert skipped(caplog)[-1]["why"] == why
+    assert idle(f) and clears(f) == []
+
+
+@needs_push
+def test_the_browser_whose_page_showed_the_thread_gets_its_push_and_no_clear(pushing):
+    """That page closes its own notifications (web_seen's rule). The
+    owner's answer after it is a clear for every browser again."""
+    f = pushing
+    for answered in (False, True):
+        slow = Slow(f, FCM)
+        key = owner_says(f, "main", "What is on tomorrow?")
+        f.post("main", f"{1 + answered} meetings.", thread_ts=key)  # one text pushes once
+        assert slow.began.wait(5)
+        f.web_seen(f"main/{key}", FCM)
+        if answered:
+            owner_says(f, "main", "Move the first one.", key)
+        slow.go.set()
+        assert recorded(f, 1 + answered) and idle(f)
+        assert len(clears(f)) == int(answered)
+
+
+@needs_push
+def test_a_clear_while_the_worker_claims_a_due_push_stops_it(pushing):
+    """The push is then off the store's queue and not yet noted as on its
+    way. The clear of another thread leaves it alone, and a claim that
+    fails ends the wait for clears."""
+    f = pushing
+    f.quiet_until = lambda: time.time() + 3600
+    keys = []
+    for text in ("Anything for tomorrow?", "Anything for Friday?"):
+        keys.append(owner_says(f, "main", text))
+        f.post("main", "Nothing booked.", thread_ts=keys[-1])
+    claim = f.store.push_claim_due
+
+    def claimed_then_answered(now):
+        rows = claim(now)
+        owner_says(f, "main", "Book the lab for 10.", keys[0])
+        return rows
+    f.store.push_claim_due = claimed_then_answered
+    for payload, urgency, way in f.push._due(time.time() + 7200 - f.push.ttl):
+        f.push._send_logged(payload, urgency, way=way)
+    assert went(f) == [(FCM, "push", f"main/{keys[1]}")]
+
+    def unreadable(now):
+        raise OSError("made up")
+    f.store.push_claim_due = unreadable
+    assert f.push._due(time.time()) == []
+    assert f.push._claim_clears is None and f.push._on_way == {}
+
+
+@needs_push
+def test_a_clear_sent_after_a_newer_push_leaves_its_notification(pushing):
+    """A due push goes ahead of the worker's queue: a clear made before it
+    and sent after it would close the newer notification."""
+    f = pushing
+    f.store.push_shown(FCM, "main/t1", "Tacitus replied", time.time())
+    owed = f.store.push_shown_take("main/t1")
+    f.push.send_all(f.push.payload("Tacitus replied", "Moved.", "", "main/t1"))
+    f.push.clear("main/t1", owed, wait=True)
+    assert went(f) == [(FCM, "push", "main/t1")]
+    assert f.store.push_shown_open(FCM, "main/t1")
+
+
+@needs_push
+def test_clears_leave_nothing_in_the_pusher_s_memory(pushing):
+    """A clear is noted on the pushes on their way alone, so no list of
+    cleared threads grows, and a failed send leaves no note."""
+    f = pushing
+    for k in range(50):
+        f.push.cleared(f"main/t{k}")
+    f.push.send_one = lambda sub, payload, urgency="normal": 1 / 0
+    with pytest.raises(ZeroDivisionError):
+        f.push.send_all(f.push.payload("Tacitus", "Moved.", "", "main/t1"))
+    assert f.push._on_way == {} and f.push._claim_clears is None
 
 
 @needs_push

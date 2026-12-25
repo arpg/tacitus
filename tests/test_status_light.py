@@ -1070,7 +1070,7 @@ def test_no_light_answers_404_and_status_is_no_channel_id(tmp_path):
 
 def test_the_light_tag_clears_everywhere_when_the_sheet_is_seen(served, monkeypatch):
     cleared = []
-    monkeypatch.setattr(served, "_clear_tag", lambda tag, why: cleared.append(tag))
+    monkeypatch.setattr(served, "_clear_tag", lambda tag, why, seen_in="": cleared.append(tag))
     served.web_seen(wf.LIGHT_TAG, "", True)
     assert cleared == [wf.LIGHT_TAG]
 

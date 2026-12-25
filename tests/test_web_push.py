@@ -511,7 +511,7 @@ def test_shadow_mirrors_push_new_cards_and_the_bots_dm_posts(tmp_path):
     try:
         f.store.push_subscribe(FCM, browser()[2])
         sent: list = []
-        f.push.send_all = lambda payload, urgency="normal": sent.append(
+        f.push.send_all = lambda payload, urgency="normal", **_kw: sent.append(
             (json.loads(payload), urgency)) or {"sent": 1}
         f.mirror_channel("stream:7", "ea-dm", "dm")
         f.mirror_channel("stream:9", "ea", "main")

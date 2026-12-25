@@ -3786,19 +3786,26 @@ class WebStore:
                 self._conn.execute("DELETE FROM push_unclosed WHERE endpoint=?", (endpoint,))
         return [r["tag"] for r in rows]
 
-    def push_shown_take(self, tag: str) -> list[dict]:
+    def push_shown_open(self, endpoint: str, tag: str) -> bool:
+        """True while the browser of `endpoint` is owed a clear for `tag`: a
+        push under it went there since the thread was last cleared."""
+        return self._one("SELECT 1 FROM push_shown WHERE endpoint=? AND tag=? AND done_at IS NULL "
+                         "LIMIT 1", (endpoint, tag)) is not None
+
+    def push_shown_take(self, tag: str, endpoint: str = "") -> list[dict]:
         """Take the clears owed under `tag`, in one transaction: the
         subscriptions a push under it went to since the thread was last
         cleared, each {"endpoint", "title", "at"} (its newest push); one
-        whose subscription is gone is not returned. The records stay, done
-        (push_shown)."""
+        whose subscription is gone is not returned. With `endpoint`, that
+        subscription's alone. The records stay, done (push_shown)."""
         with self._lock:
             with self._conn:
                 rows = [dict(r) for r in self._conn.execute(
                     "SELECT s.endpoint, s.title, s.at FROM push_shown s JOIN push_subscriptions p "
-                    "ON p.endpoint = s.endpoint WHERE s.tag=? AND s.done_at IS NULL ORDER BY s.at", (tag,))]
-                self._conn.execute("UPDATE push_shown SET done_at=? WHERE tag=? AND done_at IS NULL",
-                                   (time.time(), tag))
+                    "ON p.endpoint = s.endpoint WHERE s.tag=? AND ? IN ('', s.endpoint) "
+                    "AND s.done_at IS NULL ORDER BY s.at", (tag, endpoint))]
+                self._conn.execute("UPDATE push_shown SET done_at=? WHERE tag=? AND ? IN ('', endpoint) "
+                                   "AND done_at IS NULL", (time.time(), tag, endpoint))
         newest = {r["endpoint"]: r for r in rows}
         return sorted(newest.values(), key=lambda r: r["at"])
 
@@ -4630,16 +4637,25 @@ class WebFrontend(ChatFrontend):
         which closes the notification. Never raises."""
         self._clear_tag(LIGHT_TAG, "the status light's recovery")
 
-    def _clear_tag(self, tag: str, why: str) -> None:
-        """Drop the push queued under `tag` and clear it on each browser a
-        push under it reached (web_push.Pusher.clear). Never raises."""
+    def _clear_shown(self, tag: str, seen_in: str = "") -> None:
+        """Clear `tag` on each browser a push under it reached
+        (web_push.Pusher.clear), or is on its way to (Pusher.cleared: no
+        push when it has not gone, one clear after it when it has).
+        `seen_in` is the browser whose page closes its own."""
+        if self._push is not None:      # without a pusher nothing is on its way
+            self._push.cleared(tag, seen_in)
+        owed = self.store.push_shown_take(tag)
+        if owed:
+            self.push.clear(tag, owed, wait=self.writer_only)
+
+    def _clear_tag(self, tag: str, why: str, seen_in: str = "") -> None:
+        """Drop the push queued under `tag` and clear it everywhere
+        (_clear_shown). Never raises."""
         if not web_push.AVAILABLE:
             return
         try:
             self.store.push_cancel(tag)
-            owed = self.store.push_shown_take(tag)
-            if owed:
-                self.push.clear(tag, owed, wait=self.writer_only)
+            self._clear_shown(tag, seen_in)
         except Exception:
             log.exception("web chat: %s did not clear its notifications", why)
 
@@ -5787,12 +5803,14 @@ class WebFrontend(ChatFrontend):
             log.exception("web chat: a queued push could not be cancelled")
             return False
 
-    def _clear_thread(self, channel: str, thread_key: str, why: str) -> None:
+    def _clear_thread(self, channel: str, thread_key: str, why: str, seen_in: str = "") -> None:
         """The thread is done with somewhere: the push queued for its tag is
         dropped, and each browser a push under the tag reached since the
         thread was last cleared, and whose page has not shown the thread
         since (push_seen), gets a clear, which closes the thread's
-        notifications (sw.js). The budget and the browsers that get none
+        notifications (sw.js); a push still on its way is stopped, or
+        cleared after it (_clear_shown; `seen_in` is the browser whose page
+        shows the thread). The budget and the browsers that get none
         are web_push.Pusher.clear's. Never a clear for a thread that
         notified nothing. An alert whose text a bot message of the thread
         carries (web_push_policy.alert_tags: the DM post of the alert) is
@@ -5805,10 +5823,9 @@ class WebFrontend(ChatFrontend):
         try:
             self.store.push_cancel(tag)
             alerts = web_push_policy.alert_tags(self.store, channel, thread_key)
-            for t in [tag, *alerts]:
-                owed = self.store.push_shown_take(t)
-                if owed:
-                    self.push.clear(t, owed, wait=self.writer_only)
+            self._clear_shown(tag, seen_in)
+            for t in alerts:
+                self._clear_shown(t)
         except Exception:
             log.exception("web chat: %s did not clear the thread's notifications", why)
 
@@ -5850,14 +5867,14 @@ class WebFrontend(ChatFrontend):
         if elsewhere and tag == LIGHT_TAG:
             # The status sheet is open on some device: the light's
             # notification is done with everywhere.
-            self._clear_tag(LIGHT_TAG, "the status sheet seen in the app")
+            self._clear_tag(LIGHT_TAG, "the status sheet seen in the app", endpoint)
         elif elsewhere and tag == HOME_TAG:
             # Today is in view on some device: a push about it that waits for
             # the end of quiet hours (a briefing on Today alone) is dropped,
             # and the one that showed is done with everywhere.
-            self._clear_tag(HOME_TAG, "Today seen in the app")
+            self._clear_tag(HOME_TAG, "Today seen in the app", endpoint)
         elif elsewhere:
-            self._clear_thread(channel, key, "a thread seen in the app")
+            self._clear_thread(channel, key, "a thread seen in the app", endpoint)
         return owed
 
     # scheduled posts (chat.direct.schedule_direct on the web chat alone)
