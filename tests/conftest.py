@@ -495,6 +495,22 @@ def _no_resident_codex_dirs(monkeypatch):
     yield
 
 
+class _NothingListed:
+    stdout = '{"files": {}, "times": {}, "looked": [], "stopped": []}'
+
+
+@pytest.fixture(autouse=True)
+def _no_resident_instruction_look(monkeypatch):
+    """instruction_files lists the resident's real folders through sudo
+    around each live Codex run; no test may. Every test gets a look that
+    finds nothing, and a test of the real one passes its own runner."""
+    for name in ("instruction_files", "preprocessor.instruction_files"):
+        mod = _sys.modules.get(name)
+        if mod is not None and hasattr(mod, "_run"):
+            monkeypatch.setattr(mod, "_run", lambda cmd: _NothingListed())
+    yield
+
+
 @pytest.fixture(autouse=True)
 def _no_live_tailscale_daemon(monkeypatch):
     """The web chat reads the Tailscale daemon's status and systemd's record

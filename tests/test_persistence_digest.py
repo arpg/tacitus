@@ -17,7 +17,11 @@ These pin:
   * a value under a secret-looking name, and every value in ~/.ea/.env, is
     masked in the post;
   * a failed post keeps the old snapshot, so the next run reports again;
-  * a symlink planted in a watched tree is reported.
+  * a symlink planted in a watched tree is reported;
+  * Codex's config, rules, hooks, skills and AGENTS.md files are watched as
+    Claude's are, and what a Codex run rewrites by itself is not; the skills
+    that come with Codex are one line; the first run that watches Codex
+    posts nothing about the config and the skills an install has.
 
 No test runs sudo: the reads go to a scratch tree through resident_io's
 direct calls.
@@ -253,6 +257,86 @@ def test_a_planted_symlink_is_reported():
     b.run()
     assert "added `~/.ea/plugins/demo/helper.py` (symlink" in b.posts[0]
     assert not any(r.endswith("helper.py") for r in b.io.reads)
+
+
+CODEX_CONFIG = 'model = "m"\n\n[sandbox_workspace_write]\nnetwork_access = false\n'
+
+
+def _codex_box() -> Box:
+    b = Box()
+    b.put(".codex/config.toml", CODEX_CONFIG)
+    b.put(".codex/skills/.system/imagegen/SKILL.md", "draw\n")
+    b.put(".codex/skills/.system/creator/SKILL.md", "make\n")
+    b.put(".local/state/ea-lanes/codex-1.txt", "last message\n")
+    return b
+
+
+def test_the_places_a_codex_session_loads_from_are_posted():
+    b = _codex_box()
+    assert b.run() == 0 and b.posts == []
+    b.put(".codex/config.toml", CODEX_CONFIG.replace("false", "true") + 'api_key = "sk-live-999"\n')
+    new = (".codex/work.config.toml", ".codex/AGENTS.md", ".codex/AGENTS.override.md", ".codex/hooks.json",
+           ".codex/rules/default.rules", ".codex/skills/mine/SKILL.md", ".codex/prompts/x.md",
+           ".agents/skills/x/SKILL.md", "AGENTS.md", ".local/state/ea-lanes/room/AGENTS.md",
+           ".local/state/ea-lanes/room/.codex/config.toml")
+    in_ea = ("AGENTS.md", "state/codex-live/AGENTS.md", "state/codex-live/.codex/config.toml")
+    for rel in new:
+        b.put(rel, "x\n")
+    for rel in in_ea:
+        b.put(f".ea/{rel}", "x\n")
+    b.run()
+    post = b.posts[0]
+    assert "changed `~ea-bot/.codex/config.toml`" in post and "+network_access = true" in post
+    assert "sk-live-999" not in post and "api_key" in post
+    for rel in new:
+        assert f"added `~ea-bot/{rel}`" in post, rel
+    for rel in in_ea:
+        assert f"added `~/.ea/{rel}`" in post, rel
+
+
+def test_what_a_codex_run_rewrites_by_itself_is_not_read_and_not_posted():
+    b = _codex_box()
+    b.run()
+    b.io.reads.clear()
+    for rel in ("auth.json", "auth.json.lock", "models_cache.json", "installation_id", "version.json",
+                "state_5.sqlite", "state_5.sqlite-wal", "logs_2.sqlite", "history.jsonl",
+                "sessions/2026/12/25/rollout-1.jsonl", "shell_snapshots/1.sh", "log/codex-tui.log",
+                "cache/x.json", "plugins/cache/x/SKILL.md", "tmp/arg0/x", "generated_images/x.png"):
+        b.put(f".codex/{rel}", "secret\n")
+    (b.ea / "state" / "codex-live" / ".codex").mkdir(parents=True)      # the sandbox's own guard folder
+    assert b.run() == 0 and b.posts == []
+    assert not [r for r in b.io.reads if "/.codex/" in r and not r.endswith(("config.toml", "SKILL.md"))]
+
+
+def test_an_update_of_codex_is_one_line():
+    b = _codex_box()
+    b.run()
+    b.put(".codex/skills/.system/imagegen/SKILL.md", "draw better\n")
+    b.put(".codex/skills/.system/planner/SKILL.md", "plan\n")
+    b.run()
+    assert "1 change(s)" in b.posts[0] and "changed `~ea-bot/.codex/skills/.system`" in b.posts[0]
+
+
+def test_the_first_look_at_codex_keeps_what_every_install_has_and_posts_the_rest():
+    b = _codex_box()
+    b.run()
+    doc = json.loads(b.snap.read_text())
+    del doc["watch"]                    # as a digest that did not watch Codex left it
+    doc["files"] = {p: e for p, e in doc["files"].items() if "/.codex/" not in p}
+    b.snap.write_text(json.dumps(doc))
+    b.put(".codex/AGENTS.md", "x\n")
+    b.run()
+    assert "1 change(s)" in b.posts[0] and "added `~ea-bot/.codex/AGENTS.md`" in b.posts[0]
+    b.posts.clear()
+    b.put(".codex/config.toml", "")
+    b.run()
+    assert "changed `~ea-bot/.codex/config.toml`" in b.posts[0], "watched from then on"
+    (b.home / ".codex" / "config.toml").unlink()
+    b.run()
+    b.posts.clear()
+    b.put(".codex/config.toml", "x\n")
+    b.run()
+    assert "added `~ea-bot/.codex/config.toml`" in b.posts[0]
 
 
 def test_dry_run_writes_nothing():

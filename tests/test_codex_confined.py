@@ -185,9 +185,28 @@ def test_live_the_sandbox_holds(tmp_path):
 
 
 @live
-def test_live_an_open_network_fails(tmp_path):
+def test_live_the_stated_network_holds_over_the_settings(tmp_path):
+    """The flags of a turn close the network, whatever config.toml says."""
     rc, said = _live(tmp_path, POLICY.replace("false", "true"))
-    assert rc == C.GOT_OUT and "connect to a program on this computer" in said["detail"], said
+    assert rc == 0 and said["ok"], said
+
+
+@live
+def test_live_an_open_network_fails(tmp_path, monkeypatch):
+    """The check sees an open network when the flags themselves open it."""
+    settings = tmp_path / "codex-home"
+    settings.mkdir()
+    (settings / "config.toml").write_text(POLICY)
+    monkeypatch.setenv("CODEX_HOME", str(settings))
+    stated = C.sandbox_command
+
+    def opened(root, codex_bin=""):
+        line = stated(root, codex_bin)
+        assert "sandbox_workspace_write.network_access=false" in line
+        return [a.replace("network_access=false", "network_access=true") for a in line]
+    monkeypatch.setattr(C, "sandbox_command", opened)
+    held, said, got_out = C.check(codex_bin=LIVE)
+    assert not held and got_out and "connect to a program on this computer" in said, said
 
 
 @live
