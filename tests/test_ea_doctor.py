@@ -261,11 +261,11 @@ def test_expect_missing_exits_zero_only_when_every_fail_is_named():
         assert r.returncode == 1 and "unexpected_fail" not in json.loads(r.stdout)
 
 
-def test_probe_codex_is_ok_or_warn_and_never_a_fail():
-    """--probe-codex runs `codex_cli.py probe` when the script exists:
-    exit 0 is ok, anything else a WARN, an absent script a WARN. Codex is
-    optional, so the probe never adds a FAIL. EA_CODEX_CLI names the
-    script, so the test never runs a real codex."""
+def test_probe_codex_runs_the_named_script_and_says_what_it_answered():
+    """--probe-codex runs a probe script: exit 0 is ok, an absent script or
+    a failed stand-in a WARN. EA_CODEX_CLI names the script, so the test
+    never runs a real codex (tests/test_doctor_model_logins.py has the
+    accounts it asks)."""
     with tempfile.TemporaryDirectory(prefix="ea-doctor-") as td:
         d = Path(td)
         good = d / "good.py"
@@ -451,7 +451,7 @@ def _ea_bot_user_row(mode):
     me = pwd.getpwuid(os.getuid())
     with patch.object(mod, "_resident_home", return_value=home), \
          patch.object(mod.pwd, "getpwnam", return_value=me), \
-         patch.object(mod, "check_ea_bot_claude", lambda h: None):
+         patch.object(mod, "check_model_logins", lambda h, d: None):
         mod.RESULTS.clear()
         try:
             mod.check_users_and_dirs(home)
@@ -523,7 +523,7 @@ def test_a_config_directory_closed_to_the_group_is_no_old_login(tmp_path, monkey
         assert mod.login_before_root_step(link) is False and mod.RESULTS == []
         monkeypatch.setattr(mod, "_resident_home", lambda: tmp_path)
         monkeypatch.setattr(mod.pwd, "getpwnam", lambda n: pwd.getpwuid(os.getuid()))
-        monkeypatch.setattr(mod, "check_ea_bot_claude", lambda h: None)
+        monkeypatch.setattr(mod, "check_model_logins", lambda h, d: None)
         monkeypatch.setattr(mod, "check_claude_token_copies", lambda h, e: None)
         mod.check_users_and_dirs(link)
         [row] = [r for r in mod.RESULTS if r["name"] == "dir: ~/.ea/config"]
@@ -542,7 +542,7 @@ def test_a_directory_that_is_there_and_closed_is_not_called_missing(tmp_path, mo
     me = pwd.getpwuid(os.getuid())
     monkeypatch.setattr(mod, "_resident_home", lambda: tmp_path)
     monkeypatch.setattr(mod.pwd, "getpwnam", lambda n: me)
-    monkeypatch.setattr(mod, "check_ea_bot_claude", lambda h: None)
+    monkeypatch.setattr(mod, "check_model_logins", lambda h, d: None)
     monkeypatch.setattr(mod, "check_claude_token_copies", lambda h, e: None)
 
     def rows():

@@ -512,6 +512,18 @@ def _no_resident_instruction_look(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_codex_sign_in_look(monkeypatch):
+    """codex_login asks the owner's own Codex, and the resident's through
+    sudo, whether each is signed in; no test may. Every test gets a look
+    that did not end, and a test of the answers gives its own `_run`."""
+    for name in ("codex_login", "preprocessor.codex_login"):
+        mod = _sys.modules.get(name)
+        if mod is not None and hasattr(mod, "_run"):
+            monkeypatch.setattr(mod, "_run", lambda cmd, env=None: None)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_live_tailscale_daemon(monkeypatch):
     """The web chat reads the Tailscale daemon's status and systemd's record
     of it before it takes the login header (botcore.chat.tailnet_source).

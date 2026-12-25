@@ -449,7 +449,10 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
     are the ones the account's config.toml names (config_servers); when
     they are not known, the run leaves that file out. A Codex without one
     of the features the run turns off stops before the turn and names it:
-    the run then starts again without that name, and says so on stderr."""
+    the run then starts again without that name, and says so on stderr.
+
+    What the result says about the account's sign-in is kept for the doctor
+    and the sentinel (codex_login.note)."""
     prefix = list(prefix or ())
     b = codex_bin or binary()
     if not b and not prefix:
@@ -527,12 +530,15 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
             harness_error = f"codex exit {r.returncode}: {(r.stderr or '').strip()[-300:]}"
         else:
             harness_error = "codex produced no final message"
-    return {"output": "" if harness_error else output, "tool_calls": parsed["tool_calls"],
-            "exit_code": r.returncode, "duration_s": duration, "harness_error": harness_error,
-            "warnings": parsed["errors"] if output else [],
-            "num_turns": parsed["turns"], "usage": parsed["usage"], "files": parsed["files"],
-            "stderr": (r.stderr or "")[-500:], "thread_id": parsed["thread_id"],
-            "stream": r.stdout or ""}
+    result = {"output": "" if harness_error else output, "tool_calls": parsed["tool_calls"],
+              "exit_code": r.returncode, "duration_s": duration, "harness_error": harness_error,
+              "warnings": parsed["errors"] if output else [],
+              "num_turns": parsed["turns"], "usage": parsed["usage"], "files": parsed["files"],
+              "stderr": (r.stderr or "")[-500:], "thread_id": parsed["thread_id"],
+              "stream": r.stdout or ""}
+    import codex_login
+    codex_login.note(codex_login.ASSISTANT if prefix else codex_login.OWNER, result)
+    return result
 
 
 def _others_can_write_above(d: Path) -> str:
