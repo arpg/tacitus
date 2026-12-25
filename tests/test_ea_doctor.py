@@ -17,6 +17,7 @@ import pwd
 import subprocess
 import sys
 import tempfile
+import types
 from pathlib import Path
 
 import pytest
@@ -469,6 +470,96 @@ def test_the_mac_user_step_closes_the_home_and_verifies_its_mode():
     text = (REPO / "scripts/install/setup-ea-user-macos.sh").read_text()
     assert 'chmod 750 "$EA_BOT_HOME"' in text
     assert "ea-bot home mode (750 expected)" in text
+
+
+def _closed_install(tmp_path):
+    """(~/.ea as a link, the resident's home it points into)."""
+    home = tmp_path / "resident"
+    for rel in ("config", "state", "logs", "auth"):
+        (home / ".ea" / rel).mkdir(parents=True)
+    link = tmp_path / ".ea"
+    link.symlink_to(home / ".ea")
+    return link, home
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens every directory")
+def test_a_login_made_before_the_root_step_gets_one_line_and_no_mkdir(tmp_path, monkeypatch, capsys):
+    """The home opens to its group and not to this login: the owner's bits
+    are off here, which closes it to the test as a missing group does."""
+    mod = _doctor_module()
+    link, home = _closed_install(tmp_path)
+    monkeypatch.setattr(mod.grp, "getgrnam", lambda n: types.SimpleNamespace(gr_gid=home.stat().st_gid))
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / "private"))
+    monkeypatch.setattr(sys, "argv", ["ea-doctor.py", "--json", "--ea-dir", str(link)])
+    home.chmod(0o050)
+    try:
+        code = mod.main()
+    finally:
+        home.chmod(0o700)
+    out = capsys.readouterr().out
+    doc = json.loads(out)
+    fails = [x for x in doc["results"] if x["status"] == "FAIL"]
+    assert code == 1 and [x["name"] for x in fails] == ["this login"], fails
+    assert "log out of the computer" in fails[0]["fix"] and "log in again" in fails[0]["fix"]
+    assert "mkdir" not in out and "missing" not in out
+    assert not {"profile", "owner in group ea"} & {x["name"] for x in doc["results"]}
+    # The same tree in a login that opens it goes through every check.
+    r = _run("--json", ea_dir=link)
+    names = {x["name"] for x in json.loads(r.stdout)["results"]}
+    assert "this login" not in names and "config: user-profile.json" in names
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens every directory")
+@pytest.mark.parametrize("mode", [0o000, 0o010])
+def test_a_config_directory_closed_to_the_group_is_no_old_login(tmp_path, monkeypatch, mode):
+    """No new login opens a directory whose mode is wrong, so its own row
+    and fix come instead."""
+    mod = _doctor_module()
+    link, home = _closed_install(tmp_path)
+    monkeypatch.setattr(mod.grp, "getgrnam", lambda n: types.SimpleNamespace(gr_gid=home.stat().st_gid))
+    config = home / ".ea" / "config"
+    config.chmod(mode)
+    try:
+        assert mod.login_before_root_step(link) is False and mod.RESULTS == []
+        monkeypatch.setattr(mod, "_resident_home", lambda: tmp_path)
+        monkeypatch.setattr(mod.pwd, "getpwnam", lambda n: pwd.getpwuid(os.getuid()))
+        monkeypatch.setattr(mod, "check_ea_bot_claude", lambda h: None)
+        monkeypatch.setattr(mod, "check_claude_token_copies", lambda h, e: None)
+        mod.check_users_and_dirs(link)
+        [row] = [r for r in mod.RESULTS if r["name"] == "dir: ~/.ea/config"]
+        assert row["status"] == "FAIL" and "chmod 750" in row["fix"]
+        config.chmod(0o050)
+        assert mod.login_before_root_step(link) is True
+    finally:
+        config.chmod(0o700)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens every directory")
+def test_a_directory_that_is_there_and_closed_is_not_called_missing(tmp_path, monkeypatch):
+    mod = _doctor_module()
+    link, home = _closed_install(tmp_path)
+    (home / ".ea" / "auth").rmdir()
+    me = pwd.getpwuid(os.getuid())
+    monkeypatch.setattr(mod, "_resident_home", lambda: tmp_path)
+    monkeypatch.setattr(mod.pwd, "getpwnam", lambda n: me)
+    monkeypatch.setattr(mod, "check_ea_bot_claude", lambda h: None)
+    monkeypatch.setattr(mod, "check_claude_token_copies", lambda h, e: None)
+
+    def rows():
+        mod.RESULTS.clear()
+        mod.check_users_and_dirs(link)
+        return {r["name"]: r for r in mod.RESULTS if r["name"].startswith("dir: ")}
+
+    assert rows()["dir: ~/.ea/auth"]["detail"] == "missing"
+    home.chmod(0)
+    try:
+        closed = rows()
+    finally:
+        home.chmod(0o700)
+    assert len(closed) == 4
+    for row in closed.values():
+        assert row["status"] == "FAIL" and "cannot reach it" in row["detail"]
+        assert "mkdir" not in row["fix"]
 
 
 def _doctor_module():
@@ -1058,11 +1149,12 @@ def test_the_doctor_names_the_level_a_sender_s_pdf_is_read_at(monkeypatch):
 def test_every_run_of_the_host_prints_the_pdf_row_and_ci_skips_it():
     """A quick run printed no "PDF reader" row: `--ci` checks only the
     templates, so it skips every check of the host, this row included.
-    Every other run prints it, PASS or WARN, at any level."""
+    Every other run in a login that opens the settings prints it, PASS or
+    WARN, at any level."""
     import ast
     tree = ast.parse(DOCTOR.read_text())
     main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
-    host = [n for n in ast.walk(main) if isinstance(n, ast.If) and ast.unparse(n.test) == "not a.ci"]
+    host = [n for n in ast.walk(main) if isinstance(n, ast.If) and ast.unparse(n.test) == "readable and (not a.ci)"]
     called = {c.func.id for n in host for c in ast.walk(n)
               if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
     assert "check_pdf_reader" in called and "check_pdf_reader" in {

@@ -477,7 +477,7 @@ keep floors.
    and fill it from `native_accounts.py accounts` and `calendars`.
 3. `python3 preprocessor/native_accounts.py request-access`: three
    prompts.
-4. For `owa`: install outlook-web-auth (SETUP.md Option C, four steps).
+4. For `owa`: install outlook-web-auth (SETUP.md Option C, five steps).
 
 Today's path on the same Mac: an IT request for an app registration and
 its secret (Option A), or the plugin anyway (Option C), plus a Google

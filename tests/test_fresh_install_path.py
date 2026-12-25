@@ -72,6 +72,31 @@ def test_setup_copies_every_regular_template_and_skips_the_examples_dir(tmp_path
         "profile": "assistant", "log_level": "DEBUG", "profile_version": 2}
 
 
+@pytest.mark.parametrize("asked, mode", [("", "reviewer"), ("assistant", "assistant")])
+def test_setup_keeps_a_damaged_ea_config_and_stays_paused(tmp_path, asked, mode):
+    """setup.sh reads the mode after a damaged file is replaced by its
+    closed switches, so a run that names no mode takes the narrowest."""
+    ea_dir = tmp_path / ".ea"
+    (ea_dir / "config").mkdir(parents=True)
+    path = ea_dir / "config" / "ea-config.json"
+    path.write_text('{"ea_enabled": false, "profile": "reviewer"')
+    # the package install between the two parts is not run
+    block = _segment(SETUP, "# A damaged ea-config.json is kept", "# 1. Python deps") \
+        + _segment(SETUP, "# 2. Directory structure", "# Make scripts executable")
+    assert "-m pip" not in block
+    script = ("set -euo pipefail\n"
+              f"SCRIPT_DIR={shlex.quote(str(REPO))}\nEA_DIR={shlex.quote(str(ea_dir))}\n"
+              f"PROFILE={asked}\nREPORTS=\nNONINTERACTIVE=1\nNONINTERACTIVE_WHY=test\nACKNOWLEDGED=1\n" + block)
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=120,
+                       env={**os.environ, "EA_DIR": str(ea_dir), "EA_PRIVATE_DIR": str(tmp_path / "private")})
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    [kept] = path.parent.glob("ea-config.json.damaged-*")
+    assert kept.read_text() == '{"ea_enabled": false, "profile": "reviewer"'
+    now = json.loads(path.read_text())
+    assert now["profile"] == mode and now["ea_enabled"] is False and now["drafting"] is False
+    assert "ea-config.json was damaged" in r.stdout
+
+
 def test_setup_names_the_fix_when_the_config_dir_is_not_writable(tmp_path):
     if os.geteuid() == 0:
         pytest.skip("root writes anywhere")
@@ -593,6 +618,79 @@ def test_a_stopped_option_c_plugin_is_connected_again_with_enable(tmp_path):
         assert r.returncode == 0, (step, r.stdout, r.stderr)
         [row] = json.loads(_as_home(home, f"{tool} list --json").stdout)
         assert row["name"] == "outlook-web-auth" and row["enabled"] is enabled, step
+
+
+OPTION_C_TOKENS = """
+import os, pwd, sys
+from types import SimpleNamespace
+sys.path.insert(0, os.path.join(sys.argv[1], "preprocessor"))
+real = pwd.getpwuid
+def getpwuid(uid):
+    e = list(real(uid))
+    if uid == os.geteuid():
+        e[5] = os.environ["HOME"]
+    return pwd.struct_passwd(e)
+pwd.getpwuid = getpwuid
+import plugin_registry
+source = {"kind": "graph", "name": "made-up", "module": "m", "function": "token"}
+plugin = SimpleNamespace(name="made-up", manifest={
+    "capabilities": {"owner_hooks": {"auth_sources": [source]}}})
+plugin_registry.managed_plugins = lambda lock=None: [plugin]
+plugin_registry._load_module = lambda lp, module: SimpleNamespace(token=lambda: "made-up-token")
+print(list(plugin_registry.owner_auth_tokens()))
+"""
+
+
+def test_option_c_connects_only_after_the_root_step(tmp_path):
+    """No plugin's sign-in is used before the root step, so section 3 records
+    the choice, section 8 has the steps and the check between "Log in again"
+    and the first briefing, and section 0 finds the record. The record and
+    the sign-in are read here in the two states of a new install."""
+    sec3 = " ".join(_skill_section("## 3. Your accounts", "## 4. Google Calendar and Drive").split())
+    choice = sec3[sec3.index("**IT will not register one**"):sec3.index("**Gmail holds the mail.**")]
+    [record] = _spans(choice, "mkdir -m 700 -p ~/.ea-private && touch ")
+    assert "its sign-in comes after the step that asks for their computer's password" in choice
+    assert "list-mail" not in choice, "no check that cannot pass yet"
+    sec8 = " ".join(_skill_section("## 8. Acceptance", "## 9. First week").split())
+    steps = sec8.index("**Option C.**")
+    assert sec8.index("**Log in again**") < steps < sec8.index("Then run `python3 scripts/ea-doctor.py") \
+        < sec8.index("morning-briefing --now")
+    assert "that mailbox was not left out" in sec8[steps:], "a regulated mailbox waits for section 7b"
+    assert steps < sec8.index("step 5, which asks for their password, in the second terminal") \
+        < sec8.index("the `list-mail` line of section 0 prints `connected`")
+    verified = "can no longer send mail or read the raw tokens"
+    assert verified in sec8 and verified in (REPO / "deploy/enable-mail-mediation.sh").read_text()
+    [found] = _spans(_skill_section("## 0. Resume", "## 1. Mode"), "test -f ~/.ea-private/")
+    [forget] = _spans(_skill_section("## 7b. Advanced", "## 8. Acceptance"), "rm -f ~/.ea-private/")
+    doc = " ".join(_segment((REPO / "docs/SETUP.md").read_text(), "### Option C", "### Option D").split())
+    assert doc.index("Do these steps after the root step (`sudo bash deploy/apply-host.sh`)") \
+        < doc.index("1. Install Playwright") \
+        < doc.index("5. Run `sudo bash deploy/enable-mail-mediation.sh` again.")
+
+    home, assistant = tmp_path / "person", tmp_path / "assistant"
+    (home / ".ea" / "config").mkdir(parents=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("EA_", "PYTEST"))}
+
+    def run(*argv: str) -> str:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=60, cwd=home,
+                           env={**env, "HOME": str(home)})
+        assert r.stderr == ""
+        return r.stdout.strip()
+
+    def tokens() -> str:
+        return run(sys.executable, "-c", OPTION_C_TOKENS, str(REPO))
+
+    assert run("bash", "-c", found) == ""
+    run("bash", "-c", record)
+    assert (home / ".ea-private").stat().st_mode & 0o777 == 0o700
+    assert tokens() == "[]", "before the root step"
+    assistant.mkdir()
+    (home / ".ea").rename(assistant / ".ea")
+    (home / ".ea").symlink_to(assistant / ".ea")
+    assert run("bash", "-c", found) == "option c", "a resumed setup finds the choice"
+    assert tokens() == "['made-up-token']", "after the root step"
+    run("bash", "-c", forget)
+    assert run("bash", "-c", found) == ""
 
 
 def test_the_sign_in_files_the_doc_names_are_the_ones_the_clients_write():

@@ -25,6 +25,7 @@ model call and are opt-in.
 from __future__ import annotations
 
 import argparse
+import grp
 import json
 import os
 import pwd
@@ -493,6 +494,39 @@ def check_codex_confined():
              "takes one whose commands get out of the sandbox off ea-bot's account)")
 
 
+def login_before_root_step(ea_dir: Path) -> bool:
+    """True, with its one FAIL, when the root step has linked ~/.ea into
+    ea-bot's home and the settings there open to group ea but not to this
+    login: a login made before the step has not joined the group. Every
+    check that reads ~/.ea would then call something missing that is there."""
+    if not ea_dir.is_symlink():
+        return False
+    try:
+        gid = grp.getgrnam("ea").gr_gid
+        tree = Path(os.path.realpath(ea_dir))
+        for d, bits, need in ((tree.parent, 0o010, os.X_OK), (tree, 0o010, os.X_OK),
+                              (tree / "config", 0o050, os.R_OK | os.X_OK)):
+            st = d.stat()
+            if os.access(d, need):
+                continue
+            if st.st_gid != gid or st.st_mode & bits != bits:
+                return False  # closed to group ea too: check_users_and_dirs has the row
+            break
+        else:
+            return False
+    except (KeyError, OSError):
+        return False
+    me = pwd.getpwuid(os.getuid()).pw_name
+    join = (f"sudo dscl . -append /Groups/ea GroupMembership {me}" if sys.platform == "darwin"
+            else f"sudo usermod -aG ea {me}")
+    fail("this login", f"it cannot open the settings in {ea_dir}/config, which open only to a "
+         "login made after the root step; the other checks wait for that login",
+         "log out of the computer (closing the terminal is not enough), log in again and run "
+         f"this check again. If `id -nG {me}` does not name ea after that, run {join}, then log "
+         "out and in once more")
+    return True
+
+
 def _check_codex_sorts_mail():
     """On a Mac where Codex is the choice for sorting mail: WARN when the
     owner's own Codex is not the program that passed the setup step's check
@@ -547,15 +581,20 @@ def check_users_and_dirs(ea_dir: Path):
     else:
         fail("owner in group ea", f"{me} is not in group ea",
              f"sudo usermod -aG ea {me}; log out and in")
-    for rel, mode_ok, fix in (("config", lambda m: m & 0o050, "chmod 750 ~/.ea/config; chgrp ea"),
+    for rel, mode_ok, fix in (("config", lambda m: (m & 0o050) == 0o050, "chmod 750 ~/.ea/config; chgrp ea"),
                               ("state", lambda m: (m & 0o070) == 0o070 and (m & stat.S_ISGID), "chmod 2775 ~/.ea/state; chgrp ea"),
                               ("logs", lambda m: m & 0o070, "chmod 2775 ~/.ea/logs; chgrp ea"),
                               ("auth", lambda m: m & 0o050, "chmod 750 ~/.ea/auth; chgrp ea")):
         p = ea_dir / rel
-        if not p.exists():
+        try:
+            m = p.stat().st_mode & 0o7777
+        except (FileNotFoundError, NotADirectoryError):
             fail(f"dir: ~/.ea/{rel}", "missing", f"mkdir -p {p}; {fix}")
             continue
-        m = p.stat().st_mode & 0o7777
+        except OSError as e:
+            fail(f"dir: ~/.ea/{rel}", f"this login cannot reach it: {e.strerror or e}",
+                 f"check the modes and the group on the way: ls -ld {ea_dir}/ {p}")
+            continue
         (ok if mode_ok(m) else fail)(f"dir: ~/.ea/{rel}", f"mode {oct(m)}", fix)
 
 
@@ -3524,18 +3563,20 @@ def main() -> int:
                          "(docs/install-testing.md lists the names)")
     a = ap.parse_args()
     ea_dir = Path(a.ea_dir)
-    profile = configure(ea_dir, a.profile, a.ci)
-    ok("profile", profile)
-    check_profile_name(ea_dir, a.profile, a.ci)
-    if not DRAFTING:
-        ok("drafting", 'off ("drafting": false): no reply drafts are written')
-    if not NEEDS_CHAT:
-        check_reports(ea_dir)
-    if NEEDS_CHAT:
-        check_frontend(a.ci)
+    readable = a.ci or not login_before_root_step(ea_dir)
+    if readable:
+        profile = configure(ea_dir, a.profile, a.ci)
+        ok("profile", profile)
+        check_profile_name(ea_dir, a.profile, a.ci)
+        if not DRAFTING:
+            ok("drafting", 'off ("drafting": false): no reply drafts are written')
+        if not NEEDS_CHAT:
+            check_reports(ea_dir)
+        if NEEDS_CHAT:
+            check_frontend(a.ci)
     check_repo()
     check_templates()
-    if not a.ci:
+    if readable and not a.ci:
         check_users_and_dirs(ea_dir)
         check_config(ea_dir)
         check_pause(ea_dir)

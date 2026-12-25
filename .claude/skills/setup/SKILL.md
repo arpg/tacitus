@@ -100,6 +100,9 @@ skip every question it answered. Each section writes a value this list checks:
   this login is older than the root step and every check below is wrong: do "Log in again" of section 8, stop.
 - `/opt/ea-system/.deployed-commit` exists: the root step of section 8 is done, and section 8 goes on after
   "Log in again". When an earlier run left a mailbox out, section 3 counts as done and 7b connects it.
+- `test -f ~/.ea-private/option-c && echo "option c"` prints `option c`: section 3 is done for that Outlook
+  mailbox. While it is not connected (below), section 8 connects it after "Log in again", or 7b does when it
+  was left out.
 - `~/.ea/config/ea-config.json` has `"profile"` and `"acknowledged"`,
   and `list-digests.json` is beside it (`setup.sh` ran): section 1 is
   done. With the second missing, its notice is still owed; with only the
@@ -227,31 +230,26 @@ delete the file. Neither kind: the list's Discussions link.
 **Outlook.** Ask whether they have an app registration for the EA in their
 organization's Microsoft 365 tenant (most do not and cannot make one):
 
-- Yes: ask for the application (client) id, the tenant id and the client
-  secret ("Other" answers), and whether the tenant allows public client
-  flows (then `device_code` needs no secret). Add `graph-auth-method`
-  (`confidential` or `device_code`), `graph-client-id`, `graph-tenant-id`,
-  `graph-client-secret` (confidential only; it goes to
-  `~/.ea-private/secrets.env`), `"graph-sign-in-now": false` and
+- Yes: ask for the application (client) id, the tenant id and the client secret ("Other" answers), and whether
+  the tenant allows public client flows (then `device_code` needs no secret). Add `graph-auth-method`
+  (`confidential` or `device_code`), `graph-client-id`, `graph-tenant-id`, `graph-client-secret` (confidential
+  only; it goes to `~/.ea-private/secrets.env`), `"graph-sign-in-now": false` and
   `"google-calendar-now": false`. The sign-in is a step the user types:
-  `! python3 preprocessor/graph_client.py --align --write` (`confidential`:
-  a link, the redirect on `localhost:8400`, the scopes aligned to the app)
-  or `! python3 preprocessor/graph_client.py` (`device_code`: a link and a
-  code). Both: docs/SETUP.md "Microsoft Graph app registration".
-- No: two paths (AskUserQuestion). **Ask IT**, the lasting one: fill in
-  `docs/it-request.md` with them, have them send it, stop and tell them to
-  re-run `/setup` when IT answers (section 0 resumes here). **IT will not
-  register one**: say what docs/SETUP.md "Option C: no registration
-  (outlook-web-auth)" does, from its first paragraph, and ask whether their
-  organization allows it; unless it is a clear yes, ask IT. On a yes, run
-  its four steps; they type the install and `login` with `!`. Check: the
-  `list-mail` line of section 0 prints `connected`.
+  `! python3 preprocessor/graph_client.py --align --write` (`confidential`: a link, the redirect on
+  `localhost:8400`, the scopes aligned to the app) or `! python3 preprocessor/graph_client.py` (`device_code`:
+  a link and a code). Both: docs/SETUP.md "Microsoft Graph app registration".
+- No: two paths (AskUserQuestion). **Ask IT**, the lasting one: fill in `docs/it-request.md` with them, have
+  them send it, stop and tell them to re-run `/setup` when IT answers (section 0 resumes here). **IT will not
+  register one**: say what docs/SETUP.md "Option C: no registration (outlook-web-auth)" does, from its first
+  paragraph, and ask whether their organization allows it; unless it is a clear yes, ask IT. On a yes, record
+  it: `mkdir -m 700 -p ~/.ea-private && touch ~/.ea-private/option-c`. Say in one line that its sign-in comes
+  after the step that asks for their computer's password, and go on: it is not used before that, so section 8
+  has its steps and its check. Only when 7b sent you here, do them now.
 
 **Gmail holds the mail.** Add `"gmail-sign-in-now": false` and, when
-`python3 preprocessor/published_apps.py gmail-labels` prints `asked` and
-the account has no sign-in, `"gmail-labels"` (ask its question). Then
-section 4's Google OAuth app (Gmail API on); the sign-ins are the lines the
-phase printed. Check: the doctor's `auth: gmail sign-in` row.
+`python3 preprocessor/published_apps.py gmail-labels` prints `asked` and the account has no sign-in,
+`"gmail-labels"` (ask its question). Then section 4's Google OAuth app (Gmail API on); the sign-ins are the
+lines the phase printed. Check: the doctor's `auth: gmail sign-in` row.
 
 ## 4. Google Calendar and Drive (all modes, recommended)
 
@@ -328,16 +326,13 @@ work?" with these two answers, word for word; recommend Claude, or Codex when
 - `Claude`: Claude does the work, on the Claude plan ea-bot signed in with.
 - `Codex`: Codex does the work, on your ChatGPT plan. Reading your mail and writing replies stay on Claude.
 
-Ask nothing else about models: no task by task choice, no preset, no
-model of their own (7b). Claude: run
-`python3 preprocessor/model_routing.py set-hosted claude`. Codex needs
-ea-bot, so on a first install its step waits until the root step in
-section 8 is done: a step the user types here, a link and a code for any browser:
-`! bash deploy/enable-codex.sh` (it copies their Codex to ea-bot,
-signs ea-bot in and probes; a Mac whose Codex sandbox fails its check is
-refused); on its OK run `set-hosted codex`, else say so in one line and run
-`set-hosted claude`. Check: `model_routing.py show` names the pick on its
-`Hosted model` line. Settings, then Models, in the chat changes it later.
+Ask nothing else about models: no task by task choice, no preset, no model of their own (7b). Claude: run
+`python3 preprocessor/model_routing.py set-hosted claude`. Codex needs ea-bot, so on a first install its step
+waits until the root step in section 8 is done: a step the user types here, a link and a code for any browser:
+`! bash deploy/enable-codex.sh` (it copies their Codex to ea-bot, signs ea-bot in and probes; a Mac whose
+Codex sandbox fails its check is refused); on its OK run `set-hosted codex`, else say so in one line and run
+`set-hosted claude`. Check: `model_routing.py show` names the pick on its `Hosted model` line. Settings, then
+Models, in the chat changes it later.
 
 ## 6. Chat platform (assistant and collaborator)
 
@@ -421,8 +416,9 @@ If that mailbox is already connected, stop, and say that what a hosted model rea
 
 **Take a sign-in away** as docs/remote-llm.md "A mailbox with regulated data" lists it for that mailbox, and
 ask first. With Option C (outlook-web-auth) the plugin stops before its file goes, since it signs in again by
-itself. A Google mailbox has one file for mail, one for the calendar and one for Drive. After the root step
-they then type the mail service line above, and you check that the files are still gone.
+itself; run `rm -f ~/.ea-private/option-c` too, so that section 8 leaves the mailbox out. A Google mailbox has
+one file for mail, one for the calendar and one for Drive. After the root step they then type the mail service
+line above, and you check that the files are still gone.
 
 ## 8. Acceptance
 
@@ -450,7 +446,7 @@ On macOS the same command, typed in the same second terminal, takes the macOS or
 chat platform), mail mediation (`deploy/enable-mail-mediation.sh`) and then the cron lines (docs/SETUP.md
 "launchd"). Check: `id ea-bot && test -L ~/.ea`. Then "Log in again" below. After it, the doctor's `service:`
 line for the mediator passes, `sudo -n -u ea-bot test -r /Users/ea-bot/.ea/auth/msal_token_cache.json` fails
-(ea-bot can no longer read the Outlook token), and `crontab -l` shows the `run-agent.sh morning-briefing` line
+(ea-bot can no longer read the Outlook token; for Option C the file is `manual_token.txt`, after its steps), and `crontab -l` shows the `run-agent.sh morning-briefing` line
 under `/opt/ea-system`. Then the Codex step here too, when the user picked Codex (5b).
 
 **Log in again**, on Linux and on macOS, before the doctor, the briefing and 7b. The root step gave the
@@ -460,6 +456,12 @@ When it prints nothing, no check below is true and no answer can be saved, so st
 done. Close your windows, log out of this computer and log in again. Then start setup again; it goes on from
 here." When it prints nothing after that too, have them restart the computer. Do not work around it with
 `sudo` or `newgrp`.
+
+**Option C.** When section 3 recorded it, Outlook is not connected yet and that mailbox was not left out,
+connect it now: the five steps of docs/SETUP.md "Option C: no registration (outlook-web-auth)". They type the
+install and `login` with `!`, and step 5, which asks for their password, in the second terminal: it must end
+with `can no longer send mail or read the raw tokens`, not with `armed`. Check: the `list-mail` line of
+section 0 prints `connected`.
 
 Then run `python3 scripts/ea-doctor.py --profile <name>` and fix every FAIL it prints, using the fix text next
 to each; each fix names the docs/SETUP.md appendix for its check, and docs/SETUP.md "Troubleshooting and the
@@ -472,8 +474,7 @@ and showing the user where the report landed: the EA channel in a chat mode, on 
 
 For `reviewer`, offer the phone push once (docs/SETUP.md "Phone push"): they install the ntfy app and pick a
 long random topic; `answers-push.json` (`"push-configure": true`, `push-topic`) and the `push` phase write
-`~/.ea-private/push.json`; `python3 preprocessor/push_notify.py test` proves it. The briefing above then sends
-a push too.
+`~/.ea-private/push.json`; `python3 preprocessor/push_notify.py test` proves it.
 
 Say three lines: the mode installed, where the EA talks to them, and the one command that re-runs the
 checklist. When section 3 left a mailbox out, do section 7b now. Then go on to section 9.
@@ -491,8 +492,7 @@ python3 preprocessor/onboarding.py answer --id <id> --text "<their words>"
 
 Do not paraphrase the answer; the text is the rule in their words. A scheduling answer (`protected-days`) is a
 standing rule for drafts and the briefing; the scheduler skips a block only when it is an `nm` event on the
-EA-Managed calendar (section 4), so say that once. If the script is missing or prints no question, say so in
-one line and end the install here.
+EA-Managed calendar (section 4), so say that once. If it prints no question, say so and end the install here.
 
 When the three are recorded, tell the user: the morning briefing asks one more question each day for a week,
 at the end of the briefing; they answer in the thread (or in the shell on `reviewer`), and saying "stop the

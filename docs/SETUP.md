@@ -308,7 +308,12 @@ lets the EA read your mail and calendar without an app registration. It
 does not bypass sign-in or multi-factor authentication. It gives the EA
 access that your IT group did not register an app for. Use it only where
 your organization's rules allow it. Keep the IT request open as the lasting
-path. As the owner, from the checkout:
+path.
+
+Do these steps after the root step (`sudo bash deploy/apply-host.sh`), in a
+login made after it. Before the root step the EA uses no plugin's sign-in,
+so step 3 can work and the EA still reports no sign-in. As the owner, from
+the checkout:
 
 1. Install Playwright and Chromium in the Python that runs `ea-plugin.py`. When
    `python3 -c "import playwright"` fails, follow step 3 of "Python packages in three places" (your
@@ -326,6 +331,9 @@ path. As the owner, from the checkout:
    crontab -l 2>/dev/null | grep -qF 'run-owner outlook-web-auth harvest' || \
      { crontab -l 2>/dev/null; python3 scripts/ea-plugin.py cron-lines | grep -F 'run-owner outlook-web-auth harvest'; } | crontab -
    ```
+5. Run `sudo bash deploy/enable-mail-mediation.sh` again. The root step had no token to test, so it only
+   armed mail mediation. This run makes the new token yours alone, tests that the EA cannot read it, and
+   ends with "can no longer send mail or read the raw tokens".
 
 The sign-in cookies last about 90 days. The harvest alerts in the EA
 channel a week before they expire. Run `outlook_web.py login` to

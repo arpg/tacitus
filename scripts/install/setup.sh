@@ -65,6 +65,17 @@ case "$REPORTS" in
     ""|weekdays|daily|none) ;;
     *) echo "unknown --reports value: $REPORTS (weekdays|daily|none)" >&2; exit 2 ;;
 esac
+# A damaged ea-config.json is kept beside a new one with the pause on and
+# every switch off (user_init.py keep_damaged), before anything here reads
+# the mode from it. One this login cannot read stops the run.
+python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import user_init
+user_init.use_ea_dir(sys.argv[2])
+user_init.close_damaged("ea-config.json")
+' "$SCRIPT_DIR/scripts/install" "$EA_DIR"
+
 # The mode this run installs (preprocessor/ea_config.py): the name given,
 # with an old name mapped, or the one ea-config.json records. Four lines
 # come back: the mode, whether to record it, "off" when the name turns

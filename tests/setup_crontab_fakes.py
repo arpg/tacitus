@@ -56,9 +56,11 @@ def _checkout(base: Path) -> Path:
     for sub in ("config", "preprocessor", "skills", "scripts", "scripts/install"):
         (repo / sub).mkdir(parents=True)
     shutil.copy2(ROOT / "scripts/install/setup.sh", repo / "scripts/install/setup.sh")
-    shutil.copy2(ROOT / "scripts/install/install_plan.py", repo / "scripts/install/install_plan.py")
+    # user_init.py, which replaces a damaged ea-config.json, and what it imports
+    for name in ("install_plan.py", "user_init.py", "setup_questions.py", "owner_steps.py", "product_name.py"):
+        shutil.copy2(ROOT / "scripts/install" / name, repo / "scripts/install" / name)
     shutil.copy2(ROOT / "scripts" / "owner-io.sh", repo / "scripts" / "owner-io.sh")
-    for name in ("ea_config.py", "policy_switches.py", "owner_trust.py"):
+    for name in ("ea_config.py", "policy_switches.py", "owner_trust.py", "brand.py", "published_apps.py"):
         shutil.copy2(ROOT / "preprocessor" / name, repo / "preprocessor" / name)
     (repo / "requirements.txt").write_text("")
     (repo / "CLAUDE.md").write_text("# EA\n")
