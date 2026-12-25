@@ -1282,23 +1282,64 @@ CONSERVATIVE_TIERS = {
 }
 
 
+def tiers_in_use() -> dict:
+    """The tiers as they are when a phase writes them: the owner's own in
+    the owner's process, where the copy in config is no word of the
+    owner's, else the file. {} for none and for a damaged one. Tiers of
+    the owner's that fail the trust checks stop the run."""
+    tiers = _owner_tiers()
+    if tiers is None:
+        return load_existing(Q.AUTONOMY_FILE)
+    try:
+        return tiers.owner_load()
+    except (OSError, ValueError):
+        return {}
+    except tiers._owner_trust.OwnerTrustError as e:
+        raise SystemExit(f"  {tiers.store_path()} was not changed: {e}") from None
+
+
+def _kept_block(old, new: dict, choice: str = "", note_key: str = "") -> dict:
+    """`new` over what the block held before. The record of a choice made
+    in chat (`note_key`) goes when this run changes the `choice`."""
+    old = dict(old) if isinstance(old, dict) else {}
+    if note_key and old.get(choice) != new.get(choice):
+        old.pop(note_key, None)
+    return {**old, **new}
+
+
 def write_autonomy(values: dict, ctx: dict, archive_completes: bool) -> dict:
-    """autonomy-tiers.json."""
+    """autonomy-tiers.json. What the phase does not ask about stays: the
+    permissions given for one contact, the other keys, and the tasks it has
+    no question for. "Ask first for every task" covers those tasks also, so
+    only the ones that ask first or need a button stay then."""
+    held = tiers_in_use()
+    rows = held.get("task_tiers") if isinstance(held.get("task_tiers"), dict) else {}
     if values["conservative-defaults"]:
         task_tiers = {k: dict(v) for k, v in CONSERVATIVE_TIERS.items()}
+        rows = {k: v for k, v in rows.items() if k in task_tiers or isinstance(v, dict)
+                and v.get("tier") in ("ask-first", "button-required")}
     else:
         task_tiers = {task: {"tier": values["tier-" + task.replace("_", "-")]}
                       for task, _desc, _tier in Q.TASK_TYPES}
+    task_tiers = {**rows, **{k: _kept_block(rows.get(k), v, "tier", "promoted") for k, v in task_tiers.items()}}
+    # The template's example contact is nobody's permission.
+    examples = template_values(Q.AUTONOMY_FILE).get("per_contact_overrides") or {}
+    contacts = held.get("per_contact_overrides")
+    contacts = {k: v for k, v in (contacts if isinstance(contacts, dict) else {}).items()
+                if not k.startswith("_") and v != examples.get(k)}
+    rules = held.get("escalation_rules")
     autonomy = {
+        **held,
         "_doc": "Controls how much autonomy the EA has for different task types.",
         "task_tiers": task_tiers,
         "per_contact_overrides": {
             "_doc": "When user says 'for Dr. Smith, just send scheduling' in Slack, add an entry here.",
+            **contacts,
         },
-        "inbox_as_completion": {
+        "inbox_as_completion": _kept_block(held.get("inbox_as_completion"), {
             "_doc": "When enabled, archiving an email automatically closes the corresponding ledger item.",
             "enabled": archive_completes,
-        },
+        }, "enabled", "changed"),
         "escalation_rules": {
             "never_autonomous": [
                 "Sending email to anyone outside the organization for the first time",
@@ -1306,12 +1347,16 @@ def write_autonomy(values: dict, ctx: dict, archive_completes: bool) -> dict:
                 "Responding to senior leadership, program officers, or deans",
                 "Declining invitations or requests",
             ],
+            **(rules if isinstance(rules, dict) else {}),
             "promote_after_n_successes": {
                 "threshold": values["auto-promote-threshold"],
             },
         },
     }
     _save_autonomy(autonomy)
+    if contacts:
+        n = len(contacts)
+        print(f"  The permissions you gave for {n} contact{'' if n == 1 else 's'} stay as they are.")
     return autonomy
 
 

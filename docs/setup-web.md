@@ -51,7 +51,12 @@ later one. The scheduling writer keeps the reply styles (the style
 phase) and the VIP contacts the EA learned. The autonomy writer takes
 archive-as-completion from the inbox phase posted in the same session,
 else from `autonomy-tiers.json`, as the terminal's `--phase autonomy`
-does. The identity writer keeps the institution's letterhead and
+does. It keeps what it does not ask about: the permissions given for one
+contact, the tasks it has no question for (with "ask first" for every
+task, only the ones that ask first or need a button), and any other key.
+As the owner it takes them from the owner's own tiers, not from the copy
+in `config/`. The page and the terminal say for how many contacts a
+permission stays. The identity writer keeps the institution's letterhead and
 boilerplate from the file as it is, not from the copy without the
 template's values.
 

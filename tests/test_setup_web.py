@@ -364,6 +364,21 @@ def test_a_damaged_file_is_kept_and_the_page_says_so(start, tmp_path):
     assert c.post("style", {"style-internal": "Brief."})[1]["damaged"] == []
 
 
+def test_the_autonomy_screen_keeps_a_permission_given_for_one_contact(start, tmp_path):
+    cfg = tmp_path / "web" / "config"
+    cfg.mkdir(parents=True)
+    path = cfg / "autonomy-tiers.json"
+    given = {"pat@example.org": {"send_scheduling_availability": "do-and-tell"}}
+    path.write_text(json.dumps({"per_contact_overrides": given, "mine": 1}))
+    c, _srv, _ = start()
+    status, data = c.post("autonomy", {"conservative-defaults": True, "auto-promote-threshold": 5})
+    now = json.loads(path.read_text())
+    assert status == 200 and now["mine"] == 1
+    assert {k: v for k, v in now["per_contact_overrides"].items() if k != "_doc"} == given
+    assert data["kept"] == ["The permissions you gave for 1 contact stay as they are."]
+    assert c.post("groups", {"groups-configure": False})[1]["kept"] == []
+
+
 def test_the_page_shows_the_line_about_a_damaged_file(browser, start, tmp_path):
     from playwright.sync_api import expect
     cfg = tmp_path / "web" / "config"
