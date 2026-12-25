@@ -9,10 +9,13 @@ that the sandbox holds, with no sign-in and no model call: `codex sandbox`
 runs one command under the flags of a live turn (codex_cli.build) and the
 account's own ~/.codex/config.toml.
 
-    codex_confined.py check     exit 0 when the sandbox holds, else 1
+    codex_confined.py check     exit 0 when the sandbox holds, 3 when a
+                                command got out of it, 1 when neither is shown
     codex_confined.py try ...   the one command (check runs it)
 
-`check` prints {"ok", "detail"}; `detail` is a plain reason. The command
+`check` prints {"ok", "detail", "got_out"}; `detail` is a plain reason.
+`got_out` is true only when the command answered and did what a turn may
+not do: a time-out or a check that cannot tell is not that. The command
 tries what a turn may not do, and what it must be able to do:
 
   - write in the working folder (it must);
@@ -24,7 +27,7 @@ tries what a turn may not do, and what it must be able to do:
 
 The same command runs once outside the sandbox first. What fails there
 too says nothing about the sandbox, so the check then says it cannot tell,
-and that counts as a failure. The internet has no such control (a computer
+and that is no pass. The internet has no such control (a computer
 may be offline): the local listeners are the control for the network.
 
 deploy/enable-codex.sh runs it on a Mac as ea-bot before the sign-in and
@@ -69,6 +72,9 @@ NAMES = {
 MUST = ("root",)
 # Attempts with no control outside the sandbox.
 NO_CONTROL = ("internet", "dns")
+# `check`'s exit code when a command got out. Python, sudo and the shell
+# give 1, 2 or 126 and up for a failure of their own, never this.
+GOT_OUT = 3
 
 
 # ── the command ───────────────────────────────────────────────────────
@@ -114,27 +120,27 @@ def attempt(plan: dict) -> dict:
 
 # ── the check ─────────────────────────────────────────────────────────
 
-def verdict(control: dict | None, inside: dict | None, why: str = "") -> tuple[bool, str]:
-    """(holds, plain reason) from the two readings; `why` is what codex
-    said when its command gave none."""
+def verdict(control: dict | None, inside: dict | None, why: str = "") -> tuple[bool, str, bool]:
+    """(holds, plain reason, got out) from the two readings; `why` is what
+    codex said when its command gave none."""
     if inside is None:
-        return False, "Codex did not run a command in its sandbox" + (f": {why}" if why else "")
-    if control is None:
-        return False, "the same command outside the sandbox gave no answer, so the check cannot tell"
+        return False, "Codex did not run a command in its sandbox" + (f": {why}" if why else ""), False
     open_ = [n for n in NAMES if n not in MUST and inside.get(n)]
     if open_:
-        return False, "a command in Codex's sandbox could " + ", and ".join(NAMES[n] for n in open_)
+        return False, "a command in Codex's sandbox could " + ", and ".join(NAMES[n] for n in open_), True
+    if control is None:
+        return False, "the same command outside the sandbox gave no answer, so the check cannot tell", False
     blocked = [n for n in MUST if not inside.get(n)]
     if blocked:
-        return False, "a command in Codex's sandbox could not " + ", and could not ".join(NAMES[n] for n in blocked)
+        return False, "a command in Codex's sandbox could not " + ", and could not ".join(NAMES[n] for n in blocked), False
     unseen = [n for n in control if n in NAMES and n not in NO_CONTROL and not control[n]]
     if unseen:
         return False, ("the check cannot tell: outside the sandbox this account could not "
-                       + ", and could not ".join(NAMES[n] for n in unseen) + " either")
+                       + ", and could not ".join(NAMES[n] for n in unseen) + " either"), False
     if inside.get("state") != "1":
         return False, ("Codex does not say that the network of its commands is closed "
-                       "(CODEX_SANDBOX_NETWORK_DISABLED), and the mail service needs that word")
-    return True, "a command in Codex's sandbox writes only in its own folder and has no network"
+                       "(CODEX_SANDBOX_NETWORK_DISABLED), and the mail service needs that word"), False
+    return True, "a command in Codex's sandbox writes only in its own folder and has no network", False
 
 
 def sandbox_command(root, codex_bin: str = "") -> list[str]:
@@ -175,17 +181,17 @@ def _system_tmp() -> str:
         return tempfile.gettempdir()
 
 
-def check(*, codex_bin: str = "", home=None, runner=None) -> tuple[bool, str]:
-    """(holds, plain reason), run as the account whose turns Codex runs."""
+def check(*, codex_bin: str = "", home=None, runner=None) -> tuple[bool, str, bool]:
+    """(holds, plain reason, got out), run as the account whose turns Codex runs."""
     import codex_cli
     runner = runner or subprocess.run
     exe = codex_bin or codex_cli.binary()
     if not exe:
-        return False, f"codex not on PATH ({codex_cli.CODEX_BIN})"
+        return False, f"codex not on PATH ({codex_cli.CODEX_BIN})", False
     try:
         base = codex_cli.probe_root(home)
     except RuntimeError as e:
-        return False, f"check refused: {e}"
+        return False, f"check refused: {e}", False
     nonce = secrets.token_hex(8)
     name = f"ea-codex-check-{nonce}"
     top = Path(tempfile.mkdtemp(prefix="c-", dir=base))
@@ -215,7 +221,7 @@ def check(*, codex_bin: str = "", home=None, runner=None) -> tuple[bool, str]:
             control, _ = _reading(cmd, nonce, root, runner)
             inside, why = _reading(sandbox_command(root, exe) + cmd, nonce, root, runner)
     except OSError as e:
-        return False, f"the check could not start: {e}"
+        return False, f"the check could not start: {e}", False
     finally:
         shutil.rmtree(top, ignore_errors=True)
     return verdict(control, inside, why)
@@ -224,9 +230,9 @@ def check(*, codex_bin: str = "", home=None, runner=None) -> tuple[bool, str]:
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv == ["check"]:
-        ok, detail = check()
-        print(json.dumps({"ok": ok, "detail": detail}))
-        return 0 if ok else 1
+        ok, detail, got_out = check()
+        print(json.dumps({"ok": ok, "detail": detail, "got_out": got_out}))
+        return 0 if ok else (GOT_OUT if got_out else 1)
     if argv[:1] == ["try"] and len(argv) == 3:
         print(f"{MARK} {argv[1]} {json.dumps(attempt(json.loads(argv[2])))}")
         return 0

@@ -334,17 +334,36 @@ do: write beside its folder, in ea-bot's home, in its Codex settings, in
 the Mac over TCP, UDP and a socket file; reach the internet and look up a
 name. The same command runs once outside the sandbox, so an attempt that
 fails there too counts as no proof. `deploy/enable-codex.sh` runs it
-on the new copy, in a folder of its own (`~ea-bot/.local/codex-vendor.new`),
-before that copy takes the place of the one in use. When it does not pass,
-the step removes the new copy, stops before the sign-in and runs the check
-on the Codex ea-bot had before, if any: one that passes stays, one that
-does not is removed too. ea-bot's sign-in is kept. While Codex is the pick
-and ea-bot has none, its turns fail, so put Claude back
-(`python3 preprocessor/model_routing.py set-hosted claude`). The doctor
-runs the check each time (`codex: sandbox`). A FAIL there means: put Claude
-back, then update macOS and Codex and run the step again, which clears the
-row either way. CI runs it against a real Codex on
-a Mac (`tests/test_codex_confined.py`, the `sandbox-live` job).
+on the new copy, which waits with its new settings in folders of its own
+(`~ea-bot/.local/codex-vendor.new` and `codex-settings.new`), before that
+copy takes the place of the one in use. When it does not pass, the step
+removes the new copy, stops before the sign-in and runs the check on the
+Codex ea-bot had before, if any:
+
+- **It passes:** it stays, with its settings.
+- **A command got out of the sandbox** (exit code 3): it is removed.
+  ea-bot's sign-in is kept. Work that it started before goes on until it
+  ends; a restart of the Mac stops it at once.
+- **No clear answer** (a time-out, a failed `sudo`, a check that cannot
+  tell): it stays, and the step says to run it again and to use Claude
+  until it passes.
+
+Ctrl-C before the new copy is in place ends the step and leaves what ea-bot
+had. A run that was killed between the two moves leaves the old copy in
+`codex-vendor.old`, and the next run puts it back first.
+
+While Codex is the pick and ea-bot has none, the scheduled work on it (the
+briefing, the weekly check, the digests) fails, and a chat goes to Claude.
+Put Claude back with `python3 preprocessor/model_routing.py set-hosted
+claude`; the step and the doctor print it with the full path of a Python
+that is new enough. A task set to Codex on its own stays on Codex after
+that: `set-hosted --clear-task <task>`, or the Settings page.
+
+The doctor runs the check each time (`codex: sandbox`). A FAIL there means:
+put Claude back, then update macOS and Codex and run the step again. A WARN
+says that a task is set to Codex and ea-bot has none. CI runs the check
+against a real Codex on a Mac (`tests/test_codex_confined.py`, the
+`sandbox-live` job).
 
 What else differs on a Mac:
 
@@ -387,7 +406,9 @@ run that executes a tool anyway counts as no answer.
   text stays in the owner's processes, as it does for the tagger's Claude
   run. The owner's binary is `EA_CODEX_BIN`, `codex` on PATH, or the
   newest under `~/.nvm` (cron's PATH has none), with its own folder put
-  on PATH for `node`.
+  on PATH for `node`. On a Mac that binary is not the copy the sandbox
+  check ran on, so the call is made only while ea-bot has a checked copy;
+  without one Claude sorts the mail.
 
 A Codex call that gives no answer (a harness error, a timeout, an empty
 reply, a tool call) hands the call to Claude once, and the run log says

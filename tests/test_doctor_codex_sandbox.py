@@ -14,11 +14,12 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import codex_harness  # noqa: E402,F401 -- before a test says the platform is another one
+import model_routing  # noqa: E402
 
 HOME = Path("/Users/ea-bot")
 
 
-def _row(monkeypatch, *, platform="darwin", has=0, answer=("", 0), sudo=True):
+def _row(monkeypatch, *, platform="darwin", has=0, answer=("", 0), sudo=True, codex_for=()):
     spec = importlib.util.spec_from_file_location("ea_doctor_for_codex", ROOT / "scripts" / "ea-doctor.py")
     doctor = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(doctor)
@@ -33,6 +34,7 @@ def _row(monkeypatch, *, platform="darwin", has=0, answer=("", 0), sudo=True):
         return answer and subprocess.CompletedProcess(cmd, answer[1], answer[0], "made up trouble")
     monkeypatch.setattr(doctor, "_as_ea_bot", as_bot)
     monkeypatch.setattr(doctor, "_resident_home", lambda: HOME)
+    monkeypatch.setattr(model_routing, "hosted_model", lambda t, **kw: "codex" if t in codex_for else "claude")
     monkeypatch.setattr(sys, "platform", platform)
     doctor.RESULTS.clear()
     doctor.check_codex_confined()
@@ -54,7 +56,20 @@ def test_a_sandbox_that_holds_passes_and_the_check_runs_as_the_account(monkeypat
 def test_a_sandbox_that_does_not_hold_fails_and_puts_claude_back(monkeypatch):
     row, _ran = _row(monkeypatch, answer=('{"ok": false, "detail": "it could write"}\n', 1))
     assert row["status"] == "FAIL" and row["detail"] == "it could write"
-    assert "set-hosted claude" in row["fix"] and "deploy/enable-codex.sh" in row["fix"]
+    _names_the_whole_way_back(row["fix"])
+
+
+def _names_the_whole_way_back(fix):
+    """Full paths: Apple's own python3 is too old for the command."""
+    assert f"{sys.executable} {ROOT}/preprocessor/model_routing.py set-hosted claude" in fix
+    assert "--clear-task <task>" in fix and f"bash {ROOT}/deploy/enable-codex.sh" in fix
+
+
+def test_a_task_on_codex_with_no_codex_on_the_account_is_a_warning(monkeypatch):
+    row, ran = _row(monkeypatch, has=1, codex_for=("briefing", "chat"))
+    assert row["status"] == "WARN" and "briefing, chat" in row["detail"] and "fails" in row["detail"]
+    _names_the_whole_way_back(row["fix"])
+    assert len(ran) == 1, "no check with nothing to check"
 
 
 @pytest.mark.parametrize("answer", [("", 1), ("[]", 0), ('{"ok": true}', 0), None])

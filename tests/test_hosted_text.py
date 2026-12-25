@@ -62,6 +62,27 @@ def test_the_owner_call_runs_as_the_owner_with_its_own_binary_and_no_prefix(monk
     assert ht.codex("p", as_owner=True, runner=lambda *a, **k: pytest.fail("ran"))["rc"] == 127
 
 
+def test_on_a_mac_the_owner_call_starts_no_codex_until_the_assistant_has_a_checked_one(tmp_path, monkeypatch):
+    monkeypatch.setenv("EA_BOT_HOME", str(tmp_path))
+    monkeypatch.setattr(ht, "owner_binary", lambda: "/made/up/bin/codex")
+    ran = []
+
+    def run(prompt, **kw):
+        ran.append(kw["codex_bin"])
+        return _answer("{}")
+    monkeypatch.setattr(ht.sys, "platform", "darwin")
+    r = ht.codex("mail text", as_owner=True, runner=run)
+    assert r["rc"] == 127 and r["text"] == "" and "no checked Codex" in r["stderr"] and ran == []
+    copy = tmp_path / ".local" / "bin" / "codex"
+    copy.parent.mkdir(parents=True)
+    copy.touch()
+    assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 0
+    copy.unlink()
+    monkeypatch.setattr(ht.sys, "platform", "linux")
+    assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 0
+    assert ran == ["/made/up/bin/codex"] * 2
+
+
 def test_run_takes_the_table_s_model_and_hands_a_codex_miss_to_claude_once(monkeypatch):
     calls = []
 

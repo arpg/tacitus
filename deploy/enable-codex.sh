@@ -22,10 +22,12 @@
 # On a Mac it checks one more thing between 2 and 3: a command in Codex's
 # own sandbox, run as ea-bot, writes only in its working folder and has no
 # network (preprocessor/codex_confined.py). There Codex's sandbox is the
-# only one around the work, so the new copy waits in a folder of its own
-# until that is shown. When it is not, the script removes the new copy and
-# stops before the sign-in; a Codex that ea-bot had before stays only when
-# it passes the same check.
+# only one around the work, so the new copy and its settings wait in
+# folders of their own until that is shown. When it is not, the script
+# removes them and stops before the sign-in. It then checks the Codex that
+# ea-bot had before, and removes that one only when the check answered that
+# a command got out. Stopped before the new copy is in place (Ctrl-C, or a
+# step that fails), it leaves ea-bot's Codex and settings as they were.
 #
 # The ghost runs as ea-bot because Codex's sandbox confines writes, not
 # reads: a model shell started as the owner could read the owner's
@@ -110,6 +112,8 @@ BIN_DIR="$EA_CODEX_SRC/bin"; [ -d "$BIN_DIR" ] || BIN_DIR="$EA_CODEX_SRC"
 echo "[codex] source: $EA_CODEX_SRC"
 
 BOT_PATH="$EA_BOT_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+# The Python in the commands this script prints.
+PY=python3
 if [ "$ON_MAC" = 1 ]; then
     # Apple's /usr/bin/python3 is 3.9, too old for the check and the probe:
     # the Homebrew one ea-bot can run comes first, looked for in the same
@@ -123,6 +127,7 @@ if [ "$ON_MAC" = 1 ]; then
         done
     done
     [ -n "$BOT_PY" ] || { echo "no Homebrew Python 3.10 to 3.14 on this Mac; run: brew install python@3.12. Nothing was changed." >&2; exit 1; }
+    PY="$BOT_PY/python3"
     BOT_PATH="$EA_BOT_HOME/.local/bin:$BOT_PY:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
     # tar would carry the owner's file marks (quarantine among them) along,
     # and ea-bot cannot enter the folder this script was started in.
@@ -134,7 +139,11 @@ as_bot() { sudo -u ea-bot env HOME="$EA_BOT_HOME" PATH="$BOT_PATH" "$@"; }
 
 # On a Mac: Codex's package as it was, in a folder beside the one in use
 # (VENDOR_NEW). It takes that one's place only after the check (use_new_copy),
-# so a Codex that does not hold a command never replaces one that does.
+# so a Codex that does not hold a command never replaces one that does. The
+# new settings wait in SETTINGS_NEW, which the check gives Codex as its
+# settings folder.
+SETTINGS="$EA_BOT_HOME/.codex"
+SETTINGS_NEW="$EA_BOT_HOME/.local/codex-settings.new"
 VENDOR="$EA_BOT_HOME/.local/codex-vendor"
 VENDOR_NEW="$VENDOR.new"
 LAUNCHER="$EA_BOT_HOME/.local/bin/codex"
@@ -161,18 +170,61 @@ copy_on_mac() {
 # command. The files are new ones, never the old ones written over: macOS
 # kills a signed program whose file was written over.
 use_new_copy() {
-    as_bot rm -rf "$VENDOR.old"
     ! as_bot test -e "$VENDOR" || as_bot mv "$VENDOR" "$VENDOR.old"
     as_bot mv "$VENDOR_NEW" "$VENDOR"
     printf '#!/bin/sh\nexec "%s" "$@"\n' "$VENDOR/bin/codex" \
         | as_bot sh -c 'cat > "$1.new" && chmod 755 "$1.new" && mv -f "$1.new" "$1"' sh "$LAUNCHER"
-    as_bot rm -rf "$VENDOR.old"
+    as_bot mkdir -p "$SETTINGS"
+    as_bot mv -f "$SETTINGS_NEW/config.toml" "$SETTINGS/config.toml"
+    as_bot rm -rf "$VENDOR.old" "$SETTINGS_NEW"
 }
-# holds <program>: a command in that Codex's own sandbox stays in its folder
-# and off the network, shown as ea-bot; prints the reason either way.
+# What a run that was killed between the moves of use_new_copy left: the
+# checked Codex goes back when nothing is in its place, else it is stale.
+settle_old_copy() {
+    if as_bot test -e "$VENDOR"; then
+        as_bot rm -rf "$VENDOR.old"
+    elif as_bot test -e "$VENDOR.old"; then
+        as_bot mv "$VENDOR.old" "$VENDOR"
+    fi
+}
+drop_new_copy() { as_bot rm -rf "$VENDOR_NEW" "$SETTINGS_NEW"; }
+# The script ends before the new copy is in place, for a reason it has not
+# said: what waited goes, and what ea-bot had stays.
+PLACING=0
+left_early() {
+    local rc=$?
+    trap '' INT TERM HUP
+    trap - EXIT
+    if [ "$PLACING" = 1 ]; then
+        settle_old_copy && drop_new_copy || true
+        echo "[codex] stopped while the new Codex was put in place. Run this again." >&2
+    elif settle_old_copy && drop_new_copy; then
+        echo "[codex] stopped. The new Codex is not installed. A Codex that ea-bot had before, and its settings, stay as they were." >&2
+    else
+        echo "[codex] stopped, and ea-bot's account could not be cleaned up. Run this again." >&2
+    fi
+    exit "$rc"
+}
+# holds <program> <settings folder>: a command in that Codex's own sandbox
+# stays in its folder and off the network, shown as ea-bot; prints the
+# reason either way. HELD is the check's answer: 0 it holds, 3 a command got
+# out, anything else no clear answer. An interrupt is no answer: sudo can
+# take Ctrl-C from the terminal for itself, so it shows here as an exit code.
 holds() {
-    as_bot sh -c 'cd "$1" && EA_CODEX_BIN="$2" exec python3 "$3" check' \
-        sh "$EA_BOT_HOME" "$1" "$BOT_TREE/preprocessor/codex_confined.py"
+    HELD=0
+    as_bot sh -c 'cd "$1" && CODEX_HOME="$3" EA_CODEX_BIN="$2" exec python3 "$4" check' \
+        sh "$EA_BOT_HOME" "$1" "$2" "$BOT_TREE/preprocessor/codex_confined.py" || HELD=$?
+    case "$HELD" in 129|130|143) exit "$HELD" ;; esac
+    [ "$HELD" = 0 ]
+}
+# The commands that put Claude back, in full: Apple's own python3 is too old
+# for them.
+give_work_to_claude() {
+    local back
+    back="$(printf '%q %q set-hosted' "$PY" "$SCRIPT_DIR/preprocessor/model_routing.py")"
+    echo "        To give the work to Claude, run: $back claude" >&2
+    echo "        A task you set to Codex on its own stays on Codex after that. Change it on the Settings page," >&2
+    echo "        or run: $back --clear-task <task>" >&2
 }
 
 # The resident's own copy of the code: ea-bot cannot read the owner's
@@ -191,6 +243,11 @@ fi
 
 echo "[codex] 1/4 binary -> $EA_BOT_HOME/.local/codex-vendor"
 if [ "$ON_MAC" = 1 ]; then
+    settle_old_copy
+    trap left_early EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
     copy_on_mac
     as_bot "$VENDOR_NEW/bin/codex" --version
 else
@@ -210,8 +267,10 @@ fi
 MODEL="${EA_CODEX_MODEL:-$(grep -E '^model[[:space:]]*=' "$HOME/.codex/config.toml" 2>/dev/null | head -1 | sed -E 's/^[^"]*"([^"]+)".*/\1/' || true)}"
 MODEL="${MODEL:-gpt-5.6-sol}"
 echo "[codex] 2/4 config (model $MODEL, no network in the sandbox)"
-as_bot mkdir -p "$EA_BOT_HOME/.codex"
-as_bot sh -c "cat > '$EA_BOT_HOME/.codex/config.toml'" <<CFG
+CONF_DIR="$EA_BOT_HOME/.codex"
+[ "$ON_MAC" = 0 ] || { CONF_DIR="$SETTINGS_NEW"; as_bot rm -rf "$CONF_DIR"; }
+as_bot mkdir -p "$CONF_DIR"
+as_bot sh -c "cat > '$CONF_DIR/config.toml'" <<CFG
 # Written by deploy/enable-codex.sh. The Codex harness runs codex exec
 # with its own sandbox flags; this file holds the model and the policy.
 model = "$MODEL"
@@ -223,27 +282,44 @@ network_access = false
 [projects."$EA_BOT_HOME/.local/state/ea-lanes"]
 trust_level = "trusted"
 CFG
-as_bot chmod 600 "$EA_BOT_HOME/.codex/config.toml"
+as_bot chmod 600 "$CONF_DIR/config.toml"
 
 if [ "$ON_MAC" = 1 ]; then
     echo "[codex] check: does Codex's own sandbox hold a command on this Mac"
-    if holds "$VENDOR_NEW/bin/codex"; then
+    if holds "$VENDOR_NEW/bin/codex" "$SETTINGS_NEW"; then
+        # From here a stop would leave half of each copy.
+        trap '' INT TERM HUP
+        PLACING=1
         use_new_copy
+        trap - EXIT INT TERM HUP
     else
-        as_bot rm -rf "$VENDOR_NEW"
+        drop_new_copy
         echo "[codex] stopped before the sign-in: on this Mac it is not shown that this Codex keeps a command" >&2
         echo "        inside its own folder and off the network (the line above says what failed). It is not installed." >&2
         if as_bot test -e "$LAUNCHER"; then
             echo "[codex] check: the Codex ea-bot has already"
-            if holds "$LAUNCHER"; then
-                echo "        The Codex ea-bot had before passes the same check, and it stays." >&2
+            if holds "$LAUNCHER" "$SETTINGS"; then
+                trap - EXIT
+                echo "        The Codex ea-bot had before passes the same check. It stays, with its settings." >&2
+                exit 1
+            fi
+            if [ "$HELD" != 3 ]; then
+                trap - EXIT
+                echo "        The check gave no clear answer about the Codex ea-bot had before, so it stays, and work" >&2
+                echo "        goes on with it. Run this again. Until it passes, Claude is the safe choice." >&2
+                give_work_to_claude
                 exit 1
             fi
             # A turn would go on with it, so it goes.
+            trap '' INT TERM HUP
             as_bot rm -rf "$LAUNCHER" "$VENDOR"
-            echo "        The Codex ea-bot had before does not pass it either, and it is removed." >&2
+            echo "        A command got out of the sandbox of the Codex ea-bot had before, so it is removed." >&2
+            echo "        Work that it started before this goes on until it ends. Restart the Mac to stop it at once." >&2
         fi
-        echo "        Codex cannot do the work here. Claude can: python3 preprocessor/model_routing.py set-hosted claude" >&2
+        trap - EXIT
+        echo "        ea-bot has no Codex now. If Codex is your choice, the briefing and other scheduled work fail" >&2
+        echo "        until you give the work to Claude. A chat goes to Claude meanwhile." >&2
+        give_work_to_claude
         echo "        To try Codex again, update macOS and Codex, then run this again." >&2
         exit 1
     fi
@@ -258,4 +334,8 @@ fi
 
 echo "[codex] 4/4 probe"
 as_bot sh -c "cd '$EA_BOT_HOME' && python3 '$BOT_TREE/preprocessor/codex_cli.py' probe"
-echo "[codex] done. The harness: python3 preprocessor/codex_harness.py status"
+if [ "$ON_MAC" = 1 ]; then
+    printf '[codex] done. The harness: %q %q status\n' "$PY" "$SCRIPT_DIR/preprocessor/codex_harness.py"
+else
+    echo "[codex] done. The harness: python3 preprocessor/codex_harness.py status"
+fi

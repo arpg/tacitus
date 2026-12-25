@@ -24,6 +24,7 @@ import bot_source  # noqa: E402  (the bot's source, its parts included)
 # Taken before conftest's stand-in replaces it for every test.
 _REAL_ENSURE_LANE_CWD = cg.ensure_lane_cwd
 _REAL_MEDIATED = cg._mediated
+_REAL_READ_LIMITS = cg.read_limits
 
 
 @pytest.fixture
@@ -42,6 +43,23 @@ def private(tmp_path, monkeypatch):
 
 def _rows(name):
     return cg._read(name)
+
+
+def test_on_a_mac_the_quota_read_starts_the_residents_own_codex(tmp_path, monkeypatch):
+    """A Mac's PATH holds Homebrew's folders too, where the owner's Codex
+    can be, so the program goes by the path of the checked copy."""
+    monkeypatch.setenv("EA_BOT_HOME", str(tmp_path))
+    monkeypatch.setattr(codex_cli, "CODEX_BIN", "codex")
+    started = []
+
+    def popen(cmd, **kw):
+        started.append(cmd)
+        raise OSError("made up")
+    monkeypatch.setattr(cg.subprocess, "Popen", popen)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert "made up" in _REAL_READ_LIMITS()["error"]
+    assert started[0][:4] == ["sudo", "-n", "-u", cg.RESIDENT]
+    assert started[0][-2:] == [str(tmp_path / ".local" / "bin" / "codex"), "app-server"]
 
 
 # ── the window ───────────────────────────────────────────────────────

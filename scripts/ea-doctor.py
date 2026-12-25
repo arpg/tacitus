@@ -29,6 +29,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -439,7 +440,8 @@ def check_codex_confined():
     writes only in its folder and has no network
     (preprocessor/codex_confined.py, run as ea-bot; no model call). Nothing
     else confines a Codex turn there, so a check that does not pass FAILs.
-    No row on Linux, or where ea-bot has no Codex."""
+    Where ea-bot has no Codex: WARN when a task is set to Codex, else no
+    row. No row on Linux."""
     if sys.platform != "darwin":
         return
     name = "codex: sandbox"
@@ -454,7 +456,22 @@ def check_codex_confined():
     if there is None:
         warn(name, "not checked: sudo asks for a password", "sudo -v, then run the doctor again")
         return
+    back = shlex.join([sys.executable, str(REPO / "preprocessor/model_routing.py"), "set-hosted"])
+    back = (f"{back} claude (a task set to Codex on its own needs also: {back} --clear-task <task>, "
+            "or Claude on the Settings page)")
     if there.returncode != 0:
+        try:
+            import model_routing
+            on_codex = [t for t in model_routing.TASKS
+                        if model_routing.harness_of(model_routing.hosted_model(t)) == "codex"]
+        except Exception as e:
+            warn(name, f"ea-bot has no Codex, and the model choice is unreadable: {e}")
+            return
+        if on_codex:
+            warn(name, f"ea-bot has no Codex, and Codex is the choice for: {', '.join(on_codex)}. Scheduled work "
+                       "on it (the briefing, the weekly check, the digests) fails; a chat goes to Claude",
+                 f"put Codex on ea-bot's account: bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))}. "
+                 f"Or give the work to Claude: {back}")
         return
     script = home / "ea-system/preprocessor/codex_confined.py"
     r = _as_ea_bot("env", f"HOME={home}", f"PATH={bin_path}", "python3", str(script), "check")
@@ -470,9 +487,9 @@ def check_codex_confined():
         ok(name, detail)
     else:
         fail(name, detail,
-             "put Claude back (python3 preprocessor/model_routing.py set-hosted claude), then update "
-             "macOS and Codex and run: bash deploy/enable-codex.sh (it takes a Codex that still does not "
-             "pass off ea-bot's account, and this row goes)")
+             f"put Claude back: {back}. Then update macOS and Codex and run: "
+             f"bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))} (it puts in a Codex that passes, and "
+             "takes one whose commands get out of the sandbox off ea-bot's account)")
 
 
 def check_users_and_dirs(ea_dir: Path):

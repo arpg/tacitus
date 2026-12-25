@@ -708,11 +708,16 @@ around a turn, since macOS sandboxes do not nest. `codex_confined.py` runs
 one command in it as ea-bot and shows that the command writes only in its
 folder and has no network. `deploy/enable-codex.sh` runs it on the
 new copy before that copy replaces the one in use. When it does not pass,
-the step removes the new copy and stops before the sign-in. A Codex that
-ea-bot had before then stays only when it passes the same check. A turn on
+the step removes the new copy and stops before the sign-in. It then checks
+the Codex that ea-bot had before. It removes that one when a command got
+out of its sandbox. When the check gives no clear answer, that one stays,
+and the step names the command that gives the work to Claude. A turn on
 a Mac starts ea-bot's own copy by its path, so no other Codex on the
-machine runs one (`codex_cli.resident_program`). The doctor repeats the
-check and FAILs. The `agy` CLI states nothing. An Antigravity
+machine runs one (`codex_cli.resident_program`). One call is no turn: the
+call that sorts mail runs your own Codex, as you, read-only and with every
+tool off (`hosted_text.codex`, `as_owner`). It is made only while ea-bot
+has a checked copy, else Claude sorts the mail. The doctor repeats the
+check and FAILs when it does not pass. The `agy` CLI states nothing. An Antigravity
 turn starts only on a network probe that passed
 (`antigravity_turn.net_probe`). The probe runs one command in the `agy`
 sandbox, in the live turns' mode and policy. That command must reach no

@@ -8,6 +8,8 @@ on the macOS wall alike. No real Codex, account, login or model."""
 from __future__ import annotations
 
 import os
+import shlex
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -28,7 +30,9 @@ case "$1 $2" in
 esac
 """
 # The assistant's python3: it logs the script it was handed; the check
-# passes for a Codex whose own text says that its sandbox holds.
+# passes for a Codex whose own text says that its sandbox holds, says that
+# a command got out for one that says "open", and does as told for "exit N"
+# (N is its exit code) and "interrupt" (Ctrl-C reaches the whole group).
 PYTHON = """#!/bin/sh
 echo "python3 $(basename "$1") $2" >> "{log}"
 case "$1" in
@@ -36,7 +40,10 @@ case "$1" in
         f="$EA_CODEX_BIN"
         [ "$f" != "$HOME/.local/bin/codex" ] || f="$HOME/.local/codex-vendor/bin/codex"
         if grep -q "sandbox: holds" "$f"; then echo '{{"ok": true, "detail": "made up"}}'; exit 0; fi
-        echo '{{"ok": false, "detail": "made up"}}'; exit 1 ;;
+        echo "check config=$(grep '^model =' "$CODEX_HOME/config.toml")" >> "{log}"
+        if grep -q "sandbox: interrupt" "$f"; then kill -INT 0; sleep 5; exit 0; fi
+        rc=$(sed -n 's/^# sandbox: exit //p' "$f")
+        echo '{{"ok": false, "detail": "made up"}}'; exit "${{rc:-3}}" ;;
 esac
 """
 # Where the step looks for Homebrew; the tests' copy of it looks in tmp_path.
@@ -50,9 +57,9 @@ def _exe(path: Path, body: str) -> Path:
     return path
 
 
-def _program(root: Path, log: Path, status: str, ok: bool = True) -> Path:
-    return _exe(root / "bin" / "codex",
-                CODEX.format(log=log, status=status, word="holds" if ok else "open"))
+def _program(root: Path, log: Path, status: str, ok: bool | str = True) -> Path:
+    word = ok if isinstance(ok, str) else ("holds" if ok else "open")
+    return _exe(root / "bin" / "codex", CODEX.format(log=log, status=status, word=word))
 
 
 def _package(root: Path, log: Path, status: str, ok: bool = True) -> Path:
@@ -124,8 +131,10 @@ def _mac(tmp_path, kind="npm", ok=True, python="3.12", signed_in=False, model='m
 
 
 def _run(env, *args):
+    """In a group of its own, with Ctrl-C at its default as in a terminal."""
     return subprocess.run(["/bin/bash", env["STEP"], *args], capture_output=True, text=True,
-                          env=env, timeout=60)
+                          env=env, timeout=60, start_new_session=True,
+                          preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
 
 
 @pytest.mark.parametrize("kind", ["npm", "homebrew", "direct"])
@@ -192,9 +201,99 @@ def test_a_mac_where_the_sandbox_is_not_shown_to_hold_gets_no_sign_in(tmp_path):
     r = _run(env)
     assert r.returncode == 1
     assert '"detail": "made up"' in r.stdout
-    assert "stopped before the sign-in" in r.stderr and "Claude can" in r.stderr
+    assert "stopped before the sign-in" in r.stderr and "set-hosted claude" in r.stderr
     assert "login" not in log.read_text() and "probe" not in log.read_text()
     assert _codex_files(bot) == [], "the doctor asks about a Codex that is there"
+
+
+def _state(bot: Path) -> dict:
+    """ea-bot's Codex and settings: {path: content}."""
+    return {str(p.relative_to(bot)): p.read_bytes() for p in bot.rglob("*")
+            if p.is_file() and "ea-system" not in p.parts}
+
+
+def _updated(tmp_path, old: bool | str, new: bool | str):
+    """A Mac where the first run went well and a second one meets `new`,
+    with settings of another model: (bot, log, env, what ea-bot has)."""
+    bot, src, log, env = _mac(tmp_path, signed_in=True)
+    assert _run(env).returncode == 0
+    _program(bot / ".local" / "codex-vendor", log, SIGNED_IN, ok=old)
+    _program(src, log, SIGNED_IN, ok=new)
+    (tmp_path / "home" / ".codex" / "config.toml").write_text('model = "m-newer"\n')
+    log.write_text("")
+    return bot, log, env, _state(bot)
+
+
+@pytest.mark.parametrize("old,new", [(True, False), (True, "exit 1"), (True, "exit 130"), (True, "interrupt"),
+                                     ("exit 1", "exit 1"), ("exit 130", False), ("interrupt", False)])
+def test_a_refused_or_stopped_update_leaves_the_old_codex_and_its_settings(tmp_path, old, new):
+    """Only an answer that a command got out removes a Codex: a check with
+    no clear answer and Ctrl-C do not, and Ctrl-C ends the step."""
+    bot, log, env, before = _updated(tmp_path, old, new)
+    r = _run(env)
+    assert _state(bot) == before, r.stderr
+    assert _codex_files(bot) == [".local/bin/codex", ".local/codex-vendor"]
+    assert "login" not in log.read_text() and "is removed" not in r.stderr
+    stops = ("exit 130", "interrupt")
+    if new in stops or old in stops:
+        assert r.returncode in (130, -signal.SIGINT) and "stopped. The new Codex is not installed" in r.stderr
+        assert log.read_text().count("codex_confined.py") == (1 if new in stops else 2)
+    else:
+        assert r.returncode == 1
+        assert ("no clear answer" in r.stderr) == (old == "exit 1")
+
+
+def test_each_check_runs_with_the_settings_its_codex_would_have(tmp_path):
+    _bot, log, env, _before = _updated(tmp_path, False, False)
+    _run(env)
+    assert [ln for ln in log.read_text().splitlines() if ln.startswith("check ")] == [
+        'check config=model = "m-newer"', 'check config=model = "m-test"']
+
+
+def test_an_update_that_holds_takes_the_new_settings(tmp_path):
+    bot, _log, env, _before = _updated(tmp_path, True, True)
+    assert _run(env).returncode == 0
+    conf = bot / ".codex" / "config.toml"
+    assert 'model = "m-newer"' in conf.read_text() and conf.stat().st_mode & 0o077 == 0
+
+
+def test_a_step_that_fails_before_the_check_leaves_nothing_of_the_new_copy(tmp_path):
+    bot, _log, env, before = _updated(tmp_path, True, True)
+    new = next((tmp_path / "npm").rglob("vendor/*/bin/codex"))
+    _exe(new, "#!/bin/sh\nexit 7\n")
+    r = _run(env)
+    assert r.returncode == 7 and "The new Codex is not installed" in r.stderr
+    assert _state(bot) == before and _codex_files(bot) == [".local/bin/codex", ".local/codex-vendor"]
+
+
+def test_a_codex_left_between_the_two_moves_goes_back_first(tmp_path):
+    bot, _log, env, before = _updated(tmp_path, True, False)
+    vendor = bot / ".local" / "codex-vendor"
+    vendor.rename(vendor.with_name("codex-vendor.old"))
+    r = _run(env)
+    assert r.returncode == 1 and "It stays" in r.stderr
+    assert _state(bot) == before
+
+
+def test_a_stale_older_copy_never_comes_back(tmp_path):
+    """The moves were done and only the last removal was not: with the Codex
+    in use removed by the check, a later run finds no other one."""
+    bot, _log, env, _before = _updated(tmp_path, False, False)
+    _exe(bot / ".local" / "codex-vendor.old" / "bin" / "codex", "#!/bin/sh\n")
+    assert _run(env).returncode == 1
+    assert _codex_files(bot) == []
+
+
+def test_the_text_after_a_removal_says_what_fails_and_how_to_give_the_work_to_claude(tmp_path):
+    _bot, _log, env, _before = _updated(tmp_path, False, False)
+    said = _run(env).stderr
+    assert "scheduled work fail" in said and "A chat goes to Claude meanwhile" in said
+    assert "Work that it started before this goes on until it ends" in said
+    line = next(ln for ln in said.splitlines() if ln.endswith("set-hosted claude"))
+    py, script, *rest = shlex.split(line.split("run: ")[1])
+    assert py == str(tmp_path / "homebrew/opt/python@3.12/libexec/bin/python3")
+    assert script == str(tmp_path / "preprocessor" / "model_routing.py") and rest == ["set-hosted", "claude"]
+    assert "stays on Codex after that" in said and "set-hosted --clear-task <task>" in said
 
 
 def _codex_files(bot: Path) -> list[str]:
@@ -208,7 +307,7 @@ def test_an_update_that_does_not_hold_never_replaces_the_codex_that_does(tmp_pat
     _program(src, log, SIGNED_IN, ok=False)
     log.write_text("")
     r = _run(env)
-    assert r.returncode == 1 and "stopped before the sign-in" in r.stderr and "it stays" in r.stderr
+    assert r.returncode == 1 and "stopped before the sign-in" in r.stderr and "It stays" in r.stderr
     assert (bot / ".local" / "codex-vendor" / "bin" / "codex").read_bytes() == before
     assert _codex_files(bot) == [".local/bin/codex", ".local/codex-vendor"]
     assert "login" not in log.read_text() and "probe" not in log.read_text()

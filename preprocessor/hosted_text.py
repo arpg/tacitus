@@ -165,6 +165,17 @@ def owner_binary() -> str:
     return paths[-1] if paths else ""
 
 
+def _checked_copy() -> bool:
+    """On a Mac, whether the resident has its own Codex: the setup step
+    leaves one there only after its sandbox check
+    (preprocessor/codex_confined.py). False too when this process may not
+    look. True on Linux."""
+    if sys.platform != "darwin":
+        return True
+    import owner_trust
+    return os.path.exists(owner_trust.resident_home() / ".local" / "bin" / "codex")
+
+
 def codex(prompt: str, *, timeout: float = CODEX_TIMEOUT_S, as_owner: bool = False,
           runner=None, scratch_runner=None) -> dict:
     """One tool-less Codex call. Returns {"text", "cost_usd", "rc",
@@ -175,6 +186,11 @@ def codex(prompt: str, *, timeout: float = CODEX_TIMEOUT_S, as_owner: bool = Fal
     text = f"{CODEX_PREAMBLE}\n\n{prompt}"
     kw = {"sandbox": "read-only", "timeout": int(timeout), "ephemeral": True, "disable": CODEX_OFF}
     if as_owner:
+        # The owner's own Codex is not the copy the step checked, so on a Mac
+        # it answers only where a checked one is in place.
+        if not _checked_copy():
+            return {"text": "", "cost_usd": None, "rc": 127,
+                    "stderr": "the assistant has no checked Codex on this Mac", "usage": {}}
         exe = owner_binary()
         if not exe:
             return {"text": "", "cost_usd": None, "rc": 127, "stderr": "codex not found for the owner",

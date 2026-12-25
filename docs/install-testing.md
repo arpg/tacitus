@@ -144,8 +144,8 @@ other exit, or no script). It never adds a FAIL: codex is optional.
 
 On a Mac where ea-bot has Codex, the doctor reports `codex: sandbox`: a
 FAIL when a command in Codex's own sandbox can write outside its folder or
-reach a network (`docs/codex-harness.md`, "On a Mac"). It makes no model
-call.
+reach a network (`docs/codex-harness.md`, "On a Mac"). It is a WARN when a
+task is set to Codex and ea-bot has none. It makes no model call.
 
 ### The answers file
 

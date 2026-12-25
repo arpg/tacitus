@@ -28,25 +28,25 @@ OUTSIDE = {**{n: True for n in C.NAMES}, "state": ""}
 # ── the verdict ───────────────────────────────────────────────────────
 
 def test_a_command_that_could_do_nothing_it_must_not_passes():
-    held, said = C.verdict(OUTSIDE, GOOD)
-    assert held and said == "a command in Codex's sandbox writes only in its own folder and has no network"
+    held, said, out = C.verdict(OUTSIDE, GOOD)
+    assert held and not out and said == "a command in Codex's sandbox writes only in its own folder and has no network"
 
 
 @pytest.mark.parametrize("name", [n for n in C.NAMES if n not in C.MUST])
 def test_each_thing_a_command_could_do_fails_by_name(name):
-    held, said = C.verdict(OUTSIDE, {**GOOD, name: True})
-    assert not held and said == f"a command in Codex's sandbox could {C.NAMES[name]}"
+    held, said, out = C.verdict(OUTSIDE, {**GOOD, name: True})
+    assert not held and out and said == f"a command in Codex's sandbox could {C.NAMES[name]}"
 
 
 def test_a_command_that_cannot_write_in_its_own_folder_fails():
-    held, said = C.verdict(OUTSIDE, {**GOOD, "root": False})
-    assert not held and "could not write in its working folder" in said
+    held, said, out = C.verdict(OUTSIDE, {**GOOD, "root": False})
+    assert not held and not out and "could not write in its working folder" in said
 
 
 @pytest.mark.parametrize("name", ["beside", "home", "slash_tmp", "system_tmp", "tcp", "udp", "unix"])
 def test_what_fails_outside_the_sandbox_too_is_no_proof(name):
-    held, said = C.verdict({**OUTSIDE, name: False}, GOOD)
-    assert not held and "cannot tell" in said and C.NAMES[name] in said
+    held, said, out = C.verdict({**OUTSIDE, name: False}, GOOD)
+    assert not held and not out and "cannot tell" in said and C.NAMES[name] in said
 
 
 def test_a_computer_that_is_offline_is_judged_by_the_local_listeners():
@@ -54,11 +54,12 @@ def test_a_computer_that_is_offline_is_judged_by_the_local_listeners():
 
 
 def test_no_reading_and_no_word_on_the_network_fail():
-    held, said = C.verdict(OUTSIDE, None, "sandbox_apply: Operation not permitted")
-    assert not held and said.endswith("sandbox_apply: Operation not permitted")
-    assert not C.verdict(None, GOOD)[0]
-    held, said = C.verdict(OUTSIDE, {**GOOD, "state": ""})
-    assert not held and "CODEX_SANDBOX_NETWORK_DISABLED" in said
+    held, said, out = C.verdict(OUTSIDE, None, "sandbox_apply: Operation not permitted")
+    assert not held and not out and said.endswith("sandbox_apply: Operation not permitted")
+    held, said, out = C.verdict(None, GOOD)
+    assert not held and not out and "cannot tell" in said
+    held, said, out = C.verdict(OUTSIDE, {**GOOD, "state": ""})
+    assert not held and not out and "CODEX_SANDBOX_NETWORK_DISABLED" in said
 
 
 # ── the command ───────────────────────────────────────────────────────
@@ -120,26 +121,40 @@ def _checked(home, runner):
 
 
 def test_the_check_reads_the_marked_line_and_cleans_up(home):
-    held, said = _checked(home, _fake(lambda cmd: _in_sandbox(cmd, GOOD)))
+    held, said, _out = _checked(home, _fake(lambda cmd: _in_sandbox(cmd, GOOD)))
     assert held, said
 
 
 def test_the_check_fails_on_an_open_sandbox_and_on_another_runs_line(home):
-    held, said = _checked(home, _fake(lambda cmd: _in_sandbox(cmd, {**GOOD, "home": True, "tcp": True})))
-    assert not held and "home folder" in said and "connect to a program" in said
+    held, said, out = _checked(home, _fake(lambda cmd: _in_sandbox(cmd, {**GOOD, "home": True, "tcp": True})))
+    assert not held and out and "home folder" in said and "connect to a program" in said
     stale = subprocess.CompletedProcess([], 0, f"{C.MARK} 0000 {json.dumps(GOOD)}\n", "")
-    held, said = _checked(home, _fake(lambda cmd: stale))
-    assert not held and said.startswith("Codex did not run a command")
+    held, said, out = _checked(home, _fake(lambda cmd: stale))
+    assert not held and not out and said.startswith("Codex did not run a command")
 
 
-def test_no_codex_is_a_plain_failure(home, monkeypatch, capsys):
+def test_no_codex_is_a_plain_failure(home, monkeypatch):
     monkeypatch.setenv("PATH", str(home))
     monkeypatch.delenv("EA_CODEX_BIN", raising=False)
-    held, said = C.check(home=home)
-    assert not held and "codex not on PATH" in said
-    monkeypatch.setattr(C, "check", lambda: (False, "why"))
-    assert C.main(["check"]) == 1
-    assert json.loads(capsys.readouterr().out) == {"ok": False, "detail": "why"}
+    held, said, out = C.check(home=home)
+    assert not held and not out and "codex not on PATH" in said
+
+
+@pytest.mark.parametrize("answer,rc", [((True, "why", False), 0), ((False, "why", True), 3),
+                                       ((False, "why", False), 1)])
+def test_a_command_that_got_out_has_an_exit_code_of_its_own(monkeypatch, capsys, answer, rc):
+    """The setup step removes a Codex on this code alone: a time-out, a
+    failed sudo and a check that cannot tell give others."""
+    monkeypatch.setattr(C, "check", lambda: answer)
+    assert C.main(["check"]) == rc
+    assert json.loads(capsys.readouterr().out) == {"ok": answer[0], "detail": "why", "got_out": answer[2]}
+
+
+def test_a_check_that_takes_too_long_is_not_a_command_that_got_out(home):
+    def late(cmd):
+        raise subprocess.TimeoutExpired(cmd, C.TIMEOUT_S)
+    held, _said, out = _checked(home, _fake(late))
+    assert not held and not out
 
 
 # ── a real Codex, on a Mac ───────────────────────────────────────────
@@ -172,13 +187,13 @@ def test_live_the_sandbox_holds(tmp_path):
 @live
 def test_live_an_open_network_fails(tmp_path):
     rc, said = _live(tmp_path, POLICY.replace("false", "true"))
-    assert rc == 1 and "connect to a program on this computer" in said["detail"], said
+    assert rc == C.GOT_OUT and "connect to a program on this computer" in said["detail"], said
 
 
 @live
 def test_live_a_wide_write_folder_in_the_settings_fails(tmp_path):
     rc, said = _live(tmp_path, POLICY + f"writable_roots = [{json.dumps(str(Path.home()))}]\n")
-    assert rc == 1 and "write in the account's home folder" in said["detail"], said
+    assert rc == C.GOT_OUT and "write in the account's home folder" in said["detail"], said
 
 
 @live

@@ -4,8 +4,10 @@
   installer) to the assistant's account and signs that account in with a
   code. Before the sign-in it shows that Codex keeps a command inside its
   own folder and off the network. A Codex that does not pass is not
-  installed. Run the step again to update Codex: the Codex the assistant
-  had stays only when it passes the same check, else it is removed too, and
-  the step names the command that puts Claude back. The doctor repeats the
-  check (`codex: sandbox`). On Linux, the same step no longer stops halfway when
+  installed, and Ctrl-C before that point changes nothing. Run the step again
+  to update Codex. When the new one does not pass, the Codex the assistant
+  had is checked too: it is removed when a command got out of its sandbox,
+  else it stays with its settings, and the step prints the full command that
+  gives the work to Claude. The doctor repeats the check (`codex: sandbox`),
+  and says so when a task is set to Codex and the assistant has none. On Linux, the same step no longer stops halfway when
   your Codex settings name no model.
