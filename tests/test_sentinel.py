@@ -20,6 +20,8 @@ import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 HERE = Path(__file__).resolve().parent
 # Sandbox before import: owner_trust counts a process whose EA_DIR is the
 # live tree as the owner, and sentinel then reads shared state with the
@@ -626,9 +628,10 @@ def test_crontab_match_ok():
 
 def _login_probe(logged_in, refresh, lost_in_log=False):
     """Fake the three probes: the CLI's answer, the credentials file and
-    the bot log."""
+    the bot log. Claude alone is set up."""
     orig = (sentinel._ea_bot_logged_in, sentinel._ea_bot_refresh_token_present,
-            sentinel._login_lost_in_bot_log)
+            sentinel._login_lost_in_bot_log, sentinel._models_set_up)
+    sentinel._models_set_up = lambda: ["claude"]
     sentinel._ea_bot_logged_in = lambda: logged_in
     sentinel._ea_bot_refresh_token_present = lambda: refresh
     sentinel._login_lost_in_bot_log = lambda: lost_in_log
@@ -637,7 +640,7 @@ def _login_probe(logged_in, refresh, lost_in_log=False):
 
 def _restore(orig):
     (sentinel._ea_bot_logged_in, sentinel._ea_bot_refresh_token_present,
-     sentinel._login_lost_in_bot_log) = orig
+     sentinel._login_lost_in_bot_log, sentinel._models_set_up) = orig
 
 
 def test_ea_bot_login_gone_fails_with_the_fix():
@@ -690,6 +693,78 @@ def test_ea_bot_login_nothing_readable_skips():
         _restore(orig)
 
 
+def test_a_claude_that_is_not_set_up_is_not_asked_about():
+    orig = _login_probe(False, False, lost_in_log=True)
+    try:
+        for up in (["codex"], []):
+            sentinel._models_set_up = lambda: up
+            assert sentinel.check_ea_bot_login() == (True, "Claude is not set up here; check does not apply")
+        sentinel._models_set_up = lambda: None      # not readable: looked at
+        assert not sentinel.check_ea_bot_login()[0]
+    finally:
+        _restore(orig)
+
+
+def test_a_claude_no_task_is_set_to_says_that_nothing_stopped(monkeypatch):
+    import model_routing
+    orig = _login_probe(False, True)
+    try:
+        sentinel._models_set_up = lambda: ["claude", "codex"]
+        monkeypatch.setattr(model_routing, "hosted_model", lambda task, **kw: "codex")
+        assert sentinel.CLAUDE_SPARE in sentinel.check_ea_bot_login()[1]
+        monkeypatch.setattr(model_routing, "hosted_model", lambda task, **kw: "claude" if task == "chat" else "codex")
+        assert sentinel.CLAUDE_SPARE not in sentinel.check_ea_bot_login()[1]
+    finally:
+        _restore(orig)
+
+
+@pytest.fixture
+def codex_sign_in(monkeypatch):
+    """Codex alone is set up; `found[account]` is each sign-in's state."""
+    import codex_login as cl
+    import model_routing
+    found = {cl.ASSISTANT: cl.SIGNED_IN, cl.OWNER: cl.SIGNED_IN, "sorts": True, "up": ["codex"]}
+    monkeypatch.setattr(sentinel, "_models_set_up", lambda: found["up"])
+    monkeypatch.setattr(model_routing, "is_set_up", lambda key: key in found["up"])
+    monkeypatch.setattr(cl, "state", lambda account: found[account])
+    monkeypatch.setattr(cl, "owner_used", lambda: found["sorts"])
+    return found
+
+
+def test_a_lost_codex_sign_in_alerts_with_the_account_and_the_step(codex_sign_in):
+    import codex_login as cl
+    assert sentinel.check_ea_bot_codex_login()[0] and sentinel.check_owner_codex_login()[0]
+    for gone in (cl.SIGNED_OUT, cl.REFUSED):
+        codex_sign_in.update({cl.ASSISTANT: gone, cl.OWNER: cl.SIGNED_IN})
+        ok, detail = sentinel.check_ea_bot_codex_login()
+        assert not ok and "ea-bot's Codex is signed out" in detail
+        assert "sudo -u ea-bot" in detail and "login --device-auth" in detail and "Claude" not in detail
+        assert sentinel.check_ea_bot_codex_login() == (ok, detail), "the same words, so one alert"
+        assert sentinel.check_owner_codex_login()[0]
+        codex_sign_in.update({cl.ASSISTANT: cl.SIGNED_IN, cl.OWNER: gone})
+        ok, detail = sentinel.check_owner_codex_login()
+        assert not ok and "your own Codex" in detail and "sudo" not in detail
+        assert sentinel.check_ea_bot_codex_login()[0]
+
+
+def test_a_codex_that_gives_no_answer_or_has_no_work_alerts_nobody(codex_sign_in):
+    import codex_login as cl
+    codex_sign_in.update({cl.ASSISTANT: cl.UNKNOWN, cl.OWNER: cl.UNKNOWN})
+    assert sentinel.check_ea_bot_codex_login()[0] and sentinel.check_owner_codex_login()[0]
+    codex_sign_in.update({cl.ASSISTANT: cl.SIGNED_OUT, cl.OWNER: cl.SIGNED_OUT, "sorts": False})
+    assert sentinel.check_owner_codex_login()[0], "its sign-in is the owner's own affair"
+    for up in (["claude"], None):
+        codex_sign_in.update({"up": up, "sorts": True})
+        assert "does not apply" in sentinel.check_ea_bot_codex_login()[1]
+        assert "does not apply" in sentinel.check_owner_codex_login()[1]
+
+
+def test_with_claude_too_the_detail_says_that_claude_does_the_work(codex_sign_in):
+    import codex_login as cl
+    codex_sign_in.update({cl.ASSISTANT: cl.SIGNED_OUT, "up": ["claude", "codex"]})
+    assert sentinel.CODEX_COVERED in sentinel.check_ea_bot_codex_login()[1]
+
+
 def test_a_turn_that_met_a_refused_token_alerts_though_the_cli_says_logged_in():
     """`claude auth status` reports a stored token as a login whatever the
     server says of it (2026-10-25: a three-character paste, every turn a
@@ -728,7 +803,7 @@ def test_ea_bot_login_is_checked_on_every_install():
     """The old check ran only in resident mode, which is off, so a lost
     login went unreported for hours. The new one has no such gate."""
     names = [n for n, _ in sentinel.CHECKS]
-    assert "ea_bot_login" in names
+    assert {"ea_bot_login", "ea_bot_codex_login", "owner_codex_login"} <= set(names)
     assert "resident_auth" not in names
 
 
@@ -1110,6 +1185,4 @@ def test_a_graph_breaker_alerts_only_after_it_stays_open_for_the_grace():
 
 
 if __name__ == "__main__":
-    import pytest
-
     sys.exit(pytest.main([__file__, "-q"]))
