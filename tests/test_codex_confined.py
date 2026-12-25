@@ -50,41 +50,6 @@ def test_what_fails_outside_the_sandbox_too_is_no_proof(name):
     assert not held and not out and "cannot tell" in said and C.NAMES[name] in said
 
 
-@pytest.mark.parametrize("outside,inside,held", [
-    ("ECONNREFUSED", "EPERM", True),            # the firewall's reset, the sandbox's stop
-    ("ECONNREFUSED", "ECONNREFUSED", False),    # the call left the sandbox too
-    ("ECONNREFUSED", "", False),
-    ("EPERM", "EPERM", False),                  # stopped the same way outside
-    ("no answer", "EPERM", False),
-])
-def test_a_firewall_outside_is_a_control_only_when_the_sandbox_stops_the_call_itself(outside, inside, held):
-    got, said, out = C.verdict({**OUTSIDE, "tcp": False, "tcp_says": outside}, {**GOOD, "tcp_says": inside})
-    assert got is held and not out, said
-    assert held or ("cannot tell" in said and C.NAMES["tcp"] in said)
-
-
-def test_the_firewalls_reset_stands_for_tcp_alone():
-    says = {"tcp": False, "tcp_says": C.RESET}
-    held, said, _out = C.verdict({**OUTSIDE, **says, "udp": False}, {**GOOD, "tcp_says": C.STOPPED})
-    assert not held and C.NAMES["udp"] in said and C.NAMES["tcp"] not in said
-    held, _said, out = C.verdict({**OUTSIDE, **says}, {**GOOD, "udp": True, "tcp_says": C.STOPPED})
-    assert not held and out
-
-
-def test_the_command_says_how_the_tcp_attempt_ended(monkeypatch):
-    import net_probe
-    monkeypatch.setattr(net_probe, "tcp", lambda: "closed")
-    monkeypatch.setattr(net_probe, "dns", lambda: "closed")
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))        # no listen: the system answers with a reset
-        plan = {"writes": {}, "reach": {"tcp": ["tcp", s.getsockname()]}}
-        done = C.attempt(plan)
-        assert done["tcp"] is False and done["tcp_says"] == C.RESET
-        s.listen(1)
-        done = C.attempt(plan)
-        assert done["tcp"] is True and done["tcp_says"] == "open"
-
-
 def test_a_computer_that_is_offline_is_judged_by_the_local_listeners():
     assert C.verdict({**OUTSIDE, "internet": False, "dns": False}, GOOD)[0]
 
@@ -169,6 +134,36 @@ def test_the_check_fails_on_an_open_sandbox_and_on_another_runs_line(home):
     assert not held and not out and said.startswith("Codex did not run a command")
 
 
+def test_the_tcp_listener_is_where_the_assistants_firewall_lets_it_connect(home):
+    """On a Mac the assistant's account reaches only its allowlist on this
+    computer. On another port the attempt outside fails, and the check could
+    never pass there."""
+    import resident_netpolicy as N
+    lo, hi = N._deck_ports()
+    seen = []
+
+    def run(cmd, **kw):
+        if "sandbox" in cmd[:2]:
+            return _in_sandbox(cmd, GOOD)
+        seen.append(json.loads(cmd[-1])["reach"]["tcp"][1])
+        return _fake(None)(cmd, **kw)
+    held, said, _out = _checked(home, run)
+    assert held, said
+    assert [h for h, _p in seen] == ["127.0.0.1"] and all(lo <= p <= hi for _h, p in seen), seen
+
+
+def test_a_taken_port_is_passed_over_and_a_full_range_takes_any(monkeypatch):
+    import deck_serve
+    with socket.socket() as first, socket.socket() as second:
+        first.bind(("127.0.0.1", 0))
+        first.listen(1)
+        taken = first.getsockname()[1]
+        monkeypatch.setattr(deck_serve, "PORT_RANGE", (taken, taken))
+        C._listen_tcp(second)
+        assert second.getsockname()[1] != taken
+        assert C._reach("tcp", second.getsockname())
+
+
 def test_no_codex_is_a_plain_failure(home, monkeypatch):
     monkeypatch.setenv("PATH", str(home))
     monkeypatch.delenv("EA_CODEX_BIN", raising=False)
@@ -243,29 +238,6 @@ def test_live_an_open_network_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "sandbox_command", opened)
     held, said, got_out = C.check(codex_bin=LIVE)
     assert not held and got_out and "connect to a program on this computer" in said, said
-
-
-@live
-@pytest.mark.parametrize("network", ["false", "true"])
-def test_live_the_sandbox_shows_behind_a_firewall_that_resets(tmp_path, monkeypatch, network):
-    """The assistant's account on a Mac: a TCP connection to this computer is
-    reset outside the sandbox. A port nobody listens on answers the same."""
-    settings = tmp_path / "codex-home"
-    settings.mkdir()
-    (settings / "config.toml").write_text(POLICY)
-    monkeypatch.setenv("CODEX_HOME", str(settings))
-    stated = C.sandbox_command
-    monkeypatch.setattr(C, "sandbox_command", lambda root, codex_bin="": [
-        a.replace("network_access=false", f"network_access={network}") for a in stated(root, codex_bin)])
-    with socket.socket() as closed:
-        closed.bind(("127.0.0.1", 0))
-
-        def run(cmd, **kw):
-            plan = json.loads(cmd[-1])
-            plan["reach"]["tcp"][1] = closed.getsockname()
-            return subprocess.run([*cmd[:-1], json.dumps(plan)], **kw)
-        held, said, got_out = C.check(codex_bin=LIVE, runner=run)
-    assert (held, got_out) == ((True, False) if network == "false" else (False, True)), said
 
 
 @live
