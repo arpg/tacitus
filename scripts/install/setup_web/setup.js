@@ -331,7 +331,7 @@
     // The profile, the kind of work and the chat platform decide what the
     // later screens ask.
     if (!(await load({ phases: ['profile', 'identity', 'chat'].includes(ph.id) }))) return;
-    status(saved.length ? `Saved ${saved.join(', ')}.` : 'Saved.');
+    status([saved.length ? `Saved ${saved.join(', ')}.` : 'Saved.', ...(r.data.damaged || [])].join(' '));
     const id = ph.id;
     S.idx = list().findIndex((p) => p.id === id) + 1;
     if (S.idx < list().length) showPhase(); else await finish();
@@ -360,6 +360,7 @@
     const loaded = r.ok && await load({ phases: true });
     busy(false);
     if (!r.ok) { status(r.data.error, true); return; }
+    if (r.data.damaged.length) status(r.data.damaged.join(' '));
     if (!loaded) return;
     $('steps').replaceChildren(...S.finish.map((s) => el('li', {},
       el('h3', { text: s.title }),

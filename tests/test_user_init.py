@@ -787,3 +787,169 @@ def test_settings_this_login_cannot_read_are_never_written_over(monkeypatch, tmp
     assert asked == [] and {p: p.read_text() for p in kept} == kept
     user_init.save_config("group-senders.json", {})
     assert asked == ["group-senders.json"]
+
+
+# ── a damaged settings file ──────────────────────────────────────────
+
+def _tree(monkeypatch, tmp_path) -> Path:
+    """An EA directory the writers point at; its config directory."""
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / "private"))
+    for name in ("EA_DIR", "CONFIG_DIR", "STATE_DIR", "AUTH_DIR"):
+        monkeypatch.setattr(user_init, name, getattr(user_init, name))
+    cfg = tmp_path / ".ea" / "config"
+    cfg.mkdir(parents=True)
+    user_init.use_ea_dir(cfg.parent)
+    return cfg
+
+
+def _kept(cfg: Path, name: str) -> list[Path]:
+    return sorted(cfg.glob(f"{name}.damaged-*"))
+
+
+@pytest.mark.parametrize("held", [b'{"ea_managed_calendar": {"calendar_id": "made-up"}, "timezone": "UTC"',
+                                  b'{"timezone": "caf\xe9"}', b'["a list"]'])
+def test_a_damaged_file_is_kept_beside_the_new_one(monkeypatch, tmp_path, capsys, held):
+    """A phase that saves a settings file it cannot parse leaves the old
+    text on disk, at no wider a mode, and says so once."""
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    sched = cfg / "scheduling-preferences.json"
+    sched.write_bytes(held)
+    sched.chmod(0o664)
+    _run_answers(monkeypatch, tmp_path, ANSWERS_FILE, "--phase", "style")
+    assert json.loads(sched.read_text())["response_style"]["default"]
+    [kept] = _kept(cfg, sched.name)
+    assert kept.read_bytes() == held and kept.stat().st_mode & 0o777 & ~0o640 == 0
+    said = [ln for ln in capsys.readouterr().out.splitlines() if "was damaged" in ln]
+    assert len(said) == 1 and str(kept) in said[0]
+    _run_answers(monkeypatch, tmp_path, ANSWERS_FILE, "--phase", "style")
+    assert _kept(cfg, sched.name) == [kept], "a sound file is not copied"
+
+
+def test_a_kept_file_never_replaces_an_older_one(monkeypatch, tmp_path):
+    cfg = _tree(monkeypatch, tmp_path)
+
+    class Still(user_init.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2030, 1, 2, tzinfo=tz)
+
+    monkeypatch.setattr(user_init, "datetime", Still)
+    path = cfg / "group-senders.json"
+    for text in ("{first", "{second", "{third"):
+        path.write_text(text)
+        path.chmod(0o600)
+        user_init.save_config(path.name, {})
+    kept = _kept(cfg, path.name)
+    assert sorted(p.read_text() for p in kept) == ["{first", "{second", "{third"]
+    assert {p.stat().st_mode & 0o777 for p in kept} == {0o600}
+
+
+def test_a_damaged_file_that_cannot_be_copied_is_not_replaced(monkeypatch, tmp_path):
+    cfg = _tree(monkeypatch, tmp_path)
+    path = cfg / "group-senders.json"
+    path.write_text("{damaged")
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(user_init.os, "open", full)
+        with pytest.raises(SystemExit, match="was not replaced"):
+            user_init.save_config(path.name, {})
+    assert path.read_text() == "{damaged"
+
+
+def test_after_the_root_step_a_damaged_file_is_copied_as_the_resident(monkeypatch, tmp_path):
+    """The bytes are read and the copy is written through resident_io, so
+    nothing the resident cannot read reaches its tree; when either fails
+    the damaged file stays."""
+    import owner_trust
+    import resident_io
+    cfg = _tree(monkeypatch, tmp_path)
+    monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: cfg.parent)
+    monkeypatch.setattr(resident_io, "_owner_check", lambda: True)
+    path = cfg / "scheduling-preferences.json"
+    path.write_text("{damaged")
+    path.chmod(0o660)
+    wrote = {}
+    readable = {"yes": True}
+
+    def replace(target, data, mode):
+        wrote[Path(target)] = (data, mode)
+        return True
+
+    monkeypatch.setattr(resident_io, "read_bytes",
+                        lambda p: Path(p).read_bytes() if readable["yes"] else None)
+    monkeypatch.setattr(resident_io, "list_dir", lambda p: [("f", n) for n in os.listdir(p)])
+    monkeypatch.setattr(resident_io, "replace_bytes", replace)
+    monkeypatch.setattr(resident_io, "replace_text", replace)
+    user_init.save_config(path.name, {"timezone": "UTC"})
+    first, second = wrote
+    assert first.name.startswith(f"{path.name}.damaged-") and wrote[first] == (b"{damaged", 0o640)
+    assert second == path
+    assert os.listdir(cfg) == [path.name], "this process itself writes nothing there"
+    wrote.clear()
+    readable["yes"] = False
+    with pytest.raises(SystemExit, match="was not replaced"):
+        user_init.save_config(path.name, {})
+    readable["yes"] = True
+    monkeypatch.setattr(resident_io, "replace_bytes", lambda *a, **k: False)
+    with pytest.raises(SystemExit, match="was not replaced"):
+        user_init.save_config(path.name, {})
+    assert wrote == {}
+
+
+def test_a_new_file_for_a_damaged_ea_config_keeps_every_switch_closed(monkeypatch, tmp_path, capsys):
+    """What a damaged ea-config.json said about the pause and the switches
+    is not known, so the new one has each of them closed; only an answer
+    given in this run opens one."""
+    cfg = _tree(monkeypatch, tmp_path)
+    path = cfg / "ea-config.json"
+    path.write_text('{"ea_enabled": false, "drafting": false')
+    user_init.write_chat_config({"frontend": "web"})
+    now = json.loads(path.read_text())
+    assert now["chat"] == {"frontend": "web"}
+    assert ea_config.switch_values(now) == dict.fromkeys(ea_config.switch_values({}), False)
+    assert ea_config.is_ea_enabled(path) is False
+    assert "policy_switches.py resume" in capsys.readouterr().out
+    # The reviewer's draft question: its default is off, and a yes turns drafts on.
+    path.write_text("{damaged")
+    assert user_init.context(load=False)["recorded_drafting"] is False
+    for answer, on in ((False, False), (True, True)):
+        path.write_text("{damaged")
+        user_init.write_profile({"profile": "reviewer", "drafting": answer}, {})
+        now = json.loads(path.read_text())
+        assert now["drafting"] is on and now["ea_enabled"] is False
+
+
+def test_a_damaged_tiers_file_never_turns_archive_as_completion_on(monkeypatch, tmp_path):
+    cfg = _tree(monkeypatch, tmp_path)
+    path = cfg / "autonomy-tiers.json"
+    path.write_text('{"inbox_as_completion": {"enabled": false}')
+    ctx = user_init.context()
+    assert not user_init.untouched("autonomy")
+    user_init.apply_phase("autonomy", {"conservative-defaults": True, "auto-promote-threshold": 5}, ctx)
+    assert json.loads(path.read_text())["inbox_as_completion"]["enabled"] is False
+    assert len(_kept(cfg, path.name)) == 1
+
+
+def test_damaged_tiers_are_kept_in_both_copies(monkeypatch, tmp_path):
+    """As the owner the tiers have two copies, and each damaged one is kept
+    in its own directory."""
+    import autonomy_tiers
+    cfg = _tree(monkeypatch, tmp_path)
+    store = tmp_path / "private" / "autonomy-tiers.json"
+    store.parent.mkdir(mode=0o700)
+    monkeypatch.setattr(autonomy_tiers, "_owner", lambda: True)
+    monkeypatch.setattr(autonomy_tiers, "store_path", lambda: store)
+    monkeypatch.setattr(autonomy_tiers, "TIERS_FILE", cfg / store.name)
+    monkeypatch.setattr(autonomy_tiers, "save", lambda data: [p.write_text(json.dumps(data))
+                                                              for p in (store, cfg / store.name)])
+    store.write_text("{mine")
+    store.chmod(0o600)
+    (cfg / store.name).write_text("{copy")
+    user_init._save_autonomy({"task_tiers": {}})
+    [mine], [copied] = _kept(store.parent, store.name), _kept(cfg, store.name)
+    assert mine.read_text() == "{mine" and mine.stat().st_mode & 0o777 == 0o600
+    assert copied.read_text() == "{copy"

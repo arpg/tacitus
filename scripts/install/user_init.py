@@ -34,6 +34,7 @@ This script does NOT modify an existing EA setup unless --update is passed.
 """
 
 import argparse
+import copy
 import json
 import os
 import re
@@ -227,16 +228,41 @@ def check_settings_readable() -> None:
         raise cannot_read(CONFIG_DIR, e) from None
 
 
+# What a damaged settings file reads as: every switch in it that could have
+# been closed is closed, since what the file said is not known. The other
+# files hold no such switch and read as empty.
+CLOSED_WHEN_DAMAGED = {
+    "ea-config.json": {
+        "ea_enabled": False,  # the pause
+        "drafting": False,
+        "guestless_events": {"enabled": False},
+        "closure": {"hill_climb": False},
+        "admissions_filter": {"enabled": False},
+    },
+    Q.AUTONOMY_FILE: {"inbox_as_completion": {"enabled": False}},
+}
+
+
+def _settings_in(data: bytes) -> dict | None:
+    """The settings in a config file's bytes, None when it is damaged: not
+    UTF-8, not JSON, or not a JSON object."""
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
 def load_existing(filename: str) -> dict:
     """Load existing config file if it exists, for --update mode. One this
-    login cannot read stops the run (present)."""
+    login cannot read stops the run (present). A damaged one gives its
+    closed switches (CLOSED_WHEN_DAMAGED); keep_damaged keeps its text
+    when the file is saved."""
     path = CONFIG_DIR / filename
-    if present(path):
-        try:
-            return json.loads(path.read_text())
-        except json.JSONDecodeError:
-            pass
-    return {}
+    if not present(path):
+        return {}
+    found = _settings_in(path.read_bytes())
+    return copy.deepcopy(CLOSED_WHEN_DAMAGED.get(filename, {})) if found is None else found
 
 
 def template_values(filename: str) -> dict:
@@ -265,12 +291,11 @@ def without_template(existing: dict, template: dict) -> dict:
     return out
 
 
-def write_as_resident(path: Path, text: str) -> bool:
-    """Write a file of the EA tree as the resident, whose files they are
-    after the root step (preprocessor/resident_io.py), at the mode it has,
-    or 0640. False, with nothing written, in any other process (before the
-    root step the tree is this account's own) and on any other tree. A file
-    this login cannot read is not replaced (present)."""
+def resident_tree():
+    """preprocessor/resident_io.py when the EA tree is the resident's (this
+    is the owner, after the root step, on the install's own tree). None in
+    any other process (before the root step the tree is this account's own)
+    and on any other tree."""
     pre = str(Path(__file__).resolve().parents[2] / "preprocessor")
     if pre not in sys.path:
         sys.path.insert(0, pre)
@@ -278,6 +303,67 @@ def write_as_resident(path: Path, text: str) -> bool:
     import resident_io
     if (os.path.realpath(EA_DIR) != os.path.realpath(owner_trust.install_ea_dir())
             or not resident_io.is_owner()):
+        return None
+    return resident_io
+
+
+def keep_damaged(path: Path) -> Path | None:
+    """Copy a damaged settings file beside itself, before a new one
+    replaces it, as <name>.damaged-<time> (the name policy_switches.py
+    resume gives one): never over another file, readable by no one the
+    original is closed to, and through resident_io on the resident's tree.
+    The copy, or None when there is no file or it is sound. A copy that
+    cannot be made stops the run, with the file as it was."""
+    if not present(path):
+        return None
+    data = path.read_bytes()
+    if _settings_in(data) is not None:
+        return None
+    rio = resident_tree() if path.is_relative_to(EA_DIR) else None
+    if rio:  # what goes back into the resident's tree is what the resident can read
+        data = rio.read_bytes(path)
+    mode = path.stat().st_mode & 0o640
+    kept = base = path.with_name(f"{path.name}.damaged-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}")
+    listed = rio.list_dir(path.parent) if rio else [("", n) for n in os.listdir(path.parent)]
+    names = {name for _kind, name in listed or []}
+    n = 1
+    while kept.name in names:
+        n += 1
+        kept = base.with_name(f"{base.name}-{n}")
+    stop = (f"  {path} is damaged and could not be copied, so it was not replaced. "
+            f"Move it away, then run this again.")
+    if rio:
+        if data is None or listed is None or not rio.replace_bytes(kept, data, mode=mode):
+            raise SystemExit(stop)
+        return kept
+    try:
+        with open(os.open(kept, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "wb") as f:
+            f.write(data)
+    except OSError as e:
+        raise SystemExit(f"{stop} ({e.strerror or e})") from None
+    return kept
+
+
+def say_kept(path: Path, kept: Path | None) -> None:
+    """The line for a file keep_damaged copied, once the new one is there."""
+    if kept is None:
+        return
+    line = (f"  {path.name} was damaged, so {Q.assistant_name()} started a new one. "
+            f"Your old file is kept as {kept}.")
+    if path.name == "ea-config.json":
+        line += (f" {Q.assistant_name()} stays paused, and the switches that let it act stay off, until you "
+                 f"turn them on: after setup, run `python3 preprocessor/policy_switches.py resume`, then "
+                 f"`python3 preprocessor/policy_switches.py show`.")
+    print(line)
+
+
+def write_as_resident(path: Path, text: str) -> bool:
+    """Write a file of the EA tree as the resident, whose files they are
+    after the root step (resident_tree), at the mode it has, or 0640.
+    False, with nothing written, where the tree is not the resident's. A
+    file this login cannot read is not replaced (present)."""
+    resident_io = resident_tree()
+    if resident_io is None:
         return False
     mode = path.stat().st_mode & 0o777 if present(path) else 0o640
     if not resident_io.replace_text(path, text, mode=mode):
@@ -286,13 +372,16 @@ def write_as_resident(path: Path, text: str) -> bool:
 
 
 def save_config(filename: str, data: dict):
-    """Save config JSON to EA_DIR/config/."""
+    """Save config JSON to EA_DIR/config/. A damaged file it replaces is
+    kept beside it (keep_damaged)."""
     path = CONFIG_DIR / filename
+    kept = keep_damaged(path)
     text = json.dumps(data, indent=2) + "\n"
     if not write_as_resident(path, text):
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     print(f"  -> Saved {path}")
+    say_kept(path, kept)
 
 
 def merge_env_file(path: Path, data: dict, mode: int = 0o600):
@@ -894,7 +983,7 @@ def write_profile(values: dict, ctx: dict) -> dict:
     if values["profile"] == "reviewer":
         if values.get("drafting") is False:
             data["drafting"] = False
-        elif data.get("drafting") is False:
+        elif values.get("drafting") is True and data.get("drafting") is False:
             data["drafting"] = True
         if values.get("reports"):
             block = data.get("reports") if isinstance(data.get("reports"), dict) else {}
@@ -1198,8 +1287,12 @@ def _save_autonomy(autonomy: dict) -> None:
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
         import autonomy_tiers
         if autonomy_tiers._owner():
+            files = (autonomy_tiers.store_path(), Path(autonomy_tiers.TIERS_FILE))
+            kept = [(path, keep_damaged(path)) for path in files]
             autonomy_tiers.save(autonomy)
-            print(f"  -> Saved {autonomy_tiers.store_path()} and {autonomy_tiers.TIERS_FILE}")
+            print(f"  -> Saved {files[0]} and {files[1]}")
+            for path, copied in kept:
+                say_kept(path, copied)
             return
     except ImportError:
         pass

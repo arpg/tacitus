@@ -349,6 +349,42 @@ def test_settings_this_login_cannot_read_are_an_answer_on_the_page(start, tmp_pa
     assert client.call("GET", "/api/phases")[0] == 200
 
 
+def test_a_damaged_file_is_kept_and_the_page_says_so(start, tmp_path):
+    cfg = tmp_path / "web" / "config"
+    cfg.mkdir(parents=True)
+    sched = cfg / "scheduling-preferences.json"
+    sched.write_text('{"ea_managed_calendar": {"calendar_id": "made-up"}')
+    c, _srv, _ = start()
+    status, data = c.post("style", {"style-internal": "Brief."})
+    assert status == 200 and json.loads(sched.read_text())["response_style"]["internal"] == "Brief."
+    [kept] = cfg.glob("scheduling-preferences.json.damaged-*")
+    assert kept.read_text() == '{"ea_managed_calendar": {"calendar_id": "made-up"}'
+    [said] = data["damaged"]
+    assert str(kept) in said and said in data["notes"]
+    assert c.post("style", {"style-internal": "Brief."})[1]["damaged"] == []
+
+
+def test_the_page_shows_the_line_about_a_damaged_file(browser, start, tmp_path):
+    from playwright.sync_api import expect
+    cfg = tmp_path / "web" / "config"
+    cfg.mkdir(parents=True)
+    (cfg / "ea-config.json").write_text("{damaged")
+    _c, srv, _t = start()
+    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    page = ctx.new_page()
+    page.goto(srv.url)
+    page.check("input[name=f-profile][value=assistant]")
+    page.check("input[name=f-acknowledged]")
+    page.click("#next")
+    expect(page.locator("#title")).to_have_text("You")
+    expect(page.locator("#status")).to_contain_text("Your old file is kept as")
+    expect(page.locator("#status")).to_contain_text("policy_switches.py resume")
+    expect(page.locator("#next")).to_be_in_viewport()
+    from webui_browser import wait_for
+    wait_for(lambda: page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+    ctx.close()
+
+
 def test_secrets_go_owner_private_and_are_never_sent_back(start, tmp_path):
     c, _srv, _ = start()
     assert c.post("profile", {"profile": "assistant", "acknowledged": True})[0] == 200
