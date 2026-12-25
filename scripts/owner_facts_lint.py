@@ -289,11 +289,6 @@ EXCEPTIONS: tuple = (
      "lines": None},
     {"file": "scripts/build_closure_corpus.py", "fact": "institution.domains", "reason": _CORPUS,
      "lines": None},
-    {"file": "preprocessor/sched_agent.py", "fact": "calendar.ea_managed",
-     "reason": "the account goes on a create request for the EA-Managed calendar; the mediator checks "
-               "the calendar id against the owner's file, and the account only picks which of the "
-               "owner's sign-ins makes the write",
-     "lines": ['return str((cfg.get("ea_managed_calendar") or {}).get("email") or "")']},
     {"file": "scripts/ea-doctor.py", "fact": "calendar.ea_managed", "reason": _DOCTOR, "lines": None},
     {"file": "scripts/ea-doctor.py", "fact": "autonomy.tiers", "reason": _DOCTOR, "lines": None},
     {"file": "scripts/ea-doctor.py", "fact": "chat.owner", "reason": _DOCTOR, "lines": None},

@@ -40,11 +40,25 @@ def test_the_workflow_runs_the_install_check_only_on_a_full_run():
         pytest.skip("this copy of the repository has no CI workflow file")
     wf = workflow.read_text()
     summed = wf.split("needs: [changes, lint-and-validate", 1)[1].split("]", 1)[0]
-    for leg, runner in (("linux", "ubuntu-latest"), ("macos", "macos-latest")):
+    for leg, runner in (("linux", "${{ matrix.os }}"), ("macos", "macos-latest")):
         block = wf.split(f"  install-check-{leg}:\n", 1)[1].split("\n\n  ci:", 1)[0].split("\n\n  install-check-macos:", 1)[0]
         assert "vm_install_check.py --ci" in block and f"runs-on: {runner}" in block
         assert "'full-ci'" in block and "github.event_name == 'push'" in block, leg
         assert f"install-check-{leg}" in summed
+
+
+def test_the_linux_install_check_runs_on_two_ubuntu_releases():
+    workflow = ROOT / ".github" / "workflows" / "ci.yml"
+    if not workflow.exists():  # an installed tree and the container's copy carry no workflows
+        pytest.skip("this copy of the repository has no CI workflow file")
+    block = workflow.read_text().split("\n  install-check-linux:\n", 1)[1].split("\n\n  install-check-macos:", 1)[0]
+    assert "        os: [ubuntu-latest, ubuntu-24.04]\n" in block and "fail-fast: false" in block
+    # Two uploads under one artifact name fail the second leg.
+    assert "          name: install-check-${{ matrix.os }}\n" in block
+    doc = (ROOT / "docs" / "dev" / "vm-install-check.md").read_text()
+    for runner in ("ubuntu-latest", "ubuntu-24.04"):
+        assert f"install-check-linux ({runner})" in doc
+    assert "ubuntu-24.04" in vic.TARGETS
 
 
 def test_a_machine_with_no_tailscale_stops_the_root_step_at_a_person(tmp_path):

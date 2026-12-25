@@ -703,7 +703,21 @@ The bot's own network tools go through the mediator as the resident
 (`mail_mediation.RESIDENT_NET`). Codex states the closed network itself.
 It sets `CODEX_SANDBOX_NETWORK_DISABLED` in each command of a sandbox with
 no network, under the policy `deploy/enable-codex.sh` writes
-(`network_access = false`). The `agy` CLI states nothing. An Antigravity
+(`network_access = false`). On a Mac, Codex's own sandbox is the only one
+around a turn, since macOS sandboxes do not nest. `codex_confined.py` runs
+one command in it as ea-bot and shows that the command writes only in its
+folder and has no network. `deploy/enable-codex.sh` runs it on the
+new copy before that copy replaces the one in use. When it does not pass,
+the step removes the new copy and stops before the sign-in. It then checks
+the Codex that ea-bot had before. It removes that one when a command got
+out of its sandbox. When the check gives no clear answer, that one stays,
+and the step names the command that gives the work to Claude. A turn on
+a Mac starts ea-bot's own copy by its path, so no other Codex on the
+machine runs one (`codex_cli.resident_program`). One call is no turn: the
+call that sorts mail runs your own Codex, as you, read-only and with every
+tool off (`hosted_text.codex`, `as_owner`). It is made only while ea-bot
+has a checked copy, else Claude sorts the mail. The doctor repeats the
+check and FAILs when it does not pass. The `agy` CLI states nothing. An Antigravity
 turn starts only on a network probe that passed
 (`antigravity_turn.net_probe`). The probe runs one command in the `agy`
 sandbox, in the live turns' mode and policy. That command must reach no
@@ -1192,9 +1206,19 @@ read-only to the mediator except ea-bot's home (the queue, the token
 files and the allowed roots), `/tmp`, sudo's state, its staging root and
 the owner-private directory. Of that owner-private directory, what owner
 processes outside the sandbox load and trust stays read-only: the
-services' env files, the chat settings, the plugin lock and its policy,
-the card and confirmation stores, the web chat's store and keys. The
-files the mediator itself writes there (the plugin card tokens, the
+services' env files, the chat, mail account and update settings, the
+plugin lock and its policy, the card and confirmation stores, the record
+of your own words, the work the chat bot carries on with after a restart
+or a failed turn, the web chat's store and keys. `PRIVATE_READONLY` in
+`deploy/mediator-sandbox.sh` and in `deploy/macos/mediator-sandbox.sh`
+is the list, the same names in both, which a test compares. A new file
+that an owner process writes there and trusts goes in both. A longer
+list reaches an install only with the root step
+(`sudo bash deploy/harden-permissions.sh`, on a Mac
+`sudo bash deploy/macos/install-services.sh`). Until it runs, the audit's
+`mediator guard` line on Linux and the doctor's `hardening:` line on a
+Mac say that the profile in place is from an older list. The files the
+mediator itself writes there (the plugin card tokens, the
 owner plugins' folder) stay writable to it.
 The owner's credential stores are hidden (`~/.ssh`, `~/.gnupg`, cloud and
 developer tool logins, browser profiles, the keyring, the owner's own
@@ -2116,7 +2140,30 @@ Microsoft and Google sign-in hosts, Safe Links, URL Defense) skip the
 length and encoding checks, not the email check. A tenant's host (a
 SharePoint site, a Zoom or Box vanity name) is anyone's who buys a tenant,
 so it is exempt only when the owner lists that exact host in the
-owner-private `outbound-hosts.json` (`token_hosts`, `id_path_hosts`).
+owner-private `outbound-hosts.json` (`token_hosts`, `id_path_hosts`,
+`id_query_hosts`). `token_hosts` skips every length and encoding check on
+that host, and `id_path_hosts` skips the entropy check on its paths.
+`id_query_hosts` is the narrow one, for a document host whose links carry a
+file's path and its sharing token. In one URL there, two query values may
+have the form of a file path of up to 400 characters, each name in it
+judged as a segment of the URL's own path, and one may be a sharing token
+(`w` and 32 hex digits). A path with a query of its own, with an at sign or
+with a second layer of percent-encoding is flagged, and so is a longer
+value. The email check and the path checks stay. A URL that names the host
+with user info or a port gets no exemption, and neither does a `WebFetch`
+URL. The checks catch common encodings, not every one, so list only a host
+whose operator may see that data. A name with a wildcard is not used.
+The post gives one CHECK line to the flagged redirects of one link on such a
+host. The fetcher and the list digest write one random id on every hop of one
+call, and only hops with the same id share a line. They must also be inside a
+minute, be flagged for the same kind of reason about a query value, and add
+to the first URL no more than the few short values that a redirect adds. The
+line gives the number of different URLs and the first of them.
+The review's own log, `~/.ea-private/logs/outbound-review.log`, has each one
+whole. No check changes, and the number at the end of a long list counts
+flagged URLs, not lines. Another host, an email address, another reason, a
+record with no id, a request of the assistant's browser and a `WebFetch` keep
+a line each.
 `own_addresses` there names the mailboxes a Safe Links `data=` value may
 carry. The session transcripts under ea-bot's home hold the same calls,
 but ea-bot can rewrite them, so the review reads only the owner-side copy.
@@ -2230,8 +2277,10 @@ rules, and where each is enforced:
   children, the calendar reconciler and every other process not known to
   be the resident take the EA-Managed calendar id (and the account that
   holds it) from `~/.ea-private/calendars.json` only, and write no
-  calendar without it. scheduling-preferences.json keeps a copy for the
-  lanes' wording.
+  calendar without it. A write with no button signs in as the account
+  that file names, whatever account the request names; a file that names
+  the calendar and no account gets no such write, and the doctor says so.
+  scheduling-preferences.json keeps a copy for the lanes' wording.
 - **Whose mail is the owner's comes from the owner.** user-profile.json
   names the owner's addresses and the institution's mail domains, and the
   resident can write it. An owner process counts an address as his, or a
@@ -2248,6 +2297,22 @@ rules, and where each is enforced:
   whatever the resident's file says; `policy_switches.py resume` lifts
   both. The line a chat message gets while paused names the pause that
   holds: under the owner's own it names `resume` and not ea-config.json.
+  While a pause holds, a chat message starts no assistant turn even when
+  that line cannot be posted. In chat, a policy.json or an ea-config.json
+  that is there and cannot be used (damaged, or with an owner or a mode
+  that fails the checks) counts as a pause: the message gets a line that
+  names the file, and no assistant turn. A scheduled run reads the pause
+  the same way (`ea_config.py pause`: run-agent.sh, run-plugin.sh and the
+  remote digests): it starts only on the answer that nothing is paused.
+  When the pause cannot be read, or the check gives no answer, the run
+  logs one `REFUSED` line and exits 1. The doctor's `chat pause` rows
+  (`pause` in a mode with no chat) name the file, the reason and the
+  repair, and the status light is red while it lasts (it reads the pause
+  itself, on each tick). Where the sentinel is scheduled, its
+  `pause_readable` check alerts on Slack. `resume` renames an
+  ea-config.json that cannot be used to `ea-config.json.damaged-<time>`,
+  as the resident and with no link followed, and starts a new one. It
+  exits 1 while chat and the scheduled runs stay blocked. A file that is not there is no pause.
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
   (`closure.claim_heard`). A repeat folds at once only into the row
@@ -2506,7 +2571,9 @@ log lines come from owner logs that hold no mail. They are bounded and masked
 sshd refuses logins for the resident, which controls its own
 `authorized_keys`. `deploy/ssh-deny-resident.sh` (root; --status,
 --rollback) adds a `DenyUsers` drop-in. The script validates the drop-in
-with `sshd -t` before the reload. The audit checks it. On macOS the same
+with `sshd -t` before the reload. Where a socket starts sshd (Ubuntu 24.04),
+it first makes the runtime directory that check needs. The audit checks the
+drop-in. On macOS the same
 drop-in is read, because its `sshd_config` includes `sshd_config.d/*`.
 Launchd starts sshd per connection, so there is nothing to reload. On
 macOS, PAM also refuses an account whose shell is `/usr/bin/false`, which

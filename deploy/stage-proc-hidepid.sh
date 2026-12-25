@@ -92,6 +92,19 @@ LOGIND_DROPIN=/etc/systemd/system/systemd-logind.service.d/ea-proc-hidepid.conf
 TAG="# ea-proc-hidepid:"
 DISABLED="# ea-proc-hidepid-disabled:"
 PROC_OPTS="nosuid,nodev,noexec,relatime"
+# The daily boundary audit runs once more when --stage or --rollback ends well. Its helper is code root runs: not from a tree the resident can write.
+audit_after_step(){
+  local code="$1" owner="$2" rh
+  rh="$(eval echo ~ea-bot 2>/dev/null)"
+  rh="$(cd "$rh" 2>/dev/null && pwd -P)"
+  if [ -n "$rh" ]; then
+    case "$(cd "$code" && pwd -P)/" in
+      "$rh"/*) echo "[audit] run  python3 $code/scripts/boundary-audit.py  yourself, so the status light follows this step" >&2; return 0 ;;
+    esac
+  fi
+  . "$code/deploy/audit-refresh.sh"
+  audit_refresh "$owner" "$code"
+}
 
 red(){ printf '\033[31m%s\033[0m\n' "$*"; }
 grn(){ printf '\033[32m%s\033[0m\n' "$*"; }
@@ -382,11 +395,15 @@ main(){
       *) echo "usage: sudo bash $0 [--stage|--status|--rollback] [--owner NAME]"; exit 2 ;;
     esac
   done
+  local after=""
   case "$action" in
-    --stage)    stage ;;
+    --stage)    after=1; stage ;;
     --status)   status ;;
-    --rollback) rollback ;;
+    --rollback) after=1; rollback ;;
   esac
+  local rc=$?
+  [ "$rc" != 0 ] || [ -z "$after" ] || audit_after_step "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" "$OWNER"
+  return "$rc"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

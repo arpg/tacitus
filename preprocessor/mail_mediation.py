@@ -813,8 +813,7 @@ def owner_side() -> bool:
             return True
         if _is_resident():
             return False
-        return (os.path.realpath(owner_trust.ea_dir())
-                == os.path.realpath(owner_trust.install_ea_dir()))
+        return owner_trust.on_install_tree()
     except Exception:
         return True
 
@@ -838,6 +837,22 @@ def owner_ea_managed_calendar_id() -> str:
     """The EA-Managed calendar id from the owner-private calendars.json, and
     nothing else: "" without it. Every owner-side check uses this."""
     return str(owner_calendars().get("ea_managed_calendar_id") or "").strip()
+
+
+def ea_managed_account() -> str:
+    """The Google account that holds the EA-Managed calendar, or "".
+
+    Owner side (owner_side()): `ea_managed_account` in the owner-private
+    calendars.json, and nothing else. Resident side: the account in the
+    resident's scheduling-preferences.json, a hint."""
+    if owner_side():
+        return str(owner_calendars().get("ea_managed_account") or "").strip()
+    try:
+        cfg = json.loads((EA_DIR / "config" / "scheduling-preferences.json").read_text())
+        ea = cfg.get("ea_managed_calendar") if isinstance(cfg, dict) else None
+        return str((ea or {}).get("email") or "").strip() if isinstance(ea, dict) else ""
+    except (OSError, ValueError):
+        return ""
 
 
 def ea_managed_calendar_id() -> str:

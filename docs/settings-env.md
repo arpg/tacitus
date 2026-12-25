@@ -10,6 +10,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 |---|---|---|
 | `EA_APPLY_HOST` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_AUDIT_NO_FETCH` | `preprocessor/open_claims_audit.py` |  |
+| `EA_AUDIT_REFRESH` | `deploy/apply-host.sh`, `deploy/audit-refresh.sh` |  |
 | `EA_BOT_CLAUDE` | `scripts/ea-bot-shell.sh`, `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_BOT_COLLECT_OUT` | `run-plugin.sh` |  |
 | `EA_BOT_CREDENTIALS` | `preprocessor/sentinel.py` |  |
@@ -41,7 +42,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_CLAUDE_PROJECT_DIR` | `preprocessor/session_index.py` |  |
 | `EA_CLAUDE_SESSIONS_DIR` | `preprocessor/session_registry.py` |  |
 | `EA_CLOSURE_CORPUS_REAL` | `preprocessor/closure_harness.py` |  |
-| `EA_CODEX_BIN` | `preprocessor/codex_cli.py`, `preprocessor/hosted_text.py` | `'codex'` |
+| `EA_CODEX_BIN` | `deploy/enable-codex.sh`, `preprocessor/codex_cli.py`, `preprocessor/hosted_text.py` | `'codex'` |
 | `EA_CODEX_CLI` | `scripts/ea-doctor.py` |  |
 | `EA_CODEX_MODEL` | `deploy/enable-codex.sh` |  |
 | `EA_CODEX_SRC` | `deploy/enable-codex.sh` |  |
@@ -54,12 +55,11 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_DASH_TOKEN` | `deploy/enable-dashboard.sh`, `deploy/macos/ea-service-run.sh`, `preprocessor/owner_trust.py`, `preprocessor/project_dashboard.py`, `scripts/ea-doctor.py` | `''` |
 | `EA_DEBUG` | `ea-chat-bot.py`, `preprocessor/graph_client.py`, `scripts/owner-io.sh` |  |
 | `EA_DECKS_ROOT` | `preprocessor/fetch_url.py`, `preprocessor/mail_mediation.py` | `str(Path.home() / 'presentations')` |
-| `EA_DIR` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/crontab.py`, `deploy/docker/entrypoint.sh`, `deploy/enable-dashboard.sh`, `deploy/enable-deck-builder.sh`, and 152 more | `Path.home() / '.ea'` |
+| `EA_DIR` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/crontab.py`, `deploy/docker/entrypoint.sh`, `deploy/enable-dashboard.sh`, `deploy/enable-deck-builder.sh`, and 153 more | `Path.home() / '.ea'` |
 | `EA_DIR_PHYS` | `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_DRAFT_BOT_REWRITE` | `preprocessor/draft_capture.py`, `preprocessor/draft_owner.py`, `preprocessor/email_writer.py` |  |
 | `EA_DRAFT_OWNER_EDIT` | `preprocessor/draft_capture.py`, `preprocessor/draft_owner.py`, `preprocessor/email_writer.py` |  |
 | `EA_DRAFT_WRITER` | `preprocessor/draft_capture.py`, `preprocessor/email_writer.py`, `preprocessor/graph_actions.py`, `preprocessor/keep_gate.py`, `preprocessor/mail_actions.py` |  |
-| `EA_ENABLED` | `run-agent.sh`, `run-plugin.sh` |  |
 | `EA_FORCE_MEDIATE` | `preprocessor/email_writer.py`, `preprocessor/mail_mediation.py`, `preprocessor/mail_mediator.py`, `preprocessor/mail_privacy.py` |  |
 | `EA_GATEWAY_KEY_FILE` | `preprocessor/claude_cli.py` |  |
 | `EA_GATE_ALLOW_UIDS` | `deploy/enable-graph-gate.sh`, `preprocessor/graph_gate.py` | `''` |

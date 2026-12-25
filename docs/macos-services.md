@@ -63,7 +63,9 @@ refusal and exits with code 78. The launcher reads `KEY=VALUE` lines only. It ne
 them as shell commands. For the mediator, the launcher then runs
 `/usr/bin/sandbox-exec -f /usr/local/libexec/ea-mail-mediator.sb`. The launcher refuses to
 start the mediator when that profile is missing, or when the profile or `/usr/local/libexec` is
-not owned solely by root. The launcher exports only the keys that a service takes from the env
+not owned solely by root. An update does not change that profile. The doctor compares it with
+the one the code writes now and names the root step when the two differ, and
+`sudo bash deploy/apply-host.sh` then counts the services as not done. The launcher exports only the keys that a service takes from the env
 files. It prints any other key to stderr.
 
 **The mediator's sandbox.** This is the macOS equivalent of the Linux
@@ -187,8 +189,9 @@ That is the check working: something changed the tree. Look before fixing;
 one aside.
 
 **ea-bot's tool calls fail with `ModuleNotFoundError`.** ea-bot's venv is
-missing or stale: rebuild `/Users/ea-bot/ea-system/.venv` with
-`python3.14 -m venv` and `pip install -r requirements.txt`, as the owner.
+missing or stale: rebuild `/Users/ea-bot/ea-system/.venv` as the owner with
+step 2 of "Python packages in three places" ([SETUP.md](SETUP.md)). Do not
+run `venv` or `pip` in that folder.
 A venv that lacks a requirement does not lead the chat lane's PATH; the
 bot's log names the missing packages at start (`tool PATH:`).
 

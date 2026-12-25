@@ -112,7 +112,7 @@ skip every question it answered. Each section writes a value this list checks:
   user said they never use Google: section 4 is done.
 - `id ea-bot` answers and `/home/ea-bot/ea-system/CLAUDE.local.md`
   exists: section 5 is done.
-- On macOS, with no `codex` on the PATH, or once the `Hosted model` line of
+- With no `codex` on the PATH, or once the `Hosted model` line of
   `python3 preprocessor/model_routing.py show` lacks `(not chosen yet)`: section 5b is done.
 - `python3 scripts/ea-doctor.py --profile <name>` prints no FAIL:
   only sections 8 and 9 remain.
@@ -328,10 +328,9 @@ overlay` lines confirm both steps.
 
 **Why:** the EA does its work with one AI, and the user picks which. Claude
 is always set up (ea-bot's login above). Ask only when the user has the
-Codex CLI (`command -v codex` prints a path), and not on macOS, where the
-Codex step does not run yet; otherwise ask nothing, say in one line that
-Claude does the work, and go on. Ask "Which AI should do the work?" with
-these two answers, word for word; recommend Claude, or Codex when
+Codex CLI (`command -v codex` prints a path); otherwise ask nothing, say in
+one line that Claude does the work, and go on. Ask "Which AI should do the
+work?" with these two answers, word for word; recommend Claude, or Codex when
 `~/.local/share/ea-system/harness` (install.sh's pick) says `codex`:
 
 - `Claude`: Claude does the work, on the Claude plan ea-bot signed in with.
@@ -343,10 +342,10 @@ model of their own (7b). Claude: run
 ea-bot, so on a first install its step waits until the root step in
 section 8 is done: a step the user types here, a link and a code for any browser:
 `! bash deploy/enable-codex.sh` (it copies their Codex to ea-bot,
-signs ea-bot in and probes); on its OK run `set-hosted codex`, else say
-so in one line and run `set-hosted claude`. Check: `model_routing.py show`
-names the pick on its `Hosted model` line. Settings, then Models, in the
-chat changes it later (docs/SETUP.md "Claude or Codex").
+signs ea-bot in and probes; a Mac whose Codex sandbox fails its check is
+refused); on its OK run `set-hosted codex`, else say so in one line and run
+`set-hosted claude`. Check: `model_routing.py show` names the pick on its
+`Hosted model` line. Settings, then Models, in the chat changes it later.
 
 ## 6. Chat platform (assistant and collaborator)
 
@@ -446,7 +445,8 @@ the install overlay, ea-bot's token login, the web chat's
 the owner-private files and the LaunchDaemons, the mediator always and
 the bot only with a chat platform), mail mediation
 (`deploy/enable-mail-mediation.sh`) and then the cron lines
-(docs/SETUP.md "launchd"). Check: `id ea-bot && test -L ~/.ea`, the
+(docs/SETUP.md "launchd"). The Codex step comes after it here too, when
+the user picked Codex (5b). Check: `id ea-bot && test -L ~/.ea`, the
 doctor's `service:` line for the mediator passes,
 `sudo -n -u ea-bot test -r /Users/ea-bot/.ea/auth/msal_token_cache.json`
 fails (ea-bot can no longer read the Outlook token), and `crontab -l`

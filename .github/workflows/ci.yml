@@ -33,7 +33,8 @@
 #                       docs/dev/vm-install-check.md): the root step in plan
 #                       mode and in full, a second root step that changes
 #                       nothing, and a first briefing that stops at the
-#                       first account it needs. Same condition as the other
+#                       first account it needs. Linux runs on ubuntu-latest
+#                       and ubuntu-24.04. Same condition as the other
 #                       full-run jobs, so macOS (ten Linux minutes per
 #                       minute) runs on a push to main, a full-ci pull
 #                       request and Run workflow, never on a plain pull request
@@ -112,10 +113,10 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           # install and setup, deploy (Docker and macOS files included), the
           # Docker files, run-agent.sh, anything named for macOS, the mediator,
-          # its gates and the sandbox (and its live test), owner trust, native
+          # its gates and the sandbox (and its live test), Codex, owner trust, native
           # accounts (and the Mac helper's live test), the install checks,
           # and this workflow.
-          PLATFORM_PATHS: '^(install\.sh|run-agent\.sh|run-plugin\.sh|Dockerfile|compose\.yaml|\.dockerignore|requirements[^/]*|deploy/|scripts/install/|tests/install/|tests/(test_mediator_guard_live|mediator_guard_probe|test_native_helper_live)\.py|tests/native_helper_probe\.swift|\.github/workflows/|scripts/dev/(vm_install_check|mac_accounts_probe|install_check_scheduled)|preprocessor/(native_accounts|mail_mediat[a-z]*|mediator_guard|sandbox_proof|owner_trust|[a-z_]*_gate)\.py)|(^|/)[^/]*(macos|darwin)[^/]*'
+          PLATFORM_PATHS: '^(install\.sh|run-agent\.sh|run-plugin\.sh|Dockerfile|compose\.yaml|\.dockerignore|requirements[^/]*|deploy/|scripts/install/|tests/install/|tests/(test_mediator_guard_live|mediator_guard_probe|test_codex_confined|test_native_helper_live)\.py|tests/native_helper_probe\.swift|\.github/workflows/|scripts/dev/(vm_install_check|mac_accounts_probe|install_check_scheduled)|preprocessor/(native_accounts|mail_mediat[a-z]*|mediator_guard|sandbox_proof|codex_[a-z]*|owner_trust|[a-z_]*_gate)\.py)|(^|/)[^/]*(macos|darwin)[^/]*'
         run: |
           if [ "${{ github.event_name }}" != pull_request ]; then
             echo "platform=true" >> "$GITHUB_OUTPUT"; exit 0
@@ -313,7 +314,8 @@ jobs:
     # the wall's guard refuses (and tests/conftest.py, hence --noconftest),
     # so it runs here, outside the wall, on a pull request that touches a
     # platform path, a full run and main. pytest -s prints each probe's
-    # answers into the log.
+    # answers into the log. On macOS a second step does the same for the
+    # sandbox Codex puts around a turn's commands, the only one there.
     name: sandbox-live (${{ matrix.os }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.platform == 'true' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
@@ -355,6 +357,16 @@ jobs:
         env:
           MEDIATOR_ABSTRACT_EXPECTED: ${{ matrix.abstract }}
         run: python3 -m pytest --noconftest tests/test_mediator_guard_live.py -v -s -rs
+
+      # A real Codex with no login: `codex sandbox` makes no model call. The
+      # version is pinned, so a run answers for one known binary. The live
+      # tests skip where CODEX_CONFINED_LIVE names none.
+      - name: Codex's sandbox, run for real
+        if: runner.os == 'macOS'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/codex" --no-audit --no-fund @openai/codex@0.180.0
+          CODEX_CONFINED_LIVE="$RUNNER_TEMP/codex/node_modules/.bin/codex" \
+            python3 -m pytest --noconftest tests/test_codex_confined.py -k test_live -v -s -rs
 
       # On its own, so a failure of the sandbox cases above does not hide it.
       - name: The Mac helper, built and run
@@ -474,7 +486,15 @@ jobs:
 
   install-check-linux:
     if: contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
-    runs-on: ubuntu-latest
+    # Two Ubuntu releases, because the root step takes another path on each
+    # (the AppArmor and systemd forms sandbox-live names) and the install
+    # uses the system's own Python.
+    name: install-check-linux (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
@@ -512,7 +532,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: install-check-linux
+          name: install-check-${{ matrix.os }}
           path: vm-reports
           if-no-files-found: ignore
 

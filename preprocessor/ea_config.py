@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 
 EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
@@ -278,13 +279,78 @@ def load(config_path: Path | None = None) -> dict:
     if path.exists():
         try:
             data = json.loads(path.read_text())
+            if not isinstance(data, dict):
+                return dict(DEFAULTS)
             merged = dict(DEFAULTS)
             merged.update({k: v for k, v in data.items()
                            if not k.startswith("_")})
             return merged
-        except (json.JSONDecodeError, OSError):
+        except (ValueError, OSError):  # ValueError: no JSON, or no UTF-8
             pass
     return dict(DEFAULTS)
+
+
+class PauseUnreadable(RuntimeError):
+    """The pause switch cannot be read, so the assistant may be paused.
+    `file` is the name of the file at fault, `fix` how the owner repairs it."""
+
+    def __init__(self, why: str, file: str = "", fix: str = ""):
+        super().__init__(why)
+        self.file, self.fix = file, fix
+
+
+# How often, and how far apart, ea-config.json is read before it counts as
+# damaged: an editor can rewrite it in place, so a read can meet half a file.
+PAUSE_READS = 3
+PAUSE_READ_WAIT_S = 0.1
+
+
+def _file_paused(path: Path) -> bool:
+    """Whether ea-config.json pauses the assistant. A file that is not
+    there is no pause; one that cannot be used raises PauseUnreadable."""
+    resume = ("python3 preprocessor/policy_switches.py resume (as yourself: it keeps the file under "
+              "another name and starts a new one with the default settings)")
+
+    def bad(why: str, by_hand: str = "correct the file by hand, or run ") -> PauseUnreadable:
+        return PauseUnreadable(f"{path} {why}", path.name, by_hand + resume)
+
+    for left in range(PAUSE_READS - 1, -1, -1):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            break
+        except FileNotFoundError:
+            return False
+        except OSError as e:
+            raise bad(f"cannot be read: {e.strerror or type(e).__name__}", "") from None
+        except ValueError as e:
+            if left:
+                time.sleep(PAUSE_READ_WAIT_S)
+                continue
+            raise bad("is not UTF-8 text" if isinstance(e, UnicodeDecodeError)
+                      else f"is not valid JSON: {e}") from None
+    if not isinstance(data, dict):
+        raise bad("is not a JSON object")
+    return not bool(data.get("ea_enabled", True))
+
+
+def pause_state(config_file: Path | None = None) -> tuple[bool, list[PauseUnreadable]]:
+    """(whether a pause that can be read holds, a PauseUnreadable for each
+    file that cannot be used), from the owner's copy and ea-config.json
+    (`config_file`, default the install's own)."""
+    try:
+        import policy_switches
+    except ModuleNotFoundError:  # imported as preprocessor.ea_config
+        from preprocessor import policy_switches
+    paused, problems = False, []
+    try:
+        paused = policy_switches.owner_paused_strict()
+    except policy_switches.Refused as e:
+        problems.append(PauseUnreadable(str(e), policy_switches.POLICY_FILE, policy_switches.pause_fix()))
+    try:
+        paused = _file_paused(Path(config_file or CONFIG_FILE)) or paused
+    except PauseUnreadable as e:
+        problems.append(e)
+    return paused, problems
 
 
 def is_ea_enabled(config_path: Path | None = None) -> bool:
@@ -292,16 +358,46 @@ def is_ea_enabled(config_path: Path | None = None) -> bool:
     ea-config.json is the resident's to write, so a pause set there is one
     the resident can lift. An owner process reading the install's own file
     is also paused by the owner's own pause (policy_switches.py pause),
-    which only the owner lifts."""
-    if not bool(load(config_path).get("ea_enabled", True)):
-        return False
+    which only the owner lifts.
+
+    A file named by the caller is read as load() reads it. On the install's
+    own files the answer is never a guess: a file that is not there is no
+    pause, but one that is there and cannot be used raises PauseUnreadable,
+    which names it. The caller decides what "cannot tell" means; in chat and
+    in a scheduled run it is a pause. A pause that can be read holds even
+    when the other file cannot."""
     if config_path is not None:
-        return True
+        return bool(load(config_path).get("ea_enabled", True))
+    paused, problems = pause_state()
+    if problems and not paused:
+        raise problems[0]
+    return not paused
+
+
+def scheduled_pause() -> tuple[str, str]:
+    """(state, line) for a scheduled run as it starts: "running" with no
+    line is the one answer that lets it go on. "paused" (ea-config.json)
+    and "owner-paused" (the owner's own pause) skip it as asked, and
+    "unreadable" refuses it: a file that is there and cannot be used may
+    hold a pause, and so may a check that fails. The line is what the run
+    logs."""
     try:
-        import policy_switches
-    except ModuleNotFoundError:  # imported as preprocessor.ea_config
-        from preprocessor import policy_switches
-    return not policy_switches.owner_paused()
+        paused, problems = pause_state()
+        if not paused and not problems:
+            return "running", ""
+        if paused:
+            try:
+                by_file = _file_paused(Path(CONFIG_FILE))
+            except PauseUnreadable:
+                by_file = False
+            return (("paused", "EA paused (ea_enabled=false in ea-config.json). Skipping.") if by_file else
+                    ("owner-paused", "EA paused by the owner (policy_switches.py resume lifts it). Skipping."))
+        why = str(problems[0])
+    except Exception as e:
+        why = f"{type(e).__name__}: {e}"
+    why = " ".join(why.split())
+    return "unreadable", (f"REFUSED: the pause cannot be read, so this run does not start: {why}. "
+                          "python3 scripts/ea-doctor.py names the repair (its pause rows).")
 
 
 def is_eval_postcommit_enabled(config_path: Path | None = None) -> bool:
@@ -1031,6 +1127,9 @@ def _main() -> int:
     p.add_argument("name", choices=sorted([*PROFILE_FEATURES["collaborator"], "slack"]))
     sub.add_parser("reports", allow_abbrev=False,
                    help="print reports.schedule (weekdays, daily or none)")
+    sub.add_parser("pause", allow_abbrev=False,
+                   help="for a scheduled run as it starts: print running, paused, owner-paused or "
+                        "unreadable, then the line it logs; exit 0 only for running")
     p = sub.add_parser("normalize-profile", allow_abbrev=False,
                        help="rename a profile name from before the three modes to its "
                             "mode, after a yes")
@@ -1047,6 +1146,10 @@ def _main() -> int:
     if a.cmd == "reports":
         print(get_report_schedule())
         return 0
+    if a.cmd == "pause":
+        state, line = scheduled_pause()
+        print(f"{state} {line}".rstrip())
+        return 0 if state == "running" else 1
     if a.cmd == "normalize-profile":
         return normalize_profile(yes=a.yes)
     if a.cmd == "set-profile":

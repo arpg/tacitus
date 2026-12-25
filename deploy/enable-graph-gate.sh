@@ -50,6 +50,8 @@ EA_BOT_HOME="$(eval echo ~ea-bot 2>/dev/null || echo /home/ea-bot)"
 # happens inside the directory, entered and checked (deploy/tree-custody.sh).
 AUTH="$(cd -P -- "$EA_BOT_HOME" 2>/dev/null && pwd -P)/.ea/auth"
 . "$SRC/deploy/tree-custody.sh"
+# The daily boundary audit, run once more when a step that changes its result ends well.
+. "$SRC/deploy/audit-refresh.sh"
 
 GATE_USER=ea-keys
 GATE_HOME=/var/lib/ea-keys
@@ -502,19 +504,26 @@ rollback(){
     say "The user $GATE_USER, $GATE_TREE and $GATE_LOG_DIR stay; remove them by hand if you want."
 }
 
+AUDIT_AFTER=""
 case "${1:-}" in
     "")          # A second run repairs the install and keeps its mode.
+                 AUDIT_AFTER=1
                  if [ -e "$MARKER" ]; then enable "$(sed -n 's/^EA_GATE_MODE=//p' "$GATE_ENV" | grep -x -E 'observe|enforce' || echo observe)"
                  else enable observe; fi ;;
-    --enforce)   if [ -e "$MARKER" ]; then set_mode enforce; else enable enforce; fi ;;
-    --observe)   if [ -e "$MARKER" ]; then set_mode observe; else enable observe; fi ;;
-    --update)    update ;;
-    --sign-in)   sign_in ;;
+    --enforce)   AUDIT_AFTER=1
+                 if [ -e "$MARKER" ]; then set_mode enforce; else enable enforce; fi ;;
+    --observe)   AUDIT_AFTER=1
+                 if [ -e "$MARKER" ]; then set_mode observe; else enable observe; fi ;;
+    --update)    AUDIT_AFTER=1; update ;;
+    --sign-in)   AUDIT_AFTER=1; sign_in ;;
     --chat-sign-in) chat_sign_in "${2:-}" ;;
     --passkey)   passkey_add ;;
     --passkey-remove) passkey_remove "${2:-}" ;;
     --pass-hours) pass_hours "${2:-}" ;;
     --status)    status ;;
-    --rollback)  rollback ;;
+    --rollback)  AUDIT_AFTER=1; rollback ;;
     *)           sed -n '2,40p' "$0"; exit 2 ;;
 esac
+rc=$?
+[ "$rc" != 0 ] || [ -z "$AUDIT_AFTER" ] || audit_refresh "$REAL_USER" "$SRC"
+exit "$rc"

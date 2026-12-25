@@ -78,19 +78,7 @@ def _checked_token_io() -> bool:
     process on the install tree is checked whatever
     owner_trust.is_owner_process() says, so a missing private directory
     cannot switch the checks off. An unknown answer counts as checked."""
-    try:
-        import pwd
-        if os.geteuid() == pwd.getpwnam("ea-bot").pw_uid:
-            return False
-    except KeyError:
-        pass
-    except Exception:
-        return True
-    try:
-        return (os.path.realpath(_owner_trust.ea_dir())
-                == os.path.realpath(_owner_trust.install_ea_dir()))
-    except Exception:
-        return True
+    return _owner_trust.owner_checks_apply()
 
 
 # The auth directory is the owner's, provisioned at install; only the plain
@@ -488,16 +476,16 @@ def _mail_mediation():
     return mail_mediation
 
 
-def ea_managed_target() -> Optional[dict]:
-    """The EA-Managed calendar this process may write (email + calendar_id),
-    or None.
+def ea_managed_target(write: bool = False) -> Optional[dict]:
+    """The EA-Managed calendar of this process (email + calendar_id), or
+    None. `write` asks for the target of a write.
 
     Owner side (mail_mediation.owner_side): the calendar id from the
     owner-private calendars.json and nothing else, so None without it and
-    no write happens. The account is calendars.json's `ea_managed_account`;
-    a file seeded before that key existed falls back to the resident's
-    config for the account only. The account picks which of the owner's
-    tokens is used; the calendar written is the owner's id either way.
+    no write happens. The account is calendars.json's `ea_managed_account`.
+    A file seeded before that key existed names none: a read then takes
+    the account from the resident's config, and a write has no target, so
+    the resident never picks which of the owner's sign-ins writes.
     Resident side: scheduling-preferences.json (_ea_managed_source), a hint
     for wording and pre-checks; the mediator decides."""
     mm = _mail_mediation()
@@ -508,11 +496,32 @@ def ea_managed_target() -> Optional[dict]:
     if not cal:
         return None
     email = str(owner.get("ea_managed_account") or "").strip()
-    if not email:
+    if not email and not write:
         email = (_ea_managed_source() or {}).get("email", "")
     if not email:
         return None
     return {"email": email, "calendar_id": cal}
+
+
+NO_ACCOUNT_ERROR = ("refused: the owner-private calendars.json names no account for the "
+                    "EA-Managed calendar, so nothing is written there. As the owner: "
+                    "python3 preprocessor/owner_trust.py seed --calendar "
+                    "--calendar-account <the Google account that holds it>")
+
+
+def _ungated_account(given: str) -> tuple[str, Optional[dict]]:
+    """(the account an un-gated EA-Managed write signs in as, None), or
+    ("", the refusal). Owner side: the account in the owner-private
+    calendars.json, whatever the request names, and a refusal when the
+    file names none. Resident side: the account given, else the config's
+    (a hint; the mediator's child decides)."""
+    mm = _mail_mediation()
+    if not mm.owner_side():
+        return given or (_ea_managed_source() or {}).get("email", ""), None
+    email = (ea_managed_target(write=True) or {}).get("email", "")
+    if not email:
+        return "", {"error": NO_ACCOUNT_ERROR}
+    return email, None
 
 
 # -------------------------------------------------------------------
@@ -824,10 +833,17 @@ def cmd_create_event(args) -> dict:
     approval = (issue_inprocess_approval("create", args.email,
                                          args.calendar_id or args.email, args.summary)
                 if gated else "")
+    email = args.email
+    if not gated:
+        # The un-gated path: the owner's account for this calendar, never
+        # the one the request names.
+        email, refused = _ungated_account(args.email)
+        if refused:
+            return dict(refused, summary=args.summary)
 
     try:
         return create_event(
-            email=args.email, summary=args.summary,
+            email=email, summary=args.summary,
             start=args.start, end=args.end,
             description=args.description, location=args.location,
             timezone=args.timezone, calendar_id=args.calendar_id,
@@ -1083,9 +1099,11 @@ def cmd_update_event(args) -> dict:
     of that account): the token is bound to (account, event id), and an
     empty patch is refused before the token is consumed."""
     if not args.confirm_token:
-        src = ea_managed_target() or {}
+        email, refused = _ungated_account(args.email)
+        if refused:
+            return dict(refused, event_id=args.event_id)
         return update_event(
-            email=args.email or src.get("email", ""),
+            email=email,
             event_id=args.event_id,
             calendar_id=args.calendar_id or _ea_managed_calendar_id(),
             summary=args.summary, start=args.start, end=args.end,
@@ -1116,9 +1134,11 @@ def cmd_delete_event(args) -> dict:
     calendar only (delete_event). With one it is the Delete button's path to
     the account's own calendar, the token bound to (account, event id)."""
     if not args.confirm_token:
-        src = ea_managed_target() or {}
+        email, refused = _ungated_account(args.email)
+        if refused:
+            return dict(refused, event_id=args.event_id)
         return delete_event(
-            email=args.email or src.get("email", ""),
+            email=email,
             event_id=args.event_id,
             calendar_id=args.calendar_id or _ea_managed_calendar_id())
     if not args.email:

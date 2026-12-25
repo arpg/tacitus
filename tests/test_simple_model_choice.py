@@ -173,6 +173,19 @@ def test_hosted_ready_reads_the_resident_home(tmp_path, monkeypatch):
     assert mr.hosted_ready() == ALL_SET_UP
 
 
+def test_on_a_mac_only_the_residents_own_codex_counts_as_set_up(tmp_path, monkeypatch):
+    home, shared = tmp_path / "resident", tmp_path / "shared"
+    (home / ".codex").mkdir(parents=True)
+    (home / ".codex" / "auth.json").write_text("{}")
+    shared.mkdir()
+    (shared / "codex").write_text("#!/bin/sh\n")
+    monkeypatch.setattr(mr, "RESIDENT_PATH", (".local/bin", str(shared)))
+    monkeypatch.setattr(mr.sys, "platform", "linux")
+    assert mr.hosted_ready(home)["codex"] is True
+    monkeypatch.setattr(mr.sys, "platform", "darwin")
+    assert mr.hosted_ready(home)["codex"] is False
+
+
 def test_the_page_data_carries_the_simple_view():
     data = mr.payload(cfg=rl._off(), routing=ea_config.DEFAULTS["routing"], tiers=PLAIN_TIERS, ready=ALL_SET_UP)
     assert data["simple"]["model"] == data["hosted_default"] == "claude"
@@ -216,13 +229,13 @@ def _section(title: str) -> str:
 
 def test_setup_asks_only_claude_or_codex_and_only_when_codex_is_there():
     """Section 5b offers exactly Claude and Codex, recommends Claude, asks
-    only when `codex` is on the PATH (and not on macOS), asks nothing else
+    only when `codex` is on the PATH, on Linux and macOS, asks nothing else
     about models, and records the answer through the switch."""
     s = _section("5b. Claude or Codex")
     offered = re.findall(r"^- `([A-Za-z]+)`: (.+)$", s, re.M)
     assert [name for name, _ in offered] == ["Claude", "Codex"]
     words = " ".join(s.split())
-    assert "recommend Claude" in words and "command -v codex" in words and "not on macOS" in words
+    assert "recommend Claude" in words and "command -v codex" in words and "not on macOS" not in words
     assert "otherwise ask nothing" in words and "Ask nothing else about models" in words
     assert "set-hosted claude" in words and "set-hosted codex" in words and "deploy/enable-codex.sh" in words
     for _name, line in offered:

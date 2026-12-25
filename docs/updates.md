@@ -654,12 +654,30 @@ the install step for that environment ([SETUP.md](SETUP.md), "Python
 packages in three places", step 2) and says the choice is yours. The
 assistant's home is the assistant's to rearrange, so the doctor and the
 status light name no command that has you or root run a file by a path
-there. The doctor's row adds why the update left
+there. That step runs as you, with no sudo: it builds the environment in
+a folder of yours and copies it in as files, so it runs nothing from the
+assistant's home. The doctor's row adds why the update left
 it out, names what came from the list, and says when the copy is at
 another commit than the installed release. `sudo -u ea-bot
 <venv>/bin/python3 <its home>/ea-system/preprocessor/release_packages.py`
 prints which folder the assistant's own Python takes, or the reason it
 takes none.
+
+When the assistant has no environment of its own, its tool calls run the
+system `python3`, and the updater installs nothing there. The doctor's
+row then asks that `python3`, as the assistant's account, which packages
+of `requirements.txt` it holds, and warns with the names of those it
+lacks or holds below their floor. The fix is the same install step
+([SETUP.md](SETUP.md), "Python packages in three places"). The setup on
+a Mac makes no such environment: there the row is about the `python3`
+that the chat's tool calls run (the first on the chat service's PATH),
+and the fix is one `pip` command for that `python3`. When its version is
+not 3.10 to 3.14, the packages do not install on it, and the fix is the
+same step as above, which makes the environment. A Mac with no chat
+has no row, since its scheduled runs take the `python3` the crontab
+names. There is also no row when `sudo` refuses the question, when no
+usable answer comes within 30 seconds, or when an environment is there but is
+broken or not readable to you.
 
 ### Where it does nothing
 

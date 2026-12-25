@@ -63,7 +63,6 @@ SCRIPTS: dict[str, dict[str, str]] = {
     "preferences": {"_": "recording the rule", "list": "reading the rules"},
     "claude_usage": {"_": "checking usage"},
     "session_index": {"_": "reading the conversation index"},
-    "log_missed_closure": {"_": "logging the missed closure"},
     "scheduled_sends": {"_": "reading the scheduled sends"},
     "mc_client": {"_": "working in the manuscript system"},
 }

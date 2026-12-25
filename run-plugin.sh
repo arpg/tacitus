@@ -96,7 +96,7 @@ def schedule_of(line):
 import plugin_registry
 locked = plugin_registry.locked_names()
 # Old-style plugins the owner never adopted: an owner process runs none of
-# them (empty when this process cannot read the lock).
+# them (empty only for a process known to be on the resident's side).
 refused = {r["dir"]: r["name"] for r in plugin_registry.unadopted_v1_plugins(plugins_dir)
            if r["enabled"]}
 
@@ -180,31 +180,22 @@ PYEOF
     exit $?
 fi
 
-# Master EA switch — same gate as run-agent.sh. A user disabling EA also
-# pauses plugins, since they share infrastructure.
-EA_ENABLED=$("$PYTHON3" -c "
-import json, sys; from pathlib import Path
-p = Path(sys.argv[1])
-print(json.loads(p.read_text()).get('ea_enabled', True) if p.exists() else True)
-" "$EA_DIR/config/ea-config.json" 2>/dev/null || echo "True")
-if [[ "$EA_ENABLED" == "False" ]]; then
-    echo "[$(date +%H:%M:%S)] EA paused (ea_enabled=false in ea-config.json). Skipping plugin."
-    exit 0
-fi
-# The owner's own pause (policy_switches.py pause), which the resident's
-# file cannot lift: the same second gate as run-agent.sh.
-OWNER_PAUSED=$(EA_DIR="$EA_DIR" "$PYTHON3" -c "
-import sys
-sys.path.insert(0, sys.argv[1])
-import policy_switches
-print(policy_switches.owner_paused())
-" "$SCRIPT_DIR/preprocessor" 2>/dev/null || echo "unknown")
-if [[ "$OWNER_PAUSED" == "True" ]]; then
-    echo "[$(date +%H:%M:%S)] EA paused by the owner (policy_switches.py resume lifts it). Skipping plugin."
-    exit 0
-elif [[ "$OWNER_PAUSED" != "False" ]]; then
-    echo "[$(date +%H:%M:%S)] WARNING: the owner's pause could not be read (policy_switches.py show); running as not paused."
-fi
+# The pause: the same gate as run-agent.sh, since plugins share its
+# infrastructure. The run goes on only on the word that nothing is paused;
+# a pause that cannot be read refuses it with one line.
+PAUSE="$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ea_config.py" pause 2>/dev/null)" || true
+case "$PAUSE" in
+    running) ;;
+    "paused "*|"owner-paused "*)
+        echo "[$(date +%H:%M:%S)] ${PAUSE#* }"
+        exit 0 ;;
+    "unreadable "*)
+        echo "[$(date +%H:%M:%S)] ${PAUSE#* }"
+        exit 1 ;;
+    *)
+        echo "[$(date +%H:%M:%S)] REFUSED: the pause check gave no answer, so this run does not start. python3 scripts/ea-doctor.py says why (its pause rows)."
+        exit 1 ;;
+esac
 
 PLUGIN_NAME="${1:?Usage: run-plugin.sh <plugin-name> [-- collect.py args...]}"
 shift || true
@@ -358,9 +349,10 @@ log "Starting plugin run: $PLUGIN_NAME (model=$MODEL, channel=$CHANNEL_KEY, run=
 # It gets no scheduled run (plugin_registry.py unadopted-v1, exit 3). The
 # refusal names the command that shows what it may do, here in the log and,
 # once, on the health channel or the status light (--alert). A plugin the
-# lock does not name runs on one answer alone: exit 4, a process that cannot
-# read the owner's lock and so cannot tell. Every other answer refuses the
-# run, an error of the check among them.
+# lock does not name runs on one answer alone: exit 4, a process known to be
+# on the resident's side. Every other answer refuses the run: an account
+# that cannot prove it is the owner's (exit 5) and an error of the check
+# among them.
 if [[ "$LOCKED" == "0" && "$(read_manifest_field "manifest_version")" != "2" ]]; then
     set +e
     V1_NOTE=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/plugin_registry.py" unadopted-v1 \
@@ -371,6 +363,9 @@ if [[ "$LOCKED" == "0" && "$(read_manifest_field "manifest_version")" != "2" ]];
         log "REFUSED: ${V1_NOTE:-this plugin was never adopted by the owner}"
         log "Skipping: an old-style plugin runs only once the owner adopts it."
         exit 0
+    elif [[ "$V1_RC" == "5" ]]; then
+        log "REFUSED: ${V1_NOTE:-this account cannot prove it is the account of the owner, so this plugin does not run.}"
+        exit 1
     elif [[ "$V1_RC" != "4" ]]; then
         log "REFUSED: the check of the owner's plugin lock gave no answer (exit $V1_RC), so this plugin does not run."
         exit 1

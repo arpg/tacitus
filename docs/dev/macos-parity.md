@@ -72,12 +72,13 @@ request that closed the gap.
 | Mail and calendar from the Mac's own accounts | none | EventKit and Mail.app | test (needs a click in the Mac's window) | #520 |
 | The transcript folder | read as the owner | the same; a refused folder names Full Disk Access | test | |
 | The browser tools (Playwright) | as the resident | the same | test (no Chromium on the test Mac) | |
-| The tool gateway, the deck builder, the dashboard, Codex | systemd units, bind mounts, `/proc` | none | missing | #851 |
+| Codex does the work | `deploy/enable-codex.sh`; Codex's own sandbox (namespaces, seccomp) | the same step, in a Mac's form; Codex's own sandbox (Seatbelt), shown to hold before the sign-in and by the doctor (`preprocessor/codex_confined.py`) | test: with a throwaway account as ea-bot the step ran up to the sign-in's code, and a live turn ran against a stand-in for the model; its commands wrote only in the turn's folders and reached no address, name or program on the Mac; the check failed with the network opened, with a wide write folder in the settings and inside another sandbox; no Codex account, so no finished sign-in and no real turn | #1058 |
+| The tool gateway, the deck builder, the dashboard | systemd units, bind mounts, `/proc` | none | missing | #851 |
 | The web chat relay | a public Linux host | not a Mac's | not applicable | |
 
 ## Counts
 
-Of the 37 rows: 18 proven, 11 test, 2 degraded, 5 missing, 1 not
+Of the 38 rows: 18 proven, 12 test, 2 degraded, 5 missing, 1 not
 applicable.
 
 ## How the test Mac showed it
@@ -87,6 +88,7 @@ assistant's side, against an install from `vm_install_check.py`; every
 change for a probe was put back after it. The pull request that closed a
 row names its probe. What stays unproven needs what the test Mac has not:
 a mail or calendar account (the real tokens under mediation, a briefing
-past the Outlook sign-in), a click in its window (the EventKit and
+past the Outlook sign-in), a Codex account (the sign-in and a real turn), a
+click in its window (the EventKit and
 Mail.app prompts, #520) and Chromium (the browser tools). A reboot is
 shown for the network policy, which came back at boot.

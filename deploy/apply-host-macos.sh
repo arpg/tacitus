@@ -140,6 +140,15 @@ mac_label(){
   return 1
 }
 mac_loaded(){ local l; l="$(mac_label "$1")" && launchctl print "system/$l" >/dev/null 2>&1; }
+# The sandbox profile the mediator's LaunchDaemon names is the one this
+# checkout writes (deploy/macos/mediator-sandbox.sh).
+mac_sandbox_current(){
+  local plist prof bot
+  plist="$LAUNCHD/$(mac_label ea-mail-mediator).plist"
+  prof="$(sed -n 's|.*<string>--sandbox</string><string>\([^<]*\)</string>.*|\1|p' "$plist" 2>/dev/null)"
+  bot="$(cd "$EA_BOT_HOME" 2>/dev/null && pwd -P)" && [ -n "$prof" ] || return 1
+  ( . "$CODE/deploy/macos/mediator-sandbox.sh" && mediator_sandbox_current "$prof" "$REAL_HOME" "$bot" )
+}
 mac_tailscale(){
   local t
   t="$(command -v tailscale 2>/dev/null)" && { echo "$t"; return 0; }
@@ -223,10 +232,12 @@ mac_done(){
       serve_read "$ts"
       serve_ok ;;
     # The mediator's LaunchDaemon names its sandbox (deploy/macos/
-    # mediator-sandbox.sh): one written before the sandbox is written again.
+    # mediator-sandbox.sh): one written before the sandbox is written again,
+    # and so is a sandbox profile that differs from the one this code writes.
     services)
       { [ -L "$LIVE" ] || [ -f "$LIVE/.deployed-commit" ]; } && mac_loaded ea-mail-mediator || return 1
       grep -q '<string>--sandbox</string>' "$LAUNCHD/$(mac_label ea-mail-mediator).plist" 2>/dev/null || return 1
+      mac_sandbox_current || return 1
       case "$(plan_get profile)" in
         assistant|collaborator) mac_loaded ea-chat-bot ;;
         *) return 0 ;;

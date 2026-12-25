@@ -121,10 +121,20 @@ _UNADOPTED_WARNED: set = set()
 _UNADOPTED_REFUSED: dict = {}
 _UNADOPTED_TOLD: set = set()
 _COMMAND_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-# The answer of `plugin_registry.py unadopted-v1` from a process that cannot
-# read the owner's lock, and so cannot tell: the one answer on which
-# run-plugin.sh runs a plugin the lock does not name.
+# The answer of `plugin_registry.py unadopted-v1` from a process known to be
+# on the resident's side (owner_trust.known_resident_side), which the lock
+# is not for: the one answer on which run-plugin.sh runs a plugin the lock
+# does not name.
 EXIT_LOCK_UNREADABLE = 4
+# Its answer from a process that is neither the owner's nor known to be the
+# resident's: it may be the owner's own account with a private directory it
+# cannot use, so it cannot tell what the owner adopted and runs nothing the
+# lock does not name.
+EXIT_CANNOT_TELL = 5
+CANNOT_TELL_NOTE = ("this account cannot prove it is the owner's (its owner-private directory is "
+                    "missing or is not held by it), so the owner's plugin lock cannot be read and "
+                    "no plugin runs on its own file's word. The doctor names the fix: "
+                    "python3 scripts/ea-doctor.py")
 ACCEPT_HINT = ("it shows what the plugin may do and records nothing; once you have read that, "
                "the same command with --accept-capabilities accepts it")
 
@@ -179,10 +189,19 @@ def _note_unadopted(dirname: str) -> None:
 
 
 def _lock_known(lock) -> bool:
-    """Whether this process can tell an adopted plugin from one that is not:
-    a lock was handed in, or this is the owner's process (the resident reads
-    the lock as empty)."""
-    return lock is not None or _is_owner()
+    """Whether this process answers by the owner's lock: a lock was handed
+    in, this is the owner's process, or it is a process that cannot be told
+    from the owner's (owner_trust.known_resident_side is false). The last
+    reads the lock as empty, so every v1 plugin is unadopted to it. Only a
+    process known to be on the resident's side lets a manifest answer."""
+    return lock is not None or _is_owner() or not _resident_side()
+
+
+def _resident_side() -> bool:
+    try:
+        return _owner_trust.known_resident_side()
+    except Exception:
+        return False
 
 
 def unadopted_v1_plugins(plugins_dir=None, lock=None) -> list[dict]:
@@ -190,8 +209,8 @@ def unadopted_v1_plugins(plugins_dir=None, lock=None) -> list[dict]:
     the agent plugins dir whose folder the owner's lock does not name. The
     manifest's own `name` decides nothing: one that claims a locked plugin's
     name is a row here like any other. `name` is the folder's name, or a
-    stand-in when no command can carry it (folder_key). Empty when this
-    process cannot read the lock."""
+    stand-in when no command can carry it (folder_key). Empty only for a
+    process known to be on the resident's side (_lock_known)."""
     if not _lock_known(lock):
         return []
     pdir = Path(plugins_dir) if plugins_dir is not None else PLUGINS_DIR
@@ -471,10 +490,11 @@ def discover_interactive_plugins(plugins_dir=None, lock=None) -> list:
     owner's lock (enabled, accepted, its files unchanged), and only on the
     default scan or when a lock is passed in: a test that hands in its own
     plugins dir never sees the live lock. A v1 plugin the owner never
-    adopted is refused where the lock can be read (an owner process, or a
-    lock handed in), with one line on stderr that names the adopt command;
-    a process that cannot read the lock cannot tell, and reads it from its
-    own manifest under the plugins dir.
+    adopted is refused by every process that answers by the lock
+    (_lock_known: an owner process, a lock handed in, or a process that
+    cannot be told from the owner's), with one line on stderr that names
+    the adopt command; a process known to be on the resident's side reads
+    it from its own manifest under the plugins dir.
 
     Cached by manifest mtimes; rescans only when a plugin.json changes.
     Never raises: a malformed manifest, bad regex, or missing skill file is
@@ -659,8 +679,8 @@ def plugin_tool_grants(plugins_dir=None, lock=None) -> list:
 
     A plugin whose skill the bot loads can run its own code; one whose
     skill it refuses (a v1 plugin the owner never adopted) gets no rule. For
-    a v1 interactive plugin read from its own manifest (a process that
-    cannot read the lock), one rule per top-level `.py` file of its
+    a v1 interactive plugin read from its own manifest (a process known
+    to be on the resident's side), one rule per top-level `.py` file of its
     directory. A locked plugin's grants come from its
     accepted manifest (a v1 chat plugin's is the same `.py` template) over
     the files its lock entry hashed, and only while its files match the lock
@@ -688,9 +708,10 @@ def run_tool_grants(name: str, root, lock=None) -> list[str]:
     `root` as the plugin directory the run sees. A locked plugin gets its
     accepted templates over its locked files (a v1 plugin adopted in place:
     python3 on each of them), and nothing when its files no longer match.
-    A v1 plugin the owner never adopted gets nothing where the lock can be
-    read; a process that cannot read it gets python3 on each file of the
-    directory outside the state dirs, as it cannot tell."""
+    A v1 plugin the owner never adopted gets nothing from a process that
+    answers by the lock (_lock_known); a process known to be on the
+    resident's side gets python3 on each file of the directory outside the
+    state dirs."""
     if name in locked_names(lock):
         lp = verified_plugin(name, lock=lock)
         if lp is None:
@@ -1489,8 +1510,9 @@ if __name__ == "__main__":
                                         "(read=<all|own|none>,write=<own|none>)")
     p_uv = sub.add_parser("unadopted-v1",
                           help="for the plugin folder named: exit 3 with the refusal when it "
-                               "holds a v1 plugin the owner never adopted, 4 when this process "
-                               "cannot read the owner's lock, 1 for any other folder")
+                               "holds a v1 plugin the owner never adopted, 4 from a process known "
+                               "to be on the resident's side, 5 from one that cannot prove it is "
+                               "the owner's, 1 for any other folder")
     p_uv.add_argument("--plugin", required=True)
     p_uv.add_argument("--alert", action="store_true",
                       help="tell the owner on the health channel too (once)")
@@ -1532,6 +1554,9 @@ if __name__ == "__main__":
     elif args.cmd == "unadopted-v1":
         if not _lock_known(None):
             sys.exit(EXIT_LOCK_UNREADABLE)
+        if not _is_owner():
+            print(CANNOT_TELL_NOTE)
+            sys.exit(EXIT_CANNOT_TELL)
         row = next((p for p in unadopted_v1_plugins() if args.plugin == p["dir"]), None)
         if row is None:
             sys.exit(1)

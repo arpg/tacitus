@@ -4,7 +4,7 @@
 `ledger.py search --query` runs a LIKE over description, notes, from_name,
 from_email and last_action, and not over the conversation_id COLUMN, so
 looking a row up by conversation id that way finds nothing and the button
-closes nothing. CLAUDE.md classes a user-stated closure as a defect in
+closes nothing. A user-stated closure is a defect in
 the closure pipeline.
 
 Pinned here, bottom up:

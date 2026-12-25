@@ -54,6 +54,9 @@ resident's home), this euid owns the private dir, and the EA tree in use is
 the one the owner's own `~/.ea` names. A resident process fails the first
 test whatever it keeps at its own `.ea-private`; a test that points EA_DIR
 at a scratch tree fails the last, so it never reads the live private files.
+The trees are compared by the part of their paths that root and this euid
+hold (held_path), so nothing another account changes in its own folders
+moves the answer.
 
 CLI (run as the owner):
     owner_trust.py secret NAME          print one secret for capture, exit 1 if none
@@ -219,12 +222,24 @@ def hosts_ea_tree() -> bool:
     """True when the EA tree the install names lives in this euid's own
     passwd home: the process is the resident, whose `~/.ea` is the tree
     itself. The owner's `~/.ea` is a link into the resident's home, so for
-    the owner the resolved tree sits in another home. False when the tree
-    cannot be resolved."""
+    the owner the tree sits in another home. The way there is read with
+    held_path: a home that another account can change hosts the tree only
+    for the resident's own account, since for any other that way proves
+    nothing. False when the tree cannot be read."""
     try:
-        tree = os.path.realpath(install_ea_dir())
-        return os.path.dirname(tree) == os.path.realpath(owner_home())
+        tree, held = held_path(install_ea_dir())
+        if os.path.dirname(tree) != held_path(owner_home())[0]:
+            return False
+        return held or _is_resident_account()
     except (OSError, RuntimeError, ValueError, KeyError):
+        return False
+
+
+def _is_resident_account() -> bool:
+    """Whether this euid is the resident account's."""
+    try:
+        return os.geteuid() == pwd.getpwnam(RESIDENT_USER).pw_uid
+    except KeyError:
         return False
 
 
@@ -267,9 +282,9 @@ def is_owner_process() -> bool:
     """True when this process is the owner of the install: it does not host
     the EA tree in its own home (that process is the resident, whatever it
     keeps at its own `.ea-private`), its euid owns the private dir (lstat,
-    a directory, not a symlink) and its EA tree resolves to the one the
-    owner's `~/.ea` names. Unknown answers on the last test count as owner,
-    so the checks stay on."""
+    a directory, not a symlink) and its EA tree is the one the owner's
+    `~/.ea` names (on_install_tree). Unknown answers on the last test count
+    as owner, so the checks stay on."""
     if hosts_ea_tree():
         return False
     try:
@@ -278,10 +293,113 @@ def is_owner_process() -> bool:
         return False
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
         return False
+    return on_install_tree()
+
+
+def on_install_tree() -> bool:
+    """Whether the EA tree in use is the one the install names, or cannot
+    be told apart from it. Both are read with held_path, as far as root and
+    this euid hold the way. A tree of another name is a scratch tree (a
+    test's) only when the whole way to it is held. An answer that cannot be
+    had counts as the install's tree."""
     try:
-        return os.path.realpath(ea_dir()) == os.path.realpath(install_ea_dir())
+        mine, held = held_path(ea_dir())
+        return mine == held_path(install_ea_dir())[0] or not held
     except (OSError, RuntimeError, ValueError, KeyError):
         return True
+
+
+def owner_checks_apply() -> bool:
+    """Whether this process takes the owner checks on the owner's files in
+    the EA tree (the token files, the scheduled-send key): every process
+    but the resident account's and one on a scratch tree. It does not ask
+    is_owner_process(), so a missing private directory cannot switch the
+    checks off. An answer that cannot be had counts as checked."""
+    try:
+        return not _is_resident_account() and on_install_tree()
+    except Exception:
+        return True
+
+
+def _others_cannot_move(st: os.stat_result) -> bool:
+    """Whether only root and this euid can move an entry of theirs out of
+    the directory `st` describes, or put another in its place."""
+    if st.st_uid not in (0, os.geteuid()):
+        return False
+    return bool(st.st_mode & stat.S_ISVTX) or _others_cannot_add(st)
+
+
+def _others_cannot_add(st: os.stat_result) -> bool:
+    """Whether only root and this euid can write the directory `st`
+    describes."""
+    if st.st_uid not in (0, os.geteuid()) or st.st_mode & stat.S_IWOTH:
+        return False
+    return not st.st_mode & stat.S_IWGRP or not _group_has_others(st.st_gid, os.geteuid())
+
+
+def held_path(path) -> tuple[str, bool]:
+    """`path` with the links followed that root or this euid holds, and
+    whether that is the whole way: True when no other account can lead any
+    part of it elsewhere. A directory that another account can change ends
+    the walk; the rest is added as it is spelled and not looked at, so what
+    that account does there changes no answer."""
+    spelled = os.fspath(path)
+    if not os.path.isabs(spelled):
+        spelled = os.path.join(os.getcwd(), spelled)  # raises in a folder that is gone
+    todo = [p for p in spelled.split(os.sep) if p]
+    at, links = os.sep, 0
+    while todo:
+        where = os.lstat(at)
+        if not _others_cannot_move(where):
+            return os.path.normpath(os.path.join(at, *todo)), False
+        name = todo.pop(0)
+        if name in (".", ".."):
+            at = os.path.dirname(at) if name == ".." else at
+            continue
+        here = os.path.join(at, name)
+        try:
+            st = os.lstat(here)
+        except FileNotFoundError:
+            return os.path.normpath(os.path.join(here, *todo)), _others_cannot_add(where)
+        if st.st_uid not in (0, os.geteuid()):
+            return os.path.normpath(os.path.join(here, *todo)), False
+        if not stat.S_ISLNK(st.st_mode):
+            at = here
+            continue
+        links += 1
+        if links > 40:
+            raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path))
+        target = os.readlink(here)
+        if os.path.isabs(target):
+            at = os.sep
+        todo = [p for p in target.split(os.sep) if p] + todo
+    return at, True
+
+
+def known_resident_side() -> bool:
+    """True only when this process is known not to act for the owner on
+    the install: it hosts the EA tree in its own home, its euid is the
+    resident account's, or it is no owner process and runs on a scratch EA
+    tree (a test). False for an owner process, and for a process that is
+    neither: one that cannot prove it is the owner's, on the install's own
+    tree. Both trees are read with held_path and not by where they resolve
+    at this moment: a way that another account can change proves nothing,
+    whatever it leads to when it is looked at. A tree that is not there is
+    hosted by no one. A check that asks this gives such a process nothing
+    the owner did not grant, since it may be the owner's with a private
+    directory it cannot use. An answer that cannot be had counts as False."""
+    try:
+        if is_owner_process():
+            return False
+        if _is_resident_account():
+            return True
+        tree, held = held_path(install_ea_dir())
+        if held and os.path.isdir(tree) and os.path.dirname(tree) == os.path.realpath(owner_home()):
+            return True
+        mine, held = held_path(ea_dir())
+        return held and mine != tree
+    except Exception:
+        return False
 
 
 # ── the checks ────────────────────────────────────────────────────────

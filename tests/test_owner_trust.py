@@ -1303,3 +1303,230 @@ def test_a_confirmed_file_is_refused_unless_the_owners_and_private_under_any_uma
         assert json.loads((owner.priv / "profile.json").read_text()) == {"name": "X"}
     finally:
         os.umask(old)
+
+
+def test_only_a_process_known_to_be_the_residents_is_on_the_resident_side(monkeypatch, tmp_path):
+    """known_resident_side: the owner's process is not, and neither is one
+    that cannot prove it is the owner's on the install's own tree. The
+    resident's account, an account that hosts the tree and a scratch tree
+    are."""
+    import owner_trust as T
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    monkeypatch.setattr(T, "ea_dir", lambda: tree)
+    monkeypatch.setattr(T, "install_ea_dir", lambda: tree)
+    monkeypatch.setattr(T, "owner_home", lambda: tmp_path / "home")
+    monkeypatch.setattr(T.pwd, "getpwnam", lambda name: types.SimpleNamespace(pw_uid=os.geteuid() + 1))
+    monkeypatch.setattr(T, "is_owner_process", lambda: True)
+    assert not T.known_resident_side()
+    # not the owner's, not the resident's, on the install tree: cannot tell
+    monkeypatch.setattr(T, "is_owner_process", lambda: False)
+    assert not T.known_resident_side()
+    # the three ways a process is known to be on the resident's side
+    monkeypatch.setattr(T, "owner_home", lambda: tmp_path)
+    assert T.known_resident_side()
+    monkeypatch.setattr(T, "owner_home", lambda: tmp_path / "home")
+    monkeypatch.setattr(T.pwd, "getpwnam", lambda name: types.SimpleNamespace(pw_uid=os.geteuid()))
+    assert T.known_resident_side()
+
+    def no_account(name):
+        raise KeyError(name)
+    monkeypatch.setattr(T.pwd, "getpwnam", no_account)
+    assert not T.known_resident_side()
+    monkeypatch.setattr(T, "ea_dir", lambda: tmp_path / "scratch")
+    assert T.known_resident_side()
+
+    # a tree that is not there is hosted by no one
+    monkeypatch.setattr(T, "ea_dir", lambda: tree)
+    monkeypatch.setattr(T, "owner_home", lambda: tmp_path)
+    assert T.known_resident_side()
+    tree.rmdir()
+    assert not T.known_resident_side()
+
+    # an answer that cannot be had is no proof
+    def boom():
+        raise OSError("no passwd entry")
+    monkeypatch.setattr(T, "install_ea_dir", boom)
+    assert not T.known_resident_side()
+
+
+def test_the_residents_account_is_known_in_a_folder_that_is_gone(monkeypatch, tmp_path):
+    """The account decides before any path is looked at, and the current
+    folder matters to a relative path only."""
+    import owner_trust as T
+
+    def gone():
+        raise FileNotFoundError("getcwd")
+    base = os.path.realpath(tmp_path)
+    monkeypatch.setattr(T.os, "getcwd", gone)
+    assert T.held_path(Path(base) / "new") == (os.path.join(base, "new"), True)
+    with pytest.raises(FileNotFoundError):
+        T.held_path("new")
+    monkeypatch.setattr(T, "is_owner_process", lambda: False)
+    monkeypatch.setattr(T.pwd, "getpwnam", lambda name: types.SimpleNamespace(pw_uid=os.geteuid()))
+    monkeypatch.setattr(T, "install_ea_dir", gone)
+    assert T.known_resident_side()
+
+
+def _shared_home(monkeypatch, tmp_path):
+    """The owner's home with `.ea` a link into a home that another account
+    can change (group and others may write it), and the process on that
+    tree with its owner proof gone for the moment."""
+    import owner_trust as T
+    home, other = tmp_path / "me", tmp_path / "other"
+    for d in (home, other, other / "tree", other / "second"):
+        d.mkdir()
+    other.chmod(0o777)
+    (home / ".ea").symlink_to(other / ".ea")
+    (other / ".ea").symlink_to(other / "tree")
+    monkeypatch.setattr(T, "owner_home", lambda: home)
+    monkeypatch.setattr(T, "install_ea_dir", lambda: home / ".ea")
+    monkeypatch.setattr(T, "ea_dir", lambda: other / ".ea")
+    monkeypatch.setattr(T, "is_owner_process", lambda: False)
+    monkeypatch.setattr(T.pwd, "getpwnam", lambda name: types.SimpleNamespace(pw_uid=os.geteuid() + 1))
+    return T, home, other
+
+
+def test_an_entry_that_changes_between_two_looks_proves_no_resident_side(monkeypatch, tmp_path):
+    """The entry both trees pass through is the other account's to change.
+    Whatever it leads to at each look, the owner's process is not read as
+    the resident's."""
+    T, home, other = _shared_home(monkeypatch, tmp_path)
+    real, looks = os.path.realpath, []
+
+    def swapping(path, **kw):
+        looks.append(path)
+        (other / ".ea").unlink()
+        (other / ".ea").symlink_to(other / ("tree" if len(looks) % 2 else "second"))
+        return real(path, **kw)
+    monkeypatch.setattr(T.os.path, "realpath", swapping)
+    for _ in range(4):
+        assert not T.known_resident_side()
+    monkeypatch.setattr(T.os.path, "realpath", real)
+    # the entry leads into the owner's own home: that is no tree he hosts
+    (home / "x").mkdir()
+    (other / ".ea").unlink()
+    (other / ".ea").symlink_to(home / "x")
+    assert not T.known_resident_side()
+    # another spelling in that home is no proof either; a tree of one's own is
+    monkeypatch.setattr(T, "ea_dir", lambda: other / "second")
+    assert not T.known_resident_side()
+    monkeypatch.setattr(T, "ea_dir", lambda: tmp_path / "scratch")
+    assert T.known_resident_side()
+
+
+def test_who_the_owner_is_does_not_move_with_another_accounts_entries(monkeypatch, tmp_path):
+    """is_owner_process and hosts_ea_tree read the part of a path that root
+    and this account hold. Whatever the entries behind it lead to at each
+    look, the owner's process stays the owner's and hosts no tree."""
+    owner_answer = ot.is_owner_process
+    T, home, other = _shared_home(monkeypatch, tmp_path)
+    monkeypatch.setattr(T, "is_owner_process", owner_answer)
+    (home / ".ea-private").mkdir(mode=0o700)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(home / ".ea-private"))
+    (home / "x").mkdir()
+    goals = [other / "tree", other / "second", home / "x", other / "gone", other / ".ea"]
+
+    def lead_to(goal):
+        (other / ".ea").unlink()
+        (other / ".ea").symlink_to(goal)
+    for named in (home / ".ea", other / ".ea"):         # the two spellings an owner's run uses
+        monkeypatch.setattr(T, "ea_dir", lambda named=named: named)
+        for goal in goals:
+            lead_to(goal)
+            assert T.is_owner_process() and not T.hosts_ea_tree(), (named, goal)
+    # the same when the entry moves inside one answer
+    real, looks = os.path.realpath, []
+
+    def swapping(path, **kw):
+        looks.append(path)
+        lead_to(goals[len(looks) % len(goals)])
+        return real(path, **kw)
+    monkeypatch.setattr(T.os.path, "realpath", swapping)
+    for _ in range(2 * len(goals)):
+        assert T.is_owner_process() and not T.hosts_ea_tree()
+    monkeypatch.setattr(T.os.path, "realpath", real)
+    # a tree of one's own is still a scratch tree
+    monkeypatch.setattr(T, "ea_dir", lambda: tmp_path / "scratch")
+    assert not T.is_owner_process()
+    # a tree that another account can lead elsewhere may be the install's
+    monkeypatch.setattr(T, "ea_dir", lambda: other / "second")
+    assert T.is_owner_process()
+
+
+def test_the_owner_checks_apply_on_every_tree_that_may_be_the_installs(monkeypatch, tmp_path):
+    """The sign-in files, the scheduled-send key and the mail rules take one
+    answer about the tree in use, from the paths this account holds. A
+    scratch tree of one's own and the resident's account are the only two
+    that go without the owner checks."""
+    import drive_client, gmail_client, google_calendar_client, graph_client, mail_mediation, scheduled_sends
+    T, home, other = _shared_home(monkeypatch, tmp_path)
+    (home / "x").mkdir()
+    goals = [other / "tree", other / "second", home / "x", other / "gone", other / ".ea"]
+    answers = {m.__name__: m._checked_token_io
+               for m in (drive_client, gmail_client, google_calendar_client, graph_client)}
+    answers["scheduled_sends"] = lambda: not scheduled_sends._plain_key_read()
+    answers["mail_mediation"] = mail_mediation.owner_side
+    real, looks = os.path.realpath, []
+
+    def changing(path, **kw):
+        looks.append(path)
+        (other / ".ea").unlink()
+        (other / ".ea").symlink_to(goals[len(looks) % len(goals)])
+        return real(path, **kw)
+    for name, applies in answers.items():
+        monkeypatch.setattr(T.os.path, "realpath", changing)
+        got = [applies() for _ in range(2 * len(goals))]
+        monkeypatch.setattr(T.os.path, "realpath", real)
+        assert all(got), name
+        with monkeypatch.context() as m:
+            m.setattr(T, "ea_dir", lambda: tmp_path / "scratch")
+            assert not applies(), name
+            m.setattr(T, "install_ea_dir", lambda: 1 / 0)       # no answer keeps the checks on
+            assert applies(), name
+        with monkeypatch.context() as m:
+            m.setattr(T.pwd, "getpwnam", lambda n: types.SimpleNamespace(pw_uid=os.geteuid()))
+            assert not applies(), name
+
+
+def test_a_home_others_can_write_hosts_the_tree_for_the_residents_account_only(monkeypatch, tmp_path):
+    import owner_trust as T
+    home = tmp_path / "home"
+    (home / ".ea").mkdir(parents=True)
+    (home / ".ea-private").mkdir(mode=0o700)
+    monkeypatch.setattr(T, "owner_home", lambda: home)
+    monkeypatch.setattr(T, "install_ea_dir", lambda: home / ".ea")
+    monkeypatch.setenv("EA_DIR", str(home / ".ea"))
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(home / ".ea-private"))
+    me = {"uid": os.geteuid()}
+    monkeypatch.setattr(T.pwd, "getpwnam", lambda name: types.SimpleNamespace(pw_uid=me["uid"]))
+    for mode in (0o755, 0o777):
+        home.chmod(mode)
+        assert T.hosts_ea_tree() and not T.is_owner_process()       # the resident, either way
+    me["uid"] += 1
+    assert not T.hosts_ea_tree() and T.is_owner_process()           # no proof: the checks stay on
+    home.chmod(0o755)
+    assert T.hosts_ea_tree() and not T.is_owner_process()
+
+
+def test_held_path_stops_where_another_account_can_change_the_way(tmp_path):
+    import owner_trust as T
+    base = Path(os.path.realpath(tmp_path))
+    mine, shared = base / "mine", base / "shared"
+    mine.mkdir(mode=0o755)
+    shared.mkdir()
+    (shared / "sub").mkdir()
+    shared.chmod(0o777)
+    (base / "link").symlink_to("mine")
+    (base / "over").symlink_to(shared / "sub")
+    (base / "loop").symlink_to("loop")
+    assert T.held_path(base / "link") == (str(mine), True)
+    assert T.held_path(base / "link" / ".." / "mine" / "new") == (str(mine / "new"), True)
+    assert T.held_path(base / "over") == (str(shared / "sub"), False)
+    assert T.held_path(shared / "sub" / ".." / "x") == (str(shared / "x"), False)
+    with pytest.raises(OSError):
+        T.held_path(base / "loop")
+    # a sticky folder: an entry of one's own stays, a missing one is anybody's
+    shared.chmod(0o1777)
+    assert T.held_path(shared / "sub") == (str(shared / "sub"), True)
+    assert T.held_path(shared / "none") == (str(shared / "none"), False)
