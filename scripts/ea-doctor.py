@@ -2940,7 +2940,8 @@ for name in sys.argv[1:]:
 """
 _HELD_LINE = re.compile(r"([\w.-]{1,100}) (\d{1,9}(?:\.\d{1,9}){0,5})")
 # Where a tool call finds python3 when ea-bot has no venv: the services'
-# PATH less the owner's venv, which ea-bot cannot enter.
+# PATH less the owner's venv, which ea-bot cannot enter. On a Mac the
+# installed service's own PATH is read first (resident_python.service_path).
 _SYSTEM_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
 _HELD_WAIT_S = 30
 _HELD_MAX_BYTES = 65536
@@ -2990,21 +2991,25 @@ def _check_resident_system_python(home: Path, req: Path) -> None:
 
     The setup on a Mac makes no venv, and its scheduled runs take the
     python3 of cron's block (check_cron_python), so there the row is about
-    the chat's tool calls, and an install with no chat has none. Its fix is
-    a pip command only for a python3 the packages install on; for another
-    (Apple's 3.9, one newer than 3.14) it is the step that makes the venv,
-    which the chat's tool calls then use."""
+    the chat's tool calls, and an install with no chat has none. It asks
+    the PATH the installed chat service has. When another Python holds the
+    packages, the fix is the root step, which writes that service again with
+    its folder first. Else it is a pip command, only for a python3 the
+    packages install on; for another (Apple's 3.9, one newer than 3.14) it
+    is the step that makes the venv, which the chat's tool calls then use."""
     mac = sys.platform == "darwin"
     if mac and not NEEDS_CHAT:
         return
     try:
+        import resident_python
         sys.path.insert(0, str(REPO / "scripts" / "install"))
         import install_plan
         from importlib.metadata import PackageNotFoundError
+        path = (":".join(resident_python.service_path()) if mac else "") or _SYSTEM_PATH
         wanted = [r for r in install_plan.requirement_lines(req.read_text()) if not r[2]]
         # Without -I, which would hide ea-bot's user site. ea-bot can write
         # that site, so the answer has a limit in time and in size.
-        p = subprocess.Popen(["sudo", "-n", "-u", "ea-bot", "env", f"HOME={home}", f"PATH={_SYSTEM_PATH}",
+        p = subprocess.Popen(["sudo", "-n", "-u", "ea-bot", "env", f"HOME={home}", f"PATH={path}",
                               "python3", "-c", _HELD_PROBE, *(n for n, _, _ in wanted)],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              cwd="/")
@@ -3028,9 +3033,13 @@ def _check_resident_system_python(home: Path, req: Path) -> None:
         return
     fix = 'docs/SETUP.md, "Python packages in three places": step 2 makes its environment'
     if mac:
-        py = shutil.which("python3", path=_SYSTEM_PATH)
+        py = shutil.which("python3", path=path)
         ver = _python_version(py) if py else None
-        if ver and (3, 10) <= ver <= (3, 14):
+        filled = resident_python.bin_dir()
+        if filled and filled != path.split(":")[0]:
+            fix = ("sudo bash deploy/apply-host.sh (it writes the chat service again, with the Python that holds "
+                   f"the packages first: {filled}/python3)")
+        elif ver and (3, 10) <= ver <= (3, 14):
             fix = f'run: {py} -m pip install --break-system-packages -r {req} (docs/SETUP.md, "macOS notes")'
         else:
             shown = f"{py} is Python {ver[0]}.{ver[1]}" if ver else "the version of that python3 is not known"
