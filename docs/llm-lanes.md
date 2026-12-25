@@ -11,7 +11,8 @@
   a lane acts on it or when the user asks in a room or thread. The next
   step, built and switchable (section 2.10): no mail text reaches Claude at
   all; every read returns the remote model's record, and the ledger row
-  carries the thread's brief.
+  carries the thread's brief. Either way, a chat turn the user types reads
+  mail in full unless `chat_reads` is `off` (section 1).
 - **Related:** the shadow run, the tuning harness and the A/B test of the
   remote model are in `docs/remote-llm.md`.
 
@@ -86,11 +87,11 @@ A switch the file does not set reads its default; `mail` defaults to `shadow`. T
 | `merge_offer` | `on` `off` | unset: `on` | `on`: a new mail row that may be a new chain of an open row's matter (the same sender within a week, or the same project and a person both share) shows that row on Home with Same matter and Not the same (same_matter.py, section 2.19). It closes, merges and ranks nothing until you answer. Code alone, no model call. `off`: no offers. |
 | `work_record` | `off` `on` | `off` | `on`: every model call (its input, its answer and its settings), every turn in which a model used tools (its prompt, its instructions and the whole exchange), code's own choices, what code did with each answer and what you did next are kept on this machine, for good, in a store only you can read (section 2.20). Nothing you see changes. |
 | `item_context` | `off` `shadow` | `off` | `shadow`: the morning and afternoon briefings, and the web chat's conversation states, compare what they carry of your earlier word on each item with what the ledger says now; the conversation states also count where a conversation's state and its item's state disagree, and the conversations kept off the hosted model. Only the counts and scrambled ids stay, on this machine (docs/ARCHITECTURE.md, Item context). Nothing you see changes. |
-| `chat_reads` | `off` `full` | `off` | `full`: a chat turn you start reads any of your mail in full, mail kept on your machine too. `off` keeps the stricter rule: such a turn reads kept mail as the mail gate gives it. Only the item context module reads it so far (docs/ARCHITECTURE.md, Item context); the mail gate's own rule for chat reads does not change. |
+| `chat_reads` | `off` `full` | `full` on a new install, else `off` | `full`: a chat turn you start reads any of your mail in full, mail kept on your machine too. `off` keeps the stricter rule: such a turn reads kept mail as the mail gate gives it. `remote_llm.py init` writes `full` where no config file is yet; a file with no value for it, or one that does not read, counts as `off`. For a read of mail it has effect only while `mail` gates (`enforce`, `ghost`, `sealed`): with the gate off every run reads any mail in full. `off` alone does not protect a mailbox with regulated data (docs/remote-llm.md, "A mailbox with regulated data"). |
 | `handoff_reads` | `off` `full` | `off` | `full`: a file for the Claude app (the Claude button, or an ask for one) may hold any of your mail, mail kept on your machine too, and a letter's materials as text; its first line says so. `off` keeps each kept message at its keep level, as a lane on its own reads it, and the file's first lines name what it left out; an item you type to include goes in (docs/remote-llm.md, "Files for the Claude app"). The file leaves this machine for the Claude app. |
 | `people` | `off` `shadow` | `off` | `shadow`: once a day, the morning or afternoon briefing run reads every place a person's address is kept and works out which addresses belong to one person. It keeps only counts and scrambled ids on this machine (docs/ARCHITECTURE.md, People: the shadow). Nothing you see changes. |
 | `scheduling` | `off` `shadow` `enforce` | `shadow` | The remote scheduling agent runs beside Claude and only records. It stops after `shadow_until`. `enforce` makes it answer the scheduling channel and the proactive scheduler itself, with Claude as the fallback (section 2.11). |
-| `keep_from_frontier` (old name `keep_from_anthropic`, still read) | domains, addresses, `admissions` | `mil` and the domains the owner lists, plus the domains enabled plugins add; admissions on | Mail kept from every hosted model, Claude and Codex alike. How far is its keep level (local, facts, summary or full) from the user's rules (docs/remote-llm.md, "Keep from frontier models"). It never limits the remote model. |
+| `keep_from_frontier` (old name `keep_from_anthropic`, still read) | domains, addresses, `admissions` | `mil` and the domains the owner lists, plus the domains enabled plugins add; admissions on | Mail kept from every hosted model, Claude and Codex alike, except in a chat turn you type, unless `chat_reads` is `off`. How far is its keep level (local, facts, summary or full) from the user's rules (docs/remote-llm.md, "Keep from frontier models"). It never limits the remote model. |
 
 `shadow` changes nothing Claude sees or does, and it stops by itself at
 `shadow_until`. `enforce`, `sealed`, `ab` and `remote` take work from
@@ -176,9 +177,9 @@ stays the one exception. *Keep:* `mail`, `tagging` and `digests` read
 every message in an owner process, so while `keep_from_frontier` names a
 domain or an address, or its admissions rule is on, `hosted` there reads
 `auto` and a save is refused; the gate and the mediator's keep levels then
-keep that mail from every other task, on Claude and Codex alike. The
-floor keys on the model's class (`model_routing.is_hosted`), never on its
-name.
+keep that mail from every other task, on Claude and Codex alike, except a
+chat turn the owner types, unless `chat_reads` is `off`. The floor keys on
+the model's class (`model_routing.is_hosted`), never on its name.
 
 **The hosted model.** Whenever a task runs hosted, by its value or by
 `auto`, one switch says which hosted model, `claude` or `codex`: the
@@ -446,9 +447,10 @@ A search or a list loses those rows and says how many. Every lane, a room,
 a thread or the DM included and on any model, gets a message kept at any
 level as that level's view: the remote record in place of the text, or
 the facts alone; and no lane reads the files of a kept message, which is
-decided from the message and its thread in the mailbox. When the check
-itself fails for a cron lane, or for a read of files in any lane, the
-read is refused.
+decided from the message and its thread in the mailbox. The exception is
+a chat turn the user types, which reads both in full unless `chat_reads`
+is `off`. When the check itself fails for a cron lane, or for a read of
+files in any lane, the read is refused.
 
 **No hosted model works a kept item on its own.** A hosted model may take
 an item with no owner asking in that turn (a hand-off to the EA channel, a
@@ -1159,7 +1161,8 @@ time, within 75 seconds; past the budget it comes back as headers with
 messages are extracted the same way and marked `own: true`, so a thread
 reads as a conversation. Any failure while sealing refuses the read: raw
 text never passes by accident. The cron rules of `enforce` hold as
-before. `scan-attachments` and `download-attachment` are not sealed
+before. A chat turn the user types with `chat_reads` at `full` is not
+sealed. `scan-attachments` and `download-attachment` are not sealed
 (section "Not built" in `docs/remote-llm.md`); `scan-attachments` reads
 the PDFs as the resident, through `download-attachment`.
 
@@ -2436,16 +2439,16 @@ work it records: it is counted and its place noted in `failures.jsonl`.
 | Tagger, every 2 minutes | Every message to Claude Haiku: subject, sender, 320 characters | The remote model |
 | List digest, twice a day | Claude read each list digest | The remote model; the post goes to `mail-digest` |
 | Admissions digest, weekly | Claude read a week of applicant mail | The remote model; the post goes to `mail-digest` |
-| Kept mail | Every lane | By its keep level: `local` reaches no bulk lane and a room or thread gets the remote record; `summary` reaches every lane as the record; `facts` as sender, subject, dates and times. Its files reach no lane |
+| Kept mail | Every lane | By its keep level: `local` reaches no bulk lane and a room or thread gets the remote record; `summary` reaches every lane as the record; `facts` as sender, subject, dates and times. Its files reach no lane: each file read is decided from the message and its thread in the mailbox. A chat turn you type reads all of it in full unless `chat_reads` is `off` |
 | Email bodies | The `email-author` subagent (Claude) | The remote model. In the morning briefing, code writes the brief from the remote model's pick, and no Claude session takes part. In a Claude session you start, a hand-off, the scheduling channel or the Sunday audit, the session writes the brief |
 | A lane that acts on an item | Reads the thread | The briefings do not act through Claude. The Sunday audit and the scheduling channel still read a thread when they act on it |
-| Rooms, threads, the DM | Pull a thread on request | Unchanged with `enforce`; with `sealed`, the remote record of each message, never the text |
+| Rooms, threads, the DM | Pull a thread on request | Unchanged with `enforce`; with `sealed`, the remote record of each message, never the text, unless you typed the message and `chat_reads` is `full` |
 
 Not covered yet: Teams DMs in the briefing, ledger notes written before
-enforce, the plugins, attachments (`scan-attachments`,
-`download-attachment`), and the data plugin schedules read from outside
-the mailbox. The user's own sent mail is covered where a sealed read or a
-thread brief includes it.
+enforce, the plugins, attachments of mail that is not kept
+(`scan-attachments`, `download-attachment`; docs/remote-llm.md, "Not
+built"), and the data plugin schedules read from outside the mailbox. The user's own sent mail is covered where a sealed
+read or a thread brief includes it.
 
 ## 4. When something fails
 

@@ -3,6 +3,7 @@ path writes a chat block that ea_config.get_chat reads back, and no other platfo
 offered."""
 import builtins
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -677,3 +678,112 @@ def test_a_listed_gmail_account_is_not_added_again(monkeypatch, tmp_path):
     prof = _gmail_profile_install(monkeypatch, tmp_path, "pat@example.edu", "pat.example@gmail.com",
                                   listed=["PAT.example@gmail.com"])
     assert prof["gmail_accounts"] == ["PAT.example@gmail.com"]
+
+
+def test_an_account_added_after_the_root_step_is_written_as_the_resident(monkeypatch, tmp_path):
+    """After the root step the EA tree is the resident's, so the auth phase
+    of a mailbox connected then writes ~/.ea/.env and the config files
+    through resident_io, at the modes they have; before it, and on a tree
+    that is not the install's, it writes them itself."""
+    import owner_trust
+    import resident_io
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / "private"))
+    tree = tmp_path / ".ea"
+    cfg = tree / "config"
+    cfg.mkdir(parents=True)
+    monkeypatch.setattr(user_init, "record_identity", lambda *a, **k: True)
+    for name in ("EA_DIR", "CONFIG_DIR", "STATE_DIR", "AUTH_DIR"):
+        monkeypatch.setattr(user_init, name, getattr(user_init, name))
+    user_init.use_ea_dir(tree)
+    (cfg / "ea-config.json").write_text("{}")
+    (cfg / "ea-config.json").chmod(0o644)
+    (cfg / "user-profile.json").write_text("{}")
+    (cfg / "user-profile.json").chmod(0o640)
+    (tree / ".env").write_text("KEPT=1\n")
+    (tree / ".env").chmod(0o640)
+    asked = {}
+
+    def replace_text(path, text, mode):
+        asked[Path(path).name] = mode
+        Path(path).write_text(text)
+        return True
+
+    monkeypatch.setattr(resident_io, "replace_text", replace_text)
+    values = {"accounts": ["outlook:you@example.edu", "gmail:you@example.com"], "mail-source": "gmail",
+              "gmail-account": "you@example.com", "graph-auth-method": "device_code",
+              "graph-client-id": "made-up-id", "graph-tenant-id": ""}
+    ctx = {"profile": "reviewer"}
+    monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: tree)
+    monkeypatch.setattr(resident_io, "_owner_check", lambda: False)
+    user_init.write_auth(dict(values), ctx)
+    assert asked == {}, "before the root step"
+    monkeypatch.setattr(resident_io, "_owner_check", lambda: True)
+    monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: tmp_path / "other")
+    user_init.write_auth(dict(values), ctx)
+    assert asked == {}, "another tree"
+    monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: tree)
+    (tree / ".env").chmod(0o640)
+    (cfg / "user-profile.json").write_text("{}")
+    user_init.write_auth(dict(values), ctx)
+    assert asked[".env"] == 0o640 and asked["ea-config.json"] == 0o644
+    assert asked["user-profile.json"] == 0o640
+    env = (tree / ".env").read_text()
+    assert "KEPT=1" in env and "GRAPH_CLIENT_ID=made-up-id" in env
+    (cfg / "vip_senders.txt").write_text("a@example.org\n")
+    user_init.write_vip({"vip-addresses": ["b@example.org"]})
+    assert "vip_senders.txt" in asked and user_init.read_vips() == ["a@example.org", "b@example.org"]
+    monkeypatch.setattr(resident_io, "replace_text", lambda *a, **k: False)
+    with pytest.raises(SystemExit, match="was not written"):
+        user_init.save_config("ea-config.json", {})
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+@pytest.mark.parametrize("closed", ["tree", "files"])
+def test_settings_this_login_cannot_read_are_never_written_over(monkeypatch, tmp_path, closed):
+    """A login made before the root step cannot read the settings, while the
+    write as the resident would go through. Each writer stops, says to log
+    in again and asks for no write; a file that is not there is still made."""
+    import owner_trust
+    import resident_io
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / "private"))
+    home = tmp_path / "assistant"
+    tree = home / ".ea"
+    cfg = tree / "config"
+    cfg.mkdir(parents=True)
+    for name in ("EA_DIR", "CONFIG_DIR", "STATE_DIR", "AUTH_DIR"):
+        monkeypatch.setattr(user_init, name, getattr(user_init, name))
+    user_init.use_ea_dir(tree)
+    kept = {cfg / "ea-config.json": '{"profile": "assistant"}',
+            cfg / "scheduling-preferences.json": '{"ea_managed_calendar": {"calendar_id": "made-up"}}',
+            cfg / "user-profile.json": '{"name": "Test User"}',
+            cfg / "vip_senders.txt": "a@example.org\n", tree / ".env": "KEPT=1\n"}
+    for path, text in kept.items():
+        path.write_text(text)
+    asked = []
+    monkeypatch.setattr(resident_io, "replace_text",
+                        lambda path, text, mode: asked.append(Path(path).name) or True)
+    monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: tree)
+    monkeypatch.setattr(resident_io, "_owner_check", lambda: True)
+    shut = [home] if closed == "tree" else list(kept)
+    for path in shut:
+        path.chmod(0)
+    try:
+        for write in (lambda: user_init.load_existing("scheduling-preferences.json"),
+                      lambda: user_init.save_config("scheduling-preferences.json", {}),
+                      lambda: user_init.merge_env_file(tree / ".env", {"NEW": "1"}),
+                      lambda: user_init.write_vip({"vip-addresses": ["b@example.org"]}),
+                      lambda: user_init.write_chat_config({"frontend": "web"}),
+                      lambda: user_init.add_gmail_account_to_profile("you@example.com"),
+                      lambda: user_init.untouched("style")):
+            with pytest.raises(SystemExit, match="log in again"):
+                write()
+        if closed == "tree":
+            monkeypatch.setattr(sys, "argv", ["user_init.py", "--ea-dir", str(tree), "--phase", "auth"])
+            with pytest.raises(SystemExit, match="log in again"):
+                user_init.main()
+    finally:
+        for path in shut:
+            path.chmod(0o700)
+    assert asked == [] and {p: p.read_text() for p in kept} == kept
+    user_init.save_config("group-senders.json", {})
+    assert asked == ["group-senders.json"]

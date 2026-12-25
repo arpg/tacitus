@@ -100,6 +100,60 @@ def test_the_rule_in_one_table(owner, level):
     assert ic.reads("bogus", "hosted", "chat_item") == "local"
 
 
+def test_a_new_install_opens_his_typed_turn_and_no_other(priv, monkeypatch):
+    """The rule on what `init` writes where no file was: his typed turn
+    reads in full, a scheduled run, a plugin and a tap at the keep level.
+    What the mediator gives them is the next test. `handoff_reads` stays
+    off, and an item his typed words include in a file reads by chat_reads."""
+    monkeypatch.setattr(ic._ot, "is_owner_process", lambda: True)
+    (priv / rl.CONFIG_FILE).unlink(missing_ok=True)
+    assert ic._setting("chat_reads") == "off"
+    assert rl.init_config("https://llm.example.edu/v1", "m-1")["created"]
+    _registry(priv)
+    assert ic.reads("local", "hosted", "chat_item", turn=ic.run_turn(TYPED)) == "full"
+    for level in pr.LEVELS:
+        for run in LANES_ON_THEIR_OWN:
+            assert ic.reads(level, "hosted", "chat_item", turn=ic.run_turn(run)) == level, run
+    assert rl.config()["handoff_reads"] == "off"
+    monkeypatch.setattr(ic, "_staged", lambda: types.SimpleNamespace(typed=lambda _id: "include it"))
+    for value, view in (("full", "full"), ("off", "summary")):
+        rl.set_switch("chat_reads", value)
+        assert ic.reads("local", "hosted", "claude_file", turn=ic.typed_turn("m1")) == view
+
+
+def test_on_a_new_install_only_the_gate_makes_chat_reads_off_hold(priv, monkeypatch):
+    """What the mediator gives on the file `init` writes. The mail gate
+    starts off, so every run reads a kept message in full, with
+    `chat_reads` off too; the two commands the init note names together
+    hold its text back from every run."""
+    monkeypatch.setattr(ic._ot, "is_owner_process", lambda: True)
+    (priv / rl.CONFIG_FILE).unlink(missing_ok=True)
+    rl.init_config("https://llm.example.edu/v1", "m-1")
+    raw_cfg = json.loads((priv / rl.CONFIG_FILE).read_text())
+    raw_cfg[rl.KEEP_KEY]["domains"] = ["mil"]
+    owner_trust.write_owner_file(priv / rl.CONFIG_FILE, json.dumps(raw_cfg).encode(), mode=0o600)
+    _registry(priv)
+    raw = _raw(_msg(3, cc=["someone@navy.mil"]), "conv3")
+
+    def got(run):
+        return mp.release_filter("graph_actions", "get-message", [], run, raw)
+
+    for value in ("full", "off"):
+        rl.set_switch("chat_reads", value)
+        assert rl.mode("mail") == "off"
+        for run in (TYPED, *LANES_ON_THEIR_OWN):
+            assert got(run) == (raw, ""), (value, run)
+    rl.set_switch("mail", "enforce")
+    for run in (TYPED, *LANES_ON_THEIR_OWN):
+        assert "RAW TEXT" not in got(run)[0], run
+    for run in LANES_ON_THEIR_OWN[:2]:
+        assert got(run) == ("", mp.KEPT_REFUSAL)
+    rl.set_switch("chat_reads", "full")
+    assert "RAW TEXT" in got(TYPED)[0]
+    for run in LANES_ON_THEIR_OWN:
+        assert "RAW TEXT" not in got(run)[0], run
+
+
 def test_the_proof_is_the_registry_never_a_claim(owner, monkeypatch):
     assert ic.run_turn("") is None
     assert ic.run_turn(TYPED.upper()) is None
@@ -540,6 +594,12 @@ def test_the_doctor_says_which_rule_is_in_force(priv, monkeypatch, mail, reads, 
     monkeypatch.setattr(doc, "rec", lambda status, name, detail="", fix="": rows.append((status, name, detail)))
     doc.check_chat_reads()
     assert rows and rows[0][0] == "PASS" and want in rows[0][2]
+    # handoff_reads is off here: an item his typed ask names goes in by chat_reads
+    named = "when you type the ask goes in "
+    if mail == "off":
+        assert named not in rows[0][2]
+    else:
+        assert named + ("in full." if reads == "full" else "as its summary") in rows[0][2]
 
 
 # ── the other ledger verbs a resident runs ───────────────────────────

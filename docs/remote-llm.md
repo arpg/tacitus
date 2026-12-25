@@ -19,8 +19,9 @@ this file is design history.
 
 ### Without a remote model (the default)
 
-A fresh install has no `remote-llm.json`, so every switch reads `off`. A
-file with an endpoint and every switch at `off` gives the same result.
+An install with no remote model has no `remote-llm.json`, so every switch
+reads `off`. A file with an endpoint and every lane's switch at `off`
+gives the same result.
 Each lane then takes its Claude path:
 
 | Lane | With the remote model off |
@@ -59,8 +60,89 @@ python3 preprocessor/remote_llm.py init --endpoint https://<host>/v1 --model <na
 python3 preprocessor/remote_llm.py ping
 ```
 
-`init` turns on the email writer only. The mail, digest, briefing and
+On a new install (no `remote-llm.json` yet) `init` sets two things: the
+email writer, and `chat_reads` at `full`, and it says so. With `full`, a
+chat message you type lets the hosted model read any of your mail in
+full, mail you keep on this machine too. The mail gate starts at `off`,
+and while it is off every run reads any mail in full, a scheduled run and
+a button tap too, whatever `chat_reads` says. When a mailbox holds
+restricted or regulated data, read the next section before you connect it.
+
+`init` over a file that is there keeps the reading that file has: a file
+with no `chat_reads` stays at `off`. A file that is damaged or cannot be
+read is refused and left as it is. The mail, digest, briefing and
 scheduling switches are separate decisions (`docs/llm-lanes.md`).
+
+### A mailbox with regulated data
+
+Restricted or regulated data is student records under FERPA, health
+information, export-controlled or classified work, and anything your
+institution's data policy keeps off outside services. `chat_reads` at
+`off` does not protect it alone. Do not connect such a mailbox unless all
+of these are true:
+
+1. The mail gate is on:
+   `python3 preprocessor/remote_llm.py set mail enforce` (or the `mail`
+   task is `local` in the routing table).
+2. Chat reads are off:
+   `python3 preprocessor/remote_llm.py set chat_reads off`.
+3. Every sender of such data is on the keep list (`keep_from_frontier`,
+   below). With `mail` at `enforce`, mail the keep list and the privacy
+   rules do not keep reaches a hosted model in full.
+4. A Gmail mailbox is not connected to the Claude account the EA runs on
+   ("The hosted Gmail connector", below).
+
+Do the four steps before you connect the mailbox. On a new install, first
+do the root step (`sudo bash deploy/apply-host.sh`), then log out of the
+computer and log in again: `init` and `set` refuse until the root step has
+run, and its files open only to a login made after it. The `/setup` skill
+leaves such a mailbox out until then, and connects it after the four steps.
+
+When such a mailbox is already connected and the root step has not run,
+take its sign-in away before you run it. The root step starts the scheduled
+runs and the chat, and the four steps come after it. Delete that mailbox's
+files in `~/.ea/auth`, then connect it again after the four steps:
+
+- **Outlook:** `msal_token_cache.json`. With outlook-web-auth
+  (SETUP.md "Option C"), first run
+  `python3 scripts/ea-plugin.py disable outlook-web-auth`, since the plugin
+  signs in again by itself; then delete `manual_token.txt` too. To connect
+  the mailbox again, do not install the plugin a second time: run
+  `python3 scripts/ea-plugin.py enable outlook-web-auth`, then its `login`
+  (step 3 of Option C).
+- **Google:** `google_token_<account>_gmail.json` (mail),
+  `google_token_<account>.json` (calendar) and
+  `google_token_<account>_drive.json` (Drive), the ones that exist.
+  `you@example.com` is `you_at_example_com` in a file name.
+
+After the root step, do the four steps at once, or take the sign-in away in
+the same way and then run `sudo bash deploy/harden-permissions.sh` (on macOS
+`sudo launchctl kickstart -k system/org.ea-system.ea-mail-mediator`): the
+mail service can hold a sign-in in memory until it starts again. Check that
+the files are still gone.
+
+Your model starts with
+the mail of the last hour. To give it older Outlook mail as well, connect
+the mailbox and run
+`python3 preprocessor/mail_privacy.py backfill --days N`: the summary of
+a kept message comes from that read. The files do not wait for it.
+
+With all four true, a mail read that goes through the mail mediator gives
+a hosted model this:
+
+- **The text of a message kept on this machine:** in a chat turn you
+  type, the summary your own model wrote. Any other run gets one fixed
+  line, or a refusal.
+- **The files of a kept message:** none, in any run. For each file, the
+  mediator reads the message and its thread in the mailbox, sent mail and
+  drafts included, and one kept message keeps the files of its thread. A
+  check that fails refuses the file ("The files of an Outlook message" and
+  "Gmail reads", under "Enforce" below).
+
+"Not covered", at the end of "Enforce", lists what does not pass the
+mediator. If the summary may not leave this machine, or your policy allows
+no hosted model near such mail, do not connect the mailbox. The doctor's
+line "chat reads of kept mail" says whether the gate is on.
 
 ### The privacy trade-off of a hosted endpoint
 
@@ -180,7 +262,8 @@ shadow` (and moves `shadow_until` for the latter).
 - **`keep_from_frontier`** (read under its old name `keep_from_anthropic`
   too, with a doctor warning to rename it) names the mail that stays on
   your machine, away from every hosted model: Claude, Codex, or one added
-  later. A domain covers its subdomains (`mil` covers `army.mil`). Every
+  later (a chat turn you type reads it in full unless `chat_reads` is
+  `off`). A domain covers its subdomains (`mil` covers `army.mil`). Every
   participant (from, to, cc) is checked; with `admissions` on (the
   default), applicant mail counts too. How far each message is kept is
   its keep level, below ("Keep from frontier models").
@@ -305,7 +388,9 @@ docs/llm-lanes.md 2.3), and when it cannot read the records every item
 from mail reads `local`.
 
 The table is the rule with `chat_reads` at `off`; the next section says
-what a chat turn reads when it is `full`.
+what a chat turn reads when it is `full`. The Files column does not wait
+for the local model: each file read is decided from the message and its
+thread ("The files of an Outlook message" and "Gmail reads", below).
 
 ### Chat reads (`chat_reads`, `item_context.reads`)
 
@@ -319,7 +404,7 @@ chat turn, a Home note and a hand-off, and the resident's `ledger.py get`,
 | The turn | `chat_reads` | Mail kept at a level reads at |
 |---|---|---|
 | A chat turn the owner started (he typed the message, or a Home note) | `full` | full: the real text, keep-list mail and its files too |
-| A chat turn the owner started | `off` (the default) | its level, with `local` read as the record (the table above) |
+| A chat turn the owner started | `off` | its level, with `local` read as the record (the table above) |
 | A lane on its own: a scheduled run, a plugin, the briefing, the reconcile, a button's turn (Draft, Done, the reply queue), a turn the bot re-runs after a restart, any run id the bot did not register | either | its level: `local` is one fixed line with the date (a cron or plugin run: refused); a kept ledger row prints its dates and that line |
 
 The same rule holds where rows and mail reach a lane on its own in bulk:
@@ -347,17 +432,35 @@ in place of a seal or a keep view carries a `_note` that says it is the
 full text; a fixed line carries one that says why.
 
 `chat_reads` lives in the owner-private `remote-llm.json`
-(`remote_llm.py set chat_reads full`); the doctor says which rule is in
-force. Set it to `full` only when every mailbox the EA reads may go to a
-hosted model whenever you ask in chat: do not use it when a mailbox holds
-restricted or regulated data (student records under FERPA, health
-information, export-controlled or classified work, anything your
-institution's data policy keeps off outside services). Lanes that run on
+(`remote_llm.py set chat_reads full` or `off`); the doctor says which
+rule is in force. `init` writes `full` on a new install, where no file
+is yet. A missing file, a file with no `chat_reads`, a damaged file and
+one that cannot be read all count as `off`, and no update adds the key.
+`full` is right only when every mailbox the EA reads may go to a hosted
+model whenever you ask in chat. For a read of mail, the table holds while
+the mail gate is on (`mail` at `enforce`, `ghost` or `sealed`, or the
+`mail` task `local`). With the gate off, as `init` leaves it, the mediator
+gives every run any mail in full with either setting. "A mailbox with
+regulated data", above, lists what to set. The hosted Gmail connector does
+not follow this setting ("The hosted Gmail connector", below). Lanes that run on
 their own read the same with either setting. The work record notes, per
 turn, whether the proof was there and the setting (`reads` on a `turn`
 record), and per mediated read of kept mail its level and what the turn
 got (a `mail_read` decision with the run id), so an export keeps what a
 hosted model read apart from what only the local model saw.
+
+### The hosted Gmail connector
+
+A chat turn and a cron agent are granted the connector's
+`search_threads` and `get_thread`, by choice; the grants are in
+`run-agent.sh` and `preprocessor/chatbot/turn_prompt.py`. These reads go
+from the hosted model to Gmail and do not pass the mail mediator, so no
+keep level applies to them. For kept Gmail mail that means a hosted
+model, in a turn you start or in a scheduled run, can read the message in
+full through the connector, with `chat_reads` at `off` too. The keep
+levels hold for every Gmail read the mediator runs. When a Gmail mailbox
+holds mail that must not reach a hosted model, do not connect it to the
+Claude account the EA runs on (claude.ai, Settings, Connectors).
 
 ### Files for the Claude app (`handoff_reads`)
 
@@ -375,7 +478,9 @@ the ask was a tap or typed words:
 With `off`, a kept item the owner's own typed words in the ask name (its
 sender's name, address or domain) and ask to include ("include", "put",
 "add") goes in: code appends it, read at the level his `chat_reads` gives a
-turn he started, and the first lines say so. A tap names nothing. The bot
+turn he started, and the first lines say so. A new install has
+`chat_reads` at `full`, so there such an item goes into the file in full;
+with `off` a `local` item goes in as its summary. A tap names nothing. The bot
 attaches a `.claude.md` file only from such a turn, as code's copy with
 that header (`handoff_file.py`); any other turn's stays a path, and a file
 the resident stages for upload goes as plain Markdown. The work record
@@ -873,8 +978,9 @@ thread when a lane acts on it or the user asks in a room or thread.
   results lose those rows (`mail_privacy.release_precheck` /
   `release_filter`). Every lane, a cron lane or a bot run (a room, a
   thread, the DM, on Claude or Codex), gets a kept message as its level's
-  view and is refused the files of a kept message. An error while
-  checking a cron lane's read refuses it.
+  view and is refused the files of a kept message; a turn the owner typed
+  reads both in full unless `chat_reads` is `off`. An error while checking
+  a cron lane's read refuses it.
 - **The files of an Outlook message.** Before a file is handed over
   (`download-attachment`, `scan-attachments`, `read-attachment`,
   `describe-attachment`, and the letter lane's own fetch), the mediator
@@ -985,7 +1091,8 @@ thread when a lane acts on it or the user asks in a room or thread.
   the mediator reads the message and its thread first to decide. A row
   at `full` comes back as the Gmail verb printed it, in every mode. This
   is the rule for every Gmail read the mail mediator runs. It is not the
-  rule for the hosted Gmail connector (Not built, below).
+  rule for the hosted Gmail connector ("The hosted Gmail connector",
+  above).
 - **The tagger** (`mail_tagger.py`) calls the remote model instead of
   Claude Haiku. Under `off` or `shadow`, with a local model set up, the
   hosted tagger still never gets kept mail: those messages go to the
@@ -1031,7 +1138,8 @@ the mediator as well as the bot.
 Two values added after enforce, both documented in `docs/llm-lanes.md`:
 
 - `mail = sealed`: every lane's mail read, rooms and threads included,
-  returns the remote model's record in place of the text
+  returns the remote model's record in place of the text, except in a
+  turn the owner typed with `chat_reads` at `full`
   (`mail_privacy.seal_output`, applied by the mediator's `release_filter`).
   A message it has not read is extracted inside the mediator within a
   budget. The thread brief (`mail_privacy.thread_brief`, written onto the
@@ -1056,12 +1164,8 @@ the sealed inputs for a true A/B.
 The calendar shim live, pseudonymization, Teams DMs through the gate,
 the local model's stored records for Gmail mail (so `sealed` seals no
 ordinary Gmail mail, and a Gmail thread has no thread brief),
-the keep rules on the hosted Gmail connector (a chat turn and a cron
-agent are granted its `search_threads` and `get_thread`, which do not
-pass the mail mediator, so a hosted lane reads a kept Gmail message in
-full through them; the grants are in `run-agent.sh` and
-`preprocessor/chatbot/turn_prompt.py`),
-attachments (`scan-attachments` and `download-attachment` still
-return the text and files of normal mail in every mode), and the live agent for scheduling
-turns inside the EA channel, the DM and the project rooms, which stay on
-Claude because those sessions hold the rest of the conversation.
+the seal on files (`scan-attachments` and `download-attachment` return the
+text and files of normal mail in every mode, `sealed` too), and the live
+agent for scheduling turns inside the EA channel, the DM and the project
+rooms, which stay on Claude because those sessions hold the rest of the
+conversation.
