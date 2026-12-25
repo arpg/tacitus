@@ -271,35 +271,72 @@ def pytest_sessionstart(session):
     _tmp_retention.prune()
 
 
-# The modules that read the role vocabulary once, on import. One pytest
-# process imports every test file before it runs a test, so the first file
-# to import them would fix the words every later file sees. Each test file
-# gets them fresh, from a fresh EA tree, as it is collected: a file that
-# wants the academic words says so (tests/academic_vocabulary.py) before its
-# imports and gets them whatever file came before.
-VOCABULARY_READERS = ("role_vocabulary", "mail_tagger", "mail_privacy", "mail_tuning",
-                      "project_store", "preprocess", "plugin_manifest",
-                      "closure_scrubber")
+# One pytest process imports every test file before it runs a test, and the
+# files share sys.modules. A module of this repository that reads its words,
+# paths or settings once, on import, would then keep what the first file
+# gave it, and a stand-in one file leaves under a module's name would answer
+# for that module in the next. So each test file has its own copies of the
+# repository's modules, as it has in a process of its own (the wall runs
+# each file so): it is collected with none loaded, and the ones it imported
+# are put back while its tests run. The modules this file loads itself are
+# shared by all (_SHARED).
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_NOT_OURS = tuple(os.path.join(_REPO, n) + os.sep for n in (".venv", "venv", "node_modules"))
+_OUR_FOLDERS = ("", "preprocessor", "tests", "scripts", "botcore")
+
+
+def _names_ours() -> frozenset:
+    """The names a module of the repository is imported by at its top level."""
+    names = {"botcore", "preprocessor"}
+    for folder in _OUR_FOLDERS:
+        path = os.path.join(_REPO, folder)
+        names |= {n[:-3] for n in os.listdir(path) if n.endswith(".py")}
+    return frozenset(names - {"conftest", "__init__"})
+
+
+def _is_ours(name: str, mod) -> bool:
+    if name.partition(".")[0] in _OURS:
+        return True  # by its name: a stand-in has no file
+    path = getattr(mod, "__file__", None) or ""
+    return path.startswith(_REPO + os.sep) and not path.startswith(_NOT_OURS) and not name.endswith("conftest")
+
+
+def _our_modules() -> dict:
+    return {n: m for n, m in list(_sys.modules.items())
+            if n not in _SHARED and _is_ours(n, m)}
+
+
+def _swap_our_modules(to: dict) -> None:
+    """`to` in place of the modules loaded now, also as the attributes of a
+    package all files share: `from preprocessor import x` reads those first."""
+    for name in _our_modules():
+        del _sys.modules[name]
+        package, _, child = name.rpartition(".")
+        if package in _SHARED:
+            vars(_sys.modules[package]).pop(child, None)
+    _sys.modules.update(to)
+    for name, mod in to.items():
+        package, _, child = name.rpartition(".")
+        if package in _SHARED:
+            setattr(_sys.modules[package], child, mod)
 
 
 def pytest_collectstart(collector):
     if not isinstance(collector, pytest.Module):
         return
-    for name in VOCABULARY_READERS:
-        _sys.modules.pop(name, None)
+    _swap_our_modules({})
     os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-file-")
     os.makedirs(os.path.join(os.environ["EA_DIR"], "config"), exist_ok=True)
     _retention.mark_in_use(os.environ["EA_DIR"])
 
 
-_READERS_BY_FILE: dict[str, dict] = {}
+_MODULES_BY_FILE: dict[str, dict] = {}
 
 
 def pytest_collectreport(report):
     if report.nodeid.endswith(".py"):
         _EA_DIR_BY_FILE[report.nodeid] = os.environ.get("EA_DIR")
-        _READERS_BY_FILE[report.nodeid] = {n: _sys.modules[n] for n in VOCABULARY_READERS
-                                           if n in _sys.modules}
+        _MODULES_BY_FILE[report.nodeid] = _our_modules()
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -308,17 +345,10 @@ def _file_ea_dir(request):
     before = os.environ.get("EA_DIR")
     if want is not None:
         os.environ["EA_DIR"] = want
-    # The readers this file imported are the ones a lazy `import` inside the
-    # code under test finds while its tests run.
-    mine = _READERS_BY_FILE.get(request.node.nodeid) or {}
-    kept = {n: _sys.modules.get(n) for n in VOCABULARY_READERS}
-    _sys.modules.update(mine)
+    # A lazy `import` inside the code under test finds the file's own modules.
+    _swap_our_modules(_MODULES_BY_FILE.get(request.node.nodeid, {}))
     yield
-    for n, m in kept.items():
-        if m is None:
-            _sys.modules.pop(n, None)
-        else:
-            _sys.modules[n] = m
+    _swap_our_modules({})
     if before is None:
         os.environ.pop("EA_DIR", None)
     else:
@@ -533,3 +563,7 @@ def _run_id_stays_with_its_test():
         os.environ.pop("EA_RUN_ID", None)
     else:
         os.environ["EA_RUN_ID"] = before
+
+
+_OURS = _names_ours()
+_SHARED = frozenset(n for n, m in list(_sys.modules.items()) if _is_ours(n, m))

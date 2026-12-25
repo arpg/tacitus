@@ -1,9 +1,10 @@
-"""The role vocabulary a test file sees does not depend on the files collected
-before it: two files, one that names the academic words and one that names
-none, give the same result in either order in one pytest process
-(tests/conftest.py, VOCABULARY_READERS)."""
+"""What a test file sees does not depend on the files collected before it:
+each has its own copies of the repository's modules (tests/conftest.py,
+_file_ea_dir), so two files give the same result in either order in one
+pytest process, whatever words, paths or stand-ins one of them leaves."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +16,9 @@ REPO = Path(__file__).resolve().parents[1]
 PAIRS = [
     ("tests/test_mail_tagger.py", "tests/test_mail_privacy.py"),
     ("tests/test_profile_line.py", "tests/test_mail_tuning.py"),
+    ("tests/test_draft_gate.py", "tests/test_remote_briefing.py"),
+    ("tests/test_snooze_wake.py", "tests/test_teams_graph.py"),
+    ("tests/test_remote_llm.py", "tests/test_remote_llm_reload.py"),
 ]
 
 
@@ -27,12 +31,32 @@ def test_two_files_pass_in_either_order(a, b, flip):
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-500:]
 
 
-def test_every_import_time_reader_is_listed():
-    import re
-    import conftest
-    pre = REPO / "preprocessor"
-    reading = set()
-    for f in pre.glob("*.py"):
-        if re.search(r"^[A-Za-z_]\w* *= *_vocab\.(load|domains|topics)\(", f.read_text(), re.M):
-            reading.add(f.stem)
-    assert reading <= set(conftest.VOCABULARY_READERS), reading - set(conftest.VOCABULARY_READERS)
+FIRST = """import sys, types
+import closure, retry_policy
+from preprocessor import closure as packaged
+closure.LEFT = packaged.LEFT = "by the first file"
+def test_first():
+    assert closure.LEFT
+    sys.modules["retry_policy"] = types.SimpleNamespace()
+    sys.modules["preprocessor.retry_policy"] = types.SimpleNamespace()
+"""
+SECOND = """import closure, retry_policy
+from preprocessor import closure as of_package
+def test_second():
+    import retry_policy as now
+    assert not hasattr(closure, "LEFT") and not hasattr(of_package, "LEFT")
+    assert now is retry_policy and hasattr(now, "CircuitBreaker")
+    from preprocessor import retry_policy as packaged
+    assert hasattr(packaged, "CircuitBreaker")
+"""
+
+
+def test_a_file_never_meets_what_another_left_on_a_module(tmp_path):
+    """Two made-up files: what the first sets on a module as it is imported,
+    and the stand-ins it leaves in sys.modules, are gone in the second."""
+    (tmp_path / "test_a_first.py").write_text(FIRST)
+    (tmp_path / "test_b_second.py").write_text(SECOND)
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest",
+                        f"--rootdir={tmp_path}", str(tmp_path)], cwd=tmp_path, capture_output=True, text=True,
+                       timeout=600, env={**os.environ, "PYTHONPATH": f"{REPO / 'tests'}:{REPO / 'preprocessor'}"})
+    assert r.returncode == 0 and "2 passed" in r.stdout, r.stdout[-2000:] + r.stderr[-500:]
