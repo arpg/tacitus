@@ -286,7 +286,17 @@ def check_ea_bot_codex():
         else:
             fail(name, "ea-bot's Codex does not start", ENABLE_CODEX)
         return
-    ok(name, version)
+    import update_status
+    st = update_status.load_status(_private_dir())
+    kept = st.get("codex") if isinstance(st.get("codex"), dict) else {}
+    own = cl.program_version(cl.OWNER)
+    if kept.get("why"):
+        warn(name, f"{version}; {kept['why']}", ENABLE_CODEX)
+    elif cl.newer(own, version) and (st.get("mode") != "layout" or st.get("channel") == "off"):
+        warn(name, f"{version}, and your own account has {own}. Updates are off here, so nothing brings it",
+             ENABLE_CODEX)
+    else:
+        ok(name, version)
     name = "ea-bot: Codex login"
     found = cl.state(cl.ASSISTANT)
     if found == cl.SIGNED_IN:

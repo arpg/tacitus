@@ -29,7 +29,7 @@ def look(monkeypatch, tmp_path):
     spec.loader.exec_module(doctor)
     monkeypatch.setattr(sys, "platform", "linux")
 
-    def run(up, *, claude=True, codex=None, sorts=False, starts=True, owner_has=True, probe=None):
+    def run(up, *, claude=True, codex=None, sorts=False, starts=True, owner_has=True, probe=None, versions=None):
         states = {cl.ASSISTANT: cl.SIGNED_IN, cl.OWNER: cl.SIGNED_IN, **(codex or {})}
 
         def as_bot(*cmd):
@@ -38,7 +38,8 @@ def look(monkeypatch, tmp_path):
         monkeypatch.setattr(doctor, "_as_ea_bot", as_bot)
         monkeypatch.setattr(model_routing, "set_up", lambda home=None: list(up))
         monkeypatch.setattr(model_routing, "set_up_marks", lambda: {"claude": "claude" in up, "codex": "codex" in up})
-        monkeypatch.setattr(cl, "program_version", lambda account: "codex-cli 1.2.3" if starts else "")
+        monkeypatch.setattr(cl, "program_version", lambda account: (
+            (versions or {}).get(account, "codex-cli 1.2.3") if starts else ""))
         monkeypatch.setattr(cl, "state", lambda account: states[account])
         monkeypatch.setattr(cl, "owner_used", lambda: sorts)
         real = cl.command
@@ -104,6 +105,24 @@ def test_the_owners_own_login_counts_only_where_it_sorts_the_mail(look):
     row = look(["claude", "codex"], codex=lost, sorts=True)["your Codex login"]
     assert row["status"] == "WARN" and "Claude sorts your mail" in row["detail"]
     assert "Claude" not in " ".join(map(str, look(["codex"], codex=lost, sorts=True).values()))
+
+
+def test_a_codex_that_is_not_kept_current_gets_the_one_command(look, monkeypatch):
+    import update_status
+    said = {"mode": "layout", "channel": "stable"}
+    monkeypatch.setattr(update_status, "load_status", lambda private: said)
+    assert not _bad(look(["codex"]))
+    said["codex"] = {"version": "1.2.3", "why": "Codex 1.3.0 was not put in: made up"}
+    row = look(["codex"])["ea-bot: Codex program"]
+    assert row["status"] == "WARN" and "made up" in row["detail"] and row["fix"].endswith("deploy/enable-codex.sh")
+    del said["codex"]
+    newer = {cl.ASSISTANT: "codex-cli 1.2.3", cl.OWNER: "codex-cli 1.10.0"}
+    assert not _bad(look(["codex"], versions=newer)), "the next update run brings it"
+    for off in ({"channel": "off"}, {"mode": "checkout"}):
+        monkeypatch.setattr(update_status, "load_status", lambda private: {**said, **off})
+        row = look(["codex"], versions=newer)["ea-bot: Codex program"]
+        assert row["status"] == "WARN" and "1.10.0" in row["detail"] and row["fix"].endswith("deploy/enable-codex.sh")
+        assert not _bad(look(["codex"]))
 
 
 def test_a_codex_that_does_not_start_or_is_not_there_is_named(look):

@@ -478,7 +478,7 @@ no mail or calendar token, no remote model, no resident user.
   `--baseline <run id>` refuses a run from the other harness. What the
   Codex run differs in (instructions embedded, the sandbox in place of a
   tool allow list, its own login and quota) is in `docs/codex-harness.md`;
-  `ea-doctor.py --probe-codex` checks the binary answers.
+  `ea-doctor.py --probe-codex` checks that it is signed in and answers.
 - *The login.* On a machine with no browser, ea-bot signs in with a
   long-lived subscription token:
 

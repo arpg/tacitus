@@ -21,6 +21,7 @@ effort and the provider still come from that config.toml.
 
     codex_cli.py probe            exit 0 when codex answers a trivial prompt
     codex_cli.py version          the installed version, or exit 1
+    codex_cli.py accepts          exit 0 when codex knows the options of a turn; no model call
 
 `run()` returns the same shape provider._invoke_claude returns, so an
 eval or a release case reads either harness's result the same way.
@@ -602,8 +603,32 @@ def probe(timeout: int = PROBE_TIMEOUT_S) -> tuple[bool, str]:
     return True, version() or "codex"
 
 
+def accepts(codex_bin: str = "") -> tuple[bool, str]:
+    """(ok, detail): this Codex knows every option of a turn's command line,
+    a new one's and a resumed one's. `--help` stands where the prompt goes,
+    so Codex reads the line, answers and ends: no model and no sign-in."""
+    b = codex_bin or binary()
+    if not b:
+        return False, f"codex not found ({CODEX_BIN})"
+    for resume in ("", "check"):
+        line = build(cwd=Path.cwd(), sandbox="workspace-write", tmp_dir=Path.cwd(), codex_bin=b, resume=resume,
+                     last_message_file="last-message")
+        try:
+            r = subprocess.run(line[:-1] + ["--help"], capture_output=True, text=True, errors="replace",
+                               timeout=30, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, str(e)[:200]
+        if r.returncode:
+            return False, (r.stderr.strip().splitlines() or [f"exit {r.returncode}"])[0][:200]
+    return True, "it knows the options of a turn"
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["accepts"]:
+        ok, detail = accepts()
+        print(json.dumps({"ok": ok, "detail": detail}))
+        return 0 if ok else 1
     if argv[:1] == ["probe"]:
         ok, detail = probe()
         print(json.dumps({"ok": ok, "detail": detail}))

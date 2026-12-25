@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -167,6 +168,14 @@ def program_version(account: str) -> str:
     cmd, env = command(account)
     r = _run(cmd + ["--version"], env) if cmd else None
     return " ".join(r.stdout.split())[:60] if r is not None and r.returncode == 0 else ""
+
+
+def newer(a: str, b: str) -> bool:
+    """Of two answers to `codex --version`, `a` is the later release."""
+    def key(said: str) -> list[int]:
+        m = re.search(r"(\d+)\.(\d+)\.(\d+)", said)
+        return [int(n) for n in m.groups()] if m else []
+    return bool(key(a) and key(b)) and key(a) > key(b)
 
 
 def says_signed_in(account: str) -> bool | None:

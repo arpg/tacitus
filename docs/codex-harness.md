@@ -81,7 +81,9 @@ that come with Codex are one entry, so an update of Codex is one line.
 ```
 python3 preprocessor/codex_cli.py probe        # exit 0 when codex answers a trivial prompt
 python3 preprocessor/codex_cli.py version
-python3 scripts/ea-doctor.py --probe-codex     # the same, as a doctor line
+python3 preprocessor/codex_cli.py accepts      # exit 0 when this codex knows a turn's options; no model call
+python3 preprocessor/codex_login.py status     # each account's Codex sign-in
+python3 scripts/ea-doctor.py --probe-codex     # one short call on each account's Codex, as doctor lines
 python3 tests/evals/run_evals.py --mode full --harness codex --fixture regression-009
 python3 tests/release/run_release.py --lane briefing --harness codex --tag codex-check
 ```
@@ -101,7 +103,7 @@ write a folder above its own.
 
 `preprocessor/codex_harness.py` runs Codex beside the production Claude
 lanes for a window of days, with nothing posted and nothing written, and
-grades it against Claude. Claude stays the workhorse throughout.
+grades it against Claude.
 
 - **Open a window:** `python3 preprocessor/codex_harness.py start --days 7
   [--kinds briefing,chat] [--share 0.5]`. It writes `ghost.codex` in the
@@ -169,7 +171,19 @@ grades it against Claude. Claude stays the workhorse throughout.
   with `codex-path/` beside `bin/`): only from there does Codex put its own
   `rg` on a command's PATH. The step also makes the folder of a turn's
   last message (`~ea-bot/.local/state/ea-lanes`); Codex starts no turn
-  when that folder is missing. Run it again to update Codex.
+  when that folder is missing. The updater keeps the copy as new as your
+  own Codex (docs/updates.md, "Codex"). The step can also be run again by
+  hand; it keeps the model and the effort in ea-bot's config.toml, unless
+  `EA_CODEX_MODEL` names another model.
+- **Sign-ins.** Each account has its own: ea-bot's runs the chat and the
+  scheduled work, and yours sorts the mail where Codex has that task.
+  `codex login status` reads a file, so a sign-in that was ended elsewhere
+  still reads as good. Each run in an owner process therefore records a
+  refusal (`preprocessor/codex_login.py`, `codex-runs.json` in the owner's
+  logs), and a run that answers clears it. The doctor (`ea-bot: Codex
+  login`, `your Codex login`) and the sentinel read both, and name the
+  account and the command. A spent limit or an outage is not a sign-out
+  (`preprocessor/hosted_failure.py`).
 
 ## Production
 
@@ -438,8 +452,9 @@ The check also decides about the Codex in your own account, which sorts
 your mail when Codex is the pick for that. The step removes
 `~/.ea-private/codex-checked` before the check, and writes it after a pass:
 the path and the SHA-256 of the Codex it checked. Mail sorting starts that
-Codex and no other. After Codex is updated, the record is no longer true:
-run the step again. While there is no record that is true, after a refusal or a stopped
+Codex and no other. After you update Codex, the record is not true until the
+updater has checked the new one (docs/updates.md, "Codex"), or you run the
+step again. While there is no record that is true, after a refusal or a stopped
 check, Claude sorts the mail. A run with `EA_CODEX_SRC` set to a Codex that
 is not the one your account starts gives no record, and the step says so.
 Scheduled work can start another Codex than your terminal does (Homebrew's
@@ -505,7 +520,7 @@ run that executes a tool anyway counts as no answer.
 - As the owner for the tagger, whose prompt carries the mail text: that
   text stays in the owner's processes, as it does for the tagger's Claude
   run. The owner's binary is `EA_CODEX_BIN`, `codex` on PATH, or the
-  newest under `~/.nvm` (cron's PATH has none), with its own folder put
+  one in `~/.local/bin` or under `~/.nvm` (cron's PATH has neither), with its own folder put
   on PATH for `node`. On a Mac the call starts only the Codex that passed
   the setup step's last check (`~/.ea-private/codex-checked`, "On a Mac"
   above). Without that record, with another Codex first on PATH, or after

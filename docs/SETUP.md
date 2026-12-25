@@ -2282,6 +2282,7 @@ on a fresh runner with no accounts (`docs/install-testing.md`).
 |---|---|
 | `repo:`, `python`, `template: config/<name>` | the checkout; [Prerequisites](#prerequisites) |
 | `ea-bot user`, `owner in group ea`, `ea-bot: ea-system`, `ea-bot: .local/bin/claude`, `ea-bot: Claude login`, `resident trust` | [The service account](#the-service-account) |
+| `ea-bot: Codex program`, `ea-bot: Codex login`, `your Codex login`, `codex: *` | [Claude or Codex](#claude-or-codex); [codex-harness.md](codex-harness.md) (only where Codex is set up) |
 | `dir: ~/.ea/<name>`, `private dir`, `private store:`, `webhooks:` | the service account and [Hardening](#hardening) |
 | `profile`, `profile name`, `reports` | [Choose a mode](#choose-a-mode) |
 | `config: <name>`, `validate_config.py` | [Config files](#config-files) |
@@ -2354,6 +2355,12 @@ builder) is the normal state of a new install.
   reads as logged in to `claude auth status` and fails every turn with a
   401: the bot's reply and the sentinel name it from the first such turn. Your own Claude Code's
   login is separate: `claude`, then `/login`.
+- **The Codex sign-in has ended** (the doctor's `ea-bot: Codex login` or
+  `your Codex login`, the sentinel's `ea_bot_codex_login` or
+  `owner_codex_login`, or the status light's "Codex sign-in needs you"):
+  run the command that the doctor prints, in a terminal. It shows a link
+  and a code to type there. ea-bot and your own account sign in
+  separately; the row names the one that is signed out.
 - **Microsoft says "Need admin approval"** (`AADSTS65001`: no consent
   for the app; `AADSTS90094`: the permissions need an administrator):
   your tenant lets only its administrators grant the EA's Graph
