@@ -128,7 +128,7 @@ def test_with_one_model_set_up_the_view_names_it():
     assert s["line"] == "Claude does the work. Codex and Antigravity are not set up on this computer."
     assert [c["ready"] for c in s["choices"]] == [True, False, False]
     s = view({**plain, "hosted_default": "codex"}, ready=only)
-    assert s["line"] == "Codex is picked, but it is not set up on this computer. Use Claude until it is."
+    assert s["line"] == "Codex is picked, but it is not set up on this computer. Claude does the work until it is."
     only_codex = {**only, "claude": False, "codex": True}
     s = view({**plain, "hosted_default": "codex"}, ready=only_codex)
     assert s["line"] == "Codex does the work. Claude and Antigravity are not set up on this computer."

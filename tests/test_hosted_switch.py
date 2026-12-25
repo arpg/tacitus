@@ -262,7 +262,8 @@ def test_the_restricted_tasks_stay_on_claude_whatever_the_switch(owner):
             assert rows[task]["hosted_allowed"] == ["claude"]
         line = next(ln for ln in mr.lines(mr.payload(cfg=remote(), routing=routing, tiers={"lanes": {}}))
                     if "(`mail`)" in ln)
-        assert "hosted on Claude (fixed: it has no hosted model of its own to pick)" in line
+        assert "hosted on the model that runs the turn, now" in line and "Claude" not in line
+        assert all(rows[t]["hosted_name"] == mr.TURN_MODEL for t in FIXED)
         verbose = {r["task"]: r for r in mr.rows(cfg=remote(), routing=routing, tiers={"lanes": {}},
                                                  verbose=True)}
         assert "mail gate off" in verbose["mail"]["hosted_why"]
