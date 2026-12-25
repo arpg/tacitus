@@ -14,6 +14,11 @@ Network is off inside the sandbox (codex_confined.py shows that it holds
 on this computer); the hosted `web_search` tool (`search=True`)
 runs on the provider's side and needs none.
 
+Every command line, a first run and a resumed one, states its own limits
+(limit_flags), over what the account's ~/.codex/config.toml, its rules or
+a `.codex` folder in the working folder says. The model, the reasoning
+effort and the provider still come from that config.toml.
+
     codex_cli.py probe            exit 0 when codex answers a trivial prompt
     codex_cli.py version          the installed version, or exit 1
 
@@ -24,6 +29,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -35,6 +41,15 @@ from pathlib import Path
 CODEX_BIN = os.environ.get("EA_CODEX_BIN", "codex")
 PROBE_TIMEOUT_S = 120
 SANDBOXES = ("read-only", "workspace-write")
+# Features off in every run: the account's apps, its plugins and its hooks.
+# EA work goes through the EA's own scripts.
+RUN_OFF = ("apps", "plugins", "hooks")
+# What Codex says at start-up, before any turn, about a feature name that
+# its version does not have.
+UNKNOWN_FEATURE_RE = re.compile(r"^Error: Unknown feature flag: ([\w.-]+)\s*$", re.M)
+# The names a program on this computer stopped at (run), by whether it runs
+# as the resident and its name: its next run leaves them out at once.
+_unknown_features: dict[tuple, set[str]] = {}
 # The variables a command reads its temp dir from (temp_flags).
 TEMP_VARS = ("TMPDIR", "TMP", "TEMP")
 # The folder in this user's home a probe starts in (probe_root).
@@ -98,14 +113,89 @@ def shell_flags() -> list[str]:
     return ["-c", "allow_login_shell=false"] if sys.platform == "darwin" else []
 
 
+def _toml(value) -> str:
+    """A string as a TOML basic string, for a `-c` value or a quoted key."""
+    return json.dumps(str(value), ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def limit_flags(*, cwd, sandbox: str, roots=(), search: bool = False, servers=()) -> list[str]:
+    """The limits a run states for itself, over what any config file says:
+
+    - its commands have no network, and a workspace-write run writes only
+      in `roots` and the working root;
+    - no command leaves the sandbox: there is nobody to ask, and the
+      account's rules files are left out (`--ignore-rules`);
+    - the hosted web search is off, or live when the caller asks for it;
+    - Codex starts no program when a turn ends (`notify`), and none of
+      `servers`, the MCP servers the account's config names;
+    - the working folder is not a trusted project, so a `.codex` folder in
+      it configures nothing and an AGENTS.md there is not read (a prompt
+      carries its own instructions)."""
+    flags = ["-c", "sandbox_workspace_write.network_access=false"]
+    if sandbox == "workspace-write":
+        flags += ["-c", f"sandbox_workspace_write.writable_roots=[{', '.join(_toml(d) for d in roots)}]"]
+    flags += ["-c", 'approval_policy="never"', "--ignore-rules",
+              "-c", f'web_search="{"live" if search else "disabled"}"',
+              "-c", "notify=[]"]
+    if servers:
+        off = ", ".join(f"{_toml(name)}={{enabled=false}}" for name in servers)
+        flags += ["-c", f"mcp_servers={{{off}}}"]
+    folders = dict.fromkeys((str(cwd), os.path.realpath(cwd)))
+    untrusted = ", ".join(f'{_toml(d)}={{trust_level="untrusted"}}' for d in folders)
+    return flags + ["-c", f"projects={{{untrusted}}}"]
+
+
+def config_path(prefix=(), env=None) -> Path:
+    """The config.toml of the account a run is made as: the resident's
+    behind a prefix, else the one the run's own environment names."""
+    if prefix:
+        import owner_trust
+        return owner_trust.resident_home() / ".codex" / "config.toml"
+    env = os.environ if env is None else env
+    home = env.get("CODEX_HOME") or Path(env.get("HOME") or Path.home()) / ".codex"
+    return Path(home) / "config.toml"
+
+
+def config_servers(path, *, resident: bool = False) -> list[str] | None:
+    """The MCP servers that config.toml names. None when they are not
+    known: the file is missing, cannot be read or is no TOML, or it names
+    some and this Python has no TOML reader (3.10). The resident's file is
+    read with the resident's own access (resident_io), this user's own as
+    any file."""
+    if resident:
+        import resident_io
+        data = resident_io.read_bytes(path)
+    else:
+        try:
+            data = Path(path).read_bytes()
+        except OSError:
+            data = None
+    if data is None:
+        return None
+    try:
+        text = data.decode("utf-8")
+        try:
+            import tomllib
+        except ImportError:
+            return None if "mcp_servers" in text else []
+        servers = tomllib.loads(text).get("mcp_servers", {})
+    except ValueError:
+        return None
+    return sorted(servers) if isinstance(servers, dict) else None
+
+
 def build(*, cwd, model: str = "", sandbox: str = "read-only", add_dirs=(),
           last_message_file=None, ephemeral: bool = True, resume: str = "",
-          disable=(), codex_bin: str = "", tmp_dir=None, search: bool = False) -> list[str]:
+          disable=(), codex_bin: str = "", tmp_dir=None, search: bool = False,
+          servers=(), own_config: bool = True, unknown=()) -> list[str]:
     """The command line for one run. The prompt goes on stdin (`-`), so
     no instruction text ever sits in a process listing. `disable` names
-    Codex features to turn off for the run (`--disable`; hosted_text
-    turns every tool off); `codex_bin` names the binary (default: the one
-    on PATH).
+    Codex features to turn off for the run besides RUN_OFF (hosted_text
+    turns every tool off); `unknown` names the ones this Codex does not
+    have and would stop at. `codex_bin` names the binary (default: the one
+    on PATH). `search` and `servers` go to limit_flags. `own_config` False
+    leaves the account's config.toml out (run, when its MCP servers are
+    not known).
 
     `resume` names a thread from an earlier run (its `thread_id`): the
     command is then `codex exec resume <id>`, which keeps that thread's
@@ -126,21 +216,20 @@ def build(*, cwd, model: str = "", sandbox: str = "read-only", add_dirs=(),
     if resume:
         cmd = [codex_bin or binary() or CODEX_BIN, "exec", "resume", str(resume), "--skip-git-repo-check", "--json",
                "-c", f'sandbox_mode="{sandbox}"']
-        if add_dirs:
-            roots = ", ".join(json.dumps(str(d)) for d in add_dirs)
-            cmd += ["-c", f"sandbox_workspace_write.writable_roots=[{roots}]"]
     else:
         cmd = [codex_bin or binary() or CODEX_BIN, "exec", "--skip-git-repo-check", "--color", "never",
                "--json", "--sandbox", sandbox, "-C", str(cwd)]
         for d in add_dirs:
             cmd += ["--add-dir", str(d)]
-    for feature in disable:
-        cmd += ["--disable", str(feature)]
+    cmd += limit_flags(cwd=cwd, sandbox=sandbox, roots=add_dirs, search=search, servers=servers)
+    if not own_config:
+        cmd.append("--ignore-user-config")
+    for feature in dict.fromkeys((*RUN_OFF, *disable)):
+        if feature not in unknown:
+            cmd += ["--disable", str(feature)]
     if tmp_dir is not None:
         cmd += temp_flags(tmp_dir)
     cmd += shell_flags()
-    if search:
-        cmd += ["-c", 'web_search="live"']
     if ephemeral:
         cmd.append("--ephemeral")
     if model:
@@ -316,6 +405,16 @@ def _run_streaming(cmd, prompt: str, *, timeout: int, cwd: str, env, on_event,
     return _Done("".join(lines), err, p.returncode, elapsed)
 
 
+def _new_unknown(r, unknown, turned_off) -> str:
+    """The name in `turned_off` this Codex stopped at before its turn, ''
+    when the run did not end that way or the name is already left out."""
+    if not r.returncode or (r.stdout or "").strip():
+        return ""
+    m = UNKNOWN_FEATURE_RE.search(r.stderr or "")
+    name = m.group(1) if m else ""
+    return name if name in turned_off and name not in unknown else ""
+
+
 def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_dirs=(),
         timeout: int = 600, env: dict | None = None, prefix=(), last_message_dir=None,
         ephemeral: bool = True, resume: str = "", on_event=None, disable=(),
@@ -343,7 +442,13 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
     of /tmp (build, temp_flags); the caller makes it. `search` turns on the
     hosted `web_search` tool (live results; the provider runs it, so the
     sandbox still has no network). `on_process` receives the child before
-    it reads the prompt, so the caller can cancel it."""
+    it reads the prompt, so the caller can cancel it.
+
+    The run states its limits (limit_flags). The MCP servers it turns off
+    are the ones the account's config.toml names (config_servers); when
+    they are not known, the run leaves that file out. A Codex without one
+    of the features the run turns off stops before the turn and names it:
+    the run then starts again without that name, and says so on stderr."""
     prefix = list(prefix or ())
     b = codex_bin or binary()
     if not b and not prefix:
@@ -359,21 +464,32 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
             last = Path(last_message_dir) / f"last-message-{os.getpid()}-{int(time.time())}.txt"
         else:
             last = Path(td_ctx.name) / "last-message.txt"
-        cmd = build(cwd=cwd, model=model, sandbox=sandbox, add_dirs=add_dirs,
-                    last_message_file=last, ephemeral=ephemeral, resume=resume,
-                    tmp_dir=tmp_dir, disable=disable, codex_bin=codex_bin, search=search)
-        if prefix:
-            cmd = prefix + [resident_program()] + cmd[1:]
-        start = time.time()
-        try:
+        servers = config_servers(config_path(prefix, env), resident=bool(prefix))
+        unknown = _unknown_features.setdefault((bool(prefix), resident_program() if prefix else b), set())
+
+        def attempt():
+            cmd = build(cwd=cwd, model=model, sandbox=sandbox, add_dirs=add_dirs,
+                        last_message_file=last, ephemeral=ephemeral, resume=resume,
+                        tmp_dir=tmp_dir, disable=disable, codex_bin=codex_bin, search=search,
+                        servers=servers or (), own_config=servers is not None, unknown=unknown)
+            if prefix:
+                cmd = prefix + [resident_program()] + cmd[1:]
             # cwd is the thread's root: a resumed thread takes it from the
             # process (resume has no -C), and sudo keeps it for the child.
             if on_event is None and on_process is None:
-                r = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
-                                   timeout=timeout, cwd=str(cwd), env=env)
-            else:
-                r = _run_streaming(cmd, prompt, timeout=timeout, cwd=str(cwd), env=env,
-                                   on_event=on_event, on_process=on_process)
+                return subprocess.run(cmd, input=prompt, capture_output=True, text=True,
+                                      timeout=timeout, cwd=str(cwd), env=env)
+            return _run_streaming(cmd, prompt, timeout=timeout, cwd=str(cwd), env=env,
+                                  on_event=on_event, on_process=on_process)
+
+        start = time.time()
+        try:
+            r = attempt()
+            while name := _new_unknown(r, unknown, (*RUN_OFF, *disable)):
+                unknown.add(name)
+                print(f"[codex_cli] this Codex has no feature {name!r}; the run goes on without turning it off",
+                      file=sys.stderr)
+                r = attempt()
         except subprocess.TimeoutExpired:
             return {"output": "", "tool_calls": [], "exit_code": -1, "duration_s": float(timeout),
                     "harness_error": f"codex timed out after {timeout}s", "num_turns": 0,

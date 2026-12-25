@@ -37,6 +37,17 @@ EVENTS = "\n".join([
 ]) + "\n"
 
 
+@pytest.fixture(autouse=True)
+def own_codex_home(tmp_path, monkeypatch):
+    """The account's Codex folder, empty; no run here reads the real one."""
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    (home / "config.toml").write_text("")
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setattr(X, "_unknown_features", {})
+    return home
+
+
 def _fake_codex(tmp_path: Path, body: str) -> Path:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -98,7 +109,8 @@ def test_a_run_given_a_temp_dir_writes_no_shared_one(tmp_path):
     assert "sandbox_workspace_write.exclude_slash_tmp=true" in conf
     for plain in (X.build(cwd=tmp_path, sandbox="workspace-write", add_dirs=[tmp_path / "s"]),
                   X.build(cwd=tmp_path, sandbox="read-only", tmp_dir=own)):
-        assert not [c for c in _config(plain) if "tmp" in c.lower()], "no temp dir named, the defaults stand"
+        assert not [c for c in _config(plain) if "exclude_" in c or "TMP" in c.split("=")[0]], \
+            "no temp dir named, the defaults stand"
         assert str(own) not in plain, "a read-only run writes nowhere"
 
 
@@ -317,8 +329,7 @@ def test_a_thread_is_started_persistent_and_resumed_with_its_sandbox_restated(tm
     assert again[1:4] == ["exec", "resume", "01a1-thread"] and "--json" in again
     assert "-C" not in again and "--add-dir" not in again and "--sandbox" not in again, "resume takes none of these"
     assert 'sandbox_mode="workspace-write"' in again
-    roots = again[again.index('sandbox_mode="workspace-write"') + 2]
-    assert roots.startswith("sandbox_workspace_write.writable_roots=[") and str(tmp_path / "q") in roots
+    assert f'sandbox_workspace_write.writable_roots=["{tmp_path / "q"}"]' in _config(again)
     assert again[-1] == "-" and again[again.index("-m") + 1] == "m"
     assert X.parse_events(EVENTS)["thread_id"] == "t1"
 
@@ -431,8 +442,116 @@ def test_the_caller_can_terminate_a_live_codex_process(tmp_path):
 def test_build_turns_on_live_web_search_only_when_asked(tmp_path):
     base = X.build(cwd=tmp_path)
     on = X.build(cwd=tmp_path, search=True)
-    assert "web_search" not in " ".join(base)
-    assert on[on.index('web_search="live"') - 1] == "-c"
+    assert [c for c in _config(base) if "web_search" in c] == ['web_search="disabled"']
+    assert [c for c in _config(on) if "web_search" in c] == ['web_search="live"']
+
+
+def _limits(cmd, *, roots, cwd, search="disabled"):
+    """Every limit a command line must state, whatever the run is."""
+    conf = _config(cmd)
+    assert "sandbox_workspace_write.network_access=false" in conf
+    stated = [c for c in conf if "writable_roots" in c]
+    assert stated == ([] if roots is None else [f"sandbox_workspace_write.writable_roots={json.dumps(roots)}"])
+    assert 'approval_policy="never"' in conf and "--ignore-rules" in cmd and "notify=[]" in conf
+    assert f'web_search="{search}"' in conf
+    assert [c for c in conf if c.startswith("projects=")] == [
+        f'projects={{{json.dumps(str(cwd))}={{trust_level="untrusted"}}}}']
+    assert [cmd[i + 1] for i, a in enumerate(cmd) if a == "--disable"][:3] == ["apps", "plugins", "hooks"]
+
+
+@pytest.mark.parametrize("resume", ["", "t1"])
+def test_every_command_line_states_its_limits_a_resumed_one_too(tmp_path, resume):
+    cwd = tmp_path.resolve()
+    _limits(X.build(cwd=cwd, resume=resume), roots=None, cwd=cwd)
+    _limits(X.build(cwd=cwd, sandbox="workspace-write", resume=resume), roots=[], cwd=cwd)
+    _limits(X.build(cwd=cwd, sandbox="workspace-write", add_dirs=[cwd / "s"], tmp_dir=cwd / "t", search=True,
+                    resume=resume, disable=("shell_tool",)),
+            roots=[str(cwd / "s"), str(cwd / "t")], cwd=cwd, search="live")
+
+
+def test_a_working_folder_behind_a_link_is_named_both_ways(tmp_path):
+    real, link = tmp_path.resolve() / "real", tmp_path.resolve() / 'a "link"'
+    real.mkdir()
+    link.symlink_to(real)
+    projects = [c for c in _config(X.build(cwd=link)) if c.startswith("projects=")]
+    assert projects == [f'projects={{{json.dumps(str(link))}={{trust_level="untrusted"}}, '
+                        f'{json.dumps(str(real))}={{trust_level="untrusted"}}}}']
+
+
+ARGS_SCRIPT = ('for a in "$@"; do if [ "$prev" = "-o" ]; then out="$a"; fi; prev="$a"; '
+               'printf "%s\\n" "$a" >> "{args}"; done\ncat > /dev/null\nprintf "ok" > "$out"\n')
+
+
+def _run_args(tmp_path, monkeypatch, **kw) -> list[str]:
+    args = tmp_path / "args"
+    args.unlink(missing_ok=True)
+    monkeypatch.setattr(X, "CODEX_BIN", str(_fake_codex(tmp_path, ARGS_SCRIPT.format(args=args))))
+    res = X.run("hello", cwd=tmp_path, timeout=30, **kw)
+    assert res["output"] == "ok", res
+    return args.read_text().splitlines()
+
+
+def test_a_run_starts_none_of_the_accounts_mcp_servers_and_keeps_its_model(tmp_path, monkeypatch, own_codex_home):
+    pytest.importorskip("tomllib")
+    (own_codex_home / "config.toml").write_text(
+        'model = "m"\n[mcp_servers.demo]\ncommand = "x"\n[mcp_servers."a b"]\nurl = "https://example.org"\n')
+    seen = _run_args(tmp_path, monkeypatch)
+    assert 'mcp_servers={"a b"={enabled=false}, "demo"={enabled=false}}' in seen
+    assert "--ignore-user-config" not in seen, "the model and the provider come from it"
+
+
+def test_a_run_leaves_out_a_config_it_cannot_read(tmp_path, monkeypatch, own_codex_home):
+    conf = own_codex_home / "config.toml"
+    assert "--ignore-user-config" not in _run_args(tmp_path, monkeypatch)
+    conf.write_bytes(b"model = \xff\n")
+    assert "--ignore-user-config" in _run_args(tmp_path, monkeypatch)
+    conf.unlink()
+    assert "--ignore-user-config" in _run_args(tmp_path, monkeypatch, resume="t1")
+    monkeypatch.setitem(sys.modules, "tomllib", None)    # Python 3.10 has none
+    conf.write_text('model = "m"\n')
+    assert "--ignore-user-config" not in _run_args(tmp_path, monkeypatch)
+    conf.write_text('[mcp_servers.demo]\ncommand = "x"\n')
+    assert "--ignore-user-config" in _run_args(tmp_path, monkeypatch)
+
+
+def test_the_config_read_is_the_one_the_run_uses(tmp_path, monkeypatch):
+    import resident_io
+    monkeypatch.setenv("EA_BOT_HOME", str(tmp_path / "bot"))
+    bot = X.config_path(["sudo", "-u", "bot", "env"])
+    assert bot == tmp_path / "bot" / ".codex" / "config.toml"
+    assert X.config_path() == tmp_path / "codex-home" / "config.toml"
+    assert X.config_path(env={"HOME": "/h"}) == Path("/h/.codex/config.toml")
+    read = []
+    monkeypatch.setattr(resident_io, "read_bytes", lambda p: read.append(p) or b"")
+    assert X.config_servers(bot, resident=True) == [] and read == [bot], "with the resident's own access"
+    assert X.config_servers(X.config_path()) == [] and read == [bot]
+
+
+def test_a_codex_without_a_feature_runs_without_that_name(tmp_path, monkeypatch, capsys):
+    """An older or newer Codex stops at a feature name it does not have,
+    before the turn. The run goes on without it, and the next run leaves
+    it out at once."""
+    count = tmp_path / "count"
+    script = (f'printf x >> "{count}"\n'
+              'for a in "$@"; do\n'
+              '  if [ "$prev" = "--disable" ]; then case "$a" in hooks|computer_use)\n'
+              '    echo "Error: Unknown feature flag: $a" >&2; exit 1;; esac; fi\n'
+              '  if [ "$prev" = "-o" ]; then out="$a"; fi; prev="$a"; done\n'
+              'cat > /dev/null\nprintf "ok" > "$out"\n')
+    monkeypatch.setattr(X, "CODEX_BIN", str(_fake_codex(tmp_path, script)))
+    assert X.run("hello", cwd=tmp_path, disable=("computer_use",), timeout=30)["output"] == "ok"
+    assert count.read_text() == "xxx" and "no feature 'hooks'" in capsys.readouterr().err
+    seen = []
+    assert X.run("hello", cwd=tmp_path, disable=("computer_use",), timeout=30, on_event=seen.append)["output"] == "ok"
+    assert count.read_text() == "xxxx", "known from the run before"
+
+
+def test_a_codex_that_stops_at_another_name_is_not_started_again(tmp_path, monkeypatch):
+    count = tmp_path / "count"
+    script = f'printf x >> "{count}"\necho "Error: Unknown feature flag: other" >&2\nexit 1\n'
+    monkeypatch.setattr(X, "CODEX_BIN", str(_fake_codex(tmp_path, script)))
+    res = X.run("hello", cwd=tmp_path, timeout=30)
+    assert "Unknown feature flag: other" in res["harness_error"] and count.read_text() == "x"
 
 
 def test_a_hosted_web_search_is_kept_in_the_trace_as_a_read():

@@ -20,11 +20,22 @@ def _answer(text="[]", **over):
     return {"output": text, "tool_calls": [], "harness_error": "", "usage": {"input_tokens": 9}, **over}
 
 
+def _off(cmd):
+    return [cmd[i + 1] for i, a in enumerate(cmd) if a == "--disable"]
+
+
 def test_the_build_turns_features_off_and_takes_a_named_binary():
     cmd = codex_cli.build(cwd="/w", disable=("shell_tool", "apps"), codex_bin="/opt/codex/bin/codex")
     assert cmd[0] == "/opt/codex/bin/codex" and cmd[-1] == "-"
-    assert cmd[cmd.index("--disable") + 1] == "shell_tool" and cmd.count("--disable") == 2
-    assert "--disable" not in codex_cli.build(cwd="/w")
+    assert _off(cmd) == ["apps", "plugins", "hooks", "shell_tool"], "each once"
+    assert _off(codex_cli.build(cwd="/w")) == ["apps", "plugins", "hooks"], "a run with tools"
+
+
+def test_a_tool_less_command_has_no_shell_browser_computer_image_or_web_search():
+    cmd = codex_cli.build(cwd="/w", disable=ht.CODEX_OFF)
+    assert {"shell_tool", "unified_exec", "view_image", "browser_use", "browser_use_external", "in_app_browser",
+            "computer_use", "image_generation", "apps", "plugins", "hooks"} == set(_off(cmd))
+    assert 'web_search="disabled"' in cmd
 
 
 def test_a_resident_call_runs_read_only_with_every_tool_off_in_its_own_folder():
