@@ -126,6 +126,16 @@ def test_a_sandbox_with_read_only_folders_goes_and_a_link_out_of_it_changes_noth
         outside.chmod(0o700)
 
 
+@needs_modes
+def test_a_folder_opened_for_its_removal_is_closed_to_others(tmp_path, monkeypatch):
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    shut.chmod(0o577)
+    monkeypatch.setattr(tr.shutil, "rmtree", lambda p, **kw: None)
+    assert not tr.remove(shut)
+    assert shut.stat().st_mode & 0o777 == 0o700
+
+
 def test_the_sweep_counts_only_what_is_gone(tmp_path, monkeypatch):
     monkeypatch.delenv("WALL_CLOCK_SHIFT", raising=False)
     tests, tmp, now = _tests_with_a_sandbox(tmp_path), tmp_path / "tmp", time.time()

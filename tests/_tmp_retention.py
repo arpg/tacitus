@@ -113,9 +113,9 @@ def prefixes(tests: Path = TESTS) -> set[str]:
 
 def remove(path: str | os.PathLike) -> bool:
     """Remove a sandbox, its read-only folders included: each folder of
-    this user's in it gets u+rwx first. A link is removed as a link, never
-    followed, so nothing outside the sandbox changes. Never raises; True
-    when the sandbox is gone."""
+    this user's in it without u+rwx gets mode 0700 first, so no folder opens
+    to group or others. A link in it is removed as a link and not followed.
+    Never raises; True when the sandbox is gone."""
     uid, todo = os.getuid(), [os.fspath(path)]
     while todo:
         d = todo.pop()
@@ -124,7 +124,7 @@ def remove(path: str | os.PathLike) -> bool:
             if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
                 continue
             if st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
-                os.chmod(d, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
+                os.chmod(d, stat.S_IRWXU)
             with os.scandir(d) as entries:
                 todo.extend(e.path for e in entries if e.is_dir(follow_symlinks=False))
         except OSError:
