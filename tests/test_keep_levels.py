@@ -173,13 +173,13 @@ def test_each_matcher_and_the_order(env):
     d = _decide(applicant)
     assert (d["level"], d["reason"], d["rule"]) == ("local", "admissions", "privacy-applicant-mail")
     assert d["files_kept"]
-    # engaged: the user wrote in the thread or to the person, or an
-    # admissions exemption fired: summary, the ceiling
+    # engaged: the user wrote in the thread or to the person, or restored
+    # the sender: summary, the ceiling
     for kw in ({"own_convs": {"c1"}}, {"engaged": {APPLICANT}}):
         d = _decide(applicant, **kw)
         assert (d["level"], d["rule"]) == ("summary", "privacy-engaged-applicants"), kw
         assert d["files_kept"] and d["engaged"]
-    d = _decide(dict(applicant, exempt="answers something the user wrote"))
+    d = _decide(dict(applicant, exempt="sender restored by the user"))
     assert d["level"] == "summary"
     # participant: the keep list wins over everything, a person rule included
     _rules({"text": "Treat Morgan as a normal correspondent.", "match": f"person:{APPLICANT}", "level": "full"})
@@ -329,6 +329,64 @@ def test_who_a_sender_copies_never_opens_their_mail(env):
     # the rule for a person still decides for mail that person sends
     own = pr.message_facts(_msg("m8", "c8", frm="pat@other.example.org"), APPLY_BODY, rl.config())
     assert _decide(own, sender="pat@other.example.org")["level"] == "facts"
+
+
+# A line the sender writes, or a person the sender copies, that the
+# admissions filter reads as an exemption: (its reason, the line, the Cc).
+SENDER_MADE = (
+    ("answers something the user wrote", "Thank you for your reply.", ()),
+    ("a third party introduces a student", "I am writing to introduce my student Rowan to you.", ()),
+    ("an internal colleague is on the message", "", ("dean@example.edu",)),
+)
+
+
+def test_what_the_sender_wrote_or_whom_they_copied_lifts_nothing(env):
+    """The sender picks the words and the Cc line, so neither is evidence
+    that the user knows them. The user's own acts still lift the mail."""
+    import admissions_filter as af
+    for why, line, cc in SENDER_MADE:
+        body = f"{line} {APPLY_BODY}"
+        msg = _msg("m1", "c1", cc=cc)
+        # the admissions filter still leaves the message in the inbox
+        af_ctx = {**pr._admissions_context({ME}, set(), set())}
+        assert af.classify(msg, body, af_ctx)["excluded"] == why
+        assert pr.for_message(msg, body)["level"] == "local", why
+        facts = pr.message_facts(msg, body, rl.config())
+        assert facts["topic"] and facts["exempt"] == "", why
+        # an older record that stores the exemption reads closed as well
+        old = dict(facts, exempt=why)
+        d = _decide(old)
+        assert (d["level"], d["rule"], d["engaged"]) == ("local", "privacy-applicant-mail", ""), why
+        # the user wrote in the thread, or to the sender
+        assert _decide(old, own_convs={"c1"})["level"] == "summary", why
+        assert _decide(old, engaged={APPLICANT})["level"] == "summary", why
+        # the user moved the sender or the thread back
+        for back in ({"allowed_senders": {APPLICANT}}, {"allowed_convs": {"c1"}}):
+            ctx = pr.build_context(rl.config(), own_convs=(), engaged=(), user={ME}, af_ctx={**af_ctx, **back})
+            got = pr.message_facts(msg, body, rl.config(), ctx=ctx)
+            assert pr.OWNER_ACTS and got["exempt"] in pr.OWNER_ACTS, why
+            assert pr.decide(got, sender=APPLICANT, conv="c1", ctx=ctx)["level"] == "summary", why
+
+
+def test_a_stored_record_lifts_only_on_an_act_of_the_user(env):
+    applicant = pr.message_facts(_msg("m1", "c1"), APPLY_BODY, rl.config())
+    for why in ("mailing list", "VIP sender", "the user has written to someone of this name",
+                "no sender", "internal sender", "from the user", "anything else"):
+        assert _decide(dict(applicant, exempt=why))["level"] == "local", why
+    for why in pr.OWNER_ACTS:
+        assert _decide(dict(applicant, exempt=why))["level"] == "summary", why
+
+
+def test_the_owner_acts_are_the_words_the_admissions_filter_says(env):
+    """OWNER_ACTS names reasons admissions_filter.exclusion returns; a
+    reworded reason there would close real correspondents."""
+    import admissions_filter as af
+    base = {**pr._admissions_context({ME}, set(), set())}
+    msg = _msg("m1", "c1")
+    said = {af.exclusion(msg, {**base, k: v}) for k, v in (
+        ("allowed_senders", {APPLICANT}), ("allowed_convs", {"c1"}), ("sent_convs", {"c1"}),
+        ("known_addrs", {APPLICANT}))}
+    assert said == set(pr.OWNER_ACTS)
 
 
 def test_seeding_listing_retiring_and_a_user_rule_outranking_a_default(env, capsys):
@@ -663,3 +721,201 @@ def test_the_digest_says_where_the_mail_is_kept(env):
     rows = mg.digest_rows(NOW - timedelta(hours=3), NOW)
     text = mg.render_digest(rows, NOW - timedelta(hours=3))
     assert "*Kept on your machine*" in text and "no hosted model saw these" in text
+
+
+# ── Teams chats ───────────────────────────────────────────────────────
+
+SECRET = "RAW CHAT 555-0100"
+KEPT_CHAT = {"chat_type", "kept_level", "message_count", "latest", "note"}
+
+
+def _teams(cid="t1", name="Pat Partner", email=COLLEAGUE, members=None, kind="oneOnOne", hours=2):
+    c = {"chat_id": cid, "chat_type": kind, "display_name": name, "email": email,
+         "messages": [{"id": "x1", "from": name, "body": SECRET, "body_preview": SECRET,
+                       "created": _iso(NOW - timedelta(hours=h)), "message_type": "message"}
+                      for h in (hours + 1, hours)]}
+    return c if members is None else {**c, "members": members}
+
+
+def _person(name="Kim Example", email="kim@example.edu"):
+    return {"displayName": name, "email": email, "userId": "u"}
+
+
+def _is_kept(chat):
+    [view] = mp.chats_view([chat])
+    if "kept_level" not in view:
+        assert view == {k: v for k, v in chat.items() if k != "members"}
+        return False
+    assert set(view) == KEPT_CHAT
+    assert view["note"] == ("A kept Teams chat with 2 messages, the last at 2026-11-03 16:00 UTC. "
+                            "Open it in Teams.")
+    return True
+
+
+def test_a_chat_with_a_kept_person_carries_no_text_and_no_name(env):
+    _write_cfg(env, keep_from_frontier={"domains": ["mil"], "addresses": [COLLEAGUE], "admissions": True})
+    kept, other = _teams(members=[_person("Pat Partner", COLLEAGUE)]), _teams("t2", members=[_person()])
+    view = mp.chats_view([kept, other])
+    assert view[1] == {k: v for k, v in other.items() if k != "members"}
+    assert set(view[0]) == KEPT_CHAT and view[0]["kept_level"] == "Kept on your machine"
+    said = json.dumps(view[0])
+    assert SECRET not in said and "Pat" not in said and COLLEAGUE not in said and "t1" not in said
+    # by domain, one person in a group, a directory guest's sign-in name,
+    # and a source that names no members
+    assert _is_kept(_teams(email="sam@unit.example.mil"))
+    assert _is_kept(_teams(kind="group", members=[_person(), _person("Pat Partner", COLLEAGUE)]))
+    assert _is_kept(_teams(members=[_person("Pat", "pat_partner.example.org#EXT#@example.edu")]))
+    assert _is_kept(_teams()) and not _is_kept(_teams(email="kim@example.edu"))
+
+
+@pytest.mark.parametrize("match,level", [
+    (f"person:{COLLEAGUE}", "summary"), (f"person:{COLLEAGUE}", "local"),
+    ("name:Pat Partner", "facts"), ("domain:partner.example.org", "facts")])
+def test_a_rule_for_a_person_a_name_or_a_domain_keeps_the_chat(env, match, level):
+    _write_cfg(env, keep_from_frontier={"domains": [], "addresses": [], "admissions": True})
+    _rules({"text": "Keep Pat closer.", "match": match, "level": level})
+    assert _is_kept(_teams(members=[_person("Partner, Pat", COLLEAGUE)]))
+    assert not _is_kept(_teams(members=[_person()]))
+
+
+def test_a_person_the_rules_cannot_check_closes_the_chat(env):
+    unread = [_teams(email=""), _teams(members=[_person(), {}]), _teams(kind="group"),
+              _teams(members=[_person("Sam Example", "")]), _teams(members=["odd"])]
+    assert all(_is_kept(c) for c in unread)                     # the keep list names a domain
+    _write_cfg(env, keep_from_frontier={"domains": [], "addresses": [], "admissions": True})
+    assert not any(_is_kept(c) for c in unread)                 # no rule names a person
+    _rules({"text": "Keep Pat closer.", "match": "name:Pat Partner", "level": "facts"})
+    # by name alone, a full name is enough and a missing one is not
+    assert not _is_kept(_teams(name="Sam Example", email=""))
+    assert _is_kept(_teams(name="Pat Partner", email=""))
+    for name in ("", "Pat", "?", "0f8fad5b-d9cb-469f-a165-70867728950e"):
+        assert _is_kept(_teams(name=name, email="")), name
+
+
+def test_the_keep_rules_failing_closes_every_chat(env, monkeypatch):
+    chat = _teams(members=[_person()])
+    assert not _is_kept(chat)
+
+    def boom(*a, **k):
+        raise ValueError("unreadable")
+    with monkeypatch.context() as m:
+        m.setattr(pr, "chat_decision", boom)
+        assert _is_kept(chat)
+    monkeypatch.setattr(mp, "keep_context", boom)
+    assert _is_kept(chat)
+
+
+@pytest.mark.parametrize("broken", ["not json", "[]", "open to all", "a matcher"])
+def test_rules_that_cannot_be_read_close_every_chat(env, broken):
+    """The rule loader falls back to the built-in rules, which hold no
+    person's rule: a chat is kept then, and the install check says why."""
+    _write_cfg(env, keep_from_frontier={"domains": [], "addresses": [], "admissions": True})
+    _rules({"text": "Keep Pat closer.", "match": f"person:{COLLEAGUE}", "level": "local"})
+    chat = _teams("t2", members=[_person()])
+    assert not _is_kept(chat) and pr.doctor_row()[0] == "PASS"
+    if broken == "a matcher":
+        pr.change(lambda d: d["rules"].append({"id": "odd", "scopes": ["privacy"], "text": "Be careful.",
+                                               "status": "active"}))
+    elif broken == "open to all":
+        pr.store_path().chmod(0o666)
+    else:
+        pr.store_path().write_text(broken)
+    pr.reset()
+    assert _is_kept(chat) and _is_kept(_teams(members=[_person("Pat Partner", COLLEAGUE)]))
+    status, _detail, fix = pr.doctor_row()
+    assert status == "WARN" and "every Teams chat is kept" in fix
+    assert ("odd" if broken == "a matcher" else str(pr.store_path())) in fix
+    if broken == "a matcher":
+        _retire("odd")
+        assert not _is_kept(chat)
+
+
+def test_with_the_mail_gate_off_a_chat_is_as_the_source_gave_it(env):
+    for mode in ("off", "shadow"):
+        _write_cfg(env, mail=mode)
+        assert not _is_kept(_teams(email="sam@unit.example.mil"))
+    for mode in ("enforce", "ghost", "sealed"):
+        _write_cfg(env, mail=mode)
+        assert _is_kept(_teams(email="sam@unit.example.mil")), mode
+
+
+def test_a_kept_chat_with_odd_times_still_gives_only_the_fixed_line(env):
+    chat = _teams(email="sam@unit.example.mil")
+    chat["messages"][0]["created"], chat["messages"][1]["created"] = SECRET, None
+    [view] = mp.chats_view([chat, "not a chat"])
+    assert view["latest"] == "" and view["note"] == "A kept Teams chat with 2 messages. Open it in Teams."
+    [view] = mp.chats_view([{"email": "sam@unit.example.mil", "chat_type": SECRET}])
+    assert view["note"] == "A kept Teams chat. Open it in Teams." and SECRET not in json.dumps(view)
+
+
+def test_the_mediator_holds_a_teams_read_to_the_keep_rules(env, monkeypatch):
+    import plugin_registry
+    monkeypatch.setattr(plugin_registry, "verb_aliases",
+                        lambda tool: {"get-teams-dms": ("chat-reader", "recent")})
+    kept = _teams(email="sam@unit.example.mil", members=[_person("Sam", "sam@unit.example.mil")])
+    other = _teams("t2", members=[_person()])
+    raw = json.dumps({"status": "ok", "chats": [kept, other]})
+    reads = [("graph_actions", "get-teams-chats"), ("graph_actions", "get-teams-dms"),
+             ("plugin:chat-reader", "recent"), ("plugin:teams-dms", "get-teams-dms")]
+    for tool, verb in reads:
+        for run in ("cron-morning-1", "1a2b-c3d4", ""):
+            out, refusal = mp.release_filter(tool, verb, [verb], run, raw)
+            got = json.loads(out)
+            assert refusal == "" and got["status"] == "ok", (tool, run)
+            assert set(got["chats"][0]) == KEPT_CHAT and "Sam" not in json.dumps(got["chats"][0])
+            assert got["chats"][1] == {k: v for k, v in other.items() if k != "members"}
+        assert mp.release_filter(tool, verb, [verb], "r", "not json")[1].endswith("refused.")
+        for plain in ('{"status": "unavailable", "chats": null}', '{"error": "no consent"}', "",
+                      '{"status": "none", "message": "No chats found", "count": 0}'):
+            assert mp.release_filter(tool, verb, [verb], "r", plain) == (plain, "")
+        # content anywhere but in the list of chats cannot be checked
+        for odd in ({"chats": {"a": kept}}, {"messages": kept["messages"]}, {"dms": [kept]}, {"text": SECRET},
+                    {"chats": SECRET}, {"error": {"text": SECRET}}, {"chats": [other], "dms": [kept]}, SECRET):
+            out, refusal = mp.release_filter(tool, verb, [verb], "r", json.dumps(odd))
+            assert out == "" and refusal.endswith("refused.") and SECRET not in refusal, odd
+    # another verb of the plugin is not a Teams read
+    assert mp.release_filter("plugin:chat-reader", "status", ["status"], "r", raw) == (raw, "")
+    # the owner's own turn reads every chat whole, and is told so
+    monkeypatch.setattr(mp, "reads_full", lambda turn: True)
+    got = json.loads(mp.release_filter("graph_actions", "get-teams-chats", [], "own", raw)[0])
+    assert [c["messages"] for c in got["chats"]] == [kept["messages"], other["messages"]]
+    assert got["_note"] == mp.CHATS_FULL_NOTE and "members" not in got["chats"][0]
+    one = json.loads(mp.release_filter("graph_actions", "get-teams-chats", [], "own",
+                                       json.dumps({"chats": [other]}))[0])
+    assert "_note" not in one
+    odd = json.dumps({"dms": [kept]})
+    assert mp.release_filter("graph_actions", "get-teams-chats", [], "own", odd) == (odd, "")
+
+
+def test_the_briefing_data_holds_a_kept_chat_as_its_fixed_line(env, monkeypatch):
+    import plugin_verbs
+    import preprocess
+    kept, other = _teams(email="sam@unit.example.mil"), _teams("t2", members=[_person()])
+    monkeypatch.setattr(plugin_verbs, "call_alias", lambda *a, **k: None)
+    monkeypatch.setattr(preprocess.graph, "get_graph_teams_chats", lambda days_back=1: [kept, other])
+    by_graph = preprocess.get_teams_dms()
+    monkeypatch.setattr(plugin_verbs, "call_alias",
+                        lambda *a, **k: (0, json.dumps({"status": "ok", "chats": [kept, other]}), ""))
+    assert preprocess.get_teams_dms() == by_graph
+    assert set(by_graph[0]) == KEPT_CHAT and by_graph[1]["messages"] == other["messages"]
+    # rules that cannot be asked at all show no chat
+    monkeypatch.setattr(mp, "chats_view", lambda chats: 1 / 0)
+    assert preprocess.get_teams_dms() == []
+
+
+def test_the_priority_check_shows_a_kept_chat_as_its_fixed_line(env, monkeypatch):
+    import preprocess
+    soon = lambda **kw: _iso(datetime.now(timezone.utc) - timedelta(**kw))  # noqa: E731
+    recent, older, other = (_teams(cid, email="sam@unit.example.mil") for cid in ("t1", "t2", "t3"))
+    other["email"] = "kim@example.edu"
+    for chat, hours in ((recent, 1), (older, 9), (other, 1)):
+        for m in chat["messages"]:
+            m["created"] = soon(hours=hours)
+    monkeypatch.setattr(preprocess, "_read_teams_dms", lambda days_back: [recent, older, other])
+    monkeypatch.setattr(preprocess._priority_alerts, "mode", lambda *a, **k: "people")
+    monkeypatch.setattr(preprocess._ledger_mod, "get_all_source_message_ids", set)
+    monkeypatch.setattr(preprocess.graph, "get_messages", lambda *a, **k: [])
+    monkeypatch.setattr(preprocess.graph, "get_sent", lambda *a, **k: [])
+    kept, plain = preprocess.run_priority_check()["teams_dms"]
+    assert set(kept) == KEPT_CHAT and kept["latest"] == recent["messages"][0]["created"]
+    assert plain["email"] == "kim@example.edu" and plain["recent_messages"] == other["messages"]
