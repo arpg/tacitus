@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "install"))
 sys.path.insert(0, str(ROOT / "preprocessor"))
 
 import ea_config  # noqa: E402
+import setup_questions as Q  # noqa: E402
 import user_init  # noqa: E402
 
 
@@ -912,7 +913,10 @@ def test_a_new_file_for_a_damaged_ea_config_keeps_every_switch_closed(monkeypatc
     assert now["chat"] == {"frontend": "web"}
     assert ea_config.switch_values(now) == dict.fromkeys(ea_config.switch_values({}), False)
     assert ea_config.is_ea_enabled(path) is False
-    assert "policy_switches.py resume" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "policy_switches.py resume" in said
+    # The mode is the narrowest one, not the default of a file with none.
+    assert ea_config.resolve_profile(now)[0] == "reviewer" and "The mode in it is reviewer" in said
     # The reviewer's draft question: its default is off, and a yes turns drafts on.
     path.write_text("{damaged")
     assert user_init.context(load=False)["recorded_drafting"] is False
@@ -932,6 +936,37 @@ def test_a_damaged_tiers_file_never_turns_archive_as_completion_on(monkeypatch, 
     user_init.apply_phase("autonomy", {"conservative-defaults": True, "auto-promote-threshold": 5}, ctx)
     assert json.loads(path.read_text())["inbox_as_completion"]["enabled"] is False
     assert len(_kept(cfg, path.name)) == 1
+
+
+@pytest.mark.parametrize("held", ['{"inbox_as_completion": {"enabled": false}',
+                                  '{"inbox_as_completion": {"enabled": false}}'])
+@pytest.mark.parametrize("load", [True, False])
+def test_archive_as_completion_stays_off_when_the_inbox_phase_has_no_answer(monkeypatch, tmp_path, held, load):
+    cfg = _tree(monkeypatch, tmp_path)
+    path = cfg / "autonomy-tiers.json"
+    path.write_text(held)
+    ctx = user_init.context(load=load)
+    inbox, _errors = Q.resolve("inbox", {}, ctx, "web")
+    assert inbox["archive-as-completion"] is False
+    result = user_init.apply_phase("inbox", inbox, ctx)
+    user_init.apply_phase("autonomy", Q.resolve("autonomy", {}, ctx, "web")[0], ctx, result)
+    assert json.loads(path.read_text())["inbox_as_completion"]["enabled"] is False
+
+
+def test_archive_as_completion_follows_the_owners_tiers(monkeypatch, tmp_path):
+    """The owner's process reads its own tiers, not the copy the assistant's
+    account can write."""
+    import autonomy_tiers
+    cfg = _tree(monkeypatch, tmp_path)
+    store = tmp_path / "private" / "autonomy-tiers.json"
+    store.parent.mkdir(mode=0o700)
+    monkeypatch.setattr(autonomy_tiers, "_owner", lambda: True)
+    monkeypatch.setattr(autonomy_tiers, "store_path", lambda: store)
+    assert user_init.archive_default() is True
+    (cfg / store.name).write_text('{"inbox_as_completion": {"enabled": true}}')
+    for mine in ('{"inbox_as_completion": {"enabled": false}}', "{damaged"):
+        store.write_text(mine)
+        assert user_init.archive_default() is False
 
 
 def test_damaged_tiers_are_kept_in_both_copies(monkeypatch, tmp_path):

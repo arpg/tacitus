@@ -41,8 +41,10 @@ writes the files.
 
 A writer never discards a damaged settings file. It copies the file to
 `<name>.damaged-<time>` in the same directory, starts a new one and says so in one line. In place of a
-damaged `ea-config.json` the new file has the pause on and each policy switch off, since what the old
-one said is not known; `policy_switches.py resume` and `set` change that after setup.
+damaged `ea-config.json` the new file has the `reviewer` mode, the pause on and each policy switch
+off, since what the old one said is not known; the mode question changes the mode, and
+`policy_switches.py resume` and `set` change the rest after setup. `scripts/install/setup.sh` does the
+same before it reads the mode.
 
 The page has a Previous button, so a phase posted again must not undo a
 later one. The scheduling writer keeps the reply styles (the style

@@ -555,7 +555,7 @@ PHASES: list[dict] = [
                      "  ARCHIVE-AS-COMPLETION: When you manually archive an email (from",
                      "  Outlook, your phone, etc.), {assistant} automatically marks the",
                      "  corresponding tracked item as 'done.'\n"],
-               default=[_lit(True)]),
+               default=[["ctx", "archive_completes"], _lit(True)]),
             _q("stale-thread-days", "Stale thread threshold (days)", "int", min=1,
                note=["", "  STALE THREAD THRESHOLD: How many days without a reply before",
                      "  {assistant} flags a conversation as potentially dropped?\n"],

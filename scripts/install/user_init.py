@@ -229,10 +229,11 @@ def check_settings_readable() -> None:
 
 
 # What a damaged settings file reads as: every switch in it that could have
-# been closed is closed, since what the file said is not known. The other
-# files hold no such switch and read as empty.
+# been closed is closed, and the mode is the narrowest one, since what the
+# file said is not known. The other files hold no such switch and read as empty.
 CLOSED_WHEN_DAMAGED = {
     "ea-config.json": {
+        "profile": "reviewer",
         "ea_enabled": False,  # the pause
         "drafting": False,
         "guestless_events": {"enabled": False},
@@ -344,14 +345,16 @@ def keep_damaged(path: Path) -> Path | None:
     return kept
 
 
-def say_kept(path: Path, kept: Path | None) -> None:
-    """The line for a file keep_damaged copied, once the new one is there."""
+def say_kept(path: Path, kept: Path | None, new: dict | None = None) -> None:
+    """The line for a file keep_damaged copied, once the `new` one is there."""
     if kept is None:
         return
     line = (f"  {path.name} was damaged, so {Q.assistant_name()} started a new one. "
             f"Your old file is kept as {kept}.")
     if path.name == "ea-config.json":
-        line += (f" {Q.assistant_name()} stays paused, and the switches that let it act stay off, until you "
+        line += (f" The mode in it is {(new or {}).get('profile')}; `python3 scripts/install/user_init.py --phase "
+                 f"profile` changes it. "
+                 f"{Q.assistant_name()} stays paused, and the switches that let it act stay off, until you "
                  f"turn them on: after setup, run `python3 preprocessor/policy_switches.py resume`, then "
                  f"`python3 preprocessor/policy_switches.py show`.")
     print(line)
@@ -381,7 +384,15 @@ def save_config(filename: str, data: dict):
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     print(f"  -> Saved {path}")
-    say_kept(path, kept)
+    say_kept(path, kept, data)
+
+
+def close_damaged(filename: str) -> None:
+    """Replace a damaged config file with its closed switches, the old one
+    kept beside it (scripts/install/setup.sh, before it reads the file)."""
+    path = CONFIG_DIR / filename
+    if present(path) and _settings_in(path.read_bytes()) is None:
+        save_config(filename, load_existing(filename))
 
 
 def merge_env_file(path: Path, data: dict, mode: int = 0o600):
@@ -687,6 +698,8 @@ def context(chat: str | None = None, load: bool = True, tz=None, ask_mac: bool =
            label changes (gmail_labels_asked);
     recorded_pack: the pack the install chose (preprocessor/packs.py), or
            None;
+    archive_completes: archive-as-completion as the tiers have it, whether
+           or not `load` is set (archive_default);
     pack:  the pack the install runs now (current_pack); the identity
            phase's work-kind answer replaces it for the phases after it,
            and only the academic pack is asked the academic questions."""
@@ -709,6 +722,7 @@ def context(chat: str | None = None, load: bool = True, tz=None, ask_mac: bool =
     return {
         "files": files,
         "ex": ex,
+        "archive_completes": archive_default(),
         "recorded_profile": recorded,
         "profile": recorded or ec.DEFAULT_PROFILE,
         "recorded_drafting": ec.drafting_on(cfg, implied),
@@ -1185,12 +1199,33 @@ def write_inbox(values: dict, ctx: dict | None = None) -> dict:
     }
 
 
-def archive_default(ctx: dict) -> bool:
-    """archive-as-completion for an autonomy phase with no inbox phase
-    before it: what autonomy-tiers.json says now, else on."""
-    block = ctx["files"][Q.AUTONOMY_FILE].get("inbox_as_completion")
-    if isinstance(block, dict) and isinstance(block.get("enabled"), bool):
-        return block["enabled"]
+def _owner_tiers():
+    """preprocessor/autonomy_tiers.py in the owner's process, which keeps
+    tiers of its own beside the copy in config; None in any other."""
+    pre = str(Path(__file__).resolve().parents[2] / "preprocessor")
+    if pre not in sys.path:
+        sys.path.insert(0, pre)
+    try:
+        import autonomy_tiers
+    except ImportError:
+        return None
+    return autonomy_tiers if autonomy_tiers._owner() else None
+
+
+def archive_default() -> bool:
+    """archive-as-completion with no answer to its question: what the tiers
+    in use say (the owner's own, else the copy in config), off when that
+    file is damaged, and on when no file has a value."""
+    tiers = _owner_tiers()
+    for path in ([tiers.store_path()] if tiers else []) + [CONFIG_DIR / Q.AUTONOMY_FILE]:
+        if not present(path):
+            continue
+        found = _settings_in(path.read_bytes())
+        if found is None:
+            return False
+        block = found.get("inbox_as_completion")
+        on = block.get("enabled") if isinstance(block, dict) else None
+        return on if isinstance(on, bool) else True
     return True
 
 
@@ -1283,20 +1318,16 @@ def write_autonomy(values: dict, ctx: dict, archive_completes: bool) -> dict:
 def _save_autonomy(autonomy: dict) -> None:
     """The tiers: as the owner (setup), the owner's own tiers and the copy
     in config (autonomy_tiers.save); in any other process the file alone."""
-    try:
-        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
-        import autonomy_tiers
-        if autonomy_tiers._owner():
-            files = (autonomy_tiers.store_path(), Path(autonomy_tiers.TIERS_FILE))
-            kept = [(path, keep_damaged(path)) for path in files]
-            autonomy_tiers.save(autonomy)
-            print(f"  -> Saved {files[0]} and {files[1]}")
-            for path, copied in kept:
-                say_kept(path, copied)
-            return
-    except ImportError:
-        pass
-    save_config(Q.AUTONOMY_FILE, autonomy)
+    tiers = _owner_tiers()
+    if tiers is None:
+        save_config(Q.AUTONOMY_FILE, autonomy)
+        return
+    files = (tiers.store_path(), Path(tiers.TIERS_FILE))
+    kept = [(path, keep_damaged(path)) for path in files]
+    tiers.save(autonomy)
+    print(f"  -> Saved {files[0]} and {files[1]}")
+    for path, copied in kept:
+        say_kept(path, copied)
 
 
 def write_groups(values: dict, ctx: dict | None = None) -> dict:
@@ -1927,7 +1958,7 @@ def apply_phase(pid: str, values: dict, ctx: dict, inbox: dict | None = None):
     writers the terminal phases call. `inbox` is the inbox phase's
     result, when the autonomy phase follows it."""
     if pid == "autonomy":
-        archive = inbox["archive_completes"] if inbox else archive_default(ctx)
+        archive = inbox["archive_completes"] if inbox else archive_default()
         return write_autonomy(values, ctx, archive)
     if pid == "state":
         make_tree()
