@@ -1213,9 +1213,19 @@ read-only to the mediator except ea-bot's home (the queue, the token
 files and the allowed roots), `/tmp`, sudo's state, its staging root and
 the owner-private directory. Of that owner-private directory, what owner
 processes outside the sandbox load and trust stays read-only: the
-services' env files, the chat settings, the plugin lock and its policy,
-the card and confirmation stores, the web chat's store and keys. The
-files the mediator itself writes there (the plugin card tokens, the
+services' env files, the chat, mail account and update settings, the
+plugin lock and its policy, the card and confirmation stores, the record
+of your own words, the work the chat bot carries on with after a restart
+or a failed turn, the web chat's store and keys. `PRIVATE_READONLY` in
+`deploy/mediator-sandbox.sh` and in `deploy/macos/mediator-sandbox.sh`
+is the list, the same names in both, which a test compares. A new file
+that an owner process writes there and trusts goes in both. A longer
+list reaches an install only with the root step
+(`sudo bash deploy/harden-permissions.sh`, on a Mac
+`sudo bash deploy/macos/install-services.sh`). Until it runs, the audit's
+`mediator guard` line on Linux and the doctor's `hardening:` line on a
+Mac say that the profile in place is from an older list. The files the
+mediator itself writes there (the plugin card tokens, the
 owner plugins' folder) stay writable to it.
 The owner's credential stores are hidden (`~/.ssh`, `~/.gnupg`, cloud and
 developer tool logins, browser profiles, the keyring, the owner's own
@@ -2301,11 +2311,18 @@ rules, and where each is enforced:
   that line cannot be posted. In chat, a policy.json or an ea-config.json
   that is there and cannot be used (damaged, or with an owner or a mode
   that fails the checks) counts as a pause: the message gets a line that
-  names the file, and no assistant turn. The doctor's `chat pause` rows
-  name the file, the reason and the repair. `resume` renames an
+  names the file, and no assistant turn. A scheduled run reads the pause
+  the same way (`ea_config.py pause`: run-agent.sh, run-plugin.sh and the
+  remote digests): it starts only on the answer that nothing is paused.
+  When the pause cannot be read, or the check gives no answer, the run
+  logs one `REFUSED` line and exits 1. The doctor's `chat pause` rows
+  (`pause` in a mode with no chat) name the file, the reason and the
+  repair, and the status light is red while it lasts (it reads the pause
+  itself, on each tick). Where the sentinel is scheduled, its
+  `pause_readable` check alerts on Slack. `resume` renames an
   ea-config.json that cannot be used to `ea-config.json.damaged-<time>`,
   as the resident and with no link followed, and starts a new one. It
-  exits 1 while chat stays blocked. A file that is not there is no pause.
+  exits 1 while chat and the scheduled runs stay blocked. A file that is not there is no pause.
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
   (`closure.claim_heard`). A repeat folds at once only into the row

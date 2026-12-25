@@ -663,6 +663,22 @@ another commit than the installed release. `sudo -u ea-bot
 prints which folder the assistant's own Python takes, or the reason it
 takes none.
 
+When the assistant has no environment of its own, its tool calls run the
+system `python3`, and the updater installs nothing there. The doctor's
+row then asks that `python3`, as the assistant's account, which packages
+of `requirements.txt` it holds, and warns with the names of those it
+lacks or holds below their floor. The fix is the same install step
+([SETUP.md](SETUP.md), "Python packages in three places"). The setup on
+a Mac makes no such environment: there the row is about the `python3`
+that the chat's tool calls run (the first on the chat service's PATH),
+and the fix is one `pip` command for that `python3`. When its version is
+not 3.10 to 3.14, the packages do not install on it, and the fix is the
+same step as above, which makes the environment. A Mac with no chat
+has no row, since its scheduled runs take the `python3` the crontab
+names. There is also no row when `sudo` refuses the question, when no
+usable answer comes within 30 seconds, or when an environment is there but is
+broken or not readable to you.
+
 ### Where it does nothing
 
 - `update.json` says `"channel": "off"`, or the tree is the hook's plain

@@ -30,17 +30,20 @@ until a date written into it fails there weeks before that date.
 
 Every push to `main` and every tag runs the full tiers, macOS included
 (standard runners are free on a public repository). A pull request runs
-the lint and the `browser` job (the web app's browser tests,
+the lint, the `browser` job (the web app's browser tests,
 `tests/test_webui*.py`, and the page readers' own, with Chromium
-installed; the wall legs have no browser and skip them) unless it carries the `full-ci` label (adding the
-label starts the full run) or is run by hand with Actions > CI > Run workflow; the
-wall legs start, skip their steps and report, and the `ci` job at the
-end passes when every job passed or was skipped; branch protection
+installed; the wall legs have no browser and skip them), the ubuntu-latest wall and the `browser-stress`
+job. The other tiers run on a pull request with the `full-ci` label
+(adding the label starts the full run) or by hand with Actions > CI > Run
+workflow; the macOS wall, the Docker wall and the live sandbox probes
+also run when the diff touches a platform path (`PLATFORM_PATHS` in the
+`changes` job). Without a full run the other wall legs start, skip their
+steps and report, and the `ci` job at the end passes when every job passed or was skipped; branch protection
 requires that one check, and a pull request need not be current with
 `main` to merge, since every push to `main` runs the full tiers. A
 draft runs nothing, and a new push cancels the pull request's run in
-progress. A full run also runs the `browser-stress` job: every browser
-file once under stress (`tests/webui_stress.py`: the stub answers late
+progress. The `browser-stress` job runs every browser file once under
+stress (`tests/webui_stress.py`: the stub answers late
 and out of order, each page's CPU runs four times slower, a seed per
 run), so a test that reads the page before it is drawn, or a page that
 draws a late answer over a new one, fails before a release. A first pull request from a fork waits for a maintainer to
@@ -221,9 +224,9 @@ exit codes.
 ## Cost notes
 
 - Standard runners are free on a public repository, so pushes to `main`
-  and tags run everything. Pull requests run the lint and the browser
-  tests (about three minutes) unless labelled `full-ci`, to keep the
-  queue short and the wall a local habit;
+  and tags run everything. Pull requests run the lint, the browser
+  tests, the ubuntu-latest wall and the stress run unless labelled
+  `full-ci` or touching a platform path, to keep the queue short;
   the macOS smoke runs on tags and Run workflow only.
 - The Linux smoke downloads Claude Code for ea-bot and the Python
   packages on every run (a few minutes). It starts no service that

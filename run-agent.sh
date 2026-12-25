@@ -113,42 +113,35 @@ chmod 700 "$HOME/.ea-private/logs" 2>/dev/null || true
 # release adds) is copied from ea-config.json, once, in the owner-private
 # directory. A read of a switch never writes: the mail mediator and its
 # tools read the file where they cannot write it. This comes before every
-# way a run ends early (either pause below, a lane's hour gate), so no
+# way a run ends early (the pause gate below, a lane's hour gate), so no
 # value in a file the assistant writes puts the copy off. It writes
 # nothing when the copy names every switch, and a failure never stops the
 # run.
 EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/policy_switches.py" adopt --quiet \
     >>"$LOG_DIR/policy-switches.log" 2>&1 || true
 
-# Check master EA switch (ea-config.json). Missing file = enabled.
-# Paths under EA_DIR reach inline Python as arguments, never inside its
-# source text.
-EA_ENABLED=$("$PYTHON3" -c "
-import json, sys; from pathlib import Path
-p = Path(sys.argv[1])
-print(json.loads(p.read_text()).get('ea_enabled', True) if p.exists() else True)
-" "$EA_DIR/config/ea-config.json" 2>/dev/null || echo "True")
-
-if [[ "$EA_ENABLED" == "False" ]]; then
-    echo "[$(date +%H:%M:%S)] EA paused (ea_enabled=false in ea-config.json). Skipping."
-    exit 0
-fi
-
-# The owner's own pause (policy_switches.py pause). ea-config.json is the
-# resident's to write, so a pause set there is one the resident can lift;
-# this one sits in the owner's private copy and only `resume` lifts it.
-OWNER_PAUSED=$(EA_DIR="$EA_DIR" "$PYTHON3" -c "
-import sys
-sys.path.insert(0, sys.argv[1])
-import policy_switches
-print(policy_switches.owner_paused())
-" "$SCRIPT_DIR/preprocessor" 2>/dev/null || echo "unknown")
-if [[ "$OWNER_PAUSED" == "True" ]]; then
-    echo "[$(date +%H:%M:%S)] EA paused by the owner (policy_switches.py resume lifts it). Skipping."
-    exit 0
-elif [[ "$OWNER_PAUSED" != "False" ]]; then
-    echo "[$(date +%H:%M:%S)] WARNING: the owner's pause could not be read (policy_switches.py show); running as not paused."
-fi
+# The pause, the one in ea-config.json and the owner's own
+# (policy_switches.py pause), read as chat reads it (ea_config.py pause):
+# the run goes on only on the word that nothing is paused. ea-config.json
+# is the resident's to write, so a pause set there is one the resident can
+# lift; the owner's own sits in his private copy and only `resume` lifts
+# it. A file that is not there is no pause. A pause that cannot be read, or
+# a check that gives no answer, refuses the run with one line; the doctor's
+# pause rows, the status light and the sentinel's pause_readable check say
+# so too.
+PAUSE="$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ea_config.py" pause 2>/dev/null)" || true
+case "$PAUSE" in
+    running) ;;
+    "paused "*|"owner-paused "*)
+        echo "[$(date +%H:%M:%S)] ${PAUSE#* }"
+        exit 0 ;;
+    "unreadable "*)
+        echo "[$(date +%H:%M:%S)] ${PAUSE#* }"
+        exit 1 ;;
+    *)
+        echo "[$(date +%H:%M:%S)] REFUSED: the pause check gave no answer, so this run does not start. python3 scripts/ea-doctor.py says why (its pause rows)."
+        exit 1 ;;
+esac
 
 AGENT="${1:?Usage: run-agent.sh <agent-name> [--model sonnet|opus]}"
 shift
