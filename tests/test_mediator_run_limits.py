@@ -55,7 +55,7 @@ def register(private, run_id=LIVE, **entry):
     f = private / ic.INFLIGHT_FILE
     data = json.loads(f.read_text()) if f.exists() else {}
     data[run_id] = {"lane": "mono", "started_at": time.time(), **entry}
-    f.write_text(json.dumps(data))
+    owner_trust.write_owner_file(f, json.dumps(data), mode=0o600)
 
 
 @pytest.fixture
@@ -132,7 +132,7 @@ def test_an_entry_with_no_running_process_proves_nothing(mediator, private, entr
 
 @pytest.mark.parametrize("text", ["not json", "[]"])
 def test_a_registry_that_cannot_be_read_is_logged_and_the_reads_stay(mediator, private, text):
-    (private / ic.INFLIGHT_FILE).write_text(text)
+    owner_trust.write_owner_file(private / ic.INFLIGHT_FILE, text, mode=0o600)
     assert mediator.send("graph_actions", "search-mail", run_id=LIVE)[0] == "ran"
     assert mediator.send("fetch_url", "fetch", ["fetch", "--url", "https://a.example/"], run_id=LIVE)[0] == "ran"
     marks = [m for t, v, m in mediator.audit if (t, v) == ("run", "standing")]
