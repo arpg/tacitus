@@ -9,7 +9,10 @@
   or a ZIP or Office file that holds one, because it has people of its own
   that the message does not name. Open it in Outlook or Gmail, or ask for
   it in chat with full reads on.
-- **An archive comes through only when Tacitus looked at everything in
-  it.** ZIP files and Office files, old and new, come as before. One that
-  is damaged, has a password or is very large, and any other kind of
-  archive (`.rar`, `.7z`, `.gz`), stays in your mail program, and Tacitus says so.
+- **A ZIP file comes through only when Tacitus looked at everything in
+  it.** Ordinary ZIP files and Office files, old and new, come as before.
+  One that is damaged, has a password or is very large, and any other kind
+  of archive (`.rar`, `.7z`, `.gz`), stays in your mail program, and
+  Tacitus says so. In an old Office file, and in an object stored in a new
+  one, Tacitus looks for the marks of a saved e-mail and does not open the
+  objects.
