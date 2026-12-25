@@ -8,6 +8,7 @@ handlers run. Made-up data only."""
 from __future__ import annotations
 
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -79,6 +80,100 @@ def test_a_press_on_send_counts_when_news_comes_before_the_finger_lifts(app, pla
         expect(page.locator("#messages")).to_contain_text("One more line.")
     if place == "row":
         expect(page.locator("#messages .rline", has_text="One more line.")).to_have_count(1)
+    assert not errors, errors
+
+
+def held_down(page, row):
+    """The mouse pressed on `row`, and still down."""
+    settled(page)
+    row.hover()
+    page.mouse.down()
+
+
+def test_a_press_on_a_row_of_find_counts_when_the_answer_comes_before_the_finger_lifts(app):
+    """A row of Find is a list option, no button: the search's answer draws
+    the rows again, and the tap still opens the one pressed."""
+    from playwright.sync_api import expect
+    page, stub, errors = item_app(app, SIZE, {})
+    let, find = threading.Event(), stub.find_or_ask
+    stub.find_or_ask = lambda *a, **kw: (let.wait(20), find(*a, **kw))[1]
+    try:
+        page.keyboard.press("Control+k")
+        page.fill("#find-q", "weekly")
+        page.locator("#find-list .f-ask").hover()
+        page.mouse.down()
+        wait_for(lambda: page.evaluate("document.documentElement.dataset.calls") != "0")  # the search is on its way
+        let.set()
+        page.wait_for_timeout(300)  # nothing draws while the press is down: the answer is in by now
+        page.mouse.up()
+        expect(page.locator("dialog#find")).to_be_hidden()
+        expect(page.locator("#text")).to_have_value("weekly")
+    finally:
+        let.set()
+    assert not errors, errors
+
+
+def test_a_press_on_a_project_counts_when_the_projects_change_before_the_finger_lifts(app):
+    from playwright.sync_api import expect
+    page, stub, errors = item_app(app, SIZE, {})
+    for name in ("First field project", "Second field project", "Third field project"):
+        room = stub.add_room(name)["id"]
+    wait_for(lambda: page.evaluate("S.lastSeq") >= stub.eseq)
+    page.evaluate("openExplorer()")
+    row = page.locator("#ex-list .ex-row", has_text="third-field-project")
+    held_down(page, row.locator(".f-title"))
+    stub.change_room(room, name="ea-third-renamed-project")
+    heard(page, stub)
+    page.mouse.up()
+    expect(page.locator("dialog#explorer")).to_be_hidden()
+    wait_for(lambda: page.evaluate("decodeURIComponent(location.hash)"), equals=f"#/{room}")
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("part", [".rline", ".msg .text"])
+def test_a_press_on_a_conversation_counts_when_its_row_is_drawn_again(app, part):
+    """The row's link, and its words beside the link, which open it too."""
+    page, stub, errors = item_app(app, SIZE, {})
+    L.go(page, f"#/{W.MAIN}")
+    L.talk(page)
+    held_down(page, page.locator(f'#messages .trow[data-thread="{W.WEEKLY}"] {part}').first)
+    stub.add(W.MAIN, "One more line.", thread_key=W.WEEKLY, event="message")
+    heard(page, stub)
+    page.mouse.up()
+    wait_for(lambda: page.evaluate("S.thread"), equals=W.WEEKLY)
+    assert not errors, errors
+
+
+def test_a_press_on_a_conversation_counts_when_the_search_draws_the_list(app):
+    """The filter's timer draws the list with no call when its words were
+    looked up before, so nothing but the timer itself waits for the press."""
+    page, _stub, errors = item_app(app, SIZE, {})
+    L.go(page, f"#/{W.MAIN}")
+    L.talk(page)
+    page.click("#talk-find")
+    page.fill("#talk-q", "weekly")
+    wait_for(lambda: page.evaluate("[...TALKQ.hit.keys()].some((k) => k.endsWith('weekly'))"))
+    held_down(page, page.locator(f'#messages .trow[data-thread="{W.WEEKLY}"] .rline'))
+    page.evaluate("talkSearchSoon()")
+    page.wait_for_timeout(400)  # nothing draws while the press is down: the timer runs 200 ms after the last key
+    page.mouse.up()
+    wait_for(lambda: page.evaluate("S.thread"), equals=W.WEEKLY)
+    assert not errors, errors
+
+
+def test_news_held_by_a_press_is_not_drawn_once_the_app_has_stopped(app):
+    """The app stops on a notice while a finger is down: what was held has
+    no page to draw in."""
+    from playwright.sync_api import expect
+    page, stub, errors, _send, button, news = ready_to_send(app, "thread")
+    expect(button).to_be_visible()
+    held_down(page, button)
+    news()
+    wait_for(lambda: page.evaluate("PRESS.held.length") > 0)
+    page.evaluate("halt('Made up.')")
+    page.mouse.up()
+    wait_for(lambda: page.evaluate("PRESS.held.length"), equals=0)
+    expect(page.locator("main.refusal")).to_contain_text("Made up.")
     assert not errors, errors
 
 

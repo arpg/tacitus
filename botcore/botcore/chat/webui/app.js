@@ -211,12 +211,12 @@ let T = DIRECT;
 let RELAY = null; // the relay transport of this browser's pairing, once made
 const HOST_GONE_MS = 8000;
 
-// A press on a control (a button, a link) holds what would draw: answers of calls, stream events and the timers that
-// draw (drawLater) wait until its click has run. A browser drops the click of a control replaced between finger down
-// and finger up, or gives it to what moved under the finger, so a Send tapped as news comes would send nothing. A press
-// that ends with no click (a scroll, a finger that slid off) lets go at once or PRESS.grace after, and one never seen
-// to end after PRESS.most.
-const PRESS = { on: false, held: [], timer: 0, grace: 400, most: 3000 };
+// A press on what a tap acts on (PRESS.of) holds what would draw it again: answers of calls, stream events and the timers
+// that draw (drawLater, talkSearchSoon) wait until its click has run. A browser drops the click of what is replaced
+// between finger down and finger up, or gives it to what moved under the finger, so a Send tapped as news comes would
+// send nothing. A press that ends with no click (a scroll, a finger that slid off) lets go at once or PRESS.grace after,
+// and one never seen to end after PRESS.most.
+const PRESS = { of: 'button, a[href], summary, label, input, select, [role=option], .trow', on: false, held: [], timer: 0, grace: 400, most: 3000 };
 const pressEnds = (ms) => { clearTimeout(PRESS.timer); PRESS.timer = setTimeout(letGo, ms); };
 function letGo() {
   clearTimeout(PRESS.timer);
@@ -224,12 +224,12 @@ function letGo() {
   while (PRESS.held.length && !PRESS.on) try { PRESS.held.shift()(); } catch (e) { console.error(e); }
 }
 const unpressed = (fn) => { if (PRESS.on || PRESS.held.length) PRESS.held.push(fn); else fn(); };
-const drawLater = (fn, ms) => setTimeout(() => unpressed(fn), ms);
+const drawLater = (fn, ms) => setTimeout(() => unpressed(() => S.halted || fn()), ms);
 const pressOver = () => new Promise(unpressed);
 function watchPress() {
   const on = (t, fn) => addEventListener(t, fn, true);
   on('pointerdown', (e) => {
-    if (!e.isPrimary || e.button || !(e.target instanceof Element) || !e.target.closest('button, a[href], summary, label, input, select')) return;
+    if (!e.isPrimary || e.button || !(e.target instanceof Element) || !e.target.closest(PRESS.of)) return;
     PRESS.on = true;
     pressEnds(PRESS.most);
   });
@@ -876,7 +876,7 @@ async function act(msg, body, box) {
       S.cardSaid.set(msg.id, { at: msg.updated_at, text: '', away: true });
       box.querySelector('.card-away')?.remove();
       note.before(awayPart(msg, keysAway(), true));
-      setTimeout(() => { if (inThread()) renderThread(); else redraw(); }); // the other Send cards say it before a tap
+      drawLater(() => { if (inThread()) renderThread(); else redraw(); }); // the other Send cards say it before a tap
       return true;
     };
     try {
@@ -1432,7 +1432,7 @@ function talkSearchSoon() {
       TALKQ.hit.set(id, new Set(((got || {}).results || []).map((r) => tkey(r.channel, r.thread_key))));
       if ($('talk-q').value !== q) return; // the words changed; the newer look draws
     }
-    drawRows();
+    unpressed(drawRows);
   }, 200);
 }
 function drawRows() { if (S.halted || inThread()) return; // the refusal took the page, or an open thread has the pane
@@ -2888,7 +2888,7 @@ function onEvent(type, id, raw) {
   let data;
   try { data = JSON.parse(raw); } catch { return; }
   if (!data || typeof data !== 'object') return;
-  if (S.ready) unpressed(() => apply(type, data, seq)); else S.queue.push([type, data, seq]);
+  if (S.ready) unpressed(() => S.halted || apply(type, data, seq)); else S.queue.push([type, data, seq]);
 }
 
 function apply(type, data, seq = 0) {
