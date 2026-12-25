@@ -75,6 +75,7 @@ _LENGTH = re.compile(r"[0-9]{1,12}")
 # How user_init's writers report a file they wrote.
 _SAVED = re.compile(r"^-> (?:Saved|Wrote) (\S+)")
 _DAMAGED = re.compile(r"^\S+ was damaged, so ")  # user_init.say_kept
+_KEPT = re.compile(r"^The settings for ")  # user_init.write_autonomy
 
 
 class HttpError(Exception):
@@ -436,6 +437,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         saved = [m.group(1) for m in map(_SAVED.match, lines) if m]
         self._json(200, {"ok": True, "saved": saved,
                          "damaged": [ln for ln in lines if _DAMAGED.match(ln)],
+                         "kept": [ln for ln in lines if _KEPT.match(ln)],
                          "notes": [ln for ln in lines if not _SAVED.match(ln)]})
 
     def _doctor(self) -> None:

@@ -345,16 +345,19 @@ def keep_damaged(path: Path) -> Path | None:
     return kept
 
 
-def say_kept(path: Path, kept: Path | None, new: dict | None = None) -> None:
-    """The line for a file keep_damaged copied, once the `new` one is there."""
+def say_kept(path: Path, kept: Path | None, new: dict | None = None, asked: str = "") -> None:
+    """The line for a file keep_damaged copied, once the `new` one is there.
+    With a mode `asked` for, setup.sh records that one next and says so, so
+    the line names none."""
     if kept is None:
         return
     line = (f"  {path.name} was damaged, so {Q.assistant_name()} started a new one. "
             f"Your old file is kept as {kept}.")
     if path.name == "ea-config.json":
-        line += (f" The mode in it is {(new or {}).get('profile')}; `python3 scripts/install/user_init.py --phase "
-                 f"profile` changes it. "
-                 f"{Q.assistant_name()} stays paused, and the switches that let it act stay off, until you "
+        if not asked:
+            line += (f" The mode in it is {(new or {}).get('profile')}; `python3 scripts/install/user_init.py "
+                     f"--phase profile` changes it.")
+        line += (f" {Q.assistant_name()} stays paused, and the switches that let it act stay off, until you "
                  f"turn them on: after setup, run `python3 preprocessor/policy_switches.py resume`, then "
                  f"`python3 preprocessor/policy_switches.py show`.")
     print(line)
@@ -374,9 +377,9 @@ def write_as_resident(path: Path, text: str) -> bool:
     return True
 
 
-def save_config(filename: str, data: dict):
+def save_config(filename: str, data: dict, asked: str = ""):
     """Save config JSON to EA_DIR/config/. A damaged file it replaces is
-    kept beside it (keep_damaged)."""
+    kept beside it (keep_damaged; `asked` as say_kept has it)."""
     path = CONFIG_DIR / filename
     kept = keep_damaged(path)
     text = json.dumps(data, indent=2) + "\n"
@@ -384,15 +387,16 @@ def save_config(filename: str, data: dict):
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     print(f"  -> Saved {path}")
-    say_kept(path, kept, data)
+    say_kept(path, kept, data, asked)
 
 
-def close_damaged(filename: str) -> None:
+def close_damaged(filename: str, asked: str = "") -> None:
     """Replace a damaged config file with its closed switches, the old one
-    kept beside it (scripts/install/setup.sh, before it reads the file)."""
+    kept beside it (scripts/install/setup.sh, before it reads the file;
+    `asked` is the mode its --profile names)."""
     path = CONFIG_DIR / filename
     if present(path) and _settings_in(path.read_bytes()) is None:
-        save_config(filename, load_existing(filename))
+        save_config(filename, load_existing(filename), asked)
 
 
 def merge_env_file(path: Path, data: dict, mode: int = 0o600):
@@ -1282,23 +1286,76 @@ CONSERVATIVE_TIERS = {
 }
 
 
+def tiers_in_use() -> dict:
+    """The tiers as they are when a phase writes them: the owner's own in
+    the owner's process, where the copy in config is no word of the
+    owner's, else the file. {} for none and for a damaged one. Tiers that
+    fail the trust checks, or that are there and could not be read or
+    taken over, stop the run: what they hold is not lost unsaid."""
+    tiers = _owner_tiers()
+    if tiers is None:
+        return load_existing(Q.AUTONOMY_FILE)
+    try:
+        return tiers.owner_load()
+    except ValueError:
+        return {}
+    except (OSError, tiers._owner_trust.OwnerTrustError) as e:
+        mine, view = tiers.store_path(), Path(tiers.TIERS_FILE)
+        if (isinstance(e, OSError) and not present(mine)
+                and not (present(view) and _settings_in(view.read_bytes()) is not None)):
+            return {}
+        raise SystemExit(f"  The autonomy settings were not changed ({mine}): {e}") from None
+
+
+def _kept_block(old, new: dict, choice: str = "", *about: str) -> dict:
+    """`new` over what the block held before. The keys `about` the old
+    choice (the record of it from chat, a note that explains it) go when
+    this run changes the `choice`."""
+    old = dict(old) if isinstance(old, dict) else {}
+    if old.get(choice) != new.get(choice):
+        old = {k: v for k, v in old.items() if k not in about}
+    return {**old, **new}
+
+
 def write_autonomy(values: dict, ctx: dict, archive_completes: bool) -> dict:
-    """autonomy-tiers.json."""
+    """autonomy-tiers.json. What the phase does not ask about stays: the
+    permissions given for one contact, the other keys, and the tasks it has
+    no question for. "Ask first for every task" covers those tasks also, so
+    only the ones that ask first or need a button stay then."""
+    tiers = _owner_tiers()
+    # With no tiers of the owner's own yet, the read takes the copy over.
+    taken_over = tiers is not None and not present(tiers.store_path())
+    held = tiers_in_use()
+    rows = held.get("task_tiers") if isinstance(held.get("task_tiers"), dict) else {}
+    # The template's name for the task asked about as archive_organize_inbox.
+    rows = {k: v for k, v in rows.items() if k != "archive_email"}
     if values["conservative-defaults"]:
         task_tiers = {k: dict(v) for k, v in CONSERVATIVE_TIERS.items()}
+        rows = {k: v for k, v in rows.items() if k in task_tiers or isinstance(v, dict)
+                and v.get("tier") in ("ask-first", "button-required")}
     else:
         task_tiers = {task: {"tier": values["tier-" + task.replace("_", "-")]}
                       for task, _desc, _tier in Q.TASK_TYPES}
+    task_tiers = {**rows, **{k: _kept_block(rows.get(k), v, "tier", "promoted", "note")
+                             for k, v in task_tiers.items()}}
+    # The template's example contact is nobody's permission.
+    examples = template_values(Q.AUTONOMY_FILE).get("per_contact_overrides") or {}
+    contacts = held.get("per_contact_overrides")
+    contacts = {k: v for k, v in (contacts if isinstance(contacts, dict) else {}).items()
+                if not k.startswith("_") and v != examples.get(k)}
+    rules = held.get("escalation_rules")
     autonomy = {
+        **held,
         "_doc": "Controls how much autonomy the EA has for different task types.",
         "task_tiers": task_tiers,
         "per_contact_overrides": {
             "_doc": "When user says 'for Dr. Smith, just send scheduling' in Slack, add an entry here.",
+            **contacts,
         },
-        "inbox_as_completion": {
+        "inbox_as_completion": _kept_block(held.get("inbox_as_completion"), {
             "_doc": "When enabled, archiving an email automatically closes the corresponding ledger item.",
             "enabled": archive_completes,
-        },
+        }, "enabled", "changed"),
         "escalation_rules": {
             "never_autonomous": [
                 "Sending email to anyone outside the organization for the first time",
@@ -1306,12 +1363,17 @@ def write_autonomy(values: dict, ctx: dict, archive_completes: bool) -> dict:
                 "Responding to senior leadership, program officers, or deans",
                 "Declining invitations or requests",
             ],
-            "promote_after_n_successes": {
-                "threshold": values["auto-promote-threshold"],
-            },
+            **(rules if isinstance(rules, dict) else {}),
+            "promote_after_n_successes": _kept_block(
+                rules.get("promote_after_n_successes") if isinstance(rules, dict) else None,
+                {"threshold": values["auto-promote-threshold"]}),
         },
     }
     _save_autonomy(autonomy)
+    if contacts:
+        line = f"  The settings for {len(contacts)} contact{'' if len(contacts) == 1 else 's'} "
+        print(line + (f"come from {tiers.TIERS_FILE}. Check that they are yours: {', '.join(map(repr, contacts))}"
+                      if taken_over else "stay as they are."))
     return autonomy
 
 

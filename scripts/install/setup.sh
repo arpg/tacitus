@@ -73,8 +73,8 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import user_init
 user_init.use_ea_dir(sys.argv[2])
-user_init.close_damaged("ea-config.json")
-' "$SCRIPT_DIR/scripts/install" "$EA_DIR"
+user_init.close_damaged("ea-config.json", asked=sys.argv[3])
+' "$SCRIPT_DIR/scripts/install" "$EA_DIR" "$PROFILE"
 
 # The mode this run installs (preprocessor/ea_config.py): the name given,
 # with an old name mapped, or the one ea-config.json records. Four lines
