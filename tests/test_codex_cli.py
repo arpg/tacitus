@@ -64,6 +64,15 @@ def _config(cmd: list[str]) -> list[str]:
     return [cmd[i + 1] for i, a in enumerate(cmd) if a == "-c"]
 
 
+def test_on_a_mac_a_command_gets_no_login_shell(tmp_path, monkeypatch):
+    """A login shell on macOS puts /usr/bin, and its Python 3.9, before the
+    PATH the run was given."""
+    monkeypatch.setattr(X.sys, "platform", "darwin")
+    assert "allow_login_shell=false" in _config(X.build(cwd=tmp_path))
+    monkeypatch.setattr(X.sys, "platform", "linux")
+    assert not any("login_shell" in c for c in _config(X.build(cwd=tmp_path)))
+
+
 def test_a_run_given_a_temp_dir_writes_no_shared_one(tmp_path):
     """The sandbox makes empty guard folders (`.git` among them) in each
     folder a run may write and can leave them behind; in /tmp an empty
