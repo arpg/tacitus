@@ -6,4 +6,3 @@
   minutes. An old app at work finishes its request first. The app stays
   the same file until its own code changes, so macOS has no reason to ask
   for its permissions again after each update.
-  No release names an app yet, so the command says that for now.

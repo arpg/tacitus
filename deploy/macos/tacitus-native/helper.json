@@ -1,0 +1,10 @@
+{
+ "release": "mac-helper-5cfe18003a57",
+ "sha256": "588ee7e425f57be8313732172f6ac3486e051ebf7cb91275f2e9ad1aef37d36d",
+ "size": 263729,
+ "cdhash": {
+  "arm64": "25d90f2d113a68a40e10cc581f6dbf7017fbb4d1",
+  "x86_64": "adf1548fe6910958f2b113ea7f8a3b8559b209a0"
+ },
+ "source": "5cfe18003a5700fe655a47221dfe7621405f7724"
+}
