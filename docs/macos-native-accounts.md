@@ -898,17 +898,17 @@ whichever comes first, and the sender gets `timeout` from the helper. A
 request with less time than that left is not run. A test holds the numbers of
 both sides together.
 
-**One command, one limit.** A listing asks Mail once for each account, a
-reply looks for its message and then saves the draft. All the requests of one
-client method share 110 seconds, so the command ends with a reason before the
+**One command, one limit.** A listing asks Mail once for each account, a reply
+looks for its message and then saves the draft. All the requests of one client
+method share 110 seconds, so the command ends with a reason before the
 mediator ends it. When the time runs out, the error is `timeout`; a request
-for one account names it, and says so when Mail was not asked. The messages already read from the other accounts are
-not returned, since they would look like all the mail. An edit or a send that
-is done stands when no time is left to delete the old draft: the answer
-carries a warning that a copy may still be in Drafts. Each method starts with
-the whole time, so a scheduled job that runs on has it for each read. A command
-that calls more than one method, also of the calendar, opens
-`native_accounts.time_limit()` around them.
+for one account names it, and says so when Mail was not asked. The messages
+already read from the other accounts are not returned, since they would look
+like all the mail. An edit or a send that is done stands when no time is left
+to delete the old draft: the answer carries a warning that a copy may still be
+in Drafts. Each method starts with the whole time, so a scheduled job that
+runs on has it for each read. A command that calls more than one method, also
+of the calendar, opens `native_accounts.time_limit()` around them.
 
 - **No prompt from a read.** Before a Mail read the helper asks macOS, with no
   prompt, whether it may read Mail, and answers `not-determined` or
