@@ -3408,6 +3408,11 @@ def get_graph_teams_chats(days_back: int = 1, token: Optional[str] = None):
     display_name, email, messages: [{id, from, body, body_preview, created,
     message_type}]}], newest message first. `body` is the whole message
     text; a group's display_name is its topic, else its members' names.
+    `members` ([{displayName, email, userId}]) is every other person in the
+    chat and every other author, for the keep rules alone
+    (mail_privacy.chats_view, which takes it off again): an entry's email
+    is "" when Graph does not give one, and a list Graph cut short ends
+    with an empty entry.
     None when the app has no Chat.Read consent, so a caller can tell "not
     available" from "no recent messages" ([])."""
     token = token or _chat_token()
@@ -3435,6 +3440,14 @@ def get_graph_teams_chats(days_back: int = 1, token: Optional[str] = None):
                   if m.get("userId") and m.get("userId") != me]
         raw = _chat_items(f"/chats/{chat['id']}/messages", token, {
             "$top": 20, "$orderby": "createdDateTime desc"})
+        # A member with no user id (an outside guest) is still a person in
+        # the chat; so is an author who has left it.
+        members = [{"displayName": m.get("displayName") or "", "email": m.get("email") or "",
+                    "userId": m.get("userId") or ""}
+                   for m in chat.get("members") or [] if not me or m.get("userId") != me]
+        if chat.get("members@odata.nextLink"):
+            members.append({"displayName": "", "email": "", "userId": ""})
+        known = {m["userId"] for m in members} | {me}
         messages, error = [], ""
         try:
             for m in raw:
@@ -3445,9 +3458,14 @@ def get_graph_teams_chats(days_back: int = 1, token: Optional[str] = None):
                         or created is None or created < cutoff:
                     continue
                 body = _strip_html((m.get("body") or {}).get("content", "") or "")
+                author = (m.get("from") or {}).get("user") or {}
+                if author.get("id") and author["id"] not in known:
+                    known.add(author["id"])
+                    members.append({"displayName": author.get("displayName") or "", "email": "",
+                                    "userId": author["id"]})
                 messages.append({
                     "id": m.get("id", ""),
-                    "from": ((m.get("from") or {}).get("user") or {}).get("displayName") or "?",
+                    "from": author.get("displayName") or "?",
                     "body": body,
                     "body_preview": body[:300],
                     "created": m.get("createdDateTime", ""),
@@ -3468,7 +3486,7 @@ def get_graph_teams_chats(days_back: int = 1, token: Optional[str] = None):
             other = others[0] if others else {}
             name, email = other.get("displayName") or "Unknown", other.get("email") or ""
         out.append({"chat_id": chat["id"], "chat_type": kind, "display_name": name,
-                    "email": email, "messages": messages,
+                    "email": email, "members": members, "messages": messages,
                     **({"messages_error": error} if error else {})})
     return out
 

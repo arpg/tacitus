@@ -368,8 +368,8 @@ Codex, or a third hosted model, changes nothing below.
 
 Each extraction record carries a keep level. The level is decided in code,
 again at every read, from the facts the extraction stored (`keep_facts`:
-the keep-list reason, the applicant score, the admissions exemption that
-fired, the participants), the rules in force and the user's engagement now.
+the keep-list reason, the applicant score, the act of the user that exempts
+it, the participants), the rules in force and the user's engagement now.
 
 | Level | Plain words | The cron lanes | A chat turn | Ledger, threads, cards | Files |
 |---|---|---|---|---|---|
@@ -517,7 +517,7 @@ a decision or changes them. The built-in ones are seeded there:
 |---|---|---|
 | `privacy-keep-list` | anyone on `keep_from_frontier` (owner-private; this rule only shows it and cannot be retired) | local |
 | `privacy-applicant-mail` | mail from outside the institution the admissions filter scores as applicant mail | local |
-| `privacy-engaged-applicants` | applicant mail where the user has written in the thread or to the sender (the engaged-person store, filled from the user's sent mail), has moved the sender or the thread back out of the admissions folder, or an admissions exemption read from the message fires | summary |
+| `privacy-engaged-applicants` | applicant mail where the user has written in the thread or to the sender (the engaged-person store, filled from the user's sent mail), or has moved the sender or the thread back out of the admissions folder | summary |
 | `privacy-applicant-files` | the files on applicant mail | local at every level |
 
 A rule the user adds outranks them. A person rule names one address or a
@@ -526,6 +526,16 @@ first and last name and may open that person's mail (`summary` or
 in the store raises the keep list, which only the owner-private config
 changes. The first-week questions ask once about applicant mail
 (`applicant-mail`: 1 nothing, 2 facts only, 3 summary, the default).
+
+Only what the user did lifts applicant mail (`privacy_rules.OWNER_ACTS`).
+What the sender chose lifts nothing: a sentence that says the message
+answers the user, a sentence that introduces a student, a colleague on
+the Cc line. The admissions filter still leaves such a message in the
+inbox. So a referral from a person the user has never written to is kept
+on the machine until the user answers it. The answer counts when it is in
+the sent mail of the mailbox the owner's mail tick reads: one sent from a
+second account, such as Gmail beside Outlook, does not lift the level. A
+record that still holds an older exemption of that kind reads `local` too.
 
 ```
 preferences.py list --scope privacy
@@ -1110,8 +1120,68 @@ thread when a lane acts on it or the user asks in a room or thread.
   writer makes the draft itself and the lane gets its id and a fixed line
   (docs/llm-lanes.md 2.4).
 
-Not covered: Teams DMs in the briefing, the user's own sent mail where
-it appears, ledger notes written before enforce, and plugins.
+**Teams chats.** The keep list and the person, name and domain rules hold
+for Teams chats too (`mail_privacy.chats_view`, on
+`privacy_rules.chat_decision`), wherever mail is gated (`mail` at
+`enforce`, `ghost` or `sealed`). One owner-side function serves the
+briefing data, the priority check and the mediator's release of
+`get-teams-chats` and of an owner plugin's `get-teams-dms`. A chat with
+anyone in it kept below full comes back as a fixed line: how many messages
+and when the last one came, with no name, topic, id or text. The other
+chats come back whole. The applicant rules do not apply, since a chat is
+not scored. The owner's own chat turn with `chat_reads` at `full` reads
+every chat in full, as it reads mail.
+
+A rule needs the person's address. Graph gives one for each member of a
+1:1 or group chat; an entry without one, an author who has left the chat
+and a member list Graph cut short count as a person the rules cannot
+check. When the keep list or a rule names an address or a domain, a chat
+with such a person is kept.
+
+Some sources give a person's directory id and no address: the teams-dms
+plugin from version 1.1.0 for everyone, Graph for an author who has left.
+`preprocessor/teams_directory.py` then finds the address in the list
+Microsoft keeps of the people you work with (`/me/people`, permission
+`People.Read`, on the mail sign-in), by the exact id. Microsoft's page for
+that list calls the id only "the person's unique identifier". For a user of
+your organization it was the directory object id in every case measured, and
+an id of another kind would match nobody. A name never proves who a person is. The entry must be
+a user of your organization with an address, and every address on it must be
+readable. A guest, an outside contact, an id the list does not hold and a
+group with one unknown member stay kept. So does every such chat when the
+list cannot be read, when the sign-in has no `People.Read` (the published
+app does not ask for it), and with a plugin older than 1.1.0, which gives
+no ids.
+
+Every address Tacitus knows for a person is held to the rules, and the
+strictest answer stands: the address the chat gives, the addresses in the
+list, the sign-in name, those the list has under the same full name, and
+those the people store holds for the same person. The last two can hold a
+chat back but never open one. A rule by name is held to the name the chat
+shows, the name in the list and the names in the people store. An address
+or a name found this way is used for the decision and is not added to the
+chat.
+
+A rule for one address covers a person's other addresses only when Tacitus
+knows that they are the same person's. To keep a person's chats, name the
+address they have at your organization, or add a rule for each address and
+one by name.
+
+The list is one request, kept in `teams-directory.json` in the owner's
+private directory for 24 hours. It is read for the first chat that has an
+id, also when the chat gives the address. An id it does not hold, for a
+person with no address, starts a new read, at most once an hour, and a
+failed read is tried again after 15 minutes. An older list is not used:
+without a current one, a chat that gives its addresses is held to those,
+and one that gives none is kept. No request is made when no keep list and
+no rule can hold a chat back.
+
+When the rules file or the matcher of an active rule cannot be read, every
+chat is kept, and `ea-doctor.py` says what to repair. A Teams answer with
+content outside its list of chats is refused.
+
+Not covered: the user's own sent mail where it appears, ledger notes
+written before enforce, and the other verbs of a plugin.
 
 ## Operating it
 
@@ -1161,7 +1231,7 @@ the sealed inputs for a true A/B.
 
 ## Not built
 
-The calendar shim live, pseudonymization, Teams DMs through the gate,
+The calendar shim live, pseudonymization,
 the local model's stored records for Gmail mail (so `sealed` seals no
 ordinary Gmail mail, and a Gmail thread has no thread brief),
 the seal on files (`scan-attachments` and `download-attachment` return the

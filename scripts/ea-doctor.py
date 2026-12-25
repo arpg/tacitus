@@ -2794,6 +2794,32 @@ SECRETS_OFF_ARGV_MARK = ".secrets-off-argv"
 _LOG_DAY = re.compile(r"(\d{4}-\d{2}-\d{2})\.log")
 
 
+# The groups that can read the system's log: administrators (`sudo`, `wheel`,
+# `admin`), and the log's own groups on Debian and with a systemd journal.
+LOG_READER_GROUPS = ("sudo", "wheel", "admin", "adm", "systemd-journal")
+
+
+def _others_read_system_log() -> bool:
+    """True when a user besides root and the one who runs the doctor can
+    sign in and is in a group that reads the system's log, by the group's
+    list or as the user's own group. A service account with no login shell
+    (the log daemon's) does not count. True also when the users cannot be
+    listed."""
+    import grp
+    import pwd
+    try:
+        groups = [g for g in grp.getgrall() if g.gr_name in LOG_READER_GROUPS]
+        named = {m for g in groups for m in g.gr_mem}
+        users = pwd.getpwall()
+    except (OSError, KeyError):
+        return True
+    gids = {g.gr_gid for g in groups}
+    if not users or named - {u.pw_name for u in users}:
+        return True
+    return any(u.pw_uid not in (0, os.getuid()) and (u.pw_name in named or u.pw_gid in gids)
+               and Path(u.pw_shell or "/bin/sh").name not in ("nologin", "false") for u in users)
+
+
 def check_plugin_secret_rotation(ea_dir: Path, private: Path | None = None) -> None:
     """Scheduled plugin runs before the runner kept a plugin's secrets off
     the command line (#848) passed each value as an argument of sudo, and
@@ -2802,9 +2828,12 @@ def check_plugin_secret_rotation(ea_dir: Path, private: Path | None = None) -> N
     that still has the same `.env.secrets` as on such a run: it ran then
     (an owner-private run log dated before its first run on the new runner,
     run-plugin.sh's mark), and the file is older than its last such run.
-    The line goes once the secrets are rotated. Reads names and times only:
+    The line goes once the secrets are rotated. No line where nobody but
+    the owner can sign in and read that log. Reads names and times only:
     never the file, never a system log."""
     import time as _time
+    if not _others_read_system_log():
+        return
     plugins = ea_dir / "plugins"
     # The owner-private run logs run-plugin.sh writes (never the shared folder).
     logs = (private or _private_dir()).joinpath("logs", "plugins")

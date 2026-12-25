@@ -1232,7 +1232,7 @@ def test_every_run_of_the_host_prints_the_pdf_row_and_ci_skips_it():
     assert outside == []
 
 
-def test_a_plugin_whose_secrets_went_on_sudos_line_is_told_to_rotate_them(tmp_path):
+def test_a_plugin_whose_secrets_went_on_sudos_line_is_told_to_rotate_them(tmp_path, monkeypatch):
     """Runs before the runner kept a plugin's secrets off the command line
     put them on sudo's, which the system's sudo log keeps. The doctor
     names each plugin that ran then (a run log dated before the runner's
@@ -1268,13 +1268,59 @@ def test_a_plugin_whose_secrets_went_on_sudos_line_is_told_to_rotate_them(tmp_pa
     plugin("rotated", secrets_at=now - 2 * day, runs=[now - 10 * day, now - 5 * day], mark_at=now - day)
     plugin("new-only", secrets_at=now - 30 * day, runs=[now - 2 * day], mark_at=now - 3 * day)
     plugin("no-secrets", secrets_at=None, runs=[now - 10 * day], mark_at=now - day)
+    monkeypatch.setattr(mod, "_others_read_system_log", lambda: False)
     mod.RESULTS.clear()
+    mod.check_plugin_secret_rotation(ea, priv)
+    assert mod.RESULTS == [], "nobody else can read the log, so there is nothing to do"
+    monkeypatch.setattr(mod, "_others_read_system_log", lambda: True)
     mod.check_plugin_secret_rotation(ea, priv)
     named = {r["name"]: r for r in mod.RESULTS}
     assert set(named) == {"plugin old-runs: rotate its secrets",
                           "plugin never-switched: rotate its secrets"}, named
     row = named["plugin old-runs: rotate its secrets"]
     assert row["status"] == "WARN" and "sudo" in row["detail"] and "made-up" not in json.dumps(row)
+
+
+def test_who_else_can_read_the_systems_log(monkeypatch):
+    """Another administrator, another member of the log's group and a user
+    whose own group it is count. The owner, root and a service account that
+    cannot sign in do not. A list that cannot be read counts as somebody."""
+    import grp
+    import importlib.util
+    import pwd
+    from types import SimpleNamespace as NS
+    spec = importlib.util.spec_from_file_location("ea_doctor_log_readers", DOCTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    me = os.getuid()
+
+    def user(name, uid, gid=5000, shell="/bin/bash"):
+        return NS(pw_name=name, pw_uid=uid, pw_gid=gid, pw_shell=shell)
+
+    def group(name, gid, *members):
+        return NS(gr_name=name, gr_gid=gid, gr_mem=list(members))
+
+    owner = user("owner", me)
+    daemon = user("logger", 101, shell="/usr/sbin/nologin")
+    assistant = user("assistant", me + 1)
+    guest = user("guest", me + 2)
+
+    def ask(users, groups):
+        monkeypatch.setattr(pwd, "getpwall", lambda: [user("root", 0, 0), *users])
+        monkeypatch.setattr(grp, "getgrall", lambda: groups)
+        return mod._others_read_system_log()
+
+    alone = [group("sudo", 27, "owner"), group("adm", 4, "logger", "owner"), group("games", 60, "guest")]
+    assert ask([owner, daemon, assistant, guest], alone) is False
+    assert ask([owner, guest], [group("sudo", 27, "owner", "guest")]) is True
+    assert ask([owner, guest], [group("systemd-journal", 9, "guest")]) is True
+    assert ask([owner, user("guest", me + 2, gid=4)], [group("adm", 4)]) is True
+    assert ask([owner], [group("wheel", 10, "owner", "from-a-directory")]) is True
+
+    def broken():
+        raise OSError("no list")
+    monkeypatch.setattr(pwd, "getpwall", broken)
+    assert mod._others_read_system_log() is True
 
 
 if __name__ == "__main__":
