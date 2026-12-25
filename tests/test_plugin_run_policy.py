@@ -87,7 +87,8 @@ def _model_run_block() -> str:
     """From the `set +e` before the model run to the end of its failure
     branch, as run-plugin.sh has them."""
     m = re.search(r'\nset \+e\n# The work record \(preprocessor/item_work\.py.*?\n'
-                  r'    log "Claude invocation failed \(rc=\$rc\)\."\n    exit "\$rc"\nfi\n',
+                  r'    log "Claude invocation failed \(rc=\$rc\)\."\n    exit "\$rc"\nfi\n'
+                  r'rm -f "\$LOG_DIR/\.model-failed-said"\n',
                   _src(), re.S)
     assert m, "the model run block is gone from run-plugin.sh"
     return m.group(0)
@@ -101,6 +102,7 @@ case "$1" in
       *chat_alerts*) printf '%s\n' "$POST_TEXT" >> "$POSTS"; exit 0 ;;
     esac
     exit 0 ;;
+  *hosted_failure.py) cat > /dev/null; printf '%s' "$ENDED"; exit 0 ;;
   *log_claude_cost.py)
     out=$(cat)
     case "$out" in
@@ -115,7 +117,7 @@ exit 0
 def _run_model_block(tmp_path, *, timeout_sh: str, sudo_sh: str, seconds: int = 600,
                      python_sh: str = FAKE_PYTHON, base: str = "/usr/bin:/bin"):
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(parents=True)
+    bin_dir.mkdir(parents=True, exist_ok=True)
     for name, body in (("python3", python_sh), ("timeout", timeout_sh), ("sudo", sudo_sh)):
         if body is None:
             continue
@@ -149,7 +151,7 @@ def _run_model_block(tmp_path, *, timeout_sh: str, sudo_sh: str, seconds: int = 
         """)
     script = prelude + _model_run_block() + '\nprintf "OUT<%s>" "$CLAUDE_OUTPUT"\n'
     env = {"PATH": host_tools.stub_path(bin_dir, base=base), "POSTS": str(posts),
-           "SUDO_ARGS": str(tmp_path / "sudo-args.txt")}
+           "SUDO_ARGS": str(tmp_path / "sudo-args.txt"), "ENDED": ":warning: Claude is at its limit. Wait."}
     r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
     return r, (posts.read_text() if posts.exists() else "")
 
@@ -215,6 +217,74 @@ def test_a_finished_run_keeps_its_post_and_a_failed_one_its_own_status(tmp_path)
     r, posts = _run_model_block(tmp_path / "noresult", timeout_sh=passthrough,
                                 sudo_sh="#!/bin/sh\necho '{}'\n")
     assert r.returncode == 1 and "Claude invocation failed (rc=1)" in r.stdout
+
+
+def test_a_run_that_did_not_finish_says_why_once_a_day(tmp_path):
+    passthrough = '#!/bin/sh\nshift\nexec "$@"\n'
+    bad, good = "#!/bin/sh\necho 'not json'\nexit 3\n", f"#!/bin/sh\necho '{RESULT_LINE}'\n"
+    line = ":warning: *plugin:demo-notes did not finish.* Claude is at its limit. Wait.\n"
+    r, posts = _run_model_block(tmp_path, timeout_sh=passthrough, sudo_sh=bad)
+    assert r.returncode == 3 and posts == line, r.stdout + r.stderr
+    r, posts = _run_model_block(tmp_path, timeout_sh=passthrough, sudo_sh=bad)
+    assert r.returncode == 3 and posts == line, "one line a day"
+    r, posts = _run_model_block(tmp_path, timeout_sh=passthrough, sudo_sh=good)
+    assert r.returncode == 0 and posts == line
+    r, posts = _run_model_block(tmp_path, timeout_sh=passthrough, sudo_sh=bad)
+    assert r.returncode == 3 and posts == line * 2, "a good run ended the first trouble"
+
+
+# ── a post Claude writes, on a computer without Claude ─────────────────
+
+def _needs_block() -> str:
+    src = _src()
+    start = src.index('CLAUDE_MISSING_MARK="$LOG_DIR')
+    return src[start:src.index("\nesac\n", start) + 6]
+
+
+def _needs(tmp_path, mode: str, rc: int, says: str = "") -> tuple[bool, str, str]:
+    """(the run goes on, every post so far, the questions asked)."""
+    py, posts, asked = tmp_path / "py", tmp_path / "posts", tmp_path / "asked"
+    py.write_text('#!/bin/sh\ncase "$1" in\n'
+                  '  -c) printf "%s | %s\\n" "$POST_KEY" "$POST_TEXT" >> "$POSTS" ;;\n'
+                  f"  *) echo \"$@\" >> \"$ASKED\"; printf '%s' '{says}'; exit {rc} ;;\nesac\n")
+    py.chmod(0o755)
+    asked.write_text("")
+    script = ("set -euo pipefail\n"
+              f'PLUGIN_NAME=demo-notes; CHANNEL_KEY=ea; EA_DIR=/x; SCRIPT_DIR=/x; LLM_MODE={mode}\n'
+              f'LOG_DIR="{tmp_path}"; LOG_FILE="{tmp_path}/run.log"; PYTHON3="{py}"\n'
+              'log() { echo "LOG $*"; }\n' + _needs_block() + "echo GOES-ON\n")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
+                       env={"PATH": os.environ["PATH"], "POSTS": str(posts), "ASKED": str(asked)})
+    assert r.returncode == 0, r.stderr
+    return "GOES-ON" in r.stdout, posts.read_text() if posts.exists() else "", asked.read_text()
+
+
+def test_a_plugin_claude_writes_does_not_start_without_claude_and_says_so_once_a_week(tmp_path):
+    why = "Claude is not set up on this computer."
+    goes, posts, asked = _needs(tmp_path, "claude", 3, why)
+    assert not goes and asked == "/x/preprocessor/model_routing.py needs claude\n"
+    assert posts == (f"ea | :warning: *plugin:demo-notes did not run.* Claude writes its post. {why} "
+                     "Set up Claude to use this plugin, or turn the plugin off.\n")
+    assert _needs(tmp_path, "claude", 3, why)[:2] == (False, posts), "said already this week"
+    mark = tmp_path / ".needs-claude-said"
+    week_ago = mark.stat().st_mtime - 8 * 86400
+    os.utime(mark, (week_ago, week_ago))
+    assert _needs(tmp_path, "claude", 3, why)[1] == posts * 2
+    # Claude is there again: the run goes on and the next trouble is told at once.
+    assert _needs(tmp_path, "claude", 0)[0] and not mark.exists()
+
+
+def test_a_plugin_that_needs_no_claude_is_never_asked_for_it(tmp_path):
+    for mode in ("none", "remote", "remote-first"):
+        assert _needs(tmp_path, mode, 3, "no") == (True, "", "")
+    src = _src()
+    first = src.index("The remote model could not write the post; Claude writes it.")
+    assert src.rindex("claude_is_set_up || exit 0", 0, first) > src.index("esac", src.index("CLAUDE_MISSING_MARK="))
+
+
+def test_an_unreadable_record_stops_the_run_with_words_not_code(tmp_path):
+    goes, posts, _asked = _needs(tmp_path, "claude", 1, "Traceback")
+    assert not goes and "Traceback" not in posts and "could not be read" in posts
 
 
 # ── the run id ────────────────────────────────────────────────────────

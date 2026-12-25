@@ -373,6 +373,43 @@ if [[ "$LOCKED" == "0" && "$(read_manifest_field "manifest_version")" != "2" ]];
 fi
 
 # -------------------------------------------------------------------
+# A post Claude writes needs Claude on this computer
+# -------------------------------------------------------------------
+# The model run below is Claude's: a plugin's skill, its grants and its
+# tools are written for it, and no other hosted model takes the run over.
+# Where Claude is not set up (preprocessor/model_routing.py needs) the run
+# does not start. It says so where the plugin posts, once a week for as
+# long as that is so; the mark is the owner's own file. The post takes its
+# channel key and its text through the environment, as the posts below do.
+CLAUDE_MISSING_MARK="$LOG_DIR/.needs-claude-said"
+claude_is_set_up() {
+    local why rc=0
+    why=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/model_routing.py" needs claude 2>>"$LOG_FILE") || rc=$?
+    if [[ "$rc" == 0 ]]; then
+        rm -f "$CLAUDE_MISSING_MARK"
+        return 0
+    fi
+    [[ "$rc" == 3 && -n "$why" ]] || why="The settings that say which model does the work could not be read. The run log has the details."
+    log "Not started: Claude writes this plugin's post (model_routing.py needs claude, exit $rc). $why"
+    if [[ ! -f "$CLAUDE_MISSING_MARK" || -n "$(find "$CLAUDE_MISSING_MARK" -mmin +10080 2>/dev/null)" ]]; then
+        POST_KEY="$CHANNEL_KEY" POST_NOTICE="run:plugin-$PLUGIN_NAME" \
+        POST_TEXT=":warning: *plugin:$PLUGIN_NAME did not run.* Claude writes its post. $why Set up Claude to use this plugin, or turn the plugin off." \
+            "$PYTHON3" -c "
+import os, sys
+sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
+import chat_alerts as alerts
+alerts.post_to_chat(os.environ['POST_KEY'], os.environ['POST_TEXT'], notice=os.environ['POST_NOTICE'])
+" 2>&1 | tee -a "$LOG_FILE" || true
+        : > "$CLAUDE_MISSING_MARK" 2>/dev/null || true
+    fi
+    return 1
+}
+case "$LLM_MODE" in
+    none|remote|remote-first) ;;
+    *) claude_is_set_up || exit 0 ;;
+esac
+
+# -------------------------------------------------------------------
 # Resolve ea-bot home (subprocess user)
 # -------------------------------------------------------------------
 EA_BOT_HOME=$("$PYTHON3" -c '
@@ -638,6 +675,7 @@ if [[ "$LLM_MODE" == "none" || "$LLM_MODE" == "remote" || "$LLM_MODE" == "remote
         fi
         exit 0
     elif [[ "$LLM_RC" == "3" && "$LLM_MODE" == "remote-first" ]]; then
+        claude_is_set_up || exit 0
         log "The remote model could not write the post; Claude writes it."
     else
         log "llm=$LLM_MODE run failed (rc=$LLM_RC); see the log."
@@ -905,9 +943,25 @@ alerts.post_to_chat(os.environ['POST_KEY'], os.environ['POST_TEXT'])
     exit "$rc"
 fi
 if [[ "$rc" != "0" ]]; then
+    # Why, and what to do (preprocessor/hosted_failure.py), at most once a
+    # day: a limit or a lost sign-in fails every run until it is over.
+    FAIL_MARK="$LOG_DIR/.model-failed-said"
+    if [[ ! -f "$FAIL_MARK" || -n "$(find "$FAIL_MARK" -mmin +1440 2>/dev/null)" ]]; then
+        FAIL_TEXT=$(printf '%s' "$CLAUDE_OUTPUT" | "$PYTHON3" "$SCRIPT_DIR/preprocessor/hosted_failure.py" ended \
+            --model claude --again "wait for the plugin's next run" 2>>"$LOG_FILE") || FAIL_TEXT=""
+        [[ -n "$FAIL_TEXT" ]] || FAIL_TEXT=":warning: Claude could not complete the request. The run log has the details."
+        POST_KEY="$CHANNEL_KEY" POST_TEXT=":warning: *plugin:$PLUGIN_NAME did not finish.* ${FAIL_TEXT#:warning: }" "$PYTHON3" -c "
+import os, sys
+sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
+import chat_alerts as alerts
+alerts.post_to_chat(os.environ['POST_KEY'], os.environ['POST_TEXT'])
+" 2>&1 | tee -a "$LOG_FILE" || true
+        : > "$FAIL_MARK" 2>/dev/null || true
+    fi
     log "Claude invocation failed (rc=$rc)."
     exit "$rc"
 fi
+rm -f "$LOG_DIR/.model-failed-said"
 
 # Strip leading preamble: Claude often emits reasoning paragraphs before
 # the format anchor. The scan is bounded to the first lines, the same as

@@ -112,6 +112,7 @@ outbound-hosts.json
 owner-rooms.json
 pack-choice.json
 push.json
+models-set-up.json
 role-vocabulary.json
 signature.txt
 sites.json
