@@ -53,6 +53,7 @@ def test_a_tool_call_an_error_or_no_answer_is_no_answer():
 
 def test_the_owner_call_runs_as_the_owner_with_its_own_binary_and_no_prefix(monkeypatch):
     seen = {}
+    monkeypatch.setattr(ht.sys, "platform", "linux")    # a Mac asks for the checked copy first (below)
     monkeypatch.setattr(ht, "owner_binary", lambda: "/home/o/.nvm/versions/node/v24/bin/codex")
     r = ht.codex("mail text", as_owner=True, runner=lambda prompt, **kw: seen.update(kw) or _answer("{}"))
     assert r["rc"] == 0 and "prefix" not in seen and "last_message_dir" not in seen
