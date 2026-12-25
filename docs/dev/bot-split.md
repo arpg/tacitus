@@ -238,7 +238,7 @@ ends where the part's file ends). A test that read `ea-chat-bot.py` reads
 `bot_source.text()`; a slice whose end stayed in the bot became a
 `block()`; a list of files scanned for a rule (the brand words, the
 retired labels, hard-coded zones, model names in branches) gained the
-parts; two allowlists name the parts (`tests/test_boundary_tripwire.py`)
+parts; two allowlists name the parts (`tests/tripwire_writers.py`)
 and the baseline line moved with its file. `scripts/llm_lane_examples.py`
 reads the hand-off prompt builders from `handoffs.py`. `tests/test_post_draft_hook.py`
 and `tests/test_update.py` still read `ea-chat-bot.py` itself: one counts
@@ -315,7 +315,7 @@ Where the order asked for more than a move:
   before, and reads Home's hooks where the bot sets them.
 - `tests/test_case_surface.py`, `test_quiet_cases.py` and
   `test_letter_surface.py` read the cases section from its part.
-- `tests/test_boundary_tripwire.py` lists the three parts with an owner
+- `tests/tripwire_writers.py` lists the three parts with an owner
   write, each in the owner-private directory.
 - `tests/test_bot_parts.py` binds `private_state.py` a scratch EA tree when
   it imports a part alone, as the bot binds its own first.
@@ -452,7 +452,7 @@ them), and the rest of part 4.
   read their blocks with `bot_source.block()`, which now also stops a
   block whose end marker went to another part; `test_brand_surfaces.py`
   and `test_today_notices.py` read the bot's text from its parts too.
-- `tests/test_boundary_tripwire.py` lists the three new parts with an owner
+- `tests/tripwire_writers.py` lists the three new parts with an owner
   write (`drafts.py`, `event_cards.py`, `close_cards.py`), each in the
   owner-private directory.
 
@@ -554,7 +554,7 @@ deleted message and the catch-all events.
   `test_update.py` reads the version command's pattern from the bot and
   its parts; `test_lane_modes.py` scans the parts too and takes the bot
   and its parts as one program for the sudo-builder rule.
-- `tests/test_boundary_tripwire.py` lists `context_export.py`, whose
+- `tests/tripwire_writers.py` lists `context_export.py`, whose
   workspace is in the owner-private directory and whose manifest and
   briefing go through `resident_io`.
 - `tests/test_bot_parts.py` pins that each top-level name is defined in

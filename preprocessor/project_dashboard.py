@@ -39,6 +39,7 @@ import json
 import os
 import re
 import secrets
+import socketserver
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -719,6 +720,16 @@ def asked_bind() -> str:
     return os.environ.get("EA_DASH_BIND", "").strip()
 
 
+class BoardServer(ThreadingHTTPServer):
+    """HTTPServer asks the name service for its own address's name while it
+    binds, which nothing here uses and which holds the start for many
+    seconds on a machine whose name does not resolve."""
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main() -> None:
     wanted = bind_address()
     if not asked_bind() and not DASH_TOKEN and not is_loopback(wanted):
@@ -734,7 +745,7 @@ def main() -> None:
               f"is not reachable at {wanted} until EA_DASH_TOKEN is set and the service "
               "restarts.", file=sys.stderr, flush=True)
     record_fallback(wanted, why)
-    srv = ThreadingHTTPServer((addr, PORT), Handler)
+    srv = BoardServer((addr, PORT), Handler)
     print(f"project dashboard: http://{addr}:{PORT}/", flush=True)
     srv.serve_forever()
 
