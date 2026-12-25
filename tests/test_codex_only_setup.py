@@ -232,6 +232,7 @@ def test_with_both_the_persons_pick_does_the_work(tmp_path, host, worker, chosen
     r = _run(env)
     assert r.returncode == 0, r.stderr
     assert _now(tmp_path, env) == (["claude", "codex"], chosen)
+    assert f"both set up. {worker.capitalize()} does the work." in r.stdout
     assert 'Settings page has the choice "Claude or Codex"' in r.stdout
 
 
@@ -246,13 +247,26 @@ def test_with_both_and_claude_never_signed_in_the_step_says_how_to_add_it(tmp_pa
 
 
 @pytest.mark.parametrize("host", SYSTEMS)
-def test_codex_added_to_an_install_with_claude_moves_no_work(tmp_path, host):
-    _bot, _src, home, env = _case(host, tmp_path, claude=True)
+@pytest.mark.parametrize("before", [None, "codex", "claude"])
+def test_codex_added_to_an_install_with_claude_moves_no_work(tmp_path, host, before):
+    """An install made before the question can hold the name of the program
+    that ran setup. It is no pick, on the first run of the step or a later one."""
+    _bot, _src, home, env = _case(host, tmp_path, worker=before, claude=True)
+    for _ in range(2):
+        r = _run(env)
+        assert r.returncode == 0, r.stderr
+        assert _now(tmp_path, env) == (["claude", "codex"], "")
+        assert (home / ".local/share/ea-system/models").read_text() == "claude codex\n"
+        assert 'both set up. Claude does the work. The web app' in r.stdout
+
+
+@pytest.mark.parametrize("host", SYSTEMS)
+def test_with_no_answer_and_no_claude_the_work_stays_with_codex(tmp_path, host):
+    _bot, _src, home, env = _case(host, tmp_path, worker="claude")
     r = _run(env)
     assert r.returncode == 0, r.stderr
-    assert _now(tmp_path, env) == (["claude", "codex"], "")
-    assert (home / ".local/share/ea-system/models").read_text() == "claude codex\n"
-    assert 'Settings page has the choice "Claude or Codex"' in r.stdout
+    assert _now(tmp_path, env) == (["codex"], "codex")
+    assert (home / ".local/share/ea-system/harness").read_text() == "codex\n"
 
 
 @pytest.mark.parametrize("host", SYSTEMS)
@@ -345,7 +359,31 @@ def test_one_command_adds_claude_to_an_install_with_codex_alone(tmp_path):
     assert TOKEN in (bot / ".claude/settings.json").read_text() and TOKEN not in out.split("ok: one turn")[1]
     assert _now(tmp_path, env) == (["claude", "codex"], "codex")
     assert (home / ".local/share/ea-system/models").read_text() == "claude codex\n"
+    assert "both set up. Codex does the work." in out
     assert 'Settings page now has the choice "Claude or Codex"' in out
+
+
+@pytest.mark.parametrize("worker, chosen", [("claude", "claude"), ("codex", "codex")])
+def test_with_both_picked_and_claude_signed_in_later_the_pick_does_the_work(tmp_path, worker, chosen):
+    """The root step's own Claude sign-in was left out, so Codex worked alone
+    for a time. The command that step names brings the picked one back."""
+    script, env, home, _bot = _token(tmp_path, models="claude codex")
+    (home / ".local/share/ea-system/harness").write_text(worker + "\n")
+    _owner(tmp_path, env, "set-up", "--remove", "claude")
+    assert _now(tmp_path, env) == (["codex"], "")
+    rc, out = _on_a_terminal(script, env, TOKEN + "\n")
+    assert rc == 0, out
+    assert _now(tmp_path, env) == (["claude", "codex"], chosen)
+    assert f"both set up. {chosen.capitalize()} does the work." in out
+
+
+def test_a_choice_made_in_settings_stays_when_claude_is_added(tmp_path):
+    script, env, home, _bot = _token(tmp_path, models="claude codex")
+    (home / ".local/share/ea-system/harness").write_text("claude\n")
+    _owner(tmp_path, env, "set-up", "--remove", "claude")
+    _owner(tmp_path, env, "set-hosted", "codex")
+    rc, out = _on_a_terminal(script, env, TOKEN + "\n")
+    assert rc == 0 and _now(tmp_path, env) == (["claude", "codex"], "codex"), out
 
 
 def test_a_login_that_does_not_work_records_nothing(tmp_path):

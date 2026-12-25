@@ -169,13 +169,20 @@ as_you() {
 PY="$OWNER_HOME/.local/share/ea-system/bin/python3"
 [[ -x "$PY" ]] || PY=python3
 routing() { as_you "$PY" "$CODE/preprocessor/model_routing.py" "$@"; }
-# Claude beside Codex: the AI that does the work now goes on doing it, until
-# you pick the other one. A record that fails never undoes the login.
+# Claude beside Codex. With both picked and Claude to do the work, Claude
+# takes the work now that it can. In every other case the AI that does the
+# work now goes on doing it, until you pick the other one. A record that
+# fails never undoes the login.
 recorded=1
 if [[ -n "$OWNER_HOME" && "$OWNER" != root ]]; then
     if [[ "$(models_picked "$OWNER_HOME")" = codex ]] || ! routing needs claude >/dev/null 2>&1; then
-        routing set-hosted codex --if-not-chosen >/dev/null 2>&1 || true
+        worker=codex
+        if [[ "$(models_picked "$OWNER_HOME")" = "claude codex" ]] && [[ "$(models_worker "$OWNER_HOME")" = claude ]]; then
+            worker=claude
+        fi
+        [[ "$worker" = claude ]] || routing set-hosted codex --if-not-chosen >/dev/null 2>&1 || true
         routing set-up --add claude >/dev/null || recorded=0
+        [[ "$worker" = codex ]] || routing set-hosted claude --if-not-chosen >/dev/null 2>&1 || true
         as_you bash "$CODE/deploy/models.sh" add claude || recorded=0
     fi
 fi
@@ -183,6 +190,7 @@ if [[ "$recorded" = 0 ]]; then
     echo "The login works, but the list of models was not updated. To do it, run:" >&2
     echo "  $PY $CODE/preprocessor/model_routing.py set-up --add claude" >&2
 elif models_want_codex "$OWNER_HOME" && routing needs codex >/dev/null 2>&1; then
-    echo "Claude and Codex are both set up. The web app's Settings page now has the choice \"Claude or Codex\"."
+    NOW="$(models_now routing)"
+    echo "Claude and Codex are both set up.${NOW:+ $NOW does the work.} The web app's Settings page now has the choice \"Claude or Codex\"."
 fi
 echo "Claude Code reads it at every start. Renew in about a year: run this script again. The doctor (scripts/ea-doctor.py) reports the login."

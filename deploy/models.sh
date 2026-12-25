@@ -12,6 +12,13 @@
 #                                    work, empty when it is not recorded
 #   models_add <your home> <model>   writes one more model into the answer,
 #                                    run as you, never as root
+#   models_set_worker <your home> <model>
+#                                    writes which one does the work, run as
+#                                    you, never as root
+#   models_now <command>             the command runs model_routing.py, as you:
+#                                    Claude or Codex: the one that does the
+#                                    work at this moment, empty when the
+#                                    routing table gave no answer
 #   install_claude_for_bot <its home>
 #                                    ea-bot's own Claude Code
 #   CLAUDE_LOGIN_LOOK, CODEX_LOGIN_LOOK
@@ -50,6 +57,15 @@ models_add(){
     *) return 2 ;;
   esac
   mkdir -p "$(dirname "$f")" && printf 'claude codex\n' > "$f.new" && mv -f "$f.new" "$f"
+}
+models_set_worker(){
+  local f="${EA_HARNESS_FILE:-$1/.local/share/ea-system/harness}"
+  mkdir -p "$(dirname "$f")" && printf '%s\n' "$2" > "$f.new" && mv -f "$f.new" "$f"
+}
+models_now(){
+  local w=""
+  w="$("$@" show --json 2>/dev/null | python3 -c 'import json, sys; print(json.load(sys.stdin)["hosted_default"])' 2>/dev/null)" || w=""
+  case "$w" in claude) echo Claude ;; codex) echo Codex ;; esac
 }
 
 # From /: ea-bot cannot enter the folder you are in, and the installer stops

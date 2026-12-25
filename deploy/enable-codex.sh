@@ -571,7 +571,13 @@ as_bot sh -c "cd '$EA_BOT_HOME' && python3 '$BOT_TREE/preprocessor/codex_cli.py'
 # record that fails is said and never undoes the sign-in.
 not_recorded() { echo "[codex] The list of models was not updated. To do it, run: $(printf '%q %q' "$PY" "$SCRIPT_DIR/preprocessor/model_routing.py") $1" >&2; }
 routing set-up --look codex || not_recorded "set-up --look codex"
-# With Claude alone picked before, Codex is now the second one.
+# With Claude alone picked before, Codex is now the second one. An install
+# made before the question has no pick, whatever its older record of the
+# program that ran setup says: there the one that does the work now goes on
+# with it, and that is written down for the next run of this step.
+if [ -z "$(models_picked "$HOME")" ]; then
+    if claude_here; then models_set_worker "$HOME" claude; else models_set_worker "$HOME" codex; fi || true
+fi
 models_add "$HOME" codex || true
 if ! models_want_claude "$HOME" && [ "$(as_bot sh -c "$CLAUDE_LOGIN_LOOK" sh "$EA_BOT_HOME" 2>/dev/null)" = no ]; then
     routing set-up --remove claude || not_recorded "set-up --remove claude"
@@ -585,7 +591,8 @@ else
     echo "[codex] done. The harness: python3 preprocessor/codex_harness.py status"
 fi
 if claude_here; then
-    echo "[codex] Claude and Codex are both set up. The web app's Settings page has the choice \"Claude or Codex\"."
+    NOW="$(models_now routing)"
+    echo "[codex] Claude and Codex are both set up.${NOW:+ $NOW does the work.} The web app's Settings page has the choice \"Claude or Codex\"."
 else
     echo "[codex] The assistant works with Codex. You are done with this step."
     ! models_want_claude "$HOME" || printf '        To add Claude too, run: bash %q\n' "$SCRIPT_DIR/scripts/install/ea-bot-token.sh"

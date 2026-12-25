@@ -69,7 +69,7 @@ def test_the_step_lets_the_computer_answer_for_codex_and_no_trouble_with_that_fa
     r = _run(env)
     assert r.returncode == 0 and "The list of models" not in r.stderr
     assert [ln for ln in log.read_text().splitlines() if ln.startswith("routing")] == [
-        "routing set-up --look codex", "routing needs claude"]
+        "routing set-up --look codex", "routing needs claude", "routing show --json"]
 
 
 def test_the_folder_of_a_turns_last_message_is_there_and_a_second_run_changes_nothing(tmp_path):
