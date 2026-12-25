@@ -566,6 +566,8 @@ def zipped(method=zipfile.ZIP_STORED, **members):
     (PATCH + b"+x\n" * 40_000 + b"\nFrom lee Tue Nov  3 16:00:00 2026\n" + SAVED, "changes", ""),
     (f"From: Lee <{KEPT}>\nTo: {PLAIN}\nSubject: Slides\n\nThe budget.".encode(), "saved.txt", ""),
     (f"from: {KEPT}\nto: {PLAIN}\ndate: Tue, 3 Nov 2026\nsubject: Slides\n\nThe budget.".encode(), "saved.txt", ""),
+    (b"From:\tRowan, Lee\r\nSent:\tMonday\r\nTo:\tFox, Kim\r\nSubject:\tSlides\r\n\r\nThe budget.", "saved.txt", ""),
+    ("Von:\tRowan, Lee\nGesendet:\tMontag\nAn:\tFox, Kim\nBetreff:\tFolien\n".encode(), "saved.txt", ""),
 ])
 def test_saved_mail_is_known_by_its_name_its_type_or_its_bytes(data, name, mime):
     assert mp.is_mail_file(data, name, mime=mime)
@@ -576,6 +578,8 @@ def test_saved_mail_is_known_by_its_name_its_type_or_its_bytes(data, name, mime)
     (OLE, "old.doc", "application/msword"),
     (zipped(word__xml=b"<w/>", notes__txt=NOTE), "paper.docx", ""), (b"", "empty", ""),
     (b"From: Physics\nDate: Monday\n\nThe room moved.", "memo.txt", ""),
+    (b"To: All staff\nFrom: Physics\nDate: Monday\nSubject: Rooms\n\nThe room moved.", "memo.txt", ""),
+    (b"Von: Physik\nAn: alle\nDatum: Montag\nBetreff: Raum\n\nDer Raum ist neu.", "memo.txt", ""),
     (POSE, "Pose.msg", ""), (POSE, "Pose.msg", "application/vnd.ms-outlook"),
     (zipped(package__xml=b"<package/>", **{"msg/Pose__msg": POSE}), "robot.zip", ""),
     (PATCH + PATCH, "series.patch", "text/x-patch"),
@@ -620,6 +624,8 @@ SLIDES = zipped(zipfile.ZIP_DEFLATED, **{"[Content_Types]__xml": b"<t/>", "ppt/e
                                          "ppt/embeddings/oleObject1__bin": OLE, "ppt/media/image1__png": b"\x89PNG"})
 THEME = zipped(**{"[Content_Types]__xml": b"<t/>", "theme/theme/theme1__xml": b"<a/>", "drs/shapexml__xml": b"<a/>"})
 OPEN_DOCUMENT = zipped(mimetype=b"application/vnd.oasis.opendocument.text", content__xml=b"<office/>")
+# What macOS puts beside a file in a ZIP file, under the file's name.
+MAC_TWIN = b"\0\5\x16\7\0\2\0\0Mac OS X        " + b"\0" * 90
 CALENDAR = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nORGANIZER:mailto:kim@partner.example.org\r\nEND:VEVENT\r\n"
 
 
@@ -632,6 +638,7 @@ CALENDAR = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nORGANIZER:mailto:
     (CALENDAR, "invite.ics", "text/calendar"), (b"\x89PNG\r\n\x1a\n" + b"\0" * 99, "a.png", "image/png"),
     (zipped(zipfile.ZIP_DEFLATED, talk__pptx=SLIDES, plan__xlsx=SHEET, paper__odt=OPEN_DOCUMENT, invite__ics=CALENDAR,
             a__pdf=b"%PDF-1.7\n", **{"sub/": b"", "sub/a__txt": NOTE}), "all.zip", "application/zip"),
+    (_streamed(**{"P/inner__zip": zipped(a__txt=NOTE), "MACOSX/P/._inner__zip": MAC_TWIN}), "P.zip", ""),
     (zipped(), "empty.zip", ""),
     *((SHEET + tail, "plan.xlsx", "") for tail in (b"\n", b"\r\n", b"\0" * 16)),
 ])
@@ -820,6 +827,7 @@ OUTLOOK = ole(b"x" * 300_000, "__substg1.0_0C1F001F")
 OFFICE_PARTS = {"sheet": SHEET, "slides": SLIDES, "document": _office(), "theme": THEME,
                 "styles": zipped(tableStyles__xml=b"<s/>"), "clipboard": zipped(**{"clipboard/theme/theme1__xml": b"<t/>"}),
                 "cut name": THEME[:32] + b"\0\xe8\3J\x0c", "open document": OPEN_DOCUMENT,
+                "label": zipped(**{"docMetadata/LabelInfo__xml": b"<l/>"}), "custom": zipped(**{"customXML/item1__xml": b"<c/>"}),
                 "text": NOTE, "program's sheet": zipped(**{"docProps/app__xml": b"<a/>", "xl/workbook__xml": b"<w/>"})}
 
 
@@ -961,7 +969,7 @@ def test_the_time_limit_holds_while_a_member_is_unpacked(monkeypatch):
     clock = iter(range(0, 10_000))
     data = zipped(zipfile.ZIP_DEFLATED, a__txt=b"a" * 50_000_000)
     monkeypatch.setattr(mp, "MAIL_ZIP_S", 20)
-    monkeypatch.setattr(mp.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(mp.time, "thread_time", lambda: next(clock))
     with pytest.raises(mp.UncheckedArchive):
         mp.is_mail_file(data, "all.zip")
     assert next(clock) < 30
@@ -975,10 +983,16 @@ def test_the_time_limit_holds_in_a_file_that_is_no_archive(monkeypatch, start, r
     data = start + rest * times
     clock = iter(range(0, 10_000))
     monkeypatch.setattr(mp, "MAIL_ZIP_S", 20)
-    monkeypatch.setattr(mp.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(mp.time, "thread_time", lambda: next(clock))
     with pytest.raises(mp.UncheckedArchive):
         mp.is_mail_file(data, "f")
     assert next(clock) < 30
+
+
+def test_the_time_other_work_takes_on_the_machine_does_not_count(monkeypatch):
+    clock = iter(range(0, 1_000_000, 60))
+    monkeypatch.setattr(mp.time, "monotonic", lambda: next(clock))
+    assert mp.is_mail_file(SLIDES, "talk.pptx") is False
 
 
 def test_the_names_in_a_directory_count_against_the_limit(monkeypatch):

@@ -2720,8 +2720,9 @@ def release_precheck(tool: str, verb: str, argv: list, run_id: str) -> str:
 #
 # The limits are one budget for the whole look, at every depth: a step pays
 # for the bytes it copies or unpacks, and each piece of a longer step looks
-# at the clock, before the work. The look is for the forms that ordinary
-# programs write.
+# at the clock, before the work. The clock counts the look's own work, so
+# the answer is the same on a busy machine. The look is for the forms that
+# ordinary programs write.
 MAIL_FILE_SUFFIXES = (".eml", ".emlx", ".mbox", ".mbx", ".pst", ".ost", ".olm", ".tnef")
 MAIL_FILE_NAMES = {"winmail.dat"}
 MAIL_FILE_TYPES = {"message/rfc822", "message/global", "application/mbox", "application/ms-tnef",
@@ -2756,7 +2757,8 @@ _FROM_LINES, _TO_LINES, _DATE_LINES = {"from", "sender"}, {"to", "cc"}, {"date",
 # The names of these lines where the mail program speaks another language.
 _LINE_NAMES = {name: line for line, names in {
     "from": "von,de,da,van,från,fra", "to": "an,à,a,para,pour,aan,till,til",
-    "sent": "gesendet,datum,envoyé,enviado,enviado el,enviada,enviada em,fecha,inviato,data,verzonden,skickat,sendt",
+    "date": "datum,fecha,data",
+    "sent": "gesendet,envoyé,enviado,enviado el,enviada,enviada em,inviato,verzonden,skickat,sendt",
     "subject": "betreff,objet,asunto,assunto,oggetto,onderwerp,ämne,emne"}.items() for name in names.split(",")}
 # The names of the streams an Outlook message file holds, as they are
 # stored, and of the one an Office file with a password holds.
@@ -2805,7 +2807,7 @@ _ARCHIVE_MARK = re.compile(
 # name that a block of the file cuts short in its first letters is no sign.
 _ARCHIVE_MARK_IN_OLE = re.compile(
     rb"7z\xbc\xaf\x27\x1c|Rar!\x1a\x07|\xfd7zXZ\0|PK\x03\x04[\x0a-\x3f]\0.{24}(?=[^\0-\x1f]{4})(?!\[Content|"
-    rb"(?:_rels|docProps|customXml|clipboard|theme|drs|word|xl|ppt|visio|META-INF|Thumbnails|Configurations2|Pictures|"
+    rb"(?:_rels|docProps|docMetadata|customX(?:ml|ML)|clipboard|theme|drs|word|xl|ppt|visio|META-INF|Thumbnails|Configurations2|Pictures|"
     rb"ObjectReplacements|Object \d+)/|mimetype|(?:content|styles|meta|settings|tableStyles)\.xml|manifest\.rdf|layout-cache)", re.S)
 # A picture an Office file stores with gzip, by its name.
 _GZIP_PICTURE = re.compile(r"\.(emz|wmz|svgz)$")
@@ -2819,12 +2821,12 @@ class _Look:
     """What is left of the limits of one file's look, at every depth."""
 
     def __init__(self):
-        self.until, self.bytes, self.members = time.monotonic() + MAIL_ZIP_S, MAIL_ZIP_BYTES, MAIL_ZIP_MEMBERS
+        self.until, self.bytes, self.members = time.thread_time() + MAIL_ZIP_S, MAIL_ZIP_BYTES, MAIL_ZIP_MEMBERS
 
     def take(self, size: int = 0, members: int = 0) -> None:
         """Pay for work before it is done."""
         self.bytes, self.members = self.bytes - size, self.members - members
-        if self.bytes < 0 or self.members < 0 or time.monotonic() > self.until:
+        if self.bytes < 0 or self.members < 0 or time.thread_time() > self.until:
             raise UncheckedArchive("too much to look through")
 
 
@@ -2889,9 +2891,10 @@ def _mail_text(data, look: _Look) -> bool:
         return True
     # Text a mail program saved. Its header names have a capital, and it has
     # a date. With an address on both sides and a subject, one of the two
-    # is enough.
+    # is enough. People can be there by name alone; a memo has a date then,
+    # and not the time it was sent.
     if (_FROM_LINES & shown and _DATE_LINES & shown and (_TO_LINES | {"subject"}) & shown
-            and (_FROM_LINES | _TO_LINES) & address):
+            and ((_FROM_LINES | _TO_LINES) & address or {"sent", "to", "subject"} <= shown)):
         return True
     return bool(_FROM_LINES & address and _TO_LINES & address and "subject" in names
                 and (_FROM_LINES & shown or _DATE_LINES & names))
@@ -2925,6 +2928,8 @@ def _is_mail(data, names, mime: str, look: _Look, depth: int) -> bool:
         look.take(size)
         # its content has no such name, so it is unpacked once
         return _is_mail(_inflate(data, look, 31, 0, len(data), size), ("",), "", look, depth + 1)
+    if data.startswith(b"\0\5\x16\7"):
+        names = ()                            # macOS puts such a file beside another in a ZIP file, with its name
     _need(not (any(_ARCHIVE_NAME.search(n) or _ARCHIVE_NAME_OR_NOT.search(n) and not _known(data)
                    for n in map(_base_name, names))
                or _ARCHIVE_TYPE.match(mime) or _ARCHIVE_START.match(data)

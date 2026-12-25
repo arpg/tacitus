@@ -903,7 +903,9 @@ thread when a lane acts on it or the user asks in a room or thread.
   series of them and a web page saved by a browser do not count. Text
   counts as saved mail when it starts with a sender and a header only mail
   has, or with the lines a mail program saves: a sender, people with an
-  address, and a date or a subject. The lines count in the language the
+  address, and a date or a subject. People given by name alone count when
+  the text says when it was sent, to whom and with what subject; a memo
+  that has a date in that place comes through. The lines count in the language the
   mail program wrote them in (eight of them besides English), in any
   Unicode form, and under the line that marks a forwarded message. The
   look is for a saved mail that somebody attached without a thought for
@@ -930,9 +932,11 @@ thread when a lane acts on it or the user asks in a room or thread.
   `.tar` and the like, by name, type or bytes), a file that holds one, and
   one past the limits. A name that scans and meshes have too (`.001`,
   `.z`, `.br`) counts only when the bytes are not text, a picture or a
-  PDF. The limits are 10,000 files, 128 MB of content and two seconds for
-  the whole look, all levels together, and they are checked before the
-  work.
+  PDF, and the small file that macOS puts beside each file of a ZIP file,
+  under the same name, is no archive. The limits are 10,000 files, 128 MB
+  of content and two seconds of work for the whole look, all levels
+  together, and they are checked before the work. Time that other work
+  takes on the machine does not count.
 - **Who is refused.** Saved mail, such an archive, and a file of a
   message that is attached to a Gmail message are refused in every lane
   but a turn the user typed with `chat_reads` at `full`. The user opens
