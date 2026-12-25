@@ -1904,7 +1904,7 @@ def _keep_codex(paths: "Paths", st: dict) -> None:
     try:
         import codex_login
         import model_routing
-        if "codex" not in model_routing.watched():      # one that is signed out is kept current too
+        if not model_routing.is_watched("codex"):      # one that is signed out is kept current too
             st.pop("codex", None)
             return
         if busy_reasons(paths):

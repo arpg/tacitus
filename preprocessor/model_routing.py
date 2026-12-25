@@ -707,6 +707,10 @@ def watched(home: Path | None = None) -> list[str]:
     return [k for k in REGISTRY if k in up or (k in lost and k in asked)]
 
 
+def is_watched(model: str) -> bool:
+    return family(model) in watched()
+
+
 def is_set_up(model: str) -> bool:
     """`model` (any name of a hosted model: for_model) is set up here."""
     m = for_model(model)

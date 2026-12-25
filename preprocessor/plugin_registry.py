@@ -1416,7 +1416,7 @@ def claude_writes(lock=None) -> bool:
     owner's own model cannot. No other hosted model takes that over. True
     in a process that is not the owner's, which cannot read the lock."""
     return (lock is None and not _is_owner()) or any(
-        s.get("llm") in ("claude", "remote-first")
+        s.get("llm") not in ("remote", "none")
         for lp in managed_plugins(lock=lock) for s in lp.manifest["capabilities"]["schedules"])
 
 
