@@ -354,6 +354,24 @@ def test_the_folder_is_named_only_while_a_python3_is_in_it(tmp_path, monkeypatch
     assert capsys.readouterr().out == f"{lead}\n"
 
 
+@pytest.mark.parametrize("damage", [lambda whole: whole[:whole.index(b"PATH")], lambda whole: b"", None])
+def test_a_service_file_nobody_can_read_names_no_folder(tmp_path, monkeypatch, damage):
+    """Cut short, empty or missing: the callers keep their own PATH."""
+    _named(tmp_path, monkeypatch, _python(tmp_path / "filled" / "python3").parent)
+    [plist] = (tmp_path / "ld").iterdir()
+    assert rp.installed_dir()
+    if damage:
+        plist.write_bytes(damage(plist.read_bytes()))
+    else:
+        plist.unlink()
+    assert rp.installed_dir() == "" and rp.with_installed("/bin") == "/bin"
+
+
+def test_a_folder_that_is_also_a_standard_one_is_still_named(tmp_path, monkeypatch):
+    _named(tmp_path, monkeypatch, "/usr/local/bin")
+    assert rp.service_dir() == "/usr/local/bin"
+
+
 def test_the_program_finds_its_neighbour_when_it_runs_isolated():
     program = str(ROOT / "preprocessor" / "resident_python.py")
     code = ("import runpy, sys; sys.platform = 'darwin'; sys.argv = ['x', '--installed']; "

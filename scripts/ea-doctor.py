@@ -3422,7 +3422,9 @@ def check_cron_python(text: str, system: str | None = None, version_of=_python_v
     Python failed under cron on the test Mac until setup.sh named a python3
     in its block. The assistant's scheduled runs get the same PATH and
     cannot enter the owner's home, so the block also names, first or second,
-    the folder the service files lead with; a block without it is a WARN.
+    the folder of the Python setup filled; a block without it is a WARN. The
+    service file names that folder, and one from before it did is no answer,
+    so then the Python itself is asked, as the root step does.
     Linux's /usr/bin/python3 is the one the install uses."""
     import platform
     if (system or platform.system()) != "Darwin":
@@ -3439,8 +3441,8 @@ def check_cron_python(text: str, system: str | None = None, version_of=_python_v
              "recorded), or sudo bash deploy/apply-host.sh")
         return
     import resident_python
-    lead = resident_python.installed_dir()
-    if lead and CRON_BLOCK_BEGIN in text and lead not in path.split(":")[:2]:
+    lead = CRON_BLOCK_BEGIN in text and (resident_python.installed_dir() or resident_python.bin_dir())
+    if lead and lead not in path.split(":")[:2]:
         warn(name, f"{py} ({ver[0]}.{ver[1]}) runs your jobs, but the assistant's scheduled runs can take "
                    f"another python3 than the one in {lead}, which holds the packages",
              "sudo bash deploy/apply-host.sh (it writes the block again with that folder)")

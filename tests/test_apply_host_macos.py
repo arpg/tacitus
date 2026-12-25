@@ -120,6 +120,12 @@ def test_a_service_path_without_the_filled_python_makes_the_services_a_step_agai
     assert step() == ["to do"]
     plist.write_text(written + "<string>/x/.venv/bin:/made/up/bin:/usr/local/bin:/bin</string>\n")
     assert step() == ["done"]
+    # the folder can be the first standard one, which an old file names too
+    helper.write_text("print('/usr/local/bin')\n")
+    plist.write_text(written + "<string>/x/.venv/bin:/usr/local/bin:/opt/homebrew/bin:/bin</string>\n")
+    assert step() == ["to do"]
+    plist.write_text(written + "<string>/x/.venv/bin:/usr/local/bin:/usr/local/bin:/opt/homebrew/bin:/bin</string>\n")
+    assert step() == ["done"]
 
 
 def test_a_mac_crontab_without_the_filled_python_is_a_step_again(tmp_path):

@@ -151,14 +151,15 @@ mac_sandbox_current(){
 }
 # The services' PATH leads with the Python setup filled (resident_python.py),
 # so that the assistant's tool calls find its packages. A service file from
-# before that, or for another Python, is written again. With no answer there
-# is nothing to compare. One question per run: it starts that Python as ea-bot.
+# before that, or for another Python, is written again: the whole start of
+# the list is compared, since the folder can be the first standard one,
+# /usr/local/bin. With no answer there is nothing to compare. One question per run: it starts that Python as ea-bot.
 MAC_PY_DIR=unasked
 mac_path_current(){
   if [ "$MAC_PY_DIR" = unasked ]; then
     MAC_PY_DIR="$(as_owner "$OWNER_PY" -I "$CODE/preprocessor/resident_python.py" 2>/dev/null)" || MAC_PY_DIR=""
   fi
-  [ -z "$MAC_PY_DIR" ] || grep -qF "/.venv/bin:$MAC_PY_DIR:" "$LAUNCHD/$(mac_label ea-mail-mediator).plist" 2>/dev/null
+  [ -z "$MAC_PY_DIR" ] || grep -qF "/.venv/bin:$MAC_PY_DIR:/usr/local/bin:" "$LAUNCHD/$(mac_label ea-mail-mediator).plist" 2>/dev/null
 }
 mac_tailscale(){
   local t

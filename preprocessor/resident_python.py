@@ -5,11 +5,11 @@ install.sh installs requirements.txt into one Python and records it in a
 shim in the owner's home, which ea-bot cannot enter. A bare `python3` in a
 tool call finds the first one in the folders of the chat service's PATH,
 and a Mac can hold several. So deploy/macos/install-services.sh asks this
-program for the folder of the filled one and puts it first; everything
-that builds a PATH for the assistant later reads it back from the service's
-LaunchDaemon, which only root writes: the chat and mail code, the crontab
-block setup.sh writes, run-plugin.sh, scripts/ea-bot-shell.sh and the
-plugin and publish steps the bot runs as ea-bot.
+program for the folder of the filled one and puts it first. These read it
+back from the service's LaunchDaemon, which only root writes: the chat and
+mail code, the crontab block setup.sh writes, run-plugin.sh,
+scripts/ea-bot-shell.sh and the plugin and publish steps the bot runs as
+ea-bot.
 
 A folder qualifies only when ea-bot can enter it but change nothing in it,
 above it or on the way its links take (the services run as the owner on the
@@ -161,7 +161,7 @@ def service_path() -> list[str]:
         try:
             raw = plistlib.loads(launchd_labels.plist_path(launchd_labels.label(name)).read_bytes())
             dirs = raw["EnvironmentVariables"]["PATH"].split(":")
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, plistlib.InvalidFileException):
+        except Exception:   # missing, cut short or of another shape: it names no folder
             continue
         owner = str(Path.home())
         return [d for d in dirs if d.startswith("/") and not d.endswith("/.venv/bin") and not _under(d, owner)]

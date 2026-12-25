@@ -161,8 +161,8 @@ checkout's `.venv/bin`, the folder of the Python setup filled, then
   never takes a folder in your home. With none, the PATH names the system
   folders only, and the step says so.
 
-Everything else that starts a program as ea-bot reads the folder back from
-the service file, which only root writes:
+These also read the folder back from the service file, which only root
+writes:
 
 - a Codex turn and the mediator's ea-bot children;
 - a scheduled plugin (`run-plugin.sh`): its `collect.py` runs on that
@@ -173,6 +173,9 @@ the service file, which only root writes:
 - the crontab block, where `setup.sh` writes the folder after the folder of
   `install.sh`'s record, which is in your home and closed to ea-bot. A
   scheduled briefing hands the block's PATH on to the assistant.
+
+The web form step does not read it yet (#1119). The small helpers that read
+or tidy ea-bot's files run on `/usr/bin/python3`.
 
 An hourly update writes neither the service files nor the crontab. So the
 scripts and the code above change with the update, and take the folder when

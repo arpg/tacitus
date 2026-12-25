@@ -245,8 +245,9 @@ def test_on_a_mac_the_doctor_warns_when_the_block_lacks_the_filled_python(tmp_pa
     (record / "python3").write_text("#!/bin/sh\n")
     (record / "python3").chmod(0o755)
 
-    def row(lead, text):
+    def row(lead, text, asked=""):
         monkeypatch.setattr(resident_python, "installed_dir", lambda: lead)
+        monkeypatch.setattr(resident_python, "bin_dir", lambda: asked)
         doctor.RESULTS.clear()
         doctor.check_cron_python(text, system="Darwin", version_of=lambda p: (3, 12))
         (r,) = doctor.RESULTS
@@ -255,6 +256,8 @@ def test_on_a_mac_the_doctor_warns_when_the_block_lacks_the_filled_python(tmp_pa
     warned = row("/made/up/bin", old)
     assert warned["status"] == "WARN" and "deploy/apply-host.sh" in warned["fix"]
     assert row("", old)["status"] == "PASS"
+    # a service file from before it named the folder: the Python itself answers
+    assert row("", old, asked="/made/up/bin")["status"] == "WARN"
     assert row("/made/up/bin", old.replace(":/usr/local/bin:", ":"))["status"] == "PASS"
-    # a crontab of the owner's own, which the root step does not write
+    # a crontab with no block: this row does not judge the owner's own PATH line
     assert row("/made/up/bin", old.replace(BLOCK, ""))["status"] == "PASS"
