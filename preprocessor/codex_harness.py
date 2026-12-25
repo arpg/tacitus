@@ -417,16 +417,24 @@ BREW_PREFIXES = ("/opt/homebrew", "/usr/local")
 BREW_PYTHONS = ("3.13", "3.12", "3.14", "3.11", "3.10")
 
 
-def resident_path() -> list[str]:
-    """The PATH of a command run as the resident. On a Mac, Homebrew's
-    Python comes before the system folders: Apple's /usr/bin/python3 is
+def system_path() -> list[str]:
+    """The folders of the resident's PATH after its own. On a Mac, the
+    Python the chat service's PATH leads with (resident_python), else
+    Homebrew's, comes before the system folders: Apple's /usr/bin/python3 is
     3.9, which runs none of the tools."""
-    own = [f"{BOT_TREE}/.venv/bin", f"{BOT_HOME}/.local/bin"]
     if sys.platform != "darwin":
-        return own + ["/usr/local/bin", "/usr/bin", "/bin"]
-    pythons = (f"{p}/opt/python@{v}/libexec/bin" for v in BREW_PYTHONS for p in BREW_PREFIXES)
+        return ["/usr/local/bin", "/usr/bin", "/bin"]
+    import resident_python
+    pythons = [f"{p}/opt/python@{v}/libexec/bin" for v in BREW_PYTHONS for p in BREW_PREFIXES]
+    if lead := resident_python.service_dir():
+        pythons.insert(0, lead)
     first = next((d for d in pythons if os.access(f"{d}/python3", os.X_OK)), None)
-    return own + ([first] if first else []) + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+    return ([first] if first else []) + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+
+
+def resident_path() -> list[str]:
+    """The PATH of a command run as the resident."""
+    return [f"{BOT_TREE}/.venv/bin", f"{BOT_HOME}/.local/bin", *system_path()]
 
 
 def _bot_env(extra: dict | None = None) -> list[str]:

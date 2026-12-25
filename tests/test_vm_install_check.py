@@ -300,6 +300,13 @@ def test_the_root_step_names_the_units_that_ran_for_real():
     assert vic._root_ran(out) == ["the service account", "the cron lines"]
 
 
+def test_the_root_steps_note_names_the_python_of_the_tool_calls():
+    said = "[services] the assistant's tool calls run /made/up/bin/python3\r\n[services] more\n"
+    assert vic._tool_python(said) == "; the assistant's tool calls run /made/up/bin/python3"
+    assert vic._tool_python("[services] found no Python outside your home\n") == "; found no Python"
+    assert vic._tool_python("nothing about it") == ""
+
+
 def test_a_tail_drops_spinner_frames_and_sign_in_links():
     tail = vic._tail("✻\n✽\nhttps://claude.ai/oauth/authorize?abc123\nfailed: bot-login\n")
     assert tail == "<sign-in link>\nfailed: bot-login"

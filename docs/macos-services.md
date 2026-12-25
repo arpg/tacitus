@@ -138,11 +138,33 @@ Three interpreters are in use. Each one must have a `requirements.txt`:
 | Who | Interpreter | Made by |
 |---|---|---|
 | the services (owner) | `~/ea-system/.venv` (Python 3.14; `ortools` has no 3.15 wheel yet) | `python3.14 -m venv .venv` in the repo |
-| ea-bot's Claude and its tool calls | `/Users/ea-bot/ea-system/.venv` (the bot puts it first on PATH when it holds every package of `requirements.txt`) | the owner, in the deployed clone, which the owner owns |
+| ea-bot's Claude and its tool calls | `/Users/ea-bot/ea-system/.venv` (the bot puts it first on PATH when it holds every package of `requirements.txt`); with no such venv, the Python setup filled (below) | the owner, in the deployed clone, which the owner owns; else `install.sh` |
 | cron (`/opt/ea-system/run-agent.sh` and bare `python3` lines) | the owner's venv, through a `PATH=` line at the top of the crontab | `scripts/install/setup.sh` / SETUP.md "The venv on the cron PATH" |
 
 `/opt/ea-system/.venv` never exists. Every deploy mirrors git, and the venv is
 not in git.
+
+**The services' PATH.** The bot hands its own PATH to the assistant's tool
+calls. `install-services.sh` writes it into the three service files: the
+checkout's `.venv/bin`, the folder of the Python setup filled, then
+`/usr/local/bin`, `/opt/homebrew/bin` and the system folders. So a bare
+`python3` in a chat turn is the filled one, also beside a newer Homebrew
+`python3`. `preprocessor/resident_python.py` finds that folder:
+
+- It follows the record of `install.sh`, then `/opt/homebrew/bin/python3`
+  and `/usr/local/bin/python3`, to the folder where the link ends.
+- For Homebrew it names `opt/python@3.12/libexec/bin`, not the versioned
+  folder in the `Cellar`: a `brew upgrade` removes that one.
+- It takes a folder only when ea-bot can start its `python3` with the
+  packages, and when ea-bot can change nothing in it, above it or on
+  the way its links take: the services run as you on the same PATH. It
+  never takes a folder in your home. With none, the PATH names the system
+  folders only, and the step says so.
+
+A Codex turn and the mediator's ea-bot children read the folder back from
+the service file. An hourly update does not write service files. On a Mac
+installed before this order, `sudo bash deploy/apply-host.sh` counts the
+services as a step to do and writes them again.
 
 ## Troubleshooting
 
@@ -188,8 +210,9 @@ That is the check working: something changed the tree. Look before fixing;
 `sudo bash scripts/install/setup-ea-user-macos.sh` re-creates a safe copy if you move the bad
 one aside.
 
-**ea-bot's tool calls fail with `ModuleNotFoundError`.** ea-bot's venv is
-missing or stale: rebuild `/Users/ea-bot/ea-system/.venv` as the owner with
+**ea-bot's tool calls fail with `ModuleNotFoundError`.** With no venv for
+ea-bot, run the doctor: its `ea-bot: packages` row names the fix. A venv
+that is there is stale: rebuild `/Users/ea-bot/ea-system/.venv` as the owner with
 step 2 of "Python packages in three places" ([SETUP.md](SETUP.md)). Do not
 run `venv` or `pip` in that folder.
 A venv that lacks a requirement does not lead the chat lane's PATH; the

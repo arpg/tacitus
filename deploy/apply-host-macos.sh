@@ -149,6 +149,17 @@ mac_sandbox_current(){
   bot="$(cd "$EA_BOT_HOME" 2>/dev/null && pwd -P)" && [ -n "$prof" ] || return 1
   ( . "$CODE/deploy/macos/mediator-sandbox.sh" && mediator_sandbox_current "$prof" "$REAL_HOME" "$bot" )
 }
+# The services' PATH leads with the Python setup filled (resident_python.py),
+# so that the assistant's tool calls find its packages. A service file from
+# before that, or for another Python, is written again. With no answer there
+# is nothing to compare. One question per run: it starts that Python as ea-bot.
+MAC_PY_DIR=unasked
+mac_path_current(){
+  if [ "$MAC_PY_DIR" = unasked ]; then
+    MAC_PY_DIR="$(as_owner "$OWNER_PY" -I "$CODE/preprocessor/resident_python.py" 2>/dev/null)" || MAC_PY_DIR=""
+  fi
+  [ -z "$MAC_PY_DIR" ] || grep -qF "/.venv/bin:$MAC_PY_DIR:" "$LAUNCHD/$(mac_label ea-mail-mediator).plist" 2>/dev/null
+}
 mac_tailscale(){
   local t
   t="$(command -v tailscale 2>/dev/null)" && { echo "$t"; return 0; }
@@ -238,6 +249,7 @@ mac_done(){
       { [ -L "$LIVE" ] || [ -f "$LIVE/.deployed-commit" ]; } && mac_loaded ea-mail-mediator || return 1
       grep -q '<string>--sandbox</string>' "$LAUNCHD/$(mac_label ea-mail-mediator).plist" 2>/dev/null || return 1
       mac_sandbox_current || return 1
+      mac_path_current || return 1
       case "$(plan_get profile)" in
         assistant|collaborator) mac_loaded ea-chat-bot ;;
         *) return 0 ;;
