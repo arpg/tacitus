@@ -290,6 +290,7 @@ from . import thread_state as _ts
 from . import card_text
 from . import action_requests as _requests
 from .cards import ConfirmationCard, action_text
+from .picture_size import picture_size
 from .text import mrkdwn_to_markdown
 from .types import (
     THREAD_KEY_RE,
@@ -5723,14 +5724,18 @@ class WebFrontend(ChatFrontend):
             self.store.upsert_channel(channel, channel, "room")
 
     def _file_json(self, fid: str, name: str, mimetype: str, size: int,
-                   url: str = "") -> dict:
+                   url: str = "", *, data: bytes = b"") -> dict:
         """A message's file. A file kept here has its id and this server's
-        url; one kept only on the primary has no id and the primary's url."""
+        url; one kept only on the primary has no id and the primary's url.
+        With its bytes, a picture also gets its `width` and `height`
+        (picture_size), read this once: the record keeps them."""
         if not fid:
             return {"id": "", "name": name, "url": url, "mimetype": mimetype, "size": int(size)}
+        shown = picture_size(data) if mimetype.startswith("image/") else None
         return {"id": fid, "name": name,
                 "url": f"{self.base_path}/api/files/{urllib.parse.quote(fid, safe='')}",
-                "mimetype": mimetype, "size": int(size)}
+                "mimetype": mimetype, "size": int(size),
+                **(dict(zip(("width", "height"), shown)) if shown else {})}
 
     # notifications (Web Push)
 
@@ -6234,7 +6239,7 @@ class WebFrontend(ChatFrontend):
         name = safe_name(filename or p.name)
         mimetype = self._mimetype(name)
         fid = self.store.add_file(None, channel, name, data, mimetype)["id"]
-        fj = self._file_json(fid, name, mimetype, len(data))
+        fj = self._file_json(fid, name, mimetype, len(data), data=data)
         self.store.add_message(channel, mid=None, thread_key=self._thread_for(channel, thread_ts),
                                author=BOT, kind="file", text=self._out(comment), file=fj)
         return FileRef(name=name, url=fj["url"], id=fid, mimetype=mimetype, title=title)
@@ -6513,9 +6518,12 @@ class WebFrontend(ChatFrontend):
         if path is not None:
             data = Path(path).read_bytes()
             self.store.add_file(fid, ref.channel, name, data, mimetype)
-            fj = self._file_json(fid, name, mimetype, len(data))
+            fj = self._file_json(fid, name, mimetype, len(data), data=data)
         elif kept:
             fj = self._file_json(fid, name, mimetype, int(kept["size"] or 0))
+            had = (self.store.message(ref.channel, ref.id) or {}).get("file") or {}
+            if had.get("id") == fid:  # the same picture again: the size its record has
+                fj.update({k: had[k] for k in ("width", "height") if k in had})
         else:
             fj = self._file_json("", name, mimetype, 0, file.url)
         out = self._out(text) if author == BOT else (text or "")
@@ -6677,7 +6685,7 @@ class WebFrontend(ChatFrontend):
         rows: list[dict] = []
         for name, data, mimetype in files:
             fid = self.store.add_file(None, channel, name, data, mimetype)["id"]
-            fj = self._file_json(fid, name, mimetype, len(data))
+            fj = self._file_json(fid, name, mimetype, len(data), data=data)
             rows.append(self.store.add_message(
                 channel, mid=None, author=OWNER, kind="file", file=fj,
                 thread_key=rows[0]["thread_key"] if rows else key, text="" if rows else text))
@@ -6749,7 +6757,7 @@ class WebFrontend(ChatFrontend):
                 self.store.add_file(fid, ref.channel, name, data, mimetype)
                 row = self.store.change_message(
                     ref.channel, ref.id, "file",
-                    file=self._file_json(fid, name, mimetype, len(data))) or row
+                    file=self._file_json(fid, name, mimetype, len(data), data=data)) or row
             return row
         finally:
             for tmp in tmps:

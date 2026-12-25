@@ -447,7 +447,13 @@ text is then "" (The owner's own actions).
 selects and the rest as they are), with `locked: true` when the press of
 its kind passes the confirmation gate (`action_requests.GATED`, the one
 list of those kinds; the app draws the lock from this mark and keeps no
-list). `file` is `{"id","name","url","mimetype","size"}`.
+list). `file` is `{"id","name","url","mimetype","size"}`; a PNG,
+JPEG, GIF or WebP kept here also has `width` and `height`, in pixels as a
+browser shows it (a phone photo turned as its Exif says). The bot reads
+them once from the file's first bytes (`picture_size.py`), and the page
+keeps that room, so a picture that loads late moves nothing under it. A
+record without them (an older file, or bytes that leave any doubt) draws
+as the picture loads.
 `reactions` is a list of `Status` values (`types.py`), the strings as
 Slack names (`eyes`, `hourglass_flowing_sand`, `white_check_mark`, `x`,
 `warning`, `double_vertical_bar`, `question`).
