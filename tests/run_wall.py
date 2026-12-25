@@ -110,6 +110,14 @@ def _mark(sandbox: str) -> None:
     _tmp_retention.mark_in_use(sandbox)
 
 
+def _remove(sandbox: str) -> None:
+    """A sandbox of this wall goes, the folders a test left read-only in
+    it included (tests/_tmp_retention.py)."""
+    sys.path.insert(0, str(TESTS))
+    import _tmp_retention
+    _tmp_retention.remove(sandbox)
+
+
 def tool_guard_dir() -> str:
     """This run's guard directory, first on every file's PATH: an entry
     for each guarded tool the host has (none for one it lacks, so a test
@@ -387,7 +395,7 @@ def check_file(path: Path, env: dict | None = None, keep: bool = True) -> tuple:
                 f"opened {len(found)} live path(s): {first.get('path')} via {_via(first)}")
         ok, label, out = False, what if ok else f"{label}; {what}", out + live_report(found)
     if ok or not keep:
-        shutil.rmtree(tmp, ignore_errors=True)
+        _remove(tmp)
     return ok, label, out
 
 
@@ -446,7 +454,7 @@ def _check_file(path: Path, env: dict) -> tuple:
         return False, f"TIMEOUT after {TIMEOUT}s", out.decode(errors="replace") if isinstance(out, bytes) else out
     finally:
         if priv:
-            shutil.rmtree(priv, ignore_errors=True)
+            _remove(priv)
     out = r.stdout + r.stderr
     m = re.search(r"(\d+) passed(?:, (\d+) failed)?", out)
     skipped = re.search(r"(\d+) skipped", out)

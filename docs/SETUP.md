@@ -2224,12 +2224,18 @@ differences.
   `site-packages`; run `./install.sh` again and it installs the packages
   there. pip runs with `--no-warn-script-location`, so the "not on PATH"
   warnings about its scripts do not show: nothing here runs them by name.
-  The assistant's tool calls in the chat run the first `python3` in
-  `/usr/local/bin` and `/opt/homebrew/bin`, which can be another version
-  than the one setup filled. The doctor's `ea-bot: packages` row then names
-  what it lacks and the `pip` command for that `python3`. When that
-  `python3` is Apple's 3.9 or newer than 3.14, the packages do not install
-  on it. The row then names step 2 of "Python packages in three places",
+  The assistant's tool calls in the chat run the same Python:
+  `deploy/macos/install-services.sh` puts its folder first on the services'
+  PATH (`docs/macos-services.md`, "Python environments"). A Python in your
+  home, such as one from pyenv, stays off that PATH, since the assistant
+  cannot enter your home; the tool calls then run the first `python3` in
+  `/usr/local/bin` and `/opt/homebrew/bin`. The doctor's `ea-bot: packages`
+  row names what the Python they run lacks, and the fix: `sudo bash
+  deploy/apply-host.sh` when another Python holds the packages (an install
+  from before this order gets its service files again), else the `pip`
+  command for that `python3`. When that `python3` is Apple's 3.9 or newer
+  than 3.14, the packages do not install on it. The row then names step 2
+  of "Python packages in three places",
   which gives the assistant an environment of its own; its tool calls in
   the chat use it once it holds every package.
 - **ea-bot's Claude Code** is its own native install at

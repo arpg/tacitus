@@ -808,7 +808,13 @@ def _execute(rid, tool, verb, argv, run_id, child_argv, stage_dir, deliveries, r
 
 def _resident_path(home: str) -> str:
     """PATH of a resident-net child: this tree's venv, then the venv of the
-    resident's own tree, which is the Python a Codex turn's commands run."""
+    resident's own tree, which is the Python a Codex turn's commands run.
+    On a Mac, then the folders a Codex turn's commands take: the system's
+    python3 there is Apple's 3.9."""
+    if sys.platform == "darwin":
+        import codex_harness
+        return ":".join([f"{REPO}/.venv/bin", f"{home}/ea-system/.venv/bin", f"{home}/.local/bin",
+                         *codex_harness.system_path()])
     return (f"{REPO}/.venv/bin:{home}/ea-system/.venv/bin:{home}/.local/bin:"
             f"/usr/local/bin:/usr/bin:/bin")
 

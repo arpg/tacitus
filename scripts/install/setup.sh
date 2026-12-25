@@ -428,8 +428,8 @@ echo ""
 # installers write (scripts/install/install_plan.py; deploy/docker/crontab.py
 # writes the same jobs in the container). docs/SETUP.md "Cron schedule"
 # lists each line by mode, and the lines left to add by hand
-# (tests/test_setup_crontab.py holds the docs and the Docker schedule to
-# these lines). This script works out the features the table asks about:
+# (tests/test_setup_crontab_schedule.py holds the docs and the Docker
+# schedule to these lines). This script works out the features the table asks about:
 # the chat (the mode), drafting, reports.schedule (weekdays, daily, or none,
 # which leaves the report agents to a run by hand) and whether the web chat
 # runs.

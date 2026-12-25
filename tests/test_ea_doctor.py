@@ -709,6 +709,9 @@ def system_python(tmp_path, monkeypatch):
     bare = tmp_path / "bare"
     bare.mkdir()
     monkeypatch.setattr(mod, "_resident_home", lambda: bare)
+    import resident_python
+    monkeypatch.setattr(resident_python, "service_path", lambda: [])
+    monkeypatch.setattr(resident_python, "bin_dir", lambda: "")
     calls = []
 
     class Asked:
@@ -779,6 +782,25 @@ def test_on_a_mac_the_row_names_the_command_for_the_python_the_chat_uses(system_
     calls.clear()
     monkeypatch.setattr(mod, "NEEDS_CHAT", False)
     assert ask(b"") == [] and calls == []
+
+
+def test_on_a_mac_the_row_asks_the_chat_services_path_and_names_the_step_that_mends_it(system_python, monkeypatch):
+    import resident_python
+    mod, home, calls, ask = system_python
+    monkeypatch.setattr(mod.sys, "platform", "darwin")
+    monkeypatch.setattr(mod.shutil, "which", lambda name, path=None: path.split(":")[0] + "/python3")
+    monkeypatch.setattr(mod, "_python_version", lambda p: (3, 12))
+    monkeypatch.setattr(resident_python, "service_path", lambda: ["/usr/local/bin", "/usr/bin"])
+    monkeypatch.setattr(resident_python, "bin_dir", lambda: "/filled/bin")
+    [r] = ask(b"alpha 1\n")
+    assert "PATH=/usr/local/bin:/usr/bin" in calls[-1][0]
+    assert r["status"] == "WARN" and r["fix"].startswith("sudo bash deploy/apply-host.sh ")
+    assert "/filled/bin/python3" in r["fix"] and "pip" not in r["fix"]
+    # the service has it first already: what lacks goes into that Python
+    monkeypatch.setattr(resident_python, "service_path", lambda: ["/filled/bin", "/usr/bin"])
+    [r] = ask(b"alpha 1\n")
+    assert "PATH=/filled/bin:/usr/bin" in calls[-1][0]
+    assert r["fix"].startswith("run: /filled/bin/python3 -m pip install ")
 
 
 @pytest.mark.parametrize("py,version,shown", [

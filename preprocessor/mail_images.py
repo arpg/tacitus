@@ -209,7 +209,8 @@ def _owner_process() -> bool:
 def resident_cmd(op: list[str]) -> list[str] | None:
     """The child's command line: this file, run as the resident with only
     HOME and PATH set (its venv first, as the mediator's resident children
-    have it), isolated (-I). None on a host with no resident account."""
+    have it, and on a Mac the folders they take), isolated (-I). None on a
+    host with no resident account."""
     import pwd
     try:
         import owner_trust
@@ -218,8 +219,11 @@ def resident_cmd(op: list[str]) -> list[str] | None:
     except (ImportError, KeyError):
         return None
     tree = Path(__file__).resolve().parent.parent
-    path = ":".join((f"{tree}/.venv/bin", f"{home}/ea-system/.venv/bin", f"{home}/.local/bin",
-                     "/usr/local/bin", "/usr/bin", "/bin"))
+    system = ["/usr/local/bin", "/usr/bin", "/bin"]
+    if sys.platform == "darwin":
+        import codex_harness
+        system = codex_harness.system_path()
+    path = ":".join((f"{tree}/.venv/bin", f"{home}/ea-system/.venv/bin", f"{home}/.local/bin", *system))
     return ["sudo", "-n", "-u", user, "env", "-i", f"HOME={home}", f"PATH={path}",
             "python3", "-I", str(Path(__file__).resolve()), *op]
 
