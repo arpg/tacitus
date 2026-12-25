@@ -232,10 +232,10 @@ def mediator(monkeypatch, tmp_path):
     # The bot's registry names the asking turn, as it does while one runs.
     private = tmp_path / "private"
     private.mkdir(mode=0o700)
-    (private / "bot-inflight.json").write_text(json.dumps(
-        {"chat-run-1": {"lane": "mono", "started_at": time.time()}}))
     monkeypatch.setenv("EA_PRIVATE_DIR", str(private))
     monkeypatch.setattr(owner_trust, "is_owner_process", lambda: True)
+    owner_trust.write_owner_file(private / "bot-inflight.json", json.dumps(
+        {"chat-run-1": {"lane": "mono", "started_at": time.time()}}), mode=0o600)
 
     def send(rid, tool, verb, argv, *, run_id="chat-run-1", **extra):
         extra["run_id"] = run_id
