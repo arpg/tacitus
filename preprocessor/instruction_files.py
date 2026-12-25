@@ -55,6 +55,7 @@ MAX_READ = 1024 * 1024         # bytes of a file hashed
 TIME_LIMIT_S = 10              # one listing
 CHILD_TIMEOUT_S = 15
 SHOWN = 12                     # files named in a report, and folders
+FILE_CLOCK_S = 0.02            # how far a file's time can be behind the clock: the kernel stamps by its own tick
 FAILED_LOOKS = 3               # looks in a row without an answer before a report
 STATE_FILE = "instruction-looks.json"      # {"stopped": [folder], "failed": count}
 
@@ -174,7 +175,7 @@ def compare(before: dict | None, after: dict, started: float) -> tuple[list[str]
         if path in old:
             if old[path] != mark:
                 changed.append(path)
-        elif (before and not _inside(path, before["stopped"])) or after["times"].get(path, 0.0) >= started:
+        elif (before and not _inside(path, before["stopped"])) or after["times"].get(path, 0.0) >= started - FILE_CLOCK_S:
             new.append(path)
     return new, changed
 
