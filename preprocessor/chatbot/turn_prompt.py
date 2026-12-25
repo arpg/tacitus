@@ -741,12 +741,6 @@ _BASH_ONLY_TOOLS = (
     "Bash(python3 {script_dir}/preprocessor/email_writer.py write *),"
     "Bash(python3 {script_dir}/preprocessor/alert.py *),"
     "Bash(python3 {script_dir}/preprocessor/page_watch.py *),"
-    # CLAUDE.md's User-stated-closure-is-a-bug section MANDATES this call
-    # after every user-stated ledger closure; without the grant the only
-    # feedback signal on scrubber gaps is lost. It appends one JSONL line to
-    # ~/.ea/logs/missed-closures.log and reads evidence through
-    # graph_actions' read verbs only.
-    "Bash(python3 {script_dir}/preprocessor/log_missed_closure.py *),"
     # CLAUDE.md documents this as THE thread-attachment path. Running as
     # ea-bot it holds no Slack token, so it stages into
     # ~/.ea/state/outbox/ for the token-holding bot to upload.

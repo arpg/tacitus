@@ -2124,7 +2124,30 @@ Microsoft and Google sign-in hosts, Safe Links, URL Defense) skip the
 length and encoding checks, not the email check. A tenant's host (a
 SharePoint site, a Zoom or Box vanity name) is anyone's who buys a tenant,
 so it is exempt only when the owner lists that exact host in the
-owner-private `outbound-hosts.json` (`token_hosts`, `id_path_hosts`).
+owner-private `outbound-hosts.json` (`token_hosts`, `id_path_hosts`,
+`id_query_hosts`). `token_hosts` skips every length and encoding check on
+that host, and `id_path_hosts` skips the entropy check on its paths.
+`id_query_hosts` is the narrow one, for a document host whose links carry a
+file's path and its sharing token. In one URL there, two query values may
+have the form of a file path of up to 400 characters, each name in it
+judged as a segment of the URL's own path, and one may be a sharing token
+(`w` and 32 hex digits). A path with a query of its own, with an at sign or
+with a second layer of percent-encoding is flagged, and so is a longer
+value. The email check and the path checks stay. A URL that names the host
+with user info or a port gets no exemption, and neither does a `WebFetch`
+URL. The checks catch common encodings, not every one, so list only a host
+whose operator may see that data. A name with a wildcard is not used.
+The post gives one CHECK line to the flagged redirects of one link on such a
+host. The fetcher and the list digest write one random id on every hop of one
+call, and only hops with the same id share a line. They must also be inside a
+minute, be flagged for the same kind of reason about a query value, and add
+to the first URL no more than the few short values that a redirect adds. The
+line gives the number of different URLs and the first of them.
+The review's own log, `~/.ea-private/logs/outbound-review.log`, has each one
+whole. No check changes, and the number at the end of a long list counts
+flagged URLs, not lines. Another host, an email address, another reason, a
+record with no id, a request of the assistant's browser and a `WebFetch` keep
+a line each.
 `own_addresses` there names the mailboxes a Safe Links `data=` value may
 carry. The session transcripts under ea-bot's home hold the same calls,
 but ea-bot can rewrite them, so the review reads only the owner-side copy.
@@ -2262,11 +2285,18 @@ rules, and where each is enforced:
   that line cannot be posted. In chat, a policy.json or an ea-config.json
   that is there and cannot be used (damaged, or with an owner or a mode
   that fails the checks) counts as a pause: the message gets a line that
-  names the file, and no assistant turn. The doctor's `chat pause` rows
-  name the file, the reason and the repair. `resume` renames an
+  names the file, and no assistant turn. A scheduled run reads the pause
+  the same way (`ea_config.py pause`: run-agent.sh, run-plugin.sh and the
+  remote digests): it starts only on the answer that nothing is paused.
+  When the pause cannot be read, or the check gives no answer, the run
+  logs one `REFUSED` line and exits 1. The doctor's `chat pause` rows
+  (`pause` in a mode with no chat) name the file, the reason and the
+  repair, and the status light is red while it lasts (it reads the pause
+  itself, on each tick). Where the sentinel is scheduled, its
+  `pause_readable` check alerts on Slack. `resume` renames an
   ea-config.json that cannot be used to `ea-config.json.damaged-<time>`,
   as the resident and with no link followed, and starts a new one. It
-  exits 1 while chat stays blocked. A file that is not there is no pause.
+  exits 1 while chat and the scheduled runs stay blocked. A file that is not there is no pause.
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
   (`closure.claim_heard`). A repeat folds at once only into the row

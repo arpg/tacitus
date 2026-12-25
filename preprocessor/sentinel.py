@@ -25,7 +25,9 @@ Checks:
   13. ea-bot creds carry a refresh token (resident can re-authenticate)
   14. Outlook sign-in renews                 (the ledger sync's last run got a token)
   15. the mail mediator runs                 (when mail mediation is on)
-  16. the ledger's parts column and guards   (added or put back here as on
+  16. the pause can be read                 (else no chat message is answered
+                                              and no scheduled run starts)
+  17. the ledger's parts column and guards   (added or put back here as on
                                               every open; alerts when they
                                               cannot be)
 
@@ -242,7 +244,7 @@ def _ea_enabled() -> bool:
         import ea_config
         return ea_config.is_ea_enabled()
     except Exception:
-        return True  # fail toward monitoring
+        return True  # fail toward monitoring; check_pause_readable reports it
 
 
 def _marker_system_age_hours() -> float | None:
@@ -1023,6 +1025,18 @@ def check_mail_mediator() -> tuple[bool, str]:
                    f"cron lanes fail; fix: sudo systemctl restart {MEDIATOR_UNIT}")
 
 
+def check_pause_readable() -> tuple[bool, str]:
+    """Whether the pause can be read. While it cannot, every scheduled run
+    refuses to start and chat answers nothing (ea_config.scheduled_pause),
+    so the owner hears of it here."""
+    try:
+        import ea_config
+        state, line = ea_config.scheduled_pause()
+    except Exception as e:
+        state, line = "unreadable", f"the pause check failed: {type(e).__name__}: {e}"
+    return (state != "unreadable", line or "not paused")
+
+
 def check_ledger_parts() -> tuple[bool, str]:
     """The ledger's parts column, its index and its shape guards
     (ledger.parts_health): the same step every open of the ledger runs, so
@@ -1054,6 +1068,7 @@ CHECKS = [
     ("gmail_sign_in", check_gmail_sign_in),
     ("tagger_heartbeat", check_tagger_heartbeat),
     ("mail_mediator", check_mail_mediator),
+    ("pause_readable", check_pause_readable),
     ("ledger_parts", check_ledger_parts),
 ]
 

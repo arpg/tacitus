@@ -107,11 +107,8 @@ REQUIRED_HELPERS = [
     # docs/ea/letters.md runs the work on a letter case through it.
     "letters_work.py",
     "ledger.py",
-    # Both are MANDATED by CLAUDE.md prose, so a missing grant is a live
-    # permission-gate failure: log_missed_closure.py by the
-    # "User-stated closure is a bug" section, slack_upload.py as the
-    # documented thread-attachment/staging path.
-    "log_missed_closure.py",
+    # MANDATED by CLAUDE.md prose as the documented thread-attachment and
+    # staging path, so a missing grant is a live permission-gate failure.
     "slack_upload.py",
     # The same staging path under its frontend-neutral name.
     "chat_upload.py",
@@ -281,12 +278,15 @@ def check_run_agent_allowlist() -> list[str]:
                 f"(claude -p, no human to approve) would hit the "
                 f"permission gate")
 
-    # CLAUDE.md mandates these two in prose for every lane.
-    for helper in ("log_missed_closure.py", "slack_upload.py"):
-        if f"preprocessor/{helper}" not in blob:
-            problems.append(
-                f"run-agent.sh ALLOWED_TOOLS omits preprocessor/{helper}, "
-                f"which CLAUDE.md mandates")
+    # CLAUDE.md mandates this one in prose for every lane.
+    if "preprocessor/slack_upload.py" not in blob:
+        problems.append("run-agent.sh ALLOWED_TOOLS omits preprocessor/slack_upload.py, "
+                        "which CLAUDE.md mandates")
+
+    # The code that settles a close logs its missed closure; a model that
+    # could too would write a second line.
+    if "log_missed_closure.py" in blob:
+        problems.append("run-agent.sh grants log_missed_closure.py: the bot writes that log")
 
     if not required:
         problems.append(
@@ -427,6 +427,13 @@ def main():
         print("Add each to _BASH_ONLY_TOOLS as:")
         print('    "Bash(python3 {script_dir}/preprocessor/<name> *),"')
 
+    # The bot logs the missed closure of a close it settles
+    # (_settle_turn_claims); a turn that could too would write a second line.
+    double = [g for g in allowlist.splitlines()
+              if "log_missed_closure.py" in g and not g.lstrip().startswith("#")]
+    if double:
+        print("FAIL: _BASH_ONLY_TOOLS grants log_missed_closure.py: the bot writes that log")
+
     if unknown_helpers:
         print(f"NOTE: {len(unknown_helpers)} CLI helper(s) in preprocessor/ "
               f"not listed in tests/test_allowed_tools.py REQUIRED_HELPERS:")
@@ -447,7 +454,7 @@ def main():
         print("The deny list is scripts/disallowed-tools.txt; the cron "
               "allowlist is the ALLOWED_TOOLS block in run-agent.sh.")
 
-    if missing or gate_problems:
+    if missing or double or gate_problems:
         sys.exit(1)
     grants, _ = parse_run_agent_allowed_tools()
     required = required_cron_helpers()

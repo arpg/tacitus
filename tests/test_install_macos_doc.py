@@ -40,5 +40,5 @@ def test_pip_runs_quiet_about_scripts_and_the_doc_says_where_packages_go():
     assert "--no-warn-script-location" in (root / "install.sh").read_text()
     assert "--no-warn-script-location" in (root / "scripts/install/setup.sh").read_text()
     setup = (root / "docs/SETUP.md").read_text()
-    assert "a Mac install has no venv" in setup
+    assert "the setup on a Mac makes no venv" in setup
     assert "venv is 3.14" not in setup

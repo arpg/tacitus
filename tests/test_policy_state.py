@@ -42,6 +42,7 @@ import closure_policy as cp  # noqa: E402
 import ea_config  # noqa: E402
 import ledger as ledger_mod  # noqa: E402
 import policy_switches as ps  # noqa: E402
+import sentinel  # noqa: E402
 
 T0 = datetime(2026, 9, 1, 12, 0, tzinfo=timezone.utc)
 SIG = "llm:reconcile"
@@ -435,7 +436,7 @@ def test_every_scheduled_run_adopts_as_it_starts_and_a_paused_one_too():
     assert at < src.index("# Step 1: Run preprocessor")
     early = [m.start() for m in re.finditer(r"^\s*exit 0\b", src, re.M)]
     assert early and at < early[0], "a run that ends early must have adopted first"
-    for gate in ("EA paused (ea_enabled=false", "OWNER_PAUSED=", 'AGENT="${1:?Usage'):
+    for gate in ('PAUSE="$(', 'AGENT="${1:?Usage'):
         assert at < src.index(gate), gate
 
 
@@ -444,9 +445,11 @@ def test_a_paused_run_still_adopts(tree, monkeypatch, tmp_path):
     the resident's pause set: it ends as paused, and the adopt call ran
     first. A made-up python3 stands in and records each call."""
     src = (ROOT / "run-agent.sh").read_text()
-    head = src[src.index("# The owner's own copy of the policy switches"):src.index("# The owner's own pause")]
+    head = src[src.index("# The owner's own copy of the policy switches"):src.index("# The pause, the one in")]
+    head += _gate_text("run-agent.sh")
     calls, fake = tmp_path / "calls", tmp_path / "python3"
-    fake.write_text(f'#!/bin/bash\necho "$@" >> "{calls}"\ncase "$1" in -c) echo False ;; esac\n')
+    fake.write_text(f'#!/bin/bash\necho "$@" >> "{calls}"\ncase "$2" in '
+                    'pause) echo "paused EA paused (ea_enabled=false in ea-config.json). Skipping."; exit 1 ;; esac\n')
     fake.chmod(0o755)
     script = (f'set -euo pipefail\nEA_DIR="{tree["ea"]}"\nSCRIPT_DIR="{ROOT}"\nPYTHON3="{fake}"\n'
               f'LOG_DIR="{tmp_path}"\n{head}\necho went-on\n')
@@ -867,9 +870,107 @@ def test_the_line_in_chat_and_the_log_name_the_file_at_fault(tree, monkeypatch, 
         assert not JARGON.search(text) and "\u2014" not in text
 
 
-def test_the_launchers_ask_for_the_owners_pause():
-    """run-agent.sh and run-plugin.sh skip a run the owner paused."""
-    for name in ("run-agent.sh", "run-plugin.sh"):
-        src = (ROOT / name).read_text()
-        assert "policy_switches.owner_paused()" in src, name
-        assert 'if [[ "$OWNER_PAUSED" == "True" ]]; then' in src, name
+def _gate_text(name: str) -> str:
+    """The pause gate of a launcher, from its read to the end of its case."""
+    src = (ROOT / name).read_text()
+    start = src.index('PAUSE="$(')
+    return src[start:src.index("\nesac\n", start) + len("\nesac\n")]
+
+
+def _start(name: str, tree, python=sys.executable):
+    """A launcher's own pause gate, run for real on the tree with nothing
+    after it but a line that says the run went on."""
+    script = (f'set -euo pipefail\nEA_DIR="{tree["ea"]}"\nSCRIPT_DIR="{ROOT}"\nPYTHON3="{python}"\n'
+              f'{_gate_text(name)}echo went-on\n')
+    env = {**os.environ, "EA_DIR": str(tree["ea"]), "EA_PRIVATE_DIR": str(tree["priv"])}
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env)
+
+
+@pytest.mark.parametrize("name", ["run-agent.sh", "run-plugin.sh"])
+def test_a_launcher_starts_only_when_nothing_is_paused(name, tree):
+    """The launcher runs as before on an install with no pause (no config
+    file, one with the switch on, one that does not name it), skips a run
+    under a pause that was set, and refuses with one line, and a failed
+    exit, when the pause cannot be read."""
+    config = tree["ea"] / "config" / "ea-config.json"
+    assert not config.exists()
+    for text in (None, '{"ea_enabled": true}', '{"profile": "assistant"}'):
+        if text is not None:
+            config.write_text(text)
+        r = _start(name, tree)
+        assert (r.returncode, r.stdout, r.stderr) == (0, "went-on\n", ""), (text, r)
+    _config(tree, ea_enabled=False)
+    r = _start(name, tree)
+    assert r.returncode == 0 and "went-on" not in r.stdout, r
+    assert r.stdout.rstrip().endswith("EA paused (ea_enabled=false in ea-config.json). Skipping."), r
+    config.write_text('{"ea_en')
+    r = _start(name, tree)
+    assert r.returncode == 1 and "went-on" not in r.stdout and len(r.stdout.splitlines()) == 1, r
+    assert f"REFUSED: the pause cannot be read, so this run does not start: {config} is not valid JSON" in r.stdout, r
+    assert "ea-doctor.py" in r.stdout
+
+
+@pytest.mark.parametrize("name", ["run-agent.sh", "run-plugin.sh"])
+@pytest.mark.parametrize("answer, code, says", [
+    ("echo running", 0, "went-on"),
+    ("echo owner-paused EA paused by the owner. Skipping.; exit 1", 0, "] EA paused by the owner. Skipping."),
+    ("echo unreadable REFUSED: a line; exit 1", 1, "] REFUSED: a line"),
+    ("exit 1", 1, "gave no answer"), ("exit 0", 1, "gave no answer"),
+    ("echo a traceback >&2; exit 1", 1, "gave no answer"), ("echo True", 1, "gave no answer"),
+    ("echo running late", 1, "gave no answer"),
+])
+def test_a_launcher_goes_on_only_on_the_one_word(name, answer, code, says, tree, tmp_path):
+    fake = tmp_path / "python3"
+    fake.write_text(f"#!/bin/bash\n{answer}\n")
+    fake.chmod(0o755)
+    r = _start(name, tree, fake)
+    assert r.returncode == code and says in r.stdout and len(r.stdout.splitlines()) == 1, r
+    assert (says == "went-on") == ("went-on" in r.stdout)
+
+
+def test_a_scheduled_run_reads_the_pause_as_chat_does(tree, monkeypatch, quick_reads, capsys):
+    """The one answer both launchers, the remote digests and the sentinel
+    take: every state in which chat starts no turn starts no run."""
+    _as_owner(monkeypatch, ps)
+    config, policy = tree["ea"] / "config" / "ea-config.json", ps.path()
+    assert ea_config.scheduled_pause() == ("running", "")
+    assert sentinel.check_pause_readable() == (True, "not paused")
+    assert ps.main(["pause"]) == 0
+    state, line = ea_config.scheduled_pause()
+    assert state == "owner-paused" and "policy_switches.py resume" in line
+    assert sentinel.check_pause_readable()[0]
+    config.write_text("{broken")                                # the pause that can be read holds
+    assert ea_config.scheduled_pause()[0] == "owner-paused"
+    _config(tree, ea_enabled=False)
+    assert ea_config.scheduled_pause()[0] == "paused"
+    _config(tree, ea_enabled=True)
+    for text, mode in (("[]", 0o600), ('{"paused": "yes"}', 0o600), ("{half", 0o600), ('{"paused": false}', 0o666)):
+        policy.chmod(0o600)
+        policy.write_text(text)
+        policy.chmod(mode)
+        assert not _gate_runs_a_turn(monkeypatch, tree)
+        state, line = ea_config.scheduled_pause()
+        assert state == "unreadable" and str(policy) in line and "\n" not in line and "\u2014" not in line
+        ok, detail = sentinel.check_pause_readable()
+        assert not ok and detail == line
+        assert sentinel._ea_enabled(), "the sentinel keeps its watch, so the owner hears of it"
+        row = _pause_rows(tree)["chat pause: policy.json"]
+        assert row["status"] == "FAIL" and "no scheduled run starts" in row["detail"]
+    policy.unlink()
+    assert ea_config.scheduled_pause() == ("running", "")
+
+    def boom(*a):
+        raise RuntimeError("no answer")
+    monkeypatch.setattr(ea_config, "pause_state", boom)
+    assert ea_config.scheduled_pause()[0] == "unreadable"
+
+
+def test_the_pause_row_names_what_stops_in_a_mode_with_no_chat(tree, monkeypatch, quick_reads):
+    _as_owner(monkeypatch, ps)
+    (tree["ea"] / "config" / "ea-config.json").write_text("{broken")
+    d = _doctor()
+    monkeypatch.setattr(d, "NEEDS_CHAT", False)
+    d.check_pause(tree["ea"])
+    [row] = [r for r in d.RESULTS if r["name"].startswith("pause")]
+    assert row["name"] == "pause: ea-config.json" and row["status"] == "FAIL"
+    assert row["detail"].startswith("no scheduled run starts: ")
