@@ -390,8 +390,8 @@ if [ "$ON_MAC" = 1 ]; then
             echo "        Work that it started before this goes on until it ends. Restart the Mac to stop it at once." >&2
         fi
         trap - EXIT
-        echo "        ea-bot has no Codex now. If Codex is your choice, the briefing and other scheduled work fail" >&2
-        echo "        until you give the work to Claude. A chat goes to Claude meanwhile." >&2
+        echo "        ea-bot has no Codex now. If Codex is your choice, Claude does the work until ea-bot has it" >&2
+        echo "        again. Where Claude is not set up, the briefing, other scheduled work and chats stop." >&2
         give_work_to_claude
         echo "        To try Codex again, update macOS and Codex, then run this again." >&2
         exit 1
@@ -407,6 +407,11 @@ fi
 
 echo "[codex] 4/4 probe"
 as_bot sh -c "cd '$EA_BOT_HOME' && python3 '$BOT_TREE/preprocessor/codex_cli.py' probe"
+# From here the program counts Codex as set up because ea-bot has it and is
+# signed in to it. A record that said otherwise is dropped, so the choice
+# between the models on the Settings page appears by itself.
+"$PY" "$SCRIPT_DIR/preprocessor/model_routing.py" set-up --look codex \
+    || echo "[codex] The list of models was not updated. To do it, run: $(printf '%q %q set-up --look codex' "$PY" "$SCRIPT_DIR/preprocessor/model_routing.py")" >&2
 if [ "$ON_MAC" = 1 ]; then
     printf '[codex] done. The harness: %q %q status\n' "$PY" "$SCRIPT_DIR/preprocessor/codex_harness.py"
 else

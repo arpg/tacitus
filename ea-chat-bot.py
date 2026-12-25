@@ -562,7 +562,8 @@ def _usage_refresh_run() -> None:
     reading (_run_claude_streaming, _note_rate_limits). It spends a little
     of the plan's quota, so only the `usage` command starts it, through
     claude_usage.report_usage, when the saved reading is stale; a reply
-    footer never does."""
+    footer never does. Raises where Claude is not set up."""
+    _model_routing.need_set_up(_model_routing.BASE)
     _run_claude_streaming(
         ["-p", USAGE_REFRESH_PROMPT, "--model", USAGE_REFRESH_MODEL, "--tools", "",
          "--strict-mcp-config", "--no-session-persistence"],

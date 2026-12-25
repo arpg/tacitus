@@ -788,6 +788,15 @@ def _chosen(task: str, block: dict) -> bool:
     return task in block["hosted"] or bool(block.get("hosted_default"))
 
 
+def asked_model(task: str, routing: dict | None = None) -> str:
+    """The hosted model the owner's table asks for, set up here or not:
+    the task's override, else the switch, else the base. For a line that
+    says a pick is not set up; work runs on `hosted_model`."""
+    block = _block(routing)
+    asked = block["hosted"].get(task) or block.get("hosted_default") or BASE
+    return asked if _ea_config.hosted_takes(asked, task) else BASE
+
+
 # The lane whose tiers block named a hosted model for a task before the
 # switch existed: with neither the switch nor an override set, it still does.
 _TIERS_LANE = {"chat": "main", "scheduling": "sched-channel"}

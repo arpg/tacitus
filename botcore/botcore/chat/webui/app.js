@@ -4995,7 +4995,7 @@ async function phoneAct(verb, d) {
 
 // The page opens on one choice, which AI does the work (the switch, `hosted_default`), saved
 // at once and alone, so a task set apart or on the owner's own model stays where it is; a
-// line says so when there is one. With one AI set up, a line names it instead. Advanced,
+// line says so when there is one. With one AI set up, a line names it instead, and no pick shows. Advanced,
 // closed each time the page opens, holds the rest: the presets, the local model's state and
 // a row per task: local, hosted or auto (the remote-LLM switches decide), what the task does,
 // the model it runs on now and any floor's line, with the values the floor refuses disabled.
@@ -5092,7 +5092,7 @@ function renderSettings(data) {
     h('span', { class: 's-name' }, r.label, ask),
     h('span', { class: 'seg', role: 'radiogroup', 'aria-label': r.label }, data.values.map((v) => h('label', {},
       h('input', { type: 'radio', name: `route-${r.task}`, value: v, checked: r.value === v,
-        disabled: !r.allowed.includes(v) }), v === 'hosted' ? (data.hosted_names || {})[r.hosted] || ROUTE_WORDS[v]
+        disabled: !r.allowed.includes(v) }), v === 'hosted' ? cap(r.hosted_name) || ROUTE_WORDS[v]
         : ROUTE_WORDS[v] || v))),
     help,
     (r.hosted_allowed || []).length > 1 ? hostedPick(data, r) : null,

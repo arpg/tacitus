@@ -82,6 +82,9 @@ CASES = {
     "usage": dict(
         about="`usage`: the plan's report in code, no model turn.",
         args={"user_msg": "usage"}),
+    "usage_codex_only": dict(
+        about="`usage` where Claude is not set up: the other model's part alone, and Claude is not asked.",
+        args={"user_msg": "usage"}, up=("codex",)),
     "usage_fails": dict(
         about="`quota` when the usage read fails: the x reaction.",
         args={"user_msg": "Quota"}, script={"report_usage": Raise(OSError("no reading"))}),

@@ -6,6 +6,7 @@ _purge_stale_bodies() -> None
 _thread_busy('C-MAIN', '1700000000.000100') -> False
 FRONTEND.react('C-MAIN', '1700000000.000100', 'eyes') -> True
 _turn_cancel.is_cancel('Quota') -> False
+_turn_usage.claude_in_use() -> True
 report_usage(refresh=<fn>) -> raise <OSError: no reading>
 log ERROR 'Usage command failed: no reading'
 _swap_reaction('C-MAIN', '1700000000.000100', 'eyes', 'x') -> None

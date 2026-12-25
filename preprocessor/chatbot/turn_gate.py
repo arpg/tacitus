@@ -147,10 +147,11 @@ def _turn_gate(*, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_reply
             # The saved reading, else a one-word refresh run, else the
             # usage endpoint (claude_usage.report_usage); under it, the
             # plan of each other harness some task runs on (Codex's).
-            usage_data = report_usage(refresh=_usage_refresh_run)
-            response = format_usage_report(usage_data)
-            for part in _turn_usage.more_reports():
-                response += "\n\n" + part
+            # Claude has a part only where it is set up.
+            parts = [format_usage_report(report_usage(refresh=_usage_refresh_run))] \
+                if _turn_usage.claude_in_use() else []
+            response = "\n\n".join([*parts, *_turn_usage.more_reports()]) \
+                or "No model that is set up on this computer reports its usage."
             FRONTEND.post(
                 channel=channel, thread_ts=thread_ts, text=response,
             )

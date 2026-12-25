@@ -198,8 +198,11 @@ def test_the_settings_screen_renders_the_rows_and_saves_the_table(app):
     expect(drafting.locator("input[value=auto]")).to_be_checked()
     expect(drafting.locator(".s-now")).to_have_text("Now on your own model. Auto picked your own model.")
     expect(drafting.locator(".s-note")).to_have_text("On Claude or Codex: the model that asks for the reply writes it.")
-    # each choice reads your own model, the task's hosted model by name, or Auto
-    expect(drafting.locator(".seg").first.locator("label")).to_have_text(["Your own model", "Claude", "Auto"])
+    # each choice reads your own model, what the hosted choice runs on, or Auto: a reply
+    # is written by the model that runs the turn, whichever that is
+    expect(drafting.locator(".seg").first.locator("label")).to_have_text(
+        ["Your own model", "The model that runs the turn", "Auto"])
+    expect(chat.locator(".seg").first.locator("label").nth(1)).to_have_text("Codex")
     expect(drafting.locator(".s-hosted")).to_have_count(0)
     expect(drafting.locator(".s-floor")).to_have_count(0)
     expect(mail.locator("input[value=hosted]")).to_be_disabled()
@@ -434,7 +437,7 @@ def test_with_one_ai_set_up_the_page_names_it_instead_of_a_choice(app):
     stub.routing = plain_routing("codex")
     page.click("#go-routing")
     expect(pick.locator("p").first).to_have_text(
-        "Codex is picked, but it is not set up on this computer. Use Claude until it is.")
+        "Codex is picked, but it is not set up on this computer. Claude does the work until it is.")
     expect(pick.locator("input")).to_have_count(0)
     pick.locator("button", has_text="Use Claude").click()
     expect(page.locator("#simple-note")).to_have_text("Saved. The change starts with each task's next run.")

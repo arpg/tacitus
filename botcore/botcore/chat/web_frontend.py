@@ -7849,7 +7849,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if page is None:
             raise _HttpError(404, "no such settings page")
         if method == "GET":
-            self._json(200, page.get())
+            try:
+                out = page.get()
+            except ValueError as e:   # a page that cannot be read says why
+                raise _HttpError(400, str(e)[:500]) from None
+            self._json(200, out)
             return
         if self.headers.get("X-Tacitus-Relay") is not None:
             raise _HttpError(403, "settings change only in the owner's own web chat")
