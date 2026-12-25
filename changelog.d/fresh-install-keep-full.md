@@ -9,7 +9,8 @@
   with regulated data. The `/setup` skill asks about such a mailbox before
   it connects one, leaves it out until your account is separate from the
   assistant's, and connects it after those steps. It also asks when a
-  mailbox is already connected. The two commands say what to do first when
+  mailbox is already connected, and then takes its sign-in away until those
+  steps are done. The two commands say what to do first when
   setup is not that far. An install that is already set up keeps the setting
   it has, and scheduled runs read as before.
 - **The privacy rules say when a chat message can still read kept mail.**
@@ -18,3 +19,8 @@
   it: the mail gate and full chat reads. An install that is already set up
   shows the new words too. What the rules do is the same. The doctor's line on chat reads
   now says how an item you name goes into a file for the Claude app.
+- **Setup says when to log out and in again, and keeps your settings.**
+  After the one step that needs your computer's password, your settings
+  open only to a login made after it. The `/setup` skill now checks this
+  before it goes on, and the steps list says it. When setup cannot read
+  your settings, it stops, says what to do and changes nothing.

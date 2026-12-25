@@ -93,9 +93,33 @@ of these are true:
    ("The hosted Gmail connector", below).
 
 Do the four steps before you connect the mailbox. On a new install, first
-do the root step (`sudo bash deploy/apply-host.sh`): `init` and `set`
-refuse until it has run. The `/setup` skill leaves such a mailbox out until
-then, and connects it after the four steps. Your model starts with
+do the root step (`sudo bash deploy/apply-host.sh`), then log out of the
+computer and log in again: `init` and `set` refuse until the root step has
+run, and its files open only to a login made after it. The `/setup` skill
+leaves such a mailbox out until then, and connects it after the four steps.
+
+When such a mailbox is already connected and the root step has not run,
+take its sign-in away before you run it. The root step starts the scheduled
+runs and the chat, and the four steps come after it. Delete that mailbox's
+files in `~/.ea/auth`, then connect it again after the four steps:
+
+- **Outlook:** `msal_token_cache.json`. With outlook-web-auth
+  (SETUP.md "Option C"), first run
+  `python3 scripts/ea-plugin.py disable outlook-web-auth`, since the plugin
+  signs in again by itself; then delete `manual_token.txt` too. `enable`
+  brings the plugin back.
+- **Google:** `google_token_<account>_gmail.json` (mail),
+  `google_token_<account>.json` (calendar) and
+  `google_token_<account>_drive.json` (Drive), the ones that exist.
+  `you@example.com` is `you_at_example_com` in a file name.
+
+After the root step, do the four steps at once, or take the sign-in away in
+the same way and then run `sudo bash deploy/harden-permissions.sh` (on macOS
+`sudo launchctl kickstart -k system/org.ea-system.ea-mail-mediator`): the
+mail service can hold a sign-in in memory until it starts again. Check that
+the files are still gone.
+
+Your model starts with
 the mail of the last hour. To give it older Outlook mail as well, connect
 the mailbox and run
 `python3 preprocessor/mail_privacy.py backfill --days N`: the summary of

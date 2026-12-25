@@ -96,6 +96,10 @@ keyboard fails there (Python's `input()` ends in EOFError). So:
 Before the first question, read what an earlier run left behind and
 skip every question it answered. Each section writes a value this list checks:
 
+- First run `test ! -L ~/.ea || test -r ~/.ea/config || echo "log in again"`. When it prints `log in again`,
+  this login is older than the root step and every check below is wrong: do "Log in again" of section 8, stop.
+- `/opt/ea-system/.deployed-commit` exists: the root step of section 8 is done, and section 8 goes on after
+  "Log in again". When an earlier run left a mailbox out, section 3 counts as done and 7b connects it.
 - `~/.ea/config/ea-config.json` has `"profile"` and `"acknowledged"`,
   and `list-digests.json` is beside it (`setup.sh` ran): section 1 is
   done. With the second missing, its notice is still owed; with only the
@@ -282,45 +286,35 @@ the Workspace administrator must allow the app: say so in one line and go on.
 
 ## 5. Service account and permissions (all modes)
 
-**Why:** a message that tricks the EA must not reach the user's files,
-tokens or Send button. `./scripts/install/setup.sh --profile <name>` ran in section 1; run it again only if the
-mode changed. The service account, the install overlay and ea-bot's
-Claude login are part of the one root step (section 8), on Linux and
-macOS, which comes after the chat answers of section 6: nothing to type
-here. What
-each script does, and the sudoers rule, are docs/SETUP.md "The service
-account". Do not weaken a permission to get past an error.
+**Why:** a message that tricks the EA must not reach the user's files, tokens or Send button.
+`./scripts/install/setup.sh --profile <name>` ran in section 1; run it again only if the mode changed. The
+service account, the install overlay and ea-bot's Claude login are part of the one root step (section 8), on
+Linux and macOS, which comes after the chat answers of section 6: nothing to type here. What each script does,
+and the sudoers rule, are docs/SETUP.md "The service account". Do not weaken a permission to get past an
+error.
 
-On macOS the root step takes the macOS order
-(`deploy/apply-host-macos.sh`): `scripts/install/setup-ea-user-macos.sh`
-creates `ea-bot` with `dscl`, moves `~/.ea` into ea-bot's home and
+On macOS the root step takes the macOS order (`deploy/apply-host-macos.sh`):
+`scripts/install/setup-ea-user-macos.sh` creates `ea-bot` with `dscl`, moves `~/.ea` into ea-bot's home and
 installs ea-bot's own Claude Code and the sudoers rule. Check after it:
-`id ea-bot && test -L ~/.ea && sudo -n -u ea-bot true`. After it
-`~/.ea/config` belongs to `ea-bot`, and a later
-`./scripts/install/setup.sh` run writes it as `ea-bot` through that rule.
-ea-bot has no keychain, so its login is a year-long token in ea-bot's
-settings (docs/macos-claude-binary.md); the doctor's `ea-bot: Claude
-login` line is the check. A token login (the root step runs
-`scripts/install/ea-bot-token.sh`) loads no claude.ai connector; the
-EA's own Google clients need none (section 7).
+`id ea-bot && test -L ~/.ea && sudo -n -u ea-bot true`. After it `~/.ea/config` belongs to `ea-bot`, and a
+later `./scripts/install/setup.sh` run writes it as `ea-bot` through that rule. ea-bot has no keychain, so its
+login is a year-long token in ea-bot's settings (docs/macos-claude-binary.md); the doctor's
+`ea-bot: Claude login` line is the check. A token login (the root step runs `scripts/install/ea-bot-token.sh`)
+loads no claude.ai connector; the EA's own Google clients need none (section 7).
 
-The install overlay (docs/SETUP.md "The install overlay") is a part of
-the root step too: `render`, as `ea-bot`, turns the config into
-`~/.ea/config/CLAUDE.install.md`; `install`, as the invoking user who
-owns the deployed tree, copies it there as `CLAUDE.local.md`, which
-every Claude session loads. After a later change to `user-profile.json`,
-run both again by hand. The Linux form:
+The install overlay (docs/SETUP.md "The install overlay") is a part of the root step too: `render`, as
+`ea-bot`, turns the config into `~/.ea/config/CLAUDE.install.md`; `install`, as the invoking user who owns the
+deployed tree, copies it there as `CLAUDE.local.md`, which every Claude session loads. After a later change to
+`user-profile.json`, run both again by hand. The Linux form:
 
 ```bash
 sudo -u ea-bot /usr/bin/python3 /home/ea-bot/ea-system/preprocessor/install_overlay.py render
 python3 preprocessor/install_overlay.py install --tree /home/ea-bot/ea-system
 ```
 
-You run both: the sudoers rule lets the invoking user run any command
-as `ea-bot` without a password. On macOS, use `/Users/ea-bot` and the
-Homebrew Python (`/opt/homebrew/bin/python3`; Apple's is 3.9); the other
-differences are docs/SETUP.md "macOS notes". The doctor's two `install
-overlay` lines confirm both steps.
+You run both: the sudoers rule lets the invoking user run any command as `ea-bot` without a password. On
+macOS, use `/Users/ea-bot` and the Homebrew Python (`/opt/homebrew/bin/python3`; Apple's is 3.9); the other
+differences are docs/SETUP.md "macOS notes". The doctor's two `install overlay` lines confirm both steps.
 
 ## 5b. Claude or Codex (all modes)
 
@@ -416,35 +410,36 @@ for a Google one. Then they type `sudo bash deploy/harden-permissions.sh` in the
 `sudo launchctl kickstart -k system/org.ea-system.ea-mail-mediator`), so the mail service reads the new
 settings. The backfill of older Outlook mail comes after that.
 
-If that mailbox is already connected, stop: do the same steps now, before the next scheduled run or chat
-message. Before the root step, do the root step first and these steps right after its checks. When a step
-cannot be done, ask to delete its sign-in file in `~/.ea/auth`. Say that what a hosted model read before then
-stays read.
+If that mailbox is already connected, stop, and say that what a hosted model read before now stays read.
+
+- After the root step: do the same steps now, before the next scheduled run or chat message. When a step
+  cannot be done, take the sign-in away.
+- Before the root step: take the sign-in away first, because the root step starts the scheduled runs and the
+  chat before the steps can run. The mailbox is then one that section 3 left out: the root step, "Log in
+  again", the steps, then its sign-in once more.
+
+**Take a sign-in away** as docs/remote-llm.md "A mailbox with regulated data" lists it for that mailbox, and
+ask first. With Option C (outlook-web-auth) the plugin stops before its file goes, since it signs in again by
+itself. A Google mailbox has one file for mail, one for the calendar and one for Drive. After the root step
+they then type the mail service line above, and you check that the files are still gone.
 
 ## 8. Acceptance
 
-**Why:** the services move to a tree the EA cannot change, and the doctor
-proves each part works. This is the one root step, on Linux and on
-macOS, which the user types in the second terminal:
-`sudo bash deploy/apply-host.sh`. On Linux, in order, and only where its
-check finds a step missing, it creates the
-service account (`scripts/install/setup-ea-user.sh`, which turns mail
-mediation on), renders the install overlay, signs ea-bot in to Claude
-with a year-long token (it prints a link to approve, then asks for the
-code and the token), publishes the web chat, hardens the install
-(`deploy/harden-permissions.sh`: the owner-owned tree at
-`/opt/ea-system`, the owner-private files, the bot's system unit in a
-chat mode), installs the cron lines and runs each root script the
-boundary audit finds missing (docs/SETUP.md "Hardening"). Before the
-first change it shows every value on one screen: the user types back
-the ones that decide who can press Send and answers yes for the rest.
-Each step says what it does and why; a failed step names its own script,
-which also runs alone. A bot line `the chat setting <NAME> is not set`
-sends you back to section 6. Check: `id ea-bot && test -L ~/.ea`,
-`test -f /opt/ea-system/.deployed-commit`, in a chat mode `systemctl
-is-active ea-chat-bot`, and `python3
-/opt/ea-system/scripts/boundary-audit.py --dry-run` prints no FAIL. Then
-the Codex step, when the user picked Codex (5b).
+**Why:** the services move to a tree the EA cannot change, and the doctor proves each part works. This is the
+one root step, on Linux and on macOS, which the user types in the second terminal:
+`sudo bash deploy/apply-host.sh`. On Linux, in order, and only where its check finds a step missing, it
+creates the service account (`scripts/install/setup-ea-user.sh`, which turns mail mediation on), renders the
+install overlay, signs ea-bot in to Claude with a year-long token (it prints a link to approve, then asks for
+the code and the token), publishes the web chat, hardens the install (`deploy/harden-permissions.sh`: the
+owner-owned tree at `/opt/ea-system`, the owner-private files, the bot's system unit in a chat mode), installs
+the cron lines and runs each root script the boundary audit finds missing (docs/SETUP.md "Hardening"). Before
+the first change it shows every value on one screen: the user types back the ones that decide who can press
+Send and answers yes for the rest. Each step says what it does and why; a failed step names its own script,
+which also runs alone. A bot line `the chat setting <NAME> is not set` sends you back to section 6. Check:
+`id ea-bot && test -L ~/.ea` and `test -f /opt/ea-system/.deployed-commit`. Then "Log in again" below. After
+it, in a chat mode `systemctl is-active ea-chat-bot`, and
+`python3 /opt/ea-system/scripts/boundary-audit.py --dry-run` prints no FAIL. Then the Codex step, when the
+user picked Codex (5b).
 
 On macOS the same command, typed in the same second terminal, takes the macOS order
 (`deploy/apply-host-macos.sh`) behind the same one screen: the service account
@@ -452,9 +447,18 @@ On macOS the same command, typed in the same second terminal, takes the macOS or
 `tailscale serve` line, the hardened services (`deploy/macos/install-services.sh`: the owner-owned
 `/opt/ea-system`, the owner-private files and the LaunchDaemons, the mediator always and the bot only with a
 chat platform), mail mediation (`deploy/enable-mail-mediation.sh`) and then the cron lines (docs/SETUP.md
-"launchd"). Check: `id ea-bot && test -L ~/.ea`, the doctor's `service:` line for the mediator passes,
-`sudo -n -u ea-bot test -r /Users/ea-bot/.ea/auth/msal_token_cache.json` fails (ea-bot can no longer read the
-Outlook token), and `crontab -l` shows the `run-agent.sh morning-briefing` line under `/opt/ea-system`.
+"launchd"). Check: `id ea-bot && test -L ~/.ea`. Then "Log in again" below. After it, the doctor's `service:`
+line for the mediator passes, `sudo -n -u ea-bot test -r /Users/ea-bot/.ea/auth/msal_token_cache.json` fails
+(ea-bot can no longer read the Outlook token), and `crontab -l` shows the `run-agent.sh morning-briefing` line
+under `/opt/ea-system`.
+
+**Log in again**, on Linux and on macOS, before the doctor, the briefing and 7b. The root step gave the
+assistant's files to its own account, and they open only to a login made after that. Run
+`test -r ~/.ea/config && echo readable`. When it prints `readable` (on a Mac it often does at once), go on.
+When it prints nothing, no check below is true and no answer can be saved, so stop here. Say: "Setup is almost
+done. Close your windows, log out of this computer and log in again. Then start setup again; it goes on from
+here." When it prints nothing after that too, have them restart the computer. Do not work around it with
+`sudo` or `newgrp`.
 
 Then run `python3 scripts/ea-doctor.py --profile <name>` and fix every FAIL it prints, using the fix text next
 to each; each fix names the docs/SETUP.md appendix for its check, and docs/SETUP.md "Troubleshooting and the
@@ -475,25 +479,20 @@ checklist. When section 3 left a mailbox out, do section 7b now. Then go on to s
 
 ## 9. First week
 
-**Why:** the EA learns preferences from the user's words, not guesses.
-Run `python3 preprocessor/onboarding.py ask --count 3`: it prints the
-first three preference questions, each with an `id`. Ask them one at a
-time with AskUserQuestion, as free text ("Other"), in the user's own
-words. After each answer, record it before the next question:
+**Why:** the EA learns preferences from the user's words, not guesses. Run
+`python3 preprocessor/onboarding.py ask --count 3`: it prints the first three preference questions, each with
+an `id`. Ask them one at a time with AskUserQuestion, as free text ("Other"), in the user's own words. After
+each answer, record it before the next question:
 
 ```bash
 python3 preprocessor/onboarding.py answer --id <id> --text "<their words>"
 ```
 
-Do not paraphrase the answer; the text is the rule in their words. A
-scheduling answer (`protected-days`) is a standing rule for drafts and
-the briefing; the scheduler skips a block only when it is an `nm` event
-on the EA-Managed calendar (section 4), so say that once. If the script
-is missing or prints no question, say so in one line and end the
-install here.
+Do not paraphrase the answer; the text is the rule in their words. A scheduling answer (`protected-days`) is a
+standing rule for drafts and the briefing; the scheduler skips a block only when it is an `nm` event on the
+EA-Managed calendar (section 4), so say that once. If the script is missing or prints no question, say so in
+one line and end the install here.
 
-When the three are recorded, tell the user: the morning briefing asks
-one more question each day for a week, at the end of the briefing; they
-answer in the thread (or in the shell on `reviewer`), and
-saying "stop the questions" ends the series at any time. That is the
-last thing the install says.
+When the three are recorded, tell the user: the morning briefing asks one more question each day for a week,
+at the end of the briefing; they answer in the thread (or in the shell on `reviewer`), and saying "stop the
+questions" ends the series at any time. That is the last thing the install says.

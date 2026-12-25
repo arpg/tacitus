@@ -1091,9 +1091,10 @@ Docker image writes the same rule.
 
 ### After the installer
 
-1. Log out and back in, or run `newgrp ea`, so your shell carries the `ea` group.
-   Until then, commands that read ea-bot's group files must run through
-   `sudo -u <you>`.
+1. Log out of the computer and log in again, so your login carries the `ea` group.
+   Until then your commands cannot read the settings in `~/.ea`: the doctor shows FAILs that are not
+   true, and `user_init.py` and the setup page stop and say so. Check: `test -r ~/.ea/config`
+   succeeds. When it still fails, restart the computer. On macOS it often succeeds at once.
 2. Log ea-bot's Claude Code in. Run `sudo -u ea-bot env HOME=/home/ea-bot claude`,
    then `/login`, then Ctrl+C. The claude.ai connectors come with that account
    ([Claude Code connectors](#claude-code-connectors)). Trigger one tool there so its

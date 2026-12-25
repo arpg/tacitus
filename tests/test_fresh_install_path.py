@@ -545,16 +545,85 @@ def test_the_skill_holds_a_regulated_mailbox_until_after_the_root_step():
     assert "only after the root step of section 8" in sec7b
     assert sec7b.index("set mail enforce") < sec7b.index("set chat_reads off") < sec7b.index("the keep list") \
         < sec7b.index("no Gmail connector") < sec7b.index("When each step is done, connect it")
-    assert "already connected, stop: do the same steps now" in sec7b
+    connected = sec7b[sec7b.index("If that mailbox is already connected, stop"):]
+    after, before = connected.index("- After the root step: do the same steps now"), \
+        connected.index("- Before the root step: take the sign-in away first")
+    away = connected.index('**Take a sign-in away** as docs/remote-llm.md "A mailbox with regulated data"')
+    assert after < before < away and "the plugin stops before its file goes" in connected[away:]
+    doc = _segment((REPO / "docs" / "remote-llm.md").read_text(), "### A mailbox with regulated data",
+                   "### The privacy trade-off")
+    assert doc.index("take its sign-in away before you run it") < doc.index("`msal_token_cache.json`") \
+        < doc.index("disable outlook-web-auth") < doc.index("`manual_token.txt`"), \
+        "the plugin that writes the file stops first"
     assert "### A mailbox with regulated data" in (REPO / "docs" / "remote-llm.md").read_text()
     sec7 = " ".join(_segment(skill, "## 7. Claude Code connectors", "## 7b. Advanced").split())
     assert "Do not enable the Gmail connector for a mailbox with regulated data" in sec7
 
 
+def test_the_sign_in_files_the_doc_names_are_the_ones_the_clients_write():
+    """The Google file names of docs/remote-llm.md are the ones each client
+    gives an account."""
+    r = subprocess.run([sys.executable, "-c", """
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "preprocessor"))
+import drive_client, gmail_client, google_calendar_client
+for client in (gmail_client, google_calendar_client, drive_client):
+    print(client._token_path("you@example.com").name)
+""", str(REPO)], capture_output=True, text=True, timeout=120, check=True)
+    doc = _segment((REPO / "docs" / "remote-llm.md").read_text(), "### A mailbox with regulated data",
+                   "### The privacy trade-off")
+    names = [c.replace("<account>", "you_at_example_com") for c in _spans(doc, "google_token_")]
+    assert names == r.stdout.split() and "`you_at_example_com`" in doc
+
+
+def test_setup_goes_on_only_in_a_login_that_can_read_the_settings(tmp_path):
+    """The root step gives the settings to a group a login has only when it
+    was made later. Section 8 checks that ahead of the doctor, the briefing,
+    the Codex step and section 7b, and section 0 ahead of each other check.
+    Both checks run here in the three states."""
+    sec8 = " ".join(_skill_section("## 8. Acceptance", "## 9. First week").split())
+    step = sec8.index("**Log in again**")
+    assert sec8.index("sudo bash deploy/apply-host.sh") < step
+    for later in ("Then run `python3 scripts/ea-doctor.py", "morning-briefing --now", "do section 7b now"):
+        assert step < sec8.index(later), later
+    assert "log out of this computer and log in again" in sec8[step:]
+    linux, mac = sec8[:step].split("On macOS the same command")
+    assert linux.index('Then "Log in again" below') < linux.index("boundary-audit.py --dry-run") \
+        < linux.index("the Codex step")
+    assert mac.index('Then "Log in again" below') < mac.index("the doctor's `service:` line")
+    sec0 = _skill_section("## 0. Resume", "## 1. Mode")
+    [resume] = _spans(sec0, "test ! -L ~/.ea")
+    assert sec0.index("test ! -L ~/.ea") < sec0.index("`~/.ea/config/ea-config.json` has")
+    [go_on] = _spans(_skill_section("## 8. Acceptance", "## 9. First week"), "test -r ~/.ea/config")
+
+    home, assistant = tmp_path / "person", tmp_path / "assistant"
+    (home / ".ea" / "config").mkdir(parents=True)
+
+    def run(command: str) -> str:
+        r = subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=30,
+                           env={**os.environ, "HOME": str(home)})
+        assert r.stderr == ""
+        return r.stdout.strip()
+
+    assert run(resume) == "", "before the root step"
+    assistant.mkdir()
+    (home / ".ea").rename(assistant / ".ea")
+    (home / ".ea").symlink_to(assistant / ".ea")
+    assert (run(resume), run(go_on)) == ("", "readable"), "a login made after it"
+    if os.geteuid() == 0:
+        pytest.skip("root reads every file")
+    assistant.chmod(0)
+    try:
+        assert (run(resume), run(go_on)) == ("log in again", ""), "a login made before it"
+    finally:
+        assistant.chmod(0o700)
+
+
 def test_a_resumed_setup_asks_about_a_connected_mailbox_and_prints_no_mail(tmp_path):
     """Section 0 asks section 3's question for a mailbox that is already
     connected. Its check runs the real verb over made-up mail and prints
-    `connected` alone; a mailbox that does not answer prints nothing."""
+    `connected` alone; a mailbox that does not answer prints nothing. The
+    sign-in library is a stand-in, so nothing here needs the internet."""
     sec0 = _skill_section("## 0. Resume", "## 1. Mode")
     bullet = " ".join(_segment(sec0, "- A mailbox is connected", "\n- `~/.ea/config/scheduling").split())
     assert "ask its question about regulated data for each connected mailbox now" in bullet
@@ -568,6 +637,16 @@ def test_a_resumed_setup_asks_about_a_connected_mailbox_and_prints_no_mail(tmp_p
     fake.write_text("""
 import os, sys
 sys.path.insert(0, os.path.join(os.environ["REPO"], "preprocessor"))
+import socket
+def offline(*a, **k):
+    print("the test opened a network connection")
+    raise OSError("offline")
+socket.create_connection = socket.getaddrinfo = offline
+import msal
+class SignIn:
+    def __init__(self, *a, **k):
+        pass
+msal.PublicClientApplication = msal.ConfidentialClientApplication = SignIn
 import graph_actions
 def rows(*a, **k):
     if os.environ["MAILBOX"] == "down":

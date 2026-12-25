@@ -228,8 +228,9 @@ STEPS: list[dict] = [
           "address on your tailnet, the hardened services and the scheduled jobs.",
           "It shows every value it will use on one screen and has you type back the ones "
           "that decide who can press Send. Then each step says what it does and why before "
-          "it runs; the Claude login prints a link for your browser. Run it again after "
-          "every update (docs/SETUP.md 'Hardening').",
+          "it runs; the Claude login prints a link for your browser. After its first "
+          "run, log out of this computer and log in again: the settings open only to a login "
+          "made after it. Run it again after every update (docs/SETUP.md 'Hardening').",
           ["sudo bash deploy/apply-host.sh"], owner=True, where=SECOND,
           password=True, browser=True),
     _step("codex", "Sign ea-bot in to Codex",
