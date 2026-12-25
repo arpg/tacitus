@@ -139,7 +139,7 @@ Three interpreters are in use. Each one must have a `requirements.txt`:
 |---|---|---|
 | the services (owner) | `~/ea-system/.venv` (Python 3.14; `ortools` has no 3.15 wheel yet) | `python3.14 -m venv .venv` in the repo |
 | ea-bot's Claude and its tool calls | `/Users/ea-bot/ea-system/.venv` (the bot puts it first on PATH when it holds every package of `requirements.txt`); with no such venv, the Python setup filled (below) | the owner, in the deployed clone, which the owner owns; else `install.sh` |
-| cron (`/opt/ea-system/run-agent.sh` and bare `python3` lines) | the owner's venv, through a `PATH=` line at the top of the crontab | `scripts/install/setup.sh` / SETUP.md "The venv on the cron PATH" |
+| cron (`/opt/ea-system/run-agent.sh` and bare `python3` lines) | the owner's venv, through a `PATH=` line at the top of the crontab, or the Python `install.sh` recorded, through the block's own line; the assistant's tool calls in a scheduled run take the folder below | `scripts/install/setup.sh` / SETUP.md "The venv on the cron PATH" |
 
 `/opt/ea-system/.venv` never exists. Every deploy mirrors git, and the venv is
 not in git.
@@ -161,10 +161,25 @@ checkout's `.venv/bin`, the folder of the Python setup filled, then
   never takes a folder in your home. With none, the PATH names the system
   folders only, and the step says so.
 
-A Codex turn and the mediator's ea-bot children read the folder back from
-the service file. An hourly update does not write service files. On a Mac
-installed before this order, `sudo bash deploy/apply-host.sh` counts the
-services as a step to do and writes them again.
+Everything else that starts a program as ea-bot reads the folder back from
+the service file, which only root writes:
+
+- a Codex turn and the mediator's ea-bot children;
+- a scheduled plugin (`run-plugin.sh`): its `collect.py` runs on that
+  Python when ea-bot has no environment of its own, and its model step has
+  the folder on its PATH;
+- `scripts/ea-bot-shell.sh`, a plugin's card and its tests, and the publish
+  step of a site or an Overleaf project;
+- the crontab block, where `setup.sh` writes the folder after the folder of
+  `install.sh`'s record, which is in your home and closed to ea-bot. A
+  scheduled briefing hands the block's PATH on to the assistant.
+
+An hourly update writes neither the service files nor the crontab. So the
+scripts and the code above change with the update, and take the folder when
+the service file names it. The service files and the crontab block of a Mac
+installed before this order need `sudo bash deploy/apply-host.sh` once: it
+counts the services, the cron lines or both as steps to do, and writes them
+again.
 
 ## Troubleshooting
 
