@@ -280,9 +280,12 @@ def pytest_sessionstart(session):
 # few this file guards (_load_guarded), and the ones it imported are put back
 # while its tests run. The same holds for the environment, which many files
 # set as they are imported. All files share the run's own modules in tests/
-# that this file loads (_SHARED: the retention, the wall's runner, the tool
-# guard, a clock moved on purpose): they hold the state of the whole run, so
-# what a file sets on one stays there. A stand-in under such a name goes.
+# (_RUNS_OWN: the retention, the wall's runner, the tool guard, the hooks the
+# wall puts on the path, and a test file that runs as a script): they hold the
+# state of the whole run, so what a file sets on one stays there. A stand-in
+# under such a name goes. Any other module loaded before this file goes too: a
+# test file run as a script has imported its siblings by then, and one kept
+# would patch other copies than the file it lends a fixture to.
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _NOT_OURS = tuple(os.path.join(_REPO, n) + os.sep for n in (".venv", "venv", "node_modules"))
 _OUR_FOLDERS = ("", "preprocessor", "tests", "scripts", "botcore")
@@ -565,8 +568,10 @@ def _run_id_stays_with_its_test():
 
 
 _OURS = _names_ours()
-_IN_TESTS = os.path.join(_REPO, "tests") + os.sep
+_RUNS_OWN = ("__main__", "tests", "_tmp_retention", "_tool_guard", "_wall_clock", "run_wall", "sitecustomize")
 _SHARED: dict = {}
-_SHARED = {n: m for n, m in _our_modules().items() if (getattr(m, "__file__", None) or "").startswith(_IN_TESTS)}
+_SHARED = {n: m for n, m in _our_modules().items() if n in _RUNS_OWN}
+_swap_our_modules({})
+_load_guarded()
 _GUARDED = _our_modules()  # what _load_guarded brought
 _ENVIRON = dict(os.environ)

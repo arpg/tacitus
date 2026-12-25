@@ -77,3 +77,12 @@ def test_a_file_never_meets_what_another_left_on_a_module(tmp_path):
                         f"--rootdir={tmp_path}", str(tmp_path)], cwd=tmp_path, capture_output=True, text=True,
                        timeout=600, env={**os.environ, "PYTHONPATH": f"{REPO / 'tests'}:{REPO / 'preprocessor'}"})
     assert r.returncode == 0 and "3 passed" in r.stdout, r.stdout[-2000:] + r.stderr[-500:]
+
+
+@pytest.mark.parametrize("name", ["test_sky_follow.py", "test_case_request_rows.py"])
+def test_a_fixture_of_a_sibling_file_patches_the_module_under_test(name):
+    """These borrow a fixture from another test file. Run as a script, as the
+    wall runs them, they have imported it before conftest loads; the fixture
+    and the test still share one copy of each module."""
+    r = subprocess.run([sys.executable, f"tests/{name}"], cwd=REPO, capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0 and " passed" in r.stdout, r.stdout[-2000:] + r.stderr[-500:]
