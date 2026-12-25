@@ -2287,6 +2287,10 @@ def check_launchd_hardening(ping=_mediator_ping):
         if not sandbox.startswith("/"):
             warn(f"hardening: {label}", sandbox, fix)
             continue
+        if not _launchd_sandbox_current(sandbox):
+            warn(f"hardening: {label}", f"its sandbox profile {sandbox} differs from the one this code "
+                                        "writes (an older list), or could not be compared with it", fix)
+            continue
         # The profile in place is not enough: the mediator in it must answer.
         answered, line = ping() if ping else (True, "")
         if answered:
@@ -2313,6 +2317,21 @@ def _launchd_sandbox(args: list) -> str:
     if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
         return f"its sandbox profile {profile} is not root's alone, so the mediator does not start"
     return profile
+
+
+def _launchd_sandbox_current(profile: str) -> bool:
+    """The installed profile names what the code names now
+    (mediator_sandbox_current in deploy/macos/mediator-sandbox.sh): the
+    root step writes it, so an update that adds a name changes nothing on
+    a Mac until that step runs again."""
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        r = subprocess.run(["/bin/bash", "-c", '. "$0" && mediator_sandbox_current "$1" "$2" "$3"',
+                            str(REPO / "deploy" / "macos" / "mediator-sandbox.sh"), profile, home,
+                            os.path.realpath(_resident_home())], capture_output=True, timeout=30)
+    except (OSError, KeyError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
 
 
 NETPOLICY_FIX = "sudo bash deploy/apply-host.sh (or sudo bash deploy/enable-resident-netpolicy.sh)"
