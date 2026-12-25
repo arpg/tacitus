@@ -5,7 +5,7 @@
   front of its host, or with a host part that is not a plain name, is
   refused with a reason. In the browser reader a redirect works as in any
   browser: the part of the link after `#` stays, and cookies and the rules
-  between two sites are the browser's own. The time to read a page has a
-  limit, also for a page with a live connection. The daily review of web
-  requests also looks at the names in a query and at the host part of
-  every address.
+  between two sites are the browser's own. The parts of a page load at the
+  same time, the address goes out as it is written, and one time limit
+  covers the whole read. The daily review of web requests also looks at
+  the names in a query and at the host part of every address.

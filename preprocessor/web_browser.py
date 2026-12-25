@@ -18,6 +18,7 @@ import os
 import pwd
 import stat
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -37,6 +38,7 @@ import browser_gate as G
 MAX_ACTIONS = 80
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 CONFIRM_TIMEOUT_MS = 15000
+BROWSER_S = 110    # one run's browser, inside the mediator's EXEC_TIMEOUT_S
 
 # Fixed inspection code only: page content cannot supply executable code.
 INSPECT = r"""() => {
@@ -233,7 +235,7 @@ def check_targets(page, actions: list[dict], submit_selector: str = "") -> None:
 
 @contextlib.contextmanager
 def open_page(url: str, blocked: list, policy: dict):
-    with F.brokered_browser(route_handler(blocked, policy)) as context:
+    with F.brokered_browser(route_handler(blocked, policy), BROWSER_S) as context:
         page = context.new_page()
         page.set_default_timeout(15000)
         F.open_url(page, url, 30000)
@@ -325,6 +327,7 @@ def run(args) -> dict:
     policy = {"entered_data": False, "origins": item["origins"] if args.verb != "read" else []}
     blocked = []
     result = {"ok": False, "submitted": False, "submit_clicked": False}
+    started = time.monotonic()
     with contextlib.ExitStack() as stack:
         try:
             page = stack.enter_context(open_page(args.url, blocked, policy))
@@ -357,6 +360,8 @@ def run(args) -> dict:
             result["ok"] = args.verb != "submit" or result["submitted"] is True
         except Exception as e:
             result["error"] = str(e)[:1000]
+            if time.monotonic() - started > BROWSER_S:
+                result["error"] = f"The browser stopped at its limit of {BROWSER_S} seconds. {result['error']}"
             if "page" in locals():
                 try:
                     result.update(snapshot(page, args.max_chars))

@@ -667,8 +667,7 @@ def resolve_redirect(url: str, hops: int = REDIRECT_HOPS,
 
 def resolve_item_links(items: list[dict], resolver=resolve_redirect) -> None:
     """In place: items[*].links[0] becomes the real page; the tracking URL
-    stays in `tracking_url`. Sequential on purpose: pinned_dns patches the
-    process-wide resolver and is not thread-safe."""
+    stays in `tracking_url`."""
     cache: dict[str, str] = {}
     for it in items:
         src = it["links"][0] if it.get("links") else ""

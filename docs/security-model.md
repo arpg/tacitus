@@ -882,7 +882,12 @@ Forgery) policy in code (B8-01):
   first. The browser applies its own rules to each hop: a cookie stays
   with its site, and a page reads another site's answer only when that
   site allows it. A form's data is not sent on to another site. A page's
-  WebSocket reaches no server;
+  WebSocket reaches no server. The requests of a page run at the same
+  time, at most 16, each on a connection of its own that is pinned to its
+  own checked host. The address goes out as the browser wrote it. One
+  response is at most 8 MiB, and all of one browser run together 128 MiB.
+  One time limit covers the whole run (60 seconds for `--js`, 110 for
+  `web_browser.py`): at its end the browser closes;
 - raw HTML is capped at 2 MB;
 - `--save-image` is the one mode that writes to disk. It applies the same
   policy and log. It saves only a PNG, JPEG, GIF or WebP file, identified
@@ -925,7 +930,8 @@ roots. No links are allowed. Each file is at most 20 MiB. The system
 rechecks file hashes and freezes the verified bytes before entry. Once
 entry starts, all requests, including GETs and redirects, must remain on
 the approved HTTPS origins. A click without completion text, or a
-submission timeout, is an unknown outcome. It is not a successful
+submission timeout, the browser's own time limit included, is an unknown
+outcome. It is not a successful
 submission. It is not a safe automatic retry.
 
 This preserves the existing owner/credential and internal-network

@@ -22,7 +22,8 @@ import sys
 import tempfile
 import threading
 import traceback
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 
 # EA_DIR must be a throwaway BEFORE the import: fetch_url resolves its
@@ -217,6 +218,47 @@ def test_pinned_dns_scopes_and_restores(d):
     assert socket.getaddrinfo is real
 
 
+def test_each_thread_keeps_its_own_pin(d):
+    """Two threads whose pins overlap, with the first one ending first."""
+    real = socket.getaddrinfo
+    entry = {n: [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (f"93.184.216.{n}", 443))]
+             for n in (1, 2)}
+    first_in, second_in, first_out, wrong = (threading.Event() for _ in range(4))
+
+    def check(n):
+        if socket.getaddrinfo(f"h{n}.example", 443) != entry[n]:
+            wrong.set()
+        try:
+            socket.getaddrinfo(f"h{3 - n}.example", 443)
+            wrong.set()
+        except socket.gaierror:
+            pass
+
+    def first():
+        with fu.pinned_dns("h1.example", entry[1]):
+            first_in.set()
+            second_in.wait(5)
+            check(1)
+        first_out.set()
+
+    def second():
+        first_in.wait(5)
+        with fu.pinned_dns("h2.example", entry[2]):
+            second_in.set()
+            first_out.wait(5)
+            check(2)
+    threads = [threading.Thread(target=f) for f in (first, second)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    try:
+        assert first_out.is_set() and not wrong.is_set()
+        assert socket.getaddrinfo is real, "getaddrinfo not restored"
+    finally:
+        socket.getaddrinfo = real
+
+
 # ── Redirects ───────────────────────────────────────────────────────────
 
 def test_redirect_to_private_blocked(d):
@@ -283,7 +325,8 @@ def test_redirect_limit(d):
 
 class _Site:
     """A web site for the browser tests, on one loopback address. `pages`
-    maps a path to (status, headers, body); `hits` lists what was asked."""
+    maps a path to (status, headers, body), or to a function that writes the
+    answer to the handler; `hits` lists what was asked."""
 
     def __init__(self, address="127.0.0.1"):
         self.pages, self.hits = {}, []
@@ -294,7 +337,12 @@ class _Site:
                 sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 site.hits.append((self.command, self.path, self.headers.get("Host"),
                                   self.headers.get("Cookie") or "", sent))
-                status, headers, body = site.pages.get(self.path, (404, {}, "none"))
+                answer = site.pages.get(self.path, (404, {}, "none"))
+                if callable(answer):
+                    with contextlib.suppress(OSError):    # the reader has left
+                        answer(self)
+                    return
+                status, headers, body = answer
                 self.send_response(status)
                 for k, v in {"Content-Type": "text/html; charset=utf-8", **headers}.items():
                     self.send_header(k, v)
@@ -305,7 +353,7 @@ class _Site:
 
             def log_message(self, *a):
                 pass
-        self.srv = HTTPServer((address, 0), Handler)
+        self.srv = ThreadingHTTPServer((address, 0), Handler)
         self.port = self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
@@ -496,7 +544,7 @@ def test_a_form_s_files_reach_the_site_whole(d):
         site.pages = {"/start": _page("<form method=post action=/post enctype=multipart/form-data>"
                                       "<input name=a value=1><input type=file name=f></form>"),
                       "/post": _page("<p>sent</p>")}
-        with fu.brokered_browser(fu.browser_broker("test", lambda *a: None)) as context:
+        with fu.brokered_browser(fu.browser_broker("test", lambda *a: None), 60) as context:
             page = context.new_page()
             fu.open_url(page, f"http://site.example:{site.port}/start", 20000)
             page.set_input_files("input[type=file]", [{"name": "a.bin", "mimeType": "application/x", "buffer": data}])
@@ -533,6 +581,134 @@ def test_a_form_that_a_site_redirects_is_sent_again_to_that_site_only(d):
         site.hits.clear()
         assert "another site" in fu.run(f"{base}/away", 4000, True)["error"]
         assert [h[1] for h in site.hits if h[0] == "POST"] == ["/post2"]
+
+
+JS = {"Content-Type": "text/javascript"}
+
+
+@contextlib.contextmanager
+def _limits(**values):
+    before = {name: getattr(fu, name) for name in values}
+    for name, value in values.items():
+        setattr(fu, name, value)
+    try:
+        yield
+    finally:
+        for name, value in before.items():
+            setattr(fu, name, value)
+
+
+def _drip(seconds, ctype="text/html", first=b""):
+    """An answer that sends `first`, then a few bytes at a time."""
+    def write(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", ctype)
+        handler.end_headers()
+        handler.wfile.write(first)
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            handler.wfile.write(b": still\n\n")
+            time.sleep(0.1)
+    return write
+
+
+def test_the_parts_of_a_page_load_at_the_same_time_in_a_bounded_set(d):
+    parts, running, most, lock = 60, 0, 0, threading.Lock()
+
+    def part(n):
+        def write(handler):
+            nonlocal running, most
+            with lock:
+                running += 1
+                most = max(most, running)
+            time.sleep(0.2)
+            with lock:
+                running -= 1
+            body = f"document.body.append(' part{n}.')".encode()
+            handler.send_response(200)
+            handler.send_header("Content-Type", "text/javascript")
+            handler.send_header("Content-Length", str(len(body)))
+            handler.end_headers()
+            handler.wfile.write(body)
+        return write
+    with _browser_world(d) as (site, _), _limits(BROWSER_WORKERS=8):
+        site.pages = {f"/m{n}": part(n) for n in range(parts)}
+        site.pages["/start"] = _page("".join(f"<script type=module src=/m{n}></script>" for n in range(parts)))
+        html = fu.fetch_with_playwright(f"http://site.example:{site.port}/start")
+        assert all(f" part{n}." in html for n in range(parts))
+        assert 4 <= most <= 8, most
+
+
+def test_the_address_policy_and_cookies_hold_for_requests_at_the_same_time(d):
+    """Each request keeps to its own checked host while others run."""
+    with _browser_world(d) as (site, inside):
+        hosts = [f"{n}.example:{site.port}" for n in ("site", "other")]
+
+        def part(handler):
+            time.sleep(0.05)
+            body = f"document.body.append(' {handler.path[1:]}@{handler.headers['Host']}.')".encode()
+            handler.send_response(200)
+            handler.send_header("Content-Type", "text/javascript")
+            handler.send_header("Content-Length", str(len(body)))
+            handler.end_headers()
+            handler.wfile.write(body)
+        inner = f"http://inside.example:{inside.port}"
+        tags = ""
+        for n in range(20):
+            site.pages[f"/p{n}"] = part
+            site.pages[f"/to{n}"] = _to(f"{inner}/redirected{n}")
+            tags += (f"<script src=http://{hosts[n % 2]}/p{n}></script>"
+                     f"<script src={inner}/direct{n}></script><script src=/to{n}></script>")
+        site.pages["/start"] = 200, {"Set-Cookie": "s=1; Path=/"}, _page(tags)[2]
+        html = fu.fetch_with_playwright(f"http://{hosts[0]}/start")
+        assert all(f" p{n}@{hosts[n % 2]}." in html for n in range(20))
+        assert inside.hits == []
+        cookies = {h[1]: h[3] for h in site.hits}
+        assert all(cookies[f"/p{n}"] == ("" if n % 2 else "s=1") for n in range(20)), cookies
+        rows = [json.loads(line) for line in fu.LOG_PATH.read_text().splitlines()]
+        assert len([r for r in rows if r["event"] == "blocked" and "inside.example" in r["url"]]) == 40
+
+
+def test_a_page_with_a_live_connection_is_read(d):
+    with _browser_world(d) as (site, _), _limits(PAGE_IDLE_MS=1500):
+        site.pages = {"/start": _page("<p>words</p><script>new EventSource('/live')</script>"),
+                      "/live": _drip(20, "text/event-stream")}
+        start = time.monotonic()
+        assert "words" in fu.fetch_with_playwright(f"http://site.example:{site.port}/start")
+        assert "/live" in site.paths() and time.monotonic() - start < 12
+
+
+def test_the_whole_read_of_a_page_has_one_time_limit(d):
+    with _browser_world(d) as (site, _), _limits(BROWSER_READ_S=3):
+        site.pages = {"/long": _drip(20, first=b"<p>words</p>"),
+                      "/busy": _page("<p>words</p><script>setTimeout(() => { for (;;); }, 300)</script>")}
+        for path in site.pages:
+            start = time.monotonic()
+            out = fu.run(f"http://site.example:{site.port}{path}", 4000, True)
+            assert "not read within 3 seconds" in out["error"], (path, out)
+            assert time.monotonic() - start < 12, path
+
+
+def test_the_parts_of_a_page_share_one_size_limit(d):
+    with _browser_world(d) as (site, _), _limits(MAX_BROWSER_BYTES=300_000):
+        site.pages = {f"/s{n}": (200, JS, f"document.body.append(' part{n}.')//" + "x" * 50_000) for n in range(12)}
+        site.pages["/start"] = _page("<p>words</p>" + "".join(f"<script src=/s{n}></script>" for n in range(12)))
+        html = fu.fetch_with_playwright(f"http://site.example:{site.port}/start")
+        assert "words" in html and 1 <= sum(f" part{n}." in html for n in range(12)) <= 5
+        rows = [json.loads(line) for line in fu.LOG_PATH.read_text().splitlines()]
+        assert any("parts exceed" in r.get("reason", "") for r in rows)
+
+
+def test_the_browser_path_sends_an_address_as_it_is_written(d):
+    asked = ["/p?q=50%off&n=a%20b", "/p%2Fq?x=%7e|y&u=http://a.example/%3F", "/p?"]
+    with _browser_world(d) as (site, _):
+        base = f"http://site.example:{site.port}"
+        for path in asked:
+            site.hits.clear()
+            site.pages = {"/start": _to(path), path: _page("<p>words</p>")}
+            assert "words" in fu.fetch_with_playwright(base + path)
+            assert "words" in fu.fetch_with_playwright(f"{base}/start")
+            assert site.paths() == [path, "/start", path]
 
 
 # ── The host that is checked is the host that is contacted ─────────────

@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from urllib3 import HTTPHeaderDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
 import web_browser as W
@@ -52,9 +53,36 @@ def paused(url, method="GET", body=None, **headers):
     return {"requestId": "1", "resourceType": "Document", "request": request}
 
 
+class Reply:
+    """A server's answer, as urllib3 gives it."""
+    def __init__(self, body=b"", status=200, headers=()):
+        self.status, self.headers, self.body = status, HTTPHeaderDict(headers), body
+
+    def read1(self, size):
+        body, self.body = self.body, b""
+        return body
+
+
+def connect_to(monkeypatch, answer, trace=None):
+    """Put `answer(verb, target, body, headers)` in the place of the sites."""
+    class Connection:
+        def __init__(self, host, port, **settings):
+            self.at = (host, port, settings)
+        def connect(self):
+            if trace is not None:
+                trace.append(self.at)
+        def request(self, verb, target, body, headers, preload_content):
+            self.reply = answer(verb, target, body, headers)
+        def getresponse(self):
+            return self.reply
+        def close(self):
+            pass
+    monkeypatch.setattr(W.F, "CONNECTIONS", {"http": Connection, "https": Connection})
+
+
 def test_route_blocks_private_redirect_target_before_any_connection(monkeypatch):
     calls = []
-    monkeypatch.setattr(W.F.requests, "Session", lambda: calls.append("connect"))
+    connect_to(monkeypatch, None, calls)
     for url in ["http://127.0.0.1/", "http://169.254.169.254/", "http://100.64.0.1/", "file:///etc/passwd"]:
         blocked = []
         assert W.route_handler(blocked)(paused(url))[0] == "Fetch.failRequest" and blocked
@@ -86,7 +114,8 @@ def test_route_pins_dns_disables_proxy_and_preserves_post(monkeypatch):
     def validate(url):
         if "127.0.0.1" in url:
             raise W.F.BlockedURL("127.0.0.1 is a loopback address")
-        return {"url": url, "host": "public.example", "ips": ["8.8.8.8"], "addrinfo": ["pinned"]}
+        return {"url": url, "scheme": "https", "host": "public.example", "port": 443,
+                "ips": ["8.8.8.8"], "addrinfo": ["pinned"]}
     monkeypatch.setattr(W.F, "validate_url", validate)
 
     @contextmanager
@@ -96,24 +125,14 @@ def test_route_pins_dns_disables_proxy_and_preserves_post(monkeypatch):
         trace.append("unpin")
     monkeypatch.setattr(W.F, "pinned_dns", pinned)
 
-    class Response:
-        status_code = 200
-        headers = {"X-Kept": "yes", "Content-Encoding": "gzip", "Set-Cookie": "a=1, b=2"}
-        raw = SimpleNamespace(headers=SimpleNamespace(getlist=lambda key: ["a=1", "b=2"]))
-        def __enter__(self): return self
-        def __exit__(self, *args): pass
-        def iter_content(self, size): return [b"body"]
+    set_twice = [("Set-Cookie", "a=1"), ("Set-Cookie", "b=2")]
+    reply = {"body": b"body", "headers": [("X-Kept", "yes"), ("Content-Encoding", "gzip"), *set_twice]}
 
-    class Session:
-        def __enter__(self): return self
-        def __exit__(self, *args): pass
-        def request(self, method, url, **kw):
-            assert self.trust_env is False
-            assert trace[-1] == ("public.example", ["pinned"])
-            assert method == "POST" and kw["data"] == b"answer=yes"
-            assert kw["allow_redirects"] is False and "host" not in kw["headers"]
-            return Response()
-    monkeypatch.setattr(W.F.requests, "Session", Session)
+    def site(verb, target, body, headers):
+        assert (verb, target, body) == ("POST", "/", b"answer=yes")
+        assert headers["cookie"] == "ephemeral=yes" and "host" not in headers
+        return Reply(**reply)
+    connect_to(monkeypatch, site, trace)
     event = paused("https://public.example", "POST", b"answer=yes", host="attacker", cookie="ephemeral=yes")
     cookies = [{"name": "Set-Cookie", "value": "a=1"}, {"name": "Set-Cookie", "value": "b=2"}]
     blocked = []
@@ -121,17 +140,20 @@ def test_route_pins_dns_disables_proxy_and_preserves_post(monkeypatch):
     assert answer(event) == ("Fetch.fulfillRequest", {
         "responseCode": 200, "responseHeaders": [{"name": "X-Kept", "value": "yes"}, *cookies],
         "body": base64.b64encode(b"body").decode()})
-    assert trace[-1] == "unpin"
+    # The connection is made to the checked host while its addresses are pinned.
+    pin, (host, port, settings), unpin = trace
+    assert (pin, host, port, unpin) == (("public.example", ["pinned"]), "public.example", 443, "unpin")
+    assert settings["cert_reqs"] == "CERT_REQUIRED" and Path(settings["ca_certs"]).is_file()
     # A redirect goes back to the browser with a target that has one
     # reading, and the request that follows it is checked like any other.
-    Response.status_code, Response.headers = 302, {"Location": "http://127.0.0.1/a b"}
+    reply = {"status": 302, "headers": [*set_twice, ("Location", "http://127.0.0.1/a b")]}
     assert answer(event) == ("Fetch.fulfillRequest", {
         "responseCode": 302, "responseHeaders": [*cookies, {"name": "Location", "value": "http://127.0.0.1/a%20b"}],
         "body": ""})
     assert not blocked
     assert answer(paused("http://127.0.0.1/a%20b"))[0] == "Fetch.failRequest" and "loopback" in blocked[0]["error"]
     for target in ("file:///etc/passwd", "https://name@public.example/", "https://public.example:0/"):
-        Response.headers = {"Location": target}
+        reply = {"status": 302, "headers": {"Location": target}}
         assert answer(event)[0] == "Fetch.failRequest" and logged[-1] == ("blocked", "https://public.example")
     # A request whose data the browser holds back is not sent without it.
     event["request"]["postDataEntries"].append({})
@@ -253,6 +275,21 @@ def test_a_slow_screenshot_keeps_the_fields_and_says_what_was_not_read(tmp_path,
     assert result["ok"] is False and result["unread"] == ["page: Target page, context or browser has been closed"]
 
 
+def test_a_run_that_its_time_limit_ends_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(W.F, "EA_DIR", tmp_path)
+    monkeypatch.setattr(W.F, "LOG_PATH", tmp_path / "fetch-url.log")
+    monkeypatch.setattr(W.F, "validate_url", lambda url: {"url": url})
+    monkeypatch.setattr(W, "BROWSER_S", 0)
+
+    @contextmanager
+    def closed(url, blocked, policy):
+        raise RuntimeError("the browser has been closed")
+        yield
+    monkeypatch.setattr(W, "open_page", closed)
+    result = W.run(SimpleNamespace(verb="read", url=_SlowPage.url, actions_json="[]", max_chars=1000))
+    assert not result["ok"] and "limit of 0 seconds" in result["error"]
+
+
 def test_real_browser_inspects_previews_and_verifies_submission(tmp_path, monkeypatch):
     """Actual Chromium, with HTTP transport replaced by an in-memory site.
 
@@ -266,33 +303,19 @@ def test_real_browser_inspects_previews_and_verifies_submission(tmp_path, monkey
     monkeypatch.setattr(W.F, "EA_DIR", tmp_path)
     monkeypatch.setattr(W, "CONFIRM_TIMEOUT_MS", 1000)
     monkeypatch.setattr(W.F, "validate_url", lambda url: {
-        "url": url, "host": "forms.example", "ips": ["8.8.8.8"], "addrinfo": []})
+        "url": url, "scheme": "https", "host": "forms.example", "port": 443, "ips": ["8.8.8.8"], "addrinfo": []})
     responses = []
 
-    class Response:
-        status_code = 200
-        headers = {"Content-Type": "text/html"}
-        raw = SimpleNamespace(headers=SimpleNamespace(getlist=lambda key: []))
-        def __init__(self, data): self.data = data
-        def __enter__(self): return self
-        def __exit__(self, *args): pass
-        def iter_content(self, size): return [self.data]
-
-    class Session:
-        def __enter__(self): return self
-        def __exit__(self, *args): pass
-        def request(self, method, url, **kw):
-            if method == "POST":
-                responses.append(json.loads(kw["data"]))
-                return Response(b"ok")
-            if url.endswith("/down"):
-                raise OSError("no route")
-            if url.endswith("/old"):
-                moved = Response(b"")
-                moved.status_code, moved.headers = 301, {"Location": "/twins"}
-                return moved
-            return Response((TWINS if url.endswith("/twins") else FORM).encode())
-    monkeypatch.setattr(W.F.requests, "Session", Session)
+    def site(verb, target, body, headers):
+        if verb == "POST":
+            responses.append(json.loads(body))
+            return Reply(b"ok", headers={"Content-Type": "text/html"})
+        if target == "/down":
+            raise OSError("no route")
+        if target == "/old":
+            return Reply(status=301, headers={"Location": "/twins"})
+        return Reply((TWINS if target == "/twins" else FORM).encode(), headers={"Content-Type": "text/html"})
+    connect_to(monkeypatch, site)
     args = SimpleNamespace(verb="read", url="https://forms.example/", actions_json="[]", max_chars=12000)
     result = W.run(args)
     assert result["ok"] and result["submitted"] is False and not responses
@@ -362,6 +385,13 @@ def test_real_browser_inspects_previews_and_verifies_submission(tmp_path, monkey
     result = W.run(args)
     assert not result["ok"] and result["submitted"] is None and result["submit_clicked"] is True
     assert len(responses) == 2 and "Status unknown" in result["error"]
+    # The run's own limit, while it waits for the confirmation: the same.
+    monkeypatch.setattr(W, "CONFIRM_TIMEOUT_MS", 60000)
+    monkeypatch.setattr(W, "BROWSER_S", 8)
+    result = W.run(args)
+    assert not result["ok"] and result["submitted"] is None and result["submit_clicked"] is True, result
+    assert len(responses) == 3 and result["error"].startswith("Submission confirmation was not observed"), result
+    assert "closed" in result["unread"][0], "the limit closed the browser"
 
 
 if __name__ == "__main__":
