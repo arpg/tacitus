@@ -237,6 +237,69 @@ def test_the_queue_transport_times_out_and_withdraws_its_request(tmp_path):
     assert list(q.iterdir()) == []
 
 
+def test_the_queue_transport_withdraws_its_request_when_it_is_interrupted(tmp_path, monkeypatch):
+    q = tmp_path / "queue"
+    q.mkdir(mode=0o700)
+
+    def interrupted(_seconds):
+        assert len(list(q.glob("req-*.json"))) == 1
+        raise KeyboardInterrupt
+    monkeypatch.setattr(na.time, "sleep", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        na.NativeHelper(na.QueueTransport(q)).call("list-mailboxes")
+    assert list(q.iterdir()) == []
+
+
+def test_the_queue_transport_takes_an_answer_that_comes_at_the_end_of_its_wait(tmp_path, monkeypatch, fake):
+    q = tmp_path / "queue"
+    q.mkdir(mode=0o700)
+    now = [0.0]
+
+    def the_whole_wait(_seconds):
+        now[0] += 60
+        req = next(q.glob("req-*.json"))
+        resp = q / req.name.replace("req-", "resp-")
+        resp.write_bytes(fake(json.loads(req.read_bytes())))
+        resp.chmod(0o600)
+    monkeypatch.setattr(na.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(na.time, "sleep", the_whole_wait)
+    assert na.NativeHelper(na.QueueTransport(q)).call("status")["permissions"]["calendar"] == "authorized"
+    assert list(q.iterdir()) == []
+
+
+def test_a_request_says_how_long_its_sender_waits(tmp_path):
+    """The helper does not work past it. A Mail read has longer than the
+    others, and a caller's own number wins."""
+    sent = []
+
+    def runner(cmd, *, input, timeout, **kw):
+        sent.append((json.loads(input)["wait"], timeout))
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(
+            {"v": 1, "id": json.loads(input)["id"], "ok": True, "result": {}}).encode(), b"")
+    for verb, timeout, wait in (("status", None, na.DEFAULT_TIMEOUT_S), ("list-events", None, na.DEFAULT_TIMEOUT_S),
+                                ("mail-status", None, na.MAIL_TIMEOUT_S),
+                                ("search-messages", None, na.MAIL_TIMEOUT_S), ("search-messages", 10, 10)):
+        na.NativeHelper(na.SubprocessTransport("/no/helper", timeout=timeout, runner=runner)).call(verb)
+        assert sent[-1] == (wait, wait), verb
+
+    q = tmp_path / "queue"
+    q.mkdir(mode=0o700)
+    seen, stop = [], threading.Event()
+
+    def look(req):
+        seen.append(req["wait"])
+        return json.dumps({"v": 1, "id": req["id"], "ok": True, "result": {}}).encode()
+    t = threading.Thread(target=_serve, args=(q, look, stop), daemon=True)
+    t.start()
+    try:
+        na.NativeHelper(na.QueueTransport(q, poll_s=0.01)).call("find-thread")
+        na.NativeHelper(na.QueueTransport(q, timeout=5, poll_s=0.01)).call("find-thread")
+    finally:
+        stop.set()
+        t.join(2)
+    assert seen == [na.MAIL_TIMEOUT_S, 5]
+
+
 def test_the_queue_transport_refuses_a_queue_others_can_enter(tmp_path):
     q = tmp_path / "queue"
     q.mkdir(mode=0o755)

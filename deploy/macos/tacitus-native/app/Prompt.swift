@@ -1,6 +1,6 @@
 // A macOS permission prompt stays on the screen until the person answers it.
-// `serve` answers one request at a time, so it waits for a person only so
-// long, then says that the prompt is still open and serves the next request.
+// The thread that asks answers every request but Mail's, one at a time, so it
+// waits for a person only so long, then says that the prompt is still open and serves the next request.
 
 import Foundation
 

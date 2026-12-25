@@ -15,16 +15,16 @@
 // The launch agent runs `serve` in the owner's login session, so the
 // permission prompts and grants (Calendars, Contacts, Automation of Mail)
 // belong to this app. Sandbox.swift confines the process before it serves
-// anything; Queue.swift reads the requests; Prompt.swift waits for a person;
-// build-app.sh builds the app.
+// anything; Queue.swift reads the requests; Mail.swift runs mail.js on a
+// thread of its own; Prompt.swift waits for a person; build-app.sh builds the
+// app.
 
 import Contacts
-import CoreServices
 import EventKit
 import Foundation
 
 let protocolVersion = 1
-let helperVersion = "0.2.0"
+let helperVersion = "0.3.0"
 
 typealias JSONObject = [String: Any]
 
@@ -93,22 +93,6 @@ func contactsStatus() -> String {
     case .restricted: return "restricted"
     case .notDetermined: return "not-determined"
     default: return "unknown"
-    }
-}
-
-// Asks the system whether this binary may send Apple events to Mail, without
-// a prompt unless `ask`. -1743 errAEEventNotPermitted, -1744
-// errAEEventWouldRequireUserConsent, -600 procNotFound (Mail not running).
-func mailStatus(ask: Bool) -> String {
-    let target = NSAppleEventDescriptor(bundleIdentifier: "com.apple.mail")
-    guard let desc = target.aeDesc else { return "unknown" }
-    let status = AEDeterminePermissionToAutomateTarget(desc, typeWildCard, typeWildCard, ask)
-    switch Int(status) {
-    case 0: return "authorized"
-    case -1743: return "denied"
-    case -1744: return "not-determined"
-    case -600: return "mail-not-running"
-    default: return "error \(status)"
     }
 }
 
@@ -326,43 +310,6 @@ func findContacts(_ args: JSONObject) throws -> JSONObject {
     return ["contacts": Array(contacts)]
 }
 
-// MARK: - Mail, through mail.js
-
-// The script is `mailScriptSource`, which build-app.sh generates from
-// mail.js, so nothing is loaded from beside the program. It goes to osascript
-// as an argument and the request goes on stdin, as data.
-func runMail(verb: String, args: JSONObject) throws -> JSONObject {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-    process.arguments = ["-l", "JavaScript", "-e", mailScriptSource]
-    let input = Pipe(), output = Pipe(), errors = Pipe()
-    process.standardInput = input
-    process.standardOutput = output
-    process.standardError = errors
-    try process.run()
-    let request = try JSONSerialization.data(withJSONObject: ["verb": verb, "args": args])
-    try? input.fileHandleForWriting.write(contentsOf: request)
-    try? input.fileHandleForWriting.close()
-    // A search of a large mailbox takes longer than a read.
-    let seconds: Double = ["search-messages", "find-thread"].contains(verb) ? 170 : 90
-    let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
-    DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: timer)
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    timer.cancel()
-    guard let answer = (try? JSONSerialization.jsonObject(with: data)) as? JSONObject else {
-        let tail = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        throw HelperError(code: process.terminationReason == .uncaughtSignal ? "timeout" : "internal",
-                          message: "mail.js gave no answer: \(tail.suffix(300))")
-    }
-    if answer["ok"] as? Bool == true, let result = answer["result"] as? JSONObject {
-        return result
-    }
-    let error = answer["error"] as? JSONObject ?? [:]
-    throw HelperError(code: error["code"] as? String ?? "internal",
-                      message: error["message"] as? String ?? "mail.js failed")
-}
-
 // MARK: - Status and first run
 
 func status() -> JSONObject {
@@ -427,7 +374,10 @@ let refusedVerbs: Set<String> = [
     "create-event", "update-event", "delete-event",
 ]
 
-func handle(_ request: JSONObject) -> JSONObject {
+/// The answer to one request. `until` is when its sender stops waiting. A
+/// Mail request comes on Mail's thread, so nothing on its way may use what
+/// the others use: the store of calendars, the dates, the prompts.
+func handle(_ request: JSONObject, until: Date) -> JSONObject {
     var response: JSONObject = ["v": protocolVersion, "id": request["id"] as? String ?? ""]
     do {
         guard let verb = request["verb"] as? String else {
@@ -453,7 +403,7 @@ func handle(_ request: JSONObject) -> JSONObject {
             try requireCalendar()
             result = ["event": eventJSON(try findEvent(args))]
         case "find-contacts": result = try findContacts(args)
-        default: result = try runMail(verb: verb, args: args)
+        default: result = try runMail(verb: verb, args: args, until: until)
         }
         response["ok"] = true
         response["result"] = result
@@ -477,14 +427,14 @@ func refusal(id: String, code: String, message: String) -> Data {
                     "error": ["code": code, "message": message]])
 }
 
-func answer(_ data: Data) -> Data {
+func answer(_ data: Data, until: Date) -> Data {
     if data.count > maxRequestBytes {
         return refusal(id: "", code: "bad-request", message: "the request is too large")
     }
     guard let request = (try? JSONSerialization.jsonObject(with: data)) as? JSONObject else {
         return refusal(id: "", code: "bad-request", message: "the request is not a JSON object")
     }
-    return encoded(handle(request))
+    return encoded(handle(request, until: until))
 }
 
 // MARK: - Main
@@ -514,7 +464,7 @@ case "call":
     start {
         try confine(home: ownerHome(), writable: [])
         let data = try FileHandle.standardInput.read(upToCount: maxRequestBytes + 1) ?? Data()
-        FileHandle.standardOutput.write(answer(data))
+        FileHandle.standardOutput.write(answer(data, until: Errand(data, placed: Date()).until))
         return 0
     }
 case "serve":
