@@ -66,7 +66,10 @@ their name: a CLAUDE.md, an AGENTS.md, a `.mcp.json`, what a `.claude`,
 in the run's writable folders before and after each live run
 (`preprocessor/instruction_files.py`, one short child as the resident each
 time). A new or changed one is reported where the persistence digest
-reports, and the owner marks it seen. The digest itself watches Codex's
+reports, and the owner marks it seen. A folder that is too large or too
+slow to read to the end is reported too, once, until a look reads all of
+it again; what the look did list there is still compared. Three looks in a
+row that give no answer are reported once as well. The digest itself watches Codex's
 own folder: `config.toml` and the other `.toml` files, `rules/`, `hooks/`,
 `hooks.json`, `skills/`, `prompts/`, `agents/`, `memories/` and the
 AGENTS.md files. It leaves out what each run rewrites: the sign-in, the

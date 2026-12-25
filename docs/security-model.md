@@ -865,7 +865,8 @@ AGENTS.md files where a CLAUDE.md is refused. A Codex run is held by its
 sandbox, which keeps it out of ea-bot's home and `~/.ea/config`. In the
 folders it may write, the owner's process reports a new or changed
 instruction file after each live run
-(`preprocessor/instruction_files.py`). On source files, the file tools also
+(`preprocessor/instruction_files.py`), and a folder that it could not look
+through to the end. On source files, the file tools also
 fail at the OS level, because `ea-bot` lacks write permission.
 
 MCP tools are conditionally enabled per-message on the per-thread lane.

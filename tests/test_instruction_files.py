@@ -88,27 +88,128 @@ def test_a_folder_inside_another_is_listed_once(tmp_path):
         == [str(tmp_path / "state"), str(tmp_path / "state2")]
 
 
-def test_a_listing_that_stops_at_a_limit_or_fails_reports_nothing_and_says_so(tmp_path, monkeypatch, caplog):
+@pytest.fixture(autouse=True)
+def private(monkeypatch, tmp_path_factory):
+    """What was reported, in an owner-private directory of this test."""
+    d = tmp_path_factory.mktemp("private")
+    d.chmod(0o700)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(d))
+    return d
+
+
+class Said:
+    def __init__(self, out):
+        self.stdout = out
+
+
+def _limited(monkeypatch, **limits):
+    """The look under small limits, in this process."""
+    for name, value in limits.items():
+        monkeypatch.setattr(inf, name, value)
+    return lambda cmd: Said(json.dumps(inf.scan(cmd[cmd.index("-I") + 2:])))
+
+
+def test_a_run_that_fills_a_folder_past_the_limit_is_reported_with_the_file_it_leaves(tmp_path):
+    """The real child and the real limit."""
+    posts = []
+    watch = _watch([tmp_path / "docs", tmp_path / "state"], posts)
+    path, other = _put(tmp_path / "docs" / "deep" / "AGENTS.md"), _put(tmp_path / "state" / "CLAUDE.md")
+    (tmp_path / "docs" / ".agents").mkdir()
+    for i in range(inf.MAX_FOUND + 1):
+        (tmp_path / "docs" / ".agents" / str(i)).touch()
+    found = watch.report()
+    assert {path, other} <= set(found)
+    assert len(posts) == 1 and "file(s) that a later session" in posts[0]
+    assert f"• not read to the end `{tmp_path / 'docs'}`" in posts[0]
+    assert f"`{tmp_path / 'state'}`" not in posts[0], "the folder that was read whole is not named"
+
+
+def test_a_folder_past_the_limit_is_reported_once_and_a_later_new_file_there_still_is(tmp_path, monkeypatch):
+    runner, posts = _limited(monkeypatch, MAX_FOUND=3), []
+
+    def watch():
+        return inf.Watch([tmp_path], runner=runner, post=lambda t: posts.append(t) or True)
+    for i in range(6):
+        _put(tmp_path / ".agents" / str(i))
+    assert watch().report() == [] and len(posts) == 1 and "not read to the end" in posts[0]
+    assert watch().report() == [] and len(posts) == 1, "the same state is not said twice"
+    second = watch()
+    path = _put(tmp_path / "CLAUDE.md")
+    assert second.report() == [path] and len(posts) == 2 and "not read to the end" not in posts[1]
+    for i in range(6):
+        (tmp_path / ".agents" / str(i)).unlink()
+    assert watch().report() == [] and len(posts) == 2
+    for i in range(6):
+        _put(tmp_path / ".agents" / str(i))
+    watch().report()
+    assert len(posts) == 3 and "not read to the end" in posts[2], "said again after a whole look in between"
+
+
+def test_a_file_the_look_before_did_not_reach_is_new_only_when_it_changed_after_the_run_began():
+    before = {"files": {"/w/a/AGENTS.md": "1"}, "times": {}, "looked": ["/w", "/x"], "stopped": ["/w"]}
+    after = {"files": {"/w/a/AGENTS.md": "2", "/w/b/AGENTS.md": "1", "/w/c/AGENTS.md": "1", "/x/AGENTS.md": "1"},
+             "times": {"/w/a/AGENTS.md": 9.0, "/w/b/AGENTS.md": 9.0, "/w/c/AGENTS.md": 11.0, "/x/AGENTS.md": 9.0},
+             "looked": ["/w", "/x"], "stopped": []}
+    assert inf.compare(before, after, 10.0) == (["/w/c/AGENTS.md", "/x/AGENTS.md"], ["/w/a/AGENTS.md"])
+    assert inf.compare(None, after, 10.0) == (["/w/c/AGENTS.md"], []), "no look before the run"
+
+
+def test_the_entry_and_the_time_limit_each_stop_a_look_and_name_the_folder(tmp_path, monkeypatch):
+    for top in ("a", "b"):
+        _put(tmp_path / top / "AGENTS.md")
     for i in range(5):
-        _put(tmp_path / f"d{i}" / "AGENTS.md")
-    monkeypatch.setattr(inf, "MAX_FOUND", 3)
-    assert inf.scan([tmp_path])["whole"] is False
-    monkeypatch.setattr(inf, "MAX_FOUND", 5000)
-    ticks = iter([0.0] + [inf.TIME_LIMIT_S + 1.0] * 50)
-    assert inf.scan([tmp_path], clock=lambda: next(ticks))["whole"] is False
+        _put(tmp_path / "a" / "d" / str(i))
+    folders = [tmp_path / "a", tmp_path / "b"]
+    monkeypatch.setattr(inf, "MAX_ENTRIES", 3)
+    doc = inf.scan(folders)
+    assert doc["stopped"] == [str(folders[0])] and set(doc["files"]) == {str(f / "AGENTS.md") for f in folders}
+    monkeypatch.setattr(inf, "MAX_ENTRIES", 200_000)
+    now = [0.0]
 
-    class Said:
-        def __init__(self, out):
-            self.stdout = out
+    def slow():
+        now[0] += 1.0
+        return now[0]
+    doc = inf.scan(folders, clock=slow)
+    assert doc["stopped"] == [str(folders[0])], "one slow folder takes its part of the time and not the other's"
+    assert str(folders[1] / "AGENTS.md") in doc["files"]
 
+
+def test_looks_without_an_answer_are_logged_and_reported_once_when_they_repeat(tmp_path, caplog, private):
     def late(cmd):
         raise subprocess.TimeoutExpired(cmd, 1)
     posts = []
-    for runner in (late, lambda c: Said(""), lambda c: Said("[]"), lambda c: Said('{"files": {}, "whole": false}')):
+    for runner in (late, lambda c: Said(""), lambda c: Said("[]"), lambda c: Said('{"files": {}}'), late):
         caplog.clear()
-        assert inf.Watch([tmp_path], runner=runner, post=posts.append).report() == []
+        assert inf.Watch([tmp_path], runner=runner, post=lambda t: posts.append(t) or True).report() == []
         assert "could not be listed" in caplog.text
-    assert posts == []
+        assert len(posts) == (json.loads((private / inf.STATE_FILE).read_text())["failed"] >= inf.FAILED_LOOKS)
+    assert len(posts) == 1 and f"The last {inf.FAILED_LOOKS} looks" in posts[0]
+    _watch([tmp_path], posts).report()
+    assert len(posts) == 1 and json.loads((private / inf.STATE_FILE).read_text())["failed"] == 0
+
+
+def test_a_look_that_fails_before_the_run_does_not_keep_the_one_after_from_reporting(tmp_path):
+    posts, answers = [], [lambda c: Said(""), _child]
+    old = _put(tmp_path / "old" / "AGENTS.md")
+    while os.stat(old).st_ctime >= inf.time.time() - 0.05:
+        inf.time.sleep(0.01)
+    watch = inf.Watch([tmp_path], runner=lambda c: answers.pop(0)(c), post=lambda t: posts.append(t) or True)
+    path = _put(tmp_path / "AGENTS.md")
+    assert watch.report() == [path] and len(posts) == 1
+
+
+def test_a_notice_that_was_not_posted_is_said_after_the_next_run(tmp_path, monkeypatch):
+    runner, posts = _limited(monkeypatch, MAX_FOUND=1), []
+    for i in range(3):
+        _put(tmp_path / ".agents" / str(i))
+    inf.Watch([tmp_path], runner=runner, post=lambda t: False).report()
+    inf.Watch([tmp_path], runner=runner, post=lambda t: posts.append(t) or True).report()
+    assert len(posts) == 1
+
+
+def test_an_ordinary_run_keeps_no_state(tmp_path, private):
+    _put(tmp_path / "CLAUDE.md")
+    assert _watch([tmp_path], []).report() == [] and list(private.iterdir()) == []
 
 
 def test_a_failed_post_never_stops_the_turn(tmp_path):
@@ -129,7 +230,7 @@ def test_the_look_runs_as_the_resident_on_the_deployed_file():
     seen = []
 
     class Said:
-        stdout = json.dumps({"files": {}, "whole": True})
+        stdout = json.dumps({"files": {}, "times": {}, "looked": ["/w"], "stopped": []})
     inf.listing(["/w"], cg._bot_env(), lambda cmd: seen.append(cmd) or Said())
     assert seen[0][:4] == ["sudo", "-n", "-u", cg.RESIDENT]
     assert seen[0][-4:] == ["python3", "-I", str(cg.BOT_TREE / "preprocessor" / "instruction_files.py"), "/w"]

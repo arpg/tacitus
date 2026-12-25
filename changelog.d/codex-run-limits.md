@@ -4,5 +4,6 @@
   file says. Chat keeps the web search. Scheduled work has none, as with
   Claude; it still reads the pages a task names. If a Codex run leaves a
   file that later sessions would take as instructions, a notice names it.
+  A notice also says when a folder is too large to look through.
   The daily look at the assistant's own settings and the daily security
   check now cover Codex's settings too.

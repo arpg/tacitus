@@ -17,12 +17,17 @@ new or that changed.
 Each look is one short child of this file, run as the resident (`prefix`),
 that lists the names and hashes the files: the folders are the resident's,
 so the owner's process opens nothing in them, and what the child prints is
-data. A look that fails is a line in the log and never holds up a turn.
-The report goes where the persistence digest's reports go; the digest
+data. No look holds up a turn. A folder whose look stops at a limit is
+reported once, until a look reads all of it again; what the look did list
+there is compared as well, and a file that the look before the run did not
+reach is new when it changed after the run began. A child that gives no
+answer is a line in the log, and a report when FAILED_LOOKS looks in a row
+gave none. What was reported is in STATE_FILE in the owner-private
+directory. The report goes where the persistence digest's reports go; the digest
 (persistence_digest.py) watches the places a session loads by default, and
 this watches the folders a run writes in.
 
-    python3 preprocessor/instruction_files.py FOLDER...   # {path: hash} as JSON
+    python3 preprocessor/instruction_files.py FOLDER...   # what `scan` finds, as JSON
 """
 from __future__ import annotations
 
@@ -34,6 +39,7 @@ import stat
 import subprocess
 import sys
 import time
+from collections import deque
 from pathlib import Path
 
 # The names a session loads by themselves, compared without case: the file
@@ -43,12 +49,14 @@ FILES = frozenset({"claude.md", "claude.local.md", "agents.md", "agents.override
 FOLDERS = frozenset({".claude", ".codex", ".agents"})
 # Never entered: no session starts in one, and they are large.
 SKIP = frozenset({".git", "node_modules", "__pycache__"})
-MAX_ENTRIES = 200_000          # looked at in one listing
-MAX_FOUND = 5_000              # files listed
+MAX_ENTRIES = 200_000          # looked at in one top folder
+MAX_FOUND = 5_000              # files listed in one top folder: by name, and again for a FOLDERS folder's content
 MAX_READ = 1024 * 1024         # bytes of a file hashed
 TIME_LIMIT_S = 10              # one listing
 CHILD_TIMEOUT_S = 15
-SHOWN = 12                     # files named in a report
+SHOWN = 12                     # files named in a report, and folders
+FAILED_LOOKS = 3               # looks in a row without an answer before a report
+STATE_FILE = "instruction-looks.json"      # {"stopped": [folder], "failed": count}
 
 log = logging.getLogger("instruction-files")
 
@@ -79,31 +87,52 @@ def tops(folders) -> list[str]:
     return [p for p in real if not any(p != q and p.startswith(q.rstrip("/") + "/") for q in real)]
 
 
-def scan(folders, *, clock=time.monotonic) -> dict:
-    """{"files": {path: fingerprint}, "whole": bool}. `whole` is False when
-    a limit ended the listing."""
-    files: dict[str, str] = {}
-    seen, until = 0, clock() + TIME_LIMIT_S
-    for top in tops(folders):
-        stack = [(top, os.path.basename(top).casefold() in FOLDERS)]
-        while stack:
-            folder, steering = stack.pop()
-            try:
-                entries = list(os.scandir(folder))
-            except OSError:
-                continue
-            for e in entries:
-                seen += 1
-                if seen > MAX_ENTRIES or len(files) >= MAX_FOUND or clock() > until:
-                    return {"files": files, "whole": False}
-                name = e.name.casefold()
-                if e.is_dir(follow_symlinks=False):
-                    if name not in SKIP:
-                        stack.append((e.path, steering or name in FOLDERS))
-                elif steering or name in FILES or name in FOLDERS:
-                    if mark := _fingerprint(e.path):
+def _scan_top(top: str, until: float, clock, files: dict, times: dict) -> bool:
+    """List `top` into `files` and `times`. False when a limit left a part
+    out. The nearest folders come first, and each kind of file has its own
+    MAX_FOUND, so a folder with many files hides no AGENTS.md beside it."""
+    whole, seen, found = True, 0, {True: 0, False: 0}
+    queue = deque([(top, os.path.basename(top).casefold() in FOLDERS)])
+    while queue:
+        folder, steering = queue.popleft()
+        try:
+            with os.scandir(folder) as entries:
+                for e in entries:
+                    seen += 1
+                    if seen > MAX_ENTRIES or clock() > until:
+                        return False
+                    name = e.name.casefold()
+                    if e.is_dir(follow_symlinks=False):
+                        if name not in SKIP:
+                            queue.append((e.path, steering or name in FOLDERS))
+                        continue
+                    named = name in FILES or name in FOLDERS
+                    if not (steering or named):
+                        continue
+                    if found[named] >= MAX_FOUND:
+                        whole = False
+                    elif mark := _fingerprint(e.path):
+                        found[named] += 1
                         files[e.path] = mark
-    return {"files": files, "whole": True}
+                        times[e.path] = os.lstat(e.path).st_ctime
+        except OSError:
+            continue
+    return whole
+
+
+def scan(folders, *, clock=time.monotonic) -> dict:
+    """{"files": {path: fingerprint}, "times": {path: the time of its last
+    change, which a program cannot set}, "looked": [top folder], "stopped":
+    [those of them that a limit kept from a whole look]}. The folders share TIME_LIMIT_S: each gets an
+    equal part of what is left."""
+    out: dict = {"files": {}, "times": {}, "looked": tops(folders), "stopped": []}
+    left, end = list(out["looked"]), clock() + TIME_LIMIT_S
+    while left:
+        now = clock()
+        if not _scan_top(left[0], now + (end - now) / len(left), clock, out["files"], out["times"]):
+            out["stopped"].append(left[0])
+        del left[0]
+    return out
 
 
 # ── the two looks (owner side) ───────────────────────────────────────
@@ -113,9 +142,9 @@ def _run(cmd: list[str]):
                           timeout=CHILD_TIMEOUT_S)
 
 
-def listing(folders, prefix=(), runner=None) -> dict[str, str] | None:
-    """What `scan` finds, listed by a child behind `prefix`. None when the
-    child gave no whole answer."""
+def listing(folders, prefix=(), runner=None) -> dict | None:
+    """What `scan` gives, from a child behind `prefix`. None when the child
+    gave no answer."""
     program = Path(__file__).resolve()
     if prefix:
         import codex_harness
@@ -123,12 +152,60 @@ def listing(folders, prefix=(), runner=None) -> dict[str, str] | None:
     try:
         res = (runner or _run)([*prefix, "python3", "-I", str(program), *(str(f) for f in folders)])
         doc = json.loads(res.stdout)
-        if not doc["whole"]:
-            raise ValueError("the listing stopped at a limit")
-        return {str(p): str(v) for p, v in doc["files"].items()}
+        return {"files": {str(p): str(v) for p, v in doc["files"].items()},
+                "times": {str(p): float(v) for p, v in doc["times"].items()},
+                "looked": [str(p) for p in doc["looked"]], "stopped": [str(p) for p in doc["stopped"]]}
     except Exception as e:      # noqa: BLE001 - a look never stops a turn
         log.warning("instruction files: the folders could not be listed: %s", e)
         return None
+
+
+def _inside(path: str, folders) -> bool:
+    return any(path.startswith(f.rstrip("/") + "/") for f in folders)
+
+
+def compare(before: dict | None, after: dict, started: float) -> tuple[list[str], list[str]]:
+    """The new and the changed files. Where the look before the run did not
+    list everything, a file it did not list is new when its last change is
+    from after `started`."""
+    old = before["files"] if before else {}
+    new, changed = [], []
+    for path, mark in sorted(after["files"].items()):
+        if path in old:
+            if old[path] != mark:
+                changed.append(path)
+        elif (before and not _inside(path, before["stopped"])) or after["times"].get(path, 0.0) >= started:
+            new.append(path)
+    return new, changed
+
+
+# ── what was reported ────────────────────────────────────────────────
+
+def _state_path() -> Path:
+    import owner_trust
+    return owner_trust.private_dir() / STATE_FILE
+
+
+def _read_state() -> dict:
+    """{"stopped": folders reported, "failed": looks in a row without an
+    answer}. A file that does not read is nothing reported yet."""
+    import owner_trust
+    try:
+        doc = json.loads(owner_trust.read_owner_file(_state_path()))
+        return {"stopped": sorted(str(p) for p in doc["stopped"]), "failed": int(doc["failed"])}
+    except FileNotFoundError:
+        pass
+    except Exception as e:      # noqa: BLE001
+        log.warning("instruction files: what was reported could not be read: %s", e)
+    return {"stopped": [], "failed": 0}
+
+
+def _write_state(state: dict) -> None:
+    import owner_trust
+    try:
+        owner_trust.write_owner_file(_state_path(), json.dumps(state), mode=0o600)
+    except Exception as e:      # noqa: BLE001
+        log.warning("instruction files: what was reported could not be kept: %s", e)
 
 
 def shown(path: str) -> str:
@@ -137,17 +214,30 @@ def shown(path: str) -> str:
     return text if len(text) <= 200 else "…" + text[-199:]
 
 
-def render(new: list[str], changed: list[str]) -> str:
+def _rows(rows: list[str]) -> list[str]:
+    return rows if len(rows) <= SHOWN else rows[:SHOWN] + [f"• and {len(rows) - SHOWN} more"]
+
+
+def render(new: list[str], changed: list[str], stopped: list[str] = (), failed: int = 0) -> str:
     import brand
     name = brand.assistant()
-    n = len(new) + len(changed)
-    lines = [f":mag: *{name}: instruction files*. A Codex run ended, and {n} file(s) that a later session of "
-             f"{name} can load as instructions or settings are new or changed in the folders it writes. "
-             "Look at each one you did not ask for, and remove it when it is not yours."]
-    rows = [f"• new `{shown(p)}`" for p in new] + [f"• changed `{shown(p)}`" for p in changed]
-    if len(rows) > SHOWN:
-        rows = rows[:SHOWN] + [f"• and {len(rows) - SHOWN} more"]
-    return "\n".join(lines + rows)
+    lines = [f":mag: *{name}: instruction files*. A Codex run ended."]
+    if n := len(new) + len(changed):
+        lines[0] += (f" {n} file(s) that a later session of {name} can load as instructions or settings are new "
+                     "or changed in the folders it writes. Look at each one you did not ask for, and remove it "
+                     "when it is not yours.")
+        lines += _rows([f"• new `{shown(p)}`" for p in new] + [f"• changed `{shown(p)}`" for p in changed])
+    if stopped:
+        lines.append(f"{len(stopped)} of the folders it writes could not be looked through to the end: too many "
+                     "files, or too slow. A new instruction file there can go without a report. Look at what fills "
+                     "the folder, and remove what is not yours. This notice comes once, until a look reads the "
+                     "whole folder again.")
+        lines += _rows([f"• not read to the end `{shown(p)}`" for p in stopped])
+    if failed:
+        lines.append(f"The last {failed} looks through the folders it writes gave no answer, so a new instruction "
+                     "file there goes without a report. The log of the chat bot or of the scheduled run says why. "
+                     "This notice comes once, until a look works again.")
+    return "\n".join(lines)
 
 
 def _post(text: str) -> bool:
@@ -163,25 +253,51 @@ class Watch:
     def __init__(self, folders, prefix=(), *, runner=None, post=None):
         self.folders, self.prefix = [str(f) for f in folders], list(prefix)
         self.runner, self.post = runner, post
+        self.started = time.time()
         self.before = listing(self.folders, self.prefix, runner)
 
     def report(self) -> list[str]:
-        """The new and changed files, after posting them. [] when there are
-        none or a look failed. Never raises."""
-        after = None if self.before is None else listing(self.folders, self.prefix, self.runner)
-        if after is None:
-            return []
-        new = sorted(p for p in after if p not in self.before)
-        changed = sorted(p for p in after if p in self.before and after[p] != self.before[p])
-        if not new and not changed:
-            return []
-        log.warning("instruction files: %d new, %d changed after a Codex run", len(new), len(changed))
+        """The new and changed files, after a post that names them and what
+        the look could not do. [] when there are none. Never raises."""
         try:
-            if not (self.post or _post)(render(new, changed)):
-                log.warning("instruction files: the report was not posted")
+            return self._report()
+        except Exception as e:      # noqa: BLE001 - a look never stops a turn
+            log.warning("instruction files: the look after the run failed: %s", e)
+            return []
+
+    def _report(self) -> list[str]:
+        after = listing(self.folders, self.prefix, self.runner)
+        told = _read_state()
+        if after is None:
+            failed = told["failed"] + 1
+            state, new, changed, stopped = {**told, "failed": failed}, [], [], []
+            say = failed == FAILED_LOOKS
+        else:
+            failed = 0
+            new, changed = compare(self.before, after, self.started)
+            stopped = [p for p in after["stopped"] if p not in told["stopped"]]
+            kept = [p for p in told["stopped"] if p not in after["looked"]]
+            state = {"stopped": sorted({*kept, *after["stopped"]}), "failed": 0}
+            say = bool(new or changed or stopped)
+        if say:
+            log.warning("instruction files: after a Codex run %d new, %d changed, %d folder(s) not read to the end, "
+                        "%d look(s) without an answer", len(new), len(changed), len(stopped), failed)
+            if not self._send(render(new, changed, stopped, failed)):
+                # Said again after the next run.
+                state = {"stopped": [p for p in state["stopped"] if p not in stopped],
+                         "failed": min(state["failed"], FAILED_LOOKS - 1)}
+        if state != told:
+            _write_state(state)
+        return new + changed
+
+    def _send(self, text: str) -> bool:
+        try:
+            if (self.post or _post)(text):
+                return True
+            log.warning("instruction files: the report was not posted")
         except Exception as e:      # noqa: BLE001
             log.warning("instruction files: the report was not posted: %s", e)
-        return new + changed
+        return False
 
 
 if __name__ == "__main__":

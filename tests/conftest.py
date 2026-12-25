@@ -496,7 +496,7 @@ def _no_resident_codex_dirs(monkeypatch):
 
 
 class _NothingListed:
-    stdout = '{"files": {}, "whole": true}'
+    stdout = '{"files": {}, "times": {}, "looked": [], "stopped": []}'
 
 
 @pytest.fixture(autouse=True)
