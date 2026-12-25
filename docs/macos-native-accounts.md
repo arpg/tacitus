@@ -5,15 +5,18 @@
   install, no real account is read on a Mac, and nothing is wired into
   `graph_actions.py` or the accounts seam. "Design for the native
   backend" below is the plan for the product; "First tests on a Mac" is
-  the order to try the helper in.
+  the order to try the helper in. The helper is Tacitus.app, which only
+  reads and runs in its own sandbox; CI builds it and runs it on a Mac
+  with no account ("The helper").
 - **Asked for by:** a Mac user who wants Tacitus to use the accounts the
   Mac already has, the way Mail and Calendar do, instead of an Azure app
   registration and a Google Cloud OAuth project.
 - **Code:** `preprocessor/native_accounts.py` (the protocol, the clients,
   the scope, the doctor rows), `preprocessor/availability.py` (other
-  people's free/busy), `deploy/macos/tacitus-native/` (the Swift helper,
-  the Mail script, the Info.plist, the build script, the launch agent),
-  `tests/test_native_accounts.py`, `tests/test_availability.py`.
+  people's free/busy), `deploy/macos/tacitus-native/` (the helper app and
+  its launch agent), `tests/test_native_accounts.py`,
+  `tests/test_native_helper_app.py`, `tests/test_native_helper_live.py`,
+  `tests/test_availability.py`.
 - **Companion:** [model-routing.md](model-routing.md), the per-task local
   or hosted model table the same user asked for.
 
@@ -80,7 +83,7 @@ against Apple's documentation. Two of them do not hold: rows 4 and 5.
 ```
  resident (ea-bot)          owner, LaunchDaemon                 owner, login session (Aqua)
  ─────────────────          ───────────────────                 ───────────────────────────
- graph_actions.py           ea-mail-mediator                    tacitus-native serve
+ graph_actions.py           ea-mail-mediator                    Tacitus.app, serve
    search-mail ...  ─────►   SAFE / GATED check (unchanged)      (launch agent)
    (unchanged call)          runs graph_actions.py as owner        ├─ EventKit, Contacts in process
    ~/.ea/state/mail-queue    backend macos:                        └─ osascript -l JavaScript mail.js
@@ -104,12 +107,12 @@ against Apple's documentation. Two of them do not hold: rows 4 and 5.
   `LimitLoadToSessionType` Aqua), and the mediator reaches it through
   request files in an owner-private directory. Both ends are the owner;
   no trust boundary is crossed there.
-- **Why the agent's program is the Swift binary.** macOS ties each grant to
-  the responsible process [S22]. The agent starts `tacitus-native`
-  directly, so the grants name tacitus-native. Started through Python or
-  a terminal, they would name Python or Terminal, and every script of the
-  owner would share them. `mail.js` runs as the helper's child, so the
-  Automation grant is tacitus-native's too (to verify on a Mac).
+- **Why the agent's program is the app itself.** macOS ties each grant to
+  the responsible process [S22]. The agent starts the program inside
+  Tacitus.app directly, so the grants name Tacitus. Started through Python
+  or a terminal, they would name Python or Terminal, and every script of
+  the owner would share them. `mail.js` runs as the helper's child, so the
+  Automation grant is Tacitus's too (to verify on a Mac).
 - **Swift where Apple has an API, JXA where it has not.** EventKit and
   Contacts are Swift frameworks. Mail has none [S13], so a fixed JXA
   script drives its scripting dictionary. The request is JSON on stdin;
@@ -147,6 +150,12 @@ targets a different id, a different version, or exceeds 16 MB is a
 | `move-message`, `set-flags` | mail.js | inbox state |
 | `send-message` | mail.js | **gated** |
 
+Tacitus.app serves the read and setup rows. It answers every other verb of
+this table with `permission-denied`, "this version of the helper only
+reads", before it reads an argument ("The helper"). The Python clients keep
+the whole table, and `FakeNativeHelper(read_only=True)` answers as the app
+does.
+
 `NativeHelper.call` refuses a gated verb unless the call carries an
 approval that the client method owning the gate minted for that
 specific verb. An approval works only once. A code path that reaches
@@ -157,8 +166,8 @@ Two transports are available. `QueueTransport` is used by the services. A
 request file named `req-<id>.json` goes in. The agent renames the file to
 claim it and writes `resp-<id>.json` through a temporary name. The queue
 must be a real directory owned by the owner, with mode 0700, on both
-sides. `SubprocessTransport` runs `tacitus-native call`, one process per
-request, for an owner shell. Its prompts would name Terminal.
+sides. `SubprocessTransport` runs the app's program with `call`, one process
+per request, for an owner shell. Its prompts would name Terminal.
 
 ### The trust model, checked
 
@@ -167,8 +176,8 @@ request, for an owner shell. Its prompts would name Terminal.
 | Can the resident read mail or calendars directly? | No. It holds no token, as today. The helper's queue is owner-only. Mail and the agent run in the owner's login session. Apple events from another user to the owner's Mail, and EventKit as ea-bot (its own empty store), are expected to fail; "First tests on a Mac" item 18 confirms it. |
 | Can the resident send? | No. `send-draft` is GATED in the mediator (unchanged). Owner-side, `NativeMailClient.send_draft` makes graph_client's checks: a fingerprint, a valid one-time token bound to the draft and that fingerprint (`graph_client._validate_library_token`), the content unchanged, the draft's lock held, and not the resident's euid. Then Mail's copy of the draft is read again; an edit made in Mail after the card is a change, and the owner reviews it on a new card. |
 | Can the resident widen what the EA sees? | No. The accounts, mailboxes and calendars come only from the owner-private scope file. A folder name outside it is refused (`out-of-scope`). |
-| Can a request inject a script? | No. `mail.js` is a fixed file under `/usr/local/libexec/tacitus-native` (root-owned). The helper refuses to run it when another user can write it or its directory. Requests are data. |
-| What is new? | The TCC grants belong to one binary. Whatever runs as `tacitus-native` reads the owner's mail, as whatever holds the Graph token does today. The binary is root-owned. An owner process can write the queue; owner processes already hold the tokens today. |
+| Can a request inject a script? | No. `mail.js` is a constant inside the signed program, so there is no script file to change. Requests are data on its stdin. |
+| What is new? | The TCC grants belong to one app. Whatever runs as Tacitus reads the owner's mail, as whatever holds the Graph token does today. The app is in the owner's own Applications folder. An owner process that changes it changes its code hash, and macOS then asks for the permissions again. An owner process can write the queue; owner processes already hold the tokens today. |
 
 ## The scope file
 
@@ -270,7 +279,7 @@ calendar the scope names.
 ## Permissions and first run
 
 The system shows three prompts. Each prompt appears once. Each prompt
-names tacitus-native:
+names Tacitus (to verify at a Mac's screen):
 
 1. **Calendars** (full access), from `requestFullAccessToEvents`.
 2. **Contacts**, when the scope enables it.
@@ -278,7 +287,6 @@ names tacitus-native:
    with a prompt. Mail must be open, or the answer is `procNotFound`.
 
 ```bash
-sudo bash deploy/macos/tacitus-native/build.sh --install   # build, install, load the agent
 python3 preprocessor/native_accounts.py request-access      # the three prompts, through the agent
 python3 scripts/ea-doctor.py                                # the rows below
 ```
@@ -290,7 +298,7 @@ the agent, so it reports the agent's grants, not the shell's:
 |---|---|---|---|
 | `native accounts (macOS)` | no backend is macos | | macos set on another OS |
 | `native accounts: scope` | | | the scope file is missing or unreadable |
-| `native accounts: helper` | the agent answers | | no answer: build, install, log in |
+| `native accounts: helper` | the agent answers | | no answer: the app is not there, or nobody is logged in |
 | `native accounts: availability provider` | graph or owa | none | |
 | `native accounts: outlook-web-auth token` (owa) | the plugin holds a token | no token now | |
 | `native accounts: <calendar, mail, contacts> permission` | authorized | not asked yet; Mail not running | denied (fix: the Privacy & Security pane) |
@@ -304,9 +312,10 @@ reads Outlook no matter what `mail.backend` says. The doctor fails
 `accounts.doctor_rows`). The failure message says only that `graph` is read
 today. The doctor also checks the Microsoft sign-in on every install.
 
-The binary is signed ad hoc. A grant is tied to the code signature. A
-rebuild with changed code is expected to trigger the prompts again (to
-verify). Build once per release.
+The app is signed ad hoc, so macOS ties a grant to its code hash. An app
+with changed code is expected to ask again (to verify). The same app, byte
+for byte, is expected to keep its grants, so an update that leaves the
+helper alone leaves the app alone.
 
 ## Other people's free/busy
 
@@ -435,7 +444,7 @@ is in place with the ids empty:
   a reply is Mail's own behavior.
 - There are no invitations through EventKit [S6] [S7]. There is no
   colleague's free/busy data without a provider [S8].
-- A rebuilt helper is expected to need new grants.
+- A changed helper is expected to need new grants.
 
 ## Data sovereignty
 
@@ -453,8 +462,9 @@ keep floors.
 
 ## Owner steps
 
-1. `sudo bash deploy/macos/tacitus-native/build.sh --install` (one root
-   step: build, install, load the agent).
+1. Nothing for the helper: the installer is to fetch the ready-built app
+   (issue #990; not built yet). A developer makes one by hand ("First
+   tests on a Mac", step 1).
 2. Copy the example scope file to `~/.ea-private/native-accounts.json`
    and fill it from `native_accounts.py accounts` and `calendars`.
 3. `python3 preprocessor/native_accounts.py request-access`: three
@@ -694,14 +704,14 @@ it.**
 
 ### The helper
 
-**Which process talks to Mail and EventKit.** One: `tacitus-native`, the
+**Which process talks to Mail and EventKit.** One: Tacitus.app, the
 owner's launch agent in the login session (prototype: "The shape").
 
 | Process | Runs as | Apple events | Why |
 |---|---|---|---|
 | The assistant's turns and tools | `ea-bot` | none | Another user's session cannot script the owner's Mail, and EventKit gives `ea-bot` its own empty store. It asks the mediator, as today. |
 | The mail mediator | the owner, a LaunchDaemon, in its sandbox | none | Its profile denies `appleevent-send`, the Apple-events service lookup, and starting `osascript` or `open` (`deploy/macos/mediator-sandbox.sh`). This stays. |
-| `tacitus-native` | the owner, a GUI launch agent | to Mail only | The one process with the Calendars permission and the Automation permission for Mail. |
+| Tacitus.app | the owner, a GUI launch agent, in its own sandbox | to Mail only | The one process with the Calendars permission and the Automation permission for Mail. |
 
 **How the mediator asks.** It writes a request file into
 `~/.ea-private/native-queue/` (the owner's, mode 0700), a folder its
@@ -711,22 +721,41 @@ can wait for a helper that is not running yet, and the answer after the
 deadline is the plain error `timeout` ("Mail on this Mac did not answer
 in 30 seconds").
 
-**A send needs more than a request file.** In the prototype the Python
-client refuses a gated verb without an approval and the helper runs what
-the queue holds; the prototype is installed nowhere, and issue #992 is
-the helper that checks for itself. The product's helper checks the gate
-itself: a `send-message`, `create-event`, `update-event` or
+**Built: it only reads.** The app has no code that changes a calendar or
+a mailbox. It answers `save-draft`, `delete-draft`, `move-message`,
+`set-flags`, `send-message`, `create-event`, `update-event` and
+`delete-event` with `permission-denied` and serves the reads. So a request
+file from any process that can write the queue gets a read at most, and
+the backend's read slices need no approval check in the helper.
+
+**Built: what it takes from the queue.** The queue is written by a weaker
+process than the helper. At start the helper takes the home folder from
+the account's own record, not from the environment, and checks that the
+queue and its own folder are folders and not links, the owner's, with mode
+0700. It opens a request without following a link and without waiting, and
+takes only a regular file that the owner owns, with one name, no write bit
+for others, and at most 1 MB. It writes an answer under a name it chose,
+with an exclusive create that follows no link, and renames it. Anything
+else is taken away, logged and answered with `bad-request`, so its sender
+does not wait for the deadline. Two things get that answer and the log
+line once and stay in the queue: a file macOS does not let the helper
+rename (a locked file), which is never served, and a folder with something
+in it, which the helper puts aside as `.<id>.work` and does not walk.
+
+**A send needs more than a request file (not built; issue #992).** The
+Python client refuses a gated verb without an approval. Before the helper
+gets a verb that sends or changes, it checks the gate itself: a `send-message`, `create-event`, `update-event` or
 `delete-event` request carries the one-time confirmation token, and the
 helper verifies it against the owner-private confirmation store before
 it acts. The mediator's sandbox cannot write that store
 (`PRIVATE_READONLY`). A subverted mediator then cannot send or change a
-meeting on this backend. Four rules make that true, and slice 2 does not
-start without them:
+meeting on this backend. Three rules make that true, and slices 8 and 10
+do not start without them:
 
 1. **A token works once, and the helper keeps that record.** Before it
    acts, the helper writes the token's id into its own folder
-   (`~/.ea-private/native-helper/used/`, the owner's, mode 0700) with an
-   exclusive create. A token whose record exists is refused with
+   (`~/Library/Application Support/Tacitus/helper/used/`, the owner's,
+   mode 0700) with an exclusive create. A token whose record exists is refused with
    `permission-denied`. The mediator's sandbox cannot write that folder,
    so the same approved request placed in the queue a second time does
    nothing. The record is written before the act: a send that fails
@@ -749,27 +778,29 @@ start without them:
    button mints an approval like a send's. The helper takes it at once:
    it checks the token and the draft as in rules 1 and 2, marks the
    token used, and writes its own record (the fingerprint, the time) in
-   `~/.ea-private/native-helper/scheduled/`. At the time it reads the
+   `scheduled/` in the same folder. At the time it reads the
    draft from Mail again and sends only when the fingerprint still
    equals its record. Nothing in the queue at that hour can change the
    time, the recipients or the text; a request can only cancel a held
    send.
-4. **The queue is written by a weaker process, and the helper reads it
-   that way.** At start the helper checks that the queue folder and its
-   own folder belong to the owner with mode 0700. It opens a request
-   without following a symbolic link, and takes only a regular file
-   that the owner owns, with one name (link count 1), no write bit for
-   group or others, and a size under the protocol's limit. It writes an
-   answer and a claimed request with an exclusive create that follows
-   no link, under a name it chose, and then renames it. A path inside a
-   request (an attachment to add, a file to save) must lie under
-   `native-queue/files/` after it is resolved, and is opened the same
-   way. Anything else is refused and logged, and the doctor shows the
-   count.
+A path inside a request (an attachment to add, a file to save) must lie
+under `native-queue/files/` after it is resolved, and is opened as a
+request is.
 
-**The helper's own sandbox.** The helper applies a profile to itself at
-start, so the launch agent's program stays the helper and the permission
-names it. The profile, in the style of the mediator's:
+**The helper's own folder** is `~/Library/Application Support/Tacitus/helper/`
+(the owner's, mode 0700). It holds the agent's log and `running.json`: the
+code hash (from the kernel, not from the file on disk), the version and the
+process of the app that runs now. It is
+there and not under `~/.ea-private/` because the mediator's sandbox, as
+installed, already refuses every write there; a folder in `~/.ea-private/`
+would need a new root step on each Mac before the helper could trust it.
+
+**Built: the helper's own sandbox.** The app puts a profile on itself at
+start, so the launch agent's program stays the app and the permission
+names it. Then it tries a connection and a new file in the home folder.
+Both must fail with "not permitted". If the profile was not applied, or
+either works, the helper prints one line, stops with code 78 and has read
+no request. `Sandbox.swift` has the profile:
 
 ```
 (version 1)
@@ -778,52 +809,80 @@ names it. The profile, in the style of the mediator's:
 (deny file-write* (subpath "/"))
 (allow file-write*
     (subpath "<owner>/.ea-private/native-queue")
-    (subpath "<owner>/.ea-private/native-helper")   ; used tokens, held sends
-    (literal "<owner>/.ea-private/logs/tacitus-native.log")
+    (subpath "<owner>/Library/Application Support/Tacitus/helper")
     (subpath "/dev"))
-(deny file-read* file-write*            ; the mediator's HIDDEN list, and
-    (subpath "<owner>/Library/Mail")    ; Mail's store: scripting only
+(deny file-read* file-write*            ; the mediator's HIDDEN list
+    (subpath "<owner>/Library/Mail")    ; and so Mail's store: scripting only
     ...)
 (deny appleevent-send)
 (allow appleevent-send (appleevent-destination "com.apple.mail"))
 (deny process-exec)
 (allow process-exec (literal "/usr/bin/osascript"))
-(deny job-creation)
+(deny lsopen)                           ; opens no other app
+(deny job-creation)                     ; and leaves no job behind
 (deny user-preference-write)
+(deny mach-lookup                       ; downloads and the keychain
+    (global-name "com.apple.nsurlsessiond")
+    (global-name "com.apple.SecurityServer")
+    ...)
 ```
 
-An attachment to read or to save goes through `native-queue/files/`. The
-helper's own folder, `native-helper/`, holds the used tokens and the
-scheduled sends; the mediator's profile gives the mediator no write
-there. To verify on a Mac: EventKit, Contacts and
-`osascript` all work under this profile, and a profile applied after
-launch keeps the permission prompts attached to the helper.
+`call` in an owner's shell gets the same profile with no folder to write
+in. The profile limits what can leave and what can change. It does not
+hide the owner's other files from the helper: EventKit, Contacts and
+`osascript` read more places than a list could hold. The ways out it
+leaves are an answer in the queue and Mail itself, and the app has no verb
+that tells Mail to send.
+
+To verify on a Mac with an account: EventKit, Contacts and `osascript`
+read under this profile, and a profile applied after launch keeps the
+permission prompts attached to the app. If a read fails there, look first
+at the two hidden folders `Library/Group Containers/` and
+`Library/Containers/`.
 
 **The prompts, and which app they name.** Two, each once: Calendars (full
 access) and Automation of Mail. Contacts is off unless the scope file
 turns it on; without it `resolve-contact` answers from the people the
 ledger knows. macOS gives a permission to the responsible process. For a
-launch agent whose program is the helper, that is `tacitus-native`. A
-tool started from a terminal asks as the terminal, and every script run
-there then shares the permission; over SSH the asker is the SSH server's
-helper. That is why setup's account list, which today asks from Terminal
+launch agent whose program is the app, that is Tacitus. A tool started
+from a terminal asks as the terminal, and every script run there then
+shares the permission; over SSH the asker is the SSH server's helper.
+That is why setup's account list, which today asks from Terminal
 (issue #861, option A), moves to the helper (option B) once the helper is
 installed before the accounts step: no prompt names Terminal on a new
 install.
 
-**Is a small signed helper app needed?** For a developer, no. For the
-person this product is for, yes.
+The agent serves one request at a time, so it waits 15 seconds for a
+person at a prompt. Then it answers `request-access` with `waiting: true`
+and serves the next request; the prompt stays on the screen, and its answer
+counts when it comes. The owner's command asks again for five minutes. To
+verify at a Mac's screen: a prompt left open does not hold the agent.
 
-| | Built on the Mac, signed ad hoc (exists) | A signed, notarized app in the release |
-|---|---|---|
-| Needs on the user's Mac | Apple's Command Line Tools (a download of more than a gigabyte, behind an install dialog) | nothing |
-| After an update that changes the helper | the permission is tied to the binary's hash, so macOS is expected to ask again (to verify) | kept: the permission follows the signing team, not the hash |
-| What the prompt and System Settings show | `tacitus-native`, a bare tool with a generic icon | a name and an icon the person knows |
-| Cost to the project | none | an Apple Developer Program membership, a signing identity to guard, notarization in the release job |
+**The app is built once and shipped.** Issue #990 has the decision: no
+Apple Developer Program membership. The app is a bundle for Apple and
+Intel processors, signed ad hoc, with the name Tacitus and its icon, so a
+Mac needs no compiler and the prompts and System Settings show a name the
+person knows.
 
-Build the slices below with the first. Ship the backend to people who
-are not developers only with the second; that choice is the owner's
-(issue #520).
+- **What decides its bytes** is in `deploy/macos/tacitus-native/app/` and
+  nowhere else. `build-app.sh <out-dir>` makes `Tacitus.app`,
+  `Tacitus.app.zip` and `app.json` (the zip's sha256 and size, the code
+  hash of each processor's half). It installs nothing.
+- **It goes to** `~/Applications/Tacitus.app`, which the owner can write
+  without a password.
+- **An update that leaves it alone keeps the same app**, byte for byte, so
+  its permissions stay. An update that changes it is a new code hash, and
+  macOS is expected to ask again (to verify). The running helper sees once
+  a second whether the app on disk is still the one it started from; when
+  it is another, it stops and the launch agent starts the new one. At
+  start it compares the code hash the kernel runs with the one on disk, so
+  a swap during the start stops it too.
+- **Not built yet:** the release job that builds it when that folder
+  changes, and the step of the installer and the updater that fetches it
+  and checks it against the signed release (issue #990).
+- **If the test at a Mac's screen fails** (a Gatekeeper warning, a prompt
+  with another name, a permission lost over an update that left the app
+  alone), Apple signing is looked at again.
 
 ### The gaps, and what the app says
 
@@ -949,15 +1008,15 @@ Mac" is what only a person at a Mac with real accounts can prove.
 |---|---|---|---|
 | 0 | The probe (built; [dev/mac-accounts-probe.md](dev/mac-accounts-probe.md)) | masking and the report against a made-up Mac; the hand-over to Terminal with stand-ins; on the test Mac: the empty case, the SSH case, the start time | a contributor's report with an Exchange account: account type, mailbox names, bulk-read times, Message-ID form, threading headers, the prompt texts |
 | 1 | RFC ids on rows, the resolver, `thread_keys.py check` and `shadow` | lodge fills the columns on Graph and Gmail fixtures; the grep test that no join reads them; a duplicate Message-ID resolves to `ambiguous`, and a stranger's message that names a row's root is no evidence on the fallback join | the owner runs `check` and `shadow` on the Outlook mailbox (read-only; counts) |
-| 2 | The helper as a product part: its own sandbox, the token check for gated verbs, deadlines | CI's macOS job compiles it, runs `version` and `status`, and checks the profile refuses a write outside the queue and its own folder, and any network; a gated request with no token, with a used token, through a symbolic link or from a file with a second name is refused | the prompts name `tacitus-native`; a rebuild asks again or not (First tests, items 1 to 4) |
+| 2 | The helper as a product part: an app that only reads, its own sandbox, the queue checks (built); the release job, the install and the update of it (issue #990) | CI's macOS job builds it, runs `version` and `status`, and checks that the profile refuses a write outside the queue and its own folder, any network, any program but `osascript`; that it does not start unconfined; that a verb that changes something, a link and a file with a second name are refused | no Gatekeeper warning; the prompts name Tacitus; a changed app asks again and the same app does not (First tests, items 1 to 4) |
 | 3 | Calendar read through the seam: `macos` in `accounts.WIRED` for calendars | `CALENDAR_CONTRACT` against the fake; the solver skips non-blocking calendars; doctor rows | Exchange, Google and iCloud calendars, recurring and all-day events (items 5 and 6). The first thing a Mac user sees work. |
 | 4 | Mail read: the mail contract and the readers' reads, with the time budgets | `tests/test_accounts.py` (it prints what the native client lacks) passes for `macos`; the budgets with a slow fake | a large inbox: every read inside its budget, Mail still usable meanwhile (items 8 to 12) |
 | 5 | Setup: the scope file from the picks (issue #862), the account list through the helper (issue #861, option B), the helper installed before the accounts step | setup against the fake helper; the install check on the test Mac to the accounts step | a new Mac, from install to a first briefing, with a throwaway account |
 | 6 | Closure on this backend: sent and archive joins on the thread root, the meeting answer from the event's status, `ledger_sync`'s states | the closure corpus replayed through the fake native client; a duplicate Message-ID and a forged References chain close nothing | a week in shadow on a contributor's Mac, verdicts compared by hand |
 | 7 | Drafts: new, reply, edit, delete, the pre-send check | the draft registry and the fingerprints against the fake; a healed reply target is never a message from someone who was not on the thread | Mail's real behaviour: Drafts mailbox, signature, threading, the server's copy (items 13, 14, 16) |
-| 8 | Send behind the button, the look in Sent, scheduled send | the token check end to end; a replayed request sends nothing; a draft changed after the click is refused; a scheduled send whose queue entry or draft changed sends nothing; a send that never reaches Sent | a real send from each account kind, threading at the recipient (item 15) |
+| 8 | Send behind the button, with the helper's own check of the approval (issue #992), the look in Sent, scheduled send | the token check end to end; a replayed request sends nothing; a draft changed after the click is refused; a scheduled send whose queue entry or draft changed sends nothing; a send that never reaches Sent | a real send from each account kind, threading at the recipient (item 15) |
 | 9 | Inbox state: archive, mark read, snooze, local labels | the moves recorded for `ledger_sync`; the wake list | Archive per account kind, Gmail's All Mail (item 17) |
-| 10 | Events: create without guests, move, delete, holds | the gate and the hold carve-out against the fake | each calendar kind; whether attendees are told of a move (items 7 and 21) |
+| 10 | Events: create without guests, move, delete, holds, with the helper's own check of the approval (issue #992) | the gate and the hold carve-out against the fake | each calendar kind; whether attendees are told of a move (items 7 and 21) |
 | 11 | The switch: the check, the card, `backend_switch.py` with dry run and undo | a fixture ledger re-keyed against a fake Graph, and back | one real switch. It needs an account that is in Mail and has a Graph sign-in: a throwaway Microsoft 365 test tenant, since nothing of the owner's goes on a test Mac |
 
 **What no test reaches without a real account:** the texts of the prompts
@@ -1003,14 +1062,22 @@ nobody logged in; `sdef` needs Xcode.
 The steps are listed in order. Each later step assumes the earlier ones
 are complete.
 
-1. `build.sh` compiles with the Command Line Tools on macOS 14 and 15;
-   `otool -s __TEXT __info_plist` shows the plist.
-2. `tacitus-native version`; `echo '{...status...}' | tacitus-native call`
-   from Terminal (expect Terminal-attributed answers).
-3. The agent loads in `gui/<uid>`; `request-access` shows three prompts
-   naming tacitus-native; Privacy & Security lists it under Calendars,
-   Contacts and Automation > Mail.
-4. A rebuild of unchanged source: are the grants kept? A changed build?
+1. `build-app.sh <out-dir>` builds with the Command Line Tools on macOS 14
+   and 15 (macOS 26 does). Copy the app to `~/Applications`, make
+   `~/.ea-private/native-queue` and
+   `~/Library/Application Support/Tacitus/helper` (both `mkdir -p`, then
+   `chmod 700`), fill the two marks of `org.ea-system.tacitus-native.plist.in`,
+   put it in `~/Library/LaunchAgents/` and load it with
+   `launchctl bootstrap gui/$(id -u) <plist>`. A copy that came as a
+   download (`Tacitus.app.zip`, fetched with `curl`) starts with no
+   Gatekeeper warning.
+2. `~/Applications/Tacitus.app/Contents/MacOS/Tacitus version`; `echo
+   '{...status...}' | .../Tacitus call` from Terminal (expect
+   Terminal-attributed answers).
+3. `request-access` through the agent shows three prompts that name
+   Tacitus, with its icon; Privacy & Security lists it under Calendars,
+   Contacts and Automation > Mail; Login Items & Extensions names it too.
+4. The same app put there again: are the grants kept? A changed app?
 5. `list-calendars` shows the Exchange, Google and iCloud calendars, and
    the ids survive a restart.
 6. `list-events` for a week: recurring occurrences, all-day end dates,
@@ -1054,10 +1121,14 @@ are complete.
 | `preprocessor/accounts.py` | the seam the readers take their mail and calendar client from, the contract a backend meets, the doctor's backend rows |
 | `preprocessor/thread_keys.py` | the mail ids beside a ledger row (the `thread_keys` table): `fill`, `backfill`, `compare`, `status`, and the rule in `usable` |
 | `scripts/ea-doctor.py` | `check_native_accounts`; `check_backends` fails a backend the seam has not wired |
-| `deploy/macos/tacitus-native/main.swift` | the helper: EventKit, Contacts, the permission checks, `call` and `serve` |
-| `deploy/macos/tacitus-native/mail.js` | the Mail verbs, JXA |
-| `deploy/macos/tacitus-native/Info.plist` | the usage descriptions linked into the binary |
-| `deploy/macos/tacitus-native/build.sh` | `swiftc`, the plist section, ad hoc signing, `--install` |
+| `deploy/macos/tacitus-native/app/main.swift` | the helper: the reads of EventKit and Contacts, the permission checks, the refused verbs, `call`, `serve` and `version` |
+| `deploy/macos/tacitus-native/app/Sandbox.swift` | the start checks of the folders, the profile, the proof that it holds |
+| `deploy/macos/tacitus-native/app/Queue.swift` | what the helper takes from the queue, `running.json`, the stop after an update |
+| `deploy/macos/tacitus-native/app/Prompt.swift` | how long a request waits for a person at a permission prompt |
+| `deploy/macos/tacitus-native/app/mail.js` | the Mail reads, JXA, built into the program |
+| `deploy/macos/tacitus-native/app/Info.plist`, `entitlements.plist`, `Tacitus.icns` | the bundle: name, icon, why it asks, what it may ask for |
+| `deploy/macos/tacitus-native/app/build-app.sh` | the app for both processors, signed ad hoc, and `app.json`; installs nothing |
+| `tests/test_native_helper_app.py`, `tests/test_native_helper_live.py`, `tests/native_helper_probe.swift` | the app's files on any OS; the app built and run on a Mac; the probe that tries each way out of the profile |
 | `deploy/macos/tacitus-native/org.ea-system.tacitus-native.plist.in` | the owner's launch agent |
 | `deploy/macos/tacitus-native/native-accounts.example.json` | the scope file to copy |
 | `scripts/dev/mac_accounts_probe`, `mac_accounts_probe.py`, `mac_accounts_probe_jxa/` | the read-only probe of a Mac's own accounts |

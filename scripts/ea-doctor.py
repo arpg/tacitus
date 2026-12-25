@@ -3038,6 +3038,28 @@ def _check_resident_system_python(home: Path, req: Path) -> None:
     warn("ea-bot: packages", f"{where}, which lacks {', '.join(lacks)}", fix)
 
 
+def _broken_environment(venv: Path) -> str:
+    """Why the environment at `venv` counts as none for the lanes
+    (claude_cli.resident_venv_missing), from its folders alone, or ""."""
+    try:
+        os.stat(venv)
+    except FileNotFoundError:
+        return "it is a link to a folder that is not there"
+    except OSError:
+        return "your account cannot read that folder"
+    if not os.access(venv, os.R_OK | os.X_OK):
+        return "your account cannot read that folder"
+    try:
+        os.stat(venv / "bin" / "python3")
+    except PermissionError:
+        return "your account cannot reach its bin/python3"
+    except OSError:
+        return "its bin/python3 is gone, or links to a Python that is not there"
+    if not any(venv.glob("lib/python*/site-packages")):
+        return "it has no site-packages folder that can be read"
+    return ""
+
+
 def check_resident_packages(ea_dir: Path | None = None) -> None:
     """ea-bot's own venv against requirements.txt (the assistant's lanes run
     on it when it holds every line). Reads the names of the venv's
@@ -3045,8 +3067,9 @@ def check_resident_packages(ea_dir: Path | None = None) -> None:
     interpreter or pip. WARN names the missing packages and the fix that
     can work for the layout found (claude_cli.resident_fix). With no venv
     the row is about the system python3 its tool calls then run
-    (_check_resident_system_python). No row when there is no account, or
-    when a venv is there that is broken or that the owner cannot read.
+    (_check_resident_system_python). A venv that is there and does not work
+    is a WARN with what is wrong (_broken_environment). No row when there
+    is no account, or when the folder the venv is in cannot be entered.
 
     A package the installed release holds for that venv in its own folder
     (`.packages.resident`, from the release's pinned list) counts as held
@@ -3082,6 +3105,11 @@ def check_resident_packages(ea_dir: Path | None = None) -> None:
             _check_resident_system_python(lanes.parent, req)
         except OSError:
             pass
+        else:
+            if why := _broken_environment(venv):
+                warn("ea-bot: packages", f"its Python environment {venv} does not work, so its processes run the "
+                     f"system python3, which can lack packages: {why}",
+                     'docs/SETUP.md, "Python packages in three places": step 2 builds it again')
         return
     held = rpk.supplied(REPO, venv)
     rec = rpk.record(REPO)

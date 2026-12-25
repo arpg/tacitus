@@ -1,17 +1,22 @@
-// tacitus-native: the macOS helper of Tacitus's native-accounts backend
+// Tacitus.app: the macOS helper of Tacitus's native-accounts backend
 // (docs/macos-native-accounts.md). EventKit and Contacts run in this
-// process; Mail.app is driven by mail.js under /usr/bin/osascript. JSON in,
-// JSON out (the protocol in preprocessor/native_accounts.py).
+// process; Mail.app is driven by mail.js, built into this program, under
+// /usr/bin/osascript. JSON in, JSON out (the protocol in
+// preprocessor/native_accounts.py).
 //
-//   tacitus-native call               one request on stdin, one answer on stdout
-//   tacitus-native serve --queue DIR  answer req-<id>.json files in DIR (0700)
-//   tacitus-native version
+//   Tacitus call               one request on stdin, one answer on stdout
+//   Tacitus serve --queue DIR  answer req-<id>.json files in DIR (0700)
+//   Tacitus version
+//
+// This version only reads. A verb that changes something is refused before
+// its arguments are looked at, and there is no code here that writes to a
+// calendar or to Mail.
 //
 // The launch agent runs `serve` in the owner's login session, so the
 // permission prompts and grants (Calendars, Contacts, Automation of Mail)
-// belong to this binary. Build: build.sh beside this file (swiftc, no Xcode
-// project). Status: written on Linux against Apple's documentation, not yet
-// compiled or run on a Mac.
+// belong to this app. Sandbox.swift confines the process before it serves
+// anything; Queue.swift reads the requests; Prompt.swift waits for a person;
+// build-app.sh builds the app.
 
 import Contacts
 import CoreServices
@@ -19,19 +24,13 @@ import EventKit
 import Foundation
 
 let protocolVersion = 1
-let helperVersion = "0.1.0"
-let maxRequestBytes = 4 * 1024 * 1024
+let helperVersion = "0.2.0"
 
 typealias JSONObject = [String: Any]
 
 struct HelperError: Error {
     let code: String
     let message: String
-}
-
-final class Box<T>: @unchecked Sendable {
-    var value: T
-    init(_ value: T) { self.value = value }
 }
 
 // MARK: - Dates
@@ -71,7 +70,10 @@ func string(_ args: JSONObject, _ key: String) -> String? {
 
 // MARK: - Permissions
 
-let store = EKEventStore()
+// Made at first use, so after the profile is on.
+enum Shared {
+    static let store = EKEventStore()
+}
 
 func calendarStatus() -> String {
     switch EKEventStore.authorizationStatus(for: .event) {
@@ -110,28 +112,6 @@ func mailStatus(ask: Bool) -> String {
     }
 }
 
-func requestCalendarAccess() -> Bool {
-    let done = DispatchSemaphore(value: 0)
-    let granted = Box(false)
-    store.requestFullAccessToEvents { ok, _ in
-        granted.value = ok
-        done.signal()
-    }
-    done.wait()
-    return granted.value
-}
-
-func requestContactsAccess() -> Bool {
-    let done = DispatchSemaphore(value: 0)
-    let granted = Box(false)
-    CNContactStore().requestAccess(for: .contacts) { ok, _ in
-        granted.value = ok
-        done.signal()
-    }
-    done.wait()
-    return granted.value
-}
-
 func requireCalendar() throws {
     let state = calendarStatus()
     if state == "authorized" { return }
@@ -161,17 +141,6 @@ func availabilityName(_ value: EKEventAvailability) -> String {
     case .tentative: return "tentative"
     case .unavailable: return "unavailable"
     default: return "not-supported"
-    }
-}
-
-func availabilityValue(_ name: String, for calendar: EKCalendar) -> EKEventAvailability? {
-    let mask = calendar.supportedEventAvailabilities
-    switch name {
-    case "busy": return mask.contains(.busy) ? .busy : nil
-    case "free": return mask.contains(.free) ? .free : nil
-    case "tentative": return mask.contains(.tentative) ? .tentative : nil
-    case "unavailable": return mask.contains(.unavailable) ? .unavailable : nil
-    default: return nil
     }
 }
 
@@ -265,7 +234,7 @@ func eventJSON(_ e: EKEvent) -> JSONObject {
 
 func listCalendars() throws -> JSONObject {
     try requireCalendar()
-    let calendars = store.calendars(for: .event).map { c -> JSONObject in
+    let calendars = Shared.store.calendars(for: .event).map { c -> JSONObject in
         [
             "id": c.calendarIdentifier,
             "title": c.title,
@@ -281,7 +250,7 @@ func namedCalendars(_ args: JSONObject) throws -> [EKCalendar] {
     guard let ids = args["calendars"] as? [String], !ids.isEmpty else {
         throw HelperError(code: "bad-request", message: "list-events names its calendars")
     }
-    let found = ids.compactMap { store.calendar(withIdentifier: $0) }
+    let found = ids.compactMap { Shared.store.calendar(withIdentifier: $0) }
     if found.isEmpty {
         throw HelperError(code: "not-found", message: "none of the calendars named exists")
     }
@@ -293,8 +262,8 @@ func listEvents(_ args: JSONObject) throws -> JSONObject {
     let calendars = try namedCalendars(args)
     let start = try parseDate(args["start"], "start")
     let end = try parseDate(args["end"], "end")
-    let predicate = store.predicateForEvents(withStart: start, end: end, calendars: calendars)
-    let events = store.events(matching: predicate)
+    let predicate = Shared.store.predicateForEvents(withStart: start, end: end, calendars: calendars)
+    let events = Shared.store.events(matching: predicate)
         .sorted { ($0.startDate ?? .distantPast) < ($1.startDate ?? .distantPast) }
     return ["events": events.map(eventJSON)]
 }
@@ -305,79 +274,22 @@ func findEvent(_ args: JSONObject) throws -> EKEvent {
     guard let id = string(args, "id"), !id.isEmpty else {
         throw HelperError(code: "bad-request", message: "an event id is missing")
     }
-    guard let first = store.event(withIdentifier: id) else {
+    guard let first = Shared.store.event(withIdentifier: id) else {
         throw HelperError(code: "not-found", message: "no event has that id")
     }
     guard let occurrenceText = string(args, "occurrence"), !occurrenceText.isEmpty else {
         return first
     }
     let occurrence = try parseDate(occurrenceText, "occurrence")
-    let predicate = store.predicateForEvents(withStart: occurrence.addingTimeInterval(-86400),
+    let predicate = Shared.store.predicateForEvents(withStart: occurrence.addingTimeInterval(-86400),
                                              end: occurrence.addingTimeInterval(86400),
                                              calendars: [first.calendar])
-    for e in store.events(matching: predicate) where e.eventIdentifier == id {
+    for e in Shared.store.events(matching: predicate) where e.eventIdentifier == id {
         if let o = e.occurrenceDate, abs(o.timeIntervalSince(occurrence)) < 1 {
             return e
         }
     }
     throw HelperError(code: "not-found", message: "no occurrence of that event at that time")
-}
-
-func span(_ args: JSONObject) -> EKSpan {
-    return string(args, "span") == "future" ? .futureEvents : .thisEvent
-}
-
-func writableCalendar(_ id: String?) throws -> EKCalendar {
-    guard let id = id, let calendar = store.calendar(withIdentifier: id) else {
-        throw HelperError(code: "not-found", message: "no calendar has that id")
-    }
-    guard calendar.allowsContentModifications else {
-        throw HelperError(code: "permission-denied", message: "the calendar does not allow changes")
-    }
-    return calendar
-}
-
-func apply(_ args: JSONObject, to event: EKEvent) throws {
-    if let title = string(args, "title") { event.title = title }
-    if args["start"] != nil { event.startDate = try parseDate(args["start"], "start") }
-    if args["end"] != nil { event.endDate = try parseDate(args["end"], "end") }
-    if let allDay = args["all_day"] as? Bool { event.isAllDay = allDay }
-    if let location = string(args, "location") { event.location = location }
-    if let notes = string(args, "notes") { event.notes = notes }
-    if let name = string(args, "availability"), let calendar = event.calendar,
-       let value = availabilityValue(name, for: calendar) {
-        event.availability = value
-    }
-}
-
-func createEvent(_ args: JSONObject) throws -> JSONObject {
-    try requireCalendar()
-    if let attendees = args["attendees"] as? [Any], !attendees.isEmpty {
-        throw HelperError(code: "unsupported", message: "EventKit cannot add attendees")
-    }
-    let calendar = try writableCalendar(string(args, "calendar_id"))
-    let event = EKEvent(eventStore: store)
-    event.calendar = calendar
-    try apply(args, to: event)
-    try store.save(event, span: .thisEvent, commit: true)
-    return ["event": eventJSON(event)]
-}
-
-func updateEvent(_ args: JSONObject) throws -> JSONObject {
-    try requireCalendar()
-    let event = try findEvent(args)
-    _ = try writableCalendar(event.calendar?.calendarIdentifier)
-    try apply(args, to: event)
-    try store.save(event, span: span(args), commit: true)
-    return ["event": eventJSON(event)]
-}
-
-func deleteEvent(_ args: JSONObject) throws -> JSONObject {
-    try requireCalendar()
-    let event = try findEvent(args)
-    _ = try writableCalendar(event.calendar?.calendarIdentifier)
-    try store.remove(event, span: span(args), commit: true)
-    return ["deleted": true]
 }
 
 // MARK: - Contacts
@@ -416,34 +328,13 @@ func findContacts(_ args: JSONObject) throws -> JSONObject {
 
 // MARK: - Mail, through mail.js
 
-let mailVerbs: Set<String> = [
-    "mail-status", "list-mailboxes", "list-messages", "search-messages", "get-message",
-    "find-thread", "save-draft", "delete-draft", "send-message", "move-message", "set-flags",
-]
-
-// mail.js beside this binary, and only when no other user can change it or
-// the directory it is in: the helper runs it with the owner's Automation
-// grant.
-func mailScript() throws -> URL {
-    let exe = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
-        .resolvingSymlinksInPath()
-    let script = exe.deletingLastPathComponent().appendingPathComponent("mail.js")
-    for path in [script.path, script.deletingLastPathComponent().path] {
-        let attrs = try FileManager.default.attributesOfItem(atPath: path)
-        let owner = (attrs[.ownerAccountID] as? NSNumber)?.uint32Value ?? UInt32.max
-        let mode = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0o777
-        if (owner != 0 && owner != getuid()) || mode & 0o022 != 0 {
-            throw HelperError(code: "internal", message: "\(path) is writable by another user")
-        }
-    }
-    return script
-}
-
+// The script is `mailScriptSource`, which build-app.sh generates from
+// mail.js, so nothing is loaded from beside the program. It goes to osascript
+// as an argument and the request goes on stdin, as data.
 func runMail(verb: String, args: JSONObject) throws -> JSONObject {
-    let script = try mailScript()
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-    process.arguments = ["-l", "JavaScript", script.path]
+    process.arguments = ["-l", "JavaScript", "-e", mailScriptSource]
     let input = Pipe(), output = Pipe(), errors = Pipe()
     process.standardInput = input
     process.standardOutput = output
@@ -452,8 +343,8 @@ func runMail(verb: String, args: JSONObject) throws -> JSONObject {
     let request = try JSONSerialization.data(withJSONObject: ["verb": verb, "args": args])
     try? input.fileHandleForWriting.write(contentsOf: request)
     try? input.fileHandleForWriting.close()
-    // A send or a search of a large mailbox takes longer than a read.
-    let seconds: Double = ["send-message", "search-messages", "find-thread"].contains(verb) ? 170 : 90
+    // A search of a large mailbox takes longer than a read.
+    let seconds: Double = ["search-messages", "find-thread"].contains(verb) ? 170 : 90
     let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
     DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: timer)
     let data = output.fileHandleForReading.readDataToEndOfFile()
@@ -488,29 +379,68 @@ func status() -> JSONObject {
     ]
 }
 
+let prompts = Prompts()
+
+/// The prompts for what is not decided yet, one after the other. `waiting`
+/// in the answer: one is still on the screen, so ask again.
 func requestAccess(_ args: JSONObject) -> JSONObject {
+    let until = DispatchTime.now() + prompts.wait
+    var waiting = false
     if args["calendar"] as? Bool == true && calendarStatus() == "not-determined" {
-        _ = requestCalendarAccess()
+        waiting = !prompts.answered("calendar", until: until) { done in
+            Shared.store.requestFullAccessToEvents { _, _ in done() }
+        }
     }
-    if args["contacts"] as? Bool == true && contactsStatus() == "not-determined" {
-        _ = requestContactsAccess()
+    if !waiting && args["contacts"] as? Bool == true && contactsStatus() == "not-determined" {
+        waiting = !prompts.answered("contacts", until: until) { done in
+            CNContactStore().requestAccess(for: .contacts) { _, _ in done() }
+        }
     }
-    if args["mail"] as? Bool == true {
-        _ = mailStatus(ask: true)
+    if !waiting && args["mail"] as? Bool == true {
+        // This call itself waits for the person, so it has its own thread.
+        waiting = !prompts.answered("mail", until: until) { done in
+            Thread.detachNewThread {
+                _ = mailStatus(ask: true)
+                done()
+            }
+        }
     }
-    return status()
+    var answer = status()
+    answer["waiting"] = waiting
+    return answer
 }
 
 // MARK: - Dispatch
 
+// What this version serves: the `read` and `setup` classes of HELPER_VERBS
+// in preprocessor/native_accounts.py.
+let appVerbs: Set<String> = [
+    "status", "request-access", "list-calendars", "list-events", "get-event", "find-contacts",
+]
+let mailVerbs: Set<String> = [
+    "mail-status", "list-mailboxes", "list-messages", "search-messages", "get-message", "find-thread",
+]
+
+// The protocol's other verbs. Each changes a mailbox or a calendar, or sends.
+let refusedVerbs: Set<String> = [
+    "save-draft", "delete-draft", "move-message", "set-flags", "send-message",
+    "create-event", "update-event", "delete-event",
+]
+
 func handle(_ request: JSONObject) -> JSONObject {
     var response: JSONObject = ["v": protocolVersion, "id": request["id"] as? String ?? ""]
     do {
-        guard request["v"] as? Int == protocolVersion else {
-            throw HelperError(code: "protocol", message: "protocol version mismatch")
-        }
         guard let verb = request["verb"] as? String else {
             throw HelperError(code: "bad-request", message: "the request names no verb")
+        }
+        guard !refusedVerbs.contains(verb) else {
+            throw HelperError(code: "permission-denied", message: "this version of the helper only reads")
+        }
+        guard appVerbs.contains(verb) || mailVerbs.contains(verb) else {
+            throw HelperError(code: "unknown-verb", message: "unknown verb \(verb.prefix(40))")
+        }
+        guard request["v"] as? Int == protocolVersion else {
+            throw HelperError(code: "protocol", message: "protocol version mismatch")
         }
         let args = request["args"] as? JSONObject ?? [:]
         let result: JSONObject
@@ -522,15 +452,8 @@ func handle(_ request: JSONObject) -> JSONObject {
         case "get-event":
             try requireCalendar()
             result = ["event": eventJSON(try findEvent(args))]
-        case "create-event": result = try createEvent(args)
-        case "update-event": result = try updateEvent(args)
-        case "delete-event": result = try deleteEvent(args)
         case "find-contacts": result = try findContacts(args)
-        default:
-            guard mailVerbs.contains(verb) else {
-                throw HelperError(code: "unknown-verb", message: "unknown verb \(verb)")
-            }
-            result = try runMail(verb: verb, args: args)
+        default: result = try runMail(verb: verb, args: args)
         }
         response["ok"] = true
         response["result"] = result
@@ -544,82 +467,62 @@ func handle(_ request: JSONObject) -> JSONObject {
     return response
 }
 
-func answer(_ data: Data) -> Data {
-    var response: JSONObject
-    if data.count > maxRequestBytes {
-        response = ["v": protocolVersion, "id": "", "ok": false,
-                    "error": ["code": "bad-request", "message": "the request is too large"]]
-    } else if let request = (try? JSONSerialization.jsonObject(with: data)) as? JSONObject {
-        response = handle(request)
-    } else {
-        response = ["v": protocolVersion, "id": "", "ok": false,
-                    "error": ["code": "bad-request", "message": "the request is not a JSON object"]]
-    }
+func encoded(_ response: JSONObject) -> Data {
     return (try? JSONSerialization.data(withJSONObject: response, options: [.sortedKeys]))
         ?? Data("{\"ok\":false}".utf8)
 }
 
-// MARK: - Serving the queue
-
-// The queue is the owner-private directory the Python side writes: a real
-// directory of this user that no one else may read, write or enter.
-func queueIsSafe(_ path: String) -> Bool {
-    var info = stat()
-    guard lstat(path, &info) == 0 else { return false }
-    return (info.st_mode & S_IFMT) == S_IFDIR && info.st_uid == getuid() && (info.st_mode & 0o077) == 0
+func refusal(id: String, code: String, message: String) -> Data {
+    return encoded(["v": protocolVersion, "id": id, "ok": false,
+                    "error": ["code": code, "message": message]])
 }
 
-func serve(queue: String) -> Int32 {
-    umask(0o077)
-    guard queueIsSafe(queue) else {
-        FileHandle.standardError.write(Data("tacitus-native: \(queue) must be this user's directory, mode 0700\n".utf8))
-        return 78
+func answer(_ data: Data) -> Data {
+    if data.count > maxRequestBytes {
+        return refusal(id: "", code: "bad-request", message: "the request is too large")
     }
-    let fm = FileManager.default
-    let idPattern = try! NSRegularExpression(pattern: "^req-([0-9a-f]{32})\\.json$")
-    while true {
-        autoreleasepool {
-            let names = ((try? fm.contentsOfDirectory(atPath: queue)) ?? []).sorted()
-            for name in names {
-                let range = NSRange(name.startIndex..., in: name)
-                guard let match = idPattern.firstMatch(in: name, range: range),
-                      let idRange = Range(match.range(at: 1), in: name) else { continue }
-                let id = String(name[idRange])
-                let work = "\(queue)/.\(id).work"
-                // Claim the request: a rename is atomic, so one server takes it.
-                guard rename("\(queue)/\(name)", work) == 0 else { continue }
-                let data = fm.contents(atPath: work) ?? Data()
-                unlink(work)
-                let reply = answer(data)
-                let target = URL(fileURLWithPath: "\(queue)/resp-\(id).json")
-                try? reply.write(to: target, options: .atomic)
-            }
-        }
-        // The run loop delivers EventKit's change notifications between polls.
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+    guard let request = (try? JSONSerialization.jsonObject(with: data)) as? JSONObject else {
+        return refusal(id: "", code: "bad-request", message: "the request is not a JSON object")
     }
+    return encoded(handle(request))
 }
 
 // MARK: - Main
 
+/// Runs a start that must confine itself first; a failure is one line and
+/// exit 78, and nothing is served.
+func start(_ body: () throws -> Int32) -> Never {
+    do {
+        exit(try body())
+    } catch {
+        say("not started: \((error as? StartError)?.message ?? String(describing: error))")
+        exit(78)
+    }
+}
+
+func usage() -> Never {
+    FileHandle.standardError.write(Data("usage: Tacitus call | serve --queue DIR | version\n".utf8))
+    exit(64)
+}
+
 // A child that exits before reading its input must not end this process.
 signal(SIGPIPE, SIG_IGN)
+umask(0o077)
 let arguments = CommandLine.arguments
 switch arguments.count > 1 ? arguments[1] : "" {
 case "call":
-    let data = FileHandle.standardInput.readDataToEndOfFile()
-    FileHandle.standardOutput.write(answer(data))
-    exit(0)
-case "serve":
-    guard arguments.count == 4, arguments[2] == "--queue" else {
-        FileHandle.standardError.write(Data("usage: tacitus-native serve --queue DIR\n".utf8))
-        exit(64)
+    start {
+        try confine(home: ownerHome(), writable: [])
+        let data = try FileHandle.standardInput.read(upToCount: maxRequestBytes + 1) ?? Data()
+        FileHandle.standardOutput.write(answer(data))
+        return 0
     }
-    exit(serve(queue: arguments[3]))
+case "serve":
+    guard arguments.count == 4, arguments[2] == "--queue" else { usage() }
+    start { try serve(queue: arguments[3]) }
 case "version":
     print("{\"version\": \"\(helperVersion)\", \"protocol\": \(protocolVersion)}")
     exit(0)
 default:
-    FileHandle.standardError.write(Data("usage: tacitus-native call | serve --queue DIR | version\n".utf8))
-    exit(64)
+    usage()
 }

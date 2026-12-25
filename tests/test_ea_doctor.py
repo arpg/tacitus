@@ -715,20 +715,37 @@ def test_with_no_environment_and_no_answer_there_is_no_row(system_python):
 
 
 def test_an_environment_that_is_broken_or_unreadable_is_not_called_absent(system_python):
+    """The row says what is wrong with it, and nothing in it is run."""
     mod, home, calls, ask = system_python
     venv = home / "ea-system" / ".venv"
+
+    def row_says(why):
+        [r] = ask(HELD)
+        assert (r["name"], r["status"]) == ("ea-bot: packages", "WARN")
+        assert why in r["detail"] and str(venv) in r["detail"]
+        assert "it has no Python environment of its own" not in r["detail"]
+        assert '"Python packages in three places": step 2' in r["fix"] and "sudo" not in r["fix"]
+    venv.parent.mkdir(parents=True, exist_ok=True)
+    venv.symlink_to(home / "gone")
+    row_says("it is a link to a folder that is not there")
+    venv.unlink()
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python3").symlink_to(sys.executable)
+    row_says("no site-packages folder")
     (venv / "lib" / "python3.12" / "site-packages").mkdir(parents=True)
-    (venv / "bin").mkdir()
+    (venv / "bin" / "python3").unlink()
     (venv / "bin" / "python3").symlink_to(home / "gone")
-    assert ask(HELD) == []
+    row_says("links to a Python that is not there")
     (venv / "bin" / "python3").unlink()
     (venv / "bin" / "python3").symlink_to(sys.executable)
-    venv.chmod(0)
-    try:
-        if not os.access(venv, os.R_OK):    # root reads it all the same
-            assert ask(HELD) == []
-    finally:
-        venv.chmod(0o755)
+    for shut, why in ((venv / "bin", "cannot reach its bin/python3"),
+                      (venv, "your account cannot read that folder")):
+        shut.chmod(0)
+        try:
+            if not os.access(shut, os.R_OK):    # root reads it all the same
+                row_says(why)
+        finally:
+            shut.chmod(0o755)
     assert calls == []
 
 
