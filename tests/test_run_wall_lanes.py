@@ -90,6 +90,21 @@ def test_each_file_gets_its_own_temp_dir_kept_only_on_failure(tmp_path, monkeypa
     assert Path(seen["test_bad.py"]).is_dir() and not Path(seen["test_good.py"]).exists()
 
 
+def test_a_passing_files_temp_dir_goes_with_a_folder_it_left_read_only(tmp_path, monkeypatch):
+    seen = []
+
+    def fake(path, env):
+        sealed = Path(env["TMPDIR"], "sealed")
+        sealed.mkdir()
+        (sealed / "rows").write_text("x")
+        sealed.chmod(0o500)
+        seen.append(Path(env["TMPDIR"]))
+        return True, "", ""
+    monkeypatch.setattr(W, "_check_file", fake)
+    W.check_file(tmp_path / "test_good.py", {"PATH": "/usr/bin"})
+    assert seen and not seen[0].exists()
+
+
 def test_a_serial_file_runs_after_the_parallel_ones(tmp_path, monkeypatch, capsys):
     tests = tmp_path / "tests"
     tests.mkdir()

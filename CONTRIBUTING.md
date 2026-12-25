@@ -243,7 +243,8 @@ run-plugin.sh and the ones listed in `tests/test_tool_guard.py`) runs from a
 test only with `host_tools.no_resident_path()`, whose sudo runs nothing. The
 wall refuses any other run of it. The wall and conftest mark each sandbox
 they make in use (`tests/_tmp_retention.py`). The sweep of old sandboxes
-never removes one whose maker still runs.
+never removes one whose maker still runs. A folder a test left read-only
+goes with its sandbox.
 
 ### Browser tests
 
