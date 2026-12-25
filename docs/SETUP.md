@@ -1420,10 +1420,17 @@ PATH=/home/<you>/ea-system/.venv/bin:/usr/local/bin:/usr/bin:/bin
 On a Mac, setup.sh writes such a line itself, as the first line in its block. Cron's own PATH on
 a Mac is `/usr/bin:/bin`, and the `python3` there is Apple's 3.9. So setup.sh names the python3
 that `install.sh` recorded:
-`PATH=/Users/<you>/.local/share/ea-system/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`.
+`PATH=/Users/<you>/.local/share/ea-system/bin:/opt/homebrew/opt/python@3.12/libexec/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`.
+The second folder is the one that the service files name
+(`docs/macos-services.md`, "Python environments"). The assistant's own tool calls in a scheduled
+run take their `python3` from it, because the first folder is in your home, which the assistant
+cannot enter. The line has no second folder when the service files name none.
+
 Cron applies a PATH assignment only to the lines below it. Your own lines above the block keep
 their own PATH. The doctor's `crontab: python3 for the jobs` check reports which python3 the
-block's jobs use. The root step rewrites the block when that line is missing.
+block's jobs use, and warns when the block lacks the second folder. The root step
+(`sudo bash deploy/apply-host.sh`) rewrites the block when the line or that folder is missing. An
+hourly update does not change the crontab.
 
 ### The deferred-send signing key
 

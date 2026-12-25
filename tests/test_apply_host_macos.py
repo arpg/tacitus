@@ -120,6 +120,44 @@ def test_a_service_path_without_the_filled_python_makes_the_services_a_step_agai
     assert step() == ["to do"]
     plist.write_text(written + "<string>/x/.venv/bin:/made/up/bin:/usr/local/bin:/bin</string>\n")
     assert step() == ["done"]
+    # the folder can be the first standard one, which an old file names too
+    helper.write_text("print('/usr/local/bin')\n")
+    plist.write_text(written + "<string>/x/.venv/bin:/usr/local/bin:/opt/homebrew/bin:/bin</string>\n")
+    assert step() == ["to do"]
+    plist.write_text(written + "<string>/x/.venv/bin:/usr/local/bin:/usr/local/bin:/opt/homebrew/bin:/bin</string>\n")
+    assert step() == ["done"]
+
+
+def test_a_mac_crontab_without_the_filled_python_is_a_step_again(tmp_path):
+    """The block names the folder of the service files first or second: the
+    first can be in the owner's home, closed to the assistant."""
+    script, env, log, state, owner = _installed_mac(tmp_path)
+    helper = tmp_path / "code" / "preprocessor" / "resident_python.py"
+    plist = tmp_path / "LaunchDaemons" / "org.ea-system.ea-mail-mediator.plist"
+    written = plist.read_text()
+    # what the service file names, and what the live question answers
+    helper.write_text("import sys\nprint('/made/up/bin')\n")
+    new = written + "<string>/x/.venv/bin:/made/up/bin:/usr/local/bin:/bin</string>\n"
+    plist.write_text(new)
+    crontab = (state / "crontab").read_text()
+    record = f"PATH={owner}/.local/share/ea-system/bin:"
+    assert record in crontab
+
+    def steps():
+        r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                           stdin=subprocess.DEVNULL)
+        section = r.stdout.split("The install's root steps on macOS", 1)[1].split("Checking this machine", 1)[0]
+        return re.findall(r"^  to do  ([^:]+):", section, re.M)
+    assert steps() == ["the cron lines"]
+    # named after a standard folder, it is not the one a bare python3 finds
+    (state / "crontab").write_text(crontab.replace(record, record + "/usr/local/bin:/made/up/bin:"))
+    assert steps() == ["the cron lines"]
+    for good in (record + "/made/up/bin:", "PATH=/made/up/bin:"):
+        (state / "crontab").write_text(crontab.replace(record, good))
+        assert steps() == []
+    # setup.sh reads the service file, so an old one makes both a step
+    plist.write_text(written)
+    assert steps() == ["the hardened services", "the cron lines"]
 
 
 def test_a_sandbox_profile_from_an_older_list_makes_the_services_a_step_again(tmp_path):

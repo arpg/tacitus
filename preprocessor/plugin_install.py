@@ -31,11 +31,13 @@ try:
     import plugin_manifest as PM
     import plugin_registry as R
     import resident_io as _rio
+    import resident_python as _rpy
 except ModuleNotFoundError:  # imported as preprocessor.plugin_install
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import plugin_manifest as PM
     from preprocessor import plugin_registry as R
     from preprocessor import resident_io as _rio
+    from preprocessor import resident_python as _rpy
 
 RESIDENT_USER = "ea-bot"
 STAGING_DIRNAME = "plugins-staging"
@@ -511,13 +513,16 @@ def verify(ctx: Context, names=()) -> dict:
 
 
 def _resident_python() -> str:
-    """An interpreter the resident can run: its own venv, else the system one."""
+    """An interpreter the resident can run: its own venv, on a
+    Mac the one setup filled, else the system one."""
     try:
         venv = Path(pwd.getpwnam(RESIDENT_USER).pw_dir) / ".local" / "venv" / "bin" / "python3"
         if os.access(venv, os.X_OK):
             return str(venv)
     except (KeyError, OSError):
         pass
+    if filled := _rpy.installed_dir():
+        return f"{filled}/python3"
     return "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else "python3"
 
 
@@ -537,7 +542,7 @@ def suite_command(core: Path, pdir: Path, zone: str) -> tuple[list[str], dict]:
     if _runs_as_resident(zone):
         home = pwd.getpwnam(RESIDENT_USER).pw_dir
         env_args = [f"{k}={v}" for k, v in {**base, "HOME": home,
-                                             "PATH": "/usr/local/bin:/usr/bin:/bin"}.items()]
+                                             "PATH": _rpy.with_installed("/usr/local/bin:/usr/bin:/bin")}.items()]
         return (["sudo", "-n", "-u", RESIDENT_USER, "env", "-i", *env_args,
                  _resident_python(), *pyargs], {"PATH": "/usr/bin:/bin"})
     return [sys.executable, *pyargs], {**os.environ, **base}

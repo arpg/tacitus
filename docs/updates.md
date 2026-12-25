@@ -692,7 +692,7 @@ command for that `python3`. When its version is
 not 3.10 to 3.14, the packages do not install on it, and the fix is the
 same step as above, which makes the environment. A Mac with no chat
 has no row, since its scheduled runs take the `python3` the crontab
-names. There is also no row when `sudo` refuses the question or when no
+names; the `crontab: python3 for the jobs` row is about that one. There is also no row when `sudo` refuses the question or when no
 usable answer comes within 30 seconds. An environment that is there but
 does not work is a warning that says what is wrong with it.
 

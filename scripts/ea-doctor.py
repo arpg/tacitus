@@ -3461,12 +3461,18 @@ def check_cron_python(text: str, system: str | None = None, version_of=_python_v
     """macOS: cron starts each job with PATH=/usr/bin:/bin, where python3 is
     Apple's 3.9, below the floor, so every python3 line and run-agent.sh's
     Python failed under cron on the test Mac until setup.sh named a python3
-    in its block. Linux's /usr/bin/python3 is the one the install uses."""
+    in its block. The assistant's scheduled runs get the same PATH and
+    cannot enter the owner's home, so the block also names, first or second,
+    the folder of the Python setup filled; a block without it is a WARN. The
+    service file names that folder, and one from before it did is no answer,
+    so then the Python itself is asked, as the root step does.
+    Linux's /usr/bin/python3 is the one the install uses."""
     import platform
     if (system or platform.system()) != "Darwin":
         return
     name = "crontab: python3 for the jobs"
-    py = shutil.which("python3", path=_cron_block_path(text))
+    path = _cron_block_path(text)
+    py = shutil.which("python3", path=path)
     ver = version_of(py) if py else None
     if ver is None or not (3, 10) <= ver <= (3, 14):
         shown = f"{py} ({ver[0]}.{ver[1]})" if py and ver else (py or "no python3")
@@ -3474,6 +3480,13 @@ def check_cron_python(text: str, system: str | None = None, version_of=_python_v
                    "no scheduled job works",
              "./scripts/install/setup.sh --install-cron (its block names the python3 install.sh "
              "recorded), or sudo bash deploy/apply-host.sh")
+        return
+    import resident_python
+    lead = CRON_BLOCK_BEGIN in text and (resident_python.installed_dir() or resident_python.bin_dir())
+    if lead and lead not in path.split(":")[:2]:
+        warn(name, f"{py} ({ver[0]}.{ver[1]}) runs your jobs, but the assistant's scheduled runs can take "
+                   f"another python3 than the one in {lead}, which holds the packages",
+             "sudo bash deploy/apply-host.sh (it writes the block again with that folder)")
         return
     ok(name, f"{py} ({ver[0]}.{ver[1]})")
 

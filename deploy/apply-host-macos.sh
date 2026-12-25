@@ -28,8 +28,8 @@
 #   trust            a value to trust is new since the services step (owner_trust.py seed)
 #   mediation        mail_mediation.enabled is on and no kill file is set
 #                    (deploy/enable-mail-mediation.sh)
-#   cron             your crontab has lines pointed at /opt/ea-system
-#                    (scripts/install/setup.sh --install-cron)
+#   cron             your crontab has lines pointed at /opt/ea-system, and the block's PATH
+#                    names the Python setup filled (scripts/install/setup.sh --install-cron)
 #
 # macOS tools only: dscl for the accounts, launchctl for the services, no
 # getent, no systemctl, no runuser. sudo on macOS gives the command a pseudo-
@@ -151,14 +151,15 @@ mac_sandbox_current(){
 }
 # The services' PATH leads with the Python setup filled (resident_python.py),
 # so that the assistant's tool calls find its packages. A service file from
-# before that, or for another Python, is written again. With no answer there
-# is nothing to compare. One question per run: it starts that Python as ea-bot.
+# before that, or for another Python, is written again: the whole start of
+# the list is compared, since the folder can be the first standard one,
+# /usr/local/bin. With no answer there is nothing to compare. One question per run: it starts that Python as ea-bot.
 MAC_PY_DIR=unasked
 mac_path_current(){
   if [ "$MAC_PY_DIR" = unasked ]; then
     MAC_PY_DIR="$(as_owner "$OWNER_PY" -I "$CODE/preprocessor/resident_python.py" 2>/dev/null)" || MAC_PY_DIR=""
   fi
-  [ -z "$MAC_PY_DIR" ] || grep -qF "/.venv/bin:$MAC_PY_DIR:" "$LAUNCHD/$(mac_label ea-mail-mediator).plist" 2>/dev/null
+  [ -z "$MAC_PY_DIR" ] || grep -qF "/.venv/bin:$MAC_PY_DIR:/usr/local/bin:" "$LAUNCHD/$(mac_label ea-mail-mediator).plist" 2>/dev/null
 }
 mac_tailscale(){
   local t
@@ -261,9 +262,20 @@ mac_done(){
         && as_bot "$BOT_PY" -I -c "$MEDIATION_PROBE" "$EA_BOT_HOME/.ea/config/ea-config.json" 2>/dev/null ;;
     # Lines pointed at $LIVE, and the PATH line setup.sh writes first in its
     # block: cron's own PATH finds Apple's python3 3.9, which runs none of
-    # them, so a crontab from before that line is installed again.
-    cron) crontab -l -u "$REAL_USER" 2>/dev/null | awk -v live="$LIVE/" '
-            /^# >>> EA System setup.sh/ { getline nxt; if (nxt ~ /^PATH=/) path = 1 }
+    # them, so a crontab from before that line is installed again. The line
+    # also names, first or second, the folder the service files lead with:
+    # the first can be in your home, which ea-bot cannot enter. setup.sh
+    # reads that folder from the service file, so while the services are to
+    # be written again the block is too.
+    cron)
+      local lead
+      mac_path_current || return 1
+      lead="$(as_owner "$OWNER_PY" -I "$CODE/preprocessor/resident_python.py" --installed 2>/dev/null)" || lead=""
+      crontab -l -u "$REAL_USER" 2>/dev/null | awk -v live="$LIVE/" -v lead="$lead" '
+            /^# >>> EA System setup.sh/ {
+              getline nxt
+              if (nxt ~ /^PATH=/) { split(substr(nxt, 6), d, ":"); path = (lead == "" || d[1] == lead || d[2] == lead) }
+            }
             !/^[[:space:]]*#/ && index($0, live) { jobs = 1 }
             END { exit !(jobs && path) }' ;;
   esac

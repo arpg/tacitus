@@ -233,3 +233,31 @@ def test_on_a_mac_the_doctor_fails_a_crontab_whose_python3_is_too_old(tmp_path):
     doctor.RESULTS.clear()
     doctor.check_cron_python(BLOCK + "8 * * * x\n", system="Linux", version_of=versions.get)
     assert doctor.RESULTS == []
+
+
+def test_on_a_mac_the_doctor_warns_when_the_block_lacks_the_filled_python(tmp_path, monkeypatch):
+    """The owner's jobs run, and the assistant, which cannot enter the first
+    folder, takes the python3 of a later one."""
+    import resident_python
+    doctor = _doctor()
+    record = tmp_path / "record"
+    record.mkdir()
+    (record / "python3").write_text("#!/bin/sh\n")
+    (record / "python3").chmod(0o755)
+
+    def row(lead, text, asked=""):
+        monkeypatch.setattr(resident_python, "installed_dir", lambda: lead)
+        monkeypatch.setattr(resident_python, "bin_dir", lambda: asked)
+        doctor.RESULTS.clear()
+        doctor.check_cron_python(text, system="Darwin", version_of=lambda p: (3, 12))
+        (r,) = doctor.RESULTS
+        return r
+    old = BLOCK + f"PATH={record}:/usr/local/bin:/made/up/bin:/bin\n8 * * * x\n"
+    warned = row("/made/up/bin", old)
+    assert warned["status"] == "WARN" and "deploy/apply-host.sh" in warned["fix"]
+    assert row("", old)["status"] == "PASS"
+    # a service file from before it named the folder: the Python itself answers
+    assert row("", old, asked="/made/up/bin")["status"] == "WARN"
+    assert row("/made/up/bin", old.replace(":/usr/local/bin:", ":"))["status"] == "PASS"
+    # a crontab with no block: this row does not judge the owner's own PATH line
+    assert row("/made/up/bin", old.replace(BLOCK, ""))["status"] == "PASS"

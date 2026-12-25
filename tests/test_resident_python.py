@@ -10,6 +10,7 @@ import os
 import plistlib
 import pwd
 import re
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -328,6 +329,92 @@ def test_a_codex_turn_and_the_mediators_children_take_the_same_python(tmp_path, 
     monkeypatch.setattr(rp.pwd, "getpwnam", lambda n: SimpleNamespace(pw_dir="/Users/x"))
     [path] = [a for a in mail_images.resident_cmd(["shrink"]) if a.startswith("PATH=")]
     assert path == "PATH=" + mail_mediator._resident_path("/Users/x")
+
+
+def _named(tmp_path, monkeypatch, lead):
+    """A Mac whose service file names `lead`."""
+    (tmp_path / "ld").mkdir()
+    (tmp_path / "ld" / "org.ea-system.ea-mail-mediator.plist").write_bytes(
+        plistlib.dumps({"EnvironmentVariables": {"PATH": f"/x/.venv/bin:{lead}:{STANDARD}"}}))
+    monkeypatch.setattr(launchd_labels, "PLIST_DIR", tmp_path / "ld")
+    monkeypatch.setattr(rp.sys, "platform", "darwin")
+
+
+def test_the_folder_is_named_only_while_a_python3_is_in_it(tmp_path, monkeypatch, capsys):
+    lead = tmp_path / "filled"
+    _named(tmp_path, monkeypatch, lead)
+    assert rp.service_dir() == str(lead)
+    assert rp.installed_dir() == "" and rp.with_installed("/bin") == "/bin"
+    _python(lead / "python3")
+    assert rp.installed_dir() == str(lead) and rp.with_installed("/bin") == f"{lead}:/bin"
+    # what the scripts run
+    monkeypatch.setattr(sys, "argv", ["resident_python.py", "--installed"])
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    runpy.run_path(str(ROOT / "preprocessor" / "resident_python.py"), run_name="__main__")
+    assert capsys.readouterr().out == f"{lead}\n"
+
+
+@pytest.mark.parametrize("damage", [lambda whole: whole[:whole.index(b"PATH")], lambda whole: b"", None])
+def test_a_service_file_nobody_can_read_names_no_folder(tmp_path, monkeypatch, damage):
+    """Cut short, empty or missing: the callers keep their own PATH."""
+    _named(tmp_path, monkeypatch, _python(tmp_path / "filled" / "python3").parent)
+    [plist] = (tmp_path / "ld").iterdir()
+    assert rp.installed_dir()
+    if damage:
+        plist.write_bytes(damage(plist.read_bytes()))
+    else:
+        plist.unlink()
+    assert rp.installed_dir() == "" and rp.with_installed("/bin") == "/bin"
+
+
+def test_a_folder_that_is_also_a_standard_one_is_still_named(tmp_path, monkeypatch):
+    _named(tmp_path, monkeypatch, "/usr/local/bin")
+    assert rp.service_dir() == "/usr/local/bin"
+
+
+def test_the_program_finds_its_neighbour_when_it_runs_isolated():
+    program = str(ROOT / "preprocessor" / "resident_python.py")
+    code = ("import runpy, sys; sys.platform = 'darwin'; sys.argv = ['x', '--installed']; "
+            f"runpy.run_path({program!r}, run_name='__main__'); assert 'launchd_labels' in sys.modules")
+    r = subprocess.run([sys.executable, "-I", "-c", code], cwd="/", capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("system", ["darwin", "linux"])
+def test_what_the_bot_starts_as_the_assistant_takes_the_same_python(tmp_path, monkeypatch, system):
+    """A plugin's card, a plugin's tests and the publish step."""
+    import plugin_cards
+    import plugin_install
+    import publish_gate
+    lead = _python(tmp_path / "filled" / "python3").parent
+    _named(tmp_path, monkeypatch, lead)
+    monkeypatch.setattr(rp.sys, "platform", system)
+    home = tmp_path / "eabot"
+    monkeypatch.setattr(rp.pwd, "getpwnam", lambda n: SimpleNamespace(pw_dir=str(home)))
+    standard = "/usr/local/bin:/usr/bin:/bin"
+    mac = system == "darwin"
+    python = f"{lead}/python3" if mac else "/usr/bin/python3"
+    path = f"PATH={lead}:{standard}" if mac else f"PATH={standard}"
+
+    assert plugin_cards.resident_python(home, home / "ea-system") == python
+    seen = []
+    plugin = SimpleNamespace(name="demo", zone="agent", dir=tmp_path, manifest={}, entry={})
+    spec = {"id": "note", "title": "Note", "approve": {"command": ["python3", "{plugin_dir}/x.py"], "user": "resident"}}
+    plugin_cards.execute(plugin, spec, {}, "approve", resident_home=home,
+                         runner=lambda argv, **kw: seen.append(argv) or (0, '{"ok": true}', ""))
+    assert path in seen[0] and python in seen[0]
+
+    monkeypatch.setattr(plugin_install, "_runs_as_resident", lambda zone: True)
+    argv, _ = plugin_install.suite_command(tmp_path, tmp_path, "agent")
+    assert path in argv and python in argv
+
+    argv = publish_gate.resident_argv("site", ["preview"], tree=tmp_path, home=home, ea_dir="/e")
+    assert path in argv and argv[argv.index("-E") - 1] == python
+
+    # an environment of the assistant's own still comes first
+    own = _python(home / ".local" / "venv" / "bin" / "python3")
+    assert plugin_cards.resident_python(home, home / "ea-system") == str(own)
+    assert plugin_install._resident_python() == str(own)
 
 
 def test_the_standard_folders_are_those_the_script_writes():

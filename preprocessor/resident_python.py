@@ -5,9 +5,11 @@ install.sh installs requirements.txt into one Python and records it in a
 shim in the owner's home, which ea-bot cannot enter. A bare `python3` in a
 tool call finds the first one in the folders of the chat service's PATH,
 and a Mac can hold several. So deploy/macos/install-services.sh asks this
-program for the folder of the filled one and puts it first; everything
-that builds a PATH for the assistant later reads it back from the service's
-LaunchDaemon, which only root writes.
+program for the folder of the filled one and puts it first. These read it
+back from the service's LaunchDaemon, which only root writes: the chat and
+mail code, the crontab block setup.sh writes, run-plugin.sh,
+scripts/ea-bot-shell.sh and the plugin and publish steps the bot runs as
+ea-bot.
 
 A folder qualifies only when ea-bot can enter it but change nothing in it,
 above it or on the way its links take (the services run as the owner on the
@@ -15,7 +17,8 @@ same PATH), when it lies outside the owner's home, and when its python3,
 started as ea-bot, is one the packages install on and holds them. With no
 such folder the answer is empty and the PATH stays as it is.
 
-    resident_python.py      prints the folder, or nothing
+    resident_python.py               asks, and prints the folder, or nothing
+    resident_python.py --installed   prints the folder the service file names
 
 Standard library only: root's step runs it with `-I`, as the owner.
 """
@@ -148,14 +151,17 @@ def service_path() -> list[str]:
     """The PATH in the installed chat service's LaunchDaemon (the
     mediator's on an install with no chat) without the owner's own folders,
     which ea-bot cannot enter; [] when there is none."""
-    import launchd_labels
     if sys.platform != "darwin":
         return []
+    try:
+        import launchd_labels
+    except ModuleNotFoundError:   # imported as preprocessor.resident_python
+        from preprocessor import launchd_labels
     for name in ("ea-chat-bot", "ea-mail-mediator"):
         try:
             raw = plistlib.loads(launchd_labels.plist_path(launchd_labels.label(name)).read_bytes())
             dirs = raw["EnvironmentVariables"]["PATH"].split(":")
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, plistlib.InvalidFileException):
+        except Exception:   # missing, cut short or of another shape: it names no folder
             continue
         owner = str(Path.home())
         return [d for d in dirs if d.startswith("/") and not d.endswith("/.venv/bin") and not _under(d, owner)]
@@ -168,5 +174,18 @@ def service_dir() -> str:
     return path[0] if path and path != list(STANDARD_DIRS) else ""
 
 
+def installed_dir() -> str:
+    """service_dir() while a python3 is in it, or "" (never on Linux)."""
+    d = service_dir()
+    return d if d and os.access(f"{d}/python3", os.X_OK) else ""
+
+
+def with_installed(path: str) -> str:
+    """`path`, led by installed_dir() when there is one."""
+    return ":".join(d for d in (installed_dir(), path) if d)
+
+
 if __name__ == "__main__":
-    print(bin_dir())
+    # `-I` leaves this file's folder off the import path.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    print(installed_dir() if sys.argv[1:] == ["--installed"] else bin_dir())
