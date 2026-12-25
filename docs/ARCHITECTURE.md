@@ -643,7 +643,9 @@ filter's exemptions read from the message). The keep list in the
 owner-private config is a floor no stored rule raises. Applicant mail is `local` until the user writes back, then
 `summary`, the owner's ceiling, so the ledger, the scheduling sweep and the
 thread brief track it. The files of kept mail, and of applicant mail at every
-level, reach no lane. The mail gate, the mediator's reads, the tagger, the
+level, reach no lane: the mediator decides each file read from the message
+and its thread in the mailbox (`mail_privacy.file_decision`), and an error
+refuses it. The mail gate, the mediator's reads, the tagger, the
 plugin mail triggers and the hosted admissions digest apply the level; the
 release log counts reads by level and by the turn's model. One part is live rather than shadow:
 drafting (`draft_ab.py`). For a new Outlook draft written by the
@@ -2828,8 +2830,9 @@ first message runs `claude -p --session-id <uuid>` with the FULL
 assembled prompt (below); replies run `--resume <uuid>` with a slim
 continuation. Resume failure → invalidate + fresh session with the
 full prompt (thread history is fetched every reply exactly for this
-fallback). A timeout (600 s; 1200 s for a turn in a project or
-session room) is not a resume failure: the session keeps the turn so
+fallback). A turn stopped by its clock (600 s with nothing on the
+stream, or the ceiling of 3600 s for the whole turn, in a room too) is
+not a resume failure: the session keeps the turn so
 far and stays bound (a room thread stays on its room's session), so
 the next message, `continue`, resumes it. The prompt goes to claude on
 stdin, since one argument is capped at 128 KiB.
@@ -4367,6 +4370,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/overleaf_tools.py` | The EA's Overleaf clones (under `~/.ea/docs`, `~/.ea/research`, `~/.ea/letters`, `~/.ea/state`, `~/proposals`, `~/letters-of-recommendation`): `list`, `clone`, `status`, `diff` (`--overleaf` for what Overleaf has), `commit`, `pull`, `preview`, `push` (gated: it runs only from the bot after the owner clicks the card, publish_gate.py, and pushes exactly the commit the card showed); runs as ea-bot with the token on the EA's own Overleaf account (`~/.config/overleaf/token`), commits as the EA's own GitHub account; pull merges Overleaf's newer commits and stops on a conflict unless `--prefer local|overleaf`; nothing forces; commit, preview and push refuse an em-dash (or a LaTeX `---`) on an added line; git runs with system and global config off, hooks off and the credential helper on the command line, refuses a clone whose `.git/config` holds a key outside `SAFE_KEYS`, and fetches and pushes to the URL built from the project id |
 | `preprocessor/scheduled_sends.py` | Deferred-send queue; HMAC approval credential keyed by the owner-only `~/.ea/auth/scheduled-send-hmac.key`, re-verified by the */5 cron before any send |
 | `preprocessor/fetch_url.py` | Web page content extraction and the page's images; `--save-image` keeps one raster image in a deck's folder or `~/.ea/state`; from a Codex turn's sandbox the fetch runs through the mediator as the resident |
+| `preprocessor/url_host.py` | The one reader of a URL's host, for the code that checks a host and then connects (`fetch_url.py`, `web_browser.py`, `remote_digests.py`, `list_digest.py`, `browser_gate.py`) and for `outbound_review.py` |
 | `preprocessor/email_to_pdf.py` | Email body to PDF conversion |
 | `preprocessor/net_probe.py` | One line saying whether this process reaches the internet (a TCP connection to a public address, a name lookup, a proxy setting); the Antigravity network probe runs it in the `agy` sandbox and outside it |
 | `preprocessor/sandbox_proof.py` | The owner-private record of the last Antigravity network probe (`antigravity-net.json`): a pass holds for a day and one `agy` binary, a failure for ten minutes; `model_routing.hosted_ready` reads it |

@@ -863,6 +863,17 @@ come from untrusted email. It enforces an SSRF (Server-Side Request
 Forgery) policy in code (B8-01):
 
 - only `http` and `https` schemes are allowed;
+- the URL must name one plain host. `url_host.read()` is the one reader for
+  every module that checks a host and then connects, and for the daily
+  review. It refuses a URL with a control character, and one whose host
+  part holds user info, a backslash, white space, a percent sign, a port
+  out of range or a name that is not valid. It returns the URL rebuilt
+  from the host it read (an international name in its ASCII form), and
+  that text is what the request contacts, so the host that is checked is
+  the host that is contacted. A redirect target passes the same reader.
+  A host with a letter that the two editions of the name standard read as
+  two names (sharp s, final sigma, a joiner) is refused too, and the
+  reason says to give the host in its `xn--` form, which is accepted;
 - the host must resolve to a globally routable address. The function
   `_classify_address()` refuses loopback, RFC1918, link-local (including
   `169.254.169.254` and `fd00:ec2::254`), CGNAT/Tailscale `100.64/10`,
@@ -873,10 +884,24 @@ Forgery) policy in code (B8-01):
   an internal service. The maximum is 5 hops.
 - DNS is pinned to the validated addresses for the life of the request
   (`pinned_dns()`). A DNS rebind between the check and the connect cannot
-  redirect the request to a different address.
-- the Playwright JS-rendering path installs a route guard that
-  re-validates every sub-request the page makes and aborts the ones that
-  fail;
+  redirect the request to a different address. While a host is pinned, no
+  other name resolves for that request, except a proxy the environment
+  names.
+- the browser path (`--js`, and `web_browser.py`) has no working network of
+  its own. The browser stops each request of every page, frame and worker
+  (`Fetch` of its debugging protocol), `browser_broker()` makes it in
+  Python under the same policy, and the browser gets the answer. A
+  redirect goes back to the browser with a target that names one plain
+  host, and the request that follows it is stopped and checked like the
+  first. The browser applies its own rules to each hop: a cookie stays
+  with its site, and a page reads another site's answer only when that
+  site allows it. A form's data is not sent on to another site. A page's
+  WebSocket reaches no server. The requests of a page run at the same
+  time, at most 16, each on a connection of its own that is pinned to its
+  own checked host. The address goes out as the browser wrote it. One
+  response is at most 8 MiB, and all of one browser run together 128 MiB.
+  One time limit covers the whole run (60 seconds for `--js`, 110 for
+  `web_browser.py`): at its end the browser closes;
 - raw HTML is capped at 2 MB;
 - `--save-image` is the one mode that writes to disk. It applies the same
   policy and log. It saves only a PNG, JPEG, GIF or WebP file, identified
@@ -894,7 +919,8 @@ Forgery) policy in code (B8-01):
 owner privileges.** The service drops to the `ea-bot` user with a clean
 environment and a fresh browser context. It does not use any owner token,
 cookie or login session. Every HTTP request, redirect and subresource is
-fulfilled through the same public-address policy and pinned DNS. Requests
+fulfilled by `fetch_url.py`'s broker, through the same host reader,
+public-address policy and pinned DNS. Requests
 ignore environment proxies and netrc credentials. Service workers,
 WebSockets and downloads are blocked. Chromium uses a nonworking proxy,
 with QUIC disabled and WebRTC configured to prevent non-proxied UDP. Only
@@ -918,7 +944,8 @@ roots. No links are allowed. Each file is at most 20 MiB. The system
 rechecks file hashes and freezes the verified bytes before entry. Once
 entry starts, all requests, including GETs and redirects, must remain on
 the approved HTTPS origins. A click without completion text, or a
-submission timeout, is an unknown outcome. It is not a successful
+submission timeout, the browser's own time limit included, is an unknown
+outcome. It is not a successful
 submission. It is not a safe automatic retry.
 
 This preserves the existing owner/credential and internal-network
@@ -1464,7 +1491,11 @@ file in a folder of its own under `~/.ea/state/attachment-reads/` and
 removes the folder when the read ends (`attachment_reads.py`). The keep
 gate meets those reads as it met the verbs before: the files of kept mail
 are refused at the download, for every lane, unless the owner's own chat
-turn reads in full. An image decoder also runs as the resident. The resize
+turn reads in full. That is decided from the message and its thread in the
+mailbox, on Outlook and on Gmail, and an error while deciding refuses the
+read. A download that is itself saved mail, or an archive the mediator did not
+look through completely (`docs/remote-llm.md`), is refused before it is handed
+over, for the same lanes (`mail_privacy.release_files`). An image decoder also runs as the resident. The resize
 or conversion the local image model needs (`describe-attachment`) and the
 shrink of a photo a Gmail draft attaches run in a child as ea-bot
 (`mail_images.as_resident`, `sudo -n -u ea-bot env -i ... python3 -I`, from
@@ -1574,8 +1605,12 @@ neither of these without root, and the child reports this. The child runs
 as the assistant account, through the sudo rule the install already has
 (`sudo -n -u ea-bot env -i ...`, checked first in list mode). It runs for
 a file the keep gate would hand that account anyway. This applies when the
-gate is off, or when the message's keep decision keeps no file
-(`mail_privacy.files_reach_resident`). Files from kept mail never go to
+gate is off, or when the keep decision of the message and its thread keeps
+no file. Every owner path that reads a PDF asks the gate's own question,
+from the message and its thread in the mailbox
+(`mail_privacy.message_files_reach_resident`; `pdf_as_assistant` for the
+mail reader and for a question about mail), and only where a PDF would be
+read that way. Files from kept mail never go to
 the assistant account. For those files, the child runs as the owner, or
 where no such rule exists. The owner takes the child's stdout as mail
 content. This is untrusted text, converted to UTF-8 with replacement, with
@@ -2000,8 +2035,9 @@ A malicious email can convince the LLM to act. Even in that case:
   the send; `tests/test_send_content_binding.py` runs every SAFE verb
   that can change a draft against both
 - **Cannot reach internal network services through `fetch_url.py`**:
-  scheme and public-address policy, per-hop redirect re-validation,
-  pinned DNS, and a Playwright route guard (Layer 2)
+  one reading of the URL's host, scheme and public-address policy,
+  per-hop redirect re-validation, pinned DNS, and a browser whose every
+  request the same policy makes (Layer 2)
 - **Cannot connect to this host's services or to local networks**, once
   `deploy/enable-resident-netpolicy.sh` is installed (the limits close
   this item: the internet stays open, Unix sockets are outside it, and
@@ -2106,8 +2142,9 @@ processes' requests and, for each brief the `email_writer.py write` verb
 sends to the remote endpoint, its size, a hash, its first 200 characters
 and the size of the whole request.
 
-The review flags an email address on any host, a long or encoded path
-segment, query value or DNS label (high entropy, a hex run of 48 or more,
+The review flags an email address on any host, user info or a host part
+that is not one plain host on any host, and a long or encoded path
+segment, query name, query value or DNS label (high entropy, a hex run of 48 or more,
 hex runs of 96 in all across a path, or a one-case base32-like run), many
 subdomains under one domain, a volume spike or a count well above a host's
 recent days, a new host with many requests, a poll submitted under a name
@@ -2137,7 +2174,8 @@ record is the same as one never written.
 
 Identity and link-wrapper hosts that only their provider runs (the
 Microsoft and Google sign-in hosts, Safe Links, URL Defense) skip the
-length and encoding checks, not the email check. A tenant's host (a
+length and encoding checks, not the email check or the check of the host
+part. A tenant's host (a
 SharePoint site, a Zoom or Box vanity name) is anyone's who buys a tenant,
 so it is exempt only when the owner lists that exact host in the
 owner-private `outbound-hosts.json` (`token_hosts`, `id_path_hosts`,
@@ -2149,9 +2187,9 @@ have the form of a file path of up to 400 characters, each name in it
 judged as a segment of the URL's own path, and one may be a sharing token
 (`w` and 32 hex digits). A path with a query of its own, with an at sign or
 with a second layer of percent-encoding is flagged, and so is a longer
-value. The email check and the path checks stay. A URL that names the host
-with user info or a port gets no exemption, and neither does a `WebFetch`
-URL. The checks catch common encodings, not every one, so list only a host
+value. The email check, the path checks and the check of the query names
+stay. A URL that names the host with a port gets no exemption, and neither
+does a `WebFetch` URL. The checks catch common encodings, not every one, so list only a host
 whose operator may see that data. A name with a wildcard is not used.
 The post gives one CHECK line to the flagged redirects of one link on such a
 host. The fetcher and the list digest write one random id on every hop of one
@@ -3290,7 +3328,8 @@ owner's only when it carries the owner's credential (Web chat, above).
 | `deploy/enable-deck-builder.sh` | Read-only mounts of the owner's presentations under `/srv/ea`, linger for ea-bot, mediator restart; `--status` / `--rollback` |
 | `preprocessor/scheduled_sends.py` | HMAC approval credential for deferred sends (over draft id, time and content fingerprint); fail-closed verification in the `*/5` cron |
 | `preprocessor/draft_fingerprint.py` | The content fingerprint a send approval is bound to (recipients, subject, body, attachments), Outlook and Gmail |
-| `preprocessor/fetch_url.py` | SSRF policy on the only outbound-network primitive; JSONL audit log |
+| `preprocessor/fetch_url.py` | SSRF policy on the only outbound-network primitive, the browser's requests included; JSONL audit log |
+| `preprocessor/url_host.py` | The one reading of a URL's host for every check and connection; refuses a URL that does not name one plain host |
 | `preprocessor/publish_gate.py` | The publish card for `site_tools.py publish` and `overleaf_tools.py push`: the staged request, the diff scan, the token bound to target, commit and base, and the project id for Overleaf (plugin_cards' store), and the resident runs of `preview` and the gated verb |
 | `preprocessor/safe_git.py` | The one git runner of `site_tools.py`, `doc_review.py` and `overleaf_tools.py`: no system or global config, attributes from the empty tree, overrides for the keys that name a program or a diff prefix, a clone refused for any `.git/config` key outside the allowlist or an `info/attributes` or `info/grafts` file; the review diff flags |
 | `preprocessor/web_tool_log.py` | Owner-private record of the model's `WebFetch` URLs and `WebSearch` queries, written from the stream-json the bot and the cron pipe parse; read by the daily outbound review |

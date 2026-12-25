@@ -137,14 +137,7 @@ def test_a_reply_that_waits_for_send_shows_its_card_in_the_item_whatever_list_th
         wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
     found = L.violations(page)
     assert not found, found
-    # Send: Working while on its way, then the card's answer, then the item leaves Home. Home's read after the
-    # stub's `home` event, and the redraw it brings, are in before the press: a redraw between a press's down
-    # and up would drop the click. The page reads 300 ms after the event it hears last (homeSoon), and on a slow
-    # runner the event can reach it late. So the test waits until the page has heard the last event the stub
-    # sent (S.lastSeq), then for a read the stub served a debounce after that event was sent: the one the
-    # last event brings, not one an earlier event's timer made.
-    wait_for(lambda: page.evaluate("S.lastSeq") >= stub.eseq)
-    wait_for(lambda: any(at >= stub.home_set_at + 0.3 for at in stub.home_get_times))
+    # Send: Working while on its way, then the card's answer, then the item leaves Home.
     settled(page)
     held = []
     page.route("**/actions", lambda route: held.append(route))

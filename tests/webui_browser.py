@@ -97,6 +97,27 @@ def _no_route(page):
     return page
 
 
+_PAGES = []  # the page made last: `wait_for` lets Playwright run through it
+
+
+def _held(page):
+    _PAGES[:] = [page]
+    return page
+
+
+def _let_run(ms):
+    """Wait `ms` with Playwright running. Its sync API calls a test's own
+    handlers (page.route, page.on) only while a Playwright call runs, so a
+    plain sleep would wait for a request that sits undelivered."""
+    if _PAGES:
+        try:
+            _PAGES[0].wait_for_timeout(ms)
+            return
+        except Exception:  # noqa: BLE001 - the page is closed, or another thread asks
+            pass
+    time.sleep(ms / 1000)
+
+
 class _Context:
     """A browser context whose pages are throttled in the stress mode, and
     whose pages refuse page.route while a service worker may run."""
@@ -105,7 +126,7 @@ class _Context:
         self._c, self._workers = ctx, workers
 
     def new_page(self):
-        page = throttled(self._c.new_page())
+        page = _held(throttled(self._c.new_page()))
         return _no_route(page) if self._workers else page
 
     def __getattr__(self, name):
@@ -123,7 +144,7 @@ class _Browser:
         return _Context(ctx, workers=kw.get("service_workers", "allow") != "block")
 
     def new_page(self, **kw):
-        page = throttled(self._b.new_page(**kw))
+        page = _held(throttled(self._b.new_page(**kw)))
         return _no_route(page) if kw.get("service_workers", "allow") != "block" else page
 
     def __getattr__(self, name):
@@ -206,8 +227,9 @@ def wait_for(fn, timeout=5.0, *, equals=_ANY, msg=None):
     counts as not yet. A read of the page or of a stub's record that an
     assert checks goes in here (tests/test_webui_waits.py): the page draws
     after an answer comes, and a request the page sends after a click can
-    land after the click's own check in the page. A timeout names fn, its
-    last answer or error, and `msg`."""
+    land after the click's own check in the page. Playwright runs between
+    two looks, so fn may read what a page.route handler wrote. A timeout
+    names fn, its last answer or error, and `msg`."""
     timeout *= SLOW
     end = time.time() + timeout
     got, err = None, None
@@ -220,7 +242,7 @@ def wait_for(fn, timeout=5.0, *, equals=_ANY, msg=None):
             err = e
         if time.time() >= end:
             break
-        time.sleep(0.02)
+        _let_run(20)
     try:
         what = inspect.getsource(fn).strip()
     except (OSError, TypeError):

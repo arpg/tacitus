@@ -107,6 +107,9 @@ REQUIRED_HELPERS = [
     # docs/ea/letters.md runs the work on a letter case through it.
     "letters_work.py",
     "ledger.py",
+    # docs/ea/inbox-completion.md gives a chat lane its command for "not
+    # mine", "done", a snooze and "still open".
+    "item_feedback.py",
     # MANDATED by CLAUDE.md prose as the documented thread-attachment and
     # staging path, so a missing grant is a live permission-gate failure.
     "slack_upload.py",

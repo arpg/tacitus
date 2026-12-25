@@ -211,6 +211,10 @@ jobs:
           WALL_VERBOSE: "1"
         run: python3 tests/run_wall.py --browser
 
+      - name: The page readers in a real browser
+        # The wall has no Chromium, so these files' browser tests skip there.
+        run: python3 -m pytest -q -rs tests/test_fetch_url_ssrf.py tests/test_web_browser.py
+
   browser-stress:
     # One seeded pass of every browser file under stress, each run's seed
     # its own (the run number), four at a time. Every non-draft pull request.

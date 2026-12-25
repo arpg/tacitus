@@ -50,16 +50,20 @@ def test_exact_url_answers_origins_and_files_are_bound_to_one_use(tmp_path, monk
 
 
 def test_data_entry_blocks_unapproved_origins_and_https_downgrade(monkeypatch):
-    from types import SimpleNamespace
-    calls = []
     monkeypatch.setattr(W.F, "validate_url", lambda url: pytest.fail("must refuse before DNS"))
-    route = SimpleNamespace(abort=lambda: calls.append("abort"))
     policy = {"entered_data": True, "origins": ["https://forms.example"]}
     for url in ["https://evil.example/upload", "http://forms.example/save", "https://forms.example:444/save"]:
         blocked = []
-        W.route_handler(blocked, policy)(route, SimpleNamespace(url=url))
-        assert blocked
-    assert calls == ["abort"] * 3
+        event = {"resourceType": "XHR", "request": {"url": url, "method": "GET", "headers": {}}}
+        assert W.route_handler(blocked, policy)(event)[0] == "Fetch.failRequest" and blocked
+
+
+def test_an_origin_is_one_plain_https_host():
+    assert G.origin("https://Forms.Example/a?b=@c") == "https://forms.example" == G.origin("https://forms.example:443/")
+    for url in ("http://forms.example/", "https://name@forms.example/", "https://forms.example\\@other.example/",
+                "https://forms.example:0/", "https://forms example/", "https:///a"):
+        with pytest.raises(ValueError):
+            G.origin(url)
 
 
 def test_form_writes_fail_closed_without_mediation(monkeypatch):

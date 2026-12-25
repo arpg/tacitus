@@ -875,6 +875,73 @@ thread when a lane acts on it or the user asks in a room or thread.
   thread, the DM, on Claude or Codex), gets a kept message as its level's
   view and is refused the files of a kept message. An error while
   checking a cron lane's read refuses it.
+- **The files of an Outlook message.** Before a file is handed over
+  (`download-attachment`, `scan-attachments`, `read-attachment`,
+  `describe-attachment`, and the letter lane's own fetch), the mediator
+  reads the message and its thread from the mailbox and decides from
+  them (`mail_privacy.file_decision`): every address on each message, the
+  text, the people a quoted or forwarded text names, and any record of
+  the thread. The strictest message decides for the whole thread. An
+  error, a thread that cannot be read whole, a message of the thread that
+  names no sender (a draft aside) or a person on it given by a directory
+  name in place of a mail address refuses the file in every lane, and the
+  mediator's log has a line with the reason. A thread that quotes more than 400
+  people keeps its files. The check is one Graph request for the thread, or
+  two when the mediator does not know the thread yet, and one more for a
+  thread over 100 messages; it has 20 seconds, the reading included, runs under the Graph gate,
+  and serves the thread's next files for one minute. A download by a
+  file's id lists nothing first, so with a known thread it makes the same
+  number of requests as before the check. A cron lane's list of a
+  message's files passes the same check. A turn the user typed with
+  `chat_reads` at `full` gets the files with no check.
+- **A file that is itself mail.** A saved message (`.eml`, `.msg`,
+  `winmail.dat`, a mailbox) has people and text of its own, which the
+  message it came with does not name. So the mediator looks at each
+  downloaded file before it hands it over (`mail_privacy.release_files`),
+  on Outlook and on Gmail: its name, its type and its bytes. A `.msg` file
+  counts only when its bytes are an Outlook file's, and a git patch, a
+  series of them and a web page saved by a browser do not count. Text
+  counts as saved mail when it starts with a sender and a header only mail
+  has, or with the lines a mail program saves: a sender, people with an
+  address, and a date or a subject. People given by name alone count when
+  the text says when it was sent, to whom and with what subject; a memo
+  that has a date in that place comes through. The lines count in the language the
+  mail program wrote them in (eight of them besides English), in any
+  Unicode form, and under the line that marks a forwarded message. The
+  look is for a saved mail that somebody attached without a thought for
+  the keep rules, in the forms that ordinary programs write.
+- **An archive** is handed over only when the mediator looked through it
+  completely. Each byte of a ZIP file has to belong to a member, to the
+  directory or to the end record (up to 16 zero or white-space bytes may
+  follow it), each member has to unpack to the size
+  and the checksum the directory gives (in the 32-bit or the 64-bit form),
+  and each member has to pass the check of a file. A file in a file is
+  looked through the same way, four levels down.
+- **An Office file** (`docx`, `xlsx`, `pptx`, `odt`) is a ZIP file, so the
+  same rule holds. A picture that Office stores with gzip (`.emz`,
+  `.wmz`, `.svgz`) is unpacked and checked. An old Office file (`doc`,
+  `xls`, `ppt`) is an OLE file, and so is an object in a new one. Its
+  bytes are searched for an Outlook message, for the name of a stored mail
+  file, and for an archive. A ZIP file that Office itself puts there (a
+  theme, a chart's sheet, another Office document) is known by the names
+  of its members and comes through; another archive is refused. The
+  objects stored inside an OLE file are not opened, so the text of a file
+  in one is not checked.
+- **Every other archive** is refused: one with a password, another
+  compression method or damage, one of another kind (`.7z`, `.rar`, `.gz`,
+  `.tar` and the like, by name, type or bytes), a file that holds one, and
+  one past the limits. A name that scans and meshes have too (`.001`,
+  `.z`, `.br`) counts only when the bytes are not text, a picture or a
+  PDF, and the small file that macOS puts beside each file of a ZIP file,
+  under the same name, is no archive. The limits are 10,000 files, 128 MB
+  of content and two seconds of work for the whole look, all levels
+  together, and they are checked before the work. Time that other work
+  takes on the machine does not count.
+- **Who is refused.** Saved mail, such an archive, and a file of a
+  message that is attached to a Gmail message are refused in every lane
+  but a turn the user typed with `chat_reads` at `full`. The user opens
+  it in the mail program. The text of an attached Gmail message is not
+  part of the text of the message that carries it.
 - **Gmail reads.** A Gmail read through the mediator (`gmail_client.py`
   `search`, `get-message`, `get-thread`, `get-draft`, `list-attachments`
   and `download-attachment`, `mail_actions.py --provider gmail`, and
@@ -995,6 +1062,6 @@ pass the mail mediator, so a hosted lane reads a kept Gmail message in
 full through them; the grants are in `run-agent.sh` and
 `preprocessor/chatbot/turn_prompt.py`),
 attachments (`scan-attachments` and `download-attachment` still
-return text and files in every mode), and the live agent for scheduling
+return the text and files of normal mail in every mode), and the live agent for scheduling
 turns inside the EA channel, the DM and the project rooms, which stay on
 Claude because those sessions hold the rest of the conversation.

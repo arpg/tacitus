@@ -16,5 +16,6 @@ playwright==1.65.2
 python-docx==1.2.0
 PyYAML==6.0.4
 requests==2.34.2
+urllib3==2.8.1
 slack_bolt==1.30.0
 slack_sdk==3.48.0

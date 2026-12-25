@@ -197,7 +197,7 @@ def apply_op(op: dict, **kw) -> dict:
 
 if __name__ == "__main__":  # a tiny CLI for a shell or a Slack lane
     import argparse
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], allow_abbrev=False)
     ap.add_argument("--id", required=True)
     ap.add_argument("--kind", required=True, choices=KINDS)
     ap.add_argument("--note", default="")

@@ -445,8 +445,10 @@ mediator. A read of one such message or thread is refused before it runs.
 A search or a list loses those rows and says how many. Every lane, a room,
 a thread or the DM included and on any model, gets a message kept at any
 level as that level's view: the remote record in place of the text, or
-the facts alone; and no lane reads the files of a kept message. When the
-check itself fails for a cron lane, the read is refused.
+the facts alone; and no lane reads the files of a kept message, which is
+decided from the message and its thread in the mailbox. When the check
+itself fails for a cron lane, or for a read of files in any lane, the
+read is refused.
 
 **No hosted model works a kept item on its own.** A hosted model may take
 an item with no owner asking in that turn (a hand-off to the EA channel, a
@@ -2539,7 +2541,7 @@ Each row is independent. Turning back needs no code change and no restart.
 |---|---|
 | `preprocessor/remote_llm.py` | The switches (`switches`, `set_switch`, `switch_mode`, and `mode` with the routing table applied), the client, the request slots and breakers |
 | `preprocessor/model_routing.py` | The routing table: each task's value (`choice`, `local`, `mail_mode`, `scheduling_mode`, `lane_route`), the floors, the local model's state (`local_status`), the Settings screen's data and save (`payload`, `save`, `WebSettings`), the doctor's row, `show` and `set` |
-| `preprocessor/mail_privacy.py` | The remote model's read of each message (`tick`, `process`); the keep levels of each record (`decision_of`, `level_of`, `FACT_FIELDS`, `facts_view`); the mediator's kept checks (`release_precheck`, `release_filter`); sealed reads (`seal_output`); the thread brief (`thread_brief`, `sync_briefs`) |
+| `preprocessor/mail_privacy.py` | The remote model's read of each message (`tick`, `process`); the keep levels of each record (`decision_of`, `level_of`, `FACT_FIELDS`, `facts_view`); the mediator's kept checks (`release_precheck`, `release_filter`; `file_decision` for a message's files); sealed reads (`seal_output`); the thread brief (`thread_brief`, `sync_briefs`) |
 | `preprocessor/privacy_rules.py` | The keep rules: the levels, the matchers and their order, the rules in force in the owner-private store (built-in ones seeded there; a resident process only stages a change, `owner_staged.py`), the engaged-person store, the doctor's row |
 | `preprocessor/ledger.py` | `set_metadata`, the owner-side write of a row's `thread_brief` |
 | `preprocessor/sched_agent.py` | The scheduling agent: shadow turns (`enqueue_shadow`) and live turns (`run_live`, `live_write`, `thread_history`); the Claude backstop on live writes (`backstop_review`, `withdraw_writes`) |
