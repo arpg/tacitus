@@ -53,7 +53,7 @@ ARCHES = ("arm64", "x86_64")
 MAX_ZIP_BYTES = 50 * 1024 * 1024
 FETCH_TIMEOUT_S = 300
 # The old app looks at the disk between two requests, so it can finish one
-# first, and a search in Mail takes up to 170 seconds. One that still runs
+# first, and a search in Mail takes up to 105 seconds. One that still runs
 # after this long keeps the exchange open for the next run.
 OLD_WAIT_S = 180
 # With the old app gone, the new one starts within this time, or the old one

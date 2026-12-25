@@ -46,7 +46,8 @@ fi
 for arch in arm64 x86_64; do
     swiftc -O -swift-version 5 -target "$arch-apple-macos14.0" -module-name Tacitus \
         -o "$WORK/Tacitus-$arch" \
-        "$HERE/main.swift" "$HERE/Queue.swift" "$HERE/Prompt.swift" "$HERE/Sandbox.swift" \
+        "$HERE/main.swift" "$HERE/Queue.swift" "$HERE/Mail.swift" "$HERE/Prompt.swift" \
+        "$HERE/Sandbox.swift" \
         "$WORK/MailScript.swift"
 done
 
