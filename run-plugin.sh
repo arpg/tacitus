@@ -180,31 +180,22 @@ PYEOF
     exit $?
 fi
 
-# Master EA switch — same gate as run-agent.sh. A user disabling EA also
-# pauses plugins, since they share infrastructure.
-EA_ENABLED=$("$PYTHON3" -c "
-import json, sys; from pathlib import Path
-p = Path(sys.argv[1])
-print(json.loads(p.read_text()).get('ea_enabled', True) if p.exists() else True)
-" "$EA_DIR/config/ea-config.json" 2>/dev/null || echo "True")
-if [[ "$EA_ENABLED" == "False" ]]; then
-    echo "[$(date +%H:%M:%S)] EA paused (ea_enabled=false in ea-config.json). Skipping plugin."
-    exit 0
-fi
-# The owner's own pause (policy_switches.py pause), which the resident's
-# file cannot lift: the same second gate as run-agent.sh.
-OWNER_PAUSED=$(EA_DIR="$EA_DIR" "$PYTHON3" -c "
-import sys
-sys.path.insert(0, sys.argv[1])
-import policy_switches
-print(policy_switches.owner_paused())
-" "$SCRIPT_DIR/preprocessor" 2>/dev/null || echo "unknown")
-if [[ "$OWNER_PAUSED" == "True" ]]; then
-    echo "[$(date +%H:%M:%S)] EA paused by the owner (policy_switches.py resume lifts it). Skipping plugin."
-    exit 0
-elif [[ "$OWNER_PAUSED" != "False" ]]; then
-    echo "[$(date +%H:%M:%S)] WARNING: the owner's pause could not be read (policy_switches.py show); running as not paused."
-fi
+# The pause: the same gate as run-agent.sh, since plugins share its
+# infrastructure. The run goes on only on the word that nothing is paused;
+# a pause that cannot be read refuses it with one line.
+PAUSE="$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ea_config.py" pause 2>/dev/null)" || true
+case "$PAUSE" in
+    running) ;;
+    "paused "*|"owner-paused "*)
+        echo "[$(date +%H:%M:%S)] ${PAUSE#* }"
+        exit 0 ;;
+    "unreadable "*)
+        echo "[$(date +%H:%M:%S)] ${PAUSE#* }"
+        exit 1 ;;
+    *)
+        echo "[$(date +%H:%M:%S)] REFUSED: the pause check gave no answer, so this run does not start. python3 scripts/ea-doctor.py says why (its pause rows)."
+        exit 1 ;;
+esac
 
 PLUGIN_NAME="${1:?Usage: run-plugin.sh <plugin-name> [-- collect.py args...]}"
 shift || true

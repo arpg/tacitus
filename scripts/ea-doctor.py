@@ -544,21 +544,24 @@ def check_private(ea_dir: Path):
 
 
 def check_pause(ea_dir: Path) -> None:
-    """Whether a chat message starts a turn, read as the bot reads it: a
-    FAIL for each file that cannot tell whether the assistant is paused,
-    which stops every turn, and a WARN for a pause that was set."""
-    name = "chat pause"
+    """Whether a chat message starts a turn and a scheduled run starts,
+    read as the bot and the launchers read it: a FAIL for each file that
+    cannot tell whether the assistant is paused, which stops both, and a
+    WARN for a pause that was set. A mode with no chat has scheduled runs
+    only."""
+    name = "chat pause" if NEEDS_CHAT else "pause"
+    stops = ("no chat message is answered and " if NEEDS_CHAT else "") + "no scheduled run starts"
     try:
         import ea_config
         paused, problems = ea_config.pause_state(ea_dir / "config" / "ea-config.json")
     except Exception as e:
-        fail(name, f"the pause cannot be read, so no chat message is answered: {type(e).__name__}: {e}",
+        fail(name, f"the pause cannot be read, so {stops}: {type(e).__name__}: {e}",
              "python3 preprocessor/policy_switches.py show")
         return
     for p in problems:
-        fail(f"{name}: {p.file}", f"no chat message is answered: {p}", p.fix)
+        fail(f"{name}: {p.file}", f"{stops}: {p}", p.fix)
     if paused:
-        warn(name, "the assistant is paused, so no chat message is answered",
+        warn(name, f"the assistant is paused, so {stops}",
              "python3 preprocessor/policy_switches.py resume")
     elif not problems:
         ok(name, "not paused")
@@ -3376,8 +3379,7 @@ def main() -> int:
     if not a.ci:
         check_users_and_dirs(ea_dir)
         check_config(ea_dir)
-        if NEEDS_CHAT:
-            check_pause(ea_dir)
+        check_pause(ea_dir)
         check_install_overlay(ea_dir)
         if NEEDS_CHAT:
             check_private(ea_dir)
