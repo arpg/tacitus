@@ -162,7 +162,8 @@ def test_the_step_copies_checks_signs_in_and_probes_in_that_order(tmp_path, kind
     assert [ln.split(" from=")[0] for ln in said] == [
         "codex --version", "python3 codex_confined.py check", "codex login status",
         "codex login --device-auth", "python3 codex_cli.py probe", "python3 model_routing.py set-up",
-        "python3 model_routing.py needs", "python3 model_routing.py needs", "python3 model_routing.py show"]
+        "python3 model_routing.py needs", "python3 model_routing.py show", "python3 model_routing.py needs",
+        "python3 model_routing.py show"]
     conf = (bot / ".codex" / "config.toml").read_text()
     assert 'model = "m-test"' in conf and "network_access = false" in conf
     assert (bot / ".codex" / "config.toml").stat().st_mode & 0o077 == 0

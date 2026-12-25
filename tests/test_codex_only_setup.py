@@ -262,8 +262,11 @@ def test_codex_added_to_an_install_with_claude_moves_no_work(tmp_path, host, bef
 
 @pytest.mark.parametrize("host", SYSTEMS)
 def test_a_choice_of_codex_made_before_the_question_is_the_one_written_down(tmp_path, host):
-    _bot, _src, home, env = _case(host, tmp_path, worker="claude", claude=True)
+    _bot, _src, home, env = _case(host, tmp_path, claude=True)
+    assert _run(env).returncode == 0
     _owner(tmp_path, env, "set-hosted", "codex")
+    (home / ".local/share/ea-system/models").unlink()
+    (home / ".local/share/ea-system/harness").write_text("claude\n")
     r = _run(env)
     assert r.returncode == 0, r.stderr
     assert _now(tmp_path, env) == (["claude", "codex"], "codex")
