@@ -670,8 +670,11 @@ of `requirements.txt` it holds, and warns with the names of those it
 lacks or holds below their floor. The fix is the same install step
 ([SETUP.md](SETUP.md), "Python packages in three places"). The setup on
 a Mac makes no such environment: there the row is about the `python3`
-that the chat's tool calls run (the first on the chat service's PATH),
-and the fix is one `pip` command for that `python3`. When its version is
+that the chat's tool calls run (the first on the chat service's PATH).
+When another Python on the Mac holds the packages, the fix is `sudo bash
+deploy/apply-host.sh`, which writes the service files again with that
+Python first; the updater does not write them. Else the fix is one `pip`
+command for that `python3`. When its version is
 not 3.10 to 3.14, the packages do not install on it, and the fix is the
 same step as above, which makes the environment. A Mac with no chat
 has no row, since its scheduled runs take the `python3` the crontab
