@@ -146,6 +146,10 @@ Error codes: `bad-request`, `unknown-verb`, `permission-denied`,
 targets a different id, a different version, or exceeds 16 MB is a
 `protocol` fault.
 
+The transport adds `"wait"` to the request: the seconds its sender waits,
+counted from the moment the file is placed. The helper does not work past
+it. A request without one counts as 60 seconds, for Mail 110.
+
 | Helper verb | Where | Class |
 |---|---|---|
 | `status`, `request-access` | Swift | read, setup |
@@ -441,7 +445,8 @@ is in place with the ids empty:
   (docs/macos-services.md).
 - Speed: Mail answers `whose` clauses by scanning messages. A search, a
   thread read and a bulk list each cost seconds on a large mailbox. These
-  costs have not been measured yet.
+  costs have not been measured yet. A slow Mail read holds the other Mail
+  reads, not the calendars ("Mail has its own thread").
 - There are no server-side categories. Snooze is a flag, a move and the
   local file.
 - Sent-mail signals come from each account's sent mailbox after Mail syncs
@@ -726,8 +731,7 @@ owner's launch agent in the login session (prototype: "The shape").
 sandbox may write. The helper claims the file by renaming it and writes
 the answer beside it ("The protocol"). Files, not a socket: a request
 can wait for a helper that is not running yet, and the answer after the
-deadline is the plain error `timeout` ("Mail on this Mac did not answer
-in 30 seconds").
+deadline is the plain error `timeout`.
 
 **Built: it only reads.** The app has no code that changes a calendar or
 a mailbox. It answers `save-draft`, `delete-draft`, `move-message`,
@@ -749,6 +753,12 @@ does not wait for the deadline. Two things get that answer and the log
 line once and stay in the queue: a file macOS does not let the helper
 rename (a locked file), which is never served, and a folder with something
 in it, which the helper puts aside as `.<id>.work` and does not walk.
+
+**Built: the order, and what is too late.** The helper takes the oldest
+request first. A sender that gives up withdraws its request. One that is
+still there after its sender's wait (the sender was ended) is taken away,
+answered with `timeout` and not run. An answer that nobody took, and a file
+that a helper left when it was ended, go after 10 minutes.
 
 **A send needs more than a request file (not built; issue #992).** The
 Python client refuses a gated verb without an approval. Before the helper
@@ -860,7 +870,45 @@ That is why setup's account list, which today asks from Terminal
 installed before the accounts step: no prompt names Terminal on a new
 install.
 
-The agent serves one request at a time, so it waits 15 seconds for a
+**Mail has its own thread.** A search in Mail can take more than a minute,
+and a Mail that hangs does not answer at all. So the main thread takes every
+request, answers the ones for calendars, contacts and `status` itself, and
+gives a Mail request to a second thread (`Mail.swift`). Mail requests run one
+after the other. While one runs, the next stays in the queue as a file: its
+sender can still withdraw it, and an update or a stop leaves it to the next
+app.
+
+| Limit | Seconds | Where |
+|---|---|---|
+| The sender of a calendar, contacts or status request waits | 60 | `DEFAULT_TIMEOUT_S`, `appWait` |
+| The sender of a Mail request waits | 110 | `MAIL_TIMEOUT_S`, `mailWait` |
+| `mail.js` may run, for a search | 105 | `mailSearchLimit` |
+| `mail.js` may run, for another read | 90 | `mailLimit` |
+| Mail stops this long before its sender does | 3 | `answerMargin` |
+| The mail mediator ends one command | 120 | `mail_mediator.EXEC_TIMEOUT_S` |
+
+The time a request spends behind another one counts. So the helper ends
+`mail.js` at its limit or 3 seconds before the sender stops waiting,
+whichever comes first, and the sender gets `timeout` from the helper. A
+request with less time than that left is not run. A test holds the numbers of
+both sides together.
+
+- **No prompt from a read.** Before a Mail read the helper asks macOS, with no
+  prompt, whether it may read Mail, and answers `not-determined` or
+  `permission-denied`. Only `request-access` shows the prompt. A Mail that is
+  closed has no state to ask for: the read answers `mail-not-running` and
+  sends Mail nothing.
+- **A stop** (a logout, `launchctl bootout`) ends the script, answers the
+  sender of the Mail request that runs, and then stops, in about a second.
+- **A crash** gives that sender no answer, so it waits to its limit. The
+  script runs on until it ends by itself, since it has its own process group.
+- **A request that macOS does not give back** 10 seconds after its sender's
+  wait stops the helper, and the launch agent starts a new one.
+- To verify at a Mac's screen, with Mail open: `status` while the real Mail
+  hangs. `status` asks macOS for the Mail permission too, and the tests use a
+  stand-in for the script.
+
+The main thread serves one request at a time, so it waits 15 seconds for a
 person at a prompt. Then it answers `request-access` with `waiting: true`
 and serves the next request; the prompt stays on the screen, and its answer
 counts when it comes. The owner's command asks again for five minutes. To
@@ -882,8 +930,9 @@ person knows.
   its permissions stay. An update that changes it is a new code hash, and
   macOS is expected to ask again (to verify). The running helper looks
   before each request, and five times a second when idle, whether the app
-  on disk is still the one it started from; when it is another, it stops
-  and the launch agent starts the new one. At
+  on disk is still the one it started from; when it is another, it takes no
+  more, waits for the Mail request that runs, and stops, and the launch agent
+  starts the new one. At
   start it compares the code hash the kernel runs with the one on disk, so
   a swap during the start stops it too.
 - **Who builds it and who brings it** are the next two sections.
@@ -1003,8 +1052,8 @@ of the two recorded code hashes, for both processors.
 `~/Library/Application Support/Tacitus/app/` (mode 0700) and changes places
 with the old one in one step (`renamex_np`, `RENAME_SWAP`), so there is a
 whole app at the path at every moment. The running app sees that it is
-another one, finishes its request and stops; the launch agent starts the
-new one. The script waits up to 180 seconds for the old app to stop, then
+another one, finishes the requests it has begun and stops; the launch agent
+starts the new one with the rest of the queue. The script waits up to 180 seconds for the old app to stop, then
 up to 90 seconds for the new one to run and to stay. Then the old one is
 deleted.
 
@@ -1266,8 +1315,9 @@ are complete.
 | `preprocessor/thread_keys.py` | the mail ids beside a ledger row (the `thread_keys` table): `fill`, `backfill`, `compare`, `status`, and the rule in `usable` |
 | `scripts/ea-doctor.py` | `check_native_accounts`; `check_backends` fails a backend the seam has not wired |
 | `deploy/macos/tacitus-native/app/main.swift` | the helper: the reads of EventKit and Contacts, the permission checks, the refused verbs, `call`, `serve` and `version` |
+| `deploy/macos/tacitus-native/app/Mail.swift` | the thread for Mail, its limits, the Mail permission, the run of `mail.js` |
 | `deploy/macos/tacitus-native/app/Sandbox.swift` | the start checks of the folders, the profile, the proof that it holds |
-| `deploy/macos/tacitus-native/app/Queue.swift` | what the helper takes from the queue, `running.json`, the stop after an update |
+| `deploy/macos/tacitus-native/app/Queue.swift` | what the helper takes from the queue and in which order, `running.json`, the stop after an update or a signal |
 | `deploy/macos/tacitus-native/app/Prompt.swift` | how long a request waits for a person at a permission prompt |
 | `deploy/macos/tacitus-native/app/mail.js` | the Mail reads, JXA, built into the program |
 | `deploy/macos/tacitus-native/app/Info.plist`, `entitlements.plist`, `Tacitus.icns` | the bundle: name, icon, why it asks, what it may ask for |
