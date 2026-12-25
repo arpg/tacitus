@@ -5836,9 +5836,10 @@ class WebFrontend(ChatFrontend):
         primary: the thread's notifications are cleared everywhere
         (_clear_thread). The thread's two-minute window holds: an answer
         right after the reply, while the owner is in the conversation, does
-        not buzz again. Never raises."""
+        not buzz again. The push on its way of a message after the reply
+        goes out. Never raises."""
         self._clear_thread(row.get("channel") or "", row.get("thread_key") or "",
-                           "the owner's reply")
+                           "the owner's reply", row.get("seq"))
 
     def _card_settled(self, before: dict | None, row: dict | None) -> None:
         """A card became a status line (`before` the stored row, `row` the

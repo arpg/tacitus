@@ -1088,6 +1088,67 @@ def test_a_card_settled_after_its_replacement_leaves_the_new_card_s_push(pushing
 
 
 @needs_push
+@pytest.mark.parametrize("both", [False, True], ids=["the old one", "both"])
+@pytest.mark.parametrize("queued", [False, True], ids=["being sent", "in the queue"])
+def test_a_replacement_inside_the_window_keeps_the_push_on_its_way(pushing, queued, both):
+    """The new card gets no push of its own (two minutes), so the old
+    card's push, still on its way, stands for it when the old one settles.
+    When the new card settles too, that push is stopped or cleared."""
+    f = pushing
+    slow = Slow(f, FCM)
+    if queued:                                           # the worker is busy with another thread
+        f.post("r1", "Sent.", thread_ts=owner_says(f, "r1", "Send it."))
+        assert slow.began.wait(5)
+    key = owner_says(f, "main", "Draft the reply.")
+    old = f.post_card("main", card(), thread_ts=key)
+    assert slow.began.wait(5)
+    new = f.post_card("main", card(), thread_ts=key)
+    assert f.replace_card_with_status(old, ":pencil2: Revised.")
+    if both:
+        assert f.replace_card_with_status(new, ":white_check_mark: Sent.")
+    slow.go.set()
+    assert idle(f)
+    want = ["push"] if not both else [] if queued else ["push", "clear"]
+    assert [kind for _to, kind, tag in went(f) if tag == f"main/{key}"] == want
+    assert f.store.push_shown_open(FCM, f"main/{key}") is not both
+
+
+@needs_push
+def test_the_window_is_given_back_only_when_no_browser_was_sent_to(pushing):
+    """An answer after the send began keeps the thread's two minutes; one
+    noted just before the worker's own check gives them back."""
+    f = pushing
+    slow = Slow(f, FCM)
+    key = owner_says(f, "main", "What is on tomorrow?")
+    f.post("main", "Two meetings.", thread_ts=key)
+    assert slow.began.wait(5)
+    owner_says(f, "main", "Move the first one.", key)
+    f.post("main", "Moved.", thread_ts=key)
+    slow.go.set()
+    assert idle(f)
+    f.post("main", "Anything else?", thread_ts=key)
+    assert idle(f)
+    assert [kind for _to, kind, _tag in went(f)] == ["push", "clear"]
+    slot = ("r1/k", False, time.time())
+    f.push._last[slot[:2]] = slot[2]
+    way = f.push._begin(f.push.payload("Tacitus replied", "", "", "r1/k"), slot, 1)
+    way.cleared = True
+    assert f.push.send_all(f.push.payload("Tacitus replied", "", "", "r1/k"), way=way)["sent"] == 0
+    assert slot[:2] not in f.push._last
+
+
+@needs_push
+def test_the_owner_s_reply_leaves_the_push_of_a_later_message(pushing):
+    f = pushing
+    reply = row(f, "main", "owner", "What is on tomorrow?")
+    tag = f"main/{reply['thread_key']}"
+    before, after = (f.push._begin(f.push.payload("Tacitus replied", "", "", tag), seq=reply["seq"] + d)
+                     for d in (-1, 1))
+    f._owner_wrote(reply)
+    assert (before.cleared, after.cleared) == (True, False)
+
+
+@needs_push
 def test_a_clear_between_two_browsers_stops_the_second_and_clears_the_first(pushing):
     f = pushing
     subscribe(f, MOZ, WNS)

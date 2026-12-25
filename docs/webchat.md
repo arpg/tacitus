@@ -4794,7 +4794,9 @@ When it went to none, the thread's next push is not held back by the
 two-minute window. A message the bot posts after the clear pushes as
 always, and a clear that is sent after that push leaves its notification
 alone. A settled card stops no push of a later message that is on its
-way: the card that replaces it is posted first. The rows stay two weeks after
+way: the card that replaces it is posted first. When the two-minute window
+refused the new card its own push, the old card's push that is on its way
+stands for both and goes out. The rows stay two weeks after
 they are done (`PUSH_SHOWN_KEEP_S`; `WebStore.pushes_shown` reads them),
 so a report of a notification can be traced to what was shown, where and
 when. Before, a clear or the page showing the thread deleted the record,

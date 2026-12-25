@@ -622,6 +622,17 @@ class Pusher:
         if slot is not None and self._last.get(slot[:2]) == slot[2]:
             del self._last[slot[:2]]
 
+    def _stands_for(self, key: str, high: bool, seq: int | None) -> None:
+        """The message `seq` gets no push of its own (_slot): the push on its
+        way that holds the slot now stands for it too, so the clear of an
+        earlier message (a settled card, `upto`) leaves that push alone."""
+        if seq is None:
+            return
+        with self._lock:
+            for way in self._on_way.get(str(key)[:200], ()):
+                if way.slot and way.slot[1] == high and way.seq is not None:
+                    way.seq = max(way.seq, seq)
+
     def notify(self, title: str, body: str = "", url: str = "", tag: str = "", *,
                urgency: str = "normal", at: float | None = None, wait: bool = False,
                seq: int | None = None) -> dict:
@@ -645,6 +656,7 @@ class Pusher:
             return {"sent": 0, "subscriptions": 0}
         key, high = tag or url or title, urgency == "high"
         if not self._slot(key, high, now):
+            self._stands_for(key, high, seq)
             return {"sent": 0, "skipped": "rate limit"}
         if wait:
             return self.send_all(data, urgency)
