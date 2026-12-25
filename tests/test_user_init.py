@@ -1025,7 +1025,9 @@ def test_the_autonomy_phase_keeps_what_it_does_not_ask_about(monkeypatch, tmp_pa
     assert example not in now["per_contact_overrides"], "the template's example is nobody's permission"
     assert now["mine"] == {"kept": True}
     assert now["escalation_rules"] == {"never_autonomous": ["Made-up rule"],
-                                       "promote_after_n_successes": {"threshold": 7}}
+                                       "promote_after_n_successes": {
+                                           **template["escalation_rules"]["promote_after_n_successes"],
+                                           "threshold": 7}}
     tasks = now["task_tiers"]
     assert tasks["draft_email_response"]["tier"] == "ask-first" and "promoted" not in tasks["draft_email_response"]
     assert tasks["send_scheduling_availability"]["promotable_per_contact"] is True
@@ -1064,6 +1066,26 @@ def test_as_the_owner_the_kept_permissions_come_from_the_owners_tiers(monkeypatc
     with pytest.raises(SystemExit, match=store.name):
         user_init.apply_phase("autonomy", answers, user_init.context())
     assert "pat@example.org" in store.read_text()
+
+
+def test_as_the_owner_tiers_that_could_not_be_read_are_not_written_over(monkeypatch, tmp_path):
+    """Before the owner has tiers of their own, the first read takes the
+    copy over. A copy that is sound and could not be taken over stops the
+    phase; an empty one is a damaged one."""
+    cfg = _tree(monkeypatch, tmp_path)
+    store = _owner_tiers_at(monkeypatch, tmp_path, cfg)
+    import autonomy_tiers
+    copy, answers = cfg / store.name, {"conservative-defaults": True, "auto-promote-threshold": 5}
+    held = json.dumps({"per_contact_overrides": {"pat@example.org": GIVEN}})
+    copy.write_text(held)
+    with monkeypatch.context() as m:
+        m.setattr(autonomy_tiers._resident_io, "read_text", lambda path: None)
+        with pytest.raises(SystemExit, match="were not changed"):
+            user_init.apply_phase("autonomy", answers, user_init.context())
+    assert copy.read_text() == held and not store.exists()
+    copy.write_text("")
+    user_init.apply_phase("autonomy", answers, user_init.context())
+    assert list(json.loads(store.read_text())["per_contact_overrides"]) == ["_doc"]
 
 
 @pytest.mark.parametrize("held", ["{damaged", '["a list"]', '{"per_contact_overrides": [1], "task_tiers": "x", '

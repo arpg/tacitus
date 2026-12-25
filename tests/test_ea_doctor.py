@@ -584,11 +584,10 @@ def test_a_closed_auth_or_config_directory_gets_one_row_with_its_mode(tmp_path, 
     [closed] = [x for x in rows if x["name"] == f"dir: ~/.ea/{name}"]
     assert closed["status"] == "FAIL" and "chmod 750" in closed["fix"]
     assert "this login cannot open it" in closed["detail"]
-    about = {"auth": ("auth: ", "owner trust: "), "config": ("config", "install overlay", "pause")}[name]
+    about = {"auth": ("auth: ", "owner trust: "), "config": ("config", "install overlay", "pause", "webhooks")}[name]
     wrong = [x for x in rows if x["name"].startswith(about)
              and ("missing" in x["detail"] or "absent" in x["detail"] or x["fix"].startswith("cp "))
-             and x["name"] not in ("owner trust: chat settings", "owner trust: secrets")
-             and "slack_webhooks" not in x["name"]]
+             and x["name"] not in ("owner trust: chat settings", "owner trust: secrets")]
     assert wrong == []
 
 

@@ -614,7 +614,7 @@ def check_users_and_dirs(ea_dir: Path):
                  f"check the modes and the group on the way: ls -ld {ea_dir}/ {p}")
             continue
         why = _closed(p)
-        if why and mode_ok(m):
+        if why and (m & 0o550) == 0o550:  # the mode is right, so the fix is not a chmod
             fix = f"check the group and the access list: ls -ld {p}; id -nG"
         (ok if mode_ok(m) and not why else fail)(
             f"dir: ~/.ea/{rel}", f"mode {oct(m)}" + (f"; this login cannot open it ({why})" if why else ""), fix)
@@ -674,7 +674,10 @@ def check_private(ea_dir: Path):
     if CHAT_FRONTEND == "slack":
         in_priv = (priv / WEBHOOKS).exists()
         in_cfg = os.path.exists(ea_dir / "config" / WEBHOOKS)
-        if in_priv and not in_cfg:
+        if _closed(ea_dir / "config"):  # check_users_and_dirs has the row
+            if in_priv:
+                ok(f"webhooks: {WEBHOOKS}", "in the private dir")
+        elif in_priv and not in_cfg:
             ok(f"webhooks: {WEBHOOKS}", "in the private dir only")
         elif in_priv:
             warn(f"webhooks: {WEBHOOKS}", "a copy remains in ~/.ea/config",

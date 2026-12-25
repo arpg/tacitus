@@ -1289,17 +1289,22 @@ CONSERVATIVE_TIERS = {
 def tiers_in_use() -> dict:
     """The tiers as they are when a phase writes them: the owner's own in
     the owner's process, where the copy in config is no word of the
-    owner's, else the file. {} for none and for a damaged one. Tiers of
-    the owner's that fail the trust checks stop the run."""
+    owner's, else the file. {} for none and for a damaged one. Tiers that
+    fail the trust checks, or that are there and could not be read or
+    taken over, stop the run: what they hold is not lost unsaid."""
     tiers = _owner_tiers()
     if tiers is None:
         return load_existing(Q.AUTONOMY_FILE)
     try:
         return tiers.owner_load()
-    except (OSError, ValueError):
+    except ValueError:
         return {}
-    except tiers._owner_trust.OwnerTrustError as e:
-        raise SystemExit(f"  {tiers.store_path()} was not changed: {e}") from None
+    except (OSError, tiers._owner_trust.OwnerTrustError) as e:
+        mine, view = tiers.store_path(), Path(tiers.TIERS_FILE)
+        if (isinstance(e, OSError) and not present(mine)
+                and not (present(view) and _settings_in(view.read_bytes()) is not None)):
+            return {}
+        raise SystemExit(f"  The autonomy settings were not changed ({mine}): {e}") from None
 
 
 def _kept_block(old, new: dict, choice: str = "", note_key: str = "") -> dict:
@@ -1352,9 +1357,9 @@ def write_autonomy(values: dict, ctx: dict, archive_completes: bool) -> dict:
                 "Declining invitations or requests",
             ],
             **(rules if isinstance(rules, dict) else {}),
-            "promote_after_n_successes": {
-                "threshold": values["auto-promote-threshold"],
-            },
+            "promote_after_n_successes": _kept_block(
+                rules.get("promote_after_n_successes") if isinstance(rules, dict) else None,
+                {"threshold": values["auto-promote-threshold"]}),
         },
     }
     _save_autonomy(autonomy)
