@@ -25,6 +25,7 @@ model call and are opt-in.
 from __future__ import annotations
 
 import argparse
+import grp
 import json
 import os
 import pwd
@@ -495,23 +496,35 @@ def check_codex_confined():
 
 def login_before_root_step(ea_dir: Path) -> bool:
     """True, with its one FAIL, when the root step has linked ~/.ea into
-    ea-bot's home and this login cannot open the settings there: a login
-    made before the step has not joined group ea. Every check that reads
-    ~/.ea would then call something missing that is there."""
+    ea-bot's home and the settings there open to group ea but not to this
+    login: a login made before the step has not joined the group. Every
+    check that reads ~/.ea would then call something missing that is there."""
     if not ea_dir.is_symlink():
         return False
     try:
-        os.listdir(ea_dir / "config")
-    except PermissionError:
-        fail("this login", f"it cannot open the settings in {ea_dir}/config, which open only to a "
-             "login made after the root step; the other checks wait for that login",
-             "log out of the computer (closing the terminal is not enough), log in again and run "
-             "this check again. If this line comes back after that, run the root step again: "
-             f"sudo bash {shlex.quote(str(REPO / 'deploy/apply-host.sh'))}")
-        return True
-    except OSError:
-        pass
-    return False
+        gid = grp.getgrnam("ea").gr_gid
+        tree = Path(os.path.realpath(ea_dir))
+        for d, bits, need in ((tree.parent, 0o010, os.X_OK), (tree, 0o010, os.X_OK),
+                              (tree / "config", 0o050, os.R_OK | os.X_OK)):
+            st = d.stat()
+            if os.access(d, need):
+                continue
+            if st.st_gid != gid or st.st_mode & bits != bits:
+                return False  # closed to group ea too: check_users_and_dirs has the row
+            break
+        else:
+            return False
+    except (KeyError, OSError):
+        return False
+    me = pwd.getpwuid(os.getuid()).pw_name
+    join = (f"sudo dscl . -append /Groups/ea GroupMembership {me}" if sys.platform == "darwin"
+            else f"sudo usermod -aG ea {me}")
+    fail("this login", f"it cannot open the settings in {ea_dir}/config, which open only to a "
+         "login made after the root step; the other checks wait for that login",
+         "log out of the computer (closing the terminal is not enough), log in again and run "
+         f"this check again. If `id -nG {me}` does not name ea after that, run {join}, then log "
+         "out and in once more")
+    return True
 
 
 def _check_codex_sorts_mail():
@@ -568,7 +581,7 @@ def check_users_and_dirs(ea_dir: Path):
     else:
         fail("owner in group ea", f"{me} is not in group ea",
              f"sudo usermod -aG ea {me}; log out and in")
-    for rel, mode_ok, fix in (("config", lambda m: m & 0o050, "chmod 750 ~/.ea/config; chgrp ea"),
+    for rel, mode_ok, fix in (("config", lambda m: (m & 0o050) == 0o050, "chmod 750 ~/.ea/config; chgrp ea"),
                               ("state", lambda m: (m & 0o070) == 0o070 and (m & stat.S_ISGID), "chmod 2775 ~/.ea/state; chgrp ea"),
                               ("logs", lambda m: m & 0o070, "chmod 2775 ~/.ea/logs; chgrp ea"),
                               ("auth", lambda m: m & 0o050, "chmod 750 ~/.ea/auth; chgrp ea")):
