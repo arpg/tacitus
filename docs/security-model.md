@@ -700,7 +700,8 @@ resident pane and the ea-bot shell run in bypass on purpose (below).
 Antigravity run a turn's shell commands with no allow list. The sandbox's
 closed network is what keeps a turn from sending what it reads anywhere.
 The bot's own network tools go through the mediator as the resident
-(`mail_mediation.RESIDENT_NET`). Codex states the closed network itself.
+(`mail_mediation.RESIDENT_NET`), within the limits of the run (Layer 5,
+"The limits of a run"). Codex states the closed network itself.
 It sets `CODEX_SANDBOX_NETWORK_DISABLED` in each command of a sandbox with
 no network, under the policy `deploy/enable-codex.sh` writes
 (`network_access = false`). On a Mac, Codex's own sandbox is the only one
@@ -1229,6 +1230,40 @@ the same one-time Send token as `graph_actions.py send-gmail-draft`, and
 calendar write rests on the verb check alone.
 `tests/test_mediator_argv_tripwire.py` checks the outcome with each tool's
 `build_parser()`.
+
+**The limits of a run.** The assistant writes the request, so the run
+label in it proves nothing by itself. The mediator decides once per
+request what the run may do (`mail_mediator._standing`), the same for a
+Claude run and a Codex run:
+
+| The run | What proves it | Its limits |
+|---|---|---|
+| a chat turn, a button's turn, a side draft, the proactive scheduler | a live entry in the bot's own registry (`~/.ea-private/bot-inflight.json`), which the assistant cannot read or write | none beyond the verb table and the gates; the draft gate still asks the proactive scheduler for its evidence |
+| the check that reads a reply before it posts | the mark the bot sets on that entry while the check runs | reads only (`mail_mediation.READ_VERBS`): every verb not in that list is refused |
+| the assistant's shell, the resident pane, a tool or a card step that an owner process runs as the assistant | a random token that the owner's side makes before the start and keeps in `~/.ea-private/owner-runs.json` (`preprocessor/owner_runs.py`); a shell's ends when the shell closes | as a chat turn |
+| a scheduled run, a scheduled plugin, an MCP call | nothing: its label begins with `cron-`, and no token lifts that | the draft gate, the keep rules for mail, and of the network tools only the page read, the booking links and the grants of its plugins |
+| any other run | nothing | a scheduled run's |
+
+When the registry gives no answer, a run has a scheduled run's limits, so
+it keeps its reads, and the mediator's log gives the reason
+(`REGISTRY-UNREADABLE`). Each refusal says what to do instead.
+
+The verbs that write a draft are refused for every run while drafting is
+off for the install (`mail_mediation.DRAFTING_VERBS`). The mediator reads
+that switch as an owner process does, and an unreadable one counts as off.
+The lanes' deny list (`scripts/disallowed-tools.no-drafting.txt`) still
+says the same to a Claude run. `tests/test_mediator_run_limits.py` compares
+the two and holds a verdict for every verb in the table.
+
+**Limit:** all runs of the assistant are one account of the computer, and
+the system does not hide the processes of one account from each other. So
+these limits hold a run to its own kind; they are no wall between two runs
+of the assistant that are live at the same moment. The gated verbs
+do not rest on them: no label and no token opens one.
+**Verify:** `REFUSED-CHECK`, `REFUSED-SCHEDULED` and `REFUSED-DRAFTING` in
+the mediator's log. **Owner step:** the root step, which makes the token
+file read-only to the mediator's sandbox; start a new shell and a new
+resident pane after the update, since an older one has no token.
 
 **The mediator's sandbox.** `ea-mail-mediator.service` runs with
 `ProtectSystem=strict` and `ProtectHome=read-only`. The file system is
