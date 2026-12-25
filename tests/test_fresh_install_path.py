@@ -92,6 +92,9 @@ def test_setup_keeps_a_damaged_ea_config_and_stays_paused(tmp_path, asked, mode)
     now = json.loads(path.read_text())
     assert now["profile"] == mode and now["ea_enabled"] is False and now["drafting"] is False
     assert "ea-config.json was damaged" in r.stdout
+    # A mode the run records is the one it names: no line gives another.
+    assert ("The mode in it is reviewer" in r.stdout) is (not asked)
+    assert ("Profile recorded: assistant" in r.stdout) is bool(asked)
 
 
 def test_setup_names_the_fix_when_the_config_dir_is_not_writable(tmp_path):

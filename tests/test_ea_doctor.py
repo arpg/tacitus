@@ -562,6 +562,61 @@ def test_a_directory_that_is_there_and_closed_is_not_called_missing(tmp_path, mo
         assert "mkdir" not in row["fix"]
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens every directory")
+@pytest.mark.parametrize("mode", [0o000, 0o600, 0o300])
+@pytest.mark.parametrize("name", ["auth", "config"])
+def test_a_closed_auth_or_config_directory_gets_one_row_with_its_mode(tmp_path, name, mode):
+    """The files in a directory this login cannot open are not missing, and
+    a cp into it fails: one row names the directory and the chmod."""
+    link, home = _closed_install(tmp_path)
+    ea = home / ".ea"
+    for f in (REPO / "config").glob("*.json"):
+        (ea / "config" / f.name).write_text(f.read_text())
+    (ea / "auth" / "scheduled-send-hmac.key").write_text("made-up")
+    (ea / "auth" / "msal_token_cache.json").write_text("{}")
+    (ea / name).chmod(mode)
+    try:
+        r = _run("--json", ea_dir=link)
+    finally:
+        (ea / name).chmod(0o700)
+    assert "Traceback" not in r.stderr, r.stderr[-1500:]
+    rows = json.loads(r.stdout)["results"]
+    [closed] = [x for x in rows if x["name"] == f"dir: ~/.ea/{name}"]
+    assert closed["status"] == "FAIL" and "chmod 750" in closed["fix"]
+    assert "this login cannot open it" in closed["detail"]
+    about = {"auth": ("auth: ", "owner trust: "), "config": ("config", "install overlay", "pause")}[name]
+    wrong = [x for x in rows if x["name"].startswith(about)
+             and ("missing" in x["detail"] or "absent" in x["detail"] or x["fix"].startswith("cp "))
+             and x["name"] not in ("owner trust: chat settings", "owner trust: secrets")
+             and "slack_webhooks" not in x["name"]]
+    assert wrong == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens every directory")
+def test_a_closed_directory_has_its_row_before_the_root_step_also(tmp_path, monkeypatch):
+    mod = _doctor_module()
+    link, home = _closed_install(tmp_path)
+
+    def nobody(name):
+        raise KeyError(name)
+
+    monkeypatch.setattr(mod.pwd, "getpwnam", nobody)
+    monkeypatch.setattr(mod, "_resident_home", lambda: nobody("ea-bot"))
+
+    def rows():
+        mod.RESULTS.clear()
+        mod.check_users_and_dirs(link)
+        return {r["name"]: r["fix"] for r in mod.RESULTS if r["name"].startswith("dir: ")}
+
+    assert rows() == {}
+    for name in ("config", "auth"):
+        (home / ".ea" / name).chmod(0)
+        try:
+            assert rows() == {f"dir: ~/.ea/{name}": f"chmod 750 {link / name}"}
+        finally:
+            (home / ".ea" / name).chmod(0o700)
+
+
 def _doctor_module():
     import importlib.util
     spec = importlib.util.spec_from_file_location("ea_doctor_gmail_owner", DOCTOR)

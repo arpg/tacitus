@@ -345,16 +345,19 @@ def keep_damaged(path: Path) -> Path | None:
     return kept
 
 
-def say_kept(path: Path, kept: Path | None, new: dict | None = None) -> None:
-    """The line for a file keep_damaged copied, once the `new` one is there."""
+def say_kept(path: Path, kept: Path | None, new: dict | None = None, asked: str = "") -> None:
+    """The line for a file keep_damaged copied, once the `new` one is there.
+    With a mode `asked` for, setup.sh records that one next and says so, so
+    the line names none."""
     if kept is None:
         return
     line = (f"  {path.name} was damaged, so {Q.assistant_name()} started a new one. "
             f"Your old file is kept as {kept}.")
     if path.name == "ea-config.json":
-        line += (f" The mode in it is {(new or {}).get('profile')}; `python3 scripts/install/user_init.py --phase "
-                 f"profile` changes it. "
-                 f"{Q.assistant_name()} stays paused, and the switches that let it act stay off, until you "
+        if not asked:
+            line += (f" The mode in it is {(new or {}).get('profile')}; `python3 scripts/install/user_init.py "
+                     f"--phase profile` changes it.")
+        line += (f" {Q.assistant_name()} stays paused, and the switches that let it act stay off, until you "
                  f"turn them on: after setup, run `python3 preprocessor/policy_switches.py resume`, then "
                  f"`python3 preprocessor/policy_switches.py show`.")
     print(line)
@@ -374,9 +377,9 @@ def write_as_resident(path: Path, text: str) -> bool:
     return True
 
 
-def save_config(filename: str, data: dict):
+def save_config(filename: str, data: dict, asked: str = ""):
     """Save config JSON to EA_DIR/config/. A damaged file it replaces is
-    kept beside it (keep_damaged)."""
+    kept beside it (keep_damaged; `asked` as say_kept has it)."""
     path = CONFIG_DIR / filename
     kept = keep_damaged(path)
     text = json.dumps(data, indent=2) + "\n"
@@ -384,15 +387,16 @@ def save_config(filename: str, data: dict):
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     print(f"  -> Saved {path}")
-    say_kept(path, kept, data)
+    say_kept(path, kept, data, asked)
 
 
-def close_damaged(filename: str) -> None:
+def close_damaged(filename: str, asked: str = "") -> None:
     """Replace a damaged config file with its closed switches, the old one
-    kept beside it (scripts/install/setup.sh, before it reads the file)."""
+    kept beside it (scripts/install/setup.sh, before it reads the file;
+    `asked` is the mode its --profile names)."""
     path = CONFIG_DIR / filename
     if present(path) and _settings_in(path.read_bytes()) is None:
-        save_config(filename, load_existing(filename))
+        save_config(filename, load_existing(filename), asked)
 
 
 def merge_env_file(path: Path, data: dict, mode: int = 0o600):

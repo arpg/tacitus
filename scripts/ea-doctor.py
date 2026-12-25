@@ -549,6 +549,19 @@ def _check_codex_sorts_mail():
          f"check it: EA_CODEX_BIN={shlex.quote(exe)} {step}" if exe else f"install Codex, then run: {step}")
 
 
+def _closed(d: Path) -> str:
+    """Why this login cannot list and enter a directory that is there, ""
+    when it can or there is none. A file in a closed one is not missing."""
+    try:
+        os.listdir(d)
+        os.stat(os.path.join(d, "."))
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    except OSError as e:
+        return e.strerror or str(e)
+    return ""
+
+
 def check_users_and_dirs(ea_dir: Path):
     try:
         pw = pwd.getpwnam("ea-bot")
@@ -573,6 +586,11 @@ def check_users_and_dirs(ea_dir: Path):
     except KeyError:
         fail("ea-bot user", "no such user",
              "sudo bash scripts/install/setup-ea-user.sh (creates the user, group ea, sudoers, dirs)")
+        for rel in ("config", "auth"):
+            why = _closed(ea_dir / rel)
+            if why:
+                fail(f"dir: ~/.ea/{rel}", f"this login cannot open it ({why}); the checks of its files wait",
+                     f"chmod 750 {ea_dir / rel}")
         return
     me = pwd.getpwuid(os.getuid()).pw_name
     groups = subprocess.run(["id", "-nG", me], capture_output=True, text=True).stdout.split()
@@ -595,7 +613,11 @@ def check_users_and_dirs(ea_dir: Path):
             fail(f"dir: ~/.ea/{rel}", f"this login cannot reach it: {e.strerror or e}",
                  f"check the modes and the group on the way: ls -ld {ea_dir}/ {p}")
             continue
-        (ok if mode_ok(m) else fail)(f"dir: ~/.ea/{rel}", f"mode {oct(m)}", fix)
+        why = _closed(p)
+        if why and mode_ok(m):
+            fix = f"check the group and the access list: ls -ld {p}; id -nG"
+        (ok if mode_ok(m) and not why else fail)(
+            f"dir: ~/.ea/{rel}", f"mode {oct(m)}" + (f"; this login cannot open it ({why})" if why else ""), fix)
 
 
 def _private_dir() -> Path:
@@ -651,7 +673,7 @@ def check_private(ea_dir: Path):
             ok(f"private store: {name}", "not in ~/.ea/state")
     if CHAT_FRONTEND == "slack":
         in_priv = (priv / WEBHOOKS).exists()
-        in_cfg = (ea_dir / "config" / WEBHOOKS).exists()
+        in_cfg = os.path.exists(ea_dir / "config" / WEBHOOKS)
         if in_priv and not in_cfg:
             ok(f"webhooks: {WEBHOOKS}", "in the private dir only")
         elif in_priv:
@@ -689,6 +711,8 @@ def check_pause(ea_dir: Path) -> None:
 
 def check_config(ea_dir: Path):
     cfg = ea_dir / "config"
+    if _closed(cfg):
+        return  # check_users_and_dirs has the row
     for name in REQUIRED_CONFIG:
         p = _config_file(cfg, name)
         if not p.exists():
@@ -779,6 +803,8 @@ def check_install_overlay(ea_dir: Path):
     config, and the same text beside CLAUDE.md in the tree the chat lanes
     run in. Without it the lanes lose the install's own facts."""
     rendered = ea_dir / "config" / "CLAUDE.install.md"
+    if _closed(rendered.parent):
+        return  # check_users_and_dirs has the row
     try:
         home = _resident_home()
     except KeyError:
@@ -1012,6 +1038,8 @@ def check_owner_trust(ea_dir: Path):
              f"make a new one as the owner, sign in again and make a new scheduled-send key "
              f"(docs/SETUP.md 'The deferred-send signing key')")
         return
+    if _closed(auth):
+        return  # check_users_and_dirs has the row
     key = auth / "scheduled-send-hmac.key"
     if key.exists():
         try:
@@ -1346,6 +1374,8 @@ def google_client_path(auth: Path) -> str:
 
 def check_auth(ea_dir: Path, env: dict | None = None):
     auth = ea_dir / "auth"
+    if _closed(auth):
+        return  # check_users_and_dirs has the row
     env = _read_env(ea_dir / ".env") if env is None else env
     # The Microsoft sign-in is needed while anything reads Graph: mail on
     # graph (or an unwired value, which reads graph), the calendar on
