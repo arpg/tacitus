@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -109,6 +110,19 @@ def kept_line(level: str, *, day: str = "", who: str = "", subject: str = "", li
         return f"A reply to the kept message{frm}{on} is ready{about}."
     opener = f"<{link}|Open it in Outlook>" if link else "Open it in Outlook"
     return f"A kept message{frm}{on} needs you{about}. {opener}."
+
+
+def kept_chat_line(count: int = 0, latest: str = "") -> str:
+    """The whole line a hosted reader gets for a kept Teams chat: fixed
+    words from code, how many messages the read found and the time of the
+    last one. No name, topic or text."""
+    try:
+        at = datetime.fromisoformat(str(latest or "").replace("Z", "+00:00")).astimezone(timezone.utc)
+        when = f", the last at {at:%Y-%m-%d %H:%M} UTC"
+    except ValueError:
+        when = ""
+    said = f" with {count} message{'s' if count != 1 else ''}{when}" if count else ""
+    return f"A kept Teams chat{said}. Open it in Teams."
 
 
 def _meta(item: dict) -> dict:

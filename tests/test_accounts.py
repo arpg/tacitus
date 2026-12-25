@@ -189,13 +189,15 @@ SPLIT = {("preprocessor/preprocess.py", "<module>", "calendar")}
 # row's `elsewhere` record names when it was given no thread or draft; the
 # closure check between briefings reads the calendar of a Gmail install
 # through the seam; the thread-key backfill, a verb only a person runs,
-# reads each row's message by the provider's id.
+# reads each row's message by the provider's id; the Teams people
+# directory reads the owner's people list with the mail sign-in.
 ADDED = {("preprocessor/thread_keys.py", "_client", "mail"),
          ("preprocessor/scheduling_engine.py", "cmd_reschedule_brief", "mail"),
          ("preprocessor/mail_routes.py", "gmail_client_or_none", "mail"),
          ("preprocessor/transcript_watch.py", "_calendar_events", "calendar"),
          ("preprocessor/email_writer.py", "_compose_and_write", "mail"),
-         ("preprocessor/closure_scrubber.py", "_backend_calendar", "calendar")}
+         ("preprocessor/closure_scrubber.py", "_backend_calendar", "calendar"),
+         ("preprocessor/teams_directory.py", "_fetch", "mail")}
 NOW_ROUTED = [s for s in NOW["accounts"]
               if (s["file"], s["scope"], s["kind"]) not in SPLIT | ADDED]
 ROUTED = [s for s in BEFORE if _key(s) not in LEFT_ALONE]

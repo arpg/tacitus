@@ -34,17 +34,24 @@ The level comes from matchers checked in this order:
   engaged      evidence the resident cannot write: the user's own message,
                a thread the user has sent in, an address the user has sent
                mail to (the engaged-person store, filled from the user's
-               sent mail by an owner process), a sender or thread the user
-               moved back from the admissions folder, or one of the
-               admissions filter's exemptions read from the message itself:
-               topic mail rises to the engaged rule's level (summary, the
-               ceiling the owner chose). The project store, the style
-               profiles, the VIP file and the list settings are resident
-               space and never count. (Which addresses are the user's and
+               sent mail by an owner process), or a sender or thread the
+               user moved back from the admissions folder: topic mail
+               rises to the engaged rule's level (summary, the ceiling the
+               owner chose). Only the user's own acts count (OWNER_ACTS).
+               What the sender chose is no evidence: words that say the
+               message answers the user, words that introduce a student,
+               a colleague copied on it. The admissions filter still
+               leaves such a message in the inbox, and it stays kept
+               until the user answers from the mailbox the EA reads.
+               The project store, the style profiles, the VIP file and
+               the list settings are resident space and never count. (Which addresses are the user's and
                which domains are internal still comes from the profile,
                user-profile.json, as everywhere else.)
   attachments  the files on topic mail stay local at every level; a
                file is read only at full.
+
+A Teams chat is held to the keep list and the person, name and domain
+rules (chat_decision), for every person in it.
 
 The rules are a policy, so they live with the owner, beside the keep list:
 `privacy-rules.json` in the owner-private directory (STORE_FILE), read and
@@ -402,7 +409,8 @@ def adopt() -> dict:
 
 def _owner_data() -> dict:
     """The owner store, adopted on the first read. A store that cannot be
-    read gives the built-in rules alone: the strictest the code holds."""
+    read gives the built-in rules alone, marked `unread`: the strictest
+    the code holds for mail, and chat_decision keeps every chat."""
     try:
         data = read_store()
         if data is not None:
@@ -413,7 +421,7 @@ def _owner_data() -> dict:
     except Exception as e:
         print(f"privacy_rules: the rules in force are unreadable, the built-in rules apply: {str(e)[:160]}",
               file=sys.stderr)
-        return {"rules": []}
+        return {"rules": [], "unread": True}
 
 
 def _view_data() -> dict:
@@ -683,9 +691,13 @@ def _own_convs() -> set[str]:
         return set()
 
 
-# Exemptions of the admissions filter that say nothing about engagement:
-# the filter reads them from the profile, which is resident space.
-NOT_ENGAGED = ("no sender", "internal sender", "from the user")
+# The admissions filter's exemptions that record an act of the user, the
+# only ones that lift a keep level. Its others come from what the sender
+# wrote (the text, the name, who is copied) or from resident space (the
+# profile, the VIP file, the list settings). A record may hold any of them
+# (`keep_facts.exempt`), so engaged_reason checks this list at every read.
+OWNER_ACTS = ("sender restored by the user", "conversation restored by the user",
+              "the user sent in this conversation", "the user has written to this sender")
 
 
 def _admissions_context(user: set[str], known: set[str], convs: set[str]) -> dict:
@@ -718,15 +730,19 @@ def build_context(cfg: dict | None = None, *, data: dict | None = None, rules: l
     """Everything a decision reads besides the message. Each part can be
     given (a test); the rest is read: the rules in force, the user's
     threads from the tick state, the engaged store and the admissions
-    filter's owner-private context."""
+    filter's owner-private context. `unread` is True when the rules, or
+    the matcher of an active one, could not be read."""
     cfg = cfg if cfg is not None else remote_llm.config()
+    unread = False
     if rules is None:
         try:
+            data = data if data is not None else rules_data()
             rules = effective(data)
+            unread = bool(data.get("unread") or unreadable(data))
         except Exception as e:
             print(f"privacy_rules: the store is unreadable, the built-in rules apply: {str(e)[:120]}",
                   file=sys.stderr)
-            rules = effective({"rules": []})
+            rules, unread = effective({"rules": []}), True
     is_owner = remote_llm._owner()
     own_convs = set(own_convs) if own_convs is not None else (_own_convs() if is_owner else set())
     engaged = {str(a).lower() for a in (engaged if engaged is not None else (load_engaged() if is_owner else {}))}
@@ -734,7 +750,7 @@ def build_context(cfg: dict | None = None, *, data: dict | None = None, rules: l
     if af_ctx is None:
         af_ctx = _admissions_context(user, engaged, own_convs)
     return {"cfg": cfg, "keep": remote_llm.keep_list(cfg), "rules": rules, "own_convs": own_convs,
-            "engaged": engaged, "user": user, "af": af_ctx}
+            "engaged": engaged, "user": user, "af": af_ctx, "unread": unread}
 
 
 def context(*, refresh: bool = False) -> dict:
@@ -767,24 +783,11 @@ def participants(msg: dict) -> list[str]:
     return out[:PARTICIPANT_CAP]
 
 
-def _body_exemption(body: str) -> str:
-    try:
-        import admissions_filter as af
-        text = af._norm(body or "")
-        if af._ANSWERS_USER.search(text):
-            return "answers something the user wrote"
-        if af._REFERRAL.search(text):
-            return "a third party introduces a student"
-    except Exception:
-        pass
-    return ""
-
-
 def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = False,
                   ctx: dict | None = None) -> dict:
     """What a decision needs of one Graph-shaped message, from its headers
     and text, in code: the keep-list reason, whether it is applicant mail
-    (and its score), the admissions filter's exemption that fires, the
+    (and its score), the act of the user that exempts it (OWNER_ACTS), the
     participants and the sender's name. Stored on the record as
     keep_facts; no text is kept."""
     cfg = cfg if cfg is not None else remote_llm.config()
@@ -809,14 +812,12 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
     facts["score"] = score
     if score >= af.MATCH_SCORE:
         facts["topic"] = True
-        why = _body_exemption(body)
-        if not why:
-            try:
-                ctx = ctx if ctx is not None else context()
-                why = af.exclusion(msg, ctx["af"]) if ctx.get("af") else ""
-            except Exception:
-                why = ""
-        facts["exempt"] = "" if why in NOT_ENGAGED else why
+        try:
+            ctx = ctx if ctx is not None else context()
+            why = af.exclusion(msg, ctx["af"]) if ctx.get("af") else ""
+        except Exception:
+            why = ""
+        facts["exempt"] = why if why in OWNER_ACTS else ""
     return facts
 
 
@@ -826,7 +827,7 @@ def engaged_reason(facts: dict, *, sender: str, name: str = "", conv: str = "", 
     reason is evidence the resident cannot write (_admissions_context)."""
     if own:
         return "the user's own message"
-    if facts.get("exempt"):
+    if facts.get("exempt") in OWNER_ACTS:
         return str(facts["exempt"])
     s = (sender or "").strip().lower()
     if conv and conv in ctx.get("own_convs", ()):
@@ -839,7 +840,7 @@ def engaged_reason(facts: dict, *, sender: str, name: str = "", conv: str = "", 
             import admissions_filter as af
             why = af.exclusion({"from": {"emailAddress": {"address": s, "name": name or ""}},
                                 "conversationId": conv or ""}, af_ctx)
-            if why and why not in NOT_ENGAGED:
+            if why in OWNER_ACTS:
                 return why
         except Exception:
             pass
@@ -921,6 +922,97 @@ def for_message(msg: dict, body: str = "", cfg: dict | None = None, *, own: bool
                   conv=msg.get("conversationId") or "", own=own, ctx=ctx)
 
 
+# ── Teams chats ───────────────────────────────────────────────────────
+
+# A guest's sign-in name in a Teams directory holds the guest's own
+# address: pat_partner.example.org#EXT#@host.example is
+# pat@partner.example.org (a domain has no underscore, so the last one is
+# the @).
+_GUEST = re.compile(r"^(.+)_([^_@]+)#ext#@", re.IGNORECASE)
+# A directory id a source shows where it has no name.
+_OBJECT_ID = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGNORECASE)
+# A chat is judged as one 1:1 chat with its display name when the source
+# names no members. Any other kind of chat then has members nobody named.
+ONE_TO_ONE = "oneOnOne"
+
+
+def _chat_people(chat: dict) -> list[tuple[str, str, dict]]:
+    """(address, name, the source's entry) of each other person in a chat,
+    '' for what its source does not give. The user is not one of them."""
+    members = chat.get("members")
+    if not members:
+        members = [{**chat, "displayName": chat.get("display_name")}
+                   if chat.get("chat_type", ONE_TO_ONE) == ONE_TO_ONE else {}]
+    out = []
+    for m in members:
+        m = m if isinstance(m, dict) else {}
+        addr = str(m.get("email") or "").strip().lower()
+        guest = _GUEST.match(addr)
+        if guest:
+            addr = f"{guest.group(1)}@{guest.group(2)}"
+        name = str(m.get("displayName") or "").strip()
+        out.append((addr if "@" in addr else "", "" if _OBJECT_ID.match(name) else name, m))
+    return out
+
+
+def _closer(ctx: dict) -> set:
+    """What the rules that keep a person closer match on."""
+    return {r.get("match") for r in ctx.get("rules") or []
+            if r.get("match") in PERSON_MATCHES and r.get("level") != "full"}
+
+
+def chat_needs_address(ctx: dict) -> bool:
+    """True when the keep list or a rule names an address or a domain, so a
+    chat opens only when each person's address is known."""
+    keep = ctx.get("keep") or {}
+    return bool(keep.get("domains") or keep.get("addresses") or _closer(ctx) & {"person", "domain"})
+
+
+def chat_checks_people(ctx: dict) -> bool:
+    """True when the keep list or a rule can hold a chat back for a person
+    in it."""
+    return bool(chat_needs_address(ctx) or _closer(ctx))
+
+
+def chat_entries(chat: dict) -> list[tuple[str, dict]]:
+    """(address, the source's entry) of each other person in a chat."""
+    return [(addr, m) for addr, _name, m in _chat_people(chat)]
+
+
+def chat_decision(chat: dict, ctx: dict, known=None) -> dict:
+    """decide() for one Teams chat (graph_client.get_graph_teams_chats'
+    shape): the strictest level any other person in it has under the keep
+    list and the person, name and domain rules. The applicant rules do not
+    apply: a chat is not scored. A person whose address the source does
+    not give counts as kept on the machine when the keep list or a rule
+    names an address or a domain; one with no full name does too, when a
+    rule names a person by name. So a rule that cannot be checked keeps
+    the chat, and rules that cannot be read (`unread`) keep every chat.
+    `known(entry, address)` (teams_directory.Book) gives every known
+    address of a person, [] when there is none, and the names known beside
+    the one the chat shows: each address and each name is held to the
+    rules, and the strictest answer stands."""
+    if ctx.get("unread"):
+        return {"level": "local", "reason": "the rules cannot be read", "rule": "", "files_kept": True,
+                "engaged": ""}
+    by_name, by_address = "name" in _closer(ctx), chat_needs_address(ctx)
+    best = {"level": "full", "reason": "", "rule": "", "files_kept": False, "engaged": ""}
+    people = [(name, *(known(entry, addr) if known else ([addr] if addr else [], [])))
+              for addr, name, entry in _chat_people(chat)]
+    everyone = [addr for _name, addrs, _others in people for addr in addrs]
+    for name, addrs, others in people:
+        if (by_address and not addrs) or (by_name and not name_key(name)):
+            answers = [{**best, "level": "local", "reason": "a person the rules cannot check", "rule": "",
+                        "files_kept": True}]
+        else:
+            answers = [decide({"participants": everyone}, sender=addr, name=n, ctx=ctx)
+                       for addr in addrs or [""] for n in [name, *others]]
+        for got in answers:
+            if rank(got["level"]) < rank(best["level"]):
+                best = got
+    return best
+
+
 # ── what the rules say, in plain words ────────────────────────────────
 
 def describe(ctx: dict | None = None) -> list[str]:
@@ -971,7 +1063,9 @@ def doctor_row(cfg: dict | None = None) -> tuple[str, str, str]:
     bad = unreadable()
     if bad:
         fixes.append(f"rules the code cannot read: {', '.join(bad[:5])} (add --match and --level, "
-                     "or retire them)")
+                     "or retire them); every Teams chat is kept until then")
+    elif ctx["unread"]:
+        fixes.append(f"your privacy rules cannot be read, so every Teams chat is kept: repair {store_path()}")
     by_name = name_openers()
     if by_name:
         fixes.append(f"rules by name that would open mail now only keep it closer: {', '.join(by_name[:5])} "
