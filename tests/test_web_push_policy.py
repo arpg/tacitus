@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import sys
 import threading
 import time
@@ -1027,7 +1028,8 @@ def test_an_answer_while_the_push_is_sent_leads_to_one_clear_after_it(pushing):
 @needs_push
 def test_an_answer_before_the_send_begins_stops_the_push_and_frees_its_window(pushing):
     """The worker is busy with another thread's push: the one behind it
-    never goes, no clear goes, and the next answer pushes at once."""
+    never goes, no clear goes, and the next answer pushes at once, posted
+    while the worker is still busy or later."""
     f = pushing
     slow = Slow(f, FCM)
     busy = owner_says(f, "r1", "Status of the draft?")
@@ -1036,12 +1038,53 @@ def test_an_answer_before_the_send_begins_stops_the_push_and_frees_its_window(pu
     key = owner_says(f, "main", "What is on tomorrow?")
     f.post("main", "Two meetings.", thread_ts=key)
     owner_says(f, "main", "Move the first one.", key)
+    f.post("main", "Moved.", thread_ts=key)
+    owner_says(f, "main", "And the second one.", key)
     slow.go.set()
     assert idle(f)
     assert went(f) == [(FCM, "push", f"r1/{busy}")]
-    f.post("main", "Moved.", thread_ts=key)
-    assert until(lambda: len(f.sent) == 2) and shown(f)[1]["body"] == "Moved."
+    f.post("main", "Moved both.", thread_ts=key)
+    assert recorded(f, 2) and idle(f)
+    slow.began.clear(), slow.go.clear()
+    f.post("r1", "They answered.", thread_ts=owner_says(f, "r1", "Any news?"))
+    assert slow.began.wait(5)
+    key = owner_says(f, "main", "What is on Friday?")
+    f.post("main", "One meeting.", thread_ts=key)
+    owner_says(f, "main", "Cancel it.", key)
+    f.post("main", "Cancelled.", thread_ts=key)          # the worker is still busy
+    slow.go.set()
+    assert recorded(f, 4) and idle(f)
+    assert [p["body"] for p in shown(f)] == ["With the coauthors.", "Moved both.",
+                                             "They answered.", "Cancelled."]
     assert clears(f) == []
+
+
+@needs_push
+def test_a_card_settled_after_its_replacement_leaves_the_new_card_s_push(pushing):
+    """A new card is posted and the one it replaces is settled right after
+    it, in one conversation: the new card's push goes and is not cleared.
+    A settled card still stops its own push and an earlier one's."""
+    f = pushing
+    key = owner_says(f, "main", "Draft the reply.")
+    old = f.post_card("main", card(), thread_ts=key)
+    assert recorded(f, 1)
+    owner_says(f, "main", "Make it shorter.", key)
+    assert until(lambda: len(clears(f)) == 1) and idle(f)
+    f.push._last.clear()                                 # past the thread's two minutes
+    slow = Slow(f, FCM)
+    new = f.post_card("main", card(), thread_ts=key)
+    assert slow.began.wait(5)
+    assert f.replace_card_with_status(old, ":pencil2: Revised.")
+    slow.go.set()
+    assert recorded(f, 2) and idle(f)
+    assert [kind for _to, kind, _tag in went(f)] == ["push", "clear", "push"]
+    assert f.store.push_shown_open(FCM, f"main/{key}")
+    seq = f.store.message("main", new.id)["seq"]
+    for at, stopped in ((seq - 1, True), (seq, True), (seq + 1, False), (None, True)):
+        way = f.push._begin(f.push.payload("A card to tap", "", "", f"main/{key}"), seq=at)
+        f.push.cleared(f"main/{key}", seq)
+        assert way.cleared is stopped
+        f.push._end(way)
 
 
 @needs_push
@@ -1087,21 +1130,22 @@ def test_a_clear_of_a_push_on_its_way_keeps_the_budget_and_spares_the_iphone(pus
 
 
 @needs_push
-def test_the_browser_whose_page_showed_the_thread_gets_its_push_and_no_clear(pushing):
-    """That page closes its own notifications (web_seen's rule). The
-    owner's answer after it is a clear for every browser again."""
+def test_a_page_that_shows_the_thread_during_the_send_gets_the_clear_too(pushing):
+    """The page closes its notifications when it reports the thread, before
+    this one arrives, so its browser gets the clear as well, with or
+    without an answer of the owner's."""
     f = pushing
-    for answered in (False, True):
+    f.push.clear_gap_s = 0                               # the budget has its own test
+    for n, answered in enumerate((False, True), start=1):
         slow = Slow(f, FCM)
         key = owner_says(f, "main", "What is on tomorrow?")
-        f.post("main", f"{1 + answered} meetings.", thread_ts=key)  # one text pushes once
+        f.post("main", f"{n} meetings.", thread_ts=key)  # one text pushes once
         assert slow.began.wait(5)
-        f.web_seen(f"main/{key}", FCM)
         if answered:
             owner_says(f, "main", "Move the first one.", key)
+        f.web_seen(f"main/{key}", FCM)
         slow.go.set()
-        assert recorded(f, 1 + answered) and idle(f)
-        assert len(clears(f)) == int(answered)
+        assert until(lambda: len(clears(f)) == n) and idle(f)
 
 
 @needs_push
@@ -1144,6 +1188,21 @@ def test_a_clear_sent_after_a_newer_push_leaves_its_notification(pushing):
     f.push.clear("main/t1", owed, wait=True)
     assert went(f) == [(FCM, "push", "main/t1")]
     assert f.store.push_shown_open(FCM, "main/t1")
+
+
+@needs_push
+def test_a_store_error_in_a_send_loses_no_clear(pushing):
+    """The two reads and writes beside the record fail: the clears still go
+    to every browser, and a push that went is still recorded."""
+    f = pushing
+    subscribe(f, MOZ, WNS)
+
+    def broken(*_a, **_kw):
+        raise sqlite3.OperationalError("made up")
+    f.store.push_unclosed_drop = f.store.push_shown_open = broken
+    f.push.send_all(f.push.payload("Tacitus replied", "Moved.", "", "main/t1"))
+    f.push.clear("main/t1", f.store.push_shown_take("main/t1"), wait=True)
+    assert [to for to, kind, _tag in went(f) if kind == "clear"] == [FCM, MOZ, WNS]
 
 
 @needs_push
@@ -1355,7 +1414,7 @@ def test_the_notifiers_briefing_and_direct_message_push_and_a_digest_does_not(we
     assert chat_notify.post("ea-assistant", BRIEFING)
     ((title, body, tag, kw),) = pushed
     assert (title, body, tag.split("/")[0]) == ("Your morning briefing is ready", "", "main")
-    assert kw == {"urgency": "normal", "wait": True, "dedupe": True}
+    assert kw == {"urgency": "normal", "wait": True, "dedupe": True, "seq": 1}
     assert chat_notify.post("ea-assistant", ":clipboard: *Weekly audit*\nAll green.")
     assert chat_notify.post("mail-digest", "*Kept* mail")
     assert len(pushed) == 1

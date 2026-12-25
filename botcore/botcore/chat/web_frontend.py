@@ -4271,7 +4271,7 @@ class WebFrontend(ChatFrontend):
                     line = ""
                 self.notify(CARDS_PUSH_TITLE, line or f"{len(held)} requests wait for you.",
                             self._permalink(row["channel"], row["thread_key"], row["id"]),
-                            self._push_tag(row), urgency="high", wait=self.writer_only)
+                            self._push_tag(row), urgency="high", wait=self.writer_only, seq=row["seq"])
 
     def lines_tagged(self, channel: str, thread_key: str, tag: str) -> list[dict]:
         """The bot's text lines in the thread that carry `tag`, oldest
@@ -4637,25 +4637,25 @@ class WebFrontend(ChatFrontend):
         which closes the notification. Never raises."""
         self._clear_tag(LIGHT_TAG, "the status light's recovery")
 
-    def _clear_shown(self, tag: str, seen_in: str = "") -> None:
+    def _clear_shown(self, tag: str, upto: int | None = None) -> None:
         """Clear `tag` on each browser a push under it reached
-        (web_push.Pusher.clear), or is on its way to (Pusher.cleared: no
-        push when it has not gone, one clear after it when it has).
-        `seen_in` is the browser whose page closes its own."""
+        (web_push.Pusher.clear), or is on its way to (Pusher.cleared, with
+        `upto`: no push when it has not gone, one clear after it when it
+        has)."""
         if self._push is not None:      # without a pusher nothing is on its way
-            self._push.cleared(tag, seen_in)
+            self._push.cleared(tag, upto)
         owed = self.store.push_shown_take(tag)
         if owed:
             self.push.clear(tag, owed, wait=self.writer_only)
 
-    def _clear_tag(self, tag: str, why: str, seen_in: str = "") -> None:
+    def _clear_tag(self, tag: str, why: str) -> None:
         """Drop the push queued under `tag` and clear it everywhere
         (_clear_shown). Never raises."""
         if not web_push.AVAILABLE:
             return
         try:
             self.store.push_cancel(tag)
-            self._clear_shown(tag, seen_in)
+            self._clear_shown(tag)
         except Exception:
             log.exception("web chat: %s did not clear its notifications", why)
 
@@ -5757,13 +5757,14 @@ class WebFrontend(ChatFrontend):
 
     def notify(self, title: str, body: str = "", url: str = "", tag: str = "", *,
                urgency: str = "normal", at: float | None = None, wait: bool = False,
-               dedupe: bool = False) -> dict:
+               dedupe: bool = False, seq: int | None = None) -> dict:
         """Push a notification to every browser that turned them on: the
         title, the first line of `body`, and `url` to open on a tap. `tag`
         names the thread: one notification per tag on the device, and at
         most one push per thread in two minutes (web_push.Pusher.notify).
         `at` (a Unix time ahead) queues it for the worker; `wait` sends
-        before returning. With `dedupe` (a bot message's push, and an
+        before returning. `seq` is the seq of the message it is for
+        (_card_settled). With `dedupe` (a bot message's push, and an
         alert's through chat.direct.web_notify) a push that goes now is
         dropped when another `dedupe` push with the same text went in the
         last DEDUPE_S seconds, from any process (web_push_policy.fingerprint):
@@ -5782,7 +5783,8 @@ class WebFrontend(ChatFrontend):
                 key = f"text:{fp}" if fp else ""
             if key and self.store.push_sent_within(key, now - web_push_policy.DEDUPE_S):
                 return {"sent": 0, "skipped": "duplicate"}
-            out = self.push.notify(title, body, url, tag, urgency=urgency, at=at, wait=wait)
+            out = self.push.notify(title, body, url, tag, urgency=urgency, at=at, wait=wait,
+                                   seq=seq)
             if key and (out.get("queued") or out.get("sent")):
                 self.store.push_note(key, now)
             if web_push_policy.is_alert_tag(tag) and (out.get("queued") or out.get("sent")
@@ -5803,14 +5805,14 @@ class WebFrontend(ChatFrontend):
             log.exception("web chat: a queued push could not be cancelled")
             return False
 
-    def _clear_thread(self, channel: str, thread_key: str, why: str, seen_in: str = "") -> None:
+    def _clear_thread(self, channel: str, thread_key: str, why: str, upto: int | None = None) -> None:
         """The thread is done with somewhere: the push queued for its tag is
         dropped, and each browser a push under the tag reached since the
         thread was last cleared, and whose page has not shown the thread
         since (push_seen), gets a clear, which closes the thread's
         notifications (sw.js); a push still on its way is stopped, or
-        cleared after it (_clear_shown; `seen_in` is the browser whose page
-        shows the thread). The budget and the browsers that get none
+        cleared after it (_clear_shown), but not one of a message later
+        than `upto` (a seq). The budget and the browsers that get none
         are web_push.Pusher.clear's. Never a clear for a thread that
         notified nothing. An alert whose text a bot message of the thread
         carries (web_push_policy.alert_tags: the DM post of the alert) is
@@ -5823,7 +5825,7 @@ class WebFrontend(ChatFrontend):
         try:
             self.store.push_cancel(tag)
             alerts = web_push_policy.alert_tags(self.store, channel, thread_key)
-            self._clear_shown(tag, seen_in)
+            self._clear_shown(tag, upto)
             for t in alerts:
                 self._clear_shown(t)
         except Exception:
@@ -5845,15 +5847,18 @@ class WebFrontend(ChatFrontend):
         its push (under the card's thread's tag, _push_card) are cleared
         everywhere. A status that changes again ("Sending...", then
         "Sent") clears nothing more, so a message the bot posts in the
-        thread meanwhile keeps its notification."""
+        thread meanwhile keeps its notification. The push on its way of a
+        message after the card (the new card this one was replaced with)
+        goes out."""
         if before and row and before.get("kind") == "card" and row.get("kind") == "status":
-            self._clear_thread(row["channel"], row["thread_key"], "a settled card")
+            self._clear_thread(row["channel"], row["thread_key"], "a settled card", row["seq"])
 
     def web_seen(self, tag: str, endpoint: str = "", elsewhere: bool = True) -> bool:
         """The app shows the thread under `tag` (`<channel>/<thread key>`)
         and closed its notifications in its own browser. With `endpoint`
         (that browser's subscription; "" for a browser with push off) the
-        bot owes that browser no clear for the thread (push_seen). With
+        bot owes that browser no clear for the thread (push_seen), but for
+        a push still on its way there, which the page did not close. With
         `elsewhere` the owner is at that page, so the thread is cleared
         everywhere else (_clear_thread): each other browser a push under it
         reached gets a clear, and the push queued for it is dropped. True
@@ -5867,14 +5872,14 @@ class WebFrontend(ChatFrontend):
         if elsewhere and tag == LIGHT_TAG:
             # The status sheet is open on some device: the light's
             # notification is done with everywhere.
-            self._clear_tag(LIGHT_TAG, "the status sheet seen in the app", endpoint)
+            self._clear_tag(LIGHT_TAG, "the status sheet seen in the app")
         elif elsewhere and tag == HOME_TAG:
             # Today is in view on some device: a push about it that waits for
             # the end of quiet hours (a briefing on Today alone) is dropped,
             # and the one that showed is done with everywhere.
-            self._clear_tag(HOME_TAG, "Today seen in the app", endpoint)
+            self._clear_tag(HOME_TAG, "Today seen in the app")
         elif elsewhere:
-            self._clear_thread(channel, key, "a thread seen in the app", endpoint)
+            self._clear_thread(channel, key, "a thread seen in the app")
         return owed
 
     # scheduled posts (chat.direct.schedule_direct on the web chat alone)
@@ -5976,7 +5981,7 @@ class WebFrontend(ChatFrontend):
             log.exception("web chat: the push policy failed for a message")
             return
         self.notify(push.title, push.body, url, tag, urgency=push.urgency,
-                    wait=self.writer_only, dedupe=True)
+                    wait=self.writer_only, dedupe=True, seq=row["seq"])
 
     def _push_card(self, row: dict | None, card: ConfirmationCard) -> None:
         """A new card that waits for a press is pushed at once, at high
@@ -6003,7 +6008,7 @@ class WebFrontend(ChatFrontend):
         self.cancel_notify(tag)
         self.notify(CARD_PUSH_TITLE, card.title or "A card to confirm",
                     self._permalink(row["channel"], row["thread_key"], row["id"]),
-                    tag, urgency="high", wait=self.writer_only)
+                    tag, urgency="high", wait=self.writer_only, seq=row["seq"])
 
     # messages
 

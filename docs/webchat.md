@@ -4788,11 +4788,13 @@ thread that notified nothing gets no clear. A push that is on its way when
 the thread is cleared (in the worker's queue, or being sent, up to ten
 seconds for each browser of a slow push service) is in no table yet, so
 the worker keeps a note of it (`Pusher.cleared`): it goes to no further
-browser, and the one it was being sent to gets the clear right after it.
+browser, and the one it was being sent to gets the clear right after it,
+also when that browser's own page showed the thread meanwhile.
 When it went to none, the thread's next push is not held back by the
 two-minute window. A message the bot posts after the clear pushes as
 always, and a clear that is sent after that push leaves its notification
-alone. The rows stay two weeks after
+alone. A settled card stops no push of a later message that is on its
+way: the card that replaces it is posted first. The rows stay two weeks after
 they are done (`PUSH_SHOWN_KEEP_S`; `WebStore.pushes_shown` reads them),
 so a report of a notification can be traced to what was shown, where and
 when. Before, a clear or the page showing the thread deleted the record,
