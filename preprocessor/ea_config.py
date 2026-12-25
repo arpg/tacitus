@@ -274,21 +274,19 @@ def load(config_path: Path | None = None) -> dict:
     """Load operational config, merging with defaults.
 
     Keys starting with '_' are stripped (documentation fields).
-    Missing or malformed file returns all defaults.
+    A file that is missing, malformed or closed to this account returns all
+    defaults.
     """
     path = config_path or CONFIG_FILE
-    if path.exists():
-        try:
-            data = json.loads(path.read_text())
-            if not isinstance(data, dict):
-                return dict(DEFAULTS)
-            merged = dict(DEFAULTS)
-            merged.update({k: v for k, v in data.items()
-                           if not k.startswith("_")})
-            return merged
-        except (ValueError, OSError):  # ValueError: no JSON, or no UTF-8
-            pass
-    return dict(DEFAULTS)
+    try:
+        data = json.loads(path.read_text())
+    except (ValueError, OSError):  # ValueError: no JSON, or no UTF-8
+        return dict(DEFAULTS)
+    if not isinstance(data, dict):
+        return dict(DEFAULTS)
+    merged = dict(DEFAULTS)
+    merged.update({k: v for k, v in data.items() if not k.startswith("_")})
+    return merged
 
 
 class PauseUnreadable(RuntimeError):
