@@ -765,13 +765,17 @@ def test_an_archive_that_cannot_be_looked_through_is_not_unpacked(monkeypatch):
 
 
 def _wide(**members):
-    """An archive whose local headers have the 64-bit form."""
+    """An archive whose local headers have the 64-bit form. Python 3.10
+    leaves the 32-bit sizes in them too, so they are set to all ones here."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for name, data in members.items():
             with z.open(name.replace("__", "."), "w", force_zip64=True) as f:
                 f.write(data)
-    return buf.getvalue()
+    out = buf.getvalue()
+    for info in z.infolist():
+        out = _swap(out, info.header_offset + 18, b"\xff" * 8)
+    return out
 
 
 def _wide_end(data, count=None):
