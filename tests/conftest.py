@@ -276,10 +276,13 @@ def pytest_sessionstart(session):
 # gave it, and a stand-in one file leaves under a module's name would answer
 # for that module in the next. So each test file has its own copies of the
 # repository's modules, as it has in a process of its own (the wall runs
-# each file so): it is collected with none loaded, and the ones it imported
-# are put back while its tests run. The same holds for the environment, which
-# many files set as they are imported. The modules this file loads itself are
-# shared by all (_SHARED).
+# each file so): it is collected with none loaded but its own copies of the
+# few this file guards (_load_guarded), and the ones it imported are put back
+# while its tests run. The same holds for the environment, which many files
+# set as they are imported. All files share the run's own modules in tests/
+# that this file loads (_SHARED: the retention, the wall's runner, the tool
+# guard, a clock moved on purpose): they hold the state of the whole run, so
+# what a file sets on one stays there. A stand-in under such a name goes.
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _NOT_OURS = tuple(os.path.join(_REPO, n) + os.sep for n in (".venv", "venv", "node_modules"))
 _OUR_FOLDERS = ("", "preprocessor", "tests", "scripts", "botcore")
@@ -303,22 +306,13 @@ def _is_ours(name: str, mod) -> bool:
 
 def _our_modules() -> dict:
     return {n: m for n, m in list(_sys.modules.items())
-            if n not in _SHARED and _is_ours(n, m)}
+            if _is_ours(n, m) and _SHARED.get(n) is not m}
 
 
 def _swap_our_modules(to: dict) -> None:
-    """`to` in place of the modules loaded now, also as the attributes of a
-    package all files share: `from preprocessor import x` reads those first."""
     for name in _our_modules():
         del _sys.modules[name]
-        package, _, child = name.rpartition(".")
-        if package in _SHARED:
-            vars(_sys.modules[package]).pop(child, None)
-    _sys.modules.update(to)
-    for name, mod in to.items():
-        package, _, child = name.rpartition(".")
-        if package in _SHARED:
-            setattr(_sys.modules[package], child, mod)
+    _sys.modules.update({**_SHARED, **to})
 
 
 def _swap_environ(to: dict) -> None:
@@ -335,6 +329,7 @@ def pytest_collectstart(collector):
         return
     _swap_our_modules({})
     _swap_environ(_ENVIRON)
+    _load_guarded()
     os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-file-")
     os.makedirs(os.path.join(os.environ["EA_DIR"], "config"), exist_ok=True)
     _retention.mark_in_use(os.environ["EA_DIR"])
@@ -347,13 +342,13 @@ def pytest_collectreport(report):
 
 @pytest.fixture(autouse=True, scope="module")
 def _file_ea_dir(request):
-    modules, environ = _BY_FILE.get(request.node.nodeid, ({}, dict(os.environ)))
+    modules, environ = _BY_FILE.get(request.node.nodeid, (_GUARDED, dict(os.environ)))
     before = dict(os.environ)
     _swap_environ(environ)
     # A lazy `import` inside the code under test finds the file's own modules.
     _swap_our_modules(modules)
     yield
-    _swap_our_modules({})
+    _swap_our_modules(_GUARDED)
     _swap_environ(before)
 
 
@@ -367,8 +362,8 @@ def d(tmp_path):
 # still writes to the REAL journal. The bot reads that journal and posts a
 # Send card per entry: on 2026-10-08 a fixture draft id "d1" reached Slack
 # that way. Every test whose journal resolves to the real one gets a
-# throwaway journal instead. Both import names are loaded here so a later
-# first import cannot slip past this.
+# throwaway journal instead. Both import names are loaded for each file
+# (_load_guarded) so a later first import cannot slip past this.
 import sys as _sys
 from pathlib import Path as _Path
 
@@ -380,17 +375,12 @@ if _PREPROCESSOR not in _sys.path:
 _ROOT = str(_Path(__file__).resolve().parent.parent)
 if _ROOT not in _sys.path:
     _sys.path.append(_ROOT)
-import draft_events as _de_bare  # noqa: E402
-from preprocessor import draft_events as _de_pkg  # noqa: E402
 
 _REAL_EA = (_Path.home() / ".ea").resolve()
 
 # No test reads the owner's calendars: the meetings lookup
 # (calendar_people) reads a calendar set with no events unless a test puts
 # its own made-up calendars in place (monkeypatch.setattr on SOURCE).
-import calendar_people as _calendar_people  # noqa: E402
-
-
 class _NoCalendars:
     def read(self, start, end):
         return [], ["test-calendar"], []
@@ -399,13 +389,20 @@ class _NoCalendars:
         return None
 
 
-_calendar_people.SOURCE = _NoCalendars()
+def _load_guarded():
+    """This file's copies of the modules no test may use as they are."""
+    import calendar_people
+    import draft_events  # noqa: F401
+    from preprocessor import draft_events as _packaged  # noqa: F401
+    calendar_people.SOURCE = _NoCalendars()
+
+
+_load_guarded()
 
 
 @pytest.fixture(autouse=True)
 def _no_real_draft_journal(tmp_path, monkeypatch):
-    for mod in {id(m): m for m in (_de_bare, _de_pkg,
-                                   _sys.modules.get("draft_events"),
+    for mod in {id(m): m for m in (_sys.modules.get("draft_events"),
                                    _sys.modules.get("preprocessor.draft_events"))
                 if m is not None}.values():
         try:
@@ -568,5 +565,8 @@ def _run_id_stays_with_its_test():
 
 
 _OURS = _names_ours()
-_SHARED = frozenset(n for n, m in list(_sys.modules.items()) if _is_ours(n, m))
+_IN_TESTS = os.path.join(_REPO, "tests") + os.sep
+_SHARED: dict = {}
+_SHARED = {n: m for n, m in _our_modules().items() if (getattr(m, "__file__", None) or "").startswith(_IN_TESTS)}
+_GUARDED = _our_modules()  # what _load_guarded brought
 _ENVIRON = dict(os.environ)

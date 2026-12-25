@@ -1,7 +1,10 @@
 """What a test file sees does not depend on the files collected before it:
 each has its own copies of the repository's modules (tests/conftest.py,
 _file_ea_dir), so two files give the same result in either order in one
-pytest process, whatever words, paths or stand-ins one of them leaves."""
+pytest process, whatever words, paths or stand-ins one of them leaves. The
+run's own modules in tests/ (conftest's _SHARED) are the one exception: they
+hold the state of the whole run, so what a file sets on one stays, and only
+a stand-in under such a name goes."""
 from __future__ import annotations
 
 import os
@@ -33,14 +36,16 @@ def test_two_files_pass_in_either_order(a, b, flip):
 
 FIRST = """import os, sys, types
 os.environ["EA_MADE_UP"] = "first"
-import closure, retry_policy
+import closure, draft_events, retry_policy
 from preprocessor import closure as packaged
-closure.LEFT = packaged.LEFT = "by the first file"
+closure.LEFT = packaged.LEFT = draft_events.LEFT = "by the first file"
 def test_first():
     assert os.environ["EA_MADE_UP"] == "first"
     assert closure.LEFT
     sys.modules["retry_policy"] = types.SimpleNamespace()
     sys.modules["preprocessor.retry_policy"] = types.SimpleNamespace()
+    for name in ("owner_trust", "preprocessor.calendar_people", "calendar_people", "_tmp_retention"):
+        sys.modules[name] = types.SimpleNamespace()
 """
 SECOND = """import os
 import closure, retry_policy
@@ -52,6 +57,13 @@ def test_second():
     assert now is retry_policy and hasattr(now, "CircuitBreaker")
     from preprocessor import retry_policy as packaged
     assert hasattr(packaged, "CircuitBreaker")
+def test_the_modules_conftest_guards():
+    # conftest loads these for each file, before the file does
+    import _tmp_retention, calendar_people, draft_events, owner_trust
+    from preprocessor import calendar_people as packaged
+    assert not hasattr(draft_events, "LEFT") and hasattr(owner_trust, "private_dir")
+    assert packaged is calendar_people and hasattr(_tmp_retention, "prune")
+    assert calendar_people.SOURCE.read(0, 1) == ([], ["test-calendar"], [])  # no test reads a real calendar
 """
 
 
@@ -64,4 +76,4 @@ def test_a_file_never_meets_what_another_left_on_a_module(tmp_path):
     r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest",
                         f"--rootdir={tmp_path}", str(tmp_path)], cwd=tmp_path, capture_output=True, text=True,
                        timeout=600, env={**os.environ, "PYTHONPATH": f"{REPO / 'tests'}:{REPO / 'preprocessor'}"})
-    assert r.returncode == 0 and "2 passed" in r.stdout, r.stdout[-2000:] + r.stderr[-500:]
+    assert r.returncode == 0 and "3 passed" in r.stdout, r.stdout[-2000:] + r.stderr[-500:]
