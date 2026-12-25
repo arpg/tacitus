@@ -487,6 +487,23 @@ def test_the_doctor_says_whether_the_app_runs_and_is_the_recorded_one(fake):
     assert row()["status"] == "FAIL" and "nobody is logged in" in row()["detail"]
 
 
+def test_the_doctor_starts_no_program_on_a_mac_whose_owner_did_not_ask_for_the_app(fake, monkeypatch):
+    spec = importlib.util.spec_from_file_location("ea_doctor_for_native_app", ROOT / "scripts" / "ea-doctor.py")
+    doctor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(doctor)
+    rows = []
+    monkeypatch.setattr(doctor, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(doctor, "_native_app", lambda: SimpleNamespace(
+        Mac=lambda home: fake.mac, doctor_row=app.doctor_row))
+    monkeypatch.setattr(doctor, "rec", lambda status, name, detail="", fix="": rows.append(name))
+    fake.release(1)
+    doctor.check_native_accounts(fake.mac.home / ".ea")
+    assert fake.commands == [] and "the Tacitus app" not in rows
+    fake.install()
+    doctor.check_native_accounts(fake.mac.home / ".ea")
+    assert "the Tacitus app" in rows
+
+
 # ── the command ──────────────────────────────────────────────────────
 
 def test_ensure_does_nothing_on_a_mac_without_the_launch_agent(fake, monkeypatch, capsys):

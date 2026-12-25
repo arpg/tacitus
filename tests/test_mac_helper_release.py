@@ -205,7 +205,8 @@ def test_nothing_is_built_or_released_when_the_source_has_its_release(flow):
     assert set(jobs["publish"]["needs"]) == {"build", "try"}
 
 
-@pytest.mark.skipif(not all(map(shutil.which, ("bash", "jq", "sha256sum"))), reason="needs jq and sha256sum")
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("jq"),
+                    reason="the job that publishes runs on Linux, with its sha256sum and jq")
 def test_the_steps_build_check_and_publish_the_recorded_app(flow, repo, tmp_path):
     """Each `run` step in its order, as GitHub starts it."""
     push(repo, "deploy/macos/tacitus-native/app/build-app.sh",

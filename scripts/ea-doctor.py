@@ -1125,7 +1125,8 @@ def check_native_accounts(ea_dir: Path) -> None:
     if sys.platform == "darwin":
         try:
             app = _native_app()
-            row = app.doctor_row(app.Mac().status())
+            mac = app.Mac(home=Path.home())
+            row = app.doctor_row(mac.status()) if mac.agent.is_file() else None
         except Exception as e:
             warn("the Tacitus app", f"check failed: {e}")
         else:

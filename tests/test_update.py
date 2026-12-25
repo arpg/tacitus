@@ -843,7 +843,8 @@ def test_on_a_mac_each_run_asks_the_installed_release_for_its_app(install, monke
         kw = {"gate_kw": fast_gate(), "idle_timeout": 0, "idle_probe": lambda: list(idle), **kw}
         assert update.apply(paths, host, channel="latest", **kw) == 0
         return ran
-    assert once() == []                                     # not a Mac
+    monkeypatch.setattr(update.sys, "platform", "linux")
+    assert once() == []
     assert us.installed(paths.live)["version"] == "v0.1.3"
     monkeypatch.setattr(update.sys, "platform", "darwin")
     assert once() == [([sys.executable, str(paths.live / "scripts" / "native_app.py"), "ensure"], "v0.1.3")]
