@@ -927,6 +927,7 @@ def _ole_damage():
     stored = _stored(NOTE)
     return {"cut": good[:700], "byte order": _swap(good, 28, b"\0"), "sector size": _swap(good, 30, b"\7"),
             "table": _swap(good, 76, b"\xff\0"), "directory": _swap(good, 48, b"\xff"),
+            "table, twice": _swap(_swap(good, 44, b"\2"), 80, struct.pack("<L", table)),
             "start": _swap(good, place + 116, b"\xf0"), "length": _swap(good, place + 122, b"\1"),
             "chain": _swap(good, 512 * (table + 1), b"\xf0"), "small start": _swap(good, place + 128 + 116, b"\xf0"),
             "slide object": _swap(slides, slide + 24, b"\xff\xff"),
