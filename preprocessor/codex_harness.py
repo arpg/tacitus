@@ -2,8 +2,9 @@
 """The Codex harness: what runs the EA's work on OpenAI's Codex CLI, as
 the resident.
 
-  live    a briefing lane on Codex for real (`run-lane --live`, which
-          run-agent.sh runs with EA_HARNESS=codex), and what a chat turn on
+  live    a scheduled lane on Codex for real (`run-lane --live`, which
+          run-agent.sh runs where the routing table or EA_HARNESS says
+          Codex), and what a chat turn on
           Codex takes from here (codex_turn): the resident's environment,
           the scratch roots, the temp dir and the prompt suffix;
   ghost   the ghost arm: Codex answers the work the production Claude
@@ -36,9 +37,8 @@ the thread's history), and a turn that needs the network is skipped.
 Each replay is recorded (`turns.jsonl`: Claude's output and Codex's,
 usage, timing) and graded by the ghost week's judge against Claude's
 output as a reference (`grades.jsonl`). The report says GO, NO-GO or NOT
-ENOUGH DATA per kind against PASS; `gate` is what the production switch
-(`run-agent.sh` with EA_HARNESS=codex) asks before a briefing lane runs on
-Codex for real.
+ENOUGH DATA per kind against PASS, and `gate` prints it for one kind. It
+is a report: no lane waits for it.
 
 Quota: the arm reads the account's rate windows through Codex's
 app-server (`limits`) and stops enqueueing when the weekly window passes
@@ -1138,7 +1138,7 @@ def _staged_in(root: Path) -> dict:
 def run_lane_live(prompt: str, *, agent: str, run_id: str, codex_run=None) -> dict:
     """The production path: the lane on Codex as the resident against the
     real EA_DIR, from LANE_CWD, writes confined to its state and docs. The
-    caller (run-agent.sh) asks `gate briefing` first. Its prompt says the
+    caller (run-agent.sh) asks model_routing first. Its prompt says the
     run starts in the resident's home, where the Claude lane starts, and
     names every file by its full path; a line after it says where this run
     starts."""
@@ -1502,7 +1502,9 @@ def main(argv=None) -> int:
             print("run-lane needs --live (the ghost path is enqueue-lane)", file=sys.stderr); return 2
         res = run_lane_live(sys.stdin.read(), agent=a.agent, run_id=a.run_id)
         if res.get("harness_error"):
-            print(res["harness_error"], file=sys.stderr); return 1
+            print(res["harness_error"], file=sys.stderr)
+            import hosted_failure   # the post's own words, on stdout
+            print(hosted_failure.ended(res["harness_error"], "Codex", again="ask for it again in chat")); return 1
         sys.stdout.write(res.get("output") or ""); return 0
     if a.cmd == "smoke":
         # First contact: the whole ghost path on one harmless turn (the

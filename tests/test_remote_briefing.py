@@ -643,6 +643,7 @@ def test_the_live_scheduling_branch_runs_before_claude_and_falls_back():
               "_settle_withheld_revisions": lambda recs, label: settled.append(list(recs)) or (
                   sum(1 for r in recs if r.get("restore") == "restored"), 0),
               "_settled_lines": lambda back, retired: "\nThe earlier draft was put back." if back else "",
+              "_redo_name": lambda: "Claude",
               "FRONTEND": types.SimpleNamespace(post=lambda **k: posts.append(k))}
         exec(_fn("_remote_scheduling_live"), ns)
         live = ns["_remote_scheduling_live"]

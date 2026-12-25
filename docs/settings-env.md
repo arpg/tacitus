@@ -42,7 +42,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_CLAUDE_PROJECT_DIR` | `preprocessor/session_index.py` |  |
 | `EA_CLAUDE_SESSIONS_DIR` | `preprocessor/session_registry.py` |  |
 | `EA_CLOSURE_CORPUS_REAL` | `preprocessor/closure_harness.py` |  |
-| `EA_CODEX_BIN` | `deploy/enable-codex.sh`, `preprocessor/codex_cli.py`, `preprocessor/hosted_text.py` | `'codex'` |
+| `EA_CODEX_BIN` | `deploy/enable-codex.sh`, `preprocessor/codex_cli.py`, `preprocessor/hosted_text.py`, `scripts/ea-doctor.py` | `codex` |
 | `EA_CODEX_CLI` | `scripts/ea-doctor.py` |  |
 | `EA_CODEX_MODEL` | `deploy/enable-codex.sh` |  |
 | `EA_CODEX_SRC` | `deploy/enable-codex.sh` |  |
@@ -77,9 +77,8 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_GRAPH_GATE_MARKER` | `preprocessor/graph_gate_client.py`, `preprocessor/outlook_signin.py` |  |
 | `EA_GRAPH_GATE_SOCKET` | `preprocessor/graph_gate_client.py` |  |
 | `EA_GRAPH_LANE` | `ea-chat-bot.py`, `preprocessor/codex_harness.py`, `preprocessor/mail_mediation.py`, `preprocessor/plugin_env.py`, `preprocessor/retry_policy.py`, `preprocessor/sched_agent.py`, and 2 more |  |
-| `EA_HARNESS` | `install.sh`, `preprocessor/codex_harness.py`, `preprocessor/model_routing.py`, `run-agent.sh`, `scripts/dev/rename_names.py` | `claude` |
+| `EA_HARNESS` | `install.sh`, `preprocessor/codex_harness.py`, `preprocessor/model_routing.py`, `run-agent.sh`, `scripts/dev/rename_names.py` |  |
 | `EA_HARNESS_FILE` | `install.sh`, `scripts/install/owner_steps.py` |  |
-| `EA_HARNESS_FORCE` | `run-agent.sh` | `0` |
 | `EA_HOLD_CATEGORY` | `preprocessor/calendar_people.py`, `preprocessor/graph_client.py`, `preprocessor/native_accounts.py` |  |
 | `EA_HOME` | `deploy/install-overleaf-token.sh` |  |
 | `EA_ISOLATION_MODE` | `ea-chat-bot.py`, `run-agent.sh`, `scripts/install/setup-ea-user-macos.sh` |  |
@@ -105,7 +104,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_PLUGIN_NAME` | `ea_plugins/ledger.py`, `ea_plugins/mail.py`, `preprocessor/ledger.py`, `preprocessor/owner_rules.py`, `preprocessor/plugin_cards.py`, `preprocessor/plugin_registry.py`, and 1 more | `''` |
 | `EA_POLL_DIRECT` | `preprocessor/mail_mediator.py`, `preprocessor/poll_filler.py` |  |
 | `EA_PRESENTATIONS_SRC` | `deploy/enable-deck-builder.sh` |  |
-| `EA_PRIVATE_DIR` | `botcore/botcore/chat/cards.py`, `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/crontab.py`, `deploy/enable-tool-gateway.sh`, `deploy/harden-permissions.sh`, and 27 more | `~/.ea-private` |
+| `EA_PRIVATE_DIR` | `botcore/botcore/chat/cards.py`, `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/crontab.py`, `deploy/enable-codex.sh`, `deploy/enable-tool-gateway.sh`, and 28 more | `~/.ea-private` |
 | `EA_PROFILE` | `deploy/docker/entrypoint.sh`, `deploy/docker/prepare_ea_dir.py` | `reviewer` |
 | `EA_PYTHON` | `install.sh` |  |
 | `EA_REPLY` | `preprocessor/chatbot/dash_rewrite.py`, `preprocessor/graph_client.py` |  |
@@ -118,7 +117,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_RESIDENT_ROTATE_THRESHOLD` | `scripts/ea-resident-pane.sh` | `300000` |
 | `EA_RESIDENT_USER` | `deploy/deny-resident-cron.sh`, `deploy/ssh-deny-resident.sh`, `preprocessor/model_routing.py`, `preprocessor/owner_trust.py` | `ea-bot` |
 | `EA_ROOM_PROJECT` | `preprocessor/chatbot/turns.py`, `preprocessor/project_store.py` |  |
-| `EA_RUN_ID` | `preprocessor/antigravity_turn.py`, `preprocessor/arm_backtest.py`, `preprocessor/calendar_people.py`, `preprocessor/chatbot/arms.py`, `preprocessor/chatbot/claude_run.py`, `preprocessor/chatbot/drafts.py`, and 28 more | `''` |
+| `EA_RUN_ID` | `preprocessor/antigravity_turn.py`, `preprocessor/arm_backtest.py`, `preprocessor/calendar_people.py`, `preprocessor/chatbot/arms.py`, `preprocessor/chatbot/claude_run.py`, `preprocessor/chatbot/drafts.py`, and 29 more | `''` |
 | `EA_SCHEDULED_RUN_START` | `preprocessor/chat_notify.py`, `run-agent.sh` |  |
 | `EA_SCHED_CHANNEL_ID` | `botcore/botcore/chat/slack_frontend.py`, `preprocessor/preprocess.py`, `scripts/ea-doctor.py`, `scripts/owner-io.sh` | `''` |
 | `EA_SETUP_MX` | `scripts/install/setup_accounts.py` | `''` |

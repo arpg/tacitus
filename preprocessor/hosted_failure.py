@@ -7,6 +7,9 @@ it gives one, the line says which model answers in place of the first
 the work ends, and the line names that model, the reason and what to do
 (`ended`). The lines carry no raw provider text and no host path.
 
+`python3 hosted_failure.py ended --model codex` reads the error on stdin
+and prints that line, for a scheduled run (run-agent.sh, run-plugin.sh).
+
 A run that already changed something is never handed to a second model,
 which would do the same work twice. `Watch` reads a Codex run's events as
 they arrive, so a run that is cut off still says what it had begun, and
@@ -194,3 +197,20 @@ class Watch:
                 self.started_work = True
         if self.then is not None:
             self.then(ev)
+
+
+def main(argv=None) -> int:
+    import argparse
+    import model_routing
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    e = sub.add_parser("ended", help="the line for a run no other model takes over; its error on stdin")
+    e.add_argument("--model", required=True, choices=list(model_routing.MODEL_NAMES))
+    e.add_argument("--again", default="ask again", help="how a person starts this work once more")
+    a = ap.parse_args(argv)
+    print(ended(sys.stdin.read(), model_routing.MODEL_NAMES[a.model], again=a.again))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

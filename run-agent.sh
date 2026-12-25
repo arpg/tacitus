@@ -504,24 +504,6 @@ PLUGIN_DENIED=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/plugin_reg
 CRON_WEB_DENY="WebFetch,WebSearch"
 DISALLOWED_TOOLS+="${DISALLOWED_TOOLS:+,}$CRON_WEB_DENY"
 
-# The flags that keep each `claude -p` run below on the user's
-# subscription login (preprocessor/claude_cli.py; none today), probed as
-# ea-bot from this script's own tree. NUL-separated, read without mapfile
-# so the script stays bash 3.2 safe.
-#
-# Each run's command line also carries `--permission-mode dontAsk`
-# (claude_cli.LANE_PERMISSION_MODE), written into it here and not taken
-# from this call, so a failed call cannot drop it. ea-bot's settings run
-# auto mode; under dontAsk a tool ALLOWED_TOOLS does not name is refused,
-# connector tools included, instead of going to the auto-mode classifier.
-CLAUDE_PROBE_BIN="$EA_BOT_HOME/.local/bin/claude"
-[[ -x "$CLAUDE_PROBE_BIN" ]] || CLAUDE_PROBE_BIN=claude
-CLAUDE_FLAGS=()
-while IFS= read -r -d '' _flag; do
-    CLAUDE_FLAGS+=("$_flag")
-done < <("$PYTHON3" "$SCRIPT_DIR/preprocessor/claude_cli.py" flags \
-    --claude-bin "$CLAUDE_PROBE_BIN" --as-ea-bot 2>>"$LOG_FILE" || true)
-
 # The morning briefing and the afternoon update on the remote model
 # (docs/llm-lanes.md, "Briefings"). With `briefings` at `remote` in the
 # owner-private remote-llm.json, remote_briefing.py writes the post, its
@@ -530,8 +512,8 @@ done < <("$PYTHON3" "$SCRIPT_DIR/preprocessor/claude_cli.py" flags \
 # names for `review`) before any of them goes out, and, where the room
 # slices are on (Slack; the web chat only when `briefing_rooms` is true),
 # posts each project room its slice of the post; no Claude run is
-# made. Exit 3 means the switch is off, and the Claude lane below runs as
-# before. Any other failure posts a status line, never a Claude run.
+# made. Exit 3 means the switch is off, and the hosted model's lane below
+# runs. Any other failure posts a status line, never a second run.
 REMOTE_BRIEFING=0
 case "$AGENT" in
     morning-briefing|afternoon-catchup)
@@ -547,7 +529,7 @@ case "$AGENT" in
             log "Remote briefing written by the remote model; no Claude run."
         elif [[ "$REMOTE_RC" != "3" ]]; then
             REMOTE_BRIEFING=1
-            CLAUDE_OUTPUT=":warning: ${AGENT}: the remote briefing failed (rc=${REMOTE_RC}). The run log has the error. No Claude run was made; the next scheduled run tries again."
+            CLAUDE_OUTPUT=":warning: ${AGENT}: the remote briefing failed (rc=${REMOTE_RC}). The run log has the error. No second run was made; the next scheduled run tries again."
             RUN_FAILED_WHY="the remote briefing failed (rc=${REMOTE_RC})"
             log "Remote briefing failed rc=$REMOTE_RC; posting a status line."
         fi
@@ -555,7 +537,7 @@ case "$AGENT" in
     weekly-audit)
         # The weekly audit on the remote model (remote_audit.py, switch
         # `audits`). Exit 3 means the switch is off. The audit runs once a
-        # week, so any other failure also falls back to the Claude lane.
+        # week, so any other failure also goes on to the lane below.
         set +e
         REMOTE_OUTPUT=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/remote_audit.py" run \
             --briefing "$OUTPUT_FILE" --run-id "cron-${AGENT}-${TIMESTAMP}" 2>>"$LOG_FILE")
@@ -566,56 +548,78 @@ case "$AGENT" in
             CLAUDE_OUTPUT="$REMOTE_OUTPUT"
             log "Weekly audit written by the remote model; no Claude run."
         elif [[ "$REMOTE_RC" != "3" ]]; then
-            log "Remote audit failed rc=$REMOTE_RC; the Claude lane runs."
+            log "Remote audit failed rc=$REMOTE_RC; the hosted model's lane runs."
         fi
         ;;
 esac
 
-# The lane on Codex (docs/codex-harness.md, "Production"): EA_HARNESS=codex
-# runs a briefing lane through codex_harness.py run-lane --live as ea-bot,
-# the same prompt less the literal-command rule (Codex has no allowlist),
-# writes confined to the EA state. It runs only when the ghost arm's final
-# verdict for briefings is GO (codex_harness.py gate), or with
-# EA_HARNESS_FORCE=1; otherwise the Claude run below goes ahead and the
-# log says why. The owner's Settings choice (the routing table's hosted
-# model for the agent's task: briefing, audit or digests) runs the lane on
-# Codex with no gate: `model_routing.py harness` says codex. The choice is
-# made before the prompt is built, which depends on it.
+# Which hosted model runs the lane (docs/model-routing.md, "The models set
+# up on this computer"). `model_routing.py harness` answers for the agent's
+# task (briefing, audit or digests) among the models set up here: Codex or
+# Claude. Where it names none (no model is set up, or the record of what is
+# set up cannot be read) no run starts and its own words are the post; the
+# script never takes Claude on its own. On Codex (docs/codex-harness.md,
+# "Production") the lane runs through codex_harness.py run-lane --live as
+# ea-bot, the same prompt less the literal-command rule (Codex has no
+# allowlist), writes confined to the EA state. EA_HARNESS=codex runs the
+# lane on Codex whatever Settings says, while Codex is set up. The choice
+# is made before the prompt is built, which depends on it.
 CODEX_LANE=0
-ROUTED_HARNESS=claude
+ROUTED_HARNESS=""
 if [[ "$REMOTE_BRIEFING" == 0 ]]; then
+    set +e
     ROUTED_HARNESS=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/model_routing.py" harness \
-        --agent "$AGENT" 2>>"$LOG_FILE" || echo claude)
+        --agent "$AGENT" 2>>"$LOG_FILE")
+    ROUTED_RC=$?
+    set -e
+    if [[ "$ROUTED_RC" != 0 || -z "$ROUTED_HARNESS" ]]; then
+        [[ "$ROUTED_RC" == 3 && -n "$ROUTED_HARNESS" ]] \
+            || ROUTED_HARNESS="The settings that say which model does the work could not be read. The run log has the details."
+        REMOTE_BRIEFING=1
+        CLAUDE_OUTPUT=":warning: ${AGENT} did not run. ${ROUTED_HARNESS}"
+        RUN_FAILED_WHY="no model could take the run: ${ROUTED_HARNESS}"
+        log "No model takes this run (model_routing.py harness rc=$ROUTED_RC); posting a status line."
+        ROUTED_HARNESS=""
+    fi
 fi
 if [[ "$ROUTED_HARNESS" == "codex" ]]; then
     CODEX_LANE=1
-    log "Harness: codex (the hosted model in Settings)"
-elif [[ "$REMOTE_BRIEFING" == 0 && "${EA_HARNESS:-claude}" == "codex" ]]; then
-    case "$AGENT" in
-        morning-briefing|afternoon-catchup)
-            GATE_WHY=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_harness.py" gate briefing 2>>"$LOG_FILE")
-            GATE_RC=$?
-            if [[ "$GATE_RC" == 0 || "${EA_HARNESS_FORCE:-0}" == 1 ]]; then
-                CODEX_LANE=1
-                log "Harness: codex (${GATE_WHY:-forced})"
-            else
-                log "Harness: claude; the codex gate said: ${GATE_WHY}"
-            fi
-            ;;
-        *)
-            # No ghost verdict exists for the other lanes yet, so they run
-            # on Codex only when forced; the same runner serves them.
-            if [[ "${EA_HARNESS_FORCE:-0}" == 1 ]]; then
-                CODEX_LANE=1
-                log "Harness: codex (forced; no ghost verdict exists for $AGENT)"
-            else
-                log "Harness: claude; a lane other than the briefings runs on codex only with EA_HARNESS_FORCE=1"
-            fi
-            ;;
-    esac
+    log "Harness: codex (the hosted model for this task)"
+elif [[ "$REMOTE_BRIEFING" == 0 && "${EA_HARNESS:-}" == "codex" ]]; then
+    if NEEDS_WHY=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/model_routing.py" needs codex 2>>"$LOG_FILE"); then
+        CODEX_LANE=1
+        log "Harness: codex (EA_HARNESS)"
+    else
+        log "Harness: ${ROUTED_HARNESS}; EA_HARNESS asks for codex: ${NEEDS_WHY}"
+    fi
 fi
 
-[[ "$REMOTE_BRIEFING" == 0 ]] && log "Invoking Claude Code with skill: $(basename "$SKILL_FILE") (model: $MODEL)"
+if [[ "$CODEX_LANE" == 1 ]]; then
+    log "Invoking Codex with skill: $(basename "$SKILL_FILE")"
+elif [[ "$REMOTE_BRIEFING" == 0 ]]; then
+    log "Invoking Claude Code with skill: $(basename "$SKILL_FILE") (model: $MODEL)"
+fi
+
+# The flags that keep each `claude -p` run below on the user's
+# subscription login (preprocessor/claude_cli.py; none today), probed as
+# ea-bot from this script's own tree, and only when Claude runs the lane:
+# the program is not called on a computer that has Codex alone.
+# NUL-separated, read without mapfile so the script stays bash 3.2 safe.
+#
+# Each run's command line also carries `--permission-mode dontAsk`
+# (claude_cli.LANE_PERMISSION_MODE), written into it here and not taken
+# from this call, so a failed call cannot drop it. ea-bot's settings run
+# auto mode; under dontAsk a tool ALLOWED_TOOLS does not name is refused,
+# connector tools included, instead of going to the auto-mode classifier.
+CLAUDE_FLAGS=()
+if [[ "$REMOTE_BRIEFING" == 0 && "$CODEX_LANE" == 0 ]]; then
+    CLAUDE_PROBE_BIN="$EA_BOT_HOME/.local/bin/claude"
+    [[ -x "$CLAUDE_PROBE_BIN" ]] || CLAUDE_PROBE_BIN=claude
+    while IFS= read -r -d '' _flag; do
+        CLAUDE_FLAGS+=("$_flag")
+    done < <("$PYTHON3" "$SCRIPT_DIR/preprocessor/claude_cli.py" flags \
+        --claude-bin "$CLAUDE_PROBE_BIN" --as-ea-bot 2>>"$LOG_FILE" || true)
+fi
 
 # Build the prompt from the skill file, then append the user's own rules
 # for the scopes the skill declares (its <!-- scopes: ... --> header; see
@@ -922,7 +926,14 @@ if [[ "$CODEX_LANE" == 1 ]]; then
     set -e
     # The Claude block below is skipped; the output handling further down is shared.
     REMOTE_BRIEFING=1
-    [[ "$CLAUDE_RC" == 0 ]] || CLAUDE_OUTPUT=":warning: ${AGENT}: the Codex lane failed (rc=${CLAUDE_RC}). The run log has the error. No Claude run was made; the next scheduled run tries again."
+    # A run that failed printed why and what to do, in plain words. It may
+    # have started its work, so no other model does it again.
+    if [[ "$CLAUDE_RC" != 0 ]]; then
+        [[ -n "$CLAUDE_OUTPUT" ]] || CLAUDE_OUTPUT=":warning: Codex could not complete the request. The run log has the details."
+        RUN_FAILED_WHY="${CLAUDE_OUTPUT#:warning: }"
+        CLAUDE_OUTPUT=":warning: ${AGENT} did not finish. ${RUN_FAILED_WHY} The next scheduled run also tries again."
+        log "Codex run failed rc=$CLAUDE_RC; posting a status line."
+    fi
 fi
 
 if [[ "$REMOTE_BRIEFING" == 0 ]]; then
@@ -1062,9 +1073,12 @@ validate_output() {
 }
 
 VALIDATION=$(validate_output "$CLAUDE_OUTPUT" "$AGENT")
+# A status line in place of the report is no report: nothing it names was
+# read, so a digest it stands for stays in the inbox.
+[[ -z "$RUN_FAILED_WHY" ]] || VALIDATION="no report: a status line posts in its place"
 
 if [[ "$VALIDATION" != "ok" && "${REMOTE_BRIEFING:-0}" == 1 ]]; then
-    log "OUTPUT VALIDATION FAILED for the remote briefing: $VALIDATION (posting it as written; no Claude retry)."
+    log "OUTPUT VALIDATION FAILED: $VALIDATION (posting it as written; no retry)."
 elif [[ "$VALIDATION" != "ok" ]]; then
     log "OUTPUT VALIDATION FAILED: $VALIDATION"
     # Snapshot the failed attempt: this file holds exactly what the model
@@ -1128,13 +1142,18 @@ fi
 # instead; the failed-attempt file and the sentinel marker still record the
 # failed run.
 # Pattern list mirrors tests/evals/provider._CLI_FAILURE_MARKERS.
-if [[ "$VALIDATION" != "ok" && -n "$CLAUDE_OUTPUT" ]]; then
-    if printf '%s' "$CLAUDE_OUTPUT" | head -3 | grep -qiE \
+LAST_RC="${RETRY_RC:-${CLAUDE_RC:-0}}"
+if [[ "$REMOTE_BRIEFING" == 0 && ( "$VALIDATION" != "ok" || "$LAST_RC" != 0 ) ]]; then
+    if [[ -z "$CLAUDE_OUTPUT" && "$LAST_RC" != 0 ]] || printf '%s' "$CLAUDE_OUTPUT" | head -3 | grep -qiE \
         "hit your (session |weekly |usage )?limit|rate limit|usage limit reached|credit balance is too low|invalid api key|authentication_error|please run /login|oauth token has expired|overloaded_error"; then
         FIRST_LINE=$(printf '%s' "$CLAUDE_OUTPUT" | head -1 | head -c 160)
+        # Why, and what to do: hosted_failure.py's words for the error.
+        FAILED_LINE=$(printf '%s' "$CLAUDE_OUTPUT" | "$PYTHON3" "$SCRIPT_DIR/preprocessor/hosted_failure.py" ended \
+            --model claude --again "ask for it again in chat" 2>>"$LOG_FILE") || FAILED_LINE=""
+        [[ -n "$FAILED_LINE" ]] || FAILED_LINE=":warning: Claude could not complete the request. The run log has the details."
         log "Harness-level failure; posting a status line, not the raw CLI error."
-        CLAUDE_OUTPUT=":warning: ${AGENT} could not run — Claude was unavailable (${FIRST_LINE}). The attempt is logged; the next scheduled run catches up."
-        RUN_FAILED_WHY="Claude was unavailable (${FIRST_LINE})"
+        CLAUDE_OUTPUT=":warning: ${AGENT} did not finish. ${FAILED_LINE#:warning: } The next scheduled run also tries again."
+        RUN_FAILED_WHY="Claude was unavailable (${FIRST_LINE:-no answer, exit $LAST_RC})"
     fi
 fi
 
@@ -1415,7 +1434,7 @@ sys.stdout.write(json.dumps(data, indent=2))
 elif [[ "$LIST_DIGEST_DISPOSITION" == "silent" ]]; then
     : # judged, nothing relevant, nothing to post
 else
-    log "WARNING: Claude produced no output."
+    log "WARNING: the model produced no output."
 fi
 
 # list-digest: archive the digests only once their content is either posted

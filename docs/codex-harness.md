@@ -147,8 +147,15 @@ asks `model_routing` by class (`is_hosted`, `is_base`, `for_model`) and
 finds Codex by its entry in `ea_config.HOSTED_MODELS`, so a second model
 on the Codex CLI is one more entry there.
 
-`EA_HARNESS=codex` in the environment of `run-agent.sh` runs a briefing
-lane on Codex for real: `codex_harness.py run-lane --live` as the resident
+**Scheduled lanes** (the briefings, the weekly audit, the digests) run on
+Codex when the routing table's hosted model for the lane's task is Codex:
+the switch in Settings says so, or Codex alone is set up on this computer
+(docs/model-routing.md). `run-agent.sh` asks `model_routing.py harness`
+once, before it builds the prompt, and a run that Codex does not finish
+ends with a line that names Codex, the reason and what to do; no other
+model does the work a second time. `EA_HARNESS=codex` in the environment
+of `run-agent.sh` picks Codex for one run whatever Settings says, while
+Codex is set up. A lane on Codex is `codex_harness.py run-lane --live` as the resident
 against the real EA_DIR, from `~/.ea/state/codex-lane` (`LANE_CWD`, made
 as the resident, mode 750), writes confined to its state and docs, the
 same output handling, and the same prompt less the Claude lane's fifth
@@ -156,9 +163,8 @@ rule (one granted command per shell call, `EA_LITERAL_COMMANDS`): Codex
 has no allowlist to match a command against. The Claude lane starts in the
 resident's home; the Codex lane does not, because Codex makes its working
 directory writable (see "Temp files"). The prompt names every file by
-its full path, and a line after it says where the Codex run starts. It runs only when `codex_harness.py
-gate briefing` finds a GO no older than 14 days (`EA_HARNESS_FORCE=1`
-overrides); otherwise the Claude run goes ahead and the log says why.
+its full path, and a line after it says where the Codex run starts. No
+verdict of the ghost arm holds a lane back.
 
 **Chat turns** (`preprocessor/codex_turn.py`): the arm `codex` runs a
 chat turn on Codex as the resident. The bot builds the turn's fresh
@@ -170,8 +176,13 @@ surface as after a Claude turn. Every chat lane gets the arm with the
 switch at Codex, a topic with `use codex`, one message with `@codex`, a
 lane with `tiers.lanes` in ea-config.json while no switch is set; the
 footer says "EA · Codex". `@claude` or `use claude` sends a turn or a
-topic back to Claude whatever the switch says. A harness error or an empty answer hands the turn to
-Claude. The same function with `live=False` is the ghost's chat path:
+topic back to Claude whatever the switch says, while Claude is set up. A
+harness error or an empty answer hands the turn to Claude, with two
+exceptions: Codex alone is set up on this computer, or the run had
+already started work (it ran a command that can change something, changed
+a file, or used a tool the bot does not know;
+`hosted_failure.Watch`). Then the turn ends, and its line names Codex,
+the reason and what to do. The same function with `live=False` is the ghost's chat path:
 the production path with posting off (a scratch EA_DIR per thread, the
 real path replaced in the prompt, the mediator recording every write,
 the staged files read back for the judge). The email-author subagent
