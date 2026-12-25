@@ -1007,30 +1007,40 @@ thread when a lane acts on it or the user asks in a room or thread.
   series of them and a web page saved by a browser do not count. Text
   counts as saved mail when it starts with a sender and a header only mail
   has, or with the lines a mail program saves: a sender, people with an
-  address, and a date or a subject. The lines count in the language the
+  address, and a date or a subject. People given by name alone count when
+  the text says when it was sent, to whom and with what subject; a memo
+  that has a date in that place comes through. The lines count in the language the
   mail program wrote them in (eight of them besides English), in any
-  Unicode form, and under the line that marks a forwarded message.
+  Unicode form, and under the line that marks a forwarded message. The
+  look is for a saved mail that somebody attached without a thought for
+  the keep rules, in the forms that ordinary programs write.
 - **An archive** is handed over only when the mediator looked through it
   completely. Each byte of a ZIP file has to belong to a member, to the
-  directory or to the end record, each member has to unpack to the size
+  directory or to the end record (up to 16 zero or white-space bytes may
+  follow it), each member has to unpack to the size
   and the checksum the directory gives (in the 32-bit or the 64-bit form),
   and each member has to pass the check of a file. A file in a file is
   looked through the same way, four levels down.
 - **An Office file** (`docx`, `xlsx`, `pptx`, `odt`) is a ZIP file, so the
-  same rule holds. An old one (`doc`, `xls`, `ppt`) is an OLE file, and so
-  is an object in a new one: each stream of it is checked as a file, and
-  so are a file an object stores, a file in a PowerPoint object, a sheet
-  or a theme in a stream, and the space no stream has. A picture that
-  Office stores with gzip (`.emz`, `.wmz`, `.svgz`) is unpacked and
-  checked.
+  same rule holds. A picture that Office stores with gzip (`.emz`,
+  `.wmz`, `.svgz`) is unpacked and checked. An old Office file (`doc`,
+  `xls`, `ppt`) is an OLE file, and so is an object in a new one. Its
+  bytes are searched for an Outlook message, for the name of a stored mail
+  file, and for an archive. A ZIP file that Office itself puts there (a
+  theme, a chart's sheet, another Office document) is known by the names
+  of its members and comes through; another archive is refused. The
+  objects stored inside an OLE file are not opened, so the text of a file
+  in one is not checked.
 - **Every other archive** is refused: one with a password, another
   compression method or damage, one of another kind (`.7z`, `.rar`, `.gz`,
   `.tar` and the like, by name, type or bytes), a file that holds one, and
   one past the limits. A name that scans and meshes have too (`.001`,
   `.z`, `.br`) counts only when the bytes are not text, a picture or a
-  PDF. The limits are 10,000 files, 128 MB of content and two seconds for
-  the whole look, all levels together, and they are checked before the
-  work.
+  PDF, and the small file that macOS puts beside each file of a ZIP file,
+  under the same name, is no archive. The limits are 10,000 files, 128 MB
+  of content and two seconds of work for the whole look, all levels
+  together, and they are checked before the work. Time that other work
+  takes on the machine does not count.
 - **Who is refused.** Saved mail, such an archive, and a file of a
   message that is attached to a Gmail message are refused in every lane
   but a turn the user typed with `chat_reads` at `full`. The user opens

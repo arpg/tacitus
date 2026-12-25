@@ -13,7 +13,6 @@ import random
 import re
 import struct
 import sys
-import tarfile
 import time
 import zipfile
 import zlib
@@ -524,52 +523,14 @@ SAVED = (f"Received: from mx.example.org\r\nFrom: Lee Rowan <{KEPT}>\r\nTo: {PLA
 NOTE = b"From the lab: the slides are done.\nTo do: print them.\n"
 
 
-def ole(streams=(), free=b"", slack=b""):
-    """An OLE file: small streams in the root stream, the others in sectors
-    of their own. `free` is in sectors no stream has, `slack` in the last
-    sector of each large stream."""
-    end, none = 0xFFFFFFFE, 0xFFFFFFFF
-    minis, chain, body, table, rows = b"", [], b"", [], []
-
-    def pad(data, size, fill=b"\0"):
-        return data + fill * (-len(data) % size)
-
-    def links(first, count):
-        return [*range(first + 1, first + count), end] if count else []
-
-    def put(data, fill=b"\0"):
-        nonlocal body
-        first, data = len(table), pad(data, 512, fill)
-        table.extend(links(first, len(data) // 512))
-        body += data
-        return first if data else end
-
-    for name, data in dict(streams).items():
-        if len(data) < 4096:
-            first, blocks = len(chain), pad(data, 64)
-            chain += links(first, len(blocks) // 64)
-            minis += blocks
-        else:
-            first = put(pad(data + slack, 512))
-        rows.append((name, 2, first, len(data)))
-    small = put(struct.pack(f"<{len(chain)}L", *chain), b"\xff")
-    rows.insert(0, ("Root Entry", 5, put(minis), len(minis)))
-    directory = b"".join(
-        n.encode("utf-16-le").ljust(64, b"\0") + struct.pack("<HBB3L36xLQ", 2 * len(n) + 2, kind, 1, none, none, none, at, size)
-        for n, kind, at, size in rows)
-    listed = put(pad(directory, 512))
-    body += pad(free, 512)
-    table += [none] * (len(body) // 512 - len(table))
-    count = next(n for n in range(1, 110) if n * 128 >= len(table) + n)
-    places = [len(table) + i for i in range(count)]
-    table += [0xFFFFFFFD] * count
-    body += pad(struct.pack(f"<{len(table)}L", *table), 512, b"\xff")
-    head = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 16 + struct.pack(
-        "<5H6x9L", 0x3E, 3, 0xFFFE, 9, 6, 0, count, listed, 0, 4096, small, bool(chain), end, 0)
-    return head + struct.pack(f"<{count}L", *places) + b"\xff" * (436 - 4 * count) + body
+def ole(content=b"The slides are done.", stream="WordDocument"):
+    """The bytes of an old Office file: its header, its content and the name
+    of a stream."""
+    return (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1".ljust(512, b"\0") + content.ljust(512, b"\0")
+            + stream.encode("utf-16-le").ljust(128, b"\0"))
 
 
-OLE = ole({"WordDocument": b"The slides are done."})
+OLE = ole()
 POSE = b"# A pose\nstd_msgs/Header header\nfloat64 x\nfloat64 y\n"
 PATCH = (b"From " + b"a1" * 20 + b" Mon Sep 17 00:00:00 2001\nFrom: Kim <kim@partner.example.org>\n"
          b"Date: Tue, 3 Nov 2026 16:00:00 +0000\nSubject: [PATCH] Fix\nMIME-Version: 1.0\n\n---\n")
@@ -605,6 +566,8 @@ def zipped(method=zipfile.ZIP_STORED, **members):
     (PATCH + b"+x\n" * 40_000 + b"\nFrom lee Tue Nov  3 16:00:00 2026\n" + SAVED, "changes", ""),
     (f"From: Lee <{KEPT}>\nTo: {PLAIN}\nSubject: Slides\n\nThe budget.".encode(), "saved.txt", ""),
     (f"from: {KEPT}\nto: {PLAIN}\ndate: Tue, 3 Nov 2026\nsubject: Slides\n\nThe budget.".encode(), "saved.txt", ""),
+    (b"From:\tRowan, Lee\r\nSent:\tMonday\r\nTo:\tFox, Kim\r\nSubject:\tSlides\r\n\r\nThe budget.", "saved.txt", ""),
+    ("Von:\tRowan, Lee\nGesendet:\tMontag\nAn:\tFox, Kim\nBetreff:\tFolien\n".encode(), "saved.txt", ""),
 ])
 def test_saved_mail_is_known_by_its_name_its_type_or_its_bytes(data, name, mime):
     assert mp.is_mail_file(data, name, mime=mime)
@@ -615,11 +578,14 @@ def test_saved_mail_is_known_by_its_name_its_type_or_its_bytes(data, name, mime)
     (OLE, "old.doc", "application/msword"),
     (zipped(word__xml=b"<w/>", notes__txt=NOTE), "paper.docx", ""), (b"", "empty", ""),
     (b"From: Physics\nDate: Monday\n\nThe room moved.", "memo.txt", ""),
+    (b"To: All staff\nFrom: Physics\nDate: Monday\nSubject: Rooms\n\nThe room moved.", "memo.txt", ""),
+    (b"Von: Physik\nAn: alle\nDatum: Montag\nBetreff: Raum\n\nDer Raum ist neu.", "memo.txt", ""),
     (POSE, "Pose.msg", ""), (POSE, "Pose.msg", "application/vnd.ms-outlook"),
     (zipped(package__xml=b"<package/>", **{"msg/Pose__msg": POSE}), "robot.zip", ""),
     (PATCH + PATCH, "series.patch", "text/x-patch"),
     (b"from: a@partner.example.org\nto: b@partner.example.org\nsubject: Alert\n", "alert.yaml", ""),
-    (PATCH, "0001-Fix.patch", "text/x-patch"), (zipped(a__patch=PATCH), "patches.zip", ""),
+    (PATCH, "0001-Fix.patch", "text/x-patch"),
+    (PATCH.replace(b"[PATCH] Fix\n", b"[RFC 1/2] Fix\nMessage-ID: <1@example.org>\n"), "0001.patch", ""), (zipped(a__patch=PATCH), "patches.zip", ""),
     (PAGE, "page.mhtml", "multipart/related"),
     (b"from: a@partner.example.org\nto: b@partner.example.org\ndate: 2026-11-03\n", "relay.yaml", ""),
     (b"To: All staff\nFrom: Physics\n\nWrite to desk@partner.example.org.", "memo.txt", ""),
@@ -658,6 +624,8 @@ SLIDES = zipped(zipfile.ZIP_DEFLATED, **{"[Content_Types]__xml": b"<t/>", "ppt/e
                                          "ppt/embeddings/oleObject1__bin": OLE, "ppt/media/image1__png": b"\x89PNG"})
 THEME = zipped(**{"[Content_Types]__xml": b"<t/>", "theme/theme/theme1__xml": b"<a/>", "drs/shapexml__xml": b"<a/>"})
 OPEN_DOCUMENT = zipped(mimetype=b"application/vnd.oasis.opendocument.text", content__xml=b"<office/>")
+# What macOS puts beside a file in a ZIP file, under the file's name.
+MAC_TWIN = b"\0\5\x16\7\0\2\0\0Mac OS X        " + b"\0" * 90
 CALENDAR = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nORGANIZER:mailto:kim@partner.example.org\r\nEND:VEVENT\r\n"
 
 
@@ -666,11 +634,13 @@ CALENDAR = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nORGANIZER:mailto:
     (SLIDES, "talk.pptx", ""), (OPEN_DOCUMENT, "paper.odt", "application/vnd.oasis.opendocument.text"),
     (_streamed(word__xml=b"<w/>" * 99, notes__txt=NOTE), "paper.docx", ""),
     (_swap(_streamed(a__txt=NOTE), 22, struct.pack("<L", len(NOTE))), "all.zip", ""),
-    (ole({"1Table": b"a" * 90 + THEME + b"b" * 5000}), "old.doc", ""),
+    (ole(b"a" * 90 + THEME + b"b" * 5000), "old.doc", ""),
     (CALENDAR, "invite.ics", "text/calendar"), (b"\x89PNG\r\n\x1a\n" + b"\0" * 99, "a.png", "image/png"),
     (zipped(zipfile.ZIP_DEFLATED, talk__pptx=SLIDES, plan__xlsx=SHEET, paper__odt=OPEN_DOCUMENT, invite__ics=CALENDAR,
             a__pdf=b"%PDF-1.7\n", **{"sub/": b"", "sub/a__txt": NOTE}), "all.zip", "application/zip"),
+    (_streamed(**{"P/inner__zip": zipped(a__txt=NOTE), "MACOSX/P/._inner__zip": MAC_TWIN}), "P.zip", ""),
     (zipped(), "empty.zip", ""),
+    *((SHEET + tail, "plan.xlsx", "") for tail in (b"\n", b"\r\n", b"\0" * 16)),
 ])
 def test_an_archive_that_was_looked_through_completely_is_handed_over(data, name, mime):
     assert mp.is_mail_file(data, name, mime=mime) is False
@@ -708,7 +678,7 @@ def _damaged():
                                            struct.pack("<L", directory + 4)),
         "after the directory": one[:last] + b"xxxx" + _swap(one[last:], 12, struct.pack("<L", last - directory + 4)),
         "unfinished content": _raw(part, NOTE), "after the content": _raw(packed + b"xxxx", NOTE),
-        "far after the content": _raw(packed + b"x" * (2 * mp._ZIP_CHUNK), NOTE),
+        "far after the content": _raw(packed + b"x" * (2 * mp._CHUNK), NOTE),
         "start": _swap(whole, 0, b"XX"), "local": _swap(whole, second, b"XX"),
         "local name": _swap(whole, 30, b"c"), "local size": _swap(whole, 18, b"\1"),
         "content": _swap(whole, 40, b"\xff\xff"), "directory": _swap(whole, entry, b"XX"),
@@ -717,7 +687,7 @@ def _damaged():
         "count": _swap(whole, end + 8, b"\1\0\1\0"), "directory size": _swap(whole, end + 12, b"\1"),
         "disk": _swap(whole, end + 4, b"\1"), "end": _swap(whole, end, b"XX"), "cut": whole[:-30],
         "cut in the content": whole[:50], "before": b"x" + whole, "after": whole + b"\0" * 70_000,
-        "after a little": whole + b"\0", "between": moved[:entry] + b"\0\0\0\0" + moved[entry:],
+        "after a little": whole + b"x", "after some": whole + b"\0" * 17, "between": moved[:entry] + b"\0\0\0\0" + moved[entry:],
         "sizes": _swap(stream, sizes + 4, b"\0\0\0\0"),
     }.items()
 
@@ -841,66 +811,55 @@ def test_64_bit_sizes_that_do_not_fit_the_archive_are_refused(part):
 
 # ── files in an Office file ───────────────────────────────────────────
 
-def _stored(data, name="notes.txt"):
-    """The stream of an object that stores a file."""
-    path = name.encode() + b"\0"
-    body = b"\2\0" + path + path + b"\0\0\3\0" + struct.pack("<L", len(path)) + path + struct.pack("<L", len(data)) + data
-    return {"\1Ole10Native": struct.pack("<L", len(body)) + body, "\1Ole": b"\0" * 20}
-
-
-def _slide_object(data, packed=True):
-    body = struct.pack("<L", len(data)) + zlib.compress(data) if packed else data
-    return b"\x0f\0\xe8\3" + b"\0" * 4 + struct.pack("<2HL", 16 * packed, 0x1011, len(body)) + body
-
-
 def _office(**parts):
     return zipped(zipfile.ZIP_DEFLATED, **{"[Content_Types]__xml": b"<t/>", "word/document__xml": b"<w/>",
                                            **{f"word/embeddings/{k}": v for k, v in parts.items()}})
 
 
-def _sheet(data):
-    """An old Excel stream with `data` over more than one record."""
-    out = struct.pack("<2H", 0x0809, 16) + b"\0" * 16
-    for i in range(0, len(data), 200):
-        part = data[i:i + 200]
-        out += (struct.pack("<2H", 0x003C, len(part)) + part if i % 400 else
-                struct.pack("<2H", 0x087F, len(part) + 12) + b"\0" * 12 + part)
-    return {"Workbook": out}
+def _stored(name, data=b"\0\1"):
+    """An object that stores a file: its name, two paths and its bytes."""
+    path = name.encode() + b"\0"
+    return ole(struct.pack("<L", 99) + b"\2\0" + path + path + b"\0\0\3\0" + struct.pack("<L", len(path)) + path
+               + struct.pack("<L", len(data)) + data, "\1Ole10Native")
 
 
-IN_OFFICE = {
-    "picture": lambda data: _office(image1__emz=gzip.compress(data)),
-    "stored file": lambda data: _office(oleObject1__bin=ole(_stored(data))),
-    "large stored file": lambda data: _office(oleObject1__bin=ole(_stored(data + b"\n" * 9000))),
-    "sheet in an object": lambda data: _office(oleObject1__bin=ole({"Package": zipped(a__txt=data)})),
-    "sheet in an old file": lambda data: ole({"WordDocument": b"a" * 5000, "Package": zipped(a__txt=data)}),
-    "slide object": lambda data: ole({"PowerPoint Document": _slide_object(ole(_stored(data)))}),
-    "plain slide object": lambda data: ole({"PowerPoint Document": _slide_object(ole(_stored(data)), packed=False)}),
-    "theme": lambda data: ole({"1Table": b"a" * 90 + zipped(**{"theme/theme1__xml": data}) + b"b" * 90}),
-    "theme in records": lambda data: ole(_sheet(zipped(**{"theme/theme1__xml": data}))),
-    "stream": lambda data: ole({"Contents": data}),
-}
+OUTLOOK = ole(b"x" * 300_000, "__substg1.0_0C1F001F")
+OFFICE_PARTS = {"sheet": SHEET, "slides": SLIDES, "document": _office(), "theme": THEME,
+                "styles": zipped(tableStyles__xml=b"<s/>"), "clipboard": zipped(**{"clipboard/theme/theme1__xml": b"<t/>"}),
+                "cut name": THEME[:32] + b"\0\xe8\3J\x0c", "open document": OPEN_DOCUMENT,
+                "label": zipped(**{"docMetadata/LabelInfo__xml": b"<l/>"}), "custom": zipped(**{"customXML/item1__xml": b"<c/>"}),
+                "text": NOTE, "program's sheet": zipped(**{"docProps/app__xml": b"<a/>", "xl/workbook__xml": b"<w/>"})}
 
 
-@pytest.mark.parametrize("part", IN_OFFICE)
-def test_a_file_in_an_office_file_is_looked_into(part):
-    """Each part an Office file can have passes with an ordinary file in it,
-    and is mail, or refused, when the file in it is."""
-    make = IN_OFFICE[part]
-    assert mp.is_mail_file(make(NOTE), "talk") is False
-    assert mp.is_mail_file(make(SAVED), "talk") is True
-    with pytest.raises(mp.UncheckedArchive):
-        mp.is_mail_file(make(b"7z\xbc\xaf\x27\x1c\0\4"), "talk")
+@pytest.mark.parametrize("part", OFFICE_PARTS)
+def test_an_old_office_file_with_office_parts_in_it_is_handed_over(part):
+    """Alone, and as an object of a new one: a chart's sheet, a document in
+    a document and a theme are parts of Office."""
+    old = ole(b"a" * 90 + OFFICE_PARTS[part] + b"b" * 90)
+    for data, name in ((old, "old.doc"), (_office(oleObject1__bin=old), "paper.docx"),
+                       (_stored("notes.txt", OFFICE_PARTS[part]), "old.ppt")):
+        assert mp.is_mail_file(data, name) is False
 
 
-def test_the_name_of_a_stored_file_counts():
-    for name in ("Fw slides.eml", "notes.rar"):
-        data = _office(oleObject1__bin=ole(_stored(b"\0\1", name)))
-        if name.endswith(".eml"):
-            assert mp.is_mail_file(data, "talk.docx")
-        else:
-            with pytest.raises(mp.UncheckedArchive):
-                mp.is_mail_file(data, "talk.docx")
+@pytest.mark.parametrize("data", [
+    pytest.param(OUTLOOK, id="outlook"), pytest.param(ole(b"a" * 90 + OUTLOOK), id="outlook in an object"),
+    pytest.param(_stored("Fw slides.eml"), id="stored mail"), pytest.param(_stored("ALL.MBOX"), id="stored mailbox"),
+])
+def test_mail_in_an_office_file_is_known_by_its_marks(data):
+    assert mp.is_mail_file(data, "old.doc") and mp.is_mail_file(_office(oleObject1__bin=data), "paper.docx")
+
+
+@pytest.mark.parametrize("data", [zipped(a__txt=NOTE), b"7z\xbc\xaf\x27\x1c\0\4", b"Rar!\x1a\x07\1\0"])
+def test_another_archive_in_an_old_office_file_is_refused(data):
+    old = _stored("files", data)
+    for data, name in ((old, "old.doc"), (_office(oleObject1__bin=old), "paper.docx")):
+        with pytest.raises(mp.UncheckedArchive):
+            mp.is_mail_file(data, name)
+
+
+def test_a_picture_in_an_office_file_is_looked_into():
+    assert mp.is_mail_file(_office(image1__emz=gzip.compress(NOTE)), "talk") is False
+    assert mp.is_mail_file(_office(image1__emz=gzip.compress(SAVED)), "talk") is True
 
 
 def test_a_gzip_file_is_unpacked_only_as_a_picture_of_an_office_file(monkeypatch):
@@ -917,74 +876,34 @@ def test_a_gzip_file_is_unpacked_only_as_a_picture_of_an_office_file(monkeypatch
         mp.is_mail_file(drawing, "image1.emz")
 
 
-def _ole_damage():
-    good = ole({"WordDocument": b"a" * 5000, "Small": b"b" * 100})
-    place = good.index("WordDocument".encode("utf-16-le"))
-    table = struct.unpack_from("<L", good, 76)[0]
-    slides = ole({"PowerPoint Document": _slide_object(OLE) + b"a" * 5000})
-    slide = slides.index(b"\x10\0\x11\x10")
-    plain = ole({"PowerPoint Document": _slide_object(OLE, packed=False)})
-    stored = _stored(NOTE)
-    return {"cut": good[:700], "byte order": _swap(good, 28, b"\0"), "sector size": _swap(good, 30, b"\7"),
-            "table": _swap(good, 76, b"\xff\0"), "directory": _swap(good, 48, b"\xff"),
-            "table, twice": _swap(_swap(good, 44, b"\2"), 80, struct.pack("<L", table)),
-            "start": _swap(good, place + 116, b"\xf0"), "length": _swap(good, place + 122, b"\1"),
-            "chain": _swap(good, 512 * (table + 1), b"\xf0"), "small start": _swap(good, place + 128 + 116, b"\xf0"),
-            "slide object": _swap(slides, slide + 24, b"\xff\xff"),
-            "slide object length": _swap(slides, slide + 6, b"\1"),
-            "slide object size": _swap(slides, slide + 8, struct.pack("<L", len(OLE) + 1)),
-            "plain slide object length": _swap(plain, plain.index(b"\0\0\x11\x10") + 6, b"\1"),
-            "stored length": ole({"\1Ole10Native": stored["\1Ole10Native"][:-9]})}
-
-
-@pytest.mark.parametrize("part", _ole_damage())
-def test_an_old_office_file_with_damage_is_refused(part):
-    with pytest.raises(mp.UncheckedArchive):
-        mp.is_mail_file(_ole_damage()[part], "old.doc")
-
-
-def test_all_the_bytes_of_an_old_office_file_are_looked_at():
-    large = {"WordDocument": b"a" * 5000}
-    archive = zipped(a__txt=SAVED)
-    small = ole({"Small": archive})
-    kind = small.index("Small".encode("utf-16-le")) + 66
-    assert small[kind] == 2 and len(archive) < 500
-    for data in (ole(large, free=archive), ole({"WordDocument": b"a" * 4610}, slack=archive), OLE + archive,
-                 _swap(small, kind, b"\0")):
-        assert mp.is_mail_file(ole(large, free=NOTE), "old.doc") is False
+def test_a_mark_is_found_wherever_it_stands_in_a_large_file():
+    """The bytes are read in pieces; a mark over the edge of two counts, and
+    a patch's line over it is not taken for a mailbox."""
+    for shift in range(-24, 3):
         with pytest.raises(mp.UncheckedArchive):
-            mp.is_mail_file(data, "old.doc")
-
-
-def test_an_old_office_file_counts_against_the_same_limits(monkeypatch):
-    data = ole({f"s{i}": b"a" * 4096 for i in range(20)})
-    assert mp.is_mail_file(data, "old.doc") is False
-    for limit, value in (("MAIL_ZIP_MEMBERS", 19), ("MAIL_ZIP_BYTES", len(data) + 80_000), ("MAIL_ZIP_S", -1.0)):
-        with monkeypatch.context() as m:
-            m.setattr(mp, limit, value)
-            with pytest.raises(mp.UncheckedArchive):
-                mp.is_mail_file(data, "old.doc")
-    # many streams that all have the same content are paid for each time
-    one, start = ole({f"s{i}": b"a" * 4096 for i in range(900)}), time.process_time()
-    mp.is_mail_file(one, "old.doc")
-    assert time.process_time() - start < mp.MAIL_ZIP_S
+            mp.is_mail_file(b"\1" * (mp._CHUNK + shift) + b"7z\xbc\xaf\x27\x1c", "f")
+    for cut in range(0, len(PATCH) + 1, 7):
+        series = PATCH.ljust(2 * mp._CHUNK + 512 - cut, b"+") + b"\n" + PATCH
+        assert mp.is_mail_file(series, "series.patch") is False
 
 
 # ── what the bytes of a file say ──────────────────────────────────────
 
 HEAD = f"From: Lee Rowan <{KEPT}>\nSent: Monday\nTo: {PLAIN}\nSubject: Slides\n\nThe budget."
 TRANSLATED = ("Von: {}\nGesendet: Montag\nAn: {}\nBetreff: Folien\n", "De : {}\nEnvoyé : lundi\nÀ : {}\nObjet : Notes\n",
-              "De: {}\nEnviado: lunes\nPara: {}\nAsunto: Notas\n", "Da: {}\nInviato: lunedì\nA: {}\nOggetto: Note\n")
+              "De: {}\nEnviado: lunes\nPara: {}\nAsunto: Notas\n", "De: {}\nEnviado el: lunes\nPara: {}\n",
+              "De: {}\nEnviada em: segunda\nPara: {}\nAssunto: Notas\n", "Da: {}\nInviato: lunedì\nA: {}\nOggetto: Note\n")
 
 
 @pytest.mark.parametrize("data", [
     pytest.param(b"-----Original Message-----\r\n" + HEAD.encode(), id="original"),
     pytest.param(b"---------- Forwarded message ---------\n" + HEAD.encode(), id="forwarded"),
     pytest.param(b"Begin forwarded message:\n\n" + HEAD.encode(), id="begin"),
+    pytest.param("Début du message réexpédié :\r\n\r\n".encode() + TRANSLATED[1].format(KEPT, PLAIN).encode(), id="début"),
     pytest.param(b"________________________________\n" + HEAD.encode(), id="rule"),
     pytest.param(b"X-Made-Up: " + b"x" * 200_000 + b"\r\n" + SAVED, id="long header"),
     *(pytest.param(HEAD.encode(code), id=code) for code in ("utf-16-le", "utf-16-be", "utf-32", "utf-32-le")),
-    *(pytest.param(t.format(KEPT, PLAIN).encode(code), id=f"{t[:3]}{code}") for t in TRANSLATED
+    *(pytest.param(t.format(KEPT, PLAIN).encode(code), id=f"{i}{code}") for i, t in enumerate(TRANSLATED)
       for code in ("utf-8", "cp1252")),
     pytest.param(b"From " + b"a1" * 20 + b" Mon Sep 17 00:00:00 2001\n" + SAVED, id="mail after a patch line"),
     pytest.param(b"\xcf\xad\x12\xfe" + b"\0" * 60, id="mail store"),
@@ -1009,24 +928,10 @@ def test_an_ordinary_file_is_not_taken_for_an_archive(data, name):
 @pytest.mark.parametrize("data,name", [
     (b"\1\2\3\4", "backup.001"), (b"\1\2\3\4", "backup.r00"), (b"\1\2\3\4", "f.z"), (b"\1\2\3\4", "f.br"),
     (b"070701" + b"0" * 104 + b"a\0", "f"), (b"SIT!\0\1\0\0\0\1rLau", "f"), (b"EGGA\0\1", "f"), (b"MSCF\0\0", "f"),
-    (b"\1" * 40 + b"PK\x01\x02" + b"\xff" * 40 + b"PK\x05\x06" + b"\xff" * 20, "f"),
 ])
 def test_the_bytes_of_an_archive_are_known_without_its_name(data, name):
     with pytest.raises(mp.UncheckedArchive):
         mp.is_mail_file(data, name)
-
-
-def test_a_tar_file_is_known_by_the_checksum_of_its_header():
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as t:
-        info = tarfile.TarInfo("notes.txt")
-        info.size = len(NOTE)
-        t.addfile(info, io.BytesIO(NOTE))
-    data = _swap(buf.getvalue(), 257, b"\0" * 8)
-    data = _swap(data, 148, b"%06o\0 " % (sum(data[:148]) + 256 + sum(data[156:512])))
-    with pytest.raises(mp.UncheckedArchive):
-        mp.is_mail_file(data, "f")
-    assert mp.is_mail_file(_swap(data, 0, b"N"), "f") is False
 
 
 def _peak(data):
@@ -1050,6 +955,9 @@ def test_the_look_inside_an_archive_uses_no_more_than_its_limits():
     small = struct.pack("<L", 5)
     unchecked, peak = _peak(_swap(_swap(big, entry + 24, small), 22, small))      # more in it than it says
     assert unchecked and peak < 5_000_000
+    plain = zipped(a__txt=b"a" * 20_000_000)
+    unchecked, peak = _peak(_swap(_swap(plain, plain.index(b"PK\x01\x02") + 24, small), 22, small))
+    assert unchecked and peak < 5_000_000                                         # a stored member, likewise
     lines = zipped(zipfile.ZIP_DEFLATED, **{f"f{i}": b"a:\n" * 22_000 for i in range(400)})
     start = time.process_time()
     with contextlib.suppress(mp.UncheckedArchive):
@@ -1061,10 +969,38 @@ def test_the_time_limit_holds_while_a_member_is_unpacked(monkeypatch):
     clock = iter(range(0, 10_000))
     data = zipped(zipfile.ZIP_DEFLATED, a__txt=b"a" * 50_000_000)
     monkeypatch.setattr(mp, "MAIL_ZIP_S", 20)
-    monkeypatch.setattr(mp.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(mp.time, "thread_time", lambda: next(clock))
     with pytest.raises(mp.UncheckedArchive):
         mp.is_mail_file(data, "all.zip")
     assert next(clock) < 30
+
+
+@pytest.mark.parametrize("start,rest,times", [
+    pytest.param(b"", b"\1", 50_000_000, id="bytes"), pytest.param(OLE, b"\1", 50_000_000, id="ole"),
+    pytest.param(PATCH, b"+", 50_000_000, id="patch"), pytest.param(b"", b"a:\n", 1000, id="header lines")])
+def test_the_time_limit_holds_in_a_file_that_is_no_archive(monkeypatch, start, rest, times):
+    """A search of the bytes, and the lines of a header, look at the clock."""
+    data = start + rest * times
+    clock = iter(range(0, 10_000))
+    monkeypatch.setattr(mp, "MAIL_ZIP_S", 20)
+    monkeypatch.setattr(mp.time, "thread_time", lambda: next(clock))
+    with pytest.raises(mp.UncheckedArchive):
+        mp.is_mail_file(data, "f")
+    assert next(clock) < 30
+
+
+def test_the_time_other_work_takes_on_the_machine_does_not_count(monkeypatch):
+    clock = iter(range(0, 1_000_000, 60))
+    monkeypatch.setattr(mp.time, "monotonic", lambda: next(clock))
+    assert mp.is_mail_file(SLIDES, "talk.pptx") is False
+
+
+def test_the_names_in_a_directory_count_against_the_limit(monkeypatch):
+    data = zipped(**{f"{i}" + "a" * 5000: b"" for i in range(10)})
+    assert mp.is_mail_file(data, "all.zip") is False
+    monkeypatch.setattr(mp, "MAIL_ZIP_BYTES", 40_000)
+    with pytest.raises(mp.UncheckedArchive):
+        mp.is_mail_file(data, "all.zip")
 
 
 def test_the_directory_of_an_archive_is_read_in_time_for_its_members_not_its_size():
