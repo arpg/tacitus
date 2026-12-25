@@ -725,6 +725,10 @@ def test_an_environment_that_is_broken_or_unreadable_is_not_called_absent(system
         assert why in r["detail"] and str(venv) in r["detail"]
         assert "it has no Python environment of its own" not in r["detail"]
         assert '"Python packages in three places": step 2' in r["fix"] and "sudo" not in r["fix"]
+    venv.parent.mkdir(parents=True, exist_ok=True)
+    venv.symlink_to(home / "gone")
+    row_says("it is a link to a folder that is not there")
+    venv.unlink()
     (venv / "bin").mkdir(parents=True)
     (venv / "bin" / "python3").symlink_to(sys.executable)
     row_says("no site-packages folder")
@@ -734,12 +738,14 @@ def test_an_environment_that_is_broken_or_unreadable_is_not_called_absent(system
     row_says("links to a Python that is not there")
     (venv / "bin" / "python3").unlink()
     (venv / "bin" / "python3").symlink_to(sys.executable)
-    venv.chmod(0)
-    try:
-        if not os.access(venv, os.R_OK):    # root reads it all the same
-            row_says("your account cannot read that folder")
-    finally:
-        venv.chmod(0o755)
+    for shut, why in ((venv / "bin", "cannot reach its bin/python3"),
+                      (venv, "your account cannot read that folder")):
+        shut.chmod(0)
+        try:
+            if not os.access(shut, os.R_OK):    # root reads it all the same
+                row_says(why)
+        finally:
+            shut.chmod(0o755)
     assert calls == []
 
 

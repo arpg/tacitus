@@ -2983,9 +2983,19 @@ def _check_resident_system_python(home: Path, req: Path) -> None:
 def _broken_environment(venv: Path) -> str:
     """Why the environment at `venv` counts as none for the lanes
     (claude_cli.resident_venv_missing), from its folders alone, or ""."""
+    try:
+        os.stat(venv)
+    except FileNotFoundError:
+        return "it is a link to a folder that is not there"
+    except OSError:
+        return "your account cannot read that folder"
     if not os.access(venv, os.R_OK | os.X_OK):
         return "your account cannot read that folder"
-    if not os.path.exists(venv / "bin" / "python3"):
+    try:
+        os.stat(venv / "bin" / "python3")
+    except PermissionError:
+        return "your account cannot reach its bin/python3"
+    except OSError:
         return "its bin/python3 is gone, or links to a Python that is not there"
     if not any(venv.glob("lib/python*/site-packages")):
         return "it has no site-packages folder that can be read"
