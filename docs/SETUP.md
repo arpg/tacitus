@@ -308,7 +308,12 @@ lets the EA read your mail and calendar without an app registration. It
 does not bypass sign-in or multi-factor authentication. It gives the EA
 access that your IT group did not register an app for. Use it only where
 your organization's rules allow it. Keep the IT request open as the lasting
-path. As the owner, from the checkout:
+path.
+
+Do these steps after the root step (`sudo bash deploy/apply-host.sh`), in a
+login made after it. Before the root step the EA uses no plugin's sign-in,
+so step 3 can work and the EA still reports no sign-in. As the owner, from
+the checkout:
 
 1. Install Playwright and Chromium in the Python that runs `ea-plugin.py`. When
    `python3 -c "import playwright"` fails, follow step 3 of "Python packages in three places" (your

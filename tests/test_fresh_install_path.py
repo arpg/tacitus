@@ -595,6 +595,75 @@ def test_a_stopped_option_c_plugin_is_connected_again_with_enable(tmp_path):
         assert row["name"] == "outlook-web-auth" and row["enabled"] is enabled, step
 
 
+OPTION_C_TOKENS = """
+import os, pwd, sys
+from types import SimpleNamespace
+sys.path.insert(0, os.path.join(sys.argv[1], "preprocessor"))
+real = pwd.getpwuid
+def getpwuid(uid):
+    e = list(real(uid))
+    if uid == os.geteuid():
+        e[5] = os.environ["HOME"]
+    return pwd.struct_passwd(e)
+pwd.getpwuid = getpwuid
+import plugin_registry
+source = {"kind": "graph", "name": "made-up", "module": "m", "function": "token"}
+plugin = SimpleNamespace(name="made-up", manifest={
+    "capabilities": {"owner_hooks": {"auth_sources": [source]}}})
+plugin_registry.managed_plugins = lambda lock=None: [plugin]
+plugin_registry._load_module = lambda lp, module: SimpleNamespace(token=lambda: "made-up-token")
+print(list(plugin_registry.owner_auth_tokens()))
+"""
+
+
+def test_option_c_connects_only_after_the_root_step(tmp_path):
+    """No plugin's sign-in is used before the root step, so section 3 records
+    the choice, section 8 has the steps and the check between "Log in again"
+    and the first briefing, and section 0 finds the record. The record and
+    the sign-in are read here in the two states of a new install."""
+    sec3 = " ".join(_skill_section("## 3. Your accounts", "## 4. Google Calendar and Drive").split())
+    choice = sec3[sec3.index("**IT will not register one**"):sec3.index("**Gmail holds the mail.**")]
+    [record] = _spans(choice, "mkdir -m 700 -p ~/.ea-private && touch ")
+    assert "its sign-in comes after the step that asks for their computer's password" in choice
+    assert "list-mail" not in choice, "no check that cannot pass yet"
+    sec8 = " ".join(_skill_section("## 8. Acceptance", "## 9. First week").split())
+    steps = sec8.index("**Option C.**")
+    assert sec8.index("**Log in again**") < steps < sec8.index("Then run `python3 scripts/ea-doctor.py") \
+        < sec8.index("morning-briefing --now")
+    assert "that mailbox was not left out" in sec8[steps:], "a regulated mailbox waits for section 7b"
+    assert steps < sec8.index("the `list-mail` line of section 0 prints `connected`")
+    [found] = _spans(_skill_section("## 0. Resume", "## 1. Mode"), "test -f ~/.ea-private/")
+    [forget] = _spans(_skill_section("## 7b. Advanced", "## 8. Acceptance"), "rm -f ~/.ea-private/")
+    doc = " ".join(_segment((REPO / "docs/SETUP.md").read_text(), "### Option C", "### Option D").split())
+    assert doc.index("Do these steps after the root step (`sudo bash deploy/apply-host.sh`)") \
+        < doc.index("1. Install Playwright")
+
+    home, assistant = tmp_path / "person", tmp_path / "assistant"
+    (home / ".ea" / "config").mkdir(parents=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("EA_", "PYTEST"))}
+
+    def run(*argv: str) -> str:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=60, cwd=home,
+                           env={**env, "HOME": str(home)})
+        assert r.stderr == ""
+        return r.stdout.strip()
+
+    def tokens() -> str:
+        return run(sys.executable, "-c", OPTION_C_TOKENS, str(REPO))
+
+    assert run("bash", "-c", found) == ""
+    run("bash", "-c", record)
+    assert (home / ".ea-private").stat().st_mode & 0o777 == 0o700
+    assert tokens() == "[]", "before the root step"
+    assistant.mkdir()
+    (home / ".ea").rename(assistant / ".ea")
+    (home / ".ea").symlink_to(assistant / ".ea")
+    assert run("bash", "-c", found) == "option c", "a resumed setup finds the choice"
+    assert tokens() == "['made-up-token']", "after the root step"
+    run("bash", "-c", forget)
+    assert run("bash", "-c", found) == ""
+
+
 def test_the_sign_in_files_the_doc_names_are_the_ones_the_clients_write():
     """The Google file names of docs/remote-llm.md are the ones each client
     gives an account."""
