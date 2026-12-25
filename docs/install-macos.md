@@ -177,7 +177,8 @@ The steps that need an account were checked as far as the point where you act.
 
    It tests Codex's sandbox on this Mac, shows a link and a code to sign
    ea-bot in, makes one short test call, and gives the work to Codex when
-   Codex is your pick. Your own `codex login` comes before it. When the
+   Codex is your pick. Your own `codex login` (without a screen,
+   `codex login --device-auth`) comes before it. When the
    sandbox test does not pass, the step stops and says what to do
    ([codex-harness.md](codex-harness.md), "On a Mac").
 

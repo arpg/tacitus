@@ -241,12 +241,18 @@ def test_setup_asks_claude_or_codex_only_when_install_sh_did_not():
     assert "command -v codex" in words and "ask nothing and say that Claude does the work" in words
     assert "Ask nothing else about models" in words and "bash deploy/models.sh add codex" in words
     assert "signs in to it twice" in words and "Say so before the first" in words
-    assert "set-hosted claude" in words and "deploy/enable-codex.sh" in words
+    assert "deploy/enable-codex.sh" in words and "codex login --device-auth" in words
+    # No model is set up before the root step, so the routing table refuses a
+    # pick here. The answer goes in both records, which a second run reads.
+    assert "set-hosted" not in words and "for Claude write `claude` to the `models` file" in words
     for _name, line in offered:
         assert not JARGON.search(line) and len(line.split()) <= 25 and chr(0x2014) not in line
     assert SKILL.index("## 5. Service account") < SKILL.index("## 5b. Claude or Codex") < SKILL.index("## 6. Chat")
     # a second run skips the question once it is answered or moot
-    assert "section 5b is done" in _section("0. Resume")
+    done = next(p for p in _section("0. Resume").split("\n- ") if "section 5b is done" in p)
+    assert "`~/.local/share/ea-system/models` has a word in it" in done and "command -v codex" in done
+    # The mode section says what the reviewer mode lacks with Codex alone.
+    assert "they cannot ask it anything there" in " ".join(_section("1. Mode").split())
     assert (REPO / "deploy" / "enable-codex.sh").is_file() and (REPO / "deploy" / "models.sh").is_file()
 
 

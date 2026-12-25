@@ -421,14 +421,19 @@ def test_codex_alone_has_no_step_that_asks_for_claude(mode, plat):
         ids = [s["id"] for s in steps]
         assert ids.index("codex-own") < ids.index("root") < ids.index("codex")
         for s in steps:
-            assert "claude" not in _words(s).lower().replace("claude code, or uses the codex you have", "") \
-                .replace("claude or codex", ""), s["id"]
+            assert "claude" not in _words(s).lower().replace("claude or codex", ""), s["id"]
             assert "Claude" not in s["where"], s["id"]
     root = steps[ids.index("root")]
     assert not root["browser"] and root["password"]
     # Said before the first sign-in: there are two, and why.
     first = steps[ids.index("codex-own")]
     assert "You sign in to Codex twice" in first["why"] and first["commands"] == ["codex login"]
+    # A computer without a screen has its own command, on the page and in the list.
+    assert "type codex login --device-auth instead" in first["text"]
+    assert "Type:  codex login --device-auth  (in its place" in O.render_list(steps, mode, plat)
+    # A mode without a chat is promised none.
+    second = steps[ids.index("codex")]
+    assert ("in the chat" in _words(second)) == (mode != "reviewer")
 
 
 def test_each_of_the_three_cases_has_its_own_steps():
@@ -452,8 +457,11 @@ def test_the_recorded_models_drive_the_page_and_the_printed_list(tmp_path):
     rec.write_text("codex\n")
     page = O.page_steps(ctx, "linux")
     assert page[0]["id"] == "codex-alone" and not page[0]["owner"]
-    for line in O.CODEX_ALONE:
-        assert line in page[0]["text"]
+    # One item to a line, on the page and in the terminal.
+    assert page[0]["items"] == list(O.CODEX_ALONE)
+    said = O.render_page(page)
+    assert said.count("\n    - ") == len(O.CODEX_ALONE)
+    assert "reviewer mode has no chat, so there you cannot ask it anything" in _norm(said)
     assert "bash scripts/install/ea-bot-token.sh" in page[0]["text"]
     r = subprocess.run([sys.executable, str(INSTALL_DIR / "owner_steps.py"), "list"],
                        capture_output=True, text=True, timeout=60)

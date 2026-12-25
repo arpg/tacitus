@@ -592,6 +592,16 @@ def _fresh_keep_rules():
 
 
 @pytest.fixture(autouse=True)
+def _setups_answers_are_the_tests_own(monkeypatch, tmp_path_factory):
+    """install.sh records which AI the person picked in two files under
+    their home, and every later step of a real install reads them. A test
+    that runs it, or writes the answer, gets files of its own."""
+    folder = tmp_path_factory.mktemp("setup-answers")
+    monkeypatch.setenv("EA_HARNESS_FILE", str(folder / "harness"))
+    monkeypatch.setenv("EA_MODELS_FILE", str(folder / "models"))
+
+
+@pytest.fixture(autouse=True)
 def _run_id_stays_with_its_test():
     """A lane's entry stamps its run id on its own process (remote_briefing
     .run sets EA_RUN_ID for the drafts it starts). In one pytest process the

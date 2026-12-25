@@ -172,7 +172,7 @@ def test_piped_run_finds_the_checkout_at_ea_src(copy_with_stubs, tmp_path):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update({"PATH": path, "EA_SRC": str(copy)})
+    env.update({"PATH": path, "EA_SRC": str(copy), "HOME": _home()})
     r = subprocess.run([BASH, "-s", "--", "--no-launch"], input=SCRIPT, cwd=str(elsewhere),
                        env=env, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -187,7 +187,7 @@ def test_piped_run_refuses_a_path_that_is_not_a_checkout(copy_with_stubs, tmp_pa
     taken.mkdir()
     (taken / "notes.txt").write_text("mine\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update({"PATH": path, "EA_SRC": str(taken)})
+    env.update({"PATH": path, "EA_SRC": str(taken), "HOME": _home()})
     r = subprocess.run([BASH, "-s", "--", "--no-launch"], input=SCRIPT, cwd=str(tmp_path),
                        env=env, capture_output=True, text=True, timeout=120)
     assert r.returncode == 1

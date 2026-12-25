@@ -558,7 +558,7 @@ codex_alone() {
 Plugins that run on a schedule and have Claude write their post do not run. Plugins you use in the chat, and those that need no AI, do.
 Connections you made in a Claude account do not come along. Gmail, Google Calendar and Google Drive work through a Google sign-in of their own.
 No second AI takes over. When Codex fails or your plan reaches its limit, the work stops until Codex is back.
-The assistant's own terminal session, and moving such a session into the chat, need Claude.
+Talking to the assistant in a terminal window, in place of the chat, needs Claude. The reviewer mode has no chat, so there you cannot ask it anything: pick the assistant mode if you want to.
 The Docker install works with Claude only. The normal install works with Codex.
 LIST
 }

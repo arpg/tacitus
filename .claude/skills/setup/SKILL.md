@@ -120,8 +120,8 @@ skip every question it answered. Each section writes a value this list checks:
   they never use Google: section 4 is done.
 - `id ea-bot` answers and `/home/ea-bot/ea-system/CLAUDE.local.md`
   exists: section 5 is done.
-- Once the `Hosted model` line of `python3 preprocessor/model_routing.py show` lacks `(not chosen yet)`, or with
-  neither a `codex` on the PATH nor in `~/.local/share/ea-system/models`: section 5b is done.
+- `~/.local/share/ea-system/models` has a word in it, or `command -v codex` prints no path, or the `Hosted model`
+  line of `python3 preprocessor/model_routing.py show` lacks `(not chosen yet)`: section 5b is done.
 - `python3 scripts/ea-doctor.py --profile <name>` prints no FAIL:
   only sections 8 and 9 remain.
 - `python3 preprocessor/onboarding.py ask --count 3` prints nothing
@@ -142,7 +142,7 @@ say which and go on. Offer these three word for word; recommend `assistant`:
 - `collaborator`: The assistant, plus a separate chat room for each big project.
 
 `reviewer` has no chat, buttons, holds or events: the user works in the Claude
-Code shell, sends drafts from Outlook and reads reports in
+Code shell (with `codex` alone in 5b's record there is none: say that they cannot ask it anything there), sends drafts from Outlook and reads reports in
 `~/.ea/state/reports/<agent>-latest.md` (a phone push when set up). A chat
 mode adds the chat (the web chat or Slack): the EA channel, the DM with the
 Send and Create buttons, scheduling and digests in the same app, the resident
@@ -325,16 +325,16 @@ recorded: `cat ~/.local/share/ea-system/models`.
 - `claude codex`: ask nothing. `~/.local/share/ea-system/harness` names the one that does the work.
 - Nothing: without the Codex CLI (`command -v codex` prints no path) ask nothing and say that Claude does the
   work. Else ask "Which AI should do the work?" with the two answers below; it is the plan they would rather use.
-  Write the answer, one word, to that `harness` file; for Codex also run `bash deploy/models.sh add codex`:
+  Write the answer, one word, to that `harness` file. Then for Claude write `claude` to the `models` file beside
+  it, for Codex run `bash deploy/models.sh add codex`:
 
 - `Claude`: Claude does the work, on your Claude plan.
 - `Codex`: Codex does the work, on your ChatGPT plan.
 
-Ask nothing else about models: no task by task choice, no preset, no model of their own (7b). When Claude does
-the work, run `python3 preprocessor/model_routing.py set-hosted claude --if-not-chosen`, which keeps a pick made
-before. With Codex, alone or beside Claude, the
-user signs in to it twice, with one ChatGPT account: in their own account (`codex login`; it sorts their mail)
-and in the EA's. Say so before the first. The second waits for the root step of section 8 on a first install; the
+Ask nothing else about models: no task by task choice, no preset, no model of their own (7b). The
+record is the whole of this section: the sign-ins of section 8 give the work to the one it names. With Codex,
+alone or beside Claude, the user signs in to it twice, with one ChatGPT account: in their own account
+(`codex login`, or `codex login --device-auth` on a computer without a screen; it sorts their mail) and in the EA's. Say so before the first. The second waits for the root step of section 8 on a first install; the
 user types it, for a link and a code: `! bash deploy/enable-codex.sh`. It gives ea-bot its own Codex, signs it
 in, tests it and, when Codex is the pick, gives it the work. On a stop it prints what to do; with Codex alone the
 EA does no work until it ends well. Check: `model_routing.py show` names the pick on its `Hosted model` line.

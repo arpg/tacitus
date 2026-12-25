@@ -114,7 +114,8 @@ def _host(tmp_path, chat=None):
     env = dict(os.environ, PATH=host_tools.stub_path(fake), SUDO_USER=user,
                EA_LIVE_DIR=str(live), EA_LAUNCHD_DIR=str(launchd), TERM="dumb",
                EA_BREW_PREFIXES=str(tmp_path / "no-brew"))
-    for name in ("EA_DIR", "EA_PRIVATE_DIR", "EA_BOT_HOME"):
+    # Every path is one of the made-up home's own.
+    for name in ("EA_DIR", "EA_PRIVATE_DIR", "EA_BOT_HOME", "EA_HARNESS_FILE", "EA_MODELS_FILE"):
         env.pop(name, None)
     return code / "deploy" / "apply-host.sh", env, log, state, owner
 

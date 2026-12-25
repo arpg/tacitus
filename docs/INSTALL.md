@@ -214,8 +214,9 @@ setup page also read; `python3 scripts/install/owner_steps.py list --mode
 The count leaves out the IT request, which comes before the install,
 and the questions you answer, since setup writes the files. Codex, alone
 or beside Claude, adds two steps, and both use your own ChatGPT account.
-Before step 6, `codex login` in a terminal signs in the Codex of your own
-account, which sorts your mail. After step 6, `bash deploy/enable-codex.sh`
+Before step 6, `codex login` in a terminal (`codex login --device-auth` on a
+computer without a screen) signs in the Codex of your own account, which sorts
+your mail. After step 6, `bash deploy/enable-codex.sh`
 (in Claude Code, with a `!` in front) signs ea-bot in to a Codex of its
 own with a code in your browser, and tests it. Naming Google
 Drive accounts adds one: the Drive sign-in, which you start in the chat

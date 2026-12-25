@@ -57,7 +57,9 @@ CODEX_ALONE = (
     "Google Drive work through a Google sign-in of their own.",
     "No second AI takes over. When Codex fails or your plan reaches its limit, the work stops "
     "until Codex is back.",
-    "The assistant's own terminal session, and moving such a session into the chat, need Claude.",
+    "Talking to the assistant in a terminal window, in place of the chat, needs Claude. The "
+    "reviewer mode has no chat, so there you cannot ask it anything: pick the assistant mode if "
+    "you want to.",
     "The Docker install works with Claude only. The normal install works with Codex.",
 )
 MAIL_SOURCES = ("outlook", "gmail")
@@ -149,6 +151,7 @@ GMAIL_WHY = ("{assistant} reads your mail and your calendar only after you sign 
 def _step(id_: str, title: str, why: str, text, commands=(), *, owner: bool = False,
           page: bool = True, where: str = "", check=(), when: dict | None = None,
           variants: dict | None = None, codex_alone: dict | None = None, chat_text: str = "",
+          no_chat: dict | None = None, no_screen: str = "",
           **flags) -> dict:
     unknown = set(flags) - set(FLAGS)
     if unknown:
@@ -156,7 +159,9 @@ def _step(id_: str, title: str, why: str, text, commands=(), *, owner: bool = Fa
     return {"id": id_, "title": title, "why": why, "text": text, "where": where,
             "commands": commands if isinstance(commands, dict) else list(commands),
             "check": list(check), "owner": owner, "page": page, "when": when or {},
-            "variants": variants or {}, "codex_alone": codex_alone or {}, "chat_text": chat_text, **{f: bool(flags.get(f)) for f in FLAGS}}
+            "variants": variants or {}, "codex_alone": codex_alone or {}, "chat_text": chat_text,
+            "no_chat": no_chat or {}, "no_screen": no_screen,
+            **{f: bool(flags.get(f)) for f in FLAGS}}
 
 
 # Every step, in install order. `when` names the install it belongs to:
@@ -165,14 +170,19 @@ def _step(id_: str, title: str, why: str, text, commands=(), *, owner: bool = Fa
 # drive (Drive accounts named), drafting, mail (outlook, gmail: where the
 # mail is read), outlook (an Outlook account is in use: the mail, or the
 # calendar beside Gmail's mail). `codex_alone` holds the words that differ
-# when the assistant works with Codex alone.
+# when the assistant works with Codex alone, `no_chat` those that differ in
+# a mode without a chat, and `no_screen` the command to type in place of the
+# step's own on a computer without a screen.
 STEPS: list[dict] = [
     _step("installer", "Start the installer",
           "It installs Claude Code, or uses the Codex you have, and the Python packages, "
           "then opens setup.",
           "Installs Claude Code, or uses the Codex you have, and the Python packages, then "
           "opens setup. It asks which AI does the work only when both are here or neither is.",
-          ["./install.sh"], owner=True, page=False, where="a terminal on this machine"),
+          ["./install.sh"], owner=True, page=False, where="a terminal on this machine",
+          codex_alone={
+              "why": "It uses the Codex you have, installs the Python packages, then opens setup.",
+              "text": "Uses the Codex you have, installs the Python packages, then opens setup."}),
     _step("checkout", "Go to the checkout",
           "Every command below names its scripts from the checkout.",
           "Run each command below from the checkout, in a terminal on this machine.",
@@ -268,6 +278,7 @@ STEPS: list[dict] = [
           "your mail stays with your account.",
           "Opens your browser. Skip it when the second line already says that you are logged in.",
           ["codex login"], check=["codex login status"], owner=True, where=SECOND,
+          no_screen="codex login --device-auth",
           when={"codex": True}, browser=True),
     # Every step that needs your password is this one command, which runs
     # only what its checks find missing (deploy/apply-host.sh; on macOS its
@@ -306,6 +317,10 @@ STEPS: list[dict] = [
           ["bash deploy/enable-codex.sh"],
           check=["python3 preprocessor/model_routing.py show"],
           owner=True, where=HERE_PROMPT, when={"codex": True},
+          no_chat={
+              "why": "This is the second Codex sign-in, with the same ChatGPT account. {assistant} has "
+                     "an account of its own on this computer (ea-bot), so that it cannot open your "
+                     "files. The Codex there does the scheduled work."},
           browser=True, codex_alone={
               "text": "Copies your Codex to ea-bot, shows a link and a code to sign ea-bot in with "
                       "your browser, makes one short test call and gives the work to Codex. "
@@ -385,11 +400,15 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
     for step in STEPS:
         if any(facts.get(k) != v for k, v in step["when"].items()):
             continue
-        s = {**step, **step["variants"].get(outlook, {}), **(step["codex_alone"] if alone else {})}
+        s = {**step, **step["variants"].get(outlook, {}), **(step["codex_alone"] if alone else {}),
+             **({} if facts["chat"] else step["no_chat"])}
         commands = s["commands"].get(plat, []) if isinstance(s["commands"], dict) else s["commands"]
         text = s["text"].get(plat, "") if isinstance(s["text"], dict) else s["text"]
         if facts["chat"] and s["chat_text"]:
             text = s["chat_text"]
+        if s["no_screen"]:
+            text += (f" On a computer without a screen, type {s['no_screen']} instead: it shows a link "
+                     "and a code for the browser of your phone or another computer.")
         lines = []
         for cmd in commands:
             names = accounts if "{account}" in cmd else accounts[:1]
@@ -399,6 +418,7 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
                     "why": s["why"].format(**fill),
                     "text": text.format(**fill), "where": where, "commands": lines,
                     "check": [c.format(**fill) for c in s["check"]], "owner": s["owner"],
+                    "no_screen": s["no_screen"],
                     "page": s["page"], **{f: s[f] for f in FLAGS}})
     return out
 
@@ -430,7 +450,8 @@ def page_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None,
     """The steps the setup page lists after its questions, for the mode,
     chat platform, drafting choice and Drive accounts in ctx, the Outlook
     method in env and the program install.sh recorded (ctx "harness" when
-    given). Each step's commands are followed by its check."""
+    given). Each step's commands are followed by its check; a step's `items`
+    are a list, shown one to a line before its text."""
     env = env or {}
     profile = ctx.get("profile") or "assistant"
     files = ctx.get("files") or {}
@@ -455,8 +476,8 @@ def page_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None,
     if models == ("codex",):
         out.insert(0, {"id": "codex-alone", "title": "What you do not get with Codex alone",
                        "why": "You picked Codex alone. Read this before the first step below.",
-                       "text": " ".join(CODEX_ALONE) + " To add Claude later, run: "
-                               "bash scripts/install/ea-bot-token.sh",
+                       "items": list(CODEX_ALONE),
+                       "text": "To add Claude later, run: bash scripts/install/ea-bot-token.sh",
                        "commands": [], "owner": False, **{f: False for f in FLAGS}})
     accounts = Q.accounts_source()
     if platform == "darwin" and accounts.MAC_ASKED:
@@ -518,6 +539,8 @@ def render_list(steps: list[dict], mode: str, platform: str) -> str:
         out.append(f"    Where: {s['where']}")
         for cmd in s["commands"]:
             out.append(f"    Type:  {cmd}")
+        if s["no_screen"]:
+            out.append(f"    Type:  {s['no_screen']}  (in its place, on a computer without a screen)")
         for cmd in s["check"]:
             out.append(f"    Check: {cmd}")
         out.append(f"    Why:   {s['why']}")
@@ -537,6 +560,9 @@ def render_page(steps: list[dict]) -> str:
         out.append(f"{i:2d}. {s['title']}")
         out.append(textwrap.fill(f"Why:   {s['why']}", width=72, initial_indent="    ",
                                  subsequent_indent="           "))
+        for item in s.get("items", ()):
+            out.append(textwrap.fill(f"- {item}", width=72, initial_indent="    ",
+                                     subsequent_indent="      "))
         if s["text"]:
             out.append(textwrap.fill(s["text"], width=72, initial_indent="    ",
                                      subsequent_indent="    "))

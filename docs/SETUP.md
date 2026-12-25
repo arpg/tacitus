@@ -100,7 +100,7 @@ a mode turns on.
 
 | mode | what you get |
 |---|---|
-| `reviewer` | No chat. Outlook triage, the ledger, drafts in your voice left in your mailbox, meeting times proposed as text in the report (no holds and no events: the bot that places a staged hold is part of the chat platform), reports as files in `~/.ea/state/reports/<agent>-latest.md` on the schedule you pick, sent by phone push when one is configured. You work with the EA in the Claude Code shell (`scripts/ea-bot-shell.sh`), which needs Claude, and you send every draft from Outlook yourself. |
+| `reviewer` | No chat. Outlook triage, the ledger, drafts in your voice left in your mailbox, meeting times proposed as text in the report (no holds and no events: the bot that places a staged hold is part of the chat platform), reports as files in `~/.ea/state/reports/<agent>-latest.md` on the schedule you pick, sent by phone push when one is configured. You work with the EA in the Claude Code shell (`scripts/ea-bot-shell.sh`), which needs Claude, and you send every draft from Outlook yourself. With Codex alone it reads, drafts and reports, and you cannot ask it anything. |
 | `assistant` (default) | One chat (the web chat the bot serves, recommended and self-hosted; or Slack): the EA channel, the direct message with the Send and Create buttons, scheduling and digests in the same app, the resident session, plugins. No project rooms: a request for one gets an answer that rooms come with `collaborator`. |
 | `collaborator` | `assistant` plus project rooms (`#ea-<project>`, one specialist session each), session rooms (`#tmp-<id8>`), the room picker, and a room opened by itself for each project the EA registers. |
 
@@ -1147,8 +1147,9 @@ keeps it.
   and Google Drive work through a Google sign-in of their own.
 - No second AI takes over. When Codex fails or your plan reaches its limit, the work
   stops until Codex is back.
-- The assistant's own terminal session, and moving such a session into the chat, need
-  Claude.
+- Talking to the assistant in a terminal window, in place of the chat, needs Claude. The
+  reviewer mode has no chat, so there you cannot ask it anything: pick the assistant
+  mode if you want to.
 - The Docker install works with Claude only. The normal install works with Codex.
 
 `install.sh` shows this list before it installs anything.
@@ -1157,8 +1158,10 @@ keeps it.
 
 You sign in to Codex twice, both times with your own ChatGPT account.
 
-1. **In your own account on this computer:** `codex login`. This Codex sorts your
-   mail, so the text of the mail that it sorts stays with your account.
+1. **In your own account on this computer:** `codex login`. On a computer without a
+   screen, use `codex login --device-auth`: it shows a link and a code for the browser of
+   your phone or another computer. This Codex sorts your mail, so the text of the mail
+   that it sorts stays with your account.
 2. **For ea-bot:** `bash deploy/enable-codex.sh`, in a terminal in the checkout, after
    the root step has made ea-bot's account (in Claude Code, with a `!` in front). This
    Codex answers you in the chat and does the scheduled work. It is separate, so it
@@ -1174,11 +1177,14 @@ does not, the step installs nothing and stops before the sign-in
 ### Add the other one later
 
 One command adds the second AI. Then the choice between the two appears in Settings,
-and the AI that does the work stays the same until you change it.
+and the AI that does the work stays the same until you change it. The one exception is a
+pick you already made: when you picked both and gave the work to one that is not signed
+in yet, that one takes the work once it is.
 
 - **To add Claude:** `bash scripts/install/ea-bot-token.sh`. It installs Claude Code for
   ea-bot, shows a link for the sign-in and tests it.
-- **To add Codex:** install Codex, run `codex login`, then
+- **To add Codex:** install Codex, run `codex login` (without a screen,
+  `codex login --device-auth`), then
   `bash deploy/enable-codex.sh`.
 
 ### Change which one does the work

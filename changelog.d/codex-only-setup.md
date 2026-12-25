@@ -11,7 +11,12 @@
 - **One command adds the other AI later.** `bash
   scripts/install/ea-bot-token.sh` adds Claude, and `bash
   deploy/enable-codex.sh` adds Codex. The choice then appears in Settings,
-  and the AI that does the work stays the same until you change it.
+  and the AI that does the work stays the same until you change it. When
+  you picked both, the one you gave the work to takes it once it is signed
+  in.
+- **Each command setup shows works where you are.** After a start from the
+  web it is the web command, `npm` gets `sudo` only when the computer needs
+  it, and the Codex sign-in has its form for a computer without a screen.
 - **A Claude that nobody ever signed in to does not count as set up.** When
   you pick Codex alone, setup records that, so the health check and
   Settings name only what works. A Claude that has a sign-in stays as it is.

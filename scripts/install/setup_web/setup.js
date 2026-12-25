@@ -365,7 +365,7 @@
     $('steps').replaceChildren(...S.finish.map((s) => el('li', {},
       el('h3', { text: s.title }),
       s.why ? el('p', { class: 'why' }, el('strong', { text: 'Why: ' }), el('span', { text: s.why })) : null,
-      el('p', { text: s.text }),
+      s.items ? el('ul', {}, ...s.items.map((t) => el('li', { text: t }))) : null, el('p', { text: s.text }),
       ...s.commands.map((c) => el('pre', { class: 'cmd' }, el('code', { text: c }))))));
     await doctor();
   }

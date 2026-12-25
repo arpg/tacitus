@@ -236,9 +236,10 @@ CLAUDE_MISS = "ea-bot: Claude login,"
 # What asks a person for Claude. With Codex alone no step may print it.
 ASKS_FOR_CLAUDE = re.compile(
     r"claude setup-token|claude auth login|claude\.ai/install\.sh|ea-bot-token\.sh|\bbot-login\b"
-    r"|Claude (?:login|sign-in)|(?:sign|log)(?:s|ed)?(?:[ -]\w+){0,2} in to Claude", re.I)
-# The offer install.sh ends its list with. It asks for nothing.
-OFFERS_CLAUDE = re.compile(r"^\W*To add Claude later, run one command: .*$", re.M)
+    r"|Claude (?:login|sign-in)|(?:sign|log)(?:s|ed)?(?:[ -][\w'-]+){0,2} in to Claude"
+    r"|Claude(?: Code)? in \(/login|env HOME=\S+ claude\b|\binstall(?:s|ing)? Claude Code", re.I)
+# The offer install.sh and the setup page end their list with. It asks for nothing.
+OFFERS_CLAUDE = re.compile(r"^\W*To add Claude later, run(?: one command)?: .*$", re.M)
 # The root steps only a person can finish (deploy/apply-host*.sh unit names).
 PERSON_UNITS = {"bot-login": "ea-bot's Claude login: open the link the root step prints, approve with "
                              "a Claude account, paste the code back, then paste the token "
@@ -365,6 +366,8 @@ STEPS = [
          chat_only=True),
     Step("first-run-briefing", "One briefing by hand: completes, or stops at the first account it needs", 600,
          person=OUTLOOK_SIGN_IN, needs=("root",)),
+    Step("owner-steps", "The list of the person's own steps names both Codex sign-ins", 60, needs=("install",),
+         codex_only=True),
     Step("codex-alone", "Codex is the one model set up, and no Claude was installed", 60, needs=("codex",),
          codex_only=True),
     Step("wall", "python3 tests/run_wall.py with the install's Python", 5400, needs=("install",), optional=True),
@@ -779,6 +782,14 @@ def step_codex(run, step):
                                "bash deploy/enable-codex.sh </dev/null")(run, step)
 
 
+def step_owner_steps(run, step):
+    res, note, r, cmd = _simple(lambda run: f"{ENV} && python3 scripts/install/owner_steps.py list "
+                                            f"--mode {run.opts.mode}")(run, step)
+    if res == "pass" and not all(line in r.out for line in ("codex login", "bash deploy/enable-codex.sh")):
+        return "fail", "the list does not name both Codex sign-ins", r, cmd
+    return res, note, r, cmd
+
+
 def step_codex_alone(run, step):
     cmd = (f"{ENV} && python3 preprocessor/model_routing.py set-up --json && "
            "python3 preprocessor/model_routing.py show | grep 'Hosted model' && "
@@ -1000,6 +1011,7 @@ def step_wall(run, step):
 RUNNERS = {
     "facts": step_facts, "safety": step_safety, "prereqs": step_prereqs, "fetch": step_fetch,
     "codex-program": step_codex_program, "codex": step_codex, "codex-alone": step_codex_alone,
+    "owner-steps": step_owner_steps,
     "install-check": step_install_check, "install": step_install, "setup-mode": step_setup_mode,
     "setup-questions": step_setup_questions, "doctor-setup": _doctor(EXPECTED_MISSING_BEFORE_ROOT),
     "root-plan": step_root_plan, "root": _root(False), "root-again": _root(True),

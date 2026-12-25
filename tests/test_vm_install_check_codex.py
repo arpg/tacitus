@@ -22,6 +22,7 @@ _fixed_local_names = base._fixed_local_names    # an autouse fixture holds in it
 FAKE = ROOT / "tests" / "install" / "fake-codex.sh"
 GOOD = [("install.sh --no-launch", lambda: vic.Result(0, "[install] Using Codex.\nReady.\nrecorded: codex\n")),
         ("root-step.exp", lambda: vic.Result(1, "    steps to run = web-serve\nfailed: web-serve\n")),
+        ("owner_steps.py list", lambda: vic.Result(0, "Type:  codex login\nType:  bash deploy/enable-codex.sh\n")),
         ("model_routing.py set-up", lambda: vic.Result(
             0, '{"set_up": ["codex"], "recorded": {}}\n*Hosted model:* Codex for every task not set apart.\n'))]
 
@@ -34,7 +35,7 @@ def _codex(tmp_path, overrides=(), args=()):
 def test_codex_alone_runs_its_own_steps_and_passes(tmp_path):
     rc, rows, rep, runner = _codex(tmp_path)
     assert rc == 0, rep["verdict"]
-    for sid in ("codex-program", "install", "codex", "codex-alone"):
+    for sid in ("codex-program", "install", "codex", "owner-steps", "codex-alone"):
         assert rows[sid]["result"] == "pass", rows[sid]
     assert runner.sent["~/vmcheck/codex/bin/codex"] == FAKE.read_bytes()
     said = next(c for c in runner.calls if "enable-codex.sh" in c)
@@ -47,7 +48,7 @@ def test_codex_alone_runs_its_own_steps_and_passes(tmp_path):
 def test_a_run_for_claude_leaves_the_codex_steps_out(tmp_path):
     _, rep, runner = base._run(tmp_path)
     for row in rep["steps"]:
-        if row["id"] in ("codex-program", "codex", "codex-alone"):
+        if row["id"] in ("codex-program", "codex", "owner-steps", "codex-alone"):
             assert (row["result"], row["note"]) == ("skip", "only with --models codex")
     assert not any("codex" in c for c in runner.calls)
     assert all("ea-bot: Claude login" in c for c in runner.calls if "ea-doctor.py" in c)
@@ -64,6 +65,36 @@ def test_a_step_that_asks_for_claude_fails(tmp_path, step, pattern, line):
     rc, rows, _, _ = _codex(tmp_path, overrides=[(pattern, lambda: vic.Result(0, out))])
     assert rc == 1 and rows[step]["result"] == "fail"
     assert rows[step]["note"].startswith("with Codex alone, it asks for Claude: ")
+
+
+def test_what_the_service_account_script_prints_for_claude_is_found():
+    """The lines that script has for an install with Claude, as they stand."""
+    text = (ROOT / "scripts" / "install" / "setup-ea-user.sh").read_text()
+    said = [ln.split('"', 1)[1].rsplit('"', 1)[0] for ln in text.splitlines()
+            if ln.strip().startswith("echo ") and "claude" in ln.split("echo ", 1)[1].lower()]
+    asks = [ln for ln in said if vic.ASKS_FOR_CLAUDE.search(ln)]
+    for part in ("Claude Code in (/login", "env HOME=$EA_BOT_HOME claude", "Installing Claude Code for ea-bot"):
+        assert any(part in ln for ln in asks), part
+    assert not [ln for ln in asks if "gets no Claude Code" in ln]
+
+
+def test_the_persons_steps_with_codex_alone_hold_no_request_for_claude():
+    sys.path.insert(0, str(ROOT / "scripts" / "install"))
+    import owner_steps as O
+    for mode in O.MODES:
+        for plat in O.PLATFORMS:
+            said = O.render_list(O.owner_steps(mode, plat, models=("codex",)), mode, plat)
+            for s in O.page_steps({"profile": mode, "chat": "web", "harness": "codex", "models": ("codex",)}, plat):
+                said += "\n".join(["", s["title"], s["why"], *s.get("items", ()), s["text"], *s["commands"]])
+            assert "What you do not get with Codex alone" in said
+            hit = vic.ASKS_FOR_CLAUDE.search(vic.OFFERS_CLAUDE.sub("", said))
+            assert not hit, (mode, plat, hit[0])
+
+
+def test_a_list_without_the_codex_sign_ins_fails(tmp_path):
+    bad = [("owner_steps.py list", lambda: vic.Result(0, "Type:  sudo bash deploy/apply-host.sh\n"))]
+    rc, rows, _, _ = _codex(tmp_path, overrides=bad)
+    assert rc == 1 and "both Codex sign-ins" in rows["owner-steps"]["note"]
 
 
 def test_the_list_of_what_codex_alone_lacks_is_no_request_for_claude():

@@ -78,6 +78,7 @@ failed.
 | `first-run-services` | The mediator, and in a chat mode the bot, are running | |
 | `first-run-webchat` | The web chat answers on `127.0.0.1:8470/chat/` (chat modes) | |
 | `first-run-briefing` | `./run-agent.sh morning-briefing --now` completes, or stops at the first account it needs | the Outlook sign-in |
+| `owner-steps` | `--models codex` only: `scripts/install/owner_steps.py list` names both Codex sign-ins, and nothing of Claude | |
 | `codex-alone` | `--models codex` only: Codex is the one model on record and does the work, and neither account has a Claude program | |
 | `wall` | `python3 tests/run_wall.py` with the install's Python, as CI runs it: its test tools installed, `HOME` and `EA_DIR` pointed at empty folders (`--wall` only) | |
 
@@ -88,7 +89,8 @@ first report's wall had one failure, a check of the installed Claude Code's
 wording that only a machine with Claude Code runs (#785).
 
 With `--models codex` the output of every step but `wall` is also searched
-for a request for Claude: a sign-in, a login command or its install line.
+for a request for Claude: a sign-in, a login command, a start of the program
+or its install.
 One hit fails the step, with the line in the report. The made-up Codex says
 it is signed in once `codex login` has run, answers OK to setup's test
 question and, on a Mac, runs a command under the system's own sandbox so
