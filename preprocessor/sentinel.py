@@ -961,7 +961,7 @@ def _claude_login() -> tuple[bool, str]:
         return (True, "ea-bot Claude login present (claude auth status)")
     if logged_in is False:
         return (False, "ea-bot's Claude login is GONE (claude auth status: not "
-                       "logged in) — every run on Claude answers "
+                       "logged in): every run on Claude answers "
                        "'Not logged in'; fix: " + LOGIN_FIX)
     present = _ea_bot_refresh_token_present()
     if present is None:
