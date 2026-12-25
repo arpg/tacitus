@@ -918,6 +918,92 @@ def test_every_host_command_a_step_check_runs_has_a_stub(tmp_path):
     assert used and used <= stubbed, sorted(used - stubbed)
 
 
+# ── the Graph gate's script, which installs from a git commit ────────────
+
+GATE_LINES = [("", "bash deploy/enable-graph-gate.sh"),
+              (" --update", "bash /opt/ea-system/deploy/enable-graph-gate.sh --update")]
+
+
+def _gate_host(tmp_path, fix, commit):
+    """The fake host with its install steps done, a gate script that logs,
+    and an audit whose one finding names that script. `commit` puts the
+    code tree's gate code in a git commit; without it the tree has no git
+    data, as /opt/ea-system has none."""
+    script, env, log, state, owner = _host(tmp_path)
+    rc, out = _on_a_terminal(script, env, TYPED)
+    assert rc == 0, out
+    log.write_text("")
+    code = tmp_path / "code"
+    _sh(code / "deploy" / "enable-graph-gate.sh", f'echo "gate $*" >> {log}\ntouch {state}/gate-done\n')
+    (code / "preprocessor" / "graph_gate.py").write_text("")
+    if commit:
+        git = ["git", "-C", str(code), "-c", "user.name=Robin Vale", "-c", "user.email=robin@example.test",
+               "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+        for args in (["init", "-q"], ["add", "preprocessor/graph_gate.py"], ["commit", "-qm", "gate"]):
+            subprocess.run(git + args, check=True, capture_output=True)
+    audit = state / "audit.json"
+    audit.write_text(json.dumps({"results": [
+        {"status": "WARN", "name": "graph gate: its list is the committed one", "detail": "the lists differ",
+         "fix": f"sudo {fix}"}]}))
+    fake = tmp_path / "bin" / "sudo"
+    fake.write_text(fake.read_text().replace(
+        "echo '{\"results\": []}'",
+        f"if [ -e {state}/gate-done ]; then echo '{{\"results\": []}}'; else cat {audit}; fi"))
+    # git looks for a repository in the folders above; none of the machine's counts here
+    env = dict(env, GIT_CEILING_DIRECTORIES=str(tmp_path))
+
+    def run(*args):
+        return subprocess.run(["bash", str(script), *args], capture_output=True, text=True, env=env,
+                              stdin=subprocess.DEVNULL)
+    return run, log
+
+
+@pytest.mark.parametrize("option,fix", GATE_LINES)
+def test_a_tree_with_no_git_data_leaves_the_gate_to_your_checkout(tmp_path, option, fix):
+    run, log = _gate_host(tmp_path, fix, commit=False)
+    command = f"fix: sudo bash <your git checkout>/deploy/enable-graph-gate.sh{option}\n"
+    for args, rc in ((("--plan",), 0), ((), 1)):
+        r = run(*args)
+        assert r.returncode == rc, r.stdout + r.stderr
+        by_hand = r.stdout.split("Not fixed by this command (do these by hand)", 1)[1]
+        assert "graph gate: its list is the committed one" in by_hand and command in by_hand
+        assert "Steps to run" not in r.stdout and "failed: enable-graph-gate" not in r.stdout
+        assert not [ln for ln in _logged(log) if ln.startswith("gate")], "the script is not started"
+
+
+@pytest.mark.parametrize("option,fix", GATE_LINES)
+def test_a_git_checkout_still_runs_the_gate_script(tmp_path, option, fix):
+    run, log = _gate_host(tmp_path, fix, commit=True)
+    r = run("--plan")
+    assert "enable-graph-gate: " in r.stdout.split("Steps to run", 1)[1]
+    assert "<your git checkout>" not in r.stdout and not _logged(log)
+    r = run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [ln for ln in _logged(log) if ln.startswith("gate")] and "enable-graph-gate: done" in r.stdout
+
+
+def test_the_gate_script_refuses_such_a_tree_first_and_names_the_same_command(tmp_path):
+    """preflight, run alone: no package is installed before the check."""
+    src = (ROOT / "deploy" / "enable-graph-gate.sh").read_text()
+    body = re.search(r"^preflight\(\)\{\n.*?^\}", src, re.M | re.S).group(0)
+    assert re.search(r'^ASKED="\$\*"$', src, re.M)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    for name in ("systemctl", "apt-get", "python"):
+        _sh(fake / name, f'echo "{name} $*" >> {tmp_path}/log\nexit 1\n')
+    _sh(fake / "uname", "echo Linux\n")
+    _sh(fake / "sudo", "exit 128\n")
+    for option in ("", "--update"):
+        r = subprocess.run(["bash", "-c", 'die(){ echo "$*"; exit 1; }; say(){ :; }\n' + body + "\npreflight"],
+                           capture_output=True, text=True,
+                           env={"PATH": host_tools.stub_path(fake), "SRC": "/opt/ea-system", "REAL_USER": "owner",
+                                "PY": str(fake / "python"), "ASKED": option})
+        assert r.returncode == 1 and "Nothing was changed." in r.stdout, r.stdout + r.stderr
+        assert r.stdout.strip().endswith(
+            f"sudo bash <your git checkout>/deploy/enable-graph-gate.sh {option}".strip())
+    assert not (tmp_path / "log").exists()
+
+
 # ── the audit after a step (deploy/audit-refresh.sh) ─────────────────────
 # The status light follows the state file a run of the audit without --dry-run
 # writes. A root step that changes what the audit checks ends by running it
