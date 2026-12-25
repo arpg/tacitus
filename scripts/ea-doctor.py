@@ -463,7 +463,7 @@ def check_codex_confined():
         try:
             import model_routing
             on_codex = [t for t in model_routing.TASKS
-                        if model_routing.harness_of(model_routing.hosted_model(t)) == "codex"]
+                        if model_routing.harness_of(model_routing.hosted_model(t)) in model_routing.MAC_OWN_COPY]
         except Exception as e:
             warn(name, f"ea-bot has no Codex, and the model choice is unreadable: {e}")
             return
