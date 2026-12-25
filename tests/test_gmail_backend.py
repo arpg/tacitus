@@ -205,6 +205,17 @@ def test_attachments_and_their_bytes():
     assert b.download_attachment("m1", "ATT-1") == b"%PDF"
 
 
+def test_a_file_of_an_attached_message_is_marked():
+    raw = {"id": "m1", "threadId": "t1", "labelIds": ["INBOX"], "snippet": "", "internalDate": "0",
+           "payload": {"mimeType": "multipart/mixed", "headers": [], "parts": [
+               {"mimeType": "text/csv", "filename": "own.csv", "body": {"data": "YSxi", "size": 3}},
+               {"mimeType": "message/rfc822", "filename": "Fw.eml", "body": {"attachmentId": "ATT-2", "size": 9},
+                "parts": [{"mimeType": "text/csv", "filename": "inner.csv", "body": {"data": "YSxi", "size": 3}}]}]}}
+    rows = gb.GmailBackend(ME, service=FakeGmail({"m1": raw})).get_attachments("m1")
+    assert [(r["name"], r.get("inMessage")) for r in rows] == [
+        ("own.csv", None), ("Fw.eml", None), ("inner.csv", True)]
+
+
 # ── 3. ledger_sync's reads ────────────────────────────────────────────
 
 def test_the_folders_ledger_sync_and_the_admissions_filter_read(world):

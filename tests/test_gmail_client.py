@@ -14,6 +14,7 @@ Two layers:
 """
 
 import base64
+import json
 import os
 import subprocess
 import sys
@@ -289,6 +290,41 @@ def test_attachment_parts_walks_nested_and_skips_body_parts():
     parts = gmail_client._attachment_parts(_receipt_message()["payload"])
     names = [p.get("filename") for p in parts]
     assert names == ["hotel-receipt.pdf", "car-gas.png", "invite.ics"], names
+
+
+def _carrying_message():
+    """A message with a file of its own and another message attached, which
+    has text and a file too."""
+    inner = {"mimeType": "multipart/mixed", "filename": "", "parts": [
+        {"mimeType": "text/plain", "filename": "", "body": {"data": _b64("INNER words")}},
+        {"mimeType": "text/html", "filename": "", "body": {"data": _b64("<p>INNER html</p>")}},
+        {"mimeType": "application/pdf", "filename": "inner.pdf", "body": {"attachmentId": "att-2", "size": 3}}]}
+    return {"id": "m123", "threadId": "t1", "labelIds": [], "payload": {
+        "mimeType": "multipart/mixed", "headers": [{"name": "From", "value": "Sam <sam@example.org>"}], "parts": [
+            {"mimeType": "application/pdf", "filename": "own.pdf", "body": {"attachmentId": "att-1", "size": 4}},
+            {"mimeType": "message/rfc822", "filename": "Fw.eml", "body": {"attachmentId": "att-9", "size": 9},
+             "parts": [inner]}]}}
+
+
+def test_a_message_attached_to_a_message_is_a_file_and_not_its_text():
+    message = _carrying_message()
+    assert gmail_client._extract_body(message["payload"]) == ""
+    assert gmail_client._extract_html(message["payload"]) == ""
+    message["payload"]["parts"].insert(1, {"mimeType": "text/html", "body": {"data": _b64("<p>Own words</p>")}})
+    assert gmail_client._extract_body(message["payload"]) == "Own words"
+    got = _with_fake_service(_FakeService(message), lambda: gmail_client.get_message("a@x", "m123"))
+    assert "INNER" not in json.dumps(got)
+
+
+def test_a_file_of_an_attached_message_says_so(tmp_path):
+    fake = _FakeService(_carrying_message(), _RECEIPT_BYTES)
+    rows = _with_fake_service(fake, lambda: gmail_client.list_attachments("a@x", "m123"))["attachments"]
+    assert [(r["filename"], r.get("in_message")) for r in rows] == [
+        ("own.pdf", None), ("Fw.eml", None), ("inner.pdf", True)]
+    for att, want in (("att-1", None), ("att-2", True)):
+        got = _with_fake_service(fake, lambda: gmail_client.download_attachment(
+            "a@x", "m123", str(tmp_path / att), attachment_id=att))
+        assert got.get("in_message") is want, got
 
 
 def test_list_attachments_shape():

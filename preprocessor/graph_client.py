@@ -2849,6 +2849,42 @@ def get_conversation_messages(
     return msgs, truncated
 
 
+# What the keep decision about a message's files reads: every address on
+# the message, its text and its thread. The second set is for a thread
+# longer than one page.
+CHECK_FIELDS = ("id,conversationId,subject,from,sender,toRecipients,ccRecipients,bccRecipients,"
+                "receivedDateTime,sentDateTime,isDraft")
+CHECK_TOP = 100
+CHECK_TOP_LONG = 1000
+
+
+def message_to_check(message_id: str, *, lane: Optional[str] = None,
+                     deadline: Optional[float] = None) -> dict:
+    """One message as the mail gate reads it before it hands over a file of
+    it (mail_privacy.file_decision)."""
+    return graph_get(f"/me/messages/{_id(message_id)}", {"$select": CHECK_FIELDS + ",body"},
+                     lane=lane, deadline=deadline)
+
+
+def conversation_to_check(conversation_id: str, *, lane: Optional[str] = None,
+                          deadline: Optional[float] = None) -> tuple[list, bool]:
+    """Every message of one conversation as the mail gate reads it, drafts
+    included, in any folder: (messages, truncated). One request; a thread
+    over CHECK_TOP messages takes a second one for the headers and the
+    preview of up to CHECK_TOP_LONG."""
+    where = f"conversationId eq '{_odata_quote(conversation_id)}'"
+    data = graph_get("/me/messages", {"$filter": where, "$select": CHECK_FIELDS + ",body",
+                                      "$top": CHECK_TOP}, lane=lane, deadline=deadline)
+    msgs = data.get("value") or []
+    if "@odata.nextLink" not in data:
+        return msgs, False
+    data = graph_get("/me/messages", {"$filter": where, "$select": CHECK_FIELDS + ",bodyPreview",
+                                      "$top": CHECK_TOP_LONG}, lane=lane, deadline=deadline)
+    have = {m.get("id") for m in msgs}
+    msgs = msgs + [m for m in data.get("value") or [] if m.get("id") not in have]
+    return msgs, "@odata.nextLink" in data
+
+
 def create_draft(
     to: list[str],
     subject: str,

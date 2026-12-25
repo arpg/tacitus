@@ -1883,6 +1883,37 @@ def cmd_get_attachments(args):
     print(json.dumps(output, indent=2))
 
 
+def _attachment_by_id(message_id: str, attachment_id: str) -> dict | None:
+    """The file with this exact id, in one request with no listing before
+    it (the mail gate's own read of the message takes that request's
+    place), or None when Graph names no such file."""
+    try:
+        full = graph.graph_get(f"/me/messages/{graph._id(message_id)}/attachments/"
+                               f"{graph._id(attachment_id, long=True)}")
+    except ValueError:
+        return None
+    except Exception as e:
+        if getattr(getattr(e, "response", None), "status_code", None) in (400, 404):
+            return None
+        raise
+    return full if full.get("id") == attachment_id and full.get("contentBytes") is not None else None
+
+
+def _save_attachment(output: str, full: dict, name) -> None:
+    import base64
+    content_bytes = base64.b64decode(full["contentBytes"])
+    out_path = Path(output).expanduser().resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(content_bytes)
+    print(json.dumps({
+        "saved": str(out_path),
+        "name": name,
+        "size": len(content_bytes),
+        "mime_type": full.get("contentType") or "",
+        **({"in_message": True} if full.get("inMessage") else {}),
+    }))
+
+
 def cmd_download_attachment(args):
     """Download a file attachment to disk.
 
@@ -1891,8 +1922,10 @@ def cmd_download_attachment(args):
     Errors if zero or multiple matches, so skills can rely on
     deterministic behavior.
     """
-    import base64
-
+    full = _attachment_by_id(args.message_id, args.attachment_id) if args.attachment_id else None
+    if full is not None:
+        _save_attachment(args.output, full, full.get("name"))
+        return
     attachments = graph.get_attachments(args.message_id)
     candidates = []
     if args.attachment_id:
@@ -1927,15 +1960,7 @@ def cmd_download_attachment(args):
     a = candidates[0]
     # The list endpoint doesn't include contentBytes; re-fetch the one we want
     full = graph.graph_get(f"/me/messages/{args.message_id}/attachments/{a['id']}")
-    content_bytes = base64.b64decode(full["contentBytes"])
-    out_path = Path(args.output).expanduser().resolve()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(content_bytes)
-    print(json.dumps({
-        "saved": str(out_path),
-        "name": a.get("name"),
-        "size": len(content_bytes),
-    }))
+    _save_attachment(args.output, {**a, **full}, a.get("name"))
 
 
 def cmd_scan_attachments(args):

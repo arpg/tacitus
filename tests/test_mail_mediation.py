@@ -416,6 +416,39 @@ def test_output_is_staged_and_delivered():
         assert not Path(seen["out"]).exists()
 
 
+def test_a_file_the_gate_refuses_is_never_delivered():
+    """The staged bytes and the answer are both held back, also when the
+    child reports an error after it wrote the file."""
+    import mail_privacy
+    for child_rc in (0, 1):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = _setup(td)
+            mm = _mediator(tmp)
+            dest = str(tmp / "receipts" / "note.txt")
+
+            def child(cmd):
+                out = _flag_value(cmd, "--output")
+                Path(out).write_bytes(b"made up")
+                return json.dumps({"saved": out, "name": "Made up note"}), child_rc
+
+            asked = []
+
+            def release_files(tool, verb, argv, run_id, stdout, files):
+                asked.append([Path(s).read_bytes() for s, _dest in files])
+                assert not Path(dest).exists()
+                return "made-up refusal"
+            real = mail_privacy.release_files
+            mail_privacy.release_files = release_files
+            try:
+                resp = _run_request(mm, "graph_actions", "download-attachment",
+                                    ["download-attachment", "--message-id", "m",
+                                     "--attachment-id", "a", "--output", dest], child)
+            finally:
+                mail_privacy.release_files = real
+            assert asked == [[b"made up"]] and not Path(dest).exists()
+            assert resp["rc"] == 2 and resp["stdout"] == "" and "made-up refusal" in resp["stderr"], resp
+
+
 def test_symlink_planted_during_execution_is_not_followed():
     """The TOCTOU scenario: /tmp/ea-recv-1 does not exist at check time, so both
     checks pass; ea-bot then points it at a crh file while the child is talking

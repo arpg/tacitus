@@ -2700,8 +2700,13 @@ def enrich_with_attachment_hints(email_items: list, label: str = "") -> list:
 
         scanned += 1
         try:
+            # Only a host with no sandbox reads a PDF as the assistant, so
+            # only there is the message asked about.
             import mail_privacy
-            resident_ok = mail_privacy.message_files_reach_resident(msg_id)
+            import pdf_child
+            resident_ok = (pdf_child.choose().get("level") == pdf_child.SEPARATED
+                           and mail_privacy.message_files_reach_resident(
+                               msg_id, conv=str(item.get("conversation_id") or ""), graph=graph))
         except Exception:
             resident_ok = False
         hints = pdf_utils.scan_message_pdf_attachments(msg_id, graph, resident_ok=resident_ok)

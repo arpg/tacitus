@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import file_check_mail  # noqa: E402
 import owner_trust  # noqa: E402
 import remote_llm as rl  # noqa: E402
 import mail_privacy as mp  # noqa: E402
@@ -541,7 +543,7 @@ def test_the_mediator_per_level_and_lane(env):
     assert "seeking" not in out and json.loads(out)[0]["kept_level"] == "Kept on your machine"
 
 
-def test_files_of_applicant_mail_stay_local_at_every_level_and_lane(env):
+def test_files_of_applicant_mail_stay_local_at_every_level_and_lane(env, monkeypatch):
     _extract(_msg("m1", "c1"), APPLY_BODY)                                         # local
     pr.note_engaged({"engaged.applicant@mail.example.net": "2026-11-01T00:00:00Z"})
     pr.reset()
@@ -558,6 +560,7 @@ def test_files_of_applicant_mail_stay_local_at_every_level_and_lane(env):
                                       ["describe-attachment", "--provider", "outlook", "--message-id", mid,
                                        "--all-images"])):
                 assert mp.release_precheck(tool, verb, argv, run) == mp.FILES_REFUSAL, (mid, run, verb)
+    file_check_mail.install(monkeypatch, mp, [_msg("m4", "c4", frm="kim@partner.example.org", subject="Slides")])
     assert mp.release_precheck("graph_actions", "download-attachment", ["--message-id", "m4"], "1a2b") == ""
     brief = mp.thread_brief("c2", user={ME})
     assert not brief["messages"][0].get("has_images")
