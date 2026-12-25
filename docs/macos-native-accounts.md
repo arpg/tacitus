@@ -947,6 +947,12 @@ make a download fail and cannot change what is installed.
 
 1. Merge the change of `app/`. The workflow makes the prerelease; its
    summary shows the record.
+   The step "Make the release" fails when another change under
+   `.github/workflows/` reached `main` while the workflow ran: GitHub does
+   not let this run's token make a release at the older commit, and a
+   re-run of the same run has the same commit. Start the workflow again
+   from `main`: `gh workflow run mac-helper.yml --ref main`. Nothing is
+   released in between.
 2. On a branch: `python3 scripts/dev/mac_helper_record.py fetch
    mac-helper-<source>`. It downloads the app, compares it with the record
    in the release and writes `helper.json`. Open a pull request with that
@@ -976,12 +982,18 @@ only what macOS brings (`curl`, `ditto`, `codesign`, `launchctl`).
 | Command | What it does |
 |---|---|
 | `install` | fetches the recorded app, checks it, puts it in `~/Applications`, writes the launch agent and starts it. Run again, it repairs what is missing |
-| `ensure` | what the hourly updater runs ([updates.md](updates.md), "The Mac app"): the same for a Mac that has the launch agent; nothing on any other |
+| `ensure` | what the hourly updater runs ([updates.md](updates.md), "The Mac app"): the same for a Mac whose owner asked for the app; nothing on any other |
 | `status [--json]` | the recorded, the installed and the running app, and the last error |
 | `remove` | stops the app and takes it and its launch agent away |
 
-**The owner asked for it** when the launch agent's file is there. No other
-setting says so, and an update never puts the app on a Mac that has none.
+**The owner asked for it** when the launch agent's file is there and starts
+a Tacitus.app. No other setting says so, and an update never puts the app
+on a Mac that has none. The helper that `build.sh --install` of an older
+release built has an agent of the same name and another program: the hourly
+run and the doctor's row leave it alone. `install` puts the app in its
+place; the old program in `/usr/local/libexec/tacitus-native` can then be
+deleted. An app put there by hand ("First tests", step 1) counts as asked
+for.
 
 **The check.** The size and the sha256 of the download, before it is
 unpacked; then macOS's own check that the unpacked app is whole, with one

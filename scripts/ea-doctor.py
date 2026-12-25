@@ -1187,7 +1187,7 @@ def check_native_accounts(ea_dir: Path) -> None:
         try:
             app = _native_app()
             mac = app.Mac(home=Path.home())
-            row = app.doctor_row(mac.status()) if mac.agent.is_file() else None
+            row = app.doctor_row(mac.status()) if mac.asked() else None
         except Exception as e:
             warn("the Tacitus app", f"check failed: {e}")
         else:

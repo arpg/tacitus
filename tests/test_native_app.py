@@ -593,6 +593,50 @@ def test_the_doctor_starts_no_program_on_a_mac_whose_owner_did_not_ask_for_the_a
     assert "the Tacitus app" in rows
 
 
+# ── a helper built by hand from an older release ─────────────────────
+
+@pytest.fixture
+def by_hand(fake, monkeypatch):
+    """Its launch agent has the app's label and starts another program."""
+    fake.release(1)
+    fake.mac.agent.parent.mkdir(parents=True)
+    fake.mac.agent.write_bytes(plistlib.dumps({"Label": app.LABEL, "ProgramArguments": [
+        "/usr/local/libexec/tacitus-native/tacitus-native", "serve", "--queue", str(fake.mac.queue)]}))
+    fake.loaded = True
+    monkeypatch.setattr(app, "Mac", lambda: fake.mac)
+    monkeypatch.setattr(app, "sys", SimpleNamespace(platform="darwin", stderr=sys.stderr))
+    monkeypatch.setattr(app.os, "geteuid", lambda: 501)
+    return fake
+
+
+def test_the_hourly_run_and_the_doctor_leave_a_helper_built_by_hand_alone(by_hand):
+    was = by_hand.mac.agent.read_bytes()
+    assert app.main(["ensure"]) == 0
+    assert by_hand.commands == [] and by_hand.mac.agent.read_bytes() == was
+    assert not by_hand.mac.work.exists() and not by_hand.mac.app.exists()
+    assert app.doctor_row(by_hand.mac.status()) is None
+
+
+def test_install_puts_the_app_in_the_place_of_a_helper_built_by_hand(by_hand):
+    assert app.main(["install"]) == 0
+    assert plistlib.loads(by_hand.mac.agent.read_bytes())["ProgramArguments"][0] == str(by_hand.mac.program)
+    assert ["bootout", "bootstrap"] == [c[1] for c in by_hand.commands if c[1].startswith("boot")]
+    assert by_hand.live and by_hand.mac.asked() and app.doctor_row(by_hand.mac.status())["status"] == "PASS"
+    by_hand.release(2)
+    assert app.main(["ensure"]) == 0 and by_hand.installed() == 2
+
+
+@pytest.mark.parametrize("damaged", [b"", b"<plist><dict>", b"<plist", plistlib.dumps({}), plistlib.dumps([]),
+                                     plistlib.dumps({"ProgramArguments": []})])
+def test_a_damaged_launch_agent_is_reported_and_written_again(on_one, damaged):
+    on_one.mac.agent.write_bytes(damaged)
+    on_one.loaded = False
+    on_one.launchd()
+    assert app.doctor_row(on_one.mac.status())["status"] == "FAIL"
+    on_one.install()
+    assert app.doctor_row(on_one.mac.status())["status"] == "PASS"
+
+
 # ── the command ──────────────────────────────────────────────────────
 
 def test_ensure_does_nothing_on_a_mac_without_the_launch_agent(fake, monkeypatch, capsys):

@@ -208,7 +208,7 @@ def test_nothing_is_built_or_released_when_the_source_has_its_release(flow):
 
 @pytest.mark.skipif(sys.platform != "linux" or not shutil.which("jq"),
                     reason="the job that publishes runs on Linux, with its sha256sum and jq")
-def test_the_steps_build_check_and_publish_the_recorded_app(flow, repo, tmp_path):
+def test_the_steps_build_check_and_publish_the_recorded_app(flow, repo, tmp_path, capsys):
     """Each `run` step in its order, as GitHub starts it."""
     push(repo, "deploy/macos/tacitus-native/app/build-app.sh",
          f"mkdir -p \"$1\"\nprintf '{ZIP.decode()}' > \"$1/Tacitus.app.zip\"\n"
@@ -248,6 +248,16 @@ def test_the_steps_build_check_and_publish_the_recorded_app(flow, repo, tmp_path
     assert "--prerelease" in said and "--latest=false" in said
     assert said[-2:] == ["app/Tacitus.app.zip", "app/helper.json"]
     assert record["sha256"] in (tmp_path / "summary").read_text()
+
+    # GitHub refuses the release: the job fails, says how to start again, and names no next step.
+    (tmp_path / "summary").unlink()
+    was = (tools / "gh").read_text()
+    (tools / "gh").write_text("#!/bin/bash\nexit 1\n")
+    capsys.readouterr()
+    assert run(make, work, GH_TOKEN="made-up", **names) == (1, {})
+    assert "::error::" in (told := capsys.readouterr().out) and "gh workflow run mac-helper.yml --ref main" in told
+    assert not (tmp_path / "summary").exists()
+    (tools / "gh").write_text(was)
 
     # The release is there: a second run releases nothing.
     git(repo, "push", "-q", "origin", f"HEAD:refs/tags/{due['release']}")

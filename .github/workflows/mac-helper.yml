@@ -146,9 +146,14 @@ jobs:
             echo "The Mac helper, Tacitus.app, built from \`deploy/macos/tacitus-native/app\` at $GITHUB_SHA."
             echo "A Mac takes it when a release of Tacitus names it. There is no need to download it by hand."
           } > notes.md
-          gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          # The token may not make a tag at a commit whose workflow files are
+          # not those of main now, and a re-run keeps this run's commit.
+          if ! gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Mac helper ${RELEASE#mac-helper-}" --notes-file notes.md --prerelease --latest=false \
-            app/Tacitus.app.zip app/helper.json
+            app/Tacitus.app.zip app/helper.json; then
+            echo "::error::GitHub did not make $RELEASE. If a file under .github/workflows/ changed on main since this run began, that is why, and a re-run fails too. Start the workflow again from main: gh workflow run mac-helper.yml --ref main"
+            exit 1
+          fi
           {
             echo "Next: a pull request with this as \`deploy/macos/tacitus-native/helper.json\`"
             echo "(\`python3 scripts/dev/mac_helper_record.py fetch $RELEASE\` writes it)."

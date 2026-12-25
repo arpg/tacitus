@@ -13,13 +13,13 @@ Runs as the owner, never as root, with the standard library:
 
     native_app.py install          fetch it, check it, place it, start it
     native_app.py ensure           what the hourly updater runs: nothing on a
-                                   Mac without the launch agent, nothing when
-                                   the app is the recorded one
+                                   Mac whose owner did not ask for the app,
+                                   nothing when it is the recorded one
     native_app.py status [--json]  the recorded, the installed and the running app
     native_app.py remove           stop it and take it away
 
-The launch agent's file in ~/Library/LaunchAgents is the record that the
-owner asked for the app. The working folder is
+The launch agent's file in ~/Library/LaunchAgents, when it starts a
+Tacitus.app, is the record that the owner asked for the app. The working folder is
 ~/Library/Application Support/Tacitus/app (mode 0700): the lock, what this
 script remembers (state.json) and one place for a second app. That second
 app is the new one before the swap and the old one after it.
@@ -42,6 +42,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 REPO = "arpg/tacitus"
 ASSET = "Tacitus.app.zip"
@@ -291,6 +292,19 @@ class Mac:
 
     # the launch agent
 
+    def asked(self) -> bool:
+        """Did the owner ask for the app here? The launch agent's file says so
+        when the program it starts is a Tacitus.app. A helper built by hand
+        from an older release has an agent of the same name: that owner did
+        not. A file that cannot be read counts as asked, so the doctor speaks."""
+        if not self.agent.is_file():
+            return False
+        try:
+            program = plistlib.loads(self.agent.read_bytes())["ProgramArguments"][0]
+        except (OSError, ValueError, LookupError, TypeError, ExpatError):
+            return True
+        return str(program).endswith("/Tacitus.app/Contents/MacOS/Tacitus")
+
     def logged_in(self) -> bool:
         return run(LAUNCHCTL, "print", self.domain).returncode == 0
 
@@ -526,7 +540,7 @@ class Mac:
 
     def status(self) -> dict:
         """What the doctor reads; it changes nothing."""
-        state, out = self.state(), {"asked": self.agent.is_file(), "error": None}
+        state, out = self.state(), {"asked": self.asked(), "error": None}
         try:
             record = read_record(self.tree)
         except AppError as e:
@@ -612,7 +626,7 @@ def main(argv: list[str] | None = None) -> int:
             doc = mac.status()
             print(json.dumps(doc, indent=1, sort_keys=True)) if a.json else _print_status(doc)
             return 0
-        if a.cmd == "ensure" and not mac.agent.is_file():
+        if a.cmd == "ensure" and not mac.asked():
             return 0
         line = mac.remove() if a.cmd == "remove" else mac.bring_up(asked=a.cmd == "install")
     except (AppError, OSError) as e:
