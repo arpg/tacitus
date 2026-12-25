@@ -69,12 +69,12 @@ def test_a_codex_that_is_signed_out_is_kept_current_while_a_setting_asks_for_it(
     Codex out; what the update did last stays on the status page."""
     monkeypatch.setattr(model_routing, "watched", keep.watched)
     monkeypatch.setattr(model_routing, "_resident_home", lambda: tmp_path)
-    monkeypatch.setattr(model_routing, "RESIDENT_PATH", ("bin",))
+    monkeypatch.setattr(model_routing, "RESIDENT_PATH", (".local/bin",))
     monkeypatch.setattr(model_routing, "set_up_marks", lambda: {})
     monkeypatch.setattr(model_routing, "_asked_for", lambda: {"codex"})
     for name in ("claude", "codex"):
-        (tmp_path / "bin").mkdir(exist_ok=True)
-        (tmp_path / "bin" / name).write_text("")
+        (tmp_path / ".local" / "bin").mkdir(parents=True, exist_ok=True)
+        (tmp_path / ".local" / "bin" / name).write_text("")
     st = {"codex": {"version": "0.50.0"}}
     assert keep(st, "refresh: current 0.50.0") == [["--refresh", ""]] and st["codex"]["version"] == "0.50.0"
     monkeypatch.setattr(model_routing, "_asked_for", lambda: set())

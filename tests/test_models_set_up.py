@@ -395,6 +395,7 @@ def test_a_program_for_everyone_says_nothing_until_a_setting_asks_for_it(compute
     """A Codex that another person put on the computer, where this one shows
     no model: only the owner's own table makes it the model here."""
     monkeypatch.setattr(mr, "RESIDENT_PATH", ("everyone",))
+    monkeypatch.setattr(mr, "MAC_OWN_COPY", frozenset())    # on a Mac such a Codex never counts
     computer._program(computer.home / "everyone", "codex")
     computer.claude_in = False
     assert mr.set_up() == list(mr.REGISTRY)
