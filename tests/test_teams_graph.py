@@ -91,6 +91,7 @@ def test_recent_chats_keep_real_messages_in_the_window(monkeypatch):
     assert chats == [{
         "chat_id": "c1", "chat_type": "oneOnOne", "display_name": "Sam Example",
         "email": "c1@example.org",
+        "members": [{"displayName": "Sam Example", "email": "c1@example.org", "userId": "oid-c1"}],
         "messages": [{"id": "m1", "from": "Sam Example", "body": "see you at 3",
                       "body_preview": "see you at 3",
                       "created": pages["/chats/c1/messages"]["value"][0]["createdDateTime"],
@@ -98,6 +99,26 @@ def test_recent_chats_keep_real_messages_in_the_window(monkeypatch):
     # c2 had nothing recent; the list stops at c3, older than the window,
     # so c4 after it (out of order) is never read.
     assert calls == ["/me/chats", "/chats/c1/messages", "/chats/c2/messages"]
+
+
+def test_members_hold_every_other_person_the_keep_rules_must_see(monkeypatch):
+    """A guest with no user id, an author who has left the chat and a list
+    Graph cut short are all in `members`; the user and an app are not."""
+    chat = _chat("c1", _ago(hours=1))
+    chat["chatType"] = "group"
+    chat["members"].append({"userId": None, "displayName": "Guest Example", "email": "guest@partner.example.org"})
+    chat["members@odata.nextLink"] = "more"
+    gone, app, mine = _msg("m1", _ago(hours=1)), _msg("m2", _ago(hours=1)), _msg("m3", _ago(hours=1))
+    gone["from"]["user"] = {"id": "oid-gone", "displayName": "Gone Example"}
+    app["from"] = {"application": {"displayName": "A bot"}, "user": None}
+    mine["from"]["user"]["id"] = ME
+    pages = {"/me/chats": {"value": [chat]}, "/chats/c1/messages": {"value": [gone, app, mine]}}
+    monkeypatch.setattr(graph_client, "_chat_get", lambda path, token, params: pages[path])
+    [got] = graph_client.get_graph_teams_chats(token=_token())
+    assert [(m["displayName"], m["email"]) for m in got["members"]] == [
+        ("Sam Example", "c1@example.org"), ("Guest Example", "guest@partner.example.org"),
+        ("", ""), ("Gone Example", "")]
+    assert len(got["messages"]) == 3
 
 
 def test_no_chat_consent_is_none_not_an_empty_list(monkeypatch):

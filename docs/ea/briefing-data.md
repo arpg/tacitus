@@ -120,7 +120,10 @@ The preprocessor (Python, no Claude tokens) produces a DELTA briefing JSON:
   Graph Chat.Read), otherwise through Graph when the app has Chat.Read
   consent. Empty when neither source is available. For a wider window run
   `graph_actions.py get-teams-chats --days <N>` (Graph) or the plugin's
-  `get-teams-dms --days <N>`.
+  `get-teams-dms --days <N>`. A chat with `kept_level` is held back
+  because someone in it is kept on the user's machine or could not be
+  checked: it has `message_count`, `latest` and a `note`, and nothing
+  else. Use the note as it is. Do not guess who it is or which reason holds.
 
 ### Thread context fields (on each email item)
 
