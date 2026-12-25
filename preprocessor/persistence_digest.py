@@ -3,9 +3,10 @@
 
 The resident (ea-bot) can write files that change what every later session
 does: its Claude settings (hooks, permissions, MCP servers), the CLAUDE.md
-files and auto-memory a session loads, the EA config (autonomy tiers and
-per-contact overrides, the VIP list, the institution domains, the profile),
-the page watches, the agent-zone plugin files the crons run and the bot
+files and auto-memory a session loads, the same places of Codex (its
+config, rules, hooks, skills and the AGENTS.md files), the EA config
+(autonomy tiers and per-contact overrides, the VIP list, the institution
+domains, the profile), the page watches, the agent-zone plugin files the crons run and the bot
 loads as skills, its systemd user units, its shell, login and git
 settings and the Python start-up hooks in its site-packages. An
 email that steers the resident could change one of them, and the change
@@ -19,6 +20,12 @@ a file added, removed or changed, and the named keys that changed. Values
 under names that look like secrets are masked in the post. It posts only
 on a change; the first run seeds the snapshot and posts nothing. A failed
 post keeps the old snapshot, so the change is reported on the next run.
+
+What a Codex run itself rewrites is not watched: the sign-in, which it
+renews, its sessions, its data bases, its caches and its shell snapshots.
+The skills that come with Codex change with its version and are one line.
+instruction_files.py reports a CLAUDE.md or an AGENTS.md that a Codex run
+leaves in any other folder it writes, right after the run.
 
 The snapshot (WATCH paths, their hashes and their text up to MAX_TEXT) is
 `persistence-digest.json` in the owner-private directory, mode 0600,
@@ -56,10 +63,15 @@ MAX_FILES = 2000               # per run, so a planted tree cannot stall the cro
 DIFF_LINES = 14                # diff lines shown per file
 POST_CHARS = 3800              # the post is cut here, with a pointer to --dry-run
 
+# The skills Codex unpacks from its own program.
+CODEX_SHIPPED = "{home}/.codex/skills/.system"
+CODEX_CONFIG = "{home}/.codex/config.toml"
+
 # Each entry: (pattern, kind). {home} is ea-bot's home, {ea} the EA tree. A
 # `*` segment matches any directory entry. "file" watches one file, "tree"
-# every file below the directory (TREE_SKIP applies), "mcp" the MCP server
-# blocks of a Claude state file (the rest of that file changes on every run).
+# every file below the directory (TREE_SKIP applies), "whole" the directory
+# as one entry, "mcp" the MCP server blocks of a Claude state file (the rest
+# of that file changes on every run).
 WATCH: tuple[tuple[str, str], ...] = (
     ("{ea}/config/*", "file"),
     ("{ea}/state/page-watches.json", "file"),
@@ -81,6 +93,26 @@ WATCH: tuple[tuple[str, str], ...] = (
     ("{home}/.claude.json", "mcp"),
     ("{home}/.local/state/ea-lanes/*/CLAUDE.md", "file"),
     ("{home}/.local/state/ea-lanes/*/.claude", "tree"),
+    # Codex's own: what its sessions load, and the skills it ships.
+    ("{home}/.codex/*.toml", "file"),
+    ("{home}/.codex/hooks.json", "file"),
+    ("{home}/.codex/AGENTS.md", "file"),
+    ("{home}/.codex/AGENTS.override.md", "file"),
+    *((f"{{home}}/.codex/{name}", "tree")
+      for name in ("rules", "hooks", "skills", "prompts", "agents", "memories")),
+    (CODEX_SHIPPED, "whole"),
+    ("{home}/.agents", "tree"),
+    ("{home}/AGENTS.md", "file"),
+    ("{home}/AGENTS.override.md", "file"),
+    ("{ea}/AGENTS.md", "file"),
+    ("{ea}/AGENTS.override.md", "file"),
+    # The folders its live runs start in (codex_turn, codex_harness).
+    ("{ea}/state/codex-*/AGENTS.md", "file"),
+    ("{ea}/state/codex-*/AGENTS.override.md", "file"),
+    ("{ea}/state/codex-*/.codex", "tree"),
+    ("{home}/.local/state/ea-lanes/*/AGENTS.md", "file"),
+    ("{home}/.local/state/ea-lanes/*/AGENTS.override.md", "file"),
+    ("{home}/.local/state/ea-lanes/*/.codex", "tree"),
     ("{home}/.config/systemd/user", "tree"),
     ("{home}/.config/environment.d", "tree"),
     ("{home}/.gitconfig", "file"),
@@ -192,8 +224,9 @@ def _skipped(name: str) -> bool:
     return any(fnmatch.fnmatchcase(name, pat) for pat in TREE_SKIP_NAMES)
 
 
-def _walk(root: str, io, budget: list) -> list[tuple[str, str]]:
-    """[(path, kind)] for every entry below `root` the digest covers."""
+def _walk(root: str, io, budget: list, apart=()) -> list[tuple[str, str]]:
+    """[(path, kind)] for every entry below `root` the digest covers, the
+    directories in `apart` left out."""
     out: list = []
     stack = [root]
     while stack and budget[0] > 0:
@@ -201,7 +234,7 @@ def _walk(root: str, io, budget: list) -> list[tuple[str, str]]:
         for kind, name in io.list_dir(d) or []:
             p = d.rstrip("/") + "/" + name
             if kind == "d":
-                if name not in TREE_SKIP_DIRS:
+                if name not in TREE_SKIP_DIRS and p not in apart:
                     stack.append(p)
                 continue
             if _skipped(name):
@@ -248,25 +281,40 @@ def _mcp_view(data: bytes | None) -> bytes | None:
     return json.dumps(view, indent=1, sort_keys=True).encode()
 
 
+def _whole(root: str, io, budget: list) -> dict | None:
+    """One entry for everything below `root`: the hash of each file's path
+    and hash. None when it holds nothing."""
+    files = []
+    for path, kind in _walk(root, io, budget):
+        if e := _entry(io.read_bytes(path) if kind == "f" else None, kind):
+            files.append((path[len(root):], e["sha256"], e["size"]))
+    if not files:
+        return None
+    return {"sha256": hashlib.sha256(json.dumps(sorted(files)).encode()).hexdigest(),
+            "size": sum(size for _, _, size in files), "kind": f"folder of {len(files)} file(s)"}
+
+
+def _fill(pattern: str, home: str, ea: str) -> str:
+    return pattern.replace("{home}", home.rstrip("/")).replace("{ea}", ea.rstrip("/"))
+
+
 def collect(home: str, ea: str, io=None) -> dict:
     """{display path: entry} for every watched file that exists."""
     io = _Listed(io or _default_io())
-    subst = {"{home}": home.rstrip("/"), "{ea}": ea.rstrip("/")}
-
-    def fill(s: str) -> str:
-        for k, v in subst.items():
-            s = s.replace(k, v)
-        return s
-
-    skip = {fill(s) for s in SKIP_FILES}
+    skip = {_fill(s, home, ea) for s in SKIP_FILES}
+    apart = {_fill(pattern, home, ea) for pattern, how in WATCH if how == "whole"}
     budget = [MAX_FILES]
     snap: dict = {}
     for pattern, how in WATCH:
-        for path, _ in _expand(fill(pattern), io):
+        for path, _ in _expand(_fill(pattern, home, ea), io):
             if path in skip:
                 continue
+            if how == "whole":
+                if e := _whole(path, io, budget):
+                    snap[path] = e
+                continue
             if how == "tree":
-                for f, kind in _walk(path, io, budget):
+                for f, kind in _walk(path, io, budget, apart):
                     if f in skip:
                         continue
                     e = _entry(io.read_bytes(f) if kind == "f" else None, kind)
@@ -347,7 +395,7 @@ def _env_mask(line: str, path: str) -> str:
 
 def changed_keys(path: str, old: dict | None, new: dict | None, home: str, ea: str) -> list[str]:
     for pat, keys in KEYS.items():
-        if pat.replace("{home}", home.rstrip("/")).replace("{ea}", ea.rstrip("/")) != path:
+        if _fill(pat, home, ea) != path:
             continue
         a = _json((old or {}).get("text"))
         b = _json((new or {}).get("text"))
@@ -416,7 +464,7 @@ def snapshot_path() -> Path:
     return owner_trust.private_dir() / SNAPSHOT_FILE
 
 
-def read_snapshot(path: Path) -> dict | None:
+def _read_doc(path: Path) -> dict | None:
     import owner_trust
     try:
         doc = json.loads(owner_trust.read_owner_file(path))
@@ -425,12 +473,28 @@ def read_snapshot(path: Path) -> dict | None:
     except (OSError, ValueError, owner_trust.OwnerTrustError) as e:
         print(f"persistence-digest: snapshot refused ({e}); starting over", file=sys.stderr)
         return None
-    return doc.get("files") if isinstance(doc, dict) and isinstance(doc.get("files"), dict) else None
+    return doc if isinstance(doc, dict) and isinstance(doc.get("files"), dict) else None
+
+
+def read_snapshot(path: Path) -> dict | None:
+    doc = _read_doc(path)
+    return doc["files"] if doc else None
+
+
+def first_seen(path: Path, home: str, ea: str) -> set[str]:
+    """What a snapshot made before the digest watched Codex cannot hold and
+    every install with Codex has: its config and the skills it ships. The
+    first run that watches them keeps them without a report."""
+    watched = (_read_doc(path) or {}).get("watch")
+    if isinstance(watched, list) and CODEX_CONFIG in watched:
+        return set()
+    return {_fill(CODEX_CONFIG, home, ea), _fill(CODEX_SHIPPED, home, ea)}
 
 
 def write_snapshot(path: Path, files: dict) -> None:
     import owner_trust
-    doc = {"checked": datetime.now(timezone.utc).isoformat(timespec="seconds"), "files": files}
+    doc = {"checked": datetime.now(timezone.utc).isoformat(timespec="seconds"), "files": files,
+           "watch": sorted({CODEX_CONFIG, *(pattern for pattern, _ in WATCH)})}
     owner_trust.write_owner_file(path, json.dumps(doc, sort_keys=True), mode=0o600)
 
 
@@ -456,6 +520,9 @@ def run(home: str, ea: str, *, snap_path: Path, io=None, post=_post,
         print(f"persistence-digest: seeded {len(new)} file(s); nothing posted")
         return 0
     report = compare(old, new)
+    for path in first_seen(snap_path, home, ea) & set(report["added"]):
+        report["added"].remove(path)
+        print(f"persistence-digest: now watched, not posted: {path}")
     text = render(report, old, new, home, ea)
     n = sum(len(v) for v in report.values())
     if dry_run:

@@ -373,6 +373,46 @@ def test_the_resident_claude_settings_warn_on_bypass_hooks_and_allow_rules(base,
     assert audit.check_claude_settings in audit.CHECKS
 
 
+# ── ea-bot's Codex settings ───────────────────────────────────────────
+
+@pytest.mark.parametrize("reader", ["toml", "words"])
+def test_the_resident_codex_settings_warn_on_what_a_run_never_needs(base, monkeypatch, reader):
+    if reader == "words":
+        monkeypatch.setitem(sys.modules, "tomllib", None)     # Python 3.10
+    home = _dir(base / "eabot", 0o755)
+    ctx = _ctx(_dir(base / "ea", 0o755), base / "priv", base)
+    ctx.eabot_home = str(home)
+    assert audit.check_codex_settings(ctx) == [], "no Codex, no line"
+    folder = _dir(home / ".codex", 0o700)
+    assert audit.check_codex_settings(ctx)[0]["status"] == "PASS"
+    config = folder / "config.toml"
+    plain = ('# no hooks, no notify\nmodel = "m"\n\n[sandbox_workspace_write]\nnetwork_access = false\n\n'
+             '[projects."/home/x/lanes"]\ntrust_level = "trusted"\n')
+    _file(config, 0o600, plain)
+    assert audit.check_codex_settings(ctx)[0]["status"] == "PASS", "what enable-codex.sh writes"
+    for text, word in (("[sandbox_workspace_write]\nnetwork_access = true\n", "network_access"),
+                       ('[sandbox_workspace_write]\nwritable_roots = ["/made-up"]\n', "writable_roots"),
+                       ('sandbox_mode = "danger-full-access"\n', "sandbox_mode"),
+                       ('[mcp_servers.demo]\ncommand = "made-up"\n', "mcp_servers"),
+                       ('notify = ["made-up"]\n', "notify"),
+                       ('developer_instructions = "made-up"\n', "developer_instructions")):
+        _file(config, 0o600, text)
+        got = audit.check_codex_settings(ctx)[0]
+        assert got["status"] == "WARN" and word in got["detail"], text
+        assert "made-up" not in got["detail"]
+    _file(config, 0o600, plain)
+    for name in ("AGENTS.md", "hooks.json", "rules/default.rules"):
+        (folder / name).parent.mkdir(exist_ok=True)
+        _file(folder / name, 0o644, "x")
+        got = audit.check_codex_settings(ctx)[0]
+        assert got["status"] == "WARN" and name.split("/")[0] in got["detail"], name
+        (folder / name).unlink()
+    assert audit.check_codex_settings(ctx)[0]["status"] == "PASS"
+    ctx.eabot_home = None
+    assert audit.check_codex_settings(ctx)[0]["status"] == "WARN"
+    assert audit.check_codex_settings in audit.CHECKS
+
+
 # ── /proc ─────────────────────────────────────────────────────────────
 
 MOUNTINFO_OFF = ("22 1 0:21 / /sys rw,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw\n"

@@ -660,7 +660,9 @@ matches a spelling, so the deny list is a backstop; the resident pane
 runs in bypass mode with the deny list alone (below). **Verify:** every
 headless lane's command line carries `--permission-mode dontAsk` and the
 shared deny list; the boundary audit warns about hooks, allow rules or a bypass
-default in ea-bot's Claude settings. **Owner step:** none.
+default in ea-bot's Claude settings, and about a Codex config, rules file
+or AGENTS.md in ea-bot's `~/.codex` that a run never needs. **Owner step:**
+none.
 
 The model can call only the Python scripts on an allow list, set
 through `--allowedTools`. The scripts on that list are `graph_actions.py`,
@@ -701,10 +703,15 @@ Antigravity run a turn's shell commands with no allow list. The sandbox's
 closed network is what keeps a turn from sending what it reads anywhere.
 The bot's own network tools go through the mediator as the resident
 (`mail_mediation.RESIDENT_NET`), within the limits of the run (Layer 5,
-"The limits of a run"). Codex states the closed network itself.
-It sets `CODEX_SANDBOX_NETWORK_DISABLED` in each command of a sandbox with
-no network, under the policy `deploy/enable-codex.sh` writes
-(`network_access = false`). On a Mac, Codex's own sandbox is the only one
+"The limits of a run"). Every Codex command line states the closed network,
+the folders a run may write, and that the account's apps, plugins, hooks,
+memories, MCP servers and rules files are off (`codex_cli.limit_flags`,
+`RUN_OFF`). The hosted web search is on in a chat turn and in the check of
+a reply, and off in every other run. No config file of the account or of
+the working folder widens a run (docs/codex-harness.md, "What each run
+states"). Codex sets `CODEX_SANDBOX_NETWORK_DISABLED` in each command of a
+sandbox with no network.
+On a Mac, Codex's own sandbox is the only one
 around a turn, since macOS sandboxes do not nest. `codex_confined.py` runs
 one command in it as ea-bot and shows that the command writes only in its
 folder and has no network. `deploy/enable-codex.sh` runs it on the
@@ -853,8 +860,15 @@ rules and output styles, a project's `.claude/settings*.json` or
 the docs and research folders, and the lane directories. It also refuses
 them on every `.git` directory and `.gitattributes` file
 (`resident_write_paths.DENIED_RULES`), because the clones sit inside the
-write paths. On source files, the file tools also fail at the OS level,
-because `ea-bot` lacks write permission.
+write paths. The same rules name the places of Codex: its folder in
+ea-bot's home, a `.codex` or `.agents` folder in any directory, and the
+AGENTS.md files where a CLAUDE.md is refused. A Codex run is held by its
+sandbox, which keeps it out of ea-bot's home and `~/.ea/config`. In the
+folders it may write, the owner's process reports a new or changed
+instruction file after each live run
+(`preprocessor/instruction_files.py`), and a folder that it could not look
+through to the end. On source files, the file tools also
+fail at the OS level, because `ea-bot` lacks write permission.
 
 MCP tools are conditionally enabled per-message on the per-thread lane.
 When the task can be handled via Bash tools alone (scheduling, polls,
@@ -2154,8 +2168,9 @@ A malicious email can convince the LLM to act. Even in that case:
   preferences, and so the EA's later behaviour, but not a gate. The
   daily persistence digest (`scripts/persistence-digest.py`) reports every
   change to those files, and to the other ea-bot stores that steer later
-  sessions, as a notice the owner must mark seen (on the status light in
-  the web chat; in the health channel on Slack)
+  sessions (Claude's and Codex's own settings, rules, hooks, skills and
+  instruction files included), as a notice the owner must mark seen (on the
+  status light in the web chat; in the health channel on Slack)
 - **Cannot turn its own reply into an instruction**: the bot never
   dispatches a message it posted, live or in the restart catch-up, so a
   reply an email steered cannot come back as the owner's request

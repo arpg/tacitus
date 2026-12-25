@@ -259,6 +259,7 @@ POSTERS = {
     "preprocessor/plugin_registry.py": "alert",
     "preprocessor/ghost_week.py": "alert",
     "preprocessor/persistence_digest.py": "alert",
+    "preprocessor/instruction_files.py": "alert",
     "scripts/preferences-digest.py": "alert",
     "preprocessor/remote_digests.py": "content",        # the list and admissions digests
 }

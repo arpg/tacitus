@@ -74,13 +74,15 @@ DENIED_RULES: tuple[str, ...] = (
     "Edit(//**/.gitattributes)",
 )
 
-# Edit (and so Write) denials on the files a later Claude session loads,
-# beyond ~/.claude's settings, skills, agents, commands and plugins: the
+# Edit (and so Write) denials on the files a later session loads, beyond
+# ~/.claude's settings, skills, agents, commands and plugins: the
 # user config, auto-memory, rules, output styles, a project's settings or
 # MCP file anywhere, the memory files in the docs and research folders
 # (inside the write paths) and the lane directories
 # (session_registry.LANE_ROOT), whose sessions load a CLAUDE.md found there
-# or above. They sit in the shared deny list, so they hold in the bypass
+# or above; and what a Codex session loads: its own folder (config, rules,
+# hooks, skills), a project's `.codex` or `.agents` folder and the AGENTS.md
+# files. They sit in the shared deny list, so they hold in the bypass
 # lanes too, where the deny list is the only tool layer.
 STEERING_RULES: tuple[str, ...] = (
     "Edit(~/.claude.json)",
@@ -102,6 +104,27 @@ STEERING_RULES: tuple[str, ...] = (
     "Edit(~/.local/CLAUDE.md)",
     "Edit(~/.local/state/CLAUDE.md)",
     "Edit(~/.local/state/ea-lanes/**)",
+    # The same places of Codex.
+    "Edit(~/.codex/**)",
+    "Edit(~/.agents/**)",
+    "Edit(//**/.codex/**)",
+    "Edit(//**/.agents/**)",
+    "Edit(~/AGENTS.md)",
+    "Edit(~/AGENTS.override.md)",
+    "Edit(~/.ea/AGENTS.md)",
+    "Edit(~/.ea/AGENTS.override.md)",
+    "Edit(~/.ea/docs/AGENTS.md)",
+    "Edit(~/.ea/docs/AGENTS.override.md)",
+    "Edit(~/.ea/docs/**/AGENTS.md)",
+    "Edit(~/.ea/docs/**/AGENTS.override.md)",
+    "Edit(~/.ea/research/AGENTS.md)",
+    "Edit(~/.ea/research/AGENTS.override.md)",
+    "Edit(~/.ea/research/**/AGENTS.md)",
+    "Edit(~/.ea/research/**/AGENTS.override.md)",
+    "Edit(~/.local/AGENTS.md)",
+    "Edit(~/.local/AGENTS.override.md)",
+    "Edit(~/.local/state/AGENTS.md)",
+    "Edit(~/.local/state/AGENTS.override.md)",
 )
 
 

@@ -20,8 +20,9 @@ a production lane.
   eval sets the root to the run's throwaway EA_DIR, so the test ledger and
   a staged event land there and the code tree stays read-only. Network is
   off inside the sandbox; a live turn's tools reach it through the
-  mediator (see "The network" below). On a Mac the sandbox is macOS's own
-  (see "On a Mac" below).
+  mediator (see "The network" below). Each command line states these
+  limits itself (see "What each run states" below). On a Mac the sandbox
+  is macOS's own (see "On a Mac" below).
 - **Output.** The final agent message (`-o`) is the result; the JSONL
   event stream gives the commands it ran (`command_execution` items,
   reported as Bash tool calls), the files it changed, and the token usage.
@@ -31,6 +32,49 @@ a production lane.
   Claude subscription. `EA_CODEX_BIN` names another binary (a wrapper or
   a pinned version); the doctor's `EA_CODEX_CLI` names another probe
   script, which only its tests use.
+
+## What each run states
+
+Every Codex command line, a first run and a resumed one, says what the run
+may do, over what the account's `~/.codex/config.toml`, its rules files or
+a `.codex` folder in the working folder says (`codex_cli.limit_flags`,
+`RUN_OFF`):
+
+| Stated | In |
+|---|---|
+| no network for a command; the exact folders a `workspace-write` run may write | every run |
+| no request to leave the sandbox; the account's rules files left out | every run |
+| the account's apps, plugins, hooks and memories off; no MCP server; no program started after a turn | every run |
+| the working folder is no trusted project, so nothing in it configures the run | every run |
+| the hosted web search off | every run but a chat turn and the check of a reply, which have it live |
+| the shell, the image viewer, the browser, the computer and the image maker off (`hosted_text.CODEX_OFF`) | the tool-less calls |
+
+The model, the reasoning effort and the provider still come from
+`config.toml`. A scheduled run has no web search, as Claude's scheduled
+runs have none; the verbs both may use (`fetch_url.py`, `web_browser.py`,
+`drive_client.py`) work, through the mediator.
+
+The names are those of the Codex CLI 0.173 and 0.179. A Codex that does
+not have one of the features stops before the turn and names it. The run
+then starts again without that name and says so on stderr, and the next
+runs of the same process leave it out at once. The sandbox, the closed
+network and the write folders do not depend on a feature name.
+
+**Instruction files.** A session of either back end loads some files by
+their name: a CLAUDE.md, an AGENTS.md, a `.mcp.json`, what a `.claude`,
+`.codex` or `.agents` folder holds. The owner's process lists those files
+in the run's writable folders before and after each live run
+(`preprocessor/instruction_files.py`, one short child as the resident each
+time). A new or changed one is reported where the persistence digest
+reports, and the owner marks it seen. A folder that is too large or too
+slow to read to the end is reported too, once, until a look reads all of
+it again; what the look did list there is still compared. Three looks in a
+row that give no answer are reported once as well. The digest itself watches Codex's
+own folder: `config.toml` and the other `.toml` files, `rules/`, `hooks/`,
+`hooks.json`, `skills/`, `prompts/`, `agents/`, `memories/` and the
+AGENTS.md files. It leaves out what each run rewrites: the sign-in, the
+sessions, the data bases, the caches and the shell snapshots. The skills
+that come with Codex are one entry, so an update of Codex is one line.
 
 ## Commands
 
@@ -185,9 +229,8 @@ the turn needs no file and no network. When no model reads images, the
 same verb with `--output <EA_DIR>/state/<name>` saves the picture there
 (the mediator delivers it as the resident; outside sealed mail only), and
 Codex's `view_image` tool opens it: the sandbox confines writes, not
-reads. `view_image` is on in chat turns (run_turn passes no `--disable`;
-it is off only in the tool-less calls, hosted_text.CODEX_OFF), and the
-Codex suffix names both ways.
+reads. `view_image` is on in chat turns (it is off only in the tool-less
+calls, hosted_text.CODEX_OFF), and the Codex suffix names both ways.
 
 **What Claude Code loads by itself.** A Claude run loads the instruction
 files on its path (CLAUDE.md, CLAUDE.local.md, .claude/CLAUDE.md from the
@@ -305,7 +348,8 @@ shell and the mediator's own child run the tool in place. What holds:
 
 A turn's own commands (`curl`, `git`, `pip`, a script it wrote) still
 have no network, and the Codex suffix says so. Codex's own `web_search`
-tool is on in a live turn.
+tool is on in a chat turn and in the check of a reply, and off in every
+other run. The provider runs it, so the sandbox stays closed.
 
 **With no mediator** (an install that skipped mail mediation) nothing
 forwards, and the earlier arrangement stands: the bot fetches the links
@@ -418,8 +462,9 @@ and `review` (the briefing's pre-send review, the nightly reconcile and
 the backstop on local scheduling writes). Each goes through
 `preprocessor/hosted_text.py`, which asks the routing table for the
 task's hosted model. On Codex the call is `codex exec` with every tool
-off (`--disable` for the shell, the apps, the plugins, the hooks and the
-image viewer), read-only and ephemeral, on the account's own model. A
+off (the shell, the image viewer, the browser, the computer, the image
+maker and the web search, besides what is off in every run), read-only and
+ephemeral, on the account's own model. A
 run that executes a tool anyway counts as no answer.
 
 - As the resident by default, in an empty working folder of its own
