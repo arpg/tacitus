@@ -14,3 +14,5 @@
   had finished.
 - **The Graph gate step tells you how to go back to the earlier gate.** It
   said there was no way back; the owner steps now give the two commands.
+  The step's update command now names your git checkout, since the copy in
+  `/opt/ea-system` has no git data and the script stops there.

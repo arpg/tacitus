@@ -30,7 +30,8 @@ with its command:
   you read it.
 
 On an install that runs from your own checkout (not from `/opt`), use
-the same commands with the checkout's path.
+the same commands with the checkout's path. Step 4 is the other way
+round: its command always runs from your git checkout.
 
 ## The steps at a glance
 
@@ -39,13 +40,14 @@ the same commands with the checkout's path.
 | [1. The root step](#1-the-root-step) | after setup; when the doctor or the audit names a root script | `sudo bash /opt/ea-system/deploy/apply-host.sh` |
 | [2. The assistant's network limit](#2-the-assistants-network-limit) | when the audit's network or `tailscaled:` line warns; after your networks or resolver change (Linux) | `sudo bash /opt/ea-system/deploy/enable-resident-netpolicy.sh` |
 | [3. The web chat on its private socket](#3-the-web-chat-on-its-private-socket) | Linux web chat, when the doctor's `web chat: Tailscale sign-in` row warns | the `tailscale serve ... unix:...` line the row prints |
-| [4. The Graph gate's code](#4-the-graph-gates-code) | an install with the Graph gate, when the audit says its list differs | `sudo bash /opt/ea-system/deploy/enable-graph-gate.sh --update` |
+| [4. The Graph gate's code](#4-the-graph-gates-code) | an install with the Graph gate, when the audit says its list differs | `sudo bash <your git checkout>/deploy/enable-graph-gate.sh --update` |
 | [5. A plugin's secrets](#5-a-plugins-secrets) | when the doctor shows `plugin <name>: rotate its secrets` | new values in the plugin's `.env.secrets` |
 | [6. A plugin you never adopted](#6-a-plugin-you-never-adopted) | when the doctor shows `plugin <name>: not adopted` or `plugin <name>: ledger access refused` | `python3 /opt/ea-system/scripts/ea-plugin.py adopt <name> --accept-capabilities` |
 
-Steps 1, 2 and 4 are root commands. Step 1 runs steps 2 and 4 itself
-when its audit finds them due, so on most days step 1 is the only
-command you type.
+Steps 1, 2 and 4 are root commands. Step 1 runs step 2 itself when its
+audit finds it due, so on most days step 1 is the only command you
+type. Run from `/opt/ea-system`, it cannot do step 4: use that step's
+own command.
 
 ## 1. The root step
 
@@ -80,7 +82,7 @@ run. On Linux the scripts are, in order:
 | `enable-resident-netpolicy.sh` | step 2 |
 | `ssh-deny-resident.sh` | nobody logs in over ssh as the assistant |
 | `stage-proc-hidepid.sh` | the assistant cannot see other users' processes (after a reboot) |
-| `enable-graph-gate.sh` | step 4, on an install that has the gate |
+| `enable-graph-gate.sh` | step 4, on an install that has the gate; it stops with no change when step 1 runs from `/opt/ea-system` |
 
 On a Mac the same command runs the Mac order: the services as
 LaunchDaemons, mail mediation with the mediator's sandbox, the network
@@ -262,7 +264,7 @@ this computer's Tailscale operator.
 ## 4. The Graph gate's code
 
 ```bash
-sudo bash /opt/ea-system/deploy/enable-graph-gate.sh --update
+sudo bash <your git checkout>/deploy/enable-graph-gate.sh --update
 bash /opt/ea-system/deploy/enable-graph-gate.sh --status          # no sudo needed
 ```
 
@@ -271,7 +273,22 @@ bash /opt/ea-system/deploy/enable-graph-gate.sh --status          # no sudo need
 The gate runs from its own tree in `/opt/ea-gate`, which updates do
 not touch. When a release changes the gate or its list, the audit's
 `graph gate: its list is the committed one` line warns until you run
-this. Step 1 does the same when it repairs the gate.
+this.
+
+**Run it from your git checkout.** That is the folder you cloned Tacitus
+into, the one with a `.git` folder in it. The script installs the commit
+that folder is at. `/opt/ea-system` is a copy of the code with no git
+data, so the script stops there before it changes anything, and step 1
+run from there ends with `failed: enable-graph-gate`. The updates do not
+move your checkout. Before you run the command, see that
+`git -C <your git checkout> log -1 --oneline` names the commit in
+`/opt/ea-system/.deployed-commit`. When it does not, on an install with
+an update channel, bring the checkout to the installed release first:
+
+```
+git -C <your git checkout> fetch --tags
+git -C <your git checkout> checkout "$(cat /opt/ea-system/.version)"
+```
 
 **What it does.** It installs the release's gate and list into the
 gate's tree and restarts the gate. The gate's settings in
@@ -286,22 +303,22 @@ gate lines pass. When the update finds the gate's Microsoft sign-in
 gone, it says so and names `--sign-in`.
 
 **How to undo.** Before the update, write down the commit of the gate you
-have: `cat /opt/ea-gate/COMMIT` (`--status` shows it too). The script
-installs the commit of the checkout it stands in, so to step back, make
-a separate worktree at that commit in your git checkout and run its copy:
+have: `cat /opt/ea-gate/COMMIT` (`--status` shows it too). To step back,
+make a separate worktree at that commit, from your git checkout, and run
+its copy of the script:
 
 ```
-git worktree add <dir> <commit>
+git -C <your git checkout> worktree add <dir> <commit>
 sudo bash <dir>/deploy/enable-graph-gate.sh --update
 ```
 
 Never check out an older commit in the tree that deploys: that would put
 the whole assistant at it. The older gate lacks the fixes made since, and
-the audit's list line warns while you stay on it. The command at the top
-of this step brings the gate forward again.
-`sudo bash /opt/ea-system/deploy/enable-graph-gate.sh --rollback` is
-another thing: it gives the Microsoft sign-in back to you and turns the
-gate off.
+the audit's list line warns while you stay on it. To bring the gate
+forward again, run the first command of this step, from your git
+checkout. `sudo bash /opt/ea-system/deploy/enable-graph-gate.sh
+--rollback` is another thing: it gives the Microsoft sign-in back to you
+and turns the gate off.
 
 The gate's sign-in from the chat is off unless root turns it on:
 `sudo bash /opt/ea-system/deploy/enable-graph-gate.sh --chat-sign-in on`
