@@ -241,7 +241,7 @@ STEPS: list[dict] = [
           ["bash deploy/enable-codex.sh",
            "python3 preprocessor/model_routing.py set-hosted codex"],
           check=["python3 preprocessor/model_routing.py show"],
-          owner=True, where=HERE_PROMPT, when={"codex": True, "platform": "linux"},
+          owner=True, where=HERE_PROMPT, when={"codex": True},
           browser=True),
     _step("checklist", "Run the checklist and a first briefing",
           "The doctor proves each part works and names the fix for each part that does "

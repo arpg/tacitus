@@ -411,8 +411,26 @@ def stop() -> None:
 
 # ── the quota ─────────────────────────────────────────────────────────
 
+# Homebrew's two places on a Mac, and the Python versions it is asked for in
+# order (deploy/apply-host-macos.sh, brew_pythons).
+BREW_PREFIXES = ("/opt/homebrew", "/usr/local")
+BREW_PYTHONS = ("3.13", "3.12", "3.14", "3.11", "3.10")
+
+
+def resident_path() -> list[str]:
+    """The PATH of a command run as the resident. On a Mac, Homebrew's
+    Python comes before the system folders: Apple's /usr/bin/python3 is
+    3.9, which runs none of the tools."""
+    own = [f"{BOT_TREE}/.venv/bin", f"{BOT_HOME}/.local/bin"]
+    if sys.platform != "darwin":
+        return own + ["/usr/local/bin", "/usr/bin", "/bin"]
+    pythons = (f"{p}/opt/python@{v}/libexec/bin" for v in BREW_PYTHONS for p in BREW_PREFIXES)
+    first = next((d for d in pythons if os.access(f"{d}/python3", os.X_OK)), None)
+    return own + ([first] if first else []) + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+
+
 def _bot_env(extra: dict | None = None) -> list[str]:
-    env = {"HOME": str(BOT_HOME), "PATH": f"{BOT_TREE}/.venv/bin:{BOT_HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin"}
+    env = {"HOME": str(BOT_HOME), "PATH": ":".join(resident_path())}
     env.update(extra or {})
     return ["sudo", "-n", "-u", RESIDENT, "env"] + [f"{k}={v}" for k, v in env.items()]
 
@@ -423,7 +441,7 @@ def read_limits(timeout: int = 30, runner=None) -> dict:
     "resets_at"}, "secondary": {...}, "read_at"} or {"error"}."""
     if runner is not None:
         return runner()
-    cmd = _bot_env() + ["codex", "app-server"]
+    cmd = _bot_env() + [codex_cli.resident_program(), "app-server"]
     try:
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, text=True, cwd=str(BOT_HOME))

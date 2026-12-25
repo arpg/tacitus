@@ -24,6 +24,7 @@ import bot_source  # noqa: E402  (the bot's source, its parts included)
 # Taken before conftest's stand-in replaces it for every test.
 _REAL_ENSURE_LANE_CWD = cg.ensure_lane_cwd
 _REAL_MEDIATED = cg._mediated
+_REAL_READ_LIMITS = cg.read_limits
 
 
 @pytest.fixture
@@ -42,6 +43,23 @@ def private(tmp_path, monkeypatch):
 
 def _rows(name):
     return cg._read(name)
+
+
+def test_on_a_mac_the_quota_read_starts_the_residents_own_codex(tmp_path, monkeypatch):
+    """A Mac's PATH holds Homebrew's folders too, where the owner's Codex
+    can be, so the program goes by the path of the checked copy."""
+    monkeypatch.setenv("EA_BOT_HOME", str(tmp_path))
+    monkeypatch.setattr(codex_cli, "CODEX_BIN", "codex")
+    started = []
+
+    def popen(cmd, **kw):
+        started.append(cmd)
+        raise OSError("made up")
+    monkeypatch.setattr(cg.subprocess, "Popen", popen)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert "made up" in _REAL_READ_LIMITS()["error"]
+    assert started[0][:4] == ["sudo", "-n", "-u", cg.RESIDENT]
+    assert started[0][-2:] == [str(tmp_path / ".local" / "bin" / "codex"), "app-server"]
 
 
 # ── the window ───────────────────────────────────────────────────────
@@ -417,10 +435,23 @@ def test_codex_cli_runs_the_residents_codex_behind_the_prefix(tmp_path, monkeypa
     prefix = ["env", "HOME=/x"]
     res = codex_cli.run("hi", cwd=tmp_path, sandbox="workspace-write", add_dirs=[tmp_path / "q"],
                         prefix=prefix, last_message_dir=tmp_path)
-    assert seen["cmd"][:2] == prefix and seen["cmd"][2] == codex_cli.CODEX_BIN
+    assert seen["cmd"][:2] == prefix and seen["cmd"][2] == codex_cli.resident_program()
     assert "--add-dir" in seen["cmd"] and seen["cwd"] == str(tmp_path) and seen["input"] == "hi"
     assert res["output"] == "final answer" and res["usage"] == {"input_tokens": 3} and not res["harness_error"]
     assert Path(seen["cmd"][seen["cmd"].index("-o") + 1]).parent == tmp_path
+
+
+def test_on_a_mac_a_turn_starts_the_residents_own_codex_by_its_path(monkeypatch):
+    """The PATH there also holds Homebrew's folders, where the owner's
+    Codex can be: one no check has seen."""
+    monkeypatch.setenv("EA_BOT_HOME", "/Users/made-up")
+    monkeypatch.setattr(codex_cli, "CODEX_BIN", "codex")
+    monkeypatch.setattr(codex_cli.sys, "platform", "linux")
+    assert codex_cli.resident_program() == "codex"
+    monkeypatch.setattr(codex_cli.sys, "platform", "darwin")
+    assert codex_cli.resident_program() == "/Users/made-up/.local/bin/codex"
+    monkeypatch.setattr(codex_cli, "CODEX_BIN", "/made/up/codex")
+    assert codex_cli.resident_program() == "/made/up/codex"
 
 
 # ── grades, verdicts, the gate ───────────────────────────────────────
@@ -618,6 +649,22 @@ def test_the_bot_and_the_lane_runner_hand_turns_to_the_ghost():
     doc = (REPO / "docs" / "codex-harness.md").read_text()
     assert "## The ghost arm" in doc and "## Production" in doc
     assert (REPO / "deploy" / "enable-codex.sh").exists()
+
+
+def test_the_residents_path_names_homebrews_python_first_on_a_mac(tmp_path, monkeypatch):
+    own = [f"{cg.BOT_TREE}/.venv/bin", f"{cg.BOT_HOME}/.local/bin"]
+    monkeypatch.setattr(cg.sys, "platform", "linux")
+    assert cg.resident_path() == own + ["/usr/local/bin", "/usr/bin", "/bin"]
+    assert f"PATH={':'.join(cg.resident_path())}" in cg._bot_env()
+    monkeypatch.setattr(cg.sys, "platform", "darwin")
+    monkeypatch.setattr(cg, "BREW_PREFIXES", (str(tmp_path),))
+    system = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+    assert cg.resident_path() == own + system
+    for v in ("3.12", "3.14", "3.15"):
+        d = tmp_path / "opt" / f"python@{v}" / "libexec" / "bin"
+        d.mkdir(parents=True)
+        (d / "python3").touch(mode=0o755)
+    assert cg.resident_path() == own + [str(tmp_path / "opt/python@3.12/libexec/bin")] + system
 
 
 def test_the_enable_script_finds_the_binary_behind_npms_launcher(tmp_path):

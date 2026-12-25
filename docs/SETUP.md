@@ -62,7 +62,7 @@ pf rules) and lists the auth pin and the process view as not available.
 
 - **Claude Code** with a Max or Pro subscription. The agents use your quota. `ea-bot` (the
   service account) logs in with its own copy.
-- **Optional: Codex**, the Codex CLI signed in to a ChatGPT plan, on Linux. If Codex is on
+- **Optional: Codex**, the Codex CLI signed in to a ChatGPT plan. If Codex is on
   the machine, setup asks once whether Claude or Codex does the work
   ([Claude or Codex](#claude-or-codex)).
 - **Python 3.10+** (`python3 --version`). Use 3.12+ on Ubuntu 24.04 and later, where the
@@ -1112,8 +1112,8 @@ every install. Codex is a second choice for an owner who has the Codex CLI and a
 ChatGPT plan.
 
 Setup asks one question after the service account, and only when
-`codex` is on your PATH on Linux: Claude or Codex. Without Codex, or on
-macOS, it asks nothing and Claude does the work. `install.sh` records
+`codex` is on your PATH: Claude or Codex. Without Codex it asks nothing
+and Claude does the work. `install.sh` records
 the program that setup started on in
 `~/.local/share/ea-system/harness`, and the question starts from that
 value. With Codex and no Claude Code (or
@@ -1123,7 +1123,9 @@ steps for the terminal. On Codex, you type
 `! bash deploy/enable-codex.sh` in Claude Code (in a terminal when
 setup runs on the page). This copies your Codex into ea-bot's space,
 signs ea-bot in with a link and a code for any browser, and ends with a
-probe. Setup then runs
+probe. On a Mac it first shows that Codex's own sandbox keeps a command in
+its folder and off the network. When it does not, the step installs
+nothing and stops before the sign-in ([docs/codex-harness.md](codex-harness.md), "On a Mac"). Setup then runs
 `python3 preprocessor/model_routing.py set-hosted codex`. On Claude it
 runs `set-hosted claude`.
 
