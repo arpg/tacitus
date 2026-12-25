@@ -481,6 +481,181 @@ def test_get_message_finds_the_inbox_copy(mail):
     assert e.value.code == "not-found"
 
 
+# ── one command, one time limit ──────────────────────────────────────
+
+class SlowHelper:
+    """The fake helper with a clock of its own: each request takes `takes`
+    seconds, or its whole wait when that is shorter, and then times out.
+    `asked` holds (when it started, how long it may take, the request)."""
+
+    def __init__(self, fake, monkeypatch, *takes):
+        self.fake, self.takes, self.now, self.asked = fake, list(takes), 5000.0, []
+        monkeypatch.setattr(na.time, "monotonic", lambda: self.now)
+
+    def __call__(self, req):
+        wait = na.wait_for(req)
+        self.asked.append((self.now, wait, req))
+        takes = self.takes.pop(0) if len(self.takes) > 1 else self.takes[0]
+        self.now += min(takes, wait)
+        if takes > wait:
+            raise na.NativeError("timeout", f"the helper agent did not answer in {wait:.0f} s")
+        return self.fake(req)
+
+    def accounts(self):
+        return [req["args"]["account"] for _, _, req in self.asked]
+
+
+@pytest.fixture
+def slow(fake, priv, tokens, monkeypatch):
+    """(client, helper) of a scope with two accounts, each with new mail."""
+    fake.add_account("Home", ["me@example.org"], ["INBOX", "Sent", "Archive", "Drafts", "Trash"], kind="imap")
+    fake.add_message("Home", "INBOX", "<home-1@example.net>", "Tickets", "Lee <lee@example.net>",
+                     to=["me@example.org"], date="2026-10-23T09:00:00Z", content="Two tickets.")
+    scope = na.scope_from_dict({**SCOPE, "mail": {"accounts": SCOPE["mail"]["accounts"] + [
+        {"name": "Home", "kind": "imap", "addresses": ["me@example.org"]}]}})
+
+    def make(*takes):
+        helper = SlowHelper(fake, monkeypatch, *takes)
+        return na.NativeMailClient(na.NativeHelper(helper), scope, na.DraftRegistry(priv / na.DRAFTS_FILE),
+                                   approve=tokens, is_resident=lambda: False, now=lambda: NOW,
+                                   lock=lambda _id: na.nullcontext()), helper
+    return make
+
+
+LISTINGS = [lambda mail: mail.list_folder_messages("inbox")[0], lambda mail: mail.get_messages("inbox")]
+
+
+@pytest.mark.parametrize("read", LISTINGS, ids=["list_folder_messages", "get_messages"])
+def test_the_accounts_of_one_listing_share_one_time_limit(slow, read):
+    import mail_mediator
+    mail, helper = slow(70, 30)
+    assert {m["mailbox"]["account"] for m in read(mail)} == {"Work", "Home"}
+    assert [wait for _, wait, _ in helper.asked] == [na.MAIL_TIMEOUT_S, na.MAIL_TIMEOUT_S - 70]
+
+    mail, helper = slow(70)
+    start = helper.now
+    with pytest.raises(na.NativeError) as e:
+        read(mail)          # and not the mail of the account that did answer
+    assert e.value.code == "timeout" and helper.accounts() == ["Work", "Home"]
+    assert "'Home'" in str(e.value) and "'Work'" not in str(e.value) and "in 40 s" in str(e.value)
+    assert helper.now - start == na.MAIL_TIMEOUT_S < mail_mediator.EXEC_TIMEOUT_S
+
+
+@pytest.mark.parametrize("read", LISTINGS, ids=["list_folder_messages", "get_messages"])
+def test_no_request_starts_that_cannot_end_in_time(slow, read):
+    mail, helper = slow(na.MAIL_TIMEOUT_S - na.LEAST_WAIT_S + 1)
+    with pytest.raises(na.NativeError) as e:
+        read(mail)
+    assert e.value.code == "timeout" and helper.accounts() == ["Work"]
+    assert "'Home'" in str(e.value) and "was not made: 4 of the 110 s" in str(e.value)
+
+    mail, helper = slow(na.MAIL_TIMEOUT_S - na.LEAST_WAIT_S, 1)
+    assert len(read(mail)) == 4 and helper.asked[1][1] == na.LEAST_WAIT_S
+
+
+def test_each_read_of_a_process_that_runs_on_has_the_whole_time(slow):
+    mail, helper = slow(50)
+    for _ in range(3):
+        assert len(mail.get_messages("inbox")) == 4
+    assert [wait for _, wait, _ in helper.asked] == [110, 60] * 3
+    helper.takes = [200]
+    with pytest.raises(na.NativeError) as e:
+        mail.get_messages("inbox")
+    assert "'Work'" in str(e.value)
+    helper.takes = [50]     # a read that ran out of time takes none from the next one
+    assert len(mail.get_messages("inbox")) == 4
+
+
+def test_the_other_commands_that_ask_mail_twice_share_one_time_limit(slow, fake, tokens):
+    mail, helper = slow(1)
+    asked = {}
+
+    def run(name, call):
+        helper.asked, start = [], helper.now
+        out = call()
+        asked[name] = [req["verb"] for _, _, req in helper.asked]
+        assert [when + wait for when, wait, _ in helper.asked] == [start + na.MAIL_TIMEOUT_S] * len(helper.asked), name
+        return out
+    d = run("reply", lambda: mail.create_reply(na.message_handle("reply-3@example.org"), "Thanks."))
+    run("reply by thread", lambda: mail.create_reply(
+        na.message_handle("gone@example.org"), "Thanks.",
+        conversation_id=na.conversation_handle("root-1@example.org")))
+    run("edit", lambda: mail.update_draft(d["id"], "Thank you."))
+    fp = mail.draft_fingerprint(d["id"])
+    tokens.grant("t", "send", d["id"], fp)
+    assert run("send", lambda: mail.send_draft(d["id"], "t", fp))["status"] == "sent"
+    run("archive", lambda: mail.archive_message(na.message_handle("other-4@example.org")))
+    assert asked == {
+        "reply": ["get-message", "save-draft"],
+        "reply by thread": ["get-message", "find-thread", "get-message", "save-draft"],
+        "edit": ["save-draft", "delete-draft"],
+        "send": ["get-message", "send-message", "delete-draft"],
+        "archive": ["get-message", "move-message"]}
+
+
+def test_a_send_with_no_time_left_does_not_go_out(slow, fake, tokens):
+    mail, helper = slow(1)
+    d = mail.create_draft(["alex@example.org"], "Agenda", "Here it is.")
+    fp = mail.draft_fingerprint(d["id"])
+    tokens.grant("t", "send", d["id"], fp)
+    helper.takes = [108]
+    with pytest.raises(na.NativeError) as e:
+        mail.send_draft(d["id"], "t", fp)
+    assert e.value.code == "timeout" and "was not made" in str(e.value)
+    assert fake.sent == [] and mail.get_message_full(d["id"])["subject"] == "Agenda"
+
+
+def test_a_command_with_other_requests_puts_one_time_limit_around_all(slow, fake):
+    """Calendar and status requests count against it too, and wait no longer
+    than what is left of it."""
+    mail, helper = slow(20)
+    cal = na.NativeCalendarClient(mail.helper, mail.scope, now=lambda: NOW)
+    with na.time_limit():
+        mail.helper.call("status")
+        cal.get_calendar_view()
+        mail.get_messages("inbox")
+        cal.get_calendar_view()
+        with pytest.raises(na.NativeError) as e:
+            mail.get_message_full(na.message_handle("reply-3@example.org"))
+    assert e.value.code == "timeout" and "Mail account" not in str(e.value)
+    assert [(req["verb"], wait) for _, wait, req in helper.asked] == [
+        ("status", 60), ("list-events", 60), ("list-messages", 70), ("list-messages", 50),
+        ("list-events", 30), ("get-message", 10)]
+    cal.get_calendar_view()
+    assert helper.asked[-1][1] == na.DEFAULT_TIMEOUT_S
+
+
+def test_what_is_left_of_the_time_reaches_the_helper_and_ends_the_wait(tmp_path, monkeypatch):
+    """Both transports: the request names what is left, and the sender stops
+    then. A transport's own shorter time still wins."""
+    now = [100.0]
+    monkeypatch.setattr(na.time, "monotonic", lambda: now[0])
+    q = tmp_path / "queue"
+    q.mkdir(mode=0o700)
+    said = []
+
+    def nobody_answers(seconds):
+        said.append(json.loads(next(q.glob("req-*.json")).read_bytes())["wait"])
+        now[0] += seconds
+    monkeypatch.setattr(na.time, "sleep", nobody_answers)
+
+    def run(cmd, *, input, timeout, **kw):
+        assert json.loads(input)["wait"] == timeout
+        said.append(timeout)
+        raise subprocess.TimeoutExpired(cmd, timeout)
+    for transport in (na.QueueTransport(q, poll_s=10), na.SubprocessTransport("/no/helper", runner=run)):
+        said.clear()
+        with na.time_limit():
+            now[0] += 80
+            before = now[0]
+            with pytest.raises(na.NativeError) as e:
+                na.NativeHelper(transport).call("list-messages", {"account": "Home", "mailbox": "INBOX"})
+        assert set(said) == {30} and now[0] - before in (0, 30)
+        assert e.value.code == "timeout" and "'Home'" in str(e.value) and "in 30 s" in str(e.value)
+    assert list(q.iterdir()) == []
+    assert na.wait_for({"verb": "list-messages", "wait": 30}, 10) == 10
+
+
 # ── drafts ───────────────────────────────────────────────────────────
 
 def _drafts(fake):

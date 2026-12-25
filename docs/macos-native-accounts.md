@@ -148,7 +148,9 @@ targets a different id, a different version, or exceeds 16 MB is a
 
 The transport adds `"wait"` to the request: the seconds its sender waits,
 counted from the moment the file is placed. The helper does not work past
-it. A request without one counts as 60 seconds, for Mail 110.
+it. A request without one counts as 60 seconds, for Mail 110. A command
+that asks more than once has 110 seconds for all its requests, and each
+names what is left ("The helper").
 
 | Helper verb | Where | Class |
 |---|---|---|
@@ -883,6 +885,8 @@ app.
 |---|---|---|
 | The sender of a calendar, contacts or status request waits | 60 | `DEFAULT_TIMEOUT_S`, `appWait` |
 | The sender of a Mail request waits | 110 | `MAIL_TIMEOUT_S`, `mailWait` |
+| All requests of one command, together | 110 | `time_limit` |
+| The least time left for one more request of a command | 5 | `LEAST_WAIT_S` |
 | `mail.js` may run, for a search | 105 | `mailSearchLimit` |
 | `mail.js` may run, for another read | 90 | `mailLimit` |
 | Mail stops this long before its sender does | 3 | `answerMargin` |
@@ -893,6 +897,16 @@ The time a request spends behind another one counts. So the helper ends
 whichever comes first, and the sender gets `timeout` from the helper. A
 request with less time than that left is not run. A test holds the numbers of
 both sides together.
+
+**One command, one limit.** A listing asks Mail once for each account, a
+reply looks for its message and then saves the draft. All the requests of one
+client method share 110 seconds, so the command ends with a reason before the
+mediator ends it. When the time runs out, the error is `timeout`; a request
+for one account names it. The messages already read from the other accounts are
+not returned, since they would look like all the mail. Each method starts with
+the whole time, so a scheduled job that runs on has it for each read. A command
+that calls more than one method, also of the calendar, opens
+`native_accounts.time_limit()` around them.
 
 - **No prompt from a read.** Before a Mail read the helper asks macOS, with no
   prompt, whether it may read Mail, and answers `not-determined` or

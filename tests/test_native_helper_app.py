@@ -202,6 +202,7 @@ def test_the_helper_and_the_sender_agree_on_the_limits():
     assert margin > 0 and max(limits) + margin <= na.MAIL_TIMEOUT_S <= _number("longestWait")
     import mail_mediator
     assert na.MAIL_TIMEOUT_S < mail_mediator.EXEC_TIMEOUT_S
+    assert margin < na.LEAST_WAIT_S      # the helper runs each request that a command still places
     import native_app
     assert max(limits) + margin < native_app.OLD_WAIT_S
     said = re.search(r"a search in Mail takes up to (\d+) seconds", (ROOT / "scripts" / "native_app.py").read_text())
