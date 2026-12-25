@@ -18,9 +18,11 @@
 #   2. Writes ~ea-bot/.codex/config.toml: the model, no network inside the
 #      sandbox, and trust for the lane directories.
 #   3. Signs ea-bot in with a device code (`codex login --device-auth`):
-#      the resident holds its own Codex login, as it holds its own Claude
-#      login, and never the owner's token file.
-#   4. Probes: `codex_cli.py probe` as ea-bot must answer OK.
+#      the resident holds a Codex login of its own, never the owner's token
+#      file.
+#   4. Probes: `codex_cli.py probe` as ea-bot must answer OK. Then it writes
+#      down that Codex is set up, and gives the work to Codex when you picked
+#      Codex for it in install.sh and no choice is made yet.
 # On a Mac it checks one more thing between 2 and 3: a command in Codex's
 # own sandbox, run as ea-bot, writes only in its working folder and has no
 # network (preprocessor/codex_confined.py). There Codex's sandbox is the
@@ -83,6 +85,7 @@ else
 fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BREW_PREFIXES="/opt/homebrew /usr/local"
+. "$SCRIPT_DIR/deploy/models.sh"
 
 # Where the real binary is. `codex` on the owner's PATH is usually npm's
 # JavaScript launcher (bin/codex.js in the @openai/codex package); the
@@ -171,6 +174,13 @@ as_bot() { sudo -u ea-bot ${ASK[@]+"${ASK[@]}"} env HOME="$EA_BOT_HOME" PATH="$B
 [ "$MODE" = setup ] || as_bot true 2>/dev/null \
     || { echo "your account cannot act as ea-bot without a password" >&2; exit 1; }
 
+routing() { "$PY" "$SCRIPT_DIR/preprocessor/model_routing.py" "$@"; }
+# claude_here: Claude is set up, so it takes the work Codex does not do. Only
+# the program's own "not set up" (exit 3) says that it is not.
+claude_here() { local rc=0; routing needs claude >/dev/null 2>&1 || rc=$?; [ "$rc" != 3 ]; }
+# Who sorts the mail while the owner's own Codex does not.
+meanwhile() { if claude_here; then echo "Claude does that."; else echo "No mail is sorted until then."; fi; }
+
 # Codex's package as it was, in a folder beside the one in use (VENDOR_NEW):
 # Codex finds the programs it brings (codex-path/rg among them) only when it
 # is in bin/ with their folders beside bin/. It takes the place of the one in
@@ -254,7 +264,7 @@ left_early() {
         echo "[codex] stopped while the new Codex was put in place. Run this again." >&2
     elif settle_old_copy && drop_new_copy; then
         echo "[codex] stopped. The new Codex is not installed. A Codex that ea-bot had before, and its settings, stay as they were." >&2
-        [ "$ON_MAC" = 0 ] || [ -e "$CHECKED" ] || echo "        Your own Codex sorts no mail until a run of this step passes. Claude does that." >&2
+        [ "$ON_MAC" = 0 ] || [ -e "$CHECKED" ] || echo "        Your own Codex sorts no mail until a run of this step passes. $(meanwhile)" >&2
     else
         echo "[codex] stopped, and ea-bot's account could not be cleaned up. Run this again." >&2
     fi
@@ -306,34 +316,38 @@ record_checked() {
     [ ! -d "$src/bin" ] || src="$src/bin"
     if [ -z "$cmd" ] || ! [ "$src/codex" -ef "$BIN_DIR/codex" ]; then
         echo "[codex] The Codex that passed is not the one your own account starts (${cmd:-none found})." >&2
-        echo "        Your own Codex sorts no mail. Claude does that. To change it, run this without EA_CODEX_SRC." >&2
+        echo "        Your own Codex sorts no mail until this is changed. $(meanwhile) To change it, run this without EA_CODEX_SRC." >&2
         return
     fi
     real="$(real_file "$cmd")"
     hash="$(file_hash < "$src/codex")"
     if [ -z "$hash" ] || [ "$hash" != "$(as_bot cat "$VENDOR/bin/codex" | file_hash)" ]; then
-        echo "[codex] Your own Codex changed while this ran, so it sorts no mail. Claude does that. Run this again." >&2
+        echo "[codex] Your own Codex changed while this ran, so it sorts no mail until you run this again. $(meanwhile)" >&2
         return
     fi
     lines="$(file_hash < "$real")  $real"
     [ "$real" -ef "$src/codex" ] || lines="$lines
 $hash  $src/codex"
     if ! { mkdir -p -m 700 "$(dirname "$CHECKED")" && (umask 077; printf '%s\n' "$lines" > "$CHECKED"); } 2>/dev/null; then
-        echo "[codex] $CHECKED cannot be written, so your own Codex sorts no mail. Claude does that." >&2
+        echo "[codex] $CHECKED cannot be written, so your own Codex sorts no mail until it can. $(meanwhile)" >&2
         echo "        Repair that folder, then run this again." >&2
         return
     fi
     other="$(scheduled_codex)"
     if [ -n "$other" ] && ! [ "$other" -ef "$cmd" ]; then
         echo "[codex] This Mac has a second Codex, and scheduled work starts that one: $other" >&2
-        echo "        It sorts no mail until it passes this step. Claude does that. To check it, run:" >&2
+        echo "        It sorts no mail until it passes this step. $(meanwhile) To check it, run:" >&2
         echo "        EA_CODEX_BIN=$(printf '%q' "$other") bash $(printf '%q' "$SCRIPT_DIR/deploy/enable-codex.sh")" >&2
     fi
 }
 # The commands that put Claude back, in full: Apple's own python3 is too old
-# for them.
+# for them. With no Claude here, the one command that adds it.
 give_work_to_claude() {
     local back
+    if ! claude_here; then
+        echo "        Claude is not set up on this computer. To add it, run: bash $(printf '%q' "$SCRIPT_DIR/scripts/install/ea-bot-token.sh")" >&2
+        return
+    fi
     back="$(printf '%q %q set-hosted' "$PY" "$SCRIPT_DIR/preprocessor/model_routing.py")"
     echo "        To give the work to Claude, run: $back claude" >&2
     echo "        A task you set to Codex on its own stays on Codex after that. Change it on the Settings page," >&2
@@ -505,7 +519,7 @@ if [ "$ON_MAC" = 1 ]; then
         drop_new_copy
         echo "[codex] stopped before the sign-in: on this Mac it is not shown that this Codex keeps a command" >&2
         echo "        inside its own folder and off the network (the line above says what failed). It is not installed." >&2
-        echo "        Your Codex also sorts no mail until a run of this step passes. Claude does that." >&2
+        echo "        Your Codex also sorts no mail until a run of this step passes. $(meanwhile)" >&2
         if as_bot test -e "$LAUNCHER"; then
             echo "[codex] check: the Codex ea-bot has already"
             if holds "$LAUNCHER" "$SETTINGS"; then
@@ -516,7 +530,8 @@ if [ "$ON_MAC" = 1 ]; then
             if [ "$HELD" != 3 ]; then
                 trap - EXIT
                 echo "        The check gave no clear answer about the Codex ea-bot had before, so it stays, and work" >&2
-                echo "        goes on with it. Run this again. Until it passes, Claude is the safe choice." >&2
+                echo "        goes on with it. Run this again." >&2
+                ! claude_here || echo "        Until it passes, Claude is the safe choice." >&2
                 give_work_to_claude
                 exit 1
             fi
@@ -527,8 +542,11 @@ if [ "$ON_MAC" = 1 ]; then
             echo "        Work that it started before this goes on until it ends. Restart the Mac to stop it at once." >&2
         fi
         trap - EXIT
-        echo "        ea-bot has no Codex now. If Codex is your choice, Claude does the work until ea-bot has it" >&2
-        echo "        again. Where Claude is not set up, the briefing, other scheduled work and chats stop." >&2
+        if claude_here; then
+            echo "        ea-bot has no Codex now. If Codex is your choice, Claude does the work until ea-bot has it again." >&2
+        else
+            echo "        ea-bot has no Codex now, so the briefing, other scheduled work and chats stop until it has one." >&2
+        fi
         give_work_to_claude
         echo "        To try Codex again, update macOS and Codex, then run this again." >&2
         exit 1
@@ -546,11 +564,28 @@ echo "[codex] 4/4 probe"
 as_bot sh -c "cd '$EA_BOT_HOME' && python3 '$BOT_TREE/preprocessor/codex_cli.py' probe"
 # From here the program counts Codex as set up because ea-bot has it and is
 # signed in to it. A record that said otherwise is dropped, so the choice
-# between the models on the Settings page appears by itself.
-"$PY" "$SCRIPT_DIR/preprocessor/model_routing.py" set-up --look codex \
-    || echo "[codex] The list of models was not updated. To do it, run: $(printf '%q %q set-up --look codex' "$PY" "$SCRIPT_DIR/preprocessor/model_routing.py")" >&2
+# between the models on the Settings page appears by itself. With Codex
+# picked for the work it becomes the hosted model, unless one is chosen
+# already, and a Claude that ea-bot never signed in to counts for nothing. A
+# record that fails is said and never undoes the sign-in.
+not_recorded() { echo "[codex] The list of models was not updated. To do it, run: $(printf '%q %q' "$PY" "$SCRIPT_DIR/preprocessor/model_routing.py") $1" >&2; }
+routing set-up --look codex || not_recorded "set-up --look codex"
+# With Claude alone picked before, Codex is now the second one.
+models_add "$HOME" codex || true
+if ! models_want_claude "$HOME" && [ "$(as_bot sh -c "$CLAUDE_LOGIN_LOOK" sh "$EA_BOT_HOME" 2>/dev/null)" = no ]; then
+    routing set-up --remove claude || not_recorded "set-up --remove claude"
+fi
+if [ "$(models_worker "$HOME")" = codex ]; then
+    routing set-hosted codex --if-not-chosen || not_recorded "set-hosted codex"
+fi
 if [ "$ON_MAC" = 1 ]; then
     printf '[codex] done. The harness: %q %q status\n' "$PY" "$SCRIPT_DIR/preprocessor/codex_harness.py"
 else
     echo "[codex] done. The harness: python3 preprocessor/codex_harness.py status"
+fi
+if claude_here; then
+    echo "[codex] Claude and Codex are both set up. The web app's Settings page has the choice \"Claude or Codex\"."
+else
+    echo "[codex] The assistant works with Codex. You are done with this step."
+    ! models_want_claude "$HOME" || printf '        To add Claude too, run: bash %q\n' "$SCRIPT_DIR/scripts/install/ea-bot-token.sh"
 fi

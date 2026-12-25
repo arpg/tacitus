@@ -41,11 +41,15 @@ def _host(tmp_path, chat=None):
     (code / "deploy" / "macos").mkdir(parents=True)
     (code / "deploy" / "apply-host.sh").write_bytes(SCRIPT.read_bytes())
     (code / "deploy" / "apply-host-macos.sh").write_bytes(MACOS.read_bytes())
+    (code / "deploy" / "models.sh").write_bytes((ROOT / "deploy" / "models.sh").read_bytes())
     sandbox_sh = code / "deploy" / "macos" / "mediator-sandbox.sh"
     sandbox_sh.write_bytes((ROOT / "deploy" / "macos" / "mediator-sandbox.sh").read_bytes())
     (code / "preprocessor").mkdir()
     for name in ("owner_trust.py", "ea_config.py"):
         (code / "preprocessor" / name).write_bytes((ROOT / "preprocessor" / name).read_bytes())
+    # The hosted models' record: the commands that change it, in the log.
+    (code / "preprocessor" / "model_routing.py").write_text(
+        f'import sys\nopen("{log}", "a").write("model_routing " + " ".join(sys.argv[1:]) + "\\n")\n')
     block = chat if chat is not None else {
         "frontend": "web", "web": {"port": 8470, "base_path": "/chat", "public_url": WEB_URL,
                                    "tailscale_login": WEB_LOGIN}}

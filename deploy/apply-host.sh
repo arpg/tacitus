@@ -13,7 +13,8 @@
 #
 #   service-account  the ea-bot user and its copy of the code (scripts/install/setup-ea-user.sh)
 #   overlay          the install overlay every session reads (preprocessor/install_overlay.py)
-#   bot-login        ea-bot's year-long Claude login (scripts/install/ea-bot-token.sh)
+#   bot-login        ea-bot's year-long Claude login (scripts/install/ea-bot-token.sh), when
+#                    Claude is one of the models you picked in install.sh (deploy/models.sh)
 #   harden           the services from /opt/ea-system (deploy/harden-permissions.sh)
 #   trust            your private settings, when a value to trust is new after the
 #                    hardening (preprocessor/owner_trust.py seed)
@@ -56,6 +57,7 @@ esac
 # runs the audit once as the owner (deploy/audit-refresh.sh).
 . "$CODE/deploy/audit-refresh.sh"
 export EA_AUDIT_REFRESH=later
+. "$CODE/deploy/models.sh"
 AUDIT_DONE=""
 
 red(){ printf '\033[31m%s\033[0m\n' "$*"; }
@@ -326,6 +328,8 @@ except Exception:
     sys.exit(1)
 sys.exit(0 if isinstance(d, dict) and (d.get("env") or {}).get("CLAUDE_CODE_OAUTH_TOKEN") else 1)'
 
+# What the service account step says of Claude Code, with Claude picked.
+own_claude(){ if models_want_claude "$REAL_HOME"; then printf 'gives it a Claude Code of its own and '; else printf 'and '; fi; }
 unit_title(){
   case "$1" in
     service-account) echo "the service account" ;;
@@ -339,7 +343,7 @@ unit_title(){
 }
 unit_what(){
   case "$1" in
-    service-account) echo "creates the user ea-bot that $PRODUCT runs as, moves ~/.ea into its home, gives it a Claude Code of its own and turns mail mediation on (scripts/install/setup-ea-user.sh)" ;;
+    service-account) echo "creates the user ea-bot that $PRODUCT runs as, moves ~/.ea into its home, $(own_claude)turns mail mediation on (scripts/install/setup-ea-user.sh)" ;;
     overlay)         echo "writes your institution's facts into the install overlay, the file every $PRODUCT session reads (install_overlay.py render, then install)" ;;
     bot-login)       echo "signs ea-bot in to Claude with a token that lasts about a year: open the link it prints, approve, paste the code back, then paste the token it shows (scripts/install/ea-bot-token.sh)" ;;
     web-serve)       echo "publishes the web chat on your tailnet only, on the chat's private socket where this machine has one: tailscale serve $(serve_args)" ;;
@@ -362,6 +366,7 @@ unit_why(){
 # 0 when the step applies to this install.
 unit_applies(){
   case "$1" in
+    bot-login) models_want_claude "$REAL_HOME" ;;
     web-serve) [ "$(plan_get web)" = 1 ] ;;
     # After a first install the hardening seed has run; a value new since
     # then (the EA-Managed calendar named later) is seeded on its own.
@@ -580,6 +585,20 @@ install_steps(){
 INSTALL_FAILED=""
 install_steps || exit 1
 
+# With Codex picked, a Claude that ea-bot never signed in to does not count
+# as set up: no work waits for it, and no check asks for its login. A look
+# that did not run records nothing. With Claude alone the check stays red.
+record_claude(){
+  models_want_codex "$REAL_HOME" || return 0
+  [ "$(as_bot /bin/sh -c "$CLAUDE_LOGIN_LOOK" sh "$EA_BOT_HOME" 2>/dev/null)" = no ] || return 0
+  if ! as_owner "$OWNER_PY" "$CODE/preprocessor/model_routing.py" set-up --remove claude >/dev/null; then
+    red "The list of models was not updated. As yourself, run: python3 $CODE/preprocessor/model_routing.py set-up --remove claude"
+  elif models_want_claude "$REAL_HOME"; then
+    echo "Claude is not signed in, so $PRODUCT uses Codex only. To add Claude, run: bash $CODE/scripts/install/ea-bot-token.sh"
+  fi
+}
+[ "$PLAN" = 1 ] || record_claude
+
 # ── The boundary audit and the root scripts it names ─────────────────
 
 # The audit exits 1 when a check fails, which is when its findings matter
@@ -646,7 +665,14 @@ last_look(){
   AUDIT_DONE=1
   ( unset EA_AUDIT_REFRESH; audit_refresh "$REAL_USER" "$CODE" )
 }
-finish(){ last_look; [ -z "$INSTALL_FAILED" ] || { red "failed:$INSTALL_FAILED"; exit 1; }; exit "${1:-0}"; }
+# With Codex picked, its sign-in is the next step: it is yours, not root's.
+codex_next(){
+  models_want_codex "$REAL_HOME" || return 0
+  [ "$(as_bot /bin/sh -c "$CODEX_LOGIN_LOOK" sh "$EA_BOT_HOME" 2>/dev/null)" = no ] || return 0
+  bold "Next: sign $PRODUCT in to Codex. As yourself, without sudo, run"
+  echo "  bash $CODE/deploy/enable-codex.sh"
+}
+finish(){ last_look; codex_next; [ -z "$INSTALL_FAILED" ] || { red "failed:$INSTALL_FAILED"; exit 1; }; exit "${1:-0}"; }
 
 bold "Checking this machine (the daily boundary audit, run as $REAL_USER)"
 before="$(audit_json | findings)" || { red "the audit did not run: try  python3 $CODE/scripts/boundary-audit.py --dry-run"; exit 1; }

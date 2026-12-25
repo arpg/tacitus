@@ -123,6 +123,7 @@ def _mac(tmp_path, kind="npm", ok=True, python="3.12", signed_in=False, model='m
     assert text.count(BREW) == 1
     (tmp_path / "deploy").mkdir()
     (tmp_path / "deploy" / SCRIPT.name).write_text(text.replace(BREW, f'BREW_PREFIXES="{brew}"'))
+    (tmp_path / "deploy" / "models.sh").write_text((REPO / "deploy" / "models.sh").read_text())
     (tmp_path / "home" / ".codex").mkdir(parents=True, exist_ok=True)
     (tmp_path / "home" / ".codex" / "config.toml").write_text(model)
     # Made up, and never to be read: the owner's own login.
@@ -160,7 +161,8 @@ def test_the_step_copies_checks_signs_in_and_probes_in_that_order(tmp_path, kind
     said = log.read_text().splitlines()
     assert [ln.split(" from=")[0] for ln in said] == [
         "codex --version", "python3 codex_confined.py check", "codex login status",
-        "codex login --device-auth", "python3 codex_cli.py probe", "python3 model_routing.py set-up"]
+        "codex login --device-auth", "python3 codex_cli.py probe", "python3 model_routing.py set-up",
+        "python3 model_routing.py needs"]
     conf = (bot / ".codex" / "config.toml").read_text()
     assert 'model = "m-test"' in conf and "network_access = false" in conf
     assert (bot / ".codex" / "config.toml").stat().st_mode & 0o077 == 0
@@ -390,7 +392,6 @@ def test_the_text_after_a_removal_says_what_happens_and_how_to_give_the_work_to_
     _bot, _log, env, _before = _updated(tmp_path, False, False)
     said = _run(env).stderr
     assert "Claude does the work until ea-bot has it" in said
-    assert "Where Claude is not set up, the briefing, other scheduled work and chats stop" in " ".join(said.split())
     assert "Work that it started before this goes on until it ends" in said
     line = next(ln for ln in said.splitlines() if ln.endswith("set-hosted claude"))
     py, script, *rest = shlex.split(line.split("run: ")[1])

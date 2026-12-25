@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #
-# A year-long Claude login for the ea-bot user.
+# A year-long Claude login for the ea-bot user. It is also the one command
+# that adds Claude to an install that works with Codex: it installs ea-bot's
+# Claude Code where there is none, and after a login that works it records
+# that Claude is set up, so that Settings shows the choice between the two.
 #
 # ea-bot's browser login (`/login`) keeps a short-lived access token that
 # Claude Code renews every few hours with a refresh token. When that
@@ -26,6 +29,8 @@
 set -euo pipefail
 
 EA_BOT_USER="${EA_BOT_USER:-ea-bot}"
+CODE="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$CODE/deploy/models.sh"
 # macOS has no getent: under pipefail its missing command would end the
 # script here, so a miss falls through to dscl.
 EA_BOT_HOME="$(getent passwd "$EA_BOT_USER" 2>/dev/null | cut -d: -f6)" || EA_BOT_HOME=""
@@ -42,10 +47,25 @@ fi
 # The Claude binary ea-bot runs, in the bot's order (ea-chat-bot.py,
 # _detect_claude_bin): its own install, then the system-wide ones.
 CLAUDE=""
-for c in "$EA_BOT_HOME/.local/bin/claude" /usr/local/bin/claude /usr/bin/claude; do
-    if (cd / && sudo -n -u "$EA_BOT_USER" test -x "$c") 2>/dev/null; then CLAUDE="$c"; break; fi
-done
-[[ -n "$CLAUDE" ]] || { echo "ea-bot-token: no claude $EA_BOT_USER can run (docs/SETUP.md 'The service account')" >&2; exit 2; }
+find_claude() {
+    local c
+    for c in "$EA_BOT_HOME/.local/bin/claude" /usr/local/bin/claude /usr/bin/claude; do
+        if (cd / && sudo -n -u "$EA_BOT_USER" test -x "$c") 2>/dev/null; then CLAUDE="$c"; return 0; fi
+    done
+    return 1
+}
+if ! find_claude; then
+    (cd / && sudo -u "$EA_BOT_USER" true) || { echo "ea-bot-token: your account cannot act as $EA_BOT_USER; nothing was changed" >&2; exit 2; }
+fi
+if ! find_claude; then
+    echo "The assistant's own account ($EA_BOT_USER) has no Claude Code yet, so this installs it there first."
+    echo "It is a download from claude.ai. Your own account is not changed."
+    install_claude_for_bot "$EA_BOT_HOME" && find_claude || {
+        echo "ea-bot-token: Claude Code was not installed for $EA_BOT_USER. Check your internet connection, then run this again." >&2
+        exit 2
+    }
+    echo ""
+fi
 
 SETTINGS="$EA_BOT_HOME/.claude/settings.json"
 
@@ -132,4 +152,37 @@ os.chmod(path, 0o600)
 fi
 echo "ok: one turn ran on the stored token."
 (cd / && sudo -u "$EA_BOT_USER" env HOME="$EA_BOT_HOME" "$CLAUDE" auth status 2>/dev/null) | grep -E '"(loggedIn|authMethod)"' || true
+
+# Under sudo the records are still yours: they are written as you.
+OWNER="$(id -un)" OWNER_HOME="$HOME"
+if [[ "$(id -u)" = 0 && -n "${SUDO_USER:-}" ]]; then
+    OWNER="$SUDO_USER"
+    OWNER_HOME="$(getent passwd "$OWNER" 2>/dev/null | cut -d: -f6)" || OWNER_HOME=""
+    if [[ -z "$OWNER_HOME" ]] && command -v dscl >/dev/null 2>&1; then
+        OWNER_HOME="$(dscl . -read "/Users/$OWNER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')" || OWNER_HOME=""
+    fi
+fi
+as_you() {
+    if [[ "$(id -un)" = "$OWNER" ]]; then "$@"
+    else (cd / && sudo -n -u "$OWNER" env HOME="$OWNER_HOME" EA_BOT_HOME="$EA_BOT_HOME" "$@"); fi
+}
+PY="$OWNER_HOME/.local/share/ea-system/bin/python3"
+[[ -x "$PY" ]] || PY=python3
+routing() { as_you "$PY" "$CODE/preprocessor/model_routing.py" "$@"; }
+# Claude beside Codex: the AI that does the work now goes on doing it, until
+# you pick the other one. A record that fails never undoes the login.
+recorded=1
+if [[ -n "$OWNER_HOME" && "$OWNER" != root ]]; then
+    if [[ "$(models_picked "$OWNER_HOME")" = codex ]] || ! routing needs claude >/dev/null 2>&1; then
+        routing set-hosted codex --if-not-chosen >/dev/null 2>&1 || true
+        routing set-up --add claude >/dev/null || recorded=0
+        as_you bash "$CODE/deploy/models.sh" add claude || recorded=0
+    fi
+fi
+if [[ "$recorded" = 0 ]]; then
+    echo "The login works, but the list of models was not updated. To do it, run:" >&2
+    echo "  $PY $CODE/preprocessor/model_routing.py set-up --add claude" >&2
+elif models_want_codex "$OWNER_HOME" && routing needs codex >/dev/null 2>&1; then
+    echo "Claude and Codex are both set up. The web app's Settings page now has the choice \"Claude or Codex\"."
+fi
 echo "Claude Code reads it at every start. Renew in about a year: run this script again. The doctor (scripts/ea-doctor.py) reports the login."

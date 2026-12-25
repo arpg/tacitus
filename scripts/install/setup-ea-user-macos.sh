@@ -10,8 +10,8 @@
 #   /Users/ea-bot/.ea/       — shared state directory (group-rw)
 #   ~/.ea symlink → /Users/ea-bot/.ea (back-compat with Linux paths)
 #
-# The bot (ea-chat-bot.py) runs as the invoking user. Claude
-# subprocesses run as ea-bot via `sudo -u ea-bot`.
+# The bot (ea-chat-bot.py) runs as the invoking user. Claude and Codex
+# run as ea-bot via `sudo -u ea-bot`.
 #
 # BEST-EFFORT SCRIPT: the author does not have a macOS environment to
 # test against. Read each step before running, and ask Claude Code if
@@ -52,7 +52,8 @@ REAL_UID="$(id -u "$REAL_USER")"
 REAL_GROUP="$(id -gn "$REAL_USER")"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"   # the checkout root; this script lives in scripts/install/
-CLAUDE_BIN="$(which claude 2>/dev/null || echo /usr/local/bin/claude)"
+# Which AI the assistant works with (your answer to install.sh).
+. "$SCRIPT_DIR/deploy/models.sh"
 EA_BOT_HOME="/Users/ea-bot"
 EA_BOT_EA_DIR="$EA_BOT_HOME/.ea"
 EA_BOT_SCRIPT_DIR="$EA_BOT_HOME/ea-system"
@@ -66,7 +67,7 @@ echo "Real home:        $REAL_HOME"
 echo "Dev source:       $SCRIPT_DIR"
 echo "Deploy target:    $EA_BOT_SCRIPT_DIR"
 echo "EA state dir:     $EA_BOT_EA_DIR"
-echo "Claude bin:       $CLAUDE_BIN"
+echo "Works with:       $(models_picked "$REAL_HOME" | sed 's/^$/claude/; s/ / and /')"
 echo ""
 
 # ── Step 1: Create 'ea' group via dscl ─────────────────────────────
@@ -285,7 +286,8 @@ echo "Removing other-execute from $REAL_HOME..."
 chmod o-x "$REAL_HOME"
 
 # ── Step 6: Claude Code config for ea-bot ──────────────────────────
-echo "Setting up Claude Code config for ea-bot..."
+# The folder is made with Codex alone too, so that Claude can be added later.
+if models_want_claude "$REAL_HOME"; then echo "Setting up Claude Code config for ea-bot..."; fi
 tc_as_user ea-bot mkdir -p "$EA_BOT_HOME/.claude" || true
 # Root reads the owner's copy; ea-bot writes its own, so root writes nothing
 # in ea-bot's home.
@@ -312,21 +314,22 @@ n="$(tc_not_resident "$EA_BOT_HOME/.claude" "$EA_BOT_UID")"
 # path into it would open the whole home. So ea-bot gets its own native
 # install at $EA_BOT_HOME/.local/bin/claude, which updates itself; nothing
 # is copied from the owner's install, now or later.
+# With Codex alone there is none: scripts/install/ea-bot-token.sh installs it
+# when you add Claude, and deploy/enable-codex.sh gives ea-bot its Codex.
 EA_BOT_CLAUDE="$EA_BOT_HOME/.local/bin/claude"
 if sudo -u ea-bot test -x "$EA_BOT_CLAUDE"; then
     echo "Claude Code for ea-bot: $EA_BOT_CLAUDE present"
+elif ! models_want_claude "$REAL_HOME"; then
+    echo "The assistant works with Codex, so ea-bot gets no Claude Code."
 else
     echo "Installing Claude Code for ea-bot (native installer, as ea-bot)..."
-    # From /, not the caller's directory, which ea-bot may not be able to
-    # enter (the installer fails on getcwd).
-    if ( cd / && sudo -u ea-bot env HOME="$EA_BOT_HOME" bash -c 'cd "$HOME" && curl -fsSL https://claude.ai/install.sh -o "$HOME/.claude-install.sh" && bash "$HOME/.claude-install.sh"; rc=$?; rm -f "$HOME/.claude-install.sh"; exit $rc' ); then
+    if install_claude_for_bot "$EA_BOT_HOME"; then
         echo "Claude Code for ea-bot: installed at $EA_BOT_CLAUDE"
     else
         echo "WARNING: the install did not finish. Run it later, then re-run this script:"
         echo "  cd / && sudo -u ea-bot env HOME=$EA_BOT_HOME bash -c 'cd ~ && curl -fsSL https://claude.ai/install.sh | bash'"
     fi
 fi
-CLAUDE_BIN="$EA_BOT_CLAUDE"
 
 # ── Step 7: Sudoers entry ──────────────────────────────────────────
 SUDOERS_FILE="/etc/sudoers.d/ea-bot"
@@ -369,10 +372,15 @@ if [ -n "${EA_APPLY_HOST:-}" ]; then
 fi
 echo "=== Next Steps ==="
 echo "1. Re-login to pick up 'ea' group membership"
-echo "2. Log ea-bot's Claude Code in (/login, then Ctrl+C); the claude.ai Gmail and"
-echo "   Calendar connectors come with that account (docs/SETUP.md 'Claude Code connectors'):"
-echo "   sudo -u ea-bot env HOME=$EA_BOT_HOME claude"
-echo "   (enable the connectors in claude.ai Settings > Connectors for that account)"
+if models_want_claude "$REAL_HOME"; then
+    echo "2. Log ea-bot's Claude Code in (/login, then Ctrl+C); the claude.ai Gmail and"
+    echo "   Calendar connectors come with that account (docs/SETUP.md 'Claude Code connectors'):"
+    echo "   sudo -u ea-bot env HOME=$EA_BOT_HOME claude"
+    echo "   (enable the connectors in claude.ai Settings > Connectors for that account)"
+else
+    echo "2. Sign ea-bot in to Codex, as yourself, without sudo:"
+    echo "   bash $SCRIPT_DIR/deploy/enable-codex.sh"
+fi
 echo "3. Every profile (after the chat platform on assistant): the one root step runs the"
 echo "   overlay, the login, the services, mail mediation and the cron lines:"
 echo "   sudo bash $SCRIPT_DIR/deploy/apply-host.sh"
