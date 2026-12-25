@@ -113,9 +113,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           # install and setup, deploy (Docker and macOS files included), the
           # Docker files, run-agent.sh, anything named for macOS, the mediator,
-          # its gates and the sandbox (and its live test), owner trust, native
+          # its gates and the sandbox (and its live test), Codex, owner trust, native
           # accounts, the install checks, and this workflow.
-          PLATFORM_PATHS: '^(install\.sh|run-agent\.sh|run-plugin\.sh|Dockerfile|compose\.yaml|\.dockerignore|requirements[^/]*|deploy/|scripts/install/|tests/install/|tests/(test_mediator_guard_live|mediator_guard_probe)\.py|\.github/workflows/|scripts/dev/(vm_install_check|mac_accounts_probe|install_check_scheduled)|preprocessor/(native_accounts|mail_mediat[a-z]*|mediator_guard|sandbox_proof|owner_trust|[a-z_]*_gate)\.py)|(^|/)[^/]*(macos|darwin)[^/]*'
+          PLATFORM_PATHS: '^(install\.sh|run-agent\.sh|run-plugin\.sh|Dockerfile|compose\.yaml|\.dockerignore|requirements[^/]*|deploy/|scripts/install/|tests/install/|tests/(test_mediator_guard_live|mediator_guard_probe|test_codex_confined)\.py|\.github/workflows/|scripts/dev/(vm_install_check|mac_accounts_probe|install_check_scheduled)|preprocessor/(native_accounts|mail_mediat[a-z]*|mediator_guard|sandbox_proof|codex_[a-z]*|owner_trust|[a-z_]*_gate)\.py)|(^|/)[^/]*(macos|darwin)[^/]*'
         run: |
           if [ "${{ github.event_name }}" != pull_request ]; then
             echo "platform=true" >> "$GITHUB_OUTPUT"; exit 0
@@ -315,7 +315,8 @@ jobs:
     # the wall's guard refuses (and tests/conftest.py, hence --noconftest),
     # so it runs here, outside the wall, on a pull request that touches a
     # platform path, a full run and main. pytest -s prints each probe's
-    # answers into the log.
+    # answers into the log. On macOS a second step does the same for the
+    # sandbox Codex puts around a turn's commands, the only one there.
     name: sandbox-live (${{ matrix.os }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.platform == 'true' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
@@ -357,6 +358,16 @@ jobs:
         env:
           MEDIATOR_ABSTRACT_EXPECTED: ${{ matrix.abstract }}
         run: python3 -m pytest --noconftest tests/test_mediator_guard_live.py -v -s -rs
+
+      # A real Codex with no login: `codex sandbox` makes no model call. The
+      # version is pinned, so a run answers for one known binary. The live
+      # tests skip where CODEX_CONFINED_LIVE names none.
+      - name: Codex's sandbox, run for real
+        if: runner.os == 'macOS'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/codex" --no-audit --no-fund @openai/codex@0.180.0
+          CODEX_CONFINED_LIVE="$RUNNER_TEMP/codex/node_modules/.bin/codex" \
+            python3 -m pytest --noconftest tests/test_codex_confined.py -k test_live -v -s -rs
 
   wall-shifted:
     # The wall's files (not the browser lane) with every clock 40 days on

@@ -145,6 +145,11 @@ script exists and reports `codex probe` as ok (exit 0) or a WARN (any
 other exit, or no script). It never adds a FAIL: codex is optional.
 `EA_CODEX_CLI` names another script to probe; the tests use it.
 
+On a Mac where ea-bot has Codex, the doctor reports `codex: sandbox`: a
+FAIL when a command in Codex's own sandbox can write outside its folder or
+reach a network (`docs/codex-harness.md`, "On a Mac"). It is a WARN when a
+task is set to Codex and ea-bot has none. It makes no model call.
+
 ### The answers file
 
 `scripts/install/user_init.py --answers FILE` takes every answer from a JSON object
