@@ -118,6 +118,7 @@ class Lane:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("EA_", "GRAPH_", "CLAUDE"))}
         return {**env, "EA_DIR": str(self.ea), "EA_BOT_HOME": str(self.bot), "EA_BOT_SCRIPT_DIR": str(REPO),
                 "EA_PRIVATE_DIR": str(self.private), "EA_AUDIT_NO_FETCH": "1", "HOME": str(self.root),
+                "EA_CLAUDE_PROBE": "off",    # the probe names the account's real home
                 "PATH": f"{self.root / 'bin'}{os.pathsep}{env['PATH']}"}
 
     def run(self, *, codex: bool, agent: str = "morning-briefing") -> dict:
