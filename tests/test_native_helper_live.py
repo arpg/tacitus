@@ -596,6 +596,35 @@ def test_mail_requests_run_one_at_a_time_the_oldest_first(slow, queue, mails, tm
     assert [p for p in queue.iterdir()] == []
 
 
+def test_a_mail_request_is_not_overtaken_when_mail_becomes_free(slow, queue, mails, tmp_path):
+    """Other requests between the Mail requests make one pass over the queue
+    so long that Mail becomes free in the middle of it."""
+    names = [f"m{n}" for n in range(4)]
+    with Serving(slow, queue, tmp_path / "log") as s:
+        s.proc.send_signal(signal.SIGSTOP)
+        for n, name in enumerate(names):
+            mails.place(name, age=30 - n)
+            for k in range(400 if n else 0):
+                mails.place(f"{name} status {k}", verb="status", age=30 - n - 0.5)
+        s.proc.send_signal(signal.SIGCONT)
+        begun = [mails.at(name, "begin", 60) for name in names]
+        assert begun == sorted(begun)
+
+
+def test_a_finished_mail_request_leaves_nothing_open(slow, queue, mails, tmp_path):
+    def descriptors():
+        return len(_run("lsof", "-a", "-d", "0-9999", "-p", s.proc.pid).stdout.splitlines())
+    with Serving(slow, queue, tmp_path / "log") as s:
+        assert s.answer_to(mails.place("first"))["ok"] is True
+        before = descriptors()
+        assert before > 3
+        for n in range(20):
+            assert s.answer_to(mails.place(f"m{n}"))["ok"] is True
+        after = descriptors()
+        print(f"{before} descriptors, then {after}")
+        assert after < before + 5
+
+
 def test_a_request_whose_sender_gave_up_is_not_run(slow, queue, mails, tmp_path):
     with Serving(slow, queue, tmp_path / "log") as s:
         mails.place("first", 8)
@@ -644,6 +673,17 @@ def test_old_answers_are_taken_away(slow, queue, mails, tmp_path):
     with Serving(slow, queue, tmp_path / "log") as s:
         assert s.ask("status")["protocol"] == na.PROTOCOL_VERSION
         assert sorted(queue.iterdir()) == sorted([new, folder])
+        # One that macOS does not let it remove: one line, not one at every poll.
+        old.write_text("{}")
+        os.utime(old, (time.time() - 700,) * 2)
+        os.chflags(old, stat.UF_IMMUTABLE)
+        try:
+            time.sleep(2)
+            assert old.exists() and s.log.read_text().count("was not removed") == 1
+        finally:
+            os.chflags(old, 0)
+        time.sleep(1)
+        assert not old.exists()
 
 
 def test_a_stop_answers_the_mail_request_and_leaves_the_others(slow, queue, mails, tmp_path):

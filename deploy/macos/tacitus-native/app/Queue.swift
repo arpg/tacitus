@@ -123,8 +123,8 @@ struct Errand {
 
 /// What `serveRequests` keeps from one poll to the next, by file name.
 struct QueueNotes {
-    /// The names macOS did not let it claim: each is refused once, not at
-    /// every poll, and never served later.
+    /// The names macOS did not let it claim or remove: each has one log line,
+    /// not one at every poll. Such a request is never served later.
     var locked: Set<String> = []
     /// The requests it has looked at and left where they are.
     var seen: [String: Errand] = [:]
@@ -141,12 +141,16 @@ func deliver(_ reply: Data, to id: String, in queue: String) {
 /// Takes away what nobody will: an answer whose sender is gone, and a file
 /// that a helper left when it was ended. Plain files of this user only, and
 /// none that is younger than the longest wait.
-func sweep(_ queue: String, _ found: [String]) {
+func sweep(_ queue: String, _ found: [String], notes: inout QueueNotes) {
     for name in found where name.hasPrefix("resp-") || name.hasSuffix(".work") || name.hasSuffix(".tmp") {
         var info = stat()
         guard lstat("\(queue)/\(name)", &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
               Date().timeIntervalSince1970 - Double(info.st_mtimespec.tv_sec) > longestWait else { continue }
-        discard("\(queue)/\(name)")
+        let path = "\(queue)/\(name)"
+        let failed = remove(path) == 0 ? 0 : errno
+        if failed != 0 && notes.locked.insert(name).inserted {
+            say("\(path) was not removed: \(errorName(failed))")
+        }
     }
 }
 
@@ -163,7 +167,7 @@ func serveRequests(queue: String, names: NSRegularExpression, notes: inout Queue
     let present = Set(found)
     notes.locked.formIntersection(present)
     notes.seen = notes.seen.filter { present.contains($0.key) }
-    sweep(queue, found)
+    sweep(queue, found, notes: &notes)
     var requests: [(name: String, id: String, placed: Date)] = []
     for name in found {
         guard let match = names.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
@@ -175,12 +179,18 @@ func serveRequests(queue: String, names: NSRegularExpression, notes: inout Queue
         }
         requests.append((name, String(name[idRange]), notes.seen[name]?.placed ?? .distantPast))
     }
+    // Mail may become free during the pass. What is left then is newer than a
+    // request that was passed over, so it waits for the next pass too.
+    var mailWasBusy = false
     for (name, id, _) in requests.sorted(by: { ($0.placed, $0.name) < ($1.placed, $1.name) }) {
         if replaced() { return }
         let looked = notes.seen[name]
         var reserved = false
         if let looked = looked, looked.isMail, !looked.isLate {
-            guard mail.take() else { continue }
+            guard !mailWasBusy, mail.take() else {
+                mailWasBusy = true
+                continue
+            }
             reserved = true
         }
         defer { if reserved { mail.release() } }

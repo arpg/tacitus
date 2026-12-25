@@ -758,7 +758,8 @@ in it, which the helper puts aside as `.<id>.work` and does not walk.
 request first. A sender that gives up withdraws its request. One that is
 still there after its sender's wait (the sender was ended) is taken away,
 answered with `timeout` and not run. An answer that nobody took, and a file
-that a helper left when it was ended, go after 10 minutes.
+that a helper left when it was ended, go after 10 minutes. One that macOS
+does not let the helper remove (a locked file) stays, with one log line.
 
 **A send needs more than a request file (not built; issue #992).** The
 Python client refuses a gated verb without an approval. Before the helper
@@ -898,6 +899,12 @@ both sides together.
   `permission-denied`. Only `request-access` shows the prompt. A Mail that is
   closed has no state to ask for: the read answers `mail-not-running` and
   sends Mail nothing.
+- **An update** can still make a calendar, contacts or `status` request time
+  out. An app that was replaced on disk takes no more requests, of any kind,
+  and the new one starts when the Mail request that runs has ended, after up
+  to 105 seconds. What macOS answers about permissions to an app whose file
+  was replaced has not been measured, so the old app does not go on with the
+  calendars.
 - **A stop** (a logout, `launchctl bootout`) ends the script, answers the
   sender of the Mail request that runs, and then stops, in about a second.
 - **A crash** gives that sender no answer, so it waits to its limit. The

@@ -170,6 +170,9 @@ func runMail(verb: String, args: JSONObject, until: Date) throws -> JSONObject {
     process.standardInput = input
     process.standardOutput = output
     process.standardError = errors
+    // Not left to the last reference: the timer below holds the process, and
+    // so its pipes, until its time comes, also when it is cancelled.
+    defer { for pipe in [output, errors] { try? pipe.fileHandleForReading.close() } }
     // A Mail that starts after the look above has no permission yet, so the
     // script leaves it alone.
     let request = try JSONSerialization.data(withJSONObject: ["verb": verb, "args": args, "mail_running": running])
