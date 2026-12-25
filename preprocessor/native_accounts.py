@@ -57,7 +57,8 @@ import subprocess
 import sys
 import time
 import uuid
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.utils import getaddresses, parseaddr
@@ -69,11 +70,21 @@ PROTOCOL_VERSION = 1
 SCOPE_FILE = "native-accounts.json"
 DRAFTS_FILE = "native-drafts.json"
 QUEUE_DIR = "native-queue"
-HELPER_DIR = Path("/usr/local/libexec/tacitus-native")
-HELPER_BIN = HELPER_DIR / "tacitus-native"
+# The helper app, in the owner's own Applications folder.
+HELPER_BIN = Path.home() / "Applications" / "Tacitus.app" / "Contents" / "MacOS" / "Tacitus"
 RESIDENT_USER = "ea-bot"
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+# How long a sender waits for its answer. The helper reads the number from the
+# request ("wait") and does not work past it. A Mail read has longer: Mail
+# scans a large mailbox, and the reads run one after the other. It stays
+# under the mediator's limit for one command (mail_mediator.EXEC_TIMEOUT_S).
+# The helper's half is in app/Mail.swift; tests/test_native_helper_app.py
+# holds the two together.
 DEFAULT_TIMEOUT_S = 60.0
+MAIL_TIMEOUT_S = 110.0
+# With less than this left of a command's time no request is placed: the helper
+# does not run one that has no more than its margin (3 seconds) left.
+LEAST_WAIT_S = 5.0
 
 # mail.backend, calendar.backend and availability.provider (availability.py:
 # whose free/busy the solver reads, a choice apart from the two backends).
@@ -96,6 +107,9 @@ HELPER_VERBS = {
     "move-message": "inbox", "set-flags": "inbox",
     "send-message": "gated",
 }
+# The classes the helper app serves. It answers a verb of any other class
+# with permission-denied (`refusedVerbs` in app/main.swift).
+SERVED_CLASSES = frozenset({"read", "setup"})
 MAIL_HELPER_VERBS = frozenset({
     "mail-status", "list-mailboxes", "list-messages", "search-messages",
     "get-message", "find-thread", "save-draft", "delete-draft",
@@ -185,6 +199,37 @@ def encode_request(req: dict) -> bytes:
     return json.dumps(req, sort_keys=True, ensure_ascii=False).encode("utf-8")
 
 
+def wait_for(req: dict, timeout: float | None = None) -> float:
+    """The seconds the sender of `req` waits: `timeout`, else by its verb,
+    and never more than the "wait" that the request already names."""
+    if timeout is None:
+        timeout = MAIL_TIMEOUT_S if req.get("verb") in MAIL_HELPER_VERBS else DEFAULT_TIMEOUT_S
+    return min(timeout, req["wait"]) if "wait" in req else timeout
+
+
+# (when it ends by time.monotonic, its length) of the open time_limit.
+_LIMIT: ContextVar[tuple[float, float] | None] = ContextVar("native_time_limit", default=None)
+
+
+@contextmanager
+def time_limit(seconds: float = MAIL_TIMEOUT_S):
+    """One command's time for all its requests to the helper, of any kind:
+    each waits for what is left, never for more. A limit inside another is
+    part of the outer one. A client method that asks more than once
+    opens one, so a process that runs on has the whole time for each read; a
+    command that calls several methods opens one around them. It holds for the
+    thread that opened it: work given to another thread needs a
+    contextvars.copy_context()."""
+    if _LIMIT.get() is not None:
+        yield
+        return
+    token = _LIMIT.set((time.monotonic() + seconds, seconds))
+    try:
+        yield
+    finally:
+        _LIMIT.reset(token)
+
+
 def parse_response(req: dict, raw) -> dict:
     """The result of `req` from the helper's answer `raw` (bytes, text or a
     dict), or NativeError: a protocol fault when the answer is not one
@@ -221,23 +266,24 @@ def parse_response(req: dict, raw) -> dict:
 # ── transports ───────────────────────────────────────────────────────
 
 class SubprocessTransport:
-    """One helper process per call: `tacitus-native call`, the request on
+    """One helper process per call: `Tacitus call`, the request on
     stdin and the answer on stdout. For an owner shell on the Mac; the
     services use QueueTransport, since the helper must run in the owner's
-    login session to reach EventKit and Mail."""
+    login session to reach EventKit and Mail. No `timeout`: by the verb."""
 
-    def __init__(self, helper_path=HELPER_BIN, timeout: float = DEFAULT_TIMEOUT_S,
+    def __init__(self, helper_path=HELPER_BIN, timeout: float | None = None,
                  runner=subprocess.run):
         self.helper_path = str(helper_path)
         self.timeout = timeout
         self._run = runner
 
     def __call__(self, req: dict) -> bytes:
+        wait = wait_for(req, self.timeout)
         try:
-            p = self._run([self.helper_path, "call"], input=encode_request(req),
-                          capture_output=True, timeout=self.timeout)
+            p = self._run([self.helper_path, "call"], input=encode_request({**req, "wait": wait}),
+                          capture_output=True, timeout=wait)
         except subprocess.TimeoutExpired:
-            raise NativeError("timeout", f"the helper did not answer in {self.timeout:.0f} s") from None
+            raise NativeError("timeout", f"the helper did not answer in {wait:.0f} s") from None
         except OSError as e:
             raise NativeError("internal", f"the helper did not start ({e.strerror})") from None
         if not p.stdout:
@@ -265,9 +311,9 @@ class QueueTransport:
     """Request files in an owner-private directory, served by the helper's
     launch agent: `req-<id>.json` in, `resp-<id>.json` out. Both sides write
     a file under a temporary name and rename it, so a reader never sees half
-    a file."""
+    a file. No `timeout`: by the verb."""
 
-    def __init__(self, queue_dir, timeout: float = DEFAULT_TIMEOUT_S, poll_s: float = 0.1):
+    def __init__(self, queue_dir, timeout: float | None = None, poll_s: float = 0.1):
         self.queue_dir = Path(queue_dir)
         self.timeout = timeout
         self.poll_s = poll_s
@@ -277,17 +323,24 @@ class QueueTransport:
         _check_queue_dir(self.queue_dir)
         req_path = self.queue_dir / f"req-{req['id']}.json"
         resp_path = self.queue_dir / f"resp-{req['id']}.json"
-        write_owner_file(req_path, encode_request(req), mode=0o600)
-        deadline = time.monotonic() + self.timeout
-        while time.monotonic() < deadline:
-            if resp_path.exists():
-                data = read_owner_file(resp_path)
-                resp_path.unlink(missing_ok=True)
-                return data
-            time.sleep(self.poll_s)
-        # A request nobody took is withdrawn, so a late helper does not act on it.
-        req_path.unlink(missing_ok=True)
-        raise NativeError("timeout", f"the helper agent did not answer in {self.timeout:.0f} s "
+        wait = wait_for(req, self.timeout)
+        write_owner_file(req_path, encode_request({**req, "wait": wait}), mode=0o600)
+        deadline = time.monotonic() + wait
+        try:
+            while True:
+                late = time.monotonic() >= deadline
+                if resp_path.exists():
+                    data = read_owner_file(resp_path)
+                    resp_path.unlink(missing_ok=True)
+                    return data
+                if late:
+                    break
+                time.sleep(self.poll_s)
+        finally:
+            # A request nobody took is withdrawn, also when this process is
+            # interrupted, so a late helper does not act on it.
+            req_path.unlink(missing_ok=True)
+        raise NativeError("timeout", f"the helper agent did not answer in {wait:.0f} s "
                           "(is it loaded? launchctl print gui/$(id -u)/org.ea-system.tacitus-native)")
 
 
@@ -304,7 +357,8 @@ class _Approval:
 
 class NativeHelper:
     """The helper behind a transport. A gated verb needs an _Approval for
-    that verb that has not been used."""
+    that verb that has not been used. Inside a time_limit a request waits for
+    what is left of it."""
 
     def __init__(self, transport):
         self._transport = transport
@@ -316,7 +370,23 @@ class NativeHelper:
                 raise NativeError("permission-denied",
                                   f"{verb} is gated: it runs only after the owner's approval")
             approval.used = True
-        return parse_response(req, self._transport(req))
+        account = req["args"].get("account")
+        if _LIMIT.get() is not None:
+            ends, seconds = _LIMIT.get()
+            left = ends - time.monotonic()
+            if left < LEAST_WAIT_S:
+                whom = f"the Mail account {account!r}" if account else "for more"
+                raise NativeError("timeout", f"no time was left to ask {whom}: the requests before "
+                                  f"it took {seconds - left:.0f} of the {seconds:.0f} s for one command")
+            req["wait"] = left
+        try:
+            return parse_response(req, self._transport(req))
+        except NativeError as e:
+            if e.code != "timeout" or not account:
+                raise
+            reason = str(e).split(": ", 1)[-1]
+            raise NativeError("timeout", f"no answer in time from the Mail account {account!r}: {reason}",
+                              e.detail) from None
 
 
 # ── identities ───────────────────────────────────────────────────────
@@ -735,7 +805,11 @@ class NativeMailClient:
     `approve(token, action, identifier, fingerprint)` is the token check of
     a gated call (default: graph_client's); `is_resident()` says whether
     this process is the resident's (default: by euid); `lock(draft_id)` is
-    the per-draft lock a send holds (default: draft_lock)."""
+    the per-draft lock a send holds (default: draft_lock).
+
+    A method that asks Mail more than once does it in one time_limit. When
+    that runs out it raises `timeout`: a part of the mail is never returned
+    as if it were all of it."""
 
     def __init__(self, helper: NativeHelper, scope: NativeScope, drafts: DraftRegistry, *,
                  approve=None, is_resident=None, lock=None, now=None):
@@ -752,6 +826,7 @@ class NativeMailClient:
     def _since(self, days) -> str | None:
         return None if days is None else _iso_utc(self._now() - timedelta(days=days))
 
+    @time_limit()
     def list_folder_messages(self, folder: str = "inbox", top: int = 25,
                              order_by: str = "receivedDateTime", since: str | None = None):
         """Newest-first page of one folder across the accounts in scope.
@@ -766,6 +841,7 @@ class NativeMailClient:
         out.sort(key=_sort_key, reverse=True)
         return out[:top], more or len(out) > top
 
+    @time_limit()
     def get_messages(self, folder: str = "inbox", days_back: int | None = None,
                      unread_only: bool = False, full_body: bool = False) -> list:
         out = []
@@ -899,6 +975,16 @@ class NativeMailClient:
                 "account": acct.name, "drafts_mailbox": acct.mailboxes["drafts"],
                 "message_id": entry["mail_message_id"]})
 
+    def _clean_up_in_mail(self, entry: dict) -> list[str]:
+        """Remove the Mail draft that an edit or a send, already done, leaves
+        behind. A failure does not undo that; it is a warning."""
+        try:
+            self._remove_from_mail(entry)
+        except NativeError as e:
+            return [f"The old copy may still be in the Drafts of the Mail account "
+                    f"{entry['account']!r}; delete it there ({e})."]
+        return []
+
     def _draft_message(self, handle: str) -> dict:
         entry = self.drafts.get(handle)
         if entry is None:
@@ -914,6 +1000,7 @@ class NativeMailClient:
             "parentFolderId": f"{entry['account']}/{self.scope.account(entry['account']).mailboxes['drafts']}",
         }
 
+    @time_limit()
     def create_draft(self, to: list[str], subject: str, body: str, cc: list[str] | None = None,
                      reply_to_id: str | None = None, content_type: str = "Text",
                      reply_all: bool = True, conversation_id: str | None = None) -> dict:
@@ -971,6 +1058,7 @@ class NativeMailClient:
         return self.create_draft(to or [], "", body, cc=cc, reply_to_id=message_id,
                                  reply_all=reply_all, conversation_id=conversation_id)
 
+    @time_limit()
     def _replace(self, handle: str, **changes) -> dict:
         entry = self.drafts.get(handle)
         if entry is None:
@@ -978,10 +1066,9 @@ class NativeMailClient:
         old = dict(entry)
         entry.update(changes)
         entry["mail_message_id"] = self._save_to_mail(entry)
-        self._remove_from_mail(old)
         entry["updated"] = _iso_utc(self._now())
         self.drafts.put(handle, entry)
-        return self._draft_message(handle)
+        return {**self._draft_message(handle), "warnings": self._clean_up_in_mail(old)}
 
     def update_draft(self, message_id: str, body: str, content_type: str = "Text") -> dict:
         """The draft's body replaced. Mail keeps no editable draft, so this
@@ -1038,6 +1125,7 @@ class NativeMailClient:
                 and (rec.get("subject") or "") == entry["subject"]
                 and _norm_text(rec.get("content")).startswith(_norm_text(entry["body"])))
 
+    @time_limit()
     def send_draft(self, message_id: str, confirm_token: str | None = None,
                    fingerprint: str | None = None) -> dict:
         """Send an EA draft: GATED. The checks are graph_client.send_draft's:
@@ -1085,15 +1173,12 @@ class NativeMailClient:
                 mail_snapshot.sent_quietly()
             except Exception:
                 pass
-            try:
-                self._remove_from_mail(entry)
-            except NativeError:
-                pass
             self.drafts.delete(message_id)
-            return {"status": "sent", "warnings": []}
+            return {"status": "sent", "warnings": self._clean_up_in_mail(entry)}
 
     # inbox state
 
+    @time_limit()
     def archive_message(self, message_id: str) -> dict:
         """Move a message from an inbox to its account's archive mailbox."""
         rec, role = self._find(message_id, full=False)
@@ -1267,6 +1352,7 @@ class NativeCalendarClient:
                     view[i] = ch
         return "".join(view)
 
+    @time_limit()
     def get_schedule_detail(self, emails: list[str], start: datetime, end: datetime,
                             interval_minutes: int = 15) -> dict:
         """getSchedule's answer, {email: {"view", "error"}}. The owner's own
@@ -1345,6 +1431,7 @@ class NativeCalendarClient:
             approval=_Approval("create-event")).get("event") or {}
         return graph_event(ev, self.scope)
 
+    @time_limit()
     def clear_hold(self, event_id: str) -> dict:
         """Delete one EA hold: tagged, shown as tentative, no attendees, the
         owner's own. Anything else is refused, as graph_client.clear_hold
@@ -1398,10 +1485,13 @@ class FakeNativeHelper:
     """An in-memory helper that speaks the protocol: a transport for the
     tests. It keeps Mail accounts with mailboxes of message records,
     calendars with events, contacts and the three permissions, and answers
-    each request the way deploy/macos/tacitus-native does, refusals
-    included. `calls` lists every verb it served."""
+    each request the way deploy/macos/tacitus-native/app does, refusals
+    included. With `read_only` it refuses the verbs the app refuses; without,
+    it also plays the changes and sends the app does not have. `calls` lists
+    every verb it was asked."""
 
-    def __init__(self):
+    def __init__(self, read_only: bool = False):
+        self.read_only = read_only
         self.permissions = {"calendar": "authorized", "contacts": "authorized", "mail": "authorized"}
         self.mail_running = True
         self.accounts: dict[str, dict] = {}
@@ -1461,6 +1551,8 @@ class FakeNativeHelper:
             handler = getattr(self, "_v_" + req["verb"].replace("-", "_"), None)
             if handler is None:
                 raise NativeError("unknown-verb", f"unknown verb {req['verb']}")
+            if self.read_only and HELPER_VERBS.get(req["verb"]) not in SERVED_CLASSES:
+                raise NativeError("permission-denied", "this version of the helper only reads")
             resp.update(ok=True, result=handler(req.get("args") or {}))
         except NativeError as e:
             resp.update(ok=False, error={"code": e.code, "message": str(e).split(": ", 1)[-1]})
@@ -1687,9 +1779,9 @@ class FakeNativeHelper:
 # ── the doctor ───────────────────────────────────────────────────────
 
 _PERMISSION_FIX = {
-    "calendar": "System Settings > Privacy & Security > Calendars: turn on tacitus-native",
-    "contacts": "System Settings > Privacy & Security > Contacts: turn on tacitus-native",
-    "mail": "System Settings > Privacy & Security > Automation > tacitus-native: turn on Mail",
+    "calendar": "System Settings > Privacy & Security > Calendars: turn on Tacitus (full access)",
+    "contacts": "System Settings > Privacy & Security > Contacts: turn on Tacitus",
+    "mail": "System Settings > Privacy & Security > Automation > Tacitus: turn on Mail",
 }
 
 
@@ -1751,7 +1843,8 @@ def doctor_rows(*, config_path=None, scope: NativeScope | None = None, scope_fil
         status = helper.call("status")
     except NativeError as e:
         row("FAIL", "native accounts: helper", str(e),
-            "sudo bash deploy/macos/tacitus-native/build.sh --install, then log in as the owner")
+            "log in to the Mac as the owner; if the Tacitus app is not there: "
+            "python3 scripts/native_app.py install")
         return rows
     row("PASS", "native accounts: helper", f"version {status.get('version', '?')}")
     perms = status.get("permissions") or {}
@@ -1800,7 +1893,7 @@ def doctor_rows(*, config_path=None, scope: NativeScope | None = None, scope_fil
 
 # ── the clients an owner process uses ───────────────────────────────
 
-def helper_for_services(timeout: float = DEFAULT_TIMEOUT_S) -> NativeHelper:
+def helper_for_services(timeout: float | None = None) -> NativeHelper:
     """The helper agent behind the owner-private queue."""
     return NativeHelper(QueueTransport(scope_path().parent / QUEUE_DIR, timeout=timeout))
 
@@ -1820,8 +1913,19 @@ def calendar_client() -> NativeCalendarClient:
 
 # ── owner CLI ────────────────────────────────────────────────────────
 
-def _cli_helper(timeout: float = 60.0) -> NativeHelper:
+def _cli_helper(timeout: float | None = None) -> NativeHelper:
     return helper_for_services(timeout)
+
+
+def request_access(helper: NativeHelper, seconds: float = 300) -> dict:
+    """Ask for the three permissions and wait for the person. The agent
+    answers `waiting` while a prompt is on the screen, so that it can serve
+    other requests in between."""
+    deadline = time.monotonic() + seconds
+    while True:
+        out = helper.call("request-access", {"calendar": True, "contacts": True, "mail": True})
+        if not out.get("waiting") or time.monotonic() >= deadline:
+            return out
 
 
 def main(argv=None) -> int:
@@ -1838,10 +1942,9 @@ def main(argv=None) -> int:
         if a.cmd == "doctor":
             out = doctor_rows(scope_file=scope_path())
         elif a.cmd == "request-access":
-            # The prompts come from the agent, so they name tacitus-native,
-            # the binary that keeps the grants.
-            out = _cli_helper(timeout=300).call("request-access",
-                                                {"calendar": True, "contacts": True, "mail": True})
+            # The prompts come from the agent, so they name Tacitus,
+            # the app that keeps the grants.
+            out = request_access(_cli_helper())
         elif a.cmd == "accounts":
             h = _cli_helper()
             out = h.call("mail-status")

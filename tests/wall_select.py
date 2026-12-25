@@ -39,6 +39,7 @@ BROWSER = "test_webui*.py"
 # renamed file fails test_wall_select until this list is fixed.
 CORE = (
     "test_boundary_lint.py", "test_boundary_audit.py", "test_boundary_tripwire.py",
+    "test_boundary_tripwire_links.py",
     "test_bot_parts.py", "test_webui.py",
     "test_prompt_size.py", "test_prompt_logic.py", "test_context_packs.py", "test_packs.py",
     "test_run_agent_prompt_assembly.py", "test_install_overlay.py",

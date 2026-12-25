@@ -12,6 +12,7 @@ profile screen to the checklist.
 """
 import http.client
 import json
+import os
 import re
 import stat
 import sys
@@ -327,6 +328,78 @@ def test_a_bad_answer_comes_back_under_its_key_and_writes_nothing(start, tmp_pat
         assert c.post(phase, answers)[0] == 400, (phase, answers)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+def test_settings_this_login_cannot_read_are_an_answer_on_the_page(start, tmp_path):
+    """After the root step a login made before it cannot read the settings:
+    each route says to log in again, and nothing is written."""
+    ea = tmp_path / "web"
+    cfg = ea / "config"
+    cfg.mkdir(parents=True)
+    (cfg / "ea-config.json").write_text('{"profile": "assistant", "kept": true}')
+    client, _srv, _t = start(ea)
+    cfg.chmod(0)
+    try:
+        for method, route, body in (("GET", "/api/phases", None), ("GET", "/api/answers", None),
+                                    ("POST", "/api/answers", {"phase": "profile", "answers": PROFILE_ANSWERS})):
+            status, data, _h = client.call(method, route, body)
+            assert status == 409 and "log in again" in str(data), (route, status, data)
+    finally:
+        cfg.chmod(0o700)
+    assert json.loads((cfg / "ea-config.json").read_text())["kept"] is True
+    assert client.call("GET", "/api/phases")[0] == 200
+
+
+def test_a_damaged_file_is_kept_and_the_page_says_so(start, tmp_path):
+    cfg = tmp_path / "web" / "config"
+    cfg.mkdir(parents=True)
+    sched = cfg / "scheduling-preferences.json"
+    sched.write_text('{"ea_managed_calendar": {"calendar_id": "made-up"}')
+    c, _srv, _ = start()
+    status, data = c.post("style", {"style-internal": "Brief."})
+    assert status == 200 and json.loads(sched.read_text())["response_style"]["internal"] == "Brief."
+    [kept] = cfg.glob("scheduling-preferences.json.damaged-*")
+    assert kept.read_text() == '{"ea_managed_calendar": {"calendar_id": "made-up"}'
+    [said] = data["damaged"]
+    assert str(kept) in said and said in data["notes"]
+    assert c.post("style", {"style-internal": "Brief."})[1]["damaged"] == []
+
+
+def test_the_autonomy_screen_keeps_a_permission_given_for_one_contact(start, tmp_path):
+    cfg = tmp_path / "web" / "config"
+    cfg.mkdir(parents=True)
+    path = cfg / "autonomy-tiers.json"
+    given = {"pat@example.org": {"send_scheduling_availability": "do-and-tell"}}
+    path.write_text(json.dumps({"per_contact_overrides": given, "mine": 1}))
+    c, _srv, _ = start()
+    status, data = c.post("autonomy", {"conservative-defaults": True, "auto-promote-threshold": 5})
+    now = json.loads(path.read_text())
+    assert status == 200 and now["mine"] == 1
+    assert {k: v for k, v in now["per_contact_overrides"].items() if k != "_doc"} == given
+    assert data["kept"] == ["The settings for 1 contact stay as they are."]
+    assert c.post("groups", {"groups-configure": False})[1]["kept"] == []
+
+
+def test_the_page_shows_the_line_about_a_damaged_file(browser, start, tmp_path):
+    from playwright.sync_api import expect
+    cfg = tmp_path / "web" / "config"
+    cfg.mkdir(parents=True)
+    (cfg / "ea-config.json").write_text("{damaged")
+    _c, srv, _t = start()
+    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    page = ctx.new_page()
+    page.goto(srv.url)
+    page.check("input[name=f-profile][value=assistant]")
+    page.check("input[name=f-acknowledged]")
+    page.click("#next")
+    expect(page.locator("#title")).to_have_text("You")
+    expect(page.locator("#status")).to_contain_text("Your old file is kept as")
+    expect(page.locator("#status")).to_contain_text("policy_switches.py resume")
+    expect(page.locator("#next")).to_be_in_viewport()
+    from webui_browser import wait_for
+    wait_for(lambda: page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+    ctx.close()
+
+
 def test_secrets_go_owner_private_and_are_never_sent_back(start, tmp_path):
     c, _srv, _ = start()
     assert c.post("profile", {"profile": "assistant", "acknowledged": True})[0] == 200
@@ -624,6 +697,10 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     tiers = json.loads((cfg / "autonomy-tiers.json").read_text())["task_tiers"]
     assert tiers["draft_email_response"]["tier"] == "ask-first"
     assert json.loads((cfg / "group-senders.json").read_text()) == {}
+    # A contact's settings given in chat: the Autonomy screen says they stay.
+    held = json.loads((cfg / "autonomy-tiers.json").read_text())
+    held["per_contact_overrides"]["pat@example.org"] = {"send_scheduling_availability": "do-and-tell"}
+    (cfg / "autonomy-tiers.json").write_text(json.dumps(held))
     # More questions opens the full list, each later question saying where it
     # is asked otherwise.
     page.click("#more")
@@ -636,6 +713,8 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     for title in ("Autonomy", "Group lists", "Deadline senders", "Reply style", "Your accounts"):
         page.click("#next")
         expect(page.locator("#title")).to_have_text(title)
+        if title == "Group lists":
+            expect(page.locator("#status")).to_contain_text("The settings for 1 contact stay as they are.")
     page.check("input[name=f-graph-auth-method][value=skip]")
     page.click("#next")
     expect(page.locator("#title")).to_have_text("Google Drive")

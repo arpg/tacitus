@@ -370,7 +370,8 @@ Three rules in code sit under every value. No file lowers them.
    the admissions rule, which is on unless it says `"admissions": false`), `hosted`
    on any of the three reads `auto`, and a save of `hosted` is refused. The mail gate
    and the mediator's kept checks then keep that mail from every other task, as
-   before the table. An install with no local model keeps the admissions rule on too,
+   before the table, except a chat turn the owner types, unless `chat_reads` is
+   `off`. An install with no local model keeps the admissions rule on too,
    so its Settings screen offers `local` and `auto` for these three. `auto` runs them
    on Claude there, as before. The line under these rows names admissions mail only
    while the admissions switch (`admissions_filter.enabled`) is on. Elsewhere it says
@@ -453,8 +454,17 @@ of unified memory. With the native backend
 ([macos-native-accounts.md](macos-native-accounts.md)) and every task but
 `review` set to `local` in the Settings screen, mail and calendars stay on
 the Mac. Claude then sees only the `review` work, letters, the stakes
-turns and the owner's own `@opus` or `@fable` picks. The mail gate and the
-mediator's kept checks keep the keep list's mail from all of them.
+turns and the owner's own `@opus` or `@fable` picks. With `mail` at
+`local` the mail gate is on. In a read through the mail mediator it keeps
+the text of the keep list's mail from every scheduled run and button tap;
+the hosted Gmail connector does not pass the mediator
+([remote-llm.md](remote-llm.md), "The hosted Gmail connector"). On a new install `init` writes
+`chat_reads` at `full`, so a turn the owner types that runs on a hosted
+model (a stakes turn, an `@opus` or `@fable` pick) can read any mail in
+full, the keep list's too. With `remote_llm.py set chat_reads off`, such a turn gets the
+local model's summary of kept mail and never its text
+([remote-llm.md](remote-llm.md), "Chat reads").
+
 ## Antigravity
 
 Antigravity can take chat and scheduling turns through Google's `agy` CLI.

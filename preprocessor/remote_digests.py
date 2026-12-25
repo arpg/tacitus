@@ -74,7 +74,7 @@ import time
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).parent))
 import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
@@ -203,16 +203,18 @@ def fetch_page(url: str, *, max_chars: int = PAGE_CHARS, timeout: int = FETCH_TI
     try:
         for _ in range(fetch_url.MAX_REDIRECTS + 1):
             info = fetch_url.validate_url(current)
+            current = info["url"]    # the host that was checked, and no other reading of it
             with fetch_url.pinned_dns(info["host"], info["addrinfo"]):
                 resp = get(current, headers={"User-Agent": fetch_url.USER_AGENT},
-                           timeout=timeout, stream=True, allow_redirects=False)
+                           timeout=timeout, stream=True, allow_redirects=False,
+                           hooks={"response": fetch_url.one_hop})
                 try:
                     status = resp.status_code
                     if status in fetch_url.REDIRECT_STATUSES:
                         loc = resp.headers.get("Location", "")
                         if not loc:
                             return {"url": url, "error": f"HTTP {status} with no Location"}
-                        current = urljoin(current, loc)
+                        current = fetch_url.next_hop(current, loc)
                         continue
                     if status >= 400:
                         return {"url": url, "error": f"HTTP {status}"}
@@ -1060,13 +1062,11 @@ def main(argv=None, *, execv=None) -> int:
         print("remote_digests runs in the owner's processes only", file=sys.stderr)
         return 2
     if not a.dry_run:
-        try:
-            import ea_config
-            if not ea_config.is_ea_enabled():
-                print(f"{a.cmd}: EA paused (ea_enabled=false in ea-config.json). Skipping.")
-                return 0
-        except Exception:
-            pass
+        import ea_config
+        state, line = ea_config.scheduled_pause()
+        if state != "running":
+            print(f"{a.cmd}: {line}")
+            return 1 if state == "unreadable" else 0
     if a.cmd == "list-digest":
         return run_list_digest(dry_run=a.dry_run, cfg=cfg)
     return run_admissions_digest(dry_run=a.dry_run, cfg=cfg)

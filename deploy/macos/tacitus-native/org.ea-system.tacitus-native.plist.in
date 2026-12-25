@@ -1,17 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- The launch agent build.sh installs. It runs in the owner's login
+<!-- The owner's launch agent for Tacitus.app. It runs in the owner's login
      session (Aqua): EventKit, Contacts and Apple events to Mail need that
      session, which a LaunchDaemon such as the mail mediator does not have
-     (Apple TN2083). The program is the helper itself, so the permission
-     grants name tacitus-native, not Python or a terminal. -->
+     (Apple TN2083). The program is the app itself, so the permission grants
+     name Tacitus, not Python or a terminal. KeepAlive also starts the new
+     app after an update: the running one exits when the app on disk is
+     another. -->
 <plist version="1.0">
 <dict>
     <key>Label</key>
     <string>org.ea-system.tacitus-native</string>
     <key>ProgramArguments</key>
     <array>
-        <string>@DEST@/tacitus-native</string>
+        <string>@OWNER_HOME@/Applications/Tacitus.app/Contents/MacOS/Tacitus</string>
         <string>serve</string>
         <string>--queue</string>
         <string>@QUEUE@</string>
@@ -27,6 +29,6 @@
     <key>ProcessType</key>
     <string>Interactive</string>
     <key>StandardErrorPath</key>
-    <string>@OWNER_HOME@/.ea-private/logs/tacitus-native.log</string>
+    <string>@OWNER_HOME@/Library/Application Support/Tacitus/helper/helper.log</string>
 </dict>
 </plist>

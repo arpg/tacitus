@@ -362,6 +362,20 @@ appears.*
     the EA user), with the new release's notes ("Release notes", above).
     Releases older than `previous` are deleted, except the three newest.
 
+### The Mac app
+
+On a Mac whose owner has the helper Tacitus.app
+([macos-native-accounts.md](macos-native-accounts.md), "The app on a
+Mac"), each run of the timer ends with `scripts/native_app.py ensure` from
+the installed release: after an update that passed its health gate, and
+also when there was nothing to update. The release names one build of the
+app by its hashes; when the app on disk is another one, the step fetches
+the named one, checks it and exchanges the two. A rollback brings back the
+older release's app the same way, within the hour. The step never fails an
+update and never holds a release back: its error is in
+`native_app.py status` and in the doctor. On a Mac without the app, and on
+Linux, it does nothing.
+
 ### New packages
 
 Before it stages a release, the updater reads the release's
@@ -663,6 +677,25 @@ another commit than the installed release. `sudo -u ea-bot
 prints which folder the assistant's own Python takes, or the reason it
 takes none.
 
+When the assistant has no environment of its own, its tool calls run the
+system `python3`, and the updater installs nothing there. The doctor's
+row then asks that `python3`, as the assistant's account, which packages
+of `requirements.txt` it holds, and warns with the names of those it
+lacks or holds below their floor. The fix is the same install step
+([SETUP.md](SETUP.md), "Python packages in three places"). The setup on
+a Mac makes no such environment: there the row is about the `python3`
+that the chat's tool calls run (the first on the chat service's PATH).
+When another Python on the Mac holds the packages, the fix is `sudo bash
+deploy/apply-host.sh`, which writes the service files again with that
+Python first; the updater does not write them. Else the fix is one `pip`
+command for that `python3`. When its version is
+not 3.10 to 3.14, the packages do not install on it, and the fix is the
+same step as above, which makes the environment. A Mac with no chat
+has no row, since its scheduled runs take the `python3` the crontab
+names; the `crontab: python3 for the jobs` row is about that one. There is also no row when `sudo` refuses the question or when no
+usable answer comes within 30 seconds. An environment that is there but
+does not work is a warning that says what is wrong with it.
+
 ### Where it does nothing
 
 - `update.json` says `"channel": "off"`, or the tree is the hook's plain
@@ -833,6 +866,13 @@ code onto it:
   dependency resolution, wheels only, offline once downloaded, as the
   owner, into the new release's own folder ("New packages"). The index
   can make an install fail; it cannot change what installs.
+- **The Mac app from the signed record.** Tacitus.app is not in the tree;
+  the tree has its record (`deploy/macos/tacitus-native/helper.json`: the
+  size, the sha256 and the code hashes of one build). A Mac installs only
+  an app that is that build, so the release's signature covers the app
+  too. CI accepts a new record only when GitHub's attestation says that
+  `mac-helper.yml` built the app on a GitHub runner from a commit of
+  `main`. The app's signature is ad hoc: it has no key that can leak.
 - **Owner steps from signed history.** The briefing passes each owner
   step to the owner as an instruction, so the steps come only from commit
   messages in the verified range and the signed tag's message. A Release

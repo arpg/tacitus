@@ -159,7 +159,9 @@ STEPS: list[dict] = [
               "none": {
                   "text": "No app registration yet: docs/it-request.md asks IT for one, and "
                           "docs/SETUP.md 'Option C: no registration (outlook-web-auth)' is "
-                          "the other path. Then answer the Outlook screen again.",
+                          "the other path: its sign-in comes after the root step below and a new "
+                          "login, and the Outlook screen can wait until then. With an app "
+                          "registration, answer the Outlook screen again.",
                   "commands": []}}),
     _step("google-app", "Make the Google OAuth app",
           "{assistant} signs in to Google through an app of your own, so no one else holds "
@@ -228,8 +230,9 @@ STEPS: list[dict] = [
           "address on your tailnet, the hardened services and the scheduled jobs.",
           "It shows every value it will use on one screen and has you type back the ones "
           "that decide who can press Send. Then each step says what it does and why before "
-          "it runs; the Claude login prints a link for your browser. Run it again after "
-          "every update (docs/SETUP.md 'Hardening').",
+          "it runs; the Claude login prints a link for your browser. After its first "
+          "run, log out of this computer and log in again: the settings open only to a login "
+          "made after it. Run it again after every update (docs/SETUP.md 'Hardening').",
           ["sudo bash deploy/apply-host.sh"], owner=True, where=SECOND,
           password=True, browser=True),
     _step("codex", "Sign ea-bot in to Codex",
@@ -240,7 +243,7 @@ STEPS: list[dict] = [
           ["bash deploy/enable-codex.sh",
            "python3 preprocessor/model_routing.py set-hosted codex"],
           check=["python3 preprocessor/model_routing.py show"],
-          owner=True, where=HERE_PROMPT, when={"codex": True, "platform": "linux"},
+          owner=True, where=HERE_PROMPT, when={"codex": True},
           browser=True),
     _step("checklist", "Run the checklist and a first briefing",
           "The doctor proves each part works and names the fix for each part that does "

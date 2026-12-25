@@ -25,7 +25,7 @@ sitting.
 |---|---|---|---|
 | An always-on machine with `sudo` | every mode | none | Linux (a server, a NUC) or macOS. WSL2 is untested. |
 | Claude Pro or Max | every mode | minutes | The EA's service account signs in with its own copy and uses your quota. |
-| Codex with a ChatGPT plan | optional, Linux | minutes | Only if you want Codex to do the work. With the Codex CLI on the machine, setup asks once: Claude or Codex. Without it, setup asks nothing about models (SETUP.md "Claude or Codex"). With Codex and no Claude Code, `install.sh` installs no Claude Code and starts setup on its page in your browser. The service account still gets a Claude Code of its own, since reading mail and writing replies stay on Claude. |
+| Codex with a ChatGPT plan | optional | minutes | Only if you want Codex to do the work. With the Codex CLI on the machine, setup asks once: Claude or Codex. Without it, setup asks nothing about models (SETUP.md "Claude or Codex"). With Codex and no Claude Code, `install.sh` installs no Claude Code and starts setup on its page in your browser. The service account still gets a Claude Code of its own, since reading mail and writing replies stay on Claude. |
 | An Outlook app registration | every mode | days, sometimes weeks | Send [docs/it-request.md](it-request.md) to your IT group. It lists the permissions, the data flow and the security model. If you can register apps yourself, see SETUP.md "Microsoft Graph app registration". |
 | A Google Cloud OAuth app | Google Calendar or Gmail | 15 minutes | SETUP.md "Google OAuth app". Google shows an "unverified app" screen at sign-in; continue through "Advanced". You are the only user. Publish the app, or Google ends the sign-in every 7 days. |
 | An `EA-Managed` Google calendar | `assistant` and `collaborator` (optional on `reviewer`) | 2 minutes | A secondary calendar where your scheduling rules live as recurring events. Setup tells you when to create it. |
@@ -193,7 +193,9 @@ setup page also read; `python3 scripts/install/owner_steps.py list --mode
    publishes the web chat on your tailnet, moves the services to
    `/opt/ea-system` and starts them, installs the scheduled jobs and runs
    the root scripts the boundary audit names. Each step says what it does
-   and why before it runs.
+   and why before it runs. After its first run, log out of the computer
+   and log in again, then start setup again: the settings open only to a
+   login made after it.
 7. **Pair your phone and install the app on it.** Once the bot runs,
    `python3 scripts/webchat-pair.py` prints a QR code and a link that pair
    one phone or browser, once, for ten minutes. Scan it with the phone's

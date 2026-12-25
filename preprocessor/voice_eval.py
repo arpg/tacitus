@@ -48,13 +48,14 @@ import re
 import signal
 import sys
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from statistics import median
 from urllib.parse import parse_qs
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import remote_llm  # noqa: E402
+from local_http import LocalHTTPServer  # noqa: E402
 
 DIR = "voice-eval"
 ITEMS = f"{DIR}/items.jsonl"
@@ -440,8 +441,8 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write(f"{self.log_date_time_string()} {self.command}\n")
 
 
-def make_server(port: int, *, pairs: list, tok: str, owner_login: str) -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+def make_server(port: int, *, pairs: list, tok: str, owner_login: str) -> LocalHTTPServer:
+    srv = LocalHTTPServer(("127.0.0.1", port), Handler)
     srv.pairs, srv.owner_login = pairs, owner_login
     srv.base = f"/voice-eval-{tok}"
     return srv

@@ -55,6 +55,10 @@ try:
 except ModuleNotFoundError:  # imported as preprocessor.plugin_cards
     from preprocessor import resident_io as _rio
 try:
+    import resident_python as _rpy
+except ModuleNotFoundError:
+    from preprocessor import resident_python as _rpy
+try:
     import owner_trust as _owner_trust
 except ModuleNotFoundError:
     from preprocessor import owner_trust as _owner_trust
@@ -434,11 +438,13 @@ def consume_token(raw: str, plugin: str, card_id: str, item: dict, *, path=None,
 
 def resident_python(home: Path, tree: Path) -> str:
     """A python3 the resident can run: its own venv, the deployed tree's
-    venv, else the system one (as run-plugin.sh picks)."""
+    venv, on a Mac the one setup filled, else the system one (as
+    run-plugin.sh picks)."""
     for cand in (home / ".local" / "venv" / "bin" / "python3", tree / ".venv" / "bin" / "python3"):
         if os.access(cand, os.X_OK):
             return str(cand)
-    return "/usr/bin/python3"
+    filled = _rpy.installed_dir()
+    return f"{filled}/python3" if filled else "/usr/bin/python3"
 
 
 def build_argv(command: list, plugin_dir, python: str, token: str = "") -> list[str]:
@@ -514,7 +520,7 @@ def execute(lp, spec: dict, item: dict, which: str = "approve", *, token: str = 
             python = resident_python(home, tree)
             argv = build_argv(ex["command"], lp.dir, python, token)
             env_args = [f"HOME={home}", f"PYTHONPATH={tree}/preprocessor:{tree}",
-                        "PATH=/usr/local/bin:/usr/bin:/bin"]
+                        "PATH=" + _rpy.with_installed("/usr/local/bin:/usr/bin:/bin")]
             env_args += [f"{k}={v}" for k, v in env_vars.items()]
             full = ["sudo", "-n", "-u", RESIDENT_USER, "env"] + env_args + argv
             rc, out, err = run(full, stdin=item_json, env=None, cwd="/",

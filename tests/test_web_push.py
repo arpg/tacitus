@@ -13,7 +13,7 @@ import re
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
@@ -27,6 +27,7 @@ from chat.cards import CardAction, CardField, ConfirmationCard  # noqa: E402
 from chat.types import MessageRef  # noqa: E402
 from chat.web_frontend import WebFrontend, WebStore  # noqa: E402
 import chat.direct as direct  # noqa: E402
+from local_http import LocalHTTPServer  # noqa: E402
 from test_web_frontend import call, make, owner  # noqa: E402
 
 wp = wf.web_push
@@ -120,7 +121,7 @@ class FakePushService:
             def log_message(self, *args):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = LocalHTTPServer(("127.0.0.1", 0), Handler)
         self.origin = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -511,7 +512,7 @@ def test_shadow_mirrors_push_new_cards_and_the_bots_dm_posts(tmp_path):
     try:
         f.store.push_subscribe(FCM, browser()[2])
         sent: list = []
-        f.push.send_all = lambda payload, urgency="normal": sent.append(
+        f.push.send_all = lambda payload, urgency="normal", **_kw: sent.append(
             (json.loads(payload), urgency)) or {"sent": 1}
         f.mirror_channel("stream:7", "ea-dm", "dm")
         f.mirror_channel("stream:9", "ea", "main")

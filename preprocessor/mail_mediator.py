@@ -764,6 +764,12 @@ def _execute(rid, tool, verb, argv, run_id, child_argv, stage_dir, deliveries, r
                 err_txt, rc = json.dumps({"status": "error", "message": refusal}), 2
                 deliveries = []
                 _audit(tool, verb, "REFUSED-KEPT")
+        if rc == 0 or deliveries:
+            refusal = _gate_files(tool, verb, argv, run_id, out, deliveries)
+            if refusal:
+                out, err_txt, rc = "", json.dumps({"status": "error", "message": refusal}), 2
+                deliveries = []
+                _audit(tool, verb, "REFUSED-KEPT")
         errors = _deliver(deliveries)
         # The child reported the staging path it read/wrote; the caller asked
         # for its own path, and that is what now holds the bytes.
@@ -802,7 +808,13 @@ def _execute(rid, tool, verb, argv, run_id, child_argv, stage_dir, deliveries, r
 
 def _resident_path(home: str) -> str:
     """PATH of a resident-net child: this tree's venv, then the venv of the
-    resident's own tree, which is the Python a Codex turn's commands run."""
+    resident's own tree, which is the Python a Codex turn's commands run.
+    On a Mac, then the folders a Codex turn's commands take: the system's
+    python3 there is Apple's 3.9."""
+    if sys.platform == "darwin":
+        import codex_harness
+        return ":".join([f"{REPO}/.venv/bin", f"{home}/ea-system/.venv/bin", f"{home}/.local/bin",
+                         *codex_harness.system_path()])
     return (f"{REPO}/.venv/bin:{home}/ea-system/.venv/bin:{home}/.local/bin:"
             f"/usr/local/bin:/usr/bin:/bin")
 
@@ -958,9 +970,11 @@ def _ghost_body(argv) -> str:
 
 
 def _gate_precheck(tool, verb, argv, run_id) -> str:
-    """The mail gate's refusal for a cron lane's read of a kept thread
-    (mail_privacy.release_precheck); '' to let the read run. An error
-    with the mail switch at enforce refuses a cron lane's read."""
+    """The mail gate's refusal for a cron lane's read of a kept thread and
+    for any lane's read of a kept message's files
+    (mail_privacy.release_precheck); '' to let the read run. An error with
+    the mail switch at enforce refuses a cron lane's read, and a read of
+    files in every lane."""
     try:
         import mail_privacy
         return mail_privacy.release_precheck(tool, verb, list(argv), run_id)
@@ -977,7 +991,32 @@ def _gate_filter(tool, verb, argv, run_id, out):
         return ("", refusal) if refusal else (out, "")
 
 
+def _gate_files(tool, verb, argv, run_id, out, deliveries) -> str:
+    """The mail gate's refusal for a file read after it ran, decided from
+    the staged bytes and the answer before either is handed over
+    (mail_privacy.release_files); '' to go on. An error refuses, as in
+    _gate_precheck."""
+    if (tool, verb) not in FILE_READS:
+        return ""
+    try:
+        import mail_privacy
+        return mail_privacy.release_files(tool, verb, list(argv), run_id, out, deliveries)
+    except Exception as e:
+        return _gate_error(tool, verb, run_id, e, argv)
+
+
+# The verbs that hand over a file of a message, on either provider, by the
+# names a request carries: known here without the gate's own module, so a
+# gate that does not load refuses them too.
+FILE_READS = {(t, v) for t, verbs in {
+    "graph_actions": ("download-attachment", "scan-attachments"),
+    "gmail_client": ("download-attachment",),
+    "mail_actions": ("describe-attachment",)}.items() for v in verbs}
+
+
 def _gate_error(tool, verb, run_id, e, argv=()) -> str:
+    files = (tool, verb) in FILE_READS
+    cron = str(run_id or "").startswith("cron-")
     gmail = False
     try:
         import mail_privacy
@@ -986,7 +1025,7 @@ def _gate_error(tool, verb, run_id, e, argv=()) -> str:
         tool, verb = mail_privacy.as_graph_read(tool, verb, list(argv))
     except Exception:
         pass
-    if not str(run_id or "").startswith("cron-") or not (gmail or tool == "graph_actions"):
+    if not files and (not cron or not (gmail or tool == "graph_actions")):
         return ""
     try:
         import remote_llm
@@ -994,7 +1033,7 @@ def _gate_error(tool, verb, run_id, e, argv=()) -> str:
             return ""
     except Exception:
         pass
-    return f"The mail gate failed ({str(e)[:100]}); refused for a cron lane."
+    return f"The mail gate failed ({str(e)[:100]}); refused{' for a cron lane' if cron else ''}."
 
 
 def _note_release(tool, verb, argv, run_id, out, model=""):

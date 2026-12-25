@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "preprocessor"))
+from local_http import LocalHTTPServer  # noqa: E402
 import outbound_log as OL  # noqa: E402
 import owner_trust  # noqa: E402
 
@@ -177,7 +178,7 @@ def test_each_redirect_hop_is_logged(tree, monkeypatch):
     def validate(url):
         if "10.0.0.1" in url:
             raise fetch_url.BlockedURL("private address")
-        return {"host": OL.host_of(url), "ips": ["192.0.2.7"], "addrinfo": []}
+        return {"url": url, "host": OL.host_of(url), "ips": ["192.0.2.7"], "addrinfo": []}
     monkeypatch.setattr(fetch_url, "validate_url", validate)
     monkeypatch.setattr(fetch_url, "pinned_dns", lambda h, a: contextlib.nullcontext())
     hops = {"https://t.example/c/1": (302, "https://news.example/item"),
@@ -196,6 +197,9 @@ def test_each_redirect_hop_is_logged(tree, monkeypatch):
         ("blocked", "10.0.0.1")]
     assert all(r["source"] == "list_digest" for r in recs)
     assert recs[0]["method"] == "HEAD" and recs[0]["status"] == 302 and recs[1]["hop"] == 1
+    # one id per call, on every hop of it (outbound_review reads it)
+    ids = [r.get("walk") for r in recs if r["event"] == "fetch"]
+    assert all(ids) and ids[0] == ids[1] != ids[2]
 
 
 # ── email_to_pdf ──────────────────────────────────────────────────────
@@ -260,7 +264,7 @@ def test_a_real_render_fetches_nothing(tree, tmp_path, monkeypatch):
 
         def log_message(self, *a):
             pass
-    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    srv = LocalHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         port = srv.server_address[1]

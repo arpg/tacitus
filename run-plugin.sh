@@ -180,31 +180,22 @@ PYEOF
     exit $?
 fi
 
-# Master EA switch — same gate as run-agent.sh. A user disabling EA also
-# pauses plugins, since they share infrastructure.
-EA_ENABLED=$("$PYTHON3" -c "
-import json, sys; from pathlib import Path
-p = Path(sys.argv[1])
-print(json.loads(p.read_text()).get('ea_enabled', True) if p.exists() else True)
-" "$EA_DIR/config/ea-config.json" 2>/dev/null || echo "True")
-if [[ "$EA_ENABLED" == "False" ]]; then
-    echo "[$(date +%H:%M:%S)] EA paused (ea_enabled=false in ea-config.json). Skipping plugin."
-    exit 0
-fi
-# The owner's own pause (policy_switches.py pause), which the resident's
-# file cannot lift: the same second gate as run-agent.sh.
-OWNER_PAUSED=$(EA_DIR="$EA_DIR" "$PYTHON3" -c "
-import sys
-sys.path.insert(0, sys.argv[1])
-import policy_switches
-print(policy_switches.owner_paused())
-" "$SCRIPT_DIR/preprocessor" 2>/dev/null || echo "unknown")
-if [[ "$OWNER_PAUSED" == "True" ]]; then
-    echo "[$(date +%H:%M:%S)] EA paused by the owner (policy_switches.py resume lifts it). Skipping plugin."
-    exit 0
-elif [[ "$OWNER_PAUSED" != "False" ]]; then
-    echo "[$(date +%H:%M:%S)] WARNING: the owner's pause could not be read (policy_switches.py show); running as not paused."
-fi
+# The pause: the same gate as run-agent.sh, since plugins share its
+# infrastructure. The run goes on only on the word that nothing is paused;
+# a pause that cannot be read refuses it with one line.
+PAUSE="$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ea_config.py" pause 2>/dev/null)" || true
+case "$PAUSE" in
+    running) ;;
+    "paused "*|"owner-paused "*)
+        echo "[$(date +%H:%M:%S)] ${PAUSE#* }"
+        exit 0 ;;
+    "unreadable "*)
+        echo "[$(date +%H:%M:%S)] ${PAUSE#* }"
+        exit 1 ;;
+    *)
+        echo "[$(date +%H:%M:%S)] REFUSED: the pause check gave no answer, so this run does not start. python3 scripts/ea-doctor.py says why (its pause rows)."
+        exit 1 ;;
+esac
 
 PLUGIN_NAME="${1:?Usage: run-plugin.sh <plugin-name> [-- collect.py args...]}"
 shift || true
@@ -433,11 +424,20 @@ DISALLOWED_TOOLS+="${DISALLOWED_TOOLS:+,}$CRON_WEB_DENY"
 # tree venv under the owner's home) is unusable from the sudo subshell.
 # Preference order: ea-bot's dedicated venv (plugin-specific deps such as
 # playwright live there), then a real venv under the deployed tree, then
-# system python3.
+# system python3. On a Mac the system one is Apple's 3.9, which runs none of
+# the tools, so the Python setup filled comes before it, and its folder leads
+# the system folders of both PATHs below. The folder is read from the service
+# file, which only root writes (preprocessor/resident_python.py).
+PY_DIR=""
+if [[ "$(uname -s)" == Darwin ]]; then
+    PY_DIR=$("$PYTHON3" -I "$SCRIPT_DIR/preprocessor/resident_python.py" --installed 2>/dev/null || true)
+fi
 if [[ -x "$EA_BOT_HOME/.local/venv/bin/python3" ]]; then
     EA_BOT_PYTHON3="$EA_BOT_HOME/.local/venv/bin/python3"
 elif [[ -x "$EA_BOT_SCRIPT_DIR/.venv/bin/python3" ]]; then
     EA_BOT_PYTHON3="$EA_BOT_SCRIPT_DIR/.venv/bin/python3"
+elif [[ -n "$PY_DIR" ]]; then
+    EA_BOT_PYTHON3="$PY_DIR/python3"
 else
     EA_BOT_PYTHON3="/usr/bin/python3"
 fi
@@ -536,7 +536,7 @@ if ! sudo -u ea-bot env \
     EA_PLUGIN_LEDGER="$LEDGER_SCOPE" \
     EA_GRAPH_LANE=background \
     PYTHONPATH="$EA_BOT_SCRIPT_DIR/preprocessor:$EA_BOT_SCRIPT_DIR" \
-    PATH="/usr/local/bin:/usr/bin:/bin" \
+    PATH="${PY_DIR:+$PY_DIR:}/usr/local/bin:/usr/bin:/bin" \
     "${ENV_FILE_EXEC[@]}" \
     "$EA_BOT_PYTHON3" "$EA_BOT_PLUGIN_DIR/collect.py" ${COLLECT_EXTRA_ARGS[@]+"${COLLECT_EXTRA_ARGS[@]}"} \
     < "$ENV_FILE_STDIN" 2>>"$LOG_FILE" \
@@ -869,7 +869,7 @@ CLAUDE_OUTPUT=$(cd / && "${BOUNDED[@]}" "${TIMEOUT}" sudo -u ea-bot env \
     EA_PLUGIN_DIR="$EA_BOT_PLUGIN_DIR" \
     EA_PLUGIN_LEDGER="$LEDGER_SCOPE" \
     EA_GRAPH_LANE=background \
-    PATH="$EA_BOT_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" \
+    PATH="$EA_BOT_HOME/.local/bin:${PY_DIR:+$PY_DIR:}/usr/local/bin:/usr/bin:/bin" \
     "${ENV_FILE_EXEC[@]}" \
     env ${MCP_ENV[@]+"${MCP_ENV[@]}"} \
     bash -c 'cd "$0" && claude -p "$1" --model "$2" --allowedTools "$3" --disallowedTools "$4" --permission-mode dontAsk --output-format stream-json --verbose "${@:5}"' \

@@ -63,6 +63,7 @@ import mimetypes
 import queue
 import re
 import secrets
+import socketserver
 import sys
 import threading
 import time
@@ -1015,6 +1016,12 @@ class RelayHTTPServer(ThreadingHTTPServer):
         self.relay = relay
         self.static_dir = Path(static_dir).resolve() if static_dir else None
         self._slots = threading.BoundedSemaphore(relay.limits.max_connections)
+
+    def server_bind(self) -> None:
+        """HTTPServer's own bind looks up the name of its address, which
+        nothing here reads and which can take half a minute."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def process_request(self, request: Any, client_address: Any) -> None:
         if not self._slots.acquire(blocking=False):

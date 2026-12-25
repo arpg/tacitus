@@ -703,7 +703,24 @@ The bot's own network tools go through the mediator as the resident
 (`mail_mediation.RESIDENT_NET`). Codex states the closed network itself.
 It sets `CODEX_SANDBOX_NETWORK_DISABLED` in each command of a sandbox with
 no network, under the policy `deploy/enable-codex.sh` writes
-(`network_access = false`). The `agy` CLI states nothing. An Antigravity
+(`network_access = false`). On a Mac, Codex's own sandbox is the only one
+around a turn, since macOS sandboxes do not nest. `codex_confined.py` runs
+one command in it as ea-bot and shows that the command writes only in its
+folder and has no network. `deploy/enable-codex.sh` runs it on the
+new copy before that copy replaces the one in use. When it does not pass,
+the step removes the new copy and stops before the sign-in. It then checks
+the Codex that ea-bot had before. It removes that one when a command got
+out of its sandbox. When the check gives no clear answer, that one stays,
+and the step names the command that gives the work to Claude. A turn on
+a Mac starts ea-bot's own copy by its path, so no other Codex on the
+machine runs one (`codex_cli.resident_program`). One call is no turn: the
+call that sorts mail runs your own Codex, as you, read-only and with every
+tool off (`hosted_text.codex`, `as_owner`). On a Mac it starts only the
+Codex that passed the step's last check, else Claude sorts the mail. The
+step removes the record of a pass (`~/.ea-private/codex-checked`) before a
+check. After a pass it writes there the path and the SHA-256 of the program
+it checked, and both are compared before each call. The mail mediator cannot change that record. The doctor repeats
+the check and FAILs when it does not pass. The `agy` CLI states nothing. An Antigravity
 turn starts only on a network probe that passed
 (`antigravity_turn.net_probe`). The probe runs one command in the `agy`
 sandbox, in the live turns' mode and policy. That command must reach no
@@ -849,6 +866,17 @@ come from untrusted email. It enforces an SSRF (Server-Side Request
 Forgery) policy in code (B8-01):
 
 - only `http` and `https` schemes are allowed;
+- the URL must name one plain host. `url_host.read()` is the one reader for
+  every module that checks a host and then connects, and for the daily
+  review. It refuses a URL with a control character, and one whose host
+  part holds user info, a backslash, white space, a percent sign, a port
+  out of range or a name that is not valid. It returns the URL rebuilt
+  from the host it read (an international name in its ASCII form), and
+  that text is what the request contacts, so the host that is checked is
+  the host that is contacted. A redirect target passes the same reader.
+  A host with a letter that the two editions of the name standard read as
+  two names (sharp s, final sigma, a joiner) is refused too, and the
+  reason says to give the host in its `xn--` form, which is accepted;
 - the host must resolve to a globally routable address. The function
   `_classify_address()` refuses loopback, RFC1918, link-local (including
   `169.254.169.254` and `fd00:ec2::254`), CGNAT/Tailscale `100.64/10`,
@@ -859,10 +887,24 @@ Forgery) policy in code (B8-01):
   an internal service. The maximum is 5 hops.
 - DNS is pinned to the validated addresses for the life of the request
   (`pinned_dns()`). A DNS rebind between the check and the connect cannot
-  redirect the request to a different address.
-- the Playwright JS-rendering path installs a route guard that
-  re-validates every sub-request the page makes and aborts the ones that
-  fail;
+  redirect the request to a different address. While a host is pinned, no
+  other name resolves for that request, except a proxy the environment
+  names.
+- the browser path (`--js`, and `web_browser.py`) has no working network of
+  its own. The browser stops each request of every page, frame and worker
+  (`Fetch` of its debugging protocol), `browser_broker()` makes it in
+  Python under the same policy, and the browser gets the answer. A
+  redirect goes back to the browser with a target that names one plain
+  host, and the request that follows it is stopped and checked like the
+  first. The browser applies its own rules to each hop: a cookie stays
+  with its site, and a page reads another site's answer only when that
+  site allows it. A form's data is not sent on to another site. A page's
+  WebSocket reaches no server. The requests of a page run at the same
+  time, at most 16, each on a connection of its own that is pinned to its
+  own checked host. The address goes out as the browser wrote it. One
+  response is at most 8 MiB, and all of one browser run together 128 MiB.
+  One time limit covers the whole run (60 seconds for `--js`, 110 for
+  `web_browser.py`): at its end the browser closes;
 - raw HTML is capped at 2 MB;
 - `--save-image` is the one mode that writes to disk. It applies the same
   policy and log. It saves only a PNG, JPEG, GIF or WebP file, identified
@@ -880,7 +922,8 @@ Forgery) policy in code (B8-01):
 owner privileges.** The service drops to the `ea-bot` user with a clean
 environment and a fresh browser context. It does not use any owner token,
 cookie or login session. Every HTTP request, redirect and subresource is
-fulfilled through the same public-address policy and pinned DNS. Requests
+fulfilled by `fetch_url.py`'s broker, through the same host reader,
+public-address policy and pinned DNS. Requests
 ignore environment proxies and netrc credentials. Service workers,
 WebSockets and downloads are blocked. Chromium uses a nonworking proxy,
 with QUIC disabled and WebRTC configured to prevent non-proxied UDP. Only
@@ -904,7 +947,8 @@ roots. No links are allowed. Each file is at most 20 MiB. The system
 rechecks file hashes and freezes the verified bytes before entry. Once
 entry starts, all requests, including GETs and redirects, must remain on
 the approved HTTPS origins. A click without completion text, or a
-submission timeout, is an unknown outcome. It is not a successful
+submission timeout, the browser's own time limit included, is an unknown
+outcome. It is not a successful
 submission. It is not a safe automatic retry.
 
 This preserves the existing owner/credential and internal-network
@@ -1192,9 +1236,19 @@ read-only to the mediator except ea-bot's home (the queue, the token
 files and the allowed roots), `/tmp`, sudo's state, its staging root and
 the owner-private directory. Of that owner-private directory, what owner
 processes outside the sandbox load and trust stays read-only: the
-services' env files, the chat settings, the plugin lock and its policy,
-the card and confirmation stores, the web chat's store and keys. The
-files the mediator itself writes there (the plugin card tokens, the
+services' env files, the chat, mail account and update settings, the
+plugin lock and its policy, the card and confirmation stores, the record
+of your own words, the work the chat bot carries on with after a restart
+or a failed turn, the web chat's store and keys. `PRIVATE_READONLY` in
+`deploy/mediator-sandbox.sh` and in `deploy/macos/mediator-sandbox.sh`
+is the list, the same names in both, which a test compares. A new file
+that an owner process writes there and trusts goes in both. A longer
+list reaches an install only with the root step
+(`sudo bash deploy/harden-permissions.sh`, on a Mac
+`sudo bash deploy/macos/install-services.sh`). Until it runs, the audit's
+`mediator guard` line on Linux and the doctor's `hardening:` line on a
+Mac say that the profile in place is from an older list. The files the
+mediator itself writes there (the plugin card tokens, the
 owner plugins' folder) stay writable to it.
 The owner's credential stores are hidden (`~/.ssh`, `~/.gnupg`, cloud and
 developer tool logins, browser profiles, the keyring, the owner's own
@@ -1439,8 +1493,12 @@ caller's own process and fetches the file through the mediated
 file in a folder of its own under `~/.ea/state/attachment-reads/` and
 removes the folder when the read ends (`attachment_reads.py`). The keep
 gate meets those reads as it met the verbs before: the files of kept mail
-are refused at the download, for every lane, unless the owner's own chat
-turn reads in full. An image decoder also runs as the resident. The resize
+are refused at the download, for every lane, except in a chat turn the
+owner typed with `chat_reads` at `full`. That is decided from the message and its thread in the
+mailbox, on Outlook and on Gmail, and an error while deciding refuses the
+read. A download that is itself saved mail, or an archive the mediator did not
+look through completely (`docs/remote-llm.md`), is refused before it is handed
+over, for the same lanes (`mail_privacy.release_files`). An image decoder also runs as the resident. The resize
 or conversion the local image model needs (`describe-attachment`) and the
 shrink of a photo a Gmail draft attaches run in a child as ea-bot
 (`mail_images.as_resident`, `sudo -n -u ea-bot env -i ... python3 -I`, from
@@ -1550,10 +1608,16 @@ neither of these without root, and the child reports this. The child runs
 as the assistant account, through the sudo rule the install already has
 (`sudo -n -u ea-bot env -i ...`, checked first in list mode). It runs for
 a file the keep gate would hand that account anyway. This applies when the
-gate is off, or when the message's keep decision keeps no file
-(`mail_privacy.files_reach_resident`). Files from kept mail never go to
-the assistant account. For those files, the child runs as the owner, or
-where no such rule exists. The owner takes the child's stdout as mail
+gate is off, or when the keep decision of the message and its thread keeps
+no file. Every owner path that reads a PDF asks the gate's own question,
+from the message and its thread in the mailbox
+(`mail_privacy.message_files_reach_resident`; `pdf_as_assistant` for the
+mail reader and for a question about mail), and only where a PDF would be
+read that way. These owner reads never hand a file from kept mail to
+the assistant account. A chat turn the owner typed with `chat_reads` at
+`full` is the exception to the keep gate itself: the mediator gives it the
+file, and the assistant account reads it. In an owner read of a kept
+file, and where no such sudo rule exists, the child runs as the owner. The owner takes the child's stdout as mail
 content. This is untrusted text, converted to UTF-8 with replacement, with
 control characters removed, at most 4 MB, then the same caps as a body. A
 read past the size or the time, or with a non-zero exit, is a failed read.
@@ -1976,8 +2040,9 @@ A malicious email can convince the LLM to act. Even in that case:
   the send; `tests/test_send_content_binding.py` runs every SAFE verb
   that can change a draft against both
 - **Cannot reach internal network services through `fetch_url.py`**:
-  scheme and public-address policy, per-hop redirect re-validation,
-  pinned DNS, and a Playwright route guard (Layer 2)
+  one reading of the URL's host, scheme and public-address policy,
+  per-hop redirect re-validation, pinned DNS, and a browser whose every
+  request the same policy makes (Layer 2)
 - **Cannot connect to this host's services or to local networks**, once
   `deploy/enable-resident-netpolicy.sh` is installed (the limits close
   this item: the internet stays open, Unix sockets are outside it, and
@@ -2082,8 +2147,9 @@ processes' requests and, for each brief the `email_writer.py write` verb
 sends to the remote endpoint, its size, a hash, its first 200 characters
 and the size of the whole request.
 
-The review flags an email address on any host, a long or encoded path
-segment, query value or DNS label (high entropy, a hex run of 48 or more,
+The review flags an email address on any host, user info or a host part
+that is not one plain host on any host, and a long or encoded path
+segment, query name, query value or DNS label (high entropy, a hex run of 48 or more,
 hex runs of 96 in all across a path, or a one-case base32-like run), many
 subdomains under one domain, a volume spike or a count well above a host's
 recent days, a new host with many requests, a poll submitted under a name
@@ -2113,10 +2179,34 @@ record is the same as one never written.
 
 Identity and link-wrapper hosts that only their provider runs (the
 Microsoft and Google sign-in hosts, Safe Links, URL Defense) skip the
-length and encoding checks, not the email check. A tenant's host (a
+length and encoding checks, not the email check or the check of the host
+part. A tenant's host (a
 SharePoint site, a Zoom or Box vanity name) is anyone's who buys a tenant,
 so it is exempt only when the owner lists that exact host in the
-owner-private `outbound-hosts.json` (`token_hosts`, `id_path_hosts`).
+owner-private `outbound-hosts.json` (`token_hosts`, `id_path_hosts`,
+`id_query_hosts`). `token_hosts` skips every length and encoding check on
+that host, and `id_path_hosts` skips the entropy check on its paths.
+`id_query_hosts` is the narrow one, for a document host whose links carry a
+file's path and its sharing token. In one URL there, two query values may
+have the form of a file path of up to 400 characters, each name in it
+judged as a segment of the URL's own path, and one may be a sharing token
+(`w` and 32 hex digits). A path with a query of its own, with an at sign or
+with a second layer of percent-encoding is flagged, and so is a longer
+value. The email check, the path checks and the check of the query names
+stay. A URL that names the host with a port gets no exemption, and neither
+does a `WebFetch` URL. The checks catch common encodings, not every one, so list only a host
+whose operator may see that data. A name with a wildcard is not used.
+The post gives one CHECK line to the flagged redirects of one link on such a
+host. The fetcher and the list digest write one random id on every hop of one
+call, and only hops with the same id share a line. They must also be inside a
+minute, be flagged for the same kind of reason about a query value, and add
+to the first URL no more than the few short values that a redirect adds. The
+line gives the number of different URLs and the first of them.
+The review's own log, `~/.ea-private/logs/outbound-review.log`, has each one
+whole. No check changes, and the number at the end of a long list counts
+flagged URLs, not lines. Another host, an email address, another reason, a
+record with no id, a request of the assistant's browser and a `WebFetch` keep
+a line each.
 `own_addresses` there names the mailboxes a Safe Links `data=` value may
 carry. The session transcripts under ea-bot's home hold the same calls,
 but ea-bot can rewrite them, so the review reads only the owner-side copy.
@@ -2254,11 +2344,18 @@ rules, and where each is enforced:
   that line cannot be posted. In chat, a policy.json or an ea-config.json
   that is there and cannot be used (damaged, or with an owner or a mode
   that fails the checks) counts as a pause: the message gets a line that
-  names the file, and no assistant turn. The doctor's `chat pause` rows
-  name the file, the reason and the repair. `resume` renames an
+  names the file, and no assistant turn. A scheduled run reads the pause
+  the same way (`ea_config.py pause`: run-agent.sh, run-plugin.sh and the
+  remote digests): it starts only on the answer that nothing is paused.
+  When the pause cannot be read, or the check gives no answer, the run
+  logs one `REFUSED` line and exits 1. The doctor's `chat pause` rows
+  (`pause` in a mode with no chat) name the file, the reason and the
+  repair, and the status light is red while it lasts (it reads the pause
+  itself, on each tick). Where the sentinel is scheduled, its
+  `pause_readable` check alerts on Slack. `resume` renames an
   ea-config.json that cannot be used to `ea-config.json.damaged-<time>`,
   as the resident and with no link followed, and starts a new one. It
-  exits 1 while chat stays blocked. A file that is not there is no pause.
+  exits 1 while chat and the scheduled runs stay blocked. A file that is not there is no pause.
 - **A close on the owner's word is checked against his words.** A quote
   under three words in a row counts only in his newest message
   (`closure.claim_heard`). A repeat folds at once only into the row
@@ -3236,7 +3333,8 @@ owner's only when it carries the owner's credential (Web chat, above).
 | `deploy/enable-deck-builder.sh` | Read-only mounts of the owner's presentations under `/srv/ea`, linger for ea-bot, mediator restart; `--status` / `--rollback` |
 | `preprocessor/scheduled_sends.py` | HMAC approval credential for deferred sends (over draft id, time and content fingerprint); fail-closed verification in the `*/5` cron |
 | `preprocessor/draft_fingerprint.py` | The content fingerprint a send approval is bound to (recipients, subject, body, attachments), Outlook and Gmail |
-| `preprocessor/fetch_url.py` | SSRF policy on the only outbound-network primitive; JSONL audit log |
+| `preprocessor/fetch_url.py` | SSRF policy on the only outbound-network primitive, the browser's requests included; JSONL audit log |
+| `preprocessor/url_host.py` | The one reading of a URL's host for every check and connection; refuses a URL that does not name one plain host |
 | `preprocessor/publish_gate.py` | The publish card for `site_tools.py publish` and `overleaf_tools.py push`: the staged request, the diff scan, the token bound to target, commit and base, and the project id for Overleaf (plugin_cards' store), and the resident runs of `preview` and the gated verb |
 | `preprocessor/safe_git.py` | The one git runner of `site_tools.py`, `doc_review.py` and `overleaf_tools.py`: no system or global config, attributes from the empty tree, overrides for the keys that name a program or a diff prefix, a clone refused for any `.git/config` key outside the allowlist or an `info/attributes` or `info/grafts` file; the review diff flags |
 | `preprocessor/web_tool_log.py` | Owner-private record of the model's `WebFetch` URLs and `WebSearch` queries, written from the stream-json the bot and the cron pipe parse; read by the daily outbound review |

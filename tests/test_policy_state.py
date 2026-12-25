@@ -27,6 +27,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import types
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -42,6 +43,7 @@ import closure_policy as cp  # noqa: E402
 import ea_config  # noqa: E402
 import ledger as ledger_mod  # noqa: E402
 import policy_switches as ps  # noqa: E402
+import sentinel  # noqa: E402
 
 T0 = datetime(2026, 9, 1, 12, 0, tzinfo=timezone.utc)
 SIG = "llm:reconcile"
@@ -435,7 +437,7 @@ def test_every_scheduled_run_adopts_as_it_starts_and_a_paused_one_too():
     assert at < src.index("# Step 1: Run preprocessor")
     early = [m.start() for m in re.finditer(r"^\s*exit 0\b", src, re.M)]
     assert early and at < early[0], "a run that ends early must have adopted first"
-    for gate in ("EA paused (ea_enabled=false", "OWNER_PAUSED=", 'AGENT="${1:?Usage'):
+    for gate in ('PAUSE="$(', 'AGENT="${1:?Usage'):
         assert at < src.index(gate), gate
 
 
@@ -444,9 +446,11 @@ def test_a_paused_run_still_adopts(tree, monkeypatch, tmp_path):
     the resident's pause set: it ends as paused, and the adopt call ran
     first. A made-up python3 stands in and records each call."""
     src = (ROOT / "run-agent.sh").read_text()
-    head = src[src.index("# The owner's own copy of the policy switches"):src.index("# The owner's own pause")]
+    head = src[src.index("# The owner's own copy of the policy switches"):src.index("# The pause, the one in")]
+    head += _gate_text("run-agent.sh")
     calls, fake = tmp_path / "calls", tmp_path / "python3"
-    fake.write_text(f'#!/bin/bash\necho "$@" >> "{calls}"\ncase "$1" in -c) echo False ;; esac\n')
+    fake.write_text(f'#!/bin/bash\necho "$@" >> "{calls}"\ncase "$2" in '
+                    'pause) echo "paused EA paused (ea_enabled=false in ea-config.json). Skipping."; exit 1 ;; esac\n')
     fake.chmod(0o755)
     script = (f'set -euo pipefail\nEA_DIR="{tree["ea"]}"\nSCRIPT_DIR="{ROOT}"\nPYTHON3="{fake}"\n'
               f'LOG_DIR="{tmp_path}"\n{head}\necho went-on\n')
@@ -784,15 +788,78 @@ def test_the_doctor_names_the_file_that_keeps_chat_from_answering(tree, monkeypa
     assert ps.pause_fix() == f"chmod 700 {tree['priv']}"
     tree["priv"].chmod(0o700)
     for raw, why in ((b'{"ea_en', "not valid JSON"), (b"", "not valid JSON"), (b"[]", "not a JSON object"),
-                     (b"\xff\xfe", "not UTF-8 text"), (None, "cannot be read")):
-        config.write_bytes(b"{}" if raw is None else raw)
-        config.chmod(0o644 if raw is not None else 0o000)
+                     (b"\xff\xfe", "not UTF-8 text")):
+        config.write_bytes(raw)
         rows = _pause_rows(tree)
         row = rows.pop("chat pause: ea-config.json")
         assert not rows and row["status"] == "FAIL", row
         assert str(config) in row["detail"] and why in row["detail"], row
         assert "policy_switches.py resume" in row["fix"]
         assert ps.main(["resume"]) == 0 and _gate_runs_a_turn(monkeypatch, tree)
+
+
+@pytest.mark.parametrize("shut", ["the file", "its folder"])
+def test_a_config_that_only_cannot_be_read_is_never_set_aside(tree, monkeypatch, quick_reads, capsys, shut):
+    """A permission on ea-config.json, or on its folder, hides a sound
+    file: `resume` leaves it where it is with its settings and names the
+    chmod, and that chmod is the whole repair."""
+    _as_owner(monkeypatch, ps)
+    folder = tree["ea"] / "config"
+    config = folder / "ea-config.json"
+    whole = json.dumps({"ea_enabled": True, "quiet_hours": {"start": "21:00"}})
+    config.write_text(whole)
+    at = config if shut == "the file" else folder
+    at.chmod(0o000)
+    try:
+        assert not _gate_runs_a_turn(monkeypatch, tree)
+        paused, [problem] = ea_config.pause_state(config)
+        assert problem.fix == f"chmod u+rwX {at}" and not paused
+        for _ in range(2):
+            assert ps.main(["resume"]) == 1
+            got = capsys.readouterr()
+            assert "set_aside" not in got.out and problem.fix in got.err and str(config) in got.err
+        subprocess.run(problem.fix.split(), check=True)
+        assert [p.name for p in folder.iterdir() if p.name.startswith("ea-config.json")] == [config.name]
+        assert config.read_text() == whole
+        assert _pause_rows(tree)["chat pause"]["status"] == "PASS"
+        assert ps.main(["resume"]) == 0 and config.read_text() == whole
+        assert _gate_runs_a_turn(monkeypatch, tree)
+    finally:
+        at.chmod(0o755)
+
+
+def test_the_chmod_runs_as_the_account_that_owns_the_file(tmp_path, monkeypatch):
+    config = tmp_path / "ea-config.json"
+    config.write_text("{}")
+    monkeypatch.setattr(ea_config.os, "geteuid", lambda uid=os.getuid(): uid + 1)
+    who = types.SimpleNamespace(pw_name="ea-bot")
+    monkeypatch.setattr(ea_config.pwd, "getpwuid", lambda uid: who)
+    monkeypatch.delenv("EA_RESIDENT_USER", raising=False)
+    assert ea_config._access_fix(config) == f"sudo -u ea-bot chmod u+rwX,g+rX {config}"
+    who.pw_name = "somebody"  # no command that runs as an account that is neither
+    assert ea_config._access_fix(config) == f"give your account read access to {config}"
+
+
+def test_a_resume_that_cannot_write_never_names_itself_as_the_repair(tree, monkeypatch, capsys):
+    """policy.json reads fine and the write is refused: the repair is about
+    the folder or the lock that refused it."""
+    _as_owner(monkeypatch, ps)
+    assert ps.main(["pause"]) == 0
+    policy, lock = ps.path(), ps.path().with_name(f".{ps.path().name}.lock")
+    capsys.readouterr()
+    for at, shut, good in ((tree["priv"], 0o500, 0o700), (lock, 0o400, 0o600)):
+        at.chmod(shut)
+        try:
+            assert ps.main(["resume"]) == 1
+            out = capsys.readouterr().out
+            assert out.splitlines()[-1] == f"To repair it: chmod {good:o} {at}", out
+        finally:
+            at.chmod(good)
+    monkeypatch.setattr(ps._owner_trust, "update_owner_file",
+                        lambda *a, **kw: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    assert ps.main(["resume"]) == 1
+    out = capsys.readouterr().out
+    assert "No space left" in out and f"write in {policy.parent}" in out and "policy_switches.py" not in out
 
 
 def test_resume_keeps_a_damaged_config_under_another_name(tree, monkeypatch, quick_reads, capsys):
@@ -846,6 +913,134 @@ def test_a_config_caught_in_the_middle_of_a_write_is_read_again(tree, monkeypatc
         assert ea_config.is_ea_enabled() is enabled
 
 
+@pytest.mark.parametrize("state", [
+    pytest.param("closed", marks=pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file of any mode")),
+    "damaged"])
+@pytest.mark.parametrize("steps", [(), ("pause",), ("pause", "resume"), ("resume",)])
+def test_no_switch_is_copied_from_a_config_that_cannot_be_used(tree, monkeypatch, quick_reads, capsys, state, steps):
+    """The defaults are not the owner's settings: adopt, pause and resume
+    copy no switch until ea-config.json can be read, and the first adopt
+    after the repair copies what the file says."""
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    _config(tree, ea_enabled=True, drafting=False, admissions_filter={"enabled": True})
+    whole = config.read_text()
+
+    def spoil():
+        if config.exists():
+            config.chmod(0o644)
+        config.write_text(whole if state == "closed" else whole[:-9])
+        config.chmod(0o000 if state == "closed" else 0o644)
+
+    spoil()
+    assert ps.main(["adopt"]) == 0
+    said = capsys.readouterr().out
+    assert "no switch is copied while" in said and str(config) in said
+    assert not ps.path().exists()
+    for step in steps:
+        ps.main([step])
+        doc = json.loads(ps.path().read_text()) if ps.path().exists() else {"switches": {}}
+        assert doc["switches"] == {} and "adopted" not in doc
+        assert (doc.get("paused") is True) is (step == "pause")
+        if ps.path().exists():
+            assert not any(ps.owner_copy().values()), "a switch the copy does not name is off"
+        spoil()  # resume may have started a new file
+    assert ps.adopt()["written"] is False
+    # The repair, then the next scheduled run.
+    config.chmod(0o644)
+    config.write_text(whole)
+    assert ps.adopt()["written"] is True
+    doc = json.loads(ps.path().read_text())
+    assert doc["switches"] == {"drafting": False, "guestless_events": True, "closure_hill_climb": True,
+                               "admissions_filter": True}
+    assert (doc.get("paused") is True) is (steps == ("pause",))
+    assert ps.allows("admissions_filter") is True and ps.allows("drafting") is False
+
+
+def test_setup_records_only_its_own_answer_beside_a_damaged_config(tree, monkeypatch, quick_reads):
+    _as_owner(monkeypatch, ps)
+    (tree["ea"] / "config" / "ea-config.json").write_text("{broken")
+    assert ps.record_setup({"drafting": True}) is True
+    assert json.loads(ps.path().read_text())["switches"] == {"drafting": True}
+
+
+def test_show_tells_a_copy_that_names_no_switch_from_no_copy(tree, monkeypatch, quick_reads):
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    config.write_text("{broken")
+    said = ps.render(ps.report())
+    assert "You have no copy yet, and no switch is copied while" in said
+    ps.set_paused(True)
+    said = ps.render(ps.report())
+    assert "You have no copy yet" not in said
+    assert "They count as off until the assistant's copy is repaired" in said
+
+
+def test_show_names_a_config_that_cannot_be_used(tree, monkeypatch, quick_reads):
+    """The defaults are not shown as what ea-config.json says."""
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    config.write_text("{broken")
+    for step in (None, "pause"):
+        if step:
+            ps.main([step])
+        said = ps.render(ps.report())
+        assert f"cannot be used, so its switches read as the defaults: {config} is not valid JSON" in said
+        assert "policy_switches.py resume" in said and "the default is on)" in said
+        assert "in ea-config.json)" not in said
+    _config(tree, ea_enabled=True)
+    said = ps.render(ps.report())
+    assert "cannot be used" not in said and "assistant's on in ea-config.json" in said
+
+
+def test_a_config_damaged_between_two_reads_is_not_copied_as_the_defaults(tree, monkeypatch, quick_reads):
+    """The check and the values come from one read."""
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    _config(tree, drafting=False, admissions_filter={"enabled": True})
+    real = Path.read_text
+
+    def read_text(self, *a, **kw):
+        text = real(self, *a, **kw)
+        if self == config:
+            config.write_text("{broken")
+        return text
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert ps.adopt()["written"] is True
+    assert json.loads(real(ps.path()))["switches"] == {
+        "drafting": False, "guestless_events": True, "closure_hill_climb": True, "admissions_filter": True}
+
+
+def test_resume_says_which_switches_are_off_until_the_new_file_is_copied(
+        tree, monkeypatch, quick_reads, capsys):
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    _config(tree, admissions_filter={"enabled": True})
+    whole = config.read_text()
+    config.write_text(whole[:-4])
+    ps.main(["pause"])
+    capsys.readouterr()
+    assert ps.main(["resume"]) == 0
+    got = capsys.readouterr()
+    assert json.loads(got.out)["off_until_copied"] == list(ps.SWITCHES)
+    assert f"count as off until the next scheduled run copies them from the new file: {', '.join(ps.SWITCHES)}" in got.err
+    assert not any(ps.owner_copy().values())
+    # The run copies the new file's defaults. The file put back later opens
+    # nothing past the owner's copy, and the command the message names does.
+    assert ps.adopt()["written"] is True
+    config.write_text(whole)
+    assert ps.adopt()["written"] is False and ps.allows("admissions_filter") is False
+    assert "`set <switch> on`" in got.err
+    assert ps.main(["set", "admissions_filter", "on"]) == 0 and ea_config.admissions_filter_enabled() is True
+    # With every switch in the owner's copy, resume names none.
+    config.write_text("{broken")
+    capsys.readouterr()
+    assert ps.main(["resume"]) == 0
+    got = capsys.readouterr()
+    assert "off_until_copied" not in json.loads(got.out) and "count as off" not in got.err
+
+
 def test_the_line_in_chat_and_the_log_name_the_file_at_fault(tree, monkeypatch, quick_reads):
     from plain_words import JARGON
     from preprocessor.chatbot import turn_gate
@@ -867,9 +1062,115 @@ def test_the_line_in_chat_and_the_log_name_the_file_at_fault(tree, monkeypatch, 
         assert not JARGON.search(text) and "\u2014" not in text
 
 
-def test_the_launchers_ask_for_the_owners_pause():
-    """run-agent.sh and run-plugin.sh skip a run the owner paused."""
-    for name in ("run-agent.sh", "run-plugin.sh"):
-        src = (ROOT / name).read_text()
-        assert "policy_switches.owner_paused()" in src, name
-        assert 'if [[ "$OWNER_PAUSED" == "True" ]]; then' in src, name
+def _gate_text(name: str) -> str:
+    """The pause gate of a launcher, from its read to the end of its case."""
+    src = (ROOT / name).read_text()
+    start = src.index('PAUSE="$(')
+    return src[start:src.index("\nesac\n", start) + len("\nesac\n")]
+
+
+def _start(name: str, tree, python=sys.executable):
+    """A launcher's own pause gate, run for real on the tree with nothing
+    after it but a line that says the run went on."""
+    script = (f'set -euo pipefail\nEA_DIR="{tree["ea"]}"\nSCRIPT_DIR="{ROOT}"\nPYTHON3="{python}"\n'
+              f'{_gate_text(name)}echo went-on\n')
+    env = {**os.environ, "EA_DIR": str(tree["ea"]), "EA_PRIVATE_DIR": str(tree["priv"])}
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env)
+
+
+@pytest.mark.parametrize("name", ["run-agent.sh", "run-plugin.sh"])
+def test_a_launcher_starts_only_when_nothing_is_paused(name, tree):
+    """The launcher runs as before on an install with no pause (no config
+    file, one with the switch on, one that does not name it), skips a run
+    under a pause that was set, and refuses with one line, and a failed
+    exit, when the pause cannot be read."""
+    config = tree["ea"] / "config" / "ea-config.json"
+    assert not config.exists()
+    for text in (None, '{"ea_enabled": true}', '{"profile": "assistant"}'):
+        if text is not None:
+            config.write_text(text)
+        r = _start(name, tree)
+        assert (r.returncode, r.stdout, r.stderr) == (0, "went-on\n", ""), (text, r)
+    _config(tree, ea_enabled=False)
+    r = _start(name, tree)
+    assert r.returncode == 0 and "went-on" not in r.stdout, r
+    assert r.stdout.rstrip().endswith("EA paused (ea_enabled=false in ea-config.json). Skipping."), r
+    config.write_text('{"ea_en')
+    r = _start(name, tree)
+    assert r.returncode == 1 and "went-on" not in r.stdout and len(r.stdout.splitlines()) == 1, r
+    assert f"REFUSED: the pause cannot be read, so this run does not start: {config} is not valid JSON" in r.stdout, r
+    assert "ea-doctor.py" in r.stdout
+
+
+@pytest.mark.parametrize("name", ["run-agent.sh", "run-plugin.sh"])
+@pytest.mark.parametrize("answer, code, says", [
+    ("echo running", 0, "went-on"),
+    ("echo owner-paused EA paused by the owner. Skipping.; exit 1", 0, "] EA paused by the owner. Skipping."),
+    ("echo unreadable REFUSED: a line; exit 1", 1, "] REFUSED: a line"),
+    ("exit 1", 1, "gave no answer"), ("exit 0", 1, "gave no answer"),
+    ("echo a traceback >&2; exit 1", 1, "gave no answer"), ("echo True", 1, "gave no answer"),
+    ("echo running late", 1, "gave no answer"),
+])
+def test_a_launcher_goes_on_only_on_the_one_word(name, answer, code, says, tree, tmp_path):
+    fake = tmp_path / "python3"
+    fake.write_text(f"#!/bin/bash\n{answer}\n")
+    fake.chmod(0o755)
+    r = _start(name, tree, fake)
+    assert r.returncode == code and says in r.stdout and len(r.stdout.splitlines()) == 1, r
+    assert (says == "went-on") == ("went-on" in r.stdout)
+
+
+def test_a_scheduled_run_reads_the_pause_as_chat_does(tree, monkeypatch, quick_reads, capsys):
+    """The one answer both launchers, the remote digests and the sentinel
+    take: every state in which chat starts no turn starts no run."""
+    _as_owner(monkeypatch, ps)
+    config, policy = tree["ea"] / "config" / "ea-config.json", ps.path()
+    assert ea_config.scheduled_pause() == ("running", "")
+    assert sentinel.check_pause_readable() == (True, "not paused")
+    assert ps.main(["pause"]) == 0
+    state, line = ea_config.scheduled_pause()
+    assert state == "owner-paused" and "policy_switches.py resume" in line
+    assert sentinel.check_pause_readable()[0]
+    config.write_text("{broken")                                # the pause that can be read holds
+    assert ea_config.scheduled_pause()[0] == "owner-paused"
+    _config(tree, ea_enabled=False)
+    assert ea_config.scheduled_pause()[0] == "paused"
+    _config(tree, ea_enabled=True)
+    for text, mode in (("[]", 0o600), ('{"paused": "yes"}', 0o600), ("{half", 0o600), ('{"paused": false}', 0o666)):
+        policy.chmod(0o600)
+        policy.write_text(text)
+        policy.chmod(mode)
+        assert not _gate_runs_a_turn(monkeypatch, tree)
+        state, line = ea_config.scheduled_pause()
+        assert state == "unreadable" and str(policy) in line and "\n" not in line and "\u2014" not in line
+        ok, detail = sentinel.check_pause_readable()
+        assert not ok and detail == line
+        assert sentinel._ea_enabled(), "the sentinel keeps its watch, so the owner hears of it"
+        row = _pause_rows(tree)["chat pause: policy.json"]
+        assert row["status"] == "FAIL" and "no scheduled run starts" in row["detail"]
+    policy.unlink()
+    assert ea_config.scheduled_pause() == ("running", "")
+
+    def boom(*a):
+        raise RuntimeError("no answer")
+    monkeypatch.setattr(ea_config, "pause_state", boom)
+    assert ea_config.scheduled_pause()[0] == "unreadable"
+
+
+def test_the_pause_row_names_what_stops_in_a_mode_with_no_chat(tree, monkeypatch, quick_reads):
+    _as_owner(monkeypatch, ps)
+    (tree["ea"] / "config" / "ea-config.json").write_text("{broken")
+    d = _doctor()
+    monkeypatch.setattr(d, "NEEDS_CHAT", False)
+    d.check_pause(tree["ea"])
+    [row] = [r for r in d.RESULTS if r["name"].startswith("pause")]
+    assert row["name"] == "pause: ea-config.json" and row["status"] == "FAIL"
+    assert row["detail"].startswith("no scheduled run starts: ")
+
+
+@pytest.mark.parametrize("profile", [["x"], {"a": 1}, 3, None])
+def test_a_profile_that_is_no_text_reads_as_the_default_mode(profile):
+    """The switches' readers work out the profile, so a wrong one there
+    must not stop them."""
+    assert ea_config.resolve_profile({"profile": profile}) == (ea_config.DEFAULT_PROFILE, {}, False)
+    assert ea_config.switch_values({"profile": profile, "admissions_filter": {"enabled": True}})["admissions_filter"] is True

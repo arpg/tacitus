@@ -3,6 +3,7 @@ path writes a chat block that ea_config.get_chat reads back, and no other platfo
 offered."""
 import builtins
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -14,6 +15,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "install"))
 sys.path.insert(0, str(ROOT / "preprocessor"))
 
 import ea_config  # noqa: E402
+import setup_questions as Q  # noqa: E402
 import user_init  # noqa: E402
 
 
@@ -677,3 +679,501 @@ def test_a_listed_gmail_account_is_not_added_again(monkeypatch, tmp_path):
     prof = _gmail_profile_install(monkeypatch, tmp_path, "pat@example.edu", "pat.example@gmail.com",
                                   listed=["PAT.example@gmail.com"])
     assert prof["gmail_accounts"] == ["PAT.example@gmail.com"]
+
+
+def test_an_account_added_after_the_root_step_is_written_as_the_resident(monkeypatch, tmp_path):
+    """After the root step the EA tree is the resident's, so the auth phase
+    of a mailbox connected then writes ~/.ea/.env and the config files
+    through resident_io, at the modes they have; before it, and on a tree
+    that is not the install's, it writes them itself."""
+    import owner_trust
+    import resident_io
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / "private"))
+    tree = tmp_path / ".ea"
+    cfg = tree / "config"
+    cfg.mkdir(parents=True)
+    monkeypatch.setattr(user_init, "record_identity", lambda *a, **k: True)
+    for name in ("EA_DIR", "CONFIG_DIR", "STATE_DIR", "AUTH_DIR"):
+        monkeypatch.setattr(user_init, name, getattr(user_init, name))
+    user_init.use_ea_dir(tree)
+    (cfg / "ea-config.json").write_text("{}")
+    (cfg / "ea-config.json").chmod(0o644)
+    (cfg / "user-profile.json").write_text("{}")
+    (cfg / "user-profile.json").chmod(0o640)
+    (tree / ".env").write_text("KEPT=1\n")
+    (tree / ".env").chmod(0o640)
+    asked = {}
+
+    def replace_text(path, text, mode):
+        asked[Path(path).name] = mode
+        Path(path).write_text(text)
+        return True
+
+    monkeypatch.setattr(resident_io, "replace_text", replace_text)
+    values = {"accounts": ["outlook:you@example.edu", "gmail:you@example.com"], "mail-source": "gmail",
+              "gmail-account": "you@example.com", "graph-auth-method": "device_code",
+              "graph-client-id": "made-up-id", "graph-tenant-id": ""}
+    ctx = {"profile": "reviewer"}
+    monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: tree)
+    monkeypatch.setattr(resident_io, "_owner_check", lambda: False)
+    user_init.write_auth(dict(values), ctx)
+    assert asked == {}, "before the root step"
+    monkeypatch.setattr(resident_io, "_owner_check", lambda: True)
+    monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: tmp_path / "other")
+    user_init.write_auth(dict(values), ctx)
+    assert asked == {}, "another tree"
+    monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: tree)
+    (tree / ".env").chmod(0o640)
+    (cfg / "user-profile.json").write_text("{}")
+    user_init.write_auth(dict(values), ctx)
+    assert asked[".env"] == 0o640 and asked["ea-config.json"] == 0o644
+    assert asked["user-profile.json"] == 0o640
+    env = (tree / ".env").read_text()
+    assert "KEPT=1" in env and "GRAPH_CLIENT_ID=made-up-id" in env
+    (cfg / "vip_senders.txt").write_text("a@example.org\n")
+    user_init.write_vip({"vip-addresses": ["b@example.org"]})
+    assert "vip_senders.txt" in asked and user_init.read_vips() == ["a@example.org", "b@example.org"]
+    monkeypatch.setattr(resident_io, "replace_text", lambda *a, **k: False)
+    with pytest.raises(SystemExit, match="was not written"):
+        user_init.save_config("ea-config.json", {})
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+@pytest.mark.parametrize("closed", ["tree", "files"])
+def test_settings_this_login_cannot_read_are_never_written_over(monkeypatch, tmp_path, closed):
+    """A login made before the root step cannot read the settings, while the
+    write as the resident would go through. Each writer stops, says to log
+    in again and asks for no write; a file that is not there is still made."""
+    import owner_trust
+    import resident_io
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / "private"))
+    home = tmp_path / "assistant"
+    tree = home / ".ea"
+    cfg = tree / "config"
+    cfg.mkdir(parents=True)
+    for name in ("EA_DIR", "CONFIG_DIR", "STATE_DIR", "AUTH_DIR"):
+        monkeypatch.setattr(user_init, name, getattr(user_init, name))
+    user_init.use_ea_dir(tree)
+    kept = {cfg / "ea-config.json": '{"profile": "assistant"}',
+            cfg / "scheduling-preferences.json": '{"ea_managed_calendar": {"calendar_id": "made-up"}}',
+            cfg / "user-profile.json": '{"name": "Test User"}',
+            cfg / "vip_senders.txt": "a@example.org\n", tree / ".env": "KEPT=1\n"}
+    for path, text in kept.items():
+        path.write_text(text)
+    asked = []
+    monkeypatch.setattr(resident_io, "replace_text",
+                        lambda path, text, mode: asked.append(Path(path).name) or True)
+    monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: tree)
+    monkeypatch.setattr(resident_io, "_owner_check", lambda: True)
+    shut = [home] if closed == "tree" else list(kept)
+    for path in shut:
+        path.chmod(0)
+    try:
+        for write in (lambda: user_init.load_existing("scheduling-preferences.json"),
+                      lambda: user_init.save_config("scheduling-preferences.json", {}),
+                      lambda: user_init.merge_env_file(tree / ".env", {"NEW": "1"}),
+                      lambda: user_init.write_vip({"vip-addresses": ["b@example.org"]}),
+                      lambda: user_init.write_chat_config({"frontend": "web"}),
+                      lambda: user_init.add_gmail_account_to_profile("you@example.com"),
+                      lambda: user_init.untouched("style")):
+            with pytest.raises(SystemExit, match="log in again"):
+                write()
+        if closed == "tree":
+            monkeypatch.setattr(sys, "argv", ["user_init.py", "--ea-dir", str(tree), "--phase", "auth"])
+            with pytest.raises(SystemExit, match="log in again"):
+                user_init.main()
+    finally:
+        for path in shut:
+            path.chmod(0o700)
+    assert asked == [] and {p: p.read_text() for p in kept} == kept
+    user_init.save_config("group-senders.json", {})
+    assert asked == ["group-senders.json"]
+
+
+# ── a damaged settings file ──────────────────────────────────────────
+
+def _tree(monkeypatch, tmp_path) -> Path:
+    """An EA directory the writers point at; its config directory."""
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / "private"))
+    for name in ("EA_DIR", "CONFIG_DIR", "STATE_DIR", "AUTH_DIR"):
+        monkeypatch.setattr(user_init, name, getattr(user_init, name))
+    cfg = tmp_path / ".ea" / "config"
+    cfg.mkdir(parents=True)
+    user_init.use_ea_dir(cfg.parent)
+    return cfg
+
+
+def _kept(cfg: Path, name: str) -> list[Path]:
+    return sorted(cfg.glob(f"{name}.damaged-*"))
+
+
+@pytest.mark.parametrize("held", [b'{"ea_managed_calendar": {"calendar_id": "made-up"}, "timezone": "UTC"',
+                                  b'{"timezone": "caf\xe9"}', b'["a list"]'])
+def test_a_damaged_file_is_kept_beside_the_new_one(monkeypatch, tmp_path, capsys, held):
+    """A phase that saves a settings file it cannot parse leaves the old
+    text on disk, at no wider a mode, and says so once."""
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    sched = cfg / "scheduling-preferences.json"
+    sched.write_bytes(held)
+    sched.chmod(0o664)
+    _run_answers(monkeypatch, tmp_path, ANSWERS_FILE, "--phase", "style")
+    assert json.loads(sched.read_text())["response_style"]["default"]
+    [kept] = _kept(cfg, sched.name)
+    assert kept.read_bytes() == held and kept.stat().st_mode & 0o777 & ~0o640 == 0
+    said = [ln for ln in capsys.readouterr().out.splitlines() if "was damaged" in ln]
+    assert len(said) == 1 and str(kept) in said[0]
+    _run_answers(monkeypatch, tmp_path, ANSWERS_FILE, "--phase", "style")
+    assert _kept(cfg, sched.name) == [kept], "a sound file is not copied"
+
+
+def test_a_kept_file_never_replaces_an_older_one(monkeypatch, tmp_path):
+    cfg = _tree(monkeypatch, tmp_path)
+
+    class Still(user_init.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2030, 1, 2, tzinfo=tz)
+
+    monkeypatch.setattr(user_init, "datetime", Still)
+    path = cfg / "group-senders.json"
+    for text in ("{first", "{second", "{third"):
+        path.write_text(text)
+        path.chmod(0o600)
+        user_init.save_config(path.name, {})
+    kept = _kept(cfg, path.name)
+    assert sorted(p.read_text() for p in kept) == ["{first", "{second", "{third"]
+    assert {p.stat().st_mode & 0o777 for p in kept} == {0o600}
+
+
+def test_a_damaged_file_that_cannot_be_copied_is_not_replaced(monkeypatch, tmp_path):
+    cfg = _tree(monkeypatch, tmp_path)
+    path = cfg / "group-senders.json"
+    path.write_text("{damaged")
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(user_init.os, "open", full)
+        with pytest.raises(SystemExit, match="was not replaced"):
+            user_init.save_config(path.name, {})
+    assert path.read_text() == "{damaged"
+
+
+def test_after_the_root_step_a_damaged_file_is_copied_as_the_resident(monkeypatch, tmp_path):
+    """The bytes are read and the copy is written through resident_io, so
+    nothing the resident cannot read reaches its tree; when either fails
+    the damaged file stays."""
+    import owner_trust
+    import resident_io
+    cfg = _tree(monkeypatch, tmp_path)
+    monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: cfg.parent)
+    monkeypatch.setattr(resident_io, "_owner_check", lambda: True)
+    path = cfg / "scheduling-preferences.json"
+    path.write_text("{damaged")
+    path.chmod(0o660)
+    wrote = {}
+    readable = {"yes": True}
+
+    def replace(target, data, mode):
+        wrote[Path(target)] = (data, mode)
+        return True
+
+    monkeypatch.setattr(resident_io, "read_bytes",
+                        lambda p: Path(p).read_bytes() if readable["yes"] else None)
+    monkeypatch.setattr(resident_io, "list_dir", lambda p: [("f", n) for n in os.listdir(p)])
+    monkeypatch.setattr(resident_io, "replace_bytes", replace)
+    monkeypatch.setattr(resident_io, "replace_text", replace)
+    user_init.save_config(path.name, {"timezone": "UTC"})
+    first, second = wrote
+    assert first.name.startswith(f"{path.name}.damaged-") and wrote[first] == (b"{damaged", 0o640)
+    assert second == path
+    assert os.listdir(cfg) == [path.name], "this process itself writes nothing there"
+    wrote.clear()
+    readable["yes"] = False
+    with pytest.raises(SystemExit, match="was not replaced"):
+        user_init.save_config(path.name, {})
+    readable["yes"] = True
+    monkeypatch.setattr(resident_io, "replace_bytes", lambda *a, **k: False)
+    with pytest.raises(SystemExit, match="was not replaced"):
+        user_init.save_config(path.name, {})
+    assert wrote == {}
+
+
+def test_a_new_file_for_a_damaged_ea_config_keeps_every_switch_closed(monkeypatch, tmp_path, capsys):
+    """What a damaged ea-config.json said about the pause and the switches
+    is not known, so the new one has each of them closed; only an answer
+    given in this run opens one."""
+    cfg = _tree(monkeypatch, tmp_path)
+    path = cfg / "ea-config.json"
+    path.write_text('{"ea_enabled": false, "drafting": false')
+    user_init.write_chat_config({"frontend": "web"})
+    now = json.loads(path.read_text())
+    assert now["chat"] == {"frontend": "web"}
+    assert ea_config.switch_values(now) == dict.fromkeys(ea_config.switch_values({}), False)
+    assert ea_config.is_ea_enabled(path) is False
+    said = capsys.readouterr().out
+    assert "policy_switches.py resume" in said
+    # The mode is the narrowest one, not the default of a file with none.
+    assert ea_config.resolve_profile(now)[0] == "reviewer" and "The mode in it is reviewer" in said
+    # The reviewer's draft question: its default is off, and a yes turns drafts on.
+    path.write_text("{damaged")
+    assert user_init.context(load=False)["recorded_drafting"] is False
+    for answer, on in ((False, False), (True, True)):
+        path.write_text("{damaged")
+        user_init.write_profile({"profile": "reviewer", "drafting": answer}, {})
+        now = json.loads(path.read_text())
+        assert now["drafting"] is on and now["ea_enabled"] is False
+
+
+def test_a_damaged_tiers_file_never_turns_archive_as_completion_on(monkeypatch, tmp_path):
+    cfg = _tree(monkeypatch, tmp_path)
+    path = cfg / "autonomy-tiers.json"
+    path.write_text('{"inbox_as_completion": {"enabled": false}')
+    ctx = user_init.context()
+    assert not user_init.untouched("autonomy")
+    user_init.apply_phase("autonomy", {"conservative-defaults": True, "auto-promote-threshold": 5}, ctx)
+    assert json.loads(path.read_text())["inbox_as_completion"]["enabled"] is False
+    assert len(_kept(cfg, path.name)) == 1
+
+
+@pytest.mark.parametrize("held", ['{"inbox_as_completion": {"enabled": false}',
+                                  '{"inbox_as_completion": {"enabled": false}}'])
+@pytest.mark.parametrize("load", [True, False])
+def test_archive_as_completion_stays_off_when_the_inbox_phase_has_no_answer(monkeypatch, tmp_path, held, load):
+    cfg = _tree(monkeypatch, tmp_path)
+    path = cfg / "autonomy-tiers.json"
+    path.write_text(held)
+    ctx = user_init.context(load=load)
+    inbox, _errors = Q.resolve("inbox", {}, ctx, "web")
+    assert inbox["archive-as-completion"] is False
+    result = user_init.apply_phase("inbox", inbox, ctx)
+    user_init.apply_phase("autonomy", Q.resolve("autonomy", {}, ctx, "web")[0], ctx, result)
+    assert json.loads(path.read_text())["inbox_as_completion"]["enabled"] is False
+
+
+def test_archive_as_completion_follows_the_owners_tiers(monkeypatch, tmp_path):
+    """The owner's process reads its own tiers, not the copy the assistant's
+    account can write."""
+    import autonomy_tiers
+    cfg = _tree(monkeypatch, tmp_path)
+    store = tmp_path / "private" / "autonomy-tiers.json"
+    store.parent.mkdir(mode=0o700)
+    monkeypatch.setattr(autonomy_tiers, "_owner", lambda: True)
+    monkeypatch.setattr(autonomy_tiers, "store_path", lambda: store)
+    assert user_init.archive_default() is True
+    (cfg / store.name).write_text('{"inbox_as_completion": {"enabled": true}}')
+    for mine in ('{"inbox_as_completion": {"enabled": false}}', "{damaged"):
+        store.write_text(mine)
+        assert user_init.archive_default() is False
+
+
+def test_damaged_tiers_are_kept_in_both_copies(monkeypatch, tmp_path):
+    """As the owner the tiers have two copies, and each damaged one is kept
+    in its own directory."""
+    import autonomy_tiers
+    cfg = _tree(monkeypatch, tmp_path)
+    store = tmp_path / "private" / "autonomy-tiers.json"
+    store.parent.mkdir(mode=0o700)
+    monkeypatch.setattr(autonomy_tiers, "_owner", lambda: True)
+    monkeypatch.setattr(autonomy_tiers, "store_path", lambda: store)
+    monkeypatch.setattr(autonomy_tiers, "TIERS_FILE", cfg / store.name)
+    monkeypatch.setattr(autonomy_tiers, "save", lambda data: [p.write_text(json.dumps(data))
+                                                              for p in (store, cfg / store.name)])
+    store.write_text("{mine")
+    store.chmod(0o600)
+    (cfg / store.name).write_text("{copy")
+    user_init._save_autonomy({"task_tiers": {}})
+    [mine], [copied] = _kept(store.parent, store.name), _kept(cfg, store.name)
+    assert mine.read_text() == "{mine" and mine.stat().st_mode & 0o777 == 0o600
+    assert copied.read_text() == "{copy"
+
+
+GIVEN = {"send_scheduling_availability": "do-and-tell",
+         "_promoted": {"send_scheduling_availability": {"on": "2020-01-02", "quote": "just send it", "source": "chat"}}}
+
+
+def _owner_tiers_at(monkeypatch, tmp_path, cfg) -> Path:
+    """The tiers module as the owner's process has it; the owner's store."""
+    import autonomy_tiers
+    store = tmp_path / "private" / "autonomy-tiers.json"
+    store.parent.mkdir(mode=0o700)
+    monkeypatch.setattr(autonomy_tiers, "_owner", lambda: True)
+    monkeypatch.setattr(autonomy_tiers, "TIERS_FILE", cfg / store.name)
+    return store
+
+
+@pytest.mark.parametrize("conservative", [True, False])
+def test_the_autonomy_phase_keeps_what_it_does_not_ask_about(monkeypatch, tmp_path, capsys, conservative):
+    path = tmp_path / "config" / "autonomy-tiers.json"
+    path.parent.mkdir()
+    template = user_init.template_values(path.name)
+    [example] = [k for k in template["per_contact_overrides"] if not k.startswith("_")]
+    held = json.loads(json.dumps(template))
+    held["per_contact_overrides"]["pat@example.org"] = GIVEN
+    held["mine"] = {"kept": True}
+    held["escalation_rules"]["never_autonomous"] = ["Made-up rule"]
+    held["task_tiers"]["draft_email_response"].update(tier="do-and-tell", promoted={"quote": "just draft"})
+    held["task_tiers"]["fill_scheduling_poll"]["tier"] = "do-and-tell"
+    path.write_text(json.dumps(held))
+    answers = tmp_path / "answers.json"
+    answers.write_text(json.dumps({"conservative-defaults": conservative, "auto-promote-threshold": 7}))
+    _run_answers(monkeypatch, tmp_path, answers, "--phase", "autonomy")
+    now = json.loads(path.read_text())
+    assert now["per_contact_overrides"]["pat@example.org"] == GIVEN
+    assert example not in now["per_contact_overrides"], "the template's example is nobody's permission"
+    assert now["mine"] == {"kept": True}
+    assert now["escalation_rules"] == {"never_autonomous": ["Made-up rule"],
+                                       "promote_after_n_successes": {
+                                           **template["escalation_rules"]["promote_after_n_successes"],
+                                           "threshold": 7}}
+    tasks = now["task_tiers"]
+    assert tasks["draft_email_response"]["tier"] == "ask-first" and "promoted" not in tasks["draft_email_response"]
+    assert tasks["send_scheduling_availability"]["promotable_per_contact"] is True
+    assert tasks["send_email"]["tier"] == "button-required"
+    # Ask first for every task covers the ones the phase has no question for.
+    poll = tasks.get("fill_scheduling_poll", {}).get("tier")
+    assert poll == (None if conservative else "do-and-tell")
+    assert "The settings for 1 contact stay as they are" in capsys.readouterr().out
+    path.write_text(json.dumps(template))
+    _run_answers(monkeypatch, tmp_path, answers, "--phase", "autonomy")
+    assert "The settings for" not in capsys.readouterr().out
+
+
+def test_as_the_owner_the_kept_permissions_come_from_the_owners_tiers(monkeypatch, tmp_path, capsys):
+    """The copy in config is the assistant's to write, so an entry only it
+    has is no permission, also when the owner's own file is damaged."""
+    cfg = _tree(monkeypatch, tmp_path)
+    store = _owner_tiers_at(monkeypatch, tmp_path, cfg)
+    copy = cfg / store.name
+    answers = {"conservative-defaults": True, "auto-promote-threshold": 5}
+    for mine, kept in ((json.dumps({"per_contact_overrides": {"pat@example.org": GIVEN}}), ["pat@example.org"]),
+                       ("{damaged", [])):
+        store.write_text(mine)
+        store.chmod(0o600)
+        copy.write_text(json.dumps({"per_contact_overrides": {"other@example.org": GIVEN},
+                                    "task_tiers": {"draft_email_response": {"tier": "fire-and-forget"}}}))
+        user_init.apply_phase("autonomy", answers, user_init.context())
+        for path in (store, copy):
+            now = json.loads(path.read_text())
+            assert [k for k in now["per_contact_overrides"] if k != "_doc"] == kept, path
+            assert now["task_tiers"]["draft_email_response"]["tier"] == "ask-first"
+        assert ("The settings for" in capsys.readouterr().out) is bool(kept)
+    # A file of the owner's that another account could have changed is not written over.
+    store.write_text(json.dumps({"per_contact_overrides": {"pat@example.org": GIVEN}}))
+    store.chmod(0o666)
+    with pytest.raises(SystemExit, match=store.name):
+        user_init.apply_phase("autonomy", answers, user_init.context())
+    assert "pat@example.org" in store.read_text()
+
+
+def test_as_the_owner_tiers_that_could_not_be_read_are_not_written_over(monkeypatch, tmp_path):
+    """Before the owner has tiers of their own, the first read takes the
+    copy over. A copy that is sound and could not be taken over stops the
+    phase; an empty one is a damaged one."""
+    cfg = _tree(monkeypatch, tmp_path)
+    store = _owner_tiers_at(monkeypatch, tmp_path, cfg)
+    import autonomy_tiers
+    copy, answers = cfg / store.name, {"conservative-defaults": True, "auto-promote-threshold": 5}
+    held = json.dumps({"per_contact_overrides": {"pat@example.org": GIVEN}})
+    copy.write_text(held)
+    with monkeypatch.context() as m:
+        m.setattr(autonomy_tiers._resident_io, "read_text", lambda path: None)
+        with pytest.raises(SystemExit, match="were not changed"):
+            user_init.apply_phase("autonomy", answers, user_init.context())
+    assert copy.read_text() == held and not store.exists()
+    copy.write_text("")
+    user_init.apply_phase("autonomy", answers, user_init.context())
+    assert list(json.loads(store.read_text())["per_contact_overrides"]) == ["_doc"]
+
+
+def _per_task(tier: str) -> dict:
+    return {"conservative-defaults": False, "auto-promote-threshold": 5,
+            **{"tier-" + task.replace("_", "-"): tier or default for task, _d, default in user_init.Q.TASK_TYPES}}
+
+
+def test_archiving_set_to_ask_first_leaves_no_wider_archive_row(monkeypatch, tmp_path):
+    """The template calls the task archive_email, the question
+    archive_organize_inbox: one answer covers both."""
+    path = _tree(monkeypatch, tmp_path) / "autonomy-tiers.json"
+    for answers in (_per_task("ask-first"), {"conservative-defaults": True, "auto-promote-threshold": 5}):
+        path.write_text(json.dumps(user_init.template_values(path.name)))
+        user_init.write_autonomy(answers, {}, True)
+        rows = json.loads(path.read_text())["task_tiers"]
+        assert {k: v["tier"] for k, v in rows.items() if k.startswith("archive")} == {
+            "archive_organize_inbox": "ask-first"}
+
+
+def test_a_note_about_the_old_tier_goes_when_the_tier_changes(monkeypatch, tmp_path):
+    path = _tree(monkeypatch, tmp_path) / "autonomy-tiers.json"
+    asked = {task for task, _d, _t in user_init.Q.TASK_TYPES}
+
+    def rows_after(answers):
+        user_init.write_autonomy(answers, {}, True)
+        return {k: v for k, v in json.loads(path.read_text())["task_tiers"].items() if k in asked}
+
+    cautious = rows_after({"conservative-defaults": True, "auto-promote-threshold": 5})
+    now = rows_after(_per_task(""))
+    changed = {k for k in asked if now[k]["tier"] != cautious[k]["tier"]}
+    assert "create_calendar_hold" in changed and changed != asked
+    assert {k for k, v in now.items() if "note" not in v} == changed
+    assert now["send_scheduling_availability"]["promotable_per_contact"] is True
+    path.write_text(json.dumps(user_init.template_values(path.name)))
+    assert "note" not in rows_after(_per_task("ask-first"))["post_slack_summary"]
+
+
+def test_no_cautious_note_says_to_ask_first():
+    """A promotion in chat changes the tier and keeps the note, so a note
+    that says to ask first would stand against the new tier."""
+    import autonomy_tiers
+    tiers = json.loads(json.dumps(user_init.CONSERVATIVE_TIERS))
+    asking = {task for task, row in tiers.items()
+              if any(words in row["note"].lower() for words in ("ask first", "ask-first", "after asking"))}
+    assert asking == set()
+    task = "upload_letter_of_recommendation"
+    autonomy_tiers.promote_in({"task_tiers": tiers}, task=task, tier="do-and-tell",
+                              quote="for letter uploads, just do them")
+    assert (tiers[task]["tier"], tiers[task]["note"]) == ("do-and-tell", "Upload an approved letter through a tool.")
+
+
+@pytest.mark.parametrize("task", ["draft_email_response", "prep_reimbursement_email"])
+def test_a_drafting_note_stays_true_after_a_promotion(task):
+    """The note says what the task is and that only the person's press of
+    Send sends the email. The asking is the tier's alone, in the table
+    setup writes and in the template."""
+    import autonomy_tiers
+    for rows, who in ((user_init.CONSERVATIVE_TIERS, "you press"),
+                      (user_init.template_values("autonomy-tiers.json")["task_tiers"], "the owner presses")):
+        tiers = json.loads(json.dumps(rows))
+        autonomy_tiers.promote_in({"task_tiers": tiers}, task=task, tier="do-and-tell", quote="just draft them")
+        assert tiers[task]["tier"] == "do-and-tell"
+        note = tiers[task]["note"]
+        assert note.endswith(f" It goes out only when {who} Send.")
+        assert not [w for w in ("ask", "approv", "wait", "show", "slack") if w in note.lower()]
+
+
+def test_the_first_owner_run_names_the_contacts_it_takes_over(monkeypatch, tmp_path, capsys):
+    cfg = _tree(monkeypatch, tmp_path)
+    store = _owner_tiers_at(monkeypatch, tmp_path, cfg)
+    (cfg / store.name).write_text(json.dumps({"per_contact_overrides": {"pat@example.org": GIVEN, "a\nb": GIVEN}}))
+    answers = {"conservative-defaults": True, "auto-promote-threshold": 5}
+    user_init.apply_phase("autonomy", answers, user_init.context())
+    out = capsys.readouterr().out
+    assert f"The settings for 2 contacts come from {cfg / store.name}. " in out
+    assert "Check that they are yours: 'pat@example.org', 'a\\nb'\n" in out
+    user_init.apply_phase("autonomy", answers, user_init.context())
+    assert "The settings for 2 contacts stay as they are." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("held", ["{damaged", '["a list"]', '{"per_contact_overrides": [1], "task_tiers": "x", '
+                                  '"escalation_rules": null, "inbox_as_completion": 3}'])
+def test_tiers_with_nothing_to_keep_start_as_a_first_run_has_them(monkeypatch, tmp_path, capsys, held):
+    cfg = _tree(monkeypatch, tmp_path)
+    path = cfg / "autonomy-tiers.json"
+    answers = {"conservative-defaults": True, "auto-promote-threshold": 5}
+    fresh = user_init.write_autonomy(answers, {}, True)
+    path.write_text(held)
+    user_init.write_autonomy(answers, {}, True)
+    assert json.loads(path.read_text()) == fresh
+    assert "The settings for" not in capsys.readouterr().out

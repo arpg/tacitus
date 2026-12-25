@@ -42,6 +42,9 @@ The sources:
               of an EA-Managed calendar it read that holds no working hours
   pdf         the level the owner's last PDF read used (pdf_child.RECORD,
               written by the read): a warning when it was below the sandbox
+  pause       the pause as a scheduled run reads it as it starts
+              (ea_config.scheduled_pause): red while it cannot be read, as
+              no scheduled run starts then and chat answers nothing
   signin      the web chat's Tailscale sign-in (tailnet_source.posture): a
               warning while it runs over loopback TCP, the weaker mode, or
               is off for this Tailscale
@@ -351,10 +354,11 @@ def _signed_in_since(ctx: Ctx, checked: float | None) -> bool:
 GENERIC_CHECK =("warn", "A check failed", f"One of {_brand.product()}'s own checks failed.", NEEDS_A_LOOK, False)
 # Never on the light: drift between the installed schedule and its saved
 # copy (the symptom checks see what it breaks), the resident pane (chat
-# turns do not run there), and the breakers (the breaker source reads them).
+# turns do not run there), the breakers (the breaker source reads them) and
+# the pause (the pause source reads it, with or without a sentinel).
 # How the sentinel's recent_failures detail names a failed-attempt file (sentinel.FAILED_ATTEMPT; a test holds the two together).
 FAILED_ATTEMPT = "failed-attempt file:"
-SENTINEL_NOISE = frozenset({"crontab_drift", "resident_pane", "circuit_breakers"})
+SENTINEL_NOISE = frozenset({"crontab_drift", "resident_pane", "circuit_breakers", "pause_readable"})
 # The deploy check when the program files are not protected: a problem.
 _UNSAFE_TREE = ("problem", "Program files unprotected",
                 f"{_brand.product()}'s program files are not protected from its helper account.",
@@ -1356,6 +1360,26 @@ def src_signin(ctx: Ctx, posture=None) -> list[Condition]:
         " (botcore/botcore/chat/tailnet_source.py, docs/security-model.md, Web chat).")]
 
 
+def src_pause(ctx: Ctx) -> list[Condition]:
+    """The pause that cannot be read, in the words of the one answer every
+    scheduled run takes. The light asks for itself: a run that does not
+    start leaves no record, and an install may schedule no sentinel. A
+    pause that was set is no problem."""
+    try:
+        import ea_config
+    except ModuleNotFoundError:
+        from preprocessor import ea_config
+    state, line = ea_config.scheduled_pause()
+    if state != "unreadable":
+        return []
+    return [Condition(
+        "pause", "problem", f"{_brand.product()} holds its work",
+        f"{_brand.product()} cannot tell whether you paused it, so it does no scheduled work "
+        "and answers no messages.",
+        f"One of {_brand.product()}'s settings files needs a repair on its computer. " + ASK,
+        "", _plain(line, DETAIL_CHARS), push=True)]
+
+
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("sentinel", src_sentinel), ("breakers", src_breakers), ("boundary", src_boundary),
     ("plugins", src_plugins), ("notices", src_notices), ("usage", src_usage),
@@ -1363,6 +1387,7 @@ SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("drive", src_drive),
     ("review", src_review), ("scheduled", src_scheduled), ("calendars", src_calendars),
     ("pdf", src_pdf), ("netpolicy", src_netpolicy), ("signin", src_signin),
+    ("pause", src_pause),
 ]
 
 

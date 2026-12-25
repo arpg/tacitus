@@ -290,6 +290,7 @@ from . import thread_state as _ts
 from . import card_text
 from . import action_requests as _requests
 from .cards import ConfirmationCard, action_text
+from .picture_size import picture_size
 from .text import mrkdwn_to_markdown
 from .types import (
     THREAD_KEY_RE,
@@ -3785,19 +3786,26 @@ class WebStore:
                 self._conn.execute("DELETE FROM push_unclosed WHERE endpoint=?", (endpoint,))
         return [r["tag"] for r in rows]
 
-    def push_shown_take(self, tag: str) -> list[dict]:
+    def push_shown_open(self, endpoint: str, tag: str) -> bool:
+        """True while the browser of `endpoint` is owed a clear for `tag`: a
+        push under it went there since the thread was last cleared."""
+        return self._one("SELECT 1 FROM push_shown WHERE endpoint=? AND tag=? AND done_at IS NULL "
+                         "LIMIT 1", (endpoint, tag)) is not None
+
+    def push_shown_take(self, tag: str, endpoint: str = "") -> list[dict]:
         """Take the clears owed under `tag`, in one transaction: the
         subscriptions a push under it went to since the thread was last
         cleared, each {"endpoint", "title", "at"} (its newest push); one
-        whose subscription is gone is not returned. The records stay, done
-        (push_shown)."""
+        whose subscription is gone is not returned. With `endpoint`, that
+        subscription's alone. The records stay, done (push_shown)."""
         with self._lock:
             with self._conn:
                 rows = [dict(r) for r in self._conn.execute(
                     "SELECT s.endpoint, s.title, s.at FROM push_shown s JOIN push_subscriptions p "
-                    "ON p.endpoint = s.endpoint WHERE s.tag=? AND s.done_at IS NULL ORDER BY s.at", (tag,))]
-                self._conn.execute("UPDATE push_shown SET done_at=? WHERE tag=? AND done_at IS NULL",
-                                   (time.time(), tag))
+                    "ON p.endpoint = s.endpoint WHERE s.tag=? AND ? IN ('', s.endpoint) "
+                    "AND s.done_at IS NULL ORDER BY s.at", (tag, endpoint))]
+                self._conn.execute("UPDATE push_shown SET done_at=? WHERE tag=? AND ? IN ('', endpoint) "
+                                   "AND done_at IS NULL", (time.time(), tag, endpoint))
         newest = {r["endpoint"]: r for r in rows}
         return sorted(newest.values(), key=lambda r: r["at"])
 
@@ -4263,7 +4271,7 @@ class WebFrontend(ChatFrontend):
                     line = ""
                 self.notify(CARDS_PUSH_TITLE, line or f"{len(held)} requests wait for you.",
                             self._permalink(row["channel"], row["thread_key"], row["id"]),
-                            self._push_tag(row), urgency="high", wait=self.writer_only)
+                            self._push_tag(row), urgency="high", wait=self.writer_only, seq=row["seq"])
 
     def lines_tagged(self, channel: str, thread_key: str, tag: str) -> list[dict]:
         """The bot's text lines in the thread that carry `tag`, oldest
@@ -4629,16 +4637,25 @@ class WebFrontend(ChatFrontend):
         which closes the notification. Never raises."""
         self._clear_tag(LIGHT_TAG, "the status light's recovery")
 
+    def _clear_shown(self, tag: str, upto: int | None = None) -> None:
+        """Clear `tag` on each browser a push under it reached
+        (web_push.Pusher.clear), or is on its way to (Pusher.cleared, with
+        `upto`: no push when it has not gone, one clear after it when it
+        has)."""
+        if self._push is not None:      # without a pusher nothing is on its way
+            self._push.cleared(tag, upto)
+        owed = self.store.push_shown_take(tag)
+        if owed:
+            self.push.clear(tag, owed, wait=self.writer_only)
+
     def _clear_tag(self, tag: str, why: str) -> None:
-        """Drop the push queued under `tag` and clear it on each browser a
-        push under it reached (web_push.Pusher.clear). Never raises."""
+        """Drop the push queued under `tag` and clear it everywhere
+        (_clear_shown). Never raises."""
         if not web_push.AVAILABLE:
             return
         try:
             self.store.push_cancel(tag)
-            owed = self.store.push_shown_take(tag)
-            if owed:
-                self.push.clear(tag, owed, wait=self.writer_only)
+            self._clear_shown(tag)
         except Exception:
             log.exception("web chat: %s did not clear its notifications", why)
 
@@ -5723,26 +5740,31 @@ class WebFrontend(ChatFrontend):
             self.store.upsert_channel(channel, channel, "room")
 
     def _file_json(self, fid: str, name: str, mimetype: str, size: int,
-                   url: str = "") -> dict:
+                   url: str = "", *, data: bytes = b"") -> dict:
         """A message's file. A file kept here has its id and this server's
-        url; one kept only on the primary has no id and the primary's url."""
+        url; one kept only on the primary has no id and the primary's url.
+        With its bytes, a picture also gets its `width` and `height`
+        (picture_size), read this once: the record keeps them."""
         if not fid:
             return {"id": "", "name": name, "url": url, "mimetype": mimetype, "size": int(size)}
+        shown = picture_size(data) if mimetype.startswith("image/") else None
         return {"id": fid, "name": name,
                 "url": f"{self.base_path}/api/files/{urllib.parse.quote(fid, safe='')}",
-                "mimetype": mimetype, "size": int(size)}
+                "mimetype": mimetype, "size": int(size),
+                **(dict(zip(("width", "height"), shown)) if shown else {})}
 
     # notifications (Web Push)
 
     def notify(self, title: str, body: str = "", url: str = "", tag: str = "", *,
                urgency: str = "normal", at: float | None = None, wait: bool = False,
-               dedupe: bool = False) -> dict:
+               dedupe: bool = False, seq: int | None = None) -> dict:
         """Push a notification to every browser that turned them on: the
         title, the first line of `body`, and `url` to open on a tap. `tag`
         names the thread: one notification per tag on the device, and at
         most one push per thread in two minutes (web_push.Pusher.notify).
         `at` (a Unix time ahead) queues it for the worker; `wait` sends
-        before returning. With `dedupe` (a bot message's push, and an
+        before returning. `seq` is the seq of the message it is for
+        (_card_settled). With `dedupe` (a bot message's push, and an
         alert's through chat.direct.web_notify) a push that goes now is
         dropped when another `dedupe` push with the same text went in the
         last DEDUPE_S seconds, from any process (web_push_policy.fingerprint):
@@ -5761,7 +5783,8 @@ class WebFrontend(ChatFrontend):
                 key = f"text:{fp}" if fp else ""
             if key and self.store.push_sent_within(key, now - web_push_policy.DEDUPE_S):
                 return {"sent": 0, "skipped": "duplicate"}
-            out = self.push.notify(title, body, url, tag, urgency=urgency, at=at, wait=wait)
+            out = self.push.notify(title, body, url, tag, urgency=urgency, at=at, wait=wait,
+                                   seq=seq)
             if key and (out.get("queued") or out.get("sent")):
                 self.store.push_note(key, now)
             if web_push_policy.is_alert_tag(tag) and (out.get("queued") or out.get("sent")
@@ -5782,12 +5805,14 @@ class WebFrontend(ChatFrontend):
             log.exception("web chat: a queued push could not be cancelled")
             return False
 
-    def _clear_thread(self, channel: str, thread_key: str, why: str) -> None:
+    def _clear_thread(self, channel: str, thread_key: str, why: str, upto: int | None = None) -> None:
         """The thread is done with somewhere: the push queued for its tag is
         dropped, and each browser a push under the tag reached since the
         thread was last cleared, and whose page has not shown the thread
         since (push_seen), gets a clear, which closes the thread's
-        notifications (sw.js). The budget and the browsers that get none
+        notifications (sw.js); a push still on its way is stopped, or
+        cleared after it (_clear_shown), but not one of a message later
+        than `upto` (a seq). The budget and the browsers that get none
         are web_push.Pusher.clear's. Never a clear for a thread that
         notified nothing. An alert whose text a bot message of the thread
         carries (web_push_policy.alert_tags: the DM post of the alert) is
@@ -5800,10 +5825,9 @@ class WebFrontend(ChatFrontend):
         try:
             self.store.push_cancel(tag)
             alerts = web_push_policy.alert_tags(self.store, channel, thread_key)
-            for t in [tag, *alerts]:
-                owed = self.store.push_shown_take(t)
-                if owed:
-                    self.push.clear(t, owed, wait=self.writer_only)
+            self._clear_shown(tag, upto)
+            for t in alerts:
+                self._clear_shown(t)
         except Exception:
             log.exception("web chat: %s did not clear the thread's notifications", why)
 
@@ -5812,9 +5836,10 @@ class WebFrontend(ChatFrontend):
         primary: the thread's notifications are cleared everywhere
         (_clear_thread). The thread's two-minute window holds: an answer
         right after the reply, while the owner is in the conversation, does
-        not buzz again. Never raises."""
+        not buzz again. The push on its way of a message after the reply
+        goes out. Never raises."""
         self._clear_thread(row.get("channel") or "", row.get("thread_key") or "",
-                           "the owner's reply")
+                           "the owner's reply", row.get("seq"))
 
     def _card_settled(self, before: dict | None, row: dict | None) -> None:
         """A card became a status line (`before` the stored row, `row` the
@@ -5823,15 +5848,18 @@ class WebFrontend(ChatFrontend):
         its push (under the card's thread's tag, _push_card) are cleared
         everywhere. A status that changes again ("Sending...", then
         "Sent") clears nothing more, so a message the bot posts in the
-        thread meanwhile keeps its notification."""
+        thread meanwhile keeps its notification. The push on its way of a
+        message after the card (the new card this one was replaced with)
+        goes out."""
         if before and row and before.get("kind") == "card" and row.get("kind") == "status":
-            self._clear_thread(row["channel"], row["thread_key"], "a settled card")
+            self._clear_thread(row["channel"], row["thread_key"], "a settled card", row["seq"])
 
     def web_seen(self, tag: str, endpoint: str = "", elsewhere: bool = True) -> bool:
         """The app shows the thread under `tag` (`<channel>/<thread key>`)
         and closed its notifications in its own browser. With `endpoint`
         (that browser's subscription; "" for a browser with push off) the
-        bot owes that browser no clear for the thread (push_seen). With
+        bot owes that browser no clear for the thread (push_seen), but for
+        a push still on its way there, which the page did not close. With
         `elsewhere` the owner is at that page, so the thread is cleared
         everywhere else (_clear_thread): each other browser a push under it
         reached gets a clear, and the push queued for it is dropped. True
@@ -5954,7 +5982,7 @@ class WebFrontend(ChatFrontend):
             log.exception("web chat: the push policy failed for a message")
             return
         self.notify(push.title, push.body, url, tag, urgency=push.urgency,
-                    wait=self.writer_only, dedupe=True)
+                    wait=self.writer_only, dedupe=True, seq=row["seq"])
 
     def _push_card(self, row: dict | None, card: ConfirmationCard) -> None:
         """A new card that waits for a press is pushed at once, at high
@@ -5981,7 +6009,7 @@ class WebFrontend(ChatFrontend):
         self.cancel_notify(tag)
         self.notify(CARD_PUSH_TITLE, card.title or "A card to confirm",
                     self._permalink(row["channel"], row["thread_key"], row["id"]),
-                    tag, urgency="high", wait=self.writer_only)
+                    tag, urgency="high", wait=self.writer_only, seq=row["seq"])
 
     # messages
 
@@ -6234,7 +6262,7 @@ class WebFrontend(ChatFrontend):
         name = safe_name(filename or p.name)
         mimetype = self._mimetype(name)
         fid = self.store.add_file(None, channel, name, data, mimetype)["id"]
-        fj = self._file_json(fid, name, mimetype, len(data))
+        fj = self._file_json(fid, name, mimetype, len(data), data=data)
         self.store.add_message(channel, mid=None, thread_key=self._thread_for(channel, thread_ts),
                                author=BOT, kind="file", text=self._out(comment), file=fj)
         return FileRef(name=name, url=fj["url"], id=fid, mimetype=mimetype, title=title)
@@ -6513,9 +6541,12 @@ class WebFrontend(ChatFrontend):
         if path is not None:
             data = Path(path).read_bytes()
             self.store.add_file(fid, ref.channel, name, data, mimetype)
-            fj = self._file_json(fid, name, mimetype, len(data))
+            fj = self._file_json(fid, name, mimetype, len(data), data=data)
         elif kept:
             fj = self._file_json(fid, name, mimetype, int(kept["size"] or 0))
+            had = (self.store.message(ref.channel, ref.id) or {}).get("file") or {}
+            if had.get("id") == fid:  # the same picture again: the size its record has
+                fj.update({k: had[k] for k in ("width", "height") if k in had})
         else:
             fj = self._file_json("", name, mimetype, 0, file.url)
         out = self._out(text) if author == BOT else (text or "")
@@ -6677,7 +6708,7 @@ class WebFrontend(ChatFrontend):
         rows: list[dict] = []
         for name, data, mimetype in files:
             fid = self.store.add_file(None, channel, name, data, mimetype)["id"]
-            fj = self._file_json(fid, name, mimetype, len(data))
+            fj = self._file_json(fid, name, mimetype, len(data), data=data)
             rows.append(self.store.add_message(
                 channel, mid=None, author=OWNER, kind="file", file=fj,
                 thread_key=rows[0]["thread_key"] if rows else key, text="" if rows else text))
@@ -6749,7 +6780,7 @@ class WebFrontend(ChatFrontend):
                 self.store.add_file(fid, ref.channel, name, data, mimetype)
                 row = self.store.change_message(
                     ref.channel, ref.id, "file",
-                    file=self._file_json(fid, name, mimetype, len(data))) or row
+                    file=self._file_json(fid, name, mimetype, len(data), data=data)) or row
             return row
         finally:
             for tmp in tmps:
@@ -7042,6 +7073,12 @@ class _Server(http.server.ThreadingHTTPServer):
         self._peers: dict[str, int] = {}
         self._peers_lock = threading.Lock()
         self._peer_warned = 0.0
+
+    def server_bind(self) -> None:
+        """HTTPServer's own bind looks up the name of its address, which
+        nothing here reads and which can take half a minute."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def _peer(self, client_address: Any) -> str | None:
         """The address a per-peer count is kept for; None for loopback (the

@@ -34,6 +34,7 @@ This script does NOT modify an existing EA setup unless --update is passed.
 """
 
 import argparse
+import copy
 import json
 import os
 import re
@@ -195,15 +196,74 @@ def private_secrets_file() -> Path:
     return priv / "secrets.env"
 
 
+def cannot_read(path: Path, e: OSError) -> SystemExit:
+    """The stop for settings that are there and that this login cannot read."""
+    return SystemExit(
+        f"ERROR: this login cannot read {path} ({e.strerror or e}). Nothing was changed there.\n"
+        "  After the root step (deploy/apply-host.sh) the settings open only to a login\n"
+        "  made after it: log out of this computer, log in again, and start setup again.")
+
+
+def present(path: Path) -> bool:
+    """True for a file this process can read, False for one that is not
+    there. Any other answer stops the run, so settings this login cannot
+    read never count as absent and are never written over. (Path.exists
+    says False for both on Python 3.14.)"""
+    try:
+        with open(path, "rb"):
+            return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as e:
+        raise cannot_read(path, e) from None
+
+
+def check_settings_readable() -> None:
+    """Stop when the settings directory is there and this login cannot list it."""
+    try:
+        os.listdir(CONFIG_DIR)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    except OSError as e:
+        raise cannot_read(CONFIG_DIR, e) from None
+
+
+# What a damaged settings file reads as: every switch in it that could have
+# been closed is closed, and the mode is the narrowest one, since what the
+# file said is not known. The other files hold no such switch and read as empty.
+CLOSED_WHEN_DAMAGED = {
+    "ea-config.json": {
+        "profile": "reviewer",
+        "ea_enabled": False,  # the pause
+        "drafting": False,
+        "guestless_events": {"enabled": False},
+        "closure": {"hill_climb": False},
+        "admissions_filter": {"enabled": False},
+    },
+    Q.AUTONOMY_FILE: {"inbox_as_completion": {"enabled": False}},
+}
+
+
+def _settings_in(data: bytes) -> dict | None:
+    """The settings in a config file's bytes, None when it is damaged: not
+    UTF-8, not JSON, or not a JSON object."""
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
 def load_existing(filename: str) -> dict:
-    """Load existing config file if it exists, for --update mode."""
+    """Load existing config file if it exists, for --update mode. One this
+    login cannot read stops the run (present). A damaged one gives its
+    closed switches (CLOSED_WHEN_DAMAGED); keep_damaged keeps its text
+    when the file is saved."""
     path = CONFIG_DIR / filename
-    if path.exists():
-        try:
-            return json.loads(path.read_text())
-        except (json.JSONDecodeError, OSError):
-            pass
-    return {}
+    if not present(path):
+        return {}
+    found = _settings_in(path.read_bytes())
+    return copy.deepcopy(CLOSED_WHEN_DAMAGED.get(filename, {})) if found is None else found
 
 
 def template_values(filename: str) -> dict:
@@ -232,19 +292,118 @@ def without_template(existing: dict, template: dict) -> dict:
     return out
 
 
-def save_config(filename: str, data: dict):
-    """Save config JSON to EA_DIR/config/."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+def resident_tree():
+    """preprocessor/resident_io.py when the EA tree is the resident's (this
+    is the owner, after the root step, on the install's own tree). None in
+    any other process (before the root step the tree is this account's own)
+    and on any other tree."""
+    pre = str(Path(__file__).resolve().parents[2] / "preprocessor")
+    if pre not in sys.path:
+        sys.path.insert(0, pre)
+    import owner_trust
+    import resident_io
+    if (os.path.realpath(EA_DIR) != os.path.realpath(owner_trust.install_ea_dir())
+            or not resident_io.is_owner()):
+        return None
+    return resident_io
+
+
+def keep_damaged(path: Path) -> Path | None:
+    """Copy a damaged settings file beside itself, before a new one
+    replaces it, as <name>.damaged-<time> (the name policy_switches.py
+    resume gives one): never over another file, readable by no one the
+    original is closed to, and through resident_io on the resident's tree.
+    The copy, or None when there is no file or it is sound. A copy that
+    cannot be made stops the run, with the file as it was."""
+    if not present(path):
+        return None
+    data = path.read_bytes()
+    if _settings_in(data) is not None:
+        return None
+    rio = resident_tree() if path.is_relative_to(EA_DIR) else None
+    if rio:  # what goes back into the resident's tree is what the resident can read
+        data = rio.read_bytes(path)
+    mode = path.stat().st_mode & 0o640
+    kept = base = path.with_name(f"{path.name}.damaged-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}")
+    listed = rio.list_dir(path.parent) if rio else [("", n) for n in os.listdir(path.parent)]
+    names = {name for _kind, name in listed or []}
+    n = 1
+    while kept.name in names:
+        n += 1
+        kept = base.with_name(f"{base.name}-{n}")
+    stop = (f"  {path} is damaged and could not be copied, so it was not replaced. "
+            f"Move it away, then run this again.")
+    if rio:
+        if data is None or listed is None or not rio.replace_bytes(kept, data, mode=mode):
+            raise SystemExit(stop)
+        return kept
+    try:
+        with open(os.open(kept, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "wb") as f:
+            f.write(data)
+    except OSError as e:
+        raise SystemExit(f"{stop} ({e.strerror or e})") from None
+    return kept
+
+
+def say_kept(path: Path, kept: Path | None, new: dict | None = None, asked: str = "") -> None:
+    """The line for a file keep_damaged copied, once the `new` one is there.
+    With a mode `asked` for, setup.sh records that one next and says so, so
+    the line names none."""
+    if kept is None:
+        return
+    line = (f"  {path.name} was damaged, so {Q.assistant_name()} started a new one. "
+            f"Your old file is kept as {kept}.")
+    if path.name == "ea-config.json":
+        if not asked:
+            line += (f" The mode in it is {(new or {}).get('profile')}; `python3 scripts/install/user_init.py "
+                     f"--phase profile` changes it.")
+        line += (f" {Q.assistant_name()} stays paused, and the switches that let it act stay off, until you "
+                 f"turn them on: after setup, run `python3 preprocessor/policy_switches.py resume`, then "
+                 f"`python3 preprocessor/policy_switches.py show`.")
+    print(line)
+
+
+def write_as_resident(path: Path, text: str) -> bool:
+    """Write a file of the EA tree as the resident, whose files they are
+    after the root step (resident_tree), at the mode it has, or 0640.
+    False, with nothing written, where the tree is not the resident's. A
+    file this login cannot read is not replaced (present)."""
+    resident_io = resident_tree()
+    if resident_io is None:
+        return False
+    mode = path.stat().st_mode & 0o777 if present(path) else 0o640
+    if not resident_io.replace_text(path, text, mode=mode):
+        raise SystemExit(f"  {path} was not written")
+    return True
+
+
+def save_config(filename: str, data: dict, asked: str = ""):
+    """Save config JSON to EA_DIR/config/. A damaged file it replaces is
+    kept beside it (keep_damaged; `asked` as say_kept has it)."""
     path = CONFIG_DIR / filename
-    path.write_text(json.dumps(data, indent=2) + "\n")
+    kept = keep_damaged(path)
+    text = json.dumps(data, indent=2) + "\n"
+    if not write_as_resident(path, text):
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
     print(f"  -> Saved {path}")
+    say_kept(path, kept, data, asked)
+
+
+def close_damaged(filename: str, asked: str = "") -> None:
+    """Replace a damaged config file with its closed switches, the old one
+    kept beside it (scripts/install/setup.sh, before it reads the file;
+    `asked` is the mode its --profile names)."""
+    path = CONFIG_DIR / filename
+    if present(path) and _settings_in(path.read_bytes()) is None:
+        save_config(filename, load_existing(filename), asked)
 
 
 def merge_env_file(path: Path, data: dict, mode: int = 0o600):
     """Merge key=value pairs into an env file, preserving existing keys/order."""
     existing: dict = {}
     order: list = []
-    if path.exists():
+    if present(path):
         for line in path.read_text().splitlines():
             if "=" in line and not line.strip().startswith("#"):
                 k, v = line.split("=", 1)
@@ -256,9 +415,11 @@ def merge_env_file(path: Path, data: dict, mode: int = 0o600):
         if k not in existing:
             order.append(k)
         existing[k] = v
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(f"{k}={existing[k]}" for k in order) + "\n")
-    path.chmod(mode)
+    text = "\n".join(f"{k}={existing[k]}" for k in order) + "\n"
+    if path != EA_DIR / ".env" or not write_as_resident(path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(mode)
     print(f"  -> Saved {path}")
 
 
@@ -340,7 +501,7 @@ def frontend_now() -> str:
     and with no file yet the template's, the web chat, which setup.sh
     would copy."""
     path = CONFIG_DIR / "ea-config.json"
-    data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
+    data = load_existing("ea-config.json") if present(path) else template_values("ea-config.json")
     block = data.get("chat") if isinstance(data.get("chat"), dict) else {}
     return str(block.get("frontend") or "slack")
 
@@ -362,7 +523,7 @@ def write_chat_config(block: dict):
     """Merge the chat block into ea-config.json, keeping every other key;
     with no file yet it starts from the template, as setup.sh would."""
     path = CONFIG_DIR / "ea-config.json"
-    data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
+    data = load_existing("ea-config.json") if present(path) else template_values("ea-config.json")
     data["chat"] = block
     save_config("ea-config.json", data)
 
@@ -477,7 +638,7 @@ def make_tree() -> None:
 def read_vips() -> list[str]:
     """The addresses in vip_senders.txt, comments left out."""
     vip_path = CONFIG_DIR / "vip_senders.txt"
-    if not vip_path.exists():
+    if not present(vip_path):
         return []
     return [line.strip() for line in vip_path.read_text().splitlines()
             if line.strip() and not line.startswith("#")]
@@ -541,6 +702,8 @@ def context(chat: str | None = None, load: bool = True, tz=None, ask_mac: bool =
            label changes (gmail_labels_asked);
     recorded_pack: the pack the install chose (preprocessor/packs.py), or
            None;
+    archive_completes: archive-as-completion as the tiers have it, whether
+           or not `load` is set (archive_default);
     pack:  the pack the install runs now (current_pack); the identity
            phase's work-kind answer replaces it for the phases after it,
            and only the academic pack is asked the academic questions."""
@@ -563,6 +726,7 @@ def context(chat: str | None = None, load: bool = True, tz=None, ask_mac: bool =
     return {
         "files": files,
         "ex": ex,
+        "archive_completes": archive_default(),
         "recorded_profile": recorded,
         "profile": recorded or ec.DEFAULT_PROFILE,
         "recorded_drafting": ec.drafting_on(cfg, implied),
@@ -831,13 +995,13 @@ def write_profile(values: dict, ctx: dict) -> dict:
     and reports.schedule. With no file yet it starts from the template,
     which setup.sh would have copied first; setup.sh run later keeps them."""
     path = CONFIG_DIR / "ea-config.json"
-    data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
+    data = load_existing("ea-config.json") if present(path) else template_values("ea-config.json")
     data["profile"] = values["profile"]
     data["profile_version"] = _ea_config().PROFILE_VERSION
     if values["profile"] == "reviewer":
         if values.get("drafting") is False:
             data["drafting"] = False
-        elif data.get("drafting") is False:
+        elif values.get("drafting") is True and data.get("drafting") is False:
             data["drafting"] = True
         if values.get("reports"):
             block = data.get("reports") if isinstance(data.get("reports"), dict) else {}
@@ -1039,19 +1203,40 @@ def write_inbox(values: dict, ctx: dict | None = None) -> dict:
     }
 
 
-def archive_default(ctx: dict) -> bool:
-    """archive-as-completion for an autonomy phase with no inbox phase
-    before it: what autonomy-tiers.json says now, else on."""
-    block = ctx["files"][Q.AUTONOMY_FILE].get("inbox_as_completion")
-    if isinstance(block, dict) and isinstance(block.get("enabled"), bool):
-        return block["enabled"]
+def _owner_tiers():
+    """preprocessor/autonomy_tiers.py in the owner's process, which keeps
+    tiers of its own beside the copy in config; None in any other."""
+    pre = str(Path(__file__).resolve().parents[2] / "preprocessor")
+    if pre not in sys.path:
+        sys.path.insert(0, pre)
+    try:
+        import autonomy_tiers
+    except ImportError:
+        return None
+    return autonomy_tiers if autonomy_tiers._owner() else None
+
+
+def archive_default() -> bool:
+    """archive-as-completion with no answer to its question: what the tiers
+    in use say (the owner's own, else the copy in config), off when that
+    file is damaged, and on when no file has a value."""
+    tiers = _owner_tiers()
+    for path in ([tiers.store_path()] if tiers else []) + [CONFIG_DIR / Q.AUTONOMY_FILE]:
+        if not present(path):
+            continue
+        found = _settings_in(path.read_bytes())
+        if found is None:
+            return False
+        block = found.get("inbox_as_completion")
+        on = block.get("enabled") if isinstance(block, dict) else None
+        return on if isinstance(on, bool) else True
     return True
 
 
 CONSERVATIVE_TIERS = {
     "draft_email_response": {
         "tier": "ask-first",
-        "note": "Show draft in Slack, wait for 'send' or edits.",
+        "note": "Draft a reply. It goes out only when you press Send.",
     },
     "send_scheduling_availability": {
         "tier": "ask-first",
@@ -1060,35 +1245,35 @@ CONSERVATIVE_TIERS = {
     },
     "upload_letter_of_recommendation": {
         "tier": "ask-first",
-        "note": "Upload an approved letter through a tool, after asking.",
+        "note": "Upload an approved letter through a tool.",
     },
     "draft_letter": {
         "tier": "ask-first",
-        "note": "Draft a letter someone asked you to write, after asking.",
+        "note": "Draft a letter someone asked you to write.",
     },
     "draft_review": {
         "tier": "ask-first",
-        "note": "Draft a review's report from your points, after asking.",
+        "note": "Draft a review's report from your points.",
     },
     "fill_form": {
         "tier": "ask-first",
-        "note": "Fill in a form from your records, after asking.",
+        "note": "Fill in a form from your records.",
     },
     "draft_report": {
         "tier": "ask-first",
-        "note": "Draft a report you owe, after asking.",
+        "note": "Draft a report you owe.",
     },
     "prep_reimbursement_email": {
         "tier": "ask-first",
-        "note": "Compile receipts, draft email, show in Slack for approval.",
+        "note": "Compile the receipts and draft the reimbursement email. It goes out only when you press Send.",
     },
     "create_calendar_hold": {
         "tier": "ask-first",
-        "note": "Block focus time or travel time. Ask first.",
+        "note": "Block focus time or travel time.",
     },
     "archive_organize_inbox": {
         "tier": "ask-first",
-        "note": "Move processed items, apply categories. Ask first.",
+        "note": "Move processed items, apply categories.",
     },
     "update_obligations_ledger": {
         "tier": "fire-and-forget",
@@ -1101,23 +1286,76 @@ CONSERVATIVE_TIERS = {
 }
 
 
+def tiers_in_use() -> dict:
+    """The tiers as they are when a phase writes them: the owner's own in
+    the owner's process, where the copy in config is no word of the
+    owner's, else the file. {} for none and for a damaged one. Tiers that
+    fail the trust checks, or that are there and could not be read or
+    taken over, stop the run: what they hold is not lost unsaid."""
+    tiers = _owner_tiers()
+    if tiers is None:
+        return load_existing(Q.AUTONOMY_FILE)
+    try:
+        return tiers.owner_load()
+    except ValueError:
+        return {}
+    except (OSError, tiers._owner_trust.OwnerTrustError) as e:
+        mine, view = tiers.store_path(), Path(tiers.TIERS_FILE)
+        if (isinstance(e, OSError) and not present(mine)
+                and not (present(view) and _settings_in(view.read_bytes()) is not None)):
+            return {}
+        raise SystemExit(f"  The autonomy settings were not changed ({mine}): {e}") from None
+
+
+def _kept_block(old, new: dict, choice: str = "", *about: str) -> dict:
+    """`new` over what the block held before. The keys `about` the old
+    choice (the record of it from chat, a note that explains it) go when
+    this run changes the `choice`."""
+    old = dict(old) if isinstance(old, dict) else {}
+    if old.get(choice) != new.get(choice):
+        old = {k: v for k, v in old.items() if k not in about}
+    return {**old, **new}
+
+
 def write_autonomy(values: dict, ctx: dict, archive_completes: bool) -> dict:
-    """autonomy-tiers.json."""
+    """autonomy-tiers.json. What the phase does not ask about stays: the
+    permissions given for one contact, the other keys, and the tasks it has
+    no question for. "Ask first for every task" covers those tasks also, so
+    only the ones that ask first or need a button stay then."""
+    tiers = _owner_tiers()
+    # With no tiers of the owner's own yet, the read takes the copy over.
+    taken_over = tiers is not None and not present(tiers.store_path())
+    held = tiers_in_use()
+    rows = held.get("task_tiers") if isinstance(held.get("task_tiers"), dict) else {}
+    # The template's name for the task asked about as archive_organize_inbox.
+    rows = {k: v for k, v in rows.items() if k != "archive_email"}
     if values["conservative-defaults"]:
         task_tiers = {k: dict(v) for k, v in CONSERVATIVE_TIERS.items()}
+        rows = {k: v for k, v in rows.items() if k in task_tiers or isinstance(v, dict)
+                and v.get("tier") in ("ask-first", "button-required")}
     else:
         task_tiers = {task: {"tier": values["tier-" + task.replace("_", "-")]}
                       for task, _desc, _tier in Q.TASK_TYPES}
+    task_tiers = {**rows, **{k: _kept_block(rows.get(k), v, "tier", "promoted", "note")
+                             for k, v in task_tiers.items()}}
+    # The template's example contact is nobody's permission.
+    examples = template_values(Q.AUTONOMY_FILE).get("per_contact_overrides") or {}
+    contacts = held.get("per_contact_overrides")
+    contacts = {k: v for k, v in (contacts if isinstance(contacts, dict) else {}).items()
+                if not k.startswith("_") and v != examples.get(k)}
+    rules = held.get("escalation_rules")
     autonomy = {
+        **held,
         "_doc": "Controls how much autonomy the EA has for different task types.",
         "task_tiers": task_tiers,
         "per_contact_overrides": {
             "_doc": "When user says 'for Dr. Smith, just send scheduling' in Slack, add an entry here.",
+            **contacts,
         },
-        "inbox_as_completion": {
+        "inbox_as_completion": _kept_block(held.get("inbox_as_completion"), {
             "_doc": "When enabled, archiving an email automatically closes the corresponding ledger item.",
             "enabled": archive_completes,
-        },
+        }, "enabled", "changed"),
         "escalation_rules": {
             "never_autonomous": [
                 "Sending email to anyone outside the organization for the first time",
@@ -1125,28 +1363,33 @@ def write_autonomy(values: dict, ctx: dict, archive_completes: bool) -> dict:
                 "Responding to senior leadership, program officers, or deans",
                 "Declining invitations or requests",
             ],
-            "promote_after_n_successes": {
-                "threshold": values["auto-promote-threshold"],
-            },
+            **(rules if isinstance(rules, dict) else {}),
+            "promote_after_n_successes": _kept_block(
+                rules.get("promote_after_n_successes") if isinstance(rules, dict) else None,
+                {"threshold": values["auto-promote-threshold"]}),
         },
     }
     _save_autonomy(autonomy)
+    if contacts:
+        line = f"  The settings for {len(contacts)} contact{'' if len(contacts) == 1 else 's'} "
+        print(line + (f"come from {tiers.TIERS_FILE}. Check that they are yours: {', '.join(map(repr, contacts))}"
+                      if taken_over else "stay as they are."))
     return autonomy
 
 
 def _save_autonomy(autonomy: dict) -> None:
     """The tiers: as the owner (setup), the owner's own tiers and the copy
     in config (autonomy_tiers.save); in any other process the file alone."""
-    try:
-        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
-        import autonomy_tiers
-        if autonomy_tiers._owner():
-            autonomy_tiers.save(autonomy)
-            print(f"  -> Saved {autonomy_tiers.store_path()} and {autonomy_tiers.TIERS_FILE}")
-            return
-    except ImportError:
-        pass
-    save_config(Q.AUTONOMY_FILE, autonomy)
+    tiers = _owner_tiers()
+    if tiers is None:
+        save_config(Q.AUTONOMY_FILE, autonomy)
+        return
+    files = (tiers.store_path(), Path(tiers.TIERS_FILE))
+    kept = [(path, keep_damaged(path)) for path in files]
+    tiers.save(autonomy)
+    print(f"  -> Saved {files[0]} and {files[1]}")
+    for path, copied in kept:
+        say_kept(path, copied)
 
 
 def write_groups(values: dict, ctx: dict | None = None) -> dict:
@@ -1275,7 +1518,7 @@ def add_gmail_account_to_profile(account: str, key: str = "gmail_accounts") -> N
     a fresh install, which the identity phase writes. `key` names another
     owner address list (alt_emails, for an Outlook account that is not the
     work address)."""
-    if not (CONFIG_DIR / Q.PROFILE_FILE).exists():
+    if not present(CONFIG_DIR / Q.PROFILE_FILE):
         return
     prof = load_existing(Q.PROFILE_FILE)
     listed = prof.get(key)
@@ -1295,7 +1538,7 @@ def write_backend_choice(choice: dict, availability: str) -> dict:
     accounts.py); with availability.provider. A Graph block keeps no
     account. Returns ea-config.json as written."""
     path = CONFIG_DIR / "ea-config.json"
-    data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
+    data = load_existing("ea-config.json") if present(path) else template_values("ea-config.json")
     for kind, block in choice.items():
         data[kind] = {"backend": block["backend"]} if block["backend"] == "graph" else dict(block)
     data["availability"] = {**(data.get("availability") if isinstance(data.get("availability"), dict)
@@ -1344,7 +1587,7 @@ def write_gmail_choice(account: str, labels: bool | None = None,
         else {"backend": "graph", "account": ""}
     choice = {"mail": {"backend": "gmail", "account": account}, "calendar": cal}
     path = CONFIG_DIR / "ea-config.json"
-    data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
+    data = load_existing("ea-config.json") if present(path) else template_values("ea-config.json")
     data.update({k: dict(v) for k, v in choice.items()})
     if calendar != "google":
         data["calendar"] = {"backend": "graph"}
@@ -1458,7 +1701,7 @@ def write_chat(values: dict, ctx: dict | None = None) -> dict | None:
     if not platform:
         return None
     path = CONFIG_DIR / "ea-config.json"
-    current = load_existing("ea-config.json").get("chat") if path.exists() else None
+    current = load_existing("ea-config.json").get("chat") if present(path) else None
     current = current if isinstance(current, dict) else {}
     block = None
     if platform == "web":
@@ -1599,7 +1842,7 @@ def write_drive(values: dict, ctx: dict, sign_in: bool = False) -> dict:
     user-profile.json; the file's other keys stay. With `sign_in` (the
     terminal) and the answer yes, each account signs in now."""
     accounts = [a.strip().lower() for a in values.get("drive-accounts") or [] if a.strip()]
-    kept = load_existing(Q.PROFILE_FILE) if (CONFIG_DIR / Q.PROFILE_FILE).exists() else {}
+    kept = load_existing(Q.PROFILE_FILE) if present(CONFIG_DIR / Q.PROFILE_FILE) else {}
     merged = dict(kept)
     merged["drive_accounts"] = accounts
     save_config(Q.PROFILE_FILE, merged)
@@ -1676,8 +1919,10 @@ def write_vip(values: dict, ctx: dict | None = None) -> list[str]:
         "# The EA adds entries when you say 'this person is very important' in Slack.",
         "",
     ] + all_vips
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    vip_path.write_text("\n".join(lines) + "\n")
+    text = "\n".join(lines) + "\n"
+    if not write_as_resident(vip_path, text):
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        vip_path.write_text(text)
     print(f"  -> Saved {vip_path} ({len(all_vips)} VIPs)")
     return all_vips
 
@@ -1742,7 +1987,7 @@ LATER_TARGETS = {"inbox": ("preprocessor-config.json", None),
 def untouched(pid: str) -> bool:
     """True when a later phase's target is absent or still the template's."""
     name, key = LATER_TARGETS[pid]
-    if not (CONFIG_DIR / name).exists():
+    if not present(CONFIG_DIR / name):
         return True
     now, tpl = load_existing(name), template_values(name)
     if key:
@@ -1775,7 +2020,7 @@ def apply_phase(pid: str, values: dict, ctx: dict, inbox: dict | None = None):
     writers the terminal phases call. `inbox` is the inbox phase's
     result, when the autonomy phase follows it."""
     if pid == "autonomy":
-        archive = inbox["archive_completes"] if inbox else archive_default(ctx)
+        archive = inbox["archive_completes"] if inbox else archive_default()
         return write_autonomy(values, ctx, archive)
     if pid == "state":
         make_tree()
@@ -2327,10 +2572,11 @@ def main():
 
     # Override EA_DIR if specified
     use_ea_dir(args.ea_dir or EA_DIR)
+    check_settings_readable()
 
     # Safety check
     profile_path = CONFIG_DIR / "user-profile.json"
-    if profile_path.exists() and not args.update and not args.force and not args.style_only and not args.phase:
+    if present(profile_path) and not args.update and not args.force and not args.style_only and not args.phase:
         print(f"ERROR: A configuration already exists at {EA_DIR}/")
         print()
         print("  To update the existing configuration:  python3 scripts/install/user_init.py --update")

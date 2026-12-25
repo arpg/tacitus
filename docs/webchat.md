@@ -1,4 +1,4 @@
-# Tacitus web chat: the contract (v0, 2026-10-30)
+# Tacitus web chat: the contract
 
 Tacitus ships its own chat interface so an install needs no
 third-party chat service. The bot process serves a small web app (a PWA) over HTTP on
@@ -13,7 +13,7 @@ live traffic. The security rules (who is the owner, the origin rule,
 what the bot serves at all) are in docs/security-model.md, Web chat; each is
 restated below where it applies.
 
-Three parts, built in parallel against this contract:
+Three parts keep this contract:
 
 - **A. `botcore/botcore/chat/web_frontend.py`**: `WebFrontend(ChatFrontend)`,
   the store, the HTTP server and the SSE event stream. Serves the static
@@ -447,7 +447,13 @@ text is then "" (The owner's own actions).
 selects and the rest as they are), with `locked: true` when the press of
 its kind passes the confirmation gate (`action_requests.GATED`, the one
 list of those kinds; the app draws the lock from this mark and keeps no
-list). `file` is `{"id","name","url","mimetype","size"}`.
+list). `file` is `{"id","name","url","mimetype","size"}`; a PNG,
+JPEG, GIF or WebP kept here also has `width` and `height`, in pixels as a
+browser shows it (a phone photo turned as its Exif says). The bot reads
+them once from the file's first bytes (`picture_size.py`), and the page
+keeps that room, so a picture that loads late moves nothing under it. A
+record without them (an older file, or bytes that leave any doubt) draws
+as the picture loads.
 `reactions` is a list of `Status` values (`types.py`), the strings as
 Slack names (`eyes`, `hourglass_flowing_sand`, `white_check_mark`, `x`,
 `warning`, `double_vertical_bar`, `question`).
@@ -868,6 +874,7 @@ carries that button instead.
 | Scheduled work stopped (the cron heartbeat) | the sentinel | problem, pushes |
 | Claude sign-in needs you; Mail sign-in needs you (the ledger sync's last run found no Outlook token); Mail helper stopped (the mediator's unit, where mail mediation is on) | the sentinel | problem, pushes. Mail sign-in needs you carries Sign in again, which says `connect Outlook` (preprocessor/outlook_signin.py), except where the Graph gate holds the sign-in with its sign-in from the chat off (the default); it clears once a chat sign-in saved, before the sentinel's next run |
 | Program files unprotected (the deploy tree's check) | the sentinel | problem, pushes |
+| Work held: the pause cannot be read, so no scheduled run starts and chat answers nothing | the pause as a scheduled run reads it (`ea_config.scheduled_pause`), on each tick | problem, pushes |
 | Start at boot is off; a second copy runs; no afternoon update; no weekly review; a scheduled job failed (a briefing, the weekly review, or a calendar protection write); held messages stuck; running an older copy; a check the sentinel adds later | the sentinel | warn |
 | Checks stopped (the sentinel's results are over 40 minutes old) | the sentinel's `results.json` | warn |
 | Outlook is not answering, or is limiting Tacitus | `circuit-breakers.json`, the Graph lanes | warn, however long (Microsoft's outage asks nothing of the owner) |
@@ -2413,7 +2420,8 @@ buttons that need no model.
   headers) and its ledger id, and its turn's prompt names it by that line
   and its ids, never by its row's words or the owner's earlier word on
   the thread; the turn reads the mail through `mail_actions.py`, which
-  gives the level's record (`remote_record`), never the text. Its
+  gives the level's record (`remote_record`), never the text, or the full
+  text when `chat_reads` is `full`. Its
   conversation never opens in a room, and its quick answers are Yes and
   No alone (a question's own picks are words from its mail).
 - **The result, where he pressed.** The bot keeps each note's turn
@@ -2470,6 +2478,17 @@ holds the focused field, or a card on its way, stays the same element
 while it is unchanged, and a field drawn anew (its card changed) gets its
 words, its cursor and the focus back, found by its message or item and its
 own name; an open day control keeps itself by place.
+
+A press on what a tap acts on (`PRESS.of` in `app.js`: a button, a link, a
+field, a row of Find, of the project explorer or of the conversations)
+holds what would draw it again: the answers of calls, the stream's events
+and the timers that draw a list, a card or an item wait until the click
+has run. The events are then taken in the order they came; the work an
+answer brings goes on after them. A browser drops the click of what is
+replaced between finger down and finger up, so a tap on Send would
+otherwise do nothing when news came in that moment. A press that ends with
+no click (a scroll, a finger that slid off) lets the news draw at once or
+0.4 s later, and a press whose end the page never hears of after 3 s.
 
 ### The commute
 
@@ -4765,7 +4784,19 @@ from the push service), one row per push; a clear takes the thread's open
 records (`push_shown_take`) and marks them done, so a browser is owed a
 clear only when a push under the tag reached it since the thread was
 last cleared, and a newer push under the tag marks the older one done. A
-thread that notified nothing gets no clear. The rows stay two weeks after
+thread that notified nothing gets no clear. A push that is on its way when
+the thread is cleared (in the worker's queue, or being sent, up to ten
+seconds for each browser of a slow push service) is in no table yet, so
+the worker keeps a note of it (`Pusher.cleared`): it goes to no further
+browser, and the one it was being sent to gets the clear right after it,
+also when that browser's own page showed the thread meanwhile.
+When it went to none, the thread's next push is not held back by the
+two-minute window. A message the bot posts after the clear pushes as
+always, and a clear that is sent after that push leaves its notification
+alone. A settled card stops no push of a later message that is on its
+way: the card that replaces it is posted first. When the two-minute window
+refused the new card its own push, the old card's push that is on its way
+stands for both and goes out. The rows stay two weeks after
 they are done (`PUSH_SHOWN_KEEP_S`; `WebStore.pushes_shown` reads them),
 so a report of a notification can be traced to what was shown, where and
 when. Before, a clear or the page showing the thread deleted the record,

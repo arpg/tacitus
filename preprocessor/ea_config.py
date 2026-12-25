@@ -13,6 +13,7 @@ bot restart needed for log level).
 import json
 import logging
 import os
+import pwd
 import sys
 import time
 from pathlib import Path
@@ -273,30 +274,30 @@ def load(config_path: Path | None = None) -> dict:
     """Load operational config, merging with defaults.
 
     Keys starting with '_' are stripped (documentation fields).
-    Missing or malformed file returns all defaults.
+    A file that is missing, malformed or closed to this account returns all
+    defaults.
     """
     path = config_path or CONFIG_FILE
-    if path.exists():
-        try:
-            data = json.loads(path.read_text())
-            if not isinstance(data, dict):
-                return dict(DEFAULTS)
-            merged = dict(DEFAULTS)
-            merged.update({k: v for k, v in data.items()
-                           if not k.startswith("_")})
-            return merged
-        except (ValueError, OSError):  # ValueError: no JSON, or no UTF-8
-            pass
-    return dict(DEFAULTS)
+    try:
+        data = json.loads(path.read_text())
+    except (ValueError, OSError):  # ValueError: no JSON, or no UTF-8
+        return dict(DEFAULTS)
+    if not isinstance(data, dict):
+        return dict(DEFAULTS)
+    merged = dict(DEFAULTS)
+    merged.update({k: v for k, v in data.items() if not k.startswith("_")})
+    return merged
 
 
 class PauseUnreadable(RuntimeError):
     """The pause switch cannot be read, so the assistant may be paused.
-    `file` is the name of the file at fault, `fix` how the owner repairs it."""
+    `file` is the name of the file at fault, `fix` how the owner repairs it.
+    `denied` says only a permission stops the read: the file may be sound,
+    so nothing sets it aside."""
 
-    def __init__(self, why: str, file: str = "", fix: str = ""):
+    def __init__(self, why: str, file: str = "", fix: str = "", denied: bool = False):
         super().__init__(why)
-        self.file, self.fix = file, fix
+        self.file, self.fix, self.denied = file, fix, denied
 
 
 # How often, and how far apart, ea-config.json is read before it counts as
@@ -305,9 +306,27 @@ PAUSE_READS = 3
 PAUSE_READ_WAIT_S = 0.1
 
 
-def _file_paused(path: Path) -> bool:
-    """Whether ea-config.json pauses the assistant. A file that is not
-    there is no pause; one that cannot be used raises PauseUnreadable."""
+def _access_fix(path: Path) -> str:
+    """The command that lets this account read `path` when a permission
+    refuses it: a chmod of the first folder on the way that cannot be
+    entered, else of the file, run by the account that owns it."""
+    at = next((d for d in reversed(path.parents) if not os.access(d, os.X_OK)), path)
+    try:
+        uid = os.lstat(at).st_uid
+        if uid == os.geteuid():
+            return f"chmod u+rwX {at}"
+        who = pwd.getpwuid(uid).pw_name
+        if uid and who == _owner_trust().resident_user():
+            return f"sudo -u {who} chmod u+rwX,g+rX {at}"
+    except (OSError, KeyError):
+        pass
+    return f"give your account read access to {at}"
+
+
+def read_or_refuse(path: Path) -> dict:
+    """ea-config.json as written, without the defaults, from one read: {}
+    when it is not there. One that cannot be used raises PauseUnreadable,
+    where load() gives the defaults."""
     resume = ("python3 preprocessor/policy_switches.py resume (as yourself: it keeps the file under "
               "another name and starts a new one with the default settings)")
 
@@ -319,7 +338,10 @@ def _file_paused(path: Path) -> bool:
             data = json.loads(path.read_text(encoding="utf-8"))
             break
         except FileNotFoundError:
-            return False
+            return {}
+        except PermissionError as e:
+            raise PauseUnreadable(f"{path} cannot be read: {e.strerror}", path.name, _access_fix(path),
+                                  denied=True) from None
         except OSError as e:
             raise bad(f"cannot be read: {e.strerror or type(e).__name__}", "") from None
         except ValueError as e:
@@ -330,7 +352,13 @@ def _file_paused(path: Path) -> bool:
                       else f"is not valid JSON: {e}") from None
     if not isinstance(data, dict):
         raise bad("is not a JSON object")
-    return not bool(data.get("ea_enabled", True))
+    return data
+
+
+def _file_paused(path: Path) -> bool:
+    """Whether ea-config.json pauses the assistant. A file that is not
+    there is no pause; one that cannot be used raises PauseUnreadable."""
+    return not bool(read_or_refuse(path).get("ea_enabled", True))
 
 
 def pause_state(config_file: Path | None = None) -> tuple[bool, list[PauseUnreadable]]:
@@ -363,15 +391,41 @@ def is_ea_enabled(config_path: Path | None = None) -> bool:
     A file named by the caller is read as load() reads it. On the install's
     own files the answer is never a guess: a file that is not there is no
     pause, but one that is there and cannot be used raises PauseUnreadable,
-    which names it. The caller decides what "cannot tell" means; in chat it
-    is a pause. A pause that can be read holds even when the other file
-    cannot."""
+    which names it. The caller decides what "cannot tell" means; in chat and
+    in a scheduled run it is a pause. A pause that can be read holds even
+    when the other file cannot."""
     if config_path is not None:
         return bool(load(config_path).get("ea_enabled", True))
     paused, problems = pause_state()
     if problems and not paused:
         raise problems[0]
     return not paused
+
+
+def scheduled_pause() -> tuple[str, str]:
+    """(state, line) for a scheduled run as it starts: "running" with no
+    line is the one answer that lets it go on. "paused" (ea-config.json)
+    and "owner-paused" (the owner's own pause) skip it as asked, and
+    "unreadable" refuses it: a file that is there and cannot be used may
+    hold a pause, and so may a check that fails. The line is what the run
+    logs."""
+    try:
+        paused, problems = pause_state()
+        if not paused and not problems:
+            return "running", ""
+        if paused:
+            try:
+                by_file = _file_paused(Path(CONFIG_FILE))
+            except PauseUnreadable:
+                by_file = False
+            return (("paused", "EA paused (ea_enabled=false in ea-config.json). Skipping.") if by_file else
+                    ("owner-paused", "EA paused by the owner (policy_switches.py resume lifts it). Skipping."))
+        why = str(problems[0])
+    except Exception as e:
+        why = f"{type(e).__name__}: {e}"
+    why = " ".join(why.split())
+    return "unreadable", (f"REFUSED: the pause cannot be read, so this run does not start: {why}. "
+                          "python3 scripts/ea-doctor.py names the repair (its pause rows).")
 
 
 def is_eval_postcommit_enabled(config_path: Path | None = None) -> bool:
@@ -821,13 +875,29 @@ def owner_allows(name: str, config_path: Path | None = None) -> bool:
     return policy_switches.allows(name)
 
 
+def switch_values(stored: dict) -> dict[str, bool]:
+    """The policy switches as a config as written says them, the owner's
+    copy apart: only a literal true turns admissions_filter on, and only a
+    literal false turns another one off."""
+    def says(block: str, key: str):
+        val = stored.get(block, DEFAULTS[block])
+        return val.get(key) if isinstance(val, dict) else None
+
+    mode, implied, _ = resolve_profile(stored)
+    return {
+        "drafting": bool(PROFILE_FEATURES[mode]["drafting"]) and drafting_on(stored, implied),
+        "guestless_events": says("guestless_events", "enabled") is not False,
+        "closure_hill_climb": says("closure", "hill_climb") is not False,
+        "admissions_filter": says("admissions_filter", "enabled") is True,
+    }
+
+
 def admissions_filter_enabled(config_path: Path | None = None) -> bool:
     """Is the admissions filter on for this install? Only a literal true
     turns it on, and in an owner process only with the owner's copy
     (owner_allows)."""
     allowed = owner_allows("admissions_filter", config_path)
-    val = load(config_path).get("admissions_filter")
-    return isinstance(val, dict) and val.get("enabled") is True and allowed
+    return switch_values(stored_config(config_path))["admissions_filter"] and allowed
 
 
 def guestless_events_enabled(config_path: Path | None = None) -> bool:
@@ -835,8 +905,7 @@ def guestless_events_enabled(config_path: Path | None = None) -> bool:
     literal false turns it off, and in an owner process the owner's copy
     turns it off too (owner_allows)."""
     allowed = owner_allows("guestless_events", config_path)
-    val = load(config_path).get("guestless_events")
-    return not (isinstance(val, dict) and val.get("enabled") is False) and allowed
+    return switch_values(stored_config(config_path))["guestless_events"] and allowed
 
 
 def closure_hill_climb_enabled(config_path: Path | None = None) -> bool:
@@ -844,8 +913,7 @@ def closure_hill_climb_enabled(config_path: Path | None = None) -> bool:
     it off, and in an owner process the owner's copy turns it off too
     (owner_allows)."""
     allowed = owner_allows("closure_hill_climb", config_path)
-    val = load(config_path).get("closure")
-    return not (isinstance(val, dict) and val.get("hill_climb") is False) and allowed
+    return switch_values(stored_config(config_path))["closure_hill_climb"] and allowed
 
 
 def mail_tagger_enabled(config_path: Path | None = None) -> bool:
@@ -918,9 +986,11 @@ def stored_config(config_path: Path | None = None) -> dict:
 
 def resolve_profile(stored: dict) -> tuple[str, dict, bool]:
     """(mode, the switches an old name implies, True when the stored value
-    is an old name) for a config as written. No profile, or an unknown one,
-    reads as the default mode."""
+    is an old name) for a config as written. No profile, an unknown one, or
+    one that is no text reads as the default mode."""
     val = stored.get("profile")
+    if not isinstance(val, str):
+        return DEFAULT_PROFILE, {}, False
     if val in PROFILES and (val not in LEGACY_PROFILES
                             or stored.get("profile_version") == PROFILE_VERSION):
         return val, {}, False
@@ -1101,6 +1171,9 @@ def _main() -> int:
     p.add_argument("name", choices=sorted([*PROFILE_FEATURES["collaborator"], "slack"]))
     sub.add_parser("reports", allow_abbrev=False,
                    help="print reports.schedule (weekdays, daily or none)")
+    sub.add_parser("pause", allow_abbrev=False,
+                   help="for a scheduled run as it starts: print running, paused, owner-paused or "
+                        "unreadable, then the line it logs; exit 0 only for running")
     p = sub.add_parser("normalize-profile", allow_abbrev=False,
                        help="rename a profile name from before the three modes to its "
                             "mode, after a yes")
@@ -1117,6 +1190,10 @@ def _main() -> int:
     if a.cmd == "reports":
         print(get_report_schedule())
         return 0
+    if a.cmd == "pause":
+        state, line = scheduled_pause()
+        print(f"{state} {line}".rstrip())
+        return 0 if state == "running" else 1
     if a.cmd == "normalize-profile":
         return normalize_profile(yes=a.yes)
     if a.cmd == "set-profile":

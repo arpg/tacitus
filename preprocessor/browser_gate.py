@@ -12,9 +12,10 @@ import os
 import pwd
 import subprocess
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import plugin_cards as C
+import resident_python as _rpy
+import url_host
 
 STAGE_FILE = "pending-browser.json"
 CARD_ID = "browser_form"
@@ -22,15 +23,15 @@ TOKEN_ENV = "EA_BROWSER_APPROVAL"
 
 
 def origin(url: str) -> str:
-    if any(c.isspace() or ord(c) < 32 for c in url):
+    """The HTTPS origin of a form URL, as the browser broker reads it."""
+    if any(c.isspace() for c in url):
         raise ValueError("form URL contains whitespace or control characters")
-    p = urlsplit(url)
-    if p.scheme != "https" or not p.hostname or p.username or p.password:
-        raise ValueError("form actions require an HTTPS URL without credentials")
-    host = p.hostname.lower().encode("idna").decode("ascii")
-    if ":" in host:
-        host = f"[{host}]"
-    return f"https://{host}" + (f":{p.port}" if p.port and p.port != 443 else "")
+    try:
+        web = url_host.read(url, ("https",))
+    except url_host.OtherScheme:
+        raise ValueError("form actions require an HTTPS URL without credentials") from None
+    host = f"[{web.host}]" if ":" in web.host else web.host
+    return f"https://{host}" + (f":{web.port}" if web.port != 443 else "")
 
 
 def validate(item: dict) -> dict:
@@ -106,13 +107,18 @@ def render(item: dict) -> dict:
 
 
 NEEDS = "import bs4, playwright.sync_api"
+NOT_INSTALLED = "The form tool's browser is not installed for ea-bot. Nothing was entered."
 
 
 def _python(home: Path, tree: Path, base: list[str], run) -> str | None:
     """The first interpreter that loads the form tool's libraries as the
-    resident. The resident's venv need not hold them, so each is asked."""
-    for cand in ("/usr/bin/python3", home / ".local" / "venv" / "bin" / "python3",
-                 Path(tree) / ".venv" / "bin" / "python3"):
+    resident. The resident's venv need not hold them, so each is asked. On
+    a Mac with the one setup filled (resident_python) the venvs come first,
+    then that one, as for a plugin's card: the system's is Apple's 3.9."""
+    system = "/usr/bin/python3"
+    venvs = (home / ".local" / "venv" / "bin" / "python3", Path(tree) / ".venv" / "bin" / "python3")
+    filled = _rpy.installed_dir()
+    for cand in (*venvs, f"{filled}/python3", system) if filled else (system, *venvs):
         try:
             p = run([*base, str(cand), "-c", NEEDS], capture_output=True, text=True, timeout=30,
                     cwd="/", env={"PATH": "/usr/bin:/bin"})
@@ -128,11 +134,10 @@ def execute(item: dict, token: str, *, tree: Path, ea_dir: str, runner=None) -> 
     home = Path(pwd.getpwnam("ea-bot").pw_dir)
     run = runner or subprocess.run
     base = ["sudo", "-n", "-u", "ea-bot", "env", "-i", f"HOME={home}",
-            "PATH=/usr/local/bin:/usr/bin:/bin"]
+            "PATH=" + _rpy.with_installed("/usr/local/bin:/usr/bin:/bin")]
     python = _python(home, Path(tree), base, run)
     if not python:
-        return {"ok": False, "submitted": False, "started": False,
-                "error": "The form tool's browser is not installed for ea-bot. Nothing was entered."}
+        return {"ok": False, "submitted": False, "started": False, "error": NOT_INSTALLED}
     # The plan is inline, so the resident cannot replace a plan file after
     # the click. Uploaded bytes are fingerprinted again by the worker.
     argv = [*base, f"EA_DIR={Path(ea_dir).resolve()}",

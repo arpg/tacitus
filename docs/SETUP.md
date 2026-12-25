@@ -62,7 +62,7 @@ pf rules) and lists the auth pin and the process view as not available.
 
 - **Claude Code** with a Max or Pro subscription. The agents use your quota. `ea-bot` (the
   service account) logs in with its own copy.
-- **Optional: Codex**, the Codex CLI signed in to a ChatGPT plan, on Linux. If Codex is on
+- **Optional: Codex**, the Codex CLI signed in to a ChatGPT plan. If Codex is on
   the machine, setup asks once whether Claude or Codex does the work
   ([Claude or Codex](#claude-or-codex)).
 - **Python 3.10+** (`python3 --version`). Use 3.12+ on Ubuntu 24.04 and later, where the
@@ -308,7 +308,12 @@ lets the EA read your mail and calendar without an app registration. It
 does not bypass sign-in or multi-factor authentication. It gives the EA
 access that your IT group did not register an app for. Use it only where
 your organization's rules allow it. Keep the IT request open as the lasting
-path. As the owner, from the checkout:
+path.
+
+Do these steps after the root step (`sudo bash deploy/apply-host.sh`), in a
+login made after it. Before the root step the EA uses no plugin's sign-in,
+so step 3 can work and the EA still reports no sign-in. As the owner, from
+the checkout:
 
 1. Install Playwright and Chromium in the Python that runs `ea-plugin.py`. When
    `python3 -c "import playwright"` fails, follow step 3 of "Python packages in three places" (your
@@ -326,6 +331,9 @@ path. As the owner, from the checkout:
    crontab -l 2>/dev/null | grep -qF 'run-owner outlook-web-auth harvest' || \
      { crontab -l 2>/dev/null; python3 scripts/ea-plugin.py cron-lines | grep -F 'run-owner outlook-web-auth harvest'; } | crontab -
    ```
+5. Run `sudo bash deploy/enable-mail-mediation.sh` again. The root step had no token to test, so it only
+   armed mail mediation. This run makes the new token yours alone, tests that the EA cannot read it, and
+   ends with "can no longer send mail or read the raw tokens".
 
 The sign-in cookies last about 90 days. The harvest alerts in the EA
 channel a week before they expire. Run `outlook_web.py login` to
@@ -1091,9 +1099,10 @@ Docker image writes the same rule.
 
 ### After the installer
 
-1. Log out and back in, or run `newgrp ea`, so your shell carries the `ea` group.
-   Until then, commands that read ea-bot's group files must run through
-   `sudo -u <you>`.
+1. Log out of the computer and log in again, so your login carries the `ea` group.
+   Until then your commands cannot read the settings in `~/.ea`: the doctor shows FAILs that are not
+   true, and `user_init.py` and the setup page stop and say so. Check: `test -r ~/.ea/config`
+   succeeds. When it still fails, restart the computer. On macOS it often succeeds at once.
 2. Log ea-bot's Claude Code in. Run `sudo -u ea-bot env HOME=/home/ea-bot claude`,
    then `/login`, then Ctrl+C. The claude.ai connectors come with that account
    ([Claude Code connectors](#claude-code-connectors)). Trigger one tool there so its
@@ -1111,8 +1120,8 @@ every install. Codex is a second choice for an owner who has the Codex CLI and a
 ChatGPT plan.
 
 Setup asks one question after the service account, and only when
-`codex` is on your PATH on Linux: Claude or Codex. Without Codex, or on
-macOS, it asks nothing and Claude does the work. `install.sh` records
+`codex` is on your PATH: Claude or Codex. Without Codex it asks nothing
+and Claude does the work. `install.sh` records
 the program that setup started on in
 `~/.local/share/ea-system/harness`, and the question starts from that
 value. With Codex and no Claude Code (or
@@ -1122,7 +1131,9 @@ steps for the terminal. On Codex, you type
 `! bash deploy/enable-codex.sh` in Claude Code (in a terminal when
 setup runs on the page). This copies your Codex into ea-bot's space,
 signs ea-bot in with a link and a code for any browser, and ends with a
-probe. Setup then runs
+probe. On a Mac it first shows that Codex's own sandbox keeps a command in
+its folder and off the network. When it does not, the step installs
+nothing and stops before the sign-in ([docs/codex-harness.md](codex-harness.md), "On a Mac"). Setup then runs
 `python3 preprocessor/model_routing.py set-hosted codex`. On Claude it
 runs `set-hosted claude`.
 
@@ -1409,10 +1420,17 @@ PATH=/home/<you>/ea-system/.venv/bin:/usr/local/bin:/usr/bin:/bin
 On a Mac, setup.sh writes such a line itself, as the first line in its block. Cron's own PATH on
 a Mac is `/usr/bin:/bin`, and the `python3` there is Apple's 3.9. So setup.sh names the python3
 that `install.sh` recorded:
-`PATH=/Users/<you>/.local/share/ea-system/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`.
+`PATH=/Users/<you>/.local/share/ea-system/bin:/opt/homebrew/opt/python@3.12/libexec/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`.
+The second folder is the one that the service files name
+(`docs/macos-services.md`, "Python environments"). The assistant's own tool calls in a scheduled
+run take their `python3` from it, because the first folder is in your home, which the assistant
+cannot enter. The line has no second folder when the service files name none.
+
 Cron applies a PATH assignment only to the lines below it. Your own lines above the block keep
 their own PATH. The doctor's `crontab: python3 for the jobs` check reports which python3 the
-block's jobs use. The root step rewrites the block when that line is missing.
+block's jobs use, and warns when the block lacks the second folder. The root step
+(`sudo bash deploy/apply-host.sh`) rewrites the block when the line or that folder is missing. An
+hourly update does not change the crontab.
 
 ### The deferred-send signing key
 
@@ -1720,7 +1738,7 @@ own checks and reports ([docs/webchat.md](webchat.md#debug-mode)). The web chat'
 `diagnostics` count only in the owner-private `chat.json`. The web chat's Settings and
 `chat_notify.py debug on|off` write that file. The operational toggles: `ea_enabled` (the master
 pause: cron agents exit at once and the bot answers "EA is paused"; token refresh and ledger sync
-continue; the assistant's own account can write this file, so for a pause only you can lift run `python3 preprocessor/policy_switches.py pause`, and `resume` to lift it, which also starts a new file when this one is damaged). `log_level` (`EA_DEBUG` overrides to DEBUG and does not turn on debug mode in the chat;
+continue; the assistant's own account can write this file, so for a pause only you can lift run `python3 preprocessor/policy_switches.py pause`, and `resume` to lift it, which also starts a new file when this one is damaged; while a damaged file hides the pause, no scheduled run starts and chat answers nothing). `log_level` (`EA_DEBUG` overrides to DEBUG and does not turn on debug mode in the chat;
 the bot needs a restart for this one). `quiet_hours` and `travel_mode`. `admissions_filter`.
 `mail_gate`. `priority_alerts.mode`, which controls what new mail breaks through as a priority
 alert: `"people"` (the default: mail from someone in `vip_senders.txt` and mail you flagged),
@@ -2145,6 +2163,23 @@ python3 preprocessor/remote_llm.py init \
 python3 preprocessor/remote_llm.py ping      # one round trip: model name and latency
 ```
 
+On a new install `init` also sets `chat_reads` to `full`: a chat message
+you type lets the hosted model read any of your mail in full, mail you
+keep on this machine too. The same setting decides how much of a kept
+message goes into a file for the Claude app when you type an ask to
+include it. The mail gate stays off, and while it is off scheduled runs
+read any mail in full too.
+
+`set chat_reads off` alone does not protect a mailbox with regulated data.
+It holds back only the mail your keep list and your privacy rules keep
+(applicant mail is one built-in rule), and only while the mail gate is on
+(`python3 preprocessor/remote_llm.py set mail enforce`). Before
+you connect such a mailbox, do each step in docs/remote-llm.md, "A mailbox
+with regulated data". The steps work after the root step
+(`sudo bash deploy/apply-host.sh`); before it, `init` and `set` refuse and
+say so. A `remote-llm.json` that is already there keeps the
+setting it has.
+
 No restart is needed. `remote_llm.py switches` shows each switch.
 `remote_llm.py set drafting off` returns the bodies to Claude. The same
 file carries the larger lanes (the mail gate, digests, briefings, the
@@ -2187,7 +2222,7 @@ differences.
   the overlay render as ea-bot. `ortools` has no wheel for the newest
   CPython yet, so the interpreter is 3.14 at most (install.sh installs
   `python@3.12` when the Homebrew one is newer).
-- **Python packages**: a Mac install has no venv. `install.sh` and
+- **Python packages**: the setup on a Mac makes no venv. `install.sh` and
   `scripts/install/setup.sh` run `pip install --break-system-packages -r
   requirements.txt` (Homebrew's Python is marked externally managed, so pip
   needs that flag), and the packages go into Homebrew's own
@@ -2196,6 +2231,20 @@ differences.
   `site-packages`; run `./install.sh` again and it installs the packages
   there. pip runs with `--no-warn-script-location`, so the "not on PATH"
   warnings about its scripts do not show: nothing here runs them by name.
+  The assistant's tool calls in the chat run the same Python:
+  `deploy/macos/install-services.sh` puts its folder first on the services'
+  PATH (`docs/macos-services.md`, "Python environments"). A Python in your
+  home, such as one from pyenv, stays off that PATH, since the assistant
+  cannot enter your home; the tool calls then run the first `python3` in
+  `/usr/local/bin` and `/opt/homebrew/bin`. The doctor's `ea-bot: packages`
+  row names what the Python they run lacks, and the fix: `sudo bash
+  deploy/apply-host.sh` when another Python holds the packages (an install
+  from before this order gets its service files again), else the `pip`
+  command for that `python3`. When that `python3` is Apple's 3.9 or newer
+  than 3.14, the packages do not install on it. The row then names step 2
+  of "Python packages in three places",
+  which gives the assistant an environment of its own; its tool calls in
+  the chat use it once it holds every package.
 - **ea-bot's Claude Code** is its own native install at
   `/Users/ea-bot/.local/bin/claude`; ea-bot has no keychain, so its login
   is a `CLAUDE_CODE_OAUTH_TOKEN` in `/Users/ea-bot/.claude/settings.json`
@@ -2240,7 +2289,7 @@ on a fresh runner with no accounts (`docs/install-testing.md`).
 | `auth: graph sign-in path`, `auth: msal_token_cache.json`, `auth: graph token source` | [Microsoft Graph app registration](#microsoft-graph-app-registration) |
 | `auth: google client`, `auth: google tokens`, `auth: google drive`, `EA-Managed calendar`, `EA-Managed calendar (owner copy)` | [Google OAuth app](#google-oauth-app), [Google Drive](#google-drive), [The EA-Managed calendar](#the-ea-managed-calendar) |
 | `auth: scheduled-send-hmac.key`, `owner trust: scheduled-send key` | [The deferred-send signing key](#the-deferred-send-signing-key) |
-| `native accounts*`, `auth: graph and google tokens` | [macos-native-accounts.md](macos-native-accounts.md) (a Mac on the native backend) |
+| `native accounts*`, `the Tacitus app`, `auth: graph and google tokens` | [macos-native-accounts.md](macos-native-accounts.md) (a Mac on the native backend) |
 | `install overlay: rendered`, `install overlay: in the lanes' tree` | [The install overlay](#the-install-overlay) |
 | `systemd`, `service: <unit>`, `hardening: *` | [Services](#services), [Hardening](#hardening) |
 | `owner trust: *` | [Hardening](#hardening) (`owner_trust.py seed`) |
@@ -2360,7 +2409,8 @@ $HOME/ea-system/.venv/bin/pip install -r $HOME/ea-system/requirements.txt
 #    folder they were made in, so only its python goes along (use
 #    `python3 -m pip`, `python3 -m playwright`).
 (
-  py=/usr/bin/python3   # on a Mac: /opt/homebrew/bin/python3.14, and /Users/ea-bot below
+  py=/usr/bin/python3   # on a Mac: Homebrew's python3.10 to 3.14, such as
+                        # /opt/homebrew/bin/python3.12, and /Users/ea-bot below
   umask 022             # ea-bot reads the venv; nobody but you writes it
   cd / || exit 1        # `python3 -m` runs what it finds in the current folder
   made=$(mktemp -d) || exit 1

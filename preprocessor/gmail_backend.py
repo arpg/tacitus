@@ -553,7 +553,7 @@ class GmailBackend:
             body = part.get("body") or {}
             row = {"id": meta["attachment_id"], "name": meta["filename"],
                    "contentType": meta["mime_type"], "size": meta["size"],
-                   "isInline": meta["is_inline"]}
+                   "isInline": meta["is_inline"], **({"inMessage": True} if meta.get("in_message") else {})}
             if body.get("data"):
                 raw = body["data"]
                 row["contentBytes"] = base64.b64encode(

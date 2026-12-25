@@ -6,9 +6,11 @@ context-aware, and structurally-constrained executive assistant.
 This document covers two things the rest of the docs only sketch:
 
 1. **The resident session** -- one long-lived interactive Claude
-   conversation that every chat message (web chat or Slack) is dispatched
-   into, and how it
-   is spawned, addressed, and recycled.
+   conversation that takes the chat messages (web chat or Slack) of the
+   main channel and the DM when `chat_sessions` is `resident`, and how it
+   is spawned, addressed, and recycled. By default each thread has a
+   session of its own instead
+   ([docs/ARCHITECTURE.md](ARCHITECTURE.md) §3).
 2. **Context handling** -- how each dispatch carries only the context that
    turn actually needs, instead of re-sending the whole operating manual
    every message.
@@ -48,13 +50,14 @@ are the **resident session** (continuity) and **`resident_context.py`**
 
 ## 2. Two dispatch lanes
 
-A chat message can be handled in one of two ways. The bot
-(`ea-chat-bot.py`, runs as the owner) tries them in order:
+A chat message can be handled in one of two ways. `chat_sessions` in
+`ea-config.json` tells the bot (`ea-chat-bot.py`, runs as the owner)
+which one ([docs/ARCHITECTURE.md](ARCHITECTURE.md) §3):
 
 | Lane | What it is | When used |
 |---|---|---|
-| **Resident pane** (primary) | One persistent interactive Claude session in a tmux pane, running as `ea-bot`. Every message is pasted into it. | Default. `resident_bridge.py` owns it. |
-| **Per-thread session** (fallback) | A `claude --resume <uuid>` subprocess, one session id per Slack thread. | Only when the pane is down, unhealthy, or already busy with another thread. `session_registry.py` owns it. |
+| **Per-thread session** | A `claude --resume <uuid>` subprocess, one session id per thread. | Default (`chat_sessions: per-topic`): every message. With `chat_sessions: resident`, only when the pane is down, unhealthy, or already busy with another thread, and in the rooms and the scheduling channel. `session_registry.py` owns it. |
+| **Resident pane** | One persistent interactive Claude session in a tmux pane, running as `ea-bot`. Each message it takes is pasted into it. | The option `chat_sessions: resident`: the main channel and the DM. `resident_bridge.py` owns it. |
 
 The bot reaches its chat platform through a front-end layer
 (`preprocessor/chat/`). `FRONTEND` is the platform `chat.frontend` in
@@ -78,8 +81,10 @@ afternoon catch-up, weekly audit) via `run-agent.sh` on cron. Those are
 one-shot, full-context invocations, not part of the conversational harness;
 see [docs/ARCHITECTURE.md](ARCHITECTURE.md) §2.
 
-The rest of this document is about the resident pane, because that is where
-almost every interactive message lands.
+The rest of this document is about the resident pane, the
+`chat_sessions: resident` option. The per-thread session, where every
+message lands by default, is in
+[docs/ARCHITECTURE.md](ARCHITECTURE.md) §3b.
 
 ---
 
@@ -181,7 +186,7 @@ The pane is a single conversation, so only one dispatch can be "in the
 foreground" at a time (`resident_bridge.claim_inflight`). A follow-up to a
 thread the resident is already handling **queues** for the pane (preserving
 continuity). A message for a *different, unseen* thread while the pane is
-busy **spills** to the per-thread fallback lane so unrelated requests run in
+busy **spills** to the per-thread lane so unrelated requests run in
 parallel. `resident_context.thread_seen()` -- not Slack's `is_thread_reply`
 -- decides which, because after a rotation a Slack "reply" is brand new to
 the resident.

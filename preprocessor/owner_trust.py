@@ -54,6 +54,9 @@ resident's home), this euid owns the private dir, and the EA tree in use is
 the one the owner's own `~/.ea` names. A resident process fails the first
 test whatever it keeps at its own `.ea-private`; a test that points EA_DIR
 at a scratch tree fails the last, so it never reads the live private files.
+The trees are compared by the part of their paths that root and this euid
+hold (held_path), so nothing another account changes in its own folders
+moves the answer.
 
 CLI (run as the owner):
     owner_trust.py secret NAME          print one secret for capture, exit 1 if none
@@ -219,13 +222,33 @@ def hosts_ea_tree() -> bool:
     """True when the EA tree the install names lives in this euid's own
     passwd home: the process is the resident, whose `~/.ea` is the tree
     itself. The owner's `~/.ea` is a link into the resident's home, so for
-    the owner the resolved tree sits in another home. False when the tree
-    cannot be resolved."""
+    the owner the tree sits in another home. The way there is read with
+    held_path: a home that another account can change hosts the tree only
+    for the resident's own account, since for any other that way proves
+    nothing. False when the tree cannot be read."""
     try:
-        tree = os.path.realpath(install_ea_dir())
-        return os.path.dirname(tree) == os.path.realpath(owner_home())
+        tree, held = held_path(install_ea_dir())
+        if os.path.dirname(tree) != held_path(owner_home())[0]:
+            return False
+        return held or _is_resident_account()
     except (OSError, RuntimeError, ValueError, KeyError):
         return False
+
+
+def _is_resident_account() -> bool:
+    """Whether this euid is the resident account's."""
+    try:
+        return os.geteuid() == pwd.getpwnam(RESIDENT_USER).pw_uid
+    except KeyError:
+        return False
+
+
+def before_root_step() -> bool:
+    """True when the EA tree is still in this account's own home and this is
+    not the resident's account: the root step of setup
+    (deploy/apply-host.sh), which moves the tree to the resident's home, has
+    not run here, so no process of this account counts as the owner's."""
+    return hosts_ea_tree() and not _is_resident_account()
 
 
 def resident_roots(*trees) -> tuple[Path, ...]:
@@ -267,9 +290,9 @@ def is_owner_process() -> bool:
     """True when this process is the owner of the install: it does not host
     the EA tree in its own home (that process is the resident, whatever it
     keeps at its own `.ea-private`), its euid owns the private dir (lstat,
-    a directory, not a symlink) and its EA tree resolves to the one the
-    owner's `~/.ea` names. Unknown answers on the last test count as owner,
-    so the checks stay on."""
+    a directory, not a symlink) and its EA tree is the one the owner's
+    `~/.ea` names (on_install_tree). Unknown answers on the last test count
+    as owner, so the checks stay on."""
     if hosts_ea_tree():
         return False
     try:
@@ -278,9 +301,31 @@ def is_owner_process() -> bool:
         return False
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
         return False
+    return on_install_tree()
+
+
+def on_install_tree() -> bool:
+    """Whether the EA tree in use is the one the install names, or cannot
+    be told apart from it. Both are read with held_path, as far as root and
+    this euid hold the way. A tree of another name is a scratch tree (a
+    test's) only when the whole way to it is held. An answer that cannot be
+    had counts as the install's tree."""
     try:
-        return os.path.realpath(ea_dir()) == os.path.realpath(install_ea_dir())
+        mine, held = held_path(ea_dir())
+        return mine == held_path(install_ea_dir())[0] or not held
     except (OSError, RuntimeError, ValueError, KeyError):
+        return True
+
+
+def owner_checks_apply() -> bool:
+    """Whether this process takes the owner checks on the owner's files in
+    the EA tree (the token files, the scheduled-send key): every process
+    but the resident account's and one on a scratch tree. It does not ask
+    is_owner_process(), so a missing private directory cannot switch the
+    checks off. An answer that cannot be had counts as checked."""
+    try:
+        return not _is_resident_account() and on_install_tree()
+    except Exception:
         return True
 
 
@@ -354,11 +399,8 @@ def known_resident_side() -> bool:
     try:
         if is_owner_process():
             return False
-        try:
-            if os.geteuid() == pwd.getpwnam(RESIDENT_USER).pw_uid:
-                return True
-        except KeyError:
-            pass
+        if _is_resident_account():
+            return True
         tree, held = held_path(install_ea_dir())
         if held and os.path.isdir(tree) and os.path.dirname(tree) == os.path.realpath(owner_home()):
             return True
@@ -561,9 +603,10 @@ def append_owner_file(path, data, *, mode: int = 0o600, create_only: bool = Fals
     directory and on the file, both on the open descriptors. The file is
     made (mode `mode`) when it is missing. With `create_only` nothing is
     written to a file that is already there, and the answer is False: the
-    first line of a record, written once whoever asks first. One write of
-    a line under the pipe buffer size lands whole beside another
-    process's."""
+    first line of a record, written once whoever asks first. Such a file
+    is written whole and synced, or removed again when the write fails, so
+    a full disk leaves no empty file behind. One write of a line under the
+    pipe buffer size lands whole beside another process's."""
     p = Path(path)
     raw = data.encode("utf-8") if isinstance(data, str) else bytes(data)
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | _O_CLOEXEC
@@ -583,7 +626,21 @@ def append_owner_file(path, data, *, mode: int = 0o600, create_only: bool = Fals
                 raise
         try:
             _check_stat(os.fstat(fd), p, "file", False)
-            os.write(fd, raw)
+            if not create_only:
+                os.write(fd, raw)
+                return True
+            try:
+                view = memoryview(raw)
+                while view:
+                    view = view[os.write(fd, view):]
+                os.fsync(fd)
+            except BaseException:
+                # O_EXCL made this file here, so no one else's is removed.
+                try:
+                    os.unlink(p.name, dir_fd=dfd)
+                except OSError:
+                    pass
+                raise
         finally:
             os.close(fd)
     return True

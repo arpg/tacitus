@@ -50,16 +50,20 @@ def test_exact_url_answers_origins_and_files_are_bound_to_one_use(tmp_path, monk
 
 
 def test_data_entry_blocks_unapproved_origins_and_https_downgrade(monkeypatch):
-    from types import SimpleNamespace
-    calls = []
     monkeypatch.setattr(W.F, "validate_url", lambda url: pytest.fail("must refuse before DNS"))
-    route = SimpleNamespace(abort=lambda: calls.append("abort"))
     policy = {"entered_data": True, "origins": ["https://forms.example"]}
     for url in ["https://evil.example/upload", "http://forms.example/save", "https://forms.example:444/save"]:
         blocked = []
-        W.route_handler(blocked, policy)(route, SimpleNamespace(url=url))
-        assert blocked
-    assert calls == ["abort"] * 3
+        event = {"resourceType": "XHR", "request": {"url": url, "method": "GET", "headers": {}}}
+        assert W.route_handler(blocked, policy)(event)[0] == "Fetch.failRequest" and blocked
+
+
+def test_an_origin_is_one_plain_https_host():
+    assert G.origin("https://Forms.Example/a?b=@c") == "https://forms.example" == G.origin("https://forms.example:443/")
+    for url in ("http://forms.example/", "https://name@forms.example/", "https://forms.example\\@other.example/",
+                "https://forms.example:0/", "https://forms example/", "https:///a"):
+        with pytest.raises(ValueError):
+            G.origin(url)
 
 
 def test_form_writes_fail_closed_without_mediation(monkeypatch):
@@ -163,6 +167,47 @@ def test_the_form_tool_runs_on_the_first_python_that_holds_its_libraries(tmp_pat
         return SimpleNamespace(returncode=0, stdout='{"ok":true,"submitted":true}', stderr="")
     assert _gate_run(tmp_path, monkeypatch, run)["submitted"] is True
     assert str(tmp_path / ".venv" / "bin" / "python3") in ran[0]
+
+
+@pytest.mark.parametrize("system", ["darwin", "linux"])
+def test_on_a_mac_the_form_tool_asks_the_python_setup_filled_after_the_venvs(tmp_path, monkeypatch, system):
+    import plistlib
+    from types import SimpleNamespace
+    lead = tmp_path / "filled"
+    lead.mkdir()
+    (lead / "python3").write_text("#!/bin/sh\n")
+    (lead / "python3").chmod(0o755)
+    services = tmp_path / "services"
+    services.mkdir()
+    monkeypatch.setattr(G._rpy.sys, "platform", system)
+    import launchd_labels
+    monkeypatch.setattr(launchd_labels, "PLIST_DIR", services)
+    launchd_labels.plist_path(launchd_labels.label("ea-mail-mediator")).write_bytes(plistlib.dumps(
+        {"EnvironmentVariables": {"PATH": ":".join([str(lead), *G._rpy.STANDARD_DIRS])}}))
+    asked, ran, holds = [], [], set()
+
+    def run(argv, **kw):
+        if argv[-2] == "-c":
+            asked.append(argv[-3])
+            return SimpleNamespace(returncode=0 if argv[-3] in holds else 1, stdout="", stderr="")
+        ran.append(argv)
+        return SimpleNamespace(returncode=0, stdout='{"ok":true,"submitted":true}', stderr="")
+
+    mac = system == "darwin"
+    filled = f"{lead}/python3"
+    system_python = "/usr/bin/python3"
+    venvs = [str(tmp_path / ".local" / "venv" / "bin" / "python3"), str(tmp_path / ".venv" / "bin" / "python3")]
+    order = [*venvs, filled, system_python] if mac else [system_python, *venvs]
+    assert "not installed" in _gate_run(tmp_path, monkeypatch, run)["error"]
+    assert asked == order
+
+    # With no venv that holds the libraries, the filled one runs the form.
+    asked.clear()
+    holds.update([filled, system_python])
+    assert _gate_run(tmp_path, monkeypatch, run)["submitted"] is True
+    assert (filled if mac else system_python) in ran[0]
+    standard = "/usr/local/bin:/usr/bin:/bin"
+    assert [a for a in ran[0] if a.startswith("PATH=")] == [f"PATH={lead}:{standard}" if mac else f"PATH={standard}"]
 
 
 def test_a_tool_that_never_loads_says_nothing_was_entered_not_status_unknown(tmp_path, monkeypatch):

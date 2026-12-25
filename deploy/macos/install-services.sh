@@ -107,7 +107,6 @@ done
 BOT=$LABEL_PREFIX.ea-chat-bot
 MED=$LABEL_PREFIX.ea-mail-mediator
 UPD=$LABEL_PREFIX.tacitus-update
-PATH_LIST="$REPO_DIR/.venv/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 plist_of() { echo "/Library/LaunchDaemons/$1.plist"; }
 log_of()   { echo "$PRIV/logs/$1.launchd.log"; }
@@ -157,7 +156,8 @@ if [ "${1:-}" = --remove ]; then
 fi
 
 for p in "$VENV_PY" "$EABOT_HOME/ea-system/ea-chat-bot.py" \
-         "$REPO_DIR/preprocessor/owner_trust.py" "$REPO_DIR/deploy/macos/ea-service-run.sh" \
+         "$REPO_DIR/preprocessor/owner_trust.py" "$REPO_DIR/preprocessor/resident_python.py" \
+         "$REPO_DIR/deploy/macos/ea-service-run.sh" \
          "$REPO_DIR/deploy/macos/mediator-sandbox.sh" "$RELOAD"; do
     [ -e "$p" ] || { echo "ERROR: missing expected path: $p" >&2; exit 1; }
 done
@@ -172,6 +172,18 @@ as_owner() {
     sudo -u "$OWNER" env -i HOME="$OWNER_HOME" PATH=/usr/bin:/bin \
         EA_DIR="$EA_TREE" EA_PRIVATE_DIR="$PRIV" "$@"
 }
+
+# The services' PATH. The bot hands it to the assistant's tool calls, so the
+# folder of the python3 setup filled comes before the standard folders,
+# where another python3 can be first. The helper names one that ea-bot can
+# enter and cannot change, never one in the owner's home, else nothing.
+PY_DIR="$(as_owner "$VENV_PY" -I "$REPO_DIR/preprocessor/resident_python.py" 2>/dev/null || true)"
+PATH_LIST="$REPO_DIR/.venv/bin:${PY_DIR:+$PY_DIR:}/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+if [ -n "$PY_DIR" ]; then
+    echo "[services] the assistant's tool calls run $PY_DIR/python3"
+else
+    echo "[services] found no Python outside your home that holds the packages and that the assistant can start; the services' PATH names the system folders only"
+fi
 
 # The jobs this profile runs: the mediator always, the bot only with a
 # chat platform. A bot job left from an earlier profile is removed.

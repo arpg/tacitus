@@ -70,23 +70,28 @@ ea-bot has no route to any of these.
   path, staged and delivered like `download-attachment`'s; the child writes it only outside sealed
   mail. The verb waits on a model, so the mediator runs it on a thread of its own (`ASYNC_VERBS`).
   On a message kept from hosted models (any keep level below full, or applicant mail at every level;
-  `privacy_rules.py`), it is refused before it runs for every lane, a chat turn included, as its
-  `download-attachment` twin is. `ask`: one question about a message or a thread, answered
-  owner-side by the local model from the full text (forwarded parts included); the lane gets the
-  answer alone, in the thread's keep-level terms (`mail_ask.py`, docs/remote-llm.md). It runs on its
+  `privacy_rules.py`), it is refused before it runs for every lane, as its `download-attachment`
+  twin is, except in a chat turn the owner typed with `chat_reads` at `full`. `ask`: one question
+  about a message or a thread, answered owner-side by the local model from the full text (forwarded
+  parts included); the lane gets the answer alone, in the thread's keep-level terms (`mail_ask.py`,
+  docs/remote-llm.md). It runs on its
   own thread (`ASYNC_VERBS`), and a cron lane's question about a kept thread is refused before it
   runs. `read-attachment` is not in this set, so the mediator never parses a document. It runs in
   the resident's own process (`mail_actions.LOCAL_VERBS`) and makes the provider's mediated reads:
   `get-message` (Outlook; it lists the files and carries `sealed` and `kept_level` in the lane's
   terms) or `list-attachments` (Gmail), then `download-attachment` into a folder of its own under
   `~/.ea/state/attachment-reads/`, staged and delivered like any download, where the keep gate
-  refuses a kept message's files. `doc_text.py` reads the file as the resident, and the folder is
+  refuses a kept message's files, except in a chat turn the owner typed with `chat_reads` at
+  `full`. `doc_text.py` reads the file as the resident, and the folder is
   removed. In sealed mail it fetches nothing. `graph_actions.py scan-attachments` is not in this set
   either: it runs in the resident's own process (`attachment_reads.LOCAL_VERBS`, dispatched before
   graph_actions loads its mail client) and makes `get-attachments`, then one `download-attachment`
   per PDF it reads, into a folder of its own there. `pdf_utils` reads the text as the resident. The
   gate meets each read as it met the old verb (the files of kept mail refused at the download, a
-  cron lane's kept thread at the listing), and the hints are the owner-side scan's for the same
+  cron lane's kept thread at the listing; decided from the message and its thread,
+  `mail_privacy.file_decision`; a file that is itself saved mail refused after the download and
+  before delivery, `mail_privacy.release_files`; a chat turn the owner typed with `chat_reads` at
+  `full` meets none of these refusals), and the hints are the owner-side scan's for the same
   files (`tests/test_scan_attachments.py`). Sealed mail gets the hints, as before.
 - Every mediated read's request carries the turn's model (`EA_TURN_MODEL`: `claude:<model>`, `codex`
   or `local`), which the release log counts as data. The resident writes it, so no check gates on

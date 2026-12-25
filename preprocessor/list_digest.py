@@ -45,10 +45,11 @@ import copy
 import json
 import os
 import re
+import secrets
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).parent))
 import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
@@ -634,6 +635,7 @@ def resolve_redirect(url: str, hops: int = REDIRECT_HOPS,
     import outbound_log
     current = url
     good = url  # the last hop that passed the policy and answered
+    walk = secrets.token_hex(8)  # one id for this call's hops (outbound_review)
     try:
         for hop in range(hops):
             try:
@@ -642,17 +644,19 @@ def resolve_redirect(url: str, hops: int = REDIRECT_HOPS,
                 outbound_log.note("blocked", "list_digest", url=current, reason=str(e),
                                   method="HEAD", hop=hop)
                 raise
+            current = info["url"]    # the host that was checked, and no other reading of it
             with fetch_url.pinned_dns(info["host"], info["addrinfo"]):
                 resp = requests.head(current, headers={"User-Agent": fetch_url.USER_AGENT},
-                                     timeout=timeout, allow_redirects=False)
+                                     timeout=timeout, allow_redirects=False,
+                                     hooks={"response": fetch_url.one_hop})
             # Every hop goes on the reviewed outbound log (outbound_log).
             outbound_log.note("fetch", "list_digest", url=current, host=info["host"],
                               ip=info["ips"][0], method="HEAD", status=resp.status_code,
-                              hop=hop)
+                              hop=hop, walk=walk)
             good = current
             loc = resp.headers.get("Location", "")
             if resp.status_code in fetch_url.REDIRECT_STATUSES and loc:
-                current = urljoin(current, loc)
+                current = fetch_url.next_hop(current, loc)
                 continue
             return current
     except Exception as e:  # blocked, DNS, timeout: keep the last good hop
@@ -663,8 +667,7 @@ def resolve_redirect(url: str, hops: int = REDIRECT_HOPS,
 
 def resolve_item_links(items: list[dict], resolver=resolve_redirect) -> None:
     """In place: items[*].links[0] becomes the real page; the tracking URL
-    stays in `tracking_url`. Sequential on purpose: pinned_dns patches the
-    process-wide resolver and is not thread-safe."""
+    stays in `tracking_url`."""
     cache: dict[str, str] = {}
     for it in items:
         src = it["links"][0] if it.get("links") else ""

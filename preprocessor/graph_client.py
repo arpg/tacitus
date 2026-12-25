@@ -282,19 +282,7 @@ def _checked_token_io() -> bool:
     owner_trust.is_owner_process() says, so a missing private directory
     cannot switch the checks off. An unknown answer counts as checked.
     The same rule as gmail_client and google_calendar_client."""
-    try:
-        import pwd
-        if os.geteuid() == pwd.getpwnam("ea-bot").pw_uid:
-            return False
-    except KeyError:
-        pass
-    except Exception:
-        return True
-    try:
-        return (os.path.realpath(_owner_trust.ea_dir())
-                == os.path.realpath(_owner_trust.install_ea_dir()))
-    except Exception:
-        return True
+    return _owner_trust.owner_checks_apply()
 
 
 def _read_auth_text(path: Path) -> str:
@@ -2290,6 +2278,15 @@ def list_folder_messages(folder: str = "inbox", top: int = 25,
     return data.get("value", []), has_more
 
 
+def search_param(query: str) -> str:
+    """The $search value for a query. Graph reads it as one quoted string,
+    so a quotation mark or backslash inside (an exact phrase, from:"A Name")
+    goes escaped; bare, Graph refuses the whole search with a 400. A mark
+    the caller escaped already counts as the mark itself."""
+    escaped = query.replace('\\"', '"').replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
 def search_messages(query: str, top: int = 25, folder: str | None = None) -> tuple[list, bool]:
     """Full-text search across mailbox, or inside one folder (a well-known
     name or one the user made, see resolve_folder; LookupError if none has
@@ -2299,7 +2296,7 @@ def search_messages(query: str, top: int = 25, folder: str | None = None) -> tup
     broad query returns 200+ results, takes 100+ seconds and produces 170KB+
     of JSON that bloats LLM context, so this does not paginate.
     """
-    params = {"$search": f'"{query}"', "$top": top, "$select": MAIL_FIELDS}
+    params = {"$search": search_param(query), "$top": top, "$select": MAIL_FIELDS}
     endpoint = (f"/me/mailFolders/{resolve_folder(folder)}/messages" if folder
                 else "/me/messages")
     data = graph_get(endpoint, params)
@@ -2859,6 +2856,42 @@ def get_conversation_messages(
     msgs.sort(key=lambda m: (m.get("receivedDateTime")
                              or m.get("sentDateTime") or ""))
     return msgs, truncated
+
+
+# What the keep decision about a message's files reads: every address on
+# the message, its text and its thread. The second set is for a thread
+# longer than one page.
+CHECK_FIELDS = ("id,conversationId,subject,from,sender,toRecipients,ccRecipients,bccRecipients,"
+                "receivedDateTime,sentDateTime,isDraft")
+CHECK_TOP = 100
+CHECK_TOP_LONG = 1000
+
+
+def message_to_check(message_id: str, *, lane: Optional[str] = None,
+                     deadline: Optional[float] = None) -> dict:
+    """One message as the mail gate reads it before it hands over a file of
+    it (mail_privacy.file_decision)."""
+    return graph_get(f"/me/messages/{_id(message_id)}", {"$select": CHECK_FIELDS + ",body"},
+                     lane=lane, deadline=deadline)
+
+
+def conversation_to_check(conversation_id: str, *, lane: Optional[str] = None,
+                          deadline: Optional[float] = None) -> tuple[list, bool]:
+    """Every message of one conversation as the mail gate reads it, drafts
+    included, in any folder: (messages, truncated). One request; a thread
+    over CHECK_TOP messages takes a second one for the headers and the
+    preview of up to CHECK_TOP_LONG."""
+    where = f"conversationId eq '{_odata_quote(conversation_id)}'"
+    data = graph_get("/me/messages", {"$filter": where, "$select": CHECK_FIELDS + ",body",
+                                      "$top": CHECK_TOP}, lane=lane, deadline=deadline)
+    msgs = data.get("value") or []
+    if "@odata.nextLink" not in data:
+        return msgs, False
+    data = graph_get("/me/messages", {"$filter": where, "$select": CHECK_FIELDS + ",bodyPreview",
+                                      "$top": CHECK_TOP_LONG}, lane=lane, deadline=deadline)
+    have = {m.get("id") for m in msgs}
+    msgs = msgs + [m for m in data.get("value") or [] if m.get("id") not in have]
+    return msgs, "@odata.nextLink" in data
 
 
 def create_draft(

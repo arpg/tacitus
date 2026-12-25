@@ -48,6 +48,7 @@ request that closed the gap.
 | The one root step | `deploy/apply-host.sh` | its macOS order (`apply-host-macos.sh`) plus three of the audit's scripts | proven | #781, #794, PR #868 |
 | The doctor | systemd checks | launchd checks | proven | |
 | Updates | systemd timer | LaunchDaemon, hourly | test: loaded on the test Mac, no release installed there yet | |
+| The chat's Python | the assistant's venv, else `/usr/bin/python3` | the folder of the Python setup filled, first on the services' PATH (`preprocessor/resident_python.py`); scheduled runs, plugins, the web form step and the ea-bot shell read it back from the service file | test | #1074, #1104, #1119 |
 | The web chat on the tailnet | `tailscale serve` | the same | proven (loopback HTTP 200, the serve line) | |
 | The web chat trusts the Tailscale sign-in | `/proc/net/tcp` names the client; then the source, version, TUN and local API checks | the kernel's socket list (`net.inet.tcp.pcblist_n`) gives the client socket's record: root must have made it and Tailscale's daemon itself (the standalone app, its signature checked, or `tailscaled` in folders root alone may change) must have used it last, read at each request; then the Linux TCP checks, but only a release on the shared safe list counts and no proof lifts that; no grace. On today's releases each browser pairs once with a one-time code (`scripts/webchat-pair.py`, or Settings, then Pair a browser) | degraded: the peer check proven (the tailnet front's socket was root's, last used by the extension; a forged login on the loopback port from a second account and from the bot's own account refused; a root-made socket another account's process used last refused; a client that reset its connection while a root socket took its address pair refused); on release 1.106, not on the list, the login refused with the pairing step named | PR #938 |
 | The assistant's direct access to Tailscale's local API denied | an ACL on the daemon socket's directory before the daemon starts (`enable-resident-netpolicy.sh`), a path unit, the audit | the same root step, as defence in depth: its job denies ea-bot the standalone app's folder with entries new files inherit, and the open-source daemon's socket after the daemon makes it (a window until the next run), looks as a best effort for an earlier connection of ea-bot's, probes as ea-bot and records it; pf refuses ea-bot the app's loopback API port; the audit's line, the doctor's sign-in row; the web chat's sign-in does not rest on it | proven: with a throwaway account as ea-bot, the folder and the token refused (EACCES), the socket connect refused (EACCES), the loopback API port refused by pf, before any request; a file made in the folder after the deny was born denied; `--rollback` removed the entries | PR #938 |
@@ -72,12 +73,13 @@ request that closed the gap.
 | Mail and calendar from the Mac's own accounts | none | EventKit and Mail.app | test (needs a click in the Mac's window) | #520 |
 | The transcript folder | read as the owner | the same; a refused folder names Full Disk Access | test | |
 | The browser tools (Playwright) | as the resident | the same | test (no Chromium on the test Mac) | |
-| The tool gateway, the deck builder, the dashboard, Codex | systemd units, bind mounts, `/proc` | none | missing | #851 |
+| Codex does the work | `deploy/enable-codex.sh`; Codex's own sandbox (namespaces, seccomp) | the same step, in a Mac's form; Codex's own sandbox (Seatbelt), shown to hold before the sign-in and by the doctor (`preprocessor/codex_confined.py`) | test: with a throwaway account as ea-bot the step ran up to the sign-in's code, and a live turn ran against a stand-in for the model; its commands wrote only in the turn's folders and reached no address, name or program on the Mac; the check failed with the network opened, with a wide write folder in the settings and inside another sandbox; no Codex account, so no finished sign-in and no real turn | #1058 |
+| The tool gateway, the deck builder, the dashboard | systemd units, bind mounts, `/proc` | none | missing | #851 |
 | The web chat relay | a public Linux host | not a Mac's | not applicable | |
 
 ## Counts
 
-Of the 37 rows: 18 proven, 11 test, 2 degraded, 5 missing, 1 not
+Of the 38 rows: 18 proven, 12 test, 2 degraded, 5 missing, 1 not
 applicable.
 
 ## How the test Mac showed it
@@ -87,6 +89,7 @@ assistant's side, against an install from `vm_install_check.py`; every
 change for a probe was put back after it. The pull request that closed a
 row names its probe. What stays unproven needs what the test Mac has not:
 a mail or calendar account (the real tokens under mediation, a briefing
-past the Outlook sign-in), a click in its window (the EventKit and
+past the Outlook sign-in), a Codex account (the sign-in and a real turn), a
+click in its window (the EventKit and
 Mail.app prompts, #520) and Chromium (the browser tools). A reboot is
 shown for the network policy, which came back at boot.

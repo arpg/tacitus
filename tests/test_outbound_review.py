@@ -1,13 +1,16 @@
 """The outbound-web review flags what the user chose and clears otherwise.
 
 Picks: blocked (SSRF guard), errored (count), exfil-shaped URLs (an
-address, a long or encoded path segment, query value or DNS label), many
+address, user info or an unclear host, a long or encoded path segment,
+query name, query value or DNS label), many
 subdomains, volume spikes and unusual volume, new hosts, poll names and
 tampering with the ea-bot log. Each log keeps its own byte-offset cursor.
 It always returns a line so the daily review is visibly running.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -22,6 +25,7 @@ def _no_owner_hosts(monkeypatch):
     """No test reads an owner-private host list from the host it runs on."""
     monkeypatch.setattr(R, "_OWNER_HOSTS", {"token_hosts": frozenset(),
                                             "id_path_hosts": frozenset(),
+                                            "id_query_hosts": frozenset(),
                                             "own_addresses": frozenset()})
 
 
@@ -259,7 +263,8 @@ def test_a_tenant_host_is_exempt_only_when_the_owner_names_it(monkeypatch):
     assert R.exfil_reason("https://attacker.zoom.us/x/" + B64) == "encoded path segment"
     monkeypatch.setattr(R, "_OWNER_HOSTS", {
         "token_hosts": frozenset({"ours.sharepoint.com"}),
-        "id_path_hosts": frozenset({"ours.zoom.us"}), "own_addresses": frozenset()})
+        "id_path_hosts": frozenset({"ours.zoom.us"}), "id_query_hosts": frozenset(),
+        "own_addresses": frozenset()})
     assert R.exfil_reason("https://ours.sharepoint.com/sites/x/" + B64) == ""
     assert R.exfil_reason(payload) == "encoded path segment"             # exact, not suffix
     assert R.exfil_reason("https://sub.ours.sharepoint.com/sites/x/" + B64)
@@ -277,6 +282,7 @@ def test_safe_links_may_name_only_the_owners_own_mailbox(monkeypatch):
     assert "email" in R.exfil_reason(SAFELINK)                          # no list: flagged
     monkeypatch.setattr(R, "_OWNER_HOSTS", {"token_hosts": frozenset(),
                                             "id_path_hosts": frozenset(),
+                                            "id_query_hosts": frozenset(),
                                             "own_addresses": frozenset({"pat@example.edu"})})
     assert R.exfil_reason(SAFELINK) == ""
     other = SAFELINK.replace("pat%40example.edu", "rio.sorensen85%40example.com")
@@ -291,21 +297,135 @@ def test_the_owner_host_list_is_read_only_owner_side(tmp_path, monkeypatch):
     priv.mkdir(mode=0o700)
     (priv / R.OWNER_HOSTS_FILE).write_text(json.dumps({
         "token_hosts": ["Ours.SharePoint.com", "not a host", 3],
-        "id_path_hosts": ["ours.zoom.us"], "own_addresses": ["Pat@Example.edu", "nope"]}))
+        "id_path_hosts": ["ours.zoom.us"],
+        "id_query_hosts": ["Ours-My.SharePoint.com", "*.sharepoint.com", ".sharepoint.com"],
+        "own_addresses": ["Pat@Example.edu", "nope"]}))
     (priv / R.OWNER_HOSTS_FILE).chmod(0o600)
     monkeypatch.setattr(R._owner_trust, "private_dir", lambda: priv)
     monkeypatch.setattr(R, "_OWNER_HOSTS", None)
     monkeypatch.setattr(R._owner_trust, "is_owner_process", lambda: False)
     assert R.owner_hosts()["token_hosts"] == frozenset()                # not an owner process
+    assert R.owner_hosts()["id_query_hosts"] == frozenset()
     monkeypatch.setattr(R, "_OWNER_HOSTS", None)
     monkeypatch.setattr(R._owner_trust, "is_owner_process", lambda: True)
     got = R.owner_hosts()
     assert got["token_hosts"] == {"ours.sharepoint.com"}
     assert got["id_path_hosts"] == {"ours.zoom.us"}
+    assert got["id_query_hosts"] == {"ours-my.sharepoint.com"}          # no wildcard, no suffix
     assert got["own_addresses"] == {"pat@example.edu"}
     monkeypatch.setattr(R, "_OWNER_HOSTS", None)
     (priv / R.OWNER_HOSTS_FILE).chmod(0o666)                          # fails the owner checks
     assert R.owner_hosts()["token_hosts"] == frozenset()
+    assert R.owner_hosts()["id_query_hosts"] == frozenset()
+
+
+TENANT = "ours-my.sharepoint.com"
+SHARE_TOKEN = "w" + "3f2a9c1d7e8b4a6f" * 2
+FOLDER = ("/personal/pat_example_edu/Documents/Field work/Snow survey and radar notes"
+          "/Reports for the spring review/Drafts with comments from the whole group"
+          "/Second round of figures and tables")
+FILE = FOLDER + "/Summary of results.pdf"
+
+
+def _q(host=TENANT, page="/personal/pat_example_edu/_layouts/15/onedrive.aspx", **values):
+    return f"https://{host}{page}?" + "&".join(
+        f"{k}={R.urllib.parse.quote(v, safe='')}" for k, v in values.items())
+
+
+@pytest.fixture
+def query_host(monkeypatch):
+    monkeypatch.setitem(R._OWNER_HOSTS, "id_query_hosts", frozenset({TENANT}))
+
+
+def test_a_plain_file_path_in_a_query_value_is_no_flag_on_a_listed_host(query_host):
+    assert R.LONG_COMPONENT < len(FOLDER) < len(FILE) <= R.QUERY_PATH_MAX
+    assert R.exfil_reason(_q(id=FILE, parent=FOLDER, ga="1")) == ""
+    # two of them in one URL and no more, whatever their names
+    assert "query value of" in R.exfil_reason(_q(id=FILE, parent=FOLDER, more=FOLDER))
+    # the same URL on any other host, a host under the listed one included
+    for host in ("example-my.sharepoint.com", "a." + TENANT, TENANT + ".attacker.example"):
+        assert f"query value of {len(FILE)}" in R.exfil_reason(_q(host, id=FILE))
+
+
+@pytest.mark.parametrize("value", [
+    FILE[1:],                                                    # not a path from the root
+    "/" + FILE,                                                  # a host, not a path
+    "/" + "a word " * 28,                                        # one name only
+    *(FILE + c + "x" for c in '?"*:<>\\|'),                      # a path with its own query
+    FILE.replace(" ", "%20"),                                    # encoded a second time
+    FILE.replace("/Documents", "/pat%40example.edu"),
+    *(FILE.replace("/Documents", "/pat" + at + "example.edu")    # an address in disguise
+      for at in ("\uff20", "\ufe6b", "@/", " @ ", "&#64;")),
+    FILE + "\u200b", FILE + "\n",
+    FILE + "//x", FILE + "/../x",
+    "/files" + "/a plain name" * 40,                             # past QUERY_PATH_MAX
+    "/files/" + "a" * 170 + "/x",                                # and names that read as data
+    FOLDER + "/" + B64, FOLDER + "/" + HEX64, FOLDER + "/" + B32_90[:40],
+    FOLDER + "/" + "/".join(["0123456789abcdef"] * 6),
+])
+def test_a_long_value_that_is_more_than_a_plain_path_still_flags(query_host, value):
+    assert len(value) > R.LONG_COMPONENT
+    assert "query value" in R.exfil_reason(_q(id=value))
+
+
+def test_base64_cut_into_short_names_still_flags(query_host):
+    # each name is too short to judge alone; the value as a whole is not
+    data = "".join(base64.b64encode(hashlib.sha256(bytes([i])).digest()).decode().strip("=")
+                   for i in range(5)).replace("/", "x")
+    value = "/" + "/".join(data[i:i + 20] for i in range(0, len(data), 20))
+    assert R.LONG_COMPONENT < len(value) <= R.QUERY_PATH_MAX
+    assert not any(R.opaque_token(n) or R.encoded_run(n) for n in value.split("/"))
+    assert R.exfil_reason(_q(id=value)) == "encoded query value"
+
+
+def test_a_path_value_may_be_400_characters_and_no_longer(query_host):
+    value = (FOLDER + "/a plain name" * 40)[:399] + "x"
+    assert R.exfil_reason(_q(id=value)) == ""
+    assert R.exfil_reason(_q(id=value + "x")) == "query value of 401 characters"
+
+
+@pytest.mark.parametrize("authority", ["pat:@" + TENANT, "@" + TENANT, TENANT + ":8443"])
+def test_a_url_that_names_more_than_the_listed_host_gets_no_exemption(query_host, authority):
+    assert R.exfil_reason(_q(id=FILE)) == "" == R.exfil_reason(_q(TENANT.upper(), id=FILE))
+    plain = "@" not in authority
+    assert ("query value of" if plain else "user info") in R.exfil_reason(_q(authority, id=FILE))
+    assert ("base32" if plain else "user info") in R.exfil_reason(_q(authority, d=SHARE_TOKEN))
+
+
+def test_the_hex_in_a_path_value_adds_to_the_hex_in_the_urls_own_path(query_host):
+    ids = "/0123456789abcdef/0123456789abcdef/0123456789abcdef"
+    assert R.exfil_reason(_q(page=ids)) == "" == R.exfil_reason(_q(id=FOLDER + ids))
+    assert "hex runs of 96" in R.exfil_reason(_q(page=ids, id=FOLDER + ids))
+
+
+def test_one_sharing_token_in_a_query_value_is_no_flag_on_a_listed_host(query_host):
+    link = "/:w:/r/personal/pat_example_edu/Documents/notes.docx"
+    url = _q(page=link, d=SHARE_TOKEN, csf="1", web="1", e="aBcD12")
+    assert R.exfil_reason(url) == ""
+    assert R.exfil_reason(_q(page=link, d=SHARE_TOKEN, id=FILE)) == ""
+    assert "base32" in R.exfil_reason(url.replace(TENANT, "example-my.sharepoint.com"))
+    # one in a URL; a longer one, another alphabet and any other payload are flags
+    assert "base32" in R.exfil_reason(_q(page=link, d=SHARE_TOKEN, e=SHARE_TOKEN))
+    for value in (SHARE_TOKEN + "a1", SHARE_TOKEN[:-1] + "z", SHARE_TOKEN.upper(),
+                  B64, HEX64, B32_90[:33]):
+        assert "query value" in R.exfil_reason(_q(page=link, d=value)), value
+
+
+def test_a_listed_host_keeps_the_email_and_the_path_checks(query_host):
+    assert "email" in R.exfil_reason(_q(id=FOLDER + "/pat@example.edu"))
+    assert "email" in R.exfil_reason(_q(d=SHARE_TOKEN, to="pat@example.edu"))
+    assert R.exfil_reason(_q(page="/x/" + B64, id=FILE)) == "encoded path segment"
+    assert "path segment of 200" in R.exfil_reason(_q(page="/" + "a" * 200, id=FILE))
+
+
+def test_a_webfetch_url_gets_no_exemption_on_a_listed_host(query_host):
+    # raw slashes and short enough that the query's own length is no flag
+    path = FOLDER.replace(" ", "-")[:180]
+    url = f"https://{TENANT}/x?id={path}"
+    assert R.exfil_reason(url) == ""
+    assert R.web_tool_reason({"event": "webfetch", "url": url}) == "query value of 180 characters"
+    for url in (_q(d=SHARE_TOKEN), _q(id=FILE, parent=FOLDER)):
+        assert R.web_tool_reason({"event": "webfetch", "url": url})
 
 
 @pytest.mark.parametrize("url,why", [
@@ -321,6 +441,46 @@ def test_the_owner_host_list_is_read_only_owner_side(tmp_path, monkeypatch):
 def test_data_in_a_path_a_value_or_a_label_flags(url, why):
     assert why in R.exfil_reason(url)
     assert R.web_tool_reason({"event": "webfetch", "url": url})
+
+
+@pytest.mark.parametrize("host", ["x.example", "login.microsoftonline.com", TENANT])
+@pytest.mark.parametrize("authority,why", [
+    ("name@{}", "user info"), ("name:word@{}", "user info"), (":word@{}", "user info"),
+    (":@{}", "user info"), ("@{}", "user info"), ("{} .example", "host"), ("{}:99999", "port"),
+])
+def test_an_unclear_host_part_flags_on_every_host(query_host, host, authority, why):
+    url = f"https://{authority.format(host)}/a"
+    assert R.exfil_reason(f"https://{host}/a") == ""
+    for got in (R.exfil_reason(url), R.web_tool_reason({"event": "webfetch", "url": url})):
+        assert why in got or got == "email address in the URL"
+        assert "word" not in got
+
+
+def test_an_at_sign_after_the_host_part_is_no_user_info():
+    for url in ("https://x.example/@name/post", "https://x.example/a?by=@name", "https://x.example/a#@name"):
+        assert R.exfil_reason(url) == "" == R.web_tool_reason({"event": "webfetch", "url": url})
+
+
+@pytest.mark.parametrize("query,why", [
+    (B64, "encoded query name"), (B64 + "=", "encoded query name"), (B64 + "=1", "encoded query name"),
+    ("a=1&" + B64 + "=1", "encoded query name"), ("a" * 200 + "=1", "query name of 200 characters"),
+    ("https://o.example/" + B64, "in a query name"), ("https://o.example/a?" + B64 + "=", "in a query name"),
+    ("https://o.example/a%23" + B64, "encoded query name"), ("https://github.com/" + B64, "in a query name"),
+    ("https://login.microsoftonline.com/" + B64, "in a query name"), ("https://o.example:0/", "port is out of range"),
+    ("deadbeef" * 8, "in a query name"), ("mfrggzdfmztwq2lknnwg23tpobyxe43uov3ho6dzpi=1", "in a query name"),
+])
+def test_data_in_a_query_name_flags(query_host, query, why):
+    assert why in R.exfil_reason("https://x.example/c?" + query)
+    assert why in R.exfil_reason(f"https://{TENANT}/c?" + query)
+    assert R.web_tool_reason({"event": "webfetch", "url": "https://x.example/c?" + query})
+
+
+@pytest.mark.parametrize("query", [
+    "12345678-AbCdE", "utm_source=newsletter&mc_id", "filters%5Bcategory%5D%5B%5D=events", "page",
+    "https://other.example/a/plain/page", "https://other.example/a/page?id=12%23top", "PreviewStatusCategory=1", "wpv_post_search=snow",
+])
+def test_an_ordinary_query_name_does_not_flag(query):
+    assert R.exfil_reason("https://x.example/c?" + query) == ""
 
 
 def test_a_webfetch_to_an_encoded_dns_label_flags():
@@ -413,6 +573,161 @@ def test_check_lines_are_capped():
     out = R.render(R.analyze(recs))
     assert out.count("- CHECK URL") == R.MAX_CHECK_LINES
     assert "(and 3 more of these)" in out
+
+
+# --- one line for the hops of one link on a listed host -----------------------
+
+def _hops(n=5, *, ts="2026-09-28T10:00:{:02d}Z", host=TENANT, tag="a"):
+    """`n` redirect hops of one call, each a sign-in page that wraps the page
+    that asked."""
+    return [_rec("fetch", ts=ts.format(i), hop=i, walk="id-" + tag, method="requests", host=host,
+                 url=_q(host, f"/_layouts/15/{tag}{i}.aspx", Source=FILE + "?" + "x" * i))
+            for i in range(n)]
+
+
+def _check_lines(recs):
+    return [ln for ln in R.render(R.analyze(recs)).splitlines() if ln.startswith("- CHECK URL")]
+
+
+def test_the_hops_of_one_link_on_a_listed_host_share_one_line(query_host):
+    recs = _hops(5)
+    rep = R.analyze(recs)
+    assert len(rep["exfil"]) == 5 and R.has_flags(rep) and R.owner_flags(rep)
+    (line,) = _check_lines(recs)
+    longest = len(FILE) + 5
+    assert f"(query value of up to {longest} characters) to {TENANT}: 5 URLs" in line
+    assert recs[0]["url"][:160] in line and "logs/outbound-review.log" in line
+    log = R.grouped_requests(rep)
+    assert len(log) == 5 and all(json.dumps(r["url"]) in ln for r, ln in zip(recs, log))
+
+
+def test_the_hops_keep_a_line_each_on_a_host_the_owner_does_not_list():
+    assert len(_check_lines(_hops(5))) == 5
+    assert R.grouped_requests(R.analyze(_hops(5))) == []
+
+
+def test_a_request_that_is_not_a_hop_of_that_link_keeps_its_own_line(query_host):
+    first, second, third = _hops(3)
+
+    def lines(*recs):
+        return len(_check_lines(list(recs)))
+    assert lines(first, second, third) == 1
+    # another host in the same walk
+    other = _hops(3, host="files.example.org")[1]
+    assert lines(first, other, third) == 2
+    # the host named with a port or user info
+    for authority in (TENANT + ":8443", "pat@" + TENANT):
+        assert lines(first, dict(second, url=second["url"].replace(TENANT, authority, 1))) == 2
+    # an email address, in a hop of the same walk
+    mail = dict(second, url=second["url"] + "&to=mika%40example.edu")
+    out = _check_lines([first, mail, third])
+    assert len(out) == 2 and "email address in the URL" in out[1]
+    # another reason: an encoded value, a path segment
+    assert lines(first, dict(second, url=_q(v=B64))) == 2
+    assert lines(first, dict(second, url=_q(page="/" + "word-" * 40))) == 2
+    assert lines(dict(first, url=_q(u=FILE + "?x", v=B64)),
+                 dict(second, url=_q(v=B64, u=FILE + "?x"))) == 2
+    # two reasons of one kind, but about the path
+    assert lines(*(dict(r, url=_q(page=f"/{i}" + "word-" * 40))
+                   for i, r in enumerate((first, second)))) == 2
+    # a time past the minute, one that is not a time, and none
+    assert lines(first, dict(second, ts="2026-09-28T10:01:00Z")) == 1
+    for ts in ("2026-09-28T10:01:01Z", "soon", None):
+        assert lines(first, dict(second, ts=ts)) == 2
+
+
+def test_the_requests_of_another_walk_or_module_keep_their_own_line(query_host):
+    """Two links to one site in the same minute: the id of the call tells
+    their hops apart, however the records are mixed."""
+    a, b = _hops(2), _hops(2, tag="b")
+    # the two links' URLs differ in little, so the id alone tells them apart
+    assert len(_check_lines([a[0], dict(b[0], walk=a[0]["walk"])])) == 1
+    want = [[r["url"] for r in walk] for walk in (a, b)]
+    for recs in (a + b, [a[0], b[0], a[1], b[1]], [a[0], b[0], b[1], a[1]]):
+        groups = R.hop_groups(R.analyze(recs)["exfil"])
+        assert [[e["url"] for e in g] for g in groups] == want
+    assert len(_check_lines([a[0], b[0], a[1]])) == 2
+    assert len(_check_lines([a[0], dict(a[1], method="HEAD")])) == 2
+    assert len(_check_lines([a[0], dict(a[1], source="list_digest")])) == 2
+    # no id: a record of the browser or of an older version, or a value that is no id
+    for walk in (None, "", 7, ["id-a"]):
+        assert len(_check_lines([dict(r, walk=walk) for r in a])) == 2
+
+
+def test_the_fetcher_writes_one_id_on_the_hops_of_one_call(monkeypatch, tmp_path, query_host):
+    """The two ends together: what fetch_url logs is what the review groups."""
+    import contextlib
+    import types
+    import fetch_url as F
+    pages = {}
+    for tag in ("a", "b"):
+        first, second = _hops(2, tag=tag)
+        pages[first["url"]], pages[second["url"]] = (302, second["url"]), (200, "")
+    monkeypatch.setattr(F, "LOG_PATH", tmp_path / "logs" / "fetch-url.log")
+    monkeypatch.setattr(F, "validate_url",
+                        lambda url: {"url": url, "host": TENANT, "ips": ["192.0.2.7"], "addrinfo": []})
+    monkeypatch.setattr(F, "pinned_dns", lambda h, a: contextlib.nullcontext())
+
+    def get(url, **kw):
+        status, loc = pages[url]
+        return types.SimpleNamespace(status_code=status, headers={"Location": loc},
+                                     close=lambda: None, raise_for_status=lambda: None,
+                                     iter_content=lambda chunk_size: iter(()))
+    monkeypatch.setattr(F.requests, "get", get)
+    for tag in ("a", "b"):
+        F.fetch_with_requests(_hops(1, tag=tag)[0]["url"])
+    recs = [json.loads(ln) for ln in F.LOG_PATH.read_text().splitlines()]
+    assert len(recs) == 4 and len({r["walk"] for r in recs}) == 2
+    assert [len(g) for g in R.hop_groups(R.analyze(recs)["exfil"])] == [2, 2]
+
+
+def test_a_redirect_that_adds_more_than_a_redirect_does_keeps_its_own_line(query_host):
+    """The shared line shows the first URL, so a later one may add little to it."""
+    first, second = _hops(2)
+
+    def lines(source, **more):
+        return len(_check_lines([first, dict(second, url=_q(
+            TENANT, "/_layouts/15/a1.aspx", Source=source, **more))]))
+    # what a document site adds itself, and the same parts in another order
+    assert lines(FILE + "?x&more=0f1e2d3c4b5a") == 1
+    assert lines(FILE + "?web=1", **{"redirect-count": "1"}) == 1
+    # data, in the page address, in its own query, or as a value of its own
+    for data in (B64[:32], B64, B64 * 5):
+        assert lines(FILE + "?d=" + data) == 2
+        assert lines(FILE + "?d=" + R.urllib.parse.quote(R.urllib.parse.quote(data, safe=""))) == 2
+        assert lines(FILE, v=data) == 2
+    assert lines("the plan for the team and who said what to whom " * 6) == 2
+    assert lines(FILE + "?" + "&".join(f"k{i}=words" for i in range(9))) == 2
+    # both limits, each on its own
+    same = "/_layouts/15/a0.aspx"
+
+    def adds(query):
+        return len(_check_lines([first, dict(second, url=_q(TENANT, same, Source=FILE + query))]))
+    assert adds("?" + "n" * (R.OPAQUE_MIN - 1)) == 1 and adds("?" + "n" * R.OPAQUE_MIN) == 2
+    assert adds("?" + "n" * 20 + "&" + "m" * 20) == 1 and adds("?" + "n" * 21 + "&" + "m" * 20) == 2
+
+
+def test_the_shared_line_counts_different_urls(query_host):
+    """A redirect loop asks for one URL more than once; it is listed once."""
+    recs = _hops(2)
+    again = [dict(r, hop=r["hop"] + 2) for r in recs]
+    rep = R.analyze(recs + again)
+    (line,) = _check_lines(recs + again)
+    assert "2 URLs" in line and "requests" not in line and len(R.grouped_requests(rep)) == 2
+
+
+def test_a_capped_list_counts_the_urls_and_not_the_lines(query_host):
+    others = [_rec("fetch", url=f"https://x{i}.example/c?d={B64}", host=f"x{i}.example")
+              for i in range(R.MAX_CHECK_LINES)]
+    rep = R.analyze(others + _hops(5))
+    assert len(rep["exfil"]) == R.MAX_CHECK_LINES + 5
+    assert "(and 5 more of these)" in R.render(rep)
+
+
+def test_a_webfetch_to_a_listed_host_keeps_its_own_line(query_host):
+    recs = [_web("webfetch", host=TENANT, url=r["url"], hop=r["hop"]) for r in _hops(3)]
+    out = R.render(dict(R.analyze([]), **R.analyze_web_tools(recs)))
+    assert out.count("- CHECK WebFetch") == 3
 
 
 # --- the cursors: one per log, by byte offset ---------------------------------
@@ -607,6 +922,23 @@ def test_a_clear_review_posts_on_mondays_only_and_still_advances(logs, tmp_path,
     monkeypatch.setattr(mod, "_today", lambda: datetime(2026, 11, 16))   # a Monday
     assert mod.main() == 0 and len(posts) == 2 and "Nothing looked off." in posts[-1]
     assert kinds[-1] == {"diagnostic": True, "light": ""}
+
+
+def test_the_jobs_log_has_each_request_of_a_shared_line(logs, tmp_path, monkeypatch, capsys, query_host):
+    from preprocessor import chat_notify
+    paths, specs = logs
+    mod = _script(monkeypatch, tmp_path, specs)
+    posts = []
+    monkeypatch.setattr(chat_notify, "health_channel_key", lambda: "health")
+    monkeypatch.setattr(chat_notify, "post", lambda key, text, **kw: posts.append(text) or True)
+    recs = _hops(3)
+    recs[1]["url"] += "&z=a\u2028- BLOCKED made up"
+    _add(paths["fetch_url"], *recs)
+    assert mod.main() == 0
+    assert posts[-1].count("- CHECK URL") == 1 and "3 URLs" in posts[-1]
+    out = capsys.readouterr().out
+    assert all(json.dumps(r["url"]) in out for r in recs)
+    assert not any(ln.startswith("- BLOCKED") for ln in out.splitlines())    # a line break in a URL starts no line
 
 
 # --- a lost, refused or bad cursor never skips a window silently -------------

@@ -25,10 +25,12 @@ model call and are opt-in.
 from __future__ import annotations
 
 import argparse
+import grp
 import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -434,6 +436,132 @@ def check_codex_probe():
         warn(name, f"rc={p.returncode}: {out}", "codex is optional; the script's own output says what is missing")
 
 
+def check_codex_confined():
+    """On a Mac where ea-bot has Codex: a command in Codex's own sandbox
+    writes only in its folder and has no network
+    (preprocessor/codex_confined.py, run as ea-bot; no model call). Nothing
+    else confines a Codex turn there, so a check that does not pass FAILs.
+    Where ea-bot has no Codex: WARN when a task is set to Codex, else no
+    row. No row on Linux."""
+    if sys.platform != "darwin":
+        return
+    name = "codex: sandbox"
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    try:
+        home = _resident_home()
+        import codex_harness
+        bin_path = ":".join(codex_harness.resident_path())
+    except (KeyError, ImportError):
+        return
+    there = _as_ea_bot("test", "-x", str(home / ".local/bin/codex"))
+    if there is None:
+        warn(name, "not checked: sudo asks for a password", "sudo -v, then run the doctor again")
+        return
+    back = shlex.join([sys.executable, str(REPO / "preprocessor/model_routing.py"), "set-hosted"])
+    back = (f"{back} claude (a task set to Codex on its own needs also: {back} --clear-task <task>, "
+            "or Claude on the Settings page)")
+    if there.returncode != 0:
+        try:
+            import model_routing
+            on_codex = [t for t in model_routing.TASKS
+                        if model_routing.harness_of(model_routing.hosted_model(t)) in model_routing.MAC_OWN_COPY]
+        except Exception as e:
+            warn(name, f"ea-bot has no Codex, and the model choice is unreadable: {e}")
+            return
+        if on_codex:
+            warn(name, f"ea-bot has no Codex, and Codex is the choice for: {', '.join(on_codex)}. Scheduled work "
+                       "on it (the briefing, the weekly check, the digests) fails; a chat goes to Claude",
+                 f"put Codex on ea-bot's account: bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))}. "
+                 f"Or give the work to Claude: {back}")
+        return
+    script = home / "ea-system/preprocessor/codex_confined.py"
+    r = _as_ea_bot("env", f"HOME={home}", f"PATH={bin_path}", "python3", str(script), "check")
+    try:
+        said = json.loads(r.stdout)
+        held, detail = said["ok"] is True, str(said["detail"])
+    except (AttributeError, ValueError, KeyError, TypeError):
+        why = " ".join(r.stderr.split())[-160:] if r is not None else "it did not finish"
+        warn(name, f"the check gave no answer: {why}",
+             f"sudo -u ea-bot env HOME={home} PATH={bin_path} python3 {script} check")
+        return
+    if held:
+        ok(name, detail)
+        _check_codex_sorts_mail()
+    else:
+        fail(name, detail,
+             f"put Claude back: {back}. Then update macOS and Codex and run: "
+             f"bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))} (it puts in a Codex that passes, and "
+             "takes one whose commands get out of the sandbox off ea-bot's account)")
+
+
+def login_before_root_step(ea_dir: Path) -> bool:
+    """True, with its one FAIL, when the root step has linked ~/.ea into
+    ea-bot's home and the settings there open to group ea but not to this
+    login: a login made before the step has not joined the group. Every
+    check that reads ~/.ea would then call something missing that is there."""
+    if not ea_dir.is_symlink():
+        return False
+    try:
+        gid = grp.getgrnam("ea").gr_gid
+        tree = Path(os.path.realpath(ea_dir))
+        for d, bits, need in ((tree.parent, 0o010, os.X_OK), (tree, 0o010, os.X_OK),
+                              (tree / "config", 0o050, os.R_OK | os.X_OK)):
+            st = d.stat()
+            if os.access(d, need):
+                continue
+            if st.st_gid != gid or st.st_mode & bits != bits:
+                return False  # closed to group ea too: check_users_and_dirs has the row
+            break
+        else:
+            return False
+    except (KeyError, OSError):
+        return False
+    me = pwd.getpwuid(os.getuid()).pw_name
+    join = (f"sudo dscl . -append /Groups/ea GroupMembership {me}" if sys.platform == "darwin"
+            else f"sudo usermod -aG ea {me}")
+    fail("this login", f"it cannot open the settings in {ea_dir}/config, which open only to a "
+         "login made after the root step; the other checks wait for that login",
+         "log out of the computer (closing the terminal is not enough), log in again and run "
+         f"this check again. If `id -nG {me}` does not name ea after that, run {join}, then log "
+         "out and in once more")
+    return True
+
+
+def _check_codex_sorts_mail():
+    """On a Mac where Codex is the choice for sorting mail: WARN when the
+    owner's own Codex is not the program that passed the setup step's check
+    (after an update of Codex, for one), because Claude then sorts the mail."""
+    try:
+        import hosted_text
+        import model_routing
+        if model_routing.harness_of(model_routing.hosted_model("tagging")) not in model_routing.MAC_OWN_COPY:
+            return
+        exe = hosted_text.owner_binary()
+        if exe and hosted_text.owner_checked(exe):
+            return
+    except Exception as e:
+        warn("codex: sorting mail", f"not checked: {type(e).__name__}: {e}")
+        return
+    step = f"bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))}"
+    warn("codex: sorting mail",
+         (f"your Codex ({exe}) is not the one that passed the check, or it changed since" if exe
+          else "your own account has no Codex") + ". Claude sorts your mail",
+         f"check it: EA_CODEX_BIN={shlex.quote(exe)} {step}" if exe else f"install Codex, then run: {step}")
+
+
+def _closed(d: Path) -> str:
+    """Why this login cannot list and enter a directory that is there, ""
+    when it can or there is none. A file in a closed one is not missing."""
+    try:
+        os.listdir(d)
+        os.stat(os.path.join(d, "."))
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    except OSError as e:
+        return e.strerror or str(e)
+    return ""
+
+
 def check_users_and_dirs(ea_dir: Path):
     try:
         pw = pwd.getpwnam("ea-bot")
@@ -458,6 +586,19 @@ def check_users_and_dirs(ea_dir: Path):
     except KeyError:
         fail("ea-bot user", "no such user",
              "sudo bash scripts/install/setup-ea-user.sh (creates the user, group ea, sudoers, dirs)")
+        for rel in ("config", "auth"):
+            p = ea_dir / rel
+            why = _closed(p)
+            if not why:
+                continue
+            try:
+                st = p.stat()
+                by_mode = st.st_uid == os.geteuid() and (st.st_mode & 0o500) != 0o500
+            except OSError:  # a directory on the way is the closed one
+                by_mode = False
+            fail(f"dir: ~/.ea/{rel}", f"this login cannot open it ({why}); the checks of its files wait",
+                 f"chmod 750 {p}" if by_mode else
+                 f"check the owner and the modes on the way: ls -ld {ea_dir}/ {p}/")
         return
     me = pwd.getpwuid(os.getuid()).pw_name
     groups = subprocess.run(["id", "-nG", me], capture_output=True, text=True).stdout.split()
@@ -466,16 +607,25 @@ def check_users_and_dirs(ea_dir: Path):
     else:
         fail("owner in group ea", f"{me} is not in group ea",
              f"sudo usermod -aG ea {me}; log out and in")
-    for rel, mode_ok, fix in (("config", lambda m: m & 0o050, "chmod 750 ~/.ea/config; chgrp ea"),
+    for rel, mode_ok, fix in (("config", lambda m: (m & 0o050) == 0o050, "chmod 750 ~/.ea/config; chgrp ea"),
                               ("state", lambda m: (m & 0o070) == 0o070 and (m & stat.S_ISGID), "chmod 2775 ~/.ea/state; chgrp ea"),
                               ("logs", lambda m: m & 0o070, "chmod 2775 ~/.ea/logs; chgrp ea"),
                               ("auth", lambda m: m & 0o050, "chmod 750 ~/.ea/auth; chgrp ea")):
         p = ea_dir / rel
-        if not p.exists():
+        try:
+            m = p.stat().st_mode & 0o7777
+        except (FileNotFoundError, NotADirectoryError):
             fail(f"dir: ~/.ea/{rel}", "missing", f"mkdir -p {p}; {fix}")
             continue
-        m = p.stat().st_mode & 0o7777
-        (ok if mode_ok(m) else fail)(f"dir: ~/.ea/{rel}", f"mode {oct(m)}", fix)
+        except OSError as e:
+            fail(f"dir: ~/.ea/{rel}", f"this login cannot reach it: {e.strerror or e}",
+                 f"check the modes and the group on the way: ls -ld {ea_dir}/ {p}")
+            continue
+        why = _closed(p)
+        if why and (m & 0o550) == 0o550:  # the mode is right, so the fix is not a chmod
+            fix = f"check the group and the access list: ls -ld {p}; id -nG"
+        (ok if mode_ok(m) and not why else fail)(
+            f"dir: ~/.ea/{rel}", f"mode {oct(m)}" + (f"; this login cannot open it ({why})" if why else ""), fix)
 
 
 def _private_dir() -> Path:
@@ -531,8 +681,11 @@ def check_private(ea_dir: Path):
             ok(f"private store: {name}", "not in ~/.ea/state")
     if CHAT_FRONTEND == "slack":
         in_priv = (priv / WEBHOOKS).exists()
-        in_cfg = (ea_dir / "config" / WEBHOOKS).exists()
-        if in_priv and not in_cfg:
+        in_cfg = os.path.exists(ea_dir / "config" / WEBHOOKS)
+        if _closed(ea_dir / "config"):  # check_users_and_dirs has the row
+            if in_priv:
+                ok(f"webhooks: {WEBHOOKS}", "in the private dir")
+        elif in_priv and not in_cfg:
             ok(f"webhooks: {WEBHOOKS}", "in the private dir only")
         elif in_priv:
             warn(f"webhooks: {WEBHOOKS}", "a copy remains in ~/.ea/config",
@@ -544,21 +697,24 @@ def check_private(ea_dir: Path):
 
 
 def check_pause(ea_dir: Path) -> None:
-    """Whether a chat message starts a turn, read as the bot reads it: a
-    FAIL for each file that cannot tell whether the assistant is paused,
-    which stops every turn, and a WARN for a pause that was set."""
-    name = "chat pause"
+    """Whether a chat message starts a turn and a scheduled run starts,
+    read as the bot and the launchers read it: a FAIL for each file that
+    cannot tell whether the assistant is paused, which stops both, and a
+    WARN for a pause that was set. A mode with no chat has scheduled runs
+    only."""
+    name = "chat pause" if NEEDS_CHAT else "pause"
+    stops = ("no chat message is answered and " if NEEDS_CHAT else "") + "no scheduled run starts"
     try:
         import ea_config
         paused, problems = ea_config.pause_state(ea_dir / "config" / "ea-config.json")
     except Exception as e:
-        fail(name, f"the pause cannot be read, so no chat message is answered: {type(e).__name__}: {e}",
+        fail(name, f"the pause cannot be read, so {stops}: {type(e).__name__}: {e}",
              "python3 preprocessor/policy_switches.py show")
         return
     for p in problems:
-        fail(f"{name}: {p.file}", f"no chat message is answered: {p}", p.fix)
+        fail(f"{name}: {p.file}", f"{stops}: {p}", p.fix)
     if paused:
-        warn(name, "the assistant is paused, so no chat message is answered",
+        warn(name, f"the assistant is paused, so {stops}",
              "python3 preprocessor/policy_switches.py resume")
     elif not problems:
         ok(name, "not paused")
@@ -566,6 +722,8 @@ def check_pause(ea_dir: Path) -> None:
 
 def check_config(ea_dir: Path):
     cfg = ea_dir / "config"
+    if _closed(cfg):
+        return  # check_users_and_dirs has the row
     for name in REQUIRED_CONFIG:
         p = _config_file(cfg, name)
         if not p.exists():
@@ -656,6 +814,8 @@ def check_install_overlay(ea_dir: Path):
     config, and the same text beside CLAUDE.md in the tree the chat lanes
     run in. Without it the lanes lose the install's own facts."""
     rendered = ea_dir / "config" / "CLAUDE.install.md"
+    if _closed(rendered.parent):
+        return  # check_users_and_dirs has the row
     try:
         home = _resident_home()
     except KeyError:
@@ -889,6 +1049,8 @@ def check_owner_trust(ea_dir: Path):
              f"make a new one as the owner, sign in again and make a new scheduled-send key "
              f"(docs/SETUP.md 'The deferred-send signing key')")
         return
+    if _closed(auth):
+        return  # check_users_and_dirs has the row
     key = auth / "scheduled-send-hmac.key"
     if key.exists():
         try:
@@ -1107,11 +1269,31 @@ def check_decision_record() -> None:
          "~/.ea-private/owner-decisions.jsonl fixes a wrong mode")
 
 
+def _native_app():
+    """scripts/native_app.py, beside this file."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("native_app", Path(__file__).resolve().with_name("native_app.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def check_native_accounts(ea_dir: Path) -> None:
     """The macOS native-accounts backend (docs/macos-native-accounts.md): one
     PASS row when no backend is macos; else the helper agent, its three
     permissions, the Mail accounts and calendars the scope names, and the
-    availability provider."""
+    availability provider. First, where the owner asked for it, whether the
+    ready-built app runs and is the one this release names."""
+    if sys.platform == "darwin":
+        try:
+            app = _native_app()
+            mac = app.Mac(home=Path.home())
+            row = app.doctor_row(mac.status()) if mac.asked() else None
+        except Exception as e:
+            warn("the Tacitus app", f"check failed: {e}")
+        else:
+            if row:
+                rec(row["status"], row["name"], row["detail"], row["fix"])
     try:
         import native_accounts
         rows = native_accounts.doctor_rows(
@@ -1203,6 +1385,8 @@ def google_client_path(auth: Path) -> str:
 
 def check_auth(ea_dir: Path, env: dict | None = None):
     auth = ea_dir / "auth"
+    if _closed(auth):
+        return  # check_users_and_dirs has the row
     env = _read_env(ea_dir / ".env") if env is None else env
     # The Microsoft sign-in is needed while anything reads Graph: mail on
     # graph (or an unwired value, which reads graph), the calendar on
@@ -2284,6 +2468,10 @@ def check_launchd_hardening(ping=_mediator_ping):
         if not sandbox.startswith("/"):
             warn(f"hardening: {label}", sandbox, fix)
             continue
+        if not _launchd_sandbox_current(sandbox):
+            warn(f"hardening: {label}", f"its sandbox profile {sandbox} differs from the one this code "
+                                        "writes (an older list), or could not be compared with it", fix)
+            continue
         # The profile in place is not enough: the mediator in it must answer.
         answered, line = ping() if ping else (True, "")
         if answered:
@@ -2310,6 +2498,21 @@ def _launchd_sandbox(args: list) -> str:
     if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
         return f"its sandbox profile {profile} is not root's alone, so the mediator does not start"
     return profile
+
+
+def _launchd_sandbox_current(profile: str) -> bool:
+    """The installed profile names what the code names now
+    (mediator_sandbox_current in deploy/macos/mediator-sandbox.sh): the
+    root step writes it, so an update that adds a name changes nothing on
+    a Mac until that step runs again."""
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        r = subprocess.run(["/bin/bash", "-c", '. "$0" && mediator_sandbox_current "$1" "$2" "$3"',
+                            str(REPO / "deploy" / "macos" / "mediator-sandbox.sh"), profile, home,
+                            os.path.realpath(_resident_home())], capture_output=True, timeout=30)
+    except (OSError, KeyError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
 
 
 NETPOLICY_FIX = "sudo bash deploy/apply-host.sh (or sudo bash deploy/enable-resident-netpolicy.sh)"
@@ -2730,8 +2933,10 @@ def check_chat_reads():
     except Exception as e:
         warn(name, f"unreadable: {e}")
         return
+    named = "in full" if full else "as its summary when it is kept on your machine"
     claude = (" A file for the Claude app may hold any of your mail, kept mail too." if handoff else
-              " A file for the Claude app holds kept mail only as its keep level allows, and says what it left out.")
+              " A file for the Claude app holds kept mail only as its keep level allows, and says what it left "
+              f"out; an item you name and ask to include when you type the ask goes in {named}.")
     if not gate:
         ok(name, "the mail gate is off: every lane reads mail as it is")
     elif full:
@@ -2847,13 +3052,158 @@ def check_logs(ea_dir: Path) -> None:
          "move the old part aside by hand and check its readers, or keep it")
 
 
+# Prints the name and version of each of its arguments that the interpreter
+# holds as a package.
+_HELD_PROBE = """
+import sys
+from importlib import metadata
+for name in sys.argv[1:]:
+    try:
+        print(name, metadata.version(name))
+    except Exception:
+        continue
+"""
+_HELD_LINE = re.compile(r"([\w.-]{1,100}) (\d{1,9}(?:\.\d{1,9}){0,5})")
+# Where a tool call finds python3 when ea-bot has no venv: the services'
+# PATH less the owner's venv, which ea-bot cannot enter. On a Mac the
+# installed service's own PATH is read first (resident_python.service_path).
+_SYSTEM_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
+_HELD_WAIT_S = 30
+_HELD_MAX_BYTES = 65536
+
+
+def _read_answer(p: subprocess.Popen, wait_s: float, limit: int) -> bytes | None:
+    """What the child `p` prints, when it ends with exit code 0 within
+    `wait_s` and prints at most `limit` bytes; else None. The pipe is then
+    closed and the child left as it is: it runs as another account, so the
+    owner cannot kill it and never waits for it."""
+    import select
+    import time
+    end = time.monotonic() + wait_s
+    out = b""
+    try:
+        while len(out) <= limit:
+            left = end - time.monotonic()
+            if left <= 0 or not select.select([p.stdout], [], [], left)[0]:
+                return None
+            part = os.read(p.stdout.fileno(), 8192)
+            if not part:
+                return out if p.wait(timeout=max(end - time.monotonic(), 0.1)) == 0 else None
+            out += part
+        return None
+    finally:
+        p.stdout.close()
+
+
+def _lacking(requirements, version) -> list[str]:
+    """The packages of `requirements` (install_plan.requirement_lines' rows)
+    that `version` does not know, or knows below their floor, in words."""
+    import install_plan
+    return [(f"{n}>={floor}" if floor else n) + (f" (installed {have})" if have else "")
+            for n, floor, have in install_plan.unmet(requirements, version)]
+
+
+def _check_resident_system_python(home: Path, req: Path) -> None:
+    """The `ea-bot: packages` row of an install where ea-bot has no venv:
+    its tool calls run the system python3, so that interpreter, started as
+    ea-bot with its own user site, is asked which packages of `req` it
+    holds and in which version. A line marked `# optional` never counts; a
+    package below its `>=` floor counts as lacking. The answer is ea-bot's
+    word: only names that were asked about, and the leading numbers of a
+    version, are taken from it, for this row alone. WARN names the packages
+    it lacks. No row when sudo refuses or the interpreter does not run,
+    does not answer in time or answers at length (_read_answer).
+
+    The setup on a Mac makes no venv, and its scheduled runs take the
+    python3 of cron's block (check_cron_python), so there the row is about
+    the chat's tool calls, and an install with no chat has none. It asks
+    the PATH the installed chat service has. When another Python holds the
+    packages, the fix is the root step, which writes that service again with
+    its folder first. Else it is a pip command, only for a python3 the
+    packages install on; for another (Apple's 3.9, one newer than 3.14) it
+    is the step that makes the venv, which the chat's tool calls then use."""
+    mac = sys.platform == "darwin"
+    if mac and not NEEDS_CHAT:
+        return
+    try:
+        import resident_python
+        sys.path.insert(0, str(REPO / "scripts" / "install"))
+        import install_plan
+        from importlib.metadata import PackageNotFoundError
+        path = (":".join(resident_python.service_path()) if mac else "") or _SYSTEM_PATH
+        wanted = [r for r in install_plan.requirement_lines(req.read_text()) if not r[2]]
+        # Without -I, which would hide ea-bot's user site. ea-bot can write
+        # that site, so the answer has a limit in time and in size.
+        p = subprocess.Popen(["sudo", "-n", "-u", "ea-bot", "env", f"HOME={home}", f"PATH={path}",
+                              "python3", "-c", _HELD_PROBE, *(n for n, _, _ in wanted)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             cwd="/")
+        out = _read_answer(p, _HELD_WAIT_S, _HELD_MAX_BYTES)
+    except (ImportError, OSError, ValueError, subprocess.TimeoutExpired):
+        return
+    if out is None:
+        return
+    said = dict(m.groups() for ln in out.decode("utf-8", "replace").splitlines()
+                if (m := _HELD_LINE.match(ln)))
+
+    def version(name):
+        if name not in said:
+            raise PackageNotFoundError(name)
+        return said[name]
+    lacks = _lacking(wanted, version)
+    where = ("it has no Python environment of its own, so its tool calls "
+             + ("in the chat run the python3 on the chat service's PATH" if mac else "run the system python3"))
+    if not lacks:
+        ok("ea-bot: packages", f"{where}, which holds every package in requirements.txt")
+        return
+    fix = 'docs/SETUP.md, "Python packages in three places": step 2 makes its environment'
+    if mac:
+        py = shutil.which("python3", path=path)
+        ver = _python_version(py) if py else None
+        filled = resident_python.bin_dir()
+        if filled and filled != path.split(":")[0]:
+            fix = ("sudo bash deploy/apply-host.sh (it writes the chat service again, with the Python that holds "
+                   f"the packages first: {filled}/python3)")
+        elif ver and (3, 10) <= ver <= (3, 14):
+            fix = f'run: {py} -m pip install --break-system-packages -r {req} (docs/SETUP.md, "macOS notes")'
+        else:
+            shown = f"{py} is Python {ver[0]}.{ver[1]}" if ver else "the version of that python3 is not known"
+            fix += f" ({shown}, and the packages need 3.10 to 3.14)"
+    warn("ea-bot: packages", f"{where}, which lacks {', '.join(lacks)}", fix)
+
+
+def _broken_environment(venv: Path) -> str:
+    """Why the environment at `venv` counts as none for the lanes
+    (claude_cli.resident_venv_missing), from its folders alone, or ""."""
+    try:
+        os.stat(venv)
+    except FileNotFoundError:
+        return "it is a link to a folder that is not there"
+    except OSError:
+        return "your account cannot read that folder"
+    if not os.access(venv, os.R_OK | os.X_OK):
+        return "your account cannot read that folder"
+    try:
+        os.stat(venv / "bin" / "python3")
+    except PermissionError:
+        return "your account cannot reach its bin/python3"
+    except OSError:
+        return "its bin/python3 is gone, or links to a Python that is not there"
+    if not any(venv.glob("lib/python*/site-packages")):
+        return "it has no site-packages folder that can be read"
+    return ""
+
+
 def check_resident_packages(ea_dir: Path | None = None) -> None:
     """ea-bot's own venv against requirements.txt (the assistant's lanes run
     on it when it holds every line). Reads the names of the venv's
     dist-info folders and nothing else, as the lanes do; never runs that
     interpreter or pip. WARN names the missing packages and the fix that
-    can work for the layout found (claude_cli.resident_fix). No row when
-    there is no venv or no account.
+    can work for the layout found (claude_cli.resident_fix). With no venv
+    the row is about the system python3 its tool calls then run
+    (_check_resident_system_python). A venv that is there and does not work
+    is a WARN with what is wrong (_broken_environment). No row when there
+    is no account, or when the folder the venv is in cannot be entered.
 
     A package the installed release holds for that venv in its own folder
     (`.packages.resident`, from the release's pinned list) counts as held
@@ -2883,6 +3233,17 @@ def check_resident_packages(ea_dir: Path | None = None) -> None:
     venv, req = lanes / ".venv", REPO / "requirements.txt"
     gone = claude_cli.resident_venv_missing(venv, req)
     if gone is None:
+        try:
+            os.lstat(venv)
+        except FileNotFoundError:
+            _check_resident_system_python(lanes.parent, req)
+        except OSError:
+            pass
+        else:
+            if why := _broken_environment(venv):
+                warn("ea-bot: packages", f"its Python environment {venv} does not work, so its processes run the "
+                     f"system python3, which can lack packages: {why}",
+                     'docs/SETUP.md, "Python packages in three places": step 2 builds it again')
         return
     held = rpk.supplied(REPO, venv)
     rec = rpk.record(REPO)
@@ -2895,9 +3256,7 @@ def check_resident_packages(ea_dir: Path | None = None) -> None:
         def version(name):
             return held.get(rpk.normalize(name)) or env.version(name)
         if env is not None:
-            lacks = [(f"{n}>={floor}" if floor else n) + (f" (installed {have})" if have else "")
-                     for n, floor, have in install_plan.unmet(install_plan.requirement_lines(req.read_text()),
-                                                              version)]
+            lacks = _lacking(install_plan.requirement_lines(req.read_text()), version)
     except Exception:
         pass
     notes = []
@@ -3102,12 +3461,18 @@ def check_cron_python(text: str, system: str | None = None, version_of=_python_v
     """macOS: cron starts each job with PATH=/usr/bin:/bin, where python3 is
     Apple's 3.9, below the floor, so every python3 line and run-agent.sh's
     Python failed under cron on the test Mac until setup.sh named a python3
-    in its block. Linux's /usr/bin/python3 is the one the install uses."""
+    in its block. The assistant's scheduled runs get the same PATH and
+    cannot enter the owner's home, so the block also names, first or second,
+    the folder of the Python setup filled; a block without it is a WARN. The
+    service file names that folder, and one from before it did is no answer,
+    so then the Python itself is asked, as the root step does.
+    Linux's /usr/bin/python3 is the one the install uses."""
     import platform
     if (system or platform.system()) != "Darwin":
         return
     name = "crontab: python3 for the jobs"
-    py = shutil.which("python3", path=_cron_block_path(text))
+    path = _cron_block_path(text)
+    py = shutil.which("python3", path=path)
     ver = version_of(py) if py else None
     if ver is None or not (3, 10) <= ver <= (3, 14):
         shown = f"{py} ({ver[0]}.{ver[1]})" if py and ver else (py or "no python3")
@@ -3115,6 +3480,13 @@ def check_cron_python(text: str, system: str | None = None, version_of=_python_v
                    "no scheduled job works",
              "./scripts/install/setup.sh --install-cron (its block names the python3 install.sh "
              "recorded), or sudo bash deploy/apply-host.sh")
+        return
+    import resident_python
+    lead = CRON_BLOCK_BEGIN in text and (resident_python.installed_dir() or resident_python.bin_dir())
+    if lead and lead not in path.split(":")[:2]:
+        warn(name, f"{py} ({ver[0]}.{ver[1]}) runs your jobs, but the assistant's scheduled runs can take "
+                   f"another python3 than the one in {lead}, which holds the packages",
+             "sudo bash deploy/apply-host.sh (it writes the block again with that folder)")
         return
     ok(name, f"{py} ({ver[0]}.{ver[1]})")
 
@@ -3245,22 +3617,23 @@ def main() -> int:
                          "(docs/install-testing.md lists the names)")
     a = ap.parse_args()
     ea_dir = Path(a.ea_dir)
-    profile = configure(ea_dir, a.profile, a.ci)
-    ok("profile", profile)
-    check_profile_name(ea_dir, a.profile, a.ci)
-    if not DRAFTING:
-        ok("drafting", 'off ("drafting": false): no reply drafts are written')
-    if not NEEDS_CHAT:
-        check_reports(ea_dir)
-    if NEEDS_CHAT:
-        check_frontend(a.ci)
+    readable = a.ci or not login_before_root_step(ea_dir)
+    if readable:
+        profile = configure(ea_dir, a.profile, a.ci)
+        ok("profile", profile)
+        check_profile_name(ea_dir, a.profile, a.ci)
+        if not DRAFTING:
+            ok("drafting", 'off ("drafting": false): no reply drafts are written')
+        if not NEEDS_CHAT:
+            check_reports(ea_dir)
+        if NEEDS_CHAT:
+            check_frontend(a.ci)
     check_repo()
     check_templates()
-    if not a.ci:
+    if readable and not a.ci:
         check_users_and_dirs(ea_dir)
         check_config(ea_dir)
-        if NEEDS_CHAT:
-            check_pause(ea_dir)
+        check_pause(ea_dir)
         check_install_overlay(ea_dir)
         if NEEDS_CHAT:
             check_private(ea_dir)
@@ -3286,6 +3659,7 @@ def main() -> int:
         check_pdf_reader()
         check_chat_reads()
         check_model_routing()
+        check_codex_confined()
         if not NEEDS_CHAT:
             check_push()
         check_cron()

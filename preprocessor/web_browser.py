@@ -18,7 +18,7 @@ import os
 import pwd
 import stat
 import sys
-import urllib.parse
+import time
 import uuid
 from pathlib import Path
 
@@ -37,8 +37,8 @@ import browser_gate as G
 
 MAX_ACTIONS = 80
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
-MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 CONFIRM_TIMEOUT_MS = 15000
+BROWSER_S = 110    # one run's browser, inside the mediator's EXEC_TIMEOUT_S
 
 # Fixed inspection code only: page content cannot supply executable code.
 INSPECT = r"""() => {
@@ -122,70 +122,22 @@ def upload_file(path: str) -> dict:
     raise ValueError("upload path is outside the EA's allowed file roots")
 
 
-# Ad and analytics hosts a page's scripts send beacons to, matched by
-# suffix. The browser drops each such request before it leaves the
-# machine: no form or page text needs one, and each beacon is data the
-# page sends from the EA's browser. A dropped request is neither logged as
-# a fetch nor reported as blocked, so the outbound review never flags one.
-TRACKER_HOSTS = ("doubleclick.net", "googlesyndication.com", "googletagmanager.com",
-                 "google-analytics.com", "analytics.google.com", "googleadservices.com",
-                 "adservice.google.com", "fundingchoicesmessages.google.com")
-
-
-def is_tracker(url: str) -> bool:
-    try:
-        host = (urllib.parse.urlsplit(url or "").hostname or "").lower()
-    except ValueError:
-        return False
-    return any(host == s or host.endswith("." + s) for s in TRACKER_HOSTS)
+is_tracker = F.is_tracker
 
 
 def route_handler(blocked: list, policy=None):
     """Validate AND pin every HTTP request, including redirects and POSTs.
 
-    Chromium receives each response through route.fulfill. It never gets a
-    second, unvalidated DNS lookup. Requests has no environment proxy or
-    netrc credentials. Redirects are fulfilled one hop at a time, causing
-    the browser's next hop to pass through this check too. A request to an
-    ad or analytics host (TRACKER_HOSTS) is dropped before any of it.
+    fetch_url.browser_broker makes each request in this process, the one
+    after a redirect too, so Chromium never looks a name up or connects by
+    itself. Once answers are entered, every hop must stay on the approved
+    origins. A request to an ad or analytics host is dropped.
     """
-    def handle(route, request):
-        if is_tracker(request.url):
-            route.abort()
-            return
-        try:
-            if policy and policy.get("entered_data"):
-                if G.origin(request.url) not in policy["origins"]:
-                    raise ValueError("data-bearing browser request leaves the approved HTTPS origins")
-            info = F.validate_url(request.url)
-            headers = {k: v for k, v in request.all_headers().items()
-                       if k.lower() not in {"host", "content-length", "connection", "accept-encoding"}}
-            with F.requests.Session() as session:
-                session.trust_env = False
-                with F.pinned_dns(info["host"], info["addrinfo"]):
-                    with session.request(request.method, request.url, headers=headers,
-                                         data=request.post_data_buffer, allow_redirects=False,
-                                         timeout=15, stream=True) as response:
-                        chunks, size = [], 0
-                        for chunk in response.iter_content(65536):
-                            size += len(chunk)
-                            if size > MAX_RESPONSE_BYTES:
-                                raise ValueError("browser response exceeds 8 MiB")
-                            chunks.append(chunk)
-                        out_headers = {k: v for k, v in response.headers.items()
-                                       if k.lower() not in {"content-encoding", "content-length", "transfer-encoding", "connection"}}
-                        # Preserve separate Set-Cookie lines (not comma-joined).
-                        cookies = response.raw.headers.getlist("Set-Cookie")
-                        if cookies:
-                            out_headers["Set-Cookie"] = "\n".join(cookies)
-                        route.fulfill(status=response.status_code, headers=out_headers, body=b"".join(chunks))
-                        F._log_event("fetch", url=request.url, ip=info["ips"][0],
-                                     method="web-browser", http_method=request.method, status=response.status_code)
-        except Exception as e:
-            blocked.append({"url": request.url, "error": str(e)[:400]})
-            F._log_event("blocked", url=request.url, method="web-browser", reason=str(e))
-            route.abort()
-    return handle
+    def check(url):
+        if policy and policy.get("entered_data") and G.origin(url) not in policy["origins"]:
+            raise ValueError("data-bearing browser request leaves the approved HTTPS origins")
+    return F.browser_broker("web-browser", check=check, on_fail=lambda url, error, _page: blocked.append(
+        {"url": url, "error": str(error)[:400]}))
 
 
 def settle(page):
@@ -283,29 +235,13 @@ def check_targets(page, actions: list[dict], submit_selector: str = "") -> None:
 
 @contextlib.contextmanager
 def open_page(url: str, blocked: list, policy: dict):
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as p:
-        # Chromium itself has no working proxy. Only the Python route
-        # broker performs HTTP, with pinned DNS and the origin policy.
-        # QUIC and direct WebRTC UDP must not bypass HTTP interception.
-        browser = p.chromium.launch(
-            headless=True, proxy={"server": "http://127.0.0.1:9"},
-            args=["--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-                  "--proxy-bypass-list=<-loopback>"])
-        try:
-            context = browser.new_context(service_workers="block", accept_downloads=False,
-                                          user_agent=F.USER_AGENT)
-            context.route("**/*", route_handler(blocked, policy))
-            # HTTP routing does not intercept WebSockets. Refuse them.
-            context.route_web_socket("**/*", lambda ws: ws.close())
-            page = context.new_page()
-            page.set_default_timeout(15000)
-            page.goto(url, wait_until="domcontentloaded", timeout=30000)
-            settle(page)
-            page.evaluate(INSPECT)
-            yield page
-        finally:
-            browser.close()
+    with F.brokered_browser(route_handler(blocked, policy), BROWSER_S) as context:
+        page = context.new_page()
+        page.set_default_timeout(15000)
+        F.open_url(page, url, 30000)
+        settle(page)
+        page.evaluate(INSPECT)
+        yield page
 
 
 def staged_check(url: str, actions: list[dict], submit_selector: str) -> str:
@@ -391,6 +327,7 @@ def run(args) -> dict:
     policy = {"entered_data": False, "origins": item["origins"] if args.verb != "read" else []}
     blocked = []
     result = {"ok": False, "submitted": False, "submit_clicked": False}
+    started = time.monotonic()
     with contextlib.ExitStack() as stack:
         try:
             page = stack.enter_context(open_page(args.url, blocked, policy))
@@ -423,6 +360,12 @@ def run(args) -> dict:
             result["ok"] = args.verb != "submit" or result["submitted"] is True
         except Exception as e:
             result["error"] = str(e)[:1000]
+            if time.monotonic() - started > BROWSER_S:
+                result["error"] = f"The browser stopped at its limit of {BROWSER_S} seconds. {result['error']}"
+            if args.verb != "read" and "page" not in locals():
+                result["started"] = False    # no form opened, so the card says that nothing was submitted
+                if "Executable doesn't exist" in str(e):    # Playwright's words for a browser it does not have
+                    result["error"] = G.NOT_INSTALLED
             if "page" in locals():
                 try:
                     result.update(snapshot(page, args.max_chars))

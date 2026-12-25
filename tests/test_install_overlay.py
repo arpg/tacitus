@@ -250,6 +250,54 @@ def test_install_reads_its_source_without_following_a_link(ea, tmp_path):
     assert not (tree / "CLAUDE.local.md").exists()
 
 
+def test_install_reads_its_source_again_when_the_first_read_gives_nothing(ea, tmp_path, monkeypatch):
+    """The first process of a new account can take longer than the read's
+    limit; the same read again is what the owner would do by hand."""
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    tree.chmod(0o755)
+    answers = [None, "# Install facts\n"]
+    calls = []
+    monkeypatch.setattr(io_.resident_io, "read_text", lambda p, *a, **k: calls.append(p) or answers.pop(0))
+    io_.install([str(tree)])
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert (tree / "CLAUDE.local.md").read_text() == "# Install facts\n"
+
+
+def test_install_stops_after_two_empty_reads_and_says_to_run_it_again(ea, tmp_path, monkeypatch):
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    tree.chmod(0o755)
+    calls = []
+    monkeypatch.setattr(io_.resident_io, "read_text", lambda p, *a, **k: calls.append(p))
+    with pytest.raises(SystemExit, match="cannot read") as stop:
+        io_.install([str(tree)])
+    assert len(calls) == 2
+    said = str(stop.value)
+    assert "`resident_io: could not read`" in said and "run this same step again" in said
+    assert "missing: run `render`" in said
+    assert not (tree / "CLAUDE.local.md").exists()
+
+
+def test_a_missing_source_is_told_apart_from_a_failed_read(ea, tmp_path, monkeypatch, capsys):
+    """The message names the start of the line a failed read prints. A
+    missing file prints none, also where the sudo policy refuses the child
+    and resident_io says so in a line of its own."""
+    rio = io_.resident_io
+    monkeypatch.setattr(rio, "_owner_check", lambda: True)
+    monkeypatch.setattr(rio, "_availability", lambda: False)
+    monkeypatch.setattr(rio, "_WARNED", set())
+    missing, link = tmp_path / "missing.md", tmp_path / "link.md"
+    link.symlink_to(tmp_path / "planted.md")
+    for src, failed in ((missing, False), (link, True)):
+        with pytest.raises(SystemExit) as stop:
+            io_.install([], source=str(src))
+        start = str(stop.value).split("starts `")[1].split("`")[0]
+        err = capsys.readouterr().err
+        assert any(ln.startswith(start) for ln in err.splitlines()) is failed, err
+        assert failed or "resident_io: sudo" in err
+
+
 def test_a_gmail_install_is_told_where_its_mail_tools_are(ea):
     (ea / "config" / "ea-config.json").write_text(json.dumps({
         "profile": "assistant", "chat": {"frontend": "web"},

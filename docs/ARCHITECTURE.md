@@ -452,8 +452,10 @@ process reads its own file, as before.
 The owner's copy starts as the resident's: every scheduled run, as it
 starts and before it looks at either pause (`run-agent.sh`:
 `policy_switches.py adopt`), writes each switch the copy does not name
-from the resident's file, the value every process used until then. A read
-never writes, because the mail mediator and the tools it runs are owner
+from the resident's file, the value every process used until then. While
+that file is there and cannot be used, no switch is copied, so a default is
+never taken for your setting; the next run that can read it copies them. A
+read never writes, because the mail mediator and the tools it runs are owner
 processes that read `policy.json` where they cannot write it. With no
 owner's copy yet, a switch reads as the resident's file says it; once the
 copy exists, a switch it does not name (one a newer release adds) reads as
@@ -644,7 +646,10 @@ message's own words or its Cc line). The keep list in the
 owner-private config is a floor no stored rule raises. Applicant mail is `local` until the user writes back, then
 `summary`, the owner's ceiling, so the ledger, the scheduling sweep and the
 thread brief track it. The files of kept mail, and of applicant mail at every
-level, reach no lane. The mail gate, the mediator's reads, the tagger, the
+level, reach no lane: the mediator decides each file read from the message
+and its thread in the mailbox (`mail_privacy.file_decision`), and an error
+refuses it. A chat turn the owner types reads kept mail and its files in
+full unless `chat_reads` is `off` (docs/remote-llm.md, "Chat reads"). The mail gate, the mediator's reads, the tagger, the
 plugin mail triggers and the hosted admissions digest apply the level; the
 release log counts reads by level and by the turn's model. One part is live rather than shadow:
 drafting (`draft_ab.py`). For a new Outlook draft written by the
@@ -1407,11 +1412,11 @@ the briefing, the reconcile, any turn with no typed message of his) gets
 the fixed line for an item kept on the machine and each higher level as
 `keep_gate` gives it today; his own words go at every level. A chat turn
 the owner started reads every part at full, the keep list's mail too,
-when the owner-private `chat_reads` setting is `full`: that is the
-choice of this install's owner, for whom a chat turn he starts may read
-any of his mail.
-`chat_reads` `off`, the default, keeps the stricter rule for an owner who
-wants it: such a turn reads kept mail as the mail gate gives a chat read
+when the owner-private `chat_reads` setting is `full`:
+`remote_llm.py init` writes that where no config file is yet, and never
+adds it to a file that is there.
+`chat_reads` `off`, which a missing key and a file that does not read
+count as, keeps the stricter rule: such a turn reads kept mail as the mail gate gives a chat read
 today (the local model's record at `local`). "A chat turn the owner
 started" is proven, never claimed: `owner_turn(msg_id)` makes the proof
 only in the owner's process and only while the bot keeps his typed
@@ -2443,7 +2448,7 @@ Two entry points, one shared execution model.
                v               v                    v                  |
         briefing-latest.json   |   chat_sessions=resident & pane up?   |
                |               |          (resident_bridge.py)         |
-               +-------+-------+           yes |      | no (fallback)  |
+               +-------+-------+           yes |      | no (default)   |
                        |                       |      |                |
                        v                       v      v                |
               PROMPT assembly         tmux inject    per-thread        |
@@ -2731,20 +2736,19 @@ loads them.
 
 ## 3. Chat Bot Message Flow (`ea-chat-bot.py`)
 
-> **Re-architected 2026-06-10.** The former pre-brain pipeline
-> (regex complexity classifier → Haiku decomposer → parallel step
-> executor → regex fast-path handlers) is GONE (~950 lines deleted).
-> It split single intents into blind parallel steps ("update the
-> draft" → two new drafts) and intercepted nuanced requests with
-> pattern matching. The model now plans its own work inside a
-> persistent conversation. One narrow step runs before it on the web
-> chat, quick answers (below, after the bot's own commands): a whole
-> message that is one of a few fixed phrases, in a conversation that
-> gives it one target, with no words read for the target.
+The model plans its own work inside a persistent conversation: no
+classifier or decomposer splits a message into steps before it. One
+narrow step runs first on the web chat, quick answers (below, after the
+bot's own commands): a whole message that is one of a few fixed phrases,
+in a conversation that gives it one target, with no words read for the
+target.
 
-Two dispatch lanes, in priority order:
+Two dispatch lanes. `chat_sessions` in `ea-config.json` picks one: by
+default (`per-topic`) every turn takes the per-thread lane (3b), and
+`resident` sends the main channel and the DM to the resident pane first
+(3a), with the per-thread lane behind it.
 
-### 3a. Resident orchestrator (primary) — `resident_bridge.py`
+### 3a. Resident orchestrator (`chat_sessions: resident`): `resident_bridge.py`
 
 A long-lived INTERACTIVE Claude Code session runs as ea-bot in tmux
 session `ea-resident` (attach: `~/attach-ea.sh`). It is the
@@ -2763,7 +2767,8 @@ subscription, watchable and typeable by the owner.
        |
   _detect_skill(msg) --> skill .md instructions by keyword match
        |
-  resident_mode enabled AND thread NOT sticky to per-thread lane?
+  chat_sessions: resident AND resident_mode enabled
+       AND thread NOT sticky to per-thread lane?
        |
   _try_resident_dispatch():
        ensure_healthy()            pane up + TUI at input prompt
@@ -2819,16 +2824,19 @@ Lifecycle: `scripts/ea-resident-pane.sh ensure|status|stop|rotate`;
 a crashed pane resumes the SAME session id. Sentinel check:
 `resident_pane`.
 
-### 3b. Per-thread sessions (fallback) — `session_registry.py`
+### 3b. Per-thread sessions (the default lane): `session_registry.py`
 
-Used when the pane is down, or for threads already sticky to this
-lane. Each Slack thread maps to a persistent headless Claude session:
+Every turn takes this lane by default. With `chat_sessions: resident` it
+takes the turns the pane does not: the pane is down, the thread is
+already sticky to this lane, or the channel is a room or the scheduling
+channel. Each chat thread maps to a persistent headless Claude session:
 first message runs `claude -p --session-id <uuid>` with the FULL
 assembled prompt (below); replies run `--resume <uuid>` with a slim
 continuation. Resume failure → invalidate + fresh session with the
 full prompt (thread history is fetched every reply exactly for this
-fallback). A timeout (600 s; 1200 s for a turn in a project or
-session room) is not a resume failure: the session keeps the turn so
+fallback). A turn stopped by its clock (600 s with nothing on the
+stream, or the ceiling of 3600 s for the whole turn, in a room too) is
+not a resume failure: the session keeps the turn so
 far and stays bound (a room thread stays on its room's session), so
 the next message, `continue`, resumes it. The prompt goes to claude on
 stdin, since one argument is capped at 128 KiB.
@@ -3158,34 +3166,6 @@ What Claude actually sees. Two different compositions depending on path.
    |
    +-- 5. Allowed tools  [FULL SET, unconditional]
           All MCP tools + all Bash wrappers + Read/Write/Edit + Web
-```
-
-### 4c. Multi-Step Per-Step Prompt (`_build_step_prompt`)
-
-> **Historical.** The decomposer pipeline described in §3 was removed on
-> 2026-06-10 and `_build_step_prompt` went with it. Kept here because the
-> per-step composition explains how the surviving building blocks
-> (`prompt_logic.py`, briefing extract, scheduling context) were layered.
-
-When the chat bot decomposes a message into multiple steps, each step
-gets a focused prompt:
-
-```
-  STEP PROMPT
-   |
-   +-- CLAUDE.md (conditionally stripped, same as 4a)
-   +-- User profile
-   +-- Briefing extract (filtered to step's entities, with inbox pre-search)
-   +-- Step-specific skill instructions
-   +-- Scheduling context (if step involves scheduling)
-   +-- Step's prompt_fragment (from decomposition)
-   +-- Context keys from prior steps (state injection)
-   +-- Thread history
-   +-- Tools block
-   +-- SPEED RULES (1-3 tool calls target, bail on impossible tasks)
-   +-- Output: write step-output-{step_id}.json for downstream steps
-
-  STEP TIMEOUT: 420s (uniform, all steps)
 ```
 
 ---
@@ -3800,7 +3780,8 @@ rationale: docs/security-model.md, "Owner services off the ea-bot tree".
   |  - Everything   |          |  - Source (read)  |
   |  - Slack API    |          |  - State (read/   |
   |  - Issue tokens |          |    write)         |
-  |  - Click-gate   |          |  - Config (read)  |
+  |  - Click-gate   |          |  - Config (read/  |
+  |                 |          |    write)         |
   |                 |          |  - Auth: NONE     |
   |                 |          |  - NOT owner home |
   +-----------------+          +-----------------+
@@ -4299,6 +4280,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/briefing_sections.py` | The briefing's sections in one map: each section's words on the post, a room post and the pre-send review, and the orders each keeps (the review's rank, the post's thread order, the room order, the sections of the list each run keeps beside it for the hosted pass) |
 | `preprocessor/web_requests.py` | The EA's view of each request in Action requests, read-only: the project and deadline from the ledger rows and the mail conversation its buttons name (project_store's `project_ledger` and `project_messages`), and an event card's start from its staged payload |
 | `preprocessor/web_rooms.py` | The project rooms as the web app shows them (docs/webchat.md, Home beside the conversation), read-only: each room's project (`briefing_rooms.rooms`, the owner-checked rooms, and the store's names), which `/api/channels` puts on the room's row; and the room a new topic's words name at the pack's own threshold (`project_store.match_projects`, 3), which the post's answer carries as `suggest` |
+| `botcore/botcore/chat/picture_size.py` | A picture's width and height as a browser shows it, from the first bytes the caller holds (PNG, JPEG with its Exif turn, GIF, WebP), and None on any doubt; the web chat puts them in the file's record (docs/webchat.md, Message JSON) so a picture that loads late moves nothing |
 | `botcore/botcore/chat/web_push_policy.py` | Which bot posts in the web chat push (docs/webchat.md, Notifications): a notifier's thread in the DM (a direct message, the relay's notice) and an answer to the owner there, never the bot's own lines in Action requests (a card pushes itself; an auto-close note with Not done does not), the opening of a morning briefing or an afternoon update, the bot's answer in a conversation the owner wrote in; never a digest, a nudge, a progress line or a notice the owner never wrote in; the `notify_push` switches; the text fingerprint that lets one text push once; no answer push within two minutes of a card the conversation asked for in the DM; the alerts whose text a conversation carries, which the owner's reply there clears |
 | `preprocessor/briefing_review.py` | The pre-send review of the remote briefings and the weekly audit (docs/llm-lanes.md, "The pre-send review"): the packet built in code with keep levels held, code's own checks, one tool-less hosted call by ref, the verdicts applied to the post, the rooms and the staged replies, the run record and the state the status light reads |
 | `preprocessor/status_light.py` | The web chat's status light (docs/webchat.md, Status light): the conditions now from the state the system keeps (the sentinel's results, the breakers, the boundary audit, the plugins, the notices, the plan reading, the local model, the relay, the updater, Drive, the briefing's pre-send review, the scheduled jobs that keep failing, the calendars that cannot be read, working hours that are not set, the PDF reads' level below the sandbox), the worst level, the memory of since and cleared in the store, one push for what turns red, and each condition's bounded, masked log lines |
@@ -4366,11 +4348,13 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/gate_passkey_page.py` | Settings, Passkey for Send: keeps a new passkey as a request for the root step; the drafts a tap on Send stands for |
 | `preprocessor/graph_gate_client.py` | The owner's side: `graph_client` sends its requests to the gate and holds no token |
 | `preprocessor/plugin_run.py` | `plugin_run.py <script.py> <args>`: a plugin's own script from a Codex turn, run by the mediator as the resident outside the sandbox when the plugin tool grants allow that command line and no deny rule matches (`plugin_registry.script_call_error`); everywhere else the script runs in place |
-| `preprocessor/native_accounts.py` | The macOS native-accounts backend's Python side (docs/macos-native-accounts.md): the JSON protocol to the `tacitus-native` helper over an owner-private queue served by the owner's launch agent; `NativeMailClient` and `NativeCalendarClient` in graph_client's shapes against Mail.app and EventKit; gated helper verbs need a one-call approval minted after graph_client's token check; the owner-private scope of accounts, mailboxes and calendars; `backends()`; the doctor rows; `FakeNativeHelper` for tests. Not yet wired into graph_actions |
+| `preprocessor/native_accounts.py` | The macOS native-accounts backend's Python side (docs/macos-native-accounts.md): the JSON protocol to Tacitus.app, the helper, over an owner-private queue served by the owner's launch agent; `NativeMailClient` and `NativeCalendarClient` in graph_client's shapes against Mail.app and EventKit; gated helper verbs need a one-call approval minted after graph_client's token check; the owner-private scope of accounts, mailboxes and calendars; `backends()`; the doctor rows; `FakeNativeHelper` for tests (`read_only=True` answers as the app does). Not yet wired into graph_actions |
 | `preprocessor/graph_scopes.py` | The Graph permissions a verb uses (`NEEDED`), the ones a planned feature will use (`PLANNED`), and the token cache's granted permission names (each entry's `target` and `client_id`; no token is decoded); the doctor's `auth: graph sign-in permissions` row, a WARN with counts by kind when the saved sign-in carries permissions outside those lists, owner process only |
 | `preprocessor/published_apps.py` | The OAuth clients the project registers once (docs/published-oauth-apps.md): the multitenant Entra app's and the Google desktop client's ids (empty until registered), the Graph scopes per profile, the admin-consent link, and `GMAIL_LABELS_AT_NEW_SIGN_IN` (off until Google approves gmail.modify for the published client; then a new Gmail install's setup asks to allow label changes through it too); graph_client and the Google clients use them only when the user configured no client of their own |
 | `preprocessor/availability.py` | Other people's free/busy for the solver (`scheduling_engine._schedule_detail`): `availability.provider` graph (getSchedule), owa (the outlook-web-auth token) or none (no colleague read; options are offered and the invitees pick); a Mac's own and shared calendars answer first through EventKit |
-| `deploy/macos/tacitus-native/` | The macOS helper: `main.swift` (EventKit, Contacts, the permission checks, `call` and `serve`), `mail.js` (JXA for Mail), the Info.plist linked into the binary, `build.sh`, the owner's launch agent |
+| `deploy/macos/tacitus-native/` | The macOS helper. `app/` is every source of Tacitus.app: `main.swift` (the reads of EventKit and Contacts, the permission checks, `call` and `serve`; a verb that changes something is refused), `Sandbox.swift` (the profile it puts on itself and the proof that it holds), `Queue.swift` (what it takes from the queue, `running.json`, the stop after an update), `mail.js` (JXA for Mail, built into the program), the bundle's files and `build-app.sh`. Beside it: the owner's launch agent, the example scope file and `helper.json`, the record of the one build a release brings |
+| `scripts/native_app.py` | Tacitus.app on a Mac, as the owner: `install`, `ensure` (the hourly updater, `scripts/update.py`), `status`, `remove`. It fetches the build that `helper.json` of the installed release names, checks size, sha256 and code hashes, exchanges it with the old app in one step and puts the old one back when the new one does not start (docs/macos-native-accounts.md, "The app on a Mac") |
+| `.github/workflows/mac-helper.yml`, `scripts/dev/mac_helper_record.py` | The build of Tacitus.app on GitHub, once for each change of its source: built, tried, attested, kept in the prerelease `mac-helper-<source>`. The script makes and fetches the record, and CI's `mac-helper-record` job checks a committed one (docs/macos-native-accounts.md, "The build on GitHub") |
 | `preprocessor/model_arms.py` | The model A/B: one arm per chat topic (`claude`, or `remote` = the same Claude Code harness on the on-prem model through the tool gateway), drawn by share inside a window and sticky; turns, draft sends and cancels (edit ratio) and calendar buttons scored per lane and arm; `which model` / `use claude` pins; a remote scheduling turn passes the Claude backstop before any button; the arm runs bare (`REMOTE_ARM_ARGS`: three tools, no CLAUDE.md or memory discovery) and Claude's redo runs on the lane prompt |
 | `ea-chat-bot.py` (model arms) | A then B on the scheduling channel: every new topic draws the on-prem arm (`model_arms.arm_for`, share 1.0), the turn runs on the gateway with the compact prompt, and Claude reviews every scheduling turn it takes (`_backstop_remote_turn`: the drafts it made or revised, each read back by id with its thread and the rows it names, the events it staged and the owner's standing word on them, or the reply alone when it wrote nothing) before anything is posted; a withheld or failed turn is withdrawn (its drafts deleted, Outlook and Gmail alike, the drafts it revised put back with their cards, `_restore_remote_revisions`) and rerun on Claude under the same run id (`_rerun_on_claude`); the arm's clock is `REMOTE_ARM_TIMEOUT_S` |
 | `preprocessor/model_routing.py` | The routing table: `local`, `hosted` or `auto` per task, read in owner processes from `<private_dir>/routing.json` (`ea_config.get_routing`); each lane's decision point asks it (`remote_llm.mode`, `remote_llm.local_for`, `model_tiers.resolve`); the stakes floor (`review` hosted only) and the keep floor (`mail`, `tagging`, `digests` never hosted while the keep list keeps anything, the admissions rule included); the web chat's Settings screen (`WebSettings`), the doctor's `model routing` row and the `routing` chat command |
@@ -4383,6 +4367,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/antigravity_turn.py` | The optional Antigravity chat and scheduling provider runs the official `agy` CLI as the resident, with the fresh chat prompt on stdin and its reply and tool results in the event stream. Each turn starts in a fresh scratch directory, and only on a network probe that passed (`net_probe`: one command in the sandbox reaches nothing, the same command outside it reaches the internet; the result in `sandbox_proof.py`), else the Claude run takes the turn. The terminal sandbox grants the usual chat write paths and the bot's tools reach mail and calendar through the existing approval pipeline. A project-room reply check starts a fresh Antigravity conversation. The CLI's child goes to the bot's live-run registry, so Cancel stops it; a stop or a timeout is SIGTERM, which `sudo` passes to `agy` (`run_cli`). A run that never reached `agy` (exit 126 or 127, or a `sudo` refusal, with no event) hands the turn to Claude. If a failed turn may already have run tools, the bot surfaces the existing cards before the user retries. |
 | `preprocessor/id_handles.py` | Short handles (`m3`, `c2`, `e4`) for the 150-character Outlook ids within one run: added beside every id a mediated read prints, resolved back in the next call's argv by the ea-bot shims of graph_actions, scheduling_engine and google_calendar_client, only in a process whose effective user is the resident (an owner process resolves nothing); a model never retypes a long id |
 | `preprocessor/remote_sched_prompt.py` | The scheduling lane's compact prompt for the on-prem arm (`prompts/CLAUDE-scheduling-remote.md` + profile identity + scheduling rules + request, a fifth of the lane prompt), and its rebuild from a recorded lane prompt for the replay |
+| `preprocessor/local_http.py` | `LocalHTTPServer`, the server class of the pages this machine serves for its owner (the project board, the setup page, the tool gateway, the review pages): it binds without a lookup of its own address's name; the web chat and the relay do the same in their own classes |
 | `preprocessor/tool_gateway.py` | owner user service on loopback: tool calling for the on-prem model (the endpoint serves it with native tool calling off); renders a harness's tool list into the model's own tool prompt and parses the `<tool_call>` blocks back, under the Anthropic Messages API (Claude Code through `ANTHROPIC_BASE_URL`) or the OpenAI chat API (opencode); bearer token, the endpoint key never leaves the owner; the resident reaches it through the `gateway` entry of the network policy |
 | `preprocessor/mcp_server.py` | The read-and-stage MCP server over stdio, off by default (docs/mcp.md): runs as the owner from his own tool, reads its switch from `<private_dir>/mcp.json`, logs one line per call to the owner log directory, checks each call's arguments, runs each call as one resident child and wraps the answer as untrusted data with no raw body field, bounded; no mail client, no token, no network listener. `scripts/tacitus-mcp.py` starts it (`serve`, `enable`, `disable`, `status`) |
 | `preprocessor/mcp_tools.py` | The resident side of one MCP call: `CALLS` lists each tool's (script, verb) pairs, all SAFE or the resident's own ledger and project store; `run_tool` refuses any other pair, every GATED verb and token options; a reply is a draft (`mail_actions.py`), an event a staged `pending-event.<token>.json`; refuses to run in an owner process |
@@ -4392,6 +4377,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/overleaf_tools.py` | The EA's Overleaf clones (under `~/.ea/docs`, `~/.ea/research`, `~/.ea/letters`, `~/.ea/state`, `~/proposals`, `~/letters-of-recommendation`): `list`, `clone`, `status`, `diff` (`--overleaf` for what Overleaf has), `commit`, `pull`, `preview`, `push` (gated: it runs only from the bot after the owner clicks the card, publish_gate.py, and pushes exactly the commit the card showed); runs as ea-bot with the token on the EA's own Overleaf account (`~/.config/overleaf/token`), commits as the EA's own GitHub account; pull merges Overleaf's newer commits and stops on a conflict unless `--prefer local|overleaf`; nothing forces; commit, preview and push refuse an em-dash (or a LaTeX `---`) on an added line; git runs with system and global config off, hooks off and the credential helper on the command line, refuses a clone whose `.git/config` holds a key outside `SAFE_KEYS`, and fetches and pushes to the URL built from the project id |
 | `preprocessor/scheduled_sends.py` | Deferred-send queue; HMAC approval credential keyed by the owner-only `~/.ea/auth/scheduled-send-hmac.key`, re-verified by the */5 cron before any send |
 | `preprocessor/fetch_url.py` | Web page content extraction and the page's images; `--save-image` keeps one raster image in a deck's folder or `~/.ea/state`; from a Codex turn's sandbox the fetch runs through the mediator as the resident |
+| `preprocessor/url_host.py` | The one reader of a URL's host, for the code that checks a host and then connects (`fetch_url.py`, `web_browser.py`, `remote_digests.py`, `list_digest.py`, `browser_gate.py`) and for `outbound_review.py` |
 | `preprocessor/email_to_pdf.py` | Email body to PDF conversion |
 | `preprocessor/net_probe.py` | One line saying whether this process reaches the internet (a TCP connection to a public address, a name lookup, a proxy setting); the Antigravity network probe runs it in the `agy` sandbox and outside it |
 | `preprocessor/sandbox_proof.py` | The owner-private record of the last Antigravity network probe (`antigravity-net.json`): a pass holds for a day and one `agy` binary, a failure for ten minutes; `model_routing.hosted_ready` reads it |

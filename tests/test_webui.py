@@ -375,8 +375,8 @@ def test_nothing_comes_from_elsewhere():
         assert not re.search(r"https?://", text), name
     css = read("app.css")
     assert "@import" not in css and "url(" not in css
-    # The app's only URLs are the patterns that recognise links in text.
-    assert not re.search(r"""["'`]https?://""", read("app.js"))
+    # The app's only URLs are the patterns that recognise links in text; SVG's name is no address (pictureRoom).
+    assert not re.search(r"""["'`]https?://""", read("app.js").replace('xmlns="http://www.w3.org/2000/svg"', ""))
 
 
 # The page's own policy, for a host that sends no headers (the website's copy

@@ -146,12 +146,27 @@ def test_switch_off_hands_the_run_to_the_claude_lane(priv):
 
 def test_switch_on_runs_the_remote_lane_and_never_the_claude_one(priv, monkeypatch):
     import ea_config
-    monkeypatch.setattr(ea_config, "is_ea_enabled", lambda *a: True)
+    monkeypatch.setattr(ea_config, "scheduled_pause", lambda: ("running", ""))
     monkeypatch.setattr(rd._owner_trust, "is_owner_process", lambda: True)
     ran = []
     monkeypatch.setattr(rd, "run_list_digest", lambda **kw: ran.append(kw) or 0)
     rc = rd.main(["list-digest"], execv=lambda *a: pytest.fail("the Claude lane ran"))
     assert rc == 0 and ran and ran[0]["dry_run"] is False and ran[0]["cfg"]["digests"] == "remote"
+
+
+@pytest.mark.parametrize("state, code", [("paused", 0), ("owner-paused", 0), ("unreadable", 1)])
+def test_a_pause_stops_the_remote_lane(priv, monkeypatch, capsys, state, code):
+    """A pause that was set skips the run, one that cannot be read refuses
+    it with one line; a dry run by hand still reads."""
+    import ea_config
+    _write_cfg(priv, digests="remote")
+    monkeypatch.setattr(ea_config, "scheduled_pause", lambda: (state, "the line."))
+    monkeypatch.setattr(rd._owner_trust, "is_owner_process", lambda: True)
+    ran = []
+    monkeypatch.setattr(rd, "run_list_digest", lambda **kw: ran.append(kw) or 0)
+    assert rd.main(["list-digest"], execv=lambda *a: pytest.fail("the Claude lane ran")) == code
+    assert not ran and capsys.readouterr().out == "list-digest: the line.\n"
+    assert rd.main(["list-digest", "--dry-run"]) == 0 and ran
 
 
 # ── list digests ──────────────────────────────────────────────────────
@@ -351,6 +366,19 @@ def test_fetch_checks_every_redirect_hop():
     out = rd.fetch_page("http://93.184.216.34/start", get=get)
     assert asked == ["http://93.184.216.34/start"]
     assert out["error"].startswith("blocked")
+
+
+def test_fetch_never_contacts_a_redirect_target_with_an_unclear_host():
+    asked = []
+    for target in ("http://10.1.2.3\\@93.184.216.34/a", "http://93.184.216.34\\@10.1.2.3/a",
+                   "http://93.184.216.34@10.1.2.3/a", "//name@10.1.2.3/a", "http://[/a"):
+        asked.clear()
+
+        def get(url, **kw):
+            asked.append(url)
+            return Resp(302, {"Location": target})
+        out = rd.fetch_page("http://93.184.216.34/start", get=get)
+        assert asked == ["http://93.184.216.34/start"] and out["error"].startswith("blocked"), target
 
 
 def test_fetch_returns_the_page_text_capped():

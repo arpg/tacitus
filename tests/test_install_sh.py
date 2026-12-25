@@ -663,8 +663,7 @@ def test_the_recorded_pick_starts_the_owner_steps(tmp_path, monkeypatch):
     assert "codex" not in claude and "codex" in codex
     assert claude["outlook"]["where"] == owner_steps.HERE_PROMPT
     assert codex["outlook"]["where"] == codex["codex"]["where"] == owner_steps.TERMINAL
-    assert "codex" not in {s["id"] for s in owner_steps.owner_steps(
-        "assistant", "macos", harness="codex")}, "the Codex step runs on Linux only"
+    assert "codex" in {s["id"] for s in owner_steps.owner_steps("assistant", "macos", harness="codex")}
     rec.write_text("codex\n")
     page = [s["id"] for s in owner_steps.page_steps({"profile": "assistant", "chat": "web"}, "linux")]
     assert "codex" in page

@@ -54,6 +54,32 @@ def test_a_link_into_ea_bots_tree_is_resolved_first(tmp_path):
     assert r.returncode == 1
 
 
+def _resident_path(tmp_path: Path, system: str) -> str:
+    """The PATH the script gives ea-bot, with a helper that names a folder."""
+    (tmp_path / "preprocessor").mkdir(exist_ok=True)
+    (tmp_path / "preprocessor" / "resident_python.py").write_text(
+        "import sys\nassert sys.argv[1:] == ['--installed'] and sys.flags.isolated\nprint('/made/up/bin')\n")
+    fake = tmp_path / "bin"
+    fake.mkdir(exist_ok=True)
+    (fake / "uname").write_text(f"#!/bin/sh\necho {system}\n")
+    (fake / "uname").chmod(0o755)
+    choose = SHELL[SHELL.index('PY_DIR=""\n'):SHELL.index("cd /\nexec sudo")]
+    [line] = [ln for ln in SHELL.splitlines() if ln.startswith('    PATH="')]
+    r = subprocess.run(["bash", "-c", f"set -euo pipefail\n{choose}\nX={line.strip()[5:-2]}\necho \"$X\""],
+                       capture_output=True, text=True,
+                       env={"PATH": host_tools.stub_path(fake, base="/usr/bin:/bin"),
+                            "CODE_DIR": str(tmp_path), "EA_BOT_HOME": "/made/up/home"})
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def test_on_a_mac_the_assistants_python3_is_the_one_setup_filled(tmp_path):
+    system = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/bin:/made/up/home/.local/bin"
+    venv = "/made/up/home/ea-system/.venv/bin"
+    assert _resident_path(tmp_path, "Darwin") == f"{venv}:/made/up/bin:{system}"
+    assert _resident_path(tmp_path, "Linux") == f"{venv}:{system}"
+
+
 def test_the_owner_side_python_comes_from_the_checked_tree():
     body = SHELL[SHELL.index("esac\n"):]
     assert "$SCRIPT_DIR/../preprocessor" not in SHELL

@@ -560,7 +560,8 @@ def cmd_delegated(args) -> int:
 # limit (mail_mediator.EXEC_TIMEOUT_S, 120 s), so a cold model ends in an
 # answer, not a killed child.
 DESCRIBE_BUDGET_S = 90.0
-_ROW_KEYS = ("attachment_id", "name", "content_type", "size", "is_inline", "is_image", "small")
+_ROW_KEYS = ("attachment_id", "name", "content_type", "size", "is_inline", "is_image", "small",
+             "in_message")
 
 
 def _attachment_source(provider: str, acct: str | None, message_id: str):
@@ -652,7 +653,7 @@ def _read_rows(provider: str, acct: str | None, message_id: str):
         rows = [{"attachment_id": a.get("attachment_id") or "", "name": a.get("filename") or "",
                  "content_type": a.get("mime_type") or "", "size": a.get("size") or 0,
                  "is_inline": bool(a.get("is_inline")), "is_image": bool(a.get("is_image")),
-                 **({"small": True} if a.get("small") else {})}
+                 **{k: True for k in ("small", "in_message") if a.get(k)}}
                 for a in data.get("attachments") or [] if isinstance(a, dict)]
         return rows, {}, ""
     rc, data = _tool_call("graph_actions.py", ["get-message", "--message-id", message_id])

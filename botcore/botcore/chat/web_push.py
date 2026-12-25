@@ -50,6 +50,14 @@ it has shown that push's own notification; the app's sweep closes them
 too when it opens (POST /api/push/unclosed). A push accepted under a tag
 drops that tag's record, so a close never reaches the newer notification.
 
+A push is on its way from the moment it is made until the last browser
+has it (`_OnWay`; at most the worker's queue and the one it sends), and a
+clear asked for meanwhile is noted on it (`Pusher.cleared`): the browsers
+it has not reached get no push, and one it was being sent to gets the
+clear after it, by the rules above. A push made after the clear is a new
+one, which the note never touches, and so is, for the clear of a settled
+card, the push of a message posted after that card.
+
 The crypto comes from the `cryptography` package (installed with msal).
 Without it `AVAILABLE` is False and push is off; the chat works.
 """
@@ -418,6 +426,26 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _OnWay:
+    """A push between the moment it is made and its last browser: its tag,
+    the place it took in the thread's window (Pusher._slot) and the seq of
+    the message it is for, if any; whether its first send has begun, and
+    whether the thread was cleared meanwhile."""
+
+    def __init__(self, tag: str, slot: tuple[str, bool, float] | None = None,
+                 seq: int | None = None) -> None:
+        self.tag = tag
+        self.slot = slot
+        self.seq = seq
+        self.begun = False
+        self.cleared = False
+
+    def meant(self, tag: str, upto: int | None) -> bool:
+        """True when a clear of `tag` up to the message `upto` (None: of
+        the whole thread) is for this push too."""
+        return self.tag == tag and (upto is None or self.seq is None or self.seq <= upto)
+
+
 class Pusher:
     """Pushes to every subscription a WebStore holds."""
 
@@ -447,6 +475,11 @@ class Pusher:
         self._last: dict[tuple[str, bool], float] = {}
         self._retry_at: dict[str, float] = {}
         self._lock = threading.Lock()
+        # The pushes on their way, by tag; and the clears asked for while the
+        # worker claims the due pushes, None when it does not (_due). Both
+        # under _lock, which is never held during a call into the store.
+        self._on_way: dict[str, list[_OnWay]] = {}
+        self._claim_clears: list[tuple[str, int | None]] | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
 
@@ -470,8 +503,8 @@ class Pusher:
         while not self._stop.is_set():
             now = time.time()
             if now >= next_due:
-                for payload, urgency in self._due(now):
-                    self._send_logged(payload, urgency)
+                for payload, urgency, way in self._due(now):
+                    self._send_logged(payload, urgency, way=way)
                 next_due = now + self.due_poll_s
             try:
                 job = self._jobs.get(timeout=max(0.05, next_due - time.time()))
@@ -484,30 +517,80 @@ class Pusher:
                 continue
             self._send_logged(*job)
 
-    def _due(self, now: float) -> list[tuple[bytes, str]]:
+    def _due(self, now: float) -> list[tuple[bytes, str, _OnWay | None]]:
         """Claim the queued pushes now due; one more than a TTL late is
-        dropped, since its moment has passed."""
+        dropped, since its moment has passed. A clear that runs between the
+        claim and the note that they are on their way finds them in neither
+        place, so the clears of that time are kept and applied here."""
+        with self._lock:
+            self._claim_clears = []
         try:
             rows = self.store.push_claim_due(now)
         except Exception:
             log.exception("web push: the push queue could not be read")
-            return []
+            rows = []
         out = []
         for row in rows:
             if row["due_at"] < now - self.ttl:
                 log.info("web push: a push for %s is past its moment; dropped", row["tag"])
                 continue
-            out.append((row["payload"].encode("utf-8"), row["urgency"]))
+            payload = row["payload"].encode("utf-8")
+            out.append((payload, row["urgency"], self._begin(payload, seq=row["seq"])))
+        with self._lock:
+            clears, self._claim_clears = self._claim_clears or [], None
+            for _payload, _urgency, way in out:
+                if way is not None and any(way.meant(*c) for c in clears):
+                    way.cleared = True
         return out
 
-    def _send_logged(self, payload: bytes, urgency: str, only: frozenset | None = None) -> None:
+    def _send_logged(self, payload: bytes, urgency: str, only: frozenset | None = None,
+                     way: _OnWay | None = None) -> None:
         try:
-            if only is None:
-                self.send_all(payload, urgency)
-            else:
-                self.send_all(payload, urgency, only=only)
+            self.send_all(payload, urgency, only=only, way=way)
         except Exception:
             log.exception("web push: a push failed")
+
+    # the pushes on their way
+
+    def _begin(self, payload: bytes, slot: tuple[str, bool, float] | None = None,
+               seq: int | None = None) -> _OnWay | None:
+        """Note that `payload` is on its way (_end takes the note back);
+        None for a clear or an untagged push, which no clear concerns."""
+        shown = shown_under(payload)
+        if not shown:
+            return None
+        way = _OnWay(shown[0], slot, seq)
+        with self._lock:
+            self._on_way.setdefault(way.tag, []).append(way)
+        return way
+
+    def _end(self, way: _OnWay | None) -> None:
+        if way is None:
+            return
+        with self._lock:
+            left = [w for w in self._on_way.get(way.tag, ()) if w is not way]
+            if left:
+                self._on_way[way.tag] = left
+            else:
+                self._on_way.pop(way.tag, None)
+
+    def cleared(self, tag: str, upto: int | None = None) -> None:
+        """The thread under `tag` is done with: note it on each push under
+        the tag that is on its way, for send_all. With `upto` (the seq of a
+        settled card) a push of a later message is left alone. One whose
+        send has not begun gives its slot back here, before the thread's
+        next message asks for it. Call it after the store's push_cancel and
+        before its push_shown_take: then a push is in the queue, on its way
+        or recorded, and one of the three finds it."""
+        tag = str(tag or "")[:200]
+        with self._lock:
+            for way in self._on_way.get(tag, ()):
+                if way.meant(tag, upto):
+                    way.cleared = True
+                    if not way.begun:
+                        self._unslot(way.slot)
+            if self._claim_clears is not None:
+                self._claim_clears.append((tag, upto))
 
     # notifying
 
@@ -533,15 +616,34 @@ class Pusher:
             self._last[(key, high)] = now
             return True
 
+    def _unslot(self, slot: tuple[str, bool, float] | None) -> None:
+        """Give back the slot of a push that went nowhere: nothing buzzed,
+        so the thread's next push is not held back. Call it under _lock."""
+        if slot is not None and self._last.get(slot[:2]) == slot[2]:
+            del self._last[slot[:2]]
+
+    def _stands_for(self, key: str, high: bool, seq: int | None) -> None:
+        """The message `seq` gets no push of its own (_slot): the push on its
+        way that holds the slot now stands for it too, so the clear of an
+        earlier message (a settled card, `upto`) leaves that push alone."""
+        if seq is None:
+            return
+        with self._lock:
+            for way in self._on_way.get(str(key)[:200], ()):
+                if way.slot and way.slot[1] == high and way.seq is not None:
+                    way.seq = max(way.seq, seq)
+
     def notify(self, title: str, body: str = "", url: str = "", tag: str = "", *,
-               urgency: str = "normal", at: float | None = None, wait: bool = False) -> dict:
+               urgency: str = "normal", at: float | None = None, wait: bool = False,
+               seq: int | None = None) -> dict:
         """Push a notification to every subscription. `tag` names the thread:
         the device shows one notification per tag, and a thread gets at most
         one push per min_gap_s, counted apart for high urgency, so a card is
         never held back by a message push. `at` (a Unix time ahead) queues
         it in the store under its tag, replacing one queued before. `wait`
         sends on this thread and returns the counts, for a process that
-        exits next; otherwise the worker sends it."""
+        exits next; otherwise the worker sends it. `seq` is the seq of the
+        message the push is for (cleared)."""
         _need()
         urgency = urgency if urgency in URGENCIES else "normal"
         data = self.payload(title, body, url, tag)
@@ -552,12 +654,14 @@ class Pusher:
             return {"queued_for": at}
         if not self.store.push_count():
             return {"sent": 0, "subscriptions": 0}
-        if not self._slot(tag or url or title, urgency == "high", now):
+        key, high = tag or url or title, urgency == "high"
+        if not self._slot(key, high, now):
+            self._stands_for(key, high, seq)
             return {"sent": 0, "skipped": "rate limit"}
         if wait:
             return self.send_all(data, urgency)
         self.start()
-        self._jobs.put((data, urgency))
+        self._jobs.put((data, urgency, None, self._begin(data, (key, high, now), seq)))
         return {"queued": True}
 
     def wake(self, at: float) -> None:
@@ -582,8 +686,10 @@ class Pusher:
         Apple's service, or one past its budget (one clear in clear_gap_s,
         clear_day_cap a day), gets none: the tag waits as unclosed for it
         (_owe_close), and the next push to it, or the app's sweep, closes
-        the notification. Each one skipped is a diag line in the log. The
-        counts: "queued" (or the send's) and "skipped"."""
+        the notification. Each one skipped is a diag line in the log. A
+        clear that finds a newer push in the browser (_send_each) has used
+        its budget all the same. The counts: "queued" (or the send's) and
+        "skipped"."""
         _need()
         now = time.time() if now is None else now
         groups: dict[str, set[str]] = {}
@@ -637,7 +743,7 @@ class Pusher:
     # sending
 
     def send_all(self, payload: bytes, urgency: str = "normal", *,
-                 only: frozenset | None = None) -> dict:
+                 only: frozenset | None = None, way: _OnWay | None = None) -> dict:
         """Send `payload` to every subscription, or to those in `only` (a
         set of endpoints), each with the tags its browser still owes a
         close (_with_close). A push delivered under a tag is recorded for
@@ -645,7 +751,23 @@ class Pusher:
         clear takes. Once the push service accepts it, the unclosed records
         it carried go, and so does the record of its own tag: the device
         now shows that tag's newer notification, or closed it. A clear that
-        does not go (held back, failed) leaves its tag unclosed."""
+        does not go (held back, failed) leaves its tag unclosed.
+
+        `way` is the note of a push made earlier (_begin); without it the
+        push is made now. Once its thread is cleared (Pusher.cleared) it goes
+        to no further browser, and the one it was being sent to then gets
+        the clear at once (Pusher.clear), ahead of any later push of the
+        thread. A clear skips a browser that shows a newer push under the
+        tag: that push replaced the notification the clear was for."""
+        way = way or self._begin(payload)
+        try:
+            return self._send_each(payload, urgency, only, way)
+        finally:
+            self._end(way)
+
+    def _send_each(self, payload: bytes, urgency: str, only: frozenset | None,
+                   way: _OnWay | None) -> dict:
+        """send_all's work, while `way` notes the clears."""
         counts = {"sent": 0, "failed": 0, "dropped": 0, "held": 0}
         now = time.time()
         self.prune(now)
@@ -654,6 +776,18 @@ class Pusher:
         for sub in self.store.push_subscriptions():
             endpoint = sub["endpoint"]
             if only is not None and endpoint not in only:
+                continue
+            if way is not None:
+                with self._lock:
+                    stopped = way.cleared
+                    way.begun = way.begun or not stopped
+                    if stopped and not counts["sent"]:
+                        self._unslot(way.slot)
+                if stopped:
+                    log.info("web push: %s was cleared before its push went to every browser",
+                             way.tag)
+                    break
+            if not shown and own and self._shows_newer(endpoint, own):
                 continue
             if self._retry_at.get(endpoint, 0.0) > now:
                 counts["held"] += 1
@@ -664,18 +798,43 @@ class Pusher:
             result = self.send_one(sub, data, urgency)
             counts[result] += 1
             if result == "sent":
+                # Before the record: a clear that takes the record may owe the
+                # tag a close, which this must not drop.
+                done = [*closes, own] if own else closes
+                try:
+                    if done:
+                        self.store.push_unclosed_drop(endpoint, done)
+                except Exception:
+                    log.exception("web push: the closed tags could not be dropped")
                 try:
                     if shown:
                         body, url = shown_text(payload)
                         self.store.push_shown(endpoint, shown[0], shown[1], time.time(), body=body, url=url)
-                    done = [*closes, own] if own else closes
-                    if done:
-                        self.store.push_unclosed_drop(endpoint, done)
+                    if way is not None and way.cleared:
+                        self._clear_late(way.tag, endpoint)
                 except Exception:
                     log.exception("web push: a delivered push could not be recorded")
             elif result == "failed" and not shown and own:
                 self._owe_close(endpoint, own, now)
         return counts
+
+    def _clear_late(self, tag: str, endpoint: str) -> None:
+        """The clear of a thread that was cleared while its push went to
+        `endpoint`. The record says who sends it: when the clear came after
+        the record, it took the record and sends its own."""
+        owed = self.store.push_shown_take(tag, endpoint)
+        if owed:
+            self.clear(tag, owed, wait=True)
+
+    def _shows_newer(self, endpoint: str, tag: str) -> bool:
+        """True when a push under `tag` went to `endpoint` since the clear
+        now sent took the records. False when the store cannot be read: the
+        clear then goes."""
+        try:
+            return self.store.push_shown_open(endpoint, tag)
+        except Exception:
+            log.exception("web push: the notifications shown could not be read")
+            return False
 
     def _with_close(self, payload: bytes, endpoint: str) -> tuple[bytes, list[str]]:
         """`payload` for one subscription, and the tags it carries: the tags

@@ -211,6 +211,35 @@ let T = DIRECT;
 let RELAY = null; // the relay transport of this browser's pairing, once made
 const HOST_GONE_MS = 8000;
 
+// A press on what a tap acts on (PRESS.of) holds what would draw it again: answers of calls, stream events and the timers
+// that draw (drawLater, talkSearchSoon) wait until its click has run. A browser drops the click of what is replaced
+// between finger down and finger up, or gives it to what moved under the finger, so a Send tapped as news comes would
+// send nothing. A press that ends with no click (a scroll, a finger that slid off) lets go at once or PRESS.grace after,
+// and one never seen to end after PRESS.most.
+const PRESS = { of: 'button, a[href], summary, label, input, select, [role=option], .trow', on: false, held: [], timer: 0, grace: 400, most: 3000 };
+const pressEnds = (ms) => { clearTimeout(PRESS.timer); PRESS.timer = setTimeout(letGo, ms); };
+function letGo() {
+  clearTimeout(PRESS.timer);
+  PRESS.on = false;
+  while (PRESS.held.length && !PRESS.on) try { PRESS.held.shift()(); } catch (e) { console.error(e); }
+}
+const unpressed = (fn) => { if (PRESS.on || PRESS.held.length) PRESS.held.push(fn); else fn(); };
+const drawLater = (fn, ms) => setTimeout(() => unpressed(() => S.halted || fn()), ms);
+const pressOver = () => new Promise(unpressed);
+function watchPress() {
+  const on = (t, fn) => addEventListener(t, fn, true);
+  on('pointerdown', (e) => {
+    if (!e.isPrimary || e.button || !(e.target instanceof Element) || !e.target.closest(PRESS.of)) return;
+    PRESS.on = true;
+    pressEnds(PRESS.most);
+  });
+  on('pointerup', () => { if (PRESS.on) pressEnds(PRESS.grace); }); // its click follows, on some phones a moment later
+  on('click', () => { if (PRESS.on) pressEnds(0); }); // once the click's own handlers have run
+  on('pointercancel', letGo);
+  addEventListener('blur', letGo);
+  document.addEventListener('visibilitychange', letGo);
+}
+
 // One call on the API. Of several calls on one path the newest says how things are now: a read answered after a newer
 // read of its path started gives that one's answer, so a slow answer never draws an old list over a new one. A settings
 // page's save answers its values, so there a read follows a newer save too, and a save a newer save: a read asked
@@ -226,8 +255,8 @@ async function call(method, path, body) {
   onWay(1);
   try {
     let got;
-    try { got = await p; } catch (e) { if (S.halted) return STOPPED; throw e; }
-    for (let seen = n, q; (q = kinds.map((k) => at[k]).reduce((a, b) => (b.n > a.n ? b : a), { n: 0 })).n > seen;) {
+    try { got = await p; } catch (e) { if (PRESS.on) await pressOver(); if (S.halted) return STOPPED; throw e; }
+    for (let seen = n, q; (PRESS.on && await pressOver(), q = kinds.map((k) => at[k]).reduce((a, b) => (b.n > a.n ? b : a), { n: 0 })).n > seen;) {
       seen = q.n;
       try { got = await q.p; } catch { break; } // a newer call that failed: this answer stands
     }
@@ -586,6 +615,14 @@ function fileUrl(f) {
   return /^https?:/i.test(f.url || '') ? f.url : null;
 }
 
+// A picture whose size the server read keeps its room while it loads, so nothing under it moves (app.css). Through the
+// relay it has no address yet, and a browser gives a picture with none the room of its alt text: an empty one of its size waits.
+function pictureRoom({ width: w, height: hi }, viaRelay) {
+  if (![w, hi].every((n) => Number.isInteger(n) && n > 0)) return {};
+  return { width: w, height: hi, css: { '--w': `${w}px`, '--ratio': w / hi },
+    ...(viaRelay ? { src: `data:image/svg+xml,${enc(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hi}"/>`)}` } : {}) };
+}
+
 function renderFile(f) {
   const url = fileUrl(f);
   const viaRelay = Boolean(T.relay && f.id); // the bytes come through the transport
@@ -593,7 +630,7 @@ function renderFile(f) {
   const box = h('div', { class: 'file' });
   if (url && /^image\//.test(f.mimetype || '')) {
     box.append(h('a', { href, target: '_blank', rel: 'noopener' },
-      h('img', { src: viaRelay ? null : url, alt: f.name || 'image', loading: 'lazy' })));
+      h('img', { src: viaRelay ? null : url, alt: f.name || 'image', loading: 'lazy', ...pictureRoom(f, viaRelay) })));
   }
   const label = [emojiNode('paperclip'), ' ', h('span', { class: 'file-name' }, f.name || 'file'),
     f.size != null ? h('span', { class: 'size' }, size(f.size)) : null];
@@ -718,7 +755,7 @@ function relayFile(f, box, links = true) {
     return URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: RASTER.test(type) ? type : 'application/octet-stream' }));
   }).catch((e) => { got = null; throw e; }));
   const img = box.querySelector('img');
-  if (img) blob().then((u) => { img.src = u; if (links) img.parentElement.href = u; }).catch(() => {});
+  if (img) blob().then((u) => { img.src = u; if (links) img.parentElement.href = u; }).catch(() => img.removeAttribute('src'));
   if (!links) return; // the home-screen file sheet takes the taps (fileSheet)
   for (const a of box.querySelectorAll('a')) {
     a.setAttribute('download', f.name || 'file');
@@ -847,7 +884,7 @@ async function act(msg, body, box) {
       S.cardSaid.set(msg.id, { at: msg.updated_at, text: '', away: true });
       box.querySelector('.card-away')?.remove();
       note.before(awayPart(msg, keysAway(), true));
-      setTimeout(() => { if (inThread()) renderThread(); else redraw(); }); // the other Send cards say it before a tap
+      drawLater(() => { if (inThread()) renderThread(); else redraw(); }); // the other Send cards say it before a tap
       return true;
     };
     try {
@@ -1403,10 +1440,10 @@ function talkSearchSoon() {
       TALKQ.hit.set(id, new Set(((got || {}).results || []).map((r) => tkey(r.channel, r.thread_key))));
       if ($('talk-q').value !== q) return; // the words changed; the newer look draws
     }
-    drawRows();
+    unpressed(drawRows);
   }, 200);
 }
-function drawRows() { if (S.halted) return; // the refusal took the page
+function drawRows() { if (S.halted || inThread()) return; // the refusal took the page, or an open thread has the pane
   const box = $('messages'), key = listKey(), th = S.threads.get(key), every = key === EVERY, only = every && S.actOnly;
   if (!th || th.loading) { drawActive(); return; }
   const terms = wordsOf(fold($('talk-q').value.trim())), floor = th.more ? th.floor || 0 : 0;
@@ -1550,7 +1587,7 @@ function hold(ref, done, m = null) {
   spot.done = done; // an answer that never comes lets go once a turn's window is past
   spot.busy = !done;
   if (done) Object.assign(spot, { back: false, undo: '', card: true, said: plainLine(String((m && m.text) || '').replace(/^\s*:[a-z0-9_+-]+:\s*/, '')) || 'Done.' });
-  spot.ends = setTimeout(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); drawItem(ref); } }, done ? SETTLE_MS : 180000);
+  spot.ends = drawLater(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); drawItem(ref); } }, done ? SETTLE_MS : 180000);
   drawItem(ref);
 }
 
@@ -2146,7 +2183,7 @@ async function loadConv(ch, tk) {
   } catch { return; }
   if (S.itemConv && tkey(...S.itemConv) === key) drawItemView();
 }
-const itemSoon = () => { clearTimeout(S.itemTimer); S.itemTimer = setTimeout(drawItemView, 60); };
+const itemSoon = () => { clearTimeout(S.itemTimer); S.itemTimer = drawLater(drawItemView, 60); };
 function drawItemView() {
   const ref = S.item;
   if (!ref) return;
@@ -2418,7 +2455,7 @@ async function homeAct(it, choice, arg) {
   if (out.undo || out.held || out.gone) Object.assign(spot, { said: out.said, undo: out.undo || '', back: false, end: Date.now() + ms }); // a Not done, a room opened: its line alone
   else S.homeSaid.set(ref, { text: NOTED.includes(choice) ? '' : out.said || '', goto: req ? out.goto : '' }); // a draft's place: a link, Home stays
   if (NOTED.includes(choice)) loadItem(ref); // the turn in its thread: Working, then its answer or its card
-  setTimeout(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); drawItem(ref); } }, ms);
+  drawLater(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); drawItem(ref); } }, ms);
   homeSoon();
   if (out.goto && /^https:/.test(out.goto)) window.open(out.goto, '_blank', 'noopener');
   else if (out.goto && !req) { goTo(out.goto); if (out.said) toast(out.said); } // a conversation where the work goes on
@@ -2859,7 +2896,7 @@ function onEvent(type, id, raw) {
   let data;
   try { data = JSON.parse(raw); } catch { return; }
   if (!data || typeof data !== 'object') return;
-  if (S.ready) apply(type, data, seq); else S.queue.push([type, data, seq]);
+  if (S.ready) unpressed(() => S.halted || apply(type, data, seq)); else S.queue.push([type, data, seq]);
 }
 
 function apply(type, data, seq = 0) {
@@ -6286,6 +6323,7 @@ async function boot() {
 }
 
 async function init() {
+  watchPress();
   try { useBrand(JSON.parse(localStorage.getItem(BRAND_KEY)), false); } catch { /* the engine's names until /api/me */ }
   // An image that fails loads once more a moment later; a logo hides while it fails (the name, never a broken image).
   ['error', 'load'].forEach((t) => document.addEventListener(t, ({ type, target: img }) => {
@@ -6313,7 +6351,7 @@ async function init() {
     if (!row || e.target.closest('a, button, input, select, textarea, summary, pre, .card, .msg-act') || String(getSelection() || '')) return;
     goTo(hashFor(row.dataset.channel || S.channel, row.dataset.thread));
   });
-  $('messages').addEventListener('scroll', () => { if (!inThread() && $('messages').scrollTop < 200) olderRows(); }, { passive: true });
+  $('messages').addEventListener('scroll', () => { if (!S.halted && !inThread() && $('messages').scrollTop < 200) olderRows(); }, { passive: true });
   $('to-channel').addEventListener('click', () => goTo(backHash()));
   $('talk-find').addEventListener('click', () => talkFind(!$('thread').classList.contains('searching')));
   $('talk-q').addEventListener('input', () => { drawRows(); talkSearchSoon(); });

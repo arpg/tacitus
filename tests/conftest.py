@@ -203,6 +203,12 @@ if not os.environ.get("WALL_TOOL_GUARD"):
     import _tool_guard
     _tool_guard.install()
 
+# A shell script a test runs reaches pip as `python3 -m pip`, which no guard
+# on PATH sees. Its own settings close it: no install outside a virtual
+# environment, and no package from the network (tests/run_wall.py sets the
+# same two). A test's sandboxed pip runs --isolated, which reads neither.
+os.environ["PIP_REQUIRE_VIRTUALENV"] = os.environ["PIP_NO_INDEX"] = "1"
+
 # claude_cli probes the installed CLI's --help (as ea-bot, through sudo)
 # for its bare-mode opt-out. No test command line should start a real CLI.
 os.environ.setdefault("EA_CLAUDE_PROBE", "off")
@@ -259,7 +265,6 @@ def resident_child_available() -> bool:
 #   pytestmark = pytest.mark.skipif(not resident_child_available(), reason=NEEDS_RESIDENT)
 NEEDS_RESIDENT = "needs the ea-bot user and passwordless sudo to it (the two-user install)"
 
-_EA_DIR_BY_FILE: dict[str, str | None] = {}
 
 
 def pytest_sessionstart(session):
@@ -271,58 +276,89 @@ def pytest_sessionstart(session):
     _tmp_retention.prune()
 
 
-# The modules that read the role vocabulary once, on import. One pytest
-# process imports every test file before it runs a test, so the first file
-# to import them would fix the words every later file sees. Each test file
-# gets them fresh, from a fresh EA tree, as it is collected: a file that
-# wants the academic words says so (tests/academic_vocabulary.py) before its
-# imports and gets them whatever file came before.
-VOCABULARY_READERS = ("role_vocabulary", "mail_tagger", "mail_privacy", "mail_tuning",
-                      "project_store", "preprocess", "plugin_manifest",
-                      "closure_scrubber")
+# One pytest process imports every test file before it runs a test, and the
+# files share sys.modules. A module of this repository that reads its words,
+# paths or settings once, on import, would then keep what the first file
+# gave it, and a stand-in one file leaves under a module's name would answer
+# for that module in the next. So each test file has its own copies of the
+# repository's modules, as it has in a process of its own (the wall runs
+# each file so): it is collected with none loaded but its own copies of the
+# few this file guards (_load_guarded), and the ones it imported are put back
+# while its tests run. The same holds for the environment, which many files
+# set as they are imported. All files share the run's own modules in tests/
+# (_RUNS_OWN: the retention, the wall's runner, the tool guard, the hooks the
+# wall puts on the path, and a test file that runs as a script): they hold the
+# state of the whole run, so what a file sets on one stays there. A stand-in
+# under such a name goes. Any other module loaded before this file goes too: a
+# test file run as a script has imported its siblings by then, and one kept
+# would patch other copies than the file it lends a fixture to.
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_NOT_OURS = tuple(os.path.join(_REPO, n) + os.sep for n in (".venv", "venv", "node_modules"))
+_OUR_FOLDERS = ("", "preprocessor", "tests", "scripts", "botcore")
+
+
+def _names_ours() -> frozenset:
+    """The names a module of the repository is imported by at its top level."""
+    names = {"botcore", "preprocessor"}
+    for folder in _OUR_FOLDERS:
+        path = os.path.join(_REPO, folder)
+        names |= {n[:-3] for n in os.listdir(path) if n.endswith(".py")}
+    return frozenset(names - {"conftest", "__init__"})
+
+
+def _is_ours(name: str, mod) -> bool:
+    if name.partition(".")[0] in _OURS:
+        return True  # by its name: a stand-in has no file
+    path = getattr(mod, "__file__", None) or ""
+    return path.startswith(_REPO + os.sep) and not path.startswith(_NOT_OURS) and not name.endswith("conftest")
+
+
+def _our_modules() -> dict:
+    return {n: m for n, m in list(_sys.modules.items())
+            if _is_ours(n, m) and _SHARED.get(n) is not m}
+
+
+def _swap_our_modules(to: dict) -> None:
+    for name in _our_modules():
+        del _sys.modules[name]
+    _sys.modules.update({**_SHARED, **to})
+
+
+def _swap_environ(to: dict) -> None:
+    for name in set(os.environ) - set(to) - {"PYTEST_CURRENT_TEST"}:
+        del os.environ[name]
+    os.environ.update(to)
+
+
+_BY_FILE: dict[str, tuple[dict, dict]] = {}  # a file's modules and environment, as its import left them
 
 
 def pytest_collectstart(collector):
     if not isinstance(collector, pytest.Module):
         return
-    for name in VOCABULARY_READERS:
-        _sys.modules.pop(name, None)
+    _swap_our_modules({})
+    _swap_environ(_ENVIRON)
+    _load_guarded()
     os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-file-")
     os.makedirs(os.path.join(os.environ["EA_DIR"], "config"), exist_ok=True)
     _retention.mark_in_use(os.environ["EA_DIR"])
 
 
-_READERS_BY_FILE: dict[str, dict] = {}
-
-
 def pytest_collectreport(report):
     if report.nodeid.endswith(".py"):
-        _EA_DIR_BY_FILE[report.nodeid] = os.environ.get("EA_DIR")
-        _READERS_BY_FILE[report.nodeid] = {n: _sys.modules[n] for n in VOCABULARY_READERS
-                                           if n in _sys.modules}
+        _BY_FILE[report.nodeid] = _our_modules(), dict(os.environ)
 
 
 @pytest.fixture(autouse=True, scope="module")
 def _file_ea_dir(request):
-    want = _EA_DIR_BY_FILE.get(request.node.nodeid)
-    before = os.environ.get("EA_DIR")
-    if want is not None:
-        os.environ["EA_DIR"] = want
-    # The readers this file imported are the ones a lazy `import` inside the
-    # code under test finds while its tests run.
-    mine = _READERS_BY_FILE.get(request.node.nodeid) or {}
-    kept = {n: _sys.modules.get(n) for n in VOCABULARY_READERS}
-    _sys.modules.update(mine)
+    modules, environ = _BY_FILE.get(request.node.nodeid, (_GUARDED, dict(os.environ)))
+    before = dict(os.environ)
+    _swap_environ(environ)
+    # A lazy `import` inside the code under test finds the file's own modules.
+    _swap_our_modules(modules)
     yield
-    for n, m in kept.items():
-        if m is None:
-            _sys.modules.pop(n, None)
-        else:
-            _sys.modules[n] = m
-    if before is None:
-        os.environ.pop("EA_DIR", None)
-    else:
-        os.environ["EA_DIR"] = before
+    _swap_our_modules(_GUARDED)
+    _swap_environ(before)
 
 
 @pytest.fixture
@@ -335,8 +371,8 @@ def d(tmp_path):
 # still writes to the REAL journal. The bot reads that journal and posts a
 # Send card per entry: on 2026-10-08 a fixture draft id "d1" reached Slack
 # that way. Every test whose journal resolves to the real one gets a
-# throwaway journal instead. Both import names are loaded here so a later
-# first import cannot slip past this.
+# throwaway journal instead. Both import names are loaded for each file
+# (_load_guarded) so a later first import cannot slip past this.
 import sys as _sys
 from pathlib import Path as _Path
 
@@ -348,17 +384,12 @@ if _PREPROCESSOR not in _sys.path:
 _ROOT = str(_Path(__file__).resolve().parent.parent)
 if _ROOT not in _sys.path:
     _sys.path.append(_ROOT)
-import draft_events as _de_bare  # noqa: E402
-from preprocessor import draft_events as _de_pkg  # noqa: E402
 
 _REAL_EA = (_Path.home() / ".ea").resolve()
 
 # No test reads the owner's calendars: the meetings lookup
 # (calendar_people) reads a calendar set with no events unless a test puts
 # its own made-up calendars in place (monkeypatch.setattr on SOURCE).
-import calendar_people as _calendar_people  # noqa: E402
-
-
 class _NoCalendars:
     def read(self, start, end):
         return [], ["test-calendar"], []
@@ -367,13 +398,20 @@ class _NoCalendars:
         return None
 
 
-_calendar_people.SOURCE = _NoCalendars()
+def _load_guarded():
+    """This file's copies of the modules no test may use as they are."""
+    import calendar_people
+    import draft_events  # noqa: F401
+    from preprocessor import draft_events as _packaged  # noqa: F401
+    calendar_people.SOURCE = _NoCalendars()
+
+
+_load_guarded()
 
 
 @pytest.fixture(autouse=True)
 def _no_real_draft_journal(tmp_path, monkeypatch):
-    for mod in {id(m): m for m in (_de_bare, _de_pkg,
-                                   _sys.modules.get("draft_events"),
+    for mod in {id(m): m for m in (_sys.modules.get("draft_events"),
                                    _sys.modules.get("preprocessor.draft_events"))
                 if m is not None}.values():
         try:
@@ -533,3 +571,11 @@ def _run_id_stays_with_its_test():
         os.environ.pop("EA_RUN_ID", None)
     else:
         os.environ["EA_RUN_ID"] = before
+
+
+_OURS = _names_ours()
+_RUNS_OWN = ("__main__", "tests", "_tmp_retention", "_tool_guard", "_wall_clock", "run_wall", "sitecustomize")
+_SHARED: dict = {}
+_SHARED = {n: m for n, m in _our_modules().items() if n in _RUNS_OWN}
+_GUARDED = _our_modules()  # what _load_guarded brought (and a script's siblings, until the first file is collected)
+_ENVIRON = dict(os.environ)

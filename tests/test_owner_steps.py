@@ -83,7 +83,7 @@ def test_counts_per_mode_and_platform():
     assert n("reviewer", "linux", google=False) == 3
     assert n("assistant", "macos") == n("collaborator", "macos") == 7, "one root step on macOS too"
     assert n("reviewer", "macos") == n("reviewer", "linux") == 6
-    assert n("assistant", "linux", codex=True) == 8 and n("assistant", "macos", codex=True) == 7
+    assert n("assistant", "linux", codex=True) == 8 == n("assistant", "macos", codex=True)
     assert n("assistant", "linux", drive=True) == 8 == n("reviewer", "linux", drive=True) + 1
     assert n("assistant", "linux", chat_platform="slack") == 7
     every = O.counts(O.owner_steps("assistant", "linux"))
@@ -186,6 +186,41 @@ def test_the_serve_line_has_one_source():
     assert O.web_serve_line("linux") in doc
 
 
+def test_the_gate_step_says_how_to_go_back_to_the_earlier_gate():
+    """The update removes the old tree before it checks the new gate, so
+    the step names the commit to keep and the way back to it."""
+    doc = (REPO / "docs" / "security-owner-steps.md").read_text()
+    step = _norm(doc[doc.index("## 4. The Graph gate"):].split("\n## ")[0])
+    assert "`cat /opt/ea-gate/COMMIT`" in step
+    assert "git -C <your git checkout> worktree add <dir> <commit> sudo bash <dir>/deploy/enable-graph-gate.sh --update" in step
+    assert "Never check out an older commit in the tree that deploys" in step
+    script = (REPO / "deploy" / "enable-graph-gate.sh").read_text()
+    assert '"$new/COMMIT"' in script and 'git -C "$SRC" archive HEAD' in script
+
+
+def test_the_docs_run_the_gate_script_from_opt_only_where_it_works_there():
+    """/opt/ea-system holds no git data, and the script's preflight refuses
+    such a tree. So the docs give a command from there only for an action
+    that has no preflight, and the update from the git checkout."""
+    script = (REPO / "deploy" / "enable-graph-gate.sh").read_text()
+    bodies = dict(re.findall(r"^(\w+)\(\)\{\n(.*?)^\}", script, re.M | re.S))
+    needs_git = {n for n, body in bodies.items() if re.search(r"\bpreflight\b", body)}
+    assert "update" in needs_git and "cat-file -e HEAD:" in bodies["preflight"]
+    actions = {flag: call for flag, call in re.findall(r"^    (--[\w-]+)\) +(?:AUDIT_AFTER=1; )?(\w+)", script, re.M)}
+    assert actions["--update"] == "update"
+    seen = 0
+    for page in (REPO / "docs").rglob("*.md"):
+        for flag in re.findall(r"/opt/ea-system/deploy/enable-graph-gate\.sh\s*(--[\w-]+)?", page.read_text()):
+            seen += 1
+            assert flag in actions and actions[flag] not in needs_git, (page.name, flag)
+    assert seen
+    doc = (REPO / "docs" / "security-owner-steps.md").read_text()
+    update = "sudo bash <your git checkout>/deploy/enable-graph-gate.sh --update"
+    row = next(ln for ln in doc.splitlines() if ln.startswith("| [4. "))
+    step = doc[doc.index("## 4. The Graph gate"):].split("\n## ")[0]
+    assert update in row and update in step.split("```")[1]
+
+
 def test_the_summary_counts_the_steps_after_the_installer():
     for mode in O.MODES:
         for plat in O.PLATFORMS:
@@ -261,6 +296,16 @@ def test_install_md_counts_and_numbers_match_the_source():
     assert slack.index("slack-app") == slack.index("root") - 1
     assert f"the Slack app (SETUP.md \"Slack\") comes before step {ids.index('root') + 1}" in tail
     assert f"there is no step {ids.index('phone') + 1}" in tail
+
+
+def test_the_codex_step_is_the_same_on_a_mac():
+    for plat in ("linux", "macos"):
+        ids = [s["id"] for s in O.owner_steps("assistant", plat, codex=True)]
+        assert ids.index("codex") > ids.index("root"), "the account it signs in is the root step's"
+        assert "codex" not in [s["id"] for s in O.owner_steps("assistant", plat)]
+    step = {p: next(s for s in O.owner_steps("assistant", p, codex=True) if s["id"] == "codex")
+            for p in ("linux", "macos")}
+    assert step["linux"] == step["macos"]
 
 
 def test_install_md_says_macos_has_the_same_steps():

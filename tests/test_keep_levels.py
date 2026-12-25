@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import file_check_mail  # noqa: E402
 import owner_trust  # noqa: E402
 import remote_llm as rl  # noqa: E402
 import mail_privacy as mp  # noqa: E402
@@ -392,7 +394,7 @@ def test_seeding_listing_retiring_and_a_user_rule_outranking_a_default(env, caps
     out = capsys.readouterr().out
     for rid in pr.DEFAULT_IDS:
         assert rid in out
-    assert "Mail from prospective students stays on your machine." in out
+    assert "With the mail gate on, mail from prospective students stays on your machine." in out
     assert pr.ensure_seeded() == [], "seeded once"
     # the keep-list rule follows the private config and cannot be retired
     assert prefs.main(["retire", "--id", "privacy-keep-list"]) == 2
@@ -427,7 +429,7 @@ def test_the_onboarding_answer_records_a_keep_rule(env):
     res = onboarding.record_answer("applicant-mail", "2", ea_dir=Path(env.parent / "ea"))
     rule = res["rule"]
     assert rule["privacy"] == {"match": "engaged", "level": "facts"} and rule["quote"] == "2"
-    assert rule["text"].startswith("Once you have written to an applicant, the assistant sees only")
+    assert rule["text"].startswith("With the mail gate on, once you have written to an applicant, the assistant sees only")
     # waits for a local model: none in a test process that cannot read the config
     assert not onboarding.available(dict(q)) or onboarding._local_model()
 
@@ -599,7 +601,7 @@ def test_the_mediator_per_level_and_lane(env):
     assert "seeking" not in out and json.loads(out)[0]["kept_level"] == "Kept on your machine"
 
 
-def test_files_of_applicant_mail_stay_local_at_every_level_and_lane(env):
+def test_files_of_applicant_mail_stay_local_at_every_level_and_lane(env, monkeypatch):
     _extract(_msg("m1", "c1"), APPLY_BODY)                                         # local
     pr.note_engaged({"engaged.applicant@mail.example.net": "2026-11-01T00:00:00Z"})
     pr.reset()
@@ -616,6 +618,7 @@ def test_files_of_applicant_mail_stay_local_at_every_level_and_lane(env):
                                       ["describe-attachment", "--provider", "outlook", "--message-id", mid,
                                        "--all-images"])):
                 assert mp.release_precheck(tool, verb, argv, run) == mp.FILES_REFUSAL, (mid, run, verb)
+    file_check_mail.install(monkeypatch, mp, [_msg("m4", "c4", frm="kim@partner.example.org", subject="Slides")])
     assert mp.release_precheck("graph_actions", "download-attachment", ["--message-id", "m4"], "1a2b") == ""
     brief = mp.thread_brief("c2", user={ME})
     assert not brief["messages"][0].get("has_images")

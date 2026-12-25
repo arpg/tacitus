@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -394,3 +395,17 @@ def test_the_hook_refuses_a_host_tool_whose_file_name_is_capitalised(tmp_path):
     r = subprocess.run([sys.executable, "-c", code, str(d)], env=env, capture_output=True, text=True, timeout=60)
     assert r.stdout.strip() == "refused", r.stderr
     assert not marks.exists(), "a host tool ran"
+
+
+@pytest.mark.parametrize("python", [sys.executable, "/usr/bin/python3"])
+def test_a_shell_scripts_own_pip_installs_nothing(python):
+    """`python3 -m pip install` inside a shell script is out of the hook's
+    sight; pip's settings in every test's environment refuse it."""
+    if not os.path.exists(python) or subprocess.run([python, "-m", "pip", "--version"], capture_output=True).returncode:
+        pytest.skip("no pip in this interpreter")
+    with tempfile.TemporaryDirectory() as tmp:
+        for env in (dict(os.environ), run_wall.file_env(tmp)):
+            r = subprocess.run(["sh", "-c", 'x="$1"; "$x" -m pip install nothing-here', "sh", python],
+                               env=env, capture_output=True, text=True, timeout=60)
+            assert r.returncode != 0
+            assert "virtualenv" in r.stderr or "No matching distribution" in r.stderr, r.stderr

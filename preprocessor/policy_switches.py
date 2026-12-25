@@ -30,7 +30,13 @@ that may write the file, so an install gets its copy, and a switch a newer
 release adds, with no step of the owner's. From then on an edit of the
 resident's copy can only turn a switch off. The run adopts before it
 looks at either pause or a lane's hour gate, so nothing the resident
-writes keeps a run from adopting.
+writes keeps a run from adopting a file that can be read. While
+ea-config.json cannot be used, no write of policy.json copies a switch
+from it: the default of a switch is not what the file says. The first
+write that can read the file copies them. A file that is not there gives
+the defaults, and so does the new file `resume` starts in place of a
+damaged one: a run that adopts from it before the owner puts his settings
+back keeps those values, and `set` changes them.
 
 A read never writes. policy.json is read-only to the mail mediator and to
 the tools it runs (deploy/mediator-sandbox.sh), which are owner processes
@@ -57,13 +63,17 @@ paused whatever ea-config.json says (ea_config.is_ea_enabled), and only
 `resume`, run as the owner, lifts it. An install that never ran `pause`
 has no owner pause and reads as before. A policy.json that cannot be used
 is no pause to owner_paused (the switches above read as off, and the line
-on stderr says so). The chat reads the pause with owner_paused_strict: a
-copy that cannot be used starts no turn there.
+on stderr says so), which only words a line. What decides a run reads the
+pause with owner_paused_strict (ea_config.pause_state): a copy that cannot
+be used starts no turn in chat and no scheduled run.
 
-An ea-config.json that cannot be used also starts no turn in chat. `resume`
-renames it to ea-config.json.damaged-<time> in the same folder and starts a
-new one, both as the resident (resident_io), so no link in that folder is
-followed. It exits 1 and names the file while chat stays blocked.
+An ea-config.json that cannot be used starts neither too. One that a
+permission keeps from being read stays where it is, and the chmod that
+opens it is named. When the content cannot be used, `resume` renames the
+file to ea-config.json.damaged-<time> in the same folder and starts a new
+one, both as the resident (resident_io), so no link in that folder is
+followed. It exits 1 and names the file while chat and the scheduled runs
+stay blocked.
 
 Turning a switch off, or on, writes both copies, so what the assistant's
 own notes say (the install overlay reads its copy) is what applies.
@@ -148,17 +158,23 @@ def _ea_config():
     return ea_config
 
 
-def resident_values() -> dict[str, bool]:
-    """Each switch as the resident's copy says it now, read from the files
-    with their paths named, so no owner copy applies."""
+def _resident_read() -> tuple[dict[str, bool], Exception | None]:
+    """Each switch as the resident's copy says it now, and why
+    ea-config.json cannot be used (None when it can be, and when it is not
+    there). Both come from one read, so a copy never holds the defaults of
+    a file that is damaged between two reads. The values of a file that
+    cannot be used are the defaults."""
     ec = _ea_config()
-    cfg = ec.CONFIG_FILE
-    return {
-        "drafting": bool(ec.profile_features(config_path=cfg)["drafting"]),
-        "guestless_events": bool(ec.guestless_events_enabled(cfg)),
-        "closure_hill_climb": bool(ec.closure_hill_climb_enabled(cfg)),
-        "admissions_filter": bool(ec.admissions_filter_enabled(cfg)),
-    }
+    try:
+        return ec.switch_values(ec.read_or_refuse(Path(ec.CONFIG_FILE))), None
+    except ec.PauseUnreadable as e:
+        return ec.switch_values({}), e
+
+
+def resident_values() -> dict[str, bool]:
+    """Each switch as the resident's copy says it now, with no owner copy
+    applied."""
+    return _resident_read()[0]
 
 
 def _parse(text: str) -> dict:
@@ -177,15 +193,22 @@ def _render(doc: dict) -> str:
     return json.dumps(doc, indent=2, sort_keys=True) + "\n"
 
 
-def _filled(old: str, extra: dict[str, bool] | None = None) -> str | None:
+def _filled(old: str, extra: dict[str, bool] | None = None, *,
+            held: list[str] | None = None) -> str | None:
     """The new text of policy.json: every switch it does not name copied
-    from the resident's copy, then `extra` laid over it. None when nothing
-    changes."""
+    from the resident's copy, then `extra` laid over it. While the
+    resident's copy cannot be used, `extra` alone, and `held` gets the
+    reason. None when nothing changes."""
     doc = _parse(old) if old.strip() else {"version": VERSION, "switches": {}}
     sw = doc["switches"]
     missing = [s for s in SWITCHES if s not in sw]
     if missing:
-        res = resident_values()
+        res, unusable = _resident_read()
+        if unusable:
+            missing = []
+            if held is not None:
+                held.append(str(unusable))
+    if missing:
         adopted = doc.get("adopted") if isinstance(doc.get("adopted"), dict) else {}
         stamp = _now()
         for s in missing:
@@ -242,7 +265,8 @@ def adopt() -> dict:
     resident's copy and write policy.json (once for each switch): every
     scheduled run does this as it starts (run-agent.sh), in an owner
     process outside the mail mediator's sandbox, where the file can be
-    written. Owner processes only. Returns {"written": bool, "why": str};
+    written. While ea-config.json cannot be used it writes nothing and says
+    why. Owner processes only. Returns {"written": bool, "why": str};
     never raises."""
     if not _owner():
         return {"written": False, "why": "not the owner's process"}
@@ -250,10 +274,14 @@ def adopt() -> dict:
         missing = unadopted()
         if not missing:
             return {"written": False, "why": "the copy names every switch"}
-        wrote = bool(_owner_trust.update_owner_file(path(), _filled))
+        held: list[str] = []
+        wrote = bool(_owner_trust.update_owner_file(path(), lambda old: _filled(old, held=held)))
     except (Refused, _owner_trust.OwnerTrustError, OSError) as e:
         return {"written": False, "why": str(e)[:200]}
-    return {"written": wrote, "why": f"copied from the assistant's copy: {', '.join(missing)}"}
+    if not wrote:
+        return {"written": False, "why": f"no switch is copied while {held[-1]}" if held
+                else "the copy names every switch"}
+    return {"written": True, "why": f"copied from the assistant's copy: {', '.join(missing)}"}
 
 
 def allows(name: str) -> bool:
@@ -368,27 +396,37 @@ def owner_paused_strict() -> bool:
     return value
 
 
-def pause_fix() -> str:
+def pause_fix(write_failed: bool = False) -> str:
     """What the owner runs to repair a policy.json that owner_paused_strict
-    refuses, for the state the file is in."""
+    refuses, for the state the file is in. `write_failed`: a pause or a
+    resume could not write it, so neither of them is the repair."""
     p, cli = path(), "python3 preprocessor/policy_switches.py"
     try:
         _read()
-        return f"{cli} resume (or `pause`, to keep the assistant paused)"
+        sound = True
     except Refused:
-        pass
+        sound = False
+    if sound and not write_failed:
+        return f"{cli} resume (or `pause`, to keep the assistant paused)"
     me = os.geteuid()
     try:
         st = os.lstat(p.parent)
         if stat.S_ISDIR(st.st_mode) and st.st_uid == me and (
                 st.st_mode & 0o022 or st.st_mode & 0o700 != 0o700):
             return f"chmod 700 {p.parent}"
-        st = os.lstat(p)
-        if stat.S_ISREG(st.st_mode) and st.st_uid == me and st.st_nlink == 1 and (
-                st.st_mode & 0o022 or not st.st_mode & 0o400):
-            return f"chmod 600 {p}"
+        lock = p.with_name(f".{p.name}.lock")  # owner_trust.update_owner_file
+        for f, need in ((p, 0o400), (lock, 0o600)) if write_failed else ((p, 0o400),):
+            if not os.path.lexists(f):
+                continue
+            st = os.lstat(f)
+            if stat.S_ISREG(st.st_mode) and st.st_uid == me and st.st_nlink == 1 and (
+                    st.st_mode & 0o022 or st.st_mode & need != need):
+                return f"chmod 600 {f}"
     except OSError:
         pass
+    if sound:
+        return (f"see that you can write in {p.parent} (its disk may be full or read-only), "
+                f"then run the command again")
     return (f"mv {p} {p}.damaged && {cli} adopt (your switches start again from the assistant's copy: "
             f"look with `show`, turn off what you want off with `set`, and run `pause` if it was paused)")
 
@@ -397,7 +435,7 @@ def _with_pause(old: str, on: bool) -> str | None:
     """policy.json's new text with the pause set or lifted (its switches
     filled first, as any write does). None when nothing changes."""
     text = _filled(old) or old
-    doc = _parse(text)
+    doc = _parse(text) if text.strip() else {"version": VERSION, "switches": {}}
     if text == old and (doc.get(PAUSE_KEY) is True if on else PAUSE_KEY not in doc):
         return None
     if on:
@@ -427,10 +465,12 @@ def set_paused(on: bool) -> dict:
     """The owner pauses or resumes the assistant. A pause is written to
     the owner's copy only; a resume lifts it there and turns `ea_enabled`
     on in ea-config.json too, so one command resumes whichever way the
-    pause was set. An ea-config.json that cannot be used is renamed
-    ("set_aside") and a new one started; "blocked" says why chat still
-    starts no turn after that. Owner processes only: raises Refused in any
-    other."""
+    pause was set. An ea-config.json whose content cannot be used is
+    renamed ("set_aside") and a new one started; one that a permission
+    keeps from being read is left as it is. "off_until_copied" names the
+    switches the owner's copy lacks then, which count as off until adopt.
+    "blocked" says why chat still starts no turn after that. Owner processes
+    only: raises Refused in any other."""
     if not _owner():
         raise Refused("only the part of Tacitus that runs as you may change this")
     try:
@@ -441,10 +481,18 @@ def set_paused(on: bool) -> dict:
     if not on:
         ec = _ea_config()
         config = Path(ec.CONFIG_FILE)
-        if any(p.file == config.name for p in ec.pause_state()[1]):
+        bad = next((p for p in ec.pause_state()[1] if p.file == config.name), None)
+        if bad is not None and bad.denied:
+            return {**out, "resident_opened": False,
+                    "blocked": f"{bad}. To repair it: {bad.fix}. Then run resume again"}
+        if bad is not None:
             aside = _set_aside()
             if aside:
                 out["set_aside"] = aside
+                doc = _read()
+                off = [s for s in SWITCHES if s not in doc["switches"]] if doc else []
+                if off:
+                    out["off_until_copied"] = off
         out["resident_opened"] = _set_resident(PAUSE_RESIDENT_KEY, True)
         paused, problems = ec.pause_state()
         if problems:
@@ -474,12 +522,14 @@ def record_setup(values: dict[str, bool]) -> bool:
 
 def report() -> dict:
     """Each switch: the owner's copy (None when this is not an owner
-    process or the copy cannot be used), the resident's copy and what an
-    owner process applies."""
-    res = resident_values()
-    owner, why, waiting = None, "", []
+    process or the copy cannot be used), the resident's copy (the defaults,
+    with "resident_refused" saying why, while ea-config.json cannot be used)
+    and what an owner process applies."""
+    res, unusable = _resident_read()
+    owner, why, waiting, held = None, "", [], False
     if _owner():
         try:
+            held = bool(_read())
             owner = owner_copy()
             waiting = unadopted()
         except Refused as e:
@@ -494,7 +544,10 @@ def report() -> dict:
     except Exception:
         resident_on = True
     return {"owner_process": _owner(), "refused": why, "switches": rows, "unadopted": waiting,
+            "has_copy": held,
             "file": str(path()) if _owner() else "",
+            "resident_refused": str(unusable) if unusable else "",
+            "resident_fix": getattr(unusable, "fix", ""),
             "paused": {"owner": owner_paused() if _owner() else None,
                        "resident": not resident_on}}
 
@@ -507,18 +560,28 @@ def render(rep: dict) -> str:
                      "Run it as yourself to see your copy.")
     elif rep["refused"]:
         lines.append(f"Your copy cannot be read, so every switch is off: {rep['refused']}")
+    broken = rep["resident_refused"]
+    if broken:
+        lines.append(f"The assistant's copy cannot be used, so its switches read as the defaults: {broken}. "
+                     f"To repair it: {rep['resident_fix']}.")
     for s, r in rep["switches"].items():
         mine = "" if r["owner"] is None else f"yours {on(r['owner'])}, "
+        theirs = (f"the default is {on(r['resident'])}" if broken else
+                  f"assistant's {on(r['resident'])} in {WHERE[s]}")
         lines.append(f"{s}: {on(r['applied']) if rep['owner_process'] else on(r['resident'])} "
-                     f"({mine}assistant's {on(r['resident'])} in {WHERE[s]}). "
+                     f"({mine}{theirs}). "
                      f"On means {SAYS[s]}.")
     if rep.get("unadopted"):
-        if len(rep["unadopted"]) == len(SWITCHES):
+        if not rep["has_copy"] and broken:
+            lines.append("You have no copy yet, and no switch is copied while the assistant's copy cannot be "
+                         "used. Until it is repaired, the defaults decide.")
+        elif not rep["has_copy"]:
             lines.append("You have no copy yet. Until the next scheduled run makes it (or "
                          "`policy_switches.py adopt`, run as yourself), the assistant's copy decides.")
         else:
-            lines.append(f"Not in your copy yet: {', '.join(rep['unadopted'])}. They count as off until the "
-                         "next scheduled run copies them from the assistant's copy (or "
+            lines.append(f"Not in your copy yet: {', '.join(rep['unadopted'])}. They count as off until "
+                         + ("the assistant's copy is repaired and " if broken else "")
+                         + "the next scheduled run copies them from the assistant's copy (or "
                          "`policy_switches.py adopt`, run as yourself).")
     p = rep.get("paused") or {}
     if p.get("owner"):
@@ -564,14 +627,21 @@ def main(argv: list[str] | None = None) -> int:
         except Refused as e:
             print(f"Nothing changed: {e}.")
             if _owner():
-                print(f"To repair it: {pause_fix()}")
+                print(f"To repair it: {pause_fix(write_failed=True)}")
             return 1
         print(json.dumps(out, sort_keys=True))
         if out.get("set_aside"):
+            off = out.get("off_until_copied")
             print(f"ea-config.json could not be used. It is kept as {out['set_aside']}. The settings in it "
-                  f"read as the defaults until you copy them into a new ea-config.json.", file=sys.stderr)
+                  f"read as the defaults until you copy them into the new ea-config.json."
+                  + (f" These switches count as off until the next scheduled run copies them from the new "
+                     f"file: {', '.join(off)}." if off else "")
+                  + f" A switch that is off in your own copy stays off whatever the file says: "
+                  f"`policy_switches.py show` lists what applies, and `set <switch> on` turns one on.",
+                  file=sys.stderr)
         if out.get("blocked"):
-            print(f"Your pause is lifted, but the chat still answers nothing: {out['blocked']}.",
+            print(f"Your pause is lifted, but the chat still answers nothing and no scheduled run "
+                  f"starts: {out['blocked']}.",
                   file=sys.stderr)
             return 1
         return 0

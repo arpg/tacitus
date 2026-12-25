@@ -39,12 +39,26 @@ not stop at the first error. The page gets every error at once, keyed by answer.
 until the phase is clean. Then the phase's writer in `user_init.py` (the one the terminal calls)
 writes the files.
 
+A writer never discards a damaged settings file. It copies the file to
+`<name>.damaged-<time>` in the same directory, starts a new one and says so in one line. In place of a
+damaged `ea-config.json` the new file has the `reviewer` mode, the pause on and each policy switch
+off, since what the old one said is not known; the mode question changes the mode, and
+`policy_switches.py resume` and `set` change the rest after setup. `scripts/install/setup.sh` does the
+same before it reads the mode.
+
 The page has a Previous button, so a phase posted again must not undo a
 later one. The scheduling writer keeps the reply styles (the style
 phase) and the VIP contacts the EA learned. The autonomy writer takes
 archive-as-completion from the inbox phase posted in the same session,
 else from `autonomy-tiers.json`, as the terminal's `--phase autonomy`
-does. The identity writer keeps the institution's letterhead and
+does. It keeps what it does not ask about: the permissions given for one
+contact, the tasks it has no question for (with "ask first" for every
+task, only the ones that ask first or need a button), and any other key.
+A task's note goes when its tier changes. As the owner it takes them from
+the owner's own tiers, not from the copy in `config/`; with no tiers of
+the owner's own yet, it takes the copy over first, as every first owner
+read does, and names the contacts for the person to check. Else the page
+and the terminal say for how many contacts the settings stay. The identity writer keeps the institution's letterhead and
 boilerplate from the file as it is, not from the copy without the
 template's values.
 

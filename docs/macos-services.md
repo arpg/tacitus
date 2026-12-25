@@ -63,7 +63,9 @@ refusal and exits with code 78. The launcher reads `KEY=VALUE` lines only. It ne
 them as shell commands. For the mediator, the launcher then runs
 `/usr/bin/sandbox-exec -f /usr/local/libexec/ea-mail-mediator.sb`. The launcher refuses to
 start the mediator when that profile is missing, or when the profile or `/usr/local/libexec` is
-not owned solely by root. The launcher exports only the keys that a service takes from the env
+not owned solely by root. An update does not change that profile. The doctor compares it with
+the one the code writes now and names the root step when the two differ, and
+`sudo bash deploy/apply-host.sh` then counts the services as not done. The launcher exports only the keys that a service takes from the env
 files. It prints any other key to stderr.
 
 **The mediator's sandbox.** This is the macOS equivalent of the Linux
@@ -136,11 +138,53 @@ Three interpreters are in use. Each one must have a `requirements.txt`:
 | Who | Interpreter | Made by |
 |---|---|---|
 | the services (owner) | `~/ea-system/.venv` (Python 3.14; `ortools` has no 3.15 wheel yet) | `python3.14 -m venv .venv` in the repo |
-| ea-bot's Claude and its tool calls | `/Users/ea-bot/ea-system/.venv` (the bot puts it first on PATH when it holds every package of `requirements.txt`) | the owner, in the deployed clone, which the owner owns |
-| cron (`/opt/ea-system/run-agent.sh` and bare `python3` lines) | the owner's venv, through a `PATH=` line at the top of the crontab | `scripts/install/setup.sh` / SETUP.md "The venv on the cron PATH" |
+| ea-bot's Claude and its tool calls | `/Users/ea-bot/ea-system/.venv` (the bot puts it first on PATH when it holds every package of `requirements.txt`); with no such venv, the Python setup filled (below) | the owner, in the deployed clone, which the owner owns; else `install.sh` |
+| cron (`/opt/ea-system/run-agent.sh` and bare `python3` lines) | the owner's venv, through a `PATH=` line at the top of the crontab, or the Python `install.sh` recorded, through the block's own line; the assistant's tool calls in a scheduled run take the folder below | `scripts/install/setup.sh` / SETUP.md "The venv on the cron PATH" |
 
 `/opt/ea-system/.venv` never exists. Every deploy mirrors git, and the venv is
 not in git.
+
+**The services' PATH.** The bot hands its own PATH to the assistant's tool
+calls. `install-services.sh` writes it into the three service files: the
+checkout's `.venv/bin`, the folder of the Python setup filled, then
+`/usr/local/bin`, `/opt/homebrew/bin` and the system folders. So a bare
+`python3` in a chat turn is the filled one, also beside a newer Homebrew
+`python3`. `preprocessor/resident_python.py` finds that folder:
+
+- It follows the record of `install.sh`, then `/opt/homebrew/bin/python3`
+  and `/usr/local/bin/python3`, to the folder where the link ends.
+- For Homebrew it names `opt/python@3.12/libexec/bin`, not the versioned
+  folder in the `Cellar`: a `brew upgrade` removes that one.
+- It takes a folder only when ea-bot can start its `python3` with the
+  packages, and when ea-bot can change nothing in it, above it or on
+  the way its links take: the services run as you on the same PATH. It
+  never takes a folder in your home. With none, the PATH names the system
+  folders only, and the step says so.
+
+These also read the folder back from the service file, which only root
+writes:
+
+- a Codex turn and the mediator's ea-bot children;
+- a scheduled plugin (`run-plugin.sh`): its `collect.py` runs on that
+  Python when ea-bot has no environment of its own, and its model step has
+  the folder on its PATH;
+- `scripts/ea-bot-shell.sh`, a plugin's card and its tests, the web form
+  step, and the publish step of a site or an Overleaf project;
+- the crontab block, where `setup.sh` writes the folder after the folder of
+  `install.sh`'s record, which is in your home and closed to ea-bot. A
+  scheduled briefing hands the block's PATH on to the assistant.
+
+The web form step takes the first Python that holds the form tool's
+libraries: ea-bot's environments, then that Python, then `/usr/bin/python3`.
+The small helpers that read or tidy ea-bot's files run on
+`/usr/bin/python3`.
+
+An hourly update writes neither the service files nor the crontab. So the
+scripts and the code above change with the update, and take the folder when
+the service file names it. The service files and the crontab block of a Mac
+installed before this order need `sudo bash deploy/apply-host.sh` once: it
+counts the services, the cron lines or both as steps to do, and writes them
+again.
 
 ## Troubleshooting
 
@@ -186,8 +230,9 @@ That is the check working: something changed the tree. Look before fixing;
 `sudo bash scripts/install/setup-ea-user-macos.sh` re-creates a safe copy if you move the bad
 one aside.
 
-**ea-bot's tool calls fail with `ModuleNotFoundError`.** ea-bot's venv is
-missing or stale: rebuild `/Users/ea-bot/ea-system/.venv` as the owner with
+**ea-bot's tool calls fail with `ModuleNotFoundError`.** With no venv for
+ea-bot, run the doctor: its `ea-bot: packages` row names the fix. A venv
+that is there is stale: rebuild `/Users/ea-bot/ea-system/.venv` as the owner with
 step 2 of "Python packages in three places" ([SETUP.md](SETUP.md)). Do not
 run `venv` or `pip` in that folder.
 A venv that lacks a requirement does not lead the chat lane's PATH; the

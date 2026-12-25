@@ -341,20 +341,20 @@ def active(kind: str | None = None, today: date | None = None, raw: dict | None 
 
 
 def start(days: int = DEFAULT_DAYS, kinds=KINDS, share: float = DEFAULT_SHARE, skip=None) -> dict:
-    raw = _raw_config()
-    if not raw:
+    if not _raw_config():
         raise SystemExit(f"{owner_trust.private_dir() / remote_llm.CONFIG_FILE} is missing or unreadable")
     today = date.today()
     w = {"from": today.isoformat(), "until": (today + timedelta(days=max(1, days) - 1)).isoformat(),
          "kinds": [k for k in kinds if k in KINDS] or list(KINDS),
          "share": min(1.0, max(0.0, float(share))),
          "skip": list(DEFAULT_SKIP) if skip is None else [s for s in skip if str(s).strip()]}
-    raw.setdefault("ghost", {})
-    if not isinstance(raw["ghost"], dict):
-        raw["ghost"] = {}
-    raw["ghost"]["codex"] = w
-    owner_trust.write_owner_file(owner_trust.private_dir() / remote_llm.CONFIG_FILE,
-                                 (json.dumps(raw, indent=2) + "\n").encode(), mode=0o600)
+
+    def change(raw: dict, _fresh: bool) -> None:
+        if not isinstance(raw.get("ghost"), dict):
+            raw["ghost"] = {}
+        raw["ghost"]["codex"] = w
+
+    remote_llm.edit_config(change)
     return w
 
 
@@ -402,15 +402,43 @@ def archive_window(runner=None) -> dict:
 def stop() -> None:
     raw = _raw_config()
     if isinstance(raw.get("ghost"), dict) and "codex" in raw["ghost"]:
-        del raw["ghost"]["codex"]
-        owner_trust.write_owner_file(owner_trust.private_dir() / remote_llm.CONFIG_FILE,
-                                     (json.dumps(raw, indent=2) + "\n").encode(), mode=0o600)
+        def change(now: dict, _fresh: bool) -> None:
+            if isinstance(now.get("ghost"), dict):
+                now["ghost"].pop("codex", None)
+
+        remote_llm.edit_config(change)
 
 
 # ── the quota ─────────────────────────────────────────────────────────
 
+# Homebrew's two places on a Mac, and the Python versions it is asked for in
+# order (deploy/apply-host-macos.sh, brew_pythons).
+BREW_PREFIXES = ("/opt/homebrew", "/usr/local")
+BREW_PYTHONS = ("3.13", "3.12", "3.14", "3.11", "3.10")
+
+
+def system_path() -> list[str]:
+    """The folders of the resident's PATH after its own. On a Mac, the
+    Python the chat service's PATH leads with (resident_python), else
+    Homebrew's, comes before the system folders: Apple's /usr/bin/python3 is
+    3.9, which runs none of the tools."""
+    if sys.platform != "darwin":
+        return ["/usr/local/bin", "/usr/bin", "/bin"]
+    import resident_python
+    pythons = [f"{p}/opt/python@{v}/libexec/bin" for v in BREW_PYTHONS for p in BREW_PREFIXES]
+    if lead := resident_python.service_dir():
+        pythons.insert(0, lead)
+    first = next((d for d in pythons if os.access(f"{d}/python3", os.X_OK)), None)
+    return ([first] if first else []) + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+
+
+def resident_path() -> list[str]:
+    """The PATH of a command run as the resident."""
+    return [f"{BOT_TREE}/.venv/bin", f"{BOT_HOME}/.local/bin", *system_path()]
+
+
 def _bot_env(extra: dict | None = None) -> list[str]:
-    env = {"HOME": str(BOT_HOME), "PATH": f"{BOT_TREE}/.venv/bin:{BOT_HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin"}
+    env = {"HOME": str(BOT_HOME), "PATH": ":".join(resident_path())}
     env.update(extra or {})
     return ["sudo", "-n", "-u", RESIDENT, "env"] + [f"{k}={v}" for k, v in env.items()]
 
@@ -421,7 +449,7 @@ def read_limits(timeout: int = 30, runner=None) -> dict:
     "resets_at"}, "secondary": {...}, "read_at"} or {"error"}."""
     if runner is not None:
         return runner()
-    cmd = _bot_env() + ["codex", "app-server"]
+    cmd = _bot_env() + [codex_cli.resident_program(), "app-server"]
     try:
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, text=True, cwd=str(BOT_HOME))

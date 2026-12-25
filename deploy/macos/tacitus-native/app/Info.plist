@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>org.ea-system.tacitus-native</string>
+    <key>CFBundleName</key>
+    <string>Tacitus</string>
+    <key>CFBundleDisplayName</key>
+    <string>Tacitus</string>
+    <key>CFBundleExecutable</key>
+    <string>Tacitus</string>
+    <key>CFBundleIconFile</key>
+    <string>Tacitus</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.3.0</string>
+    <key>CFBundleVersion</key>
+    <string>2</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Tacitus reads your calendars to find times when you are free. This version changes nothing in them.</string>
+    <key>NSContactsUsageDescription</key>
+    <string>Tacitus looks up the address of a person you name.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Tacitus reads your mail in Mail. This version sends, moves and deletes nothing.</string>
+</dict>
+</plist>

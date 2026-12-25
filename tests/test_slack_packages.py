@@ -3,7 +3,7 @@
 requirements.txt holds no Slack package; requirements-slack.txt holds
 both. scripts/install/install_plan.py decides which files an install
 gets (install.sh and setup.sh take them from it, and their own tests in
-tests/test_install_sh.py and tests/test_setup_crontab.py run the scripts),
+tests/test_install_sh.py and tests/test_setup_run.py run the scripts),
 setup's chat question installs the Slack file when Slack is the answer,
 the doctor names a missing Slack package, and a process whose chat runs
 on Slack without the packages gets one plain line, never an ImportError.
@@ -277,7 +277,7 @@ def test_an_update_runs_pip_only_on_the_release_s_pinned_list():
     line: the deploy hooks run no pip, so the Slack packages an install
     has stay, and the run of setup.sh an upgrade asks for (docs/INSTALL.md,
     Upgrade; the root step's cron step) is what adds them
-    (tests/test_setup_crontab.py). The signed-release updater's one pip is
+    (tests/test_setup_run.py). The signed-release updater's one pip is
     scripts/pinned_packages.py's, on the release's signed pinned list into
     that release's own folder (tests/test_update_packages.py). A release
     whose lists name a package that list does not cover is held, with the

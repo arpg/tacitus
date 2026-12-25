@@ -97,6 +97,27 @@ def _no_route(page):
     return page
 
 
+_PAGES = []  # the page made last: `wait_for` lets Playwright run through it
+
+
+def _held(page):
+    _PAGES[:] = [page]
+    return page
+
+
+def _let_run(ms):
+    """Wait `ms` with Playwright running. Its sync API calls a test's own
+    handlers (page.route, page.on) only while a Playwright call runs, so a
+    plain sleep would wait for a request that sits undelivered."""
+    if _PAGES:
+        try:
+            _PAGES[0].wait_for_timeout(ms)
+            return
+        except Exception:  # noqa: BLE001 - the page is closed, or another thread asks
+            pass
+    time.sleep(ms / 1000)
+
+
 class _Context:
     """A browser context whose pages are throttled in the stress mode, and
     whose pages refuse page.route while a service worker may run."""
@@ -105,7 +126,7 @@ class _Context:
         self._c, self._workers = ctx, workers
 
     def new_page(self):
-        page = throttled(self._c.new_page())
+        page = _held(throttled(self._c.new_page()))
         return _no_route(page) if self._workers else page
 
     def __getattr__(self, name):
@@ -123,7 +144,7 @@ class _Browser:
         return _Context(ctx, workers=kw.get("service_workers", "allow") != "block")
 
     def new_page(self, **kw):
-        page = throttled(self._b.new_page(**kw))
+        page = _held(throttled(self._b.new_page(**kw)))
         return _no_route(page) if kw.get("service_workers", "allow") != "block" else page
 
     def __getattr__(self, name):
@@ -206,8 +227,9 @@ def wait_for(fn, timeout=5.0, *, equals=_ANY, msg=None):
     counts as not yet. A read of the page or of a stub's record that an
     assert checks goes in here (tests/test_webui_waits.py): the page draws
     after an answer comes, and a request the page sends after a click can
-    land after the click's own check in the page. A timeout names fn, its
-    last answer or error, and `msg`."""
+    land after the click's own check in the page. Playwright runs between
+    two looks, so fn may read what a page.route handler wrote. A timeout
+    names fn, its last answer or error, and `msg`."""
     timeout *= SLOW
     end = time.time() + timeout
     got, err = None, None
@@ -220,7 +242,7 @@ def wait_for(fn, timeout=5.0, *, equals=_ANY, msg=None):
             err = e
         if time.time() >= end:
             break
-        time.sleep(0.02)
+        _let_run(20)
     try:
         what = inspect.getsource(fn).strip()
     except (OSError, TypeError):
@@ -587,6 +609,57 @@ def _pair_and_approve(browser, relay_bot, contexts, workers=False):
     page.locator("#relay-note").click(position={"x": 6, "y": 6})
     expect(page.locator("#relay-note")).to_be_hidden()
     return tail, page, errors, asked
+
+
+API = re.compile(r".*/chat/api/.*")
+
+# Made-up answers for the Home and Models pages: each read is counted, and waits while `__hold` is set; `__drawn`
+# counts the answers the page has had time to draw. With `__first` set, the first read fails: at once ('fails'), or
+# when the test sets it to that ('open' until then); `__failed` says that the page has had time to hear it.
+SETTINGS_READS = """() => { window.__reads = 0; window.__drawn = 0; window.__hold = false; window.__first = ''; window.__failed = false; const real = call;
+  const answers = {
+    '/settings/home': () => ({}),
+    '/settings/sky': () => ({ place: { name: 'Saved place', lat: 1, lon: 2 }, matched: `Read ${__reads}` }),
+    '/settings/routing': () => ({ local: { configured: false, detail: `Read ${__reads}` }, values: ['local', 'hosted'], hosted_names: {},
+      simple: { choices: [], line: '' }, presets: [{ name: 'p1', label: 'Preset one', note: '' }], preset_now: '',
+      rows: Array.from({ length: 40 }, (_, i) => ({ task: `t${i}`, label: `Made-up task ${i}`, value: 'local', allowed: ['local', 'hosted'],
+        hosted_allowed: [], hosted: 'm', what: 'A made-up task.', help: `Made-up help ${i}`, effective: 'local', why: 'made up' })) }) };
+  call = async (m, p, ...r) => {
+    if (!answers[p]) return real(m, p, ...r);
+    if (p !== '/settings/home') __reads += 1;
+    if (__first && p !== '/settings/home' && __reads === 1) {
+      while (__first !== 'fails') await new Promise((ok) => setTimeout(ok, 20));
+      setTimeout(() => { __failed = true; }, 100);
+      throw new Error('a made-up failure');
+    }
+    const d = answers[p]();
+    while (__hold) await new Promise((ok) => setTimeout(ok, 20));
+    if (p !== '/settings/home') setTimeout(() => { __drawn += 1; }, 100);
+    return d;
+  }; }"""
+
+
+@pytest.fixture
+def away_settings(browser, relay_bot):
+    """A page on the away-from-home connection with SETTINGS_READS in place,
+    and the move back to the owner's network."""
+    contexts = []
+    _tail, page, errors, _asked = _pair_and_approve(browser, relay_bot, contexts)
+    page.evaluate("() => { tryDirect.steps = [3600000]; PATH.tries = 0; watchDirect(); }")  # no try of its own
+    wait_for(lambda: page.evaluate("[T.relay, PATH.ui]"), equals=[True, True])
+    page.evaluate(SETTINGS_READS)
+
+    def move():
+        page.context.unroute(API)
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        wait_for(lambda: page.evaluate("T.relay") is False, 15)
+        wait_for(lambda: page.evaluate("__reads"), equals=2)
+
+    page.click("#open-settings")
+    yield page, move
+    for c in contexts:
+        c.close()
+    assert not errors, errors
 
 
 def _kept(page, name):

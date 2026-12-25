@@ -20,6 +20,10 @@
 #                       (run_wall.py --shift), on ubuntu-latest
 #   wall-docker         the wall in the image, with the two-user layout (a full
 #                       run, or a pull request touching a platform path)
+#   mac-helper-record   the ready-built Mac app that a pull request's
+#                       helper.json names was built by mac-helper.yml from a
+#                       commit of main (a full run, or a pull request that
+#                       changes that file)
 #   changes             lists the platform paths and says whether a diff
 #                       touches one (the macOS and Docker walls then run)
 #   bootstrap-linux     install.sh as a new user runs it
@@ -100,6 +104,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       platform: ${{ steps.paths.outputs.platform }}
+      helper: ${{ steps.paths.outputs.helper }}
     steps:
       - uses: actions/checkout@v7.0.1
         if: github.event_name == 'pull_request'
@@ -113,12 +118,16 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           # install and setup, deploy (Docker and macOS files included), the
           # Docker files, run-agent.sh, anything named for macOS, the mediator,
-          # its gates and the sandbox (and its live test), owner trust, native
-          # accounts, the install checks, and this workflow.
-          PLATFORM_PATHS: '^(install\.sh|run-agent\.sh|run-plugin\.sh|Dockerfile|compose\.yaml|\.dockerignore|requirements[^/]*|deploy/|scripts/install/|tests/install/|tests/(test_mediator_guard_live|mediator_guard_probe)\.py|\.github/workflows/|scripts/dev/(vm_install_check|mac_accounts_probe|install_check_scheduled)|preprocessor/(native_accounts|mail_mediat[a-z]*|mediator_guard|sandbox_proof|owner_trust|[a-z_]*_gate)\.py)|(^|/)[^/]*(macos|darwin)[^/]*'
+          # its gates and the sandbox (and its live test), Codex, owner trust, native
+          # accounts (and the Mac helper's live test and the scripts that
+          # fetch and record it), the install checks, and the workflows.
+          PLATFORM_PATHS: '^(install\.sh|run-agent\.sh|run-plugin\.sh|Dockerfile|compose\.yaml|\.dockerignore|requirements[^/]*|deploy/|scripts/install/|tests/install/|tests/(test_mediator_guard_live|mediator_guard_probe|test_codex_confined|test_native_helper_live)\.py|tests/native_helper_probe\.swift|\.github/workflows/|scripts/native_app\.py|scripts/dev/(vm_install_check|mac_accounts_probe|mac_helper_record|install_check_scheduled)|preprocessor/(native_accounts|mail_mediat[a-z]*|mediator_guard|sandbox_proof|codex_[a-z]*|owner_trust|[a-z_]*_gate)\.py)|(^|/)[^/]*(macos|darwin)[^/]*'
         run: |
           if [ "${{ github.event_name }}" != pull_request ]; then
-            echo "platform=true" >> "$GITHUB_OUTPUT"; exit 0
+            printf 'platform=true\nhelper=true\n' >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -qxF deploy/macos/tacitus-native/helper.json; then
+            echo "helper=true" >> "$GITHUB_OUTPUT"
           fi
           if git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -Eq "$PLATFORM_PATHS"; then
             echo "platform=true" >> "$GITHUB_OUTPUT"
@@ -201,6 +210,10 @@ jobs:
         env:
           WALL_VERBOSE: "1"
         run: python3 tests/run_wall.py --browser
+
+      - name: The page readers in a real browser
+        # The wall has no Chromium, so these files' browser tests skip there.
+        run: python3 -m pytest -q -rs tests/test_fetch_url_ssrf.py tests/test_web_browser.py
 
   browser-stress:
     # One seeded pass of every browser file under stress, each run's seed
@@ -297,6 +310,29 @@ jobs:
         if: env.LEG_TESTS == 'true'
         run: python3 tests/validate_config.py --ci
 
+  mac-helper-record:
+    # deploy/macos/tacitus-native/helper.json names the Mac app that a
+    # release brings (docs/macos-native-accounts.md, "The build on GitHub").
+    # This downloads that app and asks GitHub's attestation which workflow
+    # built it and from which commit. The macOS leg of sandbox-live runs it.
+    name: mac-helper-record
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.helper == 'true' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          # The attested commit must be in main's history.
+          fetch-depth: 0
+
+      - name: The recorded Mac app was built on GitHub from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/dev/mac_helper_record.py check
+
   sandbox-live:
     # The mail mediator's sandbox run for real (tests/test_mediator_guard_live.py):
     # on Linux a transient systemd unit with the mediator's own lines, with
@@ -307,11 +343,15 @@ jobs:
     # profile, with mail_mediator.py itself and a PDF read under it. Three
     # Ubuntu releases, because the sandbox has a
     # form for each: AppArmor 3 (22.04), AppArmor 4 with a systemd before
-    # PrivatePIDs= (24.04), and both new (the latest). It needs root and host tools, which
+    # PrivatePIDs= (24.04), and both new (the latest). The macOS leg also
+    # builds Tacitus.app, the helper for the Mac's own accounts, runs it
+    # under its own profile, exchanges it under a launch agent and tries the
+    # app that helper.json names (tests/test_native_helper_live.py). It needs root and host tools, which
     # the wall's guard refuses (and tests/conftest.py, hence --noconftest),
     # so it runs here, outside the wall, on a pull request that touches a
     # platform path, a full run and main. pytest -s prints each probe's
-    # answers into the log.
+    # answers into the log. On macOS a second step does the same for the
+    # sandbox Codex puts around a turn's commands, the only one there.
     name: sandbox-live (${{ matrix.os }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.platform == 'true' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
@@ -353,6 +393,21 @@ jobs:
         env:
           MEDIATOR_ABSTRACT_EXPECTED: ${{ matrix.abstract }}
         run: python3 -m pytest --noconftest tests/test_mediator_guard_live.py -v -s -rs
+
+      # A real Codex with no login: `codex sandbox` makes no model call. The
+      # version is pinned, so a run answers for one known binary. The live
+      # tests skip where CODEX_CONFINED_LIVE names none.
+      - name: Codex's sandbox, run for real
+        if: runner.os == 'macOS'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/codex" --no-audit --no-fund @openai/codex@0.180.0
+          CODEX_CONFINED_LIVE="$RUNNER_TEMP/codex/node_modules/.bin/codex" \
+            python3 -m pytest --noconftest tests/test_codex_confined.py -k test_live -v -s -rs
+
+      # On its own, so a failure of the sandbox cases above does not hide it.
+      - name: The Mac helper, built and run
+        if: runner.os == 'macOS' && !cancelled()
+        run: python3 -m pytest --noconftest tests/test_native_helper_live.py -v -s -rs
 
   wall-shifted:
     # The wall's files (not the browser lane) with every clock 40 days on
@@ -546,7 +601,7 @@ jobs:
     # The one check branch protection requires. always() keeps it running
     # when a job it needs was skipped; the step reads each result.
     if: always()
-    needs: [changes, lint-and-validate, browser, browser-stress, wall, sandbox-live, wall-shifted, wall-docker, bootstrap-linux, bootstrap-macos, install-smoke-linux, install-smoke-macos, install-check-linux, install-check-macos]
+    needs: [changes, lint-and-validate, browser, browser-stress, wall, mac-helper-record, sandbox-live, wall-shifted, wall-docker, bootstrap-linux, bootstrap-macos, install-smoke-linux, install-smoke-macos, install-check-linux, install-check-macos]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

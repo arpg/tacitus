@@ -48,6 +48,7 @@ import owner_steps  # noqa: E402
 import owner_trust  # noqa: E402
 import setup_questions as Q  # noqa: E402
 import user_init  # noqa: E402
+from local_http import LocalHTTPServer  # noqa: E402
 
 DEFAULT_BIND = "127.0.0.1"
 DEFAULT_PORT = 8480
@@ -74,6 +75,8 @@ _HOST_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9
 _LENGTH = re.compile(r"[0-9]{1,12}")
 # How user_init's writers report a file they wrote.
 _SAVED = re.compile(r"^-> (?:Saved|Wrote) (\S+)")
+_DAMAGED = re.compile(r"^\S+ was damaged, so ")  # user_init.say_kept
+_KEPT = re.compile(r"^The settings for ")  # user_init.write_autonomy
 
 
 class HttpError(Exception):
@@ -124,7 +127,7 @@ def next_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None)
 
 # -- the server -----------------------------------------------------------
 
-class SetupServer(http.server.ThreadingHTTPServer):
+class SetupServer(LocalHTTPServer):
     """One thread per connection, at most MAX_CONNECTIONS at once; the
     state of one setup session: its EA directory, its token, the inbox
     phase's result for the autonomy phase that follows it."""
@@ -181,11 +184,16 @@ class SetupServer(http.server.ThreadingHTTPServer):
 
     def context(self) -> dict:
         """The questions' facts for this EA directory, read now. Call with
-        `lock` held: user_init's writers read module globals."""
+        `lock` held: user_init's writers read module globals. Settings this
+        login cannot read are the page's error, with what to do."""
         user_init.use_ea_dir(self.ea_dir)
-        if self.tz is None:
-            self.tz = user_init.detect_system_timezone()
-        return user_init.context(tz=self.tz, ask_mac=self.ask_mac)
+        try:
+            user_init.check_settings_readable()
+            if self.tz is None:
+                self.tz = user_init.detect_system_timezone()
+            return user_init.context(tz=self.tz, ask_mac=self.ask_mac)
+        except SystemExit as e:
+            raise HttpError(409, str(e.code)) from None
 
     def stop_later(self) -> None:
         threading.Thread(target=self.shutdown, daemon=True).start()
@@ -429,6 +437,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         lines = [ln.strip() for ln in out.getvalue().splitlines() if ln.strip()]
         saved = [m.group(1) for m in map(_SAVED.match, lines) if m]
         self._json(200, {"ok": True, "saved": saved,
+                         "damaged": [ln for ln in lines if _DAMAGED.match(ln)],
+                         "kept": [ln for ln in lines if _KEPT.match(ln)],
                          "notes": [ln for ln in lines if not _SAVED.match(ln)]})
 
     def _doctor(self) -> None:

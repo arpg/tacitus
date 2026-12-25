@@ -17,7 +17,10 @@ import pwd
 import subprocess
 import sys
 import tempfile
+import types
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 DOCTOR = REPO / "scripts" / "ea-doctor.py"
@@ -469,6 +472,165 @@ def test_the_mac_user_step_closes_the_home_and_verifies_its_mode():
     assert "ea-bot home mode (750 expected)" in text
 
 
+def _closed_install(tmp_path):
+    """(~/.ea as a link, the resident's home it points into)."""
+    home = tmp_path / "resident"
+    for rel in ("config", "state", "logs", "auth"):
+        (home / ".ea" / rel).mkdir(parents=True)
+    link = tmp_path / ".ea"
+    link.symlink_to(home / ".ea")
+    return link, home
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens every directory")
+def test_a_login_made_before_the_root_step_gets_one_line_and_no_mkdir(tmp_path, monkeypatch, capsys):
+    """The home opens to its group and not to this login: the owner's bits
+    are off here, which closes it to the test as a missing group does."""
+    mod = _doctor_module()
+    link, home = _closed_install(tmp_path)
+    monkeypatch.setattr(mod.grp, "getgrnam", lambda n: types.SimpleNamespace(gr_gid=home.stat().st_gid))
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / "private"))
+    monkeypatch.setattr(sys, "argv", ["ea-doctor.py", "--json", "--ea-dir", str(link)])
+    home.chmod(0o050)
+    try:
+        code = mod.main()
+    finally:
+        home.chmod(0o700)
+    out = capsys.readouterr().out
+    doc = json.loads(out)
+    fails = [x for x in doc["results"] if x["status"] == "FAIL"]
+    assert code == 1 and [x["name"] for x in fails] == ["this login"], fails
+    assert "log out of the computer" in fails[0]["fix"] and "log in again" in fails[0]["fix"]
+    assert "mkdir" not in out and "missing" not in out
+    assert not {"profile", "owner in group ea"} & {x["name"] for x in doc["results"]}
+    # The same tree in a login that opens it goes through every check.
+    r = _run("--json", ea_dir=link)
+    names = {x["name"] for x in json.loads(r.stdout)["results"]}
+    assert "this login" not in names and "config: user-profile.json" in names
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens every directory")
+@pytest.mark.parametrize("mode", [0o000, 0o010])
+def test_a_config_directory_closed_to_the_group_is_no_old_login(tmp_path, monkeypatch, mode):
+    """No new login opens a directory whose mode is wrong, so its own row
+    and fix come instead."""
+    mod = _doctor_module()
+    link, home = _closed_install(tmp_path)
+    monkeypatch.setattr(mod.grp, "getgrnam", lambda n: types.SimpleNamespace(gr_gid=home.stat().st_gid))
+    config = home / ".ea" / "config"
+    config.chmod(mode)
+    try:
+        assert mod.login_before_root_step(link) is False and mod.RESULTS == []
+        monkeypatch.setattr(mod, "_resident_home", lambda: tmp_path)
+        monkeypatch.setattr(mod.pwd, "getpwnam", lambda n: pwd.getpwuid(os.getuid()))
+        monkeypatch.setattr(mod, "check_ea_bot_claude", lambda h: None)
+        monkeypatch.setattr(mod, "check_claude_token_copies", lambda h, e: None)
+        mod.check_users_and_dirs(link)
+        [row] = [r for r in mod.RESULTS if r["name"] == "dir: ~/.ea/config"]
+        assert row["status"] == "FAIL" and "chmod 750" in row["fix"]
+        config.chmod(0o050)
+        assert mod.login_before_root_step(link) is True
+    finally:
+        config.chmod(0o700)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens every directory")
+def test_a_directory_that_is_there_and_closed_is_not_called_missing(tmp_path, monkeypatch):
+    mod = _doctor_module()
+    link, home = _closed_install(tmp_path)
+    (home / ".ea" / "auth").rmdir()
+    me = pwd.getpwuid(os.getuid())
+    monkeypatch.setattr(mod, "_resident_home", lambda: tmp_path)
+    monkeypatch.setattr(mod.pwd, "getpwnam", lambda n: me)
+    monkeypatch.setattr(mod, "check_ea_bot_claude", lambda h: None)
+    monkeypatch.setattr(mod, "check_claude_token_copies", lambda h, e: None)
+
+    def rows():
+        mod.RESULTS.clear()
+        mod.check_users_and_dirs(link)
+        return {r["name"]: r for r in mod.RESULTS if r["name"].startswith("dir: ")}
+
+    assert rows()["dir: ~/.ea/auth"]["detail"] == "missing"
+    home.chmod(0)
+    try:
+        closed = rows()
+    finally:
+        home.chmod(0o700)
+    assert len(closed) == 4
+    for row in closed.values():
+        assert row["status"] == "FAIL" and "cannot reach it" in row["detail"]
+        assert "mkdir" not in row["fix"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens every directory")
+@pytest.mark.parametrize("mode", [0o000, 0o600, 0o300])
+@pytest.mark.parametrize("name", ["auth", "config"])
+def test_a_closed_auth_or_config_directory_gets_one_row_with_its_mode(tmp_path, name, mode):
+    """The files in a directory this login cannot open are not missing, and
+    a cp into it fails: one row names the directory and the chmod."""
+    link, home = _closed_install(tmp_path)
+    ea = home / ".ea"
+    for f in (REPO / "config").glob("*.json"):
+        (ea / "config" / f.name).write_text(f.read_text())
+    (ea / "auth" / "scheduled-send-hmac.key").write_text("made-up")
+    (ea / "auth" / "msal_token_cache.json").write_text("{}")
+    (ea / name).chmod(mode)
+    try:
+        r = _run("--json", ea_dir=link)
+    finally:
+        (ea / name).chmod(0o700)
+    assert "Traceback" not in r.stderr, r.stderr[-1500:]
+    rows = json.loads(r.stdout)["results"]
+    [closed] = [x for x in rows if x["name"] == f"dir: ~/.ea/{name}"]
+    assert closed["status"] == "FAIL" and "chmod 750" in closed["fix"]
+    assert "this login cannot open it" in closed["detail"]
+    about = {"auth": ("auth: ", "owner trust: "), "config": ("config", "install overlay", "pause", "webhooks")}[name]
+    wrong = [x for x in rows if x["name"].startswith(about)
+             and ("missing" in x["detail"] or "absent" in x["detail"] or x["fix"].startswith("cp "))
+             and x["name"] not in ("owner trust: chat settings", "owner trust: secrets")]
+    assert wrong == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens every directory")
+def test_a_closed_directory_has_its_row_before_the_root_step_also(tmp_path, monkeypatch):
+    mod = _doctor_module()
+    link, home = _closed_install(tmp_path)
+
+    def nobody(name):
+        raise KeyError(name)
+
+    monkeypatch.setattr(mod.pwd, "getpwnam", nobody)
+    monkeypatch.setattr(mod, "_resident_home", lambda: nobody("ea-bot"))
+
+    def rows():
+        mod.RESULTS.clear()
+        mod.check_users_and_dirs(link)
+        return {r["name"]: r["fix"] for r in mod.RESULTS if r["name"].startswith("dir: ")}
+
+    assert rows() == {}
+    for name in ("config", "auth"):
+        (home / ".ea" / name).chmod(0)
+        try:
+            assert rows() == {f"dir: ~/.ea/{name}": f"chmod 750 {link / name}"}
+        finally:
+            (home / ".ea" / name).chmod(0o700)
+    # Closed by the directory above: a chmod of the folder itself would fail.
+    (home / ".ea").chmod(0)
+    try:
+        above = rows()
+    finally:
+        (home / ".ea").chmod(0o700)
+    assert set(above) == {"dir: ~/.ea/config", "dir: ~/.ea/auth"}
+    assert all(f"ls -ld {link}/ " in fix and "chmod" not in fix for fix in above.values())
+    # Another login's folder is not this login's to chmod.
+    (home / ".ea" / "auth").chmod(0)
+    monkeypatch.setattr(mod.os, "geteuid", lambda: os.getuid() + 1)
+    try:
+        assert "chmod" not in rows()["dir: ~/.ea/auth"]
+    finally:
+        (home / ".ea" / "auth").chmod(0o700)
+
+
 def _doctor_module():
     import importlib.util
     spec = importlib.util.spec_from_file_location("ea_doctor_gmail_owner", DOCTOR)
@@ -597,9 +759,249 @@ def test_the_doctor_checks_the_assistants_packages_and_names_the_command(tmp_pat
     assert r["status"] == "WARN" and "beta" in r["detail"] and "alpha" not in r["detail"]
     assert r["fix"] == f"run: sudo -u ea-bot {venv}/bin/python3 -m pip install -r " \
                        f"{home / 'ea-system' / 'requirements.txt'}"
-    # no venv: no row
-    monkeypatch.setattr(mod, "_resident_home", lambda: tmp_path / "nowhere")
+    # no account: no row
+    def no_account():
+        raise KeyError("ea-bot")
+    monkeypatch.setattr(mod, "_resident_home", no_account)
     assert rows() == []
+
+
+@pytest.fixture
+def system_python(tmp_path, monkeypatch):
+    """The doctor on a Linux install where ea-bot has no venv, with `sudo`
+    answered by `ask` (what it prints and its exit code, or an exception)."""
+    mod, home, venv, req, rows = _packages_doctor(tmp_path, monkeypatch, [])
+    monkeypatch.syspath_prepend(str(DOCTOR.parent / "install"))  # REPO is a folder of the test's here
+    monkeypatch.setattr(mod.sys, "platform", "linux")
+    req = tmp_path / "requirements.txt"
+    req.write_text("# list\nalpha>=1\nBeta_Two>=2.10  # words\ngamma\ndelta>=1  # optional\n")
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    monkeypatch.setattr(mod, "_resident_home", lambda: bare)
+    import resident_python
+    monkeypatch.setattr(resident_python, "service_path", lambda: [])
+    monkeypatch.setattr(resident_python, "bin_dir", lambda: "")
+    calls = []
+
+    class Asked:
+        def __init__(self, argv, **kw):
+            calls.append((argv, kw))
+            if isinstance(Asked.answer, Exception):
+                raise Asked.answer
+            self.returncode, out = Asked.answer
+            self.stdout = tempfile.TemporaryFile()
+            self.stdout.write(out)
+            self.stdout.seek(0)
+
+        def wait(self, timeout=None):
+            assert timeout
+            return self.returncode
+    monkeypatch.setattr(mod.subprocess, "Popen", Asked)
+
+    def ask(stdout=b"", returncode=0, error=None):
+        Asked.answer = error or (returncode, stdout)
+        return rows()
+    return mod, bare, calls, ask
+
+
+HELD = b"alpha 1.0\nBeta_Two 2.10.1\ngamma 0.1\n"
+
+
+def test_with_no_environment_the_row_is_about_the_system_python(system_python):
+    mod, home, calls, ask = system_python
+    [r] = ask(HELD)
+    assert (r["name"], r["status"]) == ("ea-bot: packages", "PASS")
+    assert "delta" not in r["detail"]
+    [(argv, kw)] = calls
+    assert argv[:5] == ["sudo", "-n", "-u", "ea-bot", "env"] and f"HOME={home}" in argv
+    # the optional package is not asked about, and ea-bot's user site counts
+    assert argv[-3:] == ["alpha", "Beta_Two", "gamma"] and "-I" not in argv
+    assert kw["stdin"] == subprocess.DEVNULL and "shell" not in kw
+
+    [r] = ask(b"Beta_Two 2.10\n")
+    assert r["status"] == "WARN" and r["detail"].endswith("which lacks alpha>=1, gamma")
+    assert 'docs/SETUP.md, "Python packages in three places"' in r["fix"]
+
+
+def test_a_system_package_below_its_floor_counts_as_lacking(system_python):
+    mod, home, calls, ask = system_python
+    [r] = ask(b"alpha 0.0.1\nBeta_Two 2.9.9\ngamma 0.0.1\n")
+    assert r["status"] == "WARN"
+    assert r["detail"].endswith("which lacks alpha>=1 (installed 0.0.1), Beta_Two>=2.10 (installed 2.9.9)")
+    # a package whose version cannot be read is not called held
+    [r] = ask(b"alpha None\nBeta_Two 2.10\ngamma 1\n")
+    assert r["detail"].endswith("which lacks alpha>=1")
+
+
+def test_on_a_mac_the_row_names_the_command_for_the_python_the_chat_uses(system_python, monkeypatch):
+    """The setup on a Mac makes no venv, and a run of install.sh can fill
+    another Python than the one the chat's tool calls run."""
+    mod, home, calls, ask = system_python
+    monkeypatch.setattr(mod.sys, "platform", "darwin")
+    monkeypatch.setattr(mod.shutil, "which", lambda name, path=None: "/opt/homebrew/bin/python3")
+    monkeypatch.setattr(mod, "_python_version", {"/opt/homebrew/bin/python3": (3, 12)}.get)
+    [r] = ask(b"alpha 1\nBeta_Two 2.10\n")
+    assert r["status"] == "WARN" and r["detail"].endswith("which lacks gamma")
+    assert "in the chat" in r["detail"]
+    assert r["fix"].startswith("run: /opt/homebrew/bin/python3 -m pip install --break-system-packages -r "
+                               f"{mod.REPO / 'requirements.txt'} ")
+    assert '"macOS notes"' in r["fix"] and "three places" not in r["fix"]
+    assert ask(HELD)[0]["status"] == "PASS"
+    # no chat: the scheduled runs take the python3 of cron's block, which has its own row
+    calls.clear()
+    monkeypatch.setattr(mod, "NEEDS_CHAT", False)
+    assert ask(b"") == [] and calls == []
+
+
+def test_on_a_mac_the_row_asks_the_chat_services_path_and_names_the_step_that_mends_it(system_python, monkeypatch):
+    import resident_python
+    mod, home, calls, ask = system_python
+    monkeypatch.setattr(mod.sys, "platform", "darwin")
+    monkeypatch.setattr(mod.shutil, "which", lambda name, path=None: path.split(":")[0] + "/python3")
+    monkeypatch.setattr(mod, "_python_version", lambda p: (3, 12))
+    monkeypatch.setattr(resident_python, "service_path", lambda: ["/usr/local/bin", "/usr/bin"])
+    monkeypatch.setattr(resident_python, "bin_dir", lambda: "/filled/bin")
+    [r] = ask(b"alpha 1\n")
+    assert "PATH=/usr/local/bin:/usr/bin" in calls[-1][0]
+    assert r["status"] == "WARN" and r["fix"].startswith("sudo bash deploy/apply-host.sh ")
+    assert "/filled/bin/python3" in r["fix"] and "pip" not in r["fix"]
+    # the service has it first already: what lacks goes into that Python
+    monkeypatch.setattr(resident_python, "service_path", lambda: ["/filled/bin", "/usr/bin"])
+    [r] = ask(b"alpha 1\n")
+    assert "PATH=/filled/bin:/usr/bin" in calls[-1][0]
+    assert r["fix"].startswith("run: /filled/bin/python3 -m pip install ")
+
+
+@pytest.mark.parametrize("py,version,shown", [
+    ("/usr/bin/python3", (3, 9), "/usr/bin/python3 is Python 3.9"),
+    ("/opt/homebrew/bin/python3", (3, 15), "/opt/homebrew/bin/python3 is Python 3.15"),
+    ("/opt/homebrew/bin/python3", None, "not known"),
+    (None, None, "not known")])
+def test_on_a_mac_the_row_names_no_pip_command_for_a_python_the_packages_do_not_install_on(
+        system_python, monkeypatch, py, version, shown):
+    mod, home, calls, ask = system_python
+    monkeypatch.setattr(mod.sys, "platform", "darwin")
+    monkeypatch.setattr(mod.shutil, "which", lambda name, path=None: py)
+    monkeypatch.setattr(mod, "_python_version", lambda p: version)
+    [r] = ask(b"alpha 1\nBeta_Two 2.10\n")
+    assert r["status"] == "WARN" and "pip" not in r["fix"]
+    assert '"Python packages in three places": step 2' in r["fix"]
+    assert shown in r["fix"] and "3.10 to 3.14" in r["fix"]
+
+
+def test_with_no_environment_and_no_answer_there_is_no_row(system_python):
+    mod, home, calls, ask = system_python
+    assert ask(b"", returncode=1) == []
+    assert ask(error=FileNotFoundError("sudo")) == []
+    assert len(calls) == 2
+
+
+def test_an_environment_that_is_broken_or_unreadable_is_not_called_absent(system_python):
+    """The row says what is wrong with it, and nothing in it is run."""
+    mod, home, calls, ask = system_python
+    venv = home / "ea-system" / ".venv"
+
+    def row_says(why):
+        [r] = ask(HELD)
+        assert (r["name"], r["status"]) == ("ea-bot: packages", "WARN")
+        assert why in r["detail"] and str(venv) in r["detail"]
+        assert "it has no Python environment of its own" not in r["detail"]
+        assert '"Python packages in three places": step 2' in r["fix"] and "sudo" not in r["fix"]
+    venv.parent.mkdir(parents=True, exist_ok=True)
+    venv.symlink_to(home / "gone")
+    row_says("it is a link to a folder that is not there")
+    venv.unlink()
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python3").symlink_to(sys.executable)
+    row_says("no site-packages folder")
+    (venv / "lib" / "python3.12" / "site-packages").mkdir(parents=True)
+    (venv / "bin" / "python3").unlink()
+    (venv / "bin" / "python3").symlink_to(home / "gone")
+    row_says("links to a Python that is not there")
+    (venv / "bin" / "python3").unlink()
+    (venv / "bin" / "python3").symlink_to(sys.executable)
+    for shut, why in ((venv / "bin", "cannot reach its bin/python3"),
+                      (venv, "your account cannot read that folder")):
+        shut.chmod(0)
+        try:
+            if not os.access(shut, os.R_OK):    # root reads it all the same
+                row_says(why)
+        finally:
+            shut.chmod(0o755)
+    assert calls == []
+
+
+def test_a_question_that_does_not_end_does_not_hold_the_doctor(system_python, monkeypatch):
+    """The child is sudo, so the owner's kill is refused, and what it runs
+    loads ea-bot's own user site first, which can stall."""
+    import time
+    mod, home, calls, ask = system_python
+    monkeypatch.undo()
+    monkeypatch.syspath_prepend(str(DOCTOR.parent / "install"))
+    monkeypatch.setattr(mod, "_HELD_WAIT_S", 0.5, raising=False)
+    started = []
+
+    class Stalled(subprocess.Popen):
+        def __init__(self, argv, **kw):
+            kw.pop("cwd", None)
+            super().__init__([sys.executable, "-I", "-S", "-c", "import time; time.sleep(20)"], **kw)
+            started.append(self)
+
+        def send_signal(self, sig):
+            raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(mod.subprocess, "Popen", Stalled)
+    monkeypatch.setattr(mod.sys, "platform", "linux")
+    mod.RESULTS.clear()
+    t0 = time.monotonic()
+    try:
+        mod._check_resident_system_python(home, home.parent / "requirements.txt")
+        took = time.monotonic() - t0
+    finally:
+        for p in started:
+            os.kill(p.pid, 9)
+            p.wait()
+            p.stdout.close()
+    assert started and mod.RESULTS == [] and took < 10
+
+
+def test_the_packages_answer_has_a_size_limit(system_python, monkeypatch):
+    """The child is not read past the limit: its own write then fails."""
+    mod, home, calls, ask = system_python
+    monkeypatch.undo()
+    monkeypatch.syspath_prepend(str(DOCTOR.parent / "install"))
+    started = []
+
+    class Long(subprocess.Popen):
+        def __init__(self, argv, **kw):
+            super().__init__([sys.executable, "-I", "-S", "-c",
+                              "import os\nfor _ in range(1024): os.write(1, b'gamma 0.1\\n' * 100)"], **kw)
+            started.append(self)
+    monkeypatch.setattr(mod.subprocess, "Popen", Long)
+    monkeypatch.setattr(mod.sys, "platform", "linux")
+    mod.RESULTS.clear()
+    mod._check_resident_system_python(home, home.parent / "requirements.txt")
+    [p] = started
+    assert mod.RESULTS == [] and p.stdout.closed
+    assert p.wait(timeout=30) != 0
+
+
+def test_the_row_shows_no_text_of_the_assistants_own(system_python):
+    """What answers runs as ea-bot, so the row prints only names the
+    release's own list holds and the numbers of a version."""
+    mod, home, calls, ask = system_python
+    [r] = ask(b"alpha 0.5 run: sudo rm -rf /\nrun: sudo rm -rf /\n\xff\xfe\x1b[31mred\n"
+              b"gamma extra\nBeta_Two 1.\x1b[31mred\n" + b"x" * 20000)
+    assert r["status"] == "WARN"
+    assert r["detail"].endswith("which lacks alpha>=1 (installed 0.5), Beta_Two>=2.10 (installed 1), gamma")
+    for foreign in ("rm -rf", "\x1b", "red", "extra", "xxx"):
+        assert foreign not in r["detail"] + r["fix"]
+
+
+def test_the_packages_question_is_answered_by_the_interpreter_it_runs_in():
+    mod = _doctor_module()
+    out = subprocess.run([sys.executable, "-c", mod._HELD_PROBE, "pytest", "no-such-package-here"],
+                         capture_output=True, text=True, timeout=30)
+    assert (out.returncode, out.stdout.split()) == (0, ["pytest", pytest.__version__])
 
 
 def test_the_packages_fix_gives_the_owner_no_command_on_a_path_in_the_assistants_home(tmp_path, monkeypatch):
@@ -816,11 +1218,12 @@ def test_the_doctor_names_the_level_a_sender_s_pdf_is_read_at(monkeypatch):
 def test_every_run_of_the_host_prints_the_pdf_row_and_ci_skips_it():
     """A quick run printed no "PDF reader" row: `--ci` checks only the
     templates, so it skips every check of the host, this row included.
-    Every other run prints it, PASS or WARN, at any level."""
+    Every other run in a login that opens the settings prints it, PASS or
+    WARN, at any level."""
     import ast
     tree = ast.parse(DOCTOR.read_text())
     main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
-    host = [n for n in ast.walk(main) if isinstance(n, ast.If) and ast.unparse(n.test) == "not a.ci"]
+    host = [n for n in ast.walk(main) if isinstance(n, ast.If) and ast.unparse(n.test) == "readable and (not a.ci)"]
     called = {c.func.id for n in host for c in ast.walk(n)
               if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
     assert "check_pdf_reader" in called and "check_pdf_reader" in {
