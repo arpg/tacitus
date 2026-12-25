@@ -54,9 +54,11 @@ else from `autonomy-tiers.json`, as the terminal's `--phase autonomy`
 does. It keeps what it does not ask about: the permissions given for one
 contact, the tasks it has no question for (with "ask first" for every
 task, only the ones that ask first or need a button), and any other key.
-As the owner it takes them from the owner's own tiers, not from the copy
-in `config/`. The page and the terminal say for how many contacts a
-permission stays. The identity writer keeps the institution's letterhead and
+A task's note goes when its tier changes. As the owner it takes them from
+the owner's own tiers, not from the copy in `config/`; with no tiers of
+the owner's own yet, it takes the copy over first, as every first owner
+read does, and names the contacts for the person to check. Else the page
+and the terminal say for how many contacts the settings stay. The identity writer keeps the institution's letterhead and
 boilerplate from the file as it is, not from the copy without the
 template's values.
 

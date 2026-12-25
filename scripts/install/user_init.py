@@ -1307,12 +1307,13 @@ def tiers_in_use() -> dict:
         raise SystemExit(f"  The autonomy settings were not changed ({mine}): {e}") from None
 
 
-def _kept_block(old, new: dict, choice: str = "", note_key: str = "") -> dict:
-    """`new` over what the block held before. The record of a choice made
-    in chat (`note_key`) goes when this run changes the `choice`."""
+def _kept_block(old, new: dict, choice: str = "", *about: str) -> dict:
+    """`new` over what the block held before. The keys `about` the old
+    choice (the record of it from chat, a note that explains it) go when
+    this run changes the `choice`."""
     old = dict(old) if isinstance(old, dict) else {}
-    if note_key and old.get(choice) != new.get(choice):
-        old.pop(note_key, None)
+    if old.get(choice) != new.get(choice):
+        old = {k: v for k, v in old.items() if k not in about}
     return {**old, **new}
 
 
@@ -1321,8 +1322,13 @@ def write_autonomy(values: dict, ctx: dict, archive_completes: bool) -> dict:
     permissions given for one contact, the other keys, and the tasks it has
     no question for. "Ask first for every task" covers those tasks also, so
     only the ones that ask first or need a button stay then."""
+    tiers = _owner_tiers()
+    # With no tiers of the owner's own yet, the read takes the copy over.
+    taken_over = tiers is not None and not present(tiers.store_path())
     held = tiers_in_use()
     rows = held.get("task_tiers") if isinstance(held.get("task_tiers"), dict) else {}
+    # The template's name for the task asked about as archive_organize_inbox.
+    rows = {k: v for k, v in rows.items() if k != "archive_email"}
     if values["conservative-defaults"]:
         task_tiers = {k: dict(v) for k, v in CONSERVATIVE_TIERS.items()}
         rows = {k: v for k, v in rows.items() if k in task_tiers or isinstance(v, dict)
@@ -1330,7 +1336,8 @@ def write_autonomy(values: dict, ctx: dict, archive_completes: bool) -> dict:
     else:
         task_tiers = {task: {"tier": values["tier-" + task.replace("_", "-")]}
                       for task, _desc, _tier in Q.TASK_TYPES}
-    task_tiers = {**rows, **{k: _kept_block(rows.get(k), v, "tier", "promoted") for k, v in task_tiers.items()}}
+    task_tiers = {**rows, **{k: _kept_block(rows.get(k), v, "tier", "promoted", "note")
+                             for k, v in task_tiers.items()}}
     # The template's example contact is nobody's permission.
     examples = template_values(Q.AUTONOMY_FILE).get("per_contact_overrides") or {}
     contacts = held.get("per_contact_overrides")
@@ -1364,8 +1371,9 @@ def write_autonomy(values: dict, ctx: dict, archive_completes: bool) -> dict:
     }
     _save_autonomy(autonomy)
     if contacts:
-        n = len(contacts)
-        print(f"  The permissions you gave for {n} contact{'' if n == 1 else 's'} stay as they are.")
+        line = f"  The settings for {len(contacts)} contact{'' if len(contacts) == 1 else 's'} "
+        print(line + (f"come from {tiers.TIERS_FILE}. Check that they are yours: {', '.join(map(repr, contacts))}"
+                      if taken_over else "stay as they are."))
     return autonomy
 
 

@@ -75,7 +75,7 @@ _LENGTH = re.compile(r"[0-9]{1,12}")
 # How user_init's writers report a file they wrote.
 _SAVED = re.compile(r"^-> (?:Saved|Wrote) (\S+)")
 _DAMAGED = re.compile(r"^\S+ was damaged, so ")  # user_init.say_kept
-_KEPT = re.compile(r"^The permissions you gave ")  # user_init.write_autonomy
+_KEPT = re.compile(r"^The settings for ")  # user_init.write_autonomy
 
 
 class HttpError(Exception):

@@ -614,6 +614,21 @@ def test_a_closed_directory_has_its_row_before_the_root_step_also(tmp_path, monk
             assert rows() == {f"dir: ~/.ea/{name}": f"chmod 750 {link / name}"}
         finally:
             (home / ".ea" / name).chmod(0o700)
+    # Closed by the directory above: a chmod of the folder itself would fail.
+    (home / ".ea").chmod(0)
+    try:
+        above = rows()
+    finally:
+        (home / ".ea").chmod(0o700)
+    assert set(above) == {"dir: ~/.ea/config", "dir: ~/.ea/auth"}
+    assert all(f"ls -ld {link}/ " in fix and "chmod" not in fix for fix in above.values())
+    # Another login's folder is not this login's to chmod.
+    (home / ".ea" / "auth").chmod(0)
+    monkeypatch.setattr(mod.os, "geteuid", lambda: os.getuid() + 1)
+    try:
+        assert "chmod" not in rows()["dir: ~/.ea/auth"]
+    finally:
+        (home / ".ea" / "auth").chmod(0o700)
 
 
 def _doctor_module():

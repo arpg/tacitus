@@ -1035,10 +1035,10 @@ def test_the_autonomy_phase_keeps_what_it_does_not_ask_about(monkeypatch, tmp_pa
     # Ask first for every task covers the ones the phase has no question for.
     poll = tasks.get("fill_scheduling_poll", {}).get("tier")
     assert poll == (None if conservative else "do-and-tell")
-    assert "The permissions you gave for 1 contact stay as they are" in capsys.readouterr().out
+    assert "The settings for 1 contact stay as they are" in capsys.readouterr().out
     path.write_text(json.dumps(template))
     _run_answers(monkeypatch, tmp_path, answers, "--phase", "autonomy")
-    assert "permissions you gave" not in capsys.readouterr().out
+    assert "The settings for" not in capsys.readouterr().out
 
 
 def test_as_the_owner_the_kept_permissions_come_from_the_owners_tiers(monkeypatch, tmp_path, capsys):
@@ -1059,7 +1059,7 @@ def test_as_the_owner_the_kept_permissions_come_from_the_owners_tiers(monkeypatc
             now = json.loads(path.read_text())
             assert [k for k in now["per_contact_overrides"] if k != "_doc"] == kept, path
             assert now["task_tiers"]["draft_email_response"]["tier"] == "ask-first"
-        assert ("permissions you gave" in capsys.readouterr().out) is bool(kept)
+        assert ("The settings for" in capsys.readouterr().out) is bool(kept)
     # A file of the owner's that another account could have changed is not written over.
     store.write_text(json.dumps({"per_contact_overrides": {"pat@example.org": GIVEN}}))
     store.chmod(0o666)
@@ -1088,6 +1088,54 @@ def test_as_the_owner_tiers_that_could_not_be_read_are_not_written_over(monkeypa
     assert list(json.loads(store.read_text())["per_contact_overrides"]) == ["_doc"]
 
 
+def _per_task(tier: str) -> dict:
+    return {"conservative-defaults": False, "auto-promote-threshold": 5,
+            **{"tier-" + task.replace("_", "-"): tier or default for task, _d, default in user_init.Q.TASK_TYPES}}
+
+
+def test_archiving_set_to_ask_first_leaves_no_wider_archive_row(monkeypatch, tmp_path):
+    """The template calls the task archive_email, the question
+    archive_organize_inbox: one answer covers both."""
+    path = _tree(monkeypatch, tmp_path) / "autonomy-tiers.json"
+    for answers in (_per_task("ask-first"), {"conservative-defaults": True, "auto-promote-threshold": 5}):
+        path.write_text(json.dumps(user_init.template_values(path.name)))
+        user_init.write_autonomy(answers, {}, True)
+        rows = json.loads(path.read_text())["task_tiers"]
+        assert {k: v["tier"] for k, v in rows.items() if k.startswith("archive")} == {
+            "archive_organize_inbox": "ask-first"}
+
+
+def test_a_note_about_the_old_tier_goes_when_the_tier_changes(monkeypatch, tmp_path):
+    path = _tree(monkeypatch, tmp_path) / "autonomy-tiers.json"
+    asked = {task for task, _d, _t in user_init.Q.TASK_TYPES}
+
+    def rows_after(answers):
+        user_init.write_autonomy(answers, {}, True)
+        return {k: v for k, v in json.loads(path.read_text())["task_tiers"].items() if k in asked}
+
+    cautious = rows_after({"conservative-defaults": True, "auto-promote-threshold": 5})
+    now = rows_after(_per_task(""))
+    changed = {k for k in asked if now[k]["tier"] != cautious[k]["tier"]}
+    assert "create_calendar_hold" in changed and changed != asked
+    assert {k for k, v in now.items() if "note" not in v} == changed
+    assert now["send_scheduling_availability"]["promotable_per_contact"] is True
+    path.write_text(json.dumps(user_init.template_values(path.name)))
+    assert "note" not in rows_after(_per_task("ask-first"))["post_slack_summary"]
+
+
+def test_the_first_owner_run_names_the_contacts_it_takes_over(monkeypatch, tmp_path, capsys):
+    cfg = _tree(monkeypatch, tmp_path)
+    store = _owner_tiers_at(monkeypatch, tmp_path, cfg)
+    (cfg / store.name).write_text(json.dumps({"per_contact_overrides": {"pat@example.org": GIVEN, "a\nb": GIVEN}}))
+    answers = {"conservative-defaults": True, "auto-promote-threshold": 5}
+    user_init.apply_phase("autonomy", answers, user_init.context())
+    out = capsys.readouterr().out
+    assert f"The settings for 2 contacts come from {cfg / store.name}. " in out
+    assert "Check that they are yours: 'pat@example.org', 'a\\nb'\n" in out
+    user_init.apply_phase("autonomy", answers, user_init.context())
+    assert "The settings for 2 contacts stay as they are." in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("held", ["{damaged", '["a list"]', '{"per_contact_overrides": [1], "task_tiers": "x", '
                                   '"escalation_rules": null, "inbox_as_completion": 3}'])
 def test_tiers_with_nothing_to_keep_start_as_a_first_run_has_them(monkeypatch, tmp_path, capsys, held):
@@ -1098,4 +1146,4 @@ def test_tiers_with_nothing_to_keep_start_as_a_first_run_has_them(monkeypatch, t
     path.write_text(held)
     user_init.write_autonomy(answers, {}, True)
     assert json.loads(path.read_text()) == fresh
-    assert "permissions you gave" not in capsys.readouterr().out
+    assert "The settings for" not in capsys.readouterr().out

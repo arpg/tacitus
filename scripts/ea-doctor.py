@@ -587,10 +587,18 @@ def check_users_and_dirs(ea_dir: Path):
         fail("ea-bot user", "no such user",
              "sudo bash scripts/install/setup-ea-user.sh (creates the user, group ea, sudoers, dirs)")
         for rel in ("config", "auth"):
-            why = _closed(ea_dir / rel)
-            if why:
-                fail(f"dir: ~/.ea/{rel}", f"this login cannot open it ({why}); the checks of its files wait",
-                     f"chmod 750 {ea_dir / rel}")
+            p = ea_dir / rel
+            why = _closed(p)
+            if not why:
+                continue
+            try:
+                st = p.stat()
+                by_mode = st.st_uid == os.geteuid() and (st.st_mode & 0o500) != 0o500
+            except OSError:  # a directory on the way is the closed one
+                by_mode = False
+            fail(f"dir: ~/.ea/{rel}", f"this login cannot open it ({why}); the checks of its files wait",
+                 f"chmod 750 {p}" if by_mode else
+                 f"check the owner and the modes on the way: ls -ld {ea_dir}/ {p}/")
         return
     me = pwd.getpwuid(os.getuid()).pw_name
     groups = subprocess.run(["id", "-nG", me], capture_output=True, text=True).stdout.split()
