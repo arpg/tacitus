@@ -321,9 +321,12 @@ def next_hop(current: str, location: str) -> str:
     except UnicodeEncodeError:
         pass
     try:
-        return urljoin(current, location)
+        target, mark, part = urljoin(current, location).partition("#")
     except ValueError as e:
         raise BlockedURL(f"unreadable redirect: {e}")
+    if location.partition("#")[0].endswith("?") and not target.endswith("?"):
+        target += "?"    # urljoin of Python before 3.14 leaves an empty query out
+    return target + mark + part
 
 
 def fetch_with_requests(url: str, timeout: int = 15,
