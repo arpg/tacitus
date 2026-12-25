@@ -1123,6 +1123,20 @@ def test_a_note_about_the_old_tier_goes_when_the_tier_changes(monkeypatch, tmp_p
     assert "note" not in rows_after(_per_task("ask-first"))["post_slack_summary"]
 
 
+def test_no_cautious_note_says_to_ask_first():
+    """A promotion in chat changes the tier and keeps the note, so a note
+    that says to ask first would stand against the new tier."""
+    import autonomy_tiers
+    tiers = json.loads(json.dumps(user_init.CONSERVATIVE_TIERS))
+    asking = {task for task, row in tiers.items()
+              if any(words in row["note"].lower() for words in ("ask first", "ask-first", "after asking"))}
+    assert asking == set()
+    task = "upload_letter_of_recommendation"
+    autonomy_tiers.promote_in({"task_tiers": tiers}, task=task, tier="do-and-tell",
+                              quote="for letter uploads, just do them")
+    assert (tiers[task]["tier"], tiers[task]["note"]) == ("do-and-tell", "Upload an approved letter through a tool.")
+
+
 def test_the_first_owner_run_names_the_contacts_it_takes_over(monkeypatch, tmp_path, capsys):
     cfg = _tree(monkeypatch, tmp_path)
     store = _owner_tiers_at(monkeypatch, tmp_path, cfg)

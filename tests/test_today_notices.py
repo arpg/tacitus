@@ -18,7 +18,8 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from chat import web_frontend as wf  # noqa: E402
-from test_web_push_policy import FCM, card, needs_push, owner_says, pushing_fe, shown, until  # noqa: E402
+from test_web_push_policy import (  # noqa: E402
+    FCM, card, needs_push, owner_says, pushing_fe, recorded, shown, until)
 
 APPLE = "https://web.push.apple.com/made-up-subscription"
 
@@ -82,7 +83,7 @@ def test_a_delivered_push_is_recorded_with_its_line_and_address(pushing):
     f = pushing
     f.store.push_subscribe(APPLE, {"p256dh": "made-up", "auth": "made-up"})
     f.notify("Today", "2 replies wait for you.", "https://x.example/#/today/r1,r2", "home", urgency="high")
-    assert until(lambda: len(f.store.pushes_shown()) == 2)
+    assert recorded(f, 2)
     got = {r["host"]: r for r in f.store.pushes_shown()}
     assert set(got) == {"fcm.googleapis.com", "web.push.apple.com"}
     assert got["web.push.apple.com"]["body"] == "2 replies wait for you."
@@ -126,7 +127,7 @@ def test_todays_held_push_is_dropped_once_today_shows_on_a_device(pushing):
 def test_today_seen_on_one_device_clears_its_notification_on_the_others(pushing):
     f = pushing
     f.notify("Today", "A reply waits for you.", "https://x.example/#/today/r1", "home", urgency="high")
-    assert until(lambda: len(shown(f)) == 1)
+    assert recorded(f, 1)
     f.web_seen("home", "", elsewhere=True)
     assert until(lambda: [p for p, _u in f.sent if p.get("type") == "clear"] != [])
     clear = next(p for p, _u in f.sent if p.get("type") == "clear")

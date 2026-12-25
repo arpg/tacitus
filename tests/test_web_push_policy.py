@@ -301,6 +301,15 @@ def shown(f) -> list[dict]:
     return [p for p, _u in f.sent if p.get("type") != "clear"]
 
 
+def recorded(f, n: int) -> bool:
+    """Wait until the store has `n` pushes that show a notification, one
+    for each browser: what a test waits for before the step that clears
+    them. The worker records a push after the push service takes it, so
+    `f.sent` has the push first, and a clear asked for between the two
+    finds nothing to clear."""
+    return until(lambda: len(f.store.pushes_shown()) == n)
+
+
 def owner_says(f, channel, text, thread=None) -> str:
     """The owner's message, as web_message stores it; its thread key."""
     return row(f, channel, "owner", text, thread=thread)["thread_key"]
@@ -673,7 +682,7 @@ def test_an_owner_reply_sends_one_clear_for_a_thread_that_notified(pushing):
     f = pushing
     key = owner_says(f, "main", "What is on tomorrow?")
     f.post("main", "Two meetings.", thread_ts=key)
-    assert until(lambda: len(f.sent) == 1)
+    assert recorded(f, 1)
     owner_says(f, "main", "Move the first one.", key)
     assert until(lambda: len(f.sent) == 2)
     # the title of the thread's notification, for the worker's quiet "Handled."
@@ -755,7 +764,7 @@ def test_a_clear_goes_only_where_a_push_went_and_the_page_has_not_shown_the_thre
         "failed" if sub["endpoint"] == WNS else real(sub, payload, urgency))
     key = owner_says(f, "main", "What is on tomorrow?")
     f.post("main", "Two meetings.", thread_ts=key)
-    assert until(lambda: sorted(f.to) == sorted([FCM, MOZ]))
+    assert recorded(f, 2) and sorted(f.to) == sorted([FCM, MOZ])
     late = "https://fcm.googleapis.com/fcm/send/made-up-later"
     subscribe(f, late)                                   # after the push: owed nothing
     f.start()
@@ -787,7 +796,7 @@ def test_a_thread_a_page_shows_is_cleared_on_every_other_browser(pushing):
     subscribe(f, MOZ)
     key = owner_says(f, "main", "What is on tomorrow?")
     f.post("main", "Two meetings.", thread_ts=key)
-    assert until(lambda: sorted(f.to) == sorted([FCM, MOZ]))
+    assert recorded(f, 2) and sorted(f.to) == sorted([FCM, MOZ])
     f.start()
     tag = f"main/{key}"
     status, _h, body = owner(f, "POST", "/api/push/seen", {"endpoint": MOZ, "tag": tag})
@@ -798,7 +807,7 @@ def test_a_thread_a_page_shows_is_cleared_on_every_other_browser(pushing):
     # a computer with push off: the tag alone, and every browser the push reached
     other = owner_says(f, "r1", "Status of the draft?")
     f.post("r1", "With the coauthors.", thread_ts=other)
-    assert until(lambda: len(f.sent) == 5)               # a push to each, the clear, a push to each
+    assert recorded(f, 4) and len(f.sent) == 5           # a push to each, the clear, a push to each
     status, _h, body = owner(f, "POST", "/api/push/seen", {"tag": f"r1/{other}"})
     assert status == 200 and json.loads(body) == {"ok": True, "owed": False}
     assert until(lambda: len(clears_to(f)) == 3)
@@ -852,7 +861,7 @@ def test_safari_gets_no_clear_and_its_notification_waits_for_the_next_push(pushi
     assert not wp.takes_clears(APPLE) and wp.takes_clears(FCM) and wp.takes_clears(MOZ)
     key = owner_says(f, "main", "What is on tomorrow?")
     f.post("main", "Two meetings.", thread_ts=key)
-    assert until(lambda: sorted(f.to) == sorted([FCM, APPLE]))
+    assert recorded(f, 2) and sorted(f.to) == sorted([FCM, APPLE])
     owner_says(f, "main", "Move the first one.", key)
     assert until(lambda: len(clears_to(f)) == 1)
     time.sleep(0.2)
@@ -882,7 +891,7 @@ def test_a_clear_past_its_budget_waits_for_the_next_push_or_clear(pushing, caplo
     f.post("main", "Two meetings.", thread_ts=first)
     second = owner_says(f, "main", "Anything for Friday?")
     f.post("main", "Nothing booked.", thread_ts=second)
-    assert until(lambda: len(f.sent) == 2)
+    assert recorded(f, 2)
     owner_says(f, "main", "Move the first one.", first)
     assert until(lambda: len(clears(f)) == 1)            # sent: a clear still queued would carry it
     owner_says(f, "main", "Book the lab.", second)      # within ten minutes of the first clear
@@ -890,7 +899,7 @@ def test_a_clear_past_its_budget_waits_for_the_next_push_or_clear(pushing, caplo
     assert until(lambda: f.store.push_unclosed(FCM, 10) == [f"main/{second}"])
     third = owner_says(f, "r1", "Status of the draft?")
     f.post("r1", "With the coauthors.", thread_ts=third)
-    assert until(lambda: len(f.sent) == 4)
+    assert recorded(f, 3) and len(f.sent) == 4
     assert f.sent[-1][0]["tag"] == f"r1/{third}" and f.sent[-1][0]["close"] == [f"main/{second}"]
     assert until(lambda: f.store.push_unclosed(FCM, 10) == [])  # the sender's thread drops it once accepted
     # a clear carries them as well
@@ -1007,14 +1016,14 @@ def test_a_settled_card_clears_its_notifications_once(pushing):
     f = pushing
     f.push.clear_gap_s = 0                               # the budget has its own test
     ref = f.post_card("dm", card())
-    assert until(lambda: len(f.sent) == 1)
+    assert recorded(f, 1)
     tag = f"dm/{ref.thread_key}"
     assert f.sent[0][0]["tag"] == tag
     assert f.replace_card_with_status(ref, ":hourglass_flowing_sand: Sending...")
     assert until(lambda: clears(f) == [{"type": "clear", "tag": tag, "title": "A card to tap"}])
     f.push._last = {k: t - 121 for k, t in f.push._last.items()}   # past the thread's two minutes
     f.post_card("dm", card(), thread_ts=ref.thread_key)
-    assert until(lambda: len(shown(f)) == 2)
+    assert recorded(f, 2)
     assert f.replace_card_with_status(ref, ":x: Not sent.")
     assert not f.replace_card_with_status(MessageRef("dm", "no-such-card", "no-such-card"), "Sent.")
     time.sleep(0.2)
@@ -1029,7 +1038,7 @@ def test_marking_a_thread_done_clears_its_notifications(pushing):
     f = pushing
     key = owner_says(f, "main", "What is on tomorrow?")
     f.post("main", "Two meetings.", thread_ts=key)
-    assert until(lambda: len(f.sent) == 1)
+    assert recorded(f, 1)
     f.start()
     for state in ("waiting", "needs_you"):
         assert owner(f, "POST", f"/api/threads/main/{key}/state", {"state": state})[0] == 200
@@ -1050,7 +1059,7 @@ def test_a_mirrored_owner_reply_clears_like_one_from_the_app(tmp_path):
         f.mirror_channel("stream:7", "ea-dm", "dm")
         key = "stream:7:topic:lock"
         f.mirror_card(MessageRef("stream:7", "1001", key, time.time()), card())
-        assert until(lambda: len(f.sent) == 1)
+        assert recorded(f, 1)
         f.mirror_post(MessageRef("stream:7", "900", key, time.time() - 60), "older", "owner",
                       quiet=True)                        # history: no clear
         f.mirror_post(MessageRef("stream:7", "1002", key, time.time()), "Sent it myself.",
@@ -1074,7 +1083,7 @@ def test_a_card_settled_on_the_primary_clears_like_one_settled_here(tmp_path):
         key = "stream:7:topic:lock"
         ref = MessageRef("stream:7", "1001", key, time.time())
         f.mirror_card(ref, card())
-        assert until(lambda: len(f.sent) == 1)
+        assert recorded(f, 1)
         f.mirror_card_status(ref, ":white_check_mark: Sent.")
         assert until(lambda: clears(f) == [{"type": "clear", "tag": f"stream:7/{key}",
                                             "title": "A card to tap"}])

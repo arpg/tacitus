@@ -1245,23 +1245,23 @@ CONSERVATIVE_TIERS = {
     },
     "upload_letter_of_recommendation": {
         "tier": "ask-first",
-        "note": "Upload an approved letter through a tool, after asking.",
+        "note": "Upload an approved letter through a tool.",
     },
     "draft_letter": {
         "tier": "ask-first",
-        "note": "Draft a letter someone asked you to write, after asking.",
+        "note": "Draft a letter someone asked you to write.",
     },
     "draft_review": {
         "tier": "ask-first",
-        "note": "Draft a review's report from your points, after asking.",
+        "note": "Draft a review's report from your points.",
     },
     "fill_form": {
         "tier": "ask-first",
-        "note": "Fill in a form from your records, after asking.",
+        "note": "Fill in a form from your records.",
     },
     "draft_report": {
         "tier": "ask-first",
-        "note": "Draft a report you owe, after asking.",
+        "note": "Draft a report you owe.",
     },
     "prep_reimbursement_email": {
         "tier": "ask-first",
@@ -1269,11 +1269,11 @@ CONSERVATIVE_TIERS = {
     },
     "create_calendar_hold": {
         "tier": "ask-first",
-        "note": "Block focus time or travel time. Ask first.",
+        "note": "Block focus time or travel time.",
     },
     "archive_organize_inbox": {
         "tier": "ask-first",
-        "note": "Move processed items, apply categories. Ask first.",
+        "note": "Move processed items, apply categories.",
     },
     "update_obligations_ledger": {
         "tier": "fire-and-forget",
