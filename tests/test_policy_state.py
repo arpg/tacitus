@@ -27,6 +27,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import types
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -787,15 +788,78 @@ def test_the_doctor_names_the_file_that_keeps_chat_from_answering(tree, monkeypa
     assert ps.pause_fix() == f"chmod 700 {tree['priv']}"
     tree["priv"].chmod(0o700)
     for raw, why in ((b'{"ea_en', "not valid JSON"), (b"", "not valid JSON"), (b"[]", "not a JSON object"),
-                     (b"\xff\xfe", "not UTF-8 text"), (None, "cannot be read")):
-        config.write_bytes(b"{}" if raw is None else raw)
-        config.chmod(0o644 if raw is not None else 0o000)
+                     (b"\xff\xfe", "not UTF-8 text")):
+        config.write_bytes(raw)
         rows = _pause_rows(tree)
         row = rows.pop("chat pause: ea-config.json")
         assert not rows and row["status"] == "FAIL", row
         assert str(config) in row["detail"] and why in row["detail"], row
         assert "policy_switches.py resume" in row["fix"]
         assert ps.main(["resume"]) == 0 and _gate_runs_a_turn(monkeypatch, tree)
+
+
+@pytest.mark.parametrize("shut", ["the file", "its folder"])
+def test_a_config_that_only_cannot_be_read_is_never_set_aside(tree, monkeypatch, quick_reads, capsys, shut):
+    """A permission on ea-config.json, or on its folder, hides a sound
+    file: `resume` leaves it where it is with its settings and names the
+    chmod, and that chmod is the whole repair."""
+    _as_owner(monkeypatch, ps)
+    folder = tree["ea"] / "config"
+    config = folder / "ea-config.json"
+    whole = json.dumps({"ea_enabled": True, "quiet_hours": {"start": "21:00"}})
+    config.write_text(whole)
+    at = config if shut == "the file" else folder
+    at.chmod(0o000)
+    try:
+        assert not _gate_runs_a_turn(monkeypatch, tree)
+        paused, [problem] = ea_config.pause_state(config)
+        assert problem.fix == f"chmod u+rwX {at}" and not paused
+        for _ in range(2):
+            assert ps.main(["resume"]) == 1
+            got = capsys.readouterr()
+            assert "set_aside" not in got.out and problem.fix in got.err and str(config) in got.err
+        subprocess.run(problem.fix.split(), check=True)
+        assert [p.name for p in folder.iterdir() if p.name.startswith("ea-config.json")] == [config.name]
+        assert config.read_text() == whole
+        assert _pause_rows(tree)["chat pause"]["status"] == "PASS"
+        assert ps.main(["resume"]) == 0 and config.read_text() == whole
+        assert _gate_runs_a_turn(monkeypatch, tree)
+    finally:
+        at.chmod(0o755)
+
+
+def test_the_chmod_runs_as_the_account_that_owns_the_file(tmp_path, monkeypatch):
+    config = tmp_path / "ea-config.json"
+    config.write_text("{}")
+    monkeypatch.setattr(ea_config.os, "geteuid", lambda uid=os.getuid(): uid + 1)
+    who = types.SimpleNamespace(pw_name="ea-bot")
+    monkeypatch.setattr(ea_config.pwd, "getpwuid", lambda uid: who)
+    monkeypatch.delenv("EA_RESIDENT_USER", raising=False)
+    assert ea_config._access_fix(config) == f"sudo -u ea-bot chmod u+rwX,g+rX {config}"
+    who.pw_name = "somebody"  # no command that runs as an account that is neither
+    assert ea_config._access_fix(config) == f"give your account read access to {config}"
+
+
+def test_a_resume_that_cannot_write_never_names_itself_as_the_repair(tree, monkeypatch, capsys):
+    """policy.json reads fine and the write is refused: the repair is about
+    the folder or the lock that refused it."""
+    _as_owner(monkeypatch, ps)
+    assert ps.main(["pause"]) == 0
+    policy, lock = ps.path(), ps.path().with_name(f".{ps.path().name}.lock")
+    capsys.readouterr()
+    for at, shut, good in ((tree["priv"], 0o500, 0o700), (lock, 0o400, 0o600)):
+        at.chmod(shut)
+        try:
+            assert ps.main(["resume"]) == 1
+            out = capsys.readouterr().out
+            assert out.splitlines()[-1] == f"To repair it: chmod {good:o} {at}", out
+        finally:
+            at.chmod(good)
+    monkeypatch.setattr(ps._owner_trust, "update_owner_file",
+                        lambda *a, **kw: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    assert ps.main(["resume"]) == 1
+    out = capsys.readouterr().out
+    assert "No space left" in out and f"write in {policy.parent}" in out and "policy_switches.py" not in out
 
 
 def test_resume_keeps_a_damaged_config_under_another_name(tree, monkeypatch, quick_reads, capsys):
@@ -1102,3 +1166,11 @@ def test_the_pause_row_names_what_stops_in_a_mode_with_no_chat(tree, monkeypatch
     [row] = [r for r in d.RESULTS if r["name"].startswith("pause")]
     assert row["name"] == "pause: ea-config.json" and row["status"] == "FAIL"
     assert row["detail"].startswith("no scheduled run starts: ")
+
+
+@pytest.mark.parametrize("profile", [["x"], {"a": 1}, 3, None])
+def test_a_profile_that_is_no_text_reads_as_the_default_mode(profile):
+    """The switches' readers work out the profile, so a wrong one there
+    must not stop them."""
+    assert ea_config.resolve_profile({"profile": profile}) == (ea_config.DEFAULT_PROFILE, {}, False)
+    assert ea_config.switch_values({"profile": profile, "admissions_filter": {"enabled": True}})["admissions_filter"] is True

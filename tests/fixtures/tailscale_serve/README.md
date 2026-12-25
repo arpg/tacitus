@@ -2,7 +2,7 @@
 
 `tcp.json`, `socket.json`, `funnel.json` and `elsewhere.json` are written by
 hand to cover each shape of `tailscale serve status --json` the root step
-reads. `tests/test_apply_host.py` reads them.
+reads. `tests/apply_host_fakes.py` reads them.
 
 The files named `captured-<version>-<form>.json` are output of a real client:
 

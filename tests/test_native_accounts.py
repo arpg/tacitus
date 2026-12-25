@@ -3,16 +3,13 @@
 The helper protocol and both transports, the gate on gated helper verbs,
 the handles, the scope, each mail and calendar verb against
 FakeNativeHelper (Graph shapes, the send gate, drafts edited in Mail), the
-SAFE / GATED split read from mail_mediation, the doctor rows, the config
-keys, and the presence and shape of the Swift helper, the JXA script, the
-Info.plist, the build script and the launch agent. Nothing here runs
-EventKit or Mail: those need a Mac (docs/macos-native-accounts.md, "First
-tests on a Mac")."""
+SAFE / GATED split read from mail_mediation, the doctor rows and the config
+keys. The app itself is in tests/test_native_helper_app.py (its files, on
+any OS) and tests/test_native_helper_live.py (built and run, on a Mac)."""
 import json
 import os
 import plistlib
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -28,7 +25,6 @@ import ea_config  # noqa: E402
 import mail_mediation  # noqa: E402
 import native_accounts as na  # noqa: E402
 
-HELPER_DIR = ROOT / "deploy" / "macos" / "tacitus-native"
 NOW = datetime(2026, 10, 25, 12, 0, tzinfo=timezone.utc)
 ME = "me@example.edu"
 
@@ -358,7 +354,7 @@ def test_the_config_template_and_defaults_name_the_backends():
 
 
 def test_the_example_scope_file_parses():
-    doc = json.loads((HELPER_DIR / "native-accounts.example.json").read_text())
+    doc = json.loads((ROOT / "deploy/macos/tacitus-native/native-accounts.example.json").read_text())
     s = na.scope_from_dict(doc)
     assert s.backend == {"mail": "macos", "calendar": "macos", "availability": "owa"}
     assert s.ea_managed in s.calendars and s.default_calendar in s.calendars
@@ -739,7 +735,7 @@ def test_doctor_says_when_the_helper_does_not_answer(tmp_path, scope):
     rows = _rows(config_path=tmp_path / "x.json", scope=scope, helper=na.NativeHelper(dead),
                  platform="darwin", owa_token=lambda: "t")
     assert rows["native accounts: helper"]["status"] == "FAIL"
-    assert "build.sh --install" in rows["native accounts: helper"]["fix"]
+    assert "Tacitus app" in rows["native accounts: helper"]["fix"]
 
 
 def test_doctor_script_runs_the_rows(tmp_path):
@@ -750,76 +746,32 @@ def test_doctor_script_runs_the_rows(tmp_path):
     assert names["native accounts (macOS)"]["status"] == "PASS"
 
 
-# ── the macOS files ──────────────────────────────────────────────────
+# ── the fake as the app answers ──────────────────────────────────────
 
-def _swift():
-    return (HELPER_DIR / "main.swift").read_text()
-
-
-def _jxa():
-    return (HELPER_DIR / "mail.js").read_text()
-
-
-def test_the_swift_helper_is_present_and_serves_every_non_mail_verb():
-    src = _swift()
-    for module in ("EventKit", "Contacts", "Foundation", "CoreServices"):
-        assert f"import {module}" in src
-    for api in ("requestFullAccessToEvents", "AEDeterminePermissionToAutomateTarget",
-                "predicateForEvents", "CNContactStore", "/usr/bin/osascript"):
-        assert api in src, api
-    assert f"let protocolVersion = {na.PROTOCOL_VERSION}" in src
-    for verb in set(na.HELPER_VERBS) - na.MAIL_HELPER_VERBS:
-        assert f'case "{verb}"' in src, verb
-    swift_mail = set(re.findall(r'"([a-z-]+)"', src.split("let mailVerbs: Set<String> = [", 1)[1]
-                                .split("]", 1)[0]))
-    assert swift_mail == set(na.MAIL_HELPER_VERBS)
-    assert "EKParticipant(" not in src                     # EventKit cannot make attendees
-    codes = set(re.findall(r'code: "([a-z-]+)"', src))
-    assert codes and codes <= na.ERROR_CODES, codes - na.ERROR_CODES
+def test_the_read_only_fake_refuses_what_the_app_refuses():
+    h = na.NativeHelper(na.FakeNativeHelper(read_only=True))
+    for verb, kind in na.HELPER_VERBS.items():
+        approval = na._Approval(verb) if kind == "gated" else None
+        if kind in na.SERVED_CLASSES:
+            continue
+        with pytest.raises(na.NativeError) as e:
+            h.call(verb, {}, approval=approval)
+        assert e.value.code == "permission-denied" and "only reads" in str(e.value), verb
+    assert h.call("status")["protocol"] == na.PROTOCOL_VERSION
 
 
-def test_the_jxa_script_serves_exactly_the_mail_verbs_and_never_evaluates_data():
-    src = _jxa()
-    keys = set(re.findall(r"^  '([a-z-]+)': ", src.split("const VERBS = {", 1)[1], re.M))
-    assert keys == set(na.MAIL_HELPER_VERBS)
-    assert "fileHandleWithStandardInput" in src and "function run(argv)" in src
-    for forbidden in ("doShellScript", "eval(", "Function(", "runScript"):
-        assert forbidden not in src, forbidden
-    codes = set(re.findall(r"fail\('([a-z-]+)'", src)) | set(re.findall(r"code: '([a-z-]+)'", src))
-    assert codes and codes <= na.ERROR_CODES, codes - na.ERROR_CODES
+@pytest.mark.parametrize("seconds, asked", [(300, 3), (0, 1)])
+def test_request_access_asks_again_while_a_prompt_is_open(seconds, asked):
+    answers = [{"waiting": True}, {"waiting": True}, {"waiting": False}]
+    seen = []
+
+    class Helper:
+        def call(self, verb, args):
+            seen.append(verb)
+            return answers[len(seen) - 1]
+    assert na.request_access(Helper(), seconds) == answers[asked - 1]
+    assert seen == ["request-access"] * asked
 
 
-@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
-def test_the_jxa_script_is_valid_javascript():
-    r = subprocess.run(["node", "--check", str(HELPER_DIR / "mail.js")],
-                       capture_output=True, text=True, timeout=60)
-    assert r.returncode == 0, r.stderr
-
-
-def test_the_info_plist_carries_the_three_usage_descriptions():
-    info = plistlib.loads((HELPER_DIR / "Info.plist").read_bytes())
-    for key in ("NSCalendarsFullAccessUsageDescription", "NSContactsUsageDescription",
-                "NSAppleEventsUsageDescription"):
-        assert info.get(key, "").strip(), key
-    assert info["CFBundleIdentifier"] == "org.ea-system.tacitus-native"
-
-
-def test_the_build_script_embeds_the_plist_and_signs():
-    src = (HELPER_DIR / "build.sh").read_text()
-    assert subprocess.run(["bash", "-n", str(HELPER_DIR / "build.sh")]).returncode == 0
-    for part in ("swiftc", "__info_plist", "codesign", "macos14.0", "launchctl bootstrap"):
-        assert part in src, part
-    assert os.access(HELPER_DIR / "build.sh", os.X_OK)
-
-
-def test_the_launch_agent_runs_the_helper_in_the_owners_session():
-    text = (HELPER_DIR / "org.ea-system.tacitus-native.plist.in").read_text()
-    text = text.replace("@DEST@", "/usr/local/libexec/tacitus-native") \
-        .replace("@QUEUE@", "/Users/owner/.ea-private/native-queue") \
-        .replace("@OWNER_HOME@", "/Users/owner")
-    agent = plistlib.loads(text.encode())
-    assert agent["LimitLoadToSessionType"] == "Aqua"
-    assert agent["ProgramArguments"] == ["/usr/local/libexec/tacitus-native/tacitus-native",
-                                         "serve", "--queue", "/Users/owner/.ea-private/native-queue"]
-    assert str(na.HELPER_BIN) == agent["ProgramArguments"][0]
-    assert na.QUEUE_DIR in agent["ProgramArguments"][-1]
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-q"]))

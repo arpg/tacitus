@@ -26,6 +26,7 @@ def _pattern():
     ".github/workflows/ci.yml", "preprocessor/mail_mediator.py", "preprocessor/sandbox_proof.py",
     "preprocessor/graph_gate.py", "preprocessor/native_accounts.py", "preprocessor/owner_trust.py",
     "docs/dev/vm-install-check-macos-26.md", "tests/install/smoke.sh",
+    "tests/test_native_helper_live.py", "tests/native_helper_probe.swift",
     "preprocessor/codex_confined.py", "preprocessor/codex_cli.py", "tests/test_codex_confined.py",
 ])
 def test_a_platform_path_is_matched(path):

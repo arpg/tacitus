@@ -67,9 +67,11 @@ on stderr says so), which only words a line. What decides a run reads the
 pause with owner_paused_strict (ea_config.pause_state): a copy that cannot
 be used starts no turn in chat and no scheduled run.
 
-An ea-config.json that cannot be used starts neither too. `resume`
-renames it to ea-config.json.damaged-<time> in the same folder and starts a
-new one, both as the resident (resident_io), so no link in that folder is
+An ea-config.json that cannot be used starts neither too. One that a
+permission keeps from being read stays where it is, and the chmod that
+opens it is named. When the content cannot be used, `resume` renames the
+file to ea-config.json.damaged-<time> in the same folder and starts a new
+one, both as the resident (resident_io), so no link in that folder is
 followed. It exits 1 and names the file while chat and the scheduled runs
 stay blocked.
 
@@ -394,27 +396,37 @@ def owner_paused_strict() -> bool:
     return value
 
 
-def pause_fix() -> str:
+def pause_fix(write_failed: bool = False) -> str:
     """What the owner runs to repair a policy.json that owner_paused_strict
-    refuses, for the state the file is in."""
+    refuses, for the state the file is in. `write_failed`: a pause or a
+    resume could not write it, so neither of them is the repair."""
     p, cli = path(), "python3 preprocessor/policy_switches.py"
     try:
         _read()
-        return f"{cli} resume (or `pause`, to keep the assistant paused)"
+        sound = True
     except Refused:
-        pass
+        sound = False
+    if sound and not write_failed:
+        return f"{cli} resume (or `pause`, to keep the assistant paused)"
     me = os.geteuid()
     try:
         st = os.lstat(p.parent)
         if stat.S_ISDIR(st.st_mode) and st.st_uid == me and (
                 st.st_mode & 0o022 or st.st_mode & 0o700 != 0o700):
             return f"chmod 700 {p.parent}"
-        st = os.lstat(p)
-        if stat.S_ISREG(st.st_mode) and st.st_uid == me and st.st_nlink == 1 and (
-                st.st_mode & 0o022 or not st.st_mode & 0o400):
-            return f"chmod 600 {p}"
+        lock = p.with_name(f".{p.name}.lock")  # owner_trust.update_owner_file
+        for f, need in ((p, 0o400), (lock, 0o600)) if write_failed else ((p, 0o400),):
+            if not os.path.lexists(f):
+                continue
+            st = os.lstat(f)
+            if stat.S_ISREG(st.st_mode) and st.st_uid == me and st.st_nlink == 1 and (
+                    st.st_mode & 0o022 or st.st_mode & need != need):
+                return f"chmod 600 {f}"
     except OSError:
         pass
+    if sound:
+        return (f"see that you can write in {p.parent} (its disk may be full or read-only), "
+                f"then run the command again")
     return (f"mv {p} {p}.damaged && {cli} adopt (your switches start again from the assistant's copy: "
             f"look with `show`, turn off what you want off with `set`, and run `pause` if it was paused)")
 
@@ -453,8 +465,9 @@ def set_paused(on: bool) -> dict:
     """The owner pauses or resumes the assistant. A pause is written to
     the owner's copy only; a resume lifts it there and turns `ea_enabled`
     on in ea-config.json too, so one command resumes whichever way the
-    pause was set. An ea-config.json that cannot be used is renamed
-    ("set_aside") and a new one started; "off_until_copied" names the
+    pause was set. An ea-config.json whose content cannot be used is
+    renamed ("set_aside") and a new one started; one that a permission
+    keeps from being read is left as it is. "off_until_copied" names the
     switches the owner's copy lacks then, which count as off until adopt.
     "blocked" says why chat still starts no turn after that. Owner processes
     only: raises Refused in any other."""
@@ -468,7 +481,11 @@ def set_paused(on: bool) -> dict:
     if not on:
         ec = _ea_config()
         config = Path(ec.CONFIG_FILE)
-        if any(p.file == config.name for p in ec.pause_state()[1]):
+        bad = next((p for p in ec.pause_state()[1] if p.file == config.name), None)
+        if bad is not None and bad.denied:
+            return {**out, "resident_opened": False,
+                    "blocked": f"{bad}. To repair it: {bad.fix}. Then run resume again"}
+        if bad is not None:
             aside = _set_aside()
             if aside:
                 out["set_aside"] = aside
@@ -610,7 +627,7 @@ def main(argv: list[str] | None = None) -> int:
         except Refused as e:
             print(f"Nothing changed: {e}.")
             if _owner():
-                print(f"To repair it: {pause_fix()}")
+                print(f"To repair it: {pause_fix(write_failed=True)}")
             return 1
         print(json.dumps(out, sort_keys=True))
         if out.get("set_aside"):

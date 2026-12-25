@@ -273,9 +273,22 @@ bash /opt/ea-system/deploy/enable-graph-gate.sh --status          # no sudo need
 The gate runs from its own tree in `/opt/ea-gate`, which updates do
 not touch. When a release changes the gate or its list, the audit's
 `graph gate: its list is the committed one` line warns until you run
-this. The script installs from a git commit, and `/opt/ea-system` holds
-no git data: step 1 run from there prints the command for you, and step 1
-run from your git checkout does the same as this step.
+this.
+
+**Run it from your git checkout.** That is the folder you cloned Tacitus
+into, the one with a `.git` folder in it. The script installs the commit
+that folder is at. `/opt/ea-system` is a copy of the code with no git
+data, so step 1 run from there prints this command for you and does not
+start the script; step 1 run from your git checkout does the same as this
+step. The updates do not move your checkout. Before you run the command,
+see that `git -C <your git checkout> log -1 --oneline` names the commit in
+`/opt/ea-system/.deployed-commit`. When it does not, on an install with
+an update channel, bring the checkout to the installed release first:
+
+```
+git -C <your git checkout> fetch origin 'refs/tags/v*:refs/tags/v*'
+git -C <your git checkout> checkout "$(cat /opt/ea-system/.version)"
+```
 
 **What it does.** It installs the release's gate and list into the
 gate's tree and restarts the gate. The gate's settings in
@@ -289,9 +302,23 @@ step 1 also restarts the gate's clients.
 gate lines pass. When the update finds the gate's Microsoft sign-in
 gone, it says so and names `--sign-in`.
 
-**How to undo.** There is no step back to the older gate.
-`sudo bash /opt/ea-system/deploy/enable-graph-gate.sh --rollback` gives
-the Microsoft sign-in back to you and turns the gate off.
+**How to undo.** Before the update, write down the commit of the gate you
+have: `cat /opt/ea-gate/COMMIT` (`--status` shows it too). To step back,
+make a separate worktree at that commit, from your git checkout, and run
+its copy of the script (`<dir>` is a full path, such as `/home/you/gate-before`):
+
+```
+git -C <your git checkout> worktree add <dir> <commit>
+sudo bash <dir>/deploy/enable-graph-gate.sh --update
+```
+
+Never check out an older commit in the tree that deploys: that would put
+the whole assistant at it. The older gate lacks the fixes made since, and
+the audit's list line warns while you stay on it. To bring the gate
+forward again, run the first command of this step, from your git
+checkout. `sudo bash /opt/ea-system/deploy/enable-graph-gate.sh
+--rollback` is another thing: it gives the Microsoft sign-in back to you
+and turns the gate off.
 
 The gate's sign-in from the chat is off unless root turns it on:
 `sudo bash /opt/ea-system/deploy/enable-graph-gate.sh --chat-sign-in on`

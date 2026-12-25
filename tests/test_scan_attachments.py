@@ -35,8 +35,10 @@ os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-scan-")
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "preprocessor"))
+sys.path.insert(0, str(ROOT / "tests"))
 
 import attachment_reads as ar  # noqa: E402
+import file_check_mail  # noqa: E402
 import graph_actions as ga  # noqa: E402
 import mail_gate as mg  # noqa: E402
 import mail_mediation as MM  # noqa: E402
@@ -188,6 +190,12 @@ def env(tmp_path, monkeypatch):
     _extract(_msg(MIDS["summary"], "c-summary", frm="engaged.applicant@mail.example.net"), APPLY_BODY)
     _extract(_msg(MIDS["fullkept"], "c-fullkept", frm="open.applicant@mail.example.net"), APPLY_BODY)
     _extract(_msg(MIDS["full"], "c-full", frm=COLLEAGUE, subject="Slides"), "The slides are attached.")
+    # The mailbox itself, as the gate's check of a file read finds it.
+    file_check_mail.install(monkeypatch, mp, [
+        _msg(MIDS["local"], "c-local"),
+        _msg(MIDS["summary"], "c-summary", frm="engaged.applicant@mail.example.net"),
+        _msg(MIDS["fullkept"], "c-fullkept", frm="open.applicant@mail.example.net"),
+        *(_msg(MIDS[k], f"c-{k}", frm=COLLEAGUE, subject="Slides") for k in ("full", "unread"))])
     return d
 
 
