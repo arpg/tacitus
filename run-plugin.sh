@@ -428,16 +428,16 @@ DISALLOWED_TOOLS+="${DISALLOWED_TOOLS:+,}$CRON_WEB_DENY"
 # the tools, so the Python setup filled comes before it, and its folder leads
 # the system folders of both PATHs below. The folder is read from the service
 # file, which only root writes (preprocessor/resident_python.py).
-EA_BOT_PY_DIR=""
+PY_DIR=""
 if [[ "$(uname -s)" == Darwin ]]; then
-    EA_BOT_PY_DIR=$("$PYTHON3" -I "$SCRIPT_DIR/preprocessor/resident_python.py" --installed 2>/dev/null || true)
+    PY_DIR=$("$PYTHON3" -I "$SCRIPT_DIR/preprocessor/resident_python.py" --installed 2>/dev/null || true)
 fi
 if [[ -x "$EA_BOT_HOME/.local/venv/bin/python3" ]]; then
     EA_BOT_PYTHON3="$EA_BOT_HOME/.local/venv/bin/python3"
 elif [[ -x "$EA_BOT_SCRIPT_DIR/.venv/bin/python3" ]]; then
     EA_BOT_PYTHON3="$EA_BOT_SCRIPT_DIR/.venv/bin/python3"
-elif [[ -n "$EA_BOT_PY_DIR" ]]; then
-    EA_BOT_PYTHON3="$EA_BOT_PY_DIR/python3"
+elif [[ -n "$PY_DIR" ]]; then
+    EA_BOT_PYTHON3="$PY_DIR/python3"
 else
     EA_BOT_PYTHON3="/usr/bin/python3"
 fi
@@ -536,7 +536,7 @@ if ! sudo -u ea-bot env \
     EA_PLUGIN_LEDGER="$LEDGER_SCOPE" \
     EA_GRAPH_LANE=background \
     PYTHONPATH="$EA_BOT_SCRIPT_DIR/preprocessor:$EA_BOT_SCRIPT_DIR" \
-    PATH="${EA_BOT_PY_DIR:+$EA_BOT_PY_DIR:}/usr/local/bin:/usr/bin:/bin" \
+    PATH="${PY_DIR:+$PY_DIR:}/usr/local/bin:/usr/bin:/bin" \
     "${ENV_FILE_EXEC[@]}" \
     "$EA_BOT_PYTHON3" "$EA_BOT_PLUGIN_DIR/collect.py" ${COLLECT_EXTRA_ARGS[@]+"${COLLECT_EXTRA_ARGS[@]}"} \
     < "$ENV_FILE_STDIN" 2>>"$LOG_FILE" \
@@ -869,7 +869,7 @@ CLAUDE_OUTPUT=$(cd / && "${BOUNDED[@]}" "${TIMEOUT}" sudo -u ea-bot env \
     EA_PLUGIN_DIR="$EA_BOT_PLUGIN_DIR" \
     EA_PLUGIN_LEDGER="$LEDGER_SCOPE" \
     EA_GRAPH_LANE=background \
-    PATH="$EA_BOT_HOME/.local/bin:${EA_BOT_PY_DIR:+$EA_BOT_PY_DIR:}/usr/local/bin:/usr/bin:/bin" \
+    PATH="$EA_BOT_HOME/.local/bin:${PY_DIR:+$PY_DIR:}/usr/local/bin:/usr/bin:/bin" \
     "${ENV_FILE_EXEC[@]}" \
     env ${MCP_ENV[@]+"${MCP_ENV[@]}"} \
     bash -c 'cd "$0" && claude -p "$1" --model "$2" --allowedTools "$3" --disallowedTools "$4" --permission-mode dontAsk --output-format stream-json --verbose "${@:5}"' \

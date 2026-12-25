@@ -58,7 +58,7 @@ def _python_and_paths(tmp_path, system: str, venv: str = "") -> list[str]:
         (home / venv).parent.mkdir(parents=True)
         (home / venv).symlink_to(sys.executable)
     src = _src()
-    start = src.index('EA_BOT_PY_DIR=""\n')
+    start = src.index('PY_DIR=""\n')
     choose = src[start:src.index("\nfi\n", src.index('EA_BOT_PYTHON3="/usr/bin/python3"')) + 4]
     paths = re.findall(r'^    PATH=(".*") \\$', src, re.M)
     assert len(paths) == 2
