@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -550,6 +551,7 @@ def test_the_skill_holds_a_regulated_mailbox_until_after_the_root_step():
         connected.index("- Before the root step: take the sign-in away first")
     away = connected.index('**Take a sign-in away** as docs/remote-llm.md "A mailbox with regulated data"')
     assert after < before < away and "the plugin stops before its file goes" in connected[away:]
+    assert "the steps, then connect it as above" in connected[before:away]
     doc = _segment((REPO / "docs" / "remote-llm.md").read_text(), "### A mailbox with regulated data",
                    "### The privacy trade-off")
     assert doc.index("take its sign-in away before you run it") < doc.index("`msal_token_cache.json`") \
@@ -558,6 +560,39 @@ def test_the_skill_holds_a_regulated_mailbox_until_after_the_root_step():
     assert "### A mailbox with regulated data" in (REPO / "docs" / "remote-llm.md").read_text()
     sec7 = " ".join(_segment(skill, "## 7. Claude Code connectors", "## 7b. Advanced").split())
     assert "Do not enable the Gmail connector for a mailbox with regulated data" in sec7
+
+
+def test_a_stopped_option_c_plugin_is_connected_again_with_enable(tmp_path):
+    """`disable` stops outlook-web-auth when its mailbox's sign-in is taken
+    away, and an install of a plugin that is there refuses. The place of the
+    skill that connects a mailbox names `enable`, ahead of the sign-in, and
+    so does the doc. The command parses and turns the plugin on."""
+    sec7b = _skill_section("## 7b. Advanced", "## 8. Acceptance")
+    [command] = _spans(sec7b, "python3 scripts/ea-plugin.py enable")
+    flat = " ".join(sec7b.split())
+    assert flat.index("When each step is done, connect it") < flat.index("do not install it again") \
+        < flat.index(command) < flat.index("then they type its `login`") \
+        < flat.index("sudo bash deploy/harden-permissions.sh") \
+        < flat.index("If that mailbox is already connected, stop")
+    doc = " ".join(_segment((REPO / "docs" / "remote-llm.md").read_text(), "### A mailbox with regulated data",
+                            "### The privacy trade-off").split())
+    assert doc.index("ea-plugin.py disable outlook-web-auth") < doc.index(f"`{command}`, then its `login`")
+
+    home = tmp_path / "home"
+    (home / ".ea" / "state").mkdir(parents=True)
+    (home / ".ea-private" / "plugins").mkdir(mode=0o700, parents=True)
+    (home / ".ea-private").chmod(0o700)
+    plugin = home / ".ea-private" / "plugins" / "outlook-web-auth"
+    shutil.copytree(REPO / "tests/fixtures/plugins/example-chat-reader", plugin)
+    manifest = json.loads((plugin / "plugin.json").read_text())
+    (plugin / "plugin.json").write_text(json.dumps({**manifest, "name": "outlook-web-auth"}))
+    tool = "python3 scripts/ea-plugin.py"
+    for step, enabled in ((f"{tool} adopt outlook-web-auth --zone owner --accept-capabilities", True),
+                          (f"{tool} disable outlook-web-auth", False), (command, True)):
+        r = _as_home(home, step)
+        assert r.returncode == 0, (step, r.stdout, r.stderr)
+        [row] = json.loads(_as_home(home, f"{tool} list --json").stdout)
+        assert row["name"] == "outlook-web-auth" and row["enabled"] is enabled, step
 
 
 def test_the_sign_in_files_the_doc_names_are_the_ones_the_clients_write():

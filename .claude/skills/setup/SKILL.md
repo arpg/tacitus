@@ -405,7 +405,9 @@ before it is connected, in its order: `python3 preprocessor/remote_llm.py set ma
 `python3 preprocessor/remote_llm.py set chat_reads off`, the keep list, no Gmail connector on the Claude
 account. With no model of their own, or a step they cannot do, the mailbox stays out: say so in one line. When
 each step is done, connect it: section 3 with every picked mailbox in `accounts`, its sign-in, and section 4
-for a Google one. Then they type `sudo bash deploy/harden-permissions.sh` in the second terminal (on macOS
+for a Google one. When its Option C plugin was stopped (below), do not install it again: run
+`python3 scripts/ea-plugin.py enable outlook-web-auth`, then they type its `login`. Then they type
+`sudo bash deploy/harden-permissions.sh` in the second terminal (on macOS
 `sudo launchctl kickstart -k system/org.ea-system.ea-mail-mediator`), so the mail service reads the new
 settings. The backfill of older Outlook mail comes after that.
 
@@ -415,7 +417,7 @@ If that mailbox is already connected, stop, and say that what a hosted model rea
   cannot be done, take the sign-in away.
 - Before the root step: take the sign-in away first, because the root step starts the scheduled runs and the
   chat before the steps can run. The mailbox is then one that section 3 left out: the root step, "Log in
-  again", the steps, then its sign-in once more.
+  again", the steps, then connect it as above.
 
 **Take a sign-in away** as docs/remote-llm.md "A mailbox with regulated data" lists it for that mailbox, and
 ask first. With Option C (outlook-web-auth) the plugin stops before its file goes, since it signs in again by

@@ -106,8 +106,10 @@ files in `~/.ea/auth`, then connect it again after the four steps:
 - **Outlook:** `msal_token_cache.json`. With outlook-web-auth
   (SETUP.md "Option C"), first run
   `python3 scripts/ea-plugin.py disable outlook-web-auth`, since the plugin
-  signs in again by itself; then delete `manual_token.txt` too. `enable`
-  brings the plugin back.
+  signs in again by itself; then delete `manual_token.txt` too. To connect
+  the mailbox again, do not install the plugin a second time: run
+  `python3 scripts/ea-plugin.py enable outlook-web-auth`, then its `login`
+  (step 3 of Option C).
 - **Google:** `google_token_<account>_gmail.json` (mail),
   `google_token_<account>.json` (calendar) and
   `google_token_<account>_drive.json` (Drive), the ones that exist.
