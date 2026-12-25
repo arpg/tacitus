@@ -114,8 +114,9 @@ jobs:
           # install and setup, deploy (Docker and macOS files included), the
           # Docker files, run-agent.sh, anything named for macOS, the mediator,
           # its gates and the sandbox (and its live test), Codex, owner trust, native
-          # accounts, the install checks, and this workflow.
-          PLATFORM_PATHS: '^(install\.sh|run-agent\.sh|run-plugin\.sh|Dockerfile|compose\.yaml|\.dockerignore|requirements[^/]*|deploy/|scripts/install/|tests/install/|tests/(test_mediator_guard_live|mediator_guard_probe|test_codex_confined)\.py|\.github/workflows/|scripts/dev/(vm_install_check|mac_accounts_probe|install_check_scheduled)|preprocessor/(native_accounts|mail_mediat[a-z]*|mediator_guard|sandbox_proof|codex_[a-z]*|owner_trust|[a-z_]*_gate)\.py)|(^|/)[^/]*(macos|darwin)[^/]*'
+          # accounts (and the Mac helper's live test), the install checks,
+          # and this workflow.
+          PLATFORM_PATHS: '^(install\.sh|run-agent\.sh|run-plugin\.sh|Dockerfile|compose\.yaml|\.dockerignore|requirements[^/]*|deploy/|scripts/install/|tests/install/|tests/(test_mediator_guard_live|mediator_guard_probe|test_codex_confined|test_native_helper_live)\.py|tests/native_helper_probe\.swift|\.github/workflows/|scripts/dev/(vm_install_check|mac_accounts_probe|install_check_scheduled)|preprocessor/(native_accounts|mail_mediat[a-z]*|mediator_guard|sandbox_proof|codex_[a-z]*|owner_trust|[a-z_]*_gate)\.py)|(^|/)[^/]*(macos|darwin)[^/]*'
         run: |
           if [ "${{ github.event_name }}" != pull_request ]; then
             echo "platform=true" >> "$GITHUB_OUTPUT"; exit 0
@@ -307,7 +308,9 @@ jobs:
     # profile, with mail_mediator.py itself and a PDF read under it. Three
     # Ubuntu releases, because the sandbox has a
     # form for each: AppArmor 3 (22.04), AppArmor 4 with a systemd before
-    # PrivatePIDs= (24.04), and both new (the latest). It needs root and host tools, which
+    # PrivatePIDs= (24.04), and both new (the latest). The macOS leg also
+    # builds Tacitus.app, the helper for the Mac's own accounts, and runs it
+    # under its own profile (tests/test_native_helper_live.py). It needs root and host tools, which
     # the wall's guard refuses (and tests/conftest.py, hence --noconftest),
     # so it runs here, outside the wall, on a pull request that touches a
     # platform path, a full run and main. pytest -s prints each probe's
@@ -364,6 +367,11 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/codex" --no-audit --no-fund @openai/codex@0.180.0
           CODEX_CONFINED_LIVE="$RUNNER_TEMP/codex/node_modules/.bin/codex" \
             python3 -m pytest --noconftest tests/test_codex_confined.py -k test_live -v -s -rs
+
+      # On its own, so a failure of the sandbox cases above does not hide it.
+      - name: The Mac helper, built and run
+        if: runner.os == 'macOS' && !cancelled()
+        run: python3 -m pytest --noconftest tests/test_native_helper_live.py -v -s -rs
 
   wall-shifted:
     # The wall's files (not the browser lane) with every clock 40 days on

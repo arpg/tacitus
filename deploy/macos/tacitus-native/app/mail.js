@@ -1,16 +1,18 @@
-// mail.js: the Mail.app half of tacitus-native (docs/macos-native-accounts.md).
+// mail.js: the Mail.app half of the macOS helper (docs/macos-native-accounts.md).
 //
-// The helper runs it as `osascript -l JavaScript mail.js` with one request
-// on stdin, {"verb": ..., "args": {...}}, and reads the answer from stdout:
+// build-app.sh puts this text inside the program, which runs it with
+// `osascript -l JavaScript -e <this text>`, one request on stdin,
+// {"verb": ..., "args": {...}}, and reads the answer from stdout:
 // {"ok": true, "result": {...}} or {"ok": false, "error": {"code", "message"}}.
 // The request and every value read from mail are data only: nothing here
 // builds script source from them, and no verb runs a shell.
 //
+// It only reads. No function here saves, sends, moves, marks or deletes.
+//
 // Mail has no public framework; JavaScript for Automation drives its
 // scripting dictionary through the Automation permission the helper holds.
-// Status: written on Linux against the dictionary as documented, not yet
-// run on a Mac. Lines marked VERIFY rely on dictionary behaviour that the
-// Mac test list in the design document checks first.
+// Lines marked VERIFY rely on dictionary behaviour that the Mac test list in
+// the design document checks first.
 
 ObjC.import('Foundation');
 
@@ -231,114 +233,6 @@ function findThread(args) {
   return {messages: out};
 }
 
-function quoteOf(orig) {
-  const who = safe(() => orig.sender(), '');
-  const when = iso(safe(() => orig.dateReceived(), null));
-  const lines = String(safe(() => orig.content(), '')).split(/\r?\n/).map(l => '> ' + l);
-  return 'On ' + when + ', ' + who + ' wrote:\n' + lines.join('\n');
-}
-
-function setRecipients(msg, kind, list) {
-  // VERIFY: deleting the recipients a reply starts with, then adding ours.
-  const current = kind === 'to' ? safe(() => msg.toRecipients(), []) : safe(() => msg.ccRecipients(), []);
-  current.forEach(r => Mail.delete(r));
-  (list || []).forEach(r => {
-    const props = {address: r.address, name: r.name || ''};
-    if (kind === 'to') msg.toRecipients.push(Mail.ToRecipient(props));
-    else msg.ccRecipients.push(Mail.CcRecipient(props));
-  });
-}
-
-// An outgoing message with the request's content. A reply is made with
-// Mail's own reply command, so it carries In-Reply-To and References; its
-// recipients and body are then set to exactly what the EA's draft says.
-function compose(args) {
-  let msg;
-  if (args.reply_to) {
-    const hit = findIn([args.reply_to], args.reply_to.message_id);
-    if (!hit) throw fail('not-found', 'the message this replies to is gone');
-    // VERIFY: reply returns the outgoing message with openingWindow false,
-    // and its content can be set.
-    msg = Mail.reply(hit.m, {openingWindow: false, replyToAll: !!args.reply_all});
-    msg.content = String(args.body || '') + '\n\n' + quoteOf(hit.m);
-  } else {
-    msg = Mail.OutgoingMessage({subject: String(args.subject || ''),
-                                content: String(args.body || ''), visible: false});
-    Mail.outgoingMessages.push(msg);
-  }
-  if (args.reply_to && args.subject) msg.subject = String(args.subject);
-  if (args.sender) msg.sender = String(args.sender);
-  setRecipients(msg, 'to', args.to);
-  setRecipients(msg, 'cc', args.cc);
-  (args.attachments || []).forEach(path => {
-    // VERIFY: the attachment element of an outgoing message's content.
-    msg.content.attachments.push(Mail.Attachment({fileName: Path(path)}));
-  });
-  return msg;
-}
-
-function saveDraft(args) {
-  const acct = account(args.account);
-  const drafts = mailbox(acct, args.drafts_mailbox);
-  const before = newest(drafts.messages, 0).ids.reduce((a, id) => Math.max(a, id), 0);
-  const msg = compose(args);
-  const subject = String(safe(() => msg.subject(), args.subject || ''));
-  // VERIFY: save puts an outgoing message in the account's Drafts.
-  try {
-    msg.save();
-    safe(() => msg.close({saving: 'no'}), null);
-  } catch (e) {
-    msg.close({saving: 'yes'});
-  }
-  // The saved draft is the newest message in Drafts with this subject that
-  // was not there before. Mail writes it to the server in the background.
-  for (let i = 0; i < 20; i++) {
-    const found = drafts.messages.whose({subject: subject})()
-      .filter(m => safe(() => m.id(), 0) > before);
-    if (found.length > 0) {
-      const latest = found.reduce((a, m) => (m.id() > a.id() ? m : a));
-      return {message_id: bare(latest.messageId())};
-    }
-    delay(0.5);
-  }
-  throw fail('internal', 'Mail saved the draft but it did not appear in ' + args.drafts_mailbox);
-}
-
-function deleteDraft(args) {
-  // Only the account's Drafts mailbox is searched, so nothing else is deleted.
-  const drafts = mailbox(account(args.account), args.drafts_mailbox);
-  const found = drafts.messages.whose({messageId: bare(args.message_id)})();
-  found.forEach(m => Mail.delete(m));
-  return {deleted: found.length};
-}
-
-function sendMessage(args) {
-  const msg = compose(args);
-  return {sent: msg.send() !== false};
-}
-
-function moveMessage(args) {
-  const acct = account(args.account);
-  const from = mailbox(acct, args.mailbox);
-  const to = mailbox(acct, args.to_mailbox);
-  const found = from.messages.whose({messageId: bare(args.message_id)})();
-  if (found.length === 0) throw fail('not-found', 'no such message in ' + args.mailbox);
-  // VERIFY: move takes the destination mailbox as `to`.
-  found.forEach(m => Mail.move(m, {to: to}));
-  return {moved: true};
-}
-
-function setFlags(args) {
-  const box = mailbox(account(args.account), args.mailbox);
-  const found = box.messages.whose({messageId: bare(args.message_id)})();
-  if (found.length === 0) throw fail('not-found', 'no such message in ' + args.mailbox);
-  found.forEach(m => {
-    if ('read' in args) m.readStatus = !!args.read;
-    if ('flagged' in args) m.flaggedStatus = !!args.flagged;
-  });
-  return {ok: true};
-}
-
 const VERBS = {
   'mail-status': mailStatus,
   'list-mailboxes': listMailboxes,
@@ -346,12 +240,10 @@ const VERBS = {
   'search-messages': searchMessages,
   'get-message': getMessage,
   'find-thread': findThread,
-  'save-draft': saveDraft,
-  'delete-draft': deleteDraft,
-  'send-message': sendMessage,
-  'move-message': moveMessage,
-  'set-flags': setFlags,
 };
+
+// The protocol's verbs that change mail or send it. This version has none.
+const REFUSED = ['save-draft', 'delete-draft', 'send-message', 'move-message', 'set-flags'];
 
 function run(argv) {
   let request;
@@ -360,7 +252,11 @@ function run(argv) {
   } catch (e) {
     return JSON.stringify({ok: false, error: {code: 'bad-request', message: 'the request is not JSON'}});
   }
-  const verb = VERBS[request.verb];
+  if (REFUSED.includes(request.verb)) {
+    return JSON.stringify({ok: false, error: {code: 'permission-denied',
+                                              message: 'this version of the helper only reads'}});
+  }
+  const verb = Object.prototype.hasOwnProperty.call(VERBS, request.verb) ? VERBS[request.verb] : null;
   if (!verb) {
     return JSON.stringify({ok: false, error: {code: 'unknown-verb', message: 'unknown verb ' + request.verb}});
   }
