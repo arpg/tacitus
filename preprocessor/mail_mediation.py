@@ -305,6 +305,72 @@ RESIDENT_WAIT_MARGIN_S = 45
 GHOST_RUN_PREFIX = "cron-ghost-codex-"
 GHOST_RESIDENT_NET = {("fetch_url", "fetch")}
 
+# ---- the limits of one kind of run ------------------------------------------
+# The mediator applies these to every harness, by what it can prove of the
+# run behind a request (mail_mediator._standing), never by the run's label.
+#
+# The request field that carries the proof of a run the owner's side started
+# with no chat turn behind it (owner_runs.py). Proof only when the owner's
+# file names the token.
+OWNER_RUN_FIELD = "owner_run"
+# The verbs that write a draft: refused when the owner's drafting switch is
+# off (ea_config.profile_features). The same verbs as
+# scripts/disallowed-tools.no-drafting.txt, which a Claude run gets too;
+# tests/test_mediator_run_limits.py compares the two.
+DRAFTING_VERBS = {
+    "graph_actions": {"create-draft", "create-reply", "update-draft", "create-forward"},
+    "gmail_client": {"create-draft", "update-draft", "create-forward"},
+    "mail_actions": {"create-draft", "create-reply", "update-draft", "create-forward"},
+}
+DRAFTING_OFF = ("drafting is off in this install's settings, so no draft was written. "
+                "Put the text in your reply instead, and do not try another drafting command.")
+# The resident-net tools a scheduled run has: a page read and a booking link
+# (run-agent.sh grants a Claude one the same). The git steps of the
+# sites, the Overleaf projects and the review pull requests are for a run
+# the owner asked for. A plugin's script goes by its own grants.
+SCHEDULED_RESIDENT_NET = {"fetch_url", "booking_link"}
+# The verbs that change nothing, for a run that may only read (the reply
+# check). An explicit list: a verb added to SAFE or RESIDENT_NET is refused
+# there until it is named here, and tests/test_mediator_run_limits.py fails
+# until it is named here or among the writes it lists.
+READ_VERBS = {
+    "graph_actions": {"search-mail", "list-mail", "get-message", "get-conversation", "get-event",
+                      "calendar-view", "resolve-contact", "events-with", "check-tie",
+                      "get-teams-chats", "get-attachments", "download-attachment",
+                      "get-gmail-draft", "preflight-check"},
+    "gmail_client": {"search", "get-message", "get-thread", "get-draft", "preflight-check",
+                     "list-attachments", "download-attachment", "list-drafts"},
+    "mail_actions": {"search", "get-message", "get-draft", "preflight-check",
+                     "describe-attachment", "ask"},
+    "google_calendar_client": {"get-events", "list-ea-managed"},
+    "drive_client": {"read", "search", "download", "accounts"},
+    "scheduling_engine": {"propose-meeting", "validate-draft", "review-patterns",
+                          "check-attendees", "reschedule-brief"},
+    "deck_serve": {"status", "read"},
+    "web_browser": {"read"},
+    "poll_filler": {"read-poll"},
+    "turn_reads": {"check", "said"},
+    "fetch_url": {"fetch"},
+    "booking_link": {"read", "propose"},
+    "site_tools": {"status", "diff"},
+    "overleaf_tools": {"status", "diff"},
+    "doc_review": {"status", "list", "prefetch"},
+}
+# A plugin tool's verbs have no class for this: one whose name begins so
+# is a read.
+PLUGIN_READ_PREFIXES = ("get-", "list-", "read-", "search", "check-", "download-")
+
+
+def is_read(tool: str, verb: str) -> bool:
+    """True for a verb that changes nothing (READ_VERBS)."""
+    if is_plugin_tool(tool):
+        return str(verb).startswith(PLUGIN_READ_PREFIXES)
+    return verb in READ_VERBS.get(tool, set())
+
+
+def is_drafting(tool: str, verb: str) -> bool:
+    return verb in DRAFTING_VERBS.get(tool, set())
+
 # The SAFE verbs that change an existing draft, and the option that names
 # the draft. The mediator holds that draft's lock (draft_lock.py) while the
 # verb runs, and a send holds it from its content check to the send, so no
@@ -1338,7 +1404,10 @@ def _request(tool: str, verb: str, argv: list[str], *, wait_s: float = TIMEOUT_S
             "model": os.environ.get("EA_TURN_MODEL", "")[:40],
             # The Graph breaker lane of the caller (a cron
             # lane sets background); none is the owner's own.
-            "lane": os.environ.get(GRAPH_LANE_ENV, "")}
+            "lane": os.environ.get(GRAPH_LANE_ENV, ""),
+            # The proof of a run the owner's side started with no
+            # chat turn (owner_runs.ENV). The mediator checks it.
+            OWNER_RUN_FIELD: os.environ.get("EA_OWNER_RUN", "")[:64]}
     body.update(extra or {})
     tmp.write_text(json.dumps(body))
     try:
