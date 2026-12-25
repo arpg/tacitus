@@ -1060,13 +1060,11 @@ def main(argv=None, *, execv=None) -> int:
         print("remote_digests runs in the owner's processes only", file=sys.stderr)
         return 2
     if not a.dry_run:
-        try:
-            import ea_config
-            if not ea_config.is_ea_enabled():
-                print(f"{a.cmd}: EA paused (ea_enabled=false in ea-config.json). Skipping.")
-                return 0
-        except Exception:
-            pass
+        import ea_config
+        state, line = ea_config.scheduled_pause()
+        if state != "running":
+            print(f"{a.cmd}: {line}")
+            return 1 if state == "unreadable" else 0
     if a.cmd == "list-digest":
         return run_list_digest(dry_run=a.dry_run, cfg=cfg)
     return run_admissions_digest(dry_run=a.dry_run, cfg=cfg)

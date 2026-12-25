@@ -87,19 +87,7 @@ def _plain_key_read() -> bool:
     read, whatever owner_trust.is_owner_process() says, so a missing or
     unexpected private directory cannot turn the checks off. An unknown
     answer counts as the checked read."""
-    try:
-        import pwd
-        if os.geteuid() == pwd.getpwnam(_rio.RESIDENT_USER).pw_uid:
-            return True
-    except KeyError:
-        pass
-    except Exception:
-        return False
-    try:
-        return (os.path.realpath(_owner_trust.ea_dir())
-                != os.path.realpath(_owner_trust.install_ea_dir()))
-    except Exception:
-        return False
+    return not _owner_trust.owner_checks_apply()
 
 
 def _load_key() -> bytes:

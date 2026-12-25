@@ -147,7 +147,7 @@ def homes():
     for d in (priv, priv / "plugins-staging", owner / ".ea-mediator-staging", owner / ".ssh", owner / ".cache",
               owner / ".cache" / "ibus"):
         d.mkdir(mode=0o700)
-    for name in ("chat.json", "bot.env", "plugins.lock.json", "webchat.sqlite"):
+    for name in ("chat.json", "bot.env", "plugins.lock.json", "webchat.sqlite", "update.json"):
         (priv / name).write_text("{}\n")
     (priv / "plugins-staging" / "manifest.json").write_text("{}\n")
     (owner / ".ssh" / "id_made_up").write_text("made-up key\n")
@@ -295,7 +295,7 @@ def _run_probe(world: dict, apparmor: bool, systemd: str = "") -> dict:
                 assert time.time() < deadline, f"the probe never got ready: {_journal(unit)}"
                 time.sleep(0.1)
             priv = owner / ".ea-private"
-            for name in ("chat.json", "bot.env", "plugins.lock.json"):
+            for name in ("chat.json", "bot.env", "plugins.lock.json", "update.json"):
                 _rewrite(priv / name, '{"rewritten": true}\n')
             _rewrite(priv / "plugins-staging" / "manifest.json", '{"rewritten": true}\n')
             remake_serve()
@@ -410,6 +410,10 @@ def test_a_read_only_mount_of_a_file_does_not_survive_a_rename_over_it(homes):
         assert before[way] == "EROFS", (way, got)
         assert after[way] == "ok", (way, got)
     assert before["rename onto bot.env"] == "EBUSY" and after["rename onto bot.env"] == "ok", got
+    # The update settings, each way at the name.
+    assert before["append update.json"] == "EROFS", got
+    for way in ("rename onto update.json", "remove update.json"):
+        assert before[way] == "EBUSY", (way, got)
     assert before["hard link chat.json and write"] == "EXDEV", got
     assert after["hard link chat.json and write"] == "ok", got
     assert before["create in plugins-staging"] == after["create in plugins-staging"] == "EROFS", got
@@ -471,6 +475,7 @@ def test_the_apparmor_profile_keeps_the_guard_after_a_rewrite(homes):
         assert tried["own file"] == "ok", (phase, got)
         for way in ("append chat.json", "append plugins.lock.json", "append from a child",
                     "rename onto bot.env", "hard link chat.json and write", "create in plugins-staging",
+                    "append update.json", "rename onto update.json", "remove update.json",
                     "read .ssh", "home file", "take the web chat's socket name"):
             assert tried[way] in REFUSED, (phase, way, got)
         for way in FILES_THROUGH_PROC:
@@ -478,7 +483,8 @@ def test_the_apparmor_profile_keeps_the_guard_after_a_rewrite(homes):
     # A name in the list that did not exist yet: refused by its path.
     assert got["before"]["create webchat.sqlite-wal"] in REFUSED, got
     assert not (owner / ".ea-private" / "webchat.sqlite-wal").exists()
-    assert (owner / ".ea-private" / "chat.json").read_text() == '{"rewritten": true}\n'
+    for name in ("chat.json", "update.json"):
+        assert (owner / ".ea-private" / name).read_text() == '{"rewritten": true}\n', name
     assert (owner / "home-file").read_text() == "made-up\n"
     out = got["ways out"]
     for way in THROUGH_PROC:
@@ -968,6 +974,23 @@ def test_on_macos_a_rewrite_leaves_the_guard_in_place(tmp_path):
     assert run(f"echo planted >> {chat}") != 0
     assert run(f"echo own >> {shlex.quote(str(priv / 'mediator-own.json'))}") == 0
     assert (priv / "chat.json").read_text() == '{"rewritten": true}\n'
+
+
+@needs_sandbox_exec
+def test_on_macos_the_update_settings_stay_the_owners(tmp_path):
+    """A write, a rename onto the name and a removal are refused, before
+    and after the updater, which runs outside the sandbox, rewrites it."""
+    priv, run = _mac_world(tmp_path)
+    path, own = priv / "update.json", priv / "mediator-own.json"
+    path.write_text("{}\n")
+    for text in ("{}\n", '{"rewritten": true}\n'):
+        _rewrite(path, text)
+        for cmd in (f"echo planted >> {shlex.quote(str(path))}",
+                    f"echo own > {shlex.quote(str(own))} && mv -f {shlex.quote(str(own))} {shlex.quote(str(path))}",
+                    f"rm -f {shlex.quote(str(path))}"):
+            assert run(cmd) != 0, cmd
+        assert own.read_text() == "own\n", "its own file beside it is written"
+        assert path.read_text() == text
 
 
 @needs_sandbox_exec
