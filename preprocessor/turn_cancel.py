@@ -126,9 +126,11 @@ def take_stop_note(sessions, key: str, meta: dict) -> str:
 
 
 class LiveRuns:
-    """Cancellable model turns and their current processes, by run id."""
+    """Cancellable model turns and their current processes, by run id.
+    `started(run_id)` is called as each process of a turn starts."""
 
-    def __init__(self):
+    def __init__(self, started=None):
+        self._started = started
         self._lock = threading.Lock()
         self._procs: dict[str, object] = {}
         self._active: set[str] = set()
@@ -141,6 +143,8 @@ class LiveRuns:
     def register(self, run_id: str, proc) -> None:
         if not run_id:
             return
+        if self._started is not None:
+            self._started(run_id)
         with self._lock:
             self._procs[run_id] = proc
             stopper = self._cancelled.get(run_id)

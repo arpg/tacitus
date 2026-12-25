@@ -558,6 +558,115 @@ def _respond(rid: str, stdout: str, stderr: str, rc: int):
         _audit("-", "-", f"RESP-WRITE-FAILED {rid[:40]}")
 
 
+# The label of a run the mediator can prove nothing of. It begins as a
+# scheduled run's does, so everything after it that goes by the label (the
+# draft gate, the mail gate, the chat-reads answer, the draft sweep, the
+# release log) applies a scheduled run's limits.
+UNPROVEN_PREFIX = "cron-unproven-"
+UNPROVEN_HINT = (" The assistant's bot did not start this run, so it has the limits of a scheduled "
+                 "run: ask for this in the chat, or open a new shell with scripts/ea-bot-shell.sh.")
+CHECK_REFUSAL = ("this run checks a reply, so it can read but change nothing. Leave this step out and "
+                 "answer with the reply alone.")
+SCHEDULED_NET_REFUSAL = ("a scheduled run reads web pages and booking links only. Leave this step out and "
+                         "say in your report that the owner can ask for it in the chat.")
+
+
+SCHEDULED_REFUSAL = ("a scheduled run does not take this step. Leave it out and say in your report that "
+                     "the owner can ask for it in the chat.")
+
+
+def _standing(run_id: str, owner_run) -> tuple[str, str]:
+    """(the run id to go on with, its limits) for a request's run: "" for
+    a run with its own rights, "scheduled", or "check" for a reply check,
+    which reads only. The resident writes the request, so its label proves
+    nothing by itself:
+
+    - a scheduled label keeps a scheduled run's limits, whatever else the
+      request carries;
+    - a chat turn is one the bot's own registry names as running now;
+    - a run the owner's side started with no turn carries a token the
+      owner's file names (owner_runs.py);
+    - any other run goes on under UNPROVEN_PREFIX;
+    - a run the bot marked as the check of a reply (owner_runs.mark_checked)
+      reads only, also when its request is handled after the check or the
+      turn ended.
+
+    A registry or a mark that gives no answer is logged with its reason,
+    and the run keeps the reads a scheduled run has."""
+    label, limits, why = _label_standing(run_id, owner_run)
+    try:
+        import owner_runs
+        if owner_runs.is_checked(run_id):
+            return label, "check"
+    except Exception as e:
+        why = why or f"{type(e).__name__}: {str(e)[:120]}"
+        if not limits:
+            label, limits = _unproven(run_id), "scheduled"
+    if why:
+        _audit("run", "standing", f"REGISTRY-UNREADABLE scheduled limits apply: {why}")
+    return label, limits
+
+
+def _unproven(run_id: str) -> str:
+    return (UNPROVEN_PREFIX + (_SAFE_NAME.sub("-", run_id) or "no-label"))[:64]
+
+
+def _label_standing(run_id: str, owner_run) -> tuple[str, str, str]:
+    """(the run id to go on with, its limits, why the registry gave no
+    answer or "") before the check's mark is read."""
+    if run_id.startswith("cron-"):
+        return run_id, "scheduled", ""
+    try:
+        import item_context
+        state, _entry, why = item_context.run_standing(run_id)
+    except Exception as e:
+        state, why = "unreadable", f"{type(e).__name__}: {str(e)[:120]}"
+    if state == "live" or _owner_run_kind(owner_run):
+        return run_id, "", ""
+    return _unproven(run_id), "scheduled", why if state != "none" else ""
+
+
+def _owner_run_kind(token) -> str:
+    try:
+        import owner_runs
+        return owner_runs.kind_of(token)
+    except Exception:
+        return ""
+
+
+def _drafting_on() -> bool:
+    """The owner's drafting switch, as an owner process reads it (his own
+    copy counts, not the resident's file alone). An unreadable one is off,
+    as in the launchers."""
+    try:
+        import ea_config
+        return bool(ea_config.profile_features().get("drafting"))
+    except Exception:
+        return False
+
+
+def _run_limit(tool, verb, limits) -> tuple[str, str]:
+    """(the refusal, its audit mark) for a call the run's limits or the
+    owner's drafting switch do not allow; ("", "") to go on."""
+    if limits == "check" and not M.is_read(tool, verb):
+        return CHECK_REFUSAL, "REFUSED-CHECK"
+    if limits == "scheduled" and tool in M.RESIDENT_NET and tool not in M.SCHEDULED_RESIDENT_NET:
+        return SCHEDULED_NET_REFUSAL, "REFUSED-SCHEDULED"
+    if limits == "scheduled" and verb in M.SCHEDULED_REFUSED.get(tool, ()):
+        return SCHEDULED_REFUSAL, "REFUSED-SCHEDULED"
+    if M.is_drafting(tool, verb) and not _drafting_on():
+        return M.DRAFTING_OFF, "REFUSED-DRAFTING"
+    return "", ""
+
+
+def _refusal(message: str, run_id: str) -> str:
+    """A refusal as the JSON a tool prints, with what to do instead for a
+    run the mediator could not prove."""
+    if message != CHECK_REFUSAL and str(run_id or "").startswith(UNPROVEN_PREFIX):
+        message = message.rstrip() + UNPROVEN_HINT
+    return json.dumps({"status": "error", "message": message})
+
+
 def handle(req_path: str):
     name = Path(req_path).name           # req-<rid>.json
     rid = name[len("req-"):-len(".json")]
@@ -608,8 +717,13 @@ def handle(req_path: str):
     # never a gate (the resident writes the request).
     model = "".join(c for c in str(req.get("model") or "")[:40] if c.isalnum() or c in "._:-")
     lane = M.child_graph_lane(req.get("lane"))
+    # What the run may do is decided once, here, and the label it goes on
+    # with is the one every later check reads.
+    owner_run = req.get(M.OWNER_RUN_FIELD)
+    run_id, limits = _standing(run_id, owner_run)
     if resident_net:
-        _handle_resident(rid, tool, verb, argv, req.get("cwd"), run_id, model, req_path)
+        _handle_resident(rid, tool, verb, argv, req.get("cwd"), run_id, model, req_path,
+                         limits=limits, owner_run=owner_run)
         return
     # A Codex ghost run (the ghost arm in codex_harness.py) may read; every other verb is
     # recorded for the judge and answered as the real verb answers (a
@@ -620,13 +734,19 @@ def handle(req_path: str):
         _audit(tool, verb, "GHOST-RECORDED")
         _cleanup(req_path)
         return
+    refusal, mark = _run_limit(tool, verb, limits)
+    if refusal:
+        _respond(rid, "", _refusal(refusal, run_id), 2)
+        _audit(tool, verb, mark)
+        _cleanup(req_path)
+        return
     if _ghost_help(argv, run_id):
         # A ghost's `<verb> --help` runs as the verb's usage alone: the
         # parser prints it and exits before any verb runs.
         argv = [verb, "--help"]
     refusal = _gate_precheck(tool, verb, argv, run_id)
     if refusal:
-        _respond(rid, "", json.dumps({"status": "error", "message": refusal}), 2)
+        _respond(rid, "", _refusal(refusal, run_id), 2)
         _audit(tool, verb, "REFUSED-KEPT")
         _cleanup(req_path)
         return
@@ -761,13 +881,13 @@ def _execute(rid, tool, verb, argv, run_id, child_argv, stage_dir, deliveries, r
         if rc == 0:
             out, refusal = _gate_filter(tool, verb, argv, run_id, out)
             if refusal:
-                err_txt, rc = json.dumps({"status": "error", "message": refusal}), 2
+                err_txt, rc = _refusal(refusal, run_id), 2
                 deliveries = []
                 _audit(tool, verb, "REFUSED-KEPT")
         if rc == 0 or deliveries:
             refusal = _gate_files(tool, verb, argv, run_id, out, deliveries)
             if refusal:
-                out, err_txt, rc = "", json.dumps({"status": "error", "message": refusal}), 2
+                out, err_txt, rc = "", _refusal(refusal, run_id), 2
                 deliveries = []
                 _audit(tool, verb, "REFUSED-KEPT")
         errors = _deliver(deliveries)
@@ -819,11 +939,12 @@ def _resident_path(home: str) -> str:
             f"/usr/local/bin:/usr/bin:/bin")
 
 
-def _resident_net_cmd(tool, verb, target, child_args, cwd, run_id, model) -> list[str]:
+def _resident_net_cmd(tool, verb, target, child_args, cwd, run_id, model, owner_run="") -> list[str]:
     """The command of one resident-net child: the resident's identity and a
     clean environment built here. Nothing of the request reaches the
-    environment but the checked run id and model name, and nothing of the
-    owner's does at all."""
+    environment but the checked run id and model name and a proof the
+    owner's file names (owner_runs.py), and nothing of the owner's does at
+    all."""
     home = pwd.getpwnam(M.RESIDENT_USER).pw_dir
     env = [f"HOME={home}", f"PATH={_resident_path(home)}",
            f"EA_DIR={M.EA_DIR.resolve()}", f"EA_BOT_HOME={home}",
@@ -835,6 +956,9 @@ def _resident_net_cmd(tool, verb, target, child_args, cwd, run_id, model) -> lis
         env.append(f"EA_RUN_ID={run_id}")
     if model:
         env.append(f"EA_TURN_MODEL={model}")
+    if _owner_run_kind(owner_run):
+        # The child's own mediated calls are the same run's.
+        env.append(f"EA_OWNER_RUN={owner_run}")
     command = ["python3", str(target), *child_args]
     if cwd:
         # The turn's own directory, entered as the resident, so a relative
@@ -843,15 +967,15 @@ def _resident_net_cmd(tool, verb, target, child_args, cwd, run_id, model) -> lis
     return ["sudo", "-n", "-u", M.RESIDENT_USER, "env", "-i", *env, *command]
 
 
-def _handle_resident(rid, tool, verb, argv, cwd, run_id, model, req_path):
+def _handle_resident(rid, tool, verb, argv, cwd, run_id, model, req_path, limits="", owner_run=""):
     """Answer one resident-net request (mail_mediation.RESIDENT_NET, a
     plugin script): the call runs as the resident outside the Codex
     sandbox that sent it. No file is staged and no path is rewritten: the
     child has the resident's access only, and each listed verb confines
     its own writes. A ghost run's call is recorded, never executed, apart
-    from the reads a ghost may make."""
+    from the reads a ghost may make. `limits` is the run's (_standing)."""
     def refuse(message, mark, rc=2):
-        _respond(rid, "", json.dumps({"status": "error", "message": message}), rc)
+        _respond(rid, "", _refusal(message, run_id), rc)
         _audit(tool, verb, mark)
         _cleanup(req_path)
 
@@ -869,6 +993,9 @@ def _handle_resident(rid, tool, verb, argv, cwd, run_id, model, req_path):
         _audit(tool, verb, "GHOST-RECORDED")
         _cleanup(req_path)
         return
+    refusal, mark = _run_limit(tool, verb, limits)
+    if refusal:
+        return refuse(refusal, mark)
     if tool == M.PLUGIN_RUN_TOOL:
         target, child_args, timeout = argv[1], list(argv[2:]), M.PLUGIN_RUN_TIMEOUT_S
         try:
@@ -887,7 +1014,8 @@ def _handle_resident(rid, tool, verb, argv, cwd, run_id, model, req_path):
 
     def run():
         try:
-            _execute_resident(rid, tool, verb, target, child_args, cwd, run_id, model, timeout)
+            _execute_resident(rid, tool, verb, target, child_args, cwd, run_id, model, timeout,
+                              owner_run=owner_run)
         except Exception as e:
             _respond(rid, "", json.dumps({"status": "error", "message": (
                 f"mediator could not run '{tool} {verb}' ({str(e)[:120]})")}), 3)
@@ -897,10 +1025,10 @@ def _handle_resident(rid, tool, verb, argv, cwd, run_id, model, req_path):
     threading.Thread(target=run, daemon=True).start()
 
 
-def _execute_resident(rid, tool, verb, target, child_args, cwd, run_id, model, timeout):
+def _execute_resident(rid, tool, verb, target, child_args, cwd, run_id, model, timeout, owner_run=""):
     """Run one resident-net child and answer with its output and status."""
     label = Path(str(target)).name[:60] if tool == M.PLUGIN_RUN_TOOL else verb
-    cmd = _resident_net_cmd(tool, verb, target, child_args, cwd, run_id, model)
+    cmd = _resident_net_cmd(tool, verb, target, child_args, cwd, run_id, model, owner_run)
     p = subprocess.Popen(cmd, cwd=str(REPO), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, text=True, env={"PATH": "/usr/bin:/bin"})
     try:

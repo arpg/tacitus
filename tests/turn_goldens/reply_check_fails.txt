@@ -75,6 +75,7 @@ reply_check.applies('main', harness='claude', enabled=True) -> True
 _room_env('run-0001') -> {'EA_ROOM_PROJECT': 'p'}
 reply_check_pass.runner_for('claude', resume=<fn>, run_id='run-0001', env={'EA_ROOM_PROJECT': 'p'}, on_process=<fn>) -> '<runner>'
 _LIVE_RUNS.register('run-0001', 'proc-1') -> None
+_checked_runner('run-0001', '<runner>') -> '<runner>'
 reply_check.kinds_for('main') -> ['inability']
 reply_check_pass.examine(harness='claude', reply='Done: the reply.', tool_calls=<result 1>.tool_calls, room='', thread_ts='1700000000.000100', model='model-default', effort='', turn_s=1.5, session='sess-new-0001', turn_cost_usd=0.25, user_msg='What is on my calendar this week?', script_dir=Path('/resident/ea-system'), turn_usage=None, runner='<runner>', code_read=<fn>, hold_staged=<fn>, drafts=<fn>, kinds=['inability']) -> raise <RuntimeError: check>
 log WARNING 'reply check skipped: check'

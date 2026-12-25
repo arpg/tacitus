@@ -340,10 +340,13 @@ BOT_SRC = bot_source.text()
 
 
 def test_the_bot_sets_the_room_project_for_every_run_of_a_room_turn():
+    import contextlib
+    import logging
     import threading
     import time
     import uuid
-    ns = {"threading": threading, "time": time, "uuid": uuid,
+    ns = {"contextlib": contextlib, "log": logging.getLogger("test-rooms"),
+          "threading": threading, "time": time, "uuid": uuid,
           "TIMEOUT_SECONDS": 600, "ROOM_TIMEOUT_SECONDS": 1200}
     block = bot_source.block("# Dispatch run identity", "# Watchdog: track last message received")
     exec(compile(block, "ea-chat-bot.py[block]", "exec"), ns)

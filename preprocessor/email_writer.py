@@ -984,6 +984,9 @@ class Route:
         planned = self.plan(draft_id)
         if isinstance(planned, str):
             return {"status": "error", "message": planned}, EXIT_ARG
+        if not _drafting_on():
+            import mail_mediation
+            return {"status": "error", "message": mail_mediation.DRAFTING_OFF}, EXIT_ARG
         verb, opts = planned
         rec["draft_verb"] = verb
         if timeout < 5:
@@ -1061,6 +1064,17 @@ class Route:
         except Exception as e:
             print(f"email_writer: the ghost's draft was not recorded: {type(e).__name__}", file=sys.stderr)
             return 1, {}
+
+
+def _drafting_on() -> bool:
+    """The owner's drafting switch (ea_config.profile_features): off when
+    it cannot be read. The writer's own draft verb runs in this owner
+    process, past the mediator's check of the same switch."""
+    try:
+        import ea_config
+        return bool(ea_config.profile_features().get("drafting"))
+    except Exception:
+        return False
 
 
 # The variables a lane's draft verb never carries from the mediator's child:

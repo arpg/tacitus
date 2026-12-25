@@ -24,6 +24,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import types
 from pathlib import Path
 
@@ -38,6 +39,7 @@ import codex_harness as cg  # noqa: E402
 import codex_turn as ct  # noqa: E402
 import mail_mediation as M  # noqa: E402
 import mail_mediator as mm  # noqa: E402
+import owner_trust  # noqa: E402
 import plugin_registry as pr  # noqa: E402
 
 PLUGIN = "/srv/ea/plugins/trains/lookup.py"
@@ -227,8 +229,17 @@ def mediator(monkeypatch, tmp_path):
     monkeypatch.setattr(cg, "record_write", lambda run_id, tool, verb, argv, **kw: box.recorded.append(
         (run_id, tool, verb, list(argv))))
 
-    def send(rid, tool, verb, argv, **extra):
-        req = queue / f"req-{rid}.json"
+    # The bot's registry names the asking turn, as it does while one runs.
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    (private / "bot-inflight.json").write_text(json.dumps(
+        {"chat-run-1": {"lane": "mono", "started_at": time.time()}}))
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(private))
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: True)
+
+    def send(rid, tool, verb, argv, *, run_id="chat-run-1", **extra):
+        extra["run_id"] = run_id
+        req =queue / f"req-{rid}.json"
         req.write_text(json.dumps({"tool": tool, "verb": verb, "argv": argv, **extra}))
         mm.handle(str(req))
         assert not req.exists(), "every request file is removed"
@@ -272,13 +283,13 @@ def test_a_core_tool_runs_as_the_resident_with_an_environment_built_here(mediato
     assert mediator.audit == [("fetch_url", "fetch", "rc=0")]
 
 
-def test_a_run_id_that_is_not_plain_and_a_missing_directory_are_left_out(mediator):
-    mediator.send("a2", "site_tools", "status", ["status", "--site", "notes"], run_id="x y;z")
+def test_a_run_id_that_is_not_plain_is_cleaned_and_a_missing_directory_is_left_out(mediator):
+    mediator.send("a2", "fetch_url", "fetch", ["fetch", "--url", "https://a.example/"], run_id="x y;z")
     cmd = mediator.cmds[0]
     env = _env_of(cmd)
-    assert "EA_RUN_ID" not in env and "EA_TURN_MODEL" not in env
-    assert cmd[6 + len(env):] == ["python3", str(ROOT / "preprocessor" / "site_tools.py"),
-                                  "status", "--site", "notes"]
+    assert env["EA_RUN_ID"] == "cron-unproven-x-y-z" and "EA_TURN_MODEL" not in env
+    assert cmd[6 + len(env):] == ["python3", str(ROOT / "preprocessor" / "fetch_url.py"),
+                                  "fetch", "--url", "https://a.example/"]
 
 
 def test_the_child_s_status_and_output_are_the_answer(mediator):

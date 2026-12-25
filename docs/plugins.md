@@ -515,7 +515,11 @@ the plugin's last run of that kind
   always wins over an alias. The request travels as tool `plugin:<name>`.
   The mediator runs it only when the lock has the plugin enabled, its
   capabilities accepted, its files unchanged and the verb `safe`. A
-  `gated` verb never runs from the resident.
+  `gated` verb never runs from the resident. State `"reads": true` on a
+  verb that changes nothing and `"reads": false` on one that does: the
+  check that reads a reply before it posts may run only the first kind
+  (security-model.md, "The limits of a run"). Without the key, the verb's
+  name decides (`mail_mediation.PLUGIN_READ_PREFIXES`).
 - `auth_sources`:
   `{"kind": "graph", "module": "<file>.py", "function": "<name>"}`. Each
   function takes no arguments and returns a token or None.

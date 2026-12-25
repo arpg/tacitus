@@ -93,6 +93,27 @@ def test_owner_hooks_need_the_owner_zone():
     assert any("owner-zone" in e for e in _errors_for(m))
 
 
+def test_an_owner_verb_says_whether_it_only_reads():
+    """The key is kept only when declared, so an entry without it keeps the
+    digest the owner accepted; the approval text names it."""
+    def verb(**extra):
+        raw = _raw()
+        raw["zone"] = "owner"
+        raw["capabilities"]["owner_hooks"] = {"verbs": [
+            {"name": "x", "class": "safe", "command": ["python3", "{plugin_dir}/x.py"], **extra}]}
+        norm, errors = PM.normalize(raw)
+        line = next(ln for ln in PM.describe(PM.capability_summary(norm)) if ln.startswith("owner verb x"))
+        return norm["capabilities"]["owner_hooks"]["verbs"][0], line, [e for e in errors if "reads" in e]
+    spec, line, errors = verb()
+    assert "reads" not in spec and "reads" not in line and not errors
+    spec, line, errors = verb(reads=True)
+    assert spec["reads"] is True and "[SAFE, only reads]" in line and not errors
+    spec, line, errors = verb(reads=False)
+    assert spec["reads"] is False and "[SAFE, makes changes]" in line and not errors
+    spec, _line, errors = verb(reads="yes")
+    assert spec["reads"] is False and errors
+
+
 def test_an_agent_card_cannot_run_as_the_owner():
     assert any("owner-zone" in e for e in _errors_for(
         lambda r: r["capabilities"]["cards"][0]["approve"].__setitem__("user", "owner")))

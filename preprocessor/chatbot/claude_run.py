@@ -21,7 +21,7 @@ from preprocessor import brand as _brand, claude_cli as _claude_cli, draft_event
 from preprocessor.chatbot.sched_trace import _identify_scheduler_call, _summarize_scheduler_result
 from preprocessor.chatbot.turns import (
     STALL_SECONDS, _active_dispatches, _dispatch_lock, _persist_inflight_locked,
-    _prune_dispatches_locked, _room_env,
+    _prune_dispatches_locked, _renew_dispatch, _room_env,
 )
 
 log = logging.getLogger("ea-chat-bot")
@@ -268,7 +268,7 @@ from preprocessor import turn_watch as _turn_watch
 
 # The model processes running now, by run id, so a `stop` in a thread
 # can end that thread's turn (_cancel_thread_runs).
-_LIVE_RUNS = _turn_cancel.LiveRuns()
+_LIVE_RUNS = _turn_cancel.LiveRuns(started=_renew_dispatch)
 # Messages the user deleted. One that waits behind a running turn is
 # withdrawn and never starts.
 _WITHDRAWN = _turn_cancel.Withdrawn()

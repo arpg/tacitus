@@ -167,10 +167,13 @@ def prompt(check: dict, code: dict | None = None, *, script_dir: str, context: d
         tools = ", ".join(f"`python3 {script_dir}/preprocessor/{t}.py -h`"
                           for t in ("mail_actions", "graph_actions", "gmail_client"))
         lines.append("\nClaims that a thing cannot be done or that no tool exists. For each, read the "
-                     f"verbs the scripts offer ({tools}, or the script the task names) and run the "
-                     "one that does it (an attachment's text: `mail_actions.py read-attachment`). "
-                     "If it works, give the result; if it fails, keep the claim and name the "
-                     "command and what it returned:")
+                     f"verbs the scripts offer ({tools}, or the script the task names). If one that only "
+                     "reads does it, run it (an attachment's text: `mail_actions.py read-attachment`) and "
+                     "give the result; if it fails, keep the claim and name the command and what it "
+                     "returned. This check changes nothing. So if the step is a change (a draft, an "
+                     "archive, a calendar entry, a page) and the scripts have the verb, do not run it: "
+                     "correct the reply to say that the step was not done and that you can do it, and "
+                     "offer it. Never write that a thing cannot be done because this check refused it:")
         lines += [f"- {s}" for s in check["inability"]]
     return "\n".join(lines)
 

@@ -126,6 +126,8 @@ owner-staged.jsonl
 owner-typed-words.jsonl
 scheduled-send-rows.json
 bot-inflight.json
+owner-runs.json
+checked-runs/
 chat-cards.json
 letter-cards.json
 case-cards.json
@@ -148,7 +150,9 @@ reply-turns.json
 item-threads.json
 home-notes.json
 resident-pending.json
-resident-router.json"
+resident-router.json
+instruction-looks.json
+preferences-digest-seen.json"
 # Under the owner's home: credential stores, neither read nor written.
 HIDDEN=".ssh/
 .gnupg/

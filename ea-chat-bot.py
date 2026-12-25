@@ -238,8 +238,10 @@ from preprocessor.chatbot.turns import (  # noqa: E402,F401
     STALL_SECONDS, TIMEOUT_SECONDS, ROOM_TIMEOUT_SECONDS, _active_lock, _active_threads,
     _SESSION_LOCKS, _SESSION_LOCKS_GUARD, SESSION_WAIT_MAX_S, _session_lock, _dispatch_lock,
     _active_dispatches, DISPATCH_TTL_S, DISPATCH_TIMEOUT_TTL_S, _new_run_id,
-    _prune_dispatches_locked, _inflight_file, _persist_inflight_locked, _register_dispatch,
-    ROOM_PROJECT_ENV, _room_env, _extend_dispatch, _unregister_dispatch, _resident_dispatch_live,
+    _prune_dispatches_locked, _inflight_file, PERSIST_RETRY_S, _persist_retry, _persist_again,
+    _persist_inflight_locked, _register_dispatch,
+    ROOM_PROJECT_ENV, _room_env, _extend_dispatch, _renew_dispatch, _checked_runner, _unregister_dispatch,
+    _resident_dispatch_live,
     _mono_dispatches_active, _dispatches_active, _dispatch_that_could_have_written, _TURN_WORDS,
     _TURN_WORDS_MAX, _keep_owner_words, _OWNER_SENT, _note_owner_sent,
 )
