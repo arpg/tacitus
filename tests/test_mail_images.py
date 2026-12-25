@@ -838,6 +838,17 @@ def test_read_attachment_on_gmail_downloads_by_id_and_reads_here(monkeypatch):
     assert _drop_files() == []
 
 
+def test_read_attachment_on_gmail_says_which_file_is_of_an_attached_message(monkeypatch):
+    row = {"attachment_id": "A1", "filename": "plan.png", "mime_type": "image/png", "size": 90_000, "is_image": True}
+    monkeypatch.setattr(mail_actions, "_tool_call", lambda script, argv: (0, {"attachments": [
+        {**row, "in_message": True}, {**row, "attachment_id": "A2", "filename": "map.png"}]}))
+    monkeypatch.setattr(mail_actions, "_gmail_account", lambda a: "pat@example.org")
+    rc, out = _read("--provider", "gmail", "--message-id", "18c0ffee", "--name", "plan")
+    assert rc == 1 and out["attachment"]["in_message"] is True
+    rc, out = _read("--provider", "gmail", "--message-id", "18c0ffee", "--name", ".png")
+    assert [a.get("in_message") for a in out["attachments"]] == [True, None]
+
+
 def test_read_attachment_never_runs_in_an_owner_process(monkeypatch):
     import owner_trust
     calls = []

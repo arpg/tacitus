@@ -5,6 +5,7 @@ refuses. Made-up people, domains and mail; the mailbox is
 file_check_mail's, and nothing reaches the network or the real private
 dir."""
 import base64
+import contextlib
 import io
 import json
 import random
@@ -331,16 +332,45 @@ def test_a_check_that_cannot_be_done_refuses(env, monkeypatch, tool, verb, run):
 
 
 @pytest.mark.parametrize("other", [
-    msg("m0", frm=""), msg("m0", frm="/O=EXCHANGELABS/OU=MADE UP/CN=RECIPIENTS/CN=0001"),
+    msg("m0", frm=""), msg("m0", frm="", sender={"emailAddress": {"name": "Made Up", "address": None}}),
+    msg("m0", frm="/O=EXCHANGELABS/OU=MADE UP/CN=RECIPIENTS/CN=0001"),
     msg("m0", to=(ME, "/o=ExchangeLabs/ou=Made Up/cn=Recipients/cn=0002")),
     msg("m0", cc=("/o=ExchangeLabs/cn=0003",)), msg("m0", frm=ME, bcc=("/o=ExchangeLabs/cn=0004",)),
     msg("m0", sender=person("/o=ExchangeLabs/cn=0005")),
-], ids=["no-sender", "from", "to", "cc", "hidden", "sent-for"])
+], ids=["no-sender", "null-sender", "from", "to", "cc", "hidden", "sent-for"])
 def test_a_person_of_the_thread_with_no_mail_address_refuses(env, monkeypatch, other):
     mailbox(monkeypatch, msg("m1"), other, msg("m2", "c2"))
     for run in LANES:
         assert read("m1", run).startswith(CANNOT) and read("m0", run).startswith(CANNOT)
     assert read("m2") == ""
+
+
+DIRECTORY = "/o=ExchangeLabs/ou=Made Up/cn=Recipients/cn=0006"
+NO_ADDRESS = {"emailAddress": {"name": "Made Up", "address": None}}
+
+
+@pytest.mark.parametrize("other", [
+    msg("m0", frm="", sender=person(PLAIN)), {**msg("m0"), "from": NO_ADDRESS},
+    msg("m0", frm=DIRECTORY, isDraft=True), {**msg("m0"), "ccRecipients": [NO_ADDRESS]},
+], ids=["sender-alone", "null-from", "own-draft", "null-recipient"])
+def test_a_missing_address_the_decision_does_not_need_refuses_nothing(env, monkeypatch, other):
+    mailbox(monkeypatch, msg("m1"), other)
+    assert [read("m1", run) for run in LANES] == ["", "", ""] == [read("m0", run) for run in LANES]
+
+
+@pytest.mark.parametrize("other", [
+    msg("m0", frm="", sender=person(KEPT)), msg("m0", frm=DIRECTORY, isDraft=True, to=(KEPT,)),
+], ids=["sender-alone", "own-draft"])
+def test_the_people_beside_a_missing_address_still_count(env, monkeypatch, other):
+    mailbox(monkeypatch, msg("m1"), other)
+    assert [read("m1", run) for run in LANES] == [mp.FILES_REFUSAL] * 3
+
+
+def test_a_read_that_is_not_checked_has_its_reason_in_the_log(env, monkeypatch, capsys):
+    mailbox(monkeypatch, msg("m1"), msg("m0", frm=DIRECTORY))
+    assert read("m1").startswith(CANNOT)
+    line = "mail_privacy: read not checked: graph_actions download-attachment: a message of the thread names no sender"
+    assert capsys.readouterr().err.splitlines() == [line]
 
 
 def test_a_failed_check_is_not_remembered_as_an_answer(env, monkeypatch):
@@ -490,16 +520,20 @@ SAVED = (f"Received: from mx.example.org\r\nFrom: Lee Rowan <{KEPT}>\r\nTo: {PLA
 NOTE = b"From the lab: the slides are done.\nTo do: print them.\n"
 
 
-def zipped(**members):
+OLE = b"\xd0\xcf\x11\xe0" + b"\0" * 600
+
+
+def zipped(method=zipfile.ZIP_STORED, **members):
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
+    with zipfile.ZipFile(buf, "w", method) as z:
         for name, data in members.items():
             z.writestr(name.replace("__", "."), data)
     return buf.getvalue()
 
 
 @pytest.mark.parametrize("data,name,mime", [
-    (b"x", "Fw slides.EML", ""), (b"x", "a.msg", ""), (b"x", "winmail.dat", ""), (b"x", "all.mbox", ""),
+    (b"x", "Fw slides.EML", ""), (OLE, "a.msg", ""), (OLE, "noext", "application/vnd.ms-outlook"),
+    (b"x", "winmail.dat", ""), (b"x", "all.mbox", ""),
     (b"x", "noext", "message/rfc822"), (b"x", "noext", "Message/RFC822; charset=utf-8"),
     (SAVED, "slides.pdf", "application/pdf"), (b"\xef\xbb\xbf\r\n" + SAVED, "notes.txt", ""),
     (SAVED.decode().encode("utf-16"), "notes.txt", ""),
@@ -507,10 +541,22 @@ def zipped(**members):
     (f"From: Lee <{KEPT}>\nSent: Monday\nTo: Kim\n\nThe budget.".encode(), "saved.txt", ""),
     (b"!BDN" + b"\0" * 60, "store", ""), (b"\x78\x9f\x3e\x22" + b"\0" * 9, "f", ""),
     (b"\xd0\xcf\x11\xe0" + b"\0" * 600 + "__substg1.0_0C1F001F".encode("utf-16-le"), "doc.doc", ""),
+    (f"From:\tLee Rowan <{KEPT}>\nSent:\tMonday\nSubject:\tSlides\n\nThe budget.".encode(), "saved.txt", ""),
+    (zipped(a__txt=NOTE, b__msg=OLE), "all.zip", ""),
+    (zipped(zipfile.ZIP_DEFLATED, a=OLE + b"\0" * 90_000 + "__substg1.0_".encode("utf-16-le")), "all.zip", ""),
+    (zipped(zipfile.ZIP_DEFLATED, a__txt=b"X-Made-Up: " + b"x" * 3000 + b"\r\n" + SAVED), "all.zip", ""),
     (zipped(a__txt=NOTE, inner__eml=b"x"), "all.zip", ""), (zipped(a__txt=NOTE, b__txt=SAVED), "all.zip", ""),
 ])
 def test_saved_mail_is_known_by_its_name_its_type_or_its_bytes(data, name, mime):
     assert mp.is_mail_file(data, name, mime=mime)
+
+
+POSE = b"# A pose\nstd_msgs/Header header\nfloat64 x\nfloat64 y\n"
+PATCH = (b"From " + b"a1" * 20 + b" Mon Sep 17 00:00:00 2001\nFrom: Kim <kim@partner.example.org>\n"
+         b"Date: Tue, 3 Nov 2026 16:00:00 +0000\nSubject: [PATCH] Fix\nMIME-Version: 1.0\n\n---\n")
+PAGE = (b"From: <Saved by Blink>\r\nSnapshot-Content-Location: https://example.org/\r\nSubject: A page\r\n"
+        b"Date: Tue, 3 Nov 2026 16:00:00 -0000\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related;\r\n"
+        b"\ttype=\"text/html\"\r\n\r\n")
 
 
 @pytest.mark.parametrize("data,name,mime", [
@@ -518,9 +564,65 @@ def test_saved_mail_is_known_by_its_name_its_type_or_its_bytes(data, name, mime)
     (b"\xd0\xcf\x11\xe0" + b"\0" * 600, "old.doc", "application/msword"),
     (zipped(word__xml=b"<w/>", notes__txt=NOTE), "paper.docx", ""), (b"", "empty", ""),
     (b"From: Physics\nDate: Monday\n\nThe room moved.", "memo.txt", ""), (b"PK\x03\x04 broken", "a.zip", ""),
+    (POSE, "Pose.msg", ""), (POSE, "Pose.msg", "application/vnd.ms-outlook"),
+    (zipped(package__xml=b"<package/>", **{"msg/Pose__msg": POSE}), "robot.zip", ""),
+    (PATCH, "0001-Fix.patch", "text/x-patch"), (zipped(a__patch=PATCH), "patches.zip", ""),
+    (PAGE, "page.mhtml", "multipart/related"),
+    (b"from: a@partner.example.org\nto: b@partner.example.org\ndate: 2026-11-03\n", "relay.yaml", ""),
+    (b"To: All staff\nFrom: Physics\n\nWrite to desk@partner.example.org.", "memo.txt", ""),
+    (b"From: Denver\nTo: Boulder\nDate: Monday\nHelp: desk@partner.example.org\n", "trip.txt", ""),
+    (zipped(zipfile.ZIP_DEFLATED, **{f"f{i}__txt": NOTE for i in range(2000)}), "many.zip", ""),
 ])
 def test_an_ordinary_file_is_not_taken_for_mail(data, name, mime):
     assert not mp.is_mail_file(data, name, mime=mime)
+
+
+def _locked(data):
+    """The same archive with its members marked as having a password."""
+    i = data.index(b"PK\x01\x02")
+    return data[:6] + b"\x01" + data[7:i + 8] + b"\x01" + data[i + 9:]
+
+
+def test_an_archive_that_cannot_be_looked_through_is_not_opened(monkeypatch):
+    """Only the two methods whose output can be limited are opened, and the
+    members, their bytes and the time have a limit each."""
+    opened = []
+    real = zipfile.ZipFile.open
+    monkeypatch.setattr(zipfile.ZipFile, "open", lambda z, m, *a, **k: opened.append(m) or real(z, m, *a, **k))
+    others = [zipped(zipfile.ZIP_BZIP2, a__txt=NOTE), zipped(zipfile.ZIP_LZMA, a__txt=NOTE),
+              _locked(zipped(a__txt=NOTE))]
+    opened.clear()
+    for data in others:
+        with pytest.raises(mp.UncheckedArchive):
+            mp.is_mail_file(data, "all.zip")
+    assert opened == []
+    assert mp.is_mail_file(zipped(zipfile.ZIP_BZIP2, a__eml=NOTE), "all.zip") is True     # its name is enough
+    damaged = zipped(a__txt=NOTE)
+    with pytest.raises(mp.UncheckedArchive):
+        mp.is_mail_file(b"XX" + damaged[2:], "all.zip")
+    three = zipped(zipfile.ZIP_DEFLATED, a=OLE, b=OLE, c=OLE)
+    assert mp.is_mail_file(three, "all.zip") is False
+    for limit, value in (("MAIL_ZIP_MEMBERS", 2), ("MAIL_ZIP_BYTES", 1300), ("MAIL_ZIP_S", -1.0)):
+        with monkeypatch.context() as m:
+            m.setattr(mp, limit, value)
+            with pytest.raises(mp.UncheckedArchive):
+                mp.is_mail_file(three, "all.zip")
+
+
+def test_the_look_inside_an_archive_reads_no_more_than_its_limits():
+    import tracemalloc
+    big = zipped(zipfile.ZIP_DEFLATED, a__txt=b"a" * 50_000_000)
+    lines = zipped(zipfile.ZIP_DEFLATED, **{f"f{i}": b"a:\n" * 22_000 for i in range(400)})
+    tracemalloc.start()
+    try:
+        assert mp.is_mail_file(big, "all.zip") is False
+        assert tracemalloc.get_traced_memory()[1] < 10_000_000
+    finally:
+        tracemalloc.stop()
+    start = time.process_time()
+    with contextlib.suppress(mp.UncheckedArchive):
+        mp.is_mail_file(lines, "all.zip")
+    assert time.process_time() - start < mp.MAIL_ZIP_S + 1.0
 
 
 DOWNLOADS = (("graph_actions", "download-attachment", []), ("gmail_client", "download-attachment", []),
@@ -543,6 +645,7 @@ def test_a_file_that_is_mail_reaches_no_lane(env, tmp_path, tool, verb, argv, ru
     for kw in ({"data": SAVED}, {"name": "Fw.eml"}, {"mime_type": "message/rfc822"}, {"dest": "/x/Fw.eml"},
                {"in_message": True}, {"images": [{"name": "a.png"}, {"name": "b.png", "in_message": True}]}):
         assert got(**kw) == mp.MAIL_FILE_REFUSAL, kw
+    assert got(data=zipped(zipfile.ZIP_BZIP2, a__txt=NOTE)) == mp.ARCHIVE_REFUSAL
     # a description hands over text and no file
     assert mail_mediator._gate_files(tool, verb, [verb, *argv], run, json.dumps(
         {"images": [{"in_message": True, "text": "a budget"}]}), []) == mp.MAIL_FILE_REFUSAL

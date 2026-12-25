@@ -8,4 +8,5 @@
   program.** The assistant does not get an attached `.eml` or `.msg` file,
   or a ZIP file that holds one, because it has people of its own that the
   message does not name. Open it in Outlook or Gmail, or ask for it in
-  chat with full reads on.
+  chat with full reads on. The same goes for a ZIP file with a password or
+  one that Tacitus cannot look through.

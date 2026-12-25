@@ -255,7 +255,7 @@ def _parse(s: str) -> datetime | None:
 
 
 def _addr(rec) -> str:
-    return ((rec or {}).get("emailAddress") or {}).get("address", "").strip().lower()
+    return str(((rec or {}).get("emailAddress") or {}).get("address") or "").strip().lower()
 
 
 def _addrs(recs) -> list[str]:
@@ -1951,15 +1951,19 @@ def _message_in_thread(mid: str, conv: str, graph, **limits) -> tuple[dict, list
 def _check_row(m: dict) -> tuple[dict, list[str]]:
     """(one Graph message in the read shape the keep checks read, the
     people its text quotes), held with the message. Its hidden recipients
-    and the account that sent it for someone count as people on it. Raises
-    where a person the decision needs has no mail address: a message that
-    names no sender, unless it is a draft, and any person given by a
-    directory name."""
+    and the account that sent it for someone count as people on it, and
+    that account is the sender where `from` is empty. Raises where a person
+    the decision needs has no mail address: a message that names no sender
+    and any person given by a directory name. A draft is the user's own
+    writing, so its sender needs none."""
     if "_checked" in m:
         return m["_checked"]
     import admissions_filter as af
     sender = _addr(m.get("sender"))
-    frm = _addr(m.get("from"))
+    who = m.get("from") if _addr(m.get("from")) else m.get("sender")
+    frm = _addr(who)
+    if m.get("isDraft"):
+        sender, frm = (a if "@" in a else "" for a in (sender, frm))
     to, cc, bcc = (_addrs(m.get(k)) for k in ("toRecipients", "ccRecipients", "bccRecipients"))
     if "@" not in frm and not (m.get("isDraft") and not frm):
         raise RuntimeError("a message of the thread names no sender")
@@ -1968,7 +1972,7 @@ def _check_row(m: dict) -> tuple[dict, list[str]]:
     body = m.get("body") if isinstance(m.get("body"), dict) else {}
     text = af.body_text(m) if body.get("content") else str(m.get("bodyPreview") or "")
     row = {"id": str(m.get("id") or ""), "subject": m.get("subject") or "",
-           "from": {"address": frm, "name": str(((m.get("from") or {}).get("emailAddress") or {}).get("name") or "")},
+           "from": {"address": frm, "name": str(((who or {}).get("emailAddress") or {}).get("name") or "")},
            "to": to, "cc": cc, "participants": bcc + ([sender] if sender and sender != frm else []),
            "received": m.get("receivedDateTime") or m.get("sentDateTime") or "",
            "conversation_id": m.get("conversationId") or "", "text": text}
@@ -2433,6 +2437,9 @@ FILES_REFUSAL = ("The files on this message stay on the user's machine (keep_fro
 MAIL_FILE_REFUSAL = ("This file is saved e-mail, or an archive that holds some, and the message it came with does "
                      "not name the people in it (keep_from_frontier): no lane downloads it. The user opens it in "
                      "the mail program.")
+ARCHIVE_REFUSAL = ("This archive has a password, a rare compression method, damage or too many files, so the "
+                   "machine cannot tell whether it holds saved e-mail (keep_from_frontier): no lane downloads it. "
+                   "The user opens it in the mail program.")
 KEPT_NOTE = ("Kept mail: a message marked kept_level is shown as far as its keep level "
              "allows: the remote model's record in place of the text, or its facts alone. "
              "Do not ask for the text; the user reads it in Outlook.")
@@ -2679,6 +2686,8 @@ def release_precheck(tool: str, verb: str, argv: list, run_id: str) -> str:
         dec = file_decision(mid, index=index, cfg=cfg, ctx=ctx,
                             lane="background" if cron else "interactive")
     except Exception as e:
+        # one line for each, so the log says how often and for what
+        print(f"mail_privacy: read not checked: {tool} {verb}: {str(e)[:120]}", file=sys.stderr)
         return (f"The mail gate could not check this read ({str(e)[:120]}); refused"
                 f"{' for a cron lane' if cron else ''}.")
     if files:
@@ -2691,77 +2700,137 @@ def release_precheck(tool: str, verb: str, argv: list, run_id: str) -> str:
 # of a file reads the message the file came with. So the bytes are looked
 # at after the download and before a lane gets them, and a mail file stays
 # with the user. It is known by its name, its type or its own first bytes,
-# and in a ZIP file by each member's.
-MAIL_FILE_SUFFIXES = (".eml", ".emlx", ".msg", ".oft", ".mbox", ".mbx", ".pst", ".ost", ".olm", ".tnef")
+# and in a ZIP file by each member's. The look inside a ZIP file has a
+# limit on its members, its bytes and its time, and opens only the two
+# methods whose output Python can limit; an archive it cannot look through
+# stays with the user too.
+MAIL_FILE_SUFFIXES = (".eml", ".emlx", ".mbox", ".mbx", ".pst", ".ost", ".olm", ".tnef")
 MAIL_FILE_NAMES = {"winmail.dat"}
 MAIL_FILE_TYPES = {"message/rfc822", "message/global", "application/mbox", "application/ms-tnef",
-                   "application/vnd.ms-tnef", "application/vnd.ms-outlook"}
+                   "application/vnd.ms-tnef"}
+# An Outlook message file's name and type, which other files have too (a
+# robot's message definition): they count for an OLE file alone.
+OLE_FILE_SUFFIXES = (".msg", ".oft")
+OLE_FILE_TYPES = {"application/vnd.ms-outlook"}
+OLE_MAGIC = b"\xd0\xcf\x11\xe0"
 MAIL_HEAD_BYTES = 65536
-MAIL_ZIP_MEMBERS = 500
+MAIL_PEEK_BYTES = 1024            # enough to rule out most members
+MAIL_ZIP_MEMBERS = 10_000
+MAIL_ZIP_BYTES = 64 * 1024 * 1024
+MAIL_ZIP_S = 2.0
 _HEADER_LINE = re.compile(rb"[!-9;-~]+[ \t]*:")
-# Headers only mail has, and ones a written memo has too: those count
-# beside a mail address.
+_GIT_PATCH = re.compile(rb"From [0-9a-f]{40,64} Mon Sep 17 00:00:00 2001\s*$")
+_SAVED_PAGE = re.compile(rb"From:\s*<Saved by ", re.I)
+# Headers only mail has. A mail program's saved text has fewer: a sender, a
+# date and one more, written with a capital, and a mail address in the
+# lines that name people.
 _MAIL_MARKS = {b"message-id", b"received", b"mime-version", b"return-path"}
-_MEMO_MARKS = {b"date", b"sent", b"to", b"cc"}
+_PEOPLE_LINES = {b"from", b"sender", b"to", b"cc"}
 # The names of the streams an Outlook message file holds, as they are stored.
 _MSG_STREAMS = tuple(n.encode("utf-16-le") for n in ("__substg1.0_", "__properties_version1.0"))
 
 
-def _mail_name(name) -> bool:
+class UncheckedArchive(Exception):
+    """A ZIP file the look inside cannot finish."""
+
+
+def _mail_name(name, head: bytes, mime: str = "") -> bool:
+    """Whether a file's name or type says saved mail; `head` is its start."""
     n = str(name or "").strip().rstrip(". ").lower().replace("\\", "/").rsplit("/", 1)[-1]
-    return n in MAIL_FILE_NAMES or n.endswith(MAIL_FILE_SUFFIXES)
+    mime = mime.split(";", 1)[0].strip().lower()
+    return (n in MAIL_FILE_NAMES or n.endswith(MAIL_FILE_SUFFIXES) or mime in MAIL_FILE_TYPES
+            or ((n.endswith(OLE_FILE_SUFFIXES) or mime in OLE_FILE_TYPES) and head.startswith(OLE_MAGIC)))
 
 
-def _mail_head(head: bytes) -> bool:
-    """Whether a file's first bytes are those of saved mail: a mailbox, a
-    message's header block, or an Outlook store."""
+def _mail_head(head: bytes) -> tuple[bool, bool]:
+    """(whether a file's first bytes are those of saved mail: a mailbox, a
+    message's header block, or an Outlook store; whether bytes after them
+    could still change that)."""
     head = head.removeprefix(b"\xef\xbb\xbf")
     if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
         head = head.decode("utf-16", "replace").encode("utf-8", "replace")
     if head.startswith((b"!BDN", b"\x78\x9f\x3e\x22")):
-        return True
+        return True, False
     lines = head.lstrip().splitlines()
     if lines and re.match(rb"\d+[ \t]*$", lines[0]):
         lines = lines[1:]                     # an .emlx file starts with its length
+    if lines and _GIT_PATCH.match(lines[0]):
+        return False, False
     if lines and lines[0].startswith((b"From ", b">From ")):
         lines = lines[1:]
-    names, address = set(), False
-    for line in lines:
-        if line[:1] in (b" ", b"\t") and names:
-            address = address or b"@" in line
-            continue                          # a header goes on
-        if not _HEADER_LINE.match(line):
-            break
-        address = address or b"@" in line
-        names.add(line.split(b":", 1)[0].strip().lower())
-    return bool({b"from", b"sender"} & names and (_MAIL_MARKS & names or (address and _MEMO_MARKS & names)))
+    names, shown, address, page, name, more = set(), set(), False, False, b"", True
+    for i, line in enumerate(lines):
+        if line[:1] not in (b" ", b"\t") or not names:
+            if not _HEADER_LINE.match(line):
+                more = i == len(lines) - 1    # the last line can be cut short
+                break
+            written = line.split(b":", 1)[0].strip()
+            name = written.lower()
+            names.add(name)
+            if written[:1].isupper():
+                shown.add(name)
+            page = page or bool(_SAVED_PAGE.match(line))
+        address = address or (name in _PEOPLE_LINES and b"@" in line)
+    if page and not {b"to", b"message-id", b"received", b"return-path"} & names:
+        return False, more                    # a browser's saved web page
+    return bool({b"from", b"sender"} & names and (_MAIL_MARKS & names or (
+        address and {b"from", b"sender"} & shown and {b"date", b"sent"} & shown
+        and {b"to", b"cc", b"subject"} & shown))), more
 
 
 def is_mail_file(data: bytes, *names, mime: str = "") -> bool:
     """Whether a downloaded file is saved mail, or a ZIP file that holds
-    some."""
-    if any(_mail_name(n) for n in names) or mime.split(";", 1)[0].strip().lower() in MAIL_FILE_TYPES:
+    some. Raises UncheckedArchive for a ZIP file that cannot be looked
+    through."""
+    if any(_mail_name(n, data[:8], mime) for n in names or ("",)) or _mail_head(data[:MAIL_HEAD_BYTES])[0]:
         return True
-    if _mail_head(data[:MAIL_HEAD_BYTES]) or (
-            data.startswith(b"\xd0\xcf\x11\xe0") and any(n in data for n in _MSG_STREAMS)):
+    if data.startswith(OLE_MAGIC) and any(n in data for n in _MSG_STREAMS):
         return True
+    return _zip_holds_mail(data)
+
+
+def _zip_holds_mail(data: bytes) -> bool:
     import io
     import zipfile
+    deadline = time.monotonic() + MAIL_ZIP_S
+    if data.count(b"PK\x01\x02") > MAIL_ZIP_MEMBERS:       # each entry of the directory starts so
+        raise UncheckedArchive("too many members")
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
     except Exception:
         return False
+    left, closed = MAIL_ZIP_BYTES, ""
     with z:
         members = z.infolist()
-        if any(_mail_name(m.filename) for m in members):
+        if any(_mail_name(m.filename, b"") for m in members):
             return True
-        for m in members[:MAIL_ZIP_MEMBERS]:
+        for m in members:
+            if time.monotonic() > deadline:
+                raise UncheckedArchive("too much to look through")
+            # A read of any other method can give back far more than it asks for.
+            if m.flag_bits & 1 or m.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                closed = "a member that cannot be looked at"
+                continue
             try:
                 with z.open(m) as f:
-                    if _mail_head(f.read(MAIL_HEAD_BYTES)):
-                        return True
+                    head = f.read(MAIL_PEEK_BYTES)
+                    mail, more = _mail_head(head)
+                    if head.startswith(OLE_MAGIC):
+                        head += f.read(left)
+                        mail = any(n in head for n in _MSG_STREAMS)
+                    elif more and not mail and len(head) == MAIL_PEEK_BYTES:
+                        head += f.read(MAIL_HEAD_BYTES - len(head))
+                        mail = _mail_head(head)[0]
             except Exception:
-                continue                      # a member that does not open has its name alone
+                closed = "a member that does not open"
+                continue
+            if mail or _mail_name(m.filename, head):
+                return True
+            left -= len(head)
+            if left <= 0:
+                raise UncheckedArchive("too much to look through")
+    if closed:
+        raise UncheckedArchive(closed)
     return False
 
 
@@ -2771,7 +2840,7 @@ def release_files(tool: str, verb: str, argv: list, run_id: str, stdout: str, fi
     path the lane asked for). Saved mail (is_mail_file) and a file of a
     message that is itself attached (`in_message` in the answer) are
     refused in every lane but the owner's own typed turn that reads his
-    mail in full."""
+    mail in full, and so is an archive that cannot be looked through."""
     graph_tool, graph_verb = as_graph_read(tool, verb, argv)
     twin = gmail_read(tool, verb, argv) or (graph_verb if graph_tool == "graph_actions" else "")
     if twin not in FILE_VERBS or not remote_llm.enforcing("mail"):
@@ -2786,9 +2855,13 @@ def release_files(tool: str, verb: str, argv: list, run_id: str, stdout: str, fi
     if any(isinstance(r, dict) and r.get("in_message") for r in [said, *(said.get("images") or [])]):
         return MAIL_FILE_REFUSAL
     for staged, dest in files:
-        if Path(staged).exists() and is_mail_file(Path(staged).read_bytes(), said.get("name"), dest,
-                                                  mime=str(said.get("mime_type") or "")):
-            return MAIL_FILE_REFUSAL
+        try:
+            if Path(staged).exists() and is_mail_file(Path(staged).read_bytes(), said.get("name"), dest,
+                                                      mime=str(said.get("mime_type") or "")):
+                return MAIL_FILE_REFUSAL
+        except UncheckedArchive as e:
+            print(f"mail_privacy: archive not checked: {e}", file=sys.stderr)
+            return ARCHIVE_REFUSAL
     return ""
 
 
