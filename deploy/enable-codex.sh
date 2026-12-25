@@ -28,8 +28,9 @@
 # folders of their own until that is shown. When it is not, the script
 # removes them and stops before the sign-in. It then checks the Codex that
 # ea-bot had before, and removes that one only when the check answered that
-# a command got out. It notes the refusal in the owner's private folder, and
-# the owner's Codex sorts no mail until a run of this script passes.
+# a command got out. The owner's own Codex sorts mail only while a record in
+# the owner's private folder names it as the one that passed. The script
+# removes the record before the check and writes it after a pass.
 # Stopped before the new copy is in place (Ctrl-C, or a step that fails), the
 # script leaves ea-bot's Codex and settings as they were, on Linux too.
 #
@@ -84,7 +85,7 @@ real_file() {
 }
 codex_source_dir() {
     local owner real pkg vendor
-    owner="$(command -v codex || true)"
+    owner="$(command -v "${1:-codex}" || true)"
     [ -n "$owner" ] || return 1
     real="$(real_file "$owner")"
     case "$real" in
@@ -153,8 +154,9 @@ SETTINGS_NEW="$EA_BOT_HOME/.local/codex-settings.new"
 VENDOR="$EA_BOT_HOME/.local/codex-vendor"
 VENDOR_NEW="$VENDOR.new"
 LAUNCHER="$EA_BOT_HOME/.local/bin/codex"
-# There while the check refuses the owner's Codex (hosted_text._checked_copy).
-REFUSED="${EA_PRIVATE_DIR:-$HOME/.ea-private}/codex-refused"
+# The owner's command whose Codex passed the check: the only one that sorts
+# mail on a Mac (hosted_text._checked).
+CHECKED="${EA_PRIVATE_DIR:-$HOME/.ea-private}/codex-checked"
 copy_package() {
     local f d
     as_bot rm -rf "$VENDOR_NEW"
@@ -214,6 +216,7 @@ left_early() {
         echo "[codex] stopped while the new Codex was put in place. Run this again." >&2
     elif settle_old_copy && drop_new_copy; then
         echo "[codex] stopped. The new Codex is not installed. A Codex that ea-bot had before, and its settings, stay as they were." >&2
+        [ "$ON_MAC" = 0 ] || [ -e "$CHECKED" ] || echo "        Your own Codex sorts no mail until a run of this step passes. Claude does that." >&2
     else
         echo "[codex] stopped, and ea-bot's account could not be cleaned up. Run this again." >&2
     fi
@@ -230,6 +233,30 @@ holds() {
         sh "$EA_BOT_HOME" "$1" "$2" "$BOT_TREE/preprocessor/codex_confined.py" || HELD=$?
     case "$HELD" in 129|130|143) exit "$HELD" ;; esac
     [ "$HELD" = 0 ]
+}
+# No check has passed until this one does.
+forget_checked() {
+    if ! rm -f "$CHECKED" 2>/dev/null; then
+        echo "[codex] $CHECKED cannot be removed, so the check was not run." >&2
+        echo "        Your own Codex may still sort your mail. Repair that folder, then run this again." >&2
+        give_work_to_claude
+        exit 1
+    fi
+}
+# The record of a pass: the owner's command, when it starts the very program
+# that was checked (EA_CODEX_SRC can name another one).
+record_checked() {
+    local cmd src
+    cmd="$(command -v "${EA_CODEX_BIN:-codex}" || true)"
+    src="$(codex_source_dir "${EA_CODEX_BIN:-codex}" || true)"
+    [ ! -d "$src/bin" ] || src="$src/bin"
+    if [ -z "$cmd" ] || ! [ "$src/codex" -ef "$BIN_DIR/codex" ]; then
+        echo "[codex] The Codex that passed is not the one your own account starts (${cmd:-none found})." >&2
+        echo "        Your own Codex sorts no mail. Claude does that. To change it, run this without EA_CODEX_SRC." >&2
+    elif ! { mkdir -p -m 700 "$(dirname "$CHECKED")" && (umask 077; printf '%s\n' "$cmd" > "$CHECKED"); } 2>/dev/null; then
+        echo "[codex] $CHECKED cannot be written, so your own Codex sorts no mail. Claude does that." >&2
+        echo "        Repair that folder, then run this again." >&2
+    fi
 }
 # The commands that put Claude back, in full: Apple's own python3 is too old
 # for them.
@@ -295,12 +322,11 @@ as_bot chmod 600 "$CONF_DIR/config.toml"
 
 if [ "$ON_MAC" = 1 ]; then
     echo "[codex] check: does Codex's own sandbox hold a command on this Mac"
+    forget_checked
     if holds "$VENDOR_NEW/bin/codex" "$SETTINGS_NEW"; then
         place_new_copy
-        rm -f "$REFUSED"
+        record_checked
     else
-        mkdir -p -m 700 "$(dirname "$REFUSED")"
-        : > "$REFUSED"
         drop_new_copy
         echo "[codex] stopped before the sign-in: on this Mac it is not shown that this Codex keeps a command" >&2
         echo "        inside its own folder and off the network (the line above says what failed). It is not installed." >&2

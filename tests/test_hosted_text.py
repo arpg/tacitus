@@ -53,7 +53,7 @@ def test_a_tool_call_an_error_or_no_answer_is_no_answer():
 
 def test_the_owner_call_runs_as_the_owner_with_its_own_binary_and_no_prefix(monkeypatch):
     seen = {}
-    monkeypatch.setattr(ht.sys, "platform", "linux")    # a Mac asks for the checked copy first (below)
+    monkeypatch.setattr(ht.sys, "platform", "linux")    # a Mac asks for the record of the check (below)
     monkeypatch.setattr(ht, "owner_binary", lambda: "/home/o/.nvm/versions/node/v24/bin/codex")
     r = ht.codex("mail text", as_owner=True, runner=lambda prompt, **kw: seen.update(kw) or _answer("{}"))
     assert r["rc"] == 0 and "prefix" not in seen and "last_message_dir" not in seen
@@ -63,8 +63,11 @@ def test_the_owner_call_runs_as_the_owner_with_its_own_binary_and_no_prefix(monk
     assert ht.codex("p", as_owner=True, runner=lambda *a, **k: pytest.fail("ran"))["rc"] == 127
 
 
-def test_on_a_mac_the_owner_call_starts_no_codex_until_the_assistant_has_a_checked_one(tmp_path, monkeypatch):
+def test_on_a_mac_the_owner_call_starts_only_the_codex_that_passed_the_check(tmp_path, monkeypatch):
+    private = tmp_path / "private"
+    private.mkdir()
     monkeypatch.setenv("EA_BOT_HOME", str(tmp_path))
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(private))
     monkeypatch.setattr(ht, "owner_binary", lambda: "/made/up/bin/codex")
     ran = []
 
@@ -72,21 +75,26 @@ def test_on_a_mac_the_owner_call_starts_no_codex_until_the_assistant_has_a_check
         ran.append(kw["codex_bin"])
         return _answer("{}")
     monkeypatch.setattr(ht.sys, "platform", "darwin")
-    r = ht.codex("mail text", as_owner=True, runner=run)
-    assert r["rc"] == 127 and r["text"] == "" and "no checked Codex" in r["stderr"] and ran == []
     copy = tmp_path / ".local" / "bin" / "codex"
     copy.parent.mkdir(parents=True)
     copy.touch()
-    assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 0
-    private = tmp_path / "private"
-    private.mkdir()
-    monkeypatch.setenv("EA_PRIVATE_DIR", str(private))
-    (private / "codex-refused").touch()
-    assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 127 and len(ran) == 1
+    r = ht.codex("mail text", as_owner=True, runner=run)
+    assert r["rc"] == 127 and r["text"] == "" and "no checked Codex" in r["stderr"] and ran == []
+    record = private / ht.CODEX_CHECKED
+    for other in ("", "codex\n", "/made/up/other/codex\n"):
+        record.write_text(other)
+        assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 127 and ran == [], other
+    # The record names the owner's command; the program may be behind a link.
+    (tmp_path / "link").symlink_to("/made/up/bin/codex")
+    for same in ("/made/up/bin/codex\n", f"{tmp_path / 'link'}\n"):
+        record.write_text(same)
+        assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 0, same
     copy.unlink()
+    assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 127 and len(ran) == 2
+    record.unlink()
     monkeypatch.setattr(ht.sys, "platform", "linux")
     assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 0
-    assert ran == ["/made/up/bin/codex"] * 2
+    assert ran == ["/made/up/bin/codex"] * 3
 
 
 def test_run_takes_the_table_s_model_and_hands_a_codex_miss_to_claude_once(monkeypatch):

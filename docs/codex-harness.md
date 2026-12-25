@@ -353,6 +353,15 @@ Codex ea-bot had before, if any:
   tell): it stays, and the step says to run it again and to use Claude
   until it passes.
 
+The check also decides about the Codex in your own account, which sorts
+your mail when Codex is the pick for that. The step removes
+`~/.ea-private/codex-checked` before the check, and writes it after a pass:
+the command that starts the Codex it checked. Mail sorting starts that
+Codex and no other. While there is no record, after a refusal or a stopped
+check, Claude sorts the mail. A run with `EA_CODEX_SRC` set to a Codex that
+is not the one your account starts gives no record, and the step says so.
+When the old record cannot be removed, the step stops before the check.
+
 Ctrl-C before the new copy is in place ends the step and leaves what ea-bot
 had. A run that was killed between the two moves leaves the old copy in
 `codex-vendor.old`, and the next run puts it back first.
@@ -372,9 +381,8 @@ against a real Codex on a Mac (`tests/test_codex_confined.py`, the
 
 What else differs on a Mac:
 
-- **The copy.** ea-bot gets Codex's package as it was
-  (`~ea-bot/.local/codex-vendor`, with `bin/`), and `~ea-bot/.local/bin/codex`
-  is a two-line script that starts it. A Mac program sees the path it was
+- **How it starts.** `~ea-bot/.local/bin/codex` is a two-line script that
+  starts the copy; on Linux it is a link. A Mac program sees the path it was
   started by, so through a link Codex looks for its other programs in
   `.local/bin` and runs no command. The step finds your Codex from npm,
   Homebrew or Codex's own installer. A turn starts that script by its
@@ -411,9 +419,10 @@ run that executes a tool anyway counts as no answer.
   text stays in the owner's processes, as it does for the tagger's Claude
   run. The owner's binary is `EA_CODEX_BIN`, `codex` on PATH, or the
   newest under `~/.nvm` (cron's PATH has none), with its own folder put
-  on PATH for `node`. On a Mac that binary is not the copy the sandbox
-  check ran on, so the call is made only while ea-bot has a checked copy;
-  without one Claude sorts the mail.
+  on PATH for `node`. On a Mac the call starts only the Codex that passed
+  the setup step's last check (`~/.ea-private/codex-checked`, "On a Mac"
+  above); without that record, or with another Codex first on PATH,
+  Claude sorts the mail.
 
 A Codex call that gives no answer (a harness error, a timeout, an empty
 reply, a tool call) hands the call to Claude once, and the run log says

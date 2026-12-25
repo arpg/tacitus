@@ -225,21 +225,58 @@ def _updated(tmp_path, old: bool | str, new: bool | str):
     return bot, log, env, _state(bot)
 
 
-@pytest.mark.parametrize("new", [False, "exit 1"])
-def test_a_refusal_is_noted_for_the_owner_until_a_check_passes(tmp_path, new):
-    """hosted_text reads the note: the owner's own Codex sorts no mail while
-    the step refuses it, though ea-bot keeps an older one."""
+def _record(tmp_path) -> Path:
+    """What hosted_text reads before the owner's own Codex sorts mail."""
     import hosted_text
+    return tmp_path / "home" / ".ea-private" / hosted_text.CODEX_CHECKED
+
+
+@pytest.mark.parametrize("new", [False, "exit 1", "interrupt"])
+def test_only_a_pass_leaves_a_record_of_the_owners_codex(tmp_path, new):
     _bot, log, env, _before = _updated(tmp_path, True, new)
-    note = tmp_path / "home" / ".ea-private" / hosted_text.CODEX_REFUSED
-    assert not note.exists()
+    record, own = _record(tmp_path), tmp_path / "npm" / "bin" / "codex"
+    assert record.read_text() == f"{own}\n"
+    assert record.stat().st_mode & 0o077 == 0 and record.parent.stat().st_mode & 0o077 == 0
     r = _run(env)
-    assert r.returncode == 1 and "sorts no mail" in r.stderr
-    assert note.is_file() and note.parent.stat().st_mode & 0o077 == 0
+    assert r.returncode != 0 and "sorts no mail" in r.stderr and not record.exists()
     src = next((tmp_path / "npm").rglob("vendor/*/bin/codex")).parents[1]
     _program(src, log, SIGNED_IN, ok=True)
     assert _run(env).returncode == 0
-    assert not note.exists()
+    assert record.read_text() == f"{own}\n"
+
+
+def test_a_pass_of_another_codex_is_no_record_for_the_owners_own(tmp_path):
+    bot, log, env, _before = _updated(tmp_path, True, False)
+    other = _package(tmp_path / "other", log, SIGNED_IN)
+    for own_was_refused in (False, True):
+        if own_was_refused:
+            assert _run(env).returncode == 1
+        r = _run({**env, "EA_CODEX_SRC": str(other)})
+        assert r.returncode == 0, r.stderr
+        assert "is not the one your own account starts" in r.stderr and not _record(tmp_path).exists()
+    # The same option with the owner's own package is a record.
+    src = next((tmp_path / "npm").rglob("vendor/*/bin/codex")).parents[1]
+    _program(src, log, SIGNED_IN, ok=True)
+    assert _run({**env, "EA_CODEX_SRC": str(src)}).returncode == 0
+    assert _record(tmp_path).is_file() and _codex_files(bot)
+
+
+def test_a_record_that_cannot_be_removed_stops_the_step_before_the_check(tmp_path):
+    _bot, log, env, _before = _updated(tmp_path, True, False)
+    record = _record(tmp_path)
+    record.unlink()
+    (record / "x").mkdir(parents=True)     # `rm -f` refuses a folder, for any user
+    r = _run(env)
+    assert r.returncode == 1 and "the check was not run" in r.stderr and "set-hosted claude" in r.stderr
+    assert "sorts no mail" not in r.stderr and "codex_confined.py" not in log.read_text()
+
+
+def test_a_record_that_cannot_be_written_leaves_the_mail_to_claude(tmp_path):
+    _bot, _src, _log, env = _mac(tmp_path, signed_in=True)
+    (tmp_path / "private").symlink_to(tmp_path / "nowhere")     # no folder, and none can be made there
+    r = _run({**env, "EA_PRIVATE_DIR": str(tmp_path / "private")})
+    assert r.returncode == 0 and "cannot be written, so your own Codex sorts no mail" in r.stderr, r.stderr
+    assert "4/4 probe" in r.stdout and not (tmp_path / "nowhere").exists()
 
 
 @pytest.mark.parametrize("old,new", [(True, False), (True, "exit 1"), (True, "exit 130"), (True, "interrupt"),
