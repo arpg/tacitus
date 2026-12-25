@@ -23,7 +23,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_BOT_SCRIPT_DIR` | `ea-chat-bot.py`, `preprocessor/chatbot/claude_run.py`, `preprocessor/chatbot/doc_review_watch.py`, `preprocessor/chatbot/file_drop.py`, `preprocessor/chatbot/room_sessions.py`, `preprocessor/chatbot/turn_after.py`, and 10 more | `str(BOT_HOME / 'ea-system')` |
 | `EA_BOT_TREE` | `preprocessor/arm_backtest.py` |  |
 | `EA_BOT_UID` | `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
-| `EA_BOT_USER` | `deploy/enable-deck-builder.sh`, `deploy/pin-auth-dir.sh`, `ea-chat-bot.py`, `preprocessor/chatbot/claude_run.py`, `preprocessor/chatbot/file_drop.py`, `preprocessor/chatbot/room_sessions.py`, and 5 more | `ea-bot` |
+| `EA_BOT_USER` | `deploy/enable-deck-builder.sh`, `deploy/models.sh`, `deploy/pin-auth-dir.sh`, `ea-chat-bot.py`, `preprocessor/chatbot/claude_run.py`, `preprocessor/chatbot/file_drop.py`, and 6 more | `ea-bot` |
 | `EA_BRAND_FILE` | `install.sh`, `preprocessor/brand.py`, `scripts/install/product_name.py`, `scripts/install/setup_questions.py` |  |
 | `EA_BREW_PREFIXES` | `deploy/apply-host-macos.sh` | `/opt/homebrew /usr/local` |
 | `EA_BRIEFING_MODEL` | `run-agent.sh`, `scripts/ea-doctor.py`, `scripts/owner-io.sh` | `${EA_MODEL:-claude-opus-5-5}` |
@@ -36,13 +36,13 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_CARD_ITEM` | `preprocessor/plugin_cards.py` |  |
 | `EA_CARD_TOKEN` | `preprocessor/overleaf_tools.py`, `preprocessor/plugin_cards.py`, `preprocessor/publish_gate.py`, `preprocessor/site_tools.py` |  |
 | `EA_CHANNEL_LABEL` | `ea-chat-bot.py`, `preprocessor/chatbot/turn_session.py` |  |
-| `EA_CLAUDE_BIN` | `preprocessor/mail_tagger.py` |  |
+| `EA_CLAUDE_BIN` | `preprocessor/claude_cli.py`, `preprocessor/mail_tagger.py` |  |
 | `EA_CLAUDE_HOME` | `preprocessor/session_index.py` | `str(Path.home() / '.claude')` |
 | `EA_CLAUDE_PROBE` | `preprocessor/claude_cli.py` | `''` |
 | `EA_CLAUDE_PROJECT_DIR` | `preprocessor/session_index.py` |  |
 | `EA_CLAUDE_SESSIONS_DIR` | `preprocessor/session_registry.py` |  |
 | `EA_CLOSURE_CORPUS_REAL` | `preprocessor/closure_harness.py` |  |
-| `EA_CODEX_BIN` | `deploy/enable-codex.sh`, `preprocessor/codex_cli.py`, `preprocessor/hosted_text.py`, `scripts/ea-doctor.py` | `codex` |
+| `EA_CODEX_BIN` | `deploy/enable-codex.sh`, `preprocessor/codex_cli.py`, `preprocessor/hosted_text.py`, `scripts/ea-doctor.py`, `scripts/update.py` | `codex` |
 | `EA_CODEX_CLI` | `scripts/ea-doctor.py` |  |
 | `EA_CODEX_MODEL` | `deploy/enable-codex.sh` |  |
 | `EA_CODEX_SRC` | `deploy/enable-codex.sh` |  |
@@ -78,7 +78,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_GRAPH_GATE_SOCKET` | `preprocessor/graph_gate_client.py` |  |
 | `EA_GRAPH_LANE` | `ea-chat-bot.py`, `preprocessor/codex_harness.py`, `preprocessor/mail_mediation.py`, `preprocessor/plugin_env.py`, `preprocessor/retry_policy.py`, `preprocessor/sched_agent.py`, and 2 more |  |
 | `EA_HARNESS` | `install.sh`, `run-agent.sh`, `scripts/dev/rename_names.py` |  |
-| `EA_HARNESS_FILE` | `install.sh`, `scripts/install/owner_steps.py` |  |
+| `EA_HARNESS_FILE` | `deploy/models.sh`, `install.sh`, `scripts/install/owner_steps.py` |  |
 | `EA_HOLD_CATEGORY` | `preprocessor/calendar_people.py`, `preprocessor/graph_client.py`, `preprocessor/native_accounts.py` |  |
 | `EA_HOME` | `deploy/install-overleaf-token.sh` |  |
 | `EA_ISOLATION_MODE` | `ea-chat-bot.py`, `run-agent.sh`, `scripts/install/setup-ea-user-macos.sh` |  |
@@ -91,6 +91,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_MANAGED_CALENDAR_ID` | `preprocessor/google_calendar_client.py`, `preprocessor/mail_mediation.py` | `''` |
 | `EA_MEDIATED_VERB` | `preprocessor/email_writer.py`, `preprocessor/graph_actions.py`, `preprocessor/id_handles.py`, `preprocessor/mail_mediation.py`, `preprocessor/mail_privacy.py` |  |
 | `EA_MODEL` | `deploy/harden-permissions.sh`, `deploy/macos/ea-service-run.sh`, `deploy/macos/install-services.sh`, `ea-chat-bot.py`, `preprocessor/ea_config.py`, `preprocessor/model_tiers.py`, and 5 more | `'claude-opus-5-5[1m]'` |
+| `EA_MODELS_FILE` | `deploy/models.sh`, `install.sh`, `scripts/ea-doctor.py`, `scripts/install/owner_steps.py`, `scripts/install/setup.sh` |  |
 | `EA_NETPOLICY_ETC` | `deploy/macos/resident-netpolicy.sh` | `/etc/ea` |
 | `EA_NETPOLICY_PY` | `deploy/macos/resident-netpolicy.sh` | `/usr/bin/python3` |
 | `EA_NETPOLICY_RUN` | `deploy/macos/resident-netpolicy.sh` | `/var/run` |
