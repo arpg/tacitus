@@ -38,7 +38,9 @@ instruction files on the Claude run's path and the memory index, for the
 directory that run would have used (`context_block`). The memory is
 read-only to Codex, as it is to the Claude lanes. A live turn writes
 where a Claude turn's file tools and scripts write (`live_write_paths`),
-from a working directory of its own (LIVE_CWD).
+from a working directory of its own (LIVE_CWD). An instruction file it
+leaves there (a CLAUDE.md, an AGENTS.md, an MCP server file) is reported to
+the owner (`instruction_files`).
 
 `run_check` is the reply check's second pass for a turn Codex answered
 (reply_check_pass): the verify prompt on a new, ephemeral thread in the
@@ -59,6 +61,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import codex_cli  # noqa: E402
 import codex_harness  # noqa: E402
+import instruction_files  # noqa: E402
 import remote_llm  # noqa: E402
 
 BOT_HOME = codex_harness.BOT_HOME
@@ -545,9 +548,12 @@ def run_turn(prompt: str, *, thread_key: str, run_id: str, live: bool, fresh_pro
     sent = wrap(text)
     if is_cancelled is not None and is_cancelled():
         return {"cancelled": True}
+    watch = instruction_files.Watch([root, *add_dirs, tmp_dir], codex_harness._bot_env()) if live else None
     started = time.time()
     res = runner(sent, cwd=root, sandbox="workspace-write", add_dirs=add_dirs, tmp_dir=tmp_dir, model=model,
                  timeout=timeout, prefix=prefix, last_message_dir=last_dir, ephemeral=False, resume="", **extra)
+    if watch is not None:
+        watch.report()
     _work_record(res, sent, started=started, run_id=run_id, live=live, lane=lane, model=model)
     if is_cancelled is not None and is_cancelled():
         return {"cancelled": True}
@@ -623,15 +629,18 @@ def run_check(prompt: str, *, run_id: str, model: str = "", timeout: int | None 
     prefix = codex_harness._bot_env({**(env or {}), "EA_DIR": str(REAL_EA_DIR), "EA_RUN_ID": run_id,
                                    "EA_BOT_HOME": str(BOT_HOME), "EA_TURN_MODEL": "codex"})
     sent = check_prompt(prompt, mediated)
-    started = time.time()
     # Read as a stream: a pass past its time limit is stopped with SIGTERM,
     # which sudo hands to codex (a SIGKILL would end sudo alone and leave
     # codex running under the turn's run id).
     extra = {"on_process": on_process} if on_process is not None else {}
+    add_dirs = live_write_paths()
+    watch = instruction_files.Watch([LIVE_CWD, *add_dirs, tmp_dir], codex_harness._bot_env())
+    started = time.time()
     res = (codex_run or codex_cli.run)(
-        sent, cwd=LIVE_CWD, sandbox="workspace-write", add_dirs=live_write_paths(), tmp_dir=tmp_dir,
+        sent, cwd=LIVE_CWD, sandbox="workspace-write", add_dirs=add_dirs, tmp_dir=tmp_dir,
         model=model, timeout=timeout, prefix=prefix, last_message_dir=BOT_HOME / ".local" / "state" / "ea-lanes",
         ephemeral=True, resume="", search=True, on_event=_no_event, **extra)
+    watch.report()
     _work_record(res, sent, started=started, run_id=run_id, live=True, lane="room", model=model)
     return _shape(res, str(res.get("thread_id") or ""), "check")
 

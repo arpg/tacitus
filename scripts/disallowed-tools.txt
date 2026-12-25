@@ -394,6 +394,29 @@ Edit(~/.ea/research/**/CLAUDE.local.md)
 Edit(~/.local/CLAUDE.md)
 Edit(~/.local/state/CLAUDE.md)
 Edit(~/.local/state/ea-lanes/**)
+# The same places of Codex, the other back end a session can run on: its
+# config, rules, hooks and skills, a project's own, and the AGENTS.md files
+# that stand beside a CLAUDE.md.
+Edit(~/.codex/**)
+Edit(~/.agents/**)
+Edit(//**/.codex/**)
+Edit(//**/.agents/**)
+Edit(~/AGENTS.md)
+Edit(~/AGENTS.override.md)
+Edit(~/.ea/AGENTS.md)
+Edit(~/.ea/AGENTS.override.md)
+Edit(~/.ea/docs/AGENTS.md)
+Edit(~/.ea/docs/AGENTS.override.md)
+Edit(~/.ea/docs/**/AGENTS.md)
+Edit(~/.ea/docs/**/AGENTS.override.md)
+Edit(~/.ea/research/AGENTS.md)
+Edit(~/.ea/research/AGENTS.override.md)
+Edit(~/.ea/research/**/AGENTS.md)
+Edit(~/.ea/research/**/AGENTS.override.md)
+Edit(~/.local/AGENTS.md)
+Edit(~/.local/AGENTS.override.md)
+Edit(~/.local/state/AGENTS.md)
+Edit(~/.local/state/AGENTS.override.md)
 
 # --- File tools: git's own files in a clone ----------------------------
 # The write paths include the site, doc-review and Overleaf clones. A

@@ -770,6 +770,7 @@ when a new poster under the `health` key or a digest is not in it):
 | A plugin whose files changed, which does not act | `plugin_registry.alert_integrity_failures` | alert |
 | Sealed mail that fails to seal or comes back unread in bulk | `ghost_week.tripwire` | alert |
 | A change in the ea-bot stores that steer later sessions | `scripts/persistence-digest.py` | alert |
+| An instruction file that a Codex run left in a folder it writes | `instruction_files.py` | alert |
 | A standing rule added or retired, or a setting he or the assistant changed (a setting the learner moved, such as a commute weight, goes to the script's log) | `scripts/preferences-digest.py` | alert |
 | The list digests and the admissions digest | `remote_digests.py` | content |
 
@@ -1008,7 +1009,7 @@ he can answer (the housekeeping's).
 | The sealed-mail tripwire | `ghost_week.tripwire` | must read: red, a push once, Got it |
 | An outbound review where a protection did not hold | `scripts/outbound-review.py` | must read: red, a push once, Got it |
 | An outbound review with requests to look at | `scripts/outbound-review.py` | must read: yellow ("Web requests to check"), Got it; no push |
-| The persistence watch | `scripts/persistence-digest.py` | must read: yellow, Got it; no push |
+| The persistence watch; an instruction file that a Codex run left | `scripts/persistence-digest.py`, `instruction_files.py` | must read: yellow, Got it; no push |
 | A standing rule added or retired, or a setting he or the assistant changed | `scripts/preferences-digest.py` | must read: yellow ("Your rules changed"), Got it; no push; a setting the learner moved is a line in the script's log |
 | Full-mode and remote briefing evals that failed, flaked or could not run | `tests/evals/run_full_if_changed.sh` | a diagnostic (below): "Self-test report", "Self-test case missed once" or "A self-test could not run" (a usage limit, informational); a confirmed failure is a yellow condition where the eval switch is on |
 | Release tests that are not green, or that a usage limit stopped | `tests/release/run_release.py --alert` | a diagnostic (below); a run a usage limit stopped is "A self-test could not run", informational |

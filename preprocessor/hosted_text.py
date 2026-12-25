@@ -15,8 +15,10 @@ says Codex) and runs it:
   claude  mail_privacy._run_claude(prompt, model, "") as the resident,
           as before (the tagger keeps its own owner-side Claude run);
   codex   `codex exec` with every tool off (CODEX_OFF: the shell, the
-          apps, the plugins, the hooks, the image viewer), read-only,
-          ephemeral, on the account's own model. As the resident by
+          image viewer, the browser, the computer and the image maker;
+          codex_cli turns off the apps, the plugins, the hooks and the
+          web search in every run), read-only, ephemeral, on the
+          account's own model. As the resident by
           default, in an empty working folder of its own (TEXT_CWD); with
           `as_owner` as the owner, which the tagger needs: its prompt
           carries the mail text, which never enters the resident's space.
@@ -56,7 +58,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # a Claude run with `--tools ""` does. With the shell off the model runs
 # no command, so even the owner's run reads nothing the prompt does not
 # carry.
-CODEX_OFF = ("shell_tool", "unified_exec", "apps", "plugins", "hooks", "view_image")
+CODEX_OFF = ("shell_tool", "unified_exec", "view_image", "browser_use", "browser_use_external",
+             "in_app_browser", "computer_use", "image_generation")
 # The line before the prompt: it has no tools, and its answer is the text.
 CODEX_PREAMBLE = ("Answer from the text below alone. You have no tools: run nothing and read "
                   "nothing. Reply with the answer the text asks for and nothing else.")
