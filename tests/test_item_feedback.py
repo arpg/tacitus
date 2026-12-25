@@ -17,6 +17,7 @@ import io
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from datetime import date, timedelta
@@ -175,6 +176,44 @@ def test_a_chat_turns_disposition_leaves_the_missed_closure_to_the_claim_check()
     finally:
         conn.close()
     assert {c["id"]: c["missed"] for c in res["closed"]} == {"row-done": True, "row-mine": False}
+
+
+def test_not_mine_said_in_chat_closes_the_row_and_leaves_its_mail():
+    """The guide's command in a chat turn, then the bot's check of the
+    user's words: the row closes, its mail stays in the inbox, no missed
+    closure is logged, and the briefing gets one calibration line."""
+    _fresh()
+    prefs = EA_DIR / "config" / "preferences.json"
+    prefs.write_text(json.dumps({"version": 1, "rules": [], "calibration": []}))
+    conn = sqlite3.connect(str(DB))
+    conn.execute("UPDATE ledger SET source_message_id = 'm-1', conversation_id = 'conv-1' "
+                 "WHERE id = 'row-mine'")
+    conn.commit()
+    conn.close()
+    run = "18c0ffee000-abcdef123456"
+    r = subprocess.run(
+        [sys.executable, str(REPO / "preprocessor" / "item_feedback.py"), "--id", "row-mine",
+         "--kind", "not_mine", "--note", "that lunch is not mine", "--source", "chat"],
+        env={**os.environ, "EA_DIR": str(EA_DIR), "EA_RUN_ID": run},
+        capture_output=True, text=True, timeout=120)
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert out["ok"] and out["close"] == "claimed" and out["calibration_recorded"], (out, r.stderr)
+    assert _row("row-mine")["status"] == "open"
+    said = EA_DIR / "state" / "said.json"
+    said.write_text(json.dumps({"said": ["No, that lunch is not mine."]}))
+    with _as_owner():
+        archived = []
+        with patch.object(ledger_mod, "_archive_email", archived.append), \
+                patch.object(ledger_mod, "_archive_conversation", archived.append):
+            ok, res, err = fb._ledger("check-claims", "--run", run, "--said-file", str(said))
+    assert ok, err
+    assert [(c["id"], c["missed"]) for c in res["closed"]] == [("row-mine", False)]
+    row = _row("row-mine")
+    assert row["status"] == "completed" and row["email_archived"] in (0, None, False)
+    assert archived == []
+    assert not (EA_DIR / "logs" / "missed-closures.log").exists()
+    [line] = json.loads(prefs.read_text())["calibration"]
+    assert line["scope"] == "briefing" and "campus AI lunch" in line["note"]
 
 
 def test_snooze_parks_the_row_until_a_future_date():
