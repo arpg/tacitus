@@ -1434,8 +1434,7 @@ def test_the_tier_is_picked_after_the_draw_and_named_in_the_footer():
     assert hm.count("_record_invocation(") == 1
     cmd = BOT_SRC[BOT_SRC.index('if user_msg.strip().lower() in ("usage", "quota", "limits"):'):]
     cmd = cmd[:cmd.index("return\n")]
-    assert "for part in _turn_usage.more_reports():" in cmd
-    assert 'response += "\\n\\n" + part' in cmd
+    assert '"\\n\\n".join([*parts, *_turn_usage.more_reports()])' in cmd
 
 
 def test_raw_tool_markup_in_a_remote_turn_sends_it_back_to_claude():

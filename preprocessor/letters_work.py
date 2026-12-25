@@ -1374,7 +1374,8 @@ def brief(store, case_id, *, dest: str = "", notes_file: str = "", owner_said: s
             "materials": present, "unsaved_materials": unsaved, "earlier_letters": prior,
             "questions": asks,
             "next": [f"Agent email-author, in the foreground: \"Write the letter in {path}. Read every "
-                     "file it names. Return the letter body only.\"",
+                     "file it names. Return the letter body only.\" With no such subagent, read the brief, "
+                     "its files and docs/ea/drafting-voice.md and write it yourself.",
                      f"Write its text to {out_file} (the Write tool)",
                      f"{PY} {SCRIPT_DIR}/letters_work.py check --case {case.get('id')} --file {out_file} --record"]
             + ([f"{PY} {SCRIPT_DIR}/letters_work.py collect --case {case.get('id')}   (first: "

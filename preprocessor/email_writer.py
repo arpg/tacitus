@@ -75,7 +75,7 @@ stdout is one JSON object:
 The body is in --out, ready for --body-file; `body` is there for the
 caller to check facts against. A fallback (writer off, `NEED:`, empty,
 late, endpoint error) means: write the body with the email-author subagent
-as before; `need` is present only for a `NEED:`. A bad argument is
+as before, or by docs/ea/drafting-voice.md where there is none; `need` is present only for a `NEED:`. A bad argument is
 {"status": "error", ...} on stderr with exit 2. Exit 3 is not this
 script's: mail_mediation's shim exits 3 when the owner-side mediator does
 not answer in time, and the caller treats it as a fallback too.

@@ -102,7 +102,11 @@ EA_BOT_CLAUDE=""
 for c in "$EA_BOT_HOME/.local/bin/claude" /usr/local/bin/claude /usr/bin/claude; do
     if (cd / && sudo -n -u ea-bot test -x "$c") 2>/dev/null; then EA_BOT_CLAUDE="$c"; break; fi
 done
-[[ -n "$EA_BOT_CLAUDE" ]] || { echo "ea-bot-shell: no claude ea-bot can run" >&2; exit 1; }
+if [[ -z "$EA_BOT_CLAUDE" ]]; then
+    echo "ea-bot-shell: this shell is a Claude session, and ea-bot has no claude it can run." >&2
+    python3 "$CODE_DIR/preprocessor/model_routing.py" needs claude >&2 || true
+    exit 1
+fi
 RESUME_ID=""
 case "${1:-}" in
     --resume)

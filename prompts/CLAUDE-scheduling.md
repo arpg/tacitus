@@ -103,7 +103,8 @@ question) gets one line pointing the user to the EA channel.
    writer made the draft itself: skip to the short line. On exit 3 or 4
    give the same brief to the `email-author` subagent
    (Agent tool, `subagent_type: "email-author"`) and write its body to
-   that file. Then create the draft:
+   that file. With no such subagent (Codex has none), read
+   `docs/ea/drafting-voice.md` and write the body yourself. Then create the draft:
    `python3 /home/ea-bot/ea-system/preprocessor/mail_actions.py create-reply --provider outlook --message-id <id> --conversation-id <cid> --body-file /home/ea-bot/.ea/state/reply-body.txt`
    (`--sender-only` for poll replies, reply-all otherwise). Then post
    one short line; the bot appends the :lock: Send block. Do not

@@ -149,10 +149,12 @@ def _later_dispatch(text: str, dispatch_id: str) -> bool:
 # ---------------------------------------------------------------------------
 
 def enabled() -> bool:
-    """resident_mode flag from ea-config.json (default ON)."""
+    """resident_mode flag from ea-config.json (default ON), while Claude is
+    set up here: the resident session is Claude's program."""
     try:
         import ea_config
-        return bool(ea_config.load().get("resident_mode", True))
+        import model_routing
+        return bool(ea_config.load().get("resident_mode", True)) and model_routing.is_set_up(model_routing.BASE)
     except Exception:
         return True
 
