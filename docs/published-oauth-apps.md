@@ -91,8 +91,10 @@ the administrator consents [M6].
 | `assistant`, `collaborator` (and the default) | `Mail.ReadWrite Mail.Send Calendars.ReadWrite MailboxSettings.Read` |
 
 Left out: `User.Read` (the ID token names the account), `Contacts.Read`
-and `Files.Read` (the code calls neither), `People.Read` (only the name
-lookup, `resolve-contact`, uses it, and it reports a failure without it),
+and `Files.Read` (the code calls neither), `People.Read` (the name
+lookup, `resolve-contact`, uses it and reports a failure without it; so
+does the address lookup for Teams chats, which keeps a chat back without
+it),
 and `Tasks.ReadWrite` (Microsoft To Do, optional; an install that wants
 it uses its own registration). None of the requested permissions needs
 admin consent by Graph's own table [M7]. The next section says why an

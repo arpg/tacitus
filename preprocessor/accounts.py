@@ -98,7 +98,8 @@ Mail (`accounts.mail()`):
   where the account has none (Gmail has none, so the Gmail backend always
   returns []). Weekly.
 - get_graph_teams_chats(days_back=1) -> list[chat] | None. Recent chats in
-  the teams-dms plugin's shape; None when the account has no chat (Gmail:
+  the teams-dms plugin's shape, each with its `members` for the keep rules
+  (mail_privacy.chats_view); None when the account has no chat (Gmail:
   always None, and intake reads no chats).
 - get_message_full(message_id) -> message, with `body`. The mail gate.
 - get_conversation_messages(conversation_id, top=50) -> (list[message],

@@ -57,7 +57,7 @@ NEEDED = {
     "Calendars.ReadWrite": "the Create button and holds",
     "MailboxSettings.Read": "the time zone and working hours",
     "Tasks.ReadWrite": "Microsoft To Do lists (create-todo)",
-    "People.Read": "a person's address by name (resolve-contact)",
+    "People.Read": "a person's address by name (resolve-contact) or by id (Teams keep rules)",
     "Chat.Read": "Teams chats in the briefing, on a token of its own",
     "User.Read": "the sign-in: the account's own name",
 }

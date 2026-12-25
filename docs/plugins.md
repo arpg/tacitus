@@ -507,7 +507,7 @@ The doctor's `plugin <name>: rotate its secrets` row names a scheduled
 plugin whose runs on an older release put its values on the `sudo`
 command line. sudo writes its command lines to the system's log (the
 auth log or the journal), which members of an administrator group can
-read. Make new values at each service the plugin signs in to and save
+read; there is no row where nobody but you is one. Make new values at each service the plugin signs in to and save
 them in its `.env.secrets`; the row goes once that file is newer than
 the plugin's last run of that kind
 ([security-owner-steps.md](security-owner-steps.md), step 5).
