@@ -619,7 +619,7 @@ function fileUrl(f) {
 // relay it has no address yet, and a browser gives a picture with none the room of its alt text: an empty one of its size waits.
 function pictureRoom({ width: w, height: hi }, viaRelay) {
   if (![w, hi].every((n) => Number.isInteger(n) && n > 0)) return {};
-  return { width: w, height: hi, css: { '--ratio': w / hi },
+  return { width: w, height: hi, css: { '--w': `${w}px`, '--ratio': w / hi },
     ...(viaRelay ? { src: `data:image/svg+xml,${enc(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hi}"/>`)}` } : {}) };
 }
 

@@ -122,7 +122,24 @@ def _orientation(tiff: bytes) -> int:
 
 
 def _gif(data: bytes) -> tuple[int, int]:
-    return _num(data, 6, 2, "little"), _num(data, 8, 2, "little")
+    size = _num(data, 6, 2, "little"), _num(data, 8, 2, "little")
+    colors = _num(data, 10, 1)
+    at, inside = 13 + (6 << (colors & 7) if colors & 0x80 else 0), False
+    for _ in range(MAX_PARTS):
+        kind = _num(data, at, 1)
+        if inside:  # an extension: blocks, each with its length first, to one of no length
+            at, inside = at + 1 + kind, kind > 0
+        elif kind == 0x21:
+            at, inside = at + 2, True
+        elif kind == 0x2C:
+            left, top, width, height = (_num(data, at + n, 2, "little") for n in (1, 3, 5, 7))
+            # A browser makes the picture larger for a first frame that does not fit.
+            if left + width > size[0] or top + height > size[1]:
+                raise _Doubt("a frame past the edge")
+            return size
+        else:
+            raise _Doubt("no part")
+    raise _Doubt("no frame")
 
 
 def _webp(data: bytes) -> tuple[int, int]:

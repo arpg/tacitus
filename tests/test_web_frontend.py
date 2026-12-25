@@ -1097,12 +1097,15 @@ def test_an_upload_stores_the_file_and_dispatches_a_file_ref(fe, tmp_path, monke
                  headers={"Content-Type": ctype})[0] == 400
 
 
+# A GIF of 120 by 80: its screen, no colors, one frame of the same size.
+GIF = b"GIF89a\x78\0\x50\0\0\0\0,\0\0\0\0\x78\0\x50\0\0\x02\x02\x44\x01\0;"
+
+
 def test_a_picture_has_its_size_in_its_record(fe, tmp_path, monkeypatch):
     """The page keeps a picture's room before it loads: the size is read
     once, as the file comes, by each way a file comes; the record keeps it."""
     monkeypatch.setenv("EA_DIR", str(tmp_path / "ea"))
     catcher(fe)
-    sized = b"GIF89a" + (120).to_bytes(2, "little") + (80).to_bytes(2, "little") + bytes(20)
 
     def shape(row):
         return row["file"].get("width"), row["file"].get("height")
@@ -1113,11 +1116,11 @@ def test_a_picture_has_its_size_in_its_record(fe, tmp_path, monkeypatch):
         assert status == 200
         return json.loads(out)
 
-    assert shape(sent("a.gif", "image/gif", sized)) == (120, 80)
-    assert shape(sent("a.gif", "image/gif", sized[:9])) == (None, None)
-    assert "width" not in sent("a.txt", "text/plain", sized)["file"]
-    (tmp_path / "chart.gif").write_bytes(sized)
-    key = sent("b.gif", "image/gif", sized)["thread_key"]
+    assert shape(sent("a.gif", "image/gif", GIF)) == (120, 80)
+    assert shape(sent("a.gif", "image/gif", GIF[:9])) == (None, None)
+    assert "width" not in sent("a.txt", "text/plain", GIF)["file"]
+    (tmp_path / "chart.gif").write_bytes(GIF)
+    key = sent("b.gif", "image/gif", GIF)["thread_key"]
     ref = fe.upload("dm", tmp_path / "chart.gif", thread_ts=key)
     row = fe.store.thread("dm", key)[-1]
     assert row["file"]["id"] == ref.id and shape(row) == (120, 80)
@@ -1127,7 +1130,7 @@ def test_a_mirrored_picture_keeps_its_size(tmp_path):
     """The primary's file with its bytes, and the same message again with none."""
     f = make(tmp_path)
     src = tmp_path / "pic.gif"
-    src.write_bytes(b"GIF89a" + (120).to_bytes(2, "little") + (80).to_bytes(2, "little") + bytes(20))
+    src.write_bytes(GIF)
     ref, file = MessageRef("C0EA", "1100", "t-files"), FileRef("pic.gif", id="F1", mimetype="image/gif")
     first = f.mirror_file(ref, file, path=src)["file"]
     assert (first["width"], first["height"]) == (120, 80)

@@ -62,6 +62,17 @@ def vp8x(w: int, h: int, flags: int = 0) -> bytes:
     return webp(b"VP8X", bytes([flags, 0, 0, 0]) + (w - 1).to_bytes(3, "little") + (h - 1).to_bytes(3, "little"))
 
 
+def gif(w: int, h: int, *parts: bytes, colors: bool = True) -> bytes:
+    """A GIF whose screen is `w` by `h`; with no `parts` it has one frame of that size."""
+    return b"GIF89a" + struct.pack("<HHBBB", w, h, 0x80 if colors else 0, 0, 0) + bytes(6 if colors else 0) \
+        + b"".join(parts or [gif_frame(w, h)]) + b";"
+
+
+def gif_frame(w: int, h: int, left: int = 0, top: int = 0) -> bytes:
+    return b"," + struct.pack("<HHHHB", left, top, w, h, 0) + b"\x02\x02\x44\x01\0"
+
+
+LOOP = b"!\xff\x0bNETSCAPE2.0\x03\x01\0\0\0"  # an extension of two blocks
 GOOD = {
     "png": (png(300, 200), (300, 200)),
     "png with an upright Exif": (png(300, 200, chunk(b"eXIf", exif(1))), (300, 200)),
@@ -70,7 +81,8 @@ GOOD = {
     "jpeg with fill bytes": (jpeg(b"\xff\xff" + frame(640, 480)), (640, 480)),
     "jpeg with other data in APP1": (jpeg(seg(0xE1, b"http://ns.adobe.com/xap/1.0/\0<x/>"), frame(64, 48)), (64, 48)),
     "jpeg with a large color profile": (jpeg(*[seg(0xE2, bytes(65000))] * 5, frame(4000, 3000)), (4000, 3000)),
-    "gif": (b"GIF89a" + struct.pack("<HH", 120, 80) + bytes(20), (120, 80)),
+    "gif": (gif(120, 80), (120, 80)),
+    "moving gif": (gif(120, 80, LOOP, b"!\xf9\x04\0\0\0\0\0", gif_frame(20, 10, 100, 70), colors=False), (120, 80)),
     "lossy webp": (webp(b"VP8 ", b"\x10\0\0\x9d\x01\x2a" + struct.pack("<HH", 320 | 1 << 14, 240)), (320, 240)),
     "lossless webp": (webp(b"VP8L", b"\x2f" + struct.pack("<I", 319 | 239 << 14) + bytes(5)), (320, 240)),
     "extended webp": (vp8x(5000, 20), (5000, 20)),
@@ -120,7 +132,12 @@ DOUBT = {
     "jpeg with two Exif parts that differ": jpeg(app1(exif(1)), app1(exif(6)), frame(640, 480)),
     "jpeg whose frame is past the first bytes": jpeg(*[seg(0xE2, bytes(65000))] * (HEAD // 65000 + 1), frame(9, 9)),
     "jpeg of only small parts": b"\xff\xd8" + seg(0xE0, b"") * 200000,
-    "gif of no height": b"GIF89a" + struct.pack("<HH", 120, 0) + bytes(20),
+    "gif of no height": gif(120, 0),
+    "gif with a frame larger than its screen": gif(50, 50, gif_frame(200, 100)),
+    "gif with a frame past the edge of its screen": gif(50, 50, gif_frame(50, 50, 0, 1)),
+    "gif with no frame": gif(50, 50, LOOP),
+    "gif with junk before its frame": gif(50, 50, b"\0", gif_frame(50, 50)),
+    "gif with no end of parts": gif(50, 50, *[LOOP] * 3000, gif_frame(50, 50)),
     "webp with an Exif": vp8x(50, 20, 0x08),
     "webp of another kind": webp(b"ALPH", bytes(10)),
     "webp with no key frame": webp(b"VP8 ", b"\x11\0\0\x9d\x01\x2a" + bytes(4)),

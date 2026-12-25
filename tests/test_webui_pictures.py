@@ -20,11 +20,13 @@ from webui_browser import app, browser, settled, stub_factory, wait_for  # noqa:
 
 DESK, PHONE = (1187, 857), (390, 844)
 IMG = "#messages .file img"
-# The picture's box, whether it is drawn, and how far under the picture's top the Send button is, to a half pixel.
+# The picture's box, whether it is drawn, how far under the picture's top the Send button is, and how much wider the
+# owner's bubble is than the picture or the file's name under it, to a half pixel.
 PLACE = """() => { const file = document.querySelector('#messages .file'), i = file.querySelector('img'), r = i.getBoundingClientRect();
     const send = [...document.querySelectorAll("#messages button[data-action='send']")].pop().getBoundingClientRect();
-    const near = (n) => Math.round(n * 2) / 2;
-    return { w: near(r.width), h: near(r.height), send: near(send.top - r.top), drawn: i.naturalWidth > 0, sized: i.hasAttribute('width') }; }"""
+    const near = (n) => Math.round(n * 2) / 2, wide = (e) => e.getBoundingClientRect().width;
+    return { w: near(r.width), h: near(r.height), send: near(send.top - r.top),
+             beside: near(wide(file) - Math.max(r.width, wide(file.querySelector('.file-link')))), drawn: i.naturalWidth > 0, sized: i.hasAttribute('width') }; }"""
 
 
 def card(kind):
@@ -81,6 +83,7 @@ def test_what_is_under_a_picture_stays_where_it_is_when_the_picture_loads(app, b
     scale = min(1, (wide - 2) / w, 358 / w, 318 / h)
     room = pytest.approx([w * scale + 2, h * scale + 2], abs=1)
     before = wait_for(lambda: (p := page.evaluate(PLACE))["sized"] and not p["drawn"] and [p["w"], p["h"]] == room and p)
+    assert before["beside"] <= 1, before  # the bubble fits the picture
     held[0].continue_()
     wait_for(lambda: page.evaluate(PLACE), equals={**before, "drawn": True})
     wait_for(lambda: page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
