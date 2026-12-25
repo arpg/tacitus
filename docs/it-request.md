@@ -55,12 +55,13 @@ out turns that feature off; nothing else breaks.
 - **Microsoft Graph to this machine.** A service on the machine above
   reads my mail and calendar. The working state (a task ledger, summaries,
   drafts in progress) stays on that machine.
-- **The language model.** For this installation, the EA uses OpenAI
-  Codex through my CU ChatGPT Edu subscription to understand mail and
-  draft replies. An optional self-hosted model can process raw mail
-  locally and pass a summary to Codex. With the mail gate on and the
-  `chat_reads` setting off, I can use the keep list to exclude the text of
-  messages from selected domains and senders from hosted model processing.
+- **The language model.** To understand mail and draft replies, the EA
+  uses a hosted model:
+  `<Claude, or OpenAI Codex, through my own or my institution's account>`.
+  An optional self-hosted model can process raw mail locally and pass a
+  summary to the hosted model. With the mail gate on and the `chat_reads`
+  setting off, I can use the keep list to exclude the text of messages
+  from selected domains and senders from hosted model processing.
 - **The chat interface.** I talk to the EA in a web chat that the EA's
   own service serves from the same machine over my private network
   (Tailscale), or in Slack if I choose it.

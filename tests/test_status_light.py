@@ -1561,6 +1561,33 @@ def test_gmail_sign_in_offers_connect_and_the_tagger_warns_without_a_push(ctx):
     assert tg.todo == "Tacitus's schedule needs a look on its computer. If someone set Tacitus up for you, ask them."
 
 
+def test_a_pause_that_cannot_be_read_is_red_with_no_sentinel(ctx, monkeypatch, tmp_path):
+    """An install made by setup schedules no sentinel, and a run that does
+    not start leaves no record: the light reads the pause itself. Where a
+    sentinel runs, its own check adds no second condition."""
+    import ea_config
+    config = tmp_path / "ea-config.json"
+    monkeypatch.setattr(ea_config, "CONFIG_FILE", config)
+    pause = [s for s in L.SOURCES if s[0] == "pause"]
+    assert len(pause) == 1 and not ctx.sentinel_dir.exists()
+    for text in (None, '{"ea_enabled": true}', '{"ea_enabled": false}'):    # none, on, paused as asked
+        if text is not None:
+            config.write_text(text)
+        assert L.conditions(ctx, pause) == [], text
+    config.write_text('{"ea_en')
+    [c] = L.conditions(ctx, pause)
+    assert (c.id, c.level, c.title, c.push) == ("pause", "problem", "Tacitus holds its work", True)
+    assert "no scheduled work and answers no messages" in c.line
+    assert "REFUSED" in c.detail and "ea-config.json" in c.detail
+    for words in (c.title, c.line, c.todo):
+        assert not JARGON.search(words) and "\u2014" not in words, words
+    sentinel(ctx, [{"check": "pause_readable", "ok": False, "detail": c.detail}],
+             cleared=[{"check": "pause_readable", "since": iso(NOW - 900), "until": iso(NOW - 300)}])
+    assert L.src_sentinel(ctx) == [] and L.sentinel_cleared(ctx) == []
+    config.write_text('{"ea_enabled": true}')
+    assert L.conditions(ctx, pause) == []
+
+
 # ── the level the owner's PDF reads used ──────────────────────────────
 
 def test_a_pdf_level_below_the_sandbox_shows_and_the_sandbox_clears_it(ctx):

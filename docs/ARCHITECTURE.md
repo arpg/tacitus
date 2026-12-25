@@ -2445,7 +2445,7 @@ Two entry points, one shared execution model.
                v               v                    v                  |
         briefing-latest.json   |   chat_sessions=resident & pane up?   |
                |               |          (resident_bridge.py)         |
-               +-------+-------+           yes |      | no (fallback)  |
+               +-------+-------+           yes |      | no (default)   |
                        |                       |      |                |
                        v                       v      v                |
               PROMPT assembly         tmux inject    per-thread        |
@@ -2733,20 +2733,19 @@ loads them.
 
 ## 3. Chat Bot Message Flow (`ea-chat-bot.py`)
 
-> **Re-architected 2026-06-10.** The former pre-brain pipeline
-> (regex complexity classifier → Haiku decomposer → parallel step
-> executor → regex fast-path handlers) is GONE (~950 lines deleted).
-> It split single intents into blind parallel steps ("update the
-> draft" → two new drafts) and intercepted nuanced requests with
-> pattern matching. The model now plans its own work inside a
-> persistent conversation. One narrow step runs before it on the web
-> chat, quick answers (below, after the bot's own commands): a whole
-> message that is one of a few fixed phrases, in a conversation that
-> gives it one target, with no words read for the target.
+The model plans its own work inside a persistent conversation: no
+classifier or decomposer splits a message into steps before it. One
+narrow step runs first on the web chat, quick answers (below, after the
+bot's own commands): a whole message that is one of a few fixed phrases,
+in a conversation that gives it one target, with no words read for the
+target.
 
-Two dispatch lanes, in priority order:
+Two dispatch lanes. `chat_sessions` in `ea-config.json` picks one: by
+default (`per-topic`) every turn takes the per-thread lane (3b), and
+`resident` sends the main channel and the DM to the resident pane first
+(3a), with the per-thread lane behind it.
 
-### 3a. Resident orchestrator (primary) — `resident_bridge.py`
+### 3a. Resident orchestrator (`chat_sessions: resident`): `resident_bridge.py`
 
 A long-lived INTERACTIVE Claude Code session runs as ea-bot in tmux
 session `ea-resident` (attach: `~/attach-ea.sh`). It is the
@@ -2765,7 +2764,8 @@ subscription, watchable and typeable by the owner.
        |
   _detect_skill(msg) --> skill .md instructions by keyword match
        |
-  resident_mode enabled AND thread NOT sticky to per-thread lane?
+  chat_sessions: resident AND resident_mode enabled
+       AND thread NOT sticky to per-thread lane?
        |
   _try_resident_dispatch():
        ensure_healthy()            pane up + TUI at input prompt
@@ -2821,10 +2821,12 @@ Lifecycle: `scripts/ea-resident-pane.sh ensure|status|stop|rotate`;
 a crashed pane resumes the SAME session id. Sentinel check:
 `resident_pane`.
 
-### 3b. Per-thread sessions (fallback) — `session_registry.py`
+### 3b. Per-thread sessions (the default lane): `session_registry.py`
 
-Used when the pane is down, or for threads already sticky to this
-lane. Each Slack thread maps to a persistent headless Claude session:
+Every turn takes this lane by default. With `chat_sessions: resident` it
+takes the turns the pane does not: the pane is down, the thread is
+already sticky to this lane, or the channel is a room or the scheduling
+channel. Each chat thread maps to a persistent headless Claude session:
 first message runs `claude -p --session-id <uuid>` with the FULL
 assembled prompt (below); replies run `--resume <uuid>` with a slim
 continuation. Resume failure → invalidate + fresh session with the
@@ -3160,34 +3162,6 @@ What Claude actually sees. Two different compositions depending on path.
    |
    +-- 5. Allowed tools  [FULL SET, unconditional]
           All MCP tools + all Bash wrappers + Read/Write/Edit + Web
-```
-
-### 4c. Multi-Step Per-Step Prompt (`_build_step_prompt`)
-
-> **Historical.** The decomposer pipeline described in §3 was removed on
-> 2026-06-10 and `_build_step_prompt` went with it. Kept here because the
-> per-step composition explains how the surviving building blocks
-> (`prompt_logic.py`, briefing extract, scheduling context) were layered.
-
-When the chat bot decomposes a message into multiple steps, each step
-gets a focused prompt:
-
-```
-  STEP PROMPT
-   |
-   +-- CLAUDE.md (conditionally stripped, same as 4a)
-   +-- User profile
-   +-- Briefing extract (filtered to step's entities, with inbox pre-search)
-   +-- Step-specific skill instructions
-   +-- Scheduling context (if step involves scheduling)
-   +-- Step's prompt_fragment (from decomposition)
-   +-- Context keys from prior steps (state injection)
-   +-- Thread history
-   +-- Tools block
-   +-- SPEED RULES (1-3 tool calls target, bail on impossible tasks)
-   +-- Output: write step-output-{step_id}.json for downstream steps
-
-  STEP TIMEOUT: 420s (uniform, all steps)
 ```
 
 ---
@@ -3802,7 +3776,8 @@ rationale: docs/security-model.md, "Owner services off the ea-bot tree".
   |  - Everything   |          |  - Source (read)  |
   |  - Slack API    |          |  - State (read/   |
   |  - Issue tokens |          |    write)         |
-  |  - Click-gate   |          |  - Config (read)  |
+  |  - Click-gate   |          |  - Config (read/  |
+  |                 |          |    write)         |
   |                 |          |  - Auth: NONE     |
   |                 |          |  - NOT owner home |
   +-----------------+          +-----------------+
