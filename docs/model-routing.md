@@ -178,6 +178,15 @@ its login file is there. A sign-in that expired, a plan limit or a call
 that timed out changes nothing: the model stays set up, the switch stays
 where it is, and the failed run says what went wrong.
 
+**A login file that is gone.** A Codex with its program and no login file
+is signed out. Beside a Claude that is set up, Claude does its work. With
+no other model shown here, it stays the model in use where the resident has
+its own copy or the owner's table names it: its turns say how to sign in,
+and no other model is started for them. `model_routing.watched()` is the
+list that the doctor, the sentinel and the hourly update go by: the models
+set up here, and a signed-out one that the owner's table still names.
+`set-up --remove codex` ends that.
+
 **The record.** `<private dir>/models-set-up.json` (0600) holds what a
 setup step wrote down, one yes or no a model:
 

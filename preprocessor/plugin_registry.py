@@ -1410,6 +1410,16 @@ def claude_plugin_dirs(lock=None) -> list[Path]:
     return out
 
 
+def claude_writes(lock=None) -> bool:
+    """A scheduled plugin needs Claude: run-plugin.sh writes the post of an
+    `llm: claude` schedule with it, and of a `remote-first` one where the
+    owner's own model cannot. No other hosted model takes that over. True
+    in a process that is not the owner's, which cannot read the lock."""
+    return (lock is None and not _is_owner()) or any(
+        s.get("llm") in ("claude", "remote-first")
+        for lp in managed_plugins(lock=lock) for s in lp.manifest["capabilities"]["schedules"])
+
+
 def _pick_schedule(norm: dict, args) -> dict:
     scheds = norm["capabilities"]["schedules"]
     args = [str(a) for a in args]

@@ -515,11 +515,16 @@ def _no_resident_instruction_look(monkeypatch):
 def _no_real_codex_sign_in_look(monkeypatch):
     """codex_login asks the owner's own Codex, and the resident's through
     sudo, whether each is signed in; no test may. Every test gets a look
-    that did not end, and a test of the answers gives its own `_run`."""
+    that did not end, and a test of the answers gives its own `_run`. The
+    same for the owner's own Claude (claude_cli._auth_status)."""
     for name in ("codex_login", "preprocessor.codex_login"):
         mod = _sys.modules.get(name)
         if mod is not None and hasattr(mod, "_run"):
             monkeypatch.setattr(mod, "_run", lambda cmd, env=None: None)
+    for name in ("claude_cli", "preprocessor.claude_cli"):
+        mod = _sys.modules.get(name)
+        if mod is not None and hasattr(mod, "_auth_status"):
+            monkeypatch.setattr(mod, "_auth_status", lambda exe: None)
     yield
 
 

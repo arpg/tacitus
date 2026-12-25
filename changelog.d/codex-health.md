@@ -6,7 +6,9 @@
   "Codex sign-in needs you" once, with what to do, for the assistant's
   Codex and for your own where it sorts your mail. The doctor names the
   account and the exact command. A spent limit or an outage is not
-  reported as a sign-out.
+  reported as a sign-out. It says that the other AI does the work only
+  while that one is set up and signed in; with both signed out, each is a
+  problem and you get a notice.
 - **The assistant's Codex stays current.** The hourly update brings its copy
   up to the Codex in your own account: it proves the new program first,
   keeps the old one, and goes back to it when the new one does not start.

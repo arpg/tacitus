@@ -99,7 +99,7 @@ def _install(kind: str, tmp_path: Path, log: Path, status: str, ok: bool) -> tup
     return on_path, src
 
 
-SIGNED_IN = 'echo "Logged in"'
+SIGNED_IN = 'echo "Logged in using a made-up account" >&2'     # Codex says this on standard error
 
 
 def _mac(tmp_path, kind="npm", ok=True, python="3.12", signed_in=False, model='model = "m-test"\n'):

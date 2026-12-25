@@ -29,7 +29,8 @@ def keep(tmp_path, monkeypatch):
     (live / "deploy" / "enable-codex.sh").write_text("made up\n")
     paths = update.Paths(live=live, private=tmp_path / "priv", ea=tmp_path / "ea", lanes=False, repo_url="unused")
     at = {"up": True, "busy": [], "failed": None, "owner": "/opt/made-up/bin/codex"}
-    monkeypatch.setattr(model_routing, "is_set_up", lambda key: key == "codex" and at["up"])
+    watched = model_routing.watched
+    monkeypatch.setattr(model_routing, "watched", lambda: ["codex"] if at["up"] else ["claude"])
     monkeypatch.setattr(update, "busy_reasons", lambda paths: at["busy"])
     monkeypatch.setattr(codex_login, "not_started_at", lambda: at["failed"])
     monkeypatch.setattr(hosted_text, "owner_binary", lambda: at["owner"])
@@ -49,7 +50,7 @@ def keep(tmp_path, monkeypatch):
         update._keep_codex(paths, st)
         assert not left
         return asked
-    run.at, run.paths = at, paths
+    run.at, run.paths, run.watched = at, paths, watched
     return run
 
 
@@ -61,6 +62,23 @@ def test_a_newer_codex_is_put_in_and_the_status_says_which(keep, capsys):
     keep(st, "refresh: current 0.51.0")
     assert st["codex"] == {"version": "0.51.0", "at": at}, "the time it was put in stays"
     assert "ea-bot's copy is now 0.51.0 (it was 0.50.0)" in capsys.readouterr().out
+
+
+def test_a_codex_that_is_signed_out_is_kept_current_while_a_setting_asks_for_it(keep, monkeypatch, tmp_path):
+    """With Claude there too, model_routing.set_up leaves the signed-out
+    Codex out; what the update did last stays on the status page."""
+    monkeypatch.setattr(model_routing, "watched", keep.watched)
+    monkeypatch.setattr(model_routing, "_resident_home", lambda: tmp_path)
+    monkeypatch.setattr(model_routing, "RESIDENT_PATH", ("bin",))
+    monkeypatch.setattr(model_routing, "set_up_marks", lambda: {})
+    monkeypatch.setattr(model_routing, "_asked_for", lambda: {"codex"})
+    for name in ("claude", "codex"):
+        (tmp_path / "bin").mkdir(exist_ok=True)
+        (tmp_path / "bin" / name).write_text("")
+    st = {"codex": {"version": "0.50.0"}}
+    assert keep(st, "refresh: current 0.50.0") == [["--refresh", ""]] and st["codex"]["version"] == "0.50.0"
+    monkeypatch.setattr(model_routing, "_asked_for", lambda: set())
+    assert keep(st) == [] and "codex" not in st
 
 
 def test_a_codex_that_no_run_could_start_goes_back_and_is_not_tried_again_before_a_release(keep):

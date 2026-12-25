@@ -12,6 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
+import claude_cli  # noqa: E402
 import codex_harness  # noqa: E402,F401 -- before a test says the platform is another one
 import codex_login as cl  # noqa: E402
 import model_routing  # noqa: E402
@@ -23,21 +24,24 @@ HOME = Path("/home/ea-bot")
 def look(monkeypatch, tmp_path):
     """look(up, ...) -> {row name: row} of check_model_logins. `claude` is
     ea-bot's Claude login; `codex` is {account: state}; `sorts` is whether
-    the owner's own Codex sorts the mail."""
+    the owner's own Codex sorts the mail; `owner_claude` is the owner's
+    own Claude login, and `lost` the models that only a sign-out took out."""
     spec = importlib.util.spec_from_file_location("ea_doctor_for_logins", ROOT / "scripts" / "ea-doctor.py")
     doctor = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(doctor)
     monkeypatch.setattr(sys, "platform", "linux")
 
-    def run(up, *, claude=True, codex=None, sorts=False, starts=True, owner_has=True, probe=None, versions=None):
+    def run(up, *, claude=True, codex=None, sorts=False, starts=True, owner_has=True, probe=None, versions=None,
+            owner_claude=True, lost=()):
         states = {cl.ASSISTANT: cl.SIGNED_IN, cl.OWNER: cl.SIGNED_IN, **(codex or {})}
 
         def as_bot(*cmd):
             out = '{"loggedIn": %s}' % ("true" if claude else "false") if "auth" in cmd else "no\n"
             return subprocess.CompletedProcess(cmd, 0, out, "")
         monkeypatch.setattr(doctor, "_as_ea_bot", as_bot)
-        monkeypatch.setattr(model_routing, "set_up", lambda home=None: list(up))
+        monkeypatch.setattr(model_routing, "watched", lambda home=None: [*up, *lost])
         monkeypatch.setattr(model_routing, "set_up_marks", lambda: {"claude": "claude" in up, "codex": "codex" in up})
+        monkeypatch.setattr(claude_cli, "owner_signed_in", lambda: owner_claude)
         monkeypatch.setattr(cl, "program_version", lambda account: (
             (versions or {}).get(account, "codex-cli 1.2.3") if starts else ""))
         monkeypatch.setattr(cl, "state", lambda account: states[account])
@@ -79,7 +83,11 @@ def test_claude_alone_asks_nothing_about_codex(look):
 
 def test_with_both_each_is_asked_and_only_the_lost_one_fails(look):
     assert not _bad(look(["claude", "codex"]))
-    assert _bad(look(["claude", "codex"], codex={cl.ASSISTANT: cl.SIGNED_OUT})) == {"ea-bot: Codex login": "FAIL"}
+    for up, lost in ((["claude", "codex"], []), (["claude"], ["codex"])):
+        rows = look(up, codex={cl.ASSISTANT: cl.SIGNED_OUT}, lost=lost)
+        assert _bad(rows) == {"ea-bot: Codex login": "FAIL"}
+        fix = rows["ea-bot: Codex login"]["fix"]
+        assert "login --device-auth" in fix and "set-up --remove codex" in fix, "the way for a person with Claude only"
     rows = look(["claude", "codex"], claude=False)
     assert _bad(rows) == {"ea-bot: Claude login": "FAIL"}
     assert "set-up --remove claude" in rows["ea-bot: Claude login"]["fix"], "the way for a person with Codex only"
@@ -104,6 +112,8 @@ def test_the_owners_own_login_counts_only_where_it_sorts_the_mail(look):
     assert "no mail is sorted" in row["detail"]
     row = look(["claude", "codex"], codex=lost, sorts=True)["your Codex login"]
     assert row["status"] == "WARN" and "Claude sorts your mail" in row["detail"]
+    row = look(["claude", "codex"], codex=lost, sorts=True, owner_claude=False)["your Codex login"]
+    assert row["status"] == "FAIL" and "no mail is sorted" in row["detail"], "your own Claude is signed out too"
     assert "Claude" not in " ".join(map(str, look(["codex"], codex=lost, sorts=True).values()))
 
 
@@ -150,15 +160,19 @@ def test_a_computer_that_shows_no_model_counts_as_none(monkeypatch):
     doctor = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(doctor)
     monkeypatch.setattr(model_routing, "set_up_marks", lambda: {})
-    monkeypatch.setattr(model_routing, "_on_machine", lambda home: dict.fromkeys(model_routing.REGISTRY, False))
-    assert doctor._models_set_up() == []
-    monkeypatch.setattr(model_routing, "_on_machine", lambda home: {k: k == "codex" for k in model_routing.REGISTRY})
-    assert doctor._models_set_up() == ["codex"]
+    found = dict.fromkeys(model_routing.REGISTRY, (False, True))
+    monkeypatch.setattr(model_routing, "_program_and_login", lambda home: found)
+    assert doctor._models_watched() == []
+    found["codex"] = (True, True)
+    assert doctor._models_watched() == ["codex"]
+    found["codex"] = (True, False)
+    monkeypatch.setattr(model_routing, "_own_copy", lambda home, model: True)
+    assert doctor._models_watched() == ["codex"], "signed out, and its login row says so"
 
     def unread():
         raise model_routing.SetUpUnread("made up")
     monkeypatch.setattr(model_routing, "set_up_marks", unread)
-    assert doctor._models_set_up() is None
+    assert doctor._models_watched() is None
 
 
 def test_the_probe_proves_each_account_that_has_work(look):
