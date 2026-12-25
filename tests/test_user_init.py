@@ -1137,6 +1137,22 @@ def test_no_cautious_note_says_to_ask_first():
     assert (tiers[task]["tier"], tiers[task]["note"]) == ("do-and-tell", "Upload an approved letter through a tool.")
 
 
+@pytest.mark.parametrize("task", ["draft_email_response", "prep_reimbursement_email"])
+def test_a_drafting_note_stays_true_after_a_promotion(task):
+    """The note says what the task is and that only the person's press of
+    Send sends the email. The asking is the tier's alone, in the table
+    setup writes and in the template."""
+    import autonomy_tiers
+    for rows, who in ((user_init.CONSERVATIVE_TIERS, "you press"),
+                      (user_init.template_values("autonomy-tiers.json")["task_tiers"], "the owner presses")):
+        tiers = json.loads(json.dumps(rows))
+        autonomy_tiers.promote_in({"task_tiers": tiers}, task=task, tier="do-and-tell", quote="just draft them")
+        assert tiers[task]["tier"] == "do-and-tell"
+        note = tiers[task]["note"]
+        assert note.endswith(f" It goes out only when {who} Send.")
+        assert not [w for w in ("ask", "approv", "wait", "show", "slack") if w in note.lower()]
+
+
 def test_the_first_owner_run_names_the_contacts_it_takes_over(monkeypatch, tmp_path, capsys):
     cfg = _tree(monkeypatch, tmp_path)
     store = _owner_tiers_at(monkeypatch, tmp_path, cfg)

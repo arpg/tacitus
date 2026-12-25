@@ -168,14 +168,16 @@ writes:
 - a scheduled plugin (`run-plugin.sh`): its `collect.py` runs on that
   Python when ea-bot has no environment of its own, and its model step has
   the folder on its PATH;
-- `scripts/ea-bot-shell.sh`, a plugin's card and its tests, and the publish
-  step of a site or an Overleaf project;
+- `scripts/ea-bot-shell.sh`, a plugin's card and its tests, the web form
+  step, and the publish step of a site or an Overleaf project;
 - the crontab block, where `setup.sh` writes the folder after the folder of
   `install.sh`'s record, which is in your home and closed to ea-bot. A
   scheduled briefing hands the block's PATH on to the assistant.
 
-The web form step does not read it yet (#1119). The small helpers that read
-or tidy ea-bot's files run on `/usr/bin/python3`.
+The web form step takes the first Python that holds the form tool's
+libraries: ea-bot's environments, then that Python, then `/usr/bin/python3`.
+The small helpers that read or tidy ea-bot's files run on
+`/usr/bin/python3`.
 
 An hourly update writes neither the service files nor the crontab. So the
 scripts and the code above change with the update, and take the folder when

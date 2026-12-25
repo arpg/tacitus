@@ -8,8 +8,8 @@ and a Mac can hold several. So deploy/macos/install-services.sh asks this
 program for the folder of the filled one and puts it first. These read it
 back from the service's LaunchDaemon, which only root writes: the chat and
 mail code, the crontab block setup.sh writes, run-plugin.sh,
-scripts/ea-bot-shell.sh and the plugin and publish steps the bot runs as
-ea-bot.
+scripts/ea-bot-shell.sh and the plugin, web form and publish steps the bot
+runs as ea-bot.
 
 A folder qualifies only when ea-bot can enter it but change nothing in it,
 above it or on the way its links take (the services run as the owner on the
