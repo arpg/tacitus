@@ -10,9 +10,11 @@ import io
 import json
 import random
 import re
+import struct
 import sys
 import time
 import zipfile
+import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -521,6 +523,12 @@ NOTE = b"From the lab: the slides are done.\nTo do: print them.\n"
 
 
 OLE = b"\xd0\xcf\x11\xe0" + b"\0" * 600
+POSE = b"# A pose\nstd_msgs/Header header\nfloat64 x\nfloat64 y\n"
+PATCH = (b"From " + b"a1" * 20 + b" Mon Sep 17 00:00:00 2001\nFrom: Kim <kim@partner.example.org>\n"
+         b"Date: Tue, 3 Nov 2026 16:00:00 +0000\nSubject: [PATCH] Fix\nMIME-Version: 1.0\n\n---\n")
+PAGE = (b"From: <Saved by Blink>\r\nSnapshot-Content-Location: https://example.org/\r\nSubject: A page\r\n"
+        b"Date: Tue, 3 Nov 2026 16:00:00 -0000\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related;\r\n"
+        b"\ttype=\"text/html\"\r\n\r\n")
 
 
 def zipped(method=zipfile.ZIP_STORED, **members):
@@ -546,26 +554,24 @@ def zipped(method=zipfile.ZIP_STORED, **members):
     (zipped(zipfile.ZIP_DEFLATED, a=OLE + b"\0" * 90_000 + "__substg1.0_".encode("utf-16-le")), "all.zip", ""),
     (zipped(zipfile.ZIP_DEFLATED, a__txt=b"X-Made-Up: " + b"x" * 3000 + b"\r\n" + SAVED), "all.zip", ""),
     (zipped(a__txt=NOTE, inner__eml=b"x"), "all.zip", ""), (zipped(a__txt=NOTE, b__txt=SAVED), "all.zip", ""),
+    (zipped(zipfile.ZIP_DEFLATED, inner__zip=zipped(b__txt=SAVED)), "all.zip", ""),
+    (PATCH + b"+x\n" * 40_000 + b"\nFrom lee Tue Nov  3 16:00:00 2026\n" + SAVED, "changes", ""),
+    (f"From: Lee <{KEPT}>\nTo: {PLAIN}\nSubject: Slides\n\nThe budget.".encode(), "saved.txt", ""),
+    (f"from: {KEPT}\nto: {PLAIN}\ndate: Tue, 3 Nov 2026\nsubject: Slides\n\nThe budget.".encode(), "saved.txt", ""),
 ])
 def test_saved_mail_is_known_by_its_name_its_type_or_its_bytes(data, name, mime):
     assert mp.is_mail_file(data, name, mime=mime)
-
-
-POSE = b"# A pose\nstd_msgs/Header header\nfloat64 x\nfloat64 y\n"
-PATCH = (b"From " + b"a1" * 20 + b" Mon Sep 17 00:00:00 2001\nFrom: Kim <kim@partner.example.org>\n"
-         b"Date: Tue, 3 Nov 2026 16:00:00 +0000\nSubject: [PATCH] Fix\nMIME-Version: 1.0\n\n---\n")
-PAGE = (b"From: <Saved by Blink>\r\nSnapshot-Content-Location: https://example.org/\r\nSubject: A page\r\n"
-        b"Date: Tue, 3 Nov 2026 16:00:00 -0000\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related;\r\n"
-        b"\ttype=\"text/html\"\r\n\r\n")
 
 
 @pytest.mark.parametrize("data,name,mime", [
     (NOTE, "notes.txt", "text/plain"), (b"%PDF-1.7 From: x", "slides.pdf", "application/pdf"),
     (b"\xd0\xcf\x11\xe0" + b"\0" * 600, "old.doc", "application/msword"),
     (zipped(word__xml=b"<w/>", notes__txt=NOTE), "paper.docx", ""), (b"", "empty", ""),
-    (b"From: Physics\nDate: Monday\n\nThe room moved.", "memo.txt", ""), (b"PK\x03\x04 broken", "a.zip", ""),
+    (b"From: Physics\nDate: Monday\n\nThe room moved.", "memo.txt", ""),
     (POSE, "Pose.msg", ""), (POSE, "Pose.msg", "application/vnd.ms-outlook"),
     (zipped(package__xml=b"<package/>", **{"msg/Pose__msg": POSE}), "robot.zip", ""),
+    (PATCH + PATCH, "series.patch", "text/x-patch"),
+    (b"from: a@partner.example.org\nto: b@partner.example.org\nsubject: Alert\n", "alert.yaml", ""),
     (PATCH, "0001-Fix.patch", "text/x-patch"), (zipped(a__patch=PATCH), "patches.zip", ""),
     (PAGE, "page.mhtml", "multipart/related"),
     (b"from: a@partner.example.org\nto: b@partner.example.org\ndate: 2026-11-03\n", "relay.yaml", ""),
@@ -577,52 +583,218 @@ def test_an_ordinary_file_is_not_taken_for_mail(data, name, mime):
     assert not mp.is_mail_file(data, name, mime=mime)
 
 
+def _swap(data, at, new):
+    return data[:at] + new + data[at + len(new):]
+
+
+def _streamed(**members):
+    """An archive written to a stream, with each member's sizes after it."""
+    class Stream(io.RawIOBase):
+        def __init__(self):
+            self.data = b""
+
+        def writable(self):
+            return True
+
+        def write(self, b):
+            self.data += bytes(b)
+            return len(b)
+    out = Stream()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in members.items():
+            z.writestr(name.replace("__", "."), data)
+    return out.data
+
+
+SHEET = zipped(zipfile.ZIP_DEFLATED, **{"[Content_Types]__xml": b"<t/>", "xl/workbook__xml": b"<w/>"})
+SLIDES = zipped(zipfile.ZIP_DEFLATED, **{"[Content_Types]__xml": b"<t/>", "ppt/embeddings/Sheet1__xlsx": SHEET,
+                                         "ppt/embeddings/oleObject1__bin": OLE, "ppt/media/image1__png": b"\x89PNG"})
+OPEN_DOCUMENT = zipped(mimetype=b"application/vnd.oasis.opendocument.text", content__xml=b"<office/>")
+CALENDAR = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nORGANIZER:mailto:kim@partner.example.org\r\nEND:VEVENT\r\n"
+
+
+@pytest.mark.parametrize("data,name,mime", [
+    (SHEET, "plan.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    (SLIDES, "talk.pptx", ""), (OPEN_DOCUMENT, "paper.odt", "application/vnd.oasis.opendocument.text"),
+    (_streamed(word__xml=b"<w/>" * 99, notes__txt=NOTE), "paper.docx", ""),
+    (_swap(_streamed(a__txt=NOTE), 22, struct.pack("<L", len(NOTE))), "all.zip", ""),
+    (OLE + zipped(**{"[Content_Types]__xml": b"<t/>", "theme/theme/theme1__xml": b"<a/>",
+                       "drs/shapexml__xml": b"<a/>"}), "old.doc", ""),
+    (CALENDAR, "invite.ics", "text/calendar"), (b"\x89PNG\r\n\x1a\n" + b"\0" * 99, "a.png", "image/png"),
+    (zipped(zipfile.ZIP_DEFLATED, talk__pptx=SLIDES, plan__xlsx=SHEET, paper__odt=OPEN_DOCUMENT, invite__ics=CALENDAR,
+            a__pdf=b"%PDF-1.7\n", **{"sub/": b"", "sub/a__txt": NOTE}), "all.zip", "application/zip"),
+    (zipped(), "empty.zip", ""),
+])
+def test_an_archive_that_was_looked_through_completely_is_handed_over(data, name, mime):
+    assert mp.is_mail_file(data, name, mime=mime) is False
+
+
+def _raw(packed, content):
+    """An archive whose one member is these packed bytes, as they are."""
+    z = zipped(a=packed)
+    entry, facts = z.index(b"PK\x01\x02"), struct.pack("<3L", zlib.crc32(content), len(packed), len(content))
+    return _swap(_swap(_swap(_swap(z, 8, b"\x08"), 14, facts), entry + 10, b"\x08"), entry + 16, facts)
+
+
+def _damaged():
+    """One change in each part of an archive that opens without it."""
+    whole = zipped(zipfile.ZIP_DEFLATED, a__txt=NOTE, b__txt=NOTE)
+    second, entry, end = whole.index(b"PK\x03\x04", 4), whole.index(b"PK\x01\x02"), whole.index(b"PK\x05\x06")
+    stream = _streamed(a__txt=NOTE, b__txt=NOTE)
+    sizes = stream.index(b"PK\x07\x08")
+    moved = whole[:end] + _swap(whole[end:], 16, struct.pack("<L", entry + 4))
+    one = zipped(a__txt=NOTE)
+    directory, last = one.index(b"PK\x01\x02"), one.index(b"PK\x05\x06")
+    pack = zlib.compressobj(9, zlib.DEFLATED, -15)
+    part = pack.compress(NOTE) + pack.flush(zlib.Z_SYNC_FLUSH)
+    packed = part + pack.flush()
+    assert mp.is_mail_file(_raw(packed, NOTE), "all.zip") is False
+    yield from {
+        "too high a count": _swap(whole, end + 8, b"\3\0\3"),
+        "less than all": whole[:entry] + whole[end - 51:end] + _swap(
+            whole[end:], 8, struct.pack("<2H2L", 1, 1, 51, entry)),
+        "sizes at the start": _swap(stream, 18, b"\1"),
+        "one count": _swap(whole, end + 8, b"\1"), "offset": _swap(whole, end - 51 + 42, b"\xf0\xff\xff\xff"),
+        "password mark": _swap(one, directory + 8, b"\1"), "local password mark": _swap(one, 6, b"\1"),
+        "stored size": _swap(_swap(one, directory + 24, b"\1"), 22, b"\1"),
+        "before, counted": b"xxxx" + _swap(_swap(one, directory + 42, b"\4"), last + 16,
+                                           struct.pack("<L", directory + 4)),
+        "after the directory": one[:last] + b"xxxx" + _swap(one[last:], 12, struct.pack("<L", last - directory + 4)),
+        "unfinished content": _raw(part, NOTE), "after the content": _raw(packed + b"xxxx", NOTE),
+        "far after the content": _raw(packed + b"x" * (2 * mp._ZIP_CHUNK), NOTE),
+        "start": _swap(whole, 0, b"XX"), "local": _swap(whole, second, b"XX"),
+        "local name": _swap(whole, 30, b"c"), "local size": _swap(whole, 18, b"\1"),
+        "content": _swap(whole, 40, b"\xff\xff"), "directory": _swap(whole, entry, b"XX"),
+        "checksum": _swap(_swap(whole, entry + 16, b"\0\0\0\0"), 14, b"\0\0\0\0"),
+        "size": _swap(_swap(whole, entry + 24, b"\1\0"), 22, b"\1\0"),
+        "count": _swap(whole, end + 8, b"\1\0\1\0"), "directory size": _swap(whole, end + 12, b"\1"),
+        "disk": _swap(whole, end + 4, b"\1"), "end": _swap(whole, end, b"XX"), "cut": whole[:-30],
+        "cut in the content": whole[:50], "before": b"x" + whole, "after": whole + b"\0" * 70_000,
+        "after a little": whole + b"\0", "between": moved[:entry] + b"\0\0\0\0" + moved[entry:],
+        "sizes": _swap(stream, sizes + 4, b"\0\0\0\0"),
+    }.items()
+
+
+@pytest.mark.parametrize("part,data", [pytest.param(p, d, id=p) for p, d in _damaged()])
+def test_an_archive_with_damage_in_any_part_is_refused(part, data):
+    for name in ("all.zip", "noext"):
+        with pytest.raises(mp.UncheckedArchive):
+            mp.is_mail_file(data, name)
+    with pytest.raises(mp.UncheckedArchive):
+        mp.is_mail_file(zipped(inner=data), "all.zip")
+
+
+OTHER_KINDS = [
+    (b"\x1f\x8b\x08\0" + b"\0" * 20, "f", ""), (b"BZh91AY&SY", "f", ""), (b"\xfd7zXZ\0", "f", ""),
+    (b"7z\xbc\xaf\x27\x1c\0\4", "f", ""), (b"Rar!\x1a\x07\x01\0", "f", ""), (b"\x28\xb5\x2f\xfd\0", "f", ""),
+    (b"notes.txt".ljust(257, b"\0") + b"ustar\x0000", "f", ""), (b"MSCF\0\0", "f", ""),
+    (b"\0" * 32769 + b"CD001", "f", ""), (b"MZ" + b"\0" * 500 + b"7z\xbc\xaf\x27\x1c", "f", ""),
+    (b"%PDF-1.7\n" + zipped(a__txt=NOTE) + b"\n%%EOF" * 20_000, "a.pdf", "application/pdf"),
+    (OLE + zipped(a__txt=NOTE), "old.doc", ""), (OLE + "EncryptedPackage".encode("utf-16-le"), "plan.docx", ""),
+    (NOTE, "all.tar", ""), (NOTE, "ALL.RAR ", ""), (NOTE, "a.tgz", ""), (NOTE, "a.zip", ""),
+    (NOTE, "f", "application/zip"), (NOTE, "f", "Application/X-Tar; name=f"),
+]
+
+
+@pytest.mark.parametrize("data,name,mime", OTHER_KINDS)
+def test_an_archive_of_another_kind_is_refused(data, name, mime):
+    with pytest.raises(mp.UncheckedArchive):
+        mp.is_mail_file(data, name, mime=mime)
+    if not mime or data != NOTE:
+        with pytest.raises(mp.UncheckedArchive):
+            mp.is_mail_file(zipped(a__txt=NOTE, **{name.replace(".", "__"): data}), "all.zip")
+
+
 def _locked(data):
     """The same archive with its members marked as having a password."""
     i = data.index(b"PK\x01\x02")
     return data[:6] + b"\x01" + data[7:i + 8] + b"\x01" + data[i + 9:]
 
 
-def test_an_archive_that_cannot_be_looked_through_is_not_opened(monkeypatch):
-    """Only the two methods whose output can be limited are opened, and the
-    members, their bytes and the time have a limit each."""
-    opened = []
-    real = zipfile.ZipFile.open
-    monkeypatch.setattr(zipfile.ZipFile, "open", lambda z, m, *a, **k: opened.append(m) or real(z, m, *a, **k))
-    others = [zipped(zipfile.ZIP_BZIP2, a__txt=NOTE), zipped(zipfile.ZIP_LZMA, a__txt=NOTE),
-              _locked(zipped(a__txt=NOTE))]
-    opened.clear()
-    for data in others:
+def test_an_archive_that_cannot_be_looked_through_is_not_unpacked(monkeypatch):
+    """Only the two methods whose output can be limited are unpacked, and the
+    members, their bytes, their depth and the time have a limit each, met
+    before the work."""
+    unpacked = []
+    real = mp._unpack
+    monkeypatch.setattr(mp, "_unpack", lambda *a: unpacked.append(a[2:]) or real(*a))
+    for data in (zipped(zipfile.ZIP_BZIP2, a__txt=NOTE), zipped(zipfile.ZIP_LZMA, a__txt=NOTE),
+                 _locked(zipped(a__txt=NOTE))):
         with pytest.raises(mp.UncheckedArchive):
             mp.is_mail_file(data, "all.zip")
-    assert opened == []
-    assert mp.is_mail_file(zipped(zipfile.ZIP_BZIP2, a__eml=NOTE), "all.zip") is True     # its name is enough
-    damaged = zipped(a__txt=NOTE)
-    with pytest.raises(mp.UncheckedArchive):
-        mp.is_mail_file(b"XX" + damaged[2:], "all.zip")
     three = zipped(zipfile.ZIP_DEFLATED, a=OLE, b=OLE, c=OLE)
-    assert mp.is_mail_file(three, "all.zip") is False
-    for limit, value in (("MAIL_ZIP_MEMBERS", 2), ("MAIL_ZIP_BYTES", 1300), ("MAIL_ZIP_S", -1.0)):
+    limits = (("MAIL_ZIP_MEMBERS", 2), ("MAIL_ZIP_BYTES", 3 * len(OLE) - 1), ("MAIL_ZIP_S", -1.0))
+    for limit, value in limits:
         with monkeypatch.context() as m:
             m.setattr(mp, limit, value)
             with pytest.raises(mp.UncheckedArchive):
                 mp.is_mail_file(three, "all.zip")
+    assert unpacked == []
+    assert mp.is_mail_file(three, "all.zip") is False and len(unpacked) == 3
+    # one budget for every depth
+    inside = zipped(inner__zip=three, d=OLE)
+    assert mp.is_mail_file(inside, "all.zip") is False
+    for limit, value in (("MAIL_ZIP_MEMBERS", 4), ("MAIL_ZIP_BYTES", len(three) + 4 * len(OLE) - 1)):
+        with monkeypatch.context() as m:
+            m.setattr(mp, limit, value)
+            with pytest.raises(mp.UncheckedArchive):
+                mp.is_mail_file(inside, "all.zip")
+    deep = zipped(a__txt=NOTE)
+    for _ in range(mp.MAIL_ZIP_DEPTH):
+        deep = zipped(inner__zip=deep)
+    assert mp.is_mail_file(deep, "all.zip") is False
+    with pytest.raises(mp.UncheckedArchive):
+        mp.is_mail_file(zipped(inner__zip=deep), "all.zip")
 
 
-def test_the_look_inside_an_archive_reads_no_more_than_its_limits():
+def _peak(data):
+    """(unchecked, the most memory the look had at once)."""
     import tracemalloc
-    big = zipped(zipfile.ZIP_DEFLATED, a__txt=b"a" * 50_000_000)
-    lines = zipped(zipfile.ZIP_DEFLATED, **{f"f{i}": b"a:\n" * 22_000 for i in range(400)})
     tracemalloc.start()
     try:
-        assert mp.is_mail_file(big, "all.zip") is False
-        assert tracemalloc.get_traced_memory()[1] < 10_000_000
+        mp.is_mail_file(data, "all.zip")
+        return False, tracemalloc.get_traced_memory()[1]
+    except mp.UncheckedArchive:
+        return True, tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
+
+
+def test_the_look_inside_an_archive_uses_no_more_than_its_limits():
+    big = zipped(zipfile.ZIP_DEFLATED, a__txt=b"a" * 50_000_000)
+    unchecked, peak = _peak(big)
+    assert not unchecked and peak < 60_000_000
+    entry = big.index(b"PK\x01\x02")
+    small = struct.pack("<L", 5)
+    unchecked, peak = _peak(_swap(_swap(big, entry + 24, small), 22, small))      # more in it than it says
+    assert unchecked and peak < 5_000_000
+    lines = zipped(zipfile.ZIP_DEFLATED, **{f"f{i}": b"a:\n" * 22_000 for i in range(400)})
     start = time.process_time()
     with contextlib.suppress(mp.UncheckedArchive):
         mp.is_mail_file(lines, "all.zip")
     assert time.process_time() - start < mp.MAIL_ZIP_S + 1.0
+
+
+def test_the_time_limit_holds_while_a_member_is_unpacked(monkeypatch):
+    clock = iter(range(0, 10_000))
+    data = zipped(zipfile.ZIP_DEFLATED, a__txt=b"a" * 50_000_000)
+    monkeypatch.setattr(mp, "MAIL_ZIP_S", 20)
+    monkeypatch.setattr(mp.time, "monotonic", lambda: next(clock))
+    with pytest.raises(mp.UncheckedArchive):
+        mp.is_mail_file(data, "all.zip")
+    assert next(clock) < 30
+
+
+def test_the_directory_of_an_archive_is_read_in_time_for_its_members_not_its_size():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for i in range(60):
+            info = zipfile.ZipInfo(f"f{i}")
+            info.extra = struct.pack("<HH", 0x9999, 0) * 16_000
+            z.writestr(info, NOTE)
+    start = time.process_time()
+    assert mp.is_mail_file(buf.getvalue(), "all.zip") is False
+    assert time.process_time() - start < 0.25
 
 
 DOWNLOADS = (("graph_actions", "download-attachment", []), ("gmail_client", "download-attachment", []),
@@ -645,7 +817,10 @@ def test_a_file_that_is_mail_reaches_no_lane(env, tmp_path, tool, verb, argv, ru
     for kw in ({"data": SAVED}, {"name": "Fw.eml"}, {"mime_type": "message/rfc822"}, {"dest": "/x/Fw.eml"},
                {"in_message": True}, {"images": [{"name": "a.png"}, {"name": "b.png", "in_message": True}]}):
         assert got(**kw) == mp.MAIL_FILE_REFUSAL, kw
-    assert got(data=zipped(zipfile.ZIP_BZIP2, a__txt=NOTE)) == mp.ARCHIVE_REFUSAL
+    for data in (zipped(zipfile.ZIP_BZIP2, a__txt=NOTE), zipped(a__txt=NOTE)[:-30], b"\x1f\x8b\x08\0"):
+        assert got(data=data) == mp.ARCHIVE_REFUSAL
+    assert got(data=NOTE, mime_type="application/gzip") == mp.ARCHIVE_REFUSAL
+    assert got(data=zipped(a__txt=NOTE), dest="/x/all.zip") == ""
     # a description hands over text and no file
     assert mail_mediator._gate_files(tool, verb, [verb, *argv], run, json.dumps(
         {"images": [{"in_message": True, "text": "a budget"}]}), []) == mp.MAIL_FILE_REFUSAL

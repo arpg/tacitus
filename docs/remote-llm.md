@@ -898,14 +898,27 @@ thread when a lane acts on it or the user asks in a room or thread.
   `winmail.dat`, a mailbox) has people and text of its own, which the
   message it came with does not name. So the mediator looks at each
   downloaded file before it hands it over (`mail_privacy.release_files`),
-  on Outlook and on Gmail: its name, its type and its first bytes, and
-  for a ZIP file those of each member. A `.msg` file counts only when its
-  bytes are an Outlook file's, and a git patch and a web page saved by a
-  browser do not count. A ZIP file the mediator cannot look through (a
-  password, a compression method other than the two usual ones, damage,
-  over 10,000 files, or more than two seconds of work) is refused as
-  well. Saved mail, and a file of a
-  message that is attached to a Gmail message, is refused in every lane
+  on Outlook and on Gmail: its name, its type and its bytes. A `.msg` file
+  counts only when its bytes are an Outlook file's, and a git patch, a
+  series of them and a web page saved by a browser do not count. Text
+  counts as saved mail when it starts with a sender and a header only mail
+  has, or with the lines a mail program saves: a sender, people with an
+  address, and a date or a subject.
+- **An archive** is handed over only when the mediator looked through it
+  completely. Each byte of a ZIP file has to belong to a member, to the
+  directory or to the end record, each member has to unpack to the size
+  and the checksum the directory gives, and each member has to pass the
+  check of a file. A ZIP file in a ZIP file is looked through the same
+  way, two levels down (slides with a chart in a ZIP file are two levels).
+  An Office file (`docx`, `xlsx`, `pptx`, `odt`) is a ZIP file, so the
+  same rule holds. Every other archive is refused: one with a password,
+  another compression method or damage, one of another kind (`.7z`,
+  `.rar`, `.gz`, `.tar` and the like, by name, type or bytes), a file that
+  holds one, and one past the limits. The limits are 10,000 files, 128 MB
+  of content and two seconds for the whole look, all levels together, and
+  they are checked before the work.
+- **Who is refused.** Saved mail, such an archive, and a file of a
+  message that is attached to a Gmail message are refused in every lane
   but a turn the user typed with `chat_reads` at `full`. The user opens
   it in the mail program. The text of an attached Gmail message is not
   part of the text of the message that carries it.
