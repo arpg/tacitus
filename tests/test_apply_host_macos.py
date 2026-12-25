@@ -14,8 +14,8 @@ import subprocess
 import pytest
 
 import host_tools
+from apply_host_fakes import _commands_a_check_runs, _logged, _on_a_terminal, _sh
 from apply_host_macos_fakes import _host, _installed_mac, MACOS, ROOT, TITLES, WEB_LOGIN, WEB_URL
-from test_apply_host import _logged, _on_a_terminal, _sh
 
 pytestmark = pytest.mark.skipif(os.geteuid() == 0, reason="the owner is the test's user, never root")
 
@@ -247,7 +247,6 @@ def test_an_unsupported_python_names_the_brew_install(tmp_path):
 def test_every_host_command_a_mac_check_runs_has_a_stub(tmp_path):
     """#912: a check that runs a host tool no stub covers reads the Mac the
     test runs on (its ea-bot account, its crontab, its services)."""
-    from test_apply_host import _commands_a_check_runs
     _host(tmp_path)
     stubbed = {p.name for p in (tmp_path / "bin").iterdir()}
     used = _commands_a_check_runs(

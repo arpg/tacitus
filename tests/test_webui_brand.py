@@ -98,6 +98,16 @@ def test_without_a_brand_the_app_keeps_the_engine_s_names(app):
     assert not errors, errors
 
 
+# A scroll the browser had queued for the messages arrives after the app has
+# stopped and taken them off the page.
+LATE_SCROLL = """const put = Element.prototype.replaceChildren;
+Element.prototype.replaceChildren = function (...kids) {
+  const box = this === document.body && document.getElementById('messages');
+  put.apply(this, kids);
+  if (box) box.dispatchEvent(new Event('scroll'));
+};"""
+
+
 def test_the_refusal_page_names_the_product(app):
     """A file the bot did not sign stops the app on a page the service
     worker writes itself (bundle.js, refusal). It says the product's name:
@@ -112,6 +122,7 @@ def test_the_refusal_page_names_the_product(app):
     page.wait_for_selector("html[data-placed]", state="attached")
     wait_for(lambda: _worker_state(page, "product"), 15, equals="Marlow")
     stub.files_served["app.js"] = (WEBUI / "app.js").read_bytes() + b"\n// changed\n"
+    page.add_init_script(LATE_SCROLL)
     page.reload()
     expect(page.locator("h1")).to_have_text("Marlow stopped", timeout=15000)
     expect(page).to_have_title("Marlow stopped")

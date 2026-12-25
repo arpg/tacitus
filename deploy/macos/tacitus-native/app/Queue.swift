@@ -85,15 +85,17 @@ func refused(_ id: String, _ reason: String) -> Data {
     return refusal(id: id, code: "bad-request", message: "the request was refused: \(reason)")
 }
 
-/// Every request in the queue now, each claimed, checked, answered. `locked`
-/// has the names macOS did not let it claim: each is refused once, not at
-/// every poll, and never served later.
-func serveRequests(queue: String, names: NSRegularExpression, locked: inout Set<String>) {
+/// Every request in the queue now, each claimed, checked, answered, until
+/// `replaced`: the rest is for the next app. `locked` has the names macOS did
+/// not let it claim: each is refused once, not at every poll, and never served
+/// later.
+func serveRequests(queue: String, names: NSRegularExpression, locked: inout Set<String>, replaced: () -> Bool) {
     let found = ((try? FileManager.default.contentsOfDirectory(atPath: queue)) ?? []).sorted()
     locked.formIntersection(found)
     for name in found {
         guard let match = names.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
               let idRange = Range(match.range(at: 1), in: name) else { continue }
+        if replaced() { return }
         let id = String(name[idRange])
         // The claim is a rename, so one server takes the request, to a name
         // nobody else knows.
@@ -223,17 +225,14 @@ func serve(queue: String) throws -> Int32 {
     prompts.wait = 15
     say("serving, version \(helperVersion)")
     let names = try NSRegularExpression(pattern: "^req-([0-9a-f]{32})\\.json$")
-    var looked = Date()
+    // No app at the path is the moment inside a swap, not an update.
+    func replaced() -> Bool { return FileIdentity(program).map { $0 != started } ?? false }
     var locked: Set<String> = []
     while true {
-        autoreleasepool { serveRequests(queue: queue, names: names, locked: &locked) }
-        if abs(looked.timeIntervalSinceNow) >= 1 {
-            looked = Date()
-            // No app at the path is the moment inside a swap, not an update.
-            if let now = FileIdentity(program), now != started {
-                say(replacedLine)
-                return 0
-            }
+        autoreleasepool { serveRequests(queue: queue, names: names, locked: &locked, replaced: replaced) }
+        if replaced() {
+            say(replacedLine)
+            return 0
         }
         // The run loop delivers EventKit's change notifications between polls.
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))

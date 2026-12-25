@@ -6343,7 +6343,7 @@ async function init() {
     if (!row || e.target.closest('a, button, input, select, textarea, summary, pre, .card, .msg-act') || String(getSelection() || '')) return;
     goTo(hashFor(row.dataset.channel || S.channel, row.dataset.thread));
   });
-  $('messages').addEventListener('scroll', () => { if (!inThread() && $('messages').scrollTop < 200) olderRows(); }, { passive: true });
+  $('messages').addEventListener('scroll', () => { if (!S.halted && !inThread() && $('messages').scrollTop < 200) olderRows(); }, { passive: true });
   $('to-channel').addEventListener('click', () => goTo(backHash()));
   $('talk-find').addEventListener('click', () => talkFind(!$('thread').classList.contains('searching')));
   $('talk-q').addEventListener('input', () => { drawRows(); talkSearchSoon(); });

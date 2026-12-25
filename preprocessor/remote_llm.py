@@ -82,6 +82,10 @@ request, its prompt and its answer also go to the work record
 (item_work.py), owner-private, kept for good.
 
 CLI (as the owner):
+    remote_llm.py init --endpoint <https URL> --model <name>
+                                  write the endpoint and model. The first run, with no
+                                  file yet, also sets `chat_reads` to full; a run over a
+                                  file keeps every switch as the file has it
     remote_llm.py switches        each switch: the value set and the one in effect
     remote_llm.py set <switch> <value>
                                   write one switch (validated, 0600, other keys kept)
@@ -1517,6 +1521,23 @@ SWITCHES = {"mail": ("off", "shadow", "enforce", "ghost", "sealed"),
             # salted hashes and counts only.
             "people": ("off", "shadow")}
 
+# What `init` writes for a switch when the install has no config file yet;
+# every other switch starts `off`. Never a default at read time: config()
+# reads a missing key, a damaged file and an unreadable one as `off`.
+FRESH_SWITCHES = {"chat_reads": "full"}
+# `chat_reads` limits a mail read only while the mail gate is on (mail_privacy
+# ._release returns every read as it is with the gate off), so no text may
+# name `set chat_reads off` as a protection without the gate and the keep list.
+FRESH_NOTE = ("note: on this new install, a chat message you type lets the assistant read any of your mail in "
+              "full. The mail gate starts off, and while it is off scheduled runs read any mail in full too. "
+              "To hold back the mail your keep list and privacy rules keep, run both: "
+              "python3 preprocessor/remote_llm.py set mail enforce, and "
+              "python3 preprocessor/remote_llm.py set chat_reads off. If a mailbox holds regulated data, read "
+              "\"A mailbox with regulated data\" in docs/remote-llm.md before you connect it")
+GATE_OFF_NOTE = ("note: the mail gate is off, so every run still reads any mail in full. `chat_reads off` holds "
+                 "back the mail your keep list and privacy rules keep only while the gate is on; to turn it on, run: "
+                 "python3 preprocessor/remote_llm.py set mail enforce")
+
 
 # The switches the routing table can move (model_routing.py): the task
 # each one serves and the value it reads when the task is local.
@@ -1569,6 +1590,56 @@ CUTOVER = {("mail", "sealed"), ("scheduling", "enforce")}
 GHOSTS = {("mail", "ghost"), ("scheduling", "shadow")}
 
 
+class ConfigUnreadable(RemoteLLMError):
+    """The config file is there and does not read as one JSON object."""
+
+
+REPAIR = ("Correct the file, or move it away and run init again. The new file starts with the mail gate off, "
+          "chat reads full and an empty keep list, so copy your settings back from the old file")
+
+
+def edit_config(change, *, create: bool = False) -> bool:
+    """change(raw, fresh) edits the private config's dict in place, under
+    the file's lock, so no writer puts back what another one replaced.
+    `fresh` is True only when no file exists, and then only with `create`;
+    a file that is empty, damaged or unreadable is refused and left as it
+    is. Returns `fresh`. The first file is made only where none is, so one
+    that appears meanwhile is never replaced. Raises RemoteLLMError, also in
+    a process that does not own the private directory; an exception from
+    `change` leaves the file as it was."""
+    path = _owner_trust.private_dir() / CONFIG_FILE
+    made = []
+
+    def step(_old):
+        # The bytes config() reads, so a file it calls damaged is damaged here.
+        try:
+            data = _owner_trust.read_owner_file(path)
+        except FileNotFoundError:
+            if not create:
+                raise RemoteLLMError(f"{path} does not exist; write the endpoint and model first") from None
+            raw: dict = {}
+            change(raw, True)
+            if not _owner_trust.append_owner_file(path, json.dumps(raw, indent=2) + "\n", create_only=True):
+                raise RemoteLLMError(f"{path} was written by another process; nothing was changed. "
+                                     "Run the command again") from None
+            made.append(True)
+            return None
+        try:
+            raw = json.loads(data)
+        except ValueError as e:
+            raise ConfigUnreadable(f"{path} is not valid JSON ({e}); nothing was changed. {REPAIR}") from None
+        if not isinstance(raw, dict):
+            raise ConfigUnreadable(f"{path} is not a JSON object; nothing was changed. {REPAIR}")
+        change(raw, False)
+        return json.dumps(raw, indent=2) + "\n"
+
+    try:
+        _owner_trust.update_owner_file(path, step)
+    except (_owner_trust.OwnerTrustError, OSError) as e:
+        raise ConfigUnreadable(f"{path} cannot be read or written ({e}); nothing was changed") from None
+    return bool(made)
+
+
 def set_switch(key: str, value: str, *, days: int | None = None, force: bool = False,
                today: date | None = None) -> dict:
     """Write one switch into the private config, keeping every other key.
@@ -1584,7 +1655,7 @@ def set_switch(key: str, value: str, *, days: int | None = None, force: bool = F
     if days is not None and (key, value) not in GHOSTS:
         raise ValueError("--days applies to `mail ghost` and `scheduling shadow` only")
     if not _owner():
-        raise RemoteLLMError("only the owner can set a switch")
+        raise RemoteLLMError("only the owner can set a switch" + _root_step_first())
     if (key, value) in CUTOVER and not force:
         try:
             import ghost_week
@@ -1593,38 +1664,48 @@ def set_switch(key: str, value: str, *, days: int | None = None, force: bool = F
             ok, why = False, f"the ghost week could not be checked ({str(e)[:100]})"
         if not ok:
             raise RemoteLLMError(f"{key} {value} refused: {why}. Pass --force to set it anyway.")
-    path = _owner_trust.private_dir() / CONFIG_FILE
-    try:
-        raw = json.loads(_owner_trust.read_owner_file(path))
-    except FileNotFoundError:
-        raise RemoteLLMError(f"{path} does not exist; write the endpoint and model first") from None
-    if not isinstance(raw, dict):
-        raise RemoteLLMError(f"{path} is not a JSON object")
-    before = raw.get(key, "off")
-    raw[key] = value
-    out = {"switch": key, "before": before, "after": value}
-    if (key, value) in GHOSTS and (days is not None or before != value or key == "mail"):
-        today = today or date.today()
-        n = max(1, int(days if days is not None else GHOST_DAYS))
-        window = {"from": today.isoformat(), "until": (today + timedelta(days=n - 1)).isoformat()}
-        ghost = raw.get("ghost") if isinstance(raw.get("ghost"), dict) else {}
-        ghost[key] = window
-        raw["ghost"] = ghost
-        if key == "scheduling":
-            raw["shadow_until"] = window["until"]
-        out["window"] = window
-    _owner_trust.write_owner_file(path, (json.dumps(raw, indent=2) + "\n").encode(), mode=0o600)
+    out = {"switch": key, "before": "off", "after": value}
+
+    def change(raw: dict, _fresh: bool) -> None:
+        before = out["before"] = raw.get(key, "off")
+        raw[key] = value
+        if (key, value) in GHOSTS and (days is not None or before != value or key == "mail"):
+            start = today or date.today()
+            n = max(1, int(days if days is not None else GHOST_DAYS))
+            window = {"from": start.isoformat(), "until": (start + timedelta(days=n - 1)).isoformat()}
+            ghost = raw.get("ghost") if isinstance(raw.get("ghost"), dict) else {}
+            ghost[key] = window
+            raw["ghost"] = ghost
+            if key == "scheduling":
+                raw["shadow_until"] = window["until"]
+            out["window"] = window
+
+    edit_config(change)
     out["effective"] = switches(today=today)[key]["effective"]
     return out
 
 
+def _root_step_first() -> str:
+    """What a refusal adds before the root step of setup: why, and what to
+    do first. "" on any other refusal."""
+    if not _owner_trust.before_root_step():
+        return ""
+    return (". Setup is not finished: the assistant's files are still in your own account, so these "
+            "settings cannot be protected yet. First type `sudo bash deploy/apply-host.sh` in a "
+            "terminal, in the folder you installed from (it asks for your computer's password), then run this "
+            "command again")
+
+
 def init_config(endpoint: str, model: str, *, drafting: str | None = None) -> dict:
     """Write <private_dir>/remote-llm.json with the endpoint and model, every
-    switch off unless the file already sets one. `drafting` ("remote" or
-    "off") sets that switch in the same write, so a writer-only install is
-    one command. Owner only; the endpoint must be https."""
+    switch off unless the file already sets one. On an install with no file
+    yet, `chat_reads` is written `full` (FRESH_SWITCHES): a chat turn the
+    owner starts reads any of his mail. A file that is there keeps the
+    reading it has, a missing key as `off`. `drafting` ("remote" or "off")
+    sets that switch in the same write, so a writer-only install is one
+    command. Owner only; the endpoint must be https."""
     if not _owner():
-        raise RemoteLLMError("only the owner can write the remote-LLM config")
+        raise RemoteLLMError("only the owner can write the remote-LLM config" + _root_step_first())
     endpoint = (endpoint or "").strip().rstrip("/")
     model = (model or "").strip()
     if not endpoint.startswith("https://"):
@@ -1633,26 +1714,23 @@ def init_config(endpoint: str, model: str, *, drafting: str | None = None) -> di
         raise ValueError("the model name is empty")
     if drafting is not None and drafting not in SWITCHES["drafting"]:
         raise ValueError(f"drafting must be one of {', '.join(SWITCHES['drafting'])}")
-    path = _owner_trust.private_dir() / CONFIG_FILE
-    try:
-        raw = json.loads(_owner_trust.read_owner_file(path))
-        created = False
-    except FileNotFoundError:
-        raw, created = {}, True
-    if not isinstance(raw, dict):
-        raise RemoteLLMError(f"{path} is not a JSON object")
-    raw["endpoint"], raw["model"] = endpoint, model
-    for key in SWITCHES:
-        raw.setdefault(key, "off")
-    if isinstance(raw.get(LEGACY_KEEP_KEY), dict) and KEEP_KEY not in raw:
-        # A rewrite of the file carries the keep list under its new name.
-        raw[KEEP_KEY] = raw.pop(LEGACY_KEEP_KEY)
-    raw.setdefault(KEEP_KEY, {"domains": [], "addresses": [], "admissions": True})
-    if drafting is not None:
-        raw["drafting"] = drafting
-    _owner_trust.write_owner_file(path, (json.dumps(raw, indent=2) + "\n").encode(), mode=0o600)
-    return {"path": str(path), "created": created, "endpoint": endpoint, "model": model,
-            "switches": {k: raw.get(k, "off") for k in SWITCHES},
+    switches_now: dict = {}
+
+    def change(raw: dict, fresh: bool) -> None:
+        raw["endpoint"], raw["model"] = endpoint, model
+        for key in SWITCHES:
+            raw.setdefault(key, FRESH_SWITCHES.get(key, "off") if fresh else "off")
+        if isinstance(raw.get(LEGACY_KEEP_KEY), dict) and KEEP_KEY not in raw:
+            # A rewrite of the file carries the keep list under its new name.
+            raw[KEEP_KEY] = raw.pop(LEGACY_KEEP_KEY)
+        raw.setdefault(KEEP_KEY, {"domains": [], "addresses": [], "admissions": True})
+        if drafting is not None:
+            raw["drafting"] = drafting
+        switches_now.update({k: raw[k] for k in SWITCHES})
+
+    created = edit_config(change, create=True)
+    return {"path": str(_owner_trust.private_dir() / CONFIG_FILE), "created": created,
+            "endpoint": endpoint, "model": model, "switches": switches_now,
             "key_present": bool(api_key()), "key_name": SECRET_NAME}
 
 
@@ -1714,6 +1792,8 @@ def main(argv=None) -> int:
             print(f"init refused: {e}", file=sys.stderr)
             return 2
         print(json.dumps(out, indent=2))
+        if out["created"]:
+            print(FRESH_NOTE, file=sys.stderr)
         if not out["key_present"]:
             print(f"note: {SECRET_NAME} is not set; add it to the private secrets.env",
                   file=sys.stderr)
@@ -1724,6 +1804,8 @@ def main(argv=None) -> int:
         except (ValueError, RemoteLLMError) as e:
             print(f"set refused: {e}", file=sys.stderr)
             return 2
+        if (a.switch, a.value) == ("chat_reads", "off") and not enforcing("mail"):
+            print(GATE_OFF_NOTE, file=sys.stderr)
         return 0
     if a.cmd == "status":
         print(json.dumps(_status(), indent=2))

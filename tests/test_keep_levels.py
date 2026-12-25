@@ -336,7 +336,7 @@ def test_seeding_listing_retiring_and_a_user_rule_outranking_a_default(env, caps
     out = capsys.readouterr().out
     for rid in pr.DEFAULT_IDS:
         assert rid in out
-    assert "Mail from prospective students stays on your machine." in out
+    assert "With the mail gate on, mail from prospective students stays on your machine." in out
     assert pr.ensure_seeded() == [], "seeded once"
     # the keep-list rule follows the private config and cannot be retired
     assert prefs.main(["retire", "--id", "privacy-keep-list"]) == 2
@@ -371,7 +371,7 @@ def test_the_onboarding_answer_records_a_keep_rule(env):
     res = onboarding.record_answer("applicant-mail", "2", ea_dir=Path(env.parent / "ea"))
     rule = res["rule"]
     assert rule["privacy"] == {"match": "engaged", "level": "facts"} and rule["quote"] == "2"
-    assert rule["text"].startswith("Once you have written to an applicant, the assistant sees only")
+    assert rule["text"].startswith("With the mail gate on, once you have written to an applicant, the assistant sees only")
     # waits for a local model: none in a test process that cannot read the config
     assert not onboarding.available(dict(q)) or onboarding._local_model()
 

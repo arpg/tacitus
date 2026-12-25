@@ -452,8 +452,10 @@ process reads its own file, as before.
 The owner's copy starts as the resident's: every scheduled run, as it
 starts and before it looks at either pause (`run-agent.sh`:
 `policy_switches.py adopt`), writes each switch the copy does not name
-from the resident's file, the value every process used until then. A read
-never writes, because the mail mediator and the tools it runs are owner
+from the resident's file, the value every process used until then. While
+that file is there and cannot be used, no switch is copied, so a default is
+never taken for your setting; the next run that can read it copies them. A
+read never writes, because the mail mediator and the tools it runs are owner
 processes that read `policy.json` where they cannot write it. With no
 owner's copy yet, a switch reads as the resident's file says it; once the
 copy exists, a switch it does not name (one a newer release adds) reads as
@@ -645,7 +647,8 @@ owner-private config is a floor no stored rule raises. Applicant mail is `local`
 thread brief track it. The files of kept mail, and of applicant mail at every
 level, reach no lane: the mediator decides each file read from the message
 and its thread in the mailbox (`mail_privacy.file_decision`), and an error
-refuses it. The mail gate, the mediator's reads, the tagger, the
+refuses it. A chat turn the owner types reads kept mail and its files in
+full unless `chat_reads` is `off` (docs/remote-llm.md, "Chat reads"). The mail gate, the mediator's reads, the tagger, the
 plugin mail triggers and the hosted admissions digest apply the level; the
 release log counts reads by level and by the turn's model. One part is live rather than shadow:
 drafting (`draft_ab.py`). For a new Outlook draft written by the
@@ -1408,11 +1411,11 @@ the briefing, the reconcile, any turn with no typed message of his) gets
 the fixed line for an item kept on the machine and each higher level as
 `keep_gate` gives it today; his own words go at every level. A chat turn
 the owner started reads every part at full, the keep list's mail too,
-when the owner-private `chat_reads` setting is `full`: that is the
-choice of this install's owner, for whom a chat turn he starts may read
-any of his mail.
-`chat_reads` `off`, the default, keeps the stricter rule for an owner who
-wants it: such a turn reads kept mail as the mail gate gives a chat read
+when the owner-private `chat_reads` setting is `full`:
+`remote_llm.py init` writes that where no config file is yet, and never
+adds it to a file that is there.
+`chat_reads` `off`, which a missing key and a file that does not read
+count as, keeps the stricter rule: such a turn reads kept mail as the mail gate gives a chat read
 today (the local model's record at `local`). "A chat turn the owner
 started" is proven, never claimed: `owner_turn(msg_id)` makes the proof
 only in the owner's process and only while the bot keeps his typed
@@ -4346,7 +4349,9 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/graph_scopes.py` | The Graph permissions a verb uses (`NEEDED`), the ones a planned feature will use (`PLANNED`), and the token cache's granted permission names (each entry's `target` and `client_id`; no token is decoded); the doctor's `auth: graph sign-in permissions` row, a WARN with counts by kind when the saved sign-in carries permissions outside those lists, owner process only |
 | `preprocessor/published_apps.py` | The OAuth clients the project registers once (docs/published-oauth-apps.md): the multitenant Entra app's and the Google desktop client's ids (empty until registered), the Graph scopes per profile, the admin-consent link, and `GMAIL_LABELS_AT_NEW_SIGN_IN` (off until Google approves gmail.modify for the published client; then a new Gmail install's setup asks to allow label changes through it too); graph_client and the Google clients use them only when the user configured no client of their own |
 | `preprocessor/availability.py` | Other people's free/busy for the solver (`scheduling_engine._schedule_detail`): `availability.provider` graph (getSchedule), owa (the outlook-web-auth token) or none (no colleague read; options are offered and the invitees pick); a Mac's own and shared calendars answer first through EventKit |
-| `deploy/macos/tacitus-native/` | The macOS helper. `app/` is every source of Tacitus.app: `main.swift` (the reads of EventKit and Contacts, the permission checks, `call` and `serve`; a verb that changes something is refused), `Sandbox.swift` (the profile it puts on itself and the proof that it holds), `Queue.swift` (what it takes from the queue, `running.json`, the stop after an update), `mail.js` (JXA for Mail, built into the program), the bundle's files and `build-app.sh`. Beside it: the owner's launch agent and the example scope file |
+| `deploy/macos/tacitus-native/` | The macOS helper. `app/` is every source of Tacitus.app: `main.swift` (the reads of EventKit and Contacts, the permission checks, `call` and `serve`; a verb that changes something is refused), `Sandbox.swift` (the profile it puts on itself and the proof that it holds), `Queue.swift` (what it takes from the queue, `running.json`, the stop after an update), `mail.js` (JXA for Mail, built into the program), the bundle's files and `build-app.sh`. Beside it: the owner's launch agent, the example scope file and `helper.json`, the record of the one build a release brings |
+| `scripts/native_app.py` | Tacitus.app on a Mac, as the owner: `install`, `ensure` (the hourly updater, `scripts/update.py`), `status`, `remove`. It fetches the build that `helper.json` of the installed release names, checks size, sha256 and code hashes, exchanges it with the old app in one step and puts the old one back when the new one does not start (docs/macos-native-accounts.md, "The app on a Mac") |
+| `.github/workflows/mac-helper.yml`, `scripts/dev/mac_helper_record.py` | The build of Tacitus.app on GitHub, once for each change of its source: built, tried, attested, kept in the prerelease `mac-helper-<source>`. The script makes and fetches the record, and CI's `mac-helper-record` job checks a committed one (docs/macos-native-accounts.md, "The build on GitHub") |
 | `preprocessor/model_arms.py` | The model A/B: one arm per chat topic (`claude`, or `remote` = the same Claude Code harness on the on-prem model through the tool gateway), drawn by share inside a window and sticky; turns, draft sends and cancels (edit ratio) and calendar buttons scored per lane and arm; `which model` / `use claude` pins; a remote scheduling turn passes the Claude backstop before any button; the arm runs bare (`REMOTE_ARM_ARGS`: three tools, no CLAUDE.md or memory discovery) and Claude's redo runs on the lane prompt |
 | `ea-chat-bot.py` (model arms) | A then B on the scheduling channel: every new topic draws the on-prem arm (`model_arms.arm_for`, share 1.0), the turn runs on the gateway with the compact prompt, and Claude reviews every scheduling turn it takes (`_backstop_remote_turn`: the drafts it made or revised, each read back by id with its thread and the rows it names, the events it staged and the owner's standing word on them, or the reply alone when it wrote nothing) before anything is posted; a withheld or failed turn is withdrawn (its drafts deleted, Outlook and Gmail alike, the drafts it revised put back with their cards, `_restore_remote_revisions`) and rerun on Claude under the same run id (`_rerun_on_claude`); the arm's clock is `REMOTE_ARM_TIMEOUT_S` |
 | `preprocessor/model_routing.py` | The routing table: `local`, `hosted` or `auto` per task, read in owner processes from `<private_dir>/routing.json` (`ea_config.get_routing`); each lane's decision point asks it (`remote_llm.mode`, `remote_llm.local_for`, `model_tiers.resolve`); the stakes floor (`review` hosted only) and the keep floor (`mail`, `tagging`, `digests` never hosted while the keep list keeps anything, the admissions rule included); the web chat's Settings screen (`WebSettings`), the doctor's `model routing` row and the `routing` chat command |

@@ -10,8 +10,9 @@ import subprocess
 
 import pytest
 
+from apply_host_fakes import _logged, _sh
 from apply_host_macos_fakes import _installed_mac, TITLES
-from test_apply_host import _logged, _sh, mac_audit
+from test_apply_host import mac_audit
 
 pytestmark = pytest.mark.skipif(os.geteuid() == 0, reason="the owner is the test's user, never root")
 

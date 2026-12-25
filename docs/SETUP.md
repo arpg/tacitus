@@ -1091,9 +1091,10 @@ Docker image writes the same rule.
 
 ### After the installer
 
-1. Log out and back in, or run `newgrp ea`, so your shell carries the `ea` group.
-   Until then, commands that read ea-bot's group files must run through
-   `sudo -u <you>`.
+1. Log out of the computer and log in again, so your login carries the `ea` group.
+   Until then your commands cannot read the settings in `~/.ea`: the doctor shows FAILs that are not
+   true, and `user_init.py` and the setup page stop and say so. Check: `test -r ~/.ea/config`
+   succeeds. When it still fails, restart the computer. On macOS it often succeeds at once.
 2. Log ea-bot's Claude Code in. Run `sudo -u ea-bot env HOME=/home/ea-bot claude`,
    then `/login`, then Ctrl+C. The claude.ai connectors come with that account
    ([Claude Code connectors](#claude-code-connectors)). Trigger one tool there so its
@@ -2147,6 +2148,23 @@ python3 preprocessor/remote_llm.py init \
 python3 preprocessor/remote_llm.py ping      # one round trip: model name and latency
 ```
 
+On a new install `init` also sets `chat_reads` to `full`: a chat message
+you type lets the hosted model read any of your mail in full, mail you
+keep on this machine too. The same setting decides how much of a kept
+message goes into a file for the Claude app when you type an ask to
+include it. The mail gate stays off, and while it is off scheduled runs
+read any mail in full too.
+
+`set chat_reads off` alone does not protect a mailbox with regulated data.
+It holds back only the mail your keep list and your privacy rules keep
+(applicant mail is one built-in rule), and only while the mail gate is on
+(`python3 preprocessor/remote_llm.py set mail enforce`). Before
+you connect such a mailbox, do each step in docs/remote-llm.md, "A mailbox
+with regulated data". The steps work after the root step
+(`sudo bash deploy/apply-host.sh`); before it, `init` and `set` refuse and
+say so. A `remote-llm.json` that is already there keeps the
+setting it has.
+
 No restart is needed. `remote_llm.py switches` shows each switch.
 `remote_llm.py set drafting off` returns the bodies to Claude. The same
 file carries the larger lanes (the mail gate, digests, briefings, the
@@ -2250,7 +2268,7 @@ on a fresh runner with no accounts (`docs/install-testing.md`).
 | `auth: graph sign-in path`, `auth: msal_token_cache.json`, `auth: graph token source` | [Microsoft Graph app registration](#microsoft-graph-app-registration) |
 | `auth: google client`, `auth: google tokens`, `auth: google drive`, `EA-Managed calendar`, `EA-Managed calendar (owner copy)` | [Google OAuth app](#google-oauth-app), [Google Drive](#google-drive), [The EA-Managed calendar](#the-ea-managed-calendar) |
 | `auth: scheduled-send-hmac.key`, `owner trust: scheduled-send key` | [The deferred-send signing key](#the-deferred-send-signing-key) |
-| `native accounts*`, `auth: graph and google tokens` | [macos-native-accounts.md](macos-native-accounts.md) (a Mac on the native backend) |
+| `native accounts*`, `the Tacitus app`, `auth: graph and google tokens` | [macos-native-accounts.md](macos-native-accounts.md) (a Mac on the native backend) |
 | `install overlay: rendered`, `install overlay: in the lanes' tree` | [The install overlay](#the-install-overlay) |
 | `systemd`, `service: <unit>`, `hardening: *` | [Services](#services), [Hardening](#hardening) |
 | `owner trust: *` | [Hardening](#hardening) (`owner_trust.py seed`) |

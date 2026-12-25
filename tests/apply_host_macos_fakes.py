@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 import host_tools
-from test_apply_host import _logged, _on_a_terminal, _sh, fake_tailscale
+from apply_host_fakes import _logged, _on_a_terminal, _sh, fake_tailscale
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "apply-host.sh"

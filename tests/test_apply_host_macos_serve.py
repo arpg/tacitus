@@ -8,8 +8,8 @@ import subprocess
 
 import pytest
 
+from apply_host_fakes import _logged, _on_a_terminal, serve_config, serve_fixture
 from apply_host_macos_fakes import _installed_mac
-from test_apply_host import _logged, _on_a_terminal, serve_config, serve_fixture
 
 pytestmark = pytest.mark.skipif(os.geteuid() == 0, reason="the owner is the test's user, never root")
 

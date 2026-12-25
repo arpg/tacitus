@@ -242,7 +242,7 @@ def test_the_skill_runs_nothing_that_reads_the_terminal():
                  "`sudo bash deploy/macos/install-services.sh`",
                  "`sudo bash deploy/enable-mail-mediation.sh`"):
         assert gone not in skill, gone
-    for check in ("calendar-view --days 1", "google_calendar_client.py --test",
+    for check in ("list-mail --folder inbox --top 1", "google_calendar_client.py --test",
                   "id ea-bot && test -L ~/.ea", "boundary-audit.py --dry-run"):
         assert check in skill, check
     # the skill lets scripts/install/setup.sh copy the templates before anything writes config

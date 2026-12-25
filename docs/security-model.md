@@ -715,9 +715,12 @@ and the step names the command that gives the work to Claude. A turn on
 a Mac starts ea-bot's own copy by its path, so no other Codex on the
 machine runs one (`codex_cli.resident_program`). One call is no turn: the
 call that sorts mail runs your own Codex, as you, read-only and with every
-tool off (`hosted_text.codex`, `as_owner`). It is made only while ea-bot
-has a checked copy, else Claude sorts the mail. The doctor repeats the
-check and FAILs when it does not pass. The `agy` CLI states nothing. An Antigravity
+tool off (`hosted_text.codex`, `as_owner`). On a Mac it starts only the
+Codex that passed the step's last check, else Claude sorts the mail. The
+step removes the record of a pass (`~/.ea-private/codex-checked`) before a
+check. After a pass it writes there the path and the SHA-256 of the program
+it checked, and both are compared before each call. The mail mediator cannot change that record. The doctor repeats
+the check and FAILs when it does not pass. The `agy` CLI states nothing. An Antigravity
 turn starts only on a network probe that passed
 (`antigravity_turn.net_probe`). The probe runs one command in the `agy`
 sandbox, in the live turns' mode and policy. That command must reach no
@@ -1490,8 +1493,8 @@ caller's own process and fetches the file through the mediated
 file in a folder of its own under `~/.ea/state/attachment-reads/` and
 removes the folder when the read ends (`attachment_reads.py`). The keep
 gate meets those reads as it met the verbs before: the files of kept mail
-are refused at the download, for every lane, unless the owner's own chat
-turn reads in full. That is decided from the message and its thread in the
+are refused at the download, for every lane, except in a chat turn the
+owner typed with `chat_reads` at `full`. That is decided from the message and its thread in the
 mailbox, on Outlook and on Gmail, and an error while deciding refuses the
 read. A download that is itself saved mail, or an archive the mediator did not
 look through completely (`docs/remote-llm.md`), is refused before it is handed
@@ -1610,9 +1613,11 @@ no file. Every owner path that reads a PDF asks the gate's own question,
 from the message and its thread in the mailbox
 (`mail_privacy.message_files_reach_resident`; `pdf_as_assistant` for the
 mail reader and for a question about mail), and only where a PDF would be
-read that way. Files from kept mail never go to
-the assistant account. For those files, the child runs as the owner, or
-where no such rule exists. The owner takes the child's stdout as mail
+read that way. These owner reads never hand a file from kept mail to
+the assistant account. A chat turn the owner typed with `chat_reads` at
+`full` is the exception to the keep gate itself: the mediator gives it the
+file, and the assistant account reads it. In an owner read of a kept
+file, and where no such sudo rule exists, the child runs as the owner. The owner takes the child's stdout as mail
 content. This is untrusted text, converted to UTF-8 with replacement, with
 control characters removed, at most 4 MB, then the same caps as a body. A
 read past the size or the time, or with a non-zero exit, is a failed read.
