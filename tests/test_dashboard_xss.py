@@ -28,7 +28,6 @@ import tempfile
 import threading
 import traceback
 from html.parser import HTMLParser
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 # No test may touch production state.
@@ -38,6 +37,7 @@ os.environ["EA_DIR"] = _TMP_EA
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "preprocessor"))
 
+from local_http import LocalHTTPServer  # noqa: E402
 import project_dashboard as pd  # noqa: E402
 import project_store as ps  # noqa: E402
 
@@ -78,7 +78,7 @@ class _Serve:
     """The real Handler on a loopback port."""
 
     def __enter__(self):
-        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), pd.Handler)
+        self.srv = LocalHTTPServer(("127.0.0.1", 0), pd.Handler)
         self.port = self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         return self

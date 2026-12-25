@@ -7051,6 +7051,12 @@ class _Server(http.server.ThreadingHTTPServer):
         self._peers_lock = threading.Lock()
         self._peer_warned = 0.0
 
+    def server_bind(self) -> None:
+        """HTTPServer's own bind looks up the name of its address, which
+        nothing here reads and which can take half a minute."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
     def _peer(self, client_address: Any) -> str | None:
         """The address a per-peer count is kept for; None for loopback (the
         relay client, tailscale serve, a proxy on this machine) or with no

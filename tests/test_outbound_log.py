@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "preprocessor"))
+from local_http import LocalHTTPServer  # noqa: E402
 import outbound_log as OL  # noqa: E402
 import owner_trust  # noqa: E402
 
@@ -263,7 +264,7 @@ def test_a_real_render_fetches_nothing(tree, tmp_path, monkeypatch):
 
         def log_message(self, *a):
             pass
-    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    srv = LocalHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         port = srv.server_address[1]

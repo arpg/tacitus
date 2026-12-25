@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import sys
 import threading
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -13,6 +12,7 @@ import pytest
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 sys.path.insert(0, str(TESTS.parent / "preprocessor"))
+from local_http import LocalHTTPServer  # noqa: E402
 import project_dashboard as pd  # noqa: E402
 import project_store as ps  # noqa: E402
 from test_project_dashboard import _seed  # noqa: E402
@@ -26,7 +26,7 @@ def test_a_guessed_row_shows_its_project_and_one_tap_files_it_there(d, browser, 
     conn = ps._get_db()
     ps.link_ledger(conn, "solo", "led-1", actor="code:intake", source="intake")
     conn.commit()
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), pd.Handler)
+    srv = LocalHTTPServer(("127.0.0.1", 0), pd.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     ctx = browser.new_context()
     try:

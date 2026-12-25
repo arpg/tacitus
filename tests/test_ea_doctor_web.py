@@ -219,6 +219,8 @@ def test_a_container_install_behind_a_tls_proxy(tmp_path):
 # snapshot, the push subscriptions and the relay as the running bot sees it.
 
 sys.path.insert(0, str(REPO / "botcore"))
+sys.path.append(str(REPO / "preprocessor"))
+from local_http import LocalHTTPServer  # noqa: E402
 TOKEN = "t" * 43
 
 
@@ -340,7 +342,7 @@ class _FakeBot:
                 self.end_headers()
                 self.wfile.write(body)
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = LocalHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -520,7 +522,7 @@ def test_the_direct_address_row_asks_the_api_and_not_only_the_page(monkeypatch):
             self.send_header("Location", "/chat/api/me")
             self.send_header("Content-Length", "0")
             self.end_headers()
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = LocalHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         base = f"http://127.0.0.1:{server.server_address[1]}"

@@ -34,13 +34,14 @@ import re
 import secrets
 import sys
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owner_trust as _owner_trust  # noqa: E402
 import remote_llm as _rl  # noqa: E402
 import claude_cli as _claude_cli  # noqa: E402
+from local_http import LocalHTTPServer  # noqa: E402
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("EA_TOOL_GATEWAY_PORT") or 3070)
@@ -855,13 +856,13 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
 
-def make_server(port: int = PORT, *, chat=None, host: str = HOST) -> ThreadingHTTPServer:
+def make_server(port: int = PORT, *, chat=None, host: str = HOST) -> LocalHTTPServer:
     cfg = _rl.config()
     if not cfg.get("endpoint"):
         raise SystemExit("remote-llm.json names no endpoint; nothing to gate")
     handler = type("GatewayHandler", (Handler,), {"token": token(), "model": cfg["model"],
                                                   "chat": staticmethod(chat) if chat else None})
-    srv = ThreadingHTTPServer((host, port), handler)
+    srv = LocalHTTPServer((host, port), handler)
     srv.daemon_threads = True
     return srv
 
