@@ -2986,7 +2986,7 @@ def cmd_resolve_contact(args):
     """Resolve a person's name to their email via the People API."""
     import requests
     resp = graph._http("GET", "https://graph.microsoft.com/v1.0/me/people",
-        params={"$search": f'"{args.name}"', "$top": args.top},
+        params={"$search": graph.search_param(args.name), "$top": args.top},
         headers=graph._headers())
     if not resp.ok:
         print(json.dumps({"error": f"People API failed: {resp.status_code}"}))

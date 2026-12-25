@@ -24,6 +24,8 @@ os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-conv-")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "preprocessor"))
 
+import pytest
+
 import graph_actions as ga
 import graph_client as gc
 import mail_mediation as mm
@@ -701,6 +703,40 @@ def test_a_folder_search_asks_graph_to_search_that_folder():
         ga.graph.search_messages("Gala")
     assert seen == [("/me/mailFolders/FOLDERID/messages", '"Gala"'),
                     ("/me/messages", '"Gala"')]
+
+
+@pytest.mark.parametrize("query, sent", [
+    ('"budget review"', r'"\"budget review\""'),
+    ('from:"Ada Example" OR gala', r'"from:\"Ada Example\" OR gala"'),
+    (r'from:\"Ada Example\"', r'"from:\"Ada Example\""'),
+    ('one " mark', r'"one \" mark"'),
+    ("back\\slash", r'"back\\slash"'),
+])
+def test_a_search_with_quotation_marks_goes_escaped(query, sent):
+    """Graph takes $search as one quoted string: a bare quotation mark
+    inside it ends the string early and Graph refuses the search."""
+    seen = []
+    with patch.object(ga.graph, "graph_get",
+                      lambda path, params=None: seen.append(params["$search"]) or {"value": []}):
+        ga.graph.search_messages(query)
+    assert seen == [sent]
+
+
+def test_a_contact_lookup_with_quotation_marks_goes_escaped():
+    seen = []
+
+    class Answer:
+        ok = True
+
+        @staticmethod
+        def json():
+            return {"value": []}
+
+    with patch.object(ga.graph, "_headers", lambda: {}), \
+            patch.object(ga.graph, "_http",
+                         lambda *a, **k: seen.append(k["params"]["$search"]) or Answer()):
+        ga.cmd_resolve_contact(SimpleNamespace(name='Ada "Ace" Example', top=5))
+    assert seen == [r'"Ada \"Ace\" Example"']
 
 
 # ── a throttled verb ends in one plain line ──────────────────────────
