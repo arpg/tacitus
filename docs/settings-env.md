@@ -42,7 +42,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_CLAUDE_PROJECT_DIR` | `preprocessor/session_index.py` |  |
 | `EA_CLAUDE_SESSIONS_DIR` | `preprocessor/session_registry.py` |  |
 | `EA_CLOSURE_CORPUS_REAL` | `preprocessor/closure_harness.py` |  |
-| `EA_CODEX_BIN` | `preprocessor/codex_cli.py`, `preprocessor/hosted_text.py` | `'codex'` |
+| `EA_CODEX_BIN` | `deploy/enable-codex.sh`, `preprocessor/codex_cli.py`, `preprocessor/hosted_text.py` | `'codex'` |
 | `EA_CODEX_CLI` | `scripts/ea-doctor.py` |  |
 | `EA_CODEX_MODEL` | `deploy/enable-codex.sh` |  |
 | `EA_CODEX_SRC` | `deploy/enable-codex.sh` |  |

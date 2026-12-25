@@ -10,7 +10,8 @@ reads anywhere and writes nowhere; `workspace-write` writes only under
 the working root (`-C`), the `--add-dir` directories and the temp dirs
 (/tmp and $TMPDIR, or the `tmp_dir` a run names in their place). A lane
 that must write the EA state passes that directory, never the code tree.
-Network is off inside the sandbox; the hosted `web_search` tool (`search=True`)
+Network is off inside the sandbox (codex_confined.py shows that it holds
+on this computer); the hosted `web_search` tool (`search=True`)
 runs on the provider's side and needs none.
 
     codex_cli.py probe            exit 0 when codex answers a trivial prompt
@@ -45,6 +46,18 @@ def binary() -> str | None:
     return shutil.which(CODEX_BIN)
 
 
+def resident_program() -> str:
+    """The codex a run behind a prefix (as the resident) starts: `codex` on
+    the PATH the prefix sets. On a Mac that PATH also holds Homebrew's
+    folders, where the owner's Codex can be, so there it is the resident's
+    own copy by its path: the one deploy/enable-codex.sh checked. An
+    EA_CODEX_BIN that is a path is used as it is."""
+    if sys.platform != "darwin" or "/" in CODEX_BIN:
+        return CODEX_BIN
+    import owner_trust
+    return str(owner_trust.resident_home() / ".local" / "bin" / CODEX_BIN)
+
+
 def version() -> str:
     b = binary()
     if not b:
@@ -76,6 +89,13 @@ def temp_flags(tmp_dir) -> list[str]:
     for var in TEMP_VARS:
         flags += ["-c", f"shell_environment_policy.set.{var}={d}"]
     return flags
+
+
+def shell_flags() -> list[str]:
+    """On a Mac, no login shell for the commands: one runs macOS's
+    path_helper (/etc/zprofile), which puts /usr/bin and its Python 3.9
+    before the PATH the run was given."""
+    return ["-c", "allow_login_shell=false"] if sys.platform == "darwin" else []
 
 
 def build(*, cwd, model: str = "", sandbox: str = "read-only", add_dirs=(),
@@ -118,6 +138,7 @@ def build(*, cwd, model: str = "", sandbox: str = "read-only", add_dirs=(),
         cmd += ["--disable", str(feature)]
     if tmp_dir is not None:
         cmd += temp_flags(tmp_dir)
+    cmd += shell_flags()
     if search:
         cmd += ["-c", 'web_search="live"']
     if ephemeral:
@@ -311,8 +332,8 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
     events as codex wrote them, for the work record (item_work).
 
     `prefix` goes before the command (`sudo -u ea-bot env ...` runs codex
-    as the resident; the binary is then the resident's, found on the PATH
-    the prefix sets, so the owner's `binary()` check is skipped);
+    as the resident; the binary is then the resident's
+    (resident_program), so the owner's `binary()` check is skipped);
     `last_message_dir` is where the `-o` file goes, a directory that user
     can write (the owner's temp dir is not). `on_event`, when given, gets
     each JSONL event as it arrives (the turn's progress line reads the
@@ -342,7 +363,7 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
                     last_message_file=last, ephemeral=ephemeral, resume=resume,
                     tmp_dir=tmp_dir, disable=disable, codex_bin=codex_bin, search=search)
         if prefix:
-            cmd = prefix + [CODEX_BIN] + cmd[1:]
+            cmd = prefix + [resident_program()] + cmd[1:]
         start = time.time()
         try:
             # cwd is the thread's root: a resumed thread takes it from the
