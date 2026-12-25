@@ -73,7 +73,14 @@ QUEUE_DIR = "native-queue"
 HELPER_BIN = Path.home() / "Applications" / "Tacitus.app" / "Contents" / "MacOS" / "Tacitus"
 RESIDENT_USER = "ea-bot"
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+# How long a sender waits for its answer. The helper reads the number from the
+# request ("wait") and does not work past it. A Mail read has longer: Mail
+# scans a large mailbox, and the reads run one after the other. It stays
+# under the mediator's limit for one command (mail_mediator.EXEC_TIMEOUT_S).
+# The helper's half is in app/Mail.swift; tests/test_native_helper_app.py
+# holds the two together.
 DEFAULT_TIMEOUT_S = 60.0
+MAIL_TIMEOUT_S = 110.0
 
 # mail.backend, calendar.backend and availability.provider (availability.py:
 # whose free/busy the solver reads, a choice apart from the two backends).
@@ -188,6 +195,13 @@ def encode_request(req: dict) -> bytes:
     return json.dumps(req, sort_keys=True, ensure_ascii=False).encode("utf-8")
 
 
+def wait_for(req: dict, timeout: float | None = None) -> float:
+    """The seconds the sender of `req` waits: `timeout`, else by its verb."""
+    if timeout is not None:
+        return timeout
+    return MAIL_TIMEOUT_S if req.get("verb") in MAIL_HELPER_VERBS else DEFAULT_TIMEOUT_S
+
+
 def parse_response(req: dict, raw) -> dict:
     """The result of `req` from the helper's answer `raw` (bytes, text or a
     dict), or NativeError: a protocol fault when the answer is not one
@@ -227,20 +241,21 @@ class SubprocessTransport:
     """One helper process per call: `Tacitus call`, the request on
     stdin and the answer on stdout. For an owner shell on the Mac; the
     services use QueueTransport, since the helper must run in the owner's
-    login session to reach EventKit and Mail."""
+    login session to reach EventKit and Mail. No `timeout`: by the verb."""
 
-    def __init__(self, helper_path=HELPER_BIN, timeout: float = DEFAULT_TIMEOUT_S,
+    def __init__(self, helper_path=HELPER_BIN, timeout: float | None = None,
                  runner=subprocess.run):
         self.helper_path = str(helper_path)
         self.timeout = timeout
         self._run = runner
 
     def __call__(self, req: dict) -> bytes:
+        wait = wait_for(req, self.timeout)
         try:
-            p = self._run([self.helper_path, "call"], input=encode_request(req),
-                          capture_output=True, timeout=self.timeout)
+            p = self._run([self.helper_path, "call"], input=encode_request({**req, "wait": wait}),
+                          capture_output=True, timeout=wait)
         except subprocess.TimeoutExpired:
-            raise NativeError("timeout", f"the helper did not answer in {self.timeout:.0f} s") from None
+            raise NativeError("timeout", f"the helper did not answer in {wait:.0f} s") from None
         except OSError as e:
             raise NativeError("internal", f"the helper did not start ({e.strerror})") from None
         if not p.stdout:
@@ -268,9 +283,9 @@ class QueueTransport:
     """Request files in an owner-private directory, served by the helper's
     launch agent: `req-<id>.json` in, `resp-<id>.json` out. Both sides write
     a file under a temporary name and rename it, so a reader never sees half
-    a file."""
+    a file. No `timeout`: by the verb."""
 
-    def __init__(self, queue_dir, timeout: float = DEFAULT_TIMEOUT_S, poll_s: float = 0.1):
+    def __init__(self, queue_dir, timeout: float | None = None, poll_s: float = 0.1):
         self.queue_dir = Path(queue_dir)
         self.timeout = timeout
         self.poll_s = poll_s
@@ -280,17 +295,24 @@ class QueueTransport:
         _check_queue_dir(self.queue_dir)
         req_path = self.queue_dir / f"req-{req['id']}.json"
         resp_path = self.queue_dir / f"resp-{req['id']}.json"
-        write_owner_file(req_path, encode_request(req), mode=0o600)
-        deadline = time.monotonic() + self.timeout
-        while time.monotonic() < deadline:
-            if resp_path.exists():
-                data = read_owner_file(resp_path)
-                resp_path.unlink(missing_ok=True)
-                return data
-            time.sleep(self.poll_s)
-        # A request nobody took is withdrawn, so a late helper does not act on it.
-        req_path.unlink(missing_ok=True)
-        raise NativeError("timeout", f"the helper agent did not answer in {self.timeout:.0f} s "
+        wait = wait_for(req, self.timeout)
+        write_owner_file(req_path, encode_request({**req, "wait": wait}), mode=0o600)
+        deadline = time.monotonic() + wait
+        try:
+            while True:
+                late = time.monotonic() >= deadline
+                if resp_path.exists():
+                    data = read_owner_file(resp_path)
+                    resp_path.unlink(missing_ok=True)
+                    return data
+                if late:
+                    break
+                time.sleep(self.poll_s)
+        finally:
+            # A request nobody took is withdrawn, also when this process is
+            # interrupted, so a late helper does not act on it.
+            req_path.unlink(missing_ok=True)
+        raise NativeError("timeout", f"the helper agent did not answer in {wait:.0f} s "
                           "(is it loaded? launchctl print gui/$(id -u)/org.ea-system.tacitus-native)")
 
 
@@ -1809,7 +1831,7 @@ def doctor_rows(*, config_path=None, scope: NativeScope | None = None, scope_fil
 
 # ── the clients an owner process uses ───────────────────────────────
 
-def helper_for_services(timeout: float = DEFAULT_TIMEOUT_S) -> NativeHelper:
+def helper_for_services(timeout: float | None = None) -> NativeHelper:
     """The helper agent behind the owner-private queue."""
     return NativeHelper(QueueTransport(scope_path().parent / QUEUE_DIR, timeout=timeout))
 
@@ -1829,7 +1851,7 @@ def calendar_client() -> NativeCalendarClient:
 
 # ── owner CLI ────────────────────────────────────────────────────────
 
-def _cli_helper(timeout: float = 60.0) -> NativeHelper:
+def _cli_helper(timeout: float | None = None) -> NativeHelper:
     return helper_for_services(timeout)
 
 
