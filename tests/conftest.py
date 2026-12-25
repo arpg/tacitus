@@ -571,7 +571,5 @@ _OURS = _names_ours()
 _RUNS_OWN = ("__main__", "tests", "_tmp_retention", "_tool_guard", "_wall_clock", "run_wall", "sitecustomize")
 _SHARED: dict = {}
 _SHARED = {n: m for n, m in _our_modules().items() if n in _RUNS_OWN}
-_swap_our_modules({})
-_load_guarded()
-_GUARDED = _our_modules()  # what _load_guarded brought
+_GUARDED = _our_modules()  # what _load_guarded brought (and a script's siblings, until the first file is collected)
 _ENVIRON = dict(os.environ)
