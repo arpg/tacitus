@@ -9,11 +9,11 @@ program for the folder of the filled one and puts it first; everything
 that builds a PATH for the assistant later reads it back from the service's
 LaunchDaemon, which only root writes.
 
-A folder qualifies only when ea-bot can enter it but change nothing in it
-or above it (the services run as the owner on the same PATH), when it lies
-outside the owner's home, and when its python3, started as ea-bot, is one
-the packages install on and holds them. With no such folder the answer is
-empty and the PATH stays as it is.
+A folder qualifies only when ea-bot can enter it but change nothing in it,
+above it or on the way its links take (the services run as the owner on the
+same PATH), when it lies outside the owner's home, and when its python3,
+started as ea-bot, is one the packages install on and holds them. With no
+such folder the answer is empty and the PATH stays as it is.
 
     resident_python.py      prints the folder, or nothing
 
@@ -75,18 +75,33 @@ def _can_change(st: os.stat_result, uid: int, gids: set[int], above: bool) -> bo
 
 
 def closed_to(folder: str, uid: int, gids: set[int]) -> bool:
-    """Whether the account can change neither the folder's python3 nor any
-    folder on the way to it, by the name given and by the links' ends."""
+    """Whether the account can change neither the folder's python3 nor
+    anything on the way to it. The way is walked as the system walks it,
+    one name at a time: every link, and every folder a link is in."""
     python = os.path.join(folder, "python3")
     real = os.path.realpath(python)
+    ends = {os.path.realpath(folder), os.path.dirname(real)}
+    here, left = "/", python.split("/")[::-1]
     try:
-        if _can_change(os.stat(real), uid, gids, False):
+        if _can_change(os.stat(real), uid, gids, False):   # a loop of links ends here
             return False
-        for leaf in {folder, os.path.realpath(folder), os.path.dirname(real)}:
-            if _can_change(os.stat(leaf), uid, gids, False):
+        while left:
+            name = left.pop()
+            if name in ("", "."):
+                continue
+            if name == "..":
+                here = os.path.dirname(here)
+                continue
+            entry = os.path.join(here, name)
+            st = os.lstat(entry)
+            if st.st_uid == uid or _can_change(os.stat(here), uid, gids, here not in ends):
                 return False
-            if any(_can_change(os.stat(p), uid, gids, True) for p in Path(leaf).parents):
-                return False
+            if stat.S_ISLNK(st.st_mode):
+                to = os.readlink(entry)
+                here = "/" if to.startswith("/") else here
+                left += to.split("/")[::-1]
+            else:
+                here = entry
     except OSError:
         return False
     return True

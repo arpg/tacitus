@@ -130,6 +130,35 @@ def test_a_folder_the_assistant_could_change_is_not_named(mac, where):
     assert rp.bin_dir() == ""
 
 
+@pytest.mark.parametrize("where", ["named", "hop", "end"])
+def test_every_folder_on_the_way_to_the_program_is_checked(mac, where):
+    """The folder named, one a link passes through, and the one it ends in."""
+    _python(mac.tmp / "end" / "python3")
+    for name, to in (("hop", "end"), ("named", "hop")):
+        (mac.tmp / name).mkdir()
+        (mac.tmp / name / "python3").symlink_to(f"../{to}/python3")
+    named = str(mac.tmp / "named")
+    assert rp.closed_to(named, BOT_UID, {BOT_UID})
+    # the sticky bit still lets it add files beside the program and the links' ends
+    (mac.tmp / where).chmod(0o777 if where == "hop" else 0o1777)
+    assert not rp.closed_to(named, BOT_UID, {BOT_UID})
+
+
+def test_a_link_the_assistant_owns_is_not_followed(mac, monkeypatch):
+    """The sticky bit of a folder above does not guard the owner's own entry."""
+    _python(mac.tmp / "real" / "python3")
+    link = mac.tmp / "link"
+    link.symlink_to("real")
+    assert rp.closed_to(str(link), BOT_UID, {BOT_UID})
+    lstat = os.lstat
+
+    def owned(p, **kw):
+        st = lstat(p, **kw)
+        return SimpleNamespace(st_mode=st.st_mode, st_uid=BOT_UID) if str(p) == str(link) else st
+    monkeypatch.setattr(rp.os, "lstat", owned)
+    assert not rp.closed_to(str(link), BOT_UID, {BOT_UID})
+
+
 def test_what_the_assistant_may_change():
     def st(mode, uid=0, gid=0):
         return SimpleNamespace(st_mode=mode, st_uid=uid, st_gid=gid)
@@ -140,6 +169,27 @@ def test_what_the_assistant_may_change():
     # a shared folder with the sticky bit is no danger above, and is one as the folder itself
     assert not rp._can_change(st(0o1777), 7, {8}, True)
     assert rp._can_change(st(0o1777), 7, {8}, False)
+
+
+def test_an_environment_whose_base_python_lacks_the_packages_is_named_itself(mac):
+    """Its python3 is a link to the base Python; only by its own name does it
+    hold the packages."""
+    base = _python(mac.tmp / "base" / "python3")
+    env = mac.tmp / "env" / "bin"
+    base.write_text(f'#!/bin/sh\n[ "$0" = "{env}/python3" ]\n')
+    env.mkdir(parents=True)
+    (env / "python3").symlink_to(base)
+    _shim(mac.home, env / "python3")
+    assert rp.bin_dir() == str(env)
+
+
+@pytest.mark.parametrize("version, ok", [((3, 9), False), ((3, 10), True), ((3, 14), True), ((3, 15), False)])
+def test_the_question_takes_only_the_versions_setup_takes(monkeypatch, version, ok):
+    monkeypatch.setitem(sys.modules, "requests", SimpleNamespace())
+    monkeypatch.setattr(sys, "version_info", (*version, 1))
+    with pytest.raises(SystemExit) as e:
+        exec(rp._PROBE, {})
+    assert e.value.code == (0 if ok else 1)
 
 
 def test_a_folder_name_that_would_break_the_file_is_not_named(mac):
@@ -259,9 +309,11 @@ def test_a_python_in_the_owners_home_leaves_the_services_path_as_it_is(tmp_path,
 
 # ── who reads it back ────────────────────────────────────────────────
 
-def test_a_codex_turn_and_the_mediators_child_take_the_same_python(tmp_path, monkeypatch):
+def test_a_codex_turn_and_the_mediators_children_take_the_same_python(tmp_path, monkeypatch):
     import codex_harness
+    import mail_images
     import mail_mediator
+    import owner_trust
     before = mail_mediator._resident_path("/home/x")
     assert before.endswith("/.local/bin:/usr/local/bin:/usr/bin:/bin") or sys.platform == "darwin"
     monkeypatch.setattr(rp.sys, "platform", "darwin")
@@ -271,6 +323,11 @@ def test_a_codex_turn_and_the_mediators_child_take_the_same_python(tmp_path, mon
     assert codex_harness.resident_path()[2:] == system
     assert mail_mediator._resident_path("/Users/x").split(":")[1:] == [
         "/Users/x/ea-system/.venv/bin", "/Users/x/.local/bin", *system]
+    # the image reader a mail verb starts
+    monkeypatch.setattr(owner_trust, "resident_user", lambda: "ea-bot")
+    monkeypatch.setattr(rp.pwd, "getpwnam", lambda n: SimpleNamespace(pw_dir="/Users/x"))
+    [path] = [a for a in mail_images.resident_cmd(["shrink"]) if a.startswith("PATH=")]
+    assert path == "PATH=" + mail_mediator._resident_path("/Users/x")
 
 
 def test_the_standard_folders_are_those_the_script_writes():

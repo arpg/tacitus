@@ -156,10 +156,10 @@ checkout's `.venv/bin`, the folder of the Python setup filled, then
 - For Homebrew it names `opt/python@3.12/libexec/bin`, not the versioned
   folder in the `Cellar`: a `brew upgrade` removes that one.
 - It takes a folder only when ea-bot can start its `python3` with the
-  packages, and when ea-bot can change nothing in it or above it: the
-  services run as you on the same PATH. It never takes a folder in your
-  home. With none, the PATH names the system folders only, and the step
-  says so.
+  packages, and when ea-bot can change nothing in it, above it or on
+  the way its links take: the services run as you on the same PATH. It
+  never takes a folder in your home. With none, the PATH names the system
+  folders only, and the step says so.
 
 A Codex turn and the mediator's ea-bot children read the folder back from
 the service file. An hourly update does not write service files. On a Mac
