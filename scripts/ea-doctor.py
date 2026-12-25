@@ -233,7 +233,19 @@ def _login_state(stdout: str) -> bool | None:
 
 
 ENABLE_CODEX = f"bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))}"
+ADD_CLAUDE = f"bash {shlex.quote(str(REPO / 'scripts/install/ea-bot-token.sh'))}"
 NO_MODEL = "ea-bot: a model to answer with"
+
+
+def _model_picked() -> str:
+    """"claude" or "codex", when the person gave setup that one answer
+    (deploy/models.sh); '' for both, or for none that can be read."""
+    try:
+        path = Path(os.environ.get("EA_MODELS_FILE") or Path.home() / ".local/share/ea-system/models")
+        said = path.read_text(encoding="utf-8").split()
+    except (OSError, ValueError):
+        return ""
+    return said[0] if len(said) == 1 and said[0] in ("claude", "codex") else ""
 
 
 def _models_watched() -> list[str] | None:
@@ -262,15 +274,15 @@ def _without(model: str, name: str) -> str:
 def check_model_logins(home: Path, ea_dir: Path):
     """The program and the sign-in of each hosted model that is set up here,
     and of no other. With none set up nothing can answer, which is one FAIL
-    with the ways to add one."""
+    with the ways to add one, or with the one way the person picked."""
     up = _models_watched()
     if up is None:
         return
     if not up:
         fail(NO_MODEL, "no model is set up on this computer, so nothing can answer you",
-             f"add the one you have an account for. Claude: sudo -u ea-bot env HOME={home} bash -c "
-             "'curl -fsSL https://claude.ai/install.sh | bash', then its login "
-             f"(docs/SETUP.md 'The service account'). Codex: {ENABLE_CODEX}")
+             {"claude": f"add Claude: {ADD_CLAUDE}", "codex": f"add Codex: {ENABLE_CODEX}"}.get(
+                 _model_picked(),
+                 f"add the one you have an account for. Claude: {ADD_CLAUDE}. Codex: {ENABLE_CODEX}"))
         return
     if "claude" in up:
         check_ea_bot_claude(home, others=[m for m in up if m != "claude"])
@@ -610,9 +622,13 @@ def check_codex_confined():
     back = shlex.join([sys.executable, str(REPO / "preprocessor/model_routing.py"), "set-hosted"])
     back = (f"{back} claude (a task set to Codex on its own needs also: {back} --clear-task <task>, "
             "or Claude on the Settings page)")
+    try:
+        import model_routing
+        claude = "claude" in model_routing.set_up()
+    except Exception:  # the reason has its own row
+        claude = True
     if there.returncode != 0:
         try:
-            import model_routing
             on_codex = [t for t in model_routing.TASKS if t not in model_routing.TURN_TASKS
                         and model_routing.harness_of(model_routing.asked_model(t)) in model_routing.MAC_OWN_COPY]
             instead = model_routing.first_set_up("chat")
@@ -624,8 +640,8 @@ def check_codex_confined():
                     if model_routing.harness_of(instead) not in {"", *model_routing.MAC_OWN_COPY}
                     else "That work fails: no other model is set up here")
             warn(name, f"ea-bot has no Codex, and Codex is the choice for: {', '.join(on_codex)}. {does}",
-                 f"put Codex on ea-bot's account: bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))}. "
-                 f"Or give the work to Claude: {back}")
+                 f"put Codex on ea-bot's account: {ENABLE_CODEX}"
+                 + (f". Or give the work to Claude: {back}" if claude else ""))
         return
     script = home / "ea-system/preprocessor/codex_confined.py"
     r = _as_ea_bot("env", f"HOME={home}", f"PATH={bin_path}", "python3", str(script), "check")
@@ -642,9 +658,12 @@ def check_codex_confined():
         _check_codex_sorts_mail()
     else:
         fail(name, detail,
-             f"put Claude back: {back}. Then update macOS and Codex and run: "
-             f"bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))} (it puts in a Codex that passes, and "
-             "takes one whose commands get out of the sandbox off ea-bot's account)")
+             (f"put Claude back: {back}. Then update macOS and Codex and run: " if claude
+              else "update macOS and Codex, then run: ")
+             + f"{ENABLE_CODEX} (it puts in a Codex that passes, and "
+             "takes one whose commands get out of the sandbox off ea-bot's account)"
+             + ("" if claude else ". Nothing else is set up here to do the work until then. "
+                f"To add Claude: {ADD_CLAUDE}"))
 
 
 def login_before_root_step(ea_dir: Path) -> bool:

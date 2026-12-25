@@ -62,6 +62,15 @@ def test_a_sandbox_that_does_not_hold_fails_and_puts_claude_back(monkeypatch):
     _names_the_whole_way_back(row["fix"])
 
 
+def test_with_codex_alone_no_fix_hands_the_work_to_claude(monkeypatch):
+    row, _ran = _row(monkeypatch, answer=('{"ok": false, "detail": "it could write"}\n', 1), up=("codex",))
+    assert row["status"] == "FAIL" and "set-hosted claude" not in row["fix"]
+    assert row["fix"].startswith("update macOS and Codex, then run: bash ")
+    assert row["fix"].endswith(f"To add Claude: bash {ROOT}/scripts/install/ea-bot-token.sh")
+    row, _ran = _row(monkeypatch, has=1, codex_for=("chat",), up=("codex",))
+    assert row["fix"].endswith("deploy/enable-codex.sh") and "Claude" not in row["fix"]
+
+
 def _names_the_whole_way_back(fix):
     """Full paths: Apple's own python3 is too old for the command."""
     assert f"{sys.executable} {ROOT}/preprocessor/model_routing.py set-hosted claude" in fix
