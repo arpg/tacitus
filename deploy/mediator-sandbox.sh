@@ -32,8 +32,9 @@
 #   * the owner-private directory (logs, plugin state, the remote writer's
 #     store), but not what an owner process outside the sandbox loads from
 #     there as code, environment, settings or gate state (PRIVATE_READONLY):
-#     the services' env files, the chat settings, the plugin lock and its
-#     policy, the confirmation and button stores, the web chat's store and
+#     the services' env files, the chat, mail account and update settings,
+#     the plugin lock and its policy, the confirmation, button and card
+#     stores, the record of the owner's words, the web chat's store and
 #     keys. See "Two guards" below;
 #   * the mediator's staging root;
 #   * sudo's own state directories, written by the setuid sudo only.
@@ -151,8 +152,15 @@
 # owner plugin's verbs and auth sources run in the mediator with the plugin's
 # state directory, inside that folder, as their only writable place). The
 # plugins' code stays guarded by the lock, which is read-only here and which
-# every owner process checks each plugin's files against before it runs one. The macOS profile (deploy/macos/mediator-sandbox.sh) names
-# the same, with a prefix for the plugin* and webchat* names.
+# every owner process checks each plugin's files against before it runs one.
+# A new file an owner process reads as a setting, a record of the owner's
+# word, a card's payload or work it carries on with goes in this list and in
+# the macOS profile's (deploy/macos/mediator-sandbox.sh), which names the
+# same, with a prefix for the webchat* names;
+# tests/test_mediator_sandbox_macos.py compares the two.
+# A list that grew reaches an install with the owner's next root step
+# (deploy/harden-permissions.sh); until then the boundary audit and the
+# doctor say the profile in place is from an older list.
 PRIVATE_READONLY="bot.env secrets.env chat.json routing.json calendars.json profile.json policy.json
 autonomy-tiers.json owner-rules.json privacy-rules.json remote-llm.json apply-host-confirmed.json
 button-payloads.json draft-confirmations.json pending-confirmations.json tool-gateway.token
@@ -160,7 +168,18 @@ gate-passkey-origins.json plugins.lock.json plugins-policy.json plugins-staging 
 plugin-integrity-alerts.json webchat.sqlite webchat.sqlite-wal webchat.sqlite-shm
 webchat-owner-ids.json webchat-pair.token webchat-vapid.json webchat-relay.json webchat-files
 webchat-serve.sock release-signing update
-identity.json closure-policy.json owner-decisions.jsonl"
+identity.json closure-policy.json owner-decisions.jsonl
+update.json accounts.json native-accounts.json brand.json claude.json claude-cli-cache.json
+evals.json install-check-targets.json ledger-sync.json mcp.json outbound-hosts.json owner-rooms.json
+pack-choice.json push.json role-vocabulary.json signature.txt sites.json slack_webhooks.json
+state-tidy.json transcripts.json antigravity-net.json crontab-template.txt
+gate-passkey-pending.json owner-staged.jsonl owner-typed-words.jsonl scheduled-send-rows.json
+bot-inflight.json chat-cards.json letter-cards.json case-cards.json close-proposal-batches.json
+reply-queue-cards.json guestless-events.json event-claims google-signin outlook-signin
+deploy-pending.json persistence-digest.json outbound-review-seen.json
+failed-turns.json commute case-links.json transcript-watch.json transcript-posts.json
+project-renames.json reply-turns.json item-threads.json home-notes.json
+resident-pending.json resident-router.json"
 # webchat-serve.sock is the socket root's tailscale serve hands the owner's
 # web chat requests to: whoever holds the name gets them. The profile's
 # rule refuses a bind, a removal and a rename at it. Its mount goes each

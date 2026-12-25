@@ -6,6 +6,8 @@
 #
 #     mediator_sandbox_profile <owner home> <ea-bot home> [<temp dir> <cache dir>]
 #                                     # the mediator's profile (ea-mail-mediator.sb)
+#     mediator_sandbox_current <profile file> <owner home> <ea-bot home>
+#                                     # 0 when that file names what this code names
 #     pdf_read_wrapper <python> <live tree> <pdf profile>
 #                                     # the PDF reader's door out of it (ea-pdf-read)
 #
@@ -19,8 +21,9 @@
 #   * the owner-private directory and the mediator's staging root, but not
 #     what an owner process outside the sandbox loads from there as code,
 #     environment, settings or gate state (PRIVATE_READONLY): the services'
-#     env files, the chat settings, the plugin lock and its policy,
-#     the card and confirmation stores, the web chat's store and keys;
+#     env files, the chat, mail account and update settings, the plugin
+#     lock and its policy, the card and confirmation stores, the record of
+#     the owner's words, the web chat's store and keys;
 #   * the owner's own temporary and cache folders (`getconf
 #     DARWIN_USER_TEMP_DIR` and `DARWIN_USER_CACHE_DIR`);
 #   * /dev (the terminal, /dev/null), which Linux leaves writable too.
@@ -64,7 +67,9 @@
 # begins; the Linux unit's list (deploy/mediator-sandbox.sh) is the same,
 # and so is its rule about what is left out: the plugin card tokens and the
 # owner plugins' folder, which the mediator writes (consume-token, a plugin
-# verb's state directory).
+# verb's state directory). A list that grew reaches a Mac with the owner's
+# next root step (deploy/macos/install-services.sh); until then the doctor
+# says the profile in place is from an older list.
 PRIVATE_READONLY="bot.env
 secrets.env
 chat.json
@@ -92,7 +97,57 @@ release-signing/
 update/
 identity.json
 closure-policy.json
-owner-decisions.jsonl"
+owner-decisions.jsonl
+update.json
+accounts.json
+native-accounts.json
+brand.json
+claude.json
+claude-cli-cache.json
+evals.json
+install-check-targets.json
+ledger-sync.json
+mcp.json
+outbound-hosts.json
+owner-rooms.json
+pack-choice.json
+push.json
+role-vocabulary.json
+signature.txt
+sites.json
+slack_webhooks.json
+state-tidy.json
+transcripts.json
+antigravity-net.json
+crontab-template.txt
+gate-passkey-pending.json
+owner-staged.jsonl
+owner-typed-words.jsonl
+scheduled-send-rows.json
+bot-inflight.json
+chat-cards.json
+letter-cards.json
+case-cards.json
+close-proposal-batches.json
+reply-queue-cards.json
+guestless-events.json
+event-claims/
+google-signin/
+outlook-signin/
+deploy-pending.json
+persistence-digest.json
+outbound-review-seen.json
+failed-turns.json
+commute/
+case-links.json
+transcript-watch.json
+transcript-posts.json
+project-renames.json
+reply-turns.json
+item-threads.json
+home-notes.json
+resident-pending.json
+resident-router.json"
 # Under the owner's home: credential stores, neither read nor written.
 HIDDEN=".ssh/
 .gnupg/
@@ -180,6 +235,20 @@ $(_sbpl_paths "$owner" "$HIDDEN"))
     (literal "/usr/bin/security"))
 (allow process-exec (literal "/usr/bin/sudo") (with no-sandbox))
 EOF
+}
+
+# An installed profile stays as the root step wrote it, whatever the code
+# lists since. This compares it with the profile the code writes now, from
+# the read-only names to the end: the part before holds the owner's
+# temporary and cache folders, which only the root step asks macOS for.
+mediator_sandbox_current() {
+    local have want mark="(deny file-write*
+"
+    have="$(cat "$1" 2>/dev/null)" && [ -n "$have" ] || return 1
+    want="$(mediator_sandbox_profile "$2" "$3")" || return 1
+    want="$mark${want#*"$mark"}"
+    case "$have" in *"$want") return 0 ;; esac
+    return 1
 }
 
 # The wrapper takes a page count (or --confined, the level probe) and
