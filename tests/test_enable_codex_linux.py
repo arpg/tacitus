@@ -48,6 +48,15 @@ def test_the_step_copies_the_package_signs_in_and_probes(tmp_path):
     assert 'model = "m-test"' in (bot / ".codex" / "config.toml").read_text()
 
 
+def test_an_owner_with_no_codex_settings_of_their_own_gets_through(tmp_path):
+    """A first `codex login` writes the sign-in and no config.toml."""
+    bot, _src, _log, env = _linux(tmp_path)
+    (tmp_path / "home" / ".codex" / "config.toml").unlink()
+    r = _run(env)
+    assert r.returncode == 0 and "4/4 probe" in r.stdout, r.stdout + r.stderr
+    assert 'model = "gpt-5.6-sol"' in (bot / ".codex" / "config.toml").read_text()
+
+
 def test_the_step_lets_the_computer_answer_for_codex_and_no_trouble_with_that_fails_it(tmp_path):
     """At the end: an old record that says no Codex is here is dropped
     (preprocessor/model_routing.py set-up --look)."""

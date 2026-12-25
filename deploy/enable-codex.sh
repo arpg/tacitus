@@ -487,7 +487,8 @@ as_bot "$VENDOR_NEW/bin/codex" --version
 setting() { grep -E "^$1[[:space:]]*=" | head -1 | sed -nE 's|^[^"]*"([A-Za-z0-9._:/-]+)".*|\1|p' || true; }
 HAS="$(as_bot cat "$SETTINGS/config.toml" 2>/dev/null || true)"
 MODEL="${EA_CODEX_MODEL:-$(printf '%s\n' "$HAS" | setting model)}"
-MODEL="${MODEL:-$(cat "$HOME/.codex/config.toml" 2>/dev/null | setting model)}"
+# A first `codex login` leaves no config.toml: that is no failure.
+MODEL="${MODEL:-$({ cat "$HOME/.codex/config.toml" 2>/dev/null || true; } | setting model)}"
 MODEL="${MODEL:-gpt-5.6-sol}"
 EFFORT="$(printf '%s\n' "$HAS" | setting model_reasoning_effort)"
 EFFORT="${EFFORT:-medium}"
