@@ -51,8 +51,12 @@ LABEL = "org.ea-system.tacitus-native"
 ARCHES = ("arm64", "x86_64")
 MAX_ZIP_BYTES = 50 * 1024 * 1024
 FETCH_TIMEOUT_S = 300
-# The new app starts within this time, or the old one comes back. A running
-# app looks at the disk between two requests, so it can finish one first.
+# The old app looks at the disk between two requests, so it can finish one
+# first, and a search in Mail takes up to 170 seconds. One that still runs
+# after this long keeps the exchange open for the next run.
+OLD_WAIT_S = 180
+# With the old app gone, the new one starts within this time, or the old one
+# comes back.
 START_WAIT_S = 90
 # The same process must still be there after this long.
 STABLE_S = 3
@@ -310,17 +314,20 @@ class Mac:
             raise AppError(f"{template} could not be read ({type(e).__name__})")
         return plistlib.dumps(filled(doc))
 
-    def place_agent(self) -> bool:
-        """Write the launch agent's file; True when it was another one."""
+    def place_agent(self, loaded: bool) -> None:
+        """Write the launch agent's file when it is another one. state.json
+        first says that a loaded one is to be loaded again: a run that ends
+        before that is finished by the next one."""
         data = self.agent_bytes()
         try:
             if self.agent.read_bytes() == data:
-                return False
+                return
         except OSError:
             pass
+        if loaded:
+            self.keep(reload=True)
         self.agent.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         _write(self.agent, data, 0o644)
-        return True
 
     def unload(self) -> None:
         run(LAUNCHCTL, "bootout", f"{self.domain}/{LABEL}")
@@ -356,19 +363,24 @@ class Mac:
         doc["alive"] = r.returncode == 0 and r.stdout.strip() == str(self.program)
         return doc
 
-    def _starts(self, cdhash: dict) -> bool:
-        """Does an app with these code hashes run, and stay?"""
-        deadline = time.monotonic() + START_WAIT_S
+    def _starts(self, cdhash: dict) -> str:
+        """"yes": an app with these code hashes runs, and stays. "busy":
+        another one still runs. "no": neither."""
+        began = old_gone = time.monotonic()
         seen, since = None, 0.0
         while True:
-            now = self.running()
-            pid = now["pid"] if now and now["alive"] and now["code_hash"] in cdhash.values() else None
+            now, at = self.running(), time.monotonic()
+            pid = now["pid"] if now and now["alive"] else None
+            if pid and now["code_hash"] not in cdhash.values():
+                if at - began >= OLD_WAIT_S:
+                    return "busy"
+                pid, old_gone = None, at
             if pid is None or pid != seen:
-                seen, since = pid, time.monotonic()
-            elif time.monotonic() - since >= STABLE_S:
-                return True
-            if time.monotonic() >= deadline:
-                return False
+                seen, since = pid, at
+            elif at - since >= STABLE_S:
+                return "yes"
+            if at - old_gone >= START_WAIT_S:
+                return "no"
             time.sleep(0.5)
 
     def _last_line(self) -> str:
@@ -412,8 +424,9 @@ class Mac:
 
     def settle(self) -> str:
         """Finish a swap: "" when none is open, "waiting" while nobody can
-        start the new app, "running" when it runs, "back" when it did not
-        start and the old one, if there was one, is in its place again."""
+        start the new app, "busy" while the old one still runs, "running"
+        when the new one runs, "back" when it did not start and the old one,
+        if there was one, is in its place again."""
         doing = self.state().get("swap")
         if not doing:
             _delete(self.other)
@@ -427,7 +440,10 @@ class Mac:
         if not doing.get("failed"):
             if not self.logged_in() or not self.loaded():
                 return "waiting"
-            if self._starts(cdhash):
+            starts = self._starts(cdhash)
+            if starts == "busy":
+                return "busy"
+            if starts == "yes":
                 self.keep(swap=None, refused=None, error=None)
                 _delete(self.other)
                 return "running"
@@ -456,10 +472,12 @@ class Mac:
             for folder in (self.helper, self.queue) if asked else (self.helper,):
                 folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             came = self.settle()
-            if came == "waiting" and not asked:
-                return "The new Tacitus app is in place. It starts at the next login."
+            if not asked and (came == "busy" or came == "waiting" and not self.state().get("reload")):
+                return self._line(came)
+            if came == "busy":      # a person does not wait for it a second time
+                self.keep(reload=True)
             new = False
-            if came != "waiting" and not is_recorded(self.app, record["cdhash"]):
+            if came not in ("waiting", "busy") and not is_recorded(self.app, record["cdhash"]):
                 state = self.state()
                 if not asked and state.get("refused") == record["cdhash"]:
                     return self._line(came)
@@ -477,18 +495,21 @@ class Mac:
                     raise
                 self.keep(fetch=None)
                 new, came = True, "waiting"
-            agent_changed = self.place_agent()
-            if not self.logged_in():
+            logged_in = self.logged_in()
+            loaded = logged_in and self.loaded()
+            self.place_agent(loaded)
+            if not logged_in:
                 return "The Tacitus app is in place. It starts at the next login on this Mac's screen."
-            loaded = self.loaded()
-            if loaded and agent_changed:
+            again = self.state().get("reload")
+            if again and loaded:
                 self.unload()
-            if asked and not loaded or loaded and agent_changed:
+            if again or asked and not loaded:
                 self.load()
+                self.keep(reload=None)
             elif not loaded:
                 return self._line(came)
             if asked and not new and not self.state().get("swap"):
-                if not self._starts(record["cdhash"]):
+                if self._starts(record["cdhash"]) != "yes":
                     raise AppError(f"the Tacitus app does not run; {self.helper / 'helper.log'} says why")
                 self.keep(error=None, refused=None)
                 return "The Tacitus app is the one this release names, and it runs."
@@ -499,7 +520,9 @@ class Mac:
             raise AppError(self.state()["error"]["why"])
         return {"running": "The new Tacitus app runs. macOS asks for the permissions it has not given to "
                            "this one: open Mail, then run python3 preprocessor/native_accounts.py request-access",
-                "waiting": "The new Tacitus app is in place. It starts at the next login."}.get(came, "")
+                "waiting": "The new Tacitus app is in place. It starts at the next login.",
+                "busy": "The new Tacitus app is in place. It starts when the old one has finished its "
+                        "work."}.get(came, "")
 
     def status(self) -> dict:
         """What the doctor reads; it changes nothing."""

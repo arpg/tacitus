@@ -459,6 +459,23 @@ def test_it_stops_when_the_app_on_disk_is_another(built, queue, helper_folder, t
     assert "was replaced" in (tmp_path / "log").read_text()
 
 
+def test_it_leaves_the_rest_of_the_queue_to_the_new_app(built, queue, helper_folder, tmp_path):
+    here, new = tmp_path / "Tacitus.app", tmp_path / "new.app"
+    for d in (here, new):
+        assert _run("ditto", built / "Tacitus.app", d).returncode == 0
+    with Serving(here / "Contents" / "MacOS" / "Tacitus", queue, tmp_path / "log") as s:
+        s.proc.send_signal(signal.SIGSTOP)
+        for n in range(50):
+            request = queue / f"req-{n:032x}.json"
+            request.write_text(json.dumps({"id": f"{n:032x}", "verb": "status", "args": {}}))
+            request.chmod(0o600)
+        here.rename(tmp_path / "old.app")
+        new.rename(here)
+        s.proc.send_signal(signal.SIGCONT)
+        assert s.proc.wait(15) == 0
+    assert len(list(queue.glob("req-*.json"))) >= 49
+
+
 # Becomes the program named, stopped before its first instruction.
 _STOPPED = """
 import ctypes, sys
@@ -580,6 +597,14 @@ def test_an_update_starts_the_new_app_and_a_dead_one_gives_way(built, mac, tmp_p
 
     files["zip"], second = _release(mac, tmp_path / "r2", _another(built / "Tacitus.app", tmp_path / "a2"))
     assert second != first
+    # Stopped, the running app is one whose request takes long.
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(native_app, "OLD_WAIT_S", 3)
+            assert "when the old one has finished" in mac.bring_up(asked=False)
+    finally:
+        os.kill(pid, signal.SIGCONT)
     t0 = time.time()
     print(mac.bring_up(asked=False), f"({time.time() - t0:.1f} s)")
     assert _runs(mac, second)["pid"] != pid and native_app.code_hashes(mac.app) == second

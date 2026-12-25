@@ -1360,7 +1360,7 @@ def _plain(text: str, limit: int = 200) -> str:
 PIN_BACKOFF_H = (1, 2, 4, 8, 16, 24)
 # `native_app.py ensure` stops by itself long before this: a download and
 # the wait for the new app each have their own limit.
-NATIVE_APP_TIMEOUT_S = 900
+NATIVE_APP_TIMEOUT_S = 1800
 
 
 def install_key(commit: str, gap: dict) -> str:

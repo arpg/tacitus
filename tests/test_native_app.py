@@ -116,6 +116,9 @@ class FakeMac:
         self.published, self.broken = {}, set()     # what GitHub has; the apps that do not start
         self.net_down, self.fetches, self.commands = False, 0, []
         self.pid, self.live = 100, None              # (pid, code hash)
+        self.busy_until = self.born = 0             # the running app's request ends; it started
+        self.restless = set()                        # the apps that run two seconds
+        self.bootstrap_fails = 0
         self.crash_at = None
         monkeypatch.setattr(app, "run", self.run)
         monkeypatch.setattr(app, "swap", self.swap)
@@ -141,12 +144,13 @@ class FakeMac:
         """The running app stops when another is on disk; launchd starts what is there."""
         n = self.installed()
         want = None if n is None or not self.loaded or n in self.broken else hashes(n)["arm64"]
-        if self.live and self.live[1] == want:
+        if self.live and (self.live[1] == want and (n not in self.restless or self.clock.now < self.born + 2) or
+                          self.loaded and self.clock.now < self.busy_until):
             return
         self.live = None
         if want:
             self.pid += 1
-            self.live = (self.pid, want)
+            self.live, self.born = (self.pid, want), self.clock.now
             (self.mac.helper / "running.json").write_text(json.dumps(
                 {"code_hash": want, "pid": self.pid, "started": "2026-01-01T00:00:00Z", "version": "1"}))
         elif n in self.broken:
@@ -203,6 +207,10 @@ class FakeMac:
             return (0 if (self.logged_in and (self.loaded or target == "gui/7")) else 113), "", ""
         if verb == "bootout":
             self.loaded = False
+            self.crash("after the unload")
+        if verb == "bootstrap" and self.bootstrap_fails:
+            self.bootstrap_fails -= 1
+            return 5, "", "Bootstrap failed: 5: Input/output error"
         if verb == "bootstrap":
             assert self.logged_in and cmd[3] == str(self.mac.agent)
             self.loaded = True
@@ -344,6 +352,53 @@ def test_a_new_app_that_does_not_start_gives_way_to_the_old_one(on_one):
     assert on_one.installed() == 2 and on_one.mac.status()["error"] is None
 
 
+def test_a_new_app_that_stops_again_and_again_gives_way_too(on_one):
+    on_one.release(2)
+    on_one.restless.add(2)
+    with pytest.raises(app.AppError, match="the old app is back"):
+        on_one.ensure()
+    assert on_one.installed() == 1
+    on_one.settled()
+
+
+def test_an_old_app_at_work_finishes_its_request_first(on_one):
+    """The new one then has its whole time to start."""
+    on_one.release(2)
+    on_one.busy_until = on_one.clock.now + 170
+    assert "runs" in on_one.ensure()
+    assert on_one.live[1] == hashes(2)["arm64"]
+    on_one.settled()
+
+
+@pytest.mark.parametrize("starts", [True, False])
+def test_an_old_app_at_work_for_long_keeps_the_exchange_open(on_one, starts):
+    on_one.release(2)
+    pid = on_one.live[0]
+    on_one.busy_until = on_one.clock.now + 3600
+    for _ in range(2):
+        assert "when the old one has finished" in on_one.ensure()
+        assert on_one.live[0] == pid and on_one.installed() == 2 and on_one.mac.other.is_dir()
+        assert "refused" not in on_one.mac.state() and on_one.mac.status()["error"] is None
+    on_one.clock.now = on_one.busy_until
+    if starts:
+        assert "runs" in on_one.ensure()
+    else:
+        on_one.broken.add(2)
+        with pytest.raises(app.AppError, match="made-up reason; the old app is back"):
+            on_one.ensure()
+    assert on_one.installed() == (2 if starts else 1) and on_one.fetches == 2
+    on_one.settled()
+
+
+def test_a_person_ends_an_old_app_that_never_finishes(on_one):
+    on_one.release(2)
+    on_one.busy_until = float("inf")
+    on_one.ensure()
+    assert "runs" in on_one.install()
+    assert on_one.live[1] == hashes(2)["arm64"] and on_one.fetches == 2
+    on_one.settled()
+
+
 def test_the_next_record_is_tried_after_a_refused_one(on_one):
     on_one.release(2)
     on_one.broken.add(2)
@@ -438,10 +493,44 @@ def test_a_swap_back_that_ends_in_the_middle_is_finished_too(on_one, where, afte
     on_one.settled()
 
 
+def change_agent(fake):
+    template = fake.tree / TEMPLATE
+    template.write_text(template.read_text().replace("<integer>10</integer>", "<integer>20</integer>"))
+
+
+@pytest.mark.parametrize("new_app", [False, True])
+@pytest.mark.parametrize("ends", ["the load fails", "power loss"])
+def test_a_launch_agent_that_was_not_loaded_again_is_loaded_by_the_next_run(on_one, new_app, ends):
+    change_agent(on_one)
+    if new_app:
+        on_one.release(2)
+    if ends == "power loss":
+        on_one.crash_at = "after the unload"
+    else:
+        on_one.bootstrap_fails = 5
+    with pytest.raises((app.AppError, Crash)):
+        on_one.ensure()
+    assert not on_one.loaded
+    on_one.ensure()
+    assert on_one.loaded and on_one.live[1] == hashes(2 if new_app else 1)["arm64"]
+    on_one.settled()
+    # One the owner turns off after that stays off.
+    on_one.loaded = False
+    on_one.launchd()
+    assert on_one.ensure() == "" and not on_one.loaded
+
+
+def test_a_changed_launch_agent_stays_off_when_the_owner_turned_it_off(on_one):
+    on_one.loaded = False
+    on_one.launchd()
+    change_agent(on_one)
+    for _ in range(2):
+        assert on_one.ensure() == "" and not on_one.loaded
+
+
 def test_a_changed_launch_agent_is_loaded_again(on_one):
     pid = on_one.live[0]
-    template = on_one.tree / TEMPLATE
-    template.write_text(template.read_text().replace("<integer>10</integer>", "<integer>20</integer>"))
+    change_agent(on_one)
     assert on_one.ensure() == ""
     assert plistlib.loads(on_one.mac.agent.read_bytes())["ThrottleInterval"] == 20
     assert on_one.loaded and on_one.live[0] != pid and on_one.fetches == 1

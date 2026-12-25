@@ -880,9 +880,10 @@ person knows.
   without a password.
 - **An update that leaves it alone keeps the same app**, byte for byte, so
   its permissions stay. An update that changes it is a new code hash, and
-  macOS is expected to ask again (to verify). The running helper sees once
-  a second whether the app on disk is still the one it started from; when
-  it is another, it stops and the launch agent starts the new one. At
+  macOS is expected to ask again (to verify). The running helper looks
+  before each request, and five times a second when idle, whether the app
+  on disk is still the one it started from; when it is another, it stops
+  and the launch agent starts the new one. At
   start it compares the code hash the kernel runs with the one on disk, so
   a swap during the start stops it too.
 - **Who builds it and who brings it** are the next two sections.
@@ -991,13 +992,16 @@ of the two recorded code hashes, for both processors.
 with the old one in one step (`renamex_np`, `RENAME_SWAP`), so there is a
 whole app at the path at every moment. The running app sees that it is
 another one, finishes its request and stops; the launch agent starts the
-new one. The script waits up to 90 seconds for the new app to run and to
-stay. Then the old one is deleted.
+new one. The script waits up to 180 seconds for the old app to stop, then
+up to 90 seconds for the new one to run and to stay. Then the old one is
+deleted.
 
 | What goes wrong | What the Mac has after it |
 |---|---|
 | The download fails, or is not the recorded app | The old app, still running. The hourly run tries again after 1, 2, 4, 8, 16, then 24 hours; `install` tries at once |
 | The new app does not start, or does not stay | The old app is put back and runs. The hourly run does not try that app again; the next record or `install` does |
+| The old app is still at work after 180 seconds | It runs on. The new app is in place, with the old copy kept, and starts when the old one stops; the next run looks whether it did. `install` run then ends the old app |
+| The launch agent changed and macOS did not load it again | No running app until the next run, which loads it. An agent the owner turned off stays off |
 | Power loss, or the script is stopped | One whole app, the old or the new. The next run finishes the exchange |
 | Nobody is logged in at the screen | The new app is in place and starts at the next login; the next run looks whether it did |
 | The record names an older app (a rollback) | That older app, by the same way |
