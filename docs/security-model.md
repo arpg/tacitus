@@ -718,8 +718,8 @@ call that sorts mail runs your own Codex, as you, read-only and with every
 tool off (`hosted_text.codex`, `as_owner`). On a Mac it starts only the
 Codex that passed the step's last check, else Claude sorts the mail. The
 step removes the record of a pass (`~/.ea-private/codex-checked`) before a
-check. After a pass it writes there the command that starts the program it
-checked. The mail mediator cannot change that record. The doctor repeats
+check. After a pass it writes there the path and the SHA-256 of the program
+it checked, and both are compared before each call. The mail mediator cannot change that record. The doctor repeats
 the check and FAILs when it does not pass. The `agy` CLI states nothing. An Antigravity
 turn starts only on a network probe that passed
 (`antigravity_turn.net_probe`). The probe runs one command in the `agy`

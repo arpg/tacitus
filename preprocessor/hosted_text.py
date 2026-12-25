@@ -41,6 +41,7 @@ one function here and one CALLS entry. Claude is the base
 from __future__ import annotations
 
 import glob
+import hashlib
 import os
 import subprocess
 import sys
@@ -168,21 +169,34 @@ def owner_binary() -> str:
     return paths[-1] if paths else ""
 
 
-def _checked(exe: str) -> bool:
+def owner_checked(exe: str) -> bool:
     """On a Mac, whether `exe` is the owner's Codex that the setup step
-    checked last (preprocessor/codex_confined.py), and it passed. The step
-    removes CODEX_CHECKED before a check and names the owner's command there
-    after a pass. False when there is no record or it cannot be read, and
-    when the resident has no Codex. True on Linux."""
+    checked last (preprocessor/codex_confined.py), it passed, and it has not
+    changed since. The step removes CODEX_CHECKED before a check and writes
+    it after a pass: `<sha256>  <path>` for the owner's command, and for the
+    program that npm's launcher starts. False when there is no record or it
+    cannot be read, when a file is not the one it names, and when the
+    resident has no Codex. True on Linux."""
     if sys.platform != "darwin":
         return True
     import owner_trust
     try:
-        passed = (owner_trust.private_dir() / CODEX_CHECKED).read_text(encoding="utf-8").strip()
+        record = (owner_trust.private_dir() / CODEX_CHECKED).read_text(encoding="utf-8")
+        files = [line.split("  ", 1) for line in record.splitlines()]
+        if not files or any(len(f) != 2 or not os.path.isabs(f[1]) for f in files):
+            return False
+        if os.path.realpath(files[0][1]) != os.path.realpath(exe):
+            return False
+        for sha, path in files:
+            got = hashlib.sha256()
+            with open(path, "rb") as fh:
+                while chunk := fh.read(1 << 20):
+                    got.update(chunk)
+            if got.hexdigest() != sha:
+                return False
     except (OSError, ValueError):
         return False
-    return (os.path.isabs(passed) and os.path.realpath(passed) == os.path.realpath(exe)
-            and os.path.exists(owner_trust.resident_home() / ".local" / "bin" / "codex"))
+    return os.path.exists(owner_trust.resident_home() / ".local" / "bin" / "codex")
 
 
 def codex(prompt: str, *, timeout: float = CODEX_TIMEOUT_S, as_owner: bool = False,
@@ -200,7 +214,7 @@ def codex(prompt: str, *, timeout: float = CODEX_TIMEOUT_S, as_owner: bool = Fal
             return {"text": "", "cost_usd": None, "rc": 127, "stderr": "codex not found for the owner",
                     "usage": {}}
         # On a Mac only the program that passed the step's check starts.
-        if not _checked(exe):
+        if not owner_checked(exe):
             return {"text": "", "cost_usd": None, "rc": 127,
                     "stderr": f"no checked Codex on this Mac at {exe} (run: bash deploy/enable-codex.sh)",
                     "usage": {}}

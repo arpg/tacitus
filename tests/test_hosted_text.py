@@ -4,6 +4,7 @@ read-only, as the resident (as the owner for the tagger); a Codex call
 with no answer hands the call to Claude once. Each caller (the still-open
 check, the reconcile, the backstop, the thread states, the tagger) goes
 through it. Nothing here starts a model."""
+import hashlib
 import sys
 from pathlib import Path
 
@@ -63,38 +64,67 @@ def test_the_owner_call_runs_as_the_owner_with_its_own_binary_and_no_prefix(monk
     assert ht.codex("p", as_owner=True, runner=lambda *a, **k: pytest.fail("ran"))["rc"] == 127
 
 
+def _line(path) -> str:
+    return f"{hashlib.sha256(Path(path).read_bytes()).hexdigest()}  {path}\n"
+
+
 def test_on_a_mac_the_owner_call_starts_only_the_codex_that_passed_the_check(tmp_path, monkeypatch):
     private = tmp_path / "private"
     private.mkdir()
     monkeypatch.setenv("EA_BOT_HOME", str(tmp_path))
     monkeypatch.setenv("EA_PRIVATE_DIR", str(private))
-    monkeypatch.setattr(ht, "owner_binary", lambda: "/made/up/bin/codex")
+    own, native, other = tmp_path / "own" / "codex.js", tmp_path / "own" / "native", tmp_path / "other"
+    own.parent.mkdir()
+    for p in (own, native, other):
+        p.write_text(f"{p.name}\n")
+    link = tmp_path / "link"
+    link.symlink_to(own)
+    monkeypatch.setattr(ht, "owner_binary", lambda: str(link))
     ran = []
 
     def run(prompt, **kw):
         ran.append(kw["codex_bin"])
         return _answer("{}")
+
+    def starts() -> bool:
+        before = len(ran)
+        r = ht.codex("mail text", as_owner=True, runner=run)
+        if len(ran) == before:
+            assert r["rc"] == 127 and r["text"] == "" and "no checked Codex" in r["stderr"]
+        else:
+            assert r["rc"] == 0
+        return len(ran) > before
     monkeypatch.setattr(ht.sys, "platform", "darwin")
     copy = tmp_path / ".local" / "bin" / "codex"
     copy.parent.mkdir(parents=True)
     copy.touch()
-    r = ht.codex("mail text", as_owner=True, runner=run)
-    assert r["rc"] == 127 and r["text"] == "" and "no checked Codex" in r["stderr"] and ran == []
+    assert not starts(), "no record"
     record = private / ht.CODEX_CHECKED
-    for other in ("", "codex\n", "/made/up/other/codex\n"):
-        record.write_text(other)
-        assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 127 and ran == [], other
-    # The record names the owner's command; the program may be behind a link.
-    (tmp_path / "link").symlink_to("/made/up/bin/codex")
-    for same in ("/made/up/bin/codex\n", f"{tmp_path / 'link'}\n"):
+    good = _line(own) + _line(native)
+    for bad in ("", "\n", f"{own}\n", _line(own).replace(str(own), "codex.js"), _line(other),
+                _line(native) + _line(own), good + "\n", _line(own) + f"{'0' * 64}  {native}\n"):
+        record.write_text(bad)
+        assert not starts(), bad
+    # The command may be behind a link; npm's launcher has a second line.
+    for same in (_line(own), good, _line(link)):
         record.write_text(same)
-        assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 0, same
+        assert starts(), same
+    # An update at the same path, of either file, and a program that is gone.
+    record.write_text(good)
+    for changed in (own, native):
+        was = changed.read_text()
+        changed.write_text("another version\n")
+        assert not starts(), changed.name
+        changed.write_text(was)
+        assert starts()
+    native.unlink()
+    assert not starts()
+    record.write_text(_line(own))
     copy.unlink()
-    assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 127 and len(ran) == 2
+    assert not starts(), "the assistant has no Codex"
     record.unlink()
     monkeypatch.setattr(ht.sys, "platform", "linux")
-    assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 0
-    assert ran == ["/made/up/bin/codex"] * 3
+    assert starts() and set(ran) == {str(link)}
 
 
 def test_run_takes_the_table_s_model_and_hands_a_codex_miss_to_claude_once(monkeypatch):

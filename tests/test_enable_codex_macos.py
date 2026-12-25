@@ -7,6 +7,7 @@ test's. The step's own copy, settings and order run for real, on Linux and
 on the macOS wall alike. No real Codex, account, login or model."""
 from __future__ import annotations
 
+import hashlib
 import os
 import shlex
 import signal
@@ -48,7 +49,7 @@ case "$1" in
 esac
 """
 # Where the step looks for Homebrew; the tests' copy of it looks in tmp_path.
-BREW = "/opt/homebrew /usr/local"
+BREW = 'BREW_PREFIXES="/opt/homebrew /usr/local"'
 
 
 def _exe(path: Path, body: str) -> Path:
@@ -121,7 +122,7 @@ def _mac(tmp_path, kind="npm", ok=True, python="3.12", signed_in=False, model='m
     text = SCRIPT.read_text()
     assert text.count(BREW) == 1
     (tmp_path / "deploy").mkdir()
-    (tmp_path / "deploy" / SCRIPT.name).write_text(text.replace(BREW, str(brew)))
+    (tmp_path / "deploy" / SCRIPT.name).write_text(text.replace(BREW, f'BREW_PREFIXES="{brew}"'))
     (tmp_path / "home" / ".codex").mkdir(parents=True, exist_ok=True)
     (tmp_path / "home" / ".codex" / "config.toml").write_text(model)
     # Made up, and never to be read: the owner's own login.
@@ -231,18 +232,60 @@ def _record(tmp_path) -> Path:
     return tmp_path / "home" / ".ea-private" / hosted_text.CODEX_CHECKED
 
 
+def _lines(own: Path) -> str:
+    """The record of a pass of `own` as npm installs it: launcher, program."""
+    program = next(own.resolve().parents[1].rglob("vendor/*/bin/codex"))
+    return "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p}\n" for p in (own.resolve(), program))
+
+
+def _sorts_mail(tmp_path, monkeypatch, own: Path) -> bool:
+    import hosted_text
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(_record(tmp_path).parent))
+    monkeypatch.setenv("EA_BOT_HOME", str(tmp_path / "ea-bot"))
+    with monkeypatch.context() as m:
+        m.setattr(hosted_text.sys, "platform", "darwin")
+        return hosted_text.owner_checked(str(own))
+
+
+@pytest.mark.parametrize("kind", ["npm", "homebrew", "direct"])
+def test_an_update_of_the_owners_codex_needs_the_step_again(tmp_path, monkeypatch, kind):
+    _bot, src, log, env = _mac(tmp_path, kind, signed_in=True)
+    own = {"npm": tmp_path / "npm", "homebrew": tmp_path / "brew",
+           "direct": tmp_path / "home" / ".local"}[kind] / "bin" / "codex"
+    r = _run(env)
+    assert r.returncode == 0 and "second Codex" not in r.stderr, r.stderr
+    assert _sorts_mail(tmp_path, monkeypatch, own)
+    (src / "bin" / "codex").write_text((src / "bin" / "codex").read_text() + "# a newer one\n")
+    assert not _sorts_mail(tmp_path, monkeypatch, own)
+    assert _run(env).returncode == 0
+    assert _sorts_mail(tmp_path, monkeypatch, own)
+
+
+def test_the_step_names_the_codex_that_scheduled_work_starts(tmp_path, monkeypatch):
+    _bot, _src, log, env = _mac(tmp_path, signed_in=True)
+    first = tmp_path / "npm" / "bin" / "codex"
+    second = _package(tmp_path / "homebrew", log, SIGNED_IN) / "bin" / "codex"
+    r = _run(env)
+    assert r.returncode == 0 and f"EA_CODEX_BIN={second} bash " in r.stderr
+    assert _sorts_mail(tmp_path, monkeypatch, first) and not _sorts_mail(tmp_path, monkeypatch, second)
+    r = _run({**env, "EA_CODEX_BIN": str(second)})
+    assert r.returncode == 0 and "second Codex" not in r.stderr, r.stderr
+    assert _sorts_mail(tmp_path, monkeypatch, second) and not _sorts_mail(tmp_path, monkeypatch, first)
+
+
 @pytest.mark.parametrize("new", [False, "exit 1", "interrupt"])
 def test_only_a_pass_leaves_a_record_of_the_owners_codex(tmp_path, new):
-    _bot, log, env, _before = _updated(tmp_path, True, new)
+    _bot, src, log, env = _mac(tmp_path, signed_in=True)
     record, own = _record(tmp_path), tmp_path / "npm" / "bin" / "codex"
-    assert record.read_text() == f"{own}\n"
+    assert _run(env).returncode == 0
+    assert record.read_text() == _lines(own)
     assert record.stat().st_mode & 0o077 == 0 and record.parent.stat().st_mode & 0o077 == 0
+    _program(src, log, SIGNED_IN, ok=new)
     r = _run(env)
     assert r.returncode != 0 and "sorts no mail" in r.stderr and not record.exists()
-    src = next((tmp_path / "npm").rglob("vendor/*/bin/codex")).parents[1]
     _program(src, log, SIGNED_IN, ok=True)
     assert _run(env).returncode == 0
-    assert record.read_text() == f"{own}\n"
+    assert record.read_text() == _lines(own)
 
 
 def test_a_pass_of_another_codex_is_no_record_for_the_owners_own(tmp_path):
@@ -394,7 +437,7 @@ def test_the_step_and_the_turns_look_for_homebrew_in_the_same_places():
     sys.path.insert(0, str(REPO / "preprocessor"))
     import codex_harness
     text = SCRIPT.read_text()
-    assert f"for p in {' '.join(codex_harness.BREW_PREFIXES)}; do" in text
+    assert f'BREW_PREFIXES="{" ".join(codex_harness.BREW_PREFIXES)}"' in text
     assert f"for v in {' '.join(codex_harness.BREW_PYTHONS)}; do" in text
 
 

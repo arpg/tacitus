@@ -29,8 +29,9 @@
 # removes them and stops before the sign-in. It then checks the Codex that
 # ea-bot had before, and removes that one only when the check answered that
 # a command got out. The owner's own Codex sorts mail only while a record in
-# the owner's private folder names it as the one that passed. The script
-# removes the record before the check and writes it after a pass.
+# the owner's private folder names it, by path and hash, as the one that
+# passed. The script removes the record before the check and writes it after
+# a pass. After an update of Codex the script has to run again.
 # Stopped before the new copy is in place (Ctrl-C, or a step that fails), the
 # script leaves ea-bot's Codex and settings as they were, on Linux too.
 #
@@ -40,6 +41,7 @@
 #
 #   EA_CODEX_SRC   the directory holding bin/codex (default: resolved from
 #                  the owner's `codex` on PATH)
+#   EA_CODEX_BIN   the owner's `codex` to take, when it is not the first on PATH
 #   EA_CODEX_MODEL the model to write into ea-bot's config (default: the
 #                  owner's config.toml model, else gpt-5.6-sol)
 set -euo pipefail
@@ -62,6 +64,7 @@ else
     SETUP_USER=scripts/install/setup-ea-user.sh
 fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BREW_PREFIXES="/opt/homebrew /usr/local"
 
 # Where the real binary is. `codex` on the owner's PATH is usually npm's
 # JavaScript launcher (bin/codex.js in the @openai/codex package); the
@@ -109,7 +112,7 @@ if [ "${1:-}" = "--print-source" ]; then
 fi
 [ -n "$EA_BOT_HOME" ] || { echo "no ea-bot user; run $SETUP_USER first" >&2; exit 1; }
 if [ -z "${EA_CODEX_SRC:-}" ]; then
-    EA_CODEX_SRC="$(codex_source_dir || true)"
+    EA_CODEX_SRC="$(codex_source_dir "${EA_CODEX_BIN:-codex}" || true)"
     [ -n "$EA_CODEX_SRC" ] || { echo "no codex binary found behind the owner's \`codex\` (npm's launcher with no platform package?); set EA_CODEX_SRC to the directory holding bin/codex" >&2; exit 1; }
 fi
 [ -x "$EA_CODEX_SRC/bin/codex" ] || [ -x "$EA_CODEX_SRC/codex" ] || { echo "no codex binary under $EA_CODEX_SRC" >&2; exit 1; }
@@ -125,7 +128,7 @@ if [ "$ON_MAC" = 1 ]; then
     # two places as a turn's (codex_harness.resident_path).
     BOT_PY=""
     for v in 3.13 3.12 3.14 3.11 3.10; do
-        for p in /opt/homebrew /usr/local; do
+        for p in $BREW_PREFIXES; do
             if [ -z "$BOT_PY" ] && [ -x "$p/opt/python@$v/libexec/bin/python3" ]; then
                 BOT_PY="$p/opt/python@$v/libexec/bin"
             fi
@@ -154,8 +157,8 @@ SETTINGS_NEW="$EA_BOT_HOME/.local/codex-settings.new"
 VENDOR="$EA_BOT_HOME/.local/codex-vendor"
 VENDOR_NEW="$VENDOR.new"
 LAUNCHER="$EA_BOT_HOME/.local/bin/codex"
-# The owner's command whose Codex passed the check: the only one that sorts
-# mail on a Mac (hosted_text._checked).
+# The owner's Codex that passed the check, by path and hash: the only one
+# that sorts mail on a Mac (hosted_text.owner_checked).
 CHECKED="${EA_PRIVATE_DIR:-$HOME/.ea-private}/codex-checked"
 copy_package() {
     local f d
@@ -243,19 +246,53 @@ forget_checked() {
         exit 1
     fi
 }
-# The record of a pass: the owner's command, when it starts the very program
-# that was checked (EA_CODEX_SRC can name another one).
+# The Codex a scheduled job starts: cron's PATH finds Homebrew's first, then
+# hosted_text.owner_binary's own two places. Empty when there is none.
+scheduled_codex() {
+    local f last=""
+    for f in $BREW_PREFIXES; do
+        [ ! -x "$f/bin/codex" ] || { printf '%s\n' "$f/bin/codex"; return; }
+    done
+    for f in "$HOME/.local/bin" "$HOME"/.nvm/versions/node/*/bin; do
+        [ -x "$f/codex" ] || continue
+        case "$f" in "$HOME"/.nvm/*) last="$f/codex" ;; *) printf '%s\n' "$f/codex"; return ;; esac
+    done
+    [ -z "$last" ] || printf '%s\n' "$last"
+}
+file_hash() { if command -v shasum >/dev/null; then shasum -a 256; else sha256sum; fi | cut -d' ' -f1; }
+# The record of a pass, when the owner's command starts the very program that
+# was checked (EA_CODEX_SRC can name another one): one line, hash and path,
+# for the file the command is, and one for the program when npm's launcher
+# starts it. An update changes one of them, and then the record is no longer true.
 record_checked() {
-    local cmd src
+    local cmd src real hash lines other
     cmd="$(command -v "${EA_CODEX_BIN:-codex}" || true)"
     src="$(codex_source_dir "${EA_CODEX_BIN:-codex}" || true)"
     [ ! -d "$src/bin" ] || src="$src/bin"
     if [ -z "$cmd" ] || ! [ "$src/codex" -ef "$BIN_DIR/codex" ]; then
         echo "[codex] The Codex that passed is not the one your own account starts (${cmd:-none found})." >&2
         echo "        Your own Codex sorts no mail. Claude does that. To change it, run this without EA_CODEX_SRC." >&2
-    elif ! { mkdir -p -m 700 "$(dirname "$CHECKED")" && (umask 077; printf '%s\n' "$cmd" > "$CHECKED"); } 2>/dev/null; then
+        return
+    fi
+    real="$(real_file "$cmd")"
+    hash="$(file_hash < "$src/codex")"
+    if [ -z "$hash" ] || [ "$hash" != "$(as_bot cat "$VENDOR/bin/codex" | file_hash)" ]; then
+        echo "[codex] Your own Codex changed while this ran, so it sorts no mail. Claude does that. Run this again." >&2
+        return
+    fi
+    lines="$(file_hash < "$real")  $real"
+    [ "$real" -ef "$src/codex" ] || lines="$lines
+$hash  $src/codex"
+    if ! { mkdir -p -m 700 "$(dirname "$CHECKED")" && (umask 077; printf '%s\n' "$lines" > "$CHECKED"); } 2>/dev/null; then
         echo "[codex] $CHECKED cannot be written, so your own Codex sorts no mail. Claude does that." >&2
         echo "        Repair that folder, then run this again." >&2
+        return
+    fi
+    other="$(scheduled_codex)"
+    if [ -n "$other" ] && ! [ "$other" -ef "$cmd" ]; then
+        echo "[codex] This Mac has a second Codex, and scheduled work starts that one: $other" >&2
+        echo "        It sorts no mail until it passes this step. Claude does that. To check it, run:" >&2
+        echo "        EA_CODEX_BIN=$(printf '%q' "$other") bash $(printf '%q' "$SCRIPT_DIR/deploy/enable-codex.sh")" >&2
     fi
 }
 # The commands that put Claude back, in full: Apple's own python3 is too old

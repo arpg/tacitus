@@ -356,10 +356,13 @@ Codex ea-bot had before, if any:
 The check also decides about the Codex in your own account, which sorts
 your mail when Codex is the pick for that. The step removes
 `~/.ea-private/codex-checked` before the check, and writes it after a pass:
-the command that starts the Codex it checked. Mail sorting starts that
-Codex and no other. While there is no record, after a refusal or a stopped
+the path and the SHA-256 of the Codex it checked. Mail sorting starts that
+Codex and no other. After Codex is updated, the record is no longer true:
+run the step again. While there is no record that is true, after a refusal or a stopped
 check, Claude sorts the mail. A run with `EA_CODEX_SRC` set to a Codex that
 is not the one your account starts gives no record, and the step says so.
+Scheduled work can start another Codex than your terminal does (Homebrew's
+comes first). The step then names it, with the command that checks it.
 When the old record cannot be removed, the step stops before the check.
 
 Ctrl-C before the new copy is in place ends the step and leaves what ea-bot
@@ -421,8 +424,8 @@ run that executes a tool anyway counts as no answer.
   newest under `~/.nvm` (cron's PATH has none), with its own folder put
   on PATH for `node`. On a Mac the call starts only the Codex that passed
   the setup step's last check (`~/.ea-private/codex-checked`, "On a Mac"
-  above); without that record, or with another Codex first on PATH,
-  Claude sorts the mail.
+  above). Without that record, with another Codex first on PATH, or after
+  an update of Codex, Claude sorts the mail.
 
 A Codex call that gives no answer (a harness error, a timeout, an empty
 reply, a tool call) hands the call to Claude once, and the run log says
