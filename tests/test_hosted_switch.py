@@ -291,7 +291,7 @@ POLICY = ["preprocessor/model_routing.py", "preprocessor/ea_config.py", "preproc
 # hosted side of a local-against-hosted measure and routes nothing.
 ALLOWLIST = {
     "run-agent.sh": "harness: starts a cron lane through the Codex lane runner or `claude -p` "
-                    "on the answer of `model_routing.py harness` and the EA_HARNESS override",
+                    "on the answer of `model_routing.py harness`, and names the program that ran",
     "preprocessor/codex_harness.py": "harness: the Codex ghost arm's own config key and its judge's "
                                    "verdict label",
     "preprocessor/draft_ab.py": "record: the writer A/B names the draft it showed, claude or qwen",

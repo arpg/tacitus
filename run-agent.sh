@@ -571,17 +571,20 @@ case "$AGENT" in
         ;;
 esac
 
-# The lane on Codex (docs/codex-harness.md, "Production"): EA_HARNESS=codex
-# runs a briefing lane through codex_harness.py run-lane --live as ea-bot,
-# the same prompt less the literal-command rule (Codex has no allowlist),
-# writes confined to the EA state. It runs only when the ghost arm's final
-# verdict for briefings is GO (codex_harness.py gate), or with
-# EA_HARNESS_FORCE=1; otherwise the Claude run below goes ahead and the
-# log says why. The owner's Settings choice (the routing table's hosted
-# model for the agent's task: briefing, audit or digests) runs the lane on
-# Codex with no gate: `model_routing.py harness` says codex. The choice is
-# made before the prompt is built, which depends on it.
+# The lane on Codex (docs/codex-harness.md, "Production"): the owner's
+# Settings choice (the routing table's hosted model for the agent's task:
+# briefing, audit or digests) picks the program, and `model_routing.py
+# harness` says which. A Codex lane runs through codex_harness.py run-lane
+# --live as ea-bot, with the same prompt less the literal-command rule
+# (Codex has no allowlist) and its writes confined to the EA state. From
+# there it goes the way a Claude lane goes: validation, one retry, the
+# open-claim audit. CODEX_LANE is its own state: REMOTE_BRIEFING means that
+# the local model wrote the post, which checks itself. The choice is made
+# before the prompt is built, which depends on it. LANE_NAME and LANE_MODEL
+# name what runs, for the log and the person.
 CODEX_LANE=0
+LANE_NAME=Claude
+LANE_MODEL="$MODEL"
 ROUTED_HARNESS=claude
 if [[ "$REMOTE_BRIEFING" == 0 ]]; then
     ROUTED_HARNESS=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/model_routing.py" harness \
@@ -589,33 +592,16 @@ if [[ "$REMOTE_BRIEFING" == 0 ]]; then
 fi
 if [[ "$ROUTED_HARNESS" == "codex" ]]; then
     CODEX_LANE=1
+    LANE_NAME=Codex
+    LANE_MODEL=codex
     log "Harness: codex (the hosted model in Settings)"
-elif [[ "$REMOTE_BRIEFING" == 0 && "${EA_HARNESS:-claude}" == "codex" ]]; then
-    case "$AGENT" in
-        morning-briefing|afternoon-catchup)
-            GATE_WHY=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_harness.py" gate briefing 2>>"$LOG_FILE")
-            GATE_RC=$?
-            if [[ "$GATE_RC" == 0 || "${EA_HARNESS_FORCE:-0}" == 1 ]]; then
-                CODEX_LANE=1
-                log "Harness: codex (${GATE_WHY:-forced})"
-            else
-                log "Harness: claude; the codex gate said: ${GATE_WHY}"
-            fi
-            ;;
-        *)
-            # No ghost verdict exists for the other lanes yet, so they run
-            # on Codex only when forced; the same runner serves them.
-            if [[ "${EA_HARNESS_FORCE:-0}" == 1 ]]; then
-                CODEX_LANE=1
-                log "Harness: codex (forced; no ghost verdict exists for $AGENT)"
-            else
-                log "Harness: claude; a lane other than the briefings runs on codex only with EA_HARNESS_FORCE=1"
-            fi
-            ;;
-    esac
 fi
 
-[[ "$REMOTE_BRIEFING" == 0 ]] && log "Invoking Claude Code with skill: $(basename "$SKILL_FILE") (model: $MODEL)"
+if [[ "$CODEX_LANE" == 1 ]]; then
+    log "Invoking Codex with skill: $(basename "$SKILL_FILE") (its account's own model)"
+elif [[ "$REMOTE_BRIEFING" == 0 ]]; then
+    log "Invoking Claude Code with skill: $(basename "$SKILL_FILE") (model: $MODEL)"
+fi
 
 # Build the prompt from the skill file, then append the user's own rules
 # for the scopes the skill declares (its <!-- scopes: ... --> header; see
@@ -914,18 +900,41 @@ work_prompt_file() {
     printf '%s' "$1" > "$f" && printf '%s' "$f"
 }
 
-if [[ "$CODEX_LANE" == 1 ]]; then
-    set +e
-    CLAUDE_OUTPUT=$(printf '%s' "$PROMPT" | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_harness.py" run-lane \
-        --agent "$AGENT" --run-id "cron-${AGENT}-${TIMESTAMP}" --live 2>>"$LOG_FILE")
-    CLAUDE_RC=$?
-    set -e
-    # The Claude block below is skipped; the output handling further down is shared.
-    REMOTE_BRIEFING=1
-    [[ "$CLAUDE_RC" == 0 ]] || CLAUDE_OUTPUT=":warning: ${AGENT}: the Codex lane failed (rc=${CLAUDE_RC}). The run log has the error. No Claude run was made; the next scheduled run tries again."
-fi
+# One run of the lane on Codex: the first one and the retry. Sets
+# CLAUDE_OUTPUT (empty when the run failed) and CLAUDE_RC, and for a failed
+# run CODEX_WHY, the reason in plain words (hosted_failure.py), and
+# CODEX_GONE=1 when a second run now would meet the same (a usage limit, no
+# sign-in, no program). The program's own error goes to the run log alone.
+CODEX_WHY=""
+CODEX_GONE=0
+codex_why() {
+    # The error on stdin. Prints "<kind>|<words>".
+    "$PYTHON3" "$SCRIPT_DIR/preprocessor/hosted_failure.py" 2>>"$LOG_FILE" \
+        || echo "error|it stopped with an error that the run log has"
+}
+run_codex_lane() {
+    # $1 prompt  $2 the run's label in the work record
+    local err="" why=""
+    CODEX_WHY=""
+    CODEX_GONE=0
+    err=$(umask 077 && mktemp "$LOG_DIR/.codex-lane.XXXXXX" 2>/dev/null) || err=""
+    CLAUDE_RC=0
+    CLAUDE_OUTPUT=$(printf '%s' "$1" | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_harness.py" run-lane \
+        --agent "$2" --run-id "cron-${AGENT}-${TIMESTAMP}" --live 2>>"${err:-$LOG_FILE}") || CLAUDE_RC=$?
+    if [[ -n "$err" ]]; then cat "$err" >> "$LOG_FILE"; fi
+    if [[ "$CLAUDE_RC" != 0 ]]; then
+        CLAUDE_OUTPUT=""
+        why=$(codex_why < "${err:-/dev/null}")
+        CODEX_WHY="${why#*|}"
+        case "${why%%|*}" in limit|sign-in|missing) CODEX_GONE=1 ;; esac
+        log "WARNING: the Codex run failed (rc=$CLAUDE_RC): $CODEX_WHY."
+    fi
+    if [[ -n "$err" ]]; then rm -f "$err"; fi
+}
 
-if [[ "$REMOTE_BRIEFING" == 0 ]]; then
+if [[ "$CODEX_LANE" == 1 ]]; then
+    run_codex_lane "$PROMPT" "$AGENT"
+elif [[ "$REMOTE_BRIEFING" == 0 ]]; then
 set +e
 WORK_PROMPT=$(work_prompt_file "$PROMPT")
 # EA_RUN_ID labels every draft this run creates, so the bot can give
@@ -1065,6 +1074,8 @@ VALIDATION=$(validate_output "$CLAUDE_OUTPUT" "$AGENT")
 
 if [[ "$VALIDATION" != "ok" && "${REMOTE_BRIEFING:-0}" == 1 ]]; then
     log "OUTPUT VALIDATION FAILED for the remote briefing: $VALIDATION (posting it as written; no Claude retry)."
+elif [[ "$VALIDATION" != "ok" && "$CODEX_GONE" == 1 ]]; then
+    log "OUTPUT VALIDATION FAILED: Codex was unavailable (${CODEX_WHY}). A second run now would meet the same, so none is made."
 elif [[ "$VALIDATION" != "ok" ]]; then
     log "OUTPUT VALIDATION FAILED: $VALIDATION"
     # Snapshot the failed attempt: this file holds exactly what the model
@@ -1073,7 +1084,7 @@ elif [[ "$VALIDATION" != "ok" ]]; then
     printf '%s' "$CLAUDE_OUTPUT" > "$DEBUG_DUMP"
     log "Failed-attempt output written to: $DEBUG_DUMP"
     log "First 200 chars of failed output: $(printf '%s' "$CLAUDE_OUTPUT" | head -c 200 | tr '\n' ' ')"
-    log "Retrying Claude invocation (attempt 2/2)..."
+    log "Retrying ${LANE_NAME} invocation (attempt 2/2)..."
 
     RETRY_PROMPT="$PROMPT
 
@@ -1081,6 +1092,10 @@ RETRY NOTICE: Your previous attempt failed validation because: $VALIDATION
 The user saw useless output instead of the actual briefing.
 You MUST write the briefing content as your text output. Start with :sunny: for morning or :coffee: for afternoon."
 
+    # The retry runs on the program that wrote the first attempt.
+    if [[ "$CODEX_LANE" == 1 ]]; then
+    run_codex_lane "$RETRY_PROMPT" "${AGENT}-retry"
+    else
     # Same `set +e` reasoning as the first invocation: a dying retry must
     # not take the Slack post and the sentinel marker down with it.
     set +e
@@ -1110,6 +1125,7 @@ You MUST write the briefing content as your text output. Start with :sunny: for 
     if [[ "$RETRY_RC" != "0" ]]; then
         log "WARNING: retry invocation exited rc=$RETRY_RC (stderr in $LOG_FILE)."
     fi
+    fi
 
     # Apply the same bounded preamble strip to the retry output.
     CLAUDE_OUTPUT=$(strip_preamble <<< "$CLAUDE_OUTPUT" 2>>"$LOG_FILE")
@@ -1126,16 +1142,28 @@ fi
 # never reached (quota, auth, overload), $CLAUDE_OUTPUT is claude's own error
 # string, which must never post as the digest. Post a one-line status
 # instead; the failed-attempt file and the sentinel marker still record the
-# failed run.
+# failed run. The line names the program that ran. A Codex run that failed
+# has its reason in CODEX_WHY already. VALIDATION stays as it was, so the
+# line gets no audit, and no digest counts as judged.
 # Pattern list mirrors tests/evals/provider._CLI_FAILURE_MARKERS.
 if [[ "$VALIDATION" != "ok" && -n "$CLAUDE_OUTPUT" ]]; then
     if printf '%s' "$CLAUDE_OUTPUT" | head -3 | grep -qiE \
         "hit your (session |weekly |usage )?limit|rate limit|usage limit reached|credit balance is too low|invalid api key|authentication_error|please run /login|oauth token has expired|overloaded_error"; then
+        if [[ "$CODEX_LANE" == 1 ]]; then
+            CODEX_WHY=$(printf '%s' "$CLAUDE_OUTPUT" | head -3 | codex_why)
+            CODEX_WHY="${CODEX_WHY#*|}"
+        else
         FIRST_LINE=$(printf '%s' "$CLAUDE_OUTPUT" | head -1 | head -c 160)
         log "Harness-level failure; posting a status line, not the raw CLI error."
         CLAUDE_OUTPUT=":warning: ${AGENT} could not run — Claude was unavailable (${FIRST_LINE}). The attempt is logged; the next scheduled run catches up."
         RUN_FAILED_WHY="Claude was unavailable (${FIRST_LINE})"
+        fi
     fi
+fi
+if [[ -n "$CODEX_WHY" ]]; then
+    log "Codex gave no report; posting a status line."
+    CLAUDE_OUTPUT=":warning: ${AGENT} could not run: Codex was unavailable (${CODEX_WHY}). The attempt is logged; the next scheduled run catches up."
+    RUN_FAILED_WHY="Codex was unavailable (${CODEX_WHY})"
 fi
 
 # -------------------------------------------------------------------
@@ -1143,9 +1171,11 @@ fi
 # open must first ask whether they really are. open_claims_audit.py
 # finds every open ledger row the draft presents as open, gathers the
 # contrary evidence the scrubber's helpers can see (zero tokens), and
-# only when some item HAS such evidence asks a tool-less second Claude
-# call for a verdict per item. A named row that a future follow-up or
-# snooze date parks needs no question: it is dropped from the draft. Rows judged done are closed in the ledger
+# only when some item HAS such evidence asks a tool-less second call for a
+# verdict per item, on the hosted model of the `review` task
+# (ask_review_model: Claude, or the model the owner chose in Settings). A
+# named row that a future follow-up or snooze date parks needs no question:
+# it is dropped from the draft. Rows judged done are closed in the ledger
 # and logged to the missed-closure backlog; the agent then rewrites its
 # draft ONCE with the corrections. A rewrite that fails validation is
 # discarded and the original draft posts (the rows are closed either
@@ -1191,10 +1221,21 @@ invoke_claude() {
     return "$rc"
 }
 
+ask_review_model() {
+    # $1 prompt  $2 the Claude model a hand-over uses. One tool-less call
+    # (open_claims_audit.py ask, hosted_text task `review`) when the owner
+    # chose another hosted model than Claude for `review`; prints its text,
+    # or nothing when no model answered. Returns 3 when the task is on
+    # Claude: the caller makes the run's own Claude call.
+    printf '%s' "$1" | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/open_claims_audit.py" ask \
+        --model "$2" 2>>"$LOG_FILE"
+}
+
 AUDIT_SUMMARY=""
 case "$AGENT" in
     morning-briefing|afternoon-catchup|weekly-audit)
-        # A remote briefing ran the audit itself, with the remote model.
+        # A post by the local model ran the audit itself (remote_briefing.py
+        # audit_post); one by Claude or by Codex is audited here.
         if [[ "$VALIDATION" == "ok" && -n "$CLAUDE_OUTPUT" && "${REMOTE_BRIEFING:-0}" == 0 ]]; then
             # The audit writes these files and reads them back as the owner,
             # so they live in a private temp dir, out of ea-bot's reach. A
@@ -1226,7 +1267,10 @@ case "$AGENT" in
                     log "Open-claim audit: ${AUDIT_ASKED} item(s) presented as open have contrary evidence; asking."
                     AUDIT_PROMPT=$(cat "$AUDIT_PROMPT_FILE")
                     set +e
-                    AUDIT_REPLY=$(invoke_claude "$AUDIT_PROMPT" "sonnet" "" "$DISALLOWED_TOOLS" "${AGENT}-audit")
+                    AUDIT_REPLY=$(ask_review_model "$AUDIT_PROMPT" "sonnet")
+                    if [[ "$?" == 3 ]]; then
+                        AUDIT_REPLY=$(invoke_claude "$AUDIT_PROMPT" "sonnet" "" "$DISALLOWED_TOOLS" "${AGENT}-audit")
+                    fi
                     set -e
                     printf '%s' "$AUDIT_REPLY" > "$AUDIT_VERDICTS"
                 fi
@@ -1243,7 +1287,10 @@ case "$AGENT" in
                     # posted twice.
                     AUDIT_REWRITE_PROMPT="You wrote the ${AGENT} message below. Apply the corrections that follow and write it again. You have no tools here: everything the run did (drafts, cards, ledger changes) is already done, so do not repeat or mention it."$'\n\n'"$(cat "$AUDIT_NOTE")"$'\n\nThe message to rewrite:\n-----\n'"$(cat "$AUDIT_DRAFT")"$'\n-----\nOutput only the rewritten message, with nothing before or after it.'
                     set +e
-                    AUDIT_OUTPUT=$(invoke_claude "$AUDIT_REWRITE_PROMPT" "$MODEL" "" "$DISALLOWED_TOOLS" "${AGENT}-audit-rewrite")
+                    AUDIT_OUTPUT=$(ask_review_model "$AUDIT_REWRITE_PROMPT" "$MODEL")
+                    if [[ "$?" == 3 ]]; then
+                        AUDIT_OUTPUT=$(invoke_claude "$AUDIT_REWRITE_PROMPT" "$MODEL" "" "$DISALLOWED_TOOLS" "${AGENT}-audit-rewrite")
+                    fi
                     set -e
                     AUDIT_OUTPUT=$(strip_preamble <<< "$AUDIT_OUTPUT" 2>>"$LOG_FILE")
                     if [[ "$(validate_output "$AUDIT_OUTPUT" "$AGENT")" == "ok" ]]; then
@@ -1415,7 +1462,7 @@ sys.stdout.write(json.dumps(data, indent=2))
 elif [[ "$LIST_DIGEST_DISPOSITION" == "silent" ]]; then
     : # judged, nothing relevant, nothing to post
 else
-    log "WARNING: Claude produced no output."
+    log "WARNING: ${LANE_NAME} produced no output."
 fi
 
 # list-digest: archive the digests only once their content is either posted
@@ -1450,7 +1497,7 @@ fi
 "$PYTHON3" "$SCRIPT_DIR/preprocessor/opik_trace.py" record-briefing \
     --agent "$AGENT" --briefing-file "$OUTPUT_FILE" \
     --output "${CLAUDE_OUTPUT:0:2000}" --duration "$SECONDS" \
-    --model "$MODEL" --validation "$VALIDATION" \
+    --model "$LANE_MODEL" --validation "$VALIDATION" \
     2>/dev/null || true
 
 log "Done."

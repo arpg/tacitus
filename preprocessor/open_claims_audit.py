@@ -28,10 +28,18 @@ or snooze_until parks is not actionable yet. prepare lists it under
 `parked` with no question asked (the date decides, not a model), and
 apply tells the rewrite to drop it from the post.
 
-run-agent.sh runs prepare -> a second, tool-less Claude call (only when
+run-agent.sh runs prepare -> a second, tool-less model call (only when
 some row has evidence) -> apply -> one rewrite of the draft, for the
 three agents that assert what is open (morning-briefing,
-afternoon-catchup, weekly-audit). Nothing here posts.
+afternoon-catchup, weekly-audit), whether Claude or Codex wrote it.
+Nothing here posts.
+
+  ask      the verdict call and the rewrite call on the hosted model of the
+           `review` task (hosted_text) when the owner chose another one than
+           Claude: the prompt on stdin, the text on stdout. Exit 3 says
+           that the task is on Claude, and run-agent.sh makes the call
+           itself. No answer prints nothing: no row is judged done, and
+           the draft posts as it was.
 
 A row the user confirmed "still open" through the dashboard (item
 feedback, `confirmed_open_at`) is not asked about again for
@@ -43,6 +51,7 @@ Usage:
         --out audit.json --prompt-file prompt.txt [--no-fetch]
     python3 open_claims_audit.py apply --audit audit.json \
         --verdicts-file verdicts.txt --note-file note.txt [--no-close]
+    python3 open_claims_audit.py ask --model sonnet < prompt.txt
 """
 from __future__ import annotations
 
@@ -69,6 +78,8 @@ AUDIT_LOG = EA_DIR / "logs" / "open-claims-audit.jsonl"
 
 AUDIT_AGENTS = ("morning-briefing", "afternoon-catchup", "weekly-audit")
 CONFIRMED_OPEN_DAYS = 7
+REVIEW_TASK = "review"   # the routing task of the verdict and the rewrite
+EXIT_BASE = 3            # `ask`: the task is on Claude, the caller asks it
 MAX_CLAIMS = 12          # the prompt stays short; the queue is five items
 MAX_RENDERED = 20        # rows the post itself shows: every one is asked
 MAX_EVIDENCE = 8         # lines per item
@@ -824,6 +835,27 @@ def _cmd_apply(args) -> int:
     return 0
 
 
+def _cmd_ask(args) -> int:
+    """One tool-less call on the `review` task's hosted model. A Claude run
+    that ended with an error (hosted_text's hand-over) is no answer either:
+    its text is the program's error."""
+    import hosted_text
+    if hosted_text.is_base(hosted_text.model_for(REVIEW_TASK)):
+        return EXIT_BASE
+    try:
+        r = hosted_text.run(REVIEW_TASK, sys.stdin.read(), args.model)
+    except Exception as e:
+        print(f"open_claims_audit: no model answered: {str(e)[:200]}", file=sys.stderr)
+        return 1
+    if r.get("rc") or not str(r.get("text") or "").strip():
+        print(f"open_claims_audit: no model answered: {str(r.get('stderr') or 'empty reply')[:200]}",
+              file=sys.stderr)
+        return 1
+    print(f"open_claims_audit: {r.get('model_used')} answered", file=sys.stderr)
+    sys.stdout.write(r["text"])
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -842,6 +874,9 @@ def main() -> int:
     p.add_argument("--no-close", action="store_true",
                    help="record verdicts without closing rows (dry run)")
     p.set_defaults(fn=_cmd_apply)
+    p = sub.add_parser("ask", help="one tool-less call on the review task's hosted model")
+    p.add_argument("--model", required=True, help="the Claude model a hand-over uses")
+    p.set_defaults(fn=_cmd_ask)
     args = ap.parse_args()
     return args.fn(args)
 

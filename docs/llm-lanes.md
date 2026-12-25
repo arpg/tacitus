@@ -191,8 +191,8 @@ route exists (its entry in `ea_config.HOSTED_MODELS`, the
 registry of hosted models): `chat` and `scheduling` run their
 lanes on the `codex` tier (docs/codex-harness.md); `briefing`, `audit`
 and `digests` hand their Claude lane to Codex in `run-agent.sh`
-(`model_routing.py harness --agent <agent>` prints `codex`, with no ghost
-gate: the owner chose it); and `tagging`, `thread_state` and `review`
+(`model_routing.py harness --agent <agent>` prints `codex`; no
+comparison is asked: the owner chose it); and `tagging`, `thread_state` and `review`
 make their tool-less call through `preprocessor/hosted_text.py`, on Codex
 with every tool off (docs/codex-harness.md, "Tool-less calls"). `mail`
 and `drafting` have no choice of their own, and a file that asks for

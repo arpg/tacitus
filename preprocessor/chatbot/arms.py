@@ -13,7 +13,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from log_paths import owner_log as _owner_log
-from preprocessor import model_routing as _routing
+from preprocessor import hosted_failure, model_routing as _routing
 from preprocessor.chatbot.sched_trace import _scheduler_trace_summary
 from preprocessor.chatbot.turns import _room_env
 from preprocessor.chatbot.claude_run import ClaudeResult, _LIVE_RUNS
@@ -213,17 +213,14 @@ def _antigravity_turn_live(*, prompt, fresh_prompt, run_id, thread_ts, lane,
 
 def _hosted_failure_detail(error: str, provider: str) -> str:
     """Explain the fallback without posting raw provider or host errors."""
-    reason = error.lower()
-    if any(hint in reason for hint in ("usage limit", "rate limit", "weekly limit", "session limit",
-                                       "quota", "out of credits", "resource_exhausted")):
-        return f"{provider} hit a usage limit."
-    if any(hint in reason for hint in ("401", "unauthorized", "not logged in", "sign in",
-                                       "authentication required", "authentication failed", "unauthenticated")):
-        return f"The bot’s {provider} account needs to sign in."
-    if "permission denied" in reason:
-        return f"{provider} could not access a file it needed on the bot’s host."
-    if "timed out" in reason or "print_timeout" in reason:
-        return f"{provider} timed out."
+    said = {
+        hosted_failure.LIMIT: f"{provider} hit a usage limit.",
+        hosted_failure.SIGN_IN: f"The bot’s {provider} account needs to sign in.",
+        hosted_failure.PERMISSION: f"{provider} could not access a file it needed on the bot’s host.",
+        hosted_failure.TIMEOUT: f"{provider} timed out.",
+    }.get(hosted_failure.kind(error))
+    if said:
+        return said
     return f"{provider} could not complete the request. The bot log has the details."
 
 

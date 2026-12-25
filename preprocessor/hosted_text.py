@@ -4,7 +4,8 @@
 Three routing tasks make a tool-less call to a hosted model:
 `thread_state` (web_thread_state: the web chat's conversation states),
 `review` (briefing_review: the briefing's pre-send review, and the
-still-open audit it falls back to;
+still-open audit it falls back to; open_claims_audit: the open-claim
+audit's verdict and rewrite of a briefing by a hosted model;
 ledger_reconcile: the nightly reconcile; sched_agent: the backstop on
 local scheduling writes) and `tagging` (mail_tagger: Outlook categories).
 Each one asks `model_for(task)` which hosted model the owner's routing

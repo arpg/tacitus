@@ -847,14 +847,14 @@ def test_every_string_the_settings_screen_can_show_is_plain(owner, monkeypatch):
 
 def test_run_agent_asks_the_table_which_harness_runs_a_cron_lane():
     """run-agent.sh asks `model_routing.py harness` before its Claude lane,
-    and a codex answer runs the Codex lane with no gate; EA_HARNESS keeps
-    its gated path. A remote lane that already wrote the post asks nothing."""
+    and a codex answer runs the Codex lane with no gate; nothing else
+    picks it. A remote lane that already wrote the post asks nothing."""
     sh = (REPO / "run-agent.sh").read_text()
     ask = sh.index('model_routing.py" harness')
     assert sh.index('if [[ "$REMOTE_BRIEFING" == 0 ]]; then\n    ROUTED_HARNESS=') < ask
     assert '--agent "$AGENT" 2>>"$LOG_FILE" || echo claude)' in sh
     routed = sh.index('if [[ "$ROUTED_HARNESS" == "codex" ]]; then\n    CODEX_LANE=1')
-    assert ask < routed < sh.index('elif [[ "$REMOTE_BRIEFING" == 0 && "${EA_HARNESS:-claude}" == "codex" ]]')
+    assert ask < routed and sh.count("CODEX_LANE=1") == 1
     assert set(mr.AGENT_TASK.values()) == {"briefing", "audit", "digests"} <= set(mr.CODEX_TASKS)
     import remote_digests
     assert set(remote_digests.AGENTS) <= set(mr.AGENT_TASK)

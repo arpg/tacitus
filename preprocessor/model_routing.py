@@ -556,8 +556,8 @@ def harness(agent: str, routing: dict | None = None) -> str:
     """The harness that runs the agent's Claude lane (`claude` or
     `codex`): its task's hosted model (AGENT_TASK, `hosted_map`), so the
     switch moves the briefings, the audit and the digests with the rest.
-    run-agent.sh asks before it starts the lane; EA_HARNESS still forces
-    Codex."""
+    run-agent.sh asks before it starts the lane, and takes no other
+    word."""
     task = AGENT_TASK.get(agent)
     return REGISTRY[hosted_map(routing)[task] if task else BASE]["harness"]
 
