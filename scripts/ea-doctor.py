@@ -492,6 +492,27 @@ def check_codex_confined():
              "takes one whose commands get out of the sandbox off ea-bot's account)")
 
 
+def login_before_root_step(ea_dir: Path) -> bool:
+    """True, with its one FAIL, when the root step has linked ~/.ea into
+    ea-bot's home and this login cannot open the settings there: a login
+    made before the step has not joined group ea. Every check that reads
+    ~/.ea would then call something missing that is there."""
+    if not ea_dir.is_symlink():
+        return False
+    try:
+        os.listdir(ea_dir / "config")
+    except PermissionError:
+        fail("this login", f"it cannot open the settings in {ea_dir}/config, which open only to a "
+             "login made after the root step; the other checks wait for that login",
+             "log out of the computer (closing the terminal is not enough), log in again and run "
+             "this check again. If this line comes back after that, run the root step again: "
+             f"sudo bash {shlex.quote(str(REPO / 'deploy/apply-host.sh'))}")
+        return True
+    except OSError:
+        pass
+    return False
+
+
 def check_users_and_dirs(ea_dir: Path):
     try:
         pw = pwd.getpwnam("ea-bot")
@@ -529,10 +550,15 @@ def check_users_and_dirs(ea_dir: Path):
                               ("logs", lambda m: m & 0o070, "chmod 2775 ~/.ea/logs; chgrp ea"),
                               ("auth", lambda m: m & 0o050, "chmod 750 ~/.ea/auth; chgrp ea")):
         p = ea_dir / rel
-        if not p.exists():
+        try:
+            m = p.stat().st_mode & 0o7777
+        except (FileNotFoundError, NotADirectoryError):
             fail(f"dir: ~/.ea/{rel}", "missing", f"mkdir -p {p}; {fix}")
             continue
-        m = p.stat().st_mode & 0o7777
+        except OSError as e:
+            fail(f"dir: ~/.ea/{rel}", f"this login cannot reach it: {e.strerror or e}",
+                 f"check the modes and the group on the way: ls -ld {ea_dir}/ {p}")
+            continue
         (ok if mode_ok(m) else fail)(f"dir: ~/.ea/{rel}", f"mode {oct(m)}", fix)
 
 
@@ -3472,18 +3498,20 @@ def main() -> int:
                          "(docs/install-testing.md lists the names)")
     a = ap.parse_args()
     ea_dir = Path(a.ea_dir)
-    profile = configure(ea_dir, a.profile, a.ci)
-    ok("profile", profile)
-    check_profile_name(ea_dir, a.profile, a.ci)
-    if not DRAFTING:
-        ok("drafting", 'off ("drafting": false): no reply drafts are written')
-    if not NEEDS_CHAT:
-        check_reports(ea_dir)
-    if NEEDS_CHAT:
-        check_frontend(a.ci)
+    readable = a.ci or not login_before_root_step(ea_dir)
+    if readable:
+        profile = configure(ea_dir, a.profile, a.ci)
+        ok("profile", profile)
+        check_profile_name(ea_dir, a.profile, a.ci)
+        if not DRAFTING:
+            ok("drafting", 'off ("drafting": false): no reply drafts are written')
+        if not NEEDS_CHAT:
+            check_reports(ea_dir)
+        if NEEDS_CHAT:
+            check_frontend(a.ci)
     check_repo()
     check_templates()
-    if not a.ci:
+    if readable and not a.ci:
         check_users_and_dirs(ea_dir)
         check_config(ea_dir)
         check_pause(ea_dir)
