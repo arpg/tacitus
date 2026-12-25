@@ -595,6 +595,9 @@ if [[ "$ROUTED_HARNESS" == "codex" ]]; then
     LANE_NAME=Codex
     LANE_MODEL=codex
     log "Harness: codex (the hosted model in Settings)"
+elif [[ "$REMOTE_BRIEFING" == 0 && "${EA_HARNESS:-}" == "codex" ]]; then
+    # A crontab can still set it. It chooses nothing, and the log says so.
+    log "Harness: claude. EA_HARNESS is no longer read; choose Codex in Settings."
 fi
 
 if [[ "$CODEX_LANE" == 1 ]]; then

@@ -640,7 +640,8 @@ def test_the_bot_and_the_lane_runner_hand_turns_to_the_ghost():
     assert '_cg.active("chat")' in bot and "threading.Thread(target=_cg.enqueue" in bot
     lane = (REPO / "run-agent.sh").read_text()
     # the owner's Settings pick the program: no verdict and no variable does
-    assert "run-lane" in lane and 'codex_harness.py" gate' not in lane and "EA_HARNESS" not in lane
+    # (EA_HARNESS gets a log line: tests/test_codex_briefing_lane.py)
+    assert "run-lane" in lane and 'codex_harness.py" gate' not in lane and "EA_HARNESS_FORCE" not in lane
     assert lane.index("CODEX_LANE=1") < lane.index('if [[ "$REMOTE_BRIEFING" == 0 ]]; then\nset +e')
     # the ghost enqueue follows the report file, never a run Codex produced
     assert 'codex_harness.py" enqueue-lane' in lane

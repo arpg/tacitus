@@ -174,7 +174,8 @@ What Codex wrote goes through the checks of a Claude run
   Codex was unavailable (its usage limit was reached, ...)", with the
   reason in plain words (`hosted_failure.py`). The program's own error is
   in the run log alone. A usage limit, a missing sign-in and a missing
-  program get no second run, since it would meet the same. No Claude
+  program get no second run, since it would meet the same. A busy service
+  (HTTP 429, too many requests or tokens in one minute) gets it. No Claude
   briefing run replaces it. The run counts as failed, so a list digest
   leaves its mail in the inbox for the next run.
 

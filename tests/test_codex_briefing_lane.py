@@ -258,7 +258,20 @@ def test_a_usage_limit_gives_one_plain_line_and_no_second_run(lane):
     assert not list((ln.root / "log").glob(".codex-lane.*"))
 
 
+@pytest.mark.parametrize("error", [
+    "Rate limit reached for organization on tokens per min (TPM). Please try again in 11.054s.",
+    "exceeded retry limit, last status: 429 Too Many Requests",
+])
+def test_a_service_that_is_busy_for_a_moment_gets_the_second_run(lane, error):
+    ln = lane(ON_CODEX)
+    ln.answers("codex", "!" + error, GOOD)
+    got = ln.run(codex=True)
+    assert got["post"] == GOOD.strip() and not got["failed"]
+    assert len(ln.calls("codex")) == 2 and "Retry succeeded" in got["log"]
+
+
 @pytest.mark.parametrize("error,runs,words", [
+    ("exceeded retry limit, last status: 429 Too Many Requests", 2, "it was too busy"),
     ("unexpected status 401 Unauthorized", 1, "its account needs to sign in"),
     ("stream disconnected before completion", 2, "it stopped with an error that the run log has"),
 ])
@@ -321,7 +334,13 @@ def test_a_claude_limit_gives_the_line_it_gave(lane):
 
 @pytest.mark.parametrize("error,kind", [
     (LIMIT, hf.LIMIT),
-    ("codex turn failed: exceeded retry limit, last status: 429 Too Many Requests", hf.LIMIT),
+    ("codex turn failed: exceeded retry limit, last status: 429 Too Many Requests", hf.BUSY),
+    ("Rate limit reached for organization on tokens per min (TPM). Please try again in 11.054s.", hf.BUSY),
+    ("429 Too Many Requests: usage_limit_reached", hf.LIMIT),
+    ("You exceeded your current quota, please check your plan", hf.LIMIT),
+    ("codex could not start: Disk quota exceeded (os error 122)", hf.OTHER),
+    ("codex turn failed: design interrupted", hf.OTHER),
+    ("unknown variant; assign in config.toml", hf.OTHER),
     ("codex turn failed: Your access token could not be refreshed because your refresh token was revoked. "
      "Please log out and sign in again.", hf.SIGN_IN),
     ("codex exit 1: Not logged in. Run codex login", hf.SIGN_IN),
@@ -341,7 +360,36 @@ def test_the_programs_error_has_a_kind_and_never_shows(error, kind):
 def test_the_time_is_said_for_a_limit_alone():
     assert hf.words("usage limit reached, please try again in 3 days 2 hours. More").endswith(
         "try again in 3 days 2 hours")
+    assert hf.words("usage limit reached, try again in 2.5 hours.").endswith("try again in 2.5 hours")
+    # no part of a time in a form it does not know
+    assert hf.words("usage limit reached, try again at 2026-12-25T17:05") == "its usage limit was reached"
     assert "try again" not in hf.words("timed out, try again in a moment")
+    assert "try again" not in hf.words("rate limit reached, try again in 11.054s")
+
+
+# ── the choice of the program ────────────────────────────────────────
+
+@pytest.mark.parametrize("routed,harness,remote,line", [
+    ("claude", "codex", 0, "Harness: claude. EA_HARNESS is no longer read; choose Codex in Settings."),
+    ("codex", "codex", 0, "Harness: codex (the hosted model in Settings)"),
+    ("claude", "claude", 0, ""),
+    ("claude", None, 0, ""),
+    ("claude", "codex", 1, ""),
+])
+def test_a_crontab_that_still_sets_ea_harness_gets_one_log_line(tmp_path, routed, harness, remote, line):
+    src = (REPO / "run-agent.sh").read_text()
+    body = src[src.index("CODEX_LANE=0\nLANE_NAME"):src.index("# Build the prompt from the skill file")]
+    _program(tmp_path / "py", f"#!/bin/sh\necho {routed}\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("EA_")}
+    env.update({"EA_HARNESS": harness, "EA_HARNESS_FORCE": "1"} if harness else {})
+    script = (f"set -euo pipefail\nMODEL=opus REMOTE_BRIEFING={remote} AGENT=weekly-audit EA_DIR=/x SCRIPT_DIR=/x "
+              f"SKILL_FILE=/x/s.md LOG_FILE=/dev/null PYTHON3={_quote(str(tmp_path / 'py'))}\n"
+              'log() { echo "$*"; }\n' + body + '\necho "lane=$CODEX_LANE"')
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env)
+    assert r.returncode == 0, r.stderr
+    out = r.stdout.splitlines()
+    assert [x for x in out if x.startswith("Harness:")] == ([line] if line else [])
+    assert out[-1] == f"lane={int(routed == 'codex')}"
 
 
 if __name__ == "__main__":

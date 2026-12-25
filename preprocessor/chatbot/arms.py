@@ -215,6 +215,7 @@ def _hosted_failure_detail(error: str, provider: str) -> str:
     """Explain the fallback without posting raw provider or host errors."""
     said = {
         hosted_failure.LIMIT: f"{provider} hit a usage limit.",
+        hosted_failure.BUSY: f"{provider} was too busy.",
         hosted_failure.SIGN_IN: f"The bot’s {provider} account needs to sign in.",
         hosted_failure.PERMISSION: f"{provider} could not access a file it needed on the bot’s host.",
         hosted_failure.TIMEOUT: f"{provider} timed out.",

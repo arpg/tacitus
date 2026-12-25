@@ -8,11 +8,13 @@
 - **When Codex cannot run a briefing, one plain line says why.**
   "Codex was unavailable (its usage limit was reached, try again at 5:05
   PM)". The program's own error text stays in the run log. A usage limit or
-  a missing sign-in is not tried a second time.
+  a missing sign-in is not tried a second time; a service that is too busy
+  for a moment is.
 - **A list digest that Codex could not write leaves its mail for the next run.**
   Such a run counted as posted, and the lists' mail was filed away unread.
 - **Settings is the only place that chooses Codex for scheduled runs.**
   `run-agent.sh` no longer reads `EA_HARNESS` and `EA_HARNESS_FORCE`, and it
-  asks for no comparison result first. If one of them is in your crontab,
-  choose Codex in Settings in its place. The comparison tools stay as
+  asks for no comparison result first. If `EA_HARNESS=codex` is in your
+  crontab, choose Codex in Settings in its place; until then the lane runs
+  on Claude and the run log says so. The comparison tools stay as
   measuring tools.
