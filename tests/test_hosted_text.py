@@ -53,6 +53,7 @@ def test_a_tool_call_an_error_or_no_answer_is_no_answer():
 
 def test_the_owner_call_runs_as_the_owner_with_its_own_binary_and_no_prefix(monkeypatch):
     seen = {}
+    monkeypatch.setattr(ht.sys, "platform", "linux")    # a Mac asks for the checked copy first (below)
     monkeypatch.setattr(ht, "owner_binary", lambda: "/home/o/.nvm/versions/node/v24/bin/codex")
     r = ht.codex("mail text", as_owner=True, runner=lambda prompt, **kw: seen.update(kw) or _answer("{}"))
     assert r["rc"] == 0 and "prefix" not in seen and "last_message_dir" not in seen
@@ -60,6 +61,27 @@ def test_the_owner_call_runs_as_the_owner_with_its_own_binary_and_no_prefix(monk
     assert seen["env"]["PATH"].startswith("/home/o/.nvm/versions/node/v24/bin")
     monkeypatch.setattr(ht, "owner_binary", lambda: "")
     assert ht.codex("p", as_owner=True, runner=lambda *a, **k: pytest.fail("ran"))["rc"] == 127
+
+
+def test_on_a_mac_the_owner_call_starts_no_codex_until_the_assistant_has_a_checked_one(tmp_path, monkeypatch):
+    monkeypatch.setenv("EA_BOT_HOME", str(tmp_path))
+    monkeypatch.setattr(ht, "owner_binary", lambda: "/made/up/bin/codex")
+    ran = []
+
+    def run(prompt, **kw):
+        ran.append(kw["codex_bin"])
+        return _answer("{}")
+    monkeypatch.setattr(ht.sys, "platform", "darwin")
+    r = ht.codex("mail text", as_owner=True, runner=run)
+    assert r["rc"] == 127 and r["text"] == "" and "no checked Codex" in r["stderr"] and ran == []
+    copy = tmp_path / ".local" / "bin" / "codex"
+    copy.parent.mkdir(parents=True)
+    copy.touch()
+    assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 0
+    copy.unlink()
+    monkeypatch.setattr(ht.sys, "platform", "linux")
+    assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 0
+    assert ran == ["/made/up/bin/codex"] * 2
 
 
 def test_run_takes_the_table_s_model_and_hands_a_codex_miss_to_claude_once(monkeypatch):
@@ -151,3 +173,20 @@ def test_the_tagger_asks_codex_as_the_owner_and_falls_back_to_claude(monkeypatch
     monkeypatch.setattr(mt.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or R())
     verdicts, usage = mt.ask_model("mail text", "haiku")
     assert verdicts == {"1": ["Action"]} and usage["model"] == "haiku" and "-p" in ran[0]
+
+
+def test_the_owners_codex_is_found_where_its_own_installer_links_it(tmp_path, monkeypatch):
+    import codex_cli
+    monkeypatch.setattr(codex_cli, "binary", lambda: "")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert ht.owner_binary() == ""
+    direct = tmp_path / ".local" / "bin" / "codex"
+    direct.parent.mkdir(parents=True)
+    direct.touch(mode=0o755)
+    nvm = tmp_path / ".nvm" / "versions" / "node" / "v24" / "bin" / "codex"
+    nvm.parent.mkdir(parents=True)
+    nvm.touch(mode=0o755)
+    monkeypatch.setattr(ht.sys, "platform", "darwin")
+    assert ht.owner_binary() == str(direct)
+    monkeypatch.setattr(ht.sys, "platform", "linux")
+    assert ht.owner_binary() == str(nvm)

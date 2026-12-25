@@ -83,7 +83,7 @@ def test_counts_per_mode_and_platform():
     assert n("reviewer", "linux", google=False) == 3
     assert n("assistant", "macos") == n("collaborator", "macos") == 7, "one root step on macOS too"
     assert n("reviewer", "macos") == n("reviewer", "linux") == 6
-    assert n("assistant", "linux", codex=True) == 8 and n("assistant", "macos", codex=True) == 7
+    assert n("assistant", "linux", codex=True) == 8 == n("assistant", "macos", codex=True)
     assert n("assistant", "linux", drive=True) == 8 == n("reviewer", "linux", drive=True) + 1
     assert n("assistant", "linux", chat_platform="slack") == 7
     every = O.counts(O.owner_steps("assistant", "linux"))
@@ -261,6 +261,16 @@ def test_install_md_counts_and_numbers_match_the_source():
     assert slack.index("slack-app") == slack.index("root") - 1
     assert f"the Slack app (SETUP.md \"Slack\") comes before step {ids.index('root') + 1}" in tail
     assert f"there is no step {ids.index('phone') + 1}" in tail
+
+
+def test_the_codex_step_is_the_same_on_a_mac():
+    for plat in ("linux", "macos"):
+        ids = [s["id"] for s in O.owner_steps("assistant", plat, codex=True)]
+        assert ids.index("codex") > ids.index("root"), "the account it signs in is the root step's"
+        assert "codex" not in [s["id"] for s in O.owner_steps("assistant", plat)]
+    step = {p: next(s for s in O.owner_steps("assistant", p, codex=True) if s["id"] == "codex")
+            for p in ("linux", "macos")}
+    assert step["linux"] == step["macos"]
 
 
 def test_install_md_says_macos_has_the_same_steps():

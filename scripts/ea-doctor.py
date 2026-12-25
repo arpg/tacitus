@@ -29,6 +29,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -432,6 +433,63 @@ def check_codex_probe():
         ok(name, out or "codex answers")
     else:
         warn(name, f"rc={p.returncode}: {out}", "codex is optional; the script's own output says what is missing")
+
+
+def check_codex_confined():
+    """On a Mac where ea-bot has Codex: a command in Codex's own sandbox
+    writes only in its folder and has no network
+    (preprocessor/codex_confined.py, run as ea-bot; no model call). Nothing
+    else confines a Codex turn there, so a check that does not pass FAILs.
+    Where ea-bot has no Codex: WARN when a task is set to Codex, else no
+    row. No row on Linux."""
+    if sys.platform != "darwin":
+        return
+    name = "codex: sandbox"
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    try:
+        home = _resident_home()
+        import codex_harness
+        bin_path = ":".join(codex_harness.resident_path())
+    except (KeyError, ImportError):
+        return
+    there = _as_ea_bot("test", "-x", str(home / ".local/bin/codex"))
+    if there is None:
+        warn(name, "not checked: sudo asks for a password", "sudo -v, then run the doctor again")
+        return
+    back = shlex.join([sys.executable, str(REPO / "preprocessor/model_routing.py"), "set-hosted"])
+    back = (f"{back} claude (a task set to Codex on its own needs also: {back} --clear-task <task>, "
+            "or Claude on the Settings page)")
+    if there.returncode != 0:
+        try:
+            import model_routing
+            on_codex = [t for t in model_routing.TASKS
+                        if model_routing.harness_of(model_routing.hosted_model(t)) in model_routing.MAC_OWN_COPY]
+        except Exception as e:
+            warn(name, f"ea-bot has no Codex, and the model choice is unreadable: {e}")
+            return
+        if on_codex:
+            warn(name, f"ea-bot has no Codex, and Codex is the choice for: {', '.join(on_codex)}. Scheduled work "
+                       "on it (the briefing, the weekly check, the digests) fails; a chat goes to Claude",
+                 f"put Codex on ea-bot's account: bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))}. "
+                 f"Or give the work to Claude: {back}")
+        return
+    script = home / "ea-system/preprocessor/codex_confined.py"
+    r = _as_ea_bot("env", f"HOME={home}", f"PATH={bin_path}", "python3", str(script), "check")
+    try:
+        said = json.loads(r.stdout)
+        held, detail = said["ok"] is True, str(said["detail"])
+    except (AttributeError, ValueError, KeyError, TypeError):
+        why = " ".join(r.stderr.split())[-160:] if r is not None else "it did not finish"
+        warn(name, f"the check gave no answer: {why}",
+             f"sudo -u ea-bot env HOME={home} PATH={bin_path} python3 {script} check")
+        return
+    if held:
+        ok(name, detail)
+    else:
+        fail(name, detail,
+             f"put Claude back: {back}. Then update macOS and Codex and run: "
+             f"bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))} (it puts in a Codex that passes, and "
+             "takes one whose commands get out of the sandbox off ea-bot's account)")
 
 
 def check_users_and_dirs(ea_dir: Path):
@@ -3444,6 +3502,7 @@ def main() -> int:
         check_pdf_reader()
         check_chat_reads()
         check_model_routing()
+        check_codex_confined()
         if not NEEDS_CHAT:
             check_push()
         check_cron()

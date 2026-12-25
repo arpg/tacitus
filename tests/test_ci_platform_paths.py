@@ -28,6 +28,7 @@ def _pattern():
     "docs/dev/vm-install-check-macos-26.md", "tests/install/smoke.sh",
     "tests/test_native_helper_live.py", "tests/native_helper_probe.swift",
     "scripts/native_app.py", "scripts/dev/mac_helper_record.py", "deploy/macos/tacitus-native/helper.json",
+    "preprocessor/codex_confined.py", "preprocessor/codex_cli.py", "tests/test_codex_confined.py",
 ])
 def test_a_platform_path_is_matched(path):
     assert _pattern().search(path), path

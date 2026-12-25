@@ -346,14 +346,9 @@ harness_words() {
         say "not install it: setup opens a page in your browser that needs no AI,"
         say "and the page ends with the steps left for this terminal."
     fi
-    if [ "$PLATFORM" = "linux" ]; then
-        say "Setup then signs $PRODUCT's own account in to Codex, which does the work."
-        say "Reading mail and writing replies stay on Claude, so that account still"
-        say "gets a Claude Code of its own and a Claude login."
-    else
-        say "On macOS Claude still does the work (the Codex step runs on Linux only):"
-        say "$PRODUCT's own account gets a Claude Code of its own and a Claude login."
-    fi
+    say "Setup then signs $PRODUCT's own account in to Codex, which does the work."
+    say "Reading mail and writing replies stay on Claude, so that account still"
+    say "gets a Claude Code of its own and a Claude login."
 }
 
 # The pick, one word, for setup's "Claude or Codex" step

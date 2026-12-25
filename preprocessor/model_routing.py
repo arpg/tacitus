@@ -970,6 +970,9 @@ def _there(path: Path) -> bool | None:
 # turn starts (sandbox_proof.py): set up only once the last probe passed.
 # Codex states its closed network itself (CODEX_SANDBOX_NETWORK_DISABLED).
 NETWORK_PROBED = frozenset({"antigravity"})
+# The harnesses whose turn on a Mac starts the resident's own copy of the
+# program and no other (codex_cli.resident_program).
+MAC_OWN_COPY = frozenset({"codex"})
 
 
 def _sandbox_shown_closed(harness: str) -> bool | None:
@@ -999,7 +1002,9 @@ def hosted_ready(home: Path | None = None) -> dict[str, bool]:
         if home is None or not prog:
             out[key] = True
             continue
-        found = [_there((Path(d) if d.startswith("/") else home / d) / prog) for d in RESIDENT_PATH]
+        own = sys.platform == "darwin" and m["harness"] in MAC_OWN_COPY
+        dirs = (".local/bin",) if own else RESIDENT_PATH
+        found = [_there((Path(d) if d.startswith("/") else home / d) / prog) for d in dirs]
         has = True if True in found else (None if None in found else False)
         out[key] = (has is not False and (not login or _there(home / login) is not False)
                     and _sandbox_shown_closed(m["harness"]) is not False)
