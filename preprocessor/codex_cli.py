@@ -41,9 +41,10 @@ from pathlib import Path
 CODEX_BIN = os.environ.get("EA_CODEX_BIN", "codex")
 PROBE_TIMEOUT_S = 120
 SANDBOXES = ("read-only", "workspace-write")
-# Features off in every run: the account's apps, its plugins and its hooks.
-# EA work goes through the EA's own scripts.
-RUN_OFF = ("apps", "plugins", "hooks")
+# Features off in every run: the account's apps, its plugins, its hooks and
+# Codex's own memories. EA work goes through the EA's own scripts, and what
+# one run learns reaches the next one only through the EA's own stores.
+RUN_OFF = ("apps", "plugins", "hooks", "memories")
 # What Codex says at start-up, before any turn, about a feature name that
 # its version does not have.
 UNKNOWN_FEATURE_RE = re.compile(r"^Error: Unknown feature flag: ([\w.-]+)\s*$", re.M)

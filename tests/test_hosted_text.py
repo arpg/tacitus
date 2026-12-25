@@ -27,14 +27,14 @@ def _off(cmd):
 def test_the_build_turns_features_off_and_takes_a_named_binary():
     cmd = codex_cli.build(cwd="/w", disable=("shell_tool", "apps"), codex_bin="/opt/codex/bin/codex")
     assert cmd[0] == "/opt/codex/bin/codex" and cmd[-1] == "-"
-    assert _off(cmd) == ["apps", "plugins", "hooks", "shell_tool"], "each once"
-    assert _off(codex_cli.build(cwd="/w")) == ["apps", "plugins", "hooks"], "a run with tools"
+    assert _off(cmd) == ["apps", "plugins", "hooks", "memories", "shell_tool"], "each once"
+    assert _off(codex_cli.build(cwd="/w")) == ["apps", "plugins", "hooks", "memories"], "a run with tools"
 
 
 def test_a_tool_less_command_has_no_shell_browser_computer_image_or_web_search():
     cmd = codex_cli.build(cwd="/w", disable=ht.CODEX_OFF)
     assert {"shell_tool", "unified_exec", "view_image", "browser_use", "browser_use_external", "in_app_browser",
-            "computer_use", "image_generation", "apps", "plugins", "hooks"} == set(_off(cmd))
+            "computer_use", "image_generation", "apps", "plugins", "hooks", "memories"} == set(_off(cmd))
     assert 'web_search="disabled"' in cmd
 
 

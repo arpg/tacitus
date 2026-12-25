@@ -456,7 +456,7 @@ def _limits(cmd, *, roots, cwd, search="disabled"):
     assert f'web_search="{search}"' in conf
     assert [c for c in conf if c.startswith("projects=")] == [
         f'projects={{{json.dumps(str(cwd))}={{trust_level="untrusted"}}}}']
-    assert [cmd[i + 1] for i, a in enumerate(cmd) if a == "--disable"][:3] == ["apps", "plugins", "hooks"]
+    assert [cmd[i + 1] for i, a in enumerate(cmd) if a == "--disable"][:4] == ["apps", "plugins", "hooks", "memories"]
 
 
 @pytest.mark.parametrize("resume", ["", "t1"])
