@@ -2472,6 +2472,14 @@ while it is unchanged, and a field drawn anew (its card changed) gets its
 words, its cursor and the focus back, found by its message or item and its
 own name; an open day control keeps itself by place.
 
+A press on a control holds what would draw (`PRESS` in `app.js`): the
+answers of calls, the stream's events and the timers that draw wait, in
+order, until the click has run. A browser drops the click of a control
+that is replaced between finger down and finger up, so a tap on Send would
+otherwise do nothing when news came in that moment. A press that ends with
+no click (a scroll, a finger that slid off) lets the news draw at once or
+0.4 s later, and a press whose end the page never hears of after 3 s.
+
 ### The commute
 
 The owner has about fifteen minutes on his way in each workday morning in

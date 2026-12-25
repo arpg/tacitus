@@ -211,6 +211,35 @@ let T = DIRECT;
 let RELAY = null; // the relay transport of this browser's pairing, once made
 const HOST_GONE_MS = 8000;
 
+// A press on a control (a button, a link) holds what would draw: answers of calls, stream events and the timers that
+// draw (drawLater) wait until its click has run. A browser drops the click of a control replaced between finger down
+// and finger up, or gives it to what moved under the finger, so a Send tapped as news comes would send nothing. A press
+// that ends with no click (a scroll, a finger that slid off) lets go at once or PRESS.grace after, and one never seen
+// to end after PRESS.most.
+const PRESS = { on: false, held: [], timer: 0, grace: 400, most: 3000 };
+const pressEnds = (ms) => { clearTimeout(PRESS.timer); PRESS.timer = setTimeout(letGo, ms); };
+function letGo() {
+  clearTimeout(PRESS.timer);
+  PRESS.on = false;
+  while (PRESS.held.length && !PRESS.on) try { PRESS.held.shift()(); } catch (e) { console.error(e); }
+}
+const unpressed = (fn) => { if (PRESS.on || PRESS.held.length) PRESS.held.push(fn); else fn(); };
+const drawLater = (fn, ms) => setTimeout(() => unpressed(fn), ms);
+const pressOver = () => new Promise(unpressed);
+function watchPress() {
+  const on = (t, fn) => addEventListener(t, fn, true);
+  on('pointerdown', (e) => {
+    if (!e.isPrimary || e.button || !(e.target instanceof Element) || !e.target.closest('button, a[href], summary, label, input, select')) return;
+    PRESS.on = true;
+    pressEnds(PRESS.most);
+  });
+  on('pointerup', () => { if (PRESS.on) pressEnds(PRESS.grace); }); // its click follows, on some phones a moment later
+  on('click', () => { if (PRESS.on) pressEnds(0); }); // once the click's own handlers have run
+  on('pointercancel', letGo);
+  addEventListener('blur', letGo);
+  document.addEventListener('visibilitychange', letGo);
+}
+
 // One call on the API. Of several calls on one path the newest says how things are now: a read answered after a newer
 // read of its path started gives that one's answer, so a slow answer never draws an old list over a new one. A settings
 // page's save answers its values, so there a read follows a newer save too, and a save a newer save: a read asked
@@ -226,8 +255,8 @@ async function call(method, path, body) {
   onWay(1);
   try {
     let got;
-    try { got = await p; } catch (e) { if (S.halted) return STOPPED; throw e; }
-    for (let seen = n, q; (q = kinds.map((k) => at[k]).reduce((a, b) => (b.n > a.n ? b : a), { n: 0 })).n > seen;) {
+    try { got = await p; } catch (e) { if (PRESS.on) await pressOver(); if (S.halted) return STOPPED; throw e; }
+    for (let seen = n, q; (PRESS.on && await pressOver(), q = kinds.map((k) => at[k]).reduce((a, b) => (b.n > a.n ? b : a), { n: 0 })).n > seen;) {
       seen = q.n;
       try { got = await q.p; } catch { break; } // a newer call that failed: this answer stands
     }
@@ -1406,7 +1435,7 @@ function talkSearchSoon() {
     drawRows();
   }, 200);
 }
-function drawRows() { if (S.halted) return; // the refusal took the page
+function drawRows() { if (S.halted || inThread()) return; // the refusal took the page, or an open thread has the pane
   const box = $('messages'), key = listKey(), th = S.threads.get(key), every = key === EVERY, only = every && S.actOnly;
   if (!th || th.loading) { drawActive(); return; }
   const terms = wordsOf(fold($('talk-q').value.trim())), floor = th.more ? th.floor || 0 : 0;
@@ -1550,7 +1579,7 @@ function hold(ref, done, m = null) {
   spot.done = done; // an answer that never comes lets go once a turn's window is past
   spot.busy = !done;
   if (done) Object.assign(spot, { back: false, undo: '', card: true, said: plainLine(String((m && m.text) || '').replace(/^\s*:[a-z0-9_+-]+:\s*/, '')) || 'Done.' });
-  spot.ends = setTimeout(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); drawItem(ref); } }, done ? SETTLE_MS : 180000);
+  spot.ends = drawLater(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); drawItem(ref); } }, done ? SETTLE_MS : 180000);
   drawItem(ref);
 }
 
@@ -2146,7 +2175,7 @@ async function loadConv(ch, tk) {
   } catch { return; }
   if (S.itemConv && tkey(...S.itemConv) === key) drawItemView();
 }
-const itemSoon = () => { clearTimeout(S.itemTimer); S.itemTimer = setTimeout(drawItemView, 60); };
+const itemSoon = () => { clearTimeout(S.itemTimer); S.itemTimer = drawLater(drawItemView, 60); };
 function drawItemView() {
   const ref = S.item;
   if (!ref) return;
@@ -2418,7 +2447,7 @@ async function homeAct(it, choice, arg) {
   if (out.undo || out.held || out.gone) Object.assign(spot, { said: out.said, undo: out.undo || '', back: false, end: Date.now() + ms }); // a Not done, a room opened: its line alone
   else S.homeSaid.set(ref, { text: NOTED.includes(choice) ? '' : out.said || '', goto: req ? out.goto : '' }); // a draft's place: a link, Home stays
   if (NOTED.includes(choice)) loadItem(ref); // the turn in its thread: Working, then its answer or its card
-  setTimeout(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); drawItem(ref); } }, ms);
+  drawLater(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); drawItem(ref); } }, ms);
   homeSoon();
   if (out.goto && /^https:/.test(out.goto)) window.open(out.goto, '_blank', 'noopener');
   else if (out.goto && !req) { goTo(out.goto); if (out.said) toast(out.said); } // a conversation where the work goes on
@@ -2859,7 +2888,7 @@ function onEvent(type, id, raw) {
   let data;
   try { data = JSON.parse(raw); } catch { return; }
   if (!data || typeof data !== 'object') return;
-  if (S.ready) apply(type, data, seq); else S.queue.push([type, data, seq]);
+  if (S.ready) unpressed(() => apply(type, data, seq)); else S.queue.push([type, data, seq]);
 }
 
 function apply(type, data, seq = 0) {
@@ -6286,6 +6315,7 @@ async function boot() {
 }
 
 async function init() {
+  watchPress();
   try { useBrand(JSON.parse(localStorage.getItem(BRAND_KEY)), false); } catch { /* the engine's names until /api/me */ }
   // An image that fails loads once more a moment later; a logo hides while it fails (the name, never a broken image).
   ['error', 'load'].forEach((t) => document.addEventListener(t, ({ type, target: img }) => {
