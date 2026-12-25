@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import test_vm_install_check as base  # noqa: E402
 
 vic = base.vic
+_fixed_local_names = base._fixed_local_names    # an autouse fixture holds in its own module only
 FAKE = ROOT / "tests" / "install" / "fake-codex.sh"
 GOOD = [("install.sh --no-launch", lambda: vic.Result(0, "[install] Using Codex.\nReady.\nrecorded: codex\n")),
         ("root-step.exp", lambda: vic.Result(1, "    steps to run = web-serve\nfailed: web-serve\n")),

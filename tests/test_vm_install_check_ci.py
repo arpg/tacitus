@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import test_vm_install_check as base  # noqa: E402
 
 vic = base.vic
+_fixed_local_names = base._fixed_local_names    # an autouse fixture holds in its own module only
 
 
 def test_the_local_runner_runs_plain_commands(tmp_path):

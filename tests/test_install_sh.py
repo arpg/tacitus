@@ -25,6 +25,8 @@ INSTALL = REPO / "install.sh"
 SCRIPT = INSTALL.read_text()
 BASH = "/bin/bash"
 PREREQS = ["git", "curl", "python3", "pip", "sudo", "Claude Code"]
+# How install.sh says to get Codex on this system.
+GET_CODEX = "brew install --cask codex" if sys.platform == "darwin" else "npm install -g @openai/codex"
 
 
 # A sudo that answers yes, first on PATH for the runs that use this host's
@@ -719,7 +721,7 @@ def test_with_neither_the_person_can_pick_codex_and_gets_the_three_commands(tmp_
     code, out = _run_pty(["--no-launch"], copy, path, env, "3\n2\n")
     assert code == 1, out
     assert "Please type one of the numbers above" in out, "3 is no choice without Codex"
-    for line in ("npm install -g @openai/codex", "codex login", "./install.sh --models codex",
+    for line in (GET_CODEX, "codex login", "./install.sh --models codex",
                  "Nothing was installed."):
         assert line in out, line
     assert "curl -fsSL" not in _calls(log) and not harness.exists()
@@ -790,7 +792,7 @@ def test_a_named_pick_is_followed_or_the_run_stops(tmp_path):
         r = _run(["--no-launch", *how], cwd=copy2, path=path2, env=env2)
         assert r.returncode == 1, r.stdout + r.stderr
         assert re.search(r"MISSING\s+Codex\s+you asked for Codex, and it is not installed", r.stdout)
-        assert "npm install -g @openai/codex" in r.stdout and not harness2.exists()
+        assert GET_CODEX in r.stdout and not harness2.exists()
 
 
 def test_a_pick_that_cannot_be_recorded_stops_unless_it_is_claude(tmp_path):
