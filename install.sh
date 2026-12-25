@@ -66,6 +66,7 @@ MIN_PY_MINOR=10
 # last to catch up); a newer interpreter fails pip on a package build.
 MAX_PY_MINOR=14
 DEFAULT_REPO="https://github.com/arpg/tacitus.git"
+INSTALL_URL="https://raw.githubusercontent.com/arpg/tacitus/main/install.sh"
 CLAUDE_INSTALLER="https://claude.ai/install.sh"
 DEFAULT_PRODUCT="Tacitus"
 
@@ -128,6 +129,32 @@ row()  {
 # The command that fixes a missing row, on the line under it.
 fix()  { printf '  %-8s %-12s   %s\n' "" "" "$*"; }
 die()  { printf '\ninstall.sh stopped: %s\n' "$*" >&2; exit 1; }
+
+# The command that starts this script again in the way that works here: from
+# the checkout it is in, by the checkout's path from another folder, and
+# from the web when the script came down a pipe and nothing is on the disk.
+# $1: claude, codex or both, for another answer than this run's.
+again() {
+    local args="" models="${1:-}"
+    if [ -n "$models" ]; then
+        args=" --models $models"
+    elif [ -n "$MODELS_PREF" ]; then
+        models="$MODELS_PREF"
+        [ "$models" != "claude codex" ] || models="both"
+        args=" --models $models"
+    fi
+    if [ -n "$HARNESS_PREF" ]; then
+        case "$models" in ""|both) args="$args --harness $HARNESS_PREF" ;; esac
+    fi
+    [ -z "$SETUP_PROFILE" ] || args="$args --profile $SETUP_PROFILE"
+    if [ -z "$SRC" ] || [ ! -f "$SRC/install.sh" ]; then
+        say "curl -fsSL $INSTALL_URL | bash${args:+ -s --$args}"
+    elif [ "$SRC" = "$PWD" ]; then
+        say "./install.sh$args"
+    else
+        say "bash $(printf '%q' "$SRC/install.sh")$args"
+    fi
+}
 
 usage() {
     say "usage: install.sh [--check | --no-launch] [--profile reviewer|assistant|collaborator]"
@@ -326,11 +353,13 @@ recorded_models() {
 }
 
 # The one that does the work when both are used: --harness, else the one
-# recorded before, else Claude.
+# recorded with an earlier answer, also when --models adds the other one to
+# it, else Claude. The file alone, with no answer beside it, names only the
+# program that ran setup.
 worker_of_both() {
     local file="${EA_HARNESS_FILE:-$HOME/.local/share/ea-system/harness}" word=""
     word="$HARNESS_PREF"
-    if [ -z "$word" ] && [ "$PICKED" = recorded ] && [ -r "$file" ]; then word="$(<"$file")"; fi
+    if [ -z "$word" ] && [ -n "$(recorded_models)" ] && [ -r "$file" ]; then word="$(<"$file")"; fi
     if [ "$word" = codex ]; then HARNESS=codex; else HARNESS=claude; fi
 }
 
@@ -403,8 +432,8 @@ ask_models() {
     [ "$ASK_MODELS" = 1 ] || return 0
     if ! can_ask; then
         say ""
-        say "$PRODUCT will work with Claude. To use Codex, run ./install.sh --models codex"
-        say "(or --models both)."
+        say "$PRODUCT will work with Claude. To use Codex, or both (both in place of codex), run:"
+        say "  $(again codex)"
         return 0
     fi
     heading "Which AI does the work?"
@@ -434,7 +463,7 @@ ask_models() {
                 return 0 ;;
             3|4)
                 if [ -n "$CODEX_PATH" ]; then
-                    if [ "$ANSWER" = 4 ]; then HARNESS_PREF=codex; fi
+                    if [ "$ANSWER" = 4 ]; then HARNESS_PREF=codex; else HARNESS_PREF=claude; fi
                     use_models "claude codex" answered
                     return 0
                 fi ;;
@@ -443,8 +472,10 @@ ask_models() {
     done
 }
 
-# How Codex gets on this computer.
+# How Codex gets on this computer. npm puts it beside itself, so an npm in
+# a folder of the person's own needs no sudo and the system's needs one.
 codex_hint() {
+    local npm=""
     if [ "$PLATFORM" = "macos" ]; then
         if have brew || [ -x /opt/homebrew/bin/brew ] || [ -x /usr/local/bin/brew ]; then
             say "brew install --cask codex"
@@ -452,7 +483,12 @@ codex_hint() {
             say "install Homebrew (https://brew.sh), then: brew install --cask codex"
         fi
     elif have npm; then
-        say "npm install -g @openai/codex"
+        npm="$(command -v npm 2>/dev/null)" || npm="/usr/bin/npm"
+        if [ -w "${npm%/*}" ]; then
+            say "npm install -g @openai/codex"
+        else
+            say "sudo npm install -g @openai/codex"
+        fi
     else
         say "$(pkg_hint npm npm), then: sudo npm install -g @openai/codex"
     fi
@@ -462,7 +498,9 @@ codex_first() {
     say "  Codex is not on this computer yet. Do these three things, in this order:"
     say "    1. Install it:            $(codex_hint)"
     say "    2. Sign in to it:         codex login"
-    say "    3. Start this again:      ./install.sh --models codex"
+    say "       With no screen here:   codex login --device-auth"
+    say "    3. Start this again:"
+    say "       $(again codex)"
     say "  Nothing was installed."
     exit 1
 }
@@ -525,6 +563,18 @@ The Docker install works with Claude only. The normal install works with Codex.
 LIST
 }
 
+# A file of the code, as a command names it from this folder. A piped run
+# downloads the code after this, to ~/ea-system.
+in_checkout() {
+    if [ -n "$SRC" ] && [ "$SRC" = "$PWD" ]; then
+        say "$1"
+    elif [ -n "$SRC" ]; then
+        printf '%q\n' "$SRC/$1"
+    else
+        printf '%q\n' "${EA_SRC:-$HOME/ea-system}/$1"
+    fi
+}
+
 # Text from standard input as a list, wrapped with builtins only.
 bullets() {
     local line word out
@@ -560,13 +610,15 @@ harness_words() {
         if [ "$HARNESS" = codex ]; then which="Codex"; else which="Claude"; fi
         say "  $which does the work. Settings has the choice between the two at any time."
     elif [ "$PICKED" != answered ]; then
-        say "  To use the other one instead, run: ./install.sh --models $other"
-        say "  To use both, run:                  ./install.sh --models both"
+        say "  To use the other one instead, run:"
+        say "    $(again "$other")"
+        say "  To use both, run:"
+        say "    $(again both)"
     fi
     if [ "$MODELS" = codex ]; then
         heading "What you do not get with Codex alone"
         codex_alone | bullets
-        say "  To add Claude later, run one command: bash scripts/install/ea-bot-token.sh"
+        say "  To add Claude later, run one command: bash $(in_checkout scripts/install/ea-bot-token.sh)"
     fi
     uses codex || return 0
     heading "You sign in to Codex twice"
@@ -580,6 +632,8 @@ harness_words() {
         say "  The first one is done. Setup asks you for the second one when it is time."
     else
         say "  The first one is not done yet. To do it, type: codex login"
+        say "  On a computer without a screen, type: codex login --device-auth"
+        say "  It shows a link and a code for the browser of your phone or another computer."
     fi
 }
 
@@ -688,10 +742,11 @@ check_prereqs() {
     say ""
     if [ "$MISSING" -gt 0 ]; then
         if [ "$MISSING" -eq 1 ]; then
-            say "${RED}1 thing is missing.${RESET} Type the command under it, then run install.sh again."
+            say "${RED}1 thing is missing.${RESET} Type the command under it. Then start this again:"
         else
-            say "${RED}$MISSING things are missing.${RESET} Type the commands under them, then run install.sh again."
+            say "${RED}$MISSING things are missing.${RESET} Type the commands under them. Then start this again:"
         fi
+        say "  $(again)"
         return 1
     fi
     say "${GREEN}Everything setup needs is here.${RESET}"

@@ -126,7 +126,7 @@ def test_check_on_a_bare_path_reports_git_and_python_missing(tmp_path):
     # python3 is also looked for at fixed paths (Homebrew, python3.1x), so a
     # bare PATH may still find one; git and curl are PATH-only.
     assert re.search(r"\bpython3\b", r.stdout)
-    assert "run install.sh again" in r.stdout
+    assert "Then start this again:\n" in r.stdout
     # the one install command sits on the line under the row
     assert re.search(r"MISSING\s+git\s+downloads the code\. To install it, type:\n\s+"
                      r"\S*.*(apt-get|dnf|pacman|package manager|brew|xcode-select)", r.stdout)
@@ -665,7 +665,8 @@ def test_two_alike_and_no_terminal_takes_claude_and_says_how_to_change_it(tmp_pa
         assert "install.sh asks which one does the work" in r.stdout
         r = _run(["--no-launch"], cwd=copy, path=path, env=env)
         assert r.returncode == 0, r.stdout + r.stderr
-        assert "will work with Claude. To use Codex, run ./install.sh --models codex" in r.stdout
+        assert "will work with Claude. To use Codex, or both" in r.stdout
+        assert "\n  ./install.sh --models codex\n" in r.stdout
         assert _models(harness).read_text().strip() == "claude"
 
 
@@ -727,6 +728,78 @@ def test_with_neither_the_person_can_pick_codex_and_gets_the_three_commands(tmp_
     assert "curl -fsSL" not in _calls(log) and not harness.exists()
     code, out = _run_pty(["--no-launch"], copy, path, env, "1\n")
     assert code == 0 and "curl -fsSL https://claude.ai/install.sh" in _calls(log), out
+
+
+def _piped(args, cwd, path, env):
+    """install.sh the way `curl ... | bash -s -- <args>` runs it."""
+    return subprocess.run([BASH, "-s", "--", *args], input=SCRIPT, cwd=str(cwd), capture_output=True, text=True,
+                          env={"PATH": path, "TERM": "dumb", "LANG": "C.UTF-8", **env}, timeout=120)
+
+
+def test_each_next_command_works_in_the_way_the_person_started(tmp_path):
+    """A run from the web has no ./install.sh to start, so it says the web
+    command; a checkout in another folder is named by its path."""
+    copy, path, env, _log, _h = _harness_box(tmp_path, claude=True, codex=True)
+    _signed_in(tmp_path, "claude")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    web = "curl -fsSL https://raw.githubusercontent.com/arpg/tacitus/main/install.sh | bash"
+    r = _piped(["--check", "--profile", "reviewer"], elsewhere, path, env)
+    assert f"{web} -s -- --models codex --profile reviewer\n" in r.stdout, r.stdout + r.stderr
+    assert "./install.sh" not in r.stdout
+    r = _piped(["--check"], elsewhere, path, {**env, "EA_SRC": str(copy)})
+    assert f"bash {copy}/install.sh --models both\n" in r.stdout and "./install.sh" not in r.stdout
+    # The list with Codex alone ends with a command that has to work later.
+    r = _piped(["--check", "--models", "codex"], elsewhere, path, env)
+    assert f"bash {tmp_path}/home/ea-system/scripts/install/ea-bot-token.sh\n" in r.stdout
+
+
+def test_a_missing_program_ends_with_the_command_that_starts_again(tmp_path):
+    copy, path, env, _log, _h = _harness_box(tmp_path, claude=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    r = _piped(["--models", "both", "--harness", "codex"], elsewhere, path, env)
+    assert r.returncode == 1 and r.stdout.rstrip().endswith("bash -s -- --models both --harness codex"), r.stdout
+    r = _run(["--models", "codex"], cwd=copy, path=path, env=env)
+    assert r.returncode == 1 and r.stdout.rstrip().endswith("\n  ./install.sh --models codex"), r.stdout
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="a Mac installs Codex with Homebrew")
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write everywhere")
+def test_npm_gets_sudo_only_where_the_person_cannot_write(tmp_path):
+    copy, path, env, _log, _h = _harness_box(tmp_path, claude=True)
+    folder = tmp_path / "npm"
+    folder.mkdir()
+    (folder / "npm").write_text("#!/bin/bash\n")
+    (folder / "npm").chmod(0o755)
+    for mode, says in ((0o755, "npm install -g @openai/codex"), (0o555, "sudo npm install -g @openai/codex")):
+        folder.chmod(mode)
+        try:
+            r = _run(["--models", "codex"], cwd=copy, path=f"{folder}:{path}", env=env)
+        finally:
+            folder.chmod(0o755)
+        assert r.returncode == 1 and re.search(rf"^\s+{says}$", r.stdout, re.M), r.stdout
+
+
+def test_a_codex_sign_in_is_named_for_a_computer_without_a_screen(tmp_path):
+    copy, path, env, _log, _h = _harness_box(tmp_path, codex=True)
+    r = _run(["--check"], cwd=copy, path=path, env=env)
+    assert "On a computer without a screen, type: codex login --device-auth" in r.stdout
+
+
+def test_adding_claude_to_codex_alone_keeps_the_work_with_codex(tmp_path):
+    copy, path, env, _log, harness = _harness_box(tmp_path, claude=True, codex=True)
+    for first, worker in (("codex", "codex"), ("claude", "claude")):
+        assert _run(["--no-launch", "--models", first], cwd=copy, path=path, env=env).returncode == 0
+        r = _run(["--no-launch", "--models", "both"], cwd=copy, path=path, env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert f"{worker.capitalize()} does the work." in r.stdout
+        assert (_models(harness).read_text().strip(), harness.read_text().strip()) == ("claude codex", worker)
+    # The older record, with no answer beside it, says only what ran setup.
+    _models(harness).unlink()
+    harness.write_text("codex\n")
+    assert _run(["--no-launch", "--models", "both"], cwd=copy, path=path, env=env).returncode == 0
+    assert harness.read_text().strip() == "claude"
 
 
 def test_one_program_here_asks_nothing(tmp_path):
