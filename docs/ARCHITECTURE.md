@@ -2125,7 +2125,11 @@ two clock times) and the message drafts or talks about the times.
 `claude_cli.discovered_memory(args, cwd)` decides this: a `--bare` run
 (the remote arm) or a directory without the file (the context export
 runs in ea-bot's home) gets the core and the overlay in the prompt
-instead. Email and letter
+instead. The export's briefing comes from the remote model, else from the
+hosted model that chats run on (`hosted_text.run("chat")`): that Claude
+run, or a tool-less call to another model with the manifest in its
+prompt. With no answer the thread gets the reason and the export carries
+the plain record. Email and letter
 bodies come from the `email-author` subagent in `.claude/agents/`, which
 carries its own model.
 
@@ -2818,6 +2822,10 @@ the lane with nobody at the keyboard.
 Multi-event confirmations: `pending-event.json` may be a JSON ARRAY —
 one dispatch yields N :lock: Create buttons together (each still
 individually click-gated).
+
+The pane is a Claude session. Where Claude is not set up
+(`model_routing.is_set_up`), `ensure` starts nothing and says so,
+`resident_bridge.enabled()` is false, and each turn takes the lane below.
 
 Lifecycle: `scripts/ea-resident-pane.sh ensure|status|stop|rotate`;
 a crashed pane resumes the SAME session id. Sentinel check:

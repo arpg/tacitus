@@ -1139,9 +1139,10 @@ runs `set-hosted claude`.
 
 The pick is the routing table's one switch, `hosted_default`
 ([docs/model-routing.md](model-routing.md), "The hosted model: one
-switch"). Reading your mail and writing replies stay on Claude no
-matter which AI you pick. So an install on Codex keeps its Claude login
-too. Change it any time:
+switch"). Reading your mail and writing replies follow the AI that does
+the work at that moment. When only one of the two is set up on the
+computer, everything runs on that one. Setup itself still asks for the
+Claude login. Change the pick any time:
 
 - In the web chat: Settings, then Models. The page opens on this one
   choice, "Which AI does the work", and a tap saves it. With only one of

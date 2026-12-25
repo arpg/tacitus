@@ -98,6 +98,10 @@ A switch the file does not set reads its default; `mail` defaults to `shadow`. T
 Claude and stay until the switch changes. Only an owner process reads the
 file, so ea-bot can neither read the endpoint key nor flip a switch.
 
+Where these tables say "Claude" for the hosted side, the model is the one
+the routing table names among those set up on the computer
+(docs/model-routing.md, "The models set up on this computer").
+
 **Read the switches:**
 
 ```text

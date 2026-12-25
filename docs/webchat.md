@@ -4331,8 +4331,9 @@ run." or the bot's reason under the choice. It never sends a task's
 value or a task's own pick, so a task set apart or on the owner's own
 model stays where it is. With exactly one of the two set up (`ready` in
 `simple.choices`), a line names the one that does the work in place of
-the choice; when the switch names the one that is not set up, the line
-says so and a "Use <name>" button posts the switch to the other. While
+the choice, whatever the switch says, and no control on the page offers a
+model that is not set up. The choice appears by itself once a second one
+is ("The models set up on this computer" in docs/model-routing.md). While
 custom settings are on (`simple.custom`: a task on the owner's own model
 now, a task set apart, or with no switch set a task the tiers block puts
 on the other model), `simple.custom_line` says so in one line with Open

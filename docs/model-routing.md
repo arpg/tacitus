@@ -55,7 +55,8 @@ command line.
 | `review` | Checking its own work | the briefing's pre-send review, the nightly ledger reconcile, the scheduling backstop, the hand-offs from the briefings and the audit | none: hosted only | nothing |
 
 Letters have no task. The `email-author` subagent writes them, whatever
-`drafting` says.
+`drafting` says. A turn on Codex has no such subagent: Codex writes the
+letter itself, by `docs/ea/letters.md` and `docs/ea/drafting-voice.md`.
 
 ## The routing table
 
@@ -83,7 +84,7 @@ The routing table lives in one owner-private file,
   name takes its default: `auto` for every task but `review`, which is
   `hosted`, and `thread_state`, which is `local`. So an install with no
   file runs as it did before the table. `thread_state` is new work with
-  no switch: with no local model its `local` reads `hosted` (one Claude
+  no switch: with no local model its `local` reads `hosted` (one hosted
   call a tick at most, none when no thread is due), and the doctor does
   not warn about its default.
 - **`local` with no endpoint** (`remote-llm.json` names no endpoint and
@@ -131,12 +132,13 @@ alongside the tasks:
 - **`hosted`** holds the overrides. A task the owner set apart keeps its model
   when the switch moves. This field is empty by default. "Use default" on the
   Settings screen, or `set-hosted --clear-task <task>`, removes one override.
-- **A task a model cannot take** always reads Claude, regardless of the switch.
-  `mail` hosted is the gate off and `drafting` hosted is the turn's own model,
-  so neither has a hosted model of its own. `show` and the screen mark such a
-  task `fixed` and explain why.
+- **A task a model cannot take** reads Claude, regardless of the switch, when
+  Claude is set up. Otherwise it reads the first model set up that can take it.
+- **`mail` and `drafting`** have no hosted model of their own. `mail` hosted is
+  the gate off, and `drafting` hosted is the turn's own model. `show` and the
+  screen name both as "the model that runs the turn".
 - **No switch set** (the key absent, as on an install from before it existed):
-  every task without an override runs on Claude, and the chat and scheduling
+  every task without an override runs on Claude while it is set up, and the chat and scheduling
   lanes keep a `codex` lane default from the `tiers` block, as before. Once the
   switch is set, it takes priority over that lane default.
 - **A table from before the switch.** The earlier Settings screen saved a model
@@ -157,10 +159,64 @@ $ python3 /opt/ea-system/preprocessor/model_routing.py show
 *Hosted model:* Codex for every task not set apart.
 - *Your briefing* (`briefing`): auto, hosted on Codex (default), now Codex (...)
 - *Checking its own work* (`review`): hosted, hosted on Claude (override), now Claude (...)
-- *Reading your mail* (`mail`): auto, hosted on Claude (fixed: it has no hosted model of its own to pick), ...
+- *Reading your mail* (`mail`): auto, hosted on the model that runs the turn, ...
 ```
 
 `set <task> claude|codex` still writes a single override.
+
+### The models set up on this computer
+
+Routing and every fallback choose among the models that are set up here,
+and no others. `model_routing.set_up()` is the one answer, and everything
+that starts a model asks it: the chat turn, `run-agent.sh`,
+`run-plugin.sh`, the tool-less calls, the tagger, the context export, the
+resident session and Settings.
+
+**Set up is not the same as working now.** A model is set up when its
+program is where the resident can run it and, for a model that keeps one,
+its login file is there. A sign-in that expired, a plan limit or a call
+that timed out changes nothing: the model stays set up, the switch stays
+where it is, and the failed run says what went wrong.
+
+**The record.** `<private dir>/models-set-up.json` (0600) holds what a
+setup step wrote down, one yes or no a model:
+
+```json
+{"models": {"claude": false, "codex": true}}
+```
+
+A model the record does not name is looked for on the computer, so an
+install with no record needs no step. A check the owner cannot make counts
+as set up. Only an owner process reads or writes the record. With a record
+that cannot be used, no model starts, and the line in its place names the
+file and what to do.
+
+```text
+$ python3 /opt/ea-system/preprocessor/model_routing.py set-up
+$ python3 /opt/ea-system/preprocessor/model_routing.py set-up --add codex
+$ python3 /opt/ea-system/preprocessor/model_routing.py set-up --remove claude
+$ python3 /opt/ea-system/preprocessor/model_routing.py set-up --look codex
+$ python3 /opt/ea-system/preprocessor/model_routing.py needs claude
+```
+
+`--look` drops a model's line, so the computer answers for it again;
+`deploy/enable-codex.sh` ends with it. `needs` is for scripts: it exits 0
+when the model is set up, and 3 with a plain line when it is not.
+
+**What each lane does:**
+
+| | One model set up | Both set up |
+|---|---|---|
+| The model a task runs on | that one, whatever the switch, an override, a tag or a pin says; the footer of a chat turn that named the other says it is not set up | the switch and the overrides decide |
+| A chat turn or a tool-less call that Codex does not answer | ends, and says why and what to do | goes to Claude once, unless a chat turn had started work |
+| A chat turn or a call that Claude does not answer | ends, and says why and what to do | the same: nothing takes over from Claude |
+| A scheduled run that fails | posts one line with the reason | the same |
+| A plugin that Claude writes | starts only with Claude set up; else it posts one line | as before |
+
+A chat turn has started work when it ran a command that is not a known
+read, changed a file or used a tool the bot does not know
+(`hosted_failure.Watch`). Such a turn is never run again on another model,
+on any install. Antigravity turns have the same rule.
 
 **Which model a chat turn runs on**, listed from strongest to
 weakest. The same order applies in the scheduling channel and the
@@ -207,14 +263,15 @@ in the page's data:
   override. A task on the owner's own model stays there, and a task set
   apart keeps its model. The change log line shows `hosted_default`
   only.
-- **One model set up.** `hosted_ready` lists which hosted models this
-  host can run. A model counts as runnable when the harness's program
-  is on the resident's PATH and, for Codex, its login file
-  (`~/.codex/auth.json` in the resident's home) is present. Claude's
+- **One model set up.** The screen shows the models set up on the
+  computer ("The models set up on this computer" above). On the computer,
+  the program must be on the resident's PATH and, for Codex, its login
+  file (`~/.codex/auth.json` in the resident's home) present. Claude's
   login sits in a folder the owner cannot open, so only its program
-  counts. A check the owner cannot make counts as set up. When exactly
-  one model is set up, the screen names it in place of the choice. It
-  offers "Use <name>" when the switch names the other model.
+  counts. When exactly one model is set up, the screen names it in place
+  of the choice and offers nothing that cannot work: a save that names
+  another model is refused with "Claude is not set up on this computer.
+  Codex is." The choice appears by itself once a second model is set up.
 - **Custom settings.** The screen shows one line with an Open Advanced
   link when a task runs on the owner's own model now (its row is
   `local` or `mixed`), when a task has an override, or, with no switch
@@ -308,11 +365,11 @@ switch keeps its current value.
 | Task | Decision point | `local` | `hosted` |
 |---|---|---|---|
 | `mail` | `remote_llm.mode("mail")` (`model_routing.mail_mode`) | `off` and `shadow` read `enforce`; `ghost` and `sealed` stay | the gate is off |
-| `tagging` | `mail_tagger._remote_mode` | the local model tags | the hosted model tags: Claude Haiku, or Codex as the owner (`hosted_text`) |
-| `drafting` | `email_writer.writer_on`, `draft_ab.mode` | the writer (`remote`) | the `email-author` subagent |
-| `digests` | `remote_digests.main` | the remote lane | the Claude lane |
-| `briefing` | `remote_briefing.active` | the remote lane | the Claude lane |
-| `audit` | `remote_audit.active` | the remote lane | the Claude lane |
+| `tagging` | `mail_tagger._remote_mode` | the local model tags | the hosted model tags: Claude Haiku, or Codex as the owner (`hosted_text`); with both set up Claude takes a tick that Codex did not answer |
+| `drafting` | `email_writer.writer_on`, `draft_ab.mode` | the writer (`remote`) | the `email-author` subagent, or the model that runs the turn where there is none |
+| `digests` | `remote_digests.main` | the remote lane | the hosted lane, on Claude or Codex |
+| `briefing` | `remote_briefing.active` | the remote lane | the hosted lane, on Claude or Codex |
+| `audit` | `remote_audit.active` | the remote lane | the hosted lane, on Claude or Codex |
 | `scheduling` | `model_tiers.resolve` (lanes sched-channel, proactive); `remote_llm.mode("scheduling")` | the lane's tier is `local`; `scheduling enforce` still needs its ghost-week GO | the agent is off, and the lane's local picks run on `opus` |
 | `chat` | `model_tiers.resolve` (lanes main, dm, room) | the lane's tier is `local` | a pick that would run on `local` runs on `opus` |
 | `thread_state` | `web_thread_state.route` | the local model judges a thread the rules leave open, one thread a call (`auto`: the hosted call takes the threads left when it does not answer) | one tool-less hosted call a tick (`hosted_text.run`, as the reconcile and the backstop: Claude with the `thread_state` model in `models`, else opus, or Codex) over up to 20 threads, one JSON array back; none when no thread is due; a failure keeps the states and logs once an hour |
@@ -414,10 +471,11 @@ today.
 - `tests/test_model_routing.py` checks the defaults against the
   template, that each lane follows the table at its decision point, that
   every floor holds against a file and a save, that `local` with no local
-  model keeps every lane on Claude, that only owner processes read and
+  model keeps every lane on the hosted model, that only owner processes read and
   write `routing.json`, that a table that cannot be read leaves each
   switch as it is, and that every string the Settings screen can show is
-  plain.
+  plain. `tests/test_models_set_up.py` runs every task with fake programs:
+  with one model set up, with the other, and with both.
 
 ## What the table adds over the switches
 

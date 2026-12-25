@@ -269,6 +269,12 @@ produces the post:
 | `remote` | the remote model writes it; a failure posts a warning |
 | `none` | no model: `collect.py` writes the post itself as the string `post` in its JSON |
 
+`claude` and the fallback of `remote-first` need Claude set up on the
+computer ([model-routing.md](model-routing.md), "The models set up on
+this computer"). Where it is not, no model starts and nothing else is
+tried: a line in the plugin's channel names the plugin and says that it
+needs Claude. The line posts at most once a week while that lasts.
+
 The checks are the same for every writer. No meta-commentary is
 allowed. The first line must open with one of
 `output.format_anchors`.

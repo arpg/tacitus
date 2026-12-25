@@ -137,7 +137,8 @@ lanes on the `codex` tier, `briefing`, `audit` and `digests` run their
 Claude lane on Codex as below, with no gate (`model_routing.py
 harness`), and `tagging`, `thread_state` and `review` make their
 tool-less call on Codex ("Tool-less calls" below). `mail` and `drafting`
-have no hosted model of their own and stay on Claude.
+have no hosted model of their own: the model that runs the turn reads
+the mail and writes the reply, so on a Codex turn that is Codex.
 
 The code that runs a turn or a call on Codex is the harness: the bot's
 `_HARNESS_TURNS` (`codex_turn.run_turn`), `hosted_text.CALLS`
@@ -186,8 +187,10 @@ the reason and what to do. The same function with `live=False` is the ghost's ch
 the production path with posting off (a scratch EA_DIR per thread, the
 real path replaced in the prompt, the mediator recording every write,
 the staged files read back for the judge). The email-author subagent
-has no Codex twin yet: a turn that needs it uses `email_writer.py`
-(the remote writer) or writes the body itself.
+has no Codex twin: a turn that needs it uses `email_writer.py` (the
+remote writer), or Codex writes the text itself by
+docs/ea/drafting-voice.md. That covers email bodies, letters and
+reviews, and the guides for each say so.
 
 **Images in mail.** A turn reads an image on a message (a picture the
 body shows inline included) with `mail_actions.py describe-attachment`:

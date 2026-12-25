@@ -1549,7 +1549,13 @@ def review_briefing(agent: str, text: str, b: dict, *, cands: dict, lists: dict,
         levels, projects, placements = {i: "local" for i in ids}, {}, {}
     hard = hard_checks(items, ledger, today=today, snapshots=snapshots,
                        keep_parked=agent == "weekly-audit", pending=home_pending())
-    who = who or judge()
+    try:
+        who = who or judge()
+    except Exception as e:
+        # No model can be named: the call below ends with the reason, and
+        # the post goes out on code's own checks.
+        print(f"briefing_review: no model for the review: {str(e)[:200]}", file=sys.stderr)
+        who = "hosted"
     review: dict = {"model": who}
     checked: dict = {}
     rejected: list[dict] = []
