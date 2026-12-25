@@ -13,12 +13,15 @@
 # message. The skill asks the setup questions one at a time and ends with
 # scripts/ea-doctor.py green.
 #
-# Codex in place of Claude Code: with the Codex CLI on PATH and no Claude
-# Code, it installs no Claude Code and starts the setup page
+# Claude, Codex or both: the assistant works with either one alone. The
+# script looks for each program and its sign-in. One of them here and it is
+# the pick, with no question; both here and it asks one question (a run
+# with no terminal takes Claude and says how to change it). With Codex in
+# place of Claude Code it installs no Claude Code and starts the setup page
 # (scripts/install/setup_web.py), which asks the same questions in a
 # browser with no model behind it and ends with the steps left for the
-# terminal. The pick is recorded in EA_HARNESS_FILE, and setup's "Claude
-# or Codex" step starts from it.
+# terminal. The answer is recorded in EA_MODELS_FILE, and the one that does
+# the work in EA_HARNESS_FILE; every later step follows them.
 #
 #   --check       print the prerequisite table and exit 0 (all present) or 1
 #   --no-launch   do everything but start setup; print the two commands to
@@ -26,12 +29,17 @@
 #   --profile M   the mode, reviewer, assistant or collaborator: the setup
 #                 skill starts with it as the answer to its first question
 #                 (the old names email and review-only mean reviewer)
-#   --harness H   claude or codex: the one setup runs on when both are
-#                 installed (default claude); claude also installs Claude
-#                 Code when only Codex is here
+#   --models M    claude, codex or both: what the assistant works with, so
+#                 nothing is asked. claude installs Claude Code when it is
+#                 not here; codex and both need Codex installed
+#   --harness H   claude or codex: the one that does the work. Alone it also
+#                 means --models H; with --models both it picks one of the
+#                 two (default claude)
 #   EA_HARNESS    the same as --harness (the flag wins)
-#   EA_HARNESS_FILE where the pick is recorded (default:
+#   EA_HARNESS_FILE where the one that does the work is recorded (default:
 #                 $HOME/.local/share/ea-system/harness)
+#   EA_MODELS_FILE  where the answer is recorded, "claude", "codex" or
+#                 "claude codex" (default: $HOME/.local/share/ea-system/models)
 #   EA_SRC        where to clone (default: $HOME/ea-system)
 #   EA_REPO       the clone URL (default: the arpg/tacitus GitHub URL)
 #   EA_PYTHON     the python3 to use when the first on PATH is too old
@@ -70,6 +78,15 @@ HARNESS=""
 HARNESS_PREF="${EA_HARNESS:-}"
 CLAUDE_PATH=""
 CODEX_PATH=""
+# What the assistant works with: "claude", "codex" or "claude codex"
+# (pick_models), what --models and --harness asked for, how the pick was
+# made (asked, recorded, only, signed-in, answered, default) and whether
+# one question is left.
+MODELS=""
+MODELS_PREF=""
+HARNESS_FLAG=""
+PICKED=""
+ASK_MODELS=0
 PLATFORM=""
 PLATFORM_NAME=""
 PKG_HINT=""
@@ -114,19 +131,29 @@ die()  { printf '\ninstall.sh stopped: %s\n' "$*" >&2; exit 1; }
 
 usage() {
     say "usage: install.sh [--check | --no-launch] [--profile reviewer|assistant|collaborator]"
-    say "                  [--harness claude|codex]"
+    say "                  [--models claude|codex|both] [--harness claude|codex]"
     say "  --check      print the prerequisite table; exit 0 when all are present"
     say "  --no-launch  install everything, then print the commands instead of starting setup"
     say "  --profile    the mode setup starts with: reviewer (no chat, reports only),"
     say "               assistant (one chat) or collaborator (a chat plus project rooms)"
-    say "  --harness    the program setup runs on when Claude Code and Codex are both"
-    say "               installed: claude (the default) or codex (also EA_HARNESS)"
+    say "  --models     the AI the assistant works with: claude, codex or both"
+    say "  --harness    the one that does the work, claude or codex; without --models it"
+    say "               is also the only one (also EA_HARNESS)"
 }
 
 # The program for --harness or EA_HARNESS: claude or codex.
 set_harness() {
     case "$1" in
         claude|codex) HARNESS_PREF="$1" ;;
+        *) usage >&2; exit 2 ;;
+    esac
+}
+
+# The answer for --models.
+set_models() {
+    case "$1" in
+        claude|codex) MODELS_PREF="$1" ;;
+        both) MODELS_PREF="claude codex" ;;
         *) usage >&2; exit 2 ;;
     esac
 }
@@ -275,27 +302,169 @@ find_python() {
     return 1
 }
 
-# ── Claude Code or Codex ────────────────────────────────────────────
+# ── Claude, Codex or both ───────────────────────────────────────────
 
-# HARNESS: the program setup runs on. Claude Code when it is installed;
-# Codex when only Codex is; Claude Code, which this script installs, when
-# neither is. With both, the one --harness names (default claude).
-# --harness claude with only Codex here installs Claude Code; --harness
-# codex with no Codex falls back to Claude Code, and the table says so.
-find_harness() {
+uses() { case " $MODELS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+
+# Whether this account has signed in to Claude Code or Codex, from the
+# files their sign-ins leave. No program runs.
+claude_signed_in() {
+    local conf="$HOME/.claude.json" text=""
+    [ -z "${CLAUDE_CONFIG_DIR:-}" ] || conf="$CLAUDE_CONFIG_DIR/.claude.json"
+    [ ! -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" ] || return 0
+    if [ -r "$conf" ]; then text="$(<"$conf")"; fi
+    case "$text" in *'"oauthAccount"'*) return 0 ;; esac
+    return 1
+}
+codex_signed_in() { [ -f "${CODEX_HOME:-$HOME/.codex}/auth.json" ]; }
+
+# The answer an earlier run recorded, when it is one of the three.
+recorded_models() {
+    local file="${EA_MODELS_FILE:-$HOME/.local/share/ea-system/models}" word=""
+    if [ -r "$file" ]; then word="$(<"$file")"; fi
+    case "$word" in claude|codex|"claude codex") printf '%s' "$word" ;; esac
+}
+
+# The one that does the work when both are used: --harness, else the one
+# recorded before, else Claude.
+worker_of_both() {
+    local file="${EA_HARNESS_FILE:-$HOME/.local/share/ea-system/harness}" word=""
+    word="$HARNESS_PREF"
+    if [ -z "$word" ] && [ "$PICKED" = recorded ] && [ -r "$file" ]; then word="$(<"$file")"; fi
+    if [ "$word" = codex ]; then HARNESS=codex; else HARNESS=claude; fi
+}
+
+use_models() {
+    MODELS="$1"
+    PICKED="$2"
+    case "$MODELS" in
+        claude|codex) HARNESS="$MODELS" ;;
+        *) worker_of_both ;;
+    esac
+}
+
+# MODELS and HARNESS. The person's own word comes first (a flag, then the
+# answer of an earlier run), then what is here: one program is the pick,
+# and with two the one with a sign-in. Two alike, or none at all, leave one
+# question (ask_models), with Claude as the answer when nobody can be asked.
+pick_models() {
+    local before=""
     CLAUDE_PATH="$(command -v claude 2>/dev/null || true)"
     if [ -z "$CLAUDE_PATH" ] && [ -x "$HOME/.local/bin/claude" ]; then
         CLAUDE_PATH="$HOME/.local/bin/claude"
     fi
     CODEX_PATH="$(command -v codex 2>/dev/null || true)"
-    HARNESS=claude
-    if [ -n "$CODEX_PATH" ]; then
-        if [ "$HARNESS_PREF" = codex ]; then
-            HARNESS=codex
-        elif [ -z "$CLAUDE_PATH" ] && [ "$HARNESS_PREF" != claude ]; then
-            HARNESS=codex
-        fi
+    if [ -z "$CODEX_PATH" ] && [ -x "$HOME/.local/bin/codex" ]; then
+        CODEX_PATH="$HOME/.local/bin/codex"
     fi
+    if [ -n "$MODELS_PREF" ]; then
+        use_models "$MODELS_PREF" asked
+        return 0
+    elif [ -n "$HARNESS_PREF" ]; then
+        use_models "$HARNESS_PREF" asked
+        return 0
+    fi
+    before="$(recorded_models)"
+    case "$before" in *codex*) [ -n "$CODEX_PATH" ] || before="" ;; esac
+    if [ -n "$before" ]; then
+        use_models "$before" recorded
+    elif [ -n "$CLAUDE_PATH" ] && [ -z "$CODEX_PATH" ]; then
+        use_models claude only
+    elif [ -n "$CODEX_PATH" ] && [ -z "$CLAUDE_PATH" ]; then
+        use_models codex only
+    elif [ -n "$CODEX_PATH" ] && claude_signed_in && ! codex_signed_in; then
+        use_models claude signed-in
+    elif [ -n "$CODEX_PATH" ] && codex_signed_in && ! claude_signed_in; then
+        use_models codex signed-in
+    else
+        use_models claude default
+        ASK_MODELS=1
+    fi
+}
+
+# One line from the person into ANSWER, also when the script itself comes
+# on standard input (curl | bash).
+ANSWER=""
+can_ask() {
+    [ -t 1 ] || return 1
+    [ -t 0 ] || { : </dev/tty; } 2>/dev/null
+}
+read_answer() {
+    ANSWER=""
+    if [ -t 0 ]; then
+        IFS= read -r ANSWER
+    else
+        IFS= read -r ANSWER </dev/tty
+    fi
+}
+
+# The one question, only for a person whose programs do not answer it.
+ask_models() {
+    [ "$ASK_MODELS" = 1 ] || return 0
+    if ! can_ask; then
+        say ""
+        say "$PRODUCT will work with Claude. To use Codex, run ./install.sh --models codex"
+        say "(or --models both)."
+        return 0
+    fi
+    heading "Which AI does the work?"
+    if [ -z "$CODEX_PATH" ]; then
+        say "  $PRODUCT needs an AI to read, write and answer with. It works with Claude"
+        say "  or with Codex, on a plan you already pay for. Neither is on this computer."
+        say ""
+        say "    1  Claude  (a Claude Pro or Max plan; this script installs Claude Code)"
+        say "    2  Codex   (a ChatGPT plan; you install Codex first, with one command)"
+    else
+        say "  Claude Code and Codex are both on this computer. $PRODUCT can work with"
+        say "  one of them or with both. You can add the other one later."
+        say ""
+        say "    1  Claude  (your Claude Pro or Max plan)"
+        say "    2  Codex   (your ChatGPT plan)"
+        say "    3  Both, and Claude does the work"
+        say "    4  Both, and Codex does the work"
+    fi
+    while :; do
+        printf '\n  Type a number and press Enter (Enter alone means 1): '
+        if ! read_answer; then say ""; ANSWER=1; fi
+        case "$ANSWER" in
+            ""|1) use_models claude answered; return 0 ;;
+            2)
+                use_models codex answered
+                [ -n "$CODEX_PATH" ] || codex_first
+                return 0 ;;
+            3|4)
+                if [ -n "$CODEX_PATH" ]; then
+                    if [ "$ANSWER" = 4 ]; then HARNESS_PREF=codex; fi
+                    use_models "claude codex" answered
+                    return 0
+                fi ;;
+        esac
+        say "  Please type one of the numbers above."
+    done
+}
+
+# How Codex gets on this computer.
+codex_hint() {
+    if [ "$PLATFORM" = "macos" ]; then
+        if have brew || [ -x /opt/homebrew/bin/brew ] || [ -x /usr/local/bin/brew ]; then
+            say "brew install --cask codex"
+        else
+            say "install Homebrew (https://brew.sh), then: brew install --cask codex"
+        fi
+    elif have npm; then
+        say "npm install -g @openai/codex"
+    else
+        say "$(pkg_hint npm npm), then: sudo npm install -g @openai/codex"
+    fi
+}
+codex_first() {
+    say ""
+    say "  Codex is not on this computer yet. Do these three things, in this order:"
+    say "    1. Install it:            $(codex_hint)"
+    say "    2. Sign in to it:         codex login"
+    say "    3. Start this again:      ./install.sh --models codex"
+    say "  Nothing was installed."
+    exit 1
 }
 
 # The table's rows for Claude Code and Codex. Claude Code's native
@@ -303,62 +472,132 @@ find_harness() {
 # prerequisite.
 check_harness() {
     local v path what=", runs setup"
-    [ "$HARNESS" = claude ] || what="; setup uses Codex"
+    if [ "$ASK_MODELS" = 1 ] && [ -n "$CODEX_PATH" ]; then
+        what=""
+    elif ! uses claude; then
+        what="; not used, since the pick is Codex"
+    elif [ "$HARNESS" != claude ]; then
+        what="; setup uses Codex"
+    fi
     if path="$(command -v claude 2>/dev/null)"; then
         v="$(claude --version 2>/dev/null || true)"
         row ok "Claude Code" "${v%% *} ($path)$what"
     elif [ -n "$CLAUDE_PATH" ]; then
-        if [ "$HARNESS" = claude ]; then what=""; fi
+        if [ "$what" = ", runs setup" ]; then what=""; fi
         row ok "Claude Code" "$CLAUDE_PATH (not on PATH yet; this script adds it)$what"
-    elif [ "$HARNESS" = codex ]; then
-        row skip "Claude Code" "not installed, and setup does not need it"
-    elif [ "$HARNESS_PREF" = codex ]; then
-        row "to do" "Claude Code" "not installed yet; this script installs it, since Codex is not here either"
+    elif ! uses claude; then
+        row skip "Claude Code" "not installed, and $PRODUCT does not need it"
     elif [ -n "$CODEX_PATH" ]; then
-        row "to do" "Claude Code" "not installed yet; this script installs it (--harness claude)"
+        row "to do" "Claude Code" "not installed yet; this script installs it, as you asked"
     else
         row "to do" "Claude Code" "not installed yet; this script installs it. An installed Codex would also do."
     fi
     if [ -n "$CODEX_PATH" ]; then
         v="$("$CODEX_PATH" --version 2>/dev/null || true)"
         v="${v##* }"
-        if [ "$HARNESS" = codex ]; then
-            what="runs setup in place of Claude Code"
+        if [ "$ASK_MODELS" = 1 ]; then
+            what=""
+        elif [ "$HARNESS" = codex ]; then
+            what=", does the work"
+        elif uses codex; then
+            what=", ready beside Claude; Claude does the work"
         else
-            what="also here; setup uses Claude Code (--harness codex picks Codex)"
+            what="; not used, since the pick is Claude"
         fi
-        row ok Codex "${v:+$v }($CODEX_PATH), $what"
-    elif [ "$HARNESS_PREF" = codex ]; then
-        row "not here" Codex "--harness codex asks for it, and it is not installed"
+        row ok Codex "${v:+$v }($CODEX_PATH)$what"
+    elif uses codex; then
+        row MISSING Codex "you asked for Codex, and it is not installed. To install it, type:"
+        fix "$(codex_hint)"
+        MISSING=$((MISSING + 1))
     fi
 }
 
-# What a Codex install means, in plain words, under the table.
+# What does not come with Codex alone, one line each. The same list is
+# CODEX_ALONE in scripts/install/owner_steps.py and in docs/SETUP.md,
+# "Claude or Codex".
+codex_alone() {
+    cat <<'LIST'
+Plugins that run on a schedule and have Claude write their post do not run. Plugins you use in the chat, and those that need no AI, do.
+Connections you made in a Claude account do not come along. Gmail, Google Calendar and Google Drive work through a Google sign-in of their own.
+No second AI takes over. When Codex fails or your plan reaches its limit, the work stops until Codex is back.
+The assistant's own terminal session, and moving such a session into the chat, need Claude.
+The Docker install works with Claude only. The normal install works with Codex.
+LIST
+}
+
+# Text from standard input as a list, wrapped with builtins only.
+bullets() {
+    local line word out
+    while IFS= read -r line; do
+        out="  -"
+        for word in $line; do
+            if [ $((${#out} + ${#word})) -gt 74 ]; then
+                say "$out"
+                out="   "
+            fi
+            out="$out $word"
+        done
+        say "$out"
+    done
+}
+
+# What the pick means, in plain words, before anything is installed. An
+# install with Claude and no Codex in sight needs no words.
 harness_words() {
-    [ "$HARNESS" = codex ] || return 0
-    say ""
-    if [ -n "$CLAUDE_PATH" ]; then
-        say "Setup will use Codex, as --harness codex asks: it opens a page in your"
-        say "browser that needs no AI in place of a Claude Code session, and the page"
-        say "ends with the steps left for this terminal."
-    else
-        say "Setup will use Codex. Claude Code is not installed, and this script does"
-        say "not install it: setup opens a page in your browser that needs no AI,"
-        say "and the page ends with the steps left for this terminal."
+    local which="Claude" other="codex"
+    [ "$MODELS" != claude ] || { [ -n "$CODEX_PATH" ] && [ "$PICKED" != default ]; } || return 0
+    case "$MODELS" in
+        codex) which="Codex"; other="claude" ;;
+        "claude codex") which="Claude and Codex"; other="" ;;
+    esac
+    heading "$PRODUCT works with $which"
+    case "$PICKED" in
+        recorded) say "  This is what you picked before." ;;
+        only) say "  It is the one that is on this computer." ;;
+        signed-in) say "  Both programs are on this computer, and you are signed in to this one only." ;;
+    esac
+    if [ -z "$other" ]; then
+        if [ "$HARNESS" = codex ]; then which="Codex"; else which="Claude"; fi
+        say "  $which does the work. Settings has the choice between the two at any time."
+    elif [ "$PICKED" != answered ]; then
+        say "  To use the other one instead, run: ./install.sh --models $other"
+        say "  To use both, run:                  ./install.sh --models both"
     fi
-    say "Setup then signs $PRODUCT's own account in to Codex, which does the work."
-    say "Reading mail and writing replies stay on Claude, so that account still"
-    say "gets a Claude Code of its own and a Claude login."
+    if [ "$MODELS" = codex ]; then
+        heading "What you do not get with Codex alone"
+        codex_alone | bullets
+        say "  To add Claude later, run one command: bash scripts/install/ea-bot-token.sh"
+    fi
+    uses codex || return 0
+    heading "You sign in to Codex twice"
+    say "  Both times you use your own ChatGPT account."
+    say "  - Once in your own account on this computer. This Codex sorts your mail, so"
+    say "    the text of your mail stays with your account."
+    say "  - Once for $PRODUCT, which has an account of its own on this computer. That"
+    say "    Codex answers you in the chat and does the scheduled work. It is separate,"
+    say "    so it cannot open your files or use your sign-in."
+    if codex_signed_in; then
+        say "  The first one is done. Setup asks you for the second one when it is time."
+    else
+        say "  The first one is not done yet. To do it, type: codex login"
+    fi
 }
 
-# The pick, one word, for setup's "Claude or Codex" step
-# (scripts/install/owner_steps.py recorded_harness reads it).
+# The answer, and the one that does the work, a file each, for the steps
+# after this one (recorded_models and recorded_harness in
+# scripts/install/owner_steps.py, and deploy/models.sh). With no record
+# the later steps take Claude.
 record_harness() {
     local file="${EA_HARNESS_FILE:-$HOME/.local/share/ea-system/harness}"
-    if mkdir -p "$(dirname "$file")" 2>/dev/null && printf '%s\n' "$HARNESS" > "$file" 2>/dev/null; then
-        say "  Recorded for setup: $HARNESS ($file)."
+    local models="${EA_MODELS_FILE:-$HOME/.local/share/ea-system/models}"
+    if mkdir -p "$(dirname "$file")" "$(dirname "$models")" 2>/dev/null \
+            && printf '%s\n' "$HARNESS" 2>/dev/null > "$file" \
+            && printf '%s\n' "$MODELS" 2>/dev/null > "$models"; then
+        say "  Recorded for setup: $MODELS ($models)."
+    elif [ "$MODELS" = claude ]; then
+        say "  Could not record the pick in $models; setup goes on with Claude."
     else
-        say "  Could not record the pick in $file; setup asks instead."
+        die "could not write $file and $models, where setup reads which AI you picked. Make that folder yours, then run install.sh again."
     fi
 }
 
@@ -381,9 +620,9 @@ check_prereqs() {
     if path="$(command -v curl 2>/dev/null)"; then
         v="$(curl --version 2>/dev/null || true)"
         v="${v#curl }"
-        row ok curl "${v%% *}, to download Claude Code"
+        row ok curl "${v%% *}, to download programs"
     else
-        row MISSING curl "downloads Claude Code. To install it, type:"
+        row MISSING curl "downloads programs. To install it, type:"
         fix "$(pkg_hint curl curl)"
         MISSING=$((MISSING + 1))
     fi
@@ -456,7 +695,6 @@ check_prereqs() {
         return 1
     fi
     say "${GREEN}Everything setup needs is here.${RESET}"
-    harness_words
     return 0
 }
 
@@ -468,9 +706,9 @@ owner_summary() {
     [ "$SUMMARY_SHOWN" = 0 ] && [ -n "$PY" ] && [ -n "$SRC" ] \
         && [ -f "$SRC/scripts/install/owner_steps.py" ] || return 0
     if [ -n "$SETUP_PROFILE" ]; then
-        out="$("$PY" -I "$SRC/scripts/install/owner_steps.py" summary --mode "$SETUP_PROFILE" --platform "$PLATFORM" --harness "$HARNESS" 2>/dev/null)" || out=""
+        out="$("$PY" -I "$SRC/scripts/install/owner_steps.py" summary --mode "$SETUP_PROFILE" --platform "$PLATFORM" --harness "$HARNESS" --models "${MODELS:-claude}" 2>/dev/null)" || out=""
     else
-        out="$("$PY" -I "$SRC/scripts/install/owner_steps.py" summary --platform "$PLATFORM" --harness "$HARNESS" 2>/dev/null)" || out=""
+        out="$("$PY" -I "$SRC/scripts/install/owner_steps.py" summary --platform "$PLATFORM" --harness "$HARNESS" --models "${MODELS:-claude}" 2>/dev/null)" || out=""
     fi
     [ -n "$out" ] || return 0
     SUMMARY_SHOWN=1
@@ -483,18 +721,25 @@ owner_summary() {
 # Step 1: the program setup runs on, and the pick recorded for setup.
 install_harness() {
     export PATH="$HOME/.local/bin:$PATH"
-    if [ "$HARNESS" = codex ]; then
+    if uses claude; then
+        install_claude
+    else
         heading "Step 1 of 3: Codex, in place of Claude Code"
         say "  Codex: already installed ($CODEX_PATH). Setup needs no Claude Code."
         say "  This needs no password."
-    else
-        install_claude
+    fi
+    if uses claude && uses codex; then
+        say "  Codex: already installed ($CODEX_PATH)."
     fi
     record_harness
 }
 
 install_claude() {
-    heading "Step 1 of 3: Claude Code, the program that runs setup"
+    if [ "$HARNESS" = claude ]; then
+        heading "Step 1 of 3: Claude Code, the program that runs setup"
+    else
+        heading "Step 1 of 3: Claude Code and Codex"
+    fi
     if command -v claude >/dev/null 2>&1; then
         say "  Claude Code: already installed ($(command -v claude))."
         return 0
@@ -748,13 +993,24 @@ main() {
             --harness)
                 [ $# -ge 2 ] || { usage >&2; exit 2; }
                 set_harness "$2"
+                HARNESS_FLAG="$2"
                 shift ;;
-            --harness=*) set_harness "${1#--harness=}" ;;
+            --harness=*) set_harness "${1#--harness=}"; HARNESS_FLAG="$HARNESS_PREF" ;;
+            --models)
+                [ $# -ge 2 ] || { usage >&2; exit 2; }
+                set_models "$2"
+                shift ;;
+            --models=*) set_models "${1#--models=}" ;;
             -h|--help) usage; exit 0 ;;
             *) usage >&2; exit 2 ;;
         esac
         shift
     done
+    # --models claude --harness codex asks for two different things.
+    case "$MODELS_PREF" in
+        claude|codex)
+            [ -z "$HARNESS_FLAG" ] || [ "$HARNESS_FLAG" = "$MODELS_PREF" ] || { usage >&2; exit 2; } ;;
+    esac
     setup_color
     banner
     # The python3 the check reports, found first so the brand file can be
@@ -765,11 +1021,17 @@ main() {
     read_version
     introduce
     detect_platform
-    find_harness
+    pick_models
     if ! check_prereqs; then
         [ "$MODE" = "check" ] && owner_summary
         exit 1
     fi
+    if [ "$MODE" != "check" ]; then
+        ask_models
+    elif [ "$ASK_MODELS" = 1 ] && [ -n "$CODEX_PATH" ]; then
+        say "Claude Code and Codex are both here: install.sh asks which one does the work."
+    fi
+    harness_words
     owner_summary
     if [ "$MODE" = "check" ]; then
         say ""

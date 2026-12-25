@@ -63,7 +63,7 @@ def _run(args, cwd=None, path=None, env=None):
         full["PATH"] = _sudo_ok_dir() + ":" + full.get("PATH", "/usr/bin:/bin")
     full["HOME"] = _home()
     for name in ("EA_SRC", "EA_REPO", "EA_PYTHON", "EA_BRAND_FILE", "NO_COLOR", "EA_HARNESS",
-                 "EA_HARNESS_FILE"):
+                 "EA_HARNESS_FILE", "EA_MODELS_FILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
         full.pop(name, None)
     if path is not None:
         full["PATH"] = path
@@ -559,10 +559,17 @@ def test_codex_alone_runs_setup_on_the_page_and_installs_no_claude_code(tmp_path
     copy, path, env, log, harness = _harness_box(tmp_path, codex=True)
     r = _run(["--check"], cwd=copy, path=path, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert re.search(r"skip\s+Claude Code\s+not installed, and setup does not need it", r.stdout)
-    assert re.search(r"ok\s+Codex\s+0\.166\.0 \(.*codex\), runs setup in place of Claude Code", r.stdout)
-    assert "Setup will use Codex. Claude Code is not installed" in r.stdout
+    assert re.search(r"skip\s+Claude Code\s+not installed, and Tacitus does not need it", r.stdout)
+    assert re.search(r"ok\s+Codex\s+0\.166\.0 \(.*codex\), does the work", r.stdout)
+    assert "Tacitus works with Codex\n" in r.stdout and "the one that is on this computer" in r.stdout
     assert "MISSING" not in r.stdout and not harness.exists(), "a check records nothing"
+    assert not _models(harness).exists()
+    # Before anything is installed: what is missing, and the two sign-ins with the reason.
+    text = " ".join(r.stdout.split())
+    for line in _codex_alone():
+        assert line in text, line
+    assert "You sign in to Codex twice" in r.stdout and "so it cannot open your files" in r.stdout
+    assert "To do it, type: codex login" in r.stdout
     r = _run(["--no-launch"], cwd=copy, path=path, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "Step 1 of 3: Codex, in place of Claude Code" in r.stdout
@@ -571,7 +578,7 @@ def test_codex_alone_runs_setup_on_the_page_and_installs_no_claude_code(tmp_path
     assert "claude.ai/install.sh" not in _calls(log) and "claude " not in _calls(log), \
         "Claude Code is not installed"
     assert not (tmp_path / "home" / ".local" / "bin" / "claude").exists()
-    assert harness.read_text().strip() == "codex"
+    assert harness.read_text().strip() == "codex" == _models(harness).read_text().strip()
 
 
 def test_claude_code_present_runs_setup_in_claude_code_as_before(tmp_path):
@@ -584,7 +591,7 @@ def test_claude_code_present_runs_setup_in_claude_code_as_before(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert "Claude Code: already installed" in r.stdout and 'claude "/setup"' in r.stdout
     assert "setup_web.py" not in r.stdout and "claude.ai/install.sh" not in _calls(log)
-    assert harness.read_text().strip() == "claude"
+    assert harness.read_text().strip() == "claude" == _models(harness).read_text().strip()
 
 
 def test_with_neither_it_installs_claude_code_and_says_codex_would_do(tmp_path):
@@ -600,41 +607,202 @@ def test_with_neither_it_installs_claude_code_and_says_codex_would_do(tmp_path):
     assert harness.read_text().strip() == "claude"
 
 
-def test_the_harness_flag_and_variable_pick_one_when_both_are_here(tmp_path):
-    copy, path, env, log, harness = _harness_box(tmp_path, claude=True, codex=True)
-    r = _run(["--check"], cwd=copy, path=path, env=env)
-    assert re.search(r"ok\s+Claude Code\s+.*, runs setup\n", r.stdout), "Claude Code by default"
-    assert "also here; setup uses Claude Code (--harness codex picks Codex)" in r.stdout
-    for how in (["--harness", "codex"], ["--harness=codex"]):
-        r = _run(["--no-launch", *how], cwd=copy, path=path, env=env)
+def _models(harness):
+    return harness.with_name("models")
+
+
+def _codex_alone():
+    """The "what you do not get" list as install.sh prints it."""
+    return re.search(r"cat <<'LIST'\n(.*?)\nLIST\n", SCRIPT, re.S).group(1).splitlines()
+
+
+def test_the_codex_alone_list_is_one_list():
+    """install.sh, the setup page's source and docs/SETUP.md hold the same lines."""
+    sys.path.insert(0, str(REPO / "scripts" / "install"))
+    import owner_steps
+    assert _codex_alone() == list(owner_steps.CODEX_ALONE) and len(_codex_alone()) >= 4
+    doc = " ".join((REPO / "docs" / "SETUP.md").read_text().split())
+    for line in _codex_alone():
+        assert line in doc, line
+
+
+def _signed_in(tmp_path, *who):
+    home = tmp_path / "home"
+    for name, content in (("codex", "{}"), ("claude", '{"oauthAccount": {}}')):
+        file = home / ".codex" / "auth.json" if name == "codex" else home / ".claude.json"
+        file.parent.mkdir(exist_ok=True)
+        if name in who:
+            file.write_text(content)
+        elif file.exists():
+            file.unlink()
+
+
+def test_with_both_here_the_one_with_a_sign_in_is_the_pick(tmp_path):
+    copy, path, env, _log, harness = _harness_box(tmp_path, claude=True, codex=True)
+    for who, other in (("codex", "claude"), ("claude", "codex")):
+        _signed_in(tmp_path, who)
+        r = _run(["--check"], cwd=copy, path=path, env=env)
         assert r.returncode == 0, r.stdout + r.stderr
-        assert "Setup will use Codex, as --harness codex asks" in r.stdout
-        assert "scripts/install/setup_web.py" in r.stdout and harness.read_text().strip() == "codex"
-    r = _run(["--no-launch"], cwd=copy, path=path, env={**env, "EA_HARNESS": "codex"})
-    assert "scripts/install/setup_web.py" in r.stdout
-    r = _run(["--no-launch", "--harness", "claude"], cwd=copy, path=path,
-             env={**env, "EA_HARNESS": "codex"})
-    assert 'claude "/setup"' in r.stdout, "the flag wins over the variable"
-    assert harness.read_text().strip() == "claude"
-    for bad in (["--harness", "gpt"], ["--harness"]):
+        assert f"Tacitus works with {who.capitalize()}\n" in r.stdout
+        assert "you are signed in to this one only" in r.stdout
+        assert f"./install.sh --models {other}" in r.stdout and "asks which one" not in r.stdout
+        assert re.search(r"; not used, since the pick is " + who.capitalize(), r.stdout)
+    # A program that was started once and never signed in leaves a file with no account.
+    _signed_in(tmp_path, "codex")
+    (tmp_path / "home" / ".claude.json").write_text('{"numStartups": 1}')
+    r = _run(["--check"], cwd=copy, path=path, env=env)
+    assert "Tacitus works with Codex\n" in r.stdout
+    assert "The first one is done." in r.stdout
+
+
+def test_two_alike_and_no_terminal_takes_claude_and_says_how_to_change_it(tmp_path):
+    for i, who in enumerate(((), ("claude", "codex"))):
+        copy, path, env, _log, harness = _harness_box(tmp_path / str(i), claude=True, codex=True)
+        _signed_in(tmp_path / str(i), *who)
+        r = _run(["--check"], cwd=copy, path=path, env=env)
+        assert "install.sh asks which one does the work" in r.stdout
+        r = _run(["--no-launch"], cwd=copy, path=path, env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "will work with Claude. To use Codex, run ./install.sh --models codex" in r.stdout
+        assert _models(harness).read_text().strip() == "claude"
+
+
+def _run_pty(args, cwd, path, env, answers):
+    """install.sh with a terminal: `answers` is typed, then end of input."""
+    import pty
+    import select
+    full = {"PATH": path, "TERM": "dumb", "LANG": "C.UTF-8", **env}
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.chdir(cwd)
+        os.execve(BASH, [BASH, "install.sh", *args], full)
+    out, typed = b"", False
+    while True:
+        ready, _, _ = select.select([fd], [], [], 60)
+        assert ready, out.decode(errors="replace")
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+        if not typed and b"Type a number" in out:
+            os.write(fd, answers.encode() + b"\x04")
+            typed = True
+    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    return code, out.decode(errors="replace").replace("\r\n", "\n")
+
+
+@pytest.mark.parametrize("typed,models,worker", [
+    ("1\n", "claude", "claude"), ("\n", "claude", "claude"), ("", "claude", "claude"),
+    ("2\n", "codex", "codex"), ("3\n", "claude codex", "claude"),
+    ("4\n", "claude codex", "codex"), ("9\nyes\n2\n", "codex", "codex")])
+def test_the_one_question_when_both_are_here(tmp_path, typed, models, worker):
+    copy, path, env, log, harness = _harness_box(tmp_path, claude=True, codex=True)
+    code, out = _run_pty(["--no-launch"], copy, path, env, typed)
+    assert code == 0, out
+    assert out.count("Which AI does the work?") == 1
+    assert (_models(harness).read_text().strip(), harness.read_text().strip()) == (models, worker)
+    assert out.count("Please type one of the numbers above") == (2 if typed.startswith("9") else 0)
+    assert ("What you do not get with Codex alone" in out) == (models == "codex")
+    assert ("You sign in to Codex twice" in out) == ("codex" in models)
+    # Run again: the answer stands, with no question.
+    code, out = _run_pty(["--no-launch"], copy, path, env, "")
+    assert code == 0 and "Which AI does the work?" not in out, out
+    assert "This is what you picked before." in out
+    assert (_models(harness).read_text().strip(), harness.read_text().strip()) == (models, worker)
+
+
+def test_with_neither_the_person_can_pick_codex_and_gets_the_three_commands(tmp_path):
+    copy, path, env, log, harness = _harness_box(tmp_path)
+    code, out = _run_pty(["--no-launch"], copy, path, env, "3\n2\n")
+    assert code == 1, out
+    assert "Please type one of the numbers above" in out, "3 is no choice without Codex"
+    for line in ("npm install -g @openai/codex", "codex login", "./install.sh --models codex",
+                 "Nothing was installed."):
+        assert line in out, line
+    assert "curl -fsSL" not in _calls(log) and not harness.exists()
+    code, out = _run_pty(["--no-launch"], copy, path, env, "1\n")
+    assert code == 0 and "curl -fsSL https://claude.ai/install.sh" in _calls(log), out
+
+
+def test_one_program_here_asks_nothing(tmp_path):
+    for name in ("claude", "codex"):
+        copy, path, env, _log, harness = _harness_box(tmp_path / name, **{name: True})
+        code, out = _run_pty(["--no-launch"], copy, path, env, "")
+        assert code == 0 and "Which AI does the work?" not in out, out
+        assert _models(harness).read_text().strip() == name
+
+
+def test_the_recorded_answer_is_dropped_when_its_codex_is_gone_or_it_is_no_answer(tmp_path):
+    copy, path, env, _log, harness = _harness_box(tmp_path, claude=True)
+    harness.parent.mkdir(parents=True)
+    for word in ("codex", "claude codex", "gpt", "", "codex claude"):
+        _models(harness).write_text(word + "\n")
+        harness.write_text("codex\n")
+        r = _run(["--check"], cwd=copy, path=path, env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert re.search(r"ok\s+Claude Code\s+.*, runs setup\n", r.stdout), word
+
+
+def test_the_models_flag_and_the_harness_flag(tmp_path):
+    copy, path, env, log, harness = _harness_box(tmp_path, claude=True, codex=True)
+
+    def go(*args, **extra):
+        r = _run(["--no-launch", *args], cwd=copy, path=path, env={**env, **extra})
+        assert r.returncode == 0, r.stdout + r.stderr
+        return r.stdout, _models(harness).read_text().strip(), harness.read_text().strip()
+
+    for how in (["--harness", "codex"], ["--harness=codex"], ["--models", "codex"], ["--models=codex"]):
+        out, models, worker = go(*how)
+        assert (models, worker) == ("codex", "codex"), how
+        assert "scripts/install/setup_web.py" in out and "What you do not get" in out
+    assert go(EA_HARNESS="codex")[1:] == ("codex", "codex")
+    out, models, worker = go("--harness", "claude", EA_HARNESS="codex")
+    assert 'claude "/setup"' in out, "the flag wins over the variable"
+    assert (models, worker) == ("claude", "claude")
+    out, models, worker = go("--models", "both")
+    assert (models, worker) == ("claude codex", "claude") and 'claude "/setup"' in out
+    assert "Claude does the work. Settings has the choice" in out and "What you do not get" not in out
+    out, models, worker = go("--models", "both", "--harness", "codex")
+    assert (models, worker) == ("claude codex", "codex") and "scripts/install/setup_web.py" in out
+    assert "Codex does the work. Settings has the choice" in out
+    assert go("--models", "claude", EA_HARNESS="codex")[1:] == ("claude", "claude")
+    for bad in (["--harness", "gpt"], ["--harness"], ["--models"], ["--models", "gpt"],
+                ["--models", "claude", "--harness", "codex"], ["--harness=claude", "--models=codex"]):
         r = _run(bad, cwd=copy, path=path, env=env)
         assert r.returncode == 2 and "usage" in r.stderr, bad
     r = _run(["--check"], cwd=copy, path=path, env={**env, "EA_HARNESS": "gpt"})
     assert r.returncode == 2 and "usage" in r.stderr
 
 
-def test_a_preference_never_fails_the_install(tmp_path):
-    """--harness claude with only Codex installs Claude Code; --harness codex
-    with no Codex falls back to Claude Code and says so."""
+def test_a_named_pick_is_followed_or_the_run_stops(tmp_path):
+    """--harness claude with only Codex installs Claude Code. Codex asked for
+    and not here is a missing program with its command, never another AI."""
     copy, path, env, log, harness = _harness_box(tmp_path, codex=True)
     r = _run(["--no-launch", "--harness", "claude"], cwd=copy, path=path, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "curl -fsSL https://claude.ai/install.sh" in _calls(log) and 'claude "/setup"' in r.stdout
-    copy2, path2, env2, _log2, _h = _harness_box(tmp_path / "two")
-    r = _run(["--check", "--harness", "codex"], cwd=copy2, path=path2, env=env2)
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert re.search(r"not here\s+Codex\s+--harness codex asks for it, and it is not installed", r.stdout)
-    assert "this script installs it, since Codex is not here either" in r.stdout
+    assert _models(harness).read_text().strip() == "claude"
+    copy2, path2, env2, log2, harness2 = _harness_box(tmp_path / "two", claude=True)
+    for how in (["--harness", "codex"], ["--models", "both"]):
+        r = _run(["--no-launch", *how], cwd=copy2, path=path2, env=env2)
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert re.search(r"MISSING\s+Codex\s+you asked for Codex, and it is not installed", r.stdout)
+        assert "npm install -g @openai/codex" in r.stdout and not harness2.exists()
+
+
+def test_a_pick_that_cannot_be_recorded_stops_unless_it_is_claude(tmp_path):
+    """The later steps take Claude when they find no record, so a Codex pick
+    that left none would ask for a Claude login."""
+    copy, path, env, _log, harness = _harness_box(tmp_path, claude=True, codex=True)
+    (tmp_path / "file").write_text("")
+    env = {**env, "EA_MODELS_FILE": str(tmp_path / "file" / "models")}
+    r = _run(["--no-launch", "--models", "codex"], cwd=copy, path=path, env=env)
+    assert r.returncode == 1 and "could not write" in r.stdout + r.stderr
+    r = _run(["--no-launch", "--models", "claude"], cwd=copy, path=path, env=env)
+    assert r.returncode == 0 and "Could not record the pick" in r.stdout
 
 
 def test_the_page_listens_on_the_tailnet_when_this_machine_has_one(tmp_path):
@@ -653,6 +821,7 @@ def test_the_recorded_pick_starts_the_owner_steps(tmp_path, monkeypatch):
     import owner_steps
     rec = tmp_path / "harness"
     monkeypatch.setenv("EA_HARNESS_FILE", str(rec))
+    monkeypatch.setenv("EA_MODELS_FILE", str(tmp_path / "models"))
     assert owner_steps.recorded_harness() == ""
     rec.write_text("codex\n")
     assert owner_steps.recorded_harness() == "codex"

@@ -35,6 +35,7 @@ OPTIONS = [dict(chat_platform=c, google=g, codex=x, drive=d, mail=m)
 def _no_recorded_harness(tmp_path, monkeypatch):
     """No pick recorded by install.sh, whatever this host's home holds."""
     monkeypatch.setenv("EA_HARNESS_FILE", str(tmp_path / "no-harness"))
+    monkeypatch.setenv("EA_MODELS_FILE", str(tmp_path / "models"))
 
 
 def _norm(text: str) -> str:
@@ -83,7 +84,7 @@ def test_counts_per_mode_and_platform():
     assert n("reviewer", "linux", google=False) == 3
     assert n("assistant", "macos") == n("collaborator", "macos") == 7, "one root step on macOS too"
     assert n("reviewer", "macos") == n("reviewer", "linux") == 6
-    assert n("assistant", "linux", codex=True) == 8 == n("assistant", "macos", codex=True)
+    assert n("assistant", "linux", codex=True) == 9 == n("assistant", "macos", codex=True)
     assert n("assistant", "linux", drive=True) == 8 == n("reviewer", "linux", drive=True) + 1
     assert n("assistant", "linux", chat_platform="slack") == 7
     every = O.counts(O.owner_steps("assistant", "linux"))
@@ -404,3 +405,69 @@ def test_an_install_without_a_chat_keeps_the_terminal_sign_ins():
     for mail, id_ in (("gmail", "gmail-signin"), ("outlook", "google-signin")):
         text = _step_text(O.owner_steps("reviewer", "linux", mail=mail), id_)
         assert "connect " not in text and "chat" not in text
+
+
+# -- Claude, Codex or both ---------------------------------------------------
+
+def _words(step):
+    return " ".join((step["title"], step["why"], step["text"], *step["commands"], *step["check"]))
+
+
+@pytest.mark.parametrize("plat", O.PLATFORMS)
+@pytest.mark.parametrize("mode", O.MODES)
+def test_codex_alone_has_no_step_that_asks_for_claude(mode, plat):
+    for kw in OPTIONS:
+        steps = O.owner_steps(mode, plat, models=("codex",), **{**kw, "codex": False})
+        ids = [s["id"] for s in steps]
+        assert ids.index("codex-own") < ids.index("root") < ids.index("codex")
+        for s in steps:
+            assert "claude" not in _words(s).lower().replace("claude code, or uses the codex you have", "") \
+                .replace("claude or codex", ""), s["id"]
+            assert "Claude" not in s["where"], s["id"]
+    root = steps[ids.index("root")]
+    assert not root["browser"] and root["password"]
+    # Said before the first sign-in: there are two, and why.
+    first = steps[ids.index("codex-own")]
+    assert "You sign in to Codex twice" in first["why"] and first["commands"] == ["codex login"]
+
+
+def test_each_of_the_three_cases_has_its_own_steps():
+    ids = {m: [s["id"] for s in O.owner_steps("assistant", "linux", models=m)]
+           for m in (("claude",), ("codex",), ("claude", "codex"))}
+    assert ids[("claude",)] == [s["id"] for s in O.owner_steps("assistant", "linux")]
+    assert ids[("codex",)] == ids[("claude", "codex")]
+    assert set(ids[("codex",)]) - set(ids[("claude",)]) == {"codex-own", "codex"}
+    both = {s["id"]: s for s in O.owner_steps("assistant", "linux", models=("claude", "codex"))}
+    assert "Claude login" in _words(both["root"]) and both["root"]["browser"]
+    # A pick with no recorded models (an install.sh from before the question).
+    assert O.models_for("codex") == ("claude", "codex") and O.models_for("claude") == ("claude",)
+    assert O.models_for("codex", ("codex",)) == ("codex",)
+
+
+def test_the_recorded_models_drive_the_page_and_the_printed_list(tmp_path):
+    rec = O.models_file()
+    ctx = {"profile": "assistant", "chat": "web"}
+    page = [s["id"] for s in O.page_steps(ctx, "linux")]
+    assert "codex-alone" not in page and "codex-own" not in page and O.recorded_models() == ()
+    rec.write_text("codex\n")
+    page = O.page_steps(ctx, "linux")
+    assert page[0]["id"] == "codex-alone" and not page[0]["owner"]
+    for line in O.CODEX_ALONE:
+        assert line in page[0]["text"]
+    assert "bash scripts/install/ea-bot-token.sh" in page[0]["text"]
+    r = subprocess.run([sys.executable, str(INSTALL_DIR / "owner_steps.py"), "list"],
+                       capture_output=True, text=True, timeout=60)
+    assert "Sign in to Codex in your own account" in r.stdout and "Claude login" not in r.stdout
+    rec.write_text("claude codex\n")
+    assert O.recorded_models() == ("claude", "codex")
+    page = [s["id"] for s in O.page_steps(ctx, "linux")]
+    assert "codex-alone" not in page and "codex-own" in page
+    for word in ("gpt", "", "codex claude", "claude gpt"):
+        rec.write_text(word)
+        assert O.recorded_models() == (), word
+    # install.sh passes the record's own form, a person types "both".
+    for form in ("both", "claude codex"):
+        r = subprocess.run([sys.executable, str(INSTALL_DIR / "owner_steps.py"), "summary",
+                            "--models", form], capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0 and "10 more steps" not in r.stdout, r.stderr
+        assert "8 more steps need you" in r.stdout
