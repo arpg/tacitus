@@ -1266,7 +1266,12 @@ def test_a_cached_account_with_no_token_says_expired_with_the_right_command():
 
 def test_a_sign_in_error_ends_a_process_with_one_line_and_no_traceback():
     import subprocess
-    code = ("import sys; sys.path.insert(0, %r); import graph_client as g; "
+    # Importing graph_client builds the sign-in app, and the real one asks
+    # Microsoft for its endpoints then: the stand-in keeps this test offline.
+    code = ("import sys; sys.path.insert(0, %r); import msal; "
+            "app = type('App', (), {'__init__': lambda self, *a, **k: None}); "
+            "msal.PublicClientApplication = msal.ConfidentialClientApplication = app; "
+            "import graph_client as g; "
             "g.plain_sign_in_errors(); raise g.SignInNeeded('No Outlook sign-in yet. x')"
             % str(Path(gc.__file__).parent))
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
