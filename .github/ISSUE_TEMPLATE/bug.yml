@@ -13,7 +13,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: "`git -C <your checkout> describe --tags --always`"
+      description: "`git -C <your checkout> describe --tags --match 'v[0-9]*' --always`"
       placeholder: v0.1.0 or a commit id
     validations:
       required: true

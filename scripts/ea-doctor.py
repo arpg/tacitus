@@ -1191,11 +1191,31 @@ def check_decision_record() -> None:
          "~/.ea-private/owner-decisions.jsonl fixes a wrong mode")
 
 
+def _native_app():
+    """scripts/native_app.py, beside this file."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("native_app", Path(__file__).resolve().with_name("native_app.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def check_native_accounts(ea_dir: Path) -> None:
     """The macOS native-accounts backend (docs/macos-native-accounts.md): one
     PASS row when no backend is macos; else the helper agent, its three
     permissions, the Mail accounts and calendars the scope names, and the
-    availability provider."""
+    availability provider. First, where the owner asked for it, whether the
+    ready-built app runs and is the one this release names."""
+    if sys.platform == "darwin":
+        try:
+            app = _native_app()
+            mac = app.Mac(home=Path.home())
+            row = app.doctor_row(mac.status()) if mac.asked() else None
+        except Exception as e:
+            warn("the Tacitus app", f"check failed: {e}")
+        else:
+            if row:
+                rec(row["status"], row["name"], row["detail"], row["fix"])
     try:
         import native_accounts
         rows = native_accounts.doctor_rows(
