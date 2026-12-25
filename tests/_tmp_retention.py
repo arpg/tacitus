@@ -16,12 +16,20 @@ process and its start time, so a reused pid does not count), and the
 sweep passes over a marked sandbox while that process lives. A sweep
 under a moved clock (run_wall.py --shift) removed a running wall's
 sandboxes, stubs and all, once; under one it now removes nothing.
+
+A test may leave a folder read-only (a sealed month, a made-up owner's
+home), and shutil.rmtree cannot take the entries out of one, so remove()
+opens this user's folders in a sandbox first. pytest's own removal of an
+old tmp_path root has the same gap: it renames the root to
+pytest-of-<user>/garbage-<id> and gives up on it, each time, at a
+read-only folder that holds only folders. The sweep takes those too.
 """
 from __future__ import annotations
 
 import os
 import re
 import shutil
+import stat
 import tempfile
 import time
 from pathlib import Path
@@ -103,10 +111,47 @@ def prefixes(tests: Path = TESTS) -> set[str]:
     return found
 
 
+def remove(path: str | os.PathLike) -> bool:
+    """Remove a sandbox, its read-only folders included: each folder of
+    this user's in it gets u+rwx first. A link is removed as a link, never
+    followed, so nothing outside the sandbox changes. Never raises; True
+    when the sandbox is gone."""
+    uid, todo = os.getuid(), [os.fspath(path)]
+    while todo:
+        d = todo.pop()
+        try:
+            st = os.lstat(d)
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
+                continue
+            if st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
+                os.chmod(d, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
+            with os.scandir(d) as entries:
+                todo.extend(e.path for e in entries if e.is_dir(follow_symlinks=False))
+        except OSError:
+            continue
+    shutil.rmtree(path, ignore_errors=True)
+    return not os.path.lexists(path)
+
+
+def _pytest_garbage(tmp: str) -> list[os.DirEntry]:
+    """What pytest's removal of its old roots left in `tmp`, this user's
+    alone (pytest-of-<user>/garbage-<id>)."""
+    found: list[os.DirEntry] = []
+    for root in os.scandir(tmp):
+        try:
+            if (root.name.startswith("pytest-of-") and root.is_dir(follow_symlinks=False)
+                    and root.stat(follow_symlinks=False).st_uid == os.getuid()):
+                found += [e for e in os.scandir(root.path) if e.name.startswith("garbage-")]
+        except OSError:
+            continue
+    return found
+
+
 def prune(keep_hours: float = KEEP_HOURS, *, tmp: str | None = None,
           now: float | None = None, tests: Path = TESTS) -> int:
     """Remove this user's test sandboxes in `tmp` older than `keep_hours`
-    that no live process marked in use. Returns how many went. Never
+    that no live process marked in use, and pytest's garbage folders of
+    the same age. Returns how many are gone. Never
     raises: a test run must not fail on it. Under a moved clock
     (run_wall.py --shift) it removes nothing."""
     if (os.environ.get("WALL_CLOCK_SHIFT") or "").strip():
@@ -118,18 +163,17 @@ def prune(keep_hours: float = KEEP_HOURS, *, tmp: str | None = None,
         return 0
     uid, gone = os.getuid(), 0
     try:
-        entries = list(os.scandir(tmp))
+        entries = [e for e in os.scandir(tmp) if e.name.startswith(names)] + _pytest_garbage(tmp)
     except OSError:
         return 0
     for e in entries:
         try:
-            if not e.name.startswith(names) or not e.is_dir(follow_symlinks=False):
+            if not e.is_dir(follow_symlinks=False):
                 continue
             st = e.stat(follow_symlinks=False)
             if st.st_uid != uid or st.st_mtime > cutoff or in_use(e.path):
                 continue
-            shutil.rmtree(e.path, ignore_errors=True)
-            gone += 1
+            gone += remove(e.path)
         except OSError:
             continue
     return gone
