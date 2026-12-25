@@ -306,7 +306,7 @@ def _violations(files, local, tainted=frozenset()) -> list[str]:
     package, a string naming one, or a botcore module that does) with no
     hook before it: release_packages itself, a module that imports it
     first, or the __init__ of its package."""
-    stdlib = set(sys.stdlib_module_names)
+    stdlib = set(sys.stdlib_module_names) | {"tomllib"}      # in the library from Python 3.11
     trees = {Path(f): ast.parse(Path(f).read_text(encoding="utf-8")) for f in files}
 
     def outside(nodes):
