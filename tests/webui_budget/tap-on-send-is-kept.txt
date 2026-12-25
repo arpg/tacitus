@@ -1,0 +1,1 @@
++30  a press on a control holds what would draw until its click has run, so a tap on Send is never dropped by news that comes between finger down and finger up

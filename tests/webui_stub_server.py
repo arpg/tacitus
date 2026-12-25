@@ -515,8 +515,6 @@ class Stub:
         self.one_list = one_list
         self.home_presses: list[tuple] = []
         self.home_gets: list[dict] = []
-        self.home_get_times: list[float] = []  # when each of them came
-        self.home_set_at = 0.0  # when set_home last sent its `home` event
         # Where you answer: in the conversation (WebFrontend.cards_in_thread), which a
         # one-list stub starts with only when a test asks (`cards_in_thread`).
         self.cards_in_thread = bool(one_list and cards_in_thread)
@@ -950,7 +948,6 @@ class Stub:
         """Home's new payload, and a `home` event, as the bot's tick sends."""
         with self.cond:
             self.home = payload
-            self.home_set_at = time.time()
             self.eseq += 1
             self.events.append((self.eseq, "home", {"at": time.time()}))
             self.cond.notify_all()
@@ -1987,7 +1984,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, s.passkey)
         if parts == ["home"] and s.home is not None:
             s.home_gets.append({"tz": q.get("tz", [""])[0], "dev": q.get("dev", [""])[0]})
-            s.home_get_times.append(time.time())
             return self._json(200, s.home)
         if parts == ["home", "item"] and s.real is not None:
             ref = q.get("ref", [""])[0]
