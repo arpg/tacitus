@@ -259,7 +259,6 @@ def resident_child_available() -> bool:
 #   pytestmark = pytest.mark.skipif(not resident_child_available(), reason=NEEDS_RESIDENT)
 NEEDS_RESIDENT = "needs the ea-bot user and passwordless sudo to it (the two-user install)"
 
-_EA_DIR_BY_FILE: dict[str, str | None] = {}
 
 
 def pytest_sessionstart(session):
@@ -278,7 +277,8 @@ def pytest_sessionstart(session):
 # for that module in the next. So each test file has its own copies of the
 # repository's modules, as it has in a process of its own (the wall runs
 # each file so): it is collected with none loaded, and the ones it imported
-# are put back while its tests run. The modules this file loads itself are
+# are put back while its tests run. The same holds for the environment, which
+# many files set as they are imported. The modules this file loads itself are
 # shared by all (_SHARED).
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _NOT_OURS = tuple(os.path.join(_REPO, n) + os.sep for n in (".venv", "venv", "node_modules"))
@@ -321,38 +321,40 @@ def _swap_our_modules(to: dict) -> None:
             setattr(_sys.modules[package], child, mod)
 
 
+def _swap_environ(to: dict) -> None:
+    for name in set(os.environ) - set(to) - {"PYTEST_CURRENT_TEST"}:
+        del os.environ[name]
+    os.environ.update(to)
+
+
+_BY_FILE: dict[str, tuple[dict, dict]] = {}  # a file's modules and environment, as its import left them
+
+
 def pytest_collectstart(collector):
     if not isinstance(collector, pytest.Module):
         return
     _swap_our_modules({})
+    _swap_environ(_ENVIRON)
     os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-file-")
     os.makedirs(os.path.join(os.environ["EA_DIR"], "config"), exist_ok=True)
     _retention.mark_in_use(os.environ["EA_DIR"])
 
 
-_MODULES_BY_FILE: dict[str, dict] = {}
-
-
 def pytest_collectreport(report):
     if report.nodeid.endswith(".py"):
-        _EA_DIR_BY_FILE[report.nodeid] = os.environ.get("EA_DIR")
-        _MODULES_BY_FILE[report.nodeid] = _our_modules()
+        _BY_FILE[report.nodeid] = _our_modules(), dict(os.environ)
 
 
 @pytest.fixture(autouse=True, scope="module")
 def _file_ea_dir(request):
-    want = _EA_DIR_BY_FILE.get(request.node.nodeid)
-    before = os.environ.get("EA_DIR")
-    if want is not None:
-        os.environ["EA_DIR"] = want
+    modules, environ = _BY_FILE.get(request.node.nodeid, ({}, dict(os.environ)))
+    before = dict(os.environ)
+    _swap_environ(environ)
     # A lazy `import` inside the code under test finds the file's own modules.
-    _swap_our_modules(_MODULES_BY_FILE.get(request.node.nodeid, {}))
+    _swap_our_modules(modules)
     yield
     _swap_our_modules({})
-    if before is None:
-        os.environ.pop("EA_DIR", None)
-    else:
-        os.environ["EA_DIR"] = before
+    _swap_environ(before)
 
 
 @pytest.fixture
@@ -567,3 +569,4 @@ def _run_id_stays_with_its_test():
 
 _OURS = _names_ours()
 _SHARED = frozenset(n for n, m in list(_sys.modules.items()) if _is_ours(n, m))
+_ENVIRON = dict(os.environ)

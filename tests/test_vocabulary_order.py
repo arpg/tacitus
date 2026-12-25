@@ -31,20 +31,24 @@ def test_two_files_pass_in_either_order(a, b, flip):
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-500:]
 
 
-FIRST = """import sys, types
+FIRST = """import os, sys, types
+os.environ["EA_MADE_UP"] = "first"
 import closure, retry_policy
 from preprocessor import closure as packaged
 closure.LEFT = packaged.LEFT = "by the first file"
 def test_first():
+    assert os.environ["EA_MADE_UP"] == "first"
     assert closure.LEFT
     sys.modules["retry_policy"] = types.SimpleNamespace()
     sys.modules["preprocessor.retry_policy"] = types.SimpleNamespace()
 """
-SECOND = """import closure, retry_policy
+SECOND = """import os
+import closure, retry_policy
 from preprocessor import closure as of_package
 def test_second():
     import retry_policy as now
     assert not hasattr(closure, "LEFT") and not hasattr(of_package, "LEFT")
+    assert "EA_MADE_UP" not in os.environ
     assert now is retry_policy and hasattr(now, "CircuitBreaker")
     from preprocessor import retry_policy as packaged
     assert hasattr(packaged, "CircuitBreaker")
@@ -52,8 +56,9 @@ def test_second():
 
 
 def test_a_file_never_meets_what_another_left_on_a_module(tmp_path):
-    """Two made-up files: what the first sets on a module as it is imported,
-    and the stand-ins it leaves in sys.modules, are gone in the second."""
+    """Two made-up files: what the first sets on a module and in the
+    environment as it is imported, and the stand-ins it leaves in
+    sys.modules, are gone in the second."""
     (tmp_path / "test_a_first.py").write_text(FIRST)
     (tmp_path / "test_b_second.py").write_text(SECOND)
     r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest",
