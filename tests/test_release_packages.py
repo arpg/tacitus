@@ -183,7 +183,7 @@ def _local_names() -> set[str]:
 # (importlib.import_module("pypdf"), the Slack client's _slack_module):
 # test_every_requirement_has_its_module_named holds it to the lists.
 REQUIREMENT_MODULES = {
-    "msal": "msal", "msal-extensions": "msal_extensions", "requests": "requests",
+    "msal": "msal", "msal-extensions": "msal_extensions", "requests": "requests", "urllib3": "urllib3",
     "beautifulsoup4": "bs4", "google-api-python-client": "googleapiclient",
     "google-auth-httplib2": "google_auth_httplib2", "google-auth-oauthlib": "google_auth_oauthlib",
     "ortools": "ortools", "python-docx": "docx", "openpyxl": "openpyxl", "pyyaml": "yaml",

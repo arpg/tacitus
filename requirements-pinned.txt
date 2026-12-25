@@ -15,3 +15,6 @@
 # Only `name==version`, an optional marker after `;` and `--hash=sha256:`
 # values are read; any other line refuses the whole list
 # (python3 scripts/pinned_packages.py check).
+
+urllib3==2.8.1 \
+    --hash=sha256:12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435
