@@ -320,6 +320,7 @@ def defaults(h: "Harness") -> dict:
         "_post_claimed_actions": None,
         # after the run
         "_quick_failed": None,
+        "_checked_runner": Call(lambda rid, run: run),
         "_room_env": Call(lambda rid: {"EA_ROOM_PROJECT": "p"}),
         "_reply_check_code": "code reading",
         "_claim_event_actions": [],

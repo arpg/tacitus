@@ -5,6 +5,7 @@ owner-private bot-inflight.json for a restart and the deploy hook.
 
 Moved from ea-chat-bot.py with every body unchanged (docs/dev/bot-split.md).
 """
+import contextlib
 import logging
 import threading
 import time
@@ -97,15 +98,22 @@ def _inflight_file():
     return _chat.private_dir() / "bot-inflight.json"
 
 
-def _persist_inflight_locked() -> None:
+def _persist_inflight_locked() -> bool:
     """Mirror the live dispatches to disk, so a restart can re-dispatch
-    what it interrupted and the deploy hook can wait for an idle bot."""
+    what it interrupted, the deploy hook can wait for an idle bot and the
+    mail mediator can tell a turn from any other run
+    (item_context.run_standing). False when it was not written."""
     try:
         data = {rid: {k: v for k, v in d.items() if k != "expires_at"}
                 for rid, d in _active_dispatches.items()}
         _atomic.write_json(_inflight_file(), data, mode=0o600, indent=None)
-    except Exception:
-        return  # a missing mirror reads as idle; the registry in memory is the truth
+    except Exception as e:
+        # The registry in memory is the truth for this process. The mail
+        # mediator reads the mirror, and holds a turn it does not name to
+        # the limits of a scheduled run.
+        log.warning(f"the registry of running turns was not written ({str(e)[:120]})")
+        return False
+    return True
 
 
 def _register_dispatch(run_id: str, channel: str, thread_ts: str | None,
@@ -168,6 +176,37 @@ def _extend_dispatch(run_id: str, ttl_s: float) -> None:
         entry = _active_dispatches.get(run_id)
         if entry:
             entry["expires_at"] = time.time() + ttl_s
+
+
+@contextlib.contextmanager
+def _checking(run_id: str):
+    """While this holds, the run's registry entry says it is checking its
+    reply: the mail mediator then lets the run read and change nothing
+    (mail_mediator._standing). The pass runs under the turn's own run id,
+    after the turn's own process ended. A mark that cannot be written
+    raises, so no pass runs without it and the first reply posts."""
+    def mark(on: bool) -> bool:
+        with _dispatch_lock:
+            entry = _active_dispatches.get(run_id)
+            if entry is None:
+                return True   # no entry gives the run a scheduled run's limits
+            entry["checking"] = on
+            return _persist_inflight_locked()
+    try:
+        if not mark(True):
+            raise RuntimeError("the reply check could not be marked in the registry of running turns")
+        yield
+    finally:
+        mark(False)
+
+
+def _checked_runner(run_id: str, run):
+    """The reply check's runner, which changes nothing: the run has the
+    check's mark (_checking) while `run` runs."""
+    def held(text: str):
+        with _checking(run_id):
+            return run(text)
+    return held
 
 
 def _unregister_dispatch(run_id: str) -> None:

@@ -1009,20 +1009,54 @@ INFLIGHT_FILE = "bot-inflight.json"
 OWNER_RUN_TTL_S = 3 * 3600
 
 
+# The registry's lanes that name no process of a turn: a message that waits
+# for its turn, and the note the bot keeps for the resident pane (whose
+# session carries no run id). Nothing that runs can hold their ids.
+NO_PROCESS_LANES = ("deferred", "resident")
+
+
+def _entry_of(data, run_id: str) -> dict:
+    """The live entry of `run_id` in the registry's data, {} for none or a
+    stale one."""
+    entry = data.get(str(run_id)) if isinstance(data, dict) else None
+    if not isinstance(entry, dict) or entry.get("lane") in NO_PROCESS_LANES:
+        return {}
+    age = time.time() - float(entry.get("started_at") or 0)
+    return entry if 0 <= age <= OWNER_RUN_TTL_S else {}
+
+
 def _live_entry(run_id: str) -> dict:
     """The bot's registry entry for a live run ({} for none, a stale one,
     in a resident process, or when a check fails)."""
     try:
         if not run_id or not _ot.is_owner_process():
             return {}
-        data = json.loads(_ot.read_owner_file(_ot.private_dir() / INFLIGHT_FILE) or b"{}")
-        entry = data.get(str(run_id)) if isinstance(data, dict) else None
-        if not isinstance(entry, dict):
-            return {}
-        age = time.time() - float(entry.get("started_at") or 0)
-        return entry if 0 <= age <= OWNER_RUN_TTL_S else {}
+        return _entry_of(json.loads(_ot.read_owner_file(_ot.private_dir() / INFLIGHT_FILE) or b"{}"), run_id)
     except Exception:
         return {}
+
+
+def run_standing(run_id: str) -> tuple[str, dict, str]:
+    """What the bot's registry says of a run, for the mail mediator:
+    ("live", its entry, "") for a turn running now; ("none", {}, "") for a
+    run the registry does not name; ("unreadable", {}, why) when the
+    registry gives no answer. A registry that is not there names no run.
+    Unlike _live_entry, a failure is told apart from an answer, so the
+    mediator can log why a turn lost its standing."""
+    try:
+        if not _ot.is_owner_process():
+            return "unreadable", {}, "this process is not the owner's"
+        try:
+            raw = _ot.read_owner_file(_ot.private_dir() / INFLIGHT_FILE)
+        except FileNotFoundError:
+            return "none", {}, ""
+        data = json.loads(raw or b"{}")
+        if not isinstance(data, dict):
+            return "unreadable", {}, "the registry is not a JSON object"
+        entry = _entry_of(data, run_id) if run_id else {}
+        return ("live", entry, "") if entry else ("none", {}, "")
+    except Exception as e:
+        return "unreadable", {}, f"{type(e).__name__}: {str(e)[:120]}"
 
 
 def owner_run(run_id: str) -> bool:

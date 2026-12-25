@@ -9,7 +9,7 @@ import logging
 import re
 from preprocessor import brand as _brand, model_routing as _routing, model_tiers as _tiers
 from preprocessor.chatbot.sched_trace import _format_scheduler_trace, _write_scheduler_dump
-from preprocessor.chatbot.turns import _room_env
+from preprocessor.chatbot.turns import _checked_runner, _room_env
 from preprocessor.chatbot.claude_run import (
     _LIVE_RUNS, _TurnCancelled, _called_gmail_draft_tool, _run_claude_streaming,
 )
@@ -96,9 +96,9 @@ def _turn_after(st, *, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_
                 session=session_id if live_cr is None else str((hosted_turn_rec or {}).get("thread_id") or ""),
                 turn_cost_usd=cr.cost_usd, user_msg=user_msg, script_dir=EA_BOT_SCRIPT_DIR,
                 turn_usage=None if live_cr is None else (hosted_turn_rec or {}).get("usage") or {},
-                runner=_rcp.runner_for(check_harness, resume=_resume_check, run_id=st.run_id,
-                                       env=_room_env(st.run_id),
-                                       on_process=lambda proc: _LIVE_RUNS.register(st.run_id, proc)),
+                runner=_checked_runner(st.run_id, _rcp.runner_for(
+                    check_harness, resume=_resume_check, run_id=st.run_id, env=_room_env(st.run_id),
+                    on_process=lambda proc: _LIVE_RUNS.register(st.run_id, proc))),
                 code_read=lambda c: _reply_check_code(c, response, cr.tool_calls),
                 hold_staged=lambda: _claim_event_actions(newer_than=st.run_started, token=st.stage_tok),
                 drafts=lambda: _rcp.run_drafts(st.journal_offset, st.run_id),

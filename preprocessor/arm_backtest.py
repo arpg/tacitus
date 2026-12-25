@@ -235,12 +235,14 @@ def disallowed_tools() -> str:
 
 
 def _lane_env(i: int, variant: str = "") -> list[str]:
+    import owner_runs
     import tool_gateway
     env = {"HOME": str(EA_BOT_HOME), "EA_DIR": str(EA_BOT_HOME / ".ea"),
            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
            "EA_RUN_ID": f"shadow-armbt-{i}"}
     env.update(tool_gateway.lane_env(variant_name=variant))
-    return [f"{k}={v}" for k, v in env.items()]
+    # The proof to the mail mediator that the owner's side started the run.
+    return [f"{k}={v}" for k, v in env.items()] + owner_runs.env_args()
 
 
 def _key_args(i: int, variant: str = "") -> list[str]:

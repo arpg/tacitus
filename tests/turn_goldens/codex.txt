@@ -77,6 +77,7 @@ reply_check.applies('main', harness='codex', enabled=True) -> True
 _room_env('run-0001') -> {'EA_ROOM_PROJECT': 'p'}
 reply_check_pass.runner_for('codex', resume=<fn>, run_id='run-0001', env={'EA_ROOM_PROJECT': 'p'}, on_process=<fn>) -> '<runner>'
 _LIVE_RUNS.register('run-0001', 'proc-1') -> None
+_checked_runner('run-0001', '<runner>') -> '<runner>'
 reply_check.kinds_for('main') -> ['inability']
 reply_check_pass.examine(harness='codex', reply='Codex drafted it.', tool_calls=<result 1>.tool_calls, room='', thread_ts='1700000000.000100', model='model-codex', effort='', turn_s=1.5, session='cx-1', turn_cost_usd=0.0, user_msg='draft the reply', script_dir=Path('/resident/ea-system'), turn_usage={'input': 10}, runner='<runner>', code_read=<fn>, hold_staged=<fn>, drafts=<fn>, kinds=['inability']) -> {'held': [], 'bounced': False, 'second_s': 0.0, 'record': None}
 _claim_event_actions(newer_than=1800000001.0, token='tok-1') -> []

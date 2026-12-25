@@ -56,9 +56,16 @@ fi
 # The --disallowed-tools deny list STILL applies in bypass mode, and the
 # send/create-event verbs are additionally gated by code-level confirm
 # tokens. There is no allow list in this lane: bypass mode makes one moot.
+#
+# EA_OWNER_RUN: the proof to the mail mediator that the owner's side started
+# this pane (preprocessor/owner_runs.py; a new pane replaces the last one's).
+# Without one the pane still starts, with the limits of a scheduled run.
+OWNER_RUN=$(python3 "$SCRIPT_DIR/../preprocessor/owner_runs.py" start --kind resident || true)
+[[ -n "$OWNER_RUN" ]] || echo "[resident] no proof for the mail mediator: this pane has the limits of a scheduled run" >&2
 exec sudo -n -u ea-bot env \
     HOME=/home/ea-bot \
     SHELL=/bin/bash \
+    EA_OWNER_RUN="$OWNER_RUN" \
     EA_DIR=/home/ea-bot/.ea \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/bin:/home/ea-bot/.local/bin \
     bash -c '

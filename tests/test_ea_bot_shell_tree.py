@@ -63,7 +63,7 @@ def _resident_path(tmp_path: Path, system: str) -> str:
     fake.mkdir(exist_ok=True)
     (fake / "uname").write_text(f"#!/bin/sh\necho {system}\n")
     (fake / "uname").chmod(0o755)
-    choose = SHELL[SHELL.index('PY_DIR=""\n'):SHELL.index("cd /\nexec sudo")]
+    choose = SHELL[SHELL.index('PY_DIR=""\n'):SHELL.index("# The proof to the mail mediator")]
     [line] = [ln for ln in SHELL.splitlines() if ln.startswith('    PATH="')]
     r = subprocess.run(["bash", "-c", f"set -euo pipefail\n{choose}\nX={line.strip()[5:-2]}\necho \"$X\""],
                        capture_output=True, text=True,

@@ -126,6 +126,7 @@ owner-staged.jsonl
 owner-typed-words.jsonl
 scheduled-send-rows.json
 bot-inflight.json
+owner-runs.json
 chat-cards.json
 letter-cards.json
 case-cards.json
