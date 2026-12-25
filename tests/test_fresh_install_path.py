@@ -72,6 +72,28 @@ def test_setup_copies_every_regular_template_and_skips_the_examples_dir(tmp_path
         "profile": "assistant", "log_level": "DEBUG", "profile_version": 2}
 
 
+@pytest.mark.parametrize("asked, mode", [("", "reviewer"), ("assistant", "assistant")])
+def test_setup_keeps_a_damaged_ea_config_and_stays_paused(tmp_path, asked, mode):
+    """setup.sh reads the mode after a damaged file is replaced by its
+    closed switches, so a run that names no mode takes the narrowest."""
+    ea_dir = tmp_path / ".ea"
+    (ea_dir / "config").mkdir(parents=True)
+    path = ea_dir / "config" / "ea-config.json"
+    path.write_text('{"ea_enabled": false, "profile": "reviewer"')
+    block = _segment(SETUP, "# A damaged ea-config.json is kept", "# Make scripts executable")
+    script = ("set -euo pipefail\n"
+              f"SCRIPT_DIR={shlex.quote(str(REPO))}\nEA_DIR={shlex.quote(str(ea_dir))}\n"
+              f"PROFILE={asked}\nREPORTS=\nNONINTERACTIVE=1\nNONINTERACTIVE_WHY=test\nACKNOWLEDGED=1\n" + block)
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=120,
+                       env={**os.environ, "EA_DIR": str(ea_dir), "EA_PRIVATE_DIR": str(tmp_path / "private")})
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    [kept] = path.parent.glob("ea-config.json.damaged-*")
+    assert kept.read_text() == '{"ea_enabled": false, "profile": "reviewer"'
+    now = json.loads(path.read_text())
+    assert now["profile"] == mode and now["ea_enabled"] is False and now["drafting"] is False
+    assert "ea-config.json was damaged" in r.stdout
+
+
 def test_setup_names_the_fix_when_the_config_dir_is_not_writable(tmp_path):
     if os.geteuid() == 0:
         pytest.skip("root writes anywhere")
@@ -631,12 +653,16 @@ def test_option_c_connects_only_after_the_root_step(tmp_path):
     assert sec8.index("**Log in again**") < steps < sec8.index("Then run `python3 scripts/ea-doctor.py") \
         < sec8.index("morning-briefing --now")
     assert "that mailbox was not left out" in sec8[steps:], "a regulated mailbox waits for section 7b"
-    assert steps < sec8.index("the `list-mail` line of section 0 prints `connected`")
+    assert steps < sec8.index("step 5, which asks for their password, in the second terminal") \
+        < sec8.index("the `list-mail` line of section 0 prints `connected`")
+    verified = "can no longer send mail or read the raw tokens"
+    assert verified in sec8 and verified in (REPO / "deploy/enable-mail-mediation.sh").read_text()
     [found] = _spans(_skill_section("## 0. Resume", "## 1. Mode"), "test -f ~/.ea-private/")
     [forget] = _spans(_skill_section("## 7b. Advanced", "## 8. Acceptance"), "rm -f ~/.ea-private/")
     doc = " ".join(_segment((REPO / "docs/SETUP.md").read_text(), "### Option C", "### Option D").split())
     assert doc.index("Do these steps after the root step (`sudo bash deploy/apply-host.sh`)") \
-        < doc.index("1. Install Playwright")
+        < doc.index("1. Install Playwright") \
+        < doc.index("5. Run `sudo bash deploy/enable-mail-mediation.sh` again.")
 
     home, assistant = tmp_path / "person", tmp_path / "assistant"
     (home / ".ea" / "config").mkdir(parents=True)

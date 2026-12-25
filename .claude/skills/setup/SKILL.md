@@ -446,7 +446,7 @@ On macOS the same command, typed in the same second terminal, takes the macOS or
 chat platform), mail mediation (`deploy/enable-mail-mediation.sh`) and then the cron lines (docs/SETUP.md
 "launchd"). Check: `id ea-bot && test -L ~/.ea`. Then "Log in again" below. After it, the doctor's `service:`
 line for the mediator passes, `sudo -n -u ea-bot test -r /Users/ea-bot/.ea/auth/msal_token_cache.json` fails
-(ea-bot can no longer read the Outlook token), and `crontab -l` shows the `run-agent.sh morning-briefing` line
+(ea-bot can no longer read the Outlook token; for Option C the file is `manual_token.txt`, after its steps), and `crontab -l` shows the `run-agent.sh morning-briefing` line
 under `/opt/ea-system`. Then the Codex step here too, when the user picked Codex (5b).
 
 **Log in again**, on Linux and on macOS, before the doctor, the briefing and 7b. The root step gave the
@@ -458,8 +458,10 @@ here." When it prints nothing after that too, have them restart the computer. Do
 `sudo` or `newgrp`.
 
 **Option C.** When section 3 recorded it, Outlook is not connected yet and that mailbox was not left out,
-connect it now: the four steps of docs/SETUP.md "Option C: no registration (outlook-web-auth)"; they type the
-install and `login` with `!`. Check: the `list-mail` line of section 0 prints `connected`.
+connect it now: the five steps of docs/SETUP.md "Option C: no registration (outlook-web-auth)". They type the
+install and `login` with `!`, and step 5, which asks for their password, in the second terminal: it must end
+with `can no longer send mail or read the raw tokens`, not with `armed`. Check: the `list-mail` line of
+section 0 prints `connected`.
 
 Then run `python3 scripts/ea-doctor.py --profile <name>` and fix every FAIL it prints, using the fix text next
 to each; each fix names the docs/SETUP.md appendix for its check, and docs/SETUP.md "Troubleshooting and the
@@ -472,8 +474,7 @@ and showing the user where the report landed: the EA channel in a chat mode, on 
 
 For `reviewer`, offer the phone push once (docs/SETUP.md "Phone push"): they install the ntfy app and pick a
 long random topic; `answers-push.json` (`"push-configure": true`, `push-topic`) and the `push` phase write
-`~/.ea-private/push.json`; `python3 preprocessor/push_notify.py test` proves it. The briefing above then sends
-a push too.
+`~/.ea-private/push.json`; `python3 preprocessor/push_notify.py test` proves it.
 
 Say three lines: the mode installed, where the EA talks to them, and the one command that re-runs the
 checklist. When section 3 left a mailbox out, do section 7b now. Then go on to section 9.
@@ -491,8 +492,7 @@ python3 preprocessor/onboarding.py answer --id <id> --text "<their words>"
 
 Do not paraphrase the answer; the text is the rule in their words. A scheduling answer (`protected-days`) is a
 standing rule for drafts and the briefing; the scheduler skips a block only when it is an `nm` event on the
-EA-Managed calendar (section 4), so say that once. If the script is missing or prints no question, say so in
-one line and end the install here.
+EA-Managed calendar (section 4), so say that once. If it prints no question, say so and end the install here.
 
 When the three are recorded, tell the user: the morning briefing asks one more question each day for a week,
 at the end of the briefing; they answer in the thread (or in the shell on `reviewer`), and saying "stop the

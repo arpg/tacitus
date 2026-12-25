@@ -159,7 +159,9 @@ STEPS: list[dict] = [
               "none": {
                   "text": "No app registration yet: docs/it-request.md asks IT for one, and "
                           "docs/SETUP.md 'Option C: no registration (outlook-web-auth)' is "
-                          "the other path. Then answer the Outlook screen again.",
+                          "the other path: its sign-in comes after the root step below and a new "
+                          "login, and the Outlook screen can wait until then. With an app "
+                          "registration, answer the Outlook screen again.",
                   "commands": []}}),
     _step("google-app", "Make the Google OAuth app",
           "{assistant} signs in to Google through an app of your own, so no one else holds "

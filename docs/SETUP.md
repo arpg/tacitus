@@ -331,6 +331,9 @@ the checkout:
    crontab -l 2>/dev/null | grep -qF 'run-owner outlook-web-auth harvest' || \
      { crontab -l 2>/dev/null; python3 scripts/ea-plugin.py cron-lines | grep -F 'run-owner outlook-web-auth harvest'; } | crontab -
    ```
+5. Run `sudo bash deploy/enable-mail-mediation.sh` again. The root step had no token to test, so it only
+   armed mail mediation. This run makes the new token yours alone, tests that the EA cannot read it, and
+   ends with "can no longer send mail or read the raw tokens".
 
 The sign-in cookies last about 90 days. The harvest alerts in the EA
 channel a week before they expire. Run `outlook_web.py login` to
