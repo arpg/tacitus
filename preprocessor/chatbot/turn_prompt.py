@@ -725,6 +725,9 @@ _BASH_ONLY_TOOLS = (
     # and the submission steps. Nothing in it sends.
     "Bash(python3 {script_dir}/preprocessor/letters_work.py *),"
     "Bash(python3 {script_dir}/preprocessor/ledger.py *),"
+    # What the user says about one item (docs/ea/inbox-completion.md): it runs
+    # ledger.py, preferences.py and graph_actions.py, each granted here.
+    "Bash(python3 {script_dir}/preprocessor/item_feedback.py *),"
     "Bash(python3 {script_dir}/preprocessor/project_store.py *),"
     # Letter cases (letters.py): a person's letter, its places and dates.
     "Bash(python3 {script_dir}/preprocessor/letters.py *),"

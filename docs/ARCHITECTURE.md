@@ -2828,8 +2828,9 @@ first message runs `claude -p --session-id <uuid>` with the FULL
 assembled prompt (below); replies run `--resume <uuid>` with a slim
 continuation. Resume failure → invalidate + fresh session with the
 full prompt (thread history is fetched every reply exactly for this
-fallback). A timeout (600 s; 1200 s for a turn in a project or
-session room) is not a resume failure: the session keeps the turn so
+fallback). A turn stopped by its clock (600 s with nothing on the
+stream, or the ceiling of 3600 s for the whole turn, in a room too) is
+not a resume failure: the session keeps the turn so
 far and stays bound (a room thread stays on its room's session), so
 the next message, `continue`, resumes it. The prompt goes to claude on
 stdin, since one argument is capped at 128 KiB.
