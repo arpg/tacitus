@@ -20,7 +20,10 @@ The steps that need an account were checked as far as the point where you act.
   Outlook app registration. Send the request first, because it can take
   days. Setup can start before the answer arrives. Setup stops at the
   Outlook sign-in until the answer comes.
-- A Claude Pro or Max account, and Tailscale on this Mac and on your phone.
+- A Claude Pro or Max account, or a ChatGPT plan with Codex on this Mac
+  (`brew install --cask codex`), or both. SETUP.md "Claude or Codex" says
+  what differs.
+- Tailscale on this Mac and on your phone.
   On the Mac, install the standalone app from tailscale.com, not the App
   Store one. On today's Tailscale releases every browser pairs once with
   a one-time code (step 10); with the standalone app the Tailscale
@@ -52,7 +55,8 @@ The steps that need an account were checked as far as the point where you act.
    You should see a table that ends `Everything setup needs is here.`,
    then `Yours to do`, then `Step 1 of 3` to `Step 3 of 3` (Claude Code,
    the code, the Python packages; about a minute). Then Claude Code opens
-   on setup.
+   on setup. With Codex, `./install.sh` also shows what differs and why you
+   sign in to Codex twice, and setup opens as a page in your browser.
 
    - `MISSING  python3 ... is newer than the requirements support`: Python 3.12 is not installed
      yet. Type `brew install python@3.12` and run `./install.sh` again.
@@ -86,7 +90,8 @@ The steps that need an account were checked as far as the point where you act.
      Window, then `cd ~/ea-system`). The steps that need your password go
      there.
 
-3. **Sign in to Outlook** (yours). In Claude Code, with a `!` in front:
+3. **Sign in to Outlook** (yours). In Claude Code, with a `!` in front (in
+   Terminal, without it, when setup runs on its page):
 
    ```bash
    ! python3 preprocessor/graph_client.py --align --write
@@ -97,7 +102,7 @@ The steps that need an account were checked as far as the point where you act.
 
    - `no GRAPH_CLIENT_ID`: IT has not sent the registration yet. Setup
      fills in the request and stops. Run `claude "/setup"` in
-     `~/ea-system` when IT answers.
+     `~/ea-system`, or `./install.sh` with Codex, when IT answers.
    - `Need admin approval` (`AADSTS65001` or `AADSTS90094`): your
      organization lets only IT grant the permissions. Send IT
      [it-request.md](it-request.md).
@@ -135,7 +140,8 @@ The steps that need an account were checked as far as the point where you act.
    After you enter your password, you should see a list of root steps
    marked `to do`, then one screen with every value. Type back the web
    chat's address, its port, and your Tailscale login exactly as shown,
-   then type `yes`. Then you see `Step 1 of 7` through `Step 7 of 7`, each
+   then type `yes`. Then you see `Step 1 of 7` through `Step 7 of 7` (one
+   fewer with Codex alone, which has no Claude login), each
    showing what it does and why: the service account, the install overlay,
    ea-bot's Claude login, the web chat on your tailnet, the hardened
    services, mail mediation, and the cron lines. At ea-bot's Claude login
@@ -163,6 +169,18 @@ The steps that need an account were checked as far as the point where you act.
    - `Tailscale is not installed`: install Tailscale, sign in on this Mac
      and your phone, and run the root step again.
 
+   **With Codex, one more step** (yours), in the terminal:
+
+   ```bash
+   bash deploy/enable-codex.sh
+   ```
+
+   It tests Codex's sandbox on this Mac, shows a link and a code to sign
+   ea-bot in, makes one short test call, and gives the work to Codex when
+   Codex is your pick. Your own `codex login` comes before it. When the
+   sandbox test does not pass, the step stops and says what to do
+   ([codex-harness.md](codex-harness.md), "On a Mac").
+
 8. **Check the install.** In Claude Code or a terminal:
 
    ```bash
@@ -173,7 +191,8 @@ The steps that need an account were checked as far as the point where you act.
    use are expected.
 
    - Each FAIL line has its fix listed below it. Before your sign-ins,
-     three FAIL lines are expected: `ea-bot: Claude login`,
+     three FAIL lines are expected: `ea-bot: Claude login` (with Codex
+     alone, `ea-bot: a model to answer with`),
      `auth: msal_token_cache.json`, and `EA-Managed calendar`.
 
 9. **See one briefing.**

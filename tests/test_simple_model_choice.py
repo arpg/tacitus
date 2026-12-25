@@ -282,4 +282,4 @@ def test_the_reference_docs_name_the_choice_and_keep_the_own_model_advanced():
     assert "Setup skips this section unless you ask for it" in adv
     install = (REPO / "docs" / "INSTALL.md").read_text()
     assert "| A model you host | advanced, optional |" in install
-    assert "one question: Claude or Codex" in install
+    assert "Setup does not ask again which AI you use" in install and "./install.sh --models codex" in install

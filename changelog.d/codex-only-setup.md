@@ -1,0 +1,19 @@
+- **You can install Tacitus with Codex alone, with Claude alone or with
+  both.** `./install.sh` sees which one you have and asks only when it
+  cannot tell (`--models claude`, `codex` or `both` says it for you). With
+  Codex alone the assistant gets no Claude Code, no step asks for a Claude
+  login, and Codex does the work from the start. With Claude alone setup is
+  the same as before.
+- **Setup says what you do not get with Codex alone, before it installs
+  anything.** It also says why you sign in to Codex twice: once for the
+  Codex in your own account, which sorts your mail, and once for the
+  assistant's own. The same list is in docs/SETUP.md, "Claude or Codex".
+- **One command adds the other AI later.** `bash
+  scripts/install/ea-bot-token.sh` adds Claude, and `bash
+  deploy/enable-codex.sh` adds Codex. The choice then appears in Settings,
+  and the AI that does the work stays the same until you change it.
+- **A Claude that nobody ever signed in to does not count as set up.** When
+  you pick Codex alone, setup records that, so the health check and
+  Settings name only what works. A Claude that has a sign-in stays as it is.
+- **The health check's repair lines follow the AI you picked.** With no AI
+  signed in yet, it names the command for yours.

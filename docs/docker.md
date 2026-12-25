@@ -9,6 +9,9 @@ This is stage 1: one image that contains both users and a sudo rule
 inside it. Stage 2 is described at the end of this page. Stage 2 is
 not built.
 
+The containers work with Claude only. To use Codex, take the normal
+install ([INSTALL.md](INSTALL.md)).
+
 ## What runs
 
 | Service | User | What it does | Starts with |

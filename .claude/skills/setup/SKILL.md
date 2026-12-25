@@ -324,14 +324,15 @@ recorded: `cat ~/.local/share/ea-system/models`.
   show it, read them the list in docs/SETUP.md "Claude or Codex".
 - `claude codex`: ask nothing. `~/.local/share/ea-system/harness` names the one that does the work.
 - Nothing: without the Codex CLI (`command -v codex` prints no path) ask nothing and say that Claude does the
-  work. Else ask "Which AI should do the work?" with the two answers below; recommend Claude, the one you run on.
+  work. Else ask "Which AI should do the work?" with the two answers below; it is the plan they would rather use.
   Write the answer, one word, to that `harness` file; for Codex also run `bash deploy/models.sh add codex`:
 
 - `Claude`: Claude does the work, on your Claude plan.
 - `Codex`: Codex does the work, on your ChatGPT plan.
 
 Ask nothing else about models: no task by task choice, no preset, no model of their own (7b). When Claude does
-the work, run `python3 preprocessor/model_routing.py set-hosted claude`. With Codex, alone or beside Claude, the
+the work, run `python3 preprocessor/model_routing.py set-hosted claude --if-not-chosen`, which keeps a pick made
+before. With Codex, alone or beside Claude, the
 user signs in to it twice, with one ChatGPT account: in their own account (`codex login`; it sorts their mail)
 and in the EA's. Say so before the first. The second waits for the root step of section 8 on a first install; the
 user types it, for a link and a code: `! bash deploy/enable-codex.sh`. It gives ea-bot its own Codex, signs it
