@@ -180,7 +180,7 @@ reply-queue-cards.json guestless-events.json event-claims google-signin outlook-
 deploy-pending.json persistence-digest.json outbound-review-seen.json
 failed-turns.json commute case-links.json transcript-watch.json transcript-posts.json
 project-renames.json reply-turns.json item-threads.json home-notes.json
-resident-pending.json resident-router.json"
+resident-pending.json resident-router.json instruction-looks.json preferences-digest-seen.json"
 # webchat-serve.sock is the socket root's tailscale serve hands the owner's
 # web chat requests to: whoever holds the name gets them. The profile's
 # rule refuses a bind, a removal and a rename at it. Its mount goes each

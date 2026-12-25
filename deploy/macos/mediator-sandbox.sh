@@ -150,7 +150,9 @@ reply-turns.json
 item-threads.json
 home-notes.json
 resident-pending.json
-resident-router.json"
+resident-router.json
+instruction-looks.json
+preferences-digest-seen.json"
 # Under the owner's home: credential stores, neither read nor written.
 HIDDEN=".ssh/
 .gnupg/
