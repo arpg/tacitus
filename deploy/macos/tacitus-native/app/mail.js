@@ -2,7 +2,7 @@
 //
 // build-app.sh puts this text inside the program, which runs it with
 // `osascript -l JavaScript -e <this text>`, one request on stdin,
-// {"verb": ..., "args": {...}}, and reads the answer from stdout:
+// {"verb": ..., "args": {...}, "mail_running": ...}, and reads the answer from stdout:
 // {"ok": true, "result": {...}} or {"ok": false, "error": {"code", "message"}}.
 // The request and every value read from mail are data only: nothing here
 // builds script source from them, and no verb runs a shell.
@@ -261,8 +261,11 @@ function run(argv) {
     return JSON.stringify({ok: false, error: {code: 'unknown-verb', message: 'unknown verb ' + request.verb}});
   }
   try {
-    if (request.verb !== 'mail-status' && !Mail.running()) {
-      throw fail('mail-not-running', 'Mail is not running');
+    // The helper has looked at the permission only where Mail ran. In a Mail
+    // that started since then, a read would put up the prompt.
+    if (request.mail_running === false || !Mail.running()) {
+      if (request.verb !== 'mail-status') throw fail('mail-not-running', 'Mail is not running');
+      return JSON.stringify({ok: true, result: {running: false, accounts: []}});
     }
     return JSON.stringify({ok: true, result: verb(request.args || {})});
   } catch (e) {
