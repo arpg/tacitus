@@ -119,6 +119,7 @@ slack_webhooks.json
 state-tidy.json
 transcripts.json
 antigravity-net.json
+codex-checked
 crontab-template.txt
 gate-passkey-pending.json
 owner-staged.jsonl

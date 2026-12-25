@@ -485,11 +485,34 @@ def check_codex_confined():
         return
     if held:
         ok(name, detail)
+        _check_codex_sorts_mail()
     else:
         fail(name, detail,
              f"put Claude back: {back}. Then update macOS and Codex and run: "
              f"bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))} (it puts in a Codex that passes, and "
              "takes one whose commands get out of the sandbox off ea-bot's account)")
+
+
+def _check_codex_sorts_mail():
+    """On a Mac where Codex is the choice for sorting mail: WARN when the
+    owner's own Codex is not the program that passed the setup step's check
+    (after an update of Codex, for one), because Claude then sorts the mail."""
+    try:
+        import hosted_text
+        import model_routing
+        if model_routing.harness_of(model_routing.hosted_model("tagging")) not in model_routing.MAC_OWN_COPY:
+            return
+        exe = hosted_text.owner_binary()
+        if exe and hosted_text.owner_checked(exe):
+            return
+    except Exception as e:
+        warn("codex: sorting mail", f"not checked: {type(e).__name__}: {e}")
+        return
+    step = f"bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))}"
+    warn("codex: sorting mail",
+         (f"your Codex ({exe}) is not the one that passed the check, or it changed since" if exe
+          else "your own account has no Codex") + ". Claude sorts your mail",
+         f"check it: EA_CODEX_BIN={shlex.quote(exe)} {step}" if exe else f"install Codex, then run: {step}")
 
 
 def check_users_and_dirs(ea_dir: Path):

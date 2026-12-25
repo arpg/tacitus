@@ -715,9 +715,12 @@ and the step names the command that gives the work to Claude. A turn on
 a Mac starts ea-bot's own copy by its path, so no other Codex on the
 machine runs one (`codex_cli.resident_program`). One call is no turn: the
 call that sorts mail runs your own Codex, as you, read-only and with every
-tool off (`hosted_text.codex`, `as_owner`). It is made only while ea-bot
-has a checked copy, else Claude sorts the mail. The doctor repeats the
-check and FAILs when it does not pass. The `agy` CLI states nothing. An Antigravity
+tool off (`hosted_text.codex`, `as_owner`). On a Mac it starts only the
+Codex that passed the step's last check, else Claude sorts the mail. The
+step removes the record of a pass (`~/.ea-private/codex-checked`) before a
+check. After a pass it writes there the path and the SHA-256 of the program
+it checked, and both are compared before each call. The mail mediator cannot change that record. The doctor repeats
+the check and FAILs when it does not pass. The `agy` CLI states nothing. An Antigravity
 turn starts only on a network probe that passed
 (`antigravity_turn.net_probe`). The probe runs one command in the `agy`
 sandbox, in the live turns' mode and policy. That command must reach no

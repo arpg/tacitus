@@ -172,7 +172,7 @@ identity.json closure-policy.json owner-decisions.jsonl
 update.json accounts.json native-accounts.json brand.json claude.json claude-cli-cache.json
 evals.json install-check-targets.json ledger-sync.json mcp.json outbound-hosts.json owner-rooms.json
 pack-choice.json push.json role-vocabulary.json signature.txt sites.json slack_webhooks.json
-state-tidy.json transcripts.json antigravity-net.json crontab-template.txt
+state-tidy.json transcripts.json antigravity-net.json codex-checked crontab-template.txt
 gate-passkey-pending.json owner-staged.jsonl owner-typed-words.jsonl scheduled-send-rows.json
 bot-inflight.json chat-cards.json letter-cards.json case-cards.json close-proposal-batches.json
 reply-queue-cards.json guestless-events.json event-claims google-signin outlook-signin
