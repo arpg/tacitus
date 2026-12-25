@@ -334,6 +334,41 @@ def test_a_claude_limit_gives_the_same_kind_of_line(lane):
     assert len(ln.calls("claude")) == 2
 
 
+@pytest.mark.parametrize("agent", ["weekly-audit", "morning-briefing"])
+def test_the_claude_programs_error_is_never_a_report(lane, agent):
+    ln = lane()
+    _row(ln)
+    ln.answers("claude", "!You've hit your session limit · resets 5pm")
+    got = ln.run(codex=False, agent=agent)
+    assert got["post"].startswith(f":warning: {agent} did not finish. Claude hit a usage limit.")
+    assert got["failed"] and got["validation"] != "ok" and got["audit"] == ""
+    assert len(ln.calls("claude")) == 2, "one more try, and no audit of a status line"
+
+
+def test_a_weekly_audit_that_meets_a_passing_error_posts_the_second_try(lane):
+    ln = lane()
+    ln.answers("claude", '!API Error: 529 {"type":"overloaded_error"}', ":bar_chart: *Weekly audit*\nAll is in order.")
+    got = ln.run(codex=False, agent="weekly-audit")
+    assert got["post"].startswith(":bar_chart: *Weekly audit*") and not got["failed"]
+
+
+def test_a_limit_in_the_rewrite_leaves_the_weekly_report(lane):
+    ln = lane()
+    _row(ln)
+    ln.answers("claude", DRAFT, VERDICT, "!You've hit your session limit · resets 5pm")
+    got = ln.run(codex=False, agent="weekly-audit")
+    assert got["post"] == DRAFT.strip() and not got["failed"]
+    assert "the rewrite failed validation" in got["log"]
+
+
+def test_a_report_that_names_a_limit_is_a_report(lane):
+    report = "*Weekly audit*\nThe mail service answered with a rate limit twice.\n" + "One item is closed.\n" * 40
+    ln = lane()
+    ln.answers("claude", report)
+    got = ln.run(codex=False, agent="weekly-audit")
+    assert got["post"] == report.strip() and got["validation"] == "ok" and len(ln.calls("claude")) == 1
+
+
 # ── the reasons ──────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("error,kind", [

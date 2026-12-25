@@ -1044,12 +1044,26 @@ CLAUDE_OUTPUT=$(strip_preamble <<< "$CLAUDE_OUTPUT" 2>>"$LOG_FILE")
 # -------------------------------------------------------------------
 # Step 3: Validate output (catch meta-commentary failures)
 # -------------------------------------------------------------------
+# The error text of a hosted model's program (a limit, a sign-in, an outage).
+# Pattern list mirrors tests/evals/provider._CLI_FAILURE_MARKERS.
+says_model_error() {
+    printf '%s' "$1" | head -3 | grep -qiE \
+        "hit your (session |weekly |usage )?limit|rate limit|usage limit reached|credit balance is too low|invalid api key|authentication_error|please run /login|oauth token has expired|overloaded_error"
+}
+
 validate_output() {
     local output="$1"
     local agent="$2"
 
     # Empty output is always a failure
     [[ -z "$output" ]] && { echo "empty"; return; }
+
+    # The program's own error is no report, for any agent. Such an error is
+    # a few short lines; a longer text that names a limit is a report.
+    if (( ${#output} <= 600 )) && says_model_error "$output"; then
+        echo "the model's program gave an error in place of a report"
+        return
+    fi
 
     # Check for meta-commentary patterns (case-insensitive)
     local lower
@@ -1113,11 +1127,16 @@ elif [[ "$VALIDATION" != "ok" ]]; then
     log "First 200 chars of failed output: $(printf '%s' "$CLAUDE_OUTPUT" | head -c 200 | tr '\n' ' ')"
     log "Retrying ${LANE_NAME} invocation (attempt 2/2)..."
 
+    RETRY_ANCHOR=""
+    case "$AGENT" in
+        morning-briefing) RETRY_ANCHOR=" Start with :sunny:." ;;
+        afternoon-catchup) RETRY_ANCHOR=" Start with :coffee:." ;;
+    esac
     RETRY_PROMPT="$PROMPT
 
 RETRY NOTICE: Your previous attempt failed validation because: $VALIDATION
-The user saw useless output instead of the actual briefing.
-You MUST write the briefing content as your text output. Start with :sunny: for morning or :coffee: for afternoon."
+The user saw useless output instead of the actual report.
+You MUST write the report as your text output, in the format the instructions above give.${RETRY_ANCHOR}"
 
     # The retry runs on the program that wrote the first attempt.
     if [[ "$CODEX_LANE" == 1 ]]; then
@@ -1172,11 +1191,9 @@ fi
 # failed run. The line names the program that ran. A Codex run that failed
 # has its reason in CODEX_WHY already. VALIDATION stays as it was, so the
 # line gets no audit, and no digest counts as judged.
-# Pattern list mirrors tests/evals/provider._CLI_FAILURE_MARKERS.
 LAST_RC="${RETRY_RC:-${CLAUDE_RC:-0}}"
 if [[ "$REMOTE_BRIEFING" == 0 && ( "$VALIDATION" != "ok" || "$LAST_RC" != 0 ) ]]; then
-    if [[ -z "$CLAUDE_OUTPUT" && "$LAST_RC" != 0 ]] || printf '%s' "$CLAUDE_OUTPUT" | head -3 | grep -qiE \
-        "hit your (session |weekly |usage )?limit|rate limit|usage limit reached|credit balance is too low|invalid api key|authentication_error|please run /login|oauth token has expired|overloaded_error"; then
+    if [[ -z "$CLAUDE_OUTPUT" && "$LAST_RC" != 0 ]] || says_model_error "$CLAUDE_OUTPUT"; then
         if [[ "$CODEX_LANE" == 1 ]]; then
             if [[ -z "$CODEX_WHY" ]]; then
                 CODEX_WHY=$(printf '%s' "$CLAUDE_OUTPUT" | head -3 | codex_why)

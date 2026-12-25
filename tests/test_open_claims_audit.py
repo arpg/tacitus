@@ -374,7 +374,7 @@ def test_run_agent_wires_the_audit_between_validation_and_the_post():
 
 
 def _shell_block() -> str:
-    """The audit `case` block and the three helpers it calls, verbatim out
+    """The audit `case` block and the helpers it calls, verbatim out
     of run-agent.sh, so the shell-level test runs the real thing."""
     src = (REPO / "run-agent.sh").read_text()
     start = src.index("# Step 3b: pre-send open-claim audit")
@@ -382,7 +382,7 @@ def _shell_block() -> str:
     end = src.index("# list-digest: the skill answers", start)
     block = src[start:end]
     helpers = ""
-    for name in ("strip_preamble", "validate_output"):
+    for name in ("strip_preamble", "says_model_error", "validate_output"):
         i = src.index(f"{name}() {{")
         depth, j = 0, i
         while True:
