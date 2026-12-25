@@ -232,11 +232,32 @@ def without_template(existing: dict, template: dict) -> dict:
     return out
 
 
+def write_as_resident(path: Path, text: str) -> bool:
+    """Write a file of the EA tree as the resident, whose files they are
+    after the root step (preprocessor/resident_io.py), at the mode it has,
+    or 0640. False, with nothing written, in any other process (before the
+    root step the tree is this account's own) and on any other tree."""
+    pre = str(Path(__file__).resolve().parents[2] / "preprocessor")
+    if pre not in sys.path:
+        sys.path.insert(0, pre)
+    import owner_trust
+    import resident_io
+    if (os.path.realpath(EA_DIR) != os.path.realpath(owner_trust.install_ea_dir())
+            or not resident_io.is_owner()):
+        return False
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o640
+    if not resident_io.replace_text(path, text, mode=mode):
+        raise SystemExit(f"  {path} was not written")
+    return True
+
+
 def save_config(filename: str, data: dict):
     """Save config JSON to EA_DIR/config/."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     path = CONFIG_DIR / filename
-    path.write_text(json.dumps(data, indent=2) + "\n")
+    text = json.dumps(data, indent=2) + "\n"
+    if not write_as_resident(path, text):
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
     print(f"  -> Saved {path}")
 
 
@@ -256,9 +277,11 @@ def merge_env_file(path: Path, data: dict, mode: int = 0o600):
         if k not in existing:
             order.append(k)
         existing[k] = v
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(f"{k}={existing[k]}" for k in order) + "\n")
-    path.chmod(mode)
+    text = "\n".join(f"{k}={existing[k]}" for k in order) + "\n"
+    if path != EA_DIR / ".env" or not write_as_resident(path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(mode)
     print(f"  -> Saved {path}")
 
 

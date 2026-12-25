@@ -103,13 +103,14 @@ skip every question it answered. Each section writes a value this list checks:
 - `~/.ea/config/user-profile.json` has a real `name` and `email` (no
   placeholder): section 2 is done; its `institution` block has
   `domains` and `video.platform`: 2b is done.
-- `~/.ea/auth/msal_token_cache.json` exists, or
-  `python3 preprocessor/graph_actions.py list-mail --folder inbox --top 1`
-  answers: section 3 is done.
-- `~/.ea/config/scheduling-preferences.json` names an
-  `ea_managed_calendar.calendar_id`, and `user-profile.json` has a
-  `drive_accounts` list (empty when they keep no Docs in Google), or the
-  user said they never use Google: section 4 is done.
+- A mailbox is connected: section 3 is done, but ask its question about regulated data for each connected
+  mailbox now. On a yes or a "not sure", do what section 7b says for a mailbox that is already connected. One
+  is connected when `~/.ea/auth/msal_token_cache.json` exists, a `~/.ea/auth/google_token_*_gmail.json` exists, or
+  `python3 preprocessor/graph_actions.py list-mail --folder inbox --top 1 | grep -q '^\[' && echo connected`
+  prints `connected` (it shows no mail). Ask too whether an earlier run left a mailbox out: 7b connects it.
+- `~/.ea/config/scheduling-preferences.json` names an `ea_managed_calendar.calendar_id`, and
+  `user-profile.json` has a `drive_accounts` list (empty when they keep no Docs in Google), or the user said
+  they never use Google: section 4 is done.
 - `id ea-bot` answers and `/home/ea-bot/ea-system/CLAUDE.local.md`
   exists: section 5 is done.
 - On macOS, with no `codex` on the PATH, or once the `Hosted model` line of
@@ -209,10 +210,12 @@ two or more picked, ask whose mail the EA works on.
 
 **Regulated data, asked before any sign-in** of this section or section 4, also after the setup page: ask
 whether a picked mailbox holds data that rules keep off outside services (student records, health information,
-export-controlled work). On a yes or a "not sure", do not connect that mailbox yet: its protection needs a
-model of their own. With one, run section 7b now, then docs/remote-llm.md "A mailbox with regulated data" with
-them, and sign in only when each step there is done. Without one, or with a step they cannot do, leave that
-mailbox out of `accounts`, say so in one line, and set up the others.
+export-controlled work). On a yes or a "not sure", leave that mailbox out for now: out of `accounts` here, out
+of `google-calendars` in section 4 (after the setup page, also out of `calendars` in
+`scheduling-preferences.json`), and no sign-in to it. Say: "That mailbox needs extra protection first: an AI
+model that you or your organization runs. I can switch the protection on only after the step that asks for
+your computer's password, near the end. We set up the rest now and come back to that mailbox after it." With
+no other mailbox, go on to section 4. After section 8, section 7b does the steps and then connects it.
 
 Then write `accounts`, `mail-account` and each picked kind's answers below to `answers-auth.json`, run `auth`,
 delete the file. Neither kind: the list's Discussions link.
@@ -237,8 +240,8 @@ organization's Microsoft 365 tenant (most do not and cannot make one):
   register one**: say what docs/SETUP.md "Option C: no registration
   (outlook-web-auth)" does, from its first paragraph, and ask whether their
   organization allows it; unless it is a clear yes, ask IT. On a yes, run
-  its four steps; they type the install and `login` with `!`. Check:
-  `python3 preprocessor/graph_actions.py calendar-view --days 1`.
+  its four steps; they type the install and `login` with `!`. Check: the
+  `list-mail` line of section 0 prints `connected`.
 
 **Gmail holds the mail.** Add `"gmail-sign-in-now": false` and, when
 `python3 preprocessor/published_apps.py gmail-labels` prints `asked` and
@@ -395,17 +398,28 @@ connectors"). Do not enable the Gmail connector for a mailbox with regulated dat
 ## 7b. Advanced: a model of their own (skipped by default)
 
 **Why:** an owner who runs a model of their own can have it write the bodies. Skip this section: do not offer
-it. Run it only when the user brings it up themselves (a model they run or host), or when section 3 sends you
-here for a mailbox with regulated data. Ask for its https endpoint, the model name and the API key: the
+it. Run it only when the user brings it up themselves (a model they run or host), or after section 8 for a
+mailbox with regulated data that section 3 left out. The commands work only after the root step of section 8;
+before it they refuse and say so. Ask for its https endpoint, the model name and the API key: the
 `REMOTE_LLM_API_KEY=` line into `~/.ea-private/secrets.env`,
 `python3 preprocessor/remote_llm.py init --endpoint <https URL> --model <name> --drafting remote`, then
 `python3 preprocessor/remote_llm.py ping`. Say that on a new install a chat message they type then reads any
-mail in full, and scheduled runs do too while the mail gate is off. For a mailbox with regulated data, go
-through docs/remote-llm.md "A mailbox with regulated data" with them before it is connected, in its order:
-`set mail enforce`, `set chat_reads off`, the keep list, no Gmail connector on the Claude account. The
-backfill of older Outlook mail comes after that. If that mailbox is already connected, stop: do the same steps
-now, before the next scheduled run or chat message, and say that what a hosted model read before then stays
-read. Else do not offer the file's other switches (docs/SETUP.md "Remote writer", `docs/llm-lanes.md`).
+mail in full, and scheduled runs do too while the mail gate is off. Else do not offer the file's other
+switches (docs/SETUP.md "Remote writer", `docs/llm-lanes.md`).
+
+For a mailbox with regulated data, go through docs/remote-llm.md "A mailbox with regulated data" with them
+before it is connected, in its order: `python3 preprocessor/remote_llm.py set mail enforce`,
+`python3 preprocessor/remote_llm.py set chat_reads off`, the keep list, no Gmail connector on the Claude
+account. With no model of their own, or a step they cannot do, the mailbox stays out: say so in one line. When
+each step is done, connect it: section 3 with every picked mailbox in `accounts`, its sign-in, and section 4
+for a Google one. Then they type `sudo bash deploy/harden-permissions.sh` in the second terminal (on macOS
+`sudo launchctl kickstart -k system/org.ea-system.ea-mail-mediator`), so the mail service reads the new
+settings. The backfill of older Outlook mail comes after that.
+
+If that mailbox is already connected, stop: do the same steps now, before the next scheduled run or chat
+message. Before the root step, do the root step first and these steps right after its checks. When a step
+cannot be done, ask to delete its sign-in file in `~/.ea/auth`. Say that what a hosted model read before then
+stays read.
 
 ## 8. Acceptance
 
@@ -432,41 +446,32 @@ is-active ea-chat-bot`, and `python3
 /opt/ea-system/scripts/boundary-audit.py --dry-run` prints no FAIL. Then
 the Codex step, when the user picked Codex (5b).
 
-On macOS the same command, typed in the same second terminal, takes
-the macOS order (`deploy/apply-host-macos.sh`) behind the same one
-screen: the service account (`scripts/install/setup-ea-user-macos.sh`),
-the install overlay, ea-bot's token login, the web chat's
-`tailscale serve` line, the hardened services
-(`deploy/macos/install-services.sh`: the owner-owned `/opt/ea-system`,
-the owner-private files and the LaunchDaemons, the mediator always and
-the bot only with a chat platform), mail mediation
-(`deploy/enable-mail-mediation.sh`) and then the cron lines
-(docs/SETUP.md "launchd"). Check: `id ea-bot && test -L ~/.ea`, the
-doctor's `service:` line for the mediator passes,
-`sudo -n -u ea-bot test -r /Users/ea-bot/.ea/auth/msal_token_cache.json`
-fails (ea-bot can no longer read the Outlook token), and `crontab -l`
-shows the `run-agent.sh morning-briefing` line under `/opt/ea-system`.
+On macOS the same command, typed in the same second terminal, takes the macOS order
+(`deploy/apply-host-macos.sh`) behind the same one screen: the service account
+(`scripts/install/setup-ea-user-macos.sh`), the install overlay, ea-bot's token login, the web chat's
+`tailscale serve` line, the hardened services (`deploy/macos/install-services.sh`: the owner-owned
+`/opt/ea-system`, the owner-private files and the LaunchDaemons, the mediator always and the bot only with a
+chat platform), mail mediation (`deploy/enable-mail-mediation.sh`) and then the cron lines (docs/SETUP.md
+"launchd"). Check: `id ea-bot && test -L ~/.ea`, the doctor's `service:` line for the mediator passes,
+`sudo -n -u ea-bot test -r /Users/ea-bot/.ea/auth/msal_token_cache.json` fails (ea-bot can no longer read the
+Outlook token), and `crontab -l` shows the `run-agent.sh morning-briefing` line under `/opt/ea-system`.
 
-Then run `python3 scripts/ea-doctor.py --profile <name>` and fix every
-FAIL it prints, using the fix text next to each; each fix names the
-docs/SETUP.md appendix for its check, and docs/SETUP.md "Troubleshooting and the
-doctor's checks" maps every check name to one. Warnings about features
-the mode does not use are expected.
+Then run `python3 scripts/ea-doctor.py --profile <name>` and fix every FAIL it prints, using the fix text next
+to each; each fix names the docs/SETUP.md appendix for its check, and docs/SETUP.md "Troubleshooting and the
+doctor's checks" maps every check name to one. Warnings about features the mode does not use are expected. So
+is a missing sign-in of a mailbox that section 3 left out: do not sign in to it here.
 
-Finish by running one briefing by hand,
-`./run-agent.sh morning-briefing --now` (`--now` skips the 4 AM gate),
-and showing the user where the report landed: the EA channel in a chat
-mode, on `reviewer` `~/.ea/state/reports/morning-briefing-latest.md`
-and the phone push when one is configured.
+Finish by running one briefing by hand, `./run-agent.sh morning-briefing --now` (`--now` skips the 4 AM gate),
+and showing the user where the report landed: the EA channel in a chat mode, on `reviewer`
+`~/.ea/state/reports/morning-briefing-latest.md` and the phone push when one is configured.
 
-For `reviewer`, offer the phone push once (docs/SETUP.md "Phone push"): they
-install the ntfy app and pick a long random topic; `answers-push.json`
-(`"push-configure": true`, `push-topic`) and the `push` phase write
-`~/.ea-private/push.json`; `python3 preprocessor/push_notify.py test` proves
-it. The briefing above then sends a push too.
+For `reviewer`, offer the phone push once (docs/SETUP.md "Phone push"): they install the ntfy app and pick a
+long random topic; `answers-push.json` (`"push-configure": true`, `push-topic`) and the `push` phase write
+`~/.ea-private/push.json`; `python3 preprocessor/push_notify.py test` proves it. The briefing above then sends
+a push too.
 
-Say three lines: the mode installed, where the EA talks to them, and
-the one command that re-runs the checklist. Then go on to section 9.
+Say three lines: the mode installed, where the EA talks to them, and the one command that re-runs the
+checklist. When section 3 left a mailbox out, do section 7b now. Then go on to section 9.
 
 ## 9. First week
 

@@ -6,8 +6,11 @@
   and `python3 preprocessor/remote_llm.py set chat_reads off`. The second
   command alone holds nothing back, and it now says so when the gate is
   off. docs/remote-llm.md lists what to do before you connect a mailbox
-  with regulated data, and the `/setup` skill asks about such a mailbox
-  before it connects one. An install that is already set up keeps the setting
+  with regulated data. The `/setup` skill asks about such a mailbox before
+  it connects one, leaves it out until your account is separate from the
+  assistant's, and connects it after those steps. It also asks when a
+  mailbox is already connected. The two commands say what to do first when
+  setup is not that far. An install that is already set up keeps the setting
   it has, and scheduled runs read as before.
 - **The privacy rules say when a chat message can still read kept mail.**
   The built-in rules in your list, and the rule your answer about mail

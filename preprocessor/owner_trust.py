@@ -243,6 +243,14 @@ def _is_resident_account() -> bool:
         return False
 
 
+def before_root_step() -> bool:
+    """True when the EA tree is still in this account's own home and this is
+    not the resident's account: the root step of setup
+    (deploy/apply-host.sh), which moves the tree to the resident's home, has
+    not run here, so no process of this account counts as the owner's."""
+    return hosts_ea_tree() and not _is_resident_account()
+
+
 def resident_roots(*trees) -> tuple[Path, ...]:
     """The trees an owner-private file must lie outside: the EA tree in
     use, the one the install names, each tree passed, and the home of a

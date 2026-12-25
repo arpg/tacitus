@@ -92,7 +92,10 @@ of these are true:
 4. A Gmail mailbox is not connected to the Claude account the EA runs on
    ("The hosted Gmail connector", below).
 
-Do the four steps before you connect the mailbox. Your model starts with
+Do the four steps before you connect the mailbox. On a new install, first
+do the root step (`sudo bash deploy/apply-host.sh`): `init` and `set`
+refuse until it has run. The `/setup` skill leaves such a mailbox out until
+then, and connects it after the four steps. Your model starts with
 the mail of the last hour. To give it older Outlook mail as well, connect
 the mailbox and run
 `python3 preprocessor/mail_privacy.py backfill --days N`: the summary of

@@ -2157,7 +2157,9 @@ It holds back only the mail your keep list and your privacy rules keep
 (applicant mail is one built-in rule), and only while the mail gate is on
 (`python3 preprocessor/remote_llm.py set mail enforce`). Before
 you connect such a mailbox, do each step in docs/remote-llm.md, "A mailbox
-with regulated data". A `remote-llm.json` that is already there keeps the
+with regulated data". The steps work after the root step
+(`sudo bash deploy/apply-host.sh`); before it, `init` and `set` refuse and
+say so. A `remote-llm.json` that is already there keeps the
 setting it has.
 
 No restart is needed. `remote_llm.py switches` shows each switch.

@@ -677,3 +677,57 @@ def test_a_listed_gmail_account_is_not_added_again(monkeypatch, tmp_path):
     prof = _gmail_profile_install(monkeypatch, tmp_path, "pat@example.edu", "pat.example@gmail.com",
                                   listed=["PAT.example@gmail.com"])
     assert prof["gmail_accounts"] == ["PAT.example@gmail.com"]
+
+
+def test_an_account_added_after_the_root_step_is_written_as_the_resident(monkeypatch, tmp_path):
+    """After the root step the EA tree is the resident's, so the auth phase
+    of a mailbox connected then writes ~/.ea/.env and the config files
+    through resident_io, at the modes they have; before it, and on a tree
+    that is not the install's, it writes them itself."""
+    import owner_trust
+    import resident_io
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / "private"))
+    tree = tmp_path / ".ea"
+    cfg = tree / "config"
+    cfg.mkdir(parents=True)
+    monkeypatch.setattr(user_init, "record_identity", lambda *a, **k: True)
+    for name in ("EA_DIR", "CONFIG_DIR", "STATE_DIR", "AUTH_DIR"):
+        monkeypatch.setattr(user_init, name, getattr(user_init, name))
+    user_init.use_ea_dir(tree)
+    (cfg / "ea-config.json").write_text("{}")
+    (cfg / "ea-config.json").chmod(0o644)
+    (cfg / "user-profile.json").write_text("{}")
+    (cfg / "user-profile.json").chmod(0o640)
+    (tree / ".env").write_text("KEPT=1\n")
+    (tree / ".env").chmod(0o640)
+    asked = {}
+
+    def replace_text(path, text, mode):
+        asked[Path(path).name] = mode
+        Path(path).write_text(text)
+        return True
+
+    monkeypatch.setattr(resident_io, "replace_text", replace_text)
+    values = {"accounts": ["outlook:you@example.edu", "gmail:you@example.com"], "mail-source": "gmail",
+              "gmail-account": "you@example.com", "graph-auth-method": "device_code",
+              "graph-client-id": "made-up-id", "graph-tenant-id": ""}
+    ctx = {"profile": "reviewer"}
+    monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: tree)
+    monkeypatch.setattr(resident_io, "_owner_check", lambda: False)
+    user_init.write_auth(dict(values), ctx)
+    assert asked == {}, "before the root step"
+    monkeypatch.setattr(resident_io, "_owner_check", lambda: True)
+    monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: tmp_path / "other")
+    user_init.write_auth(dict(values), ctx)
+    assert asked == {}, "another tree"
+    monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: tree)
+    (tree / ".env").chmod(0o640)
+    (cfg / "user-profile.json").write_text("{}")
+    user_init.write_auth(dict(values), ctx)
+    assert asked[".env"] == 0o640 and asked["ea-config.json"] == 0o644
+    assert asked["user-profile.json"] == 0o640
+    env = (tree / ".env").read_text()
+    assert "KEPT=1" in env and "GRAPH_CLIENT_ID=made-up-id" in env
+    monkeypatch.setattr(resident_io, "replace_text", lambda *a, **k: False)
+    with pytest.raises(SystemExit, match="was not written"):
+        user_init.save_config("ea-config.json", {})

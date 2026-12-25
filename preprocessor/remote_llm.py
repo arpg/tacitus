@@ -1655,7 +1655,7 @@ def set_switch(key: str, value: str, *, days: int | None = None, force: bool = F
     if days is not None and (key, value) not in GHOSTS:
         raise ValueError("--days applies to `mail ghost` and `scheduling shadow` only")
     if not _owner():
-        raise RemoteLLMError("only the owner can set a switch")
+        raise RemoteLLMError("only the owner can set a switch" + _root_step_first())
     if (key, value) in CUTOVER and not force:
         try:
             import ghost_week
@@ -1685,6 +1685,17 @@ def set_switch(key: str, value: str, *, days: int | None = None, force: bool = F
     return out
 
 
+def _root_step_first() -> str:
+    """What a refusal adds before the root step of setup: why, and what to
+    do first. "" on any other refusal."""
+    if not _owner_trust.before_root_step():
+        return ""
+    return (". Setup is not finished: the assistant's files are still in your own account, so these "
+            "settings cannot be protected yet. First type `sudo bash deploy/apply-host.sh` in a "
+            "terminal, in the folder you installed from (it asks for your computer's password), then run this "
+            "command again")
+
+
 def init_config(endpoint: str, model: str, *, drafting: str | None = None) -> dict:
     """Write <private_dir>/remote-llm.json with the endpoint and model, every
     switch off unless the file already sets one. On an install with no file
@@ -1694,7 +1705,7 @@ def init_config(endpoint: str, model: str, *, drafting: str | None = None) -> di
     sets that switch in the same write, so a writer-only install is one
     command. Owner only; the endpoint must be https."""
     if not _owner():
-        raise RemoteLLMError("only the owner can write the remote-LLM config")
+        raise RemoteLLMError("only the owner can write the remote-LLM config" + _root_step_first())
     endpoint = (endpoint or "").strip().rstrip("/")
     model = (model or "").strip()
     if not endpoint.startswith("https://"):
