@@ -1,6 +1,6 @@
 """Hand-offs from the remote briefing (docs/llm-lanes.md): the items the
-remote model queues for Claude, opened as one EA topic per batch with the
-threads' briefs in one Claude turn, and the loop that runs it. The queue's
+remote model queues for a hosted model, opened as one EA topic per batch
+with the threads' briefs in one hosted turn, and the loop that runs it. The queue's
 and the seen list's paths stay in ea-chat-bot.py, which makes them at its
 start, and are bound here.
 
@@ -12,7 +12,7 @@ import re
 import threading
 import time
 from datetime import datetime, timezone
-from preprocessor import atomic_io as _atomic, draft_events as _draft_events
+from preprocessor import atomic_io as _atomic, draft_events as _draft_events, model_tiers as _tiers
 from preprocessor.chatbot.replies import _note_turn_items
 from preprocessor.chatbot.sched_dialogue import _untrusted_field
 from preprocessor.chatbot.close_cards import _ledger_cli
@@ -221,6 +221,22 @@ def _item_thread_record(batch: list[dict], thread: str) -> None:
         log.warning(f"item thread not recorded: {ex}")
 
 
+def _sent_to(prompt: str, thread: str) -> str:
+    """How the post opens: "Sent to Codex", with the hosted model the turn
+    runs on (model_tiers.resolve for the EA channel's lane, as the turn
+    itself asks). "Sent on" where no hosted model is known to take it."""
+    try:
+        from preprocessor import model_arms, session_registry
+        meta = session_registry.lookup(thread)[2] if thread else None
+        arm = (model_arms.arm_of(CHANNEL_ID, thread) or {}).get("arm", "") if thread else ""
+        pick = _tiers.resolve(lane="main", user_msg=prompt, thread_ts=thread, session_meta=meta, arm=arm)
+        m = _tiers._routing.for_model(pick["tier"])
+    except Exception as e:
+        log.warning(f"remote escalation: the turn's model is unknown: {e}")
+        m = None
+    return f"Sent to {m.name}" if m else "Sent on"
+
+
 def _remote_escalation_tick() -> None:
     try:
         import quiet_hours
@@ -285,15 +301,16 @@ def _remote_escalation_tick() -> None:
         [{"section": "escalated", "title": _untrusted_field(e.get("subject"), 120)} for e in batch],
         lambda t, _cap: t)
     parts: list = []   # what each item's block sent, for the turn's work record
+    thread = str(joined["thread"]) if joined else ""
     if len(batch) == 1:
-        text = (f":arrow_up: *{name}*\nSent to Claude by the remote briefing: {_named(batch[0])}. "
-                "Working on it.")
         prompt = _remote_escalation_prompt(batch[0], parts)
+        text = (f":arrow_up: *{name}*\n{_sent_to(prompt, thread)} by the remote briefing: {_named(batch[0])}. "
+                "Working on it.")
     else:
-        text = (f":arrow_up: *{name}*\nSent to Claude by the remote briefing: {len(batch)} items.\n"
+        prompt = _remote_escalation_batch_prompt(batch, parts)
+        text = (f":arrow_up: *{name}*\n{_sent_to(prompt, thread)} by the remote briefing: {len(batch)} items.\n"
                 + "\n".join(f"{i}. {_named(e)}" for i, e in enumerate(batch, 1))
                 + "\nWorking on them.")
-        prompt = _remote_escalation_batch_prompt(batch, parts)
     # The seen set is written before the post: a batch that cannot be
     # marked is not posted, so a failed write never re-posts it next tick.
     cids = [str(e.get("conversation_id")) for e in batch]

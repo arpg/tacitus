@@ -43,6 +43,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import model_routing as _routing  # noqa: E402
 import owner_trust as _owner_trust  # noqa: E402
 import remote_llm  # noqa: E402
 import ghost_week  # noqa: E402
@@ -521,6 +522,8 @@ def run(*, days: int = DEFAULT_DAYS, max_n: int = DEFAULT_MAX, replay: int = 0, 
                "drafts": len(ex.get("drafts") or []), "writes": len(ex.get("writes") or [])}
         try:
             row.update(judge_exchange(ex, prep, runner=judge_runner))
+        except _routing.RoutingRefused:
+            raise  # the judge is not set up here: no exchange can be judged
         except Exception as e:
             row["error"] = str(e)[:200]
         if replay and i <= replay and not row.get("error"):
@@ -616,6 +619,7 @@ def summarize(rows: list[dict], *, stamp: str, collected: int, days: int) -> dic
     return m
 
 
+@_routing.says_not_set_up
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)

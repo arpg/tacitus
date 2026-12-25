@@ -254,8 +254,9 @@ def resolve(*, lane: str, user_msg: str = "", tag: str = "", thread_ts: str = ""
     A/B arm, `default`; `routing` for the owner's routing table, block
     `routing`, default ea_config.get_routing()). `note` is 'stakes',
     'budget' or 'no-local' when a rule moved the pick to `opus`, 'not-set-up'
-    when the hosted model the owner named is not set up on this computer
-    and the first one that is takes the turn (model_routing.choose), else ''.
+    when the hosted model the owner named (for the turn, the topic or in
+    Settings) is not set up on this computer and the first one that is
+    takes the turn (model_routing.choose), else ''.
     'no-local': the install has no remote endpoint (`remote_cfg`, default
     remote_llm.config()), so a local pick runs on Claude. `floor` is
     'local_chat' (and `note` too) when the chat floor moved a local pick
@@ -325,7 +326,7 @@ def resolve(*, lane: str, user_msg: str = "", tag: str = "", thread_ts: str = ""
         up = _routing.choose(_routing.LANE_TASK.get(lane, ""), _routing.BASE)
         if _routing.is_set_up(up):
             tier, explicit = _routing.for_model(up).tier, True
-            if source in ("tag", "pinned", "topic name"):
+            if source in ("tag", "pinned", "topic name") or (hosted and not _routing.is_set_up(hosted.key)):
                 note = note or "not-set-up"
     return {"tier": tier, "source": source, "explicit": explicit, "note": note, "floor": floor}
 
@@ -343,7 +344,50 @@ def _chat_floored(lane: str, ready: bool | None = None) -> bool:
 def chat_floor_note(lane: str) -> str:
     """The note a refused `@local` tag or `use local` pin answers with on
     a lane the chat floor holds, in plain words; '' elsewhere."""
-    return _routing.LOCAL_CHAT_NOTE[0] if _chat_floored(lane) else ""
+    return _routing.for_set_up(_routing.LOCAL_CHAT_NOTE[0]) if _chat_floored(lane) else ""
+
+
+# ── what the commands may pin and say ─────────────────────────────────
+
+def is_hand_back(text: str) -> bool:
+    """The message is `hand back` (parse_command reads it as `use opus`)."""
+    return bool(_HAND_BACK_RE.match(_after_preamble(text)[1]))
+
+
+def hand_back_tier() -> str:
+    """The tier `hand back` pins: the bot's own model's (Opus) while it is
+    set up here, else that of the first model set up that takes a chat turn."""
+    return _routing.for_model(_routing.choose("chat", _routing.BASE)).tier
+
+
+def pin_refusal(tier: str) -> str:
+    """Why a topic cannot be pinned to `tier` on this computer, in plain
+    words: its model is not set up here. '' when it can."""
+    return "" if _routing.is_local(tier) or _routing.is_set_up(tier) else _routing.not_set_up(tier)
+
+
+def pinned_line(tier: str) -> str:
+    """What the bot says after it pinned a topic to `tier`. The words name
+    only models set up here, and `hand back` only where it changes something."""
+    back = hand_back_tier()
+    text = f"Pinned: this topic now runs on {NAMES[tier]}. Your next message here runs there"
+    return text + ("." if tier == back and len(_routing.set_up()) == 1
+                   else f"; `hand back` returns it to {NAMES[back]}.")
+
+
+def pin_help(lane: str) -> str:
+    """The tiers a topic of this lane can be pinned to, for `which model`;
+    '' with one alone."""
+    up = _routing.set_up()
+    tiers = [t for k in up for t in sorted(_routing.REGISTRY[k]["tiers"])
+             if _ea_config.hosted_takes(k, _routing.LANE_TASK.get(lane) or "chat")]
+    if not _chat_floored(lane):
+        tiers.append("local")
+    if len(tiers) < 2:
+        return ""
+    uses = [f"`use {t}`" for t in tiers]
+    return (f"{', '.join(uses[:-1])} or {uses[-1]} pins it; `@{tiers[0]}` at the start "
+            "of a message picks it for that message.")
 
 
 def label(tier: str, *, backstop: dict | None = None, note: str = "") -> str:

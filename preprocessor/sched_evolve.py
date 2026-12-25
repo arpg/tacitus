@@ -40,6 +40,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import model_routing as _routing  # noqa: E402
 import remote_llm as _rl  # noqa: E402
 import sched_pipeline as sp  # noqa: E402
 
@@ -213,6 +214,8 @@ def build_labels(*, redo: bool = False, user: dict | None = None, judge=None) ->
         try:
             intent = label_turn(row, user=user, judge=judge)
             out.append({"session": row["session"], "ts": row["ts"], "intent": intent})
+        except _routing.RoutingRefused:
+            raise  # the judge is not set up here: the labels on file stay
         except Exception as e:
             out.append({"session": row["session"], "ts": row["ts"], "error": str(e)[:200]})
     _write_rows(LABELS, out)
@@ -419,6 +422,7 @@ def evolve(generations: int = 3, children: int = 4, *, parallel: int | None = No
 
 # ── CLI ───────────────────────────────────────────────────────────────
 
+@_routing.says_not_set_up
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)

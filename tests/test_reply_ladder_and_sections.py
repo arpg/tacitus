@@ -122,7 +122,7 @@ def test_today_names_no_section_of_the_post():
 def test_the_review_names_and_ranks_the_sections_in_its_words():
     assert BR.SECTION_NAMES == {
         "top": "Get done today", "flex": "Flexes", "needs": "Answer needed",
-        "draft": "Drafts ready (the owner gets a Send card)", "escalated": "Sent to Claude",
+        "draft": "Drafts ready (the owner gets a Send card)", "escalated": "Handed off",
         "due": "the date banner at the top", "followup": "a Follow-up due line",
         "since": "Since this morning", "pending": "Answer needed",
         "critical": "Critical", "important": "Important", "also": "Also open here (a room post)",
@@ -135,7 +135,7 @@ def test_the_review_names_and_ranks_the_sections_in_its_words():
 def test_a_room_post_heads_each_section_in_its_order():
     assert list(ROOMS.SECTIONS.items()) == [
         ("top", ":dart: Do today"), ("needs", ":question: Answer needed"),
-        ("draft", ":envelope: Draft ready (Send is in {place})"), ("escalated", ":arrow_up: Sent to Claude"),
+        ("draft", ":envelope: Draft ready (Send is in {place})"), ("escalated", ":arrow_up: Handed off"),
         ("flex", ":leaves: Flex"), ("due", ":alarm_clock: Due"), ("since", ":new: Since this morning"),
         ("pending", ":hourglass: Answer needed"), ("letters", ":memo: Letter")]
 

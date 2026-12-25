@@ -246,7 +246,7 @@ def test_a_morning_run(mountain, priv):
     assert made == [("m-slides", "Yes, the slides go out tonight.", "cron-morning-briefing-1")]
     assert "*Drafts ready* (1)" in text and "Slides for the review" in text
     assert "Answer needed" in text and "a dean or a program officer" in text     # R2 hit a rail
-    assert "*Sent to Claude* (1)" in text and queued[0]["conversation_id"] == "c-paper"
+    assert "*Handed off* (1)" in text and queued[0]["conversation_id"] == "c-paper"
     assert "NSF annual report" not in text.split("*Looks done?*")[0]     # proposed by the audit
     assert "*Looks done?* (1)" in text and "(submitted Friday)" in text
     assert "9:30-10:30 AM Lab meeting" in text and "_written by the remote model_" in text
@@ -439,7 +439,8 @@ def test_the_tick_hands_a_briefing_to_one_turn(tmp_path):
         "REMOTE_ESCALATIONS": tmp_path / "q.json", "REMOTE_ESCALATIONS_SEEN": seen_file,
         "REMOTE_ESCALATION_BATCH_MAX": 2,
         "_CONV_ID_RE": __import__("re").compile(r"^[A-Za-z0-9]{6,}$"),
-        "CHANNEL_ID": "C0MAIN", "log": types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None),
+        "CHANNEL_ID": "C0MAIN", "_sent_to": lambda prompt, thread: "Sent to Codex",
+        "log": types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None),
         "_resident_text": lambda p: _json.dumps(queue),
         "_remote_escalations_seen": lambda: (_json.loads(seen_file.read_text()) if seen_file.exists() else {}),
         "FRONTEND": types.SimpleNamespace(post=lambda **k: posts.append(k) or _Seed()),
@@ -451,6 +452,7 @@ def test_the_tick_hands_a_briefing_to_one_turn(tmp_path):
     exec(_fn("_remote_escalation_tick"), ns)
     ns["_remote_escalation_tick"]()
     assert len(posts) == 1 and len(turns) == 1
+    assert "Sent to Codex by the remote briefing: 2 items" in posts[0]["text"]
     assert "2 items" in posts[0]["text"] and "handed these 2 items" in turns[0][0][3]
     # the first line, the topic's title in a list, names the first item
     assert posts[0]["text"].splitlines()[0] == ":arrow_up: *S0 and 1 more*"
@@ -468,6 +470,7 @@ def test_the_tick_hands_a_briefing_to_one_turn(tmp_path):
     assert len(turns) == 4 and turns[3][1] is None
     assert "handed this one item" in turns[3][0][3]
     assert posts[-1]["text"].splitlines()[0] == ":arrow_up: *S9*"
+    assert posts[-1]["text"].splitlines()[1].startswith("Sent to Codex by the remote briefing: ")
 
 
 def _tick_ns(tmp_path, post, write_json):
@@ -483,7 +486,8 @@ def _tick_ns(tmp_path, post, write_json):
         "REMOTE_ESCALATIONS": tmp_path / "q.json", "REMOTE_ESCALATIONS_SEEN": seen_file,
         "REMOTE_ESCALATION_BATCH_MAX": 2,
         "_CONV_ID_RE": __import__("re").compile(r"^[A-Za-z0-9]{6,}$"),
-        "CHANNEL_ID": "C0MAIN", "log": types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None),
+        "CHANNEL_ID": "C0MAIN", "_sent_to": lambda prompt, thread: "Sent to Codex",
+        "log": types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None),
         "_resident_text": lambda p: _json.dumps(queue),
         "_remote_escalations_seen": lambda: (_json.loads(seen_file.read_text()) if seen_file.exists() else {}),
         "FRONTEND": types.SimpleNamespace(post=post),
@@ -1289,7 +1293,7 @@ def test_a_kept_row_the_plan_hands_off_stays_with_the_owner(priv):
     and only the ordinary thread is queued."""
     text, rec, queued, marks, prompt, kept = _kept_run(_kept_morning())
     assert [q["conversation_id"] for q in queued] == ["c-paper"]
-    assert "*Sent to Claude* (1)" in text and rec["escalated"] == 1
+    assert "*Handed off* (1)" in text and rec["escalated"] == 1
     # The post names it in code's fixed words, at its level: the label
     # alone reads Facts only, so the sender and the subject may show.
     needs = text.split("*Answer needed*")[1].split("\n\n")[0]
@@ -1300,7 +1304,7 @@ def test_a_kept_row_the_plan_hands_off_stays_with_the_owner(priv):
     for words in ("a full review is due", "summarize the manuscript", "A review is due today",
                   "Submit the review"):
         assert words not in text
-    sent = text.split("*Sent to Claude*")[1]
+    sent = text.split("*Handed off*")[1]
     assert "Review confirmation" not in sent
     assert ("kept-review", "decision") in marks and ("kept-review", "escalated") not in marks
     # The planner is told which items stay on the owner's own model.
@@ -1360,7 +1364,8 @@ def test_the_bot_never_opens_a_topic_for_a_kept_hand_off(tmp_path):
         "json": _json, "datetime": __import__("datetime").datetime, "timezone": __import__("datetime").timezone,
         "REMOTE_ESCALATIONS": tmp_path / "q.json", "REMOTE_ESCALATIONS_SEEN": seen_file,
         "REMOTE_ESCALATION_BATCH_MAX": 2, "_CONV_ID_RE": __import__("re").compile(r"^[A-Za-z0-9]{6,}$"),
-        "CHANNEL_ID": "C0MAIN", "log": log, "_resident_text": lambda p: _json.dumps(queue),
+        "CHANNEL_ID": "C0MAIN", "_sent_to": lambda prompt, thread: "Sent to Codex",
+        "log": log, "_resident_text": lambda p: _json.dumps(queue),
         "_remote_escalations_seen": lambda: (_json.loads(seen_file.read_text()) if seen_file.exists() else {}),
         "FRONTEND": types.SimpleNamespace(post=lambda **k: posts.append(k) or types.SimpleNamespace(
             id="m1", thread_key="topic-1")),

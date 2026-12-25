@@ -30,7 +30,7 @@ WORDS: dict[str, dict[str, str]] = {
     "needs": {"post": "Answer needed", "room": ":question: Answer needed", "review": "Answer needed"},
     "draft": {"post": "Drafts ready", "room": ":envelope: Draft ready (Send is in {place})",
               "review": "Drafts ready (the owner gets a Send card)"},
-    "escalated": {"post": "Sent to Claude", "room": ":arrow_up: Sent to Claude", "review": "Sent to Claude"},
+    "escalated": {"post": "Handed off", "room": ":arrow_up: Handed off", "review": "Handed off"},
     "due": {"room": ":alarm_clock: Due", "review": "the date banner at the top"},
     "followup": {"review": "a Follow-up due line"},
     "since": {"post": "Since this morning", "room": ":new: Since this morning", "review": "Since this morning"},

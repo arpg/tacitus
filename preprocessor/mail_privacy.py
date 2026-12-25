@@ -84,6 +84,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import owner_trust as _owner_trust  # noqa: E402
 import packs as _packs  # noqa: E402
+import model_routing as _routing  # noqa: E402
 import remote_llm  # noqa: E402
 import role_vocabulary as _vocab  # noqa: E402
 import claude_cli  # noqa: E402
@@ -4260,7 +4261,9 @@ def _run_claude(prompt: str, model: str, tools: str, *,
     """One Claude run as the resident: {"text", "cost_usd", "rc",
     "stderr"}. A run with tools streams its events, and the work record
     keeps it as a turn (item_work); a tool-less run is one call, which
-    hosted_text records where it is the caller."""
+    hosted_text records where it is the caller. Raises NotSetUp where
+    Claude is not set up here (model_routing)."""
+    _routing.need_set_up("claude")
     claude_bin = _claude_bin()
     stream = bool(tools)
     args = ["-p", "--model", model, "--output-format", "stream-json" if stream else "json",
@@ -4324,6 +4327,10 @@ def claude_sample() -> dict:
     cfg = remote_llm.config()
     if remote_llm.mode("mail", cfg) != "shadow":
         return {"skipped": "mail switch is off"}
+    try:
+        _routing.need_set_up("claude")
+    except _routing.RoutingRefused as e:
+        return {"skipped": str(e)}
     day = datetime.now().strftime("%Y-%m-%d")
     if any(s.get("day") == day for s in remote_llm.read(SAMPLES)):
         return {"skipped": "today's sample is done"}

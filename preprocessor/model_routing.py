@@ -137,8 +137,11 @@ the view names it in place of the choice.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
+import re
+import shlex
 import sys
 import time
 from dataclasses import dataclass
@@ -229,6 +232,21 @@ KEEP_FLOOR_NO_ADMISSIONS = (
 
 DIGESTS_NO_ADMISSIONS = ("Sums up mailing-list mail in short digests.",
                          "Reads mailing-list mail into the digests.")
+
+
+# A list of model names inside a text ("Claude or Codex", "Claude, Codex
+# or Antigravity, the one you pick", "Claude and Codex are").
+_NAMED = "|".join(re.escape(n) for n in MODEL_NAMES.values())
+_LISTED = re.compile(rf"\b(?:{_NAMED})(?:(?:, | or | and )(?:{_NAMED}))+\b(?:, the one you pick)?(?P<are> are\b)?")
+
+
+def for_set_up(text: str, up: list[str] | None = None) -> str:
+    """`text` as this computer says it: with one hosted model set up, a
+    list of model names is that model's name; with more, the text as it is."""
+    up = set_up() if up is None else up
+    if len(up) != 1:
+        return text
+    return _LISTED.sub(lambda m: MODEL_NAMES[up[0]] + (" is" if m["are"] else ""), text)
 
 
 def _digests_what(task: str, what: str, verbose: bool) -> str:
@@ -598,19 +616,31 @@ def _checked_marks(raw) -> dict[str, bool]:
 
 
 def set_up_marks() -> dict[str, bool]:
-    """Setup's record, {} with none. An owner process reads it from its
-    private folder through the owner checks and raises SetUpUnread when
-    it is not usable; the resident cannot read that folder, so any other
-    process works from what it finds."""
+    """Setup's record, {} with none, whatever the folder it would be in is
+    like. An owner process reads it from its private folder through the
+    owner checks and raises SetUpUnread when a record is there and is not
+    usable; the words name the folder where the folder is the reason. The
+    resident cannot read that folder, so any other process works from what
+    it finds."""
     ot = _ea_config._owner_trust()
     if not ot.is_owner_process():
         return {}
     path = ot.private_dir() / SET_UP_FILE
     try:
+        os.lstat(path)
         return _checked_marks(json.loads(ot.read_owner_file(path)))
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return {}
     except (OSError, ot.OwnerTrustError, ValueError) as e:
+        try:
+            ot.check_owner_dir(path.parent)
+        except (OSError, ot.OwnerTrustError):
+            raise SetUpUnread(
+                f"{_brand.product()} cannot trust its private folder ({path.parent}), because other accounts on "
+                "this computer can change it, so it starts no work on a model. Run this as yourself: "
+                f"chmod 700 {shlex.quote(str(path.parent))}",
+                f"{path.parent} is not usable: {e}. It must be the owner's, mode 0700: "
+                f"chmod 700 {shlex.quote(str(path.parent))}") from None
         raise SetUpUnread(
             f"{_brand.product()} cannot read its list of the models set up on this computer ({path}), so it "
             "starts no work on one. Remove that file and it looks for them itself.",
@@ -658,6 +688,22 @@ def choose(task: str, want: str, up: list[str] | None = None) -> str:
     return can[0] if can else BASE
 
 
+def held(model: str, up: list[str] | None = None) -> bool:
+    """`model` keeps the work an owner process gives it, though this
+    computer does not show it: the base, with no word of the record on it.
+    A pick of the owner's is moved off the base by the owner's own record
+    alone; without one the work stops and says so (need_set_up)."""
+    if not is_base(model) or family(model) in (set_up() if up is None else up):
+        return False
+    return _ea_config._owner_trust().is_owner_process() and family(model) not in set_up_marks()
+
+
+def _pick(task: str, want: str, up: list[str], named: bool) -> str:
+    """`choose`, except that a model the owner `named` keeps the task while
+    it is `held`."""
+    return want if named and held(want, up) else choose(task, want, up)
+
+
 def fallback(model: str) -> str:
     """The model that takes a call `model` gave no answer to: the base,
     while it is set up. '' for the base itself and where the base is not
@@ -684,12 +730,30 @@ def not_set_up(model: str) -> str:
             + (f" {_and([MODEL_NAMES[k] for k in up])} {'is' if len(up) == 1 else 'are'}." if up else ""))
 
 
-def need_set_up(model: str) -> None:
-    """Raise NotSetUp unless `model` is set up."""
+def need_set_up(model: str, task: str | None = None) -> None:
+    """Raise NotSetUp unless `model` is set up. With `task`, the words also
+    say what to do when another model set up here can run it."""
     if not is_set_up(model):
-        raise NotSetUp(not_set_up(model),
+        other = first_set_up(task) if task is not None else ""
+        name = MODEL_NAMES.get(family(model), model)
+        raise NotSetUp(not_set_up(model)
+                       + (f" Settings picks {name} for this work. Pick {MODEL_NAMES[other]} there, "
+                          f"or set {name} up again." if other else ""),
                        f"{family(model) or model} is not set up on this computer (set up: "
                        f"{', '.join(set_up()) or 'none'}); `model_routing.py set-up` lists them")
+
+
+def says_not_set_up(main):
+    """For a command that calls one model by name: `main`, which ends with
+    the line on standard error and exit 3 where that model is not set up."""
+    @functools.wraps(main)
+    def run(*args, **kw):
+        try:
+            return main(*args, **kw)
+        except (SetUpUnread, NotSetUp) as e:
+            print(e, file=sys.stderr)
+            return 3
+    return run
 
 
 def mark_set_up(model: str, on: bool | None) -> dict[str, bool]:
@@ -757,10 +821,11 @@ def overrides(routing: dict | None = None) -> dict[str, str]:
 def hosted_map(routing: dict | None = None) -> dict[str, str]:
     """{task: model} for every task: the task's override, else the switch
     (`hosted_default`), else the base (Claude), each among the models set
-    up here that can run the task (`choose`)."""
+    up here that can run the task (`choose`). A pick of the owner's that
+    is `held` keeps its task."""
     block = _block(routing)
     default, up = block.get("hosted_default") or BASE, set_up()
-    return {task: choose(task, block["hosted"].get(task) or default, up) for task in TASKS}
+    return {task: _pick(task, block["hosted"].get(task) or default, up, _chosen(task, block)) for task in TASKS}
 
 
 def default_model(routing: dict | None = None) -> str:
@@ -833,12 +898,13 @@ def harness(agent: str, routing: dict | None = None) -> str:
     `codex`): its task's hosted model (AGENT_TASK, `hosted_map`), so the
     switch moves the briefings, the audit and the digests with the rest.
     An agent with no task runs on the base, or where the base is not set
-    up on the first model that is. Raises NotSetUp when none can run it.
+    up on the first model that is, unless the switch names the base and it
+    is `held`. Raises NotSetUp when none can run it.
     run-agent.sh asks before it starts the lane; EA_HARNESS still forces
     Codex."""
     task = AGENT_TASK.get(agent)
-    model = hosted_map(routing)[task] if task else choose("", BASE)
-    need_set_up(model)
+    model = hosted_map(routing)[task] if task else _pick("", BASE, set_up(), hosted_default(routing) == BASE)
+    need_set_up(model, task or "")
     return REGISTRY[model]["harness"]
 
 
@@ -1154,8 +1220,8 @@ def rows(*, cfg: dict | None = None, routing: dict | None = None,
     tab = table(block)
     kept = keep_listed(cfg)
     pick = 1 if verbose else 0
-    kept_line = keep_floor(pick) if kept else ""
     asked, up = default_model(block), set_up()
+    kept_line = for_set_up(keep_floor(pick), up) if kept else ""
     out, done = [], {}
     for task, (label, what) in TASKS.items():
         what = _digests_what(task, what, verbose)
@@ -1168,18 +1234,18 @@ def rows(*, cfg: dict | None = None, routing: dict | None = None,
                "hosted_name": hosted_name(task, hm),
                "hosted_allowed": [m for m in allowed(task) if m in up], "hosted_source": source,
                "hosted_why": _fixed_why(task, asked, hm, pick) if source == "fixed" else "",
-               "hosted_note": HOSTED_NOTES[task][pick] if task in HOSTED_NOTES else "",
-               "help": HELP.get(task, "")}
+               "hosted_note": for_set_up(HOSTED_NOTES[task][pick], up) if task in HOSTED_NOTES else "",
+               "help": for_set_up(HELP.get(task, ""), up)}
         if task == "chat":
             row["hosted_note"] = harness_limit(REGISTRY[hm]["harness"], pick) or row["hosted_note"]
         if task in FLOORS:
-            row.update(allowed=[FLOORS[task]], locked=True, floor=STAKES_FLOOR[pick])
+            row.update(allowed=[FLOORS[task]], locked=True, floor=for_set_up(STAKES_FLOOR[pick], up))
         elif task in KEEP_FLOORED and kept:
             row.update(allowed=["local", "auto"], floor=kept_line)
         floored = chat_floor_holds(task)
         row["not_yet"] = floored
         if floored:
-            row.update(allowed=[a for a in row["allowed"] if a != "local"], floor=LOCAL_CHAT_NOTE[pick])
+            row.update(allowed=[a for a in row["allowed"] if a != "local"], floor=for_set_up(LOCAL_CHAT_NOTE[pick], up))
         c = choice(task, cfg=cfg, routing={"tasks": tab})
         judged = "the hosted model judges, one call a tick" if task == "thread_state" else ""
         if task in FLOORS:
@@ -1235,16 +1301,26 @@ def _some(clauses: list[str]) -> str:
     return f"Some tasks {', '.join(clauses[:-1])} or {clauses[-1]}."
 
 
+# While the owner's pick is `held`: only the chat turns move to another model.
+HELD = "Only chat runs on {other}. For the rest, pick {other} or set {pick} up again."
+
+
+def _waits(data_rows: list[dict], pick: str) -> bool:
+    """`pick` is not set up here and still holds its tasks (`held`)."""
+    return is_base(pick) and any(r["hosted"] == pick for r in data_rows)
+
+
 def simple_view(data_rows: list[dict], block: dict, ready: dict[str, bool]) -> dict:
     """The page's one choice, in plain words: {"model" (the switch, the
     base when unset), "choices" [{"model", "name", "ready"}], "line" (with
-    exactly one model set up: which one does the work, '' otherwise),
+    exactly one model set up: which one does the work; with a pick that
+    waits: what to do; '' otherwise),
     "custom" (true when a pick here leaves some task where it is, or the
     tasks do not all run on the model shown), "custom_line"}. Custom is a
     task on the owner's own model now, a task with an override, or, with
     no switch set, a task whose tiers block names another model. While
     the pick is not set up, the tasks that follow it are not custom: they
-    run on the model that is."""
+    run on the model that is, or wait for the pick while it is `held`."""
     pick = default_model(block)
     choices = [{"model": k, "name": MODEL_NAMES[k], "ready": bool(ready.get(k, True))} for k in REGISTRY]
     up = [c for c in choices if c["ready"]]
@@ -1256,7 +1332,11 @@ def simple_view(data_rows: list[dict], block: dict, ready: dict[str, bool]) -> d
                 f"{'is' if len(choices) == 2 else 'are'} not set up on this computer."
                 if only["model"] == pick else
                 f"{MODEL_NAMES[pick]} is picked, but it is not set up on this computer. "
-                f"{only['name']} does the work until it is.")
+                + (HELD.format(pick=MODEL_NAMES[pick], other=only["name"]) if _waits(data_rows, pick) else
+                   f"{only['name']} does the work until it is."))
+    elif up and pick not in [c["model"] for c in up] and _waits(data_rows, pick):
+        line = (f"{MODEL_NAMES[pick]} is picked, but it is not set up on this computer. "
+                + HELD.format(pick=MODEL_NAMES[pick], other=up[0]["name"]))
     clauses = []
     if any(r["effective"] in ("local", "mixed") for r in data_rows):
         clauses.append("run on your own model")
@@ -1277,15 +1357,18 @@ def payload(*, cfg: dict | None = None, routing: dict | None = None,
     words; `verbose` gives the code's terms (`show --verbose`, the doctor).
     `simple` is the page's one choice (simple_view); `ready` says which
     hosted models are ready, default hosted_ready(). `hosted_values` holds
-    the models to choose from: the ones set up here, and the one picked."""
+    the models to choose from: the ones set up here, and the one picked;
+    `hosted_names` names those and each row's."""
     cfg = _remote_cfg(cfg)
     source = "given" if routing is not None else _ea_config.get_routing_source()[1]
     default = hosted_default(routing)
     tiers = tiers if tiers is not None else _ea_config.get_tiers()
     table_rows = rows(cfg=cfg, routing=routing, tiers=tiers, verbose=verbose)
     up, now = set_up(), default_model(routing)
+    values = [m for m in HOSTED if m in up or m == now]
+    named = {*values, *(r["hosted"] for r in table_rows)}
     return {"local": local_status(cfg, verbose=verbose), "source": source, "values": list(VALUES),
-            "hosted_values": [m for m in HOSTED if m in up or m == now], "hosted_names": dict(MODEL_NAMES),
+            "hosted_values": values, "hosted_names": {k: v for k, v in MODEL_NAMES.items() if k in named},
             "hosted_default": now, "hosted_default_set": bool(default), "set_up": up,
             "presets": preset_list(routing), "preset_now": preset_now(routing),
             "simple": simple_view(table_rows, _block(routing), hosted_ready() if ready is None else ready),
@@ -1301,6 +1384,9 @@ def _set_up_line(data: dict) -> str:
     if not up:
         return " No hosted model is set up on this computer."
     if pick not in up:
+        if _waits(data["rows"], pick):
+            return (f" {MODEL_NAMES[pick]} is not set up on this computer. "
+                    + HELD.format(pick=MODEL_NAMES[pick], other=MODEL_NAMES[up[0]]))
         return (f" {MODEL_NAMES[pick]} is not set up on this computer, "
                 f"so {MODEL_NAMES[up[0]]} does the work until it is.")
     return f" Only {MODEL_NAMES[up[0]]} is set up on this computer."
@@ -1329,10 +1415,11 @@ def lines(data: dict | None = None) -> list[str]:
                    f"{on}, now {r['runs_on']} ({r['why']})"
                    + ("; your own model: not yet" if r.get("not_yet") else ""))
     if any(r.get("not_yet") for r in data["rows"]):
-        out.append(LOCAL_CHAT_NOTE[0])
+        out.append(for_set_up(LOCAL_CHAT_NOTE[0], data.get("set_up") or []))
     if data.get("presets"):
         out.append("Presets: " + ", ".join(f"{p['label']} (`{p['name']}`)" for p in data["presets"])
-                   + (f"; now {data['preset_now']}" if data.get("preset_now") else "") + ".")
+                   + (f"; now {data['preset_now']}"
+                      if data.get("preset_now") in {p["name"] for p in data["presets"]} else "") + ".")
     if str(data.get("source", "")).startswith("refused"):
         out.append(f"routing.json is {data['source']}; every task reads auto.")
     out.append("Change it in the web chat's Settings, or as the owner: "
@@ -1355,7 +1442,8 @@ def _refusals(tasks: dict, kept: bool, hosted: dict | None = None,
     model, or is not set up here. The technical
     text is ea_config.routing_problems' own."""
     out = []
-    names = " or ".join(MODEL_NAMES.values())
+    up = set_up()
+    names = " or ".join(MODEL_NAMES[k] for k in REGISTRY if k in up or not up)
     if default is not None and default not in HOSTED:
         out.append((f"The hosted model is {names}.",
                     "; ".join(_ea_config.routing_problems({"hosted_default": default}))))
@@ -1372,7 +1460,7 @@ def _refusals(tasks: dict, kept: bool, hosted: dict | None = None,
             plain = f"{name} takes {names} as its hosted model."
         elif tech:
             plain = f"{name} has no hosted model of its own to pick. " + (
-                HOSTED_NOTES[task][0] if task in HOSTED_NOTES else f"{MODEL_NAMES[m]} cannot do it yet.")
+                for_set_up(HOSTED_NOTES[task][0], up) if task in HOSTED_NOTES else f"{MODEL_NAMES[m]} cannot do it yet.")
         elif not is_set_up(m):
             plain, tech = not_set_up(m), [f"hosted {task}: {m} is not set up on this computer"]
         else:
@@ -1384,13 +1472,15 @@ def _refusals(tasks: dict, kept: bool, hosted: dict | None = None,
         if task not in TASKS:
             plain = f"{_brand.product()} has no task named {task!r}."
         elif v not in VALUES:
-            plain = f"{name} takes your own model, {_or([MODEL_NAMES[k] for k in allowed(task)])}, or Auto."
+            can = [k for k in allowed(task) if k in up] or allowed(task)
+            plain = f"{name} takes your own model, {_or([MODEL_NAMES[k] for k in can])}, or Auto."
         elif tech:
-            plain = f"{name} always stays on Claude or Codex: {JUDGMENT}."
+            plain = for_set_up(f"{name} always stays on Claude or Codex: {JUDGMENT}.", up)
         elif v == "local" and chat_floor_holds(task):
-            plain, tech = LOCAL_CHAT_NOTE[0], [f"{task}: {LOCAL_CHAT_NOTE[1]}"]
+            plain, tech = for_set_up(LOCAL_CHAT_NOTE[0], up), [f"{task}: {LOCAL_CHAT_NOTE[1]}"]
         elif v == "hosted" and task in KEEP_FLOORED and kept:
-            plain = f"{name} cannot use Claude or Codex while you keep some mail away from hosted models."
+            plain = for_set_up(f"{name} cannot use Claude or Codex while you keep some mail away "
+                               "from hosted models.", up)
             tech = [f"{task} cannot be hosted while the keep list has entries (the keep floor)"]
         else:
             continue
@@ -1417,7 +1507,7 @@ def save(tasks, *, hosted=None, hosted_default=None, cfg: dict | None = None, vi
     hosted = {} if hosted is None else hosted
     if not isinstance(tasks, dict) or not isinstance(hosted, dict) or \
             not (tasks or hosted or hosted_default or presets or replace_hosted):
-        raise RoutingRefused("Choose your own model, Claude or Codex, or Auto for at least one task.",
+        raise RoutingRefused(for_set_up("Choose your own model, Claude or Codex, or Auto for at least one task."),
                              "tasks and hosted must be JSON objects that name at least one task, "
                              "or hosted_default a hosted model")
     problems = _refusals(tasks, keep_listed(_remote_cfg(cfg)), hosted, hosted_default)
@@ -1479,8 +1569,13 @@ def preset_list(routing: dict | None = None) -> list[dict]:
     """[{"name", "label", "note", "builtin"}] for the screen and `preset
     list`, in plain words, without a preset that names a model not set up
     here (applying it is refused)."""
-    known = {*set_up(), None, ""}
-    return [{"name": k, "label": p.get("label") or k, "note": str(p.get("note") or ""),
+    up = set_up()
+    known = {*up, None, ""}
+
+    def note(k: str, p: dict) -> str:
+        text = str(p.get("note") or "")
+        return for_set_up(text, up) if k in BUILTIN_PRESETS else text
+    return [{"name": k, "label": p.get("label") or k, "note": note(k, p),
              "builtin": k in BUILTIN_PRESETS} for k, p in presets(routing).items()
             if {p.get("hosted_default"), *(p.get("hosted") or {}).values()} <= known]
 

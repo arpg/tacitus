@@ -2384,7 +2384,7 @@ function inputRow(it, m) {
 function deeperPart(it, d, m) {
   const ref = refOf(it), x = S.homeCards.get(ref) || {}, busy = ['working', 'none'].includes(d.state) || d.stale;
   const done = d.state === 'ready' && !busy, more = S.homeMore.has(ref), long = (d.text || '').length > 320 || (d.text || '').split('\n').length > 8;
-  const by = S.showDetails === true && done && (d.by === 'local' ? 'Your own model' : d.model || (d.by && 'Claude or Codex'));
+  const by = S.showDetails === true && done && (d.by === 'local' ? 'Your own model' : d.model || (d.by && 'A hosted model'));
   const note = d.note || (d.state === 'failed' ? `${B.assistant} could not read the messages this time.` : d.state === 'unavailable' && d.text);
   return [...(d.text && d.state !== 'unavailable' ? [h('p', { class: 'h-label' }, 'From the messages'),
     h('div', { class: `text${long && !more ? ' h-fold' : ''}` }, markdown(d.text)), long ? h('button', { type: 'button', class: 'btn plain small',

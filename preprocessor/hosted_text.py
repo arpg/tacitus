@@ -286,7 +286,7 @@ def _run(task: str, prompt: str, model: str, claude, codex_call, ckw: dict) -> d
     base = mr.BASE
     try:
         used = model_for(task)
-        mr.need_set_up(used)
+        mr.need_set_up(used, task)
     except mr.RoutingRefused as e:
         print(f"hosted_text: {task} did not start: {e.tech}", file=sys.stderr)
         return {"text": "", "cost_usd": None, "rc": 127, "stderr": e.tech[-300:], "usage": {},

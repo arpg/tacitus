@@ -505,7 +505,7 @@ def ask_model(prompt: str, model: str | None = None) -> tuple[dict, dict]:
     import model_routing
     try:
         hosted = hosted_text.model_for("tagging")
-        model_routing.need_set_up(hosted)
+        model_routing.need_set_up(hosted, "tagging")
     except model_routing.RoutingRefused as e:
         print(f"mail_tagger: no model tags the mail: {e.tech}", file=sys.stderr)
         return {}, {}

@@ -150,11 +150,20 @@ def _later_dispatch(text: str, dispatch_id: str) -> bool:
 
 def enabled() -> bool:
     """resident_mode flag from ea-config.json (default ON), while Claude is
-    set up here: the resident session is Claude's program."""
+    set up here: the resident session is Claude's program. OFF while the
+    record of the models set up is not readable, since no work starts on a
+    model then."""
     try:
         import ea_config
         import model_routing
-        return bool(ea_config.load().get("resident_mode", True)) and model_routing.is_set_up(model_routing.BASE)
+        if not ea_config.load().get("resident_mode", True):
+            return False
+    except Exception:
+        return True
+    try:
+        return model_routing.is_set_up(model_routing.BASE)
+    except model_routing.RoutingRefused:
+        return False
     except Exception:
         return True
 

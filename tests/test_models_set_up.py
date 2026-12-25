@@ -136,6 +136,8 @@ def _other(model: str) -> str:
 @pytest.mark.parametrize("switch", ["", "claude", "codex"])
 def test_with_one_model_every_routed_task_runs_on_it_whatever_the_switch_says(computer, only, switch):
     computer.set(only).switch(switch)
+    if switch == "claude" and only == "codex":
+        mr.mark_set_up("claude", False)     # a pick of Claude gives way to the owner's own word alone
     assert mr.set_up() == [only]
     for task in mr.TASKS:
         r = hosted_text.run(task, "the text", "a-model", timeout=20)
@@ -156,6 +158,8 @@ def test_with_one_model_every_routed_task_runs_on_it_whatever_the_switch_says(co
 @pytest.mark.parametrize("only", ["claude", "codex"])
 def test_with_one_model_a_failed_call_ends_and_says_what_to_do(computer, only):
     computer.set(only).switch(_other(only))
+    if only == "codex":
+        mr.mark_set_up("claude", False)
     computer.fail(only)
     for task in mr.TASKS:
         r = hosted_text.run(task, "the text", "a-model", timeout=20)
@@ -174,6 +178,136 @@ def test_naming_the_other_model_in_a_message_runs_the_one_that_is_set_up_and_say
     pick = model_tiers.resolve(lane="main", user_msg="hello", tag=tag, routing=ea_config.get_routing())
     assert mr.for_model(pick["tier"]).key == only and pick["note"] == "not-set-up"
     assert "the model you named is not set up" in model_tiers.label(pick["tier"], note=pick["note"])
+
+
+def test_a_pick_of_claude_waits_until_the_owner_says_claude_is_gone(computer, capsys):
+    """Both set up, Claude picked, no record: a computer that shows Claude
+    no more moves none of the owner's own work to the other model. The work
+    stops and says what to do, and goes on once the owner's record says
+    Claude is not set up, or with another pick."""
+    computer.set("claude", "codex").switch("claude")
+    (computer.home / ".local" / "bin" / "claude").unlink()
+    assert mr.set_up() == ["codex"]
+    what = "Settings picks Claude for this work. Pick Codex there, or set Claude up again."
+    for task in mr.TASKS:
+        r = hosted_text.run(task, "the text", "a-model", timeout=20)
+        assert not r["text"] and r["rc"] and what in r["failed"], (task, r)
+    assert mail_tagger.ask_model("the text") == ({}, {})
+    for agent in [*mr.AGENT_TASK, "an-agent-with-no-task"]:
+        with pytest.raises(mr.NotSetUp) as no:
+            mr.harness(agent)
+        assert what in str(no.value), agent
+    assert computer.called() == []
+    want = "Only chat runs on Codex. For the rest, pick Codex or set Claude up again."
+    assert want in mr.payload()["simple"]["line"] and want in "\n".join(mr.lines())
+    pick = model_tiers.resolve(lane="main", user_msg="hello", routing=ea_config.get_routing())
+    assert mr.for_model(pick["tier"]).key == "codex" and pick["note"] == "not-set-up"
+    mr.mark_set_up("claude", False)
+    assert hosted_text.run("briefing", "the text", "a-model", timeout=20)["model_used"] == "codex"
+    assert mr.harness("an-agent-with-no-task") == "codex"
+    mr.mark_set_up("claude", None)
+    computer.switch("codex")
+    assert set(mr.hosted_map().values()) == {"codex"} and mr.harness("an-agent-with-no-task") == "codex"
+
+
+def test_a_task_the_owner_put_on_claude_waits_too_and_the_rest_goes_on(computer):
+    computer.set("codex")
+    block = ea_config.routing_from_block({"tasks": {}, "hosted": {"briefing": "claude"}})
+    computer.mp.setattr(ea_config, "get_routing", lambda *a, **k: block)
+    computer.mp.setattr(ea_config, "get_routing_source", lambda *a, **k: (block, "routing.json"))
+    assert {t for t, m in mr.hosted_map().items() if m == "claude"} == {"briefing"}
+
+
+# ── the chat commands ─────────────────────────────────────────────────
+
+@pytest.fixture
+def command(computer, monkeypatch):
+    """say(text) -> (the bot's answer, the pins it made)."""
+    from preprocessor import model_arms, model_tiers as tiers, session_registry
+    from preprocessor.chatbot import room_sessions as rs
+    said, pins = [], []
+    monkeypatch.setattr(rs, "FRONTEND", SimpleNamespace(post=lambda **k: said.append(k["text"])))
+    monkeypatch.setattr(rs, "_swap_reaction", lambda *a: None)
+    monkeypatch.setattr(rs, "_turn_lane", lambda *a: "main")
+    for name in ("_handle_usage_tip_reply", "_handle_outlook_signin", "_handle_google_signin",
+                 "_handle_unmatched_signin"):
+        monkeypatch.setattr(rs, name, lambda *a, **k: False)
+    monkeypatch.setattr(model_arms, "pin", lambda ch, th, arm, **k: pins.append(arm))
+    monkeypatch.setattr(model_arms, "arm_of", lambda *a: None)
+    monkeypatch.setattr(session_registry, "lookup", lambda th: ("", False, {}))
+    monkeypatch.setattr(session_registry, "remember", lambda th, **k: pins.append(k["tier"]))
+    monkeypatch.setattr(tiers._ea_config, "get_routing", lambda *a, **k: ea_config.get_routing())
+
+    def say(text):
+        said.clear()
+        pins.clear()
+        assert rs._handle_bot_command("C0MAIN", "1.1", "1.2", text), text
+        return said[0], list(pins)
+    return say
+
+
+def _names(text: str) -> set[str]:
+    """The hosted models a line names, by any of their names."""
+    words = {"claude": ("Claude", "Opus", "Fable", "opus", "fable"), "codex": ("Codex", "codex"),
+             "antigravity": ("Antigravity", "antigravity")}
+    return {k for k, ws in words.items() if any(w in text for w in ws)}
+
+
+def test_every_chat_command_with_codex_alone_stays_on_codex(computer, command):
+    computer.set("codex")
+    for text in ("use fable", "use opus", "escalate"):
+        said, pins = command(text)
+        assert said == ":label: Claude is not set up on this computer. Codex is." and not pins, text
+    said, pins = command("hand back")
+    assert pins == ["codex", "codex"] and _names(said) == {"codex"} and "hand back" not in said
+    said, pins = command("use codex")
+    assert pins == ["codex", "codex"] and _names(said) == {"codex"}
+    said, pins = command("which model")
+    assert not pins and _names(said) == {"codex"}, said
+
+
+def test_every_chat_command_with_claude_alone_stays_on_claude(computer, command):
+    computer.set("claude")
+    said, pins = command("use codex")
+    assert said == ":label: Codex is not set up on this computer. Claude is." and not pins
+    for text, tier in (("use fable", "fable"), ("escalate", "fable"), ("hand back", "opus")):
+        said, pins = command(text)
+        assert pins and pins[-1] == tier and _names(said) == {"claude"}, said
+    said, _pins = command("which model")
+    assert _names(said) == {"claude"} and "`use fable`" in said, said
+
+
+def test_the_chat_commands_with_both_pin_either(computer, command):
+    computer.set("claude", "codex")
+    assert command("use codex")[1][-1] == "codex" and command("use fable")[1][-1] == "fable"
+    said, pins = command("hand back")
+    assert pins[-1] == "opus"
+    assert _names(command("which model")[0]) == {"claude", "codex"}
+
+
+# ── a hand-off from the remote briefing ───────────────────────────────
+
+def test_a_hand_off_names_the_model_that_takes_it(computer, monkeypatch):
+    from preprocessor import model_arms, session_registry
+    from preprocessor.chatbot import handoffs
+    monkeypatch.setattr(handoffs, "CHANNEL_ID", "C0MAIN")
+    monkeypatch.setattr(model_arms, "arm_of", lambda *a: None)
+    monkeypatch.setattr(session_registry, "lookup", lambda th: ("", False, {"tier": "codex"} if th == "pinned" else {}))
+    prompt = "[remote-escalation] an item"
+    for up, name in ((("claude",), "Claude"), (("codex",), "Codex"), (("claude", "codex"), "Claude")):
+        for n in ("claude", "codex"):
+            (computer.home / ".local" / "bin" / n).unlink(missing_ok=True)
+        computer.set(*up)
+        assert handoffs._sent_to(prompt, "") == f"Sent to {name}", up
+    assert handoffs._sent_to(prompt, "pinned") == "Sent to Codex", "the thread's own pin decides"
+    monkeypatch.setattr(handoffs._tiers, "resolve", lambda **k: 1 / 0)
+    assert handoffs._sent_to(prompt, "") == "Sent on"
+
+
+def test_the_briefing_section_of_handed_off_items_names_no_model():
+    import briefing_sections
+    for text in briefing_sections.WORDS["escalated"].values():
+        assert not _names(str(text)) and "Handed off" in str(text)
 
 
 # ── both set up ───────────────────────────────────────────────────────
@@ -261,6 +395,21 @@ def test_a_record_that_cannot_be_used_starts_nothing_and_says_so(computer, capsy
     assert "cannot read its list" in capsys.readouterr().out
 
 
+def test_with_no_record_the_folder_it_would_be_in_stops_nothing(computer):
+    """A private folder other accounts can write is a finding of the doctor's.
+    With no record in it, the models are the ones the computer shows."""
+    computer.set("claude", "codex").switch("codex")
+    computer.private.chmod(0o775)
+    assert mr.set_up() == ["claude", "codex"] and mr.harness("morning-briefing") == "codex"
+    assert mr.harness("an-agent-with-no-task") == "claude"
+    computer.private.chmod(0o700)
+    mr.mark_set_up("codex", True)
+    computer.private.chmod(0o775)
+    with pytest.raises(mr.SetUpUnread) as no:
+        mr.set_up()
+    assert str(computer.private) in str(no.value) and f"chmod 700 {computer.private}" in str(no.value)
+
+
 def test_the_resident_works_from_the_computer_and_changes_no_record(computer, monkeypatch):
     computer.set("claude", "codex")
     mr.mark_set_up("codex", False)
@@ -299,6 +448,43 @@ def test_settings_names_the_one_model_and_the_choice_appears_with_the_second(com
     computer.set("claude", "codex")
     assert mr.payload()["set_up"] == ["claude", "codex"]
     mr.save({}, hosted_default="claude")
+
+
+def _others(texts, only) -> list[str]:
+    """The lines that name a model other than `only`, without the one that
+    says which are not set up."""
+    return [t for t in texts if _names(t) - {only} and "not set up on this computer" not in t]
+
+
+def _texts(x) -> list[str]:
+    if isinstance(x, dict):
+        return [t for v in x.values() for t in _texts(v)]
+    if isinstance(x, list):
+        return [t for v in x for t in _texts(v)]
+    return [x] if isinstance(x, str) else []
+
+
+@pytest.mark.parametrize("only", ["claude", "codex"])
+@pytest.mark.parametrize("verbose", [False, True])
+def test_with_one_model_settings_and_the_routing_command_name_no_other(computer, only, verbose):
+    computer.set(only)
+    data = mr.payload(verbose=verbose)
+    names = " ".join(data["hosted_names"].values())
+    assert _names(names) == {only}
+    page = {**data, "simple": {k: v for k, v in data["simple"].items() if k != "choices"}}
+    if not verbose:
+        assert _others([t for t in _texts(page) if t not in mr.REGISTRY], only) == []
+    assert _others(mr.lines(data), only) == []
+    with pytest.raises(mr.RoutingRefused) as no:
+        mr.save({})
+    assert _names(str(no.value)) == {only}
+
+
+def test_with_both_the_words_of_settings_stay_as_they_are():
+    for text in (mr.LOCAL_CHAT_NOTE[0], mr.STAKES_FLOOR[0], *mr.HELP.values()):
+        assert mr.for_set_up(text, ["claude", "codex"]) == text
+    assert mr.for_set_up("Claude and Codex are here, and Claude, Codex or Antigravity, the one you pick.",
+                         ["codex"]) == "Codex is here, and Codex."
 
 
 # ── a turn that had started work ──────────────────────────────────────
@@ -505,6 +691,10 @@ def test_the_resident_session_is_used_only_where_claude_is_set_up(computer, monk
     assert not resident_bridge.enabled()
     computer.set("claude", "codex")
     assert resident_bridge.enabled()
+    (computer.private / mr.SET_UP_FILE).write_text("{not json")
+    assert not resident_bridge.enabled(), "no work starts while the record is not readable"
+    monkeypatch.setattr(ea_config, "load", lambda *a, **k: 1 / 0)
+    assert resident_bridge.enabled(), "a config that is not readable leaves it on"
 
 
 def test_the_resident_pane_does_not_start_without_claude(computer):
@@ -517,6 +707,74 @@ def test_the_resident_pane_does_not_start_without_claude(computer):
                        text=True, timeout=60, env=dict(os.environ))
     assert r.returncode == 0, r.stderr
     assert "Claude is not set up on this computer. Codex is." in r.stdout and "does not start" in r.stdout
+    assert computer.called() == []
+
+
+def test_the_shell_looks_at_what_is_set_up_before_it_looks_for_a_program(computer):
+    """Recorded as not set up: the shell stops, whatever is on the disk."""
+    computer.set("claude", "codex")
+    _record(computer, codex=True)
+    _python(computer)
+    exe = computer.owner_bin / "python3"
+    head, _, rest = exe.read_text().partition("\n")
+    exe.write_text(f'{head}\ncase "$*" in *getpwnam*) echo "{computer.home}"; exit 0 ;; esac\n{rest}')
+    sudo = computer.owner_bin / "sudo"
+    sudo.write_text(f'#!/bin/sh\necho sudo >> "{computer.log}"\nexit 0\n')
+    r = subprocess.run(["bash", str(ROOT / "scripts" / "ea-bot-shell.sh"), "hello"], capture_output=True, text=True,
+                       timeout=60, env=dict(os.environ))
+    assert r.returncode == 1 and computer.called() == []
+    assert "Claude is not set up on this computer. Codex is." in r.stderr and "does not start" in r.stderr
+
+
+# ── the measuring tools, which call Claude by name ────────────────────
+
+def test_a_measuring_tool_calls_claude_only_where_it_is_set_up(computer, capsys, monkeypatch):
+    import draft_backtest
+    import ghost_backtest
+    import ghost_week
+    import mail_privacy
+    import mail_tuning
+    import sched_evolve
+    computer.set("codex")
+    line = "Claude is not set up on this computer. Codex is."
+    for call in (lambda: mail_privacy._run_claude("text", "a-model", ""),
+                 lambda: mail_tuning.run_claude("text", "a-model")):
+        with pytest.raises(mr.NotSetUp):
+            call()
+    monkeypatch.setattr(mail_tuning, "label", lambda *a, **k: mail_tuning.run_claude("text", "a-model"))
+    monkeypatch.setattr(ghost_backtest, "run", lambda **k: ghost_week._judge("text", {}, judge="claude"))
+    monkeypatch.setattr(sched_evolve, "_rows", lambda *a: [{"session": "s", "ts": "2026-01-02", "messages": [{}]}])
+    monkeypatch.setattr(sched_evolve.sp, "user_profile", lambda: {})
+    monkeypatch.setattr(sched_evolve, "label_turn", lambda *a, **k: ghost_week._judge("text", {}, judge="claude"))
+    monkeypatch.setattr(sched_evolve, "_write_rows", lambda *a: pytest.fail("the labels on file stay"))
+    monkeypatch.setattr(draft_backtest.remote_llm, "purge", lambda *a: pytest.fail("the last results stay"))
+    for tool, args in ((mail_tuning, ["label"]), (ghost_backtest, ["run"]), (sched_evolve, ["label", "--redo"]),
+                       (draft_backtest, ["judge"])):
+        assert tool.main(args) == 3, tool.__name__
+        assert capsys.readouterr().err.strip().endswith(line), tool.__name__
+    monkeypatch.setattr(mail_privacy.remote_llm, "mode", lambda *a, **k: "shadow")
+    assert mail_privacy.claude_sample() == {"skipped": line}
+    assert computer.called() == []
+
+
+def test_the_daily_judge_grades_what_it_can_without_claude(computer, capsys, monkeypatch):
+    """The turns the owner's own model judges are graded; the others wait,
+    and the clean-up after the pass still runs."""
+    import ghost_week as gw
+    computer.set("codex")
+    now = gw._now()
+    turns = [{"run_id": r, "ts": gw._iso(now), "live": live, "status": "ok", "reply": "yes"}
+             for r, live in (("a", False), ("b", True))]
+    monkeypatch.setattr(gw.remote_llm, "read", lambda name: turns if name == gw.SCHED_TURNS else [])
+    kept = []
+    monkeypatch.setattr(gw.remote_llm, "append", lambda name, row: kept.append(row))
+    monkeypatch.setattr(gw.remote_llm, "chat_json", lambda *a, **k: ({"shadow_grade": "send"}, {}))
+    assert gw.main(["grade", "--part", "scheduling"]) == 0
+    out = capsys.readouterr()
+    got = json.loads(out.out)["scheduling"]
+    assert got["judged"] == 1 and got["not_judged"] == 1 and got["errors"] == 0
+    assert [r["run_id"] for r in kept] == ["b"] and "Claude is not set up on this computer." in out.err
+    assert gw.main(["grade", "--part", "both", "--judge", "claude"]) == 3
     assert computer.called() == []
 
 

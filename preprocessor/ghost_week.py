@@ -67,6 +67,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import model_routing as _routing  # noqa: E402
 import owner_trust as _owner_trust  # noqa: E402
 import remote_llm  # noqa: E402
 
@@ -505,6 +506,19 @@ def _judge(prompt: str, schema: dict, *, judge: str, runner=None) -> tuple[dict,
     return _parse_json(r["text"]), {"cost_usd": r.get("cost_usd")}
 
 
+def _no_judge(which: str, runner=None) -> str:
+    """Why the judge `which` cannot run here, in plain words: Claude is not
+    set up on this computer. '' when it can. Such a read or turn stays
+    ungraded; the ones the remote model judges go on."""
+    if which != "claude" or runner is not None:
+        return ""
+    try:
+        _routing.need_set_up("claude")
+    except _routing.RoutingRefused as e:
+        return str(e)
+    return ""
+
+
 def _render_raw(verb: str, raw_text: str) -> str:
     try:
         data = json.loads(raw_text or "")
@@ -595,6 +609,10 @@ def grade_mail(*, cap: int = MAIL_GRADE_CAP, judge: str = "auto", runner=None,
             continue
         art = turn_artifacts(main.get("run_id") or "")
         which = judge if judge in ("claude", "remote") else ("remote" if main.get("served") == "sealed" else "claude")
+        why = _no_judge(which, runner)
+        if why:
+            out.update(not_judged=out.get("not_judged", 0) + 1, no_judge=why)
+            continue
         prompt = MAIL_JUDGE_PROMPT.format(
             verb=main["verb"], lane=main.get("lane"), raw=_render_raw(main["verb"], raw.get("raw", "")),
             sealed=_render_sealed(raw.get("sealed")), artifacts=_render_artifacts(art) or "(none)",
@@ -673,6 +691,10 @@ def grade_sched(*, cap: int = SCHED_GRADE_CAP, judge: str = "auto", runner=None,
         live = bool(t.get("live"))
         claude = t.get("claude") or {}
         which = judge if judge in ("claude", "remote") else ("remote" if live else "claude")
+        why = _no_judge(which, runner)
+        if why:
+            out.update(not_judged=out.get("not_judged", 0) + 1, no_judge=why)
+            continue
         checks = t.get("checks") or {}
         prompt = SCHED_JUDGE_PROMPT.format(
             user_msg=str(t.get("user_msg") or "")[:1500],
@@ -1255,6 +1277,10 @@ def main(argv=None) -> int:
         if a.part in ("scheduling", "both"):
             out["scheduling"] = grade_sched(cap=a.cap or SCHED_GRADE_CAP, judge=a.judge)
         print(json.dumps(out, default=str))
+        why = next((r["no_judge"] for r in out.values() if r.get("no_judge")), "")
+        if why:
+            print(why, file=sys.stderr)
+            return 3 if a.judge == "claude" else 0
     elif a.cmd == "final":
         r = final(a.part)
         print(json.dumps({"verdict": r["verdict"], "path": r.get("path"),

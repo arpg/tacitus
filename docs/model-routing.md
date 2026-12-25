@@ -189,7 +189,16 @@ A model the record does not name is looked for on the computer, so an
 install with no record needs no step. A check the owner cannot make counts
 as set up. Only an owner process reads or writes the record. With a record
 that cannot be used, no model starts, and the line in its place names the
-file and what to do.
+file and what to do, or the folder and `chmod 700` where other accounts can
+change the folder. With no record the folder stops nothing.
+
+**A pick of Claude is the owner's to change.** With Claude picked, by the
+switch or by a task's override, and no word on Claude in the record, the
+owner's own work stays on Claude: where the computer no longer shows
+Claude, that work stops and says so, with the pick to change. A pick in
+Settings or `set-up --remove claude` moves it. A chat turn does not wait:
+it runs on the model that is set up, and its footer says so. An install
+with no pick runs on the model that is set up.
 
 ```text
 $ python3 /opt/ea-system/preprocessor/model_routing.py set-up
@@ -207,11 +216,15 @@ when the model is set up, and 3 with a plain line when it is not.
 
 | | One model set up | Both set up |
 |---|---|---|
-| The model a task runs on | that one, whatever the switch, an override, a tag or a pin says; the footer of a chat turn that named the other says it is not set up | the switch and the overrides decide |
+| The model a task runs on | that one, whatever an override, a tag or a pin says; the footer of a chat turn that named the other says it is not set up. A pick of Claude waits for the owner ("A pick of Claude" above) | the switch and the overrides decide |
 | A chat turn or a tool-less call that Codex does not answer | ends, and says why and what to do | goes to Claude once, unless a chat turn had started work |
 | A chat turn or a call that Claude does not answer | ends, and says why and what to do | the same: nothing takes over from Claude |
 | A scheduled run that fails | posts one line with the reason | the same |
 | A plugin that Claude writes | starts only with Claude set up; else it posts one line | as before |
+| `use fable`, `use codex`, `escalate` | pins a model that is set up; for another the bot says it is not, and pins nothing | pins it |
+| `hand back` | the model that is set up | Opus |
+| `which model` | names the model the topic runs on and only pins that work here | the same |
+| A measuring tool that calls Claude by name | starts only with Claude set up; else it ends with one line (exit 3) | as before |
 
 A chat turn has started work when it ran a command that is not a known
 read, changed a file or used a tool the bot does not know

@@ -647,7 +647,7 @@ a kept thread is refused before it runs, as its reads are.
 |---|---|---|
 | Extract new mail | `mail_privacy.py tick` | owner cron, every 10 min |
 | Reduce each new briefing | `mail_privacy.py shadow-briefing` | owner cron, weekdays at :35 |
-| Claude sample: the briefing prompt on the full and on the reduced briefing (Read only, nothing posted), plus a judge's comparison | `mail_privacy.py claude-sample` | Tue and Thu at :50, once a day |
+| Claude sample: the briefing prompt on the full and on the reduced briefing (Read only, nothing posted), plus a judge's comparison; skipped where Claude is not set up | `mail_privacy.py claude-sample` | Tue and Thu at :50, once a day |
 | Re-run each scheduling turn | `sched_agent.py run-job` | spawned by the bot after every Claude turn whose modules include scheduling (scheduling channel, proactive requests, scheduling turns elsewhere); not behind a remote-arm turn Claude redid, whose own row is the measure (llm-lanes.md, section 2.15) |
 | Record which threads a mail read handed to a lane | `mail_privacy.note_release` | the mediator, after it answers a read verb |
 | Record Claude's staged events and the user's button outcomes | `sched_agent.note_claude_staged`, `note_event_outcome` | the bot |
