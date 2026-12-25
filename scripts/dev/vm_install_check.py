@@ -803,6 +803,12 @@ def _root_ran(out: str) -> list:
     return [t for t in titles if re.search(rf"^\s*{re.escape(t)}: done\s*$", out, re.M)]
 
 
+def _tool_python(out: str) -> str:
+    """What install-services.sh said about the Python of the tool calls (a Mac)."""
+    m = re.search(r"\[services\] (the assistant's tool calls run \S+|found no Python)", _clean(out))
+    return f"; {m[1]}" if m else ""
+
+
 def _root(again: bool):
     def fn(run: Run, step: Step):
         r = run.runner.put(ROOT_DRIVER.encode(), f"~/{WORK}/root-step.exp", mode="700")
@@ -824,7 +830,7 @@ def _root(again: bool):
             if extra:
                 return "fail", "the second run ran again: " + ", ".join(sorted(extra)), r, cmd
         ran = _root_ran(r.out)
-        ran_note = "; ran for real: " + (", ".join(ran) or "nothing")
+        ran_note = "; ran for real: " + (", ".join(ran) or "nothing") + _tool_python(r.out)
         if r.rc == 0 and not failed:
             return "pass", "every root step done" + ("; nothing changed" if again else ran_note), r, cmd
         if failed and failed <= set(PERSON_UNITS):

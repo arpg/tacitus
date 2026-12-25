@@ -23,8 +23,8 @@ scripts/install/setup.sh prints its fenced crontab block from `setup_block`,
 and deploy/docker/crontab.py writes the same jobs from `wanted_jobs` in its
 own line format, so a mode gets the same lines on a host and in the
 container. docs/SETUP.md "Cron schedule" lists them by mode, and
-tests/test_setup_crontab.py holds setup.sh, the Docker schedule and the
-docs to this table.
+tests/test_setup_crontab_schedule.py holds setup.sh, the Docker schedule
+and the docs to this table.
 
 Which jobs a mode gets:
 

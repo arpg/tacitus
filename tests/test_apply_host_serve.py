@@ -312,7 +312,7 @@ def test_a_socket_the_assistant_could_open_is_refused_before_anything_runs(tmp_p
 
 def test_the_macos_order_keeps_tcp_and_leaves_a_route_it_finds():
     """macOS has no socket of the chat's: its order publishes over TCP
-    only, behind the same read of the route (tests/test_apply_host_macos.py
+    only, behind the same read of the route (tests/test_apply_host_macos_serve.py
     runs it)."""
     mac = (ROOT / "deploy" / "apply-host-macos.sh").read_text()
     step = mac.split("mac_run(){")[1].split("    web-serve)")[1].split("    services)")[0]

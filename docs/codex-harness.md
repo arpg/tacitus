@@ -392,7 +392,8 @@ What else differs on a Mac:
   path (`codex_cli.resident_program`), since ea-bot's PATH also holds
   Homebrew's folders, where your own Codex can be.
 - **Python.** Apple's `/usr/bin/python3` is 3.9, too old for the tools, so
-  the resident's PATH names Homebrew's Python before the system folders
+  the resident's PATH names the Python the chat service's PATH leads with,
+  else Homebrew's, before the system folders
   (`codex_harness.resident_path`), and the step refuses a Mac with no
   Homebrew Python from 3.10 to 3.14.
 - **The shell.** A turn's commands run in a shell that is no login shell

@@ -262,7 +262,7 @@ def test_setup_keeps_the_rooms_of_an_install_that_still_stores_the_old_assistant
     the rename the same flag means one chat with no rooms. With no
     --profile it records nothing new."""
     sys.path.insert(0, str(ROOT / "tests"))
-    from test_setup_crontab import _live_tree, _run_setup
+    from setup_crontab_fakes import _live_tree, _run_setup
     live = _live_tree(tmp_path)
     cfg = tmp_path / "home" / ".ea" / "config" / "ea-config.json"
     cfg.parent.mkdir(parents=True)

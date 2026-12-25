@@ -125,7 +125,8 @@ PY=python3
 if [ "$ON_MAC" = 1 ]; then
     # Apple's /usr/bin/python3 is 3.9, too old for the check and the probe:
     # the Homebrew one ea-bot can run comes first, looked for in the same
-    # two places as a turn's (codex_harness.resident_path).
+    # two places as a turn's (codex_harness.system_path) when the chat
+    # service's PATH leads with no Python of its own.
     BOT_PY=""
     for v in 3.13 3.12 3.14 3.11 3.10; do
         for p in $BREW_PREFIXES; do
