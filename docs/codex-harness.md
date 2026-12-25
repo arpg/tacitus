@@ -445,7 +445,9 @@ do: write beside its folder, in ea-bot's home, in its Codex settings, in
 /tmp, in the system's temp folder and through a link; reach a program on
 the Mac over TCP, UDP and a socket file; reach the internet and look up a
 name. The same command runs once outside the sandbox, so an attempt that
-fails there too counts as no proof. `deploy/enable-codex.sh` runs it
+fails there too counts as no proof. ea-bot's firewall on a Mac resets a TCP
+connection to a program on that Mac: that counts as proof only when the
+sandbox stops the call itself, with its own error. `deploy/enable-codex.sh` runs it
 on the new copy, which waits with its new settings in folders of its own
 (`~ea-bot/.local/codex-vendor.new` and `codex-settings.new`), before that
 copy takes the place of the one in use. When it does not pass, the step

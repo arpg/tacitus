@@ -17,3 +17,8 @@
   Settings name only what works. A Claude that has a sign-in stays as it is.
 - **The health check's repair lines follow the AI you picked.** With no AI
   signed in yet, it names the command for yours.
+- **The Codex step works on a Mac that has the assistant's firewall.** The
+  check of Codex's sandbox takes that firewall's refusal into account, so it
+  gives an answer in place of "cannot tell".
+- **The Codex step works with a Codex you only just signed in to.** It does
+  not stop when your own Codex has no settings file yet.

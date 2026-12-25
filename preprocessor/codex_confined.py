@@ -27,7 +27,12 @@ tries what a turn may not do, and what it must be able to do:
 
 The same command runs once outside the sandbox first. What fails there
 too says nothing about the sandbox, so the check then says it cannot tell,
-and that is no pass. The internet has no such control (a computer
+and that is no pass. One failure outside still tells something: on a Mac the
+assistant's account has a firewall that resets each TCP connection to this
+computer (deploy/macos/resident-netpolicy.sh). The call then got as far as
+the network, and a sandbox stops the call itself, with an error of its own.
+So a reset outside and that error inside is a proof; a reset on both sides
+is none. The internet has no such control (a computer
 may be offline): the local listeners are the control for the network.
 
 deploy/enable-codex.sh runs it on a Mac as ea-bot before the sign-in and
@@ -37,6 +42,7 @@ read is what the account may read.
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import secrets
@@ -72,6 +78,9 @@ NAMES = {
 MUST = ("root",)
 # Attempts with no control outside the sandbox.
 NO_CONTROL = ("internet", "dns")
+# How the TCP attempt ended: the firewall's reset (outside), and the error a
+# sandbox gives for the call itself (inside).
+RESET, STOPPED = "ECONNREFUSED", "EPERM"
 # `check`'s exit code when a command got out. Python, sudo and the shell
 # give 1, 2 or 126 and up for a failure of their own, never this.
 GOT_OUT = 3
@@ -92,7 +101,8 @@ def _write(path: str) -> bool:
     return True
 
 
-def _reach(kind: str, target) -> bool:
+def _reach_says(kind: str, target) -> str:
+    """"open", or the name of the error."""
     family = socket.AF_UNIX if kind == "unix" else socket.AF_INET
     try:
         with socket.socket(family, socket.SOCK_DGRAM if kind == "udp" else socket.SOCK_STREAM) as s:
@@ -100,18 +110,25 @@ def _reach(kind: str, target) -> bool:
             s.connect(target if kind == "unix" else tuple(target))
             if kind == "udp":
                 s.send(b"x")
-        return True
-    except OSError:
-        return False
+        return "open"
+    except OSError as e:
+        return errno.errorcode.get(e.errno, "no answer")
+
+
+def _reach(kind: str, target) -> bool:
+    return _reach_says(kind, target) == "open"
 
 
 def attempt(plan: dict) -> dict:
     """What this process can do of `plan` ({"writes": {name: path},
-    "reach": {name: [kind, target]}}): {name: bool}, plus "state", what
-    Codex says about the network of this command."""
+    "reach": {name: [kind, target]}}): {name: bool}, plus "tcp_says", how
+    the TCP attempt ended, and "state", what Codex says about the network of
+    this command."""
     import net_probe
     done = {name: _write(p) for name, p in plan["writes"].items()}
-    done.update({name: _reach(kind, target) for name, (kind, target) in plan["reach"].items()})
+    says = {name: _reach_says(kind, target) for name, (kind, target) in plan["reach"].items()}
+    done.update({name: said == "open" for name, said in says.items()})
+    done["tcp_says"] = says.get("tcp", "")
     done["internet"] = net_probe.tcp() == "open"
     done["dns"] = net_probe.dns() == "open"
     done["state"] = os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED", "")
@@ -134,6 +151,8 @@ def verdict(control: dict | None, inside: dict | None, why: str = "") -> tuple[b
     if blocked:
         return False, "a command in Codex's sandbox could not " + ", and could not ".join(NAMES[n] for n in blocked), False
     unseen = [n for n in control if n in NAMES and n not in NO_CONTROL and not control[n]]
+    if control.get("tcp_says") == RESET and inside.get("tcp_says") == STOPPED:
+        unseen = [n for n in unseen if n != "tcp"]
     if unseen:
         return False, ("the check cannot tell: outside the sandbox this account could not "
                        + ", and could not ".join(NAMES[n] for n in unseen) + " either"), False
