@@ -31,7 +31,8 @@
 # a command got out. The owner's own Codex sorts mail only while a record in
 # the owner's private folder names it, by path and hash, as the one that
 # passed. The script removes the record before the check and writes it after
-# a pass. After an update of Codex the script has to run again.
+# a pass. After an update of Codex the updater does the same check, or this
+# script run again.
 # Stopped before the new copy is in place (Ctrl-C, or a step that fails), the
 # script leaves ea-bot's Codex and settings as they were, on Linux too.
 # Run again, it keeps the model and the effort that ea-bot's settings name.

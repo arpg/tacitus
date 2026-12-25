@@ -262,8 +262,8 @@ def check_model_logins(home: Path, ea_dir: Path):
     if not up:
         fail(NO_MODEL, "no model is set up on this computer, so nothing can answer you",
              f"add the one you have an account for. Claude: sudo -u ea-bot env HOME={home} bash -c "
-             "'curl -fsSL https://claude.ai/install.sh | bash', then its login (docs/SETUP.md 'The service "
-             f"account'). Codex: {ENABLE_CODEX}")
+             "'curl -fsSL https://claude.ai/install.sh | bash', then its login "
+             f"(docs/SETUP.md 'The service account'). Codex: {ENABLE_CODEX}")
         return
     if "claude" in up:
         check_ea_bot_claude(home, others=[m for m in up if m != "claude"])

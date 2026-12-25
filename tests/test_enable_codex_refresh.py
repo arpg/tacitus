@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
 import codex_cli  # noqa: E402
 from test_enable_codex_linux import _linux  # noqa: E402
 from test_enable_codex_macos import SIGNED_IN, _exe, _mac, _program, _run, _state  # noqa: E402

@@ -106,6 +106,7 @@ DUMP_DIRS = ("scheduler",)
 # Files in the owner-private log folder that their writer keeps small.
 BOUNDED_BY_WRITER = {
     "closure-scrubber-suppressed-seen.json": "the near-miss index; closure_scrubber keeps 30 days of keys",
+    "codex-runs.json": "the last Codex run of each account; codex_login writes it over",
 }
 
 _RUN = re.compile(r"^(?P<agent>[a-z0-9][a-z0-9_-]*?)-(?:failed-attempt-|failed-)?"
