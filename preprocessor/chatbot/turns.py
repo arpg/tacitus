@@ -9,6 +9,7 @@ import logging
 import threading
 import time
 import uuid
+import preprocessor.owner_runs as _owner_runs
 import preprocessor.owner_staged as _owner_staged
 from preprocessor import atomic_io as _atomic, chat as _chat
 
@@ -97,15 +98,41 @@ def _inflight_file():
     return _chat.private_dir() / "bot-inflight.json"
 
 
-def _persist_inflight_locked() -> None:
+# How soon a registry that was not written is written again.
+PERSIST_RETRY_S = 5.0
+_persist_retry: list = []   # the timer that waits to write it
+
+
+def _persist_again() -> None:
+    with _dispatch_lock:
+        _persist_retry.clear()
+        _persist_inflight_locked()
+
+
+def _persist_inflight_locked() -> bool:
     """Mirror the live dispatches to disk, so a restart can re-dispatch
-    what it interrupted and the deploy hook can wait for an idle bot."""
+    what it interrupted, the deploy hook can wait for an idle bot and the
+    mail mediator can tell a turn from any other run
+    (item_context.run_standing). False when it was not written; it is then
+    tried again until it is, since a turn that ended must leave the file
+    and one that began must reach it."""
     try:
         data = {rid: {k: v for k, v in d.items() if k != "expires_at"}
                 for rid, d in _active_dispatches.items()}
         _atomic.write_json(_inflight_file(), data, mode=0o600, indent=None)
-    except Exception:
-        return  # a missing mirror reads as idle; the registry in memory is the truth
+    except Exception as e:
+        # The registry in memory is the truth for this process. The mail
+        # mediator reads the mirror, and holds a turn it does not name to
+        # the limits of a scheduled run.
+        log.warning(f"the registry of running turns was not written ({str(e)[:120]}); "
+                    "it is tried again")
+        if not _persist_retry:
+            timer = threading.Timer(PERSIST_RETRY_S, _persist_again)
+            timer.daemon = True
+            _persist_retry.append(timer)
+            timer.start()
+        return False
+    return True
 
 
 def _register_dispatch(run_id: str, channel: str, thread_ts: str | None,
@@ -168,6 +195,37 @@ def _extend_dispatch(run_id: str, ttl_s: float) -> None:
         entry = _active_dispatches.get(run_id)
         if entry:
             entry["expires_at"] = time.time() + ttl_s
+
+
+def _renew_dispatch(run_id: str) -> None:
+    """A turn can run the model more than once (a failed resume, a retry,
+    a hand-over to Claude, the reply check), each for its own full time.
+    Each start counts the entry's life anew, so the turn stays registered,
+    and proven to the mail mediator (item_context._entry_of), to its end.
+    An entry that is gone stays gone."""
+    with _dispatch_lock:
+        entry = _active_dispatches.get(run_id)
+        if entry:
+            now = time.time()
+            entry["renewed_at"] = now
+            entry["expires_at"] = max(float(entry.get("expires_at") or 0), now + DISPATCH_TTL_S)
+            _persist_inflight_locked()
+
+
+def _checked_runner(run_id: str, run):
+    """The reply check's runner, which changes nothing. The pass runs under
+    the turn's own run id after the turn's own work ended, so the id is
+    marked first (owner_runs.mark_checked) and the mail mediator then lets
+    it read only. The mark stays: a request the pass wrote can be handled
+    after the pass, or the turn, has ended. A mark that cannot be kept
+    raises, so no pass runs without it and the first reply posts."""
+    def held(text: str):
+        try:
+            _owner_runs.mark_checked(run_id)
+        except Exception as e:
+            raise RuntimeError(f"the reply check could not be marked ({str(e)[:120]})") from e
+        return run(text)
+    return held
 
 
 def _unregister_dispatch(run_id: str) -> None:

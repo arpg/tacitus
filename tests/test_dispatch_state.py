@@ -83,7 +83,10 @@ def test_discards_are_taken_under_the_lock():
 # ---------------------------------------------------------------------------
 
 def _registry():
-    ns = {"threading": threading, "time": time, "uuid": __import__("uuid"),
+    ns = {"threading": threading, "time": time, "contextlib": __import__("contextlib"),
+          "uuid": __import__("uuid"),
+          # No mirror on disk here: the write fails and says so in the log.
+          "log": __import__("logging").getLogger("test-dispatch"),
           "TIMEOUT_SECONDS": 600, "ROOM_TIMEOUT_SECONDS": 1200}
     # The watchdog globals are the next thing at module scope after the
     # registry, so they are the end marker; the registry is a part now

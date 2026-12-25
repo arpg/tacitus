@@ -108,6 +108,7 @@ Claude as `ea-bot`:
 ```bash
 exec sudo -n -u ea-bot env \
     HOME=/home/ea-bot \
+    EA_OWNER_RUN="$OWNER_RUN" \
     EA_DIR=/home/ea-bot/.ea \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/bin:/home/ea-bot/.local/bin \
     bash -c '

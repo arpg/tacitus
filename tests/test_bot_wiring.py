@@ -989,7 +989,8 @@ def test_room_reply_check_verifies_before_it_posts():
     assert "done = _rcp.examine(" in hm and "reply=response, tool_calls=cr.tool_calls" in hm
     assert 'label="mono-check"' in hm and '["--resume", session_id]' in hm
     assert "timeout=_rc.SECOND_PASS_TIMEOUT_S" in hm
-    assert "runner=_rcp.runner_for(check_harness, resume=_resume_check, run_id=st.run_id," in hm
+    assert "runner=_checked_runner(st.run_id, _rcp.runner_for(" in hm
+    assert "check_harness, resume=_resume_check, run_id=st.run_id, env=_room_env(st.run_id)" in hm
     import reply_check_pass
     assert reply_check_pass.runner_for("claude", resume=print, run_id="r") is print
     assert "hold_staged=lambda: _claim_event_actions(newer_than=st.run_started, token=st.stage_tok)" in hm

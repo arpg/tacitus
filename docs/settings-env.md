@@ -95,6 +95,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_NETPOLICY_PY` | `deploy/macos/resident-netpolicy.sh` | `/usr/bin/python3` |
 | `EA_NETPOLICY_RUN` | `deploy/macos/resident-netpolicy.sh` | `/var/run` |
 | `EA_NONINTERACTIVE` | `scripts/install/setup.sh` | `0` |
+| `EA_OWNER_RUN` | `preprocessor/mail_mediation.py`, `preprocessor/mail_mediator.py`, `preprocessor/owner_runs.py`, `scripts/ea-bot-shell.sh`, `scripts/ea-resident-inner.sh` | `''` |
 | `EA_OWNER_USER` | `deploy/docker/entrypoint.sh` |  |
 | `EA_PIN_EA_DIR` | `deploy/pin-auth-dir.sh` |  |
 | `EA_PIN_FSTAB` | `deploy/pin-auth-dir.sh` | `/etc/fstab` |

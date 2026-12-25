@@ -63,6 +63,10 @@ try:
 except ModuleNotFoundError:
     from preprocessor import owner_trust as _owner_trust
 try:
+    import owner_runs as _owner_runs
+except ModuleNotFoundError:
+    from preprocessor import owner_runs as _owner_runs
+try:
     import card_text as _ct
 except ModuleNotFoundError:
     from preprocessor import card_text as _ct
@@ -522,6 +526,9 @@ def execute(lp, spec: dict, item: dict, which: str = "approve", *, token: str = 
             env_args = [f"HOME={home}", f"PYTHONPATH={tree}/preprocessor:{tree}",
                         "PATH=" + _rpy.with_installed("/usr/local/bin:/usr/bin:/bin")]
             env_args += [f"{k}={v}" for k, v in env_vars.items()]
+            # The owner pressed the card's button: the step proves to the
+            # mail mediator that the owner's side started it.
+            env_args += _owner_runs.env_args()
             full = ["sudo", "-n", "-u", RESIDENT_USER, "env"] + env_args + argv
             rc, out, err = run(full, stdin=item_json, env=None, cwd="/",
                                timeout=ex.get("timeout_seconds", 300))

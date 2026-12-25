@@ -471,6 +471,12 @@ def _resident_cmd(script: str, argv: list[str], run_id: str, *, live: bool = Fal
                 "GRAPH_REDIRECT_URI", "GRAPH_SCOPES", "EA_GRAPH_LANE"):
         if os.environ.get(var):
             env.append(f"{var}={os.environ[var]}")
+    if not live:
+        # No chat turn has the shadow- label, so the owner's side proves the
+        # run to the mail mediator with a token of its own. A live turn is in
+        # the bot's registry.
+        import owner_runs
+        env += owner_runs.env_args()
     return (["sudo", "-n", "-u", EA_BOT_USER, "env"] + env
             + ["python3", str(TOOL_DIR / f"{script}.py")] + argv)
 

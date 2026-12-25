@@ -66,6 +66,7 @@ def runner(tmp_path, monkeypatch):
           "_is_gmail_draft_tool": lambda *a: False,
           "_NOT_LOGGED_IN": "Not logged in", "_LOGIN_LOST_MARKERS": ("Not logged in",),
           "_login_lost_message": lambda: "login lost",
+          "_renew_dispatch": lambda run_id: None,
           "_note_rate_limits": lambda event, label: None,
           "_sudo_claude_cmd": lambda args, run_id="", extra_env=None: [sys.executable, str(fake), *args]}
     code = (_src("@dataclass\nclass ClaudeResult", "\n\n\n_GMAIL_DRAFT_TOOLS")

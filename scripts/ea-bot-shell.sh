@@ -159,10 +159,22 @@ PY_DIR=""
 if [[ "$(uname -s)" == Darwin ]]; then
     PY_DIR=$(python3 -I "$CODE_DIR/preprocessor/resident_python.py" --installed 2>/dev/null || true)
 fi
+# The proof to the mail mediator that the owner opened this shell
+# (preprocessor/owner_runs.py). It ends with the shell. Without one the
+# shell still opens, with the limits of a scheduled run.
+OWNER_RUN=$(python3 "$CODE_DIR/preprocessor/owner_runs.py" start --kind shell || true)
+[[ -n "$OWNER_RUN" ]] || echo "ea-bot-shell: this shell has the limits of a scheduled run" >&2
+end_owner_run() {
+    [[ -z "$OWNER_RUN" ]] || printf '%s' "$OWNER_RUN" \
+        | python3 "$CODE_DIR/preprocessor/owner_runs.py" end >/dev/null 2>&1 || true
+}
+trap end_owner_run EXIT
 cd /
-exec sudo -u ea-bot env \
+# A child, not exec: the trap above runs when it ends.
+sudo -u ea-bot env \
     HOME="$EA_BOT_HOME" \
     EA_DIR="$EA_BOT_HOME/.ea" \
+    EA_OWNER_RUN="$OWNER_RUN" \
     PATH="$EA_BOT_HOME/ea-system/.venv/bin:${PY_DIR:+$PY_DIR:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/bin:$EA_BOT_HOME/.local/bin" \
     EA_BOT_CLAUDE="$EA_BOT_CLAUDE" \
     bash -c '

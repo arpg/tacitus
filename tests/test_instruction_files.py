@@ -191,9 +191,12 @@ def test_looks_without_an_answer_are_logged_and_reported_once_when_they_repeat(t
 def test_a_look_that_fails_before_the_run_does_not_keep_the_one_after_from_reporting(tmp_path):
     posts, answers = [], [lambda c: Said(""), _child]
     old = _put(tmp_path / "old" / "AGENTS.md")
-    while os.stat(old).st_ctime >= inf.time.time() - 0.05:
-        inf.time.sleep(0.01)
+    # The start in the look's own clock: the look is another process, which
+    # the shifted wall leaves on the real one.
+    written = inf.listing([tmp_path], (), _child)["times"][old]
+    inf.time.sleep(0.1)
     watch = inf.Watch([tmp_path], runner=lambda c: answers.pop(0)(c), post=lambda t: posts.append(t) or True)
+    watch.started = written + 0.05
     path = _put(tmp_path / "AGENTS.md")
     assert watch.report() == [path] and len(posts) == 1
 
