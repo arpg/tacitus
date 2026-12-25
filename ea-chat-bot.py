@@ -1333,8 +1333,8 @@ _chatbot.bind(
     _DISALLOWED_TOOLS=_DISALLOWED_TOOLS, _swap_reaction=_swap_reaction,
 )
 from preprocessor.chatbot.context_export import (  # noqa: E402,F401
-    CONTEXT_EXPORT_MANIFEST_CHARS, CONTEXT_EXPORT_SLOT_WAIT_S, _handle_context_export,
-    _write_fallback_briefing,
+    CONTEXT_EXPORT_HOSTED_S, CONTEXT_EXPORT_MANIFEST_CHARS, CONTEXT_EXPORT_SLOT_WAIT_S,
+    _handle_context_export, _write_fallback_briefing,
 )
 
 
@@ -1449,8 +1449,9 @@ _chatbot.bind(
 from preprocessor.chatbot.arms import (  # noqa: E402,F401
     _REPLY_CHECK_LOG, _read_thread_for_check, _reply_check_code, _reply_check_log, _model_flags,
     _SCHED_TOOL_MARKERS, _used_scheduling_tools, _remote_llm_shadow_scheduling, _codex_turn_live,
-    _antigravity_turn_live, _harness_result, _ended_turn, _redo_name, _hosted_fallback_notice,
-    _HARNESS_TURNS, _codex_ghost_turn, _turn_lane, _ghost_note_turn, _remote_scheduling_live,
+    _antigravity_turn_live, _harness_result, _provider, _ended_turn, _redo_name,
+    _hosted_fallback_notice, _HARNESS_TURNS, _codex_ghost_turn, _turn_lane, _ghost_note_turn,
+    _remote_scheduling_live,
     _pipeline_scheduling_live, _run_draft_bodies, _withdraw_remote_turn, WITHHELD_PUT_BACK,
     WITHHELD_CARD_RETIRED, WITHHELD_RETIRED_NOTE, _settle_withheld_revisions, _settled_lines,
     _restore_remote_revisions, _backstop_remote_turn,

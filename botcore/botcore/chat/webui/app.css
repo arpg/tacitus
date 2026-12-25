@@ -712,8 +712,7 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
 .devices li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .devices .empty { padding: 0; }
 #settings-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
-#settings-rows li { display: grid; gap: 4px; } /* each task's name above its choice */
-#settings-rows li > .seg { display: flex; } #settings-rows li > .seg label { flex: 1; justify-content: center; }
+#settings-rows li { display: grid; gap: 4px; } #settings-rows li > .seg { display: flex; } #settings-rows li > .seg label { flex: 1; justify-content: center; }
 #settings-default, #settings-presets { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
 #settings-rows p, #settings-default p, #settings-presets .ways, .s-key { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
 #settings-rows .s-floor { color: var(--text); border-left: 3px solid var(--warn); padding-left: 8px; }
