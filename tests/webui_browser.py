@@ -611,6 +611,57 @@ def _pair_and_approve(browser, relay_bot, contexts, workers=False):
     return tail, page, errors, asked
 
 
+API = re.compile(r".*/chat/api/.*")
+
+# Made-up answers for the Home and Models pages: each read is counted, and waits while `__hold` is set; `__drawn`
+# counts the answers the page has had time to draw. With `__first` set, the first read fails: at once ('fails'), or
+# when the test sets it to that ('open' until then); `__failed` says that the page has had time to hear it.
+SETTINGS_READS = """() => { window.__reads = 0; window.__drawn = 0; window.__hold = false; window.__first = ''; window.__failed = false; const real = call;
+  const answers = {
+    '/settings/home': () => ({}),
+    '/settings/sky': () => ({ place: { name: 'Saved place', lat: 1, lon: 2 }, matched: `Read ${__reads}` }),
+    '/settings/routing': () => ({ local: { configured: false, detail: `Read ${__reads}` }, values: ['local', 'hosted'], hosted_names: {},
+      simple: { choices: [], line: '' }, presets: [{ name: 'p1', label: 'Preset one', note: '' }], preset_now: '',
+      rows: Array.from({ length: 40 }, (_, i) => ({ task: `t${i}`, label: `Made-up task ${i}`, value: 'local', allowed: ['local', 'hosted'],
+        hosted_allowed: [], hosted: 'm', what: 'A made-up task.', help: `Made-up help ${i}`, effective: 'local', why: 'made up' })) }) };
+  call = async (m, p, ...r) => {
+    if (!answers[p]) return real(m, p, ...r);
+    if (p !== '/settings/home') __reads += 1;
+    if (__first && p !== '/settings/home' && __reads === 1) {
+      while (__first !== 'fails') await new Promise((ok) => setTimeout(ok, 20));
+      setTimeout(() => { __failed = true; }, 100);
+      throw new Error('a made-up failure');
+    }
+    const d = answers[p]();
+    while (__hold) await new Promise((ok) => setTimeout(ok, 20));
+    if (p !== '/settings/home') setTimeout(() => { __drawn += 1; }, 100);
+    return d;
+  }; }"""
+
+
+@pytest.fixture
+def away_settings(browser, relay_bot):
+    """A page on the away-from-home connection with SETTINGS_READS in place,
+    and the move back to the owner's network."""
+    contexts = []
+    _tail, page, errors, _asked = _pair_and_approve(browser, relay_bot, contexts)
+    page.evaluate("() => { tryDirect.steps = [3600000]; PATH.tries = 0; watchDirect(); }")  # no try of its own
+    wait_for(lambda: page.evaluate("[T.relay, PATH.ui]"), equals=[True, True])
+    page.evaluate(SETTINGS_READS)
+
+    def move():
+        page.context.unroute(API)
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        wait_for(lambda: page.evaluate("T.relay") is False, 15)
+        wait_for(lambda: page.evaluate("__reads"), equals=2)
+
+    page.click("#open-settings")
+    yield page, move
+    for c in contexts:
+        c.close()
+    assert not errors, errors
+
+
 def _kept(page, name):
     """The service worker's copy of one file of the app, as text; None without one."""
     return page.evaluate("""async (name) => {
