@@ -1236,7 +1236,7 @@ def archive_default() -> bool:
 CONSERVATIVE_TIERS = {
     "draft_email_response": {
         "tier": "ask-first",
-        "note": "Show draft in Slack, wait for 'send' or edits.",
+        "note": "Draft a reply. It goes out only when you press Send.",
     },
     "send_scheduling_availability": {
         "tier": "ask-first",
@@ -1265,7 +1265,7 @@ CONSERVATIVE_TIERS = {
     },
     "prep_reimbursement_email": {
         "tier": "ask-first",
-        "note": "Compile receipts, draft email, show in Slack for approval.",
+        "note": "Compile the receipts and draft the reimbursement email. It goes out only when you press Send.",
     },
     "create_calendar_hold": {
         "tier": "ask-first",

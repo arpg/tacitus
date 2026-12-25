@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 
 import plugin_cards as C
+import resident_python as _rpy
 import url_host
 
 STAGE_FILE = "pending-browser.json"
@@ -110,8 +111,11 @@ NEEDS = "import bs4, playwright.sync_api"
 
 def _python(home: Path, tree: Path, base: list[str], run) -> str | None:
     """The first interpreter that loads the form tool's libraries as the
-    resident. The resident's venv need not hold them, so each is asked."""
-    for cand in ("/usr/bin/python3", home / ".local" / "venv" / "bin" / "python3",
+    resident. The resident's venv need not hold them, so each is asked, on
+    a Mac first the one setup filled (resident_python)."""
+    filled = _rpy.installed_dir()
+    for cand in (*([f"{filled}/python3"] if filled else []), "/usr/bin/python3",
+                 home / ".local" / "venv" / "bin" / "python3",
                  Path(tree) / ".venv" / "bin" / "python3"):
         try:
             p = run([*base, str(cand), "-c", NEEDS], capture_output=True, text=True, timeout=30,
@@ -128,7 +132,7 @@ def execute(item: dict, token: str, *, tree: Path, ea_dir: str, runner=None) -> 
     home = Path(pwd.getpwnam("ea-bot").pw_dir)
     run = runner or subprocess.run
     base = ["sudo", "-n", "-u", "ea-bot", "env", "-i", f"HOME={home}",
-            "PATH=/usr/local/bin:/usr/bin:/bin"]
+            "PATH=" + _rpy.with_installed("/usr/local/bin:/usr/bin:/bin")]
     python = _python(home, Path(tree), base, run)
     if not python:
         return {"ok": False, "submitted": False, "started": False,

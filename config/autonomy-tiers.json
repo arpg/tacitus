@@ -23,7 +23,7 @@
     },
     "draft_email_response": {
       "tier": "ask-first",
-      "note": "Show draft in Slack, wait for 'send' or edits. Creating/editing drafts is safe -- no external effect."
+      "note": "Draft a reply. It goes out only when you press Send."
     },
     "send_scheduling_availability": {
       "tier": "ask-first",
@@ -56,7 +56,7 @@
     },
     "prep_reimbursement_email": {
       "tier": "ask-first",
-      "note": "Compile receipts, draft the email to the department's reimbursement address, show in chat for approval."
+      "note": "Compile the receipts and draft the email to the department's reimbursement address. It goes out only when you press Send."
     },
     "create_calendar_hold": {
       "tier": "button-required",
