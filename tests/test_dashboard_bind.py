@@ -74,14 +74,24 @@ def test_the_token_comes_from_the_env_else_the_owner_secrets(monkeypatch):
     assert pd._dash_token() == "from-secrets-env" and asked == ["EA_DASH_TOKEN"]
 
 
-def test_the_server_starts_without_a_name_lookup(monkeypatch):
+def test_main_starts_the_board_without_a_name_lookup(monkeypatch, capsys):
     def lookup(*_a):
         raise AssertionError("a name lookup while binding")
 
+    served = []
+
+    def serve(srv):
+        served.append((srv.server_name, srv.server_port) == srv.socket.getsockname())
+        srv.server_close()
+
     monkeypatch.setattr("socket.getfqdn", lookup)
-    monkeypatch.setattr("socket.gethostbyaddr", lookup)
-    with pd.BoardServer(("127.0.0.1", 0), pd.Handler) as srv:
-        assert (srv.server_name, srv.server_port) == srv.socket.getsockname()
+    monkeypatch.setattr("socketserver.BaseServer.serve_forever", serve)
+    monkeypatch.setattr(pd, "record_fallback", lambda *_a: None)
+    monkeypatch.setattr(pd, "PORT", 0)
+    monkeypatch.setenv("EA_DASH_BIND", "127.0.0.1")
+    pd.main()
+    assert served == [True]
+    assert "http://127.0.0.1:" in capsys.readouterr().out
 
 
 def _start(env_extra: dict, priv: Path):
