@@ -186,6 +186,18 @@ def test_the_serve_line_has_one_source():
     assert O.web_serve_line("linux") in doc
 
 
+def test_the_gate_step_says_how_to_go_back_to_the_earlier_gate():
+    """The update removes the old tree before it checks the new gate, so
+    the step names the commit to keep and the way back to it."""
+    doc = (REPO / "docs" / "security-owner-steps.md").read_text()
+    step = _norm(doc[doc.index("## 4. The Graph gate"):].split("\n## ")[0])
+    assert "`cat /opt/ea-gate/COMMIT`" in step
+    assert "git worktree add <dir> <commit> sudo bash <dir>/deploy/enable-graph-gate.sh --update" in step
+    assert "Never check out an older commit in the tree that deploys" in step
+    script = (REPO / "deploy" / "enable-graph-gate.sh").read_text()
+    assert '"$new/COMMIT"' in script and 'git -C "$SRC" archive HEAD' in script
+
+
 def test_the_summary_counts_the_steps_after_the_installer():
     for mode in O.MODES:
         for plat in O.PLATFORMS:
