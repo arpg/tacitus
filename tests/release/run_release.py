@@ -990,7 +990,8 @@ def main(argv=None) -> int:
                   f"{json.dumps(fp['switches'], sort_keys=True)}. Skipping.")
             return EXIT_SKIPPED
 
-    tag = a.tag or subprocess.run(["git", "-C", str(REPO), "describe", "--tags", "--always"],
+    tag = a.tag or subprocess.run(["git", "-C", str(REPO), "describe", "--tags", "--match", "v[0-9]*",
+                                   "--always"],
                                   capture_output=True, text=True).stdout.strip() or "untagged"
     run_id = f"{tag}-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}"
 

@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -256,6 +257,21 @@ def test_the_steps_build_check_and_publish_the_recorded_app(flow, repo, tmp_path
     assert run(ready, work, **names, GITHUB_REPOSITORY="nowhere.git") == (1, {})
     (work / "app" / "Tacitus.app.zip").write_bytes(ZIP[::-1])
     assert run(ready, work, **names) == (1, {})
+
+
+def test_the_apps_tag_is_never_the_version_of_a_checkout(tmp_path):
+    """The commands that name a checkout's version, on a commit after the app's tag."""
+    git(tmp_path, "init", "-q")
+    for tag in ("v1.2.3", "mac-helper-aaaabbbbcccc"):
+        git(tmp_path, "commit", "-q", "--allow-empty", "-m", "change")
+        git(tmp_path, "tag", "-a", tag, "-m", tag)
+    files = [p for p in (ROOT / "install.sh", *(ROOT / ".github" / "ISSUE_TEMPLATE").glob("*.yml")) if p.exists()]
+    seen = 0
+    for path in files:
+        for args in re.findall(r"""\bgit -C (?:"\$SRC"|<your checkout>) (describe [^`)]*?)(?:`| 2>)""", path.read_text()):
+            seen += 1
+            assert git(tmp_path, *shlex.split(args)).startswith("v1.2.3-"), path
+    assert seen == (3 if len(files) > 1 else 1)
 
 
 def test_the_ci_check_runs_when_the_record_changes():
