@@ -59,9 +59,9 @@ out turns that feature off; nothing else breaks.
   uses a hosted model:
   `<Claude, or OpenAI Codex, through my own or my institution's account>`.
   An optional self-hosted model can process raw mail locally and pass a
-  summary to the hosted model. I can use the keep list to exclude
-  messages from selected domains and senders from hosted model
-  processing.
+  summary to the hosted model. With the mail gate on and the `chat_reads`
+  setting off, I can use the keep list to exclude the text of messages
+  from selected domains and senders from hosted model processing.
 - **The chat interface.** I talk to the EA in a web chat that the EA's
   own service serves from the same machine over my private network
   (Tailscale), or in Slack if I choose it.

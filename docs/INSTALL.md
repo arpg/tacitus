@@ -193,7 +193,9 @@ setup page also read; `python3 scripts/install/owner_steps.py list --mode
    publishes the web chat on your tailnet, moves the services to
    `/opt/ea-system` and starts them, installs the scheduled jobs and runs
    the root scripts the boundary audit names. Each step says what it does
-   and why before it runs.
+   and why before it runs. After its first run, log out of the computer
+   and log in again, then start setup again: the settings open only to a
+   login made after it.
 7. **Pair your phone and install the app on it.** Once the bot runs,
    `python3 scripts/webchat-pair.py` prints a QR code and a link that pair
    one phone or browser, once, for ten minutes. Scan it with the phone's

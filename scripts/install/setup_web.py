@@ -181,11 +181,16 @@ class SetupServer(http.server.ThreadingHTTPServer):
 
     def context(self) -> dict:
         """The questions' facts for this EA directory, read now. Call with
-        `lock` held: user_init's writers read module globals."""
+        `lock` held: user_init's writers read module globals. Settings this
+        login cannot read are the page's error, with what to do."""
         user_init.use_ea_dir(self.ea_dir)
-        if self.tz is None:
-            self.tz = user_init.detect_system_timezone()
-        return user_init.context(tz=self.tz, ask_mac=self.ask_mac)
+        try:
+            user_init.check_settings_readable()
+            if self.tz is None:
+                self.tz = user_init.detect_system_timezone()
+            return user_init.context(tz=self.tz, ask_mac=self.ask_mac)
+        except SystemExit as e:
+            raise HttpError(409, str(e.code)) from None
 
     def stop_later(self) -> None:
         threading.Thread(target=self.shutdown, daemon=True).start()

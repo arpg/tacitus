@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -452,6 +453,258 @@ def test_one_bot_unit_path_the_system_unit_harden_writes():
     assert "harden-permissions.sh` writes it" in services
     skill = (REPO / ".claude" / "skills" / "setup" / "SKILL.md").read_text()
     assert "installs the bot unit" not in skill and "`deploy/harden-permissions.sh`" in skill
+
+
+SKILL_MD = REPO / ".claude" / "skills" / "setup" / "SKILL.md"
+
+# Runs one script of the checkout as a person whose passwd home is $HOME, so
+# the owner checks see the made-up home and never this account's own.
+AS_HOME = """
+import os, pwd, runpy, sys
+real = pwd.getpwuid
+def getpwuid(uid):
+    e = list(real(uid))
+    if uid == os.geteuid():
+        e[5] = os.environ["HOME"]
+    return pwd.struct_passwd(e)
+pwd.getpwuid = getpwuid
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def _skill_section(start: str, end: str) -> str:
+    return _segment(SKILL_MD.read_text(), start, end)
+
+
+def _spans(text: str, start: str) -> list[str]:
+    """The commands in backticks that begin with `start`, in order."""
+    return [" ".join(c.split()) for c in re.findall(r"`([^`]+)`", text) if c.startswith(start)]
+
+
+def _as_home(home: Path, command: str) -> subprocess.CompletedProcess:
+    argv = shlex.split(command)
+    assert argv[0] == "python3"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("EA_", "REMOTE_LLM", "PYTEST"))}
+    return subprocess.run([sys.executable, "-c", AS_HOME, str(REPO / argv[1]), *argv[2:]],
+                          capture_output=True, text=True, timeout=120, cwd=home,
+                          env={**env, "HOME": str(home)})
+
+
+def test_the_regulated_data_commands_run_where_the_skill_puts_them(tmp_path):
+    """The commands of section 7b, run for real in the two states of a new
+    install. In section 3 the assistant's files are still in the person's
+    own home: each command refuses, says why and names the step to do
+    first, and writes nothing. After the root step of section 8 (the files
+    in the assistant's home, a link in the person's) each one works."""
+    sec7b = _skill_section("## 7b. Advanced", "## 8. Acceptance")
+    commands = [c.replace("<https URL>", "https://llm.example.org/v1").replace("<name>", "made-up")
+                for c in _spans(sec7b, "python3 preprocessor/remote_llm.py ") if not c.endswith(" ping")]
+    assert [c.split()[2:4] for c in commands] == [["init", "--endpoint"], ["set", "mail"],
+                                                  ["set", "chat_reads"]]
+    home = tmp_path / "person"
+    (home / ".ea" / "config").mkdir(parents=True)
+    (home / ".ea-private").mkdir(mode=0o700)
+    root_step = _spans(_skill_section("## 8. Acceptance", "## 9. First week"), "sudo bash ")[0]
+    for command in commands:
+        r = _as_home(home, command)
+        assert r.returncode == 2, (command, r.stdout, r.stderr)
+        assert "Setup is not finished" in r.stderr and f"First type `{root_step}`" in r.stderr
+    assert list((home / ".ea-private").iterdir()) == []
+
+    assistant = tmp_path / "assistant"
+    assistant.mkdir()
+    (home / ".ea").rename(assistant / ".ea")
+    (home / ".ea").symlink_to(assistant / ".ea")
+    for command in commands:
+        r = _as_home(home, command)
+        assert r.returncode == 0, (command, r.stdout, r.stderr)
+    written = json.loads((home / ".ea-private" / "remote-llm.json").read_text())
+    assert (written["mail"], written["chat_reads"]) == ("enforce", "off")
+    assert written["endpoint"] == "https://llm.example.org/v1"
+
+
+def test_the_skill_holds_a_regulated_mailbox_until_after_the_root_step():
+    """Section 3 asks ahead of the first sign-in and leaves the mailbox out;
+    section 8 has the root step, does not sign the mailbox in, and sends the
+    person to section 7b at its end; 7b has the steps before the
+    connection."""
+    skill = SKILL_MD.read_text()
+    sec3 = _segment(skill, "## 3. Your accounts", "## 4. Google Calendar and Drive")
+    ask = sec3.index("**Regulated data, asked before any sign-in**")
+    for later in ("answers-auth.json", "graph_client.py", "outlook-web-auth", "**Gmail holds the mail.**"):
+        assert ask < sec3.index(later), later
+    para = " ".join(sec3[ask:].split("\n\n")[0].split())
+    assert "leave that mailbox out for now" in para and "no sign-in to it" in para
+    assert "After section 8, section 7b does the steps and then connects it" in para
+    assert "run section 7b now" not in para, "its commands refuse before the root step"
+    sec8 = " ".join(_segment(skill, "## 8. Acceptance", "## 9. First week").split())
+    assert sec8.index("sudo bash deploy/apply-host.sh") < sec8.index("do not sign in to it here") \
+        < sec8.index("When section 3 left a mailbox out, do section 7b now")
+    sec7b = " ".join(_segment(skill, "## 7b. Advanced", "## 8. Acceptance").split())
+    assert "only after the root step of section 8" in sec7b
+    assert sec7b.index("set mail enforce") < sec7b.index("set chat_reads off") < sec7b.index("the keep list") \
+        < sec7b.index("no Gmail connector") < sec7b.index("When each step is done, connect it")
+    connected = sec7b[sec7b.index("If that mailbox is already connected, stop"):]
+    after, before = connected.index("- After the root step: do the same steps now"), \
+        connected.index("- Before the root step: take the sign-in away first")
+    away = connected.index('**Take a sign-in away** as docs/remote-llm.md "A mailbox with regulated data"')
+    assert after < before < away and "the plugin stops before its file goes" in connected[away:]
+    assert "the steps, then connect it as above" in connected[before:away]
+    doc = _segment((REPO / "docs" / "remote-llm.md").read_text(), "### A mailbox with regulated data",
+                   "### The privacy trade-off")
+    assert doc.index("take its sign-in away before you run it") < doc.index("`msal_token_cache.json`") \
+        < doc.index("disable outlook-web-auth") < doc.index("`manual_token.txt`"), \
+        "the plugin that writes the file stops first"
+    assert "### A mailbox with regulated data" in (REPO / "docs" / "remote-llm.md").read_text()
+    sec7 = " ".join(_segment(skill, "## 7. Claude Code connectors", "## 7b. Advanced").split())
+    assert "Do not enable the Gmail connector for a mailbox with regulated data" in sec7
+
+
+def test_a_stopped_option_c_plugin_is_connected_again_with_enable(tmp_path):
+    """`disable` stops outlook-web-auth when its mailbox's sign-in is taken
+    away, and an install of a plugin that is there refuses. The place of the
+    skill that connects a mailbox names `enable`, ahead of the sign-in, and
+    so does the doc. The command parses and turns the plugin on."""
+    sec7b = _skill_section("## 7b. Advanced", "## 8. Acceptance")
+    [command] = _spans(sec7b, "python3 scripts/ea-plugin.py enable")
+    flat = " ".join(sec7b.split())
+    assert flat.index("When each step is done, connect it") < flat.index("do not install it again") \
+        < flat.index(command) < flat.index("then they type its `login`") \
+        < flat.index("sudo bash deploy/harden-permissions.sh") \
+        < flat.index("If that mailbox is already connected, stop")
+    doc = " ".join(_segment((REPO / "docs" / "remote-llm.md").read_text(), "### A mailbox with regulated data",
+                            "### The privacy trade-off").split())
+    assert doc.index("ea-plugin.py disable outlook-web-auth") < doc.index(f"`{command}`, then its `login`")
+
+    home = tmp_path / "home"
+    (home / ".ea" / "state").mkdir(parents=True)
+    (home / ".ea-private" / "plugins").mkdir(mode=0o700, parents=True)
+    (home / ".ea-private").chmod(0o700)
+    plugin = home / ".ea-private" / "plugins" / "outlook-web-auth"
+    shutil.copytree(REPO / "tests/fixtures/plugins/example-chat-reader", plugin)
+    manifest = json.loads((plugin / "plugin.json").read_text())
+    (plugin / "plugin.json").write_text(json.dumps({**manifest, "name": "outlook-web-auth"}))
+    tool = "python3 scripts/ea-plugin.py"
+    for step, enabled in ((f"{tool} adopt outlook-web-auth --zone owner --accept-capabilities", True),
+                          (f"{tool} disable outlook-web-auth", False), (command, True)):
+        r = _as_home(home, step)
+        assert r.returncode == 0, (step, r.stdout, r.stderr)
+        [row] = json.loads(_as_home(home, f"{tool} list --json").stdout)
+        assert row["name"] == "outlook-web-auth" and row["enabled"] is enabled, step
+
+
+def test_the_sign_in_files_the_doc_names_are_the_ones_the_clients_write():
+    """The Google file names of docs/remote-llm.md are the ones each client
+    gives an account."""
+    r = subprocess.run([sys.executable, "-c", """
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "preprocessor"))
+import drive_client, gmail_client, google_calendar_client
+for client in (gmail_client, google_calendar_client, drive_client):
+    print(client._token_path("you@example.com").name)
+""", str(REPO)], capture_output=True, text=True, timeout=120, check=True)
+    doc = _segment((REPO / "docs" / "remote-llm.md").read_text(), "### A mailbox with regulated data",
+                   "### The privacy trade-off")
+    names = [c.replace("<account>", "you_at_example_com") for c in _spans(doc, "google_token_")]
+    assert names == r.stdout.split() and "`you_at_example_com`" in doc
+
+
+def test_setup_goes_on_only_in_a_login_that_can_read_the_settings(tmp_path):
+    """The root step gives the settings to a group a login has only when it
+    was made later. Section 8 checks that ahead of the doctor, the briefing,
+    the Codex step and section 7b, and section 0 ahead of each other check.
+    Both checks run here in the three states."""
+    sec8 = " ".join(_skill_section("## 8. Acceptance", "## 9. First week").split())
+    step = sec8.index("**Log in again**")
+    assert sec8.index("sudo bash deploy/apply-host.sh") < step
+    for later in ("Then run `python3 scripts/ea-doctor.py", "morning-briefing --now", "do section 7b now"):
+        assert step < sec8.index(later), later
+    assert "log out of this computer and log in again" in sec8[step:]
+    linux, mac = sec8[:step].split("On macOS the same command")
+    assert linux.index('Then "Log in again" below') < linux.index("boundary-audit.py --dry-run") \
+        < linux.index("the Codex step")
+    assert mac.index('Then "Log in again" below') < mac.index("the doctor's `service:` line")
+    sec0 = _skill_section("## 0. Resume", "## 1. Mode")
+    [resume] = _spans(sec0, "test ! -L ~/.ea")
+    assert sec0.index("test ! -L ~/.ea") < sec0.index("`~/.ea/config/ea-config.json` has")
+    [go_on] = _spans(_skill_section("## 8. Acceptance", "## 9. First week"), "test -r ~/.ea/config")
+
+    home, assistant = tmp_path / "person", tmp_path / "assistant"
+    (home / ".ea" / "config").mkdir(parents=True)
+
+    def run(command: str) -> str:
+        r = subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=30,
+                           env={**os.environ, "HOME": str(home)})
+        assert r.stderr == ""
+        return r.stdout.strip()
+
+    assert run(resume) == "", "before the root step"
+    assistant.mkdir()
+    (home / ".ea").rename(assistant / ".ea")
+    (home / ".ea").symlink_to(assistant / ".ea")
+    assert (run(resume), run(go_on)) == ("", "readable"), "a login made after it"
+    if os.geteuid() == 0:
+        pytest.skip("root reads every file")
+    assistant.chmod(0)
+    try:
+        assert (run(resume), run(go_on)) == ("log in again", ""), "a login made before it"
+    finally:
+        assistant.chmod(0o700)
+
+
+def test_a_resumed_setup_asks_about_a_connected_mailbox_and_prints_no_mail(tmp_path):
+    """Section 0 asks section 3's question for a mailbox that is already
+    connected. Its check runs the real verb over made-up mail and prints
+    `connected` alone; a mailbox that does not answer prints nothing. The
+    sign-in library is a stand-in, so nothing here needs the internet."""
+    sec0 = _skill_section("## 0. Resume", "## 1. Mode")
+    bullet = " ".join(_segment(sec0, "- A mailbox is connected", "\n- `~/.ea/config/scheduling").split())
+    assert "ask its question about regulated data for each connected mailbox now" in bullet
+    assert "already connected" in bullet and "section 7b" in bullet
+    [check] = _spans(sec0, "python3 preprocessor/graph_actions.py")
+    assert "graph_actions.py calendar-view" not in SKILL_MD.read_text(), "it prints the events"
+
+    shim = tmp_path / "bin" / "python3"
+    shim.parent.mkdir()
+    fake = tmp_path / "fake.py"
+    fake.write_text("""
+import os, sys
+sys.path.insert(0, os.path.join(os.environ["REPO"], "preprocessor"))
+import socket
+def offline(*a, **k):
+    print("the test opened a network connection")
+    raise OSError("offline")
+socket.create_connection = socket.getaddrinfo = offline
+import msal
+class SignIn:
+    def __init__(self, *a, **k):
+        pass
+msal.PublicClientApplication = msal.ConfidentialClientApplication = SignIn
+import graph_actions
+def rows(*a, **k):
+    if os.environ["MAILBOX"] == "down":
+        raise RuntimeError("no sign-in")
+    if os.environ["MAILBOX"] == "empty":
+        return [], False
+    return [{"id": "1", "subject": "MADE UP SUBJECT", "bodyPreview": "MADE UP TEXT",
+             "from": {"emailAddress": {"address": "sender@example.org"}}}], False
+graph_actions.graph.list_folder_messages = rows
+graph_actions._user_addresses = lambda: set()
+graph_actions.cmd_list_mail(__import__("argparse").Namespace(folder="inbox", top=1, since=None))
+""")
+    shim.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(fake))} "$@"\n')
+    shim.chmod(0o755)
+
+    def run(mailbox: str) -> str:
+        r = subprocess.run(["bash", "-c", check], capture_output=True, text=True, timeout=120, cwd=REPO,
+                           env={**os.environ, "PATH": f"{shim.parent}:{os.environ['PATH']}",
+                                "REPO": str(REPO), "MAILBOX": mailbox})
+        assert "Traceback" not in r.stderr, r.stderr
+        return r.stdout + r.stderr
+
+    assert [run(m).strip() for m in ("full", "empty", "down")] == ["connected", "connected", ""]
 
 
 # ── the docs the quick start reads ───────────────────────────────────

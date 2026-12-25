@@ -12,6 +12,7 @@ profile screen to the checklist.
 """
 import http.client
 import json
+import os
 import re
 import stat
 import sys
@@ -325,6 +326,27 @@ def test_a_bad_answer_comes_back_under_its_key_and_writes_nothing(start, tmp_pat
                            ("identity", {"full-name": {"a": 1}}), ("tone", {}),
                            ("identity", {"full-name": "x" * 3000})):
         assert c.post(phase, answers)[0] == 400, (phase, answers)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+def test_settings_this_login_cannot_read_are_an_answer_on_the_page(start, tmp_path):
+    """After the root step a login made before it cannot read the settings:
+    each route says to log in again, and nothing is written."""
+    ea = tmp_path / "web"
+    cfg = ea / "config"
+    cfg.mkdir(parents=True)
+    (cfg / "ea-config.json").write_text('{"profile": "assistant", "kept": true}')
+    client, _srv, _t = start(ea)
+    cfg.chmod(0)
+    try:
+        for method, route, body in (("GET", "/api/phases", None), ("GET", "/api/answers", None),
+                                    ("POST", "/api/answers", {"phase": "profile", "answers": PROFILE_ANSWERS})):
+            status, data, _h = client.call(method, route, body)
+            assert status == 409 and "log in again" in str(data), (route, status, data)
+    finally:
+        cfg.chmod(0o700)
+    assert json.loads((cfg / "ea-config.json").read_text())["kept"] is True
+    assert client.call("GET", "/api/phases")[0] == 200
 
 
 def test_secrets_go_owner_private_and_are_never_sent_back(start, tmp_path):

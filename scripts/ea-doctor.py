@@ -2830,8 +2830,10 @@ def check_chat_reads():
     except Exception as e:
         warn(name, f"unreadable: {e}")
         return
+    named = "in full" if full else "as its summary when it is kept on your machine"
     claude = (" A file for the Claude app may hold any of your mail, kept mail too." if handoff else
-              " A file for the Claude app holds kept mail only as its keep level allows, and says what it left out.")
+              " A file for the Claude app holds kept mail only as its keep level allows, and says what it left "
+              f"out; an item you name and ask to include when you type the ask goes in {named}.")
     if not gate:
         ok(name, "the mail gate is off: every lane reads mail as it is")
     elif full:

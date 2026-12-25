@@ -243,6 +243,14 @@ def _is_resident_account() -> bool:
         return False
 
 
+def before_root_step() -> bool:
+    """True when the EA tree is still in this account's own home and this is
+    not the resident's account: the root step of setup
+    (deploy/apply-host.sh), which moves the tree to the resident's home, has
+    not run here, so no process of this account counts as the owner's."""
+    return hosts_ea_tree() and not _is_resident_account()
+
+
 def resident_roots(*trees) -> tuple[Path, ...]:
     """The trees an owner-private file must lie outside: the EA tree in
     use, the one the install names, each tree passed, and the home of a
@@ -595,9 +603,10 @@ def append_owner_file(path, data, *, mode: int = 0o600, create_only: bool = Fals
     directory and on the file, both on the open descriptors. The file is
     made (mode `mode`) when it is missing. With `create_only` nothing is
     written to a file that is already there, and the answer is False: the
-    first line of a record, written once whoever asks first. One write of
-    a line under the pipe buffer size lands whole beside another
-    process's."""
+    first line of a record, written once whoever asks first. Such a file
+    is written whole and synced, or removed again when the write fails, so
+    a full disk leaves no empty file behind. One write of a line under the
+    pipe buffer size lands whole beside another process's."""
     p = Path(path)
     raw = data.encode("utf-8") if isinstance(data, str) else bytes(data)
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | _O_CLOEXEC
@@ -617,7 +626,21 @@ def append_owner_file(path, data, *, mode: int = 0o600, create_only: bool = Fals
                 raise
         try:
             _check_stat(os.fstat(fd), p, "file", False)
-            os.write(fd, raw)
+            if not create_only:
+                os.write(fd, raw)
+                return True
+            try:
+                view = memoryview(raw)
+                while view:
+                    view = view[os.write(fd, view):]
+                os.fsync(fd)
+            except BaseException:
+                # O_EXCL made this file here, so no one else's is removed.
+                try:
+                    os.unlink(p.name, dir_fd=dfd)
+                except OSError:
+                    pass
+                raise
         finally:
             os.close(fd)
     return True
