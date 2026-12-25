@@ -75,6 +75,7 @@ def test_every_plain_word_passes_the_gym_coach():
         for row in table.values():
             words += [w for w in row if isinstance(w, str)]
     words += list(L.GENERIC_CHECK[1:4]) + list(L.GENERIC_NOTICE[1:4]) + list(L._UNSAFE_TREE[1:4])
+    words += [line for _says, line in L._SIGN_IN_COVERED.values()]
     words += list(L.GENERIC_EVENT[1:]) + list(L._event_words("run:intake-check")[1:])
     for row in L.UPDATE_WORDS.values():
         words += list(row)
@@ -455,6 +456,24 @@ def test_the_sentinel_keeps_one_breaker_outage_one_alert(tmp_path, monkeypatch):
     assert len(posted) == 2
     # any other check still alerts on a different failure of itself
     assert S._fingerprint_detail("ea_bot_login", "a") != S._fingerprint_detail("ea_bot_login", "b")
+
+
+@pytest.mark.parametrize("check, whose, words", [
+    ("ea_bot_login", "Claude", "CLAUDE_SPARE"),
+    ("ea_bot_codex_login", "Codex", "CODEX_COVERED"),
+    ("owner_codex_login", "Codex", "CODEX_COVERED"),
+])
+def test_a_lost_sign_in_is_red_and_yellow_while_the_other_model_does_the_work(ctx, check, whose, words):
+    import sentinel as S
+    sentinel(ctx, [{"check": check, "ok": False, "detail": "it is signed out; fix: made-up"}])
+    [c] = L.src_sentinel(ctx)
+    assert (c.level, c.push, c.title) == ("problem", True, f"{whose} sign-in needs you")
+    other = {"Claude": "Codex", "Codex": "Claude"}[whose]
+    assert other not in c.line + c.todo, "a person with one model hears of no other"
+    sentinel(ctx, [{"check": check, "ok": False,
+                    "detail": f"it is signed out; {getattr(S, words)}; fix: made-up"}])
+    [c] = L.src_sentinel(ctx)
+    assert (c.level, c.push) == ("warn", False) and other in c.line and "sign in" in c.todo.lower()
 
 
 def test_worst_of_and_the_overall_line():

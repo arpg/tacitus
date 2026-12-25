@@ -1361,6 +1361,7 @@ PIN_BACKOFF_H = (1, 2, 4, 8, 16, 24)
 # `native_app.py ensure` stops by itself long before this: a download and
 # the wait for the new app each have their own limit.
 NATIVE_APP_TIMEOUT_S = 1800
+CODEX_TIMEOUT_S = 900
 
 
 def install_key(commit: str, gap: dict) -> str:
@@ -1865,10 +1866,88 @@ def _keep_native_app(paths: "Paths") -> None:
         say(f"the Tacitus app: the check did not run ({type(e).__name__}: {str(e)[:200]})")
 
 
+_CODEX_SAID = re.compile(r"refresh: (none|current|held|updated|refused|back)((?: [A-Za-z0-9.+-]{1,40}){0,2})(?: (.*))?")
+
+
+def _codex_step(paths: "Paths", *args: str) -> tuple[str, list[str], str]:
+    """One run of the installed release's deploy/enable-codex.sh in one of
+    the two forms made for this: (what it did, its versions, why). What it
+    did is '' when it could not do its work."""
+    import hosted_text
+    owner = hosted_text.owner_binary()
+    if not owner and args[0] == "--refresh":
+        return "", [], "your own account has no Codex to copy"
+    r = subprocess.run(["/bin/bash", str(paths.live / "deploy" / "enable-codex.sh"), *args],
+                       env={**os.environ, "EA_CODEX_BIN": owner, "EA_PRIVATE_DIR": str(paths.private)},
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                       timeout=CODEX_TIMEOUT_S)
+    said = _CODEX_SAID.fullmatch((r.stdout.strip().splitlines() or [""])[-1])
+    if r.returncode or not said:
+        return "", [], _plain((r.stderr.strip().splitlines() or ["it gave no answer"])[-1], 200)
+    did, words, rest = said.group(1), said.group(2).split(), said.group(3) or ""
+    if did == "refused":
+        words, rest = words[:1], " ".join(words[1:] + [rest]).strip()
+    if len(words) != {"none": 0, "updated": 2}.get(did, 1):
+        return "", [], "it gave no clear answer"
+    return did, words, _plain(rest, 200)
+
+
+def _keep_codex(paths: "Paths", st: dict) -> None:
+    """Where Codex is set up: keep ea-bot's copy as new as the owner's own
+    Codex (docs/updates.md "Codex"). A copy that a run could not start since
+    it was put in goes back to the one before it, and the version that failed
+    is not tried again until the next release. Only while nothing runs; it
+    never fails a run. `st["codex"]` says how it stands: `version`, `at` when
+    this run's kind put it in, and `why` it is not the newest."""
+    if not (paths.live / "deploy" / "enable-codex.sh").is_file():
+        return
+    try:
+        import codex_login
+        import model_routing
+        if not model_routing.is_watched("codex"):      # one that is signed out is kept current too
+            st.pop("codex", None)
+            return
+        if busy_reasons(paths):
+            return
+        was = st.get("codex") if isinstance(st.get("codex"), dict) else {}
+        failed = codex_login.not_started_at()
+        if was.get("at") and failed and failed > float(was["at"]):
+            did, words, why = _codex_step(paths, "--go-back")
+            now = {"version": words[0] if words else "", "refused": was.get("version", ""),
+                   "refused_by": st.get("installed", ""), "why": f"Codex {was.get('version')} did not start a run"}
+            if did == "back":
+                say(f"Codex: {now['why']}; ea-bot is back on {now['version']}")
+                st["codex"] = now
+                return
+        held = was.get("refused") if was.get("refused_by") == st.get("installed") else ""
+        did, words, why = _codex_step(paths, "--refresh", held or "")
+        if did in ("none", "current"):
+            st["codex"] = {k: was[k] for k in ("version", "at") if k in was and words == [was.get("version")]} \
+                or {"version": (words or [""])[0]}
+        elif did == "updated":
+            say(f"Codex: ea-bot's copy is now {words[1]} (it was {words[0]})")
+            st["codex"] = {"version": words[1], "at": time.time()}
+        elif did == "back":
+            say(f"Codex: ea-bot's copy did not start; it is back on {words[0]}")
+            st["codex"] = {"version": words[0], "refused": was.get("version", ""),
+                           "refused_by": st.get("installed", ""),
+                           "why": f"Codex {was.get('version') or 'in use'} did not start"}
+        elif did == "refused":
+            say(f"Codex: ea-bot keeps its copy; {words[0]} was not put in: {why}")
+            st["codex"] = {**was, "refused": words[0], "refused_by": st.get("installed", ""),
+                           "why": f"Codex {words[0]} was not put in: {why}"}
+        elif not did:
+            say(f"Codex: ea-bot's copy could not be checked: {why}")
+            st["codex"] = {**was, "why": f"it could not be updated: {why}"}
+    except Exception as e:
+        say(f"Codex: the check did not run ({type(e).__name__}: {str(e)[:200]})")
+
+
 def _between_releases(paths: "Paths", st: dict) -> None:
     """What a run that installs no release still does."""
     _try_resident(paths, st)
     _keep_native_app(paths)
+    _keep_codex(paths, st)
 
 
 def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_run: bool = False,
@@ -2097,6 +2176,8 @@ def apply(paths: Paths, host=None, *, channel: str, tag: str | None = None, dry_
             prune_pinned(paths.dir)
             save_status(paths, st)
             _keep_native_app(paths)
+            _keep_codex(paths, st)
+            save_status(paths, st)
             return 0
         say(f"{new_tag} failed the health gate ({detail}); switching back")
         if old_current:
@@ -2440,6 +2521,9 @@ def _print_status(st: dict, as_json: bool) -> None:
         print(f"assistant's packages: not installed ({rp['why']})"
               + (f"; the next try is after {rp['retry_after']}" if rp.get("retry_after") and rp.get("final") is False
                  else "; not tried again for this release" if rp.get("final") else ""))
+    cx = st.get("codex") or {}
+    if cx.get("version") or cx.get("why"):
+        print(f"Codex:      {cx.get('version') or '?'}" + (f" ({cx['why']})" if cx.get("why") else ""))
     held = st.get("held_back") or {}
     if held:
         print(f"held back:  {held.get('version')} ({held.get('reason')})")

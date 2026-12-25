@@ -99,7 +99,7 @@ def _install(kind: str, tmp_path: Path, log: Path, status: str, ok: bool) -> tup
     return on_path, src
 
 
-SIGNED_IN = 'echo "Logged in"'
+SIGNED_IN = 'echo "Logged in using a made-up account" >&2'     # Codex says this on standard error
 
 
 def _mac(tmp_path, kind="npm", ok=True, python="3.12", signed_in=False, model='model = "m-test"\n'):
@@ -115,7 +115,7 @@ def _mac(tmp_path, kind="npm", ok=True, python="3.12", signed_in=False, model='m
     _exe(fake / "uname", "#!/bin/sh\necho Darwin\n")
     _exe(fake / "dscl", f'#!/bin/sh\necho "NFSHomeDirectory: {bot}"\n')
     _exe(fake / "sudo", '#!/bin/sh\n[ "$1 $2" = "-u ea-bot" ] || { echo "sudo $*" >&2; exit 9; }\n'
-                        'shift 2\nexec "$@"\n')
+                        'shift 2\n[ "$1" != -n ] || shift\nexec "$@"\n')
     if python:
         _exe(brew / "opt" / f"python@{python}" / "libexec" / "bin" / "python3",
              PYTHON.format(log=log))
@@ -343,16 +343,20 @@ def test_a_refused_or_stopped_update_leaves_the_old_codex_and_its_settings(tmp_p
 
 def test_each_check_runs_with_the_settings_its_codex_would_have(tmp_path):
     _bot, log, env, _before = _updated(tmp_path, False, False)
-    _run(env)
+    _run({**env, "EA_CODEX_MODEL": "m-asked"})
     assert [ln for ln in log.read_text().splitlines() if ln.startswith("check ")] == [
-        'check config=model = "m-newer"', 'check config=model = "m-test"']
+        'check config=model = "m-asked"', 'check config=model = "m-test"']
 
 
-def test_an_update_that_holds_takes_the_new_settings(tmp_path):
+def test_an_update_that_holds_keeps_the_model_and_the_effort_unless_told(tmp_path):
     bot, _log, env, _before = _updated(tmp_path, True, True)
-    assert _run(env).returncode == 0
     conf = bot / ".codex" / "config.toml"
-    assert 'model = "m-newer"' in conf.read_text() and conf.stat().st_mode & 0o077 == 0
+    conf.write_text(conf.read_text().replace('"medium"', '"high"'))
+    assert _run(env).returncode == 0
+    assert 'model = "m-test"\nmodel_reasoning_effort = "high"' in conf.read_text()
+    assert _run({**env, "EA_CODEX_MODEL": "m-asked"}).returncode == 0
+    assert 'model = "m-asked"\nmodel_reasoning_effort = "high"' in conf.read_text()
+    assert conf.stat().st_mode & 0o077 == 0
 
 
 def test_a_step_that_fails_before_the_check_leaves_nothing_of_the_new_copy(tmp_path):

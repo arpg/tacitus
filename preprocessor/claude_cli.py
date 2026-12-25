@@ -542,6 +542,28 @@ def memory_on_path(cwd) -> list[Path]:
     return found
 
 
+def _auth_status(exe: str) -> subprocess.CompletedProcess | None:
+    """One look at the account that runs this; None when it did not end.
+    The tests stand in here."""
+    return subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=30, cwd="/",
+                          stdin=subprocess.DEVNULL)
+
+
+def owner_signed_in() -> bool | None:
+    """Whether the Claude in the owner's own account, the one that sorts the
+    mail (mail_tagger._claude_cmd), is there and signed in, by its own word.
+    None when it did not say."""
+    try:
+        r = _auth_status(os.environ.get("EA_CLAUDE_BIN") or "claude")
+        said = json.loads(r.stdout.strip() or "{}") if r is not None else {}
+    except FileNotFoundError:
+        return False
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    state = said.get("loggedIn") if isinstance(said, dict) else None
+    return state if isinstance(state, bool) else None
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)

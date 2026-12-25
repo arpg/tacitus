@@ -232,12 +232,131 @@ def _login_state(stdout: str) -> bool | None:
     return v if isinstance(v, bool) else None
 
 
-def check_ea_bot_claude(home: Path):
+ENABLE_CODEX = f"bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))}"
+NO_MODEL = "ea-bot: a model to answer with"
+
+
+def _models_watched() -> list[str] | None:
+    """The hosted models whose sign-in counts here (model_routing.watched:
+    the ones set up, and one that lost its sign-in while it is still in
+    use); [] when this computer shows none, and None when the owner's
+    record of them is not usable (the `model routing` row has the reason)."""
+    import model_routing as mr
+    try:
+        up = mr.watched()
+        # With no record and no program found, it names every model: it says
+        # that nothing is known.
+        if up == list(mr.REGISTRY) and not mr.set_up_marks() and not any(mr.hosted_ready().values()):
+            return []
+        return up
+    except mr.SetUpUnread:
+        return None
+
+
+def _without(model: str, name: str) -> str:
+    """The end of a lost sign-in's fix, for a person who has another model."""
+    return f". You do not use {name}? Then run: " + shlex.join(
+        [sys.executable, str(REPO / "preprocessor/model_routing.py"), "set-up", "--remove", model])
+
+
+def check_model_logins(home: Path, ea_dir: Path):
+    """The program and the sign-in of each hosted model that is set up here,
+    and of no other. With none set up nothing can answer, which is one FAIL
+    with the ways to add one."""
+    up = _models_watched()
+    if up is None:
+        return
+    if not up:
+        fail(NO_MODEL, "no model is set up on this computer, so nothing can answer you",
+             f"add the one you have an account for. Claude: sudo -u ea-bot env HOME={home} bash -c "
+             "'curl -fsSL https://claude.ai/install.sh | bash', then its login "
+             f"(docs/SETUP.md 'The service account'). Codex: {ENABLE_CODEX}")
+        return
+    if "claude" in up:
+        check_ea_bot_claude(home, others=[m for m in up if m != "claude"])
+        check_claude_token_copies(home, ea_dir)
+    if "codex" in up:
+        check_ea_bot_codex(others=[m for m in up if m != "codex"])
+        check_owner_codex()
+
+
+def check_ea_bot_codex(others: list[str] | tuple = ()):
+    """ea-bot's own Codex: its program starts, and its sign-in works
+    (preprocessor/codex_login.py: the program's own word, and whether the
+    last run was turned away). Asked as ea-bot, whose sign-in it is. With
+    `others` set up here, the fix also says how to go without Codex."""
+    import codex_login as cl
+    name = "ea-bot: Codex program"
+    version = cl.program_version(cl.ASSISTANT)
+    if not version:
+        if _as_ea_bot("true") is None:
+            warn(name, "cannot test as ea-bot: sudo asks for a password")
+        else:
+            fail(name, "ea-bot's Codex does not start", ENABLE_CODEX)
+        return
+    import update_status
+    st = update_status.load_status(_private_dir())
+    kept = st.get("codex") if isinstance(st.get("codex"), dict) else {}
+    own = cl.program_version(cl.OWNER)
+    if kept.get("why"):
+        warn(name, f"{version}; {kept['why']}", ENABLE_CODEX)
+    elif cl.newer(own, version) and (st.get("mode") != "layout" or st.get("channel") == "off"):
+        warn(name, f"{version}, and your own account has {own}. Updates are off here, so nothing brings it",
+             ENABLE_CODEX)
+    else:
+        ok(name, version)
+    name = "ea-bot: Codex login"
+    found = cl.state(cl.ASSISTANT)
+    if found == cl.SIGNED_IN:
+        ok(name, "codex login status: logged in")
+    elif found == cl.UNKNOWN:
+        warn(name, "codex login status gave no answer", f"{cl.sign_in_command(cl.ASSISTANT)}, if Codex does not answer")
+    else:
+        fail(name, cl.words(cl.ASSISTANT, found) + ", so nothing runs on Codex until it is signed in",
+             cl.sign_in_command(cl.ASSISTANT) + (_without("codex", "Codex") if others else ""))
+
+
+def _claude_sorts() -> bool:
+    """Claude sorts the mail while the owner's Codex cannot: it is set up
+    here, and your own account is not known to be signed out of it."""
+    import claude_cli
+    import model_routing
+    return bool(model_routing.hosted_ready().get("claude")) and claude_cli.owner_signed_in() is not False
+
+
+def check_owner_codex():
+    """The owner's own Codex, where it has work: it sorts the mail while
+    the routing table gives that to Codex (codex_login.owner_used). It has a
+    sign-in of its own. Where Claude can, it sorts the mail meanwhile."""
+    import codex_login as cl
+    if not cl.owner_used():
+        return
+    name = "your Codex login"
+    found = cl.state(cl.OWNER)
+    if found == cl.SIGNED_IN:
+        ok(name, "codex login status: logged in (it sorts your mail)")
+        return
+    instead = _claude_sorts()
+    tell = warn if instead else fail
+    then = "Claude sorts your mail meanwhile" if instead else "no mail is sorted until it is signed in"
+    if not cl.command(cl.OWNER)[0]:
+        if sys.platform != "darwin":    # `codex: sorting mail` says it on a Mac
+            tell(name, f"your own account has no Codex; {then}",
+                 "install Codex for your own account, then: " + cl.sign_in_command(cl.OWNER))
+    elif found == cl.UNKNOWN:
+        warn(name, "your own Codex did not say whether it is signed in",
+             f"{cl.sign_in_command(cl.OWNER)}, if your mail is not sorted")
+    else:
+        tell(name, f"{cl.words(cl.OWNER, found)}; {then}", cl.sign_in_command(cl.OWNER))
+
+
+def check_ea_bot_claude(home: Path, others: list[str] | tuple = ()):
     """ea-bot's own Claude Code (~/.local/bin/claude, docs/SETUP.md 'The service account'), tested as
     ea-bot because the owner cannot always see into ea-bot's home, and
     ea-bot's login: ~/.claude/.credentials.json, or on macOS, where ea-bot
     has no keychain, a CLAUDE_CODE_OAUTH_TOKEN in ~/.claude/settings.json
-    (docs/macos-claude-binary.md)."""
+    (docs/macos-claude-binary.md). `others` are the other models set up
+    here: with one, the fix also says how to go without Claude."""
     own = home / ".local/bin/claude"
     r = _as_ea_bot("test", "-x", str(own))
     if r is None:
@@ -257,6 +376,7 @@ def check_ea_bot_claude(home: Path):
         # the Mac login is the year-long token.
         login_fix = (f"bash {REPO}/scripts/install/ea-bot-token.sh in a terminal: a link to approve, "
                      "then the code and the token (docs/macos-claude-binary.md)")
+    without = _without("claude", "Claude") if others else ""
     # The CLI's own answer first: a credentials file can exist with its
     # tokens wiped, which the file test below would still pass.
     if r is not None and r.returncode == 0:
@@ -272,7 +392,7 @@ def check_ea_bot_claude(home: Path):
             else:
                 fail("ea-bot: Claude login",
                      "claude auth status: not logged in (every lane answers 'Not logged in')",
-                     login_fix)
+                     login_fix + without)
             return
     r = _as_ea_bot("test", "-e", str(home / ".claude/.credentials.json"))
     if r is not None and r.returncode == 0:
@@ -286,7 +406,7 @@ def check_ea_bot_claude(home: Path):
     else:
         fail("ea-bot: Claude login", "neither .claude/.credentials.json nor a token in .claude/settings.json",
              "Linux: bash scripts/ea-bot-shell.sh and run /login once; macOS: claude setup-token "
-             "as ea-bot (docs/macos-claude-binary.md)")
+             "as ea-bot (docs/macos-claude-binary.md)" + without)
 
 
 TOKEN_KEY = "CLAUDE_CODE_OAUTH_TOKEN"
@@ -413,27 +533,57 @@ def check_claude_probe():
 CODEX_CLI = "preprocessor/codex_cli.py"
 
 
-def check_codex_probe():
-    """`python3 preprocessor/codex_cli.py probe` (exit 0: codex answers a
-    trivial prompt). Opt-in (--probe-codex) because it spends a call.
-    Codex is optional, so a missing script or a failed probe is a WARN.
-    EA_CODEX_CLI names another script to probe (the tests use it)."""
-    name = "codex probe"
-    path = Path(os.environ.get("EA_CODEX_CLI") or str(REPO / CODEX_CLI))
-    if not path.exists():
-        warn(name, f"{path} is not in this tree; nothing to probe")
-        return
+def _codex_probe(name: str, cmd: list[str], sign_in: str, tell) -> None:
+    """One probe's row: PASS on an answer, else `tell` with the reason. A
+    sign-in that is gone names the command that puts it back."""
     try:
-        p = subprocess.run([sys.executable, str(path), "probe"], capture_output=True, text=True,
-                           timeout=180, stdin=subprocess.DEVNULL, cwd=str(REPO))
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=200, stdin=subprocess.DEVNULL, cwd="/")
     except (OSError, subprocess.TimeoutExpired) as e:
-        warn(name, f"the probe did not finish: {e}")
+        tell(name, f"the probe did not finish: {e}")
         return
     out = " ".join(((p.stdout or "") + " " + (p.stderr or "")).split())[:160]
     if p.returncode == 0:
         ok(name, out or "codex answers")
+        return
+    import hosted_failure as hf
+    kind = hf.kind(out)
+    if kind in (hf.LIMIT, hf.BUSY, hf.TIMEOUT):
+        warn(name, f"rc={p.returncode}: {out}", "nothing to do: it passes by itself. Then probe again")
     else:
-        warn(name, f"rc={p.returncode}: {out}", "codex is optional; the script's own output says what is missing")
+        tell(name, f"rc={p.returncode}: {out}",
+             sign_in if kind == hf.SIGN_IN else "the script's own output says what is missing")
+
+
+def check_codex_probe():
+    """One short call on each Codex that has work here (--probe-codex, since
+    each spends a call): ea-bot's, by `codex_cli.py probe` as ea-bot, and
+    the owner's own where it sorts the mail, by `hosted_text.py probe
+    --as-owner`. A failed probe of a Codex that is set up is a FAIL; where
+    Codex is not set up there is nothing to prove, which is a WARN.
+    EA_CODEX_CLI names a script to probe in ea-bot's place (the tests)."""
+    name = "codex probe"
+    stand_in = os.environ.get("EA_CODEX_CLI")
+    path = Path(stand_in or str(REPO / CODEX_CLI))
+    if not path.exists():
+        warn(name, f"{path} is not in this tree; nothing to probe")
+        return
+    if stand_in:
+        _codex_probe(name, [sys.executable, stand_in, "probe"], "codex login --device-auth", warn)
+        return
+    if "codex" not in (_models_watched() or []):
+        warn(name, "Codex is not set up here; nothing to probe", f"to add it: {ENABLE_CODEX}")
+        return
+    import codex_harness
+    import codex_login as cl
+    if _as_ea_bot("true") is None:
+        warn(name, "cannot run as ea-bot: sudo asks for a password", "sudo -v, then run the doctor again")
+    else:
+        _codex_probe(name, codex_harness._bot_env() + ["python3", str(codex_harness.BOT_TREE / CODEX_CLI), "probe"],
+                     cl.sign_in_command(cl.ASSISTANT), fail)
+    if cl.owner_used() and cl.command(cl.OWNER)[0]:
+        _codex_probe("codex probe (your own account)",
+                     [sys.executable, str(REPO / "preprocessor/hosted_text.py"), "probe", "--as-owner"],
+                     cl.sign_in_command(cl.OWNER), warn if _claude_sorts() else fail)
 
 
 def check_codex_confined():
@@ -586,8 +736,7 @@ def check_users_and_dirs(ea_dir: Path):
         else:
             fail("ea-bot: ea-system", "missing (the deployed copy every lane runs)",
                  "run scripts/install/setup-ea-user.sh, then scripts/deploy.sh (or commit once: the post-commit hook deploys)")
-        check_ea_bot_claude(home)
-        check_claude_token_copies(home, ea_dir)
+        check_model_logins(home, ea_dir)
     except KeyError:
         fail("ea-bot user", "no such user",
              "sudo bash scripts/install/setup-ea-user.sh (creates the user, group ea, sudoers, dirs)")
@@ -3643,8 +3792,8 @@ def main() -> int:
                     help="spend one Haiku call as ea-bot to prove claude -p still runs on the "
                          "subscription login")
     ap.add_argument("--probe-codex", action="store_true",
-                    help=f"run `python3 {CODEX_CLI} probe` when that script exists (ok/warn; "
-                         "never a FAIL)")
+                    help="spend one short call on ea-bot's Codex, and one on your own where it "
+                         "sorts your mail, to prove that each is signed in and answers")
     ap.add_argument("--expect-missing", default="", metavar="NAME,NAME,...",
                     help="check names (or prefixes of them) that may FAIL: exit 0 when every "
                          "FAIL matches one, as an install test with no accounts expects "

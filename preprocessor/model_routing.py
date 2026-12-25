@@ -580,17 +580,17 @@ def _sandbox_shown_closed(harness: str) -> bool | None:
         return None
 
 
-def _on_machine(home: Path | None) -> dict[str, bool]:
-    """{model: found}: its harness's program is where the resident's turns
-    find it and, where this process can see the harness's login file, the
-    file is there. A look this process may not take counts as found, so a
-    model that works is never missed; with no resident on this host every
-    model counts as found."""
+def _program_and_login(home: Path | None) -> dict[str, tuple[bool, bool]]:
+    """{model: (program, login)}: its harness's program is where the
+    resident's turns find it, and the harness's login file is there (True
+    for a harness that keeps none). A look this process may not take counts
+    as found, so a model that works is never missed; with no resident on
+    this host every model counts as found."""
     out = {}
     for key, m in REGISTRY.items():
         prog, login = HARNESS_FILES.get(m["harness"], ("", ""))
         if home is None or not prog:
-            out[key] = True
+            out[key] = (True, True)
             continue
         own = sys.platform == "darwin" and m["harness"] in MAC_OWN_COPY
         dirs = (".local/bin",) if own else RESIDENT_PATH
@@ -600,8 +600,13 @@ def _on_machine(home: Path | None) -> dict[str, bool]:
             look.append(Path(named))
         found = [_there(p) for p in look]
         has = True if True in found else (None if None in found else False)
-        out[key] = has is not False and (not login or _there(home / login) is not False)
+        out[key] = (has is not False, not login or _there(home / login) is not False)
     return out
+
+
+def _on_machine(home: Path | None) -> dict[str, bool]:
+    """{model: found}: the program and its login file are both there."""
+    return {key: prog and login for key, (prog, login) in _program_and_login(home).items()}
 
 
 def _checked_marks(raw) -> dict[str, bool]:
@@ -651,12 +656,59 @@ def set_up_marks() -> dict[str, bool]:
 def set_up(home: Path | None = None) -> list[str]:
     """The hosted models set up on this computer, the base first: the
     record's word for a model it names, what the computer shows for the
-    rest. A computer that shows none at all, with no record, says nothing
-    either way: then every model counts, and the turn itself reports."""
+    rest. Where that is none, a model that only lost its sign-in is still
+    the one in use here (`_signed_out`), so its own turn says what to do. A
+    computer that shows not even that, with no record, says nothing either
+    way: then every model counts, and the turn itself reports."""
     marks = set_up_marks()
-    found = _on_machine(home if home is not None else _resident_home())
+    home = home if home is not None else _resident_home()
+    found = _on_machine(home)
     out = [k for k in REGISTRY if marks.get(k, found[k])]
+    if out:
+        return out
+    lost = _signed_out(home, marks)
+    if lost:
+        asked = _asked_for()
+        out = [k for k in lost if k in asked or _own_copy(home, k)]
     return out if out or marks else list(REGISTRY)
+
+
+def _signed_out(home: Path | None, marks: dict[str, bool]) -> list[str]:
+    """The models whose program is there and whose login file is not,
+    except one that the record says is not used."""
+    return [k for k, (prog, login) in _program_and_login(home).items()
+            if prog and not login and marks.get(k) is not False]
+
+
+def _own_copy(home: Path | None, model: str) -> bool:
+    """The resident has its own copy of the model's program, which only a
+    setup step puts there. A program for the whole computer may be there
+    for another person alone."""
+    prog = HARNESS_FILES.get(REGISTRY[model]["harness"], ("", ""))[0]
+    return bool(home and prog) and _there(home / ".local" / "bin" / prog) is True
+
+
+def _asked_for() -> set[str]:
+    """The models the owner's table names: the switch, an override, or a
+    chat lane's own model (model_tiers)."""
+    lanes = (_ea_config.get_tiers() or {}).get("lanes") or {}
+    return {hosted_default(), *overrides().values(), *(family(v) for v in lanes.values())} - {""}
+
+
+def watched(home: Path | None = None) -> list[str]:
+    """The models whose sign-in a health check asks for: the ones set up
+    here, and one that lost its sign-in while the owner's table still names
+    it. That one runs nothing until it is signed in again, so `set_up`
+    leaves it out where another model is set up, and only a check tells
+    the owner."""
+    up = set_up(home)
+    lost = _signed_out(home if home is not None else _resident_home(), set_up_marks())
+    asked = _asked_for() if lost else set()
+    return [k for k in REGISTRY if k in up or (k in lost and k in asked)]
+
+
+def is_watched(model: str) -> bool:
+    return family(model) in watched()
 
 
 def is_set_up(model: str) -> bool:

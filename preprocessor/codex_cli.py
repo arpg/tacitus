@@ -21,6 +21,7 @@ effort and the provider still come from that config.toml.
 
     codex_cli.py probe            exit 0 when codex answers a trivial prompt
     codex_cli.py version          the installed version, or exit 1
+    codex_cli.py accepts          exit 0 when codex knows the options of a turn; no model call
 
 `run()` returns the same shape provider._invoke_claude returns, so an
 eval or a release case reads either harness's result the same way.
@@ -449,7 +450,10 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
     are the ones the account's config.toml names (config_servers); when
     they are not known, the run leaves that file out. A Codex without one
     of the features the run turns off stops before the turn and names it:
-    the run then starts again without that name, and says so on stderr."""
+    the run then starts again without that name, and says so on stderr.
+
+    What the result says about the account's sign-in is kept for the doctor
+    and the sentinel (codex_login.note)."""
     prefix = list(prefix or ())
     b = codex_bin or binary()
     if not b and not prefix:
@@ -527,12 +531,15 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
             harness_error = f"codex exit {r.returncode}: {(r.stderr or '').strip()[-300:]}"
         else:
             harness_error = "codex produced no final message"
-    return {"output": "" if harness_error else output, "tool_calls": parsed["tool_calls"],
-            "exit_code": r.returncode, "duration_s": duration, "harness_error": harness_error,
-            "warnings": parsed["errors"] if output else [],
-            "num_turns": parsed["turns"], "usage": parsed["usage"], "files": parsed["files"],
-            "stderr": (r.stderr or "")[-500:], "thread_id": parsed["thread_id"],
-            "stream": r.stdout or ""}
+    result = {"output": "" if harness_error else output, "tool_calls": parsed["tool_calls"],
+              "exit_code": r.returncode, "duration_s": duration, "harness_error": harness_error,
+              "warnings": parsed["errors"] if output else [],
+              "num_turns": parsed["turns"], "usage": parsed["usage"], "files": parsed["files"],
+              "stderr": (r.stderr or "")[-500:], "thread_id": parsed["thread_id"],
+              "stream": r.stdout or ""}
+    import codex_login
+    codex_login.note(codex_login.ASSISTANT if prefix else codex_login.OWNER, result)
+    return result
 
 
 def _others_can_write_above(d: Path) -> str:
@@ -596,8 +603,32 @@ def probe(timeout: int = PROBE_TIMEOUT_S) -> tuple[bool, str]:
     return True, version() or "codex"
 
 
+def accepts(codex_bin: str = "") -> tuple[bool, str]:
+    """(ok, detail): this Codex knows every option of a turn's command line,
+    a new one's and a resumed one's. `--help` stands where the prompt goes,
+    so Codex reads the line, answers and ends: no model and no sign-in."""
+    b = codex_bin or binary()
+    if not b:
+        return False, f"codex not found ({CODEX_BIN})"
+    for resume in ("", "check"):
+        line = build(cwd=Path.cwd(), sandbox="workspace-write", tmp_dir=Path.cwd(), codex_bin=b, resume=resume,
+                     last_message_file="last-message")
+        try:
+            r = subprocess.run(line[:-1] + ["--help"], capture_output=True, text=True, errors="replace",
+                               timeout=30, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, str(e)[:200]
+        if r.returncode:
+            return False, (r.stderr.strip().splitlines() or [f"exit {r.returncode}"])[0][:200]
+    return True, "it knows the options of a turn"
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["accepts"]:
+        ok, detail = accepts()
+        print(json.dumps({"ok": ok, "detail": detail}))
+        return 0 if ok else 1
     if argv[:1] == ["probe"]:
         ok, detail = probe()
         print(json.dumps({"ok": ok, "detail": detail}))

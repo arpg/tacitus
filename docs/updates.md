@@ -376,6 +376,37 @@ update and never holds a release back: its error is in
 `native_app.py status` and in the doctor. On a Mac without the app, and on
 Linux, it does nothing.
 
+### Codex
+
+Claude Code updates itself. Codex does not: `ea-bot` runs a copy of your
+own Codex, in a folder of its own (`~ea-bot/.local/codex-vendor`), which
+`deploy/enable-codex.sh` made. Where Codex is set up, each run of the
+timer keeps that copy as new as the Codex in your own account
+(`enable-codex.sh --refresh`, from the installed release). It needs no
+root and asks nothing. When your Codex is newer, and only while no chat
+and no scheduled work runs:
+
+1. It copies your Codex beside the one in use.
+2. It proves the copy as `ea-bot`: the program starts, reads the sign-in,
+   knows the options of a turn, and keeps a command in its sandbox. No
+   model is called.
+3. It puts the copy in place in one step and keeps the old one in
+   `codex-vendor.old`.
+4. When the copy then fails to start a run, the next run of the timer
+   puts the old one back.
+
+`ea-bot`'s settings (the model, the effort) and sign-in are not touched. A
+copy that fails its proof is not put in, and a version that was refused or
+put back is not tried again until the next Tacitus release. The step never
+fails an update. `update.py status` names the copy (`Codex:`) and why it
+is not the newest. The doctor's row `ea-bot: Codex program` is then a
+warning with the one command to run by hand: `bash
+deploy/enable-codex.sh`. It is a warning too when updates are off and your
+own Codex is newer.
+
+The copy is as new as your own Codex, so update that one as you installed
+it (`npm install -g @openai/codex@latest`, `brew upgrade --cask codex`).
+
 ### New packages
 
 Before it stages a release, the updater reads the release's

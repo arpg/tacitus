@@ -297,6 +297,13 @@ SENTINEL_WORDS = {
     "ea_bot_login": ("problem", "Claude sign-in needs you",
                      f"{_brand.product()} is signed out of Claude, so it cannot answer or write.",
                      f"{_brand.product()} needs you to sign in to Claude again on its computer. " + ASK, True),
+    "ea_bot_codex_login": ("problem", "Codex sign-in needs you",
+                           f"{_brand.product()} is signed out of Codex, so it cannot answer or write.",
+                           f"{_brand.product()} needs you to sign in to Codex again on its computer. " + ASK, True),
+    "owner_codex_login": ("problem", "Codex sign-in needs you",
+                          "Your own Codex is signed out, so new mail is not sorted.",
+                          f"Sign in to Codex again on {_brand.product()}'s computer, in your own account. " + ASK,
+                          True),
     "mail_sign_in": ("problem", "Mail sign-in needs you",
                      f"{_brand.product()} is signed out of Outlook, so it cannot read or send mail.",
                      f"{_brand.product()} needs you to sign in to Outlook again on its computer. " + ASK, True),
@@ -365,7 +372,23 @@ _UNSAFE_TREE = ("problem", "Program files unprotected",
                 f"{_brand.product()}'s computer needs its protection step run again. " + ASK, True)
 
 
+# A lost sign-in that stops nothing: the words in the sentinel's detail that
+# say so (sentinel.CODEX_COVERED, CLAUDE_SPARE), and the light's line then.
+_SIGN_IN_COVERED = {
+    "ea_bot_login": ("no work is set to Claude now",
+                     f"{_brand.product()} is signed out of Claude. Codex does its work."),
+    "ea_bot_codex_login": ("Claude does that work meanwhile",
+                           f"{_brand.product()} is signed out of Codex. Claude does its work until you sign in."),
+    "owner_codex_login": ("Claude does that work meanwhile",
+                          "Your own Codex is signed out. Claude sorts your mail until you sign in."),
+}
+
+
 def _sentinel_words(check: str, detail: str) -> tuple:
+    says, covered = _SIGN_IN_COVERED.get(check, ("", ""))
+    if says and says in detail:
+        _level, title, _line, todo, _push = SENTINEL_WORDS[check]
+        return "warn", title, covered, todo, False
     if check == "deploy_integrity" and "UNSAFE" in detail:
         return _UNSAFE_TREE
     return SENTINEL_WORDS.get(check, GENERIC_CHECK)

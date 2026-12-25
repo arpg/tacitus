@@ -22,7 +22,8 @@ Checks:
   10. installed crontab matches crontab.master
   11. circuit breakers not stuck open       (external service down)
   12. resident tmux Claude pane alive        (when resident mode on)
-  13. ea-bot creds carry a refresh token (resident can re-authenticate)
+  13. the sign-in of each hosted model set up here: ea-bot's Claude, ea-bot's
+      Codex, and the owner's own Codex where it sorts the mail
   14. Outlook sign-in renews                 (the ledger sync's last run got a token)
   15. the mail mediator runs                 (when mail mediation is on)
   16. the pause can be read                 (else no chat message is answered
@@ -146,6 +147,12 @@ LOGIN_FIX = (f"cd / && sudo -u ea-bot env HOME={EA_BOT_HOME} "
 BOT_LOG = "slack-bot.log"  # the older name; log_paths.bot_log_path picks the one in use
 LOGIN_LOST_MARKER = "Claude login is gone"
 LOGIN_LOST_WINDOW_MIN = 60
+# In a lost sign-in's detail while it stops nothing: Claude, where it is set
+# up, takes the work of a Codex that is signed out, and a Claude that no work
+# is set to is missed by none. Neither is said when the other sign-in is lost
+# too. The status light then shows a warning, not a problem.
+CODEX_COVERED = "Claude does that work meanwhile"
+CLAUDE_SPARE = "no work is set to Claude now"
 # graph_client.authenticate's words when a background run finds no token it
 # can renew; the ledger sync prints them in its one JSON line per run.
 GRAPH_SIGN_IN_MARKER = "Graph token expired and no refresh token available"
@@ -867,7 +874,105 @@ def check_resident_pane() -> tuple[bool, str]:
         return (True, f"resident check skipped ({e})")
 
 
+def _models_watched() -> list[str] | None:
+    """The hosted models whose sign-in is asked for here
+    (model_routing.watched); None when that cannot be read."""
+    try:
+        import model_routing
+        return model_routing.watched()
+    except Exception:
+        return None
+
+
+def _is_here(model: str) -> bool:
+    """This computer shows `model` as set up, by the record or by what is
+    on it. A computer that shows none is a no, where model_routing.set_up
+    names every model."""
+    try:
+        import model_routing
+        return bool(model_routing.hosted_ready().get(model))
+    except Exception:
+        return False
+
+
+def _claude_covers(account: str) -> bool:
+    """Claude does the work of `account`'s Codex now: it is set up here, and
+    the sign-in that it would use is not known to be lost. That is ea-bot's
+    for its own work, and the owner's for the mail that the owner's account
+    sorts."""
+    import codex_login as cl
+    if not _is_here("claude"):
+        return False
+    if account == cl.ASSISTANT:
+        return _claude_login()[0]
+    import claude_cli
+    return claude_cli.owner_signed_in() is not False
+
+
+def _codex_login(account: str) -> tuple[bool, str]:
+    """`account`'s Codex sign-in (codex_login.state). An answer that did
+    not come says nothing, and a spent limit or an outage is not a
+    sign-out, so neither one alerts. The words are the same on each run:
+    a change in them is a new alert (_fingerprint_detail)."""
+    import codex_login as cl
+    found = cl.state(account)
+    if found == cl.SIGNED_IN:
+        return (True, "Codex login present (codex login status)")
+    if found == cl.UNKNOWN:
+        return (True, "Codex login check skipped (codex login status gave no answer)")
+    covered = f" {CODEX_COVERED};" if _claude_covers(account) else ""
+    return (False, f"{cl.words(account, found)};{covered} fix: {cl.sign_in_command(account)} "
+                   "(it prints a link and a code to type there)")
+
+
+def check_ea_bot_codex_login() -> tuple[bool, str]:
+    """ea-bot's Codex sign-in, the one the chat turns and scheduled runs on
+    Codex use, where Codex is set up here."""
+    if "codex" not in (_models_watched() or []):
+        return (True, "Codex is not set up here; check does not apply")
+    import codex_login
+    return _codex_login(codex_login.ASSISTANT)
+
+
+def check_owner_codex_login() -> tuple[bool, str]:
+    """The owner's own Codex sign-in, where that Codex sorts the mail."""
+    if "codex" not in (_models_watched() or []):
+        return (True, "Codex is not set up here; check does not apply")
+    import codex_login
+    if not codex_login.owner_used():
+        return (True, "the owner's own Codex has no work here; check does not apply")
+    return _codex_login(codex_login.OWNER)
+
+
+def _claude_spare() -> bool:
+    """No work waits for Claude: every task that a hosted model can be
+    chosen for is set to another one, no scheduled plugin has its post
+    written by Claude, and the Codex that does the work is signed in as far
+    as anyone knows. False when that cannot be read."""
+    try:
+        import codex_login as cl
+        import model_routing as mr
+        import plugin_registry
+        return (all(mr.harness_of(mr.hosted_model(t)) != "claude" for t in mr.TASKS if t not in mr.TURN_TASKS)
+                and not plugin_registry.claude_writes()
+                and _is_here("codex") and cl.state(cl.ASSISTANT) not in (cl.SIGNED_OUT, cl.REFUSED))
+    except Exception:
+        return False
+
+
 def check_ea_bot_login() -> tuple[bool, str]:
+    """ea-bot's Claude sign-in, where Claude is set up; where that cannot
+    be read, it is looked at."""
+    up = _models_watched()
+    if up is not None and "claude" not in up:
+        return (True, "Claude is not set up here; check does not apply")
+    ok, detail = _claude_login()
+    if ok or not up or not _claude_spare():
+        return (ok, detail)
+    return (False, f"{detail}; {CLAUDE_SPARE}")
+
+
+def _claude_login() -> tuple[bool, str]:
     """ea-bot's Claude login, the one every chat turn and cron lane runs
     on. A headless run with no login is not an error to the CLI: it
     answers the prompt with "Not logged in · Please run /login" and exit
@@ -886,7 +991,7 @@ def check_ea_bot_login() -> tuple[bool, str]:
         return (True, "ea-bot Claude login present (claude auth status)")
     if logged_in is False:
         return (False, "ea-bot's Claude login is GONE (claude auth status: not "
-                       "logged in) — every chat turn and cron lane answers "
+                       "logged in): every run on Claude answers "
                        "'Not logged in'; fix: " + LOGIN_FIX)
     present = _ea_bot_refresh_token_present()
     if present is None:
@@ -1064,6 +1169,8 @@ CHECKS = [
     ("circuit_breakers", check_circuit_breakers),
     ("resident_pane", check_resident_pane),
     ("ea_bot_login", check_ea_bot_login),
+    ("ea_bot_codex_login", check_ea_bot_codex_login),
+    ("owner_codex_login", check_owner_codex_login),
     ("mail_sign_in", check_mail_sign_in),
     ("gmail_sign_in", check_gmail_sign_in),
     ("tagger_heartbeat", check_tagger_heartbeat),

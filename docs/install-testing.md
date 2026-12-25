@@ -140,9 +140,14 @@ Claude Code download for ea-bot did not finish), `ea-bot user`,
 container, `crontab.master`, the optional `EA_*` settings, the Google
 tokens, the deck builder) is the normal state of a new install.
 
-`--probe-codex` runs `python3 preprocessor/codex_cli.py probe` when that
-script exists and reports `codex probe` as ok (exit 0) or a WARN (any
-other exit, or no script). It never adds a FAIL: codex is optional.
+The doctor asks for the sign-in of each AI that is set up on the computer
+(`model_routing.set_up`): `ea-bot: Claude login`, `ea-bot: Codex login`, or
+both. With Codex alone it prints no row about Claude, and with none it
+fails `ea-bot: a model to answer with` and says how to add one.
+
+`--probe-codex` spends one short call on ea-bot's Codex (`codex probe`),
+and one on your own where it sorts your mail. A Codex that is set up and
+does not answer is a FAIL; where Codex is not set up the row is a WARN.
 `EA_CODEX_CLI` names another script to probe; the tests use it.
 
 On a Mac where ea-bot has Codex, the doctor reports `codex: sandbox`: a

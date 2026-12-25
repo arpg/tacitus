@@ -237,6 +237,7 @@ def test_the_owners_codex_is_found_where_its_own_installer_links_it(tmp_path, mo
     direct = tmp_path / ".local" / "bin" / "codex"
     direct.parent.mkdir(parents=True)
     direct.touch(mode=0o755)
+    assert ht.owner_binary() == str(direct)
     nvm = tmp_path / ".nvm" / "versions" / "node" / "v24" / "bin" / "codex"
     nvm.parent.mkdir(parents=True)
     nvm.touch(mode=0o755)

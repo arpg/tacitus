@@ -45,6 +45,20 @@ def _slack_manifest(name, keywords=None, patterns=None, enabled=True, **extra):
     return m
 
 
+def test_only_a_schedule_whose_post_claude_can_write_needs_claude(monkeypatch):
+    def lock(*llms, enabled=True):
+        caps = {**pr.PM.empty_capabilities(), "schedules": [
+            {"label": f"s{i}", "cron": "0 7 * * *", "args": "", "llm": llm, "model": "", "skill": ""} for i, llm in enumerate(llms)]}
+        m = {"name": "made-up", "manifest_version": 2, "zone": "agent", "capabilities": caps}
+        return {"plugins": {"made-up": {"enabled": enabled, "manifest": m, "accepted": {
+            "digest": pr.PM.capability_digest(pr.PM.capability_summary(m))}}}}
+    assert pr.claude_writes(lock("none", "claude")) and pr.claude_writes(lock("remote-first"))
+    assert not pr.claude_writes(lock("none", "remote")) and not pr.claude_writes(lock())
+    assert not pr.claude_writes(lock("claude", enabled=False))
+    monkeypatch.setattr(pr, "_is_owner", lambda: False)
+    assert pr.claude_writes(), "a process that cannot read the lock cannot say that none does"
+
+
 def test_discovers_enabled_slack_plugin():
     _reset_cache()
     with tempfile.TemporaryDirectory() as td:
