@@ -227,23 +227,27 @@ def _section(title: str) -> str:
     return SKILL[start:SKILL.index("\n## ", start + 1)]
 
 
-def test_setup_asks_only_claude_or_codex_and_only_when_codex_is_there():
-    """Section 5b offers exactly Claude and Codex, recommends Claude, asks
-    only when `codex` is on the PATH, on Linux and macOS, asks nothing else
-    about models, and records the answer through the switch."""
+def test_setup_asks_claude_or_codex_only_when_install_sh_did_not():
+    """Section 5b reads what install.sh recorded and asks nothing then. With
+    no record it offers exactly Claude and Codex, only when `codex` is on
+    the PATH, asks nothing else about models, and records the answer."""
     s = _section("5b. Claude or Codex")
-    offered = re.findall(r"^- `([A-Za-z]+)`: (.+)$", s, re.M)
+    offered = re.findall(r"^- `([A-Z][a-z]+)`: (.+)$", s, re.M)
     assert [name for name, _ in offered] == ["Claude", "Codex"]
+    recorded = dict(re.findall(r"^- `?([a-zN][a-z ]+)`?: (.+)$", s, re.M))
+    assert list(recorded) == ["claude", "codex", "claude codex", "Nothing"]
+    assert all(line.startswith("ask nothing.") for name, line in recorded.items() if name != "Nothing")
     words = " ".join(s.split())
-    assert "recommend Claude" in words and "command -v codex" in words and "not on macOS" not in words
-    assert "otherwise ask nothing" in words and "Ask nothing else about models" in words
-    assert "set-hosted claude" in words and "set-hosted codex" in words and "deploy/enable-codex.sh" in words
+    assert "command -v codex" in words and "ask nothing and say that Claude does the work" in words
+    assert "Ask nothing else about models" in words and "bash deploy/models.sh add codex" in words
+    assert "signs in to it twice" in words and "Say so before the first" in words
+    assert "set-hosted claude" in words and "deploy/enable-codex.sh" in words
     for _name, line in offered:
         assert not JARGON.search(line) and len(line.split()) <= 25 and chr(0x2014) not in line
     assert SKILL.index("## 5. Service account") < SKILL.index("## 5b. Claude or Codex") < SKILL.index("## 6. Chat")
     # a second run skips the question once it is answered or moot
     assert "section 5b is done" in _section("0. Resume")
-    assert (REPO / "deploy" / "enable-codex.sh").is_file()
+    assert (REPO / "deploy" / "enable-codex.sh").is_file() and (REPO / "deploy" / "models.sh").is_file()
 
 
 def test_setup_skips_the_owners_own_model_unless_asked():

@@ -2,8 +2,9 @@
 #
 # Tacitus setup and installation
 #
-# The install starts with ./install.sh, which opens Claude Code on the
-# setup skill (.claude/skills/setup/SKILL.md); the skill runs this script.
+# The install starts with ./install.sh. With Claude it opens Claude Code on
+# the setup skill (.claude/skills/setup/SKILL.md), which runs this script;
+# with Codex it opens the setup page, whose list of steps names it.
 # docs/SETUP.md is the reference for each step.
 # Run once on your always-on machine.
 #
@@ -316,7 +317,7 @@ if [[ "$NONINTERACTIVE" == 1 ]]; then
         echo "  $GRAPH_SIGNIN"
     else
         echo "No Graph sign-in yet. Sign in yourself with this one command"
-        echo "(in Claude Code, type it with a ! in front):"
+        echo "(in a terminal; in Claude Code, type it with a ! in front):"
         echo "  $GRAPH_SIGNIN"
     fi
 else
@@ -736,13 +737,17 @@ echo "     'connect Google Drive <account>' in the chat, or in a terminal run"
 echo "     python3 $SCRIPT_DIR/preprocessor/drive_client.py setup --email <account>"
 echo "     Why: a private Google Docs link opens only with this read-only sign-in"
 echo "     (docs/SETUP.md 'Google Drive')."
-echo "  6. Optional, with a browser login of ea-bot only: the claude.ai connectors"
-echo "     (docs/SETUP.md 'Claude Code connectors')."
-echo "     Why: a fallback; Tacitus's own clients already read Gmail, Calendar and Drive."
-echo "  7. Check: python3 $SCRIPT_DIR/scripts/ea-doctor.py --profile $PROFILE"
+echo "  6. Check: python3 $SCRIPT_DIR/scripts/ea-doctor.py --profile $PROFILE"
 echo "     Why: it proves each part works and prints the fix for each part that does not."
-echo "  8. Test with: ./run-agent.sh morning-briefing --now   (--now skips the 4 AM gate)"
+echo "  7. Test with: ./run-agent.sh morning-briefing --now   (--now skips the 4 AM gate)"
 echo "     Why: one briefing shows the whole path from mail to report."
+# What install.sh was told (deploy/models.sh): with Codex alone there is no
+# Claude account to connect anything to.
+if ! grep -qsx codex "${EA_MODELS_FILE:-$HOME/.local/share/ea-system/models}"; then
+    echo "  8. Optional, with a browser login of ea-bot's Claude only: the claude.ai connectors"
+    echo "     (docs/SETUP.md 'Claude Code connectors')."
+    echo "     Why: a fallback; Tacitus's own clients already read Gmail, Calendar and Drive."
+fi
 echo ""
 echo "All times are in your machine's local timezone ($(date +%Z))."
 echo "For detailed setup instructions, see docs/SETUP.md"
