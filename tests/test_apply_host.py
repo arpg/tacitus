@@ -1004,6 +1004,21 @@ def test_the_gate_script_refuses_such_a_tree_first_and_names_the_same_command(tm
     assert not (tmp_path / "log").exists()
 
 
+def test_the_owner_steps_page_says_what_the_root_step_does_with_the_gate():
+    """docs/security-owner-steps.md: the gate's install command names your
+    git checkout, and no sentence says that step 1 fails on the gate."""
+    raw = (ROOT / "docs" / "security-owner-steps.md").read_text()
+    assert not re.search(r"^(<{7}|={7}$|>{7})", raw, re.M), "a merge conflict is left in the page"
+    page = " ".join(raw.split())
+    assert page.count("sudo bash <your git checkout>/deploy/enable-graph-gate.sh --update") >= 2
+    assert not re.search(r"/opt/ea-system/deploy/enable-graph-gate\.sh( --update|`)", page)
+    for old in ("failed: enable-graph-gate", "cannot do step 4", "it stops with no change when step 1"):
+        assert old not in page, old
+    assert "it prints that step's command for you to run from your git checkout" in page
+    assert "step 1 prints the command for you to run from your git checkout" in page
+    assert "step 1 run from there prints the command for you" in page
+
+
 # ── the audit after a step (deploy/audit-refresh.sh) ─────────────────────
 # The status light follows the state file a run of the audit without --dry-run
 # writes. A root step that changes what the audit checks ends by running it

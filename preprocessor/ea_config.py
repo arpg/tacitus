@@ -305,9 +305,10 @@ PAUSE_READS = 3
 PAUSE_READ_WAIT_S = 0.1
 
 
-def _file_paused(path: Path) -> bool:
-    """Whether ea-config.json pauses the assistant. A file that is not
-    there is no pause; one that cannot be used raises PauseUnreadable."""
+def read_or_refuse(path: Path) -> dict:
+    """ea-config.json as written, without the defaults, from one read: {}
+    when it is not there. One that cannot be used raises PauseUnreadable,
+    where load() gives the defaults."""
     resume = ("python3 preprocessor/policy_switches.py resume (as yourself: it keeps the file under "
               "another name and starts a new one with the default settings)")
 
@@ -319,7 +320,7 @@ def _file_paused(path: Path) -> bool:
             data = json.loads(path.read_text(encoding="utf-8"))
             break
         except FileNotFoundError:
-            return False
+            return {}
         except OSError as e:
             raise bad(f"cannot be read: {e.strerror or type(e).__name__}", "") from None
         except ValueError as e:
@@ -330,7 +331,13 @@ def _file_paused(path: Path) -> bool:
                       else f"is not valid JSON: {e}") from None
     if not isinstance(data, dict):
         raise bad("is not a JSON object")
-    return not bool(data.get("ea_enabled", True))
+    return data
+
+
+def _file_paused(path: Path) -> bool:
+    """Whether ea-config.json pauses the assistant. A file that is not
+    there is no pause; one that cannot be used raises PauseUnreadable."""
+    return not bool(read_or_refuse(path).get("ea_enabled", True))
 
 
 def pause_state(config_file: Path | None = None) -> tuple[bool, list[PauseUnreadable]]:
@@ -847,13 +854,29 @@ def owner_allows(name: str, config_path: Path | None = None) -> bool:
     return policy_switches.allows(name)
 
 
+def switch_values(stored: dict) -> dict[str, bool]:
+    """The policy switches as a config as written says them, the owner's
+    copy apart: only a literal true turns admissions_filter on, and only a
+    literal false turns another one off."""
+    def says(block: str, key: str):
+        val = stored.get(block, DEFAULTS[block])
+        return val.get(key) if isinstance(val, dict) else None
+
+    mode, implied, _ = resolve_profile(stored)
+    return {
+        "drafting": bool(PROFILE_FEATURES[mode]["drafting"]) and drafting_on(stored, implied),
+        "guestless_events": says("guestless_events", "enabled") is not False,
+        "closure_hill_climb": says("closure", "hill_climb") is not False,
+        "admissions_filter": says("admissions_filter", "enabled") is True,
+    }
+
+
 def admissions_filter_enabled(config_path: Path | None = None) -> bool:
     """Is the admissions filter on for this install? Only a literal true
     turns it on, and in an owner process only with the owner's copy
     (owner_allows)."""
     allowed = owner_allows("admissions_filter", config_path)
-    val = load(config_path).get("admissions_filter")
-    return isinstance(val, dict) and val.get("enabled") is True and allowed
+    return switch_values(stored_config(config_path))["admissions_filter"] and allowed
 
 
 def guestless_events_enabled(config_path: Path | None = None) -> bool:
@@ -861,8 +884,7 @@ def guestless_events_enabled(config_path: Path | None = None) -> bool:
     literal false turns it off, and in an owner process the owner's copy
     turns it off too (owner_allows)."""
     allowed = owner_allows("guestless_events", config_path)
-    val = load(config_path).get("guestless_events")
-    return not (isinstance(val, dict) and val.get("enabled") is False) and allowed
+    return switch_values(stored_config(config_path))["guestless_events"] and allowed
 
 
 def closure_hill_climb_enabled(config_path: Path | None = None) -> bool:
@@ -870,8 +892,7 @@ def closure_hill_climb_enabled(config_path: Path | None = None) -> bool:
     it off, and in an owner process the owner's copy turns it off too
     (owner_allows)."""
     allowed = owner_allows("closure_hill_climb", config_path)
-    val = load(config_path).get("closure")
-    return not (isinstance(val, dict) and val.get("hill_climb") is False) and allowed
+    return switch_values(stored_config(config_path))["closure_hill_climb"] and allowed
 
 
 def mail_tagger_enabled(config_path: Path | None = None) -> bool:

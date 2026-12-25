@@ -30,7 +30,8 @@ with its command:
   you read it.
 
 On an install that runs from your own checkout (not from `/opt`), use
-the same commands with the checkout's path.
+the same commands with the checkout's path. Step 4 is the other way
+round: its command always runs from your git checkout.
 
 ## The steps at a glance
 
@@ -39,7 +40,7 @@ the same commands with the checkout's path.
 | [1. The root step](#1-the-root-step) | after setup; when the doctor or the audit names a root script | `sudo bash /opt/ea-system/deploy/apply-host.sh` |
 | [2. The assistant's network limit](#2-the-assistants-network-limit) | when the audit's network or `tailscaled:` line warns; after your networks or resolver change (Linux) | `sudo bash /opt/ea-system/deploy/enable-resident-netpolicy.sh` |
 | [3. The web chat on its private socket](#3-the-web-chat-on-its-private-socket) | Linux web chat, when the doctor's `web chat: Tailscale sign-in` row warns | the `tailscale serve ... unix:...` line the row prints |
-| [4. The Graph gate's code](#4-the-graph-gates-code) | an install with the Graph gate, when the audit says its list differs | `sudo bash /opt/ea-system/deploy/enable-graph-gate.sh --update` |
+| [4. The Graph gate's code](#4-the-graph-gates-code) | an install with the Graph gate, when the audit says its list differs | `sudo bash <your git checkout>/deploy/enable-graph-gate.sh --update` |
 | [5. A plugin's secrets](#5-a-plugins-secrets) | when the doctor shows `plugin <name>: rotate its secrets` | new values in the plugin's `.env.secrets` |
 | [6. A plugin you never adopted](#6-a-plugin-you-never-adopted) | when the doctor shows `plugin <name>: not adopted` or `plugin <name>: ledger access refused` | `python3 /opt/ea-system/scripts/ea-plugin.py adopt <name> --accept-capabilities` |
 
@@ -263,7 +264,7 @@ this computer's Tailscale operator.
 ## 4. The Graph gate's code
 
 ```bash
-sudo bash /opt/ea-system/deploy/enable-graph-gate.sh --update
+sudo bash <your git checkout>/deploy/enable-graph-gate.sh --update
 bash /opt/ea-system/deploy/enable-graph-gate.sh --status          # no sudo needed
 ```
 
