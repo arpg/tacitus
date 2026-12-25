@@ -258,7 +258,7 @@ def test_path_confinement():
             ["create-reply", "--body-file", "/etc/passwd"],
             ["attach-file", "--path", "/home/crh/secret.txt"],
             ["download-attachment", "--output",
-             str(tmp / "state") + "/" + "../" * 8 + "etc/shadow"],  # ..-escape to /etc
+             str(tmp / "state") + "/" + "../" * 40 + "etc/shadow"],  # ..-escape to /etc
         ):
             assert M.sanitize("graph_actions", argv[0], argv) is not None, argv
 
