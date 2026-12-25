@@ -13,6 +13,7 @@ bot restart needed for log level).
 import json
 import logging
 import os
+import pwd
 import sys
 import time
 from pathlib import Path
@@ -292,17 +293,36 @@ def load(config_path: Path | None = None) -> dict:
 
 class PauseUnreadable(RuntimeError):
     """The pause switch cannot be read, so the assistant may be paused.
-    `file` is the name of the file at fault, `fix` how the owner repairs it."""
+    `file` is the name of the file at fault, `fix` how the owner repairs it.
+    `denied` says only a permission stops the read: the file may be sound,
+    so nothing sets it aside."""
 
-    def __init__(self, why: str, file: str = "", fix: str = ""):
+    def __init__(self, why: str, file: str = "", fix: str = "", denied: bool = False):
         super().__init__(why)
-        self.file, self.fix = file, fix
+        self.file, self.fix, self.denied = file, fix, denied
 
 
 # How often, and how far apart, ea-config.json is read before it counts as
 # damaged: an editor can rewrite it in place, so a read can meet half a file.
 PAUSE_READS = 3
 PAUSE_READ_WAIT_S = 0.1
+
+
+def _access_fix(path: Path) -> str:
+    """The command that lets this account read `path` when a permission
+    refuses it: a chmod of the first folder on the way that cannot be
+    entered, else of the file, run by the account that owns it."""
+    at = next((d for d in reversed(path.parents) if not os.access(d, os.X_OK)), path)
+    try:
+        uid = os.lstat(at).st_uid
+        if uid == os.geteuid():
+            return f"chmod u+rwX {at}"
+        who = pwd.getpwuid(uid).pw_name
+        if uid and who == _owner_trust().resident_user():
+            return f"sudo -u {who} chmod u+rwX,g+rX {at}"
+    except (OSError, KeyError):
+        pass
+    return f"give your account read access to {at}"
 
 
 def _file_paused(path: Path) -> bool:
@@ -320,6 +340,9 @@ def _file_paused(path: Path) -> bool:
             break
         except FileNotFoundError:
             return False
+        except PermissionError as e:
+            raise PauseUnreadable(f"{path} cannot be read: {e.strerror}", path.name, _access_fix(path),
+                                  denied=True) from None
         except OSError as e:
             raise bad(f"cannot be read: {e.strerror or type(e).__name__}", "") from None
         except ValueError as e:
