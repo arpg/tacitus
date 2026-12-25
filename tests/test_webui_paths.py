@@ -308,6 +308,48 @@ def test_a_hidden_page_asks_nothing_and_moves_back_when_shown_with_no_event(brow
             c.close()
 
 
+def test_the_app_goes_on_asking_while_its_own_network_stays_out_of_reach(browser, relay_bot):
+    """On the relay with the bot's own API out of reach, a try follows each
+    step of the timer, and the last step repeats, so a phone whose network
+    comes back late still moves back by itself."""
+    contexts = []
+    try:
+        _tail, page, errors, asked = _pair_and_approve(browser, relay_bot, contexts)
+        page.evaluate("""() => { window.__waits = []; const real = setTimeout;
+            window.setTimeout = (fn, ms, ...a) => { if (ms > 100 && ms < 104) __waits.push(ms); return real(fn, ms, ...a); };
+            tryDirect.steps = [101, 102, 103]; PATH.tries = 0; watchDirect(); }""")
+        before = _direct_asks(asked)
+        wait_for(lambda: page.evaluate("__waits.slice(0, 5)"), 15, equals=[101, 102, 103, 103, 103])
+        wait_for(lambda: _direct_asks(asked) >= before + 4, 15)
+        wait_for(lambda: page.evaluate("T.relay") is True)
+        page.context.unroute(API)  # the network is back, and no event says so
+        wait_for(lambda: page.evaluate("T.relay") is False, 15)
+        assert not errors, errors
+    finally:
+        for c in contexts:
+            c.close()
+
+
+def test_a_button_the_bot_refuses_on_the_relay_brings_the_note_back(browser, relay_bot):
+    """The note that says the path has gone. The bot refuses a call it does
+    not take through the relay, and the note is there again, with the way to
+    the owner's own network."""
+    from playwright.sync_api import expect
+    contexts = []
+    try:
+        _tail, page, errors, _asked = _pair_and_approve(browser, relay_bot, contexts)
+        page.evaluate("() => { tryDirect.steps = [3600000]; PATH.tries = 0; watchDirect(); relayNote(''); }")
+        note = page.locator("#relay-note")
+        expect(note).to_be_hidden()
+        wait_for(lambda: page.evaluate("request('POST', '/relay/pair', {}).then(() => 0, (e) => e.status)"), equals=403)
+        expect(note).to_contain_text(AWAY)
+        expect(note.locator("button")).to_have_text("Try my own network")
+        assert not errors, errors
+    finally:
+        for c in contexts:
+            c.close()
+
+
 def test_a_move_to_the_relay_takes_what_the_bot_allows_there_and_does_not_wait_for_a_release(browser, relay_bot):
     """Back on the screen with the bot's own API in reach, the app moves
     back. When the API goes out of reach again, the next call moves the app
