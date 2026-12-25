@@ -1442,7 +1442,8 @@ gate meets those reads as it met the verbs before: the files of kept mail
 are refused at the download, for every lane, unless the owner's own chat
 turn reads in full. That is decided from the message and its thread in the
 mailbox, on Outlook and on Gmail, and an error while deciding refuses the
-read. A download that is itself saved mail is refused before it is handed
+read. A download that is itself saved mail, or an archive the mediator cannot
+look through within its limits, is refused before it is handed
 over, for the same lanes (`mail_privacy.release_files`). An image decoder also runs as the resident. The resize
 or conversion the local image model needs (`describe-attachment`) and the
 shrink of a photo a Gmail draft attaches run in a child as ea-bot
