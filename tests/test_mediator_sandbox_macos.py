@@ -139,6 +139,7 @@ OWNER_WRITTEN = {
     "preprocessor/state_tidy.py": ("state-tidy.json",),
     "preprocessor/transcript_watch.py": ("transcripts.json", "transcript-watch.json", "transcript-posts.json"),
     "preprocessor/sandbox_proof.py": ("antigravity-net.json",),
+    "deploy/enable-codex.sh": ("codex-checked",),
     "preprocessor/gate_passkey_page.py": ("gate-passkey-pending.json",),
     "preprocessor/scheduled_sends.py": ("scheduled-send-rows.json",),
     "preprocessor/chatbot/turns.py": ("bot-inflight.json",),

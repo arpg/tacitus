@@ -23,6 +23,7 @@ def _row(monkeypatch, *, platform="darwin", has=0, answer=("", 0), sudo=True, co
     spec = importlib.util.spec_from_file_location("ea_doctor_for_codex", ROOT / "scripts" / "ea-doctor.py")
     doctor = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(doctor)
+    monkeypatch.setitem(sys.modules, "__doctor__", doctor)
     ran = []
 
     def as_bot(*cmd):
@@ -76,6 +77,24 @@ def test_a_task_on_codex_with_no_codex_on_the_account_is_a_warning(monkeypatch):
 def test_no_answer_is_a_warning_never_a_pass(monkeypatch, answer):
     row, _ran = _row(monkeypatch, answer=answer)
     assert row["status"] == "WARN" and "gave no answer" in row["detail"]
+
+
+def test_the_owners_codex_that_did_not_pass_is_a_warning_when_it_sorts_mail(monkeypatch):
+    import hosted_text
+    said = lambda: [r for r in sys.modules["__doctor__"].RESULTS if r["name"] == "codex: sorting mail"]  # noqa: E731
+    exe, passed = "/made up/bin/codex", []
+    monkeypatch.setattr(hosted_text, "owner_binary", lambda: exe)
+    monkeypatch.setattr(hosted_text, "owner_checked", lambda e: e in passed)
+    holds = ('{"ok": true, "detail": "it holds"}', 0)
+    _row(monkeypatch, answer=holds, codex_for=("chat",))
+    assert said() == [], "Codex does not sort the mail"
+    _row(monkeypatch, answer=holds, codex_for=("tagging",))
+    (row,) = said()
+    assert row["status"] == "WARN" and exe in row["detail"] and "Claude sorts your mail" in row["detail"]
+    assert f"EA_CODEX_BIN='{exe}' bash {ROOT}/deploy/enable-codex.sh" in row["fix"]
+    passed.append(exe)
+    _row(monkeypatch, answer=holds, codex_for=("tagging",))
+    assert said() == []
 
 
 def test_no_row_on_linux_or_without_codex_and_a_warning_without_sudo(monkeypatch):
