@@ -71,6 +71,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import codex_cli  # noqa: E402
+import instruction_files  # noqa: E402
 import owner_trust  # noqa: E402
 import remote_llm  # noqa: E402
 
@@ -1141,20 +1142,25 @@ def run_lane_live(prompt: str, *, agent: str, run_id: str, codex_run=None) -> di
     caller (run-agent.sh) asks model_routing first. Its prompt says the
     run starts in the resident's home, where the Claude lane starts, and
     names every file by its full path; a line after it says where this run
-    starts."""
+    starts. An instruction file it leaves in those folders is reported
+    (instruction_files)."""
     real = BOT_HOME / ".ea"
     cwd = ensure_lane_cwd()
+    roots = [real / "state", real / "docs"]
     full = "# Operating instructions (CLAUDE.md)\n\n" + _core() + "\n\n# This run\n\n" + prompt.strip() \
         + f"\n\nThis Codex run starts in {cwd}, not in {BOT_HOME}: name every path in full." \
         + codex_suffix(real, "briefing", live=True, mediated=_mediated())
     prefix = _bot_env({"EA_DIR": str(real), "EA_RUN_ID": run_id, "EA_BOT_HOME": str(BOT_HOME),
                        "EA_TURN_MODEL": "codex",
                        "EA_GRAPH_LANE": "background"})
+    tmp_dir = ensure_codex_tmp()
+    watch = instruction_files.Watch([cwd, *roots, tmp_dir], _bot_env())
     started = time.time()
     res = (codex_run or codex_cli.run)(
         full, cwd=cwd, sandbox="workspace-write",
-        add_dirs=[real / "state", real / "docs"], tmp_dir=ensure_codex_tmp(), timeout=RUN_TIMEOUT_S["briefing"],
+        add_dirs=roots, tmp_dir=tmp_dir, timeout=RUN_TIMEOUT_S["briefing"],
         prefix=prefix, last_message_dir=BOT_HOME / ".local" / "state" / "ea-lanes")
+    watch.report()
     _work_record_lane(res, full, started=started, lane=f"cron:{agent}", run_id=run_id, purpose="")
     return res
 

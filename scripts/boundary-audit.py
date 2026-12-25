@@ -21,6 +21,9 @@ claims that metadata can show, so drift shows the day it happens:
   deny list  every lane tree carries the committed deny list
   claude settings  ea-bot's ~/.claude/settings.json sets no bypassPermissions
              default, no hooks and no allow rules (a warning)
+  codex settings  ea-bot's ~/.codex holds no config that opens the network
+             or more folders to a run, starts a program or carries
+             instructions, and no rules, hooks or AGENTS.md (a warning)
   mediation  mail mediation is on and its service runs, and requests the
              resident submits with a path argument that names an owner-only
              decoy are refused in each spelling argparse takes
@@ -908,6 +911,76 @@ def check_claude_settings(ctx: Ctx) -> list[dict]:
         return [res("WARN", name, "; ".join(found),
                     f"remove them from {path} (the lanes pass their own mode and allow list)")]
     return [res("PASS", name, "no bypass default, no hooks, no allow rules")]
+
+
+# What a config.toml of Codex can name that a run of the EA never needs, and
+# what it does. Every run states its own limits over the first three
+# (codex_cli.limit_flags); a Codex started by hand in ea-bot's account
+# takes them all.
+CODEX_KEYS = {
+    "mcp_servers": "starts MCP servers", "notify": "starts a program after each turn",
+    "hooks": "runs hooks", "plugins": "loads plugins",
+    "developer_instructions": "adds instructions", "instructions": "adds instructions",
+    "model_instructions_file": "replaces the instructions",
+    "model_provider": "sends the text to another provider", "openai_base_url": "sends the text to another address",
+}
+
+
+def codex_settings_findings(text: str) -> list[str]:
+    """What in ea-bot's Codex config a run of the EA never needs."""
+    try:
+        import tomllib
+    except ImportError:             # Python 3.10: by the words in the file
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        found = [f"{key}: {what}" for key, what in CODEX_KEYS.items() if re.search(rf"\b{key}\b", code)]
+        if re.search(r"\bnetwork_access\b\W*=\s*true", code):
+            found.append("network_access is true")
+        if re.search(r"\bwritable_roots\b", code):
+            found.append("writable_roots names more folders")
+        return found + (["sandbox_mode is danger-full-access"] if "danger-full-access" in code else [])
+    try:
+        doc = tomllib.loads(text)
+    except ValueError:
+        return ["the file is not valid TOML"]
+    found = [f"{key}: {what}" for key, what in CODEX_KEYS.items() if doc.get(key)]
+    box = doc.get("sandbox_workspace_write")
+    box = box if isinstance(box, dict) else {}
+    if box.get("network_access"):
+        found.append("network_access is true")
+    if box.get("writable_roots"):
+        found.append("writable_roots names more folders")
+    if doc.get("sandbox_mode") == "danger-full-access":
+        found.append("sandbox_mode is danger-full-access")
+    return found
+
+
+def check_codex_settings(ctx: Ctx) -> list[dict]:
+    """ea-bot's ~/.codex, read with the resident's access: what the Claude
+    settings line checks, for the other back end. A WARN for the same
+    reason: the files are the resident's own, each run states its limits
+    over them, and the persistence digest reports each change to them. No
+    line on an install where ea-bot has no Codex."""
+    name = "codex settings: no wider limits, no rules, no instructions"
+    if not ctx.eabot_home:
+        return [res("WARN", name, f"no {RESIDENT_USER} user")]
+    import resident_io
+    folder = Path(ctx.eabot_home) / ".codex"
+    entries = resident_io.list_dir(folder)
+    if entries is None:
+        return []
+    names = {n for _, n in entries}
+    found = []
+    if "config.toml" in names:
+        data = _read_shared(folder / "config.toml")
+        found = (["config.toml could not be read"] if data is None else
+                 codex_settings_findings(data.decode("utf-8", errors="replace")))
+    found += [f"{n} is there" for n in ("AGENTS.md", "AGENTS.override.md", "hooks.json")
+              if n in names and _read_shared(folder / n) != b""]
+    if "rules" in names and resident_io.list_dir(folder / "rules") != []:
+        found.append("rules/ holds command rules")
+    if found:
+        return [res("WARN", name, "; ".join(found), f"look at them in {folder} and remove what you did not put there")]
+    return [res("PASS", name, "the config widens nothing; no rules, no hooks, no AGENTS.md")]
 
 
 def check_mediation(ctx: Ctx) -> list[dict]:
@@ -1956,7 +2029,8 @@ def check_tailscaled_api_mac(ctx: Ctx, probe=None, blocked=None, endpoints=None,
 
 
 CHECKS = [check_doctor, check_tokens, check_auth_custody, check_auth_pinned, check_private_reach, check_code_trees,
-          check_units, check_deny_lists, check_claude_settings, check_mediation, check_mediator_guard,
+          check_units, check_deny_lists, check_claude_settings, check_codex_settings,
+          check_mediation, check_mediator_guard,
           check_mediator_argv,
           check_sudo, check_proc, check_cron, check_env_secrets, check_netpolicy, check_tailscaled_api, check_ssh,
           check_resident_cron, check_resident_units, check_graph_gate]

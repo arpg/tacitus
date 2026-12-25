@@ -1089,6 +1089,7 @@ POSTERS = {
     "preprocessor/sentinel.py": "sentinel", "scripts/boundary-audit.py": "boundary",
     "preprocessor/plugin_registry.py": "plugin-integrity", "preprocessor/ghost_week.py": "tripwire",
     "preprocessor/persistence_digest.py": "persistence", "scripts/outbound-review.py": "outbound",
+    "preprocessor/instruction_files.py": "persistence",
     "scripts/preferences-digest.py": "preferences",
     "tests/release/run_release.py": ("release-tests", "could-not-run"),
     "preprocessor/ledger_reconcile.py": "reconcile", "preprocessor/closure_policy.py": "closure-signals",
