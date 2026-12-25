@@ -150,19 +150,7 @@ def _checked_token_io() -> bool:
     """True when token files go through the owner checks: every process but
     the resident's own and one on a scratch EA tree (a test). An unknown
     answer counts as checked."""
-    try:
-        import pwd
-        if os.geteuid() == pwd.getpwnam("ea-bot").pw_uid:
-            return False
-    except KeyError:
-        pass
-    except Exception:
-        return True
-    try:
-        return (os.path.realpath(_owner_trust.ea_dir())
-                == os.path.realpath(_owner_trust.install_ea_dir()))
-    except Exception:
-        return True
+    return _owner_trust.owner_checks_apply()
 
 
 def _token_path(email: str) -> Path:

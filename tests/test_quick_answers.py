@@ -267,7 +267,7 @@ def test_done_closes_the_one_open_row_as_the_done_button_does(store, harness):
     assert (got.outcome, got.why, got.ledger_id) == ("answered", "close", "task-Qa1=")
     assert h.cli.calls[0] == ("ledger.py", "close", "--id", "task-Qa1=", "--user-said",
                               "this is done", "--note", wts.WEB_DONE_NOTE, "--surface", "chat")
-    # the missed-closure log the operating file asks for, with his words,
+    # the missed-closure log, with his words,
     # after the answer
     assert h.cli.calls[1:] == [("log_missed_closure.py", "--ledger-id", "task-Qa1=",
                                 "--user-message", "this is done", "--source", "web-chat",

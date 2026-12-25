@@ -60,7 +60,6 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_DRAFT_BOT_REWRITE` | `preprocessor/draft_capture.py`, `preprocessor/draft_owner.py`, `preprocessor/email_writer.py` |  |
 | `EA_DRAFT_OWNER_EDIT` | `preprocessor/draft_capture.py`, `preprocessor/draft_owner.py`, `preprocessor/email_writer.py` |  |
 | `EA_DRAFT_WRITER` | `preprocessor/draft_capture.py`, `preprocessor/email_writer.py`, `preprocessor/graph_actions.py`, `preprocessor/keep_gate.py`, `preprocessor/mail_actions.py` |  |
-| `EA_ENABLED` | `run-agent.sh`, `run-plugin.sh` |  |
 | `EA_FORCE_MEDIATE` | `preprocessor/email_writer.py`, `preprocessor/mail_mediation.py`, `preprocessor/mail_mediator.py`, `preprocessor/mail_privacy.py` |  |
 | `EA_GATEWAY_KEY_FILE` | `preprocessor/claude_cli.py` |  |
 | `EA_GATE_ALLOW_UIDS` | `deploy/enable-graph-gate.sh`, `preprocessor/graph_gate.py` | `''` |

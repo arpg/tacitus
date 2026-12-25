@@ -52,6 +52,8 @@ def _host(tmp_path, chat=None):
     (code / "deploy" / "macos").mkdir(parents=True)
     (code / "deploy" / "apply-host.sh").write_bytes(SCRIPT.read_bytes())
     (code / "deploy" / "apply-host-macos.sh").write_bytes(MACOS.read_bytes())
+    sandbox_sh = code / "deploy" / "macos" / "mediator-sandbox.sh"
+    sandbox_sh.write_bytes((ROOT / "deploy" / "macos" / "mediator-sandbox.sh").read_bytes())
     (code / "preprocessor").mkdir()
     for name in ("owner_trust.py", "ea_config.py"):
         (code / "preprocessor" / name).write_bytes((ROOT / "preprocessor" / name).read_bytes())
@@ -84,7 +86,10 @@ def _host(tmp_path, chat=None):
         f'EA_PRIVATE_DIR={owner}/.ea-private EA_BOT_HOME={bot} {sys.executable} {code}/preprocessor/owner_trust.py '
         f'seed --ea-dir {bot}/.ea "$@" || exit 1\n'
         f'mkdir -p {live} && touch {live}/.deployed-commit\n'
-        f'echo "<string>--sandbox</string>" > {launchd}/org.ea-system.ea-mail-mediator.plist\n'
+        f'echo "<string>--sandbox</string><string>{state}/mediator.sb</string>" '
+        f'> {launchd}/org.ea-system.ea-mail-mediator.plist\n'
+        f'. {sandbox_sh}; mediator_sandbox_profile {owner} "$(cd {bot} && pwd -P)" /made/up/T /made/up/C '
+        f'> {state}/mediator.sb\n'
         f'touch {launchd}/org.ea-system.ea-chat-bot.plist\n')
     _sh(code / "deploy" / "enable-mail-mediation.sh",
         f'echo "enable-mail-mediation $*" >> {log}\n'
@@ -315,6 +320,18 @@ def test_a_mediator_with_no_sandbox_makes_the_services_a_step_again(tmp_path):
     counts the services as not done and writes them again."""
     script, env, log, state, owner = _installed_mac(tmp_path)
     (tmp_path / "LaunchDaemons" / "org.ea-system.ea-mail-mediator.plist").write_text("<plist/>\n")
+    r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    section = r.stdout.split("The install's root steps on macOS", 1)[1].split("Checking this machine", 1)[0]
+    assert re.findall(r"^  to do  (the hardened services):", section, re.M) == ["the hardened services"], section
+
+
+def test_a_sandbox_profile_from_an_older_list_makes_the_services_a_step_again(tmp_path):
+    """The mediator's sandbox profile is the root step's to write, so a name
+    an update adds to its list reaches the Mac when the step runs again."""
+    script, env, log, state, owner = _installed_mac(tmp_path)
+    prof = state / "mediator.sb"
+    prof.write_text("".join(ln for ln in prof.read_text().splitlines(True) if '/update.json")' not in ln))
     r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
                        stdin=subprocess.DEVNULL)
     section = r.stdout.split("The install's root steps on macOS", 1)[1].split("Checking this machine", 1)[0]

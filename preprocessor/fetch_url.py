@@ -41,6 +41,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import socket
 import sys
 from datetime import datetime, timezone
@@ -245,8 +246,9 @@ def fetch_with_requests(url: str, timeout: int = 15,
                         max_bytes: int = MAX_DOWNLOAD_BYTES) -> requests.Response:
     """GET `url`, validating every redirect hop. Redirects are walked by
     hand (allow_redirects=False) so a public URL cannot bounce us into an
-    internal service."""
-    current = url
+    internal service. Each hop's log record carries one id for the call
+    (`walk`), so outbound_review can tell the hops of one link."""
+    current, walk = url, secrets.token_hex(8)
     for hop in range(max_redirects + 1):
         info = validate_url(current)
         with pinned_dns(info["host"], info["addrinfo"]):
@@ -259,7 +261,7 @@ def fetch_with_requests(url: str, timeout: int = 15,
             )
         _log_event("fetch", url=current, host=info["host"],
                    ip=info["ips"][0], ips=info["ips"], method="requests",
-                   status=resp.status_code, hop=hop)
+                   status=resp.status_code, hop=hop, walk=walk)
         if resp.status_code in REDIRECT_STATUSES:
             location = resp.headers.get("Location", "")
             resp.close()

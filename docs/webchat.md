@@ -1,4 +1,4 @@
-# Tacitus web chat: the contract (v0, 2026-10-30)
+# Tacitus web chat: the contract
 
 Tacitus ships its own chat interface so an install needs no
 third-party chat service. The bot process serves a small web app (a PWA) over HTTP on
@@ -13,7 +13,7 @@ live traffic. The security rules (who is the owner, the origin rule,
 what the bot serves at all) are in docs/security-model.md, Web chat; each is
 restated below where it applies.
 
-Three parts, built in parallel against this contract:
+Three parts keep this contract:
 
 - **A. `botcore/botcore/chat/web_frontend.py`**: `WebFrontend(ChatFrontend)`,
   the store, the HTTP server and the SSE event stream. Serves the static
@@ -868,6 +868,7 @@ carries that button instead.
 | Scheduled work stopped (the cron heartbeat) | the sentinel | problem, pushes |
 | Claude sign-in needs you; Mail sign-in needs you (the ledger sync's last run found no Outlook token); Mail helper stopped (the mediator's unit, where mail mediation is on) | the sentinel | problem, pushes. Mail sign-in needs you carries Sign in again, which says `connect Outlook` (preprocessor/outlook_signin.py), except where the Graph gate holds the sign-in with its sign-in from the chat off (the default); it clears once a chat sign-in saved, before the sentinel's next run |
 | Program files unprotected (the deploy tree's check) | the sentinel | problem, pushes |
+| Work held: the pause cannot be read, so no scheduled run starts and chat answers nothing | the pause as a scheduled run reads it (`ea_config.scheduled_pause`), on each tick | problem, pushes |
 | Start at boot is off; a second copy runs; no afternoon update; no weekly review; a scheduled job failed (a briefing, the weekly review, or a calendar protection write); held messages stuck; running an older copy; a check the sentinel adds later | the sentinel | warn |
 | Checks stopped (the sentinel's results are over 40 minutes old) | the sentinel's `results.json` | warn |
 | Outlook is not answering, or is limiting Tacitus | `circuit-breakers.json`, the Graph lanes | warn, however long (Microsoft's outage asks nothing of the owner) |
