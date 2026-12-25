@@ -101,17 +101,6 @@ def remote_model(cfg: dict | None = None) -> str:
     return str(cfg.get("model") or "")
 
 
-def _raw_config() -> tuple[Path, dict]:
-    path = _owner_trust.private_dir() / _rl.CONFIG_FILE
-    try:
-        raw = json.loads(_owner_trust.read_owner_file(path))
-    except FileNotFoundError:
-        raise _rl.RemoteLLMError(f"{path} does not exist; write the endpoint and model first") from None
-    if not isinstance(raw, dict):
-        raise _rl.RemoteLLMError(f"{path} is not a JSON object")
-    return path, raw
-
-
 def enable(share: float = 0.5, lanes: list[str] | None = None, days: int = DEFAULT_DAYS,
            today: date | None = None, arm: str = "remote") -> dict:
     """Write the `ab` block: a share, the lanes, a window of `days` from
@@ -129,9 +118,7 @@ def enable(share: float = 0.5, lanes: list[str] | None = None, days: int = DEFAU
     from datetime import timedelta
     block = {"share": share, "lanes": lanes, "from": today.isoformat(),
              "until": (today + timedelta(days=int(days))).isoformat(), "arm": arm}
-    path, raw = _raw_config()
-    raw["ab"] = block
-    _owner_trust.write_owner_file(path, (json.dumps(raw, indent=2) + "\n").encode(), mode=0o600)
+    _rl.edit_config(lambda raw, _fresh: raw.update(ab=block))
     return block
 
 
@@ -139,11 +126,14 @@ def disable() -> dict:
     """Close the window today; topics already drawn keep their arm."""
     if not _rl._owner():
         raise _rl.RemoteLLMError("only the owner can set the A/B")
-    path, raw = _raw_config()
-    block = raw.get("ab") if isinstance(raw.get("ab"), dict) else {}
-    block["until"] = (date.today() - __import__("datetime").timedelta(days=1)).isoformat()
-    raw["ab"] = block
-    _owner_trust.write_owner_file(path, (json.dumps(raw, indent=2) + "\n").encode(), mode=0o600)
+    block: dict = {}
+
+    def change(raw: dict, _fresh: bool) -> None:
+        block.update(raw["ab"] if isinstance(raw.get("ab"), dict) else {})
+        block["until"] = (date.today() - __import__("datetime").timedelta(days=1)).isoformat()
+        raw["ab"] = block
+
+    _rl.edit_config(change)
     return block
 
 

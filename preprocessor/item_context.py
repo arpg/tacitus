@@ -96,10 +96,11 @@ typed message of his) gets the fixed line for an item kept on the machine
 (`local`) and each higher level as keep_gate gives it today; his own
 words go at every level. A chat turn the owner started, proven by
 owner_turn() and never by a string a caller passes, reads every part at
-full when the owner-private `chat_reads` setting is `full` (the choice of
-this install's owner: a chat turn he starts may read any of his mail);
-with `chat_reads` `off`, the default for other installs, it reads kept
-mail as the mail gate gives a chat read (the record's text at `local`).
+full when the owner-private `chat_reads` setting is `full` (what
+`remote_llm.py init` writes on a new install: a chat turn he starts may
+read any of his mail); with `chat_reads` `off`, which a missing key and a
+file that does not read count as, it reads kept mail as the mail gate
+gives a chat read (the record's text at `local`).
 That is one rule (reads, the table at "the chat-reads rule" below), and
 every place mail text enters a hosted turn asks it: the mail mediator's
 reads (mail_privacy, proving the run with run_turn), the bot's prefetch

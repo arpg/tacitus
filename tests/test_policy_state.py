@@ -913,6 +913,134 @@ def test_a_config_caught_in_the_middle_of_a_write_is_read_again(tree, monkeypatc
         assert ea_config.is_ea_enabled() is enabled
 
 
+@pytest.mark.parametrize("state", [
+    pytest.param("closed", marks=pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file of any mode")),
+    "damaged"])
+@pytest.mark.parametrize("steps", [(), ("pause",), ("pause", "resume"), ("resume",)])
+def test_no_switch_is_copied_from_a_config_that_cannot_be_used(tree, monkeypatch, quick_reads, capsys, state, steps):
+    """The defaults are not the owner's settings: adopt, pause and resume
+    copy no switch until ea-config.json can be read, and the first adopt
+    after the repair copies what the file says."""
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    _config(tree, ea_enabled=True, drafting=False, admissions_filter={"enabled": True})
+    whole = config.read_text()
+
+    def spoil():
+        if config.exists():
+            config.chmod(0o644)
+        config.write_text(whole if state == "closed" else whole[:-9])
+        config.chmod(0o000 if state == "closed" else 0o644)
+
+    spoil()
+    assert ps.main(["adopt"]) == 0
+    said = capsys.readouterr().out
+    assert "no switch is copied while" in said and str(config) in said
+    assert not ps.path().exists()
+    for step in steps:
+        ps.main([step])
+        doc = json.loads(ps.path().read_text()) if ps.path().exists() else {"switches": {}}
+        assert doc["switches"] == {} and "adopted" not in doc
+        assert (doc.get("paused") is True) is (step == "pause")
+        if ps.path().exists():
+            assert not any(ps.owner_copy().values()), "a switch the copy does not name is off"
+        spoil()  # resume may have started a new file
+    assert ps.adopt()["written"] is False
+    # The repair, then the next scheduled run.
+    config.chmod(0o644)
+    config.write_text(whole)
+    assert ps.adopt()["written"] is True
+    doc = json.loads(ps.path().read_text())
+    assert doc["switches"] == {"drafting": False, "guestless_events": True, "closure_hill_climb": True,
+                               "admissions_filter": True}
+    assert (doc.get("paused") is True) is (steps == ("pause",))
+    assert ps.allows("admissions_filter") is True and ps.allows("drafting") is False
+
+
+def test_setup_records_only_its_own_answer_beside_a_damaged_config(tree, monkeypatch, quick_reads):
+    _as_owner(monkeypatch, ps)
+    (tree["ea"] / "config" / "ea-config.json").write_text("{broken")
+    assert ps.record_setup({"drafting": True}) is True
+    assert json.loads(ps.path().read_text())["switches"] == {"drafting": True}
+
+
+def test_show_tells_a_copy_that_names_no_switch_from_no_copy(tree, monkeypatch, quick_reads):
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    config.write_text("{broken")
+    said = ps.render(ps.report())
+    assert "You have no copy yet, and no switch is copied while" in said
+    ps.set_paused(True)
+    said = ps.render(ps.report())
+    assert "You have no copy yet" not in said
+    assert "They count as off until the assistant's copy is repaired" in said
+
+
+def test_show_names_a_config_that_cannot_be_used(tree, monkeypatch, quick_reads):
+    """The defaults are not shown as what ea-config.json says."""
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    config.write_text("{broken")
+    for step in (None, "pause"):
+        if step:
+            ps.main([step])
+        said = ps.render(ps.report())
+        assert f"cannot be used, so its switches read as the defaults: {config} is not valid JSON" in said
+        assert "policy_switches.py resume" in said and "the default is on)" in said
+        assert "in ea-config.json)" not in said
+    _config(tree, ea_enabled=True)
+    said = ps.render(ps.report())
+    assert "cannot be used" not in said and "assistant's on in ea-config.json" in said
+
+
+def test_a_config_damaged_between_two_reads_is_not_copied_as_the_defaults(tree, monkeypatch, quick_reads):
+    """The check and the values come from one read."""
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    _config(tree, drafting=False, admissions_filter={"enabled": True})
+    real = Path.read_text
+
+    def read_text(self, *a, **kw):
+        text = real(self, *a, **kw)
+        if self == config:
+            config.write_text("{broken")
+        return text
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert ps.adopt()["written"] is True
+    assert json.loads(real(ps.path()))["switches"] == {
+        "drafting": False, "guestless_events": True, "closure_hill_climb": True, "admissions_filter": True}
+
+
+def test_resume_says_which_switches_are_off_until_the_new_file_is_copied(
+        tree, monkeypatch, quick_reads, capsys):
+    _as_owner(monkeypatch, ps)
+    config = tree["ea"] / "config" / "ea-config.json"
+    _config(tree, admissions_filter={"enabled": True})
+    whole = config.read_text()
+    config.write_text(whole[:-4])
+    ps.main(["pause"])
+    capsys.readouterr()
+    assert ps.main(["resume"]) == 0
+    got = capsys.readouterr()
+    assert json.loads(got.out)["off_until_copied"] == list(ps.SWITCHES)
+    assert f"count as off until the next scheduled run copies them from the new file: {', '.join(ps.SWITCHES)}" in got.err
+    assert not any(ps.owner_copy().values())
+    # The run copies the new file's defaults. The file put back later opens
+    # nothing past the owner's copy, and the command the message names does.
+    assert ps.adopt()["written"] is True
+    config.write_text(whole)
+    assert ps.adopt()["written"] is False and ps.allows("admissions_filter") is False
+    assert "`set <switch> on`" in got.err
+    assert ps.main(["set", "admissions_filter", "on"]) == 0 and ea_config.admissions_filter_enabled() is True
+    # With every switch in the owner's copy, resume names none.
+    config.write_text("{broken")
+    capsys.readouterr()
+    assert ps.main(["resume"]) == 0
+    got = capsys.readouterr()
+    assert "off_until_copied" not in json.loads(got.out) and "count as off" not in got.err
+
+
 def test_the_line_in_chat_and_the_log_name_the_file_at_fault(tree, monkeypatch, quick_reads):
     from plain_words import JARGON
     from preprocessor.chatbot import turn_gate
@@ -1038,3 +1166,11 @@ def test_the_pause_row_names_what_stops_in_a_mode_with_no_chat(tree, monkeypatch
     [row] = [r for r in d.RESULTS if r["name"].startswith("pause")]
     assert row["name"] == "pause: ea-config.json" and row["status"] == "FAIL"
     assert row["detail"].startswith("no scheduled run starts: ")
+
+
+@pytest.mark.parametrize("profile", [["x"], {"a": 1}, 3, None])
+def test_a_profile_that_is_no_text_reads_as_the_default_mode(profile):
+    """The switches' readers work out the profile, so a wrong one there
+    must not stop them."""
+    assert ea_config.resolve_profile({"profile": profile}) == (ea_config.DEFAULT_PROFILE, {}, False)
+    assert ea_config.switch_values({"profile": profile, "admissions_filter": {"enabled": True}})["admissions_filter"] is True

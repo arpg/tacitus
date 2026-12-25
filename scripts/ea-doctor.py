@@ -485,11 +485,34 @@ def check_codex_confined():
         return
     if held:
         ok(name, detail)
+        _check_codex_sorts_mail()
     else:
         fail(name, detail,
              f"put Claude back: {back}. Then update macOS and Codex and run: "
              f"bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))} (it puts in a Codex that passes, and "
              "takes one whose commands get out of the sandbox off ea-bot's account)")
+
+
+def _check_codex_sorts_mail():
+    """On a Mac where Codex is the choice for sorting mail: WARN when the
+    owner's own Codex is not the program that passed the setup step's check
+    (after an update of Codex, for one), because Claude then sorts the mail."""
+    try:
+        import hosted_text
+        import model_routing
+        if model_routing.harness_of(model_routing.hosted_model("tagging")) not in model_routing.MAC_OWN_COPY:
+            return
+        exe = hosted_text.owner_binary()
+        if exe and hosted_text.owner_checked(exe):
+            return
+    except Exception as e:
+        warn("codex: sorting mail", f"not checked: {type(e).__name__}: {e}")
+        return
+    step = f"bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))}"
+    warn("codex: sorting mail",
+         (f"your Codex ({exe}) is not the one that passed the check, or it changed since" if exe
+          else "your own account has no Codex") + ". Claude sorts your mail",
+         f"check it: EA_CODEX_BIN={shlex.quote(exe)} {step}" if exe else f"install Codex, then run: {step}")
 
 
 def check_users_and_dirs(ea_dir: Path):
@@ -1168,11 +1191,31 @@ def check_decision_record() -> None:
          "~/.ea-private/owner-decisions.jsonl fixes a wrong mode")
 
 
+def _native_app():
+    """scripts/native_app.py, beside this file."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("native_app", Path(__file__).resolve().with_name("native_app.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def check_native_accounts(ea_dir: Path) -> None:
     """The macOS native-accounts backend (docs/macos-native-accounts.md): one
     PASS row when no backend is macos; else the helper agent, its three
     permissions, the Mail accounts and calendars the scope names, and the
-    availability provider."""
+    availability provider. First, where the owner asked for it, whether the
+    ready-built app runs and is the one this release names."""
+    if sys.platform == "darwin":
+        try:
+            app = _native_app()
+            mac = app.Mac(home=Path.home())
+            row = app.doctor_row(mac.status()) if mac.asked() else None
+        except Exception as e:
+            warn("the Tacitus app", f"check failed: {e}")
+        else:
+            if row:
+                rec(row["status"], row["name"], row["detail"], row["fix"])
     try:
         import native_accounts
         rows = native_accounts.doctor_rows(
@@ -2810,8 +2853,10 @@ def check_chat_reads():
     except Exception as e:
         warn(name, f"unreadable: {e}")
         return
+    named = "in full" if full else "as its summary when it is kept on your machine"
     claude = (" A file for the Claude app may hold any of your mail, kept mail too." if handoff else
-              " A file for the Claude app holds kept mail only as its keep level allows, and says what it left out.")
+              " A file for the Claude app holds kept mail only as its keep level allows, and says what it left "
+              f"out; an item you name and ask to include when you type the ask goes in {named}.")
     if not gate:
         ok(name, "the mail gate is off: every lane reads mail as it is")
     elif full:

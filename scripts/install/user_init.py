@@ -195,13 +195,46 @@ def private_secrets_file() -> Path:
     return priv / "secrets.env"
 
 
+def cannot_read(path: Path, e: OSError) -> SystemExit:
+    """The stop for settings that are there and that this login cannot read."""
+    return SystemExit(
+        f"ERROR: this login cannot read {path} ({e.strerror or e}). Nothing was changed there.\n"
+        "  After the root step (deploy/apply-host.sh) the settings open only to a login\n"
+        "  made after it: log out of this computer, log in again, and start setup again.")
+
+
+def present(path: Path) -> bool:
+    """True for a file this process can read, False for one that is not
+    there. Any other answer stops the run, so settings this login cannot
+    read never count as absent and are never written over. (Path.exists
+    says False for both on Python 3.14.)"""
+    try:
+        with open(path, "rb"):
+            return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as e:
+        raise cannot_read(path, e) from None
+
+
+def check_settings_readable() -> None:
+    """Stop when the settings directory is there and this login cannot list it."""
+    try:
+        os.listdir(CONFIG_DIR)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    except OSError as e:
+        raise cannot_read(CONFIG_DIR, e) from None
+
+
 def load_existing(filename: str) -> dict:
-    """Load existing config file if it exists, for --update mode."""
+    """Load existing config file if it exists, for --update mode. One this
+    login cannot read stops the run (present)."""
     path = CONFIG_DIR / filename
-    if path.exists():
+    if present(path):
         try:
             return json.loads(path.read_text())
-        except (json.JSONDecodeError, OSError):
+        except json.JSONDecodeError:
             pass
     return {}
 
@@ -232,11 +265,33 @@ def without_template(existing: dict, template: dict) -> dict:
     return out
 
 
+def write_as_resident(path: Path, text: str) -> bool:
+    """Write a file of the EA tree as the resident, whose files they are
+    after the root step (preprocessor/resident_io.py), at the mode it has,
+    or 0640. False, with nothing written, in any other process (before the
+    root step the tree is this account's own) and on any other tree. A file
+    this login cannot read is not replaced (present)."""
+    pre = str(Path(__file__).resolve().parents[2] / "preprocessor")
+    if pre not in sys.path:
+        sys.path.insert(0, pre)
+    import owner_trust
+    import resident_io
+    if (os.path.realpath(EA_DIR) != os.path.realpath(owner_trust.install_ea_dir())
+            or not resident_io.is_owner()):
+        return False
+    mode = path.stat().st_mode & 0o777 if present(path) else 0o640
+    if not resident_io.replace_text(path, text, mode=mode):
+        raise SystemExit(f"  {path} was not written")
+    return True
+
+
 def save_config(filename: str, data: dict):
     """Save config JSON to EA_DIR/config/."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     path = CONFIG_DIR / filename
-    path.write_text(json.dumps(data, indent=2) + "\n")
+    text = json.dumps(data, indent=2) + "\n"
+    if not write_as_resident(path, text):
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
     print(f"  -> Saved {path}")
 
 
@@ -244,7 +299,7 @@ def merge_env_file(path: Path, data: dict, mode: int = 0o600):
     """Merge key=value pairs into an env file, preserving existing keys/order."""
     existing: dict = {}
     order: list = []
-    if path.exists():
+    if present(path):
         for line in path.read_text().splitlines():
             if "=" in line and not line.strip().startswith("#"):
                 k, v = line.split("=", 1)
@@ -256,9 +311,11 @@ def merge_env_file(path: Path, data: dict, mode: int = 0o600):
         if k not in existing:
             order.append(k)
         existing[k] = v
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(f"{k}={existing[k]}" for k in order) + "\n")
-    path.chmod(mode)
+    text = "\n".join(f"{k}={existing[k]}" for k in order) + "\n"
+    if path != EA_DIR / ".env" or not write_as_resident(path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(mode)
     print(f"  -> Saved {path}")
 
 
@@ -340,7 +397,7 @@ def frontend_now() -> str:
     and with no file yet the template's, the web chat, which setup.sh
     would copy."""
     path = CONFIG_DIR / "ea-config.json"
-    data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
+    data = load_existing("ea-config.json") if present(path) else template_values("ea-config.json")
     block = data.get("chat") if isinstance(data.get("chat"), dict) else {}
     return str(block.get("frontend") or "slack")
 
@@ -362,7 +419,7 @@ def write_chat_config(block: dict):
     """Merge the chat block into ea-config.json, keeping every other key;
     with no file yet it starts from the template, as setup.sh would."""
     path = CONFIG_DIR / "ea-config.json"
-    data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
+    data = load_existing("ea-config.json") if present(path) else template_values("ea-config.json")
     data["chat"] = block
     save_config("ea-config.json", data)
 
@@ -477,7 +534,7 @@ def make_tree() -> None:
 def read_vips() -> list[str]:
     """The addresses in vip_senders.txt, comments left out."""
     vip_path = CONFIG_DIR / "vip_senders.txt"
-    if not vip_path.exists():
+    if not present(vip_path):
         return []
     return [line.strip() for line in vip_path.read_text().splitlines()
             if line.strip() and not line.startswith("#")]
@@ -831,7 +888,7 @@ def write_profile(values: dict, ctx: dict) -> dict:
     and reports.schedule. With no file yet it starts from the template,
     which setup.sh would have copied first; setup.sh run later keeps them."""
     path = CONFIG_DIR / "ea-config.json"
-    data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
+    data = load_existing("ea-config.json") if present(path) else template_values("ea-config.json")
     data["profile"] = values["profile"]
     data["profile_version"] = _ea_config().PROFILE_VERSION
     if values["profile"] == "reviewer":
@@ -1275,7 +1332,7 @@ def add_gmail_account_to_profile(account: str, key: str = "gmail_accounts") -> N
     a fresh install, which the identity phase writes. `key` names another
     owner address list (alt_emails, for an Outlook account that is not the
     work address)."""
-    if not (CONFIG_DIR / Q.PROFILE_FILE).exists():
+    if not present(CONFIG_DIR / Q.PROFILE_FILE):
         return
     prof = load_existing(Q.PROFILE_FILE)
     listed = prof.get(key)
@@ -1295,7 +1352,7 @@ def write_backend_choice(choice: dict, availability: str) -> dict:
     accounts.py); with availability.provider. A Graph block keeps no
     account. Returns ea-config.json as written."""
     path = CONFIG_DIR / "ea-config.json"
-    data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
+    data = load_existing("ea-config.json") if present(path) else template_values("ea-config.json")
     for kind, block in choice.items():
         data[kind] = {"backend": block["backend"]} if block["backend"] == "graph" else dict(block)
     data["availability"] = {**(data.get("availability") if isinstance(data.get("availability"), dict)
@@ -1344,7 +1401,7 @@ def write_gmail_choice(account: str, labels: bool | None = None,
         else {"backend": "graph", "account": ""}
     choice = {"mail": {"backend": "gmail", "account": account}, "calendar": cal}
     path = CONFIG_DIR / "ea-config.json"
-    data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
+    data = load_existing("ea-config.json") if present(path) else template_values("ea-config.json")
     data.update({k: dict(v) for k, v in choice.items()})
     if calendar != "google":
         data["calendar"] = {"backend": "graph"}
@@ -1458,7 +1515,7 @@ def write_chat(values: dict, ctx: dict | None = None) -> dict | None:
     if not platform:
         return None
     path = CONFIG_DIR / "ea-config.json"
-    current = load_existing("ea-config.json").get("chat") if path.exists() else None
+    current = load_existing("ea-config.json").get("chat") if present(path) else None
     current = current if isinstance(current, dict) else {}
     block = None
     if platform == "web":
@@ -1599,7 +1656,7 @@ def write_drive(values: dict, ctx: dict, sign_in: bool = False) -> dict:
     user-profile.json; the file's other keys stay. With `sign_in` (the
     terminal) and the answer yes, each account signs in now."""
     accounts = [a.strip().lower() for a in values.get("drive-accounts") or [] if a.strip()]
-    kept = load_existing(Q.PROFILE_FILE) if (CONFIG_DIR / Q.PROFILE_FILE).exists() else {}
+    kept = load_existing(Q.PROFILE_FILE) if present(CONFIG_DIR / Q.PROFILE_FILE) else {}
     merged = dict(kept)
     merged["drive_accounts"] = accounts
     save_config(Q.PROFILE_FILE, merged)
@@ -1676,8 +1733,10 @@ def write_vip(values: dict, ctx: dict | None = None) -> list[str]:
         "# The EA adds entries when you say 'this person is very important' in Slack.",
         "",
     ] + all_vips
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    vip_path.write_text("\n".join(lines) + "\n")
+    text = "\n".join(lines) + "\n"
+    if not write_as_resident(vip_path, text):
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        vip_path.write_text(text)
     print(f"  -> Saved {vip_path} ({len(all_vips)} VIPs)")
     return all_vips
 
@@ -1742,7 +1801,7 @@ LATER_TARGETS = {"inbox": ("preprocessor-config.json", None),
 def untouched(pid: str) -> bool:
     """True when a later phase's target is absent or still the template's."""
     name, key = LATER_TARGETS[pid]
-    if not (CONFIG_DIR / name).exists():
+    if not present(CONFIG_DIR / name):
         return True
     now, tpl = load_existing(name), template_values(name)
     if key:
@@ -2327,10 +2386,11 @@ def main():
 
     # Override EA_DIR if specified
     use_ea_dir(args.ea_dir or EA_DIR)
+    check_settings_readable()
 
     # Safety check
     profile_path = CONFIG_DIR / "user-profile.json"
-    if profile_path.exists() and not args.update and not args.force and not args.style_only and not args.phase:
+    if present(profile_path) and not args.update and not args.force and not args.style_only and not args.phase:
         print(f"ERROR: A configuration already exists at {EA_DIR}/")
         print()
         print("  To update the existing configuration:  python3 scripts/install/user_init.py --update")

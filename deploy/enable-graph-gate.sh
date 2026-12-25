@@ -45,6 +45,7 @@ REAL_HOME="$(eval echo ~"$REAL_USER")"
 REAL_UID="$(id -u "$REAL_USER")"
 REAL_GROUP="$(id -gn "$REAL_USER")"
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
+ASKED="$*"
 EA_BOT_HOME="$(eval echo ~ea-bot 2>/dev/null || echo /home/ea-bot)"
 # The auth directory's physical path, from ea-bot's home; every step in it
 # happens inside the directory, entered and checked (deploy/tree-custody.sh).
@@ -119,6 +120,10 @@ status(){
 preflight(){
     [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null \
         || die "The Graph gate is installed on Linux with systemd only."
+    # install_tree takes the code from this commit. /opt/ea-system is a copy
+    # with no git data.
+    sudo -u "$REAL_USER" git -C "$SRC" cat-file -e HEAD:preprocessor/graph_gate.py 2>/dev/null \
+        || die "$SRC holds no git commit with the gate's code. Nothing was changed. Run the script from your git checkout: sudo bash <your git checkout>/deploy/enable-graph-gate.sh${ASKED:+ $ASKED}"
     # The gate runs on the system Python with root's packages only (-I): a
     # package in a user's own directory is code that user can change.
     if ! "$PY" -I -c 'import msal, requests' 2>/dev/null; then
@@ -130,8 +135,6 @@ preflight(){
         "$PY" -I -c 'import msal, requests' 2>/dev/null \
             || die "The system Python has no msal or requests package. Install both for all users, then run this again."
     fi
-    sudo -u "$REAL_USER" git -C "$SRC" cat-file -e HEAD:preprocessor/graph_gate.py 2>/dev/null \
-        || die "$SRC has no committed preprocessor/graph_gate.py. Run this from the repo's main checkout."
 }
 
 preflight_passkey(){

@@ -1490,7 +1490,7 @@ def _cmd_retire(args, argv: list | None = None) -> int:
                     raise ValueError("a privacy rule is withdrawn only on the user's own words: "
                                      "add --quote \"<their words>\"")
                 return _stage_privacy(argv or [])
-            rule = pr.change(lambda d: retire_rule(d, args.id, args.note or ""))
+            rule = pr.shown({"rules": [pr.change(lambda d: retire_rule(d, args.id, args.note or ""))]})["rules"][0]
         else:
             rule = update(lambda d: retire_rule(d, args.id, args.note or ""))
     except (KeyError, ValueError) as e:

@@ -46,8 +46,8 @@ round: its command always runs from your git checkout.
 
 Steps 1, 2 and 4 are root commands. Step 1 runs step 2 itself when its
 audit finds it due, so on most days step 1 is the only command you
-type. Run from `/opt/ea-system`, it cannot do step 4: use that step's
-own command.
+type. Run from `/opt/ea-system`, it does not start step 4: it prints
+that step's command for you to run from your git checkout.
 
 ## 1. The root step
 
@@ -82,7 +82,7 @@ run. On Linux the scripts are, in order:
 | `enable-resident-netpolicy.sh` | step 2 |
 | `ssh-deny-resident.sh` | nobody logs in over ssh as the assistant |
 | `stage-proc-hidepid.sh` | the assistant cannot see other users' processes (after a reboot) |
-| `enable-graph-gate.sh` | step 4, on an install that has the gate; it stops with no change when step 1 runs from `/opt/ea-system` |
+| `enable-graph-gate.sh` | step 4, on an install that has the gate; from `/opt/ea-system`, step 1 prints the command for you to run from your git checkout |
 
 On a Mac the same command runs the Mac order: the services as
 LaunchDaemons, mail mediation with the mediator's sandbox, the network
@@ -278,15 +278,15 @@ this.
 **Run it from your git checkout.** That is the folder you cloned Tacitus
 into, the one with a `.git` folder in it. The script installs the commit
 that folder is at. `/opt/ea-system` is a copy of the code with no git
-data, so the script stops there before it changes anything, and step 1
-run from there ends with `failed: enable-graph-gate`. The updates do not
-move your checkout. Before you run the command, see that
-`git -C <your git checkout> log -1 --oneline` names the commit in
+data, so step 1 run from there prints this command for you and does not
+start the script; step 1 run from your git checkout does the same as this
+step. The updates do not move your checkout. Before you run the command,
+see that `git -C <your git checkout> log -1 --oneline` names the commit in
 `/opt/ea-system/.deployed-commit`. When it does not, on an install with
 an update channel, bring the checkout to the installed release first:
 
 ```
-git -C <your git checkout> fetch --tags
+git -C <your git checkout> fetch origin 'refs/tags/v*:refs/tags/v*'
 git -C <your git checkout> checkout "$(cat /opt/ea-system/.version)"
 ```
 
@@ -305,7 +305,7 @@ gone, it says so and names `--sign-in`.
 **How to undo.** Before the update, write down the commit of the gate you
 have: `cat /opt/ea-gate/COMMIT` (`--status` shows it too). To step back,
 make a separate worktree at that commit, from your git checkout, and run
-its copy of the script:
+its copy of the script (`<dir>` is a full path, such as `/home/you/gate-before`):
 
 ```
 git -C <your git checkout> worktree add <dir> <commit>
