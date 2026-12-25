@@ -69,6 +69,8 @@ _TURN_ITEMS.pop('1700000000.000100', None) -> None
 _model_flags('local-27b+slim', '') -> ['--model', 'local-27b+slim']
 _run_claude_streaming(['-p', <text 55237f586f>, '--model', 'local-27b+slim', '--output-format', 'json', '--allowedTools', 'Bash,Read', '--session-id', 'sess-new-0001', '--tools', 'Bash,Read,Write', '--bare', '--disallowedTools', 'WebFetch', '--strict-mcp-config'], timeout=420, label='mono', run_id='run-0001', extra_env={'EA_GATEWAY': '1'}, record={'lane': 'chat', 'room': 'main', 'side': False, 'channel': 'C-MAIN', 'thread': '1700000000.000100', 'prompt_size': {'kind': 'main', 'bytes': 3989}}, result_chars=12000, cwd=None, progress=<progress 1>) -> <result 1> ClaudeResult(output='', returncode=-1, timed_out=True)
 <event 1>.set()
+_routing.harness_of('claude') -> 'claude'
+_HARNESS_TURNS.get('claude') -> None
 log WARNING 'model arm: remote turn timeout; Claude takes the turn on model-default'
 session_registry.invalidate('1700000000.000100') -> None
 session_registry.lookup('1700000000.000100') -> ('sess-new-0001', False, {})

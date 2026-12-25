@@ -1,6 +1,6 @@
 """Context exports: a thread's context as a file, in three phases. The
 owner's side gathers the mail and files into a private workspace; the
-remote model, or Claude from a copy of the manifest, writes the briefing;
+remote model, or the hosted model that chats run on, writes the briefing;
 the bundle is uploaded. A basic briefing stands in when none is
 written.
 
@@ -10,7 +10,7 @@ import json
 import logging
 from datetime import datetime
 from pathlib import Path
-from preprocessor import chat as _chat, resident_io as _resident_io
+from preprocessor import chat as _chat, hosted_text as _hosted_text, resident_io as _resident_io
 from preprocessor.chatbot.turns import _active_lock, _active_threads
 from preprocessor.chatbot.claude_run import _sudo_claude_cmd
 from preprocessor.chatbot.turn_prompt import (
@@ -41,6 +41,8 @@ CONTEXT_EXPORT_MANIFEST_CHARS = 200_000
 # A context export is one long remote call on demand; it can queue for a
 # request slot far longer than the bot's other short remote calls can.
 CONTEXT_EXPORT_SLOT_WAIT_S = 45.0
+# How long the hosted model has for the briefing.
+CONTEXT_EXPORT_HOSTED_S = 300
 
 
 def _handle_context_export(channel: str, thread_ts: str | None, msg_ts: str):
@@ -50,8 +52,10 @@ def _handle_context_export(channel: str, thread_ts: str | None, msg_ts: str):
     1. Collect: run context_export.py collect (as the owner) to gather emails +
        attachments into an owner-private workspace
     2. Summarize: the remote model writes the briefing markdown from the
-       manifest when one is configured; otherwise Claude (as ea-bot) writes
-       it from a copy of the manifest placed in the resident's exports dir
+       manifest when one is configured; otherwise the hosted model that chats
+       run on does (hosted_text.run): Claude (as ea-bot) from a copy of the
+       manifest placed in the resident's exports dir, another one from the
+       manifest in its prompt. No model that is not set up here is started
     3. Package + upload: bundle the private workspace and upload it
 
     The resident sees only the manifest copy and writes only briefing.md;
@@ -124,7 +128,7 @@ def _handle_context_export(channel: str, thread_ts: str | None, msg_ts: str):
                  f"{collect_data.get('attachments_downloaded', 0)} attachments, "
                  f"{collect_data.get('ledger_entries_matched', 0)} ledger entries")
 
-        # --- Phase 2: Claude writes the briefing ---
+        # --- Phase 2: a model writes the briefing ---
         own_manifest = export_dir / "manifest.json"
         manifest_path = share_dir / "manifest.json"
         briefing_path = share_dir / "briefing.md"
@@ -140,24 +144,25 @@ def _handle_context_export(channel: str, thread_ts: str | None, msg_ts: str):
 
         # The remote model writes the briefing when one is configured: code
         # hands it the manifest and writes its answer where Claude would.
-        remote_briefing = _remote_text(
-            f"""{skill_text}
+        in_thread_prompt = f"""{skill_text}
 
 You are in in-thread mode. The bot already ran the collect step. The
 manifest JSON follows. Write the briefing markdown it describes. Output
 only the markdown, with no preamble and no code fences.
 
 Manifest:
-{manifest_text[:CONTEXT_EXPORT_MANIFEST_CHARS]}""",
+{manifest_text[:CONTEXT_EXPORT_MANIFEST_CHARS]}"""
+        remote_briefing = _remote_text(
+            in_thread_prompt,
             purpose="chat-context-export", max_tokens=6000, timeout=300,
             slot_wait=CONTEXT_EXPORT_SLOT_WAIT_S)
-        if remote_briefing:
-            if not _resident_io.replace_text(briefing_path, remote_briefing, 0o664):
-                log.warning("context export: could not write the remote briefing")
-        else:
+
+        def _claude_briefing(_prompt, model, *, timeout):
+            """Claude's own run: it reads the manifest file and writes the
+            briefing file, so the result carries no text."""
             # The export reads the manifest and writes one file: no MCP
             # server and no connector.
-            export_flags = ["--model", MODEL, "--allowedTools",
+            export_flags = ["--model", model, "--allowedTools",
                             "Read" + _resident_write_grants(), "--strict-mcp-config"]
             if _DISALLOWED_TOOLS:
                 export_flags += ["--disallowedTools", _DISALLOWED_TOOLS]
@@ -176,18 +181,29 @@ Read the manifest now and produce the briefing."""
             # The prompt goes in on stdin: an argument is readable in the
             # process list.
             manifest_claude_args = ["-p"] + export_flags
-            sp.run(
+            r = sp.run(
                 _sudo_claude_cmd(manifest_claude_args),
-                input=prompt, capture_output=True, text=True, timeout=300,
+                input=prompt, capture_output=True, text=True, timeout=timeout,
                 cwd=EA_BOT_HOME,
             )
+            return {"text": "", "rc": r.returncode, "stderr": str(r.stderr or "")[-300:], "usage": {}}
+
+        if not remote_briefing:
+            hosted = _hosted_text.run("chat", in_thread_prompt, MODEL, timeout=CONTEXT_EXPORT_HOSTED_S,
+                                      claude=_claude_briefing)
+            remote_briefing = hosted.get("text") or ""
+            if hosted.get("failed"):
+                FRONTEND.post(channel=channel, thread_ts=thread_ts,
+                              text=f"{hosted['failed']} The export has the conversation and the mail as they are, "
+                                   "with no summary.")
+        if remote_briefing and not _resident_io.replace_text(briefing_path, remote_briefing, 0o664):
+            log.warning("context export: could not write the briefing")
 
         # Read back as the resident: the text is uploaded, so a link at the
         # name must not hand the bot a file only the owner may read.
         briefing_text = _resident_io.read_text(briefing_path)
         if briefing_text is None:
-            # Claude may have written output to stdout instead
-            log.warning("Claude did not write briefing file, creating from manifest")
+            log.warning("no model wrote the briefing, creating it from the manifest")
             # Fallback: write a basic briefing from the manifest
             try:
                 manifest = json.loads(manifest_text)
@@ -257,7 +273,7 @@ Read the manifest now and produce the briefing."""
 
 
 def _write_fallback_briefing(manifest: dict, output_path: Path):
-    """Write a basic briefing when Claude fails to produce one."""
+    """Write a basic briefing when no model produced one."""
     lines = ["# Context Export", f"Exported: {manifest.get('exported_at', 'unknown')}", ""]
 
     lines.append("## Conversation Thread")

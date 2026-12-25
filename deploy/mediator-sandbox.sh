@@ -171,7 +171,7 @@ webchat-serve.sock release-signing update
 identity.json closure-policy.json owner-decisions.jsonl
 update.json accounts.json native-accounts.json brand.json claude.json claude-cli-cache.json
 evals.json install-check-targets.json ledger-sync.json mcp.json outbound-hosts.json owner-rooms.json
-pack-choice.json push.json role-vocabulary.json signature.txt sites.json slack_webhooks.json
+pack-choice.json push.json models-set-up.json role-vocabulary.json signature.txt sites.json slack_webhooks.json
 state-tidy.json transcripts.json antigravity-net.json codex-checked crontab-template.txt
 gate-passkey-pending.json owner-staged.jsonl owner-typed-words.jsonl scheduled-send-rows.json
 bot-inflight.json owner-runs.json checked-runs chat-cards.json letter-cards.json case-cards.json

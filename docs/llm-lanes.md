@@ -98,6 +98,10 @@ A switch the file does not set reads its default; `mail` defaults to `shadow`. T
 Claude and stay until the switch changes. Only an owner process reads the
 file, so ea-bot can neither read the endpoint key nor flip a switch.
 
+Where these tables say "Claude" for the hosted side, the model is the one
+the routing table names among those set up on the computer
+(docs/model-routing.md, "The models set up on this computer").
+
 **Read the switches:**
 
 ```text
@@ -191,8 +195,8 @@ route exists (its entry in `ea_config.HOSTED_MODELS`, the
 registry of hosted models): `chat` and `scheduling` run their
 lanes on the `codex` tier (docs/codex-harness.md); `briefing`, `audit`
 and `digests` hand their Claude lane to Codex in `run-agent.sh`
-(`model_routing.py harness --agent <agent>` prints `codex`, with no ghost
-gate: the owner chose it); and `tagging`, `thread_state` and `review`
+(`model_routing.py harness --agent <agent>` prints `codex`; no
+comparison is asked: the owner chose it); and `tagging`, `thread_state` and `review`
 make their tool-less call through `preprocessor/hosted_text.py`, on Codex
 with every tool off (docs/codex-harness.md, "Tool-less calls"). `mail`
 and `drafting` have no choice of their own, and a file that asks for
@@ -847,7 +851,7 @@ line; it never falls back to a Claude run.
   every run whose id is a scheduled lane's (`cron-...`): it answers
   `needs_owner` with the reason and makes no draft, whoever asks.
 - **One mention per item.** A do-list item does not repeat in the date
-  banner, "Needs you" or "Sent to Claude"; the banner names only due
+  banner, "Needs you" or "Handed off"; the banner names only due
   items no other section shows, a drafted reply included, and a
   follow-up that came due is not named again at the foot of the post.
   A row merged into another (`item_merges`) is one item with it. An item
@@ -960,7 +964,7 @@ one-click confirm (closure.py):
 - *Faculty meeting agenda* (Dean's Office): Reply needs you (a dean or a program officer): Two items: the lab move and the open hires.
 - *Simulator license renewal* (Robin Cho): Renew the simulator license for one year or for three? (9d)
 
-:arrow_up: *Sent to Claude* (1): one topic each in the EA channel
+:arrow_up: *Handed off* (1): one topic each in the EA channel
 - *Co-authoring the survey* (Lee Wong): a section of a paper to write
 
 :inbox_tray: *Replies owed*: 3, the oldest for 9 days. 1 has a draft ready for Send. No draft yet: Lab visit in November (4d, a meeting to place).
@@ -1073,7 +1077,7 @@ applies what it may change.
 - **What the model may answer**, by ref, under a strict shape: `keep`;
   `drop` with a kind (`done`, `not-owners`, `duplicate`, `on-calendar`);
   `move` to another section of the lane (a demotion: never into
-  "Drafts ready" or "Sent to Claude") or to another room, or out of
+  "Drafts ready" or "Handed off") or to another room, or out of
   every room, never against the row's own placement (code refuses a
   room for a row marked no project's, and taking a linked row out of
   its project's room); `hold-draft` for a staged reply; `rewrite-line` in plain
@@ -1385,7 +1389,9 @@ each field of the record that contradicts the text, a verdict (`same`,
 `degraded`, `blocked`) and one line naming what the record should
 carry. The judge runs on Claude in the ghost week (that text already
 reached Claude in the turn itself) and on the remote model for reads
-served sealed after the cutover (that text never did). For scheduling
+served sealed after the cutover (that text never did). Where Claude is not
+set up, the reads and turns it would judge stay ungraded (`not_judged`) and
+the rest go on. For scheduling
 the judge grades each shadow turn against the request, the solver's
 windows and the rules, with Claude's reply shown as a reference and not
 as the truth (`send`, `edit`, `wrong`, with the problems by kind and
@@ -1885,7 +1891,9 @@ message, for that turn: `@fable can you look at this`, `ask fable: is
 this wise?`, `@local find a time`. The tag comes off before the prompt
 is built, and the topic's tier does not change. (2) A pin on the topic:
 `use fable`, `use opus`, `use local` (`use qwen`, `use claude` still
-work); `escalate` is `use fable` and `hand back` is `use opus`. The pin
+work); `escalate` is `use fable` and `hand back` is `use opus`. A model
+that is not set up on the computer gets no pin, and `hand back` goes to the
+one that is. The pin
 is `tier` on the topic's session row and, for `local`, the on-prem arm
 in `model_arms`; `which model` answers with the tier and why. (3) The
 topic's name: `[fable] budget plan`, read from a thread key that

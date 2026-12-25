@@ -137,7 +137,9 @@ def test_the_keep_floor_holds_mail_and_tagging_off_hosted_while_the_list_has_ent
     for task in ("mail", "tagging"):
         assert rows[task]["allowed"] == ["local", "auto"] and rows[task]["floor"] == mr.keep_floor(0)
         assert rows[task]["effective"] == "local"
-        assert rows[task]["why"].startswith("Claude waits while you keep some mail away from hosted models; ")
+        assert rows[task]["why"].startswith("Claude waits while you keep some mail away from hosted models; "
+                                              if task == "tagging" else
+                                              "The model that runs the turn waits while you keep some mail ")
         assert tech[task]["floor"].startswith("Keep floor") and "keep floor" in tech[task]["why"]
     with pytest.raises(mr.RoutingRefused, match="cannot use Claude or Codex while you keep some mail") as e:
         mr.save({"mail": "hosted"}, cfg=kept)
@@ -205,7 +207,7 @@ def test_local_with_no_local_model_reads_hosted(table):
     assert not mr.local("drafting", switch_local=True, cfg=off)
     row = {r["task"]: r for r in mr.rows(cfg=off)}["drafting"]
     assert row["effective"] == "hosted"
-    assert row["why"] == "set to your own model, but your own model is not set up, so Claude does it"
+    assert row["why"] == "set to your own model, but your own model is not set up, so the model that runs the turn does it"
     assert "no local model" in {r["task"]: r for r in mr.rows(cfg=off, verbose=True)}["drafting"]["why"]
     assert mr.local_status(off)["configured"] is False
 
@@ -499,7 +501,7 @@ def test_the_screen_rows_name_the_hosted_model_and_what_it_cannot_do(table, monk
     rows = {r["task"]: r for r in mr.rows(cfg=remote(), tiers=lanes,
                                           routing={"tasks": {}, "hosted": {"review": "codex"}})}
     assert rows["review"]["runs_on"] == "Codex" and rows["review"]["allowed"] == ["hosted"]
-    assert rows["mail"]["runs_on"] == "Claude"
+    assert rows["mail"]["runs_on"] == "the model that runs the turn"
     rows = {r["task"]: r for r in mr.rows(cfg=remote(mail="enforce"), tiers=lanes)}
     assert rows["mail"]["runs_on"] == "your own model" and rows["chat"]["hosted_note"]
     data = mr.payload(cfg=remote(), tiers=lanes)
@@ -785,9 +787,10 @@ def test_every_string_the_settings_screen_can_show_is_plain(owner, monkeypatch):
                 whys |= {r["why"] for r in data["rows"]}
                 tech += _said(mr.payload(**kw, verbose=True))
     # each branch of the why lines is reached
-    for part in (*(a.format(hosted="Claude") for a in mr.AUTO_SAYS.values()), mr.JUDGMENT,
-                 mr.NOT_SET_UP.format(hosted="Claude"), "set to your own model", "set to Claude", "set to Codex",
-                 "Claude waits", "@local", "for the cards to tap", "for Ask Tacitus and project rooms",
+    turn = mr.TURN_MODEL
+    for part in (*(a.format(hosted=turn) for a in mr.AUTO_SAYS.values()), mr.JUDGMENT, "Auto picked Codex",
+                 mr.NOT_SET_UP.format(hosted=turn), "set to your own model", f"set to {turn}", "set to Codex",
+                 "The model that runs the turn waits", "@local", "for the cards to tap", "for Ask Tacitus and project rooms",
                  'Auto does what "Reading your mail" does', "takes what it leaves"):
         assert any(part in w for w in whys), part
     # the local model's state: no key, no call yet, a failure whose error
@@ -847,14 +850,16 @@ def test_every_string_the_settings_screen_can_show_is_plain(owner, monkeypatch):
 
 def test_run_agent_asks_the_table_which_harness_runs_a_cron_lane():
     """run-agent.sh asks `model_routing.py harness` before its Claude lane,
-    and a codex answer runs the Codex lane with no gate; EA_HARNESS keeps
-    its gated path. A remote lane that already wrote the post asks nothing."""
+    and a codex answer runs the Codex lane; nothing else picks it. The
+    script names no model of its own when there is no answer. A remote lane
+    that already wrote the post asks nothing."""
     sh = (REPO / "run-agent.sh").read_text()
     ask = sh.index('model_routing.py" harness')
-    assert sh.index('if [[ "$REMOTE_BRIEFING" == 0 ]]; then\n    ROUTED_HARNESS=') < ask
-    assert '--agent "$AGENT" 2>>"$LOG_FILE" || echo claude)' in sh
+    assert sh.index('if [[ "$REMOTE_BRIEFING" == 0 ]]; then\n    set +e\n    ROUTED_HARNESS=') < ask
+    assert '--agent "$AGENT" 2>>"$LOG_FILE")\n    ROUTED_RC=$?' in sh
+    assert "|| echo claude" not in sh
     routed = sh.index('if [[ "$ROUTED_HARNESS" == "codex" ]]; then\n    CODEX_LANE=1')
-    assert ask < routed < sh.index('elif [[ "$REMOTE_BRIEFING" == 0 && "${EA_HARNESS:-claude}" == "codex" ]]')
+    assert ask < routed and sh.count("CODEX_LANE=1") == 1
     assert set(mr.AGENT_TASK.values()) == {"briefing", "audit", "digests"} <= set(mr.CODEX_TASKS)
     import remote_digests
     assert set(remote_digests.AGENTS) <= set(mr.AGENT_TASK)

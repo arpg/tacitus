@@ -483,11 +483,11 @@ def ask_hosted(prompt: str, model: str) -> tuple[dict, dict] | None:
     """The tags from one tool-less call on `model`, a hosted model other
     than Claude (Codex), as the owner (hosted_text.call: the prompt carries
     mail text, which stays in the owner's processes); None when it gave no
-    answer, and Claude tags instead."""
+    answer."""
     import hosted_text
     r = hosted_text.call(model, prompt, task="tagging", timeout=MODEL_TIMEOUT_S, as_owner=True)
     if r.get("rc") or not r.get("text"):
-        print(f"mail_tagger: {model} did not answer ({r.get('stderr')}); Claude tags", file=sys.stderr)
+        print(f"mail_tagger: {model} did not answer ({r.get('stderr')})", file=sys.stderr)
         return None
     return parse_verdicts(r["text"]), {"model": model, "cost_usd": None, "usage": r.get("usage")}
 
@@ -497,15 +497,25 @@ def ask_model(prompt: str, model: str | None = None) -> tuple[dict, dict]:
     {} when the call failed or returned no JSON. In the enforce mode the
     remote model answers and no hosted model is called; hosted, the
     routing table's hosted model for `tagging` does (Codex as the owner,
-    with Claude when Codex gives no answer)."""
+    with Claude when Codex gives no answer and Claude is set up here). With
+    no such model the messages stay untagged and the next tick asks again."""
     if _remote_mode():
         return ask_remote(prompt)
     import hosted_text
-    hosted = hosted_text.model_for("tagging")
+    import model_routing
+    try:
+        hosted = hosted_text.model_for("tagging")
+        model_routing.need_set_up(hosted, "tagging")
+    except model_routing.RoutingRefused as e:
+        print(f"mail_tagger: no model tags the mail: {e.tech}", file=sys.stderr)
+        return {}, {}
     if not hosted_text.is_base(hosted):
         got = ask_hosted(prompt, hosted)
         if got is not None:
             return got
+        if not model_routing.fallback(hosted):
+            return {}, {}
+        print("mail_tagger: Claude tags", file=sys.stderr)
     model = model or model_name()
     exe = _claude_cmd()
     args = ["-p", "--model", model, "--output-format", "json", "--strict-mcp-config",

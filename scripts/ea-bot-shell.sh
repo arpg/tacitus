@@ -96,13 +96,26 @@ PLUGIN_DENIED=$(python3 "$CODE_DIR/preprocessor/plugin_registry.py" denied-tools
 # Prompt arg (if any) is passed as $0 / $1 to the inner bash so we
 # don't have to wrestle with nested-quote expansion. Empty prompt =
 # interactive session.
+# This shell is a Claude session. Where Claude is not set up on this
+# computer (model_routing.py, exit 3) it says so and stops, whatever
+# programs are still on the disk.
+NOT_SET_UP=0
+python3 "$CODE_DIR/preprocessor/model_routing.py" needs claude >&2 || NOT_SET_UP=$?
+if [[ "$NOT_SET_UP" == 3 ]]; then
+    echo "ea-bot-shell: this shell is a Claude session, so it does not start." >&2
+    exit 1
+fi
+
 # The claude ea-bot runs, in the bot's order (ea-chat-bot.py,
 # _detect_claude_bin): its own install, else a system-wide one.
 EA_BOT_CLAUDE=""
 for c in "$EA_BOT_HOME/.local/bin/claude" /usr/local/bin/claude /usr/bin/claude; do
     if (cd / && sudo -n -u ea-bot test -x "$c") 2>/dev/null; then EA_BOT_CLAUDE="$c"; break; fi
 done
-[[ -n "$EA_BOT_CLAUDE" ]] || { echo "ea-bot-shell: no claude ea-bot can run" >&2; exit 1; }
+if [[ -z "$EA_BOT_CLAUDE" ]]; then
+    echo "ea-bot-shell: this shell is a Claude session, and ea-bot has no claude it can run." >&2
+    exit 1
+fi
 RESUME_ID=""
 case "${1:-}" in
     --resume)

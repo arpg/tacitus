@@ -76,8 +76,11 @@ _withdraw_remote_turn('run-0001', 4096) -> ['draft-w1']
 _restore_remote_revisions('run-0001', 4096) -> []
 _settle_withheld_revisions([], 'remote backstop') -> (1, 0)
 log WARNING <text 5e3e6f7518>
+_redo_name() -> 'Claude'
 _settled_lines(1, 0) -> <text 03ae6ad808>
 FRONTEND.post(channel='C-MAIN', thread_ts='1700000000.000100', text=<text 3bb9bf0397>) -> 'ref-1'
+_routing.harness_of('claude') -> 'claude'
+_HARNESS_TURNS.get('claude') -> None
 log WARNING 'model arm: remote turn backstop; Claude takes the turn on model-default'
 session_registry.invalidate('1700000000.000100') -> None
 session_registry.lookup('1700000000.000100') -> ('sess-new-0001', False, {})

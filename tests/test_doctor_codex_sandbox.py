@@ -19,7 +19,7 @@ import model_routing  # noqa: E402
 HOME = Path("/Users/ea-bot")
 
 
-def _row(monkeypatch, *, platform="darwin", has=0, answer=("", 0), sudo=True, codex_for=()):
+def _row(monkeypatch, *, platform="darwin", has=0, answer=("", 0), sudo=True, codex_for=(), up=("claude", "codex")):
     spec = importlib.util.spec_from_file_location("ea_doctor_for_codex", ROOT / "scripts" / "ea-doctor.py")
     doctor = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(doctor)
@@ -35,7 +35,9 @@ def _row(monkeypatch, *, platform="darwin", has=0, answer=("", 0), sudo=True, co
         return answer and subprocess.CompletedProcess(cmd, answer[1], answer[0], "made up trouble")
     monkeypatch.setattr(doctor, "_as_ea_bot", as_bot)
     monkeypatch.setattr(doctor, "_resident_home", lambda: HOME)
-    monkeypatch.setattr(model_routing, "hosted_model", lambda t, **kw: "codex" if t in codex_for else "claude")
+    monkeypatch.setattr(model_routing, "set_up", lambda home=None: list(up))
+    for ask in ("hosted_model", "asked_model"):
+        monkeypatch.setattr(model_routing, ask, lambda t, **kw: "codex" if t in codex_for else "claude")
     monkeypatch.setattr(sys, "platform", platform)
     doctor.RESULTS.clear()
     doctor.check_codex_confined()
@@ -68,9 +70,12 @@ def _names_the_whole_way_back(fix):
 
 def test_a_task_on_codex_with_no_codex_on_the_account_is_a_warning(monkeypatch):
     row, ran = _row(monkeypatch, has=1, codex_for=("briefing", "chat"))
-    assert row["status"] == "WARN" and "briefing, chat" in row["detail"] and "fails" in row["detail"]
+    assert row["status"] == "WARN" and "briefing, chat" in row["detail"]
+    assert row["detail"].endswith("Claude does that work until it has")
     _names_the_whole_way_back(row["fix"])
     assert len(ran) == 1, "no check with nothing to check"
+    row, _ran = _row(monkeypatch, has=1, codex_for=("briefing", "chat"), up=("codex",))
+    assert row["detail"].endswith("That work fails: no other model is set up here")
 
 
 @pytest.mark.parametrize("answer", [("", 1), ("[]", 0), ('{"ok": true}', 0), None])
@@ -92,6 +97,8 @@ def test_the_owners_codex_that_did_not_pass_is_a_warning_when_it_sorts_mail(monk
     (row,) = said()
     assert row["status"] == "WARN" and exe in row["detail"] and "Claude sorts your mail" in row["detail"]
     assert f"EA_CODEX_BIN='{exe}' bash {ROOT}/deploy/enable-codex.sh" in row["fix"]
+    _row(monkeypatch, answer=holds, codex_for=("tagging",), up=("codex",))
+    assert "No mail is sorted until it passes" in said()[0]["detail"], "nothing falls to a Claude that is not there"
     passed.append(exe)
     _row(monkeypatch, answer=holds, codex_for=("tagging",))
     assert said() == []

@@ -160,7 +160,7 @@ def test_the_step_copies_checks_signs_in_and_probes_in_that_order(tmp_path, kind
     said = log.read_text().splitlines()
     assert [ln.split(" from=")[0] for ln in said] == [
         "codex --version", "python3 codex_confined.py check", "codex login status",
-        "codex login --device-auth", "python3 codex_cli.py probe"]
+        "codex login --device-auth", "python3 codex_cli.py probe", "python3 model_routing.py set-up"]
     conf = (bot / ".codex" / "config.toml").read_text()
     assert 'model = "m-test"' in conf and "network_access = false" in conf
     assert (bot / ".codex" / "config.toml").stat().st_mode & 0o077 == 0
@@ -382,10 +382,11 @@ def test_a_stale_older_copy_never_comes_back(tmp_path):
     assert _codex_files(bot) == []
 
 
-def test_the_text_after_a_removal_says_what_fails_and_how_to_give_the_work_to_claude(tmp_path):
+def test_the_text_after_a_removal_says_what_happens_and_how_to_give_the_work_to_claude(tmp_path):
     _bot, _log, env, _before = _updated(tmp_path, False, False)
     said = _run(env).stderr
-    assert "scheduled work fail" in said and "A chat goes to Claude meanwhile" in said
+    assert "Claude does the work until ea-bot has it" in said
+    assert "Where Claude is not set up, the briefing, other scheduled work and chats stop" in " ".join(said.split())
     assert "Work that it started before this goes on until it ends" in said
     line = next(ln for ln in said.splitlines() if ln.endswith("set-hosted claude"))
     py, script, *rest = shlex.split(line.split("run: ")[1])

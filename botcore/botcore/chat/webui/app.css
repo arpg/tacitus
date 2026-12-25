@@ -712,7 +712,8 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
 .devices li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .devices .empty { padding: 0; }
 #settings-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
-#settings-rows li, #settings-default, #settings-presets { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
+#settings-rows li { display: grid; gap: 4px; } #settings-rows li > .seg { display: flex; } #settings-rows li > .seg label { flex: 1; justify-content: center; }
+#settings-default, #settings-presets { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
 #settings-rows p, #settings-default p, #settings-presets .ways, .s-key { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
 #settings-rows .s-floor { color: var(--text); border-left: 3px solid var(--warn); padding-left: 8px; }
 #settings-rows .s-hosted { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -817,7 +818,6 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
   .card-fields { grid-template-columns: minmax(0, 1fr); gap: 0; } /* each label above its value */
   .card-fields dd { margin-bottom: 6px; }
   .card-actions > * { flex: 1 1 auto; } /* the buttons fill each row they wrap to */
-  #settings-rows li { grid-template-columns: minmax(0, 1fr); } /* each task's name above its choice */
   .devices li { flex-wrap: wrap; } /* each phone stacked: its name and state, the box, its buttons */
   .devices li + li { padding-top: 12px; border-top: 1px solid var(--border); }
   .devices li > :not(.btn) { flex: 1 0 100%; }

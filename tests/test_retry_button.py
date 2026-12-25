@@ -112,7 +112,7 @@ def test_no_button_where_the_message_cannot_run_again(retry):
 
 def test_the_bot_posts_each_failure_through_the_line_with_the_button():
     body = bot_source.turn()
-    assert body.count("_failed_line(channel, thread_ts, msg_ts, turn_msg,") == 2
+    assert body.count("_failed_line(channel, thread_ts, msg_ts, turn_msg,") == 3
     assert '_quick_failed(channel, thread_ts, msg_ts, turn_msg, "no_output"' in body
     assert "_retry_button(channel, thread_ts, msg_ts, posted_ref, chunks[-1])" in body
     assert "FRONTEND.post(channel=channel, thread_ts=thread_ts, text=TURN_FAILED_LINE)" not in body

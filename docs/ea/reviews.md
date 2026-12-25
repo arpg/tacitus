@@ -62,7 +62,8 @@ asks it. Elsewhere, ask once. Draft nothing before the answer.
 - Draft from his points and the files, in the venue's structure (a short
   summary of the work, then strengths, concerns, questions, small
   points). The `email-author` subagent writes in his voice (foreground);
-  without it, drafting-voice.md.
+  where there is no such subagent (Codex has none), read
+  `docs/ea/drafting-voice.md` and write it yourself.
 - His judgment is his: the recommendation (accept, revise, reject), every
   score or rating, and any comment for the editor alone. Ask for each
   one he did not give. Never write one.

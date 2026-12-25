@@ -49,6 +49,15 @@ _alive() {
 
 case "$CMD" in
     ensure)
+        # The resident is a Claude session. Where Claude is not set up
+        # nothing starts, and the line says so; the loop below would start
+        # a missing program every 5 s.
+        NOT_SET_UP=0
+        python3 "$SCRIPT_DIR/../preprocessor/model_routing.py" needs claude || NOT_SET_UP=$?
+        if [[ "$NOT_SET_UP" == 3 ]]; then
+            echo "[resident] The resident session runs on Claude, so it does not start."
+            exit 0
+        fi
         _ensure_state
         # ea-bot transcripts live under ~ea-bot/.claude (mode 700);
         # g+x lets the bridge reach the files it reads via sudo paths.

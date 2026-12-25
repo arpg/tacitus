@@ -6,6 +6,7 @@ _purge_stale_bodies() -> None
 _thread_busy('C-MAIN', '1700000000.000100') -> False
 FRONTEND.react('C-MAIN', '1700000000.000100', 'eyes') -> True
 _turn_cancel.is_cancel('usage') -> False
+_turn_usage.claude_in_use() -> True
 report_usage(refresh=<fn>) -> {'session': 12}
 format_usage_report({'session': 12}) -> 'Usage: 12% of the session.'
 _turn_usage.more_reports() -> ['Codex: 40% of the week.']

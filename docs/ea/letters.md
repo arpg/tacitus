@@ -95,6 +95,9 @@ refused: they wait for his tap on the letter's card.
 - Call the `email-author` subagent in the foreground: "Write the letter
   in <brief path>. Read every file it names. Return the letter body
   only." Write its text to the brief's `out` file. Do not add claims.
+  Where there is no such subagent (Codex has none), write the letter
+  yourself: read the brief, every file it names and
+  `docs/ea/drafting-voice.md`, then write the body to `out`.
 - `letters_work.py check --case <id> --file <out> --record` records the
   draft and lists `questions` (its `[ASK: ...]` marks). A letter is the
   owner's evaluation: a fact the materials do not support is a question

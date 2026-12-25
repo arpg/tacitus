@@ -679,7 +679,7 @@ def test_a_morning_run_reviews_before_staging_and_queues_no_dropped_hand_off(pri
                        rooms=lambda *a, **k: [], mark=lambda *a, **k: True)
     assert staged == ["m-b"] and queued == []
     assert "*Drafts ready* (1)" in text and "I held the reply I wrote: the choice is his." in text
-    assert "Sent to Claude" not in text and ":mag: *Checked before sending* by Codex." in text
+    assert "Handed off" not in text and ":mag: *Checked before sending* by Codex." in text
     assert rec["review"]["held"] == 1 and rec["review"]["staged"] == 1
 
 
@@ -865,7 +865,7 @@ def test_the_whole_morning_with_the_upstream_rules_and_the_review(tmp_path, priv
     assert "did not see the records of 1 item" in footer
     # The kept review is never handed to a hosted model: it is his, as kept
     # on his own model.
-    assert queued == [] and "Sent to Claude" not in body
+    assert queued == [] and "Handed off" not in body
     assert "- A kept message needs you. Open it in Outlook." in needs
     assert "Review confirmation" not in text and "a full review" not in text
     assert rec["review"]["status"] == "ok" and rec["review"]["held"] == 0

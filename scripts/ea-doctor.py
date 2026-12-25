@@ -463,14 +463,17 @@ def check_codex_confined():
     if there.returncode != 0:
         try:
             import model_routing
-            on_codex = [t for t in model_routing.TASKS
-                        if model_routing.harness_of(model_routing.hosted_model(t)) in model_routing.MAC_OWN_COPY]
+            on_codex = [t for t in model_routing.TASKS if t not in model_routing.TURN_TASKS
+                        and model_routing.harness_of(model_routing.asked_model(t)) in model_routing.MAC_OWN_COPY]
+            instead = model_routing.first_set_up("chat")
         except Exception as e:
             warn(name, f"ea-bot has no Codex, and the model choice is unreadable: {e}")
             return
         if on_codex:
-            warn(name, f"ea-bot has no Codex, and Codex is the choice for: {', '.join(on_codex)}. Scheduled work "
-                       "on it (the briefing, the weekly check, the digests) fails; a chat goes to Claude",
+            does = (f"{model_routing.MODEL_NAMES[instead]} does that work until it has"
+                    if model_routing.harness_of(instead) not in {"", *model_routing.MAC_OWN_COPY}
+                    else "That work fails: no other model is set up here")
+            warn(name, f"ea-bot has no Codex, and Codex is the choice for: {', '.join(on_codex)}. {does}",
                  f"put Codex on ea-bot's account: bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))}. "
                  f"Or give the work to Claude: {back}")
         return
@@ -530,7 +533,8 @@ def login_before_root_step(ea_dir: Path) -> bool:
 def _check_codex_sorts_mail():
     """On a Mac where Codex is the choice for sorting mail: WARN when the
     owner's own Codex is not the program that passed the setup step's check
-    (after an update of Codex, for one), because Claude then sorts the mail."""
+    (after an update of Codex, for one). Claude then sorts the mail where
+    it is set up; else no mail is sorted."""
     try:
         import hosted_text
         import model_routing
@@ -539,13 +543,14 @@ def _check_codex_sorts_mail():
         exe = hosted_text.owner_binary()
         if exe and hosted_text.owner_checked(exe):
             return
+        sorts = "Claude sorts your mail" if model_routing.fallback("codex") else "No mail is sorted until it passes"
     except Exception as e:
         warn("codex: sorting mail", f"not checked: {type(e).__name__}: {e}")
         return
     step = f"bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))}"
     warn("codex: sorting mail",
          (f"your Codex ({exe}) is not the one that passed the check, or it changed since" if exe
-          else "your own account has no Codex") + ". Claude sorts your mail",
+          else "your own account has no Codex") + f". {sorts}",
          f"check it: EA_CODEX_BIN={shlex.quote(exe)} {step}" if exe else f"install Codex, then run: {step}")
 
 

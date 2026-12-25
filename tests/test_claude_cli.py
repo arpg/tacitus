@@ -207,7 +207,8 @@ def test_context_export_asks_the_remote_model_first():
     remote = fn.index('purpose="chat-context-export"')
     claude = fn.index("_sudo_claude_cmd(manifest_claude_args)")
     assert remote < claude
-    assert "if remote_briefing:" in fn and "_resident_io.replace_text(briefing_path, remote_briefing" in fn
+    assert "if not remote_briefing:\n            hosted = _hosted_text.run(\"chat\", in_thread_prompt, MODEL" in fn
+    assert "_resident_io.replace_text(briefing_path, remote_briefing" in fn
     # It runs in ea-bot's home, where no CLAUDE.md is discovered, so the
     # helper puts the core and the overlay in its prompt.
     assert "claude_md = _build_claude_md(set(), export_flags, EA_BOT_HOME)" in fn

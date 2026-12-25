@@ -121,7 +121,7 @@ def _turn_prompt(st, *, channel, thread_ts, msg_ts, user_msg, user_id, is_thread
             pipeline_model = "pipeline/" + _arms.remote_model()
             log.info(f"model arm: pipeline ({pipeline_model}) for thread {thread_ts}")
     except Exception as e:
-        log.warning(f"model arm lookup failed, Claude takes the turn: {e}")
+        log.warning(f"model arm lookup failed, no arm is drawn: {e}")
         arm, arm_env = "claude", None
 
     # The tier (model_tiers.py): a tag on the message, a pin on the
@@ -143,8 +143,9 @@ def _turn_prompt(st, *, channel, thread_ts, msg_ts, user_msg, user_id, is_thread
         elif tier_pick["explicit"] and _routing.is_hosted(tier_pick["tier"]):
             # A hosted tier: Claude's (opus, fable) runs here; another
             # hosted model's runs on its own harness below (_HARNESS_TURNS:
-            # Codex, codex_turn.py), and Claude takes the turn on a
-            # harness error. The effort flag is Claude Code's alone.
+            # Codex, codex_turn.py), and Claude, where it is set up,
+            # takes the turn on a harness error. The effort flag is
+            # Claude Code's alone.
             arm, arm_env = _tiers.arm_of(tier_pick["tier"]), None
             run_model, tier_effort = _tiers.model_for(tier_pick["tier"], default_model=MODEL)
             run_effort = tier_effort or (run_effort if _routing.is_base(arm) else "")
@@ -157,6 +158,8 @@ def _turn_prompt(st, *, channel, thread_ts, msg_ts, user_msg, user_id, is_thread
             # turn on the hosted model.
             FRONTEND.post(channel=channel, thread_ts=thread_ts,
                           text=":label: " + _tiers.chat_floor_note(_turn_lane(channel, user_id)))
+    except _routing.RoutingRefused:
+        raise   # which models are set up cannot be read: no turn starts
     except Exception as e:
         log.warning(f"tier pick failed, the turn stays on {run_model}: {e}")
 

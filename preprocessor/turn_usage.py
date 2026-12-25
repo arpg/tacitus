@@ -262,6 +262,19 @@ def codex_report(*, fetch=None, now: datetime | None = None) -> str:
 REPORTS = {"codex": codex_report}
 
 
+def claude_in_use() -> bool:
+    """Claude is set up on this computer, so the `usage` command opens with
+    its report. True when that cannot be read: its report then says why."""
+    try:
+        try:
+            import model_routing
+        except ModuleNotFoundError:
+            from preprocessor import model_routing
+        return model_routing.is_set_up(model_routing.BASE)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def more_reports(*, routing: dict | None = None, tiers: dict | None = None,
                  reports: dict | None = None) -> list[str]:
     """The `usage` command's parts after Claude's report: one for each

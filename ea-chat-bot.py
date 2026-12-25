@@ -564,7 +564,8 @@ def _usage_refresh_run() -> None:
     reading (_run_claude_streaming, _note_rate_limits). It spends a little
     of the plan's quota, so only the `usage` command starts it, through
     claude_usage.report_usage, when the saved reading is stale; a reply
-    footer never does."""
+    footer never does. Raises where Claude is not set up."""
+    _model_routing.need_set_up(_model_routing.BASE)
     _run_claude_streaming(
         ["-p", USAGE_REFRESH_PROMPT, "--model", USAGE_REFRESH_MODEL, "--tools", "",
          "--strict-mcp-config", "--no-session-persistence"],
@@ -1334,8 +1335,8 @@ _chatbot.bind(
     _DISALLOWED_TOOLS=_DISALLOWED_TOOLS, _swap_reaction=_swap_reaction,
 )
 from preprocessor.chatbot.context_export import (  # noqa: E402,F401
-    CONTEXT_EXPORT_MANIFEST_CHARS, CONTEXT_EXPORT_SLOT_WAIT_S, _handle_context_export,
-    _write_fallback_briefing,
+    CONTEXT_EXPORT_HOSTED_S, CONTEXT_EXPORT_MANIFEST_CHARS, CONTEXT_EXPORT_SLOT_WAIT_S,
+    _handle_context_export, _write_fallback_briefing,
 )
 
 
@@ -1450,8 +1451,9 @@ _chatbot.bind(
 from preprocessor.chatbot.arms import (  # noqa: E402,F401
     _REPLY_CHECK_LOG, _read_thread_for_check, _reply_check_code, _reply_check_log, _model_flags,
     _SCHED_TOOL_MARKERS, _used_scheduling_tools, _remote_llm_shadow_scheduling, _codex_turn_live,
-    _antigravity_turn_live, _hosted_failure_detail, _hosted_fallback_notice,
-    _HARNESS_TURNS, _codex_ghost_turn, _turn_lane, _ghost_note_turn, _remote_scheduling_live,
+    _antigravity_turn_live, _harness_result, _provider, _ended_turn, _redo_name,
+    _hosted_fallback_notice, _HARNESS_TURNS, _codex_ghost_turn, _turn_lane, _ghost_note_turn,
+    _remote_scheduling_live,
     _pipeline_scheduling_live, _run_draft_bodies, _withdraw_remote_turn, WITHHELD_PUT_BACK,
     WITHHELD_CARD_RETIRED, WITHHELD_RETIRED_NOTE, _settle_withheld_revisions, _settled_lines,
     _restore_remote_revisions, _backstop_remote_turn,
@@ -1722,6 +1724,14 @@ def handle_message_async(
                   + "The work done so far is kept, and any drafts it made have their Send "
                   "cards. Reply `continue` to pick up where it stopped."),
         )
+    except _routing.RoutingRefused as e:
+        # No model may take the turn: none is set up here, or the record
+        # of what is set up cannot be read. Its own words say what to do.
+        st.turn_end = "error"
+        log.error(f"no model takes the turn: {e.tech}")
+        _swap_reaction(channel, msg_ts, "eyes", "x")
+        _failed_line(channel, thread_ts, msg_ts, turn_msg, "error", f"{st.hosted_notice}:warning: {e}",
+                     side=session_key)
     except Exception:
         st.turn_end = "error"
         log.exception("Error handling message")
@@ -2219,7 +2229,7 @@ _chatbot.bind(
 )
 from preprocessor.chatbot.handoffs import (  # noqa: E402,F401
     REMOTE_ESCALATION_INTERVAL_S, REMOTE_ESCALATION_BATCH_MAX, _CONV_ID_RE, _HANDOFF_TURNS,
-    _drafts_naming_rows, _handoff_turn_ended, _remote_escalations_seen, _remote_escalation_prompt,
+    _drafts_naming_rows, _handoff_turn_ended, _sent_to, _remote_escalations_seen, _remote_escalation_prompt,
     _remote_escalation_batch_prompt, _handoff_block, _remote_escalation_item, _keep_split,
     _item_thread, _item_thread_record, _remote_escalation_tick, remote_escalation_loop,
 )

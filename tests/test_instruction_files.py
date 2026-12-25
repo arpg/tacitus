@@ -152,6 +152,8 @@ def test_a_file_the_look_before_did_not_reach_is_new_only_when_it_changed_after_
              "looked": ["/w", "/x"], "stopped": []}
     assert inf.compare(before, after, 10.0) == (["/w/c/AGENTS.md", "/x/AGENTS.md"], ["/w/a/AGENTS.md"])
     assert inf.compare(None, after, 10.0) == (["/w/c/AGENTS.md"], []), "no look before the run"
+    assert "/w/c/AGENTS.md" in inf.compare(before, after, after["times"]["/w/c/AGENTS.md"] + 0.005)[0], \
+        "the kernel's stamp can be some milliseconds behind the clock"
 
 
 def test_the_entry_and_the_time_limit_each_stop_a_look_and_name_the_folder(tmp_path, monkeypatch):

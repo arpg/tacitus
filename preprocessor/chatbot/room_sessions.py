@@ -129,14 +129,20 @@ def _handle_bot_command(channel: str, thread_ts: str, msg_ts: str,
                 # or scheduling lane; the topic stays where it was.
                 text = f":label: {floor_note}"
             elif _cmd["cmd"] == "use":
-                tier = _cmd["tier"]
-                _arms.pin(channel, thread_ts, _tiers.arm_of(tier), lane=lane, reason="user")
-                sid, _resuming, _meta = _sess.lookup(thread_ts)
-                _sess.remember(thread_ts, tier=tier)
-                text = (f":label: Pinned: this topic now runs on {_tiers.NAMES[tier]}. "
-                        f"Your next message here runs there; `hand back` returns it to Opus.")
+                # A model that is not set up here gets no pin: the topic stays
+                # where it was. `hand back` goes to the first one that is.
+                tier = _tiers.hand_back_tier() if _tiers.is_hand_back(user_msg) else _cmd["tier"]
+                refused = _tiers.pin_refusal(tier)
+                sid = ""
+                if refused:
+                    text = f":label: {refused}"
+                else:
+                    _arms.pin(channel, thread_ts, _tiers.arm_of(tier), lane=lane, reason="user")
+                    sid, _resuming, _meta = _sess.lookup(thread_ts)
+                    _sess.remember(thread_ts, tier=tier)
+                    text = ":label: " + _tiers.pinned_line(tier)
                 try:
-                    if tier == "local" and _sess.session_file(sid).stat().st_size > 400_000:
+                    if sid and tier == "local" and _sess.session_file(sid).stat().st_size > 400_000:
                         text += (" This conversation is long, so the on-prem model reads its "
                                  "newest part; ask for a summary first if the older part matters.")
                 except OSError:
@@ -146,9 +152,9 @@ def _handle_bot_command(channel: str, thread_ts: str, msg_ts: str,
                 row = _arms.arm_of(channel, thread_ts) or {}
                 pick = _tiers.resolve(lane=lane, thread_ts=thread_ts, session_meta=meta,
                                       arm=row.get("arm", ""))
-                text = (":label: " + _tiers.describe(pick["tier"], pick["source"]) +
-                        " `use fable`, `use opus` or `use local` pins it; `@fable` at the start "
-                        "of a message picks it for that message.")
+                moved = " The model you named is not set up on this computer." if pick["note"] == "not-set-up" else ""
+                text = (":label: " + _tiers.describe(pick["tier"], pick["source"]) + moved + " " +
+                        _tiers.pin_help(lane)).rstrip()
             FRONTEND.post(channel=channel, thread_ts=thread_ts, text=text)
             _swap_reaction(channel, msg_ts, "eyes", "white_check_mark")
         except Exception as e:

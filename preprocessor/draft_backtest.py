@@ -47,6 +47,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import model_routing as _routing  # noqa: E402
 import remote_llm  # noqa: E402
 
 DIR = "draft-backtest"
@@ -441,7 +442,9 @@ def _judge_batch(kind: str, batch: list[tuple[dict, str, str]]) -> list[dict]:
 
 def judge(*, log=print, seed: int = 21) -> dict:
     """Quality in both orders (A=Claude then A=remote) and closeness in one
-    random order, for every item outside the kept list with both bodies."""
+    random order, for every item outside the kept list with both bodies.
+    The judge is Claude: without it the last results stay as they are."""
+    _routing.need_set_up("claude")
     remote = {r["draft_id"]: r for r in remote_llm.read(REMOTE)
               if r.get("qwen_body") and not r.get("need")}
     keep = _keep()
@@ -598,6 +601,7 @@ def _write_examples(n: int, items: dict, remote: dict, q: dict) -> None:
     remote_llm._owner_trust.write_owner_file(path, "\n".join(lines).encode(), mode=0o600)
 
 
+@_routing.says_not_set_up
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)

@@ -325,7 +325,7 @@ def test_a_morning_post_names_each_case_once_never_as_a_reply(mountain, priv):
     assert block.index("Rowan Ellery") < block.index("Tamsin Okafor")
     assert "Will you write it? Answer on its card." in block
     # never a draft, a decision or a hand-off for a letter
-    assert "Drafts ready" not in text and "Needs you" not in text and "Sent to Claude" not in text
+    assert "Drafts ready" not in text and "Needs you" not in text and "Handed off" not in text
     assert rec["drafts"] == 0 and rec["escalated"] == 0
     # one line per case: no portal mail, no destination row anywhere
     for word in ("portal Prairie", "Recommendation request", "Lakeside", "Northfield"):

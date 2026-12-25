@@ -407,7 +407,7 @@ ROUTING = {
     "rows": [
         {"task": "drafting", "label": "Writing replies", "what": "Writes email replies in your voice.",
          "value": "auto", "allowed": ["local", "hosted", "auto"], "locked": False, "floor": "",
-         "hosted": "claude", "hosted_allowed": ["claude"], "hosted_source": "fixed",
+         "hosted": "claude", "hosted_name": "the model that runs the turn", "hosted_allowed": ["claude"], "hosted_source": "fixed",
          "hosted_note": "On Claude or Codex: the model that asks for the reply writes it.",
          "help": "Writes the text of an email reply in your voice. Nothing goes out until you tap Send.",
          "effective": "local", "runs_on": "your own model", "why": "Auto picked your own model"},
@@ -415,20 +415,20 @@ ROUTING = {
          "value": "auto", "allowed": ["local", "auto"], "locked": False,
          "floor": "Claude and Codex are off here while you keep some mail away from hosted models (a domain, an address "
                   "or admissions mail), so that mail never reaches them.",
-         "hosted": "claude", "hosted_allowed": ["claude"], "hosted_source": "fixed", "hosted_note": "",
+         "hosted": "claude", "hosted_name": "the model that runs the turn", "hosted_allowed": ["claude"], "hosted_source": "fixed", "hosted_note": "",
          "help": "When a new email comes in, Tacitus reads it once and writes a short note.",
          "effective": "local", "runs_on": "your own model", "why": "Auto picked your own model"},
         {"task": "review", "label": "Checking its own work", "what": "Checks that briefing items are still open.",
          "value": "hosted", "allowed": ["hosted"], "locked": True,
          "floor": "Always Claude or Codex: these are judgment calls.",
-         "hosted": "claude", "hosted_allowed": ["claude", "codex"], "hosted_source": "override",
+         "hosted": "claude", "hosted_name": "Claude", "hosted_allowed": ["claude", "codex"], "hosted_source": "override",
          "hosted_note": "", "effective": "hosted", "runs_on": "Claude",
          "why": "these are judgment calls, so your own model never makes them"},
         {"task": "chat", "label": "Talking with you", "what": "Answers you in the chat.",
          "value": "auto", "allowed": ["hosted", "auto"], "locked": False, "not_yet": True,
          "floor": "Your own model does not hold up in conversation yet. Talking with you and "
                   "finding meeting times stay on Claude or Codex for now.",
-         "hosted": "codex", "hosted_allowed": ["claude", "codex"], "hosted_source": "default",
+         "hosted": "codex", "hosted_name": "Codex", "hosted_allowed": ["claude", "codex"], "hosted_source": "default",
          "hosted_note": "Codex cannot open web links, Drive, GitHub or Overleaf on this computer, "
                         "because mail mediation is off. Setup turns it on.",
          "effective": "hosted", "runs_on": "Codex", "why": "Auto picked Codex"},
@@ -454,7 +454,7 @@ def simple(routing: dict, ready: dict | None = None) -> dict:
     if len(up) == 1:
         down = [STUB_NAMES[m] for m in STUB_NAMES if not ready[m]][0]
         line = (f"{STUB_NAMES[up[0]]} does the work. {down} is not set up on this computer." if up[0] == pick else
-                f"{STUB_NAMES[pick]} is picked, but it is not set up on this computer. Use {STUB_NAMES[up[0]]} until it is.")
+                f"{STUB_NAMES[pick]} is picked, but it is not set up on this computer. {STUB_NAMES[up[0]]} does the work until it is.")
     clauses = (["run on your own model"] if any(r["effective"] in ("local", "mixed") for r in routing["rows"]) else []) \
         + (["have their own pick"] if any(r["hosted_source"] == "override" for r in routing["rows"]) else [])
     some = " or ".join(clauses)
@@ -2281,7 +2281,8 @@ class Handler(BaseHTTPRequestHandler):
                 s.routing.update(hosted_default=model, preset_now=preset)
                 for row in rows.values():
                     if len(row["hosted_allowed"]) > 1:
-                        row.update(hosted=model, hosted_source="default", runs_on=STUB_NAMES[model])
+                        row.update(hosted=model, hosted_name=STUB_NAMES[model], hosted_source="default",
+                                   runs_on=STUB_NAMES[model])
                 return self._json(200, {**s.routing, "simple": simple(s.routing, s.ready), "saved": True,
                                         "notes": ["Reading your mail stays on Auto while you keep some mail "
                                                   "away from hosted models."]})
@@ -2314,7 +2315,7 @@ class Handler(BaseHTTPRequestHandler):
                                       runs_on="your own model" if value == "local"
                                       else STUB_NAMES[rows[task]["hosted"]])
             for task, model in moves.items():
-                rows[task]["hosted"] = model
+                rows[task].update(hosted=model, hosted_name=STUB_NAMES[model])
                 if rows[task]["effective"] == "hosted":
                     rows[task]["runs_on"] = STUB_NAMES[model]
                     if rows[task]["value"] == "auto":

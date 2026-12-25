@@ -19,7 +19,8 @@ opens with one of the manifest's format anchors.
 The files are the owner's private copies run-plugin.sh makes of the skill
 and of collect.py's JSON.
 
-Exit 0: posted (or nothing to post). Exit 3: Claude should write it. Exit 4:
+Exit 0: posted (or nothing to post). Exit 3: Claude should write it, which
+run-plugin.sh does only where Claude is set up; elsewhere it says so. Exit 4:
 the run failed and a warning was posted.
 """
 from __future__ import annotations

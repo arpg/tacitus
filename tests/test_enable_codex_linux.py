@@ -48,6 +48,20 @@ def test_the_step_copies_the_package_signs_in_and_probes(tmp_path):
     assert 'model = "m-test"' in (bot / ".codex" / "config.toml").read_text()
 
 
+def test_the_step_lets_the_computer_answer_for_codex_and_no_trouble_with_that_fails_it(tmp_path):
+    """The last thing: an old record that says no Codex is here is dropped
+    (preprocessor/model_routing.py set-up --look)."""
+    _bot, _src, log, env = _linux(tmp_path, signed_in=True)
+    r = _run(env)   # no such program in this tree: the step is done all the same
+    assert r.returncode == 0 and "The list of models was not updated" in r.stderr
+    said = tmp_path / "preprocessor" / "model_routing.py"
+    said.parent.mkdir()
+    said.write_text(f"import sys\nopen({str(log)!r}, 'a').write('routing ' + ' '.join(sys.argv[1:]) + '\\n')\n")
+    r = _run(env)
+    assert r.returncode == 0 and "The list of models" not in r.stderr
+    assert log.read_text().splitlines()[-1] == "routing set-up --look codex"
+
+
 def test_the_folder_of_a_turns_last_message_is_there_and_a_second_run_changes_nothing(tmp_path):
     """`codex exec -o` starts no turn when the folder of its file is missing."""
     bot, _src, _log, env = _linux(tmp_path, signed_in=True)

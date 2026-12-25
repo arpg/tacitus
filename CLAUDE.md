@@ -58,7 +58,8 @@ subagent. Call it in the foreground, never as a background agent: a
 background call ends your turn before the draft exists, and no Send
 button is posted.
 You create the draft with `mail_actions.py` unless the writer made it. With no writer in your
-lane, read `docs/ea/drafting-voice.md` and write the body yourself.
+lane, or no `email-author` subagent (Codex has none), read
+`docs/ea/drafting-voice.md` and write the text yourself.
 
 Rules for every lane and writer: run
 `python3 /home/ea-bot/ea-system/preprocessor/style_profiles.py get --contact <addr>`

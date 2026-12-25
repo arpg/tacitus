@@ -2384,7 +2384,7 @@ function inputRow(it, m) {
 function deeperPart(it, d, m) {
   const ref = refOf(it), x = S.homeCards.get(ref) || {}, busy = ['working', 'none'].includes(d.state) || d.stale;
   const done = d.state === 'ready' && !busy, more = S.homeMore.has(ref), long = (d.text || '').length > 320 || (d.text || '').split('\n').length > 8;
-  const by = S.showDetails === true && done && (d.by === 'local' ? 'Your own model' : d.model || (d.by && 'Claude or Codex'));
+  const by = S.showDetails === true && done && (d.by === 'local' ? 'Your own model' : d.model || (d.by && 'A hosted model'));
   const note = d.note || (d.state === 'failed' ? `${B.assistant} could not read the messages this time.` : d.state === 'unavailable' && d.text);
   return [...(d.text && d.state !== 'unavailable' ? [h('p', { class: 'h-label' }, 'From the messages'),
     h('div', { class: `text${long && !more ? ' h-fold' : ''}` }, markdown(d.text)), long ? h('button', { type: 'button', class: 'btn plain small',
@@ -4995,7 +4995,7 @@ async function phoneAct(verb, d) {
 
 // The page opens on one choice, which AI does the work (the switch, `hosted_default`), saved
 // at once and alone, so a task set apart or on the owner's own model stays where it is; a
-// line says so when there is one. With one AI set up, a line names it instead. Advanced,
+// line says so when there is one. With one AI set up, a line names it instead, and no pick shows. Advanced,
 // closed each time the page opens, holds the rest: the presets, the local model's state and
 // a row per task: local, hosted or auto (the remote-LLM switches decide), what the task does,
 // the model it runs on now and any floor's line, with the values the floor refuses disabled.
@@ -5092,7 +5092,7 @@ function renderSettings(data) {
     h('span', { class: 's-name' }, r.label, ask),
     h('span', { class: 'seg', role: 'radiogroup', 'aria-label': r.label }, data.values.map((v) => h('label', {},
       h('input', { type: 'radio', name: `route-${r.task}`, value: v, checked: r.value === v,
-        disabled: !r.allowed.includes(v) }), v === 'hosted' ? (data.hosted_names || {})[r.hosted] || ROUTE_WORDS[v]
+        disabled: !r.allowed.includes(v) }), v === 'hosted' ? cap(r.hosted_name) || ROUTE_WORDS[v]
         : ROUTE_WORDS[v] || v))),
     help,
     (r.hosted_allowed || []).length > 1 ? hostedPick(data, r) : null,

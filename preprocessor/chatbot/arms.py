@@ -13,7 +13,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from log_paths import owner_log as _owner_log
-from preprocessor import model_routing as _routing
+from preprocessor import hosted_failure as _hosted_failure, model_routing as _routing
 from preprocessor.chatbot.sched_trace import _scheduler_trace_summary
 from preprocessor.chatbot.turns import _room_env
 from preprocessor.chatbot.claude_run import ClaudeResult, _LIVE_RUNS
@@ -153,30 +153,26 @@ def _codex_turn_live(*, prompt, fresh_prompt, run_id, thread_ts, lane,
     """The Codex arm's turn (codex_turn.run_turn, live): the prompt this
     turn built, on Codex as the resident, on the chat thread's own Codex
     thread. Returns (the result to post, the harness record), or (None,
-    record) when Claude should take the turn: a harness error or an
-    empty answer."""
+    record) when it gave no answer (_harness_result)."""
+    watch = _hosted_failure.Watch(progress.codex_event if progress is not None else None)
     try:
         from preprocessor import codex_turn as _ct
         rec = _ct.run_turn(prompt, thread_key=thread_ts, run_id=run_id, live=True,
                            fresh_prompt=fresh_prompt, lane=lane, claude_cwd=claude_cwd,
                            user_text=user_text, summarize=_scheduler_trace_summary,
-                           on_event=progress.codex_event if progress is not None else None,
+                           on_event=watch,
                            on_process=lambda proc: _LIVE_RUNS.register(run_id, proc),
                            is_cancelled=lambda: _LIVE_RUNS.cancelled(run_id),
                            env=_room_env(run_id))
     except Exception as e:
-        log.warning(f"codex arm: raised, Claude takes the turn: {e}")
-        return None, {"harness_error": str(e)[:200]}
+        log.warning(f"codex arm: raised: {e}")
+        rec = {"harness_error": str(e)[:200] or "it raised"}
     finally:
         _LIVE_RUNS.unregister(run_id)
-    if rec.get("cancelled"):
-        return ClaudeResult(output="", cancelled=True), rec
-    if rec.get("harness_error") or not str(rec.get("output") or "").strip():
-        return None, rec
-    log.info(f"codex arm: answered in {rec['duration_ms'] / 1000:.1f}s, {len(rec['tool_calls'])} commands, "
-             f"thread {str(rec.get('thread_id') or '')[:8]}")
-    return ClaudeResult(output=rec["output"], tool_calls=rec["tool_calls"], returncode=0,
-                        num_turns=rec["num_turns"], duration_ms=rec["duration_ms"]), rec
+    # A run that is cut off returns no calls: the watch saw them.
+    rec["tool_calls"] = rec.get("tool_calls") or watch.calls
+    rec["started_work"] = bool(watch.started_work or rec.get("files"))
+    return _harness_result("codex", rec)
 
 
 def _antigravity_turn_live(*, prompt, fresh_prompt, run_id, thread_ts, lane,
@@ -193,49 +189,63 @@ def _antigravity_turn_live(*, prompt, fresh_prompt, run_id, thread_ts, lane,
         rec = {"harness_error": str(e)[:200], "started_work": True}
     finally:
         _LIVE_RUNS.unregister(run_id)
+    return _harness_result("antigravity", rec, rec.get("usage"))
+
+
+def _harness_result(arm: str, rec: dict, usage: dict | None = None) -> "tuple[ClaudeResult | None, dict]":
+    """The turn a harness's record amounts to: its answer, or None when it
+    gave none and had started no work, so another model may take the turn.
+    A turn that had started work (hosted_failure.Watch, or the harness's
+    own word) ends here with a plain line and its calls, so the cards of
+    what it staged appear and no request runs twice."""
     if rec.get("cancelled"):
         return ClaudeResult(output="", cancelled=True), rec
-    if rec.get("harness_error"):
-        log.warning("Antigravity turn failed: %s", rec["harness_error"])
+    error = str(rec.get("harness_error") or "")
+    if not error and not str(rec.get("output") or "").strip():
+        error = rec["harness_error"] = "no answer"
+    if error:
+        log.warning(f"{arm} arm: no answer: {error}")
         if not rec.get("started_work"):
             return None, rec
-        # A tool may already have staged work. Surface its cards normally
-        # and avoid having the fallback execute the same request again.
-        output = _hosted_failure_detail(rec["harness_error"], "Antigravity")
-        output = ":warning: " + output + " Check any cards below before retrying."
-        return ClaudeResult(output=output, returncode=1, tool_calls=rec.get("tool_calls") or []), rec
-    log.info("antigravity arm: answered in %.1fs, %d commands",
-             rec["duration_ms"] / 1000, len(rec["tool_calls"]))
+        return _ended_turn(arm, rec), rec
+    log.info(f"{arm} arm: answered in {rec['duration_ms'] / 1000:.1f}s, {len(rec['tool_calls'])} commands, "
+             f"thread {str(rec.get('thread_id') or '')[:8]}")
     return ClaudeResult(output=rec["output"], tool_calls=rec["tool_calls"], returncode=0,
                         num_turns=rec["num_turns"], duration_ms=rec["duration_ms"],
-                        usage=rec["usage"]), rec
+                        usage=usage or {}), rec
 
 
-def _hosted_failure_detail(error: str, provider: str) -> str:
-    """Explain the fallback without posting raw provider or host errors."""
-    reason = error.lower()
-    if any(hint in reason for hint in ("usage limit", "rate limit", "weekly limit", "session limit",
-                                       "quota", "out of credits", "resource_exhausted")):
-        return f"{provider} hit a usage limit."
-    if any(hint in reason for hint in ("401", "unauthorized", "not logged in", "sign in",
-                                       "authentication required", "authentication failed", "unauthenticated")):
-        return f"The bot’s {provider} account needs to sign in."
-    if "permission denied" in reason:
-        return f"{provider} could not access a file it needed on the bot’s host."
-    if "timed out" in reason or "print_timeout" in reason:
-        return f"{provider} timed out."
-    return f"{provider} could not complete the request. The bot log has the details."
+def _provider(arm: str) -> str:
+    m = _routing.for_model(arm)
+    return m.name if m else arm
+
+
+def _ended_turn(arm: str, rec: dict) -> "ClaudeResult":
+    """The end of a turn no other model takes over: the arm's model, why it
+    gave no answer and what to do, in plain words."""
+    return ClaudeResult(output=_hosted_failure.ended(str(rec.get("harness_error") or ""), _provider(arm),
+                                                     started_work=bool(rec.get("started_work"))),
+                        returncode=1, tool_calls=rec.get("tool_calls") or [])
+
+
+def _redo_name() -> str:
+    """The name of the hosted model that takes a turn the owner's own model
+    or an agent handed off (model_routing.run_arm)."""
+    try:
+        return _provider(_routing.run_arm(_routing.base().arm))
+    except _routing.RoutingRefused:
+        return _routing.base().name
 
 
 def _hosted_fallback_notice(error: str, provider: str = "Codex") -> str:
-    detail = _hosted_failure_detail(error, provider)
-    return f":warning: {detail} The bot tried Claude as a fallback."
+    """The line above the answer of the model that took the turn over."""
+    return _hosted_failure.fell_back(error, provider, _routing.base().name)
 
 
 # The turn runner of each hosted harness besides Claude Code's own, by
 # harness (model_routing.harness_of): a hosted arm whose harness is here
 # runs its turn there before the Claude run, which takes the turn when it
-# gives no answer.
+# gives no answer and Claude is set up (model_routing.fallback).
 _HARNESS_TURNS = {"codex": _codex_turn_live, "antigravity": _antigravity_turn_live}
 
 
@@ -341,7 +351,7 @@ def _remote_scheduling_live(*, run_id, channel, thread_ts, msg_ts, user_msg, use
         if back or retired:
             try:
                 FRONTEND.post(channel=channel, thread_ts=thread_ts,
-                              text=":shield: A change to a draft was withheld. Redoing it on Claude."
+                              text=f":shield: A change to a draft was withheld. Redoing it on {_redo_name()}."
                                    + _settled_lines(back, retired))
             except Exception:
                 pass
@@ -436,7 +446,7 @@ def _pipeline_scheduling_live(*, run_id, channel, thread_ts, msg_ts, user_msg, u
         log.warning(f"pipeline arm: backstop withheld the draft ({'; '.join(reasons)}); withdrawn {gone}")
         try:
             FRONTEND.post(channel=channel, thread_ts=thread_ts,
-                          text=":shield: The pipeline's draft was withheld. Redoing it on Claude."
+                          text=f":shield: The pipeline's draft was withheld. Redoing it on {_redo_name()}."
                                + "".join(f"\n• {r}" for r in reasons) + _settled_lines(back, retired))
         except Exception:
             pass

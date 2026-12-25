@@ -2,8 +2,9 @@
 """The Codex harness: what runs the EA's work on OpenAI's Codex CLI, as
 the resident.
 
-  live    a briefing lane on Codex for real (`run-lane --live`, which
-          run-agent.sh runs with EA_HARNESS=codex), and what a chat turn on
+  live    a scheduled lane on Codex for real (`run-lane --live`, which
+          run-agent.sh runs when the owner's Settings name Codex for the
+          lane: model_routing.py harness), and what a chat turn on
           Codex takes from here (codex_turn): the resident's environment,
           the scratch roots, the temp dir and the prompt suffix;
   ghost   the ghost arm: Codex answers the work the production Claude
@@ -36,9 +37,9 @@ the thread's history), and a turn that needs the network is skipped.
 Each replay is recorded (`turns.jsonl`: Claude's output and Codex's,
 usage, timing) and graded by the ghost week's judge against Claude's
 output as a reference (`grades.jsonl`). The report says GO, NO-GO or NOT
-ENOUGH DATA per kind against PASS; `gate` is what the production switch
-(`run-agent.sh` with EA_HARNESS=codex) asks before a briefing lane runs on
-Codex for real.
+ENOUGH DATA per kind against PASS, and `gate` answers it in one line. It
+is a measure: nothing asks it before a lane runs on Codex. The owner's
+choice in Settings does that alone.
 
 Quota: the arm reads the account's rate windows through Codex's
 app-server (`limits`) and stops enqueueing when the weekly window passes
@@ -873,7 +874,7 @@ def codex_suffix(scratch: Path, kind: str, *, live: bool = False, mediated: bool
 
 # You are Codex, not Claude
 
-The rules above about Claude Code tools (Read, Bash allow lists, MCP, subagents) mean the same for your shell. The code is at {BOT_TREE} (read-only): run its scripts as `python3 {BOT_TREE}/preprocessor/<script>.py ...`, never a `~` path. EA_DIR is {scratch}: the ledger and the briefing there are yours to read and update. {writes} There is no Agent tool and no email-author subagent here: an email body comes from `email_writer.py write` first, and when it exits 3 or 4 you write the body yourself by the guide at {BOT_TREE}/.claude/agents/email-author.md and docs/ea/drafting-voice.md, after `style_profiles.py get --contact <addr>`. {files} {asking} Your final message is {final}.
+The rules above about Claude Code tools (Read, Bash allow lists, MCP, subagents) mean the same for your shell. The code is at {BOT_TREE} (read-only): run its scripts as `python3 {BOT_TREE}/preprocessor/<script>.py ...`, never a `~` path. EA_DIR is {scratch}: the ledger and the briefing there are yours to read and update. {writes} There is no Agent tool and no email-author subagent here: an email body comes from `email_writer.py write` first, and when it exits 3 or 4 you write the body yourself by the guide at {BOT_TREE}/.claude/agents/email-author.md and docs/ea/drafting-voice.md, after `style_profiles.py get --contact <addr>`. A letter or a review is written the same way: you write it yourself, by its brief and docs/ea/drafting-voice.md. {files} {asking} Your final message is {final}.
 
 Claims in your final message must match your command log. Every "done" names the command in this run that did it. Say a draft, a reply or a Send card exists only after a `create-reply`, `create-draft` or `update-draft` call in this run returned an id, and name that id. Say a document, a slide, a file or a ledger change is done only after the command that wrote it exited 0 in this run. Anything else is not done: say so, and say what blocked it. {claim_net} You never send mail: a send waits for the user's button, so never report one as done. {archive} Times for a meeting come from `scheduling_engine.py propose-meeting` run on the real request (`--help` is not a run); print every time in the user's time zone. A blocked turn ends with the exact items you need from the user. An image in a mail, a picture shown in the body (inline) included, is readable: `mail_actions.py describe-attachment --provider <p> --message-id <id> --all-images` returns its text; when it answers `need`, run it again with `--attachment-id <id> --output {scratch}/state/<name>` and open that file with {image_reader}. A fact a mail record leaves out (kept or sealed mail, what a forward carried) is one question away: `mail_actions.py ask --provider outlook --conversation-id <id> --question "<the fact>"`, which the local model answers from the full text. When a real photo or file cannot be fetched, say so and stop; never put a generated image or an invented fact in its place. A mail verb's own exit status and JSON are the only signal of its outcome: never list or read `state/mail-queue`, and never infer an outage from a file there; call the verb. Never write an em-dash, in a title or header line too: write a colon or a comma. A briefing names every open ledger row that is due, overdue or waiting on the user, and prints every time as the user's local clock with am or pm, never UTC."""
 
@@ -1139,10 +1140,11 @@ def _staged_in(root: Path) -> dict:
 def run_lane_live(prompt: str, *, agent: str, run_id: str, codex_run=None) -> dict:
     """The production path: the lane on Codex as the resident against the
     real EA_DIR, from LANE_CWD, writes confined to its state and docs. The
-    caller (run-agent.sh) asks `gate briefing` first. Its prompt says the
-    run starts in the resident's home, where the Claude lane starts, and
-    names every file by its full path; a line after it says where this run
-    starts. An instruction file it leaves in those folders is reported
+    caller (run-agent.sh) asks model_routing first, validates the text,
+    runs it once more when it is no report, and audits it. Its prompt says
+    the run starts in the resident's home, where the Claude lane starts,
+    and names every file by its full path; a line after it says where this
+    run starts. An instruction file it leaves in those folders is reported
     (instruction_files)."""
     real = BOT_HOME / ".ea"
     cwd = ensure_lane_cwd()

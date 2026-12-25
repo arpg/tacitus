@@ -46,6 +46,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import model_routing as _routing  # noqa: E402
 import owner_trust as _owner_trust  # noqa: E402
 import packs as _packs  # noqa: E402
 import remote_llm  # noqa: E402
@@ -394,8 +395,10 @@ def render(row: dict, context: int) -> str:
 def run_claude(prompt: str, model: str, timeout: float = CLAUDE_TIMEOUT_S) -> str:
     """One tool-less `claude -p` turn as ea-bot, prompt on stdin, on
     ea-bot's own login (none goes on the command line). Returns the result
-    text ('' on failure)."""
+    text ('' on failure). Raises NotSetUp where Claude is not set up here
+    (model_routing)."""
     import mail_privacy
+    _routing.need_set_up("claude")
     home = mail_privacy.EA_BOT_HOME
     claude_bin = mail_privacy._claude_bin()
     args = ["-p", "--model", model, "--output-format", "json",
@@ -1104,6 +1107,7 @@ def to_record(a: dict) -> dict:
             "action": a["action"], "urgency": a["urgency"]}
 
 
+@_routing.says_not_set_up
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)

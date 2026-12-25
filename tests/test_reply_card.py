@@ -1584,8 +1584,10 @@ def test_the_turn_s_own_end_the_send_card_and_the_tick_are_wired():
     checks the turns. No timer decides an outcome."""
     hm = bot_source.turn()
     for how in ('turn_end = "error" if hosted_failed else "done"', 'turn_end = "stopped"',
-                'turn_end = "timeout"', 'turn_end = "error"\n'):
+                'turn_end = "timeout"'):
         assert hm.count(how) == 1, how
+    # no model may take the turn, and any other error
+    assert hm.count('turn_end = "error"\n') == 2
     fin = hm[hm.rindex("    finally:"):]
     assert "_reply_turn_ended(msg_ts, st.turn_end, st.run_drafts)" in fin
     assert hm.count("run_drafts = _surface_run_drafts(") == 3

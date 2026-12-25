@@ -10,11 +10,12 @@ fake clock, for the cancel hint), `harness_result` (what the Codex or
 Antigravity harness returns), `check_resume` (the reply check's runner
 resumes the session), `message_chars` (the front end's message limit),
 `update_ok` and `react_ok` (the front end's answers), `built` (the bot
-built the turn: its message is no message the owner sent)."""
+built the turn: its message is no message the owner sent), `up` (the
+hosted models set up on the computer; all of them where it is absent)."""
 import subprocess
 import types
 
-from turn_harness import CANCELLED, TOOL_CALLS, Call, Raise, Result, Seq
+from turn_harness import CANCELLED, TOOL_CALLS, Call, Raise, Result, RoutingRefused, Seq
 
 from preprocessor.ea_config import PauseUnreadable
 
@@ -81,6 +82,9 @@ CASES = {
     "usage": dict(
         about="`usage`: the plan's report in code, no model turn.",
         args={"user_msg": "usage"}),
+    "usage_codex_only": dict(
+        about="`usage` where Claude is not set up: the other model's part alone, and Claude is not asked.",
+        args={"user_msg": "usage"}, up=("codex",)),
     "usage_fails": dict(
         about="`quota` when the usage read fails: the x reaction.",
         args={"user_msg": "Quota"}, script={"report_usage": Raise(OSError("no reading"))}),
@@ -748,4 +752,42 @@ CASES.update({
     "no_journal_cancel": dict(
         about="The draft journal has no offset, then the run is stopped: nothing to surface.",
         script={"draft_events.offset": None, "_run_claude_streaming": Result(output="", cancelled=True)}),
+})
+
+# The models set up on this computer (`up`): with one, no second model is
+# tried and the turn says why it ended.
+CASES.update({
+    "only_codex": dict(
+        about="Codex alone is set up and nothing picked a tier: the turn runs on Codex, no Claude run.",
+        up=("codex",), harness_result=(Result(output="Codex answered."), {"thread_id": "cx-5"}),
+        script={"_run_claude_streaming": Raise(AssertionError("Claude was called"))}),
+    "only_codex_signed_out": dict(
+        about="Codex alone is set up and its sign-in is refused: the turn ends and says so, no Claude run.",
+        up=("codex",), harness_result=(None, {"harness_error": "401 Unauthorized"}),
+        script={"_run_claude_streaming": Raise(AssertionError("Claude was called"))}),
+    "only_codex_no_answer": dict(
+        about="Codex alone is set up and it returns nothing: the turn ends with Try again.",
+        up=("codex",), harness_result=(None, None),
+        script={"_run_claude_streaming": Raise(AssertionError("Claude was called"))}),
+    "only_codex_after_remote": dict(
+        about="The on-prem arm fails where Codex alone is set up: Codex takes the message.",
+        up=("codex",), harness_result=(Result(output="Codex redid it."), {"thread_id": "cx-6"}),
+        script={"model_arms.arm_for": "remote",
+                "_run_claude_streaming": Result(output="", returncode=1)}),
+    "only_codex_after_remote_fails": dict(
+        about="The on-prem arm fails, then Codex, the one model set up, reaches its limit: the turn ends.",
+        up=("codex",), harness_result=(None, {"harness_error": "usage limit reached"}),
+        script={"model_arms.arm_for": "remote",
+                "_run_claude_streaming": Result(output="", returncode=1)}),
+    "no_model_set_up": dict(
+        about="No model is set up: no run starts, and the line says so.",
+        up=(), script={"_run_claude_streaming": Raise(AssertionError("Claude was called"))}),
+    "tier_record_unread": dict(
+        about="The record of the models set up cannot be read: no run starts, and the line says so.",
+        script={"_tiers.resolve": Raise(RoutingRefused("The list cannot be read.")),
+                "_run_claude_streaming": Raise(AssertionError("Claude was called"))}),
+    "claude_limit": dict(
+        about="Claude Code answers with its own limit line: the reply names Claude, the reset and what to do.",
+        up=("claude",), script={"_run_claude_streaming": Result(
+            output="You've hit your session limit \u00b7 resets 11am", returncode=1)}),
 })

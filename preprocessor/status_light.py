@@ -827,7 +827,7 @@ def _hosted_name(model_routing) -> str:
     """The hosted model the owner's tasks run on without an override, as
     the Models screen names it; "a hosted model" when it cannot be read."""
     try:
-        m = model_routing.for_model(model_routing.hosted_default() or "claude")
+        m = model_routing.for_model(model_routing.default_model())
         return m.name if m and m.name else "a hosted model"
     except Exception:
         return "a hosted model"

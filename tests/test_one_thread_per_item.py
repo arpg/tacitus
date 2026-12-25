@@ -59,7 +59,7 @@ def test_the_alert_on_a_handed_off_conversation_joins_its_thread(web_env):  # no
     alert goes into it, the same alert again posts nothing, and another
     conversation's alert opens its own thread."""
     store = web_env.wf.WebStore(web_env.store)
-    handoff = chat_notify.post("ea-assistant", ":arrow_up: *Workshop homework*\nSent to Claude.",
+    handoff = chat_notify.post("ea-assistant", ":arrow_up: *Workshop homework*\nHanded off.",
                                _bypass_quiet=True)
     # what the bot's hand-off tick records (_item_thread_record)
     ns = {"FRONTEND": types.SimpleNamespace(name="web"), "CHANNEL_ID": "main",
@@ -97,7 +97,8 @@ def _tick_ns(tmp_path, queue, joined):
           "_untrusted_field": lambda t, n=140: str(t or "")[:n], "_handoff_block": lambda e, parts=None: "",
           "REMOTE_ESCALATIONS": tmp_path / "q.json", "REMOTE_ESCALATIONS_SEEN": seen_file,
           "REMOTE_ESCALATION_BATCH_MAX": 2, "_CONV_ID_RE": __import__("re").compile(r"^[A-Za-z0-9=]{6,}$"),
-          "CHANNEL_ID": "main", "log": types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None),
+          "CHANNEL_ID": "main", "_sent_to": lambda prompt, thread: f"Sent to Codex{thread and ' in ' + thread}",
+          "log": types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None),
           "_resident_text": lambda p: json.dumps(queue),
           "_remote_escalations_seen": lambda: json.loads(seen_file.read_text()) if seen_file.exists() else {},
           "FRONTEND": types.SimpleNamespace(post=lambda **k: posts.append(k) or types.SimpleNamespace(
@@ -124,6 +125,7 @@ def test_a_hand_off_joins_the_thread_its_conversation_has(tmp_path):
     ns, posts, turns = _tick_ns(tmp_path, queue, {CONV: {"channel": "main", "thread": "t-alert"}})
     ns["_remote_escalation_tick"]()
     assert posts[0]["thread_ts"] == "t-alert" and "handed this one item" in turns[0][3]
+    assert "Sent to Codex in t-alert by the remote briefing" in posts[0]["text"], "the thread's own pin decides"
     channel, thread, msg, _prompt, _who, is_reply = turns[0]
     assert (channel, thread, is_reply) == ("main", "t-alert", True)
     assert ns["_HANDOFF_TURNS"][msg] == [ROW]

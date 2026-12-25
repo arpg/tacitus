@@ -262,7 +262,8 @@ def test_the_restricted_tasks_stay_on_claude_whatever_the_switch(owner):
             assert rows[task]["hosted_allowed"] == ["claude"]
         line = next(ln for ln in mr.lines(mr.payload(cfg=remote(), routing=routing, tiers={"lanes": {}}))
                     if "(`mail`)" in ln)
-        assert "hosted on Claude (fixed: it has no hosted model of its own to pick)" in line
+        assert "hosted on the model that runs the turn, now" in line and "Claude" not in line
+        assert all(rows[t]["hosted_name"] == mr.TURN_MODEL for t in FIXED)
         verbose = {r["task"]: r for r in mr.rows(cfg=remote(), routing=routing, tiers={"lanes": {}},
                                                  verbose=True)}
         assert "mail gate off" in verbose["mail"]["hosted_why"]
@@ -291,7 +292,7 @@ POLICY = ["preprocessor/model_routing.py", "preprocessor/ea_config.py", "preproc
 # hosted side of a local-against-hosted measure and routes nothing.
 ALLOWLIST = {
     "run-agent.sh": "harness: starts a cron lane through the Codex lane runner or `claude -p` "
-                    "on the answer of `model_routing.py harness` and the EA_HARNESS override",
+                    "on the answer of `model_routing.py harness`, and names the program that ran",
     "preprocessor/codex_harness.py": "harness: the Codex ghost arm's own config key and its judge's "
                                    "verdict label",
     "preprocessor/draft_ab.py": "record: the writer A/B names the draft it showed, claude or qwen",
