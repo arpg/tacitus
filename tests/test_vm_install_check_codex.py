@@ -66,8 +66,22 @@ def test_a_step_that_asks_for_claude_fails(tmp_path, step, pattern, line):
 
 
 def test_the_list_of_what_codex_alone_lacks_is_no_request_for_claude():
-    text = (ROOT / "install.sh").read_text().split("codex_alone() {", 1)[1].split("\n}\n", 1)[0]
+    whole = (ROOT / "install.sh").read_text()
+    text = whole.split("codex_alone() {", 1)[1].split("\n}\n", 1)[0]
     assert "Claude account" in text and not vic.ASKS_FOR_CLAUDE.search(text)
+    offer = [ln.split('"')[1] for ln in whole.splitlines() if "To add Claude later" in ln]
+    assert len(offer) == 1 and vic.ASKS_FOR_CLAUDE.search(offer[0])
+    assert not vic.ASKS_FOR_CLAUDE.search(vic.OFFERS_CLAUDE.sub("", offer[0]))
+
+
+def test_the_offer_to_add_claude_later_passes_and_a_request_beside_it_does_not(tmp_path):
+    offer = "  To add Claude later, run one command: bash scripts/install/ea-bot-token.sh\n"
+    _, rows, _, _ = _codex(tmp_path, overrides=[("install.sh --check", lambda: vic.Result(0, offer))])
+    assert rows["install-check"]["result"] == "pass", rows["install-check"]
+    both = offer + "Now sign in to Claude.\n"
+    (tmp_path / "again").mkdir()
+    _, rows, _, _ = _codex(tmp_path / "again", overrides=[("install.sh --check", lambda: vic.Result(0, both))])
+    assert rows["install-check"]["result"] == "fail"
 
 
 @pytest.mark.parametrize("said, why", [

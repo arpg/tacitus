@@ -237,6 +237,8 @@ CLAUDE_MISS = "ea-bot: Claude login,"
 ASKS_FOR_CLAUDE = re.compile(
     r"claude setup-token|claude auth login|claude\.ai/install\.sh|ea-bot-token\.sh|\bbot-login\b"
     r"|Claude (?:login|sign-in)|(?:sign|log)(?:s|ed)?(?:[ -]\w+){0,2} in to Claude", re.I)
+# The offer install.sh ends its list with. It asks for nothing.
+OFFERS_CLAUDE = re.compile(r"^\W*To add Claude later, run one command: .*$", re.M)
 # The root steps only a person can finish (deploy/apply-host*.sh unit names).
 PERSON_UNITS = {"bot-login": "ea-bot's Claude login: open the link the root step prints, approve with "
                              "a Claude account, paste the code back, then paste the token "
@@ -1040,9 +1042,10 @@ def run_steps(runner, opts) -> Run:
         if r is not None and r.timed_out:
             row.result, row.note = "fail", f"timed out after {step.timeout} s"
         # The wall's own output names what its tests are about.
-        asked = _codex_alone(run) and step.id != "wall" and r is not None and ASKS_FOR_CLAUDE.search(_clean(r.out))
+        said = OFFERS_CLAUDE.sub("", _clean(r.out)) if r is not None else ""
+        asked = _codex_alone(run) and step.id != "wall" and ASKS_FOR_CLAUDE.search(said)
         if asked:
-            said = next(ln for ln in _clean(r.out).splitlines() if asked[0] in ln).strip()
+            said = next(ln for ln in said.splitlines() if asked[0] in ln).strip()
             row.result, row.note = "fail", f"with Codex alone, it asks for Claude: {said[:160]}"
         if row.result in ("fail", "person"):
             row.tail = _tail(r.out if r is not None else "")
