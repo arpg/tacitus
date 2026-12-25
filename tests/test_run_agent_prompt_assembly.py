@@ -45,7 +45,7 @@ SKILL_DIR = REPO / "skills"
 PROMPT_OPEN = 'PROMPT="You are running as the EA agent'
 PROMPT_CLOSE = '\nBegin now."'
 RETRY_OPEN = 'RETRY_PROMPT="$PROMPT'
-RETRY_CLOSE = ':coffee: for afternoon."'
+RETRY_CLOSE = 'instructions above give.${RETRY_ANCHOR}"'
 
 
 def _extract(open_anchor: str, close_anchor: str) -> str:
@@ -191,10 +191,11 @@ def test_retry_prompt_assignment_evaluates():
     assignment = _extract(RETRY_OPEN, RETRY_CLOSE)
     base = "BASE PROMPT SENTINEL"
     out = _evaluate(assignment,
-                    {"PROMPT": base, "VALIDATION": "missing :sunny: anchor"},
+                    {"PROMPT": base, "VALIDATION": "missing :sunny: anchor",
+                     "RETRY_ANCHOR": " Start with :sunny:."},
                     varname="RETRY_PROMPT")
     assert out.startswith(base), "retry prompt dropped the base prompt"
-    assert "missing :sunny: anchor" in out
+    assert "missing :sunny: anchor" in out and out.endswith("above give. Start with :sunny:.")
     for line in _literal_lines(assignment):
         assert line in out, f"retry prompt mutated a literal line: {line!r}"
 
