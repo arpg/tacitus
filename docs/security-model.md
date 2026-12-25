@@ -1239,14 +1239,24 @@ Claude run and a Codex run:
 | The run | What proves it | Its limits |
 |---|---|---|
 | a chat turn, a button's turn, a side draft, the proactive scheduler | a live entry in the bot's own registry (`~/.ea-private/bot-inflight.json`), which the assistant cannot read or write | none beyond the verb table and the gates; the draft gate still asks the proactive scheduler for its evidence |
-| the check that reads a reply before it posts | the mark the bot sets on that entry while the check runs | reads only (`mail_mediation.READ_VERBS`): every verb not in that list is refused |
+| the check that reads a reply before it posts | a mark on its run id that the bot keeps in `~/.ea-private/checked-runs/` before the check starts and never takes back | reads only (`mail_mediation.READ_VERBS`): every verb not in that list is refused, also when the request is handled after the check or the turn ended |
 | the assistant's shell, the resident pane, a tool or a card step that an owner process runs as the assistant | a random token that the owner's side makes before the start and keeps in `~/.ea-private/owner-runs.json` (`preprocessor/owner_runs.py`); a shell's ends when the shell closes | as a chat turn |
-| a scheduled run, a scheduled plugin, an MCP call | nothing: its label begins with `cron-`, and no token lifts that | the draft gate, the keep rules for mail, and of the network tools only the page read, the booking links and the grants of its plugins |
+| a scheduled run, a scheduled plugin, an MCP call | nothing: its label begins with `cron-`, and no token lifts that | the draft gate, the keep rules for mail, and of the network tools only the page read, the booking links and the grants of its plugins; no deck is put on the network or taken off it (`SCHEDULED_REFUSED`) |
 | any other run | nothing | a scheduled run's |
 
 When the registry gives no answer, a run has a scheduled run's limits, so
 it keeps its reads, and the mediator's log gives the reason
-(`REGISTRY-UNREADABLE`). Each refusal says what to do instead.
+(`REGISTRY-UNREADABLE`). Each refusal says what to do instead. A turn's
+entry counts its age from the start of its latest run of the model, so a
+turn that needs several keeps its rights to its end. A registry the bot
+could not write is written again until it is, so a turn that ended leaves
+it. The check of a reply does not run when its mark cannot be kept, and the
+first reply posts.
+
+An owner plugin's verb is a read when its manifest says so (`reads`,
+docs/plugins.md), which the owner accepts with the plugin's other
+capabilities. For a verb whose manifest does not say it, a name that begins
+as a read does (`PLUGIN_READ_PREFIXES`) is taken as one.
 
 The verbs that write a draft are refused for every run while drafting is
 off for the install (`mail_mediation.DRAFTING_VERBS`). The mediator reads
@@ -1262,8 +1272,9 @@ of the assistant that are live at the same moment. The gated verbs
 do not rest on them: no label and no token opens one.
 **Verify:** `REFUSED-CHECK`, `REFUSED-SCHEDULED` and `REFUSED-DRAFTING` in
 the mediator's log. **Owner step:** the root step, which makes the token
-file read-only to the mediator's sandbox; start a new shell and a new
-resident pane after the update, since an older one has no token.
+file and the folder of marks read-only to the mediator's sandbox; start a
+new shell and a new resident pane after the update, since an older one has
+no token.
 
 **The mediator's sandbox.** `ea-mail-mediator.service` runs with
 `ProtectSystem=strict` and `ProtectHome=read-only`. The file system is

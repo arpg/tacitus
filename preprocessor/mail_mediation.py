@@ -329,6 +329,10 @@ DRAFTING_OFF = ("drafting is off in this install's settings, so no draft was wri
 # sites, the Overleaf projects and the review pull requests are for a run
 # the owner asked for. A plugin's script goes by its own grants.
 SCHEDULED_RESIDENT_NET = {"fetch_url", "booking_link"}
+# The SAFE verbs a scheduled run does not have: putting a deck on the
+# owner's network, or taking it off, is a step the owner asks for. No
+# launcher of a scheduled run grants the tool to a Claude one.
+SCHEDULED_REFUSED = {"deck_serve": {"serve", "off"}}
 # The verbs that change nothing, for a run that may only read (the reply
 # check). An explicit list: a verb added to SAFE or RESIDENT_NET is refused
 # there until it is named here, and tests/test_mediator_run_limits.py fails
@@ -356,15 +360,17 @@ READ_VERBS = {
     "overleaf_tools": {"status", "diff"},
     "doc_review": {"status", "list", "prefetch"},
 }
-# A plugin tool's verbs have no class for this: one whose name begins so
-# is a read.
+# An owner plugin says in its manifest whether a verb only reads
+# (owner_hooks.verbs `reads`, kept in the owner's lock). For a verb with no
+# such word, a name that begins so is taken as a read.
 PLUGIN_READ_PREFIXES = ("get-", "list-", "read-", "search", "check-", "download-")
 
 
 def is_read(tool: str, verb: str) -> bool:
     """True for a verb that changes nothing (READ_VERBS)."""
     if is_plugin_tool(tool):
-        return str(verb).startswith(PLUGIN_READ_PREFIXES)
+        said = _plugin_verb_spec(tool, verb).get("reads")
+        return said if isinstance(said, bool) else str(verb).startswith(PLUGIN_READ_PREFIXES)
     return verb in READ_VERBS.get(tool, set())
 
 
@@ -819,11 +825,18 @@ def _plugin_verb_class(tool: str, verb: str) -> str | None:
         import owner_trust
         if not owner_trust.is_owner_process():
             return "forward"
-        import plugin_registry
-        spec = plugin_registry.owner_verb(tool[len(PLUGIN_TOOL_PREFIX):], verb)
     except Exception:
         return ""
-    return str((spec or {}).get("class") or "")
+    return str(_plugin_verb_spec(tool, verb).get("class") or "")
+
+
+def _plugin_verb_spec(tool: str, verb: str) -> dict:
+    """What the owner's lock says of a plugin tool's verb, {} for nothing."""
+    try:
+        import plugin_registry
+        return plugin_registry.owner_verb(tool[len(PLUGIN_TOOL_PREFIX):], verb) or {}
+    except Exception:
+        return {}
 
 
 def is_safe(tool: str, verb: str) -> bool:

@@ -4,8 +4,8 @@ What must hold, on either harness: a chat turn the bot's registry names as
 running keeps its rights; a run the owner's side started with no turn keeps
 them with a token the owner's file names; any other run gets a scheduled
 run's limits (the draft gate, kept mail, page reads and booking links only);
-a scheduled label is never loosened; a reply check reads and changes
-nothing while the registry marks it; the drafting verbs are refused when
+a scheduled label is never loosened; a run the bot marked as the check of a
+reply reads and changes nothing, for good; the drafting verbs are refused when
 the owner's drafting switch is off; a refusal says what to do instead; and
 a registry that cannot be read is logged, with the reads kept.
 """
@@ -274,6 +274,19 @@ def test_a_scheduled_run_reads_pages_and_booking_links_and_runs_no_git_step(medi
                 assert "Leave this step out" in what
 
 
+@pytest.mark.parametrize("label", ["cron-briefing-1", "", "made-up"])
+def test_a_scheduled_run_opens_and_closes_no_deck(mediator, private, label):
+    for verb in sorted(M.SAFE["deck_serve"]):
+        how, what = mediator.send("deck_serve", verb, run_id=label)
+        assert how == ("refused" if verb in ("serve", "off") else "ran"), verb
+        if how == "refused":
+            assert "Leave it out" in what and "in the chat" in what
+    register(private)
+    assert mediator.send("deck_serve", "serve", run_id=LIVE) == ("ran", LIVE)
+    for launcher in ("run-agent.sh", "run-plugin.sh"):
+        assert "deck_serve.py" not in (ROOT / launcher).read_text(), "a scheduled Claude run has no such tool"
+
+
 def test_a_scheduled_claude_run_has_the_same_web_tools():
     text = (ROOT / "run-agent.sh").read_text()
     for tool in M.RESIDENT_NET:
@@ -314,7 +327,8 @@ def test_every_verb_is_named_a_read_or_a_write():
 
 
 def test_a_reply_check_reads_and_changes_nothing(mediator, private):
-    register(private, checking=True)
+    register(private)
+    runs.mark_checked(LIVE)
     for tool, verbs in {**M.SAFE, **M.RESIDENT_NET}.items():
         for verb in verbs:
             how, what = mediator.send(tool, verb, run_id=LIVE)
@@ -328,43 +342,142 @@ def test_a_reply_check_makes_no_calendar_hold(mediator, private, monkeypatch):
     monkeypatch.setattr(M, "is_ea_managed_autohold", lambda *a, **k: True)
     register(private)
     assert mediator.send("google_calendar_client", "create-event", run_id=LIVE)[0] == "ran"
-    register(private, checking=True)
+    runs.mark_checked(LIVE)
     assert mediator.send("google_calendar_client", "create-event", run_id=LIVE)[0] == "refused"
 
 
-def test_a_plugin_verb_is_a_read_by_its_name():
+def test_a_plugin_verb_is_a_read_when_its_manifest_says_so(monkeypatch):
+    """The manifest's word is the rule; a verb with none goes by its name."""
+    import plugin_registry
+    said = {"get-times": {}, "list-stations": {}, "book": {}, "times": {"reads": True},
+            "get-and-forget": {"reads": False}}
+    monkeypatch.setattr(plugin_registry, "owner_verb",
+                        lambda name, verb: said.get(verb) if name == "trains" else None)
     assert M.is_read("plugin:trains", "get-times") and M.is_read("plugin:trains", "list-stations")
     assert not M.is_read("plugin:trains", "book") and not M.is_read("plugin:trains", "")
+    assert M.is_read("plugin:trains", "times")
+    assert not M.is_read("plugin:trains", "get-and-forget")
 
 
-def test_the_registry_marks_the_run_for_the_pass_alone(monkeypatch, private):
+def test_the_check_marks_its_run_first_and_the_mark_stays(monkeypatch, mediator, private):
+    """A request the pass wrote can be handled after the pass, or the turn,
+    has ended."""
     from preprocessor.chatbot import turns
     monkeypatch.setattr(turns, "_active_dispatches", {LIVE: {"lane": "mono", "started_at": time.time()}})
     monkeypatch.setattr(turns, "_inflight_file", lambda: private / ic.INFLIGHT_FILE)
+    monkeypatch.setattr(turns._owner_runs._ot, "is_owner_process", lambda: True)
+    turns._persist_inflight_locked()
+    assert mm._standing(LIVE, "") == (LIVE, "")
+    held = turns._checked_runner(LIVE, lambda text: (text, mm._standing(LIVE, "")))
+    assert held("a prompt") == ("a prompt", (LIVE, "check"))
 
-    def marked():
-        return ic.run_standing(LIVE)[1].get("checking")
-    with turns._checking(LIVE):
-        assert marked() is True
-    assert marked() is False
-    with pytest.raises(ValueError):
-        with turns._checking(LIVE):
-            raise ValueError
-    assert marked() is False
-    with turns._checking("another-run"):
-        assert marked() is False
-    assert turns._checked_runner(LIVE, lambda text: (text, marked()))("a prompt") == ("a prompt", True)
-    assert marked() is False
+    def refused():
+        how, what = mediator.send("graph_actions", "create-draft", run_id=LIVE)
+        return how == "refused" and what == mm.CHECK_REFUSAL
+    assert refused(), "after the pass"
+    turns._unregister_dispatch(LIVE)
+    assert refused(), "after the turn"
+    assert mediator.send("graph_actions", "get-conversation", run_id=LIVE)[0] == "ran"
+    register(private, "another-run")
+    assert mm._standing("another-run", "") == ("another-run", "")
 
 
-def test_no_pass_runs_when_the_mark_is_not_written(monkeypatch):
+def test_the_mark_holds_whatever_else_proves_the_run(mediator, private):
+    runs.mark_checked("a-run")
+    assert mm._standing("a-run", runs.start("shell"))[1] == "check"
+    runs.mark_checked("cron-a-run")
+    assert mm._standing("cron-a-run", "") == ("cron-a-run", "check")
+
+
+@pytest.mark.parametrize("run_id", ["", "../a-run", "a run"])
+def test_no_pass_runs_when_the_mark_cannot_be_kept(monkeypatch, private, run_id):
     from preprocessor.chatbot import turns
-    monkeypatch.setattr(turns, "_active_dispatches", {LIVE: {"lane": "mono"}})
-    monkeypatch.setattr(turns, "_persist_inflight_locked", lambda: False)
+    monkeypatch.setattr(turns._owner_runs._ot, "is_owner_process", lambda: True)
     with pytest.raises(RuntimeError, match="could not be marked"):
-        with turns._checking(LIVE):
-            pytest.fail("the pass ran")
-    assert turns._active_dispatches[LIVE]["checking"] is False
+        turns._checked_runner(run_id, lambda text: pytest.fail("the pass ran"))("a prompt")
+    (private / runs.CHECKED_DIR).write_text("a file where the folder goes")
+    with pytest.raises(RuntimeError, match="could not be marked"):
+        turns._checked_runner(LIVE, lambda text: pytest.fail("the pass ran"))("a prompt")
+
+
+def test_a_mark_that_cannot_be_read_leaves_a_scheduled_runs_limits(mediator, private, monkeypatch):
+    register(private)
+
+    def fails(run_id):
+        raise PermissionError("no")
+    monkeypatch.setattr(runs, "is_checked", fails)
+    assert mm._standing(LIVE, "") == (mm._unproven(LIVE), "scheduled")
+    assert any("PermissionError" in outcome for _tool, _verb, outcome in mediator.audit)
+
+
+def test_old_marks_go_and_only_the_owners_side_makes_one(private, monkeypatch):
+    runs.mark_checked("old-run")
+    old = private / runs.CHECKED_DIR / "old-run"
+    os.utime(old, (1, 1))
+    runs.mark_checked(LIVE)
+    assert not old.exists() and runs.is_checked(LIVE) and not runs.is_checked("old-run")
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: False)
+    with pytest.raises(owner_trust.OwnerTrustError):
+        runs.mark_checked("resident-run")
+
+
+# ── the registry on disk follows the turns ───────────────────────────
+
+@pytest.fixture
+def registry(monkeypatch, private):
+    from preprocessor.chatbot import turns
+    monkeypatch.setattr(turns, "_active_dispatches", {})
+    monkeypatch.setattr(turns, "_persist_retry", [])
+    monkeypatch.setattr(turns, "_inflight_file", lambda: private / ic.INFLIGHT_FILE)
+    return turns
+
+
+def test_a_registry_that_was_not_written_is_written_later(registry, monkeypatch, private):
+    timers = []
+
+    class Timer:
+        def __init__(self, after, call):
+            self.call = call
+            timers.append(self)
+
+        def start(self):
+            pass
+    monkeypatch.setattr(registry.threading, "Timer", Timer)
+    registry._register_dispatch(LIVE, "room", "t1")
+    assert ic.run_standing(LIVE)[0] == "live" and not timers
+    real = registry._atomic.write_json
+
+    def full_disk(*a, **k):
+        raise OSError("no space")
+    monkeypatch.setattr(registry._atomic, "write_json", full_disk)
+    registry._unregister_dispatch(LIVE)
+    registry._unregister_dispatch("another-run")
+    assert len(timers) == 1, "one timer waits at a time"
+    timers[0].call()
+    assert len(timers) == 2 and ic.run_standing(LIVE)[0] == "live"
+    monkeypatch.setattr(registry._atomic, "write_json", real)
+    timers[1].call()
+    assert len(timers) == 2 and ic.run_standing(LIVE)[0] == "none"
+
+
+def test_a_turn_that_runs_the_model_again_stays_registered(registry, monkeypatch, mediator):
+    """Each run of the model has its own full time, so a long turn can
+    outlast one entry's life."""
+    from preprocessor.chatbot import claude_run
+    now = [time.time()]
+    monkeypatch.setattr(registry.time, "time", lambda: now[0])
+    registry._register_dispatch(LIVE, "room", "t1")
+    for _ in range(3):
+        now[0] += registry.DISPATCH_TTL_S - 60
+        claude_run._LIVE_RUNS.register(LIVE, None)
+        claude_run._LIVE_RUNS.forget(LIVE)
+        registry._register_dispatch("another-run", "room", "t2")
+    assert mm._standing(LIVE, "") == (LIVE, "")
+    claude_run._LIVE_RUNS.register("ended-run", None)
+    claude_run._LIVE_RUNS.forget("ended-run")
+    assert "ended-run" not in registry._active_dispatches
+    now[0] += ic.OWNER_RUN_TTL_S + 60
+    assert mm._standing(LIVE, "")[1] == "scheduled", "a turn that stopped renewing proves nothing"
 
 
 # ── the drafting switch ──────────────────────────────────────────────
@@ -423,3 +536,4 @@ def test_the_mediator_cannot_write_the_proofs_in_its_sandbox():
         text = (ROOT / f).read_text()
         listed = re.search(r'^PRIVATE_READONLY="([^"]*)"', text, re.M).group(1).split()
         assert runs.FILE in listed and ic.INFLIGHT_FILE in listed, f
+        assert runs.CHECKED_DIR in [name.rstrip("/") for name in listed], f

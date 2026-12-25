@@ -1005,7 +1005,8 @@ def proven(turn) -> bool:
 # only): each entry carries `owner_typed` when the turn's message is one the
 # bot keeps as the owner typed it (owner_staged.holds, owner_turn's proof).
 INFLIGHT_FILE = "bot-inflight.json"
-# A registered turn older than this is not taken as live.
+# A registered turn whose last run began longer ago than this is not taken
+# as live.
 OWNER_RUN_TTL_S = 3 * 3600
 
 
@@ -1021,7 +1022,8 @@ def _entry_of(data, run_id: str) -> dict:
     entry = data.get(str(run_id)) if isinstance(data, dict) else None
     if not isinstance(entry, dict) or entry.get("lane") in NO_PROCESS_LANES:
         return {}
-    age = time.time() - float(entry.get("started_at") or 0)
+    # `renewed_at`: the start of the turn's latest run (turns._renew_dispatch).
+    age = time.time() - float(entry.get("renewed_at") or entry.get("started_at") or 0)
     return entry if 0 <= age <= OWNER_RUN_TTL_S else {}
 
 

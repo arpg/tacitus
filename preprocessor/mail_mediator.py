@@ -571,6 +571,10 @@ SCHEDULED_NET_REFUSAL = ("a scheduled run reads web pages and booking links only
                          "say in your report that the owner can ask for it in the chat.")
 
 
+SCHEDULED_REFUSAL = ("a scheduled run does not take this step. Leave it out and say in your report that "
+                     "the owner can ask for it in the chat.")
+
+
 def _standing(run_id: str, owner_run) -> tuple[str, str]:
     """(the run id to go on with, its limits) for a request's run: "" for
     a run with its own rights, "scheduled", or "check" for a reply check,
@@ -582,25 +586,44 @@ def _standing(run_id: str, owner_run) -> tuple[str, str]:
     - a chat turn is one the bot's own registry names as running now;
     - a run the owner's side started with no turn carries a token the
       owner's file names (owner_runs.py);
-    - any other run goes on under UNPROVEN_PREFIX.
+    - any other run goes on under UNPROVEN_PREFIX;
+    - a run the bot marked as the check of a reply (owner_runs.mark_checked)
+      reads only, also when its request is handled after the check or the
+      turn ended.
 
-    A registry that gives no answer is logged with its reason, and the run
-    keeps the reads a scheduled run has."""
+    A registry or a mark that gives no answer is logged with its reason,
+    and the run keeps the reads a scheduled run has."""
+    label, limits, why = _label_standing(run_id, owner_run)
+    try:
+        import owner_runs
+        if owner_runs.is_checked(run_id):
+            return label, "check"
+    except Exception as e:
+        why = why or f"{type(e).__name__}: {str(e)[:120]}"
+        if not limits:
+            label, limits = _unproven(run_id), "scheduled"
+    if why:
+        _audit("run", "standing", f"REGISTRY-UNREADABLE scheduled limits apply: {why}")
+    return label, limits
+
+
+def _unproven(run_id: str) -> str:
+    return (UNPROVEN_PREFIX + (_SAFE_NAME.sub("-", run_id) or "no-label"))[:64]
+
+
+def _label_standing(run_id: str, owner_run) -> tuple[str, str, str]:
+    """(the run id to go on with, its limits, why the registry gave no
+    answer or "") before the check's mark is read."""
     if run_id.startswith("cron-"):
-        return run_id, "scheduled"
+        return run_id, "scheduled", ""
     try:
         import item_context
-        state, entry, why = item_context.run_standing(run_id)
+        state, _entry, why = item_context.run_standing(run_id)
     except Exception as e:
-        state, entry, why = "unreadable", {}, f"{type(e).__name__}: {str(e)[:120]}"
-    if state == "live":
-        return run_id, "check" if entry.get("checking") else ""
-    if _owner_run_kind(owner_run):
-        return run_id, ""
-    if state != "none":
-        _audit("run", "standing", f"REGISTRY-UNREADABLE scheduled limits apply: {why}")
-    label = _SAFE_NAME.sub("-", run_id) or "no-label"
-    return (UNPROVEN_PREFIX + label)[:64], "scheduled"
+        state, why = "unreadable", f"{type(e).__name__}: {str(e)[:120]}"
+    if state == "live" or _owner_run_kind(owner_run):
+        return run_id, "", ""
+    return _unproven(run_id), "scheduled", why if state != "none" else ""
 
 
 def _owner_run_kind(token) -> str:
@@ -629,6 +652,8 @@ def _run_limit(tool, verb, limits) -> tuple[str, str]:
         return CHECK_REFUSAL, "REFUSED-CHECK"
     if limits == "scheduled" and tool in M.RESIDENT_NET and tool not in M.SCHEDULED_RESIDENT_NET:
         return SCHEDULED_NET_REFUSAL, "REFUSED-SCHEDULED"
+    if limits == "scheduled" and verb in M.SCHEDULED_REFUSED.get(tool, ()):
+        return SCHEDULED_REFUSAL, "REFUSED-SCHEDULED"
     if M.is_drafting(tool, verb) and not _drafting_on():
         return M.DRAFTING_OFF, "REFUSED-DRAFTING"
     return "", ""
@@ -637,7 +662,7 @@ def _run_limit(tool, verb, limits) -> tuple[str, str]:
 def _refusal(message: str, run_id: str) -> str:
     """A refusal as the JSON a tool prints, with what to do instead for a
     run the mediator could not prove."""
-    if str(run_id or "").startswith(UNPROVEN_PREFIX):
+    if message != CHECK_REFUSAL and str(run_id or "").startswith(UNPROVEN_PREFIX):
         message = message.rstrip() + UNPROVEN_HINT
     return json.dumps({"status": "error", "message": message})
 

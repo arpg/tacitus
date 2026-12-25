@@ -151,6 +151,7 @@ OWNER_WRITTEN = {
     "preprocessor/persistence_digest.py": ("persistence-digest.json",),
     "preprocessor/house_style.py": ("signature.txt",),
     "scripts/install/setup.sh": ("crontab-template.txt",),
+    "preprocessor/owner_runs.py": ("owner-runs.json", "checked-runs/"),
     "preprocessor/owner_staged.py": ("owner-staged.jsonl", "owner-typed-words.jsonl"),
     "preprocessor/chatbot/staged_claims.py": ("event-claims/",),
     "preprocessor/google_signin.py": ("google-signin/",),

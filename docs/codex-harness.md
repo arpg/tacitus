@@ -298,7 +298,8 @@ shell and the mediator's own child run the tool in place. What holds:
   recorded for the judge and not run.
 - The run's limits are the same as on Claude (security-model.md, "The
   limits of a run"). A scheduled run has the page read, the booking links
-  and its plugins' own scripts; the git steps are for a run you asked for.
+  and its plugins' own scripts; the git steps and the deck routes are for a
+  run you asked for.
   The check that reads a reply before it posts can read and change nothing,
   and it runs no plugin script. With drafting off, no run writes a draft.
 

@@ -869,6 +869,7 @@ def test_deck_serve_is_mediated_and_has_no_funnel_verb():
 
         resp = _run_request(mm, "deck_serve", "status", ["status"], fake_child)
         assert resp["rc"] == 0 and seen and seen[0][1].endswith("deck_serve.py"), resp
+        mm._standing = lambda run_id, owner_run: (run_id, "")   # a chat turn's rights
         resp = _run_request(mm, "deck_serve", "serve",
                             ["serve", "--slug", "x", "--port", "3050"], fake_child)
         assert resp["rc"] == 0 and seen[-1][-4:] == ["--slug", "x", "--port", "3050"]

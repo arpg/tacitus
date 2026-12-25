@@ -541,9 +541,16 @@ def _norm_owner_hooks(h, zone: str, errors: list) -> dict:
                 alias = None
             else:
                 alias = {"tool": str(alias["tool"]), "verb": str(alias["verb"])}
-        out["verbs"].append({"name": name, "class": cls, "alias": alias,
-                             "command": _check_command(v.get("command"), where, errors),
-                             "timeout_seconds": _int(v.get("timeout_seconds"), 120)})
+        spec = {"name": name, "class": cls, "alias": alias,
+                "command": _check_command(v.get("command"), where, errors),
+                "timeout_seconds": _int(v.get("timeout_seconds"), 120)}
+        # Only when declared, so a lock entry without it keeps the digest
+        # the owner accepted.
+        if v.get("reads") is not None:
+            if not isinstance(v["reads"], bool):
+                errors.append(f"{where}: reads must be true or false")
+            spec["reads"] = v["reads"] is True
+        out["verbs"].append(spec)
     for i, a in enumerate(h.get("auth_sources") or []):
         where = f"capabilities.owner_hooks.auth_sources[{i}]"
         if not isinstance(a, dict):
@@ -835,7 +842,8 @@ def describe(summary: dict) -> list[str]:
     oh = summary["owner_hooks"]
     for v in oh["verbs"]:
         alias = f" (also as {v['alias']['tool']} {v['alias']['verb']})" if v.get("alias") else ""
-        lines.append(f"owner verb {v['name']} [{v['class'].upper()}]{alias}: "
+        reads = {True: ", only reads", False: ", makes changes"}.get(v.get("reads"), "")
+        lines.append(f"owner verb {v['name']} [{v['class'].upper()}{reads}]{alias}: "
                      f"{' '.join(v['command'])}")
     for a in oh["auth_sources"]:
         lines.append(f"owner auth source {a['name']} ({a['kind']}): {a['module']}:{a['function']}")

@@ -319,3 +319,11 @@ def test_the_pass_for_an_inability_claim_names_the_verbs_to_try():
                    script_dir="/srv/ea")
     assert "mail_actions.py -h" in p and "read-attachment" in p
     assert "- I have no tool that downloads an Outlook attachment." in p
+
+
+def test_the_pass_for_an_inability_claim_offers_a_change_and_does_not_make_it():
+    p = " ".join(rcp.prompt({"inability": ["I cannot archive that message."]}, script_dir="/srv/ea").split())
+    assert "run the one that does it" not in p
+    assert "If one that only reads does it, run it" in p
+    assert "This check changes nothing" in p and "do not run it" in p and "offer it" in p
+    assert "Never write that a thing cannot be done because this check refused it" in p

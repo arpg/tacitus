@@ -174,7 +174,8 @@ evals.json install-check-targets.json ledger-sync.json mcp.json outbound-hosts.j
 pack-choice.json push.json role-vocabulary.json signature.txt sites.json slack_webhooks.json
 state-tidy.json transcripts.json antigravity-net.json codex-checked crontab-template.txt
 gate-passkey-pending.json owner-staged.jsonl owner-typed-words.jsonl scheduled-send-rows.json
-bot-inflight.json owner-runs.json chat-cards.json letter-cards.json case-cards.json close-proposal-batches.json
+bot-inflight.json owner-runs.json checked-runs chat-cards.json letter-cards.json case-cards.json
+close-proposal-batches.json
 reply-queue-cards.json guestless-events.json event-claims google-signin outlook-signin
 deploy-pending.json persistence-digest.json outbound-review-seen.json
 failed-turns.json commute case-links.json transcript-watch.json transcript-posts.json

@@ -21,11 +21,18 @@ proof that the owner typed a request, it opens no gated verb, and it does
 not lift the limits of a run whose label is a scheduled one. Only an owner
 process writes or reads the file. A run that gets no token still works,
 with the limits of a scheduled run.
+
+The folder CHECKED_DIR beside that file holds a second record: the runs
+that checked a reply. The check runs under the id of the turn it checks,
+after the turn's own work ended, so the bot marks that id before the check
+starts (mark_checked) and never takes the mark back. The mediator reads it
+when it handles a request, which can be after the check ended.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import secrets
 import sys
@@ -50,6 +57,12 @@ KINDS = {"shell": 7 * DAY_S, "resident": 30 * DAY_S, "tool": 3 * 3600}
 ONE_AT_A_TIME = {"resident"}
 TOOL_MARGIN_S = 3600
 _TOKEN_RE = re.compile(r"[0-9a-f]{32}")
+# One empty file a run, named by its id: no write can harm another's mark.
+CHECKED_DIR = "checked-runs"
+# A mark outlasts every request of its run by far; a later one goes by a
+# label that the registry no longer names.
+CHECKED_KEEP_S = 7 * DAY_S
+_RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
 _held: dict = {}
 _held_lock = threading.Lock()
@@ -128,6 +141,37 @@ def kind_of(token, *, now: float | None = None) -> str:
         return str(rec["kind"]) if rec else ""
     except Exception:
         return ""
+
+
+def mark_checked(run_id: str) -> None:
+    """Mark a run as one that checks a reply: from now on it reads and
+    changes nothing (mail_mediator._standing). Raises ValueError,
+    OwnerTrustError or OSError when the mark cannot be kept."""
+    if not _RUN_ID_RE.fullmatch(str(run_id or "")):
+        raise ValueError("this run has no id a mark can name")
+    if not _ot.is_owner_process():
+        raise _ot.OwnerTrustError("only the part of Tacitus that runs as you may mark a run")
+    folder = _ot.private_dir() / CHECKED_DIR
+    folder.mkdir(mode=0o700, exist_ok=True)
+    for old in folder.iterdir():
+        try:
+            if time.time() - old.lstat().st_mtime > CHECKED_KEEP_S:
+                old.unlink()
+        except OSError:
+            continue   # an old mark that stays holds one ended run to reads
+    os.close(os.open(folder / run_id, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
+
+
+def is_checked(run_id: str) -> bool:
+    """Whether a run is marked as one that checks a reply. Raises OSError
+    when the record gives no answer."""
+    if not _RUN_ID_RE.fullmatch(str(run_id or "")):
+        return False
+    try:
+        (_ot.private_dir() / CHECKED_DIR / run_id).lstat()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def process_token(kind: str = "tool") -> str:
