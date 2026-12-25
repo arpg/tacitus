@@ -223,6 +223,8 @@ def _lane_route(lane: str, routing: dict | None) -> str:
     cannot be read, which leaves the pick as it was before the table."""
     try:
         return _routing.lane_route(lane, routing)
+    except _routing.RoutingRefused:
+        raise
     except Exception:
         return "auto"
 
@@ -233,6 +235,8 @@ def _lane_hosted(lane: str, routing: dict | None) -> str:
     cannot be read."""
     try:
         return _routing.lane_hosted(lane, routing)
+    except _routing.RoutingRefused:
+        raise
     except Exception:
         return ""
 
@@ -249,7 +253,9 @@ def resolve(*, lane: str, user_msg: str = "", tag: str = "", thread_ts: str = ""
     (`session` for an adopted or room session's own model, `draw` for an
     A/B arm, `default`; `routing` for the owner's routing table, block
     `routing`, default ea_config.get_routing()). `note` is 'stakes',
-    'budget' or 'no-local' when a rule moved the pick to `opus`, else ''.
+    'budget' or 'no-local' when a rule moved the pick to `opus`, 'not-set-up'
+    when the hosted model the owner named is not set up on this computer
+    and the first one that is takes the turn (model_routing.choose), else ''.
     'no-local': the install has no remote endpoint (`remote_cfg`, default
     remote_llm.config()), so a local pick runs on Claude. `floor` is
     'local_chat' (and `note` too) when the chat floor moved a local pick
@@ -315,6 +321,12 @@ def resolve(*, lane: str, user_msg: str = "", tag: str = "", thread_ts: str = ""
         used = _fable_turns_today() if fable_turns_today is None else fable_turns_today
         if used >= cap:
             tier, note, explicit = "opus", "budget", True
+    if _routing.is_hosted(tier) and not _routing.is_set_up(tier):
+        up = _routing.choose(_routing.LANE_TASK.get(lane, ""), _routing.BASE)
+        if _routing.is_set_up(up):
+            tier, explicit = _routing.for_model(up).tier, True
+            if source in ("tag", "pinned", "topic name"):
+                note = note or "not-set-up"
     return {"tier": tier, "source": source, "explicit": explicit, "note": note, "floor": floor}
 
 
@@ -337,7 +349,7 @@ def chat_floor_note(lane: str) -> str:
 def label(tier: str, *, backstop: dict | None = None, note: str = "") -> str:
     """The footer's name for the tier that wrote a reply."""
     if tier == "local":
-        text = "local, checked by Claude" if backstop else "local"
+        text = f"local, checked by {_checker()}" if backstop else "local"
     else:
         text = tier or "opus"
     if note == "stakes":
@@ -348,7 +360,18 @@ def label(tier: str, *, backstop: dict | None = None, note: str = "") -> str:
         text += " (no local model set up)"
     elif note == _routing.LOCAL_CHAT_FLOOR:
         text += " (your own model: not yet)"
+    elif note == "not-set-up":
+        text += " (the model you named is not set up)"
     return text
+
+
+def _checker() -> str:
+    """The hosted model that reviews a scheduling write of the owner's own
+    model (sched_agent's backstop, routing task `review`)."""
+    try:
+        return _routing.MODEL_NAMES[_routing.hosted_model("review")]
+    except Exception:
+        return _routing.base().name
 
 
 def describe(tier: str, source: str) -> str:

@@ -665,6 +665,18 @@ def fallback(model: str) -> str:
     return BASE if not is_base(model) and is_set_up(BASE) else ""
 
 
+def run_arm(arm: str) -> str:
+    """The arm a chat turn runs on when `arm` is drawn: `arm` itself while
+    its model is set up here (or it is no hosted model's), else the first
+    set-up model's that can run a chat turn. Raises NotSetUp when none can."""
+    m = for_model(arm)
+    if m is None or is_set_up(m.key):
+        return arm
+    key = choose("chat", BASE)
+    need_set_up(key)
+    return REGISTRY[key]["arm"]
+
+
 def not_set_up(model: str) -> str:
     """One plain line for a model that is not set up here."""
     up = set_up()

@@ -980,7 +980,7 @@ def test_room_reply_check_verifies_before_it_posts():
     assert ("check_harness = _rc.harness_of(\n"
             '            claude=live_cr is None, hosted=hosted_harness if hosted_turn_rec is not None else "")'
             ) in hm
-    assert hm.count("hosted_turn_rec = None") == 1 and hm.count("live_cr, hosted_turn_rec = harness_turn(") == 1
+    assert hm.count("hosted_turn_rec = None") == 1 and hm.count("got, hosted_turn_rec = turn(") == 1
     import reply_check as rc
     assert rc.harness_of(claude=False, hosted="") == "local"
     assert '_rc.applies(scope_kind, harness=check_harness,' in hm
@@ -1312,7 +1312,7 @@ def test_the_remote_arm_runs_the_same_harness_through_the_gateway():
     # The arm's harness is bare: three tools, no CLAUDE.md or memory.
     assert 'arm_args = list(REMOTE_ARM_ARGS) if arm == "remote" else []' in body
     assert "] + session_flags + arm_args" in body
-    assert 'arm, arm_env, arm_args = "claude", None, []' in body
+    assert 'arm, arm_env, arm_args = _routing.run_arm("claude"), None, []' in body
     assert body.index("_arms.arm_for(") < body.index("allowed_tools = _build_allowed_tools(use_mcp)")
     assert 'arm_env = _gw.lane_env(variant_name="slim")' in body
     assert 'run_model, run_effort = _arms.remote_model() + "+slim", ""' in body

@@ -529,6 +529,10 @@ Reminders:
 
 CONVERSATION INDEX
 --- end
+--- text 16e89e2c77 (24 chars)
+Codex answered.
+_footer_
+--- end
 --- text 1805868ffd (85 chars)
 The user posted this NEW message in #assistant:
 
@@ -630,10 +634,6 @@ PS[format_rule_closing]
 CONVERSATION INDEX
 
 STAGE TOKEN tok-1
---- end
---- text 19fa9d927c (51 chars)
-You have hit your limit. It resets at 4pm.
-_footer_
 --- end
 --- text 1a7fa5b73c (106 chars)
 Session resume failed (rc=1, output=empty, stderr tail: 'no such session') — falling back to fresh session
@@ -1227,6 +1227,10 @@ Here is the receipt.
 :shield: The on-prem draft was withheld. Redoing it on Claude.
 PUT BACK 1
 --- end
+--- text 3d3d68925d (88 chars)
+:warning: Codex hit a usage limit. Wait until the limit resets, then ask again.
+_footer_
+--- end
 --- text 3f5556716d (3955 chars)
 You are the EA agent responding to a real-time PS[platform] message.
 
@@ -1525,6 +1529,9 @@ The user posted this NEW message in #assistant:
 CONVERSATION INDEX
 
 STAGE TOKEN tok-1
+--- end
+--- text 4b00ed8837 (95 chars)
+:warning: Claude hit a usage limit. It resets 4pm. Wait until the limit resets, then ask again.
 --- end
 --- text 4dc14a5f71 (38 chars)
 Done: the reply.
@@ -2067,6 +2074,9 @@ STAGE TOKEN tok-1
 --- end
 --- text 5e3e6f7518 (96 chars)
 remote backstop withheld the turn (); drafts withdrawn ['draft-w1'], put back 1, cards retired 0
+--- end
+--- text 60f98adffb (120 chars)
+:warning: The bot’s Codex account needs to sign in. Sign in to Codex again on the computer that runs it, then ask again.
 --- end
 --- text 618f923247 (3976 chars)
 You are the EA agent responding to a real-time PS[platform] message.
@@ -3498,6 +3508,10 @@ corrects you, carefully re-read the thread to understand what they
 actually want.
 
 --- end
+--- text a780d3c079 (155 chars)
+:warning: Codex could not complete the request. The bot log has the details. Ask again. If it fails again, the computer that runs it needs a look.
+_footer_
+--- end
 --- text a79f04486f (105 chars)
 the pause switch could not be read, so no turn runs: PauseUnreadable: /x/ea-config.json is not valid JSON
 --- end
@@ -3532,6 +3546,10 @@ SIDE DRAFTS
 STAGE TOKEN tok-1
 
 CONVERSATION INDEX
+--- end
+--- text ab7c5cad37 (105 chars)
+:warning: Claude hit a usage limit. It resets 11am. Wait until the limit resets, then ask again.
+_footer_
 --- end
 --- text abf9708faf (122 chars)
 remote backstop withheld the turn (review failed: review down); drafts withdrawn ['draft-w1'], put back 1, cards retired 0
@@ -3675,6 +3693,10 @@ _footer_
 --- end
 --- text b56f0d830e (76 chars)
 Claude timed out after 900s for message: 'What is on my calendar this week?'
+--- end
+--- text b584a1cf94 (104 chars)
+:warning: Claude hit a usage limit. It resets 4pm. Wait until the limit resets, then ask again.
+_footer_
 --- end
 --- text b58a9295ee (611 chars)
 
@@ -4122,6 +4144,9 @@ Why it came to you: see localhost:8400/?code=made-up&state=x
 --- text d1e8bc6562 (96 chars)
 restart cut this run short (rc=143, elapsed=2s); left in the inflight file for the next instance
 --- end
+--- text d278f9450e (75 chars)
+no model takes the turn: the record of the models set up here is not usable
+--- end
 --- text d457d6e113 (84 chars)
 The user posted this NEW message in #assistant:
 
@@ -4226,6 +4251,9 @@ STAGE TOKEN tok-1
 --- end
 --- text d5040b8728 (87 chars)
 model arm: pipeline drawn, not a scheduling ask; Claude takes the turn on model-default
+--- end
+--- text d61d1ac681 (96 chars)
+:warning: Claude hit a usage limit. It resets 11am. Wait until the limit resets, then ask again.
 --- end
 --- text d636257223 (615 chars)
 
@@ -4403,6 +4431,10 @@ CONVERSATION INDEX
 
 STAGE TOKEN tok-1
 --- end
+--- text df3f4f3815 (129 chars)
+:warning: The bot’s Codex account needs to sign in. Sign in to Codex again on the computer that runs it, then ask again.
+_footer_
+--- end
 --- text dfc02468b6 (73 chars)
 Using the compact scheduling prompt (prompts/CLAUDE-scheduling-remote.md)
 --- end
@@ -4426,6 +4458,9 @@ TRACE: propose-meeting 2.0s
 --- end
 --- text e418adfda6 (107 chars)
 remote backstop withheld the turn (times clash); drafts withdrawn ['draft-w1'], put back 1, cards retired 0
+--- end
+--- text e461dc281c (146 chars)
+:warning: Codex could not complete the request. The bot log has the details. Ask again. If it fails again, the computer that runs it needs a look.
 --- end
 --- text e618e3ab34 (1110 chars)
 PS[continuation_header]
@@ -4592,6 +4627,9 @@ Stopped at the 15 minute limit, before the reply. The work done so far is kept, 
 --- end
 --- text eb9d31ea05 (109 chars)
 :octagonal_sign: Stopped: "Draft the reply". A draft it made before the stop keeps its card; cancel it there.
+--- end
+--- text ec1accc9b3 (79 chars)
+:warning: Codex hit a usage limit. Wait until the limit resets, then ask again.
 --- end
 --- text ec858f6b38 (79 chars)
 The user posted this NEW message in #assistant:
@@ -5173,6 +5211,10 @@ CONVERSATION INDEX
 SIDE DRAFTS
 
 STAGE TOKEN tok-1
+--- end
+--- text fc9161f0cb (24 chars)
+Codex redid it.
+_footer_
 --- end
 --- text fdbe6201e8 (439 chars)
 :warning: That message holds a pairing link, so I did not read it or pass it on. A pairing link opens only in the browser you want to pair, never in the chat. Its code stops working ten minutes after it was made, and a new code ends it at once. Your message still shows the link, so delete that message yourself. For a new one, open Settings, then Pair a browser, in Tacitus on the computer, or run `python3 scripts/webchat-pair.py` there.

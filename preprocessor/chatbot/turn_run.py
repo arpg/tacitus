@@ -9,7 +9,10 @@ import logging
 import subprocess
 import threading
 import time
-from preprocessor import claude_cli as _claude_cli, model_routing as _routing
+from preprocessor import (
+    claude_cli as _claude_cli, cli_limit as _cli_limit, hosted_failure as _hosted_failure,
+    model_routing as _routing, model_tiers as _tiers,
+)
 from preprocessor.chatbot.turns import (
     ROOM_TIMEOUT_SECONDS, STALL_SECONDS, _new_run_id, _register_dispatch,
 )
@@ -19,8 +22,8 @@ from preprocessor.chatbot.claude_run import (
 )
 from preprocessor.chatbot.turn_prompt import _build_allowed_tools, _needs_mcp, _prompt_size_record
 from preprocessor.chatbot.arms import (
-    _HARNESS_TURNS, _backstop_remote_turn, _hosted_fallback_notice, _model_flags,
-    _pipeline_scheduling_live, _remote_scheduling_live, _restore_remote_revisions,
+    _HARNESS_TURNS, _backstop_remote_turn, _ended_turn, _hosted_fallback_notice, _model_flags,
+    _pipeline_scheduling_live, _redo_name, _remote_scheduling_live, _restore_remote_revisions,
     _settle_withheld_revisions, _settled_lines, _turn_lane, _used_scheduling_tools,
     _withdraw_remote_turn,
 )
@@ -158,19 +161,44 @@ def _turn_run(st, *, channel, thread_ts, msg_ts, user_msg, turn_msg, user_id, is
     # (codex_turn.run_turn, live), on a Codex thread kept per chat
     # thread. Codex's answer takes the turn, and the drafts and staged
     # events it made are surfaced by run id as after a Claude turn. A
-    # harness error or an empty answer hands the turn to Claude.
+    # harness error or an empty answer hands the turn to Claude where
+    # Claude is set up too; elsewhere the turn ends and says why.
+    if live_cr is None:
+        drawn, arm = arm, _routing.run_arm(arm)
+        if arm != drawn:
+            # The drawn arm's model is not set up on this computer.
+            log.info(f"model arm: {drawn} is not set up here; {arm} takes the turn")
+            run_model, run_effort = _tiers.model_for(arm, default_model=MODEL)
     hosted_harness = _routing.harness_of(arm)
     harness_turn = _HARNESS_TURNS.get(hosted_harness)
-    if live_cr is None and harness_turn is not None:
-        # Codex gets what a Claude run in this turn's directory loads
-        # by itself (codex_turn.context_block): the deployed tree, or
-        # the lane directory of the scheduling and slim reply prompts.
-        live_cr, hosted_turn_rec = harness_turn(
-            prompt=prompt, fresh_prompt=full_prompt, run_id=st.run_id, thread_ts=thread_ts,
+
+    def _harness_run(turn, text: str) -> "ClaudeResult | None":
+        """One turn on a harness of its own. Codex gets what a Claude run in
+        this turn's directory loads by itself (codex_turn.context_block):
+        the deployed tree, or the lane directory of the scheduling and slim
+        reply prompts."""
+        nonlocal hosted_turn_rec
+        got, hosted_turn_rec = turn(
+            prompt=text, fresh_prompt=full_prompt, run_id=st.run_id, thread_ts=thread_ts,
             lane=_turn_lane(channel, user_id), progress=progress,
             claude_cwd=str(prompt_cwd or EA_BOT_SCRIPT_DIR), user_text=user_msg)
         if _LIVE_RUNS.cancelled(st.run_id):
             raise _TurnCancelled()
+        return got
+
+    def _no_other_model(failed: str) -> "ClaudeResult":
+        """The end of a turn whose model gave no answer and which no other
+        model takes over: its line, with Try again."""
+        nonlocal hosted_turn_rec
+        hosted_turn_rec = {"harness_error": "no answer", **(hosted_turn_rec or {})}
+        _quick_failed(channel, thread_ts, msg_ts, turn_msg, "error", side=session_key)
+        st.failed_ref = True
+        return _ended_turn(failed, hosted_turn_rec)
+
+    if live_cr is None and harness_turn is not None:
+        live_cr = _harness_run(harness_turn, prompt)
+        if live_cr is None and not _routing.fallback(arm):
+            live_cr = _no_other_model(arm)
         if live_cr is None:
             harness_error = str((hosted_turn_rec or {}).get("harness_error") or "no answer")
             arm_fallback = (f"{arm}:" + harness_error)[:160]
@@ -279,15 +307,27 @@ def _turn_run(st, *, channel, thread_ts, msg_ts, user_msg, turn_msg, user_id, is
         """The remote arm's turn did not stand (it failed, or the
             backstop withheld it): Claude takes the same message in a
             fresh session with the full prompt, as after a failed resume.
+            Where Claude is not set up, the hosted model that is takes it
+            on its own harness, or the turn ends and says why.
             The run id stays, so the drafts Claude makes get their cards.
             The arm's own result, clock and model are kept for its row of
             the scorecard; `withdrawn` is the count of its drafts deleted."""
         nonlocal arm, arm_env, arm_fallback, run_model, run_effort, remote_turn
         nonlocal session_id, resuming, session_meta, elapsed, run_kw, arm_args
+        nonlocal live_cr, hosted_harness
         arm_fallback = reason
         remote_turn = {"cr": cr, "elapsed_s": elapsed, "model": run_model,
                        "backstop": arm_backstop, "withdrawn": int(withdrawn)}
-        arm, arm_env, arm_args = "claude", None, []
+        arm, arm_env, arm_args = _routing.run_arm("claude"), None, []
+        redo_harness = _routing.harness_of(arm)
+        redo_turn = _HARNESS_TURNS.get(redo_harness)
+        if redo_turn is not None:
+            log.warning(f"model arm: remote turn {reason}; {arm} takes the turn")
+            hosted_harness, st.run_timeout = redo_harness, full_timeout
+            run_model, run_effort = _tiers.model_for(arm, default_model=MODEL)
+            live_cr = _harness_run(redo_turn, claude_prompt) or _no_other_model(arm)
+            arm, elapsed = "claude", time.monotonic() - t0
+            return live_cr
         run_kw = {"extra_env": None, "result_chars": 300, "record": turn_record}
         st.run_timeout = full_timeout
         from preprocessor import ea_config as _ea_config
@@ -337,7 +377,7 @@ def _turn_run(st, *, channel, thread_ts, msg_ts, user_msg, turn_msg, user_id, is
                         f"put back {back}, cards retired {retired}")
             # Each reason whole, on its own line: the user reads these.
             FRONTEND.post(channel=channel, thread_ts=thread_ts,
-                          text=":shield: The on-prem draft was withheld. Redoing it on Claude."
+                          text=f":shield: The on-prem draft was withheld. Redoing it on {_redo_name()}."
                                + "".join(f"\n• {r}" for r in reasons) + _settled_lines(back, retired))
             cr = _rerun_on_claude("backstop", withdrawn=len(gone))
         elif staged:
@@ -364,6 +404,13 @@ def _turn_run(st, *, channel, thread_ts, msg_ts, user_msg, turn_msg, user_id, is
             log.warning(f"session registry update failed: {e}")
 
     response = cr.output
+    if live_cr is None and cr.returncode and _cli_limit.classify(stderr=response or cr.stderr):
+        # Claude Code's own limit line in place of an answer: no other
+        # model takes the turn, and the line says when to ask again.
+        response = _hosted_failure.ended(response or cr.stderr, _routing.base().name,
+                                         started_work=bool(cr.tool_calls))
+        _quick_failed(channel, thread_ts, msg_ts, turn_msg, "error", side=session_key)
+        st.failed_ref = True
     if not response and draining() and cr.returncode in (143, -15):
         # A restart's SIGTERM reached the subprocess (systemd signals
         # the whole cgroup, so the drain cannot shield it). The run

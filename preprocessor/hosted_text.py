@@ -8,8 +8,9 @@ still-open audit it falls back to;
 ledger_reconcile: the nightly reconcile; sched_agent: the backstop on
 local scheduling writes) and `tagging` (mail_tagger: Outlook categories).
 Each one asks `model_for(task)` which hosted model the owner's routing
-table names for it (model_routing.hosted_model; Claude unless the table
-says Codex) and runs it:
+table names for it, among the models set up on this computer
+(model_routing.hosted_model; Claude unless the table says Codex or only
+Codex is set up) and runs it:
 
   claude  mail_privacy._run_claude(prompt, model, "") as the resident,
           as before (the tagger keeps its own owner-side Claude run);
@@ -21,10 +22,13 @@ says Codex) and runs it:
           carries the mail text, which never enters the resident's space.
 
 A Codex run that gives no answer (a harness error, a timeout, an empty
-reply) hands the call to Claude once (`run`), and the result says so
-(`fell_back`), so a night's reconcile or a tick's states never stop on
-Codex. The result is _run_claude's shape: {"text", "cost_usd", "rc",
-"stderr"}, plus "model_used" (claude | codex) and "fell_back".
+reply) hands the call to Claude once (`run`) while Claude is set up here
+(model_routing.fallback), and the result says so (`fell_back`), so a
+night's reconcile or a tick's states never stop on Codex. With Codex
+alone the call ends: the result is the failed run, its rc and its reason,
+with `failed`, the line a person can read. The result is _run_claude's
+shape: {"text", "cost_usd", "rc", "stderr"}, plus "model_used" (claude |
+codex) and "fell_back".
 
 With `"work_record": "on"` each call, its prompt and its answer go to the
 work record (item_work.py), owner-private. The callers are owner
@@ -76,12 +80,28 @@ def _routing():
 
 def model_for(task: str) -> str:
     """The hosted model (`claude`, `codex`) the routing table names for
-    `task`; the base (Claude) when the table cannot be read."""
+    `task`, among the models set up here; the first of those that can take
+    the task when the table cannot be read. Raises SetUpUnread when the
+    record of what is set up is not usable."""
+    mr = _routing()
     try:
-        return _routing().hosted_model(task)
+        return mr.hosted_model(task)
+    except mr.RoutingRefused:
+        raise
     except Exception as e:
-        print(f"hosted_text: the routing table is unread, {task} runs on Claude: {e}", file=sys.stderr)
-        return _routing().BASE
+        used = mr.choose(task, mr.BASE)
+        print(f"hosted_text: the routing table is unread, {task} runs on {used}: {e}", file=sys.stderr)
+        return used
+
+
+def _no_answer(model: str, result: dict) -> dict:
+    """The result of a call that ends without an answer: no other model
+    takes it. `failed` says why and what to do, in plain words."""
+    import hosted_failure
+    mr = _routing()
+    return {**result, "text": "", "rc": result.get("rc") or 1, "model_used": model, "fell_back": "",
+            "failed": hosted_failure.ended(str(result.get("stderr") or ""),
+                                           mr.MODEL_NAMES.get(mr.family(model), model), again="try again")}
 
 
 def is_base(model: str) -> bool:
@@ -242,8 +262,10 @@ def run(task: str, prompt: str, model: str, *, timeout: float | None = None,
     """One tool-less call for `task` on the hosted model the table names:
     `model` is the Claude model, which another hosted model does not use
     (Codex runs on the account's own). A run on another hosted model with
-    no answer hands the call to Claude once. `codex_call` stands in for
-    that model's call in tests."""
+    no answer hands the call to Claude once, while Claude is set up here;
+    else the call ends with that run's reason. No model is called when the
+    one to call is not set up. `codex_call` stands in for that model's
+    call in tests."""
     if claude is None:
         import mail_privacy
 
@@ -257,13 +279,24 @@ def run(task: str, prompt: str, model: str, *, timeout: float | None = None,
 
 
 def _run(task: str, prompt: str, model: str, claude, codex_call, ckw: dict) -> dict:
-    base = _routing().BASE
-    used = model_for(task)
+    mr = _routing()
+    base = mr.BASE
+    try:
+        used = model_for(task)
+        mr.need_set_up(used)
+    except mr.RoutingRefused as e:
+        print(f"hosted_text: {task} did not start: {e.tech}", file=sys.stderr)
+        return {"text": "", "cost_usd": None, "rc": 127, "stderr": e.tech[-300:], "usage": {},
+                "model_used": "", "fell_back": "", "failed": str(e)}
     if not is_base(used):
         r = codex_call(prompt, **ckw) if codex_call else _call(used, prompt, **ckw)
         if not r.get("rc") and r.get("text"):
             return {**r, "model_used": used, "fell_back": ""}
         why = str(r.get("stderr") or "no answer")[:200]
+        if not mr.fallback(used):
+            print(f"hosted_text: {used} did not answer for {task} ({why}); no other model is set up here",
+                  file=sys.stderr)
+            return _no_answer(used, r)
         print(f"hosted_text: {used} did not answer for {task} ({why}); Claude answers", file=sys.stderr)
         out = claude(prompt, model, **ckw)
         return {**out, "model_used": base, "fell_back": why}

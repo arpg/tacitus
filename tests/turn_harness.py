@@ -67,6 +67,13 @@ class Seq:
         return v
 
 
+class Plain:
+    """A stand-in's attribute as it is, with no recording of its calls."""
+
+    def __init__(self, value):
+        self.value = value
+
+
 class Raise:
     """Raise this exception when called."""
 
@@ -99,6 +106,12 @@ class Modules(set):
 
     def __repr__(self):
         return "{" + ", ".join(repr(x) for x in sorted(self)) + "}" if self else "set()"
+
+
+class RoutingRefused(ValueError):
+    """model_routing.RoutingRefused, for the fake `_routing`."""
+
+    tech = "the record of the models set up here is not usable"
 
 
 class FakePath(PurePosixPath):
@@ -209,7 +222,8 @@ class Fake:
     def __init__(self, harness: "Harness", label: str, attrs: dict, **values):
         self._label = label
         for attr, default in attrs.items():
-            setattr(self, attr, harness.recorder(f"{label}.{attr}", default))
+            setattr(self, attr, default.value if isinstance(default, Plain)
+                    else harness.recorder(f"{label}.{attr}", default))
         for k, v in values.items():
             setattr(self, k, v)
 
@@ -305,6 +319,7 @@ def defaults(h: "Harness") -> dict:
         "_remote_scheduling_live": None,
         "_pipeline_scheduling_live": (None, {"fallback": "withheld", "steps": 4, "seconds": 3.5,
                                              "backstop": {"verdict": "withhold"}, "withdrawn": 1}),
+        "_redo_name": Call(lambda: {"claude": "Claude", "codex": "Codex"}[h.run_arm("claude")]),
         "_hosted_fallback_notice": Call(lambda err, name: f":warning: {name} failed ({err})."),
         "_needs_mcp": False,
         "_build_allowed_tools": Call(lambda mcp: "Bash,Read,mcp" if mcp else "Bash,Read"),
@@ -373,6 +388,10 @@ def namespaces(h: "Harness") -> dict:
             "harness_of": Call(lambda n: {"codex": "codex", "gemini": "antigravity",
                                           "antigravity": "antigravity"}.get(n, "claude" if n in ("claude", "opus", "fable") else "")),
             "for_model": Call(lambda n: types.SimpleNamespace(name=n.title())),
+            "base": Plain(lambda: types.SimpleNamespace(name="Claude", key="claude", arm="claude")),
+            "RoutingRefused": Plain(RoutingRefused),
+            "run_arm": Plain(h.run_arm),
+            "fallback": Plain(lambda n: "claude" if "claude" in h.up() and n != "claude" else ""),
         },
         "_brand": {"assistant": "Tacitus"},
         "_quick": {"take_note": "", "remember_note": None},
@@ -575,6 +594,18 @@ class Harness:
         if callable(kwargs.get("on_process")):
             kwargs["on_process"]("proc-1")
         return "<runner>"
+
+    def up(self) -> tuple:
+        """The hosted models set up on the case's computer."""
+        return self.case.get("up", ("claude", "codex", "antigravity"))
+
+    def run_arm(self, arm):
+        """model_routing.run_arm on that computer."""
+        if arm not in ("claude", "codex", "antigravity") or arm in self.up():
+            return arm
+        if not self.up():
+            raise RoutingRefused("Claude is not set up on this computer.")
+        return self.up()[0]
 
     def harness_turn(self, name):
         if name in ("codex", "antigravity"):

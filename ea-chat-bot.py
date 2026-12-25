@@ -1448,7 +1448,7 @@ _chatbot.bind(
 from preprocessor.chatbot.arms import (  # noqa: E402,F401
     _REPLY_CHECK_LOG, _read_thread_for_check, _reply_check_code, _reply_check_log, _model_flags,
     _SCHED_TOOL_MARKERS, _used_scheduling_tools, _remote_llm_shadow_scheduling, _codex_turn_live,
-    _antigravity_turn_live, _hosted_failure_detail, _hosted_fallback_notice,
+    _antigravity_turn_live, _harness_result, _ended_turn, _redo_name, _hosted_fallback_notice,
     _HARNESS_TURNS, _codex_ghost_turn, _turn_lane, _ghost_note_turn, _remote_scheduling_live,
     _pipeline_scheduling_live, _run_draft_bodies, _withdraw_remote_turn, WITHHELD_PUT_BACK,
     WITHHELD_CARD_RETIRED, WITHHELD_RETIRED_NOTE, _settle_withheld_revisions, _settled_lines,
@@ -1720,6 +1720,14 @@ def handle_message_async(
                   + "The work done so far is kept, and any drafts it made have their Send "
                   "cards. Reply `continue` to pick up where it stopped."),
         )
+    except _routing.RoutingRefused as e:
+        # No model may take the turn: none is set up here, or the record
+        # of what is set up cannot be read. Its own words say what to do.
+        st.turn_end = "error"
+        log.error(f"no model takes the turn: {e.tech}")
+        _swap_reaction(channel, msg_ts, "eyes", "x")
+        _failed_line(channel, thread_ts, msg_ts, turn_msg, "error", f"{st.hosted_notice}:warning: {e}",
+                     side=session_key)
     except Exception:
         st.turn_end = "error"
         log.exception("Error handling message")

@@ -36,7 +36,7 @@ _body_file_path('1700000000.000100') -> '/ea/state/body-1700000000.000100.txt'
 _tools_block(body_file='/ea/state/body-1700000000.000100.txt', needed_modules=set()) -> 'TOOLS BLOCK'
 _turn_lane('C-MAIN', 'U-OWNER') -> 'main'
 model_arms.arm_for('C-MAIN', '1700000000.000100', 'main') -> raise <OSError: arms>
-log WARNING 'model arm lookup failed, Claude takes the turn: arms'
+log WARNING 'model arm lookup failed, no arm is drawn: arms'
 _tiers.tier_of_model('model-default', 'claude') -> 'opus'
 _turn_lane('C-MAIN', 'U-OWNER') -> 'main'
 _tiers.resolve(lane='main', user_msg='What is on my calendar this week?', tag='', thread_ts='1700000000.000100', session_meta={}, arm='claude') -> {'tier': 'opus', 'source': 'default', 'explicit': False, 'note': ''}
