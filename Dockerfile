@@ -103,6 +103,12 @@ RUN set -eu; \
     install -d -o "$OWNER_USER" -g "$OWNER_GID" -m 0700 \
         "/home/$OWNER_USER/.ea-private" "/home/$OWNER_USER/.ea-private/logs"
 
+# The base image ships its standard library uncompiled, and the users who
+# run Python here cannot write to it, so every start would compile again
+# each module it imports.
+RUN python3 -m compileall -q -x site-packages \
+        "$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"
+
 COPY deploy/docker/requirements.lock /tmp/requirements.lock
 RUN pip install --no-deps -r /tmp/requirements.lock \
  && pip check \

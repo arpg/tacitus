@@ -74,6 +74,16 @@ def test_the_token_comes_from_the_env_else_the_owner_secrets(monkeypatch):
     assert pd._dash_token() == "from-secrets-env" and asked == ["EA_DASH_TOKEN"]
 
 
+def test_the_server_starts_without_a_name_lookup(monkeypatch):
+    def lookup(*_a):
+        raise AssertionError("a name lookup while binding")
+
+    monkeypatch.setattr("socket.getfqdn", lookup)
+    monkeypatch.setattr("socket.gethostbyaddr", lookup)
+    with pd.BoardServer(("127.0.0.1", 0), pd.Handler) as srv:
+        assert (srv.server_name, srv.server_port) == srv.socket.getsockname()
+
+
 def _start(env_extra: dict, priv: Path):
     """The server on a free port, with a scratch private dir and EA tree."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
