@@ -576,7 +576,11 @@ routing set-up --look codex || not_recorded "set-up --look codex"
 # program that ran setup says: there the one that does the work now goes on
 # with it, and that is written down for the next run of this step.
 if [ -z "$(models_picked "$HOME")" ]; then
-    if claude_here; then models_set_worker "$HOME" claude; else models_set_worker "$HOME" codex; fi || true
+    if claude_here && [ "$(models_now routing)" != Codex ]; then
+        models_set_worker "$HOME" claude
+    else
+        models_set_worker "$HOME" codex
+    fi || true
 fi
 models_add "$HOME" codex || true
 if ! models_want_claude "$HOME" && [ "$(as_bot sh -c "$CLAUDE_LOGIN_LOOK" sh "$EA_BOT_HOME" 2>/dev/null)" = no ]; then

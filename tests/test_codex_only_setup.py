@@ -261,6 +261,17 @@ def test_codex_added_to_an_install_with_claude_moves_no_work(tmp_path, host, bef
 
 
 @pytest.mark.parametrize("host", SYSTEMS)
+def test_a_choice_of_codex_made_before_the_question_is_the_one_written_down(tmp_path, host):
+    _bot, _src, home, env = _case(host, tmp_path, worker="claude", claude=True)
+    _owner(tmp_path, env, "set-hosted", "codex")
+    r = _run(env)
+    assert r.returncode == 0, r.stderr
+    assert _now(tmp_path, env) == (["claude", "codex"], "codex")
+    assert (home / ".local/share/ea-system/harness").read_text() == "codex\n"
+    assert "both set up. Codex does the work." in r.stdout
+
+
+@pytest.mark.parametrize("host", SYSTEMS)
 def test_with_no_answer_and_no_claude_the_work_stays_with_codex(tmp_path, host):
     _bot, _src, home, env = _case(host, tmp_path, worker="claude")
     r = _run(env)
