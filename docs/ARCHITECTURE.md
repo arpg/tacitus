@@ -452,8 +452,10 @@ process reads its own file, as before.
 The owner's copy starts as the resident's: every scheduled run, as it
 starts and before it looks at either pause (`run-agent.sh`:
 `policy_switches.py adopt`), writes each switch the copy does not name
-from the resident's file, the value every process used until then. A read
-never writes, because the mail mediator and the tools it runs are owner
+from the resident's file, the value every process used until then. While
+that file is there and cannot be used, no switch is copied, so a default is
+never taken for your setting; the next run that can read it copies them. A
+read never writes, because the mail mediator and the tools it runs are owner
 processes that read `policy.json` where they cannot write it. With no
 owner's copy yet, a switch reads as the resident's file says it; once the
 copy exists, a switch it does not name (one a newer release adds) reads as

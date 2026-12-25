@@ -39,6 +39,8 @@
 # runs those scripts once each in a safe order, and audits again. A step whose
 # check already passes is not run. What it cannot fix itself it prints, with
 # the audit's own instructions. Each script it runs also works on its own.
+# The Graph gate's script installs from a git commit, so from a tree with no
+# git data (/opt/ea-system) it is one of those: a command for your checkout.
 set -uo pipefail
 
 REAL_USER="${SUDO_USER:-}"
@@ -617,6 +619,25 @@ FOUND='$2 == s {l = $3; sub(/:.*/, "", l); print pre ($5 != "" ? l ": " $5 : $3)
 # the audit's fix.
 BY_HAND='{print "  " $1 ": " $3; if ($5 != "") print "      found: " $5; if ($4 != "") print "      fix: " $4}'
 
+# The Graph gate's script installs the commit of the tree it stands in, and
+# both deploys leave the git data out of /opt/ea-system. This is the script's
+# own first check. It runs as you, and root looks for no other tree.
+holds_gate_commit(){ as_owner git -C "$CODE" cat-file -e HEAD:preprocessor/graph_gate.py 2>/dev/null; }
+# The findings as they came, except from a tree without that commit: a line
+# for the gate's script is then one to do by hand, its fix run from your git
+# checkout. Linux only: on macOS the gate is not available.
+gate_lines(){
+  local lines; lines="$(cat)"
+  if [ "$OS" != Darwin ] && printf '%s\n' "$lines" | cut -f2 | grep -qx enable-graph-gate && ! holds_gate_commit; then
+    printf '%s\n' "$lines" | awk -F'\t' -v OFS='\t' '
+      $2 == "enable-graph-gate" {
+        $2 = "-"; gsub(/[^ ]*deploy\/enable-graph-gate\.sh/, "<your git checkout>/deploy/enable-graph-gate.sh", $4) }
+      { print }'
+  else
+    printf '%s\n' "$lines"
+  fi
+}
+
 # The exit code: 1 when an install step above failed.
 # The audit as the daily run makes it, once, after the last step: the status
 # light follows its state file. Not on --plan, which changes nothing.
@@ -644,6 +665,7 @@ if [ "$OS" = Darwin ]; then
       $2 = "-"; $4 = "sudo bash deploy/macos/install-services.sh, from your checkout (the Mac form of this fix)" }
     { print }')"
 fi
+before="$(printf '%s\n' "$before" | gate_lines)"
 
 todo=""
 unavailable=""
@@ -678,6 +700,11 @@ manual="$(printf '%s\n' "$before" | awk -F'\t' '$2 == "-"')"
 if [ -n "$manual" ]; then
   bold "Not fixed by this command (do these by hand)"
   printf '%s\n' "$manual" | awk -F'\t' "$BY_HAND"
+  case "$manual" in
+    *"<your git checkout>/deploy/enable-graph-gate.sh"*)
+      echo "  The Graph gate's code comes from a git commit, and $CODE holds none. Your git checkout is"
+      echo "  the folder you cloned $PRODUCT into (docs/security-owner-steps.md, step 4)." ;;
+  esac
 fi
 [ "$PLAN" = 1 ] && { echo; echo "  (--plan: nothing changed)"; exit 0; }
 if [ -z "$todo" ]; then
@@ -696,7 +723,7 @@ for s in $todo; do
 done
 
 bold "Checking again"
-after="$(audit_json | findings)" || after="?"
+after="$(audit_json | findings | gate_lines)" || after="?"
 last_look
 if [ -z "$after" ]; then
   grn "Every check passes."

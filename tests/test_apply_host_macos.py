@@ -21,8 +21,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_tools  # noqa: E402
-from test_apply_host import (_logged, _on_a_terminal, _sh, fake_tailscale, mac_audit,  # noqa: E402
-                             serve_config, serve_fixture)
+from apply_host_fakes import (_commands_a_check_runs, _logged, _on_a_terminal, _sh,  # noqa: E402
+                              fake_tailscale, serve_config, serve_fixture)
+from test_apply_host import mac_audit  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "apply-host.sh"
@@ -473,7 +474,6 @@ def test_an_unsupported_python_names_the_brew_install(tmp_path):
 def test_every_host_command_a_mac_check_runs_has_a_stub(tmp_path):
     """#912: a check that runs a host tool no stub covers reads the Mac the
     test runs on (its ea-bot account, its crontab, its services)."""
-    from test_apply_host import _commands_a_check_runs
     _host(tmp_path)
     stubbed = {p.name for p in (tmp_path / "bin").iterdir()}
     used = _commands_a_check_runs(
