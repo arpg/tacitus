@@ -57,7 +57,8 @@ import subprocess
 import sys
 import time
 import uuid
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.utils import getaddresses, parseaddr
@@ -81,6 +82,9 @@ MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 # holds the two together.
 DEFAULT_TIMEOUT_S = 60.0
 MAIL_TIMEOUT_S = 110.0
+# With less than this left of a command's time no request is placed: the helper
+# does not run one that has no more than its margin (3 seconds) left.
+LEAST_WAIT_S = 5.0
 
 # mail.backend, calendar.backend and availability.provider (availability.py:
 # whose free/busy the solver reads, a choice apart from the two backends).
@@ -196,10 +200,34 @@ def encode_request(req: dict) -> bytes:
 
 
 def wait_for(req: dict, timeout: float | None = None) -> float:
-    """The seconds the sender of `req` waits: `timeout`, else by its verb."""
-    if timeout is not None:
-        return timeout
-    return MAIL_TIMEOUT_S if req.get("verb") in MAIL_HELPER_VERBS else DEFAULT_TIMEOUT_S
+    """The seconds the sender of `req` waits: `timeout`, else by its verb,
+    and never more than the "wait" that the request already names."""
+    if timeout is None:
+        timeout = MAIL_TIMEOUT_S if req.get("verb") in MAIL_HELPER_VERBS else DEFAULT_TIMEOUT_S
+    return min(timeout, req["wait"]) if "wait" in req else timeout
+
+
+# (when it ends by time.monotonic, its length) of the open time_limit.
+_LIMIT: ContextVar[tuple[float, float] | None] = ContextVar("native_time_limit", default=None)
+
+
+@contextmanager
+def time_limit(seconds: float = MAIL_TIMEOUT_S):
+    """One command's time for all its requests to the helper, of any kind:
+    each waits for what is left, never for more. A limit inside another is
+    part of the outer one. A client method that asks more than once
+    opens one, so a process that runs on has the whole time for each read; a
+    command that calls several methods opens one around them. It holds for the
+    thread that opened it: work given to another thread needs a
+    contextvars.copy_context()."""
+    if _LIMIT.get() is not None:
+        yield
+        return
+    token = _LIMIT.set((time.monotonic() + seconds, seconds))
+    try:
+        yield
+    finally:
+        _LIMIT.reset(token)
 
 
 def parse_response(req: dict, raw) -> dict:
@@ -329,7 +357,8 @@ class _Approval:
 
 class NativeHelper:
     """The helper behind a transport. A gated verb needs an _Approval for
-    that verb that has not been used."""
+    that verb that has not been used. Inside a time_limit a request waits for
+    what is left of it."""
 
     def __init__(self, transport):
         self._transport = transport
@@ -341,7 +370,23 @@ class NativeHelper:
                 raise NativeError("permission-denied",
                                   f"{verb} is gated: it runs only after the owner's approval")
             approval.used = True
-        return parse_response(req, self._transport(req))
+        account = req["args"].get("account")
+        if _LIMIT.get() is not None:
+            ends, seconds = _LIMIT.get()
+            left = ends - time.monotonic()
+            if left < LEAST_WAIT_S:
+                whom = f"the Mail account {account!r}" if account else "for more"
+                raise NativeError("timeout", f"no time was left to ask {whom}: the requests before "
+                                  f"it took {seconds - left:.0f} of the {seconds:.0f} s for one command")
+            req["wait"] = left
+        try:
+            return parse_response(req, self._transport(req))
+        except NativeError as e:
+            if e.code != "timeout" or not account:
+                raise
+            reason = str(e).split(": ", 1)[-1]
+            raise NativeError("timeout", f"no answer in time from the Mail account {account!r}: {reason}",
+                              e.detail) from None
 
 
 # ── identities ───────────────────────────────────────────────────────
@@ -760,7 +805,11 @@ class NativeMailClient:
     `approve(token, action, identifier, fingerprint)` is the token check of
     a gated call (default: graph_client's); `is_resident()` says whether
     this process is the resident's (default: by euid); `lock(draft_id)` is
-    the per-draft lock a send holds (default: draft_lock)."""
+    the per-draft lock a send holds (default: draft_lock).
+
+    A method that asks Mail more than once does it in one time_limit. When
+    that runs out it raises `timeout`: a part of the mail is never returned
+    as if it were all of it."""
 
     def __init__(self, helper: NativeHelper, scope: NativeScope, drafts: DraftRegistry, *,
                  approve=None, is_resident=None, lock=None, now=None):
@@ -777,6 +826,7 @@ class NativeMailClient:
     def _since(self, days) -> str | None:
         return None if days is None else _iso_utc(self._now() - timedelta(days=days))
 
+    @time_limit()
     def list_folder_messages(self, folder: str = "inbox", top: int = 25,
                              order_by: str = "receivedDateTime", since: str | None = None):
         """Newest-first page of one folder across the accounts in scope.
@@ -791,6 +841,7 @@ class NativeMailClient:
         out.sort(key=_sort_key, reverse=True)
         return out[:top], more or len(out) > top
 
+    @time_limit()
     def get_messages(self, folder: str = "inbox", days_back: int | None = None,
                      unread_only: bool = False, full_body: bool = False) -> list:
         out = []
@@ -924,6 +975,16 @@ class NativeMailClient:
                 "account": acct.name, "drafts_mailbox": acct.mailboxes["drafts"],
                 "message_id": entry["mail_message_id"]})
 
+    def _clean_up_in_mail(self, entry: dict) -> list[str]:
+        """Remove the Mail draft that an edit or a send, already done, leaves
+        behind. A failure does not undo that; it is a warning."""
+        try:
+            self._remove_from_mail(entry)
+        except NativeError as e:
+            return [f"The old copy may still be in the Drafts of the Mail account "
+                    f"{entry['account']!r}; delete it there ({e})."]
+        return []
+
     def _draft_message(self, handle: str) -> dict:
         entry = self.drafts.get(handle)
         if entry is None:
@@ -939,6 +1000,7 @@ class NativeMailClient:
             "parentFolderId": f"{entry['account']}/{self.scope.account(entry['account']).mailboxes['drafts']}",
         }
 
+    @time_limit()
     def create_draft(self, to: list[str], subject: str, body: str, cc: list[str] | None = None,
                      reply_to_id: str | None = None, content_type: str = "Text",
                      reply_all: bool = True, conversation_id: str | None = None) -> dict:
@@ -996,6 +1058,7 @@ class NativeMailClient:
         return self.create_draft(to or [], "", body, cc=cc, reply_to_id=message_id,
                                  reply_all=reply_all, conversation_id=conversation_id)
 
+    @time_limit()
     def _replace(self, handle: str, **changes) -> dict:
         entry = self.drafts.get(handle)
         if entry is None:
@@ -1003,10 +1066,9 @@ class NativeMailClient:
         old = dict(entry)
         entry.update(changes)
         entry["mail_message_id"] = self._save_to_mail(entry)
-        self._remove_from_mail(old)
         entry["updated"] = _iso_utc(self._now())
         self.drafts.put(handle, entry)
-        return self._draft_message(handle)
+        return {**self._draft_message(handle), "warnings": self._clean_up_in_mail(old)}
 
     def update_draft(self, message_id: str, body: str, content_type: str = "Text") -> dict:
         """The draft's body replaced. Mail keeps no editable draft, so this
@@ -1063,6 +1125,7 @@ class NativeMailClient:
                 and (rec.get("subject") or "") == entry["subject"]
                 and _norm_text(rec.get("content")).startswith(_norm_text(entry["body"])))
 
+    @time_limit()
     def send_draft(self, message_id: str, confirm_token: str | None = None,
                    fingerprint: str | None = None) -> dict:
         """Send an EA draft: GATED. The checks are graph_client.send_draft's:
@@ -1110,15 +1173,12 @@ class NativeMailClient:
                 mail_snapshot.sent_quietly()
             except Exception:
                 pass
-            try:
-                self._remove_from_mail(entry)
-            except NativeError:
-                pass
             self.drafts.delete(message_id)
-            return {"status": "sent", "warnings": []}
+            return {"status": "sent", "warnings": self._clean_up_in_mail(entry)}
 
     # inbox state
 
+    @time_limit()
     def archive_message(self, message_id: str) -> dict:
         """Move a message from an inbox to its account's archive mailbox."""
         rec, role = self._find(message_id, full=False)
@@ -1292,6 +1352,7 @@ class NativeCalendarClient:
                     view[i] = ch
         return "".join(view)
 
+    @time_limit()
     def get_schedule_detail(self, emails: list[str], start: datetime, end: datetime,
                             interval_minutes: int = 15) -> dict:
         """getSchedule's answer, {email: {"view", "error"}}. The owner's own
@@ -1370,6 +1431,7 @@ class NativeCalendarClient:
             approval=_Approval("create-event")).get("event") or {}
         return graph_event(ev, self.scope)
 
+    @time_limit()
     def clear_hold(self, event_id: str) -> dict:
         """Delete one EA hold: tagged, shown as tentative, no attendees, the
         owner's own. Anything else is refused, as graph_client.clear_hold
