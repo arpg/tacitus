@@ -712,6 +712,11 @@ class FakeAPI(BaseHTTPRequestHandler):
             self._json(404, {"error": "no such route"})
 
 
+class _Server(ThreadingHTTPServer):
+    """A test's own server; like the relay's, it looks up no name to bind."""
+    server_bind = rs.RelayHTTPServer.server_bind
+
+
 def _serve(server):
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
@@ -783,7 +788,7 @@ def loop(tmp_path_factory):
     (d / "pair.token").write_text(PAIR_TOKEN + "\n")
     FakeAPI.seen = []
     FakeAPI.stop.clear()
-    api = _serve(ThreadingHTTPServer(("127.0.0.1", 0), FakeAPI))
+    api = _serve(_Server(("127.0.0.1", 0), FakeAPI))
     api.daemon_threads = True
     taps, logs = [], []
     relay = rs.Relay(rs.Limits(keepalive=0.3, client_timeout=10),
@@ -1905,9 +1910,9 @@ class _Evil(BaseHTTPRequestHandler):
     do_GET = do_POST
 
 
-def _evil(answer) -> tuple[ThreadingHTTPServer, str]:
+def _evil(answer) -> tuple[_Server, str]:
     handler = type("Evil", (_Evil,), {"answer": staticmethod(answer), "calls": []})
-    server = _serve(ThreadingHTTPServer(("127.0.0.1", 0), handler))
+    server = _serve(_Server(("127.0.0.1", 0), handler))
     server.daemon_threads = True
     return server, f"http://127.0.0.1:{server.server_address[1]}"
 

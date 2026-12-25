@@ -39,17 +39,17 @@ import json
 import os
 import re
 import secrets
-import socketserver
 import subprocess
 import sys
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import project_store  # noqa: E402
 from ledger import ON_USER_TYPES, canonical_type, made_item_sql, shown_type_sql  # noqa: E402
+from local_http import LocalHTTPServer  # noqa: E402
 
 PORT = int(os.environ.get("EA_DASH_PORT", "8377"))
 HTML_PATH = Path(__file__).resolve().parent / "dashboard.html"
@@ -720,16 +720,6 @@ def asked_bind() -> str:
     return os.environ.get("EA_DASH_BIND", "").strip()
 
 
-class BoardServer(ThreadingHTTPServer):
-    """HTTPServer asks the name service for its own address's name while it
-    binds, which nothing here uses and which holds the start for many
-    seconds on a machine whose name does not resolve."""
-
-    def server_bind(self) -> None:
-        socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = self.server_address[:2]
-
-
 def main() -> None:
     wanted = bind_address()
     if not asked_bind() and not DASH_TOKEN and not is_loopback(wanted):
@@ -745,7 +735,7 @@ def main() -> None:
               f"is not reachable at {wanted} until EA_DASH_TOKEN is set and the service "
               "restarts.", file=sys.stderr, flush=True)
     record_fallback(wanted, why)
-    srv = BoardServer((addr, PORT), Handler)
+    srv = LocalHTTPServer((addr, PORT), Handler)
     print(f"project dashboard: http://{addr}:{PORT}/", flush=True)
     srv.serve_forever()
 

@@ -30,13 +30,14 @@ import secrets
 import signal
 import sys
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs
 
 sys.path.insert(0, str(Path(__file__).parent))
 import remote_llm  # noqa: E402
 import draft_backtest as bt  # noqa: E402
+from local_http import LocalHTTPServer  # noqa: E402
 
 VOTES = f"{bt.DIR}/votes.jsonl"
 TOKEN = f"{bt.DIR}/review-token"
@@ -326,8 +327,8 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write(f"{self.log_date_time_string()} {self.command} {args[1] if len(args) > 1 else ''}\n")
 
 
-def make_server(port: int, *, items: list[dict], tok: str, owner_login: str) -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+def make_server(port: int, *, items: list[dict], tok: str, owner_login: str) -> LocalHTTPServer:
+    srv = LocalHTTPServer(("127.0.0.1", port), Handler)
     srv.items, srv.token, srv.owner_login = items, tok, owner_login
     srv.base = f"/draft-review-{tok}"
     return srv

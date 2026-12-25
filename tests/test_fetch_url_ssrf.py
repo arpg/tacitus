@@ -23,7 +23,7 @@ import tempfile
 import threading
 import traceback
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 # EA_DIR must be a throwaway BEFORE the import: fetch_url resolves its
@@ -36,6 +36,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "preprocessor"))
 
 import requests  # noqa: E402
 import fetch_url as fu  # noqa: E402
+from local_http import LocalHTTPServer  # noqa: E402
 
 
 def _blocked(url):
@@ -96,7 +97,7 @@ class _Double(BaseHTTPRequestHandler):
 class _Server:
     def __enter__(self):
         _Double.hits = []
-        self.srv = HTTPServer(("127.0.0.1", 0), _Double)
+        self.srv = LocalHTTPServer(("127.0.0.1", 0), _Double)
         self.port = self.srv.server_address[1]
         self.t = threading.Thread(target=self.srv.serve_forever, daemon=True)
         self.t.start()
@@ -353,7 +354,7 @@ class _Site:
 
             def log_message(self, *a):
                 pass
-        self.srv = ThreadingHTTPServer((address, 0), Handler)
+        self.srv = LocalHTTPServer((address, 0), Handler)
         self.port = self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 

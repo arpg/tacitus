@@ -48,6 +48,7 @@ import owner_steps  # noqa: E402
 import owner_trust  # noqa: E402
 import setup_questions as Q  # noqa: E402
 import user_init  # noqa: E402
+from local_http import LocalHTTPServer  # noqa: E402
 
 DEFAULT_BIND = "127.0.0.1"
 DEFAULT_PORT = 8480
@@ -126,7 +127,7 @@ def next_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None)
 
 # -- the server -----------------------------------------------------------
 
-class SetupServer(http.server.ThreadingHTTPServer):
+class SetupServer(LocalHTTPServer):
     """One thread per connection, at most MAX_CONNECTIONS at once; the
     state of one setup session: its EA directory, its token, the inbox
     phase's result for the autonomy phase that follows it."""
