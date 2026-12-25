@@ -903,20 +903,30 @@ thread when a lane acts on it or the user asks in a room or thread.
   series of them and a web page saved by a browser do not count. Text
   counts as saved mail when it starts with a sender and a header only mail
   has, or with the lines a mail program saves: a sender, people with an
-  address, and a date or a subject.
+  address, and a date or a subject. The lines count in the language the
+  mail program wrote them in (eight of them besides English), in any
+  Unicode form, and under the line that marks a forwarded message.
 - **An archive** is handed over only when the mediator looked through it
   completely. Each byte of a ZIP file has to belong to a member, to the
   directory or to the end record, each member has to unpack to the size
-  and the checksum the directory gives, and each member has to pass the
-  check of a file. A ZIP file in a ZIP file is looked through the same
-  way, two levels down (slides with a chart in a ZIP file are two levels).
-  An Office file (`docx`, `xlsx`, `pptx`, `odt`) is a ZIP file, so the
-  same rule holds. Every other archive is refused: one with a password,
-  another compression method or damage, one of another kind (`.7z`,
-  `.rar`, `.gz`, `.tar` and the like, by name, type or bytes), a file that
-  holds one, and one past the limits. The limits are 10,000 files, 128 MB
-  of content and two seconds for the whole look, all levels together, and
-  they are checked before the work.
+  and the checksum the directory gives (in the 32-bit or the 64-bit form),
+  and each member has to pass the check of a file. A file in a file is
+  looked through the same way, four levels down.
+- **An Office file** (`docx`, `xlsx`, `pptx`, `odt`) is a ZIP file, so the
+  same rule holds. An old one (`doc`, `xls`, `ppt`) is an OLE file, and so
+  is an object in a new one: each stream of it is checked as a file, and
+  so are a file an object stores, a file in a PowerPoint object, a sheet
+  or a theme in a stream, and the space no stream has. A picture that
+  Office stores with gzip (`.emz`, `.wmz`, `.svgz`) is unpacked and
+  checked.
+- **Every other archive** is refused: one with a password, another
+  compression method or damage, one of another kind (`.7z`, `.rar`, `.gz`,
+  `.tar` and the like, by name, type or bytes), a file that holds one, and
+  one past the limits. A name that scans and meshes have too (`.001`,
+  `.z`, `.br`) counts only when the bytes are not text, a picture or a
+  PDF. The limits are 10,000 files, 128 MB of content and two seconds for
+  the whole look, all levels together, and they are checked before the
+  work.
 - **Who is refused.** Saved mail, such an archive, and a file of a
   message that is attached to a Gmail message are refused in every lane
   but a turn the user typed with `chat_reads` at `full`. The user opens

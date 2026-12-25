@@ -6,10 +6,10 @@
   chat with full reads on, come as before.
 - **A saved e-mail that came as an attachment stays in your mail
   program.** The assistant does not get an attached `.eml` or `.msg` file,
-  or a ZIP file that holds one, because it has people of its own that the
-  message does not name. Open it in Outlook or Gmail, or ask for it in
-  chat with full reads on.
+  or a ZIP or Office file that holds one, because it has people of its own
+  that the message does not name. Open it in Outlook or Gmail, or ask for
+  it in chat with full reads on.
 - **An archive comes through only when Tacitus looked at everything in
-  it.** ZIP files and Office files come as before. A ZIP file that is
-  damaged, has a password or is very large, and any other kind of archive
-  (`.rar`, `.7z`, `.gz`), stays in your mail program, and Tacitus says so.
+  it.** ZIP files and Office files, old and new, come as before. One that
+  is damaged, has a password or is very large, and any other kind of
+  archive (`.rar`, `.7z`, `.gz`), stays in your mail program, and Tacitus says so.

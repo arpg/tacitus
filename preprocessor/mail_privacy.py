@@ -2439,9 +2439,9 @@ FILES_REFUSAL = ("The files on this message stay on the user's machine (keep_fro
 MAIL_FILE_REFUSAL = ("This file is saved e-mail, or an archive that holds some, and the message it came with does "
                      "not name the people in it (keep_from_frontier): no lane downloads it. The user opens it in "
                      "the mail program.")
-ARCHIVE_REFUSAL = ("This archive has a password, a rare compression method, damage or too many files, so the "
-                   "machine cannot tell whether it holds saved e-mail (keep_from_frontier): no lane downloads it. "
-                   "The user opens it in the mail program.")
+ARCHIVE_REFUSAL = ("The machine cannot look through everything in this file, so it cannot tell whether the file holds "
+                   "saved e-mail (keep_from_frontier): an archive that is no ZIP file, a password, a rare compression "
+                   "method, damage or too much in it. No lane downloads it. The user opens it in the mail program.")
 KEPT_NOTE = ("Kept mail: a message marked kept_level is shown as far as its keep level "
              "allows: the remote model's record in place of the text, or its facts alone. "
              "Do not ask for the text; the user reads it in Outlook.")
@@ -2708,9 +2708,12 @@ def release_precheck(tool: str, verb: str, argv: list, run_id: str) -> str:
 # through when each byte of it belongs to a member, to the directory or to
 # the end record, each member unpacks to the size and the checksum the
 # directory gives, and each member passes the check of a file. An archive
-# in it is a member like any other, down to MAIL_ZIP_DEPTH. Everything
-# else that is an archive, or holds the marks of one, stays with the user.
-# The limits are one budget for the whole look, at every depth.
+# in it is a member like any other, down to MAIL_ZIP_DEPTH. An OLE file (an
+# old Office file, or an object in a new one) is looked through the same
+# way: each stream, the file an object stores, and the space no stream has.
+# A picture an Office file stores with gzip is unpacked. Everything else
+# that is an archive, or holds the marks of one, stays with the user. The
+# limits are one budget for the whole look, at every depth.
 MAIL_FILE_SUFFIXES = (".eml", ".emlx", ".mbox", ".mbx", ".pst", ".ost", ".olm", ".tnef")
 MAIL_FILE_NAMES = {"winmail.dat"}
 MAIL_FILE_TYPES = {"message/rfc822", "message/global", "application/mbox", "application/ms-tnef",
@@ -2720,21 +2723,31 @@ MAIL_FILE_TYPES = {"message/rfc822", "message/global", "application/mbox", "appl
 OLE_FILE_SUFFIXES = (".msg", ".oft")
 OLE_FILE_TYPES = {"application/vnd.ms-outlook"}
 OLE_MAGIC = b"\xd0\xcf\x11\xe0"
-MAIL_HEAD_BYTES = 65536
+MAIL_HEAD_BYTES = 1 << 20
 MAIL_ZIP_MEMBERS = 10_000
 MAIL_ZIP_BYTES = 128 * 1024 * 1024
 MAIL_ZIP_S = 2.0
-# A ZIP file of slides that hold a chart is two archives deep by itself.
-MAIL_ZIP_DEPTH = 2
-_HEADER_LINE = re.compile(rb"[!-9;-~]+[ \t]*:")
+# A ZIP file of slides with a sheet that is stored as an object is three
+# files deep by itself.
+MAIL_ZIP_DEPTH = 4
+_LINE = re.compile(rb"([^\r\n]*)(?:\r\n|\r|\n|\Z)")
+_HEADER_LINE = re.compile(rb"[!-9;-~\x80-\xff]+[ \t]*:")
+# The line a mail program puts over a message it forwards.
+_FORWARD_LINE = re.compile(rb"(?:-{4,}[^-\r\n]{1,60}-{4,}|_{4,}|Begin forwarded message:)[ \t]*[\r\n]\s*", re.I)
 _GIT_LINE = rb"[0-9a-f]{40,64} Mon Sep 17 00:00:00 2001\s*?(?:\n|\Z)"
 _GIT_PATCH = re.compile(rb"From " + _GIT_LINE)
 # The line that starts a message in a mailbox, when it is not a patch's.
 _MAILBOX_LINE = re.compile(rb"\nFrom (?!" + _GIT_LINE + rb")[^\n]*\d\d:\d\d")
 _SAVED_PAGE = re.compile(rb"From:\s*<Saved by ", re.I)
+_PATCH_SUBJECT = re.compile(rb"Subject:\s*\[[^\]]*PATCH", re.I)
 # Headers only mail has. A mail program's saved text has fewer of them.
-_MAIL_MARKS = {b"message-id", b"received", b"mime-version", b"return-path"}
-_FROM_LINES, _TO_LINES, _DATE_LINES = {b"from", b"sender"}, {b"to", b"cc"}, {b"date", b"sent"}
+_MAIL_MARKS = {"message-id", "received", "mime-version", "return-path"}
+_FROM_LINES, _TO_LINES, _DATE_LINES = {"from", "sender"}, {"to", "cc"}, {"date", "sent"}
+# The names of these lines where the mail program speaks another language.
+_LINE_NAMES = {name: line for line, names in {
+    "from": "von de da van från fra", "to": "an à a para aan till til",
+    "sent": "gesendet datum envoyé enviado enviada fecha inviato data verzonden skickat sendt",
+    "subject": "betreff objet asunto assunto oggetto onderwerp ämne emne"}.items() for name in names.split()}
 # The names of the streams an Outlook message file holds, as they are
 # stored, and of the one an Office file with a password holds.
 _MSG_STREAMS = tuple(n.encode("utf-16-le") for n in ("__substg1.0_", "__properties_version1.0"))
@@ -2744,26 +2757,49 @@ _ZIP_START = (b"PK\x03\x04", b"PK\x05\x06")
 _ZIP_END = struct.Struct("<4s4H2LH")
 _ZIP_ENTRY = struct.Struct("<4s6H3L5H2L")
 _ZIP_LOCAL = struct.Struct("<4s5H3L2H")
+# The same facts in the 64-bit form, which small files have too: numpy and
+# Python write it for a member whose size they do not know yet.
+_ZIP_END64 = struct.Struct("<4sQ2H2L4Q")
+_ZIP_LOCATOR = struct.Struct("<4sLQL")
+_ZIP_WIDE = 0xFFFFFFFF
 _ZIP_CHUNK = 1 << 18
 # An archive by its name, its type or its bytes. A short mark counts at
 # the start of the file; one too long to occur by chance counts anywhere.
+# A mark that is a word or a number has more of its header with it.
 _ARCHIVE_NAME = re.compile(
-    r"\.(zipx?|7z|rar|r\d\d|001|tar|t?gz|t?bz2?|tbz2|t?xz|lzma|tlz|t?zst|lz4?|lzo|z|br|cab|arj|lzh|lha|ace|alz|egg|"
+    r"\.(zipx?|7z|rar|tar|t?gz|t?bz2?|tbz2|t?xz|lzma|tlz|t?zst|lz4?|lzo|cab|arj|lzh|lha|ace|alz|egg|"
     r"iso|dmg|cpio|deb|rpm|jar|war|wim|sitx?|hqx|zpaq)$")
+# Names that scans, meshes and programs have too: they count when the
+# bytes are not text, a picture or a PDF.
+_ARCHIVE_NAME_OR_NOT = re.compile(r"\.(001|r\d\d|z|br)$")
+_PICTURE_START = re.compile(rb"\x89PNG\r\n|\xff\xd8\xff|GIF8[79]a|II\*\0|MM\0\*|BM.{4}\0{4}|RIFF.{4}WEBP|%PDF-|.{128}DICM", re.S)
+_NOT_TEXT = re.compile(rb"[^\t\n\x0c\r\x1b -~\x80-\xff]")
 _ARCHIVE_TYPE = re.compile(
     r"application/(x-|vnd\.)?(zip|zip-compressed|compress|compressed|7z-compressed|rar|rar-compressed|gzip|"
     r"gzip-compressed|gtar|gtar-compressed|tar|compressed-tar|bzip2?|xz|lzma|lzip|zstd|lz4|lzh|lzh-compressed|lha|"
     r"arj|ace-compressed|cpio|stuffit|ms-cab-compressed|iso9660-image|apple-diskimage|java-archive|debian\.binary-package)$")
 _ARCHIVE_START = re.compile(
-    rb"\x1f[\x8b\x9d\xa0]|BZh[1-9]|\x28\xb5\x2f\xfd|\x04\x22\x4d\x18|LZIP\x01|\x89LZO|\x5d\x00\x00.{2}\xff{3}|MSCF|ISc\(|"
-    rb"\x60\xea.{2}|.{2}-l[hz].-|.{7}\*\*ACE\*\*|!<arch>\n|07070[127]|\xc7\x71|xar!|MSWIM|SIT!|StuffIt|\xed\xab\xee\xdb|"
-    rb"7kSt|zPQ|ALZ\x01|EGGA|hsqs|PK00|PK\x07\x08", re.S)
+    rb"\x1f[\x8b\x9d\xa0\x1e]|BZh[1-9](?:1AY&SY|\x17\x72\x45\x38\x50\x90)|\x28\xb5\x2f\xfd|\x04\x22\x4d\x18|LZIP\x01|"
+    rb"\x89LZO|\x5d\x00\x00.{2}\xff{3}|MSCF\0|ISc\(|\x60\xea.{2}|.{2}-l[hz][0-9a-z]-.{13}[\0-\3]|.{7}\*\*ACE\*\*|"
+    rb"!<arch>\n|07070[12][0-9a-fA-F]{104}|070707[0-7]{70}|\xc7\x71|xar!\0|MSWIM\0|SIT!.{6}rLau|StuffIt \(c\)|"
+    rb"\xed\xab\xee\xdb|7kSt\xa0|zPQ[\1\2]|ALZ\x01|EGGA[^\t\n\r -~]|hsqs[^\t\n\r -~]|PK00PK|PK\x07\x08",
+    re.S)
 _ARCHIVE_MARK = (b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07", b"\xfd7zXZ\x00")
 _ZIP_MARK = re.compile(rb"PK(?:\x05\x06\0\0\0\0|\x03\x04[\x0a-\x3f]\0|\x01\x02..[\x0a-\x3f]\0)", re.S)
-# Word and PowerPoint put the theme and the shapes of an old-format file in
-# it as a small ZIP: in an OLE file those parts alone are no archive.
-_ZIP_MARK_IN_OLE = re.compile(
-    rb"PK\x03\x04[\x0a-\x3f]\0.{24}(?!\[Content_Types\]\.xml|_rels/|theme/|drs/)", re.S)
+_ZIP_SIGNS = (b"PK\x01\x02", b"PK\x03\x04", b"PK\x05\x06")
+# A picture an Office file stores with gzip, by its name.
+_GZIP_PICTURE = re.compile(r"\.(emz|wmz|svgz)$")
+
+_OLE_HEAD = struct.Struct("<26x4H6x9L")
+_OLE_ENTRY = struct.Struct("<64sHB49xLQ")
+_OLE_END = 0xFFFFFFFE
+_SHEET_START = re.compile(rb"\x09[\0\2\4\x08]")
+# The file an object stores: its name, its path, the path it came from and
+# its length.
+_STORED_FILE = re.compile(rb"\x02\0([^\0]*)\0([^\0]*)\0..\x03\0....([^\0]*)\0(....)", re.S)
+# An OLE file in a PowerPoint file: the record's kind, its length and, in
+# the packed form, the size it unpacks to.
+_SLIDE_OBJECT = re.compile(rb"\x10\0\x11\x10(....)(....)(?=\x78)|\0\0\x11\x10(....)(?=\xd0\xcf\x11\xe0)", re.S)
 
 
 class UncheckedArchive(Exception):
@@ -2797,33 +2833,45 @@ def _mail_name(name, head: bytes, mime: str = "") -> bool:
 def _mail_text(data) -> bool:
     """Whether a file starts as saved mail does: a mailbox, a message's
     header block, or an Outlook store."""
-    head = bytes(data[:MAIL_HEAD_BYTES]).removeprefix(b"\xef\xbb\xbf")
-    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        head = head.decode("utf-16", "replace").encode("utf-8", "replace")
-    if head.startswith((b"!BDN", b"\x78\x9f\x3e\x22")):
+    if data.startswith((b"!BDN", b"\x78\x9f\x3e\x22", b"\xcf\xad\x12\xfe")):
         return True
-    head = head.lstrip()
-    if _GIT_PATCH.match(head):
-        return bool(_MAILBOX_LINE.search(data))       # a mailbox can start with a patch
-    lines = head.splitlines()
-    if lines and re.match(rb"\d+[ \t]*$", lines[0]):
-        lines = lines[1:]                     # an .emlx file starts with its length
-    if lines and lines[0].startswith((b"From ", b">From ")):
-        lines = lines[1:]
-    names, shown, address, page, name = set(), set(), set(), False, b""
-    for line in lines:
+    head = bytes(data[:MAIL_HEAD_BYTES])
+    code = json.detect_encoding(head)         # by its first bytes, with a byte mark or without
+    if code.startswith(("utf-16", "utf-32")):
+        head = head.decode(code, "replace").encode("utf-8", "replace")
+    head = head.removeprefix(b"\xef\xbb\xbf").lstrip()
+    for _ in range(4):
+        if not (over := _FORWARD_LINE.match(head)):
+            break
+        head = head[over.end():]
+    patch, subject = bool(_GIT_PATCH.match(head)), False
+    names, shown, address, page, name = set(), set(), set(), False, ""
+    for i, hit in enumerate(_LINE.finditer(head)):
+        line = hit[1]
+        if i == 0 and re.match(rb"\d+[ \t]*$", line):
+            continue                          # an .emlx file starts with its length
+        if i < 2 and not names and line.startswith((b"From ", b">From ")):
+            continue
         if line[:1] not in (b" ", b"\t") or not names:
             if not _HEADER_LINE.match(line):
                 break
-            written = line.split(b":", 1)[0].strip()
-            name = written.lower()
+            written = line.split(b":", 1)[0]
+            try:
+                written = written.decode("utf-8").strip()
+            except UnicodeDecodeError:
+                written = written.decode("cp1252", "replace").strip()
+            name = _LINE_NAMES.get(written.lower(), written.lower())
             names.add(name)
             if written[:1].isupper():
                 shown.add(name)
             page = page or bool(_SAVED_PAGE.match(line))
+            subject = subject or bool(_PATCH_SUBJECT.match(line))
         if b"@" in line:
             address.add(name)
-    if page and not {b"to", b"message-id", b"received", b"return-path"} & names:
+    if patch:                                 # a mailbox, or one message of it, can start as a patch does
+        return bool({"received", "return-path"} & names or ("message-id" in names and not subject)
+                    or _MAILBOX_LINE.search(data))
+    if page and not {"to", "message-id", "received", "return-path"} & names:
         return False                          # a browser's saved web page
     if not _FROM_LINES & names:
         return False
@@ -2832,10 +2880,10 @@ def _mail_text(data) -> bool:
     # Text a mail program saved. Its header names have a capital, and it has
     # a date. With an address on both sides and a subject, one of the two
     # is enough.
-    if (_FROM_LINES & shown and _DATE_LINES & shown and (_TO_LINES | {b"subject"}) & shown
+    if (_FROM_LINES & shown and _DATE_LINES & shown and (_TO_LINES | {"subject"}) & shown
             and (_FROM_LINES | _TO_LINES) & address):
         return True
-    return bool(_FROM_LINES & address and _TO_LINES & address and b"subject" in names
+    return bool(_FROM_LINES & address and _TO_LINES & address and "subject" in names
                 and (_FROM_LINES & shown or _DATE_LINES & names))
 
 
@@ -2843,7 +2891,10 @@ def is_mail_file(data: bytes, *names, mime: str = "") -> bool:
     """Whether a downloaded file is saved mail, or an archive that holds
     some. Raises UncheckedArchive for an archive that was not looked
     through completely."""
-    return _is_mail(data, names or ("",), mime.split(";", 1)[0].strip().lower(), _Look(), 0)
+    try:
+        return _is_mail(data, names or ("",), mime.split(";", 1)[0].strip().lower(), _Look(), 0)
+    except (struct.error, zlib.error, IndexError) as e:
+        raise UncheckedArchive(f"damage: {e}") from e
 
 
 def _is_mail(data, names, mime: str, look: _Look, depth: int) -> bool:
@@ -2855,55 +2906,111 @@ def _is_mail(data, names, mime: str, look: _Look, depth: int) -> bool:
             return True
         if _LOCKED_STREAM in data:
             raise UncheckedArchive("a password")
-    if data.startswith(_ZIP_START):
+    if ole or data.startswith(_ZIP_START):
         if depth > MAIL_ZIP_DEPTH:
             raise UncheckedArchive("too many archives in each other")
-        try:
-            return any(_is_mail(_unpack(data, look, *rest), (name,), "", look, depth + 1)
-                       for name, *rest in _zip_members(data, look))
-        except (struct.error, zlib.error) as e:
-            raise UncheckedArchive(f"damage: {e}") from e
-    if (any(_ARCHIVE_NAME.search(_base_name(n)) for n in names) or _ARCHIVE_TYPE.match(mime)
-            or _ARCHIVE_START.match(data) or data[257:262] == b"ustar" or data[32769:32774] == b"CD001"
-            or any(m in data for m in _ARCHIVE_MARK) or (_ZIP_MARK_IN_OLE if ole else _ZIP_MARK).search(data)):
+        inside = _ole_files(data, look) if ole else (
+            ((name,), _unpack(data, look, *rest)) for name, *rest in _zip_members(data, look))
+        return any(_is_mail(part, of, "", look, depth + 1) for of, part in inside)
+    named = [n for n in names if n]
+    if data.startswith(b"\x1f\x8b") and named and all(_GZIP_PICTURE.search(_base_name(n)) for n in named):
+        size = struct.unpack_from("<L", data, len(data) - 4)[0]
+        look.take(size)
+        # its content has no such name, so it is unpacked once
+        return _is_mail(_inflate(data, look, 31, 0, len(data), size), ("",), "", look, depth + 1)
+    if any(_ARCHIVE_NAME.search(n) or _ARCHIVE_NAME_OR_NOT.search(n) and not _known(data)
+           for n in map(_base_name, names)) or _ARCHIVE_TYPE.match(mime) or _archive_bytes(data):
         raise UncheckedArchive("a kind that is not looked into")
     return False
+
+
+def _known(data) -> bool:
+    """Whether a file's bytes are text, a picture or a PDF."""
+    return bool(_PICTURE_START.match(data)) or not _NOT_TEXT.search(data[:65536])
+
+
+def _archive_bytes(data) -> bool:
+    """Whether a file that is no ZIP or OLE file is an archive, or has one
+    in it."""
+    if _ARCHIVE_START.match(data) or data[257:262] == b"ustar" or data[32769:32774] == b"CD001":
+        return True
+    tar = re.match(rb" *([0-7]+)[\0 ]+\Z", data[148:156])
+    if tar and int(tar[1], 8) == sum(data[:148]) + 256 + sum(data[156:512]):
+        return True                           # a tar file with no mark: its header has a checksum
+    # one sign of a ZIP file can occur by chance, two kinds of them do not
+    return (any(m in data for m in _ARCHIVE_MARK) or bool(_ZIP_MARK.search(data))
+            or sum(sign in data for sign in _ZIP_SIGNS) > 1)
+
+
+def _need(ok, what="damage") -> None:
+    if not ok:
+        raise UncheckedArchive(what)
+
+
+def _zip_wide(extra: bytes, *facts) -> list[int]:
+    """`facts` (32-bit fields, in the order of the format) with each one
+    that is all ones read from the 64-bit field in `extra`."""
+    if _ZIP_WIDE not in facts:
+        return list(facts)
+    pos, found = 0, []
+    while pos + 4 <= len(extra):
+        kind, size = struct.unpack_from("<2H", extra, pos)
+        if kind == 1:
+            found.append(extra[pos + 4:pos + 4 + size])
+        pos += 4 + size
+    _need(len(found) == 1)
+    wide = struct.iter_unpack("<Q", found[0][:len(found[0]) // 8 * 8])
+    out = [next(wide, (-1,))[0] if f == _ZIP_WIDE else f for f in facts]
+    _need(-1 not in out)
+    return out
 
 
 def _zip_members(data, look: _Look) -> list[tuple]:
     """(name, method, checksum, start, packed size, size) of each member,
     from a directory that accounts for every byte of the file."""
-    def need(ok, what="damage"):
-        if not ok:
-            raise UncheckedArchive(what)
     at = data.rfind(b"PK\x05\x06", max(0, len(data) - 65535 - _ZIP_END.size))
-    need(at >= 0)
-    _, disk, disk0, here, count, size, start, note = _ZIP_END.unpack_from(data, at)
-    need(not disk and not disk0 and here == count and at + _ZIP_END.size + note == len(data) and start + size == at)
+    _need(at >= 0)
+    _, *facts, note = _ZIP_END.unpack_from(data, at)
+    _need(at + _ZIP_END.size + note == len(data))
+    if data[max(0, at - _ZIP_LOCATOR.size):at].startswith(b"PK\x06\x07"):
+        end = at - _ZIP_LOCATOR.size
+        _, disk, at, disks = _ZIP_LOCATOR.unpack_from(data, end)
+        _need(not disk and disks < 2 and at + _ZIP_END64.size == end)
+        sig, size, _, _, *wide = _ZIP_END64.unpack_from(data, at)
+        _need(sig == b"PK\x06\x06" and size == _ZIP_END64.size - 12
+              and all(f in (w, ones) for f, w, ones in zip(facts, wide, (0xFFFF,) * 4 + (_ZIP_WIDE,) * 2, strict=True)))
+        facts = wide
+    disk, disk0, here, count, size, start = facts
+    _need(not disk and not disk0 and here == count and start + size == at)
     look.take(members=count)
     rows, pos = [], start
     for _ in range(count):
+        look.take()
         (sig, _, _, flags, method, _, _, crc, packed, size, n, extra, note, _, _, _,
          offset) = _ZIP_ENTRY.unpack_from(data, pos)
-        need(sig == b"PK\x01\x02")
-        need(not flags & 1 and method in (0, 8), "a password or a rare compression method")
+        _need(sig == b"PK\x01\x02")
+        _need(not flags & 1 and method in (0, 8), "a password or a rare compression method")
         pos += _ZIP_ENTRY.size
-        rows.append((offset, flags, method, crc, packed, size, bytes(data[pos:pos + n])))
+        name = bytes(data[pos:pos + n])
+        size, packed, offset = _zip_wide(data[pos + n:pos + n + extra], size, packed, offset)
+        rows.append((offset, flags, method, crc, packed, size, name))
         pos += n + extra + note
-    need(pos == at)
+    _need(pos == at)
     rows.sort()
-    need((rows[0][0] if rows else start) == 0)
+    _need((rows[0][0] if rows else start) == 0)
     members = []
     for i, (offset, flags, method, crc, packed, size, name) in enumerate(rows):
+        look.take()
         sig, _, lflags, lmethod, _, _, *facts, n, extra = _ZIP_LOCAL.unpack_from(data, offset)
         begin = offset + _ZIP_LOCAL.size + n + extra
-        need(sig == b"PK\x03\x04" and lmethod == method and not lflags & 1
-             and data[offset + _ZIP_LOCAL.size:begin - extra] == name
-             and all(f == true or lflags & 8 and not f for f, true in zip(facts, (crc, packed, size), strict=True)))
+        facts[2], facts[1] = _zip_wide(data[begin - extra:begin], facts[2], facts[1])
+        _need(sig == b"PK\x03\x04" and lmethod == method and not lflags & 1
+              and data[offset + _ZIP_LOCAL.size:begin - extra] == name
+              and all(f == true or lflags & 8 and not f for f, true in zip(facts, (crc, packed, size), strict=True)))
         # A member written to a stream has zeros there, and the checksum and
         # the sizes after its content. Nothing else stands before the next.
         gap = (rows[i + 1][0] if i + 1 < len(rows) else start) - begin - packed
-        need(gap == 0 or lflags & 8 and 12 <= gap <= 24 and bytes(data[begin + packed:begin + packed + gap]) in {
+        _need(gap == 0 or lflags & 8 and 12 <= gap <= 24 and bytes(data[begin + packed:begin + packed + gap]) in {
             mark + struct.pack(form, crc, packed, size) for mark in (b"", b"PK\x07\x08") for form in ("<3L", "<L2Q")})
         members.append((name.decode("utf-8", "replace"), method, crc, begin, packed, size))
     look.take(sum(m[-1] for m in members))
@@ -2912,30 +3019,165 @@ def _zip_members(data, look: _Look) -> list[tuple]:
 
 def _unpack(data, look: _Look, method: int, crc: int, start: int, packed: int, size: int):
     """A member's content, when it has the size and the checksum the
-    directory gives; never more than that size is unpacked."""
+    directory gives."""
     look.take()
     if method == 0 or packed == size == 0:
         out = data[start:start + packed]
-        done = len(out)
     else:
-        out, done, used, z = bytearray(size), 0, 0, zlib.decompressobj(-15)
-        while used < packed and not z.eof:
-            feed = data[start + used:start + min(used + _ZIP_CHUNK, packed)]
-            used += len(feed)
-            piece = None
-            while not z.eof and (piece is None or len(piece) == _ZIP_CHUNK):
-                look.take()
-                piece = z.decompress(feed, _ZIP_CHUNK)
-                feed = z.unconsumed_tail
-                if done + len(piece) > size:
-                    raise UncheckedArchive("damage")
-                out[done:done + len(piece)] = piece
-                done += len(piece)
-        if not z.eof or z.unused_data or used != packed:
-            raise UncheckedArchive("damage")
-    if done != size or zlib.crc32(out) != crc:
-        raise UncheckedArchive("damage")
+        out = _inflate(data, look, -15, start, packed, size)
+    _need(len(out) == size and zlib.crc32(out) == crc)
     return out
+
+
+def _inflate(data, look: _Look, form: int, start: int, packed: int, size: int, whole: bool = True):
+    """The packed bytes unpacked, when they are one stream of `form`
+    (zlib's wbits) and it has this size; never more than that is unpacked.
+    `whole=False` takes one that has no end mark, or a byte after it."""
+    out, done, used, z = bytearray(size), 0, 0, zlib.decompressobj(form)
+    while used < packed and not z.eof:
+        feed = data[start + used:start + min(used + _ZIP_CHUNK, packed)]
+        used += len(feed)
+        piece = None
+        while not z.eof and (piece is None or len(piece) == _ZIP_CHUNK):
+            look.take()
+            piece = z.decompress(feed, _ZIP_CHUNK)
+            feed = z.unconsumed_tail
+            _need(done + len(piece) <= size)
+            out[done:done + len(piece)] = piece
+            done += len(piece)
+    _need(done == size and used == packed and (z.eof and not z.unused_data if whole else len(z.unused_data) < 2))
+    return out
+
+
+class _Sectors:
+    """The sectors of an OLE file, or the small ones in its root stream,
+    with the table that chains them. It knows which ones a stream has."""
+
+    def __init__(self, data, first: int, size: int, table):
+        self.data, self.first, self.size, self.table = data, first, size, table
+        self.count = max(0, -(-(len(data) - first) // size))
+        self.used, self.slack = bytearray(self.count), []
+
+    def sector(self, n: int):
+        _need(n < self.count)
+        self.used[n] = 1
+        at = self.first + n * self.size
+        return self.data[at:at + self.size]
+
+    def read(self, n: int, length: int | None = None):
+        """The stream that starts at sector `n`: `length` bytes, or the
+        whole chain."""
+        out, left = [], self.count if length is None else -(-length // self.size)
+        while left and n != _OLE_END:
+            out.append(self.sector(n))
+            n, left = self.table[n], left - 1
+        _need(length is not None or n == _OLE_END)
+        out = b"".join(out)
+        if length is None:
+            return out
+        _need(len(out) >= length)
+        self.slack.append(out[length:])
+        return out[:length]
+
+    def rest(self) -> bytes:
+        """The bytes no stream has."""
+        pieces, n = [b"", *self.slack], 0
+        while (n := self.used.find(0, n)) >= 0:
+            end = self.used.find(1, n)
+            end = self.count if end < 0 else end
+            pieces.append(self.data[self.first + n * self.size:self.first + end * self.size])
+            n = end
+        return b"\0".join(pieces)
+
+
+def _ole_files(data, look: _Look):
+    """(names, content) of everything in an OLE file: the files its streams
+    hold, what is left of the streams, and the space no stream has."""
+    look.take(len(data))
+    version, order, shift, small, _, tables, first, _, cutoff, small_table, _, more, _ = _OLE_HEAD.unpack_from(data)
+    _need(order == 0xFFFE and shift in (9, 12) and small == 6 and cutoff == 4096)
+    size = 1 << shift
+    table: list[int] = []
+    sectors = _Sectors(data, size, size, table)
+    places = list(struct.unpack_from("<109L", data, 76))
+    while len(places) < tables:
+        _need(more < sectors.count and not sectors.used[more])
+        *part, more = struct.unpack(f"<{size // 4}L", sectors.sector(more))
+        places += part
+    for n in places[:tables]:
+        _need(n < sectors.count and not sectors.used[n])
+        table += struct.unpack(f"<{size // 4}L", sectors.sector(n))
+    entries = [_OLE_ENTRY.unpack_from(e) for (e,) in struct.iter_unpack("128s", sectors.read(first))]
+    _need(entries and entries[0][2] == 5)
+    chain = sectors.read(small_table) if small_table < _OLE_END else b""
+    root = sectors.read(entries[0][3], entries[0][4] & _ZIP_WIDE) if entries[0][4] & _ZIP_WIDE else b""
+    minis = _Sectors(root, 0, 64, struct.unpack(f"<{len(chain) // 4}L", chain))
+    for name, n, kind, start, length in entries:
+        if kind != 2:
+            continue
+        length = length & _ZIP_WIDE if version == 3 else length
+        look.take(length, members=1)
+        name = name[:max(0, n - 2)].decode("utf-16-le", "replace")
+        stream = (minis if length < cutoff else sectors).read(start, length) if length else b""
+        yield from _stream_files(name, stream, look)
+    yield ("",), sectors.rest()
+    yield ("",), minis.rest()
+
+
+def _stream_files(name: str, stream: bytes, look: _Look):
+    """(names, content) of the files in a stream, and of what is left of it:
+    a stored file with its names, an object of a PowerPoint file, and the
+    small ZIP files Office puts in its own streams."""
+    left, pos = [], 0
+    if name == "\x01Ole10Native":
+        stream = stream[4:]
+        if stored := _STORED_FILE.match(stream):
+            at, end = stored.end(), stored.end() + struct.unpack("<L", stored[4])[0]
+            _need(end <= len(stream))
+            yield tuple(n.decode("cp1252", "replace") for n in stored.groups()[:3]), stream[at:end]
+            left, pos = [stream[:at]], end
+    elif name == "PowerPoint Document":
+        while hit := _SLIDE_OBJECT.search(stream, pos):
+            left.append(stream[pos:hit.start()])
+            at, pos = hit.end(), hit.start() + 8 + struct.unpack("<L", hit[1] or hit[3])[0]
+            _need(at <= pos <= len(stream))
+            full = struct.unpack("<L", hit[2])[0] if hit[2] else 0
+            look.take(full, members=1)
+            yield ("",), _inflate(stream, look, 15, at, pos - at, full, whole=False) if hit[2] else stream[at:pos]
+    elif name in ("Workbook", "Book") and _SHEET_START.match(stream):
+        stream = _sheet_content(stream)
+    rest = b"\0".join([*left, stream[pos:]]) if left else stream
+    left, pos = [], 0
+    while (at := rest.find(b"PK\x03\x04", pos)) >= 0:
+        end = _zip_end(rest, at, look)
+        if not end:
+            break                             # its marks are met in what is left
+        left.append(rest[pos:at])
+        yield ("",), rest[at:end]
+        pos = end
+    yield (name,), b"\0".join([*left, rest[pos:]]) if left else rest
+
+
+def _sheet_content(stream: bytes) -> bytes:
+    """An old Excel file's records without their headers: content longer
+    than a record goes on in the next one."""
+    out, at = [], 0
+    while at + 4 <= len(stream):
+        kind, size = struct.unpack_from("<2H", stream, at)
+        out.append(stream[at + (16 if kind == 0x087F else 4):at + 4 + size])
+        at += 4 + size
+    return b"".join(out)
+
+
+def _zip_end(data: bytes, at: int, look: _Look) -> int:
+    """Where the ZIP file that starts at `at` ends, or 0."""
+    end = at
+    while (end := data.find(b"PK\x05\x06", end + 1)) >= 0 and end + _ZIP_END.size <= len(data):
+        look.take()
+        *_, size, start, note = _ZIP_END.unpack_from(data, end)
+        if at + start + size == end:
+            return end + _ZIP_END.size + note
+    return 0
 
 
 def release_files(tool: str, verb: str, argv: list, run_id: str, stdout: str, files) -> str:
