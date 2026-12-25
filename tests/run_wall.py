@@ -311,7 +311,9 @@ def file_env(tmp: str, env: dict | None = None) -> dict:
     env.update(PATH=os.pathsep.join([guard, shim] + rest), WALL_TOOL_GUARD=guard)
     env.setdefault("WALL_LIVE_LOG", os.path.join(tmp, "live-paths"))
     env.update(TMPDIR=tmp, TEMP=tmp, TMP=tmp, EA_DIR=ea, EA_PRIVATE_DIR=priv, EA_BOT_HOME=bot,
-               EA_CLAUDE_PROBE="off")
+               EA_CLAUDE_PROBE="off",
+               # `python3 -m pip` in a shell script installs nothing (tests/conftest.py)
+               PIP_REQUIRE_VIRTUALENV="1", PIP_NO_INDEX="1")
     return env
 
 

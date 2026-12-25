@@ -158,7 +158,12 @@ def test_the_briefing_hints_are_the_same_with_no_reader_in_the_owner_process(mon
     monkeypatch.setattr(preprocess, "graph", Graph())
 
     def hints():
-        return preprocess.enrich_with_attachment_hints([{"has_attachments": True, "message_id": "m1"}])
+        # each reader that failed is named, and the child sees no package of
+        # the user's own folder: the reasons differ where pypdf is only there
+        [item] = preprocess.enrich_with_attachment_hints([{"has_attachments": True, "message_id": "m1"}])
+        for f in item["attachment_hints"]["unreadable_attachments"]:
+            assert f.pop("reason").startswith("failed: ")
+        return [item]
     today = _today(monkeypatch, hints)
     assert "apply@grants.example.org" in today[0]["attachment_hints"]["submission_emails"]
     assert today[0]["attachment_hints"]["unreadable_attachments"][0]["name"] == "broken.pdf"

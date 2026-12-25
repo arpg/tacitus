@@ -80,7 +80,10 @@ def test_setup_keeps_a_damaged_ea_config_and_stays_paused(tmp_path, asked, mode)
     (ea_dir / "config").mkdir(parents=True)
     path = ea_dir / "config" / "ea-config.json"
     path.write_text('{"ea_enabled": false, "profile": "reviewer"')
-    block = _segment(SETUP, "# A damaged ea-config.json is kept", "# Make scripts executable")
+    # the package install between the two parts is not run
+    block = _segment(SETUP, "# A damaged ea-config.json is kept", "# 1. Python deps") \
+        + _segment(SETUP, "# 2. Directory structure", "# Make scripts executable")
+    assert "-m pip" not in block
     script = ("set -euo pipefail\n"
               f"SCRIPT_DIR={shlex.quote(str(REPO))}\nEA_DIR={shlex.quote(str(ea_dir))}\n"
               f"PROFILE={asked}\nREPORTS=\nNONINTERACTIVE=1\nNONINTERACTIVE_WHY=test\nACKNOWLEDGED=1\n" + block)

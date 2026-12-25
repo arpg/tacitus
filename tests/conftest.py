@@ -203,6 +203,12 @@ if not os.environ.get("WALL_TOOL_GUARD"):
     import _tool_guard
     _tool_guard.install()
 
+# A shell script a test runs reaches pip as `python3 -m pip`, which no guard
+# on PATH sees. Its own settings close it: no install outside a virtual
+# environment, and no package from the network (tests/run_wall.py sets the
+# same two). A test's sandboxed pip runs --isolated, which reads neither.
+os.environ["PIP_REQUIRE_VIRTUALENV"] = os.environ["PIP_NO_INDEX"] = "1"
+
 # claude_cli probes the installed CLI's --help (as ea-bot, through sudo)
 # for its bare-mode opt-out. No test command line should start a real CLI.
 os.environ.setdefault("EA_CLAUDE_PROBE", "off")
