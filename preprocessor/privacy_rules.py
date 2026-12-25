@@ -436,12 +436,38 @@ def rules_data() -> dict:
     return shown(_owner_data() if owner() else _view_data())
 
 
+def _answer_text(rule: dict) -> str | None:
+    """The sentence a pack's privacy question has now for the level of a
+    rule its answer made (onboarding.record_answer names it
+    `onboarding-<question>`, with a number behind a second one); None for
+    any other rule, and when no pack words that level. Never raises."""
+    rid = str(rule.get("id") or "")
+    if rule.get("source") != "onboarding" or not _is_privacy(rule):
+        return None
+    try:
+        import onboarding
+        import packs
+        level = (rule_privacy(rule) or {}).get("level")
+        for name in packs.names():
+            for q in ((packs._pack(name) or {}).get("questions") or {}).get("questions") or []:
+                base = onboarding.RULE_PREFIX + str(q.get("id") or "")
+                if isinstance(q.get("privacy"), dict) and re.fullmatch(re.escape(base) + r"(-\d+)?", rid):
+                    return (q.get("rule_texts") or {}).get(level) or None
+    except Exception:
+        pass
+    return None
+
+
 def shown(data: dict) -> dict:
-    """The rules as the user reads them: a built-in one has the text the
-    code holds, whatever text it was stored with. `data` is not changed."""
+    """The rules as the user reads them: a built-in one, and one made by the
+    answer to a pack's privacy question, has the text the code holds now,
+    whatever text it was stored with. `data` is not changed."""
     texts = {d["id"]: d["text"] for d in DEFAULTS}
-    return {**data, "rules": [{**r, "text": texts[r["id"]]} if isinstance(r, dict) and r.get("id") in texts
-                              else r for r in data.get("rules") or []]}
+
+    def row(r):
+        text = (texts.get(r.get("id")) or _answer_text(r)) if isinstance(r, dict) else None
+        return {**r, "text": text} if text else r
+    return {**data, "rules": [row(r) for r in data.get("rules") or []]}
 
 
 def change(mutator):

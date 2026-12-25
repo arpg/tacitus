@@ -200,16 +200,22 @@ every Claude session through the install overlay.
 
 ## 3. Your accounts (all modes)
 
-**Why:** the EA reads only the accounts the user picks, after their
-sign-in. Never ask where their mail is: offer the numbered list `python3
-scripts/install/setup_accounts.py` prints (the setup page's list) with
-AskUserQuestion, multiSelect, "Other" typed as `kind:address`
-(`outlook:you@example.edu`); a "Not yet" row says why. On a Mac whose Mail
-or Calendar was not read, say which app macOS will name and why (the list
-prints it), ask whether macOS may ask, and on a yes run `--ask-mac`; end
-setup with the removal line it prints. With two or more picked, ask whose
-mail the EA works on. Write `accounts`, `mail-account` and each picked
-kind's answers below to `answers-auth.json`, run `auth`, delete the file. Neither kind: the list's Discussions link.
+**Why:** the EA reads only the accounts the user picks, after their sign-in. Never ask where their mail is:
+offer the numbered list `python3 scripts/install/setup_accounts.py` prints (the setup page's list) with
+AskUserQuestion, multiSelect, "Other" typed as `kind:address` (`outlook:you@example.edu`); a "Not yet" row
+says why. On a Mac whose Mail or Calendar was not read, say which app macOS will name and why (the list prints
+it), ask whether macOS may ask, and on a yes run `--ask-mac`; end setup with the removal line it prints. With
+two or more picked, ask whose mail the EA works on.
+
+**Regulated data, asked before any sign-in** of this section or section 4, also after the setup page: ask
+whether a picked mailbox holds data that rules keep off outside services (student records, health information,
+export-controlled work). On a yes or a "not sure", do not connect that mailbox yet: its protection needs a
+model of their own. With one, run section 7b now, then docs/remote-llm.md "A mailbox with regulated data" with
+them, and sign in only when each step there is done. Without one, or with a step they cannot do, leave that
+mailbox out of `accounts`, say so in one line, and set up the others.
+
+Then write `accounts`, `mail-account` and each picked kind's answers below to `answers-auth.json`, run `auth`,
+delete the file. Neither kind: the list's Discussions link.
 
 **Outlook.** Ask whether they have an app registration for the EA in their
 organization's Microsoft 365 tenant (most do not and cannot make one):
@@ -242,45 +248,34 @@ phase printed. Check: the doctor's `auth: gmail sign-in` row.
 
 ## 4. Google Calendar and Drive (all modes, recommended)
 
-**Why:** a Google calendar counts as busy time only after its account
-signs in, and a Google Docs link in mail opens only with a Drive
-sign-in. Ask whether they use Google Calendar, Gmail or Google Docs. Skip this section only if they say they
-never use Google. Otherwise walk them through docs/SETUP.md
-"Google OAuth app": a Google Cloud project, the Calendar API, the Google
-Drive API (and the Gmail API when the EA drafts there), the consent screen **published** ("In
-production": in "Testing" status Google ends the refresh tokens after 7
-days), a Desktop OAuth client, its JSON saved as
-`~/.ea/auth/google_client_secret.json` (mode 600). Ask for each Google
-account to read ("Other"), add them as `google-calendars` beside
-`timezone` in `answers-scheduling.json`, and run the `scheduling` phase
-again. Then the Google sign-in for all of them, a step the user types in
-the second terminal (it asks them to paste the address the browser lands
-on): `python3 preprocessor/google_calendar_client.py --setup`.
-Check: `python3 preprocessor/google_calendar_client.py --test`.
+**Why:** a Google calendar counts as busy time only after its account signs in, and a Google Docs link in mail
+opens only with a Drive sign-in. Ask whether they use Google Calendar, Gmail or Google Docs. Skip this section
+only if they say they never use Google. Otherwise walk them through docs/SETUP.md "Google OAuth app": a Google
+Cloud project, the Calendar API, the Google Drive API (and the Gmail API when the EA drafts there), the
+consent screen **published** ("In production": in "Testing" status Google ends the refresh tokens after 7
+days), a Desktop OAuth client, its JSON saved as `~/.ea/auth/google_client_secret.json` (mode 600). Ask for
+each Google account to read ("Other"), add them as `google-calendars` beside `timezone` in
+`answers-scheduling.json`, and run the `scheduling` phase again. Then the Google sign-in for all of them, a
+step the user types in the second terminal (it asks them to paste the address the browser lands on):
+`python3 preprocessor/google_calendar_client.py --setup`. Check:
+`python3 preprocessor/google_calendar_client.py --test`.
 
-Then the EA-Managed calendar (docs/SETUP.md "The EA-Managed calendar"): ask
-them to create a secondary Google calendar named `EA-Managed`, paste its
-id into `ea_managed_calendar` of `scheduling-preferences.json`, and run
-`python3 preprocessor/owner_trust.py seed --calendar` as the user: the
-mediator allows button-free writes only to the id in the owner-private
-`~/.ea-private/calendars.json`, never to one read from ea-bot's config.
-Ask for their working hours (the one time this install asks) and have
-them add one recurring `wh Working Hours` event there; without it the
-solver has no rule store and no place to hold time. It is required on
-`assistant` and `collaborator` and optional on `reviewer`.
+Then the EA-Managed calendar (docs/SETUP.md "The EA-Managed calendar"): ask them to create a secondary Google
+calendar named `EA-Managed`, paste its id into `ea_managed_calendar` of `scheduling-preferences.json`, and run
+`python3 preprocessor/owner_trust.py seed --calendar` as the user: the mediator allows button-free writes only
+to the id in the owner-private `~/.ea-private/calendars.json`, never to one read from ea-bot's config. Ask for
+their working hours (the one time this install asks) and have them add one recurring `wh Working Hours` event
+there; without it the solver has no rule store and no place to hold time. It is required on `assistant` and
+`collaborator` and optional on `reviewer`.
 
-Google Drive (docs/SETUP.md "Google Drive") is not a first-run
-question: say in one line that a Google Docs link in their mail opens
-once they sign in, later. In a chat mode the user says
-`connect Google Drive <account>` in the chat and follows the link, with
-no terminal. Only when the user names accounts now, write them as
-`drive-accounts` in `answers-drive.json` with `"google-drive-now": false`
-and run the `drive` phase; on `reviewer` the sign-in is then a step they
-type in the second terminal:
+Google Drive (docs/SETUP.md "Google Drive") is not a first-run question: say in one line that a Google Docs
+link in their mail opens once they sign in, later. In a chat mode the user says
+`connect Google Drive <account>` in the chat and follows the link, with no terminal. Only when the user names
+accounts now, write them as `drive-accounts` in `answers-drive.json` with `"google-drive-now": false` and run
+the `drive` phase; on `reviewer` the sign-in is then a step they type in the second terminal:
 `python3 preprocessor/drive_client.py setup --email <account>`. Check:
-`python3 preprocessor/drive_client.py test`. Say that the scope is read
-only. An "access blocked" answer means the Workspace administrator must
-allow the app: say so in one line and go on.
+`python3 preprocessor/drive_client.py test`. Say that the scope is read only. An "access blocked" answer means
+the Workspace administrator must allow the app: say so in one line and go on.
 
 ## 5. Service account and permissions (all modes)
 
@@ -390,27 +385,27 @@ hardens the install (docs/SETUP.md "Services"); `scripts/install/setup.sh` write
 
 ## 7. Claude Code connectors (optional)
 
-**Why:** a fallback only: the EA's own clients read Gmail, Calendar and
-Drive. The claude.ai connectors come only with a browser login of
-ea-bot's Claude account; a token login (the root step, section 8) loads
-none, and then this section does not apply. Under a
-browser login the user enables them in claude.ai Settings > Connectors
+**Why:** a fallback only: the EA's own clients read Gmail, Calendar and Drive. The claude.ai connectors come
+only with a browser login of ea-bot's Claude account; a token login (the root step, section 8) loads none, and
+then this section does not apply. Under a browser login the user enables them in claude.ai Settings > Connectors
 as that account. Check, as ea-bot:
-`sudo -n -u ea-bot env HOME=/home/ea-bot /home/ea-bot/.local/bin/claude mcp list`
-(docs/SETUP.md "Claude Code connectors").
+`sudo -n -u ea-bot env HOME=/home/ea-bot /home/ea-bot/.local/bin/claude mcp list` (docs/SETUP.md "Claude Code
+connectors"). Do not enable the Gmail connector for a mailbox with regulated data (section 3).
 
 ## 7b. Advanced: a model of their own (skipped by default)
 
-**Why:** an owner who runs a model of their own can have it write the bodies. Skip this section:
-do not offer it. Run it only when the user brings up a model they run or host. Ask for its https
-endpoint, the model name and the API key: the `REMOTE_LLM_API_KEY=` line into `~/.ea-private/secrets.env`,
-`python3 preprocessor/remote_llm.py init --endpoint <https URL> --model <name> --drafting remote`,
-then `python3 preprocessor/remote_llm.py ping`. Say that on a new install a chat message they type
-then reads any mail in full, and scheduled runs do too while the mail gate is off. For a mailbox with
-regulated data, go through docs/remote-llm.md "A mailbox with regulated data" with them before it is
-connected, in its order: `set mail enforce`, `set chat_reads off`, the keep list, no Gmail connector on
-the Claude account. The backfill of older Outlook mail comes after that. Else do not offer the
-file's other switches (docs/SETUP.md "Remote writer", `docs/llm-lanes.md`).
+**Why:** an owner who runs a model of their own can have it write the bodies. Skip this section: do not offer
+it. Run it only when the user brings it up themselves (a model they run or host), or when section 3 sends you
+here for a mailbox with regulated data. Ask for its https endpoint, the model name and the API key: the
+`REMOTE_LLM_API_KEY=` line into `~/.ea-private/secrets.env`,
+`python3 preprocessor/remote_llm.py init --endpoint <https URL> --model <name> --drafting remote`, then
+`python3 preprocessor/remote_llm.py ping`. Say that on a new install a chat message they type then reads any
+mail in full, and scheduled runs do too while the mail gate is off. For a mailbox with regulated data, go
+through docs/remote-llm.md "A mailbox with regulated data" with them before it is connected, in its order:
+`set mail enforce`, `set chat_reads off`, the keep list, no Gmail connector on the Claude account. The
+backfill of older Outlook mail comes after that. If that mailbox is already connected, stop: do the same steps
+now, before the next scheduled run or chat message, and say that what a hosted model read before then stays
+read. Else do not offer the file's other switches (docs/SETUP.md "Remote writer", `docs/llm-lanes.md`).
 
 ## 8. Acceptance
 

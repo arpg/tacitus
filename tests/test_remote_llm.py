@@ -350,7 +350,10 @@ def test_init_cli_round_trip(priv, capsys):
     # chat_reads off holds nothing back while the mail gate is off, and `set`
     # says so; with the gate on it has nothing to say.
     assert rl.main(["set", "chat_reads", "off"]) == 0
-    assert "the mail gate is off" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "the mail gate is off" in err
+    # the gate holds back what the privacy rules keep too, not the keep list alone
+    assert "your keep list and privacy rules keep" in err and "your keep list and privacy rules keep" in rl.FRESH_NOTE
     assert rl.main(["set", "mail", "enforce"]) == 0
     assert rl.main(["set", "chat_reads", "off"]) == 0
     assert capsys.readouterr().err == ""

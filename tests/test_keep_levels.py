@@ -371,7 +371,7 @@ def test_the_onboarding_answer_records_a_keep_rule(env):
     res = onboarding.record_answer("applicant-mail", "2", ea_dir=Path(env.parent / "ea"))
     rule = res["rule"]
     assert rule["privacy"] == {"match": "engaged", "level": "facts"} and rule["quote"] == "2"
-    assert rule["text"].startswith("Once you have written to an applicant, the assistant sees only")
+    assert rule["text"].startswith("With the mail gate on, once you have written to an applicant, the assistant sees only")
     # waits for a local model: none in a test process that cannot read the config
     assert not onboarding.available(dict(q)) or onboarding._local_model()
 

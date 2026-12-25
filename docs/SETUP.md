@@ -2153,8 +2153,9 @@ include it. The mail gate stays off, and while it is off scheduled runs
 read any mail in full too.
 
 `set chat_reads off` alone does not protect a mailbox with regulated data.
-It holds back only the mail on your keep list, and only while the mail
-gate is on (`python3 preprocessor/remote_llm.py set mail enforce`). Before
+It holds back only the mail your keep list and your privacy rules keep
+(applicant mail is one built-in rule), and only while the mail gate is on
+(`python3 preprocessor/remote_llm.py set mail enforce`). Before
 you connect such a mailbox, do each step in docs/remote-llm.md, "A mailbox
 with regulated data". A `remote-llm.json` that is already there keeps the
 setting it has.

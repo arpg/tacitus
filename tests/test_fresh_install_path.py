@@ -454,6 +454,27 @@ def test_one_bot_unit_path_the_system_unit_harden_writes():
     assert "installs the bot unit" not in skill and "`deploy/harden-permissions.sh`" in skill
 
 
+def test_the_skill_asks_about_regulated_data_before_a_mailbox_is_connected():
+    """The steps for a mailbox with regulated data come before its sign-in,
+    so section 3 asks ahead of the first sign-in command and sends the user
+    to them; section 7b says what to do for a mailbox already connected,
+    and section 7 leaves the Gmail connector off for it."""
+    skill = (REPO / ".claude" / "skills" / "setup" / "SKILL.md").read_text()
+    sec3 = _segment(skill, "## 3. Your accounts", "## 4. Google Calendar and Drive")
+    ask = sec3.index("**Regulated data, asked before any sign-in**")
+    for later in ("answers-auth.json", "graph_client.py", "outlook-web-auth", "**Gmail holds the mail.**"):
+        assert ask < sec3.index(later), later
+    para = " ".join(sec3[ask:].split("\n\n")[0].split())
+    assert "section 7b" in para and '"A mailbox with regulated data"' in para
+    assert "sign in only when each step there is done" in para and "leave that mailbox out" in para
+    assert "### A mailbox with regulated data" in (REPO / "docs" / "remote-llm.md").read_text()
+    sec7 = " ".join(_segment(skill, "## 7. Claude Code connectors", "## 7b. Advanced").split())
+    assert "Do not enable the Gmail connector for a mailbox with regulated data" in sec7
+    sec7b = " ".join(_segment(skill, "## 7b. Advanced", "## 8. Acceptance").split())
+    assert "when section 3 sends you here" in sec7b
+    assert "already connected, stop: do the same steps now" in sec7b
+
+
 # ── the docs the quick start reads ───────────────────────────────────
 
 def test_docs_put_setup_sh_before_the_service_account_and_name_the_report_file():

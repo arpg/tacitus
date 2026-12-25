@@ -64,9 +64,9 @@
         "3": "summary"
       },
       "rule_texts": {
-        "local": "Mail from prospective students stays on your machine, also after you write back. With full chat reads on, a chat message you type can still read it.",
-        "facts": "Once you have written to an applicant, the assistant sees only who wrote, when, and the times they offered or took. With full chat reads on, a chat message you type can still read the mail itself.",
-        "summary": "Once you have written to an applicant, the assistant may read a short summary of their mail, made on your machine. With full chat reads on, a chat message you type can still read the mail itself."
+        "local": "With the mail gate on, mail from prospective students stays on your machine, also after you write back. With full chat reads on, a chat message you type can still read it.",
+        "facts": "With the mail gate on, once you have written to an applicant, the assistant sees only who wrote, when, and the times they offered or took. With full chat reads on, a chat message you type can still read the mail itself.",
+        "summary": "With the mail gate on, once you have written to an applicant, the assistant may read a short summary of their mail, made on your machine. With full chat reads on, a chat message you type can still read the mail itself."
       }
     }
   ]

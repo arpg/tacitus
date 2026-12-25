@@ -425,6 +425,44 @@ def test_the_first_owner_read_adopts_the_rules_in_force_and_ignores_the_old_stor
     assert rc == 0 and listed["privacy-applicant-mail"] == "active" and "privacy-applicant-files" not in listed
 
 
+def test_every_rule_text_a_pack_records_names_the_mail_gate():
+    import packs
+    texts = [text for name in packs.names() for q in (packs._pack(name)["questions"] or {}).get("questions") or []
+             if isinstance(q.get("privacy"), dict) for text in q["rule_texts"].values()]
+    assert len(texts) == 3
+    for text in texts:
+        assert text.startswith("With the mail gate on, ") and "With full chat reads on, a chat message you type" in text
+
+
+def test_a_rule_an_earlier_answer_made_reads_as_the_question_words_it_now(env):
+    lane = env["lane"]
+    lane.as_owner()
+    now = next(q for q in json.loads((REPO / "packs" / "academic" / "questions.json").read_text())["questions"]
+               if q["id"] == "applicant-mail")["rule_texts"]
+    _cli(onboarding.main, ["answer", "--id", "applicant-mail", "--text", "2"])
+    _cli(onboarding.main, ["answer", "--id", "applicant-mail", "--text", "3"])
+    old = "A summary only. It never reads the mail itself."
+
+    def reword(data):
+        for r in data["rules"]:
+            if r["id"].startswith("onboarding-"):
+                r["text"] = old
+        prefs.add_rule(data, kind="instruction", scopes=["privacy"], text="Facts only for Quinn.",
+                       quote="facts only", match=f"person:{OTHER}", level="facts", rule_id="onboarding-applicant-mail-x")
+        prefs.add_rule(data, kind="instruction", scopes=["privacy"], text="Facts only for Rowan.",
+                       quote="facts only", match=f"person:{APPLICANT}", level="facts")
+    pr.change(reword)
+    for process in (lane.as_owner, lane.resident):
+        process()
+        got = [r for r in pr.rules_data()["rules"] if r.get("source") == "onboarding"]
+        assert [(r["privacy"]["level"], r["text"]) for r in got] == [
+            ("facts", now["facts"]), ("summary", now["summary"])]
+        words = {r["text"] for r in pr.rules_data()["rules"]}
+        assert {"Facts only for Quinn.", "Facts only for Rowan."} <= words and old not in words
+    lane.as_owner()
+    assert {r["text"] for r in _store(env)["rules"] if r.get("source") == "onboarding"} == {old}, "display only"
+
+
 def test_a_built_in_rule_reads_as_the_code_words_it_whatever_the_store_holds(env):
     lane = env["lane"]
     texts = {d["id"]: d["text"] for d in pr.DEFAULTS}

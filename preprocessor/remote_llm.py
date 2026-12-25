@@ -1530,12 +1530,12 @@ FRESH_SWITCHES = {"chat_reads": "full"}
 # name `set chat_reads off` as a protection without the gate and the keep list.
 FRESH_NOTE = ("note: on this new install, a chat message you type lets the assistant read any of your mail in "
               "full. The mail gate starts off, and while it is off scheduled runs read any mail in full too. "
-              "To hold back mail from the senders on your keep list, run both: "
+              "To hold back the mail your keep list and privacy rules keep, run both: "
               "python3 preprocessor/remote_llm.py set mail enforce, and "
               "python3 preprocessor/remote_llm.py set chat_reads off. If a mailbox holds regulated data, read "
               "\"A mailbox with regulated data\" in docs/remote-llm.md before you connect it")
 GATE_OFF_NOTE = ("note: the mail gate is off, so every run still reads any mail in full. `chat_reads off` holds "
-                 "back the mail on your keep list only while the gate is on; to turn it on, run: "
+                 "back the mail your keep list and privacy rules keep only while the gate is on; to turn it on, run: "
                  "python3 preprocessor/remote_llm.py set mail enforce")
 
 

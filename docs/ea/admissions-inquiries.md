@@ -49,11 +49,11 @@ it as an ordinary drafting request on that message.
 Applicant mail stays on the user's machine. No hosted model reads it:
 you, Claude or Codex alike. Its files are never read. One exception
 covers the text and the files, at every keep level: a chat turn the user
-typed with `chat_reads` at `full`. A read there says that it is the full
-text. The rest of this section is for every other turn. After the user
-writes to an applicant, that person's mail is kept at `summary`. You get
-the local model's record (summary, ask, deadline, offered times), never
-the text. An item, a read or a thread brief marked `kept_level` names the
+typed with `chat_reads` at `full`. A read of a message or a thread there
+says that it is the full text; a read of a file has no such note. The rest
+of this section is for every other turn. After the user writes to an
+applicant, that person's mail is kept at `summary`. You get the local
+model's record (summary, ask, deadline, offered times), never the text. An item, a read or a thread brief marked `kept_level` names the
 level: "Kept on your machine", "Facts only" or "Summary". Track the
 thread, draft through the writer and set up the meeting as usual. Do not
 ask for the text or the files. The user reads them in Outlook.

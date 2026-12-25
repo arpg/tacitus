@@ -594,6 +594,12 @@ def test_the_doctor_says_which_rule_is_in_force(priv, monkeypatch, mail, reads, 
     monkeypatch.setattr(doc, "rec", lambda status, name, detail="", fix="": rows.append((status, name, detail)))
     doc.check_chat_reads()
     assert rows and rows[0][0] == "PASS" and want in rows[0][2]
+    # handoff_reads is off here: an item his typed ask names goes in by chat_reads
+    named = "when you type the ask goes in "
+    if mail == "off":
+        assert named not in rows[0][2]
+    else:
+        assert named + ("in full." if reads == "full" else "as its summary") in rows[0][2]
 
 
 # ── the other ledger verbs a resident runs ───────────────────────────
