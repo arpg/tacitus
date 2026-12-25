@@ -59,7 +59,7 @@ def ready_to_send(app, place):
 def heard(page, stub):
     """The page has the stub's last event, and the reads it brings are done."""
     wait_for(lambda: page.evaluate("S.lastSeq") >= stub.eseq)
-    page.wait_for_timeout(400)  # Home and the counts are read 300 ms after an event
+    page.wait_for_timeout(400)  # nothing draws while the press is down: the reads come 300 ms after an event
 
 
 @pytest.mark.parametrize("place", ["item", "row", "thread"])
@@ -67,7 +67,6 @@ def test_a_press_on_send_counts_when_news_comes_before_the_finger_lifts(app, pla
     from playwright.sync_api import expect
     page, stub, errors, send, button, news = ready_to_send(app, place)
     expect(button).to_be_visible()
-    button.scroll_into_view_if_needed()
     settled(page)
     button.hover()
     page.mouse.down()
@@ -124,7 +123,7 @@ def test_a_search_cleared_as_a_conversation_opens_leaves_it_on_show(app):
         q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
         document.querySelector(`#messages .trow[data-thread="${tk}"] .rline`).click(); }""", W.WEEKLY)
     expect(page.locator("#thread-title")).to_contain_text("Weekly plan")
-    page.wait_for_timeout(500)  # the look-up goes 200 ms after the last key
+    page.wait_for_timeout(500)  # nothing draws: the look-up would come 200 ms after the last key
     expect(page.locator("#messages .trow")).to_have_count(0)
     expect(page.locator("#messages .msg")).to_have_count(3)
     assert not errors, errors
