@@ -2278,6 +2278,15 @@ def list_folder_messages(folder: str = "inbox", top: int = 25,
     return data.get("value", []), has_more
 
 
+def search_param(query: str) -> str:
+    """The $search value for a query. Graph reads it as one quoted string,
+    so a quotation mark or backslash inside (an exact phrase, from:"A Name")
+    goes escaped; bare, Graph refuses the whole search with a 400. A mark
+    the caller escaped already counts as the mark itself."""
+    escaped = query.replace('\\"', '"').replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
 def search_messages(query: str, top: int = 25, folder: str | None = None) -> tuple[list, bool]:
     """Full-text search across mailbox, or inside one folder (a well-known
     name or one the user made, see resolve_folder; LookupError if none has
@@ -2287,7 +2296,7 @@ def search_messages(query: str, top: int = 25, folder: str | None = None) -> tup
     broad query returns 200+ results, takes 100+ seconds and produces 170KB+
     of JSON that bloats LLM context, so this does not paginate.
     """
-    params = {"$search": f'"{query}"', "$top": top, "$select": MAIL_FIELDS}
+    params = {"$search": search_param(query), "$top": top, "$select": MAIL_FIELDS}
     endpoint = (f"/me/mailFolders/{resolve_folder(folder)}/messages" if folder
                 else "/me/messages")
     data = graph_get(endpoint, params)
