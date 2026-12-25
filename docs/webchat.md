@@ -1,4 +1,4 @@
-# Tacitus web chat: the contract (v0, 2026-10-30)
+# Tacitus web chat: the contract
 
 Tacitus ships its own chat interface so an install needs no
 third-party chat service. The bot process serves a small web app (a PWA) over HTTP on
@@ -13,7 +13,7 @@ live traffic. The security rules (who is the owner, the origin rule,
 what the bot serves at all) are in docs/security-model.md, Web chat; each is
 restated below where it applies.
 
-Three parts, built in parallel against this contract:
+Three parts keep this contract:
 
 - **A. `botcore/botcore/chat/web_frontend.py`**: `WebFrontend(ChatFrontend)`,
   the store, the HTTP server and the SSE event stream. Serves the static
