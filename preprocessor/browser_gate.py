@@ -12,9 +12,9 @@ import os
 import pwd
 import subprocess
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import plugin_cards as C
+import url_host
 
 STAGE_FILE = "pending-browser.json"
 CARD_ID = "browser_form"
@@ -22,15 +22,15 @@ TOKEN_ENV = "EA_BROWSER_APPROVAL"
 
 
 def origin(url: str) -> str:
-    if any(c.isspace() or ord(c) < 32 for c in url):
+    """The HTTPS origin of a form URL, as the browser broker reads it."""
+    if any(c.isspace() for c in url):
         raise ValueError("form URL contains whitespace or control characters")
-    p = urlsplit(url)
-    if p.scheme != "https" or not p.hostname or p.username or p.password:
-        raise ValueError("form actions require an HTTPS URL without credentials")
-    host = p.hostname.lower().encode("idna").decode("ascii")
-    if ":" in host:
-        host = f"[{host}]"
-    return f"https://{host}" + (f":{p.port}" if p.port and p.port != 443 else "")
+    try:
+        web = url_host.read(url, ("https",))
+    except url_host.OtherScheme:
+        raise ValueError("form actions require an HTTPS URL without credentials") from None
+    host = f"[{web.host}]" if ":" in web.host else web.host
+    return f"https://{host}" + (f":{web.port}" if web.port != 443 else "")
 
 
 def validate(item: dict) -> dict:
