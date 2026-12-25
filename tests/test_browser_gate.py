@@ -170,7 +170,7 @@ def test_the_form_tool_runs_on_the_first_python_that_holds_its_libraries(tmp_pat
 
 
 @pytest.mark.parametrize("system", ["darwin", "linux"])
-def test_on_a_mac_the_form_tool_asks_the_python_setup_filled_first(tmp_path, monkeypatch, system):
+def test_on_a_mac_the_form_tool_asks_the_python_setup_filled_after_the_venvs(tmp_path, monkeypatch, system):
     import plistlib
     from types import SimpleNamespace
     lead = tmp_path / "filled"
@@ -195,16 +195,17 @@ def test_on_a_mac_the_form_tool_asks_the_python_setup_filled_first(tmp_path, mon
 
     mac = system == "darwin"
     filled = f"{lead}/python3"
-    order = ["/usr/bin/python3", str(tmp_path / ".local" / "venv" / "bin" / "python3"),
-             str(tmp_path / ".venv" / "bin" / "python3")]
+    system_python = "/usr/bin/python3"
+    venvs = [str(tmp_path / ".local" / "venv" / "bin" / "python3"), str(tmp_path / ".venv" / "bin" / "python3")]
+    order = [*venvs, filled, system_python] if mac else [system_python, *venvs]
     assert "not installed" in _gate_run(tmp_path, monkeypatch, run)["error"]
-    assert asked == ([filled] if mac else []) + order
+    assert asked == order
 
+    # With no venv that holds the libraries, the filled one runs the form.
     asked.clear()
-    holds.update([filled, *order])
+    holds.update([filled, system_python])
     assert _gate_run(tmp_path, monkeypatch, run)["submitted"] is True
-    first = filled if mac else order[0]
-    assert asked == [first] and first in ran[0]
+    assert (filled if mac else system_python) in ran[0]
     standard = "/usr/local/bin:/usr/bin:/bin"
     assert [a for a in ran[0] if a.startswith("PATH=")] == [f"PATH={lead}:{standard}" if mac else f"PATH={standard}"]
 

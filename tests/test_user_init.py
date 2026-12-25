@@ -1143,12 +1143,13 @@ def test_a_drafting_note_stays_true_after_a_promotion(task):
     Send sends the email. The asking is the tier's alone, in the table
     setup writes and in the template."""
     import autonomy_tiers
-    for rows in (user_init.CONSERVATIVE_TIERS, user_init.template_values("autonomy-tiers.json")["task_tiers"]):
+    for rows, who in ((user_init.CONSERVATIVE_TIERS, "you press"),
+                      (user_init.template_values("autonomy-tiers.json")["task_tiers"], "the owner presses")):
         tiers = json.loads(json.dumps(rows))
         autonomy_tiers.promote_in({"task_tiers": tiers}, task=task, tier="do-and-tell", quote="just draft them")
         assert tiers[task]["tier"] == "do-and-tell"
         note = tiers[task]["note"]
-        assert note.endswith(" It goes out only when you press Send.")
+        assert note.endswith(f" It goes out only when {who} Send.")
         assert not [w for w in ("ask", "approv", "wait", "show", "slack") if w in note.lower()]
 
 

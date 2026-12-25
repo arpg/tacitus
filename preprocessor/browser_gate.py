@@ -107,16 +107,18 @@ def render(item: dict) -> dict:
 
 
 NEEDS = "import bs4, playwright.sync_api"
+NOT_INSTALLED = "The form tool's browser is not installed for ea-bot. Nothing was entered."
 
 
 def _python(home: Path, tree: Path, base: list[str], run) -> str | None:
     """The first interpreter that loads the form tool's libraries as the
-    resident. The resident's venv need not hold them, so each is asked, on
-    a Mac first the one setup filled (resident_python)."""
+    resident. The resident's venv need not hold them, so each is asked. On
+    a Mac with the one setup filled (resident_python) the venvs come first,
+    then that one, as for a plugin's card: the system's is Apple's 3.9."""
+    system = "/usr/bin/python3"
+    venvs = (home / ".local" / "venv" / "bin" / "python3", Path(tree) / ".venv" / "bin" / "python3")
     filled = _rpy.installed_dir()
-    for cand in (*([f"{filled}/python3"] if filled else []), "/usr/bin/python3",
-                 home / ".local" / "venv" / "bin" / "python3",
-                 Path(tree) / ".venv" / "bin" / "python3"):
+    for cand in (*venvs, f"{filled}/python3", system) if filled else (system, *venvs):
         try:
             p = run([*base, str(cand), "-c", NEEDS], capture_output=True, text=True, timeout=30,
                     cwd="/", env={"PATH": "/usr/bin:/bin"})
@@ -135,8 +137,7 @@ def execute(item: dict, token: str, *, tree: Path, ea_dir: str, runner=None) -> 
             "PATH=" + _rpy.with_installed("/usr/local/bin:/usr/bin:/bin")]
     python = _python(home, Path(tree), base, run)
     if not python:
-        return {"ok": False, "submitted": False, "started": False,
-                "error": "The form tool's browser is not installed for ea-bot. Nothing was entered."}
+        return {"ok": False, "submitted": False, "started": False, "error": NOT_INSTALLED}
     # The plan is inline, so the resident cannot replace a plan file after
     # the click. Uploaded bytes are fingerprinted again by the worker.
     argv = [*base, f"EA_DIR={Path(ea_dir).resolve()}",

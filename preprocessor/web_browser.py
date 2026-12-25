@@ -362,6 +362,10 @@ def run(args) -> dict:
             result["error"] = str(e)[:1000]
             if time.monotonic() - started > BROWSER_S:
                 result["error"] = f"The browser stopped at its limit of {BROWSER_S} seconds. {result['error']}"
+            if args.verb != "read" and "page" not in locals():
+                result["started"] = False    # no form opened, so the card says that nothing was submitted
+                if "Executable doesn't exist" in str(e):    # Playwright's words for a browser it does not have
+                    result["error"] = G.NOT_INSTALLED
             if "page" in locals():
                 try:
                     result.update(snapshot(page, args.max_chars))

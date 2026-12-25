@@ -174,9 +174,10 @@ writes:
   `install.sh`'s record, which is in your home and closed to ea-bot. A
   scheduled briefing hands the block's PATH on to the assistant.
 
-The web form step takes that Python only when it holds the form tool's
-libraries, else the next one that does. The small helpers that read or tidy
-ea-bot's files run on `/usr/bin/python3`.
+The web form step takes the first Python that holds the form tool's
+libraries: ea-bot's environments, then that Python, then `/usr/bin/python3`.
+The small helpers that read or tidy ea-bot's files run on
+`/usr/bin/python3`.
 
 An hourly update writes neither the service files nor the crontab. So the
 scripts and the code above change with the update, and take the folder when

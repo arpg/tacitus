@@ -290,6 +290,31 @@ def test_a_run_that_its_time_limit_ends_says_so(tmp_path, monkeypatch):
     assert not result["ok"] and "limit of 0 seconds" in result["error"]
 
 
+def test_a_form_that_never_opened_says_so_and_names_a_missing_browser_plainly(tmp_path, monkeypatch):
+    monkeypatch.setattr(W.F, "EA_DIR", tmp_path)
+    monkeypatch.setattr(W.F, "LOG_PATH", tmp_path / "fetch-url.log")
+    monkeypatch.setattr(W.F, "validate_url", lambda url: {"url": url})
+    monkeypatch.setattr(W.G, "require", lambda item: None)
+    monkeypatch.setenv(W.G.TOKEN_ENV, "made-up")
+    fill = SimpleNamespace(verb="fill", url=_SlowPage.url, max_chars=1000,
+                           actions_json=json.dumps([{"action": "fill", "label": "Name", "value": "Test Person"}]))
+    read = SimpleNamespace(verb="read", url=_SlowPage.url, actions_json="[]", max_chars=1000)
+    missing = "BrowserType.launch: Executable doesn't exist at /made/up/chrome-headless-shell\nplaywright install"
+    for why, shown in ((missing, W.G.NOT_INSTALLED), ("no route", "no route")):
+        @contextmanager
+        def fails(url, blocked, policy):
+            raise RuntimeError(why)
+            yield
+        monkeypatch.setattr(W, "open_page", fails)
+        got = W.run(fill)
+        assert (got["ok"], got["submitted"], got["started"], got["error"]) == (False, False, False, shown)
+        # The assistant's own read keeps the browser's words.
+        assert W.run(read)["error"] == why
+    # A form that opened and then failed never says that it did not open.
+    monkeypatch.setattr(W, "open_page", contextmanager(lambda url, blocked, policy: iter([_SlowPage()])))
+    assert "started" not in W.run(fill)
+
+
 def test_real_browser_inspects_previews_and_verifies_submission(tmp_path, monkeypatch):
     """Actual Chromium, with HTTP transport replaced by an in-memory site.
 
