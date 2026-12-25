@@ -59,6 +59,7 @@ CODEX_OFF = ("shell_tool", "unified_exec", "apps", "plugins", "hooks", "view_ima
 CODEX_PREAMBLE = ("Answer from the text below alone. You have no tools: run nothing and read "
                   "nothing. Reply with the answer the text asks for and nothing else.")
 CODEX_TIMEOUT_S = 600
+CODEX_REFUSED = "codex-refused"
 # The tool-less call of each harness besides Claude's own (the caller's
 # `claude`): the name of the function in this module, looked up when the
 # call is made.
@@ -166,14 +167,17 @@ def owner_binary() -> str:
 
 
 def _checked_copy() -> bool:
-    """On a Mac, whether the resident has its own Codex: the setup step
-    leaves one there only after its sandbox check
-    (preprocessor/codex_confined.py). False too when this process may not
-    look. True on Linux."""
+    """On a Mac, whether the resident has its own Codex and the setup step's
+    last sandbox check (preprocessor/codex_confined.py) did not refuse the
+    owner's: deploy/enable-codex.sh leaves a Codex there only after the
+    check, and keeps CODEX_REFUSED in the owner-private folder from a refusal
+    to the next pass. False too when this process may not look. True on
+    Linux."""
     if sys.platform != "darwin":
         return True
     import owner_trust
-    return os.path.exists(owner_trust.resident_home() / ".local" / "bin" / "codex")
+    return (os.path.exists(owner_trust.resident_home() / ".local" / "bin" / "codex")
+            and not os.path.lexists(owner_trust.private_dir() / CODEX_REFUSED))
 
 
 def codex(prompt: str, *, timeout: float = CODEX_TIMEOUT_S, as_owner: bool = False,
@@ -187,10 +191,11 @@ def codex(prompt: str, *, timeout: float = CODEX_TIMEOUT_S, as_owner: bool = Fal
     kw = {"sandbox": "read-only", "timeout": int(timeout), "ephemeral": True, "disable": CODEX_OFF}
     if as_owner:
         # The owner's own Codex is not the copy the step checked, so on a Mac
-        # it answers only where a checked one is in place.
+        # it answers only where a checked one is in place and the step did
+        # not refuse the owner's.
         if not _checked_copy():
             return {"text": "", "cost_usd": None, "rc": 127,
-                    "stderr": "the assistant has no checked Codex on this Mac", "usage": {}}
+                    "stderr": "no checked Codex on this Mac (run: bash deploy/enable-codex.sh)", "usage": {}}
         exe = owner_binary()
         if not exe:
             return {"text": "", "cost_usd": None, "rc": 127, "stderr": "codex not found for the owner",

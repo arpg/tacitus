@@ -118,8 +118,13 @@ grades it against Claude. Claude stays the workhorse throughout.
   through `codex app-server`; `enqueue` skips, and records the skip, once
   a window passes `QUOTA_STOP`.
 - **Setup.** `deploy/enable-codex.sh` as the owner, once: it copies
-  the owner's Codex binary into ea-bot's space, writes ea-bot's
-  config.toml, signs ea-bot in with a device code and probes.
+  the owner's Codex package into ea-bot's space, writes ea-bot's
+  config.toml, signs ea-bot in with a device code and probes. The copy
+  keeps the package's layout (`~ea-bot/.local/codex-vendor/bin/codex`,
+  with `codex-path/` beside `bin/`): only from there does Codex put its own
+  `rg` on a command's PATH. The step also makes the folder of a turn's
+  last message (`~ea-bot/.local/state/ea-lanes`); Codex starts no turn
+  when that folder is missing. Run it again to update Codex.
 
 ## Production
 

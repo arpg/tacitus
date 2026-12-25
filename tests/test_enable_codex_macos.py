@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
 import host_tools  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
@@ -222,6 +223,23 @@ def _updated(tmp_path, old: bool | str, new: bool | str):
     (tmp_path / "home" / ".codex" / "config.toml").write_text('model = "m-newer"\n')
     log.write_text("")
     return bot, log, env, _state(bot)
+
+
+@pytest.mark.parametrize("new", [False, "exit 1"])
+def test_a_refusal_is_noted_for_the_owner_until_a_check_passes(tmp_path, new):
+    """hosted_text reads the note: the owner's own Codex sorts no mail while
+    the step refuses it, though ea-bot keeps an older one."""
+    import hosted_text
+    _bot, log, env, _before = _updated(tmp_path, True, new)
+    note = tmp_path / "home" / ".ea-private" / hosted_text.CODEX_REFUSED
+    assert not note.exists()
+    r = _run(env)
+    assert r.returncode == 1 and "sorts no mail" in r.stderr
+    assert note.is_file() and note.parent.stat().st_mode & 0o077 == 0
+    src = next((tmp_path / "npm").rglob("vendor/*/bin/codex")).parents[1]
+    _program(src, log, SIGNED_IN, ok=True)
+    assert _run(env).returncode == 0
+    assert not note.exists()
 
 
 @pytest.mark.parametrize("old,new", [(True, False), (True, "exit 1"), (True, "exit 130"), (True, "interrupt"),

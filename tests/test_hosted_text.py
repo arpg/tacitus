@@ -78,6 +78,11 @@ def test_on_a_mac_the_owner_call_starts_no_codex_until_the_assistant_has_a_check
     copy.parent.mkdir(parents=True)
     copy.touch()
     assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 0
+    private = tmp_path / "private"
+    private.mkdir()
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(private))
+    (private / "codex-refused").touch()
+    assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 127 and len(ran) == 1
     copy.unlink()
     monkeypatch.setattr(ht.sys, "platform", "linux")
     assert ht.codex("mail text", as_owner=True, runner=run)["rc"] == 0

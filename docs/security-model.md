@@ -716,7 +716,9 @@ a Mac starts ea-bot's own copy by its path, so no other Codex on the
 machine runs one (`codex_cli.resident_program`). One call is no turn: the
 call that sorts mail runs your own Codex, as you, read-only and with every
 tool off (`hosted_text.codex`, `as_owner`). It is made only while ea-bot
-has a checked copy, else Claude sorts the mail. The doctor repeats the
+has a checked copy and the step's last check did not refuse your Codex,
+else Claude sorts the mail. The step notes a refusal in your private folder
+(`~/.ea-private/codex-refused`) and removes the note when a check passes. The doctor repeats the
 check and FAILs when it does not pass. The `agy` CLI states nothing. An Antigravity
 turn starts only on a network probe that passed
 (`antigravity_turn.net_probe`). The probe runs one command in the `agy`

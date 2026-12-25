@@ -8,9 +8,11 @@
 #   bash deploy/enable-codex.sh
 #
 # What it does, and why each step is the owner's:
-#   1. Copies the Codex binary and its resources from the owner's install
-#      into ~ea-bot/.local/codex-vendor and links ~ea-bot/.local/bin/codex
-#      (on a Mac a two-line script that starts it).
+#   1. Copies the Codex package (the program in bin/, with the programs it
+#      brings beside that folder) from the owner's install into
+#      ~ea-bot/.local/codex-vendor and links ~ea-bot/.local/bin/codex (on a
+#      Mac a two-line script that starts it). It also makes the folder a
+#      turn's last message goes to.
 #      ea-bot cannot read the owner's home, and nothing in ea-bot's space
 #      may come from ea-bot on trust, so the owner copies a binary it ran.
 #   2. Writes ~ea-bot/.codex/config.toml: the model, no network inside the
@@ -26,8 +28,10 @@
 # folders of their own until that is shown. When it is not, the script
 # removes them and stops before the sign-in. It then checks the Codex that
 # ea-bot had before, and removes that one only when the check answered that
-# a command got out. Stopped before the new copy is in place (Ctrl-C, or a
-# step that fails), it leaves ea-bot's Codex and settings as they were.
+# a command got out. It notes the refusal in the owner's private folder, and
+# the owner's Codex sorts no mail until a run of this script passes.
+# Stopped before the new copy is in place (Ctrl-C, or a step that fails), the
+# script leaves ea-bot's Codex and settings as they were, on Linux too.
 #
 # The ghost runs as ea-bot because Codex's sandbox confines writes, not
 # reads: a model shell started as the owner could read the owner's
@@ -137,17 +141,21 @@ if [ "$ON_MAC" = 1 ]; then
 fi
 as_bot() { sudo -u ea-bot env HOME="$EA_BOT_HOME" PATH="$BOT_PATH" "$@"; }
 
-# On a Mac: Codex's package as it was, in a folder beside the one in use
-# (VENDOR_NEW). It takes that one's place only after the check (use_new_copy),
-# so a Codex that does not hold a command never replaces one that does. The
-# new settings wait in SETTINGS_NEW, which the check gives Codex as its
-# settings folder.
+# Codex's package as it was, in a folder beside the one in use (VENDOR_NEW):
+# Codex finds the programs it brings (codex-path/rg among them) only when it
+# is in bin/ with their folders beside bin/. It takes the place of the one in
+# use whole (use_new_copy), when it has started. On a Mac that is only after
+# the check, so a Codex that does not hold a command never replaces one that
+# does, and the new settings wait in SETTINGS_NEW, which the check gives
+# Codex as its settings folder.
 SETTINGS="$EA_BOT_HOME/.codex"
 SETTINGS_NEW="$EA_BOT_HOME/.local/codex-settings.new"
 VENDOR="$EA_BOT_HOME/.local/codex-vendor"
 VENDOR_NEW="$VENDOR.new"
 LAUNCHER="$EA_BOT_HOME/.local/bin/codex"
-copy_on_mac() {
+# There while the check refuses the owner's Codex (hosted_text._checked_copy).
+REFUSED="${EA_PRIVATE_DIR:-$HOME/.ea-private}/codex-refused"
+copy_package() {
     local f d
     as_bot rm -rf "$VENDOR_NEW"
     as_bot mkdir -p "$EA_BOT_HOME/.local/bin" "$VENDOR_NEW/bin"
@@ -164,14 +172,20 @@ copy_on_mac() {
     # A turn's last message goes here (codex_cli.run, last_message_dir).
     as_bot mkdir -p "$EA_BOT_HOME/.local/state/ea-lanes"
 }
-# The checked copy in place of the old one, and in .local/bin a small script
-# that starts it. A Mac program sees the path it was started by, so through
-# a link Codex looks for its other programs in .local/bin and can run no
-# command. The files are new ones, never the old ones written over: macOS
-# kills a signed program whose file was written over.
+# The new copy in place of the old one, and .local/bin/codex to start it: a
+# link on Linux, a small script on a Mac. A Mac program sees the path it was
+# started by, so through a link Codex looks for its other programs in
+# .local/bin and can run no command. The files are new ones, never the old
+# ones written over: macOS kills a signed program whose file was written
+# over, and Linux refuses to write one that runs.
 use_new_copy() {
     ! as_bot test -e "$VENDOR" || as_bot mv "$VENDOR" "$VENDOR.old"
     as_bot mv "$VENDOR_NEW" "$VENDOR"
+    if [ "$ON_MAC" = 0 ]; then
+        as_bot ln -sfn "$VENDOR/bin/codex" "$LAUNCHER"
+        as_bot rm -rf "$VENDOR.old"
+        return
+    fi
     printf '#!/bin/sh\nexec "%s" "$@"\n' "$VENDOR/bin/codex" \
         | as_bot sh -c 'cat > "$1.new" && chmod 755 "$1.new" && mv -f "$1.new" "$1"' sh "$LAUNCHER"
     as_bot mkdir -p "$SETTINGS"
@@ -241,28 +255,23 @@ else
     [ -r "$BOT_TREE/preprocessor/codex_cli.py" ] || BOT_TREE="/opt/ea-system"
 fi
 
-echo "[codex] 1/4 binary -> $EA_BOT_HOME/.local/codex-vendor"
-if [ "$ON_MAC" = 1 ]; then
-    settle_old_copy
-    trap left_early EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    trap 'exit 129' HUP
-    copy_on_mac
-    as_bot "$VENDOR_NEW/bin/codex" --version
-else
-    as_bot mkdir -p "$EA_BOT_HOME/.local/bin" "$EA_BOT_HOME/.local/codex-vendor"
-    for f in "$BIN_DIR"/codex "$BIN_DIR"/codex-code-mode-host; do
-        [ -f "$f" ] || continue
-        as_bot sh -c "cat > '$EA_BOT_HOME/.local/codex-vendor/$(basename "$f")' && chmod 755 '$EA_BOT_HOME/.local/codex-vendor/$(basename "$f")'" < "$f"
-    done
-    for d in codex-resources codex-path; do
-        [ -d "$EA_CODEX_SRC/$d" ] || continue
-        tar -C "$EA_CODEX_SRC" -cf - "$d" | as_bot tar -C "$EA_BOT_HOME/.local/codex-vendor" -xf -
-    done
-    as_bot ln -sfn "$EA_BOT_HOME/.local/codex-vendor/codex" "$EA_BOT_HOME/.local/bin/codex"
-    as_bot codex --version
-fi
+# From here a stop would leave half of each copy.
+place_new_copy() {
+    trap '' INT TERM HUP
+    PLACING=1
+    use_new_copy
+    trap - EXIT INT TERM HUP
+}
+
+echo "[codex] 1/4 binary -> $VENDOR"
+settle_old_copy
+trap left_early EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+copy_package
+as_bot "$VENDOR_NEW/bin/codex" --version
+[ "$ON_MAC" = 1 ] || place_new_copy
 
 MODEL="${EA_CODEX_MODEL:-$(grep -E '^model[[:space:]]*=' "$HOME/.codex/config.toml" 2>/dev/null | head -1 | sed -E 's/^[^"]*"([^"]+)".*/\1/' || true)}"
 MODEL="${MODEL:-gpt-5.6-sol}"
@@ -287,15 +296,15 @@ as_bot chmod 600 "$CONF_DIR/config.toml"
 if [ "$ON_MAC" = 1 ]; then
     echo "[codex] check: does Codex's own sandbox hold a command on this Mac"
     if holds "$VENDOR_NEW/bin/codex" "$SETTINGS_NEW"; then
-        # From here a stop would leave half of each copy.
-        trap '' INT TERM HUP
-        PLACING=1
-        use_new_copy
-        trap - EXIT INT TERM HUP
+        place_new_copy
+        rm -f "$REFUSED"
     else
+        mkdir -p -m 700 "$(dirname "$REFUSED")"
+        : > "$REFUSED"
         drop_new_copy
         echo "[codex] stopped before the sign-in: on this Mac it is not shown that this Codex keeps a command" >&2
         echo "        inside its own folder and off the network (the line above says what failed). It is not installed." >&2
+        echo "        Your Codex also sorts no mail until a run of this step passes. Claude does that." >&2
         if as_bot test -e "$LAUNCHER"; then
             echo "[codex] check: the Codex ea-bot has already"
             if holds "$LAUNCHER" "$SETTINGS"; then
