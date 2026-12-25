@@ -6,12 +6,16 @@ sandbox profile is tried from the inside by a probe built with the app's own
 Sandbox.swift (tests/native_helper_probe.swift): each way out works without
 the profile and is refused under it. Then the app serves a real queue: what
 it says about itself while it runs, each kind of file it must not read, each
-start it must refuse, and the exit that lets an update take over. Last,
+start it must refuse, and the exit that lets an update take over. The same
+app with a script that sleeps in the place of mail.js shows what a slow Mail
+does to the other requests, to its own queue and to a stop. Last,
 scripts/native_app.py puts apps in each other's place under a real launch
 agent, and the app this tree's helper.json names is fetched and answers.
 
 Not here, because it needs a person at the screen: the permission prompts
-and what they say, and any read of a calendar, a contact or a message.
+and what they say, and any read of a calendar, a contact or a message. Mail
+does not run on these Macs, so a Mail whose permission is not decided is not
+here either.
 
 `serve` takes its folder from the account's own record, so these cases make
 ~/Library/Application Support/Tacitus/helper in the real home and take it
@@ -474,6 +478,213 @@ def test_it_leaves_the_rest_of_the_queue_to_the_new_app(built, queue, helper_fol
         s.proc.send_signal(signal.SIGCONT)
         assert s.proc.wait(15) == 0
     assert len(list(queue.glob("req-*.json"))) >= 49
+
+
+# ── a slow Mail ──────────────────────────────────────────────────────
+
+# In the place of mail.js: sleeps as long as it is told and leaves a file for
+# its start and one for its end.
+_SLOW_MAIL = """
+ObjC.import('Foundation');
+function run(argv) {
+  const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+  const args = JSON.parse($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js).args;
+  const mark = what => $(String(Date.now() / 1000)).writeToFileAtomicallyEncodingError(
+    args.marks + '/' + args.name + '.' + what, false, $.NSUTF8StringEncoding, null);
+  mark('begin');
+  $.NSThread.sleepForTimeInterval(args.sleep);
+  mark('end');
+  return JSON.stringify({ok: true, result: {name: args.name}});
+}
+"""
+
+
+@pytest.fixture(scope="module")
+def slow_app(tmp_path_factory):
+    if _run("pgrep", "-x", "Mail").returncode == 0:
+        pytest.skip("Mail runs here, and the helper asks for its permission first")
+    src, out = tmp_path_factory.mktemp("slow") / "app", tmp_path_factory.mktemp("slow-built")
+    shutil.copytree(APP_SRC, src)
+    (src / "mail.js").write_text(_SLOW_MAIL)
+    r = _run("bash", src / "build-app.sh", out)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return out / "Tacitus.app"
+
+
+@pytest.fixture
+def slow(slow_app):
+    return slow_app / "Contents" / "MacOS" / "Tacitus"
+
+
+class MailQueue:
+    """Requests for the slow Mail, and what became of each."""
+
+    def __init__(self, queue, marks):
+        self.queue, self.marks, self.ids = queue, marks, {}
+
+    def place(self, name, sleep=0.0, *, verb="search-messages", wait=None, age=0.0, pad=0):
+        rid = self.ids[name] = secrets.token_hex(16)
+        request = {"v": 1, "id": rid, "verb": verb,
+                   "args": {"name": name, "sleep": sleep, "marks": str(self.marks), "pad": "x" * pad}}
+        if wait is not None:
+            request["wait"] = wait
+        draft = self.queue / f".{rid}.draft"
+        draft.write_text(json.dumps(request))
+        draft.chmod(0o600)
+        os.utime(draft, (time.time() - age,) * 2)
+        draft.rename(self.request(name))
+        return rid
+
+    def request(self, name):
+        return self.queue / f"req-{self.ids[name]}.json"
+
+    def at(self, name, what, wait=15):
+        """When the script for a request began or ended."""
+        path, deadline = self.marks / f"{name}.{what}", time.time() + wait
+        while not (path.exists() and path.read_text()):
+            assert time.time() < deadline, (name, what, sorted(p.name for p in self.marks.iterdir()))
+            time.sleep(0.05)
+        return float(path.read_text())
+
+    def ran(self, name):
+        return (self.marks / f"{name}.begin").exists()
+
+
+@pytest.fixture
+def mails(queue, helper_folder):
+    marks = helper_folder / "marks"    # a folder the profile lets the script write in
+    marks.mkdir()
+    return MailQueue(queue, marks)
+
+
+def _scripts(pid):
+    """The osascripts a process started, with their process groups."""
+    out = _run("ps", "-axo", "pid=,ppid=,pgid=,comm=").stdout
+    rows = [line.split(None, 3) for line in out.splitlines()]
+    return [(int(r[0]), int(r[2])) for r in rows if int(r[1]) == pid and "osascript" in r[3]]
+
+
+def test_a_hung_mail_read_holds_no_other_request(slow, queue, mails, tmp_path):
+    with Serving(slow, queue, tmp_path / "log") as s:
+        # As large as a request may be: more than a pipe holds.
+        rid = mails.place("hung", 20, pad=900_000)
+        mails.at("hung", "begin")
+        mails.place("next")
+        for verb in ("status", "list-calendars", "status"):
+            t0 = time.time()
+            try:
+                s.ask(verb)
+            except na.NativeError as e:
+                assert e.code in ("not-determined", "permission-denied"), e
+            took = time.time() - t0
+            print(f"{verb}: {took:.2f} s")
+            assert took < 3, verb
+        assert not (mails.marks / "hung.end").exists() and not mails.ran("next")
+        assert s.answer_to(rid, 30)["result"] == {"name": "hung"}
+        assert s.answer_to(mails.ids["next"])["result"] == {"name": "next"}
+
+
+def test_mail_requests_run_one_at_a_time_the_oldest_first(slow, queue, mails, tmp_path):
+    names = [f"m{n}" for n in range(6)]
+    for n, name in enumerate(names):
+        mails.place(name, 0.4, age=30 - n)
+    with Serving(slow, queue, tmp_path / "log") as s:
+        for name in names:
+            assert s.answer_to(mails.ids[name], 30)["result"] == {"name": name}
+    times = [mails.at(name, what) for name in names for what in ("begin", "end")]
+    assert times == sorted(times)
+    assert [p for p in queue.iterdir()] == []
+
+
+def test_a_request_whose_sender_gave_up_is_not_run(slow, queue, mails, tmp_path):
+    with Serving(slow, queue, tmp_path / "log") as s:
+        mails.place("first", 8)
+        mails.at("first", "begin")
+        mails.place("withdrawn")
+        mails.place("short", wait=6)
+        time.sleep(1)
+        assert mails.request("withdrawn").exists()      # its sender can still take it away
+        mails.request("withdrawn").unlink()
+        # It hears so before its own wait is over, not after the first's end.
+        assert s.answer_to(mails.ids["short"], 6)["error"]["code"] == "timeout"
+        assert not (mails.marks / "first.end").exists()
+        assert s.answer_to(mails.ids["first"])["ok"] is True
+        # Placed before the helper ran, by senders that are gone.
+        mails.place("old", age=na.MAIL_TIMEOUT_S + 1)
+        rid = mails.place("old status", verb="status", age=na.DEFAULT_TIMEOUT_S + 1)
+        for name in ("old", "old status"):
+            assert s.answer_to(mails.ids[name])["error"]["code"] == "timeout", name
+        assert rid not in (tmp_path / "log").read_text()
+        time.sleep(1)
+        assert not any(mails.ran(name) for name in ("withdrawn", "short", "old"))
+        assert list(queue.iterdir()) == []
+
+
+def test_mail_stops_before_its_sender_does(slow, queue, mails, tmp_path):
+    with Serving(slow, queue, tmp_path / "log") as s:
+        t0 = time.time()
+        rid = mails.place("long", 60, wait=9)
+        answer = s.answer_to(rid, 9)
+        print(f"{time.time() - t0:.1f} s: {answer['error']['message']}")
+        assert answer["error"]["code"] == "timeout" and "did not finish" in answer["error"]["message"]
+        assert time.time() - t0 > 4 and _scripts(s.proc.pid) == []
+        # The thread is free again.
+        assert s.answer_to(mails.place("after"))["result"] == {"name": "after"}
+
+
+def test_old_answers_are_taken_away(slow, queue, mails, tmp_path):
+    ids = [secrets.token_hex(16) for _ in range(2)]
+    old, new = (queue / f"resp-{rid}.json" for rid in ids)
+    left, folder = queue / ".00000000-0000-0000-0000-000000000000.work", queue / ".made-up.work"
+    folder.mkdir()
+    for path in (old, new, left):
+        path.write_text("{}")
+    for path in (old, left, folder):
+        os.utime(path, (time.time() - 700,) * 2)
+    with Serving(slow, queue, tmp_path / "log") as s:
+        assert s.ask("status")["protocol"] == na.PROTOCOL_VERSION
+        assert sorted(queue.iterdir()) == sorted([new, folder])
+
+
+def test_a_stop_answers_the_mail_request_and_leaves_the_others(slow, queue, mails, tmp_path):
+    with Serving(slow, queue, tmp_path / "log") as s:
+        rid = mails.place("running", 60)
+        mails.at("running", "begin")
+        mails.place("waiting")
+        scripts = _scripts(s.proc.pid)
+        assert len(scripts) == 1
+        t0 = time.time()
+        s.proc.terminate()
+        assert s.proc.wait(10) == 0
+        assert time.time() - t0 < 3
+        assert "ask again" in s.answer_to(rid, 0.1)["error"]["message"]
+        assert _run("ps", "-p", scripts[0][0]).returncode != 0
+        assert mails.request("waiting").exists() and not mails.ran("waiting")
+    with Serving(slow, queue, tmp_path / "log2") as s:
+        assert s.answer_to(mails.ids["waiting"])["result"] == {"name": "waiting"}
+
+
+def test_an_update_waits_for_the_mail_request_that_runs(slow_app, queue, mails, tmp_path):
+    here, new = tmp_path / "Tacitus.app", tmp_path / "new.app"
+    for d in (here, new):
+        assert _run("ditto", slow_app, d).returncode == 0
+    program = here / "Contents" / "MacOS" / "Tacitus"
+    with Serving(program, queue, tmp_path / "log") as s:
+        rid = mails.place("running", 5)
+        mails.at("running", "begin")
+        mails.place("waiting")
+        mails.place("status", verb="status", age=-1)
+        s.answer_to(mails.ids["status"])
+        here.rename(tmp_path / "old.app")
+        new.rename(here)
+        mails.place("status", verb="status")
+        assert s.proc.wait(15) == 0
+        assert s.answer_to(rid, 0.1)["result"] == {"name": "running"}
+        assert mails.request("waiting").exists() and mails.request("status").exists()
+        assert not mails.ran("waiting")
+    with Serving(program, queue, tmp_path / "log2") as s:
+        for name in ("status", "waiting"):
+            assert s.answer_to(mails.ids[name])["ok"] is True, name
 
 
 # Becomes the program named, stopped before its first instruction.

@@ -20,6 +20,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "preprocessor"))
+sys.path.insert(0, str(ROOT / "scripts"))
 import native_accounts as na  # noqa: E402
 
 HELPER_DIR = ROOT / "deploy" / "macos" / "tacitus-native"
@@ -90,10 +91,10 @@ def test_the_mail_script_answers_a_refused_and_an_unknown_verb():
     """mail.js itself, with stand-ins for the two macOS objects."""
     js = f"""
 const vm = require('vm');
-let asked = '';
+let asked = '', runs = false;
 const text = {{js: ''}};
 const c = vm.createContext({{
-  ObjC: {{import: () => 0}}, Application: () => ({{running: () => false}}),
+  ObjC: {{import: () => 0}}, Application: () => ({{running: () => runs}}),
   $: {{NSFileHandle: {{fileHandleWithStandardInput: {{readDataToEndOfFile: 0}}}}, NSUTF8StringEncoding: 4,
       NSString: {{alloc: {{initWithDataEncoding: () => ({{js: asked}})}}}}}},
 }});
@@ -102,6 +103,12 @@ const out = {{}};
 for (const verb of {json.dumps(sorted(REFUSED & na.MAIL_HELPER_VERBS) + ['toString', 'mail-status', 'list-messages'])}) {{
   asked = JSON.stringify({{verb: verb}});
   out[verb] = JSON.parse(vm.runInContext('run([])', c));
+}}
+// Mail started after the helper found it not running: nothing is read.
+runs = true;
+for (const verb of ['mail-status', 'list-messages']) {{
+  asked = JSON.stringify({{verb: verb, mail_running: false}});
+  out['started ' + verb] = JSON.parse(vm.runInContext('run([])', c));
 }}
 console.log(JSON.stringify(out));
 """
@@ -113,6 +120,8 @@ console.log(JSON.stringify(out));
     assert out["toString"]["error"]["code"] == "unknown-verb"
     assert out["mail-status"] == {"ok": True, "result": {"running": False, "accounts": []}}
     assert out["list-messages"]["error"]["code"] == "mail-not-running"
+    assert out["started mail-status"] == out["mail-status"]
+    assert out["started list-messages"]["error"]["code"] == "mail-not-running"
 
 
 def test_every_error_code_is_one_of_the_protocols():
@@ -178,6 +187,52 @@ def test_no_prompt_holds_the_agent_past_a_requests_deadline():
     assert 2 * wait <= na.DEFAULT_TIMEOUT_S
 
 
+# ── Mail's own thread ────────────────────────────────────────────────
+
+def _number(name):
+    return float(re.search(rf"^let {name}: Double = ([0-9.]+)$", _swift("Mail.swift"), re.M).group(1))
+
+
+def test_the_helper_and_the_sender_agree_on_the_limits():
+    """No sender gives up on an answer that still comes: the helper's numbers
+    for a request that names no wait are the sender's, a script ends before
+    its sender does, and so does what the sender itself runs in."""
+    assert _number("appWait") == na.DEFAULT_TIMEOUT_S and _number("mailWait") == na.MAIL_TIMEOUT_S
+    margin, limits = _number("answerMargin"), {_number("mailLimit"), _number("mailSearchLimit")}
+    assert margin > 0 and max(limits) + margin <= na.MAIL_TIMEOUT_S <= _number("longestWait")
+    import mail_mediator
+    assert na.MAIL_TIMEOUT_S < mail_mediator.EXEC_TIMEOUT_S
+    import native_app
+    assert max(limits) + margin < native_app.OLD_WAIT_S
+    said = re.search(r"a search in Mail takes up to (\d+) seconds", (ROOT / "scripts" / "native_app.py").read_text())
+    assert float(said.group(1)) == max(limits)
+    searches = _swift("Mail.swift").split("let mailSearches: Set<String> = [", 1)[1].split("]", 1)[0]
+    assert set(re.findall(r'"([a-z-]+)"', searches)) == {"search-messages", "find-thread"}
+
+
+def test_only_request_access_puts_up_the_prompt_for_mail():
+    """An Apple event to a Mail that may not be read yet puts up the prompt,
+    so the look at the permission comes before the script."""
+    asks = {p.name: re.findall(r"mailStatus\(ask: (true|false)\)", p.read_text()) for p in APP.glob("*.swift")}
+    assert asks["Mail.swift"] == ["false"] and asks["main.swift"].count("true") == 1
+    body = _swift().split("func requestAccess(", 1)[1].split("\n}", 1)[0]
+    assert "mailStatus(ask: true)" in body
+    run = _swift("Mail.swift").split("func runMail(", 1)[1]
+    assert run.index("try requireMail()") < run.index("try mailWorker.start(process)")
+    require = _swift("Mail.swift").split("func requireMail()", 1)[1].split("\n}", 1)[0]
+    assert 'case "not-determined": throw HelperError(code: "not-determined"' in require
+
+
+def test_a_mail_script_starts_only_for_the_worker():
+    """One start of the script, in the lock that a stop of the helper takes."""
+    swift = _all_swift()
+    assert swift.count("process.run()") == 1 and swift.count("Process()") == 1
+    assert "process.run()" in _swift("Mail.swift").split("func start(_ process", 1)[1].split("\n    }", 1)[0]
+    run = _swift("Mail.swift").split("func runMail(", 1)[1]
+    # The limit runs before the write, which a script that does not read holds.
+    assert run.index("asyncAfter(") < run.index("write(contentsOf: request)")
+
+
 # ── the bundle ───────────────────────────────────────────────────────
 
 def test_the_bundle_is_named_tacitus_and_says_why_it_asks():
@@ -219,7 +274,7 @@ def test_the_build_script_builds_for_both_processors_and_installs_nothing():
     # script from beside itself.
     for path in APP.iterdir():
         assert path.name in src, path.name
-    assert "mailScriptSource" in _swift() and '"mail.js"' not in _all_swift()
+    assert "mailScriptSource" in _swift("Mail.swift") and '"mail.js"' not in _all_swift()
     # What the script refuses to put in a Swift raw string.
     js = (APP / "mail.js").read_text()
     assert '"""' not in js and "\\#" not in js
