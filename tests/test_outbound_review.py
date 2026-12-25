@@ -1,7 +1,8 @@
 """The outbound-web review flags what the user chose and clears otherwise.
 
 Picks: blocked (SSRF guard), errored (count), exfil-shaped URLs (an
-address, a long or encoded path segment, query value or DNS label), many
+address, user info or an unclear host, a long or encoded path segment,
+query name, query value or DNS label), many
 subdomains, volume spikes and unusual volume, new hosts, poll names and
 tampering with the ea-bot log. Each log keeps its own byte-offset cursor.
 It always returns a line so the daily review is visibly running.
@@ -386,8 +387,9 @@ def test_a_path_value_may_be_400_characters_and_no_longer(query_host):
 @pytest.mark.parametrize("authority", ["pat:@" + TENANT, "@" + TENANT, TENANT + ":8443"])
 def test_a_url_that_names_more_than_the_listed_host_gets_no_exemption(query_host, authority):
     assert R.exfil_reason(_q(id=FILE)) == "" == R.exfil_reason(_q(TENANT.upper(), id=FILE))
-    assert "query value of" in R.exfil_reason(_q(authority, id=FILE))
-    assert "base32" in R.exfil_reason(_q(authority, d=SHARE_TOKEN))
+    plain = "@" not in authority
+    assert ("query value of" if plain else "user info") in R.exfil_reason(_q(authority, id=FILE))
+    assert ("base32" if plain else "user info") in R.exfil_reason(_q(authority, d=SHARE_TOKEN))
 
 
 def test_the_hex_in_a_path_value_adds_to_the_hex_in_the_urls_own_path(query_host):
@@ -439,6 +441,46 @@ def test_a_webfetch_url_gets_no_exemption_on_a_listed_host(query_host):
 def test_data_in_a_path_a_value_or_a_label_flags(url, why):
     assert why in R.exfil_reason(url)
     assert R.web_tool_reason({"event": "webfetch", "url": url})
+
+
+@pytest.mark.parametrize("host", ["x.example", "login.microsoftonline.com", TENANT])
+@pytest.mark.parametrize("authority,why", [
+    ("name@{}", "user info"), ("name:word@{}", "user info"), (":word@{}", "user info"),
+    (":@{}", "user info"), ("@{}", "user info"), ("{} .example", "host"), ("{}:99999", "port"),
+])
+def test_an_unclear_host_part_flags_on_every_host(query_host, host, authority, why):
+    url = f"https://{authority.format(host)}/a"
+    assert R.exfil_reason(f"https://{host}/a") == ""
+    for got in (R.exfil_reason(url), R.web_tool_reason({"event": "webfetch", "url": url})):
+        assert why in got or got == "email address in the URL"
+        assert "word" not in got
+
+
+def test_an_at_sign_after_the_host_part_is_no_user_info():
+    for url in ("https://x.example/@name/post", "https://x.example/a?by=@name", "https://x.example/a#@name"):
+        assert R.exfil_reason(url) == "" == R.web_tool_reason({"event": "webfetch", "url": url})
+
+
+@pytest.mark.parametrize("query,why", [
+    (B64, "encoded query name"), (B64 + "=", "encoded query name"), (B64 + "=1", "encoded query name"),
+    ("a=1&" + B64 + "=1", "encoded query name"), ("a" * 200 + "=1", "query name of 200 characters"),
+    ("https://o.example/" + B64, "in a query name"), ("https://o.example/a?" + B64 + "=", "in a query name"),
+    ("https://o.example/a%23" + B64, "encoded query name"), ("https://github.com/" + B64, "in a query name"),
+    ("https://login.microsoftonline.com/" + B64, "in a query name"), ("https://o.example:0/", "port is out of range"),
+    ("deadbeef" * 8, "in a query name"), ("mfrggzdfmztwq2lknnwg23tpobyxe43uov3ho6dzpi=1", "in a query name"),
+])
+def test_data_in_a_query_name_flags(query_host, query, why):
+    assert why in R.exfil_reason("https://x.example/c?" + query)
+    assert why in R.exfil_reason(f"https://{TENANT}/c?" + query)
+    assert R.web_tool_reason({"event": "webfetch", "url": "https://x.example/c?" + query})
+
+
+@pytest.mark.parametrize("query", [
+    "12345678-AbCdE", "utm_source=newsletter&mc_id", "filters%5Bcategory%5D%5B%5D=events", "page",
+    "https://other.example/a/plain/page", "https://other.example/a/page?id=12%23top", "PreviewStatusCategory=1", "wpv_post_search=snow",
+])
+def test_an_ordinary_query_name_does_not_flag(query):
+    assert R.exfil_reason("https://x.example/c?" + query) == ""
 
 
 def test_a_webfetch_to_an_encoded_dns_label_flags():
@@ -623,7 +665,7 @@ def test_the_fetcher_writes_one_id_on_the_hops_of_one_call(monkeypatch, tmp_path
         pages[first["url"]], pages[second["url"]] = (302, second["url"]), (200, "")
     monkeypatch.setattr(F, "LOG_PATH", tmp_path / "logs" / "fetch-url.log")
     monkeypatch.setattr(F, "validate_url",
-                        lambda url: {"host": TENANT, "ips": ["192.0.2.7"], "addrinfo": []})
+                        lambda url: {"url": url, "host": TENANT, "ips": ["192.0.2.7"], "addrinfo": []})
     monkeypatch.setattr(F, "pinned_dns", lambda h, a: contextlib.nullcontext())
 
     def get(url, **kw):
@@ -890,13 +932,13 @@ def test_the_jobs_log_has_each_request_of_a_shared_line(logs, tmp_path, monkeypa
     monkeypatch.setattr(chat_notify, "health_channel_key", lambda: "health")
     monkeypatch.setattr(chat_notify, "post", lambda key, text, **kw: posts.append(text) or True)
     recs = _hops(3)
-    recs[1]["url"] += "&z=a\n- BLOCKED made up"
+    recs[1]["url"] += "&z=a\u2028- BLOCKED made up"
     _add(paths["fetch_url"], *recs)
     assert mod.main() == 0
     assert posts[-1].count("- CHECK URL") == 1 and "3 URLs" in posts[-1]
     out = capsys.readouterr().out
     assert all(json.dumps(r["url"]) in out for r in recs)
-    assert "\n- BLOCKED" not in out             # a line break in a URL starts no line
+    assert not any(ln.startswith("- BLOCKED") for ln in out.splitlines())    # a line break in a URL starts no line
 
 
 # --- a lost, refused or bad cursor never skips a window silently -------------

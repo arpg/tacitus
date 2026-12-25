@@ -42,7 +42,8 @@ What it flags:
   * blocked: the address policy refused the fetch (SSRF guard fired).
   * errored: the fetch failed (timeout, DNS); counted.
   * exfil-shaped URLs (fetch_url and WebFetch): an email address, on every
-    host; a long or encoded (high-entropy) path segment or query value; a
+    host; user info or an unclear host in the host part, on every host; a
+    long or encoded (high-entropy) path segment, query name or value; a
     hex run of HEX_MIN or more, or a one-case base32-like run; a long or
     encoded DNS label. Identity and link-wrapper hosts, whose URLs carry
     long tokens by design, skip the length and encoding checks (the hop
@@ -91,11 +92,13 @@ try:
     import owner_trust as _owner_trust
     import resident_io as _rio
     from log_paths import owner_log
+    import url_host
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import atomic_io as _atomic
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import resident_io as _rio
     from preprocessor.log_paths import owner_log
+    from preprocessor import url_host
 
 try:
     import outbound_log as _out_log
@@ -528,8 +531,7 @@ ID_PATH_EXACT = ("zoom.us", "www.zoom.us", "box.com", "www.box.com", "app.box.co
 # SharePoint allows), each name judged as a segment of the URL's own path.
 QUERY_PATH_MAX = 400
 QUERY_PATHS_N = 2       # the file and its folder (`id=`, `parent=`)
-# A sharing token: `w` and a document's 32 hex digits. component_reason lets
-# the digits alone pass on any host; the letter makes them read as base32.
+# A sharing token: `w` and a document's 32 hex digits.
 SHARE_TOKEN_RE = re.compile(r"w[0-9a-f]{32}")
 SHARE_TOKENS_N = 1
 # Not in a file name there, or a sign that the value holds more than a path:
@@ -728,35 +730,57 @@ def _plain_path(value: str) -> list[str]:
     return names if all(n.strip(" .") for n in names) else []
 
 
-def component_reason(url: str, *, id_query: bool = False) -> str:
-    """A long or encoded path segment or query value, or a DNS label that
-    reads as data; '' when none.
+def component_reason(url: str, *, id_query: bool = False, wrapped: bool = False) -> str:
+    """A host part that does not name one plain host (user info, or what
+    url_host.read refuses), a long or encoded path segment, query name or
+    query value, or a DNS label that reads as data; '' when none. The host
+    part is judged before any host's exemption, which holds only for a
+    host that is clear.
 
     With `id_query`, on a host the owner lists in `id_query_hosts`,
     QUERY_PATHS_N values may be a file path past the length limit, when
     every name in it passes the tests of the URL's own path, and
     SHARE_TOKENS_N value may be a sharing token. The URL must name the host
     alone, with no user info and no port. Every other check runs there as
-    on any host."""
+    on any host, the check of the query names too.
+
+    `wrapped`: the URL is text inside another URL. The request goes to the
+    outer host, so the host it names has no exemption."""
+    why = url_host.unclear(url)
+    if why:
+        return why
     try:
         parts = urllib.parse.urlsplit(url or "")
     except ValueError:
         return ""
     host = (parts.hostname or "").lower()
-    if _token_host(host):
+    if _token_host(host) and not wrapped:
         return ""
     why = _label_reason(host)
     if why:
         return why
-    id_path = _id_path_host(host)
-    code = _host_in(host, CODE_HOSTS)
+    id_path = _id_path_host(host) and not wrapped
+    code = _host_in(host, CODE_HOSTS) and not wrapped
     why, hex_total = _segments_reason((urllib.parse.unquote(s) for s in parts.path.split("/")),
                                       id_path=id_path, code=code)
     if why:
         return why
     listed = id_query and parts.netloc.lower() in owner_hosts()["id_query_hosts"]
     paths_left, tokens_left = (QUERY_PATHS_N, SHARE_TOKENS_N) if listed else (0, 0)
-    for _key, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
+    for name, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
+        if len(name) > LONG_COMPONENT:
+            return f"query name of {len(name)} characters"
+        text = name
+        if name.startswith(("http://", "https://")):   # a wrapped URL has the checks of a URL
+            wrapped_url, text = urllib.parse.urldefrag(name)
+            why = component_reason(wrapped_url, wrapped=True)
+            if why:
+                return f"{why} in a query name"
+        why = encoded_run(text)
+        if why:
+            return f"{why} in a query name"
+        if opaque_token(text):
+            return "encoded query name"
         if tokens_left and SHARE_TOKEN_RE.fullmatch(value):
             tokens_left -= 1
             continue
@@ -804,9 +828,10 @@ def _email_reason(url: str) -> str:
 
 def exfil_reason(url: str) -> str:
     """Why a fetch_url URL looks like it carries data OUT, or '' when it
-    does not: an email address (on every host), or a long or encoded path
-    segment, query value or DNS label (component_reason). `long_url`
-    reports length alone as an informational stat, not a flag."""
+    does not: an email address, user info or an unclear host (on every
+    host), or a long or encoded path segment, query name, query value or DNS
+    label (component_reason). `long_url` reports length alone as an
+    informational stat, not a flag."""
     if not url:
         return ""
     return _email_reason(url) or component_reason(url, id_query=True)

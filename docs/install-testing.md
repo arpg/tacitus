@@ -31,8 +31,8 @@ until a date written into it fails there weeks before that date.
 Every push to `main` and every tag runs the full tiers, macOS included
 (standard runners are free on a public repository). A pull request runs
 the lint, the `browser` job (the web app's browser tests,
-`tests/test_webui*.py`, with Chromium installed; the wall legs have no
-browser and skip them), the ubuntu-latest wall and the `browser-stress`
+`tests/test_webui*.py`, and the page readers' own, with Chromium
+installed; the wall legs have no browser and skip them), the ubuntu-latest wall and the `browser-stress`
 job. The other tiers run on a pull request with the `full-ci` label
 (adding the label starts the full run) or by hand with Actions > CI > Run
 workflow; the macOS wall, the Docker wall and the live sandbox probes

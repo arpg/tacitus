@@ -177,7 +177,7 @@ def test_each_redirect_hop_is_logged(tree, monkeypatch):
     def validate(url):
         if "10.0.0.1" in url:
             raise fetch_url.BlockedURL("private address")
-        return {"host": OL.host_of(url), "ips": ["192.0.2.7"], "addrinfo": []}
+        return {"url": url, "host": OL.host_of(url), "ips": ["192.0.2.7"], "addrinfo": []}
     monkeypatch.setattr(fetch_url, "validate_url", validate)
     monkeypatch.setattr(fetch_url, "pinned_dns", lambda h, a: contextlib.nullcontext())
     hops = {"https://t.example/c/1": (302, "https://news.example/item"),

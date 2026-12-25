@@ -508,7 +508,7 @@ def test_resolve_redirect_walks_hops_under_the_address_policy(monkeypatch=None):
         "https://www.example.edu/b": (200, ""),
     }
 
-    def fake_head(url, headers=None, timeout=None, allow_redirects=None):
+    def fake_head(url, headers=None, timeout=None, allow_redirects=None, hooks=None):
         assert allow_redirects is False
         seen_hops.append(url)
         code, loc = responses[url]
@@ -518,7 +518,7 @@ def test_resolve_redirect_walks_hops_under_the_address_policy(monkeypatch=None):
         validated.append(url)
         if "blocked" in url:
             raise fetch_url.BlockedURL("private address")
-        return {"host": "h", "addrinfo": [], "ips": ["203.0.113.1"]}
+        return {"url": url, "host": "h", "addrinfo": [], "ips": ["203.0.113.1"]}
 
     @contextlib.contextmanager
     def fake_pin(host, addrinfo):
@@ -537,6 +537,13 @@ def test_resolve_redirect_walks_hops_under_the_address_policy(monkeypatch=None):
         responses["https://click.example.edu/?qs=2"] = (302, "https://blocked.internal/x")
         assert ld.resolve_redirect("https://click.example.edu/?qs=2") == "https://click.example.edu/?qs=2"
         assert "https://blocked.internal/x" not in seen_hops
+        # the real policy: a target whose host is unclear is never contacted
+        fetch_url.validate_url = orig[1]
+        for target in ("http://10.1.2.3\\@93.184.216.34/x", "http://93.184.216.34@10.1.2.3/x"):
+            seen_hops.clear()
+            responses["http://93.184.216.34/a"] = (302, target)
+            assert ld.resolve_redirect("http://93.184.216.34/a") == "http://93.184.216.34/a"
+            assert seen_hops == ["http://93.184.216.34/a"]
     finally:
         requests.head, fetch_url.validate_url, fetch_url.pinned_dns = orig
 
