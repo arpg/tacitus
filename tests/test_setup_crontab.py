@@ -24,9 +24,11 @@ audit's own cron parser (scripts/boundary-audit.py) and by boundary_lint.
 from __future__ import annotations
 
 import json
+import plistlib
 import re
 import sys
 
+import pytest
 from setup_crontab_fakes import (
     _checkout, _in, _jobs, _live_tree, _mode, _plugin, _run_setup, audit, EARLIER, ROOT,
 )
@@ -215,7 +217,45 @@ def test_on_a_mac_the_block_names_a_supported_python_for_cron(tmp_path):
     assert any("run-agent.sh morning-briefing" in ln for ln in lines[begin + 2:])
 
 
+def _service_file(tmp_path, lead):
+    """A made-up service file that names `lead`, and in the scratch checkout
+    the real helper, told that this is a Mac with that file."""
+    daemons = tmp_path / "LaunchDaemons"
+    daemons.mkdir(exist_ok=True)
+    path = f"/x/.venv/bin:{lead}:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    (daemons / "org.ea-system.ea-mail-mediator.plist").write_bytes(
+        plistlib.dumps({"EnvironmentVariables": {"PATH": path}}))
+    repo = _checkout(tmp_path)
+    (repo / "preprocessor" / "resident_python.py").write_text(
+        "import pathlib, sys\n"
+        f"sys.path.insert(0, {str(ROOT / 'preprocessor')!r})\n"
+        "import launchd_labels, resident_python as rp\n"
+        f"sys.platform, launchd_labels.PLIST_DIR = 'darwin', pathlib.Path({str(daemons)!r})\n"
+        "assert sys.argv[1:] == ['--installed']\nprint(rp.installed_dir())\n")
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_on_a_mac_the_block_names_the_folder_of_the_service_file_next(tmp_path, recorded):
+    """The assistant cannot enter the owner's home, so a bare python3 in a
+    scheduled briefing's tool call comes from the second folder."""
+    live = _live_tree(tmp_path)
+    lead = tmp_path / "filled"
+    lead.mkdir()
+    (lead / "python3").symlink_to(sys.executable)
+    _service_file(tmp_path, lead)
+    shim = tmp_path / "home" / ".local" / "share" / "ea-system" / "bin"
+    if recorded:
+        shim.mkdir(parents=True)
+        (shim / "python3").symlink_to(sys.executable)
+    _run_setup(tmp_path, live, system="Darwin")
+    [line] = [ln for ln in (tmp_path / "crontab").read_text().splitlines() if ln.startswith("PATH=")]
+    first = f"{shim}:{lead}" if recorded else f"{lead}"
+    assert line == f"PATH={first}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+
+
 def test_on_linux_the_block_has_no_path_line(tmp_path):
     live = _live_tree(tmp_path)
+    (tmp_path / "python3").symlink_to(sys.executable)
+    _service_file(tmp_path, tmp_path)
     _run_setup(tmp_path, live, system="Linux")
     assert not [ln for ln in (tmp_path / "crontab").read_text().splitlines() if ln.startswith("PATH=")]
