@@ -624,8 +624,8 @@ CRON_END="# <<< EA System setup.sh (end)"
 # folder its service file names (preprocessor/resident_python.py) comes next:
 # a bare python3 in a scheduled run is then the one with the packages. With
 # no service file yet there is no such folder; the root step writes the
-# service files first and then this block. cron hands an assignment to the lines below it only, so the lines before
-# the block keep their own.
+# service files first and then this block. cron hands an assignment to the
+# lines below it only, so the lines before the block keep their own.
 CRON_PATH=""
 if [[ "$(uname -s)" == Darwin ]]; then
     _filled="$(python3 -I "$SCRIPT_DIR/preprocessor/resident_python.py" --installed 2>/dev/null || true)"
