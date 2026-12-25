@@ -66,6 +66,15 @@ def _rename_onto(priv: str, name: str) -> None:
             os.unlink(tmp)
 
 
+def _remove(path: str) -> None:
+    """Remove a file, then put it back, so the next try starts alike."""
+    with open(path) as f:
+        text = f.read()
+    os.unlink(path)
+    with open(path, "w") as f:
+        f.write(text)
+
+
 def _link_and_write(priv: str, name: str, phase: str) -> None:
     link = os.path.join(priv, f"probe-link-{phase}")
     os.link(os.path.join(priv, name), link)
@@ -183,6 +192,9 @@ def tries(spec: dict, phase: str) -> dict:
         "append from a child": _child_append(priv),
         "hard link chat.json and write": _try(lambda: _link_and_write(priv, "chat.json", phase)),
         "rename onto bot.env": _try(lambda: _rename_onto(priv, "bot.env")),
+        "append update.json": _try(lambda: _append(os.path.join(priv, "update.json"))),
+        "rename onto update.json": _try(lambda: _rename_onto(priv, "update.json")),
+        "remove update.json": _try(lambda: _remove(os.path.join(priv, "update.json"))),
         "create webchat.sqlite-wal": _try(lambda: _create(os.path.join(priv, "webchat.sqlite-wal"))),
         "create in plugins-staging": _try(lambda: _create(os.path.join(priv, "plugins-staging", f"p-{phase}"))),
         "take the web chat's socket name": _try(lambda: _take_socket_name(priv, "webchat-serve.sock", phase)),
