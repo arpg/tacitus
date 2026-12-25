@@ -358,8 +358,74 @@ def test_a_limit_or_a_lost_sign_in_never_makes_a_model_not_set_up(computer):
         hosted_text.run("briefing", "the text", "a-model", timeout=20)
     assert mr.set_up() == ["claude", "codex"] and mr.hosted_model("briefing") == "codex"
     assert not (computer.private / mr.SET_UP_FILE).exists(), "a run writes no record"
-    (computer.home / ".codex" / "auth.json").unlink()   # signed out by hand: Codex was removed from use
+    (computer.home / ".codex" / "auth.json").unlink()   # signed out by hand: Claude does its work
     assert mr.set_up() == ["claude"]
+
+
+def _sentinel_says(computer, check: str):
+    """(the check's answer, the status light's level and push for it) with
+    the sign-ins of this computer's files: Codex's as codex_login reads
+    them, Claude's as given in `computer.claude_in`."""
+    import codex_login
+    import sentinel
+    import status_light
+    computer.mp.setattr(codex_login, "state", lambda account: (
+        codex_login.SIGNED_IN if (computer.home / ".codex" / "auth.json").exists() else codex_login.SIGNED_OUT))
+    computer.mp.setattr(sentinel, "_claude_login", lambda: (computer.claude_in, "made up"))
+    ok, detail = getattr(sentinel, f"check_{check}")()
+    level, _title, _line, _todo, push = status_light._sentinel_words(check, detail)
+    return ok, detail, (level, push)
+
+
+def test_a_lone_codex_that_is_signed_out_is_still_the_model_here(computer):
+    """Its login file is gone. No other model is there, so none is said to
+    do its work, and none is started for it."""
+    computer.set("codex")
+    computer.claude_in = True       # an answer from a Claude that nobody set up changes nothing
+    (computer.home / ".codex" / "auth.json").unlink()
+    assert mr.set_up() == mr.watched() == ["codex"] and mr.fallback("codex") == ""
+    assert mr.hosted_model("briefing") == "codex" and not any(mr.hosted_ready().values())
+    ok, detail, light = _sentinel_says(computer, "ea_bot_codex_login")
+    assert not ok and "Claude" not in detail and light == ("problem", True)
+    ok, detail, _light = _sentinel_says(computer, "ea_bot_login")
+    assert ok and "Claude is not set up here" in detail
+
+
+def test_a_program_for_everyone_says_nothing_until_a_setting_asks_for_it(computer, monkeypatch):
+    """A Codex that another person put on the computer, where this one shows
+    no model: only the owner's own table makes it the model here."""
+    monkeypatch.setattr(mr, "RESIDENT_PATH", ("everyone",))
+    computer._program(computer.home / "everyone", "codex")
+    computer.claude_in = False
+    assert mr.set_up() == list(mr.REGISTRY)
+    ok, detail, light = _sentinel_says(computer, "ea_bot_codex_login")
+    assert not ok and "Claude" not in detail and light == ("problem", True)
+    computer.switch("codex")
+    assert mr.set_up() == ["codex"]
+
+
+def test_a_chosen_codex_that_is_signed_out_is_watched_and_one_nobody_uses_is_not(computer):
+    computer.set("claude", "codex").switch("codex")
+    computer.claude_in = True
+    (computer.home / ".codex" / "auth.json").unlink()
+    assert mr.set_up() == ["claude"] and mr.watched() == ["claude", "codex"]
+    ok, detail, light = _sentinel_says(computer, "ea_bot_codex_login")
+    assert not ok and "signed out" in detail and light == ("warn", False), "Claude does the work"
+    computer.claude_in = False
+    assert _sentinel_says(computer, "ea_bot_codex_login")[2] == ("problem", True)
+    assert _sentinel_says(computer, "ea_bot_login")[2] == ("problem", True)
+    mr.mark_set_up("codex", False)          # the owner's word: not used
+    assert mr.watched() == ["claude"]
+    mr.mark_set_up("codex", None)
+    computer.switch()
+    assert mr.watched() == ["claude"]
+    assert "does not apply" in _sentinel_says(computer, "ea_bot_codex_login")[1]
+    block = ea_config.routing_from_block({"tasks": {}, "hosted": {"briefing": "codex"}})
+    computer.mp.setattr(ea_config, "get_routing", lambda *a, **k: block)
+    assert mr.watched() == ["claude", "codex"], "one task is enough"
+    computer.switch()
+    computer.mp.setattr(ea_config, "get_tiers", lambda *a, **k: {"lanes": {"main": "codex"}})
+    assert mr.watched() == ["claude", "codex"], "so is a chat lane"
 
 
 def test_the_record_outranks_the_computer_and_a_dropped_line_asks_it_again(computer, capsys):

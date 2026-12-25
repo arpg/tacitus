@@ -236,15 +236,16 @@ ENABLE_CODEX = f"bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))}"
 NO_MODEL = "ea-bot: a model to answer with"
 
 
-def _models_set_up() -> list[str] | None:
-    """The hosted models set up here (model_routing.set_up); [] when this
-    computer shows none, and None when the owner's record of them is not
-    usable (the `model routing` row has the reason)."""
+def _models_watched() -> list[str] | None:
+    """The hosted models whose sign-in counts here (model_routing.watched:
+    the ones set up, and one that lost its sign-in while it is still in
+    use); [] when this computer shows none, and None when the owner's
+    record of them is not usable (the `model routing` row has the reason)."""
     import model_routing as mr
     try:
-        up = mr.set_up()
-        # With no record and no program found, set_up names every model: it
-        # says that nothing is known.
+        up = mr.watched()
+        # With no record and no program found, it names every model: it says
+        # that nothing is known.
         if up == list(mr.REGISTRY) and not mr.set_up_marks() and not any(mr.hosted_ready().values()):
             return []
         return up
@@ -252,11 +253,17 @@ def _models_set_up() -> list[str] | None:
         return None
 
 
+def _without(model: str, name: str) -> str:
+    """The end of a lost sign-in's fix, for a person who has another model."""
+    return f". You do not use {name}? Then run: " + shlex.join(
+        [sys.executable, str(REPO / "preprocessor/model_routing.py"), "set-up", "--remove", model])
+
+
 def check_model_logins(home: Path, ea_dir: Path):
     """The program and the sign-in of each hosted model that is set up here,
     and of no other. With none set up nothing can answer, which is one FAIL
     with the ways to add one."""
-    up = _models_set_up()
+    up = _models_watched()
     if up is None:
         return
     if not up:
@@ -269,14 +276,15 @@ def check_model_logins(home: Path, ea_dir: Path):
         check_ea_bot_claude(home, others=[m for m in up if m != "claude"])
         check_claude_token_copies(home, ea_dir)
     if "codex" in up:
-        check_ea_bot_codex()
+        check_ea_bot_codex(others=[m for m in up if m != "codex"])
         check_owner_codex()
 
 
-def check_ea_bot_codex():
+def check_ea_bot_codex(others: list[str] | tuple = ()):
     """ea-bot's own Codex: its program starts, and its sign-in works
     (preprocessor/codex_login.py: the program's own word, and whether the
-    last run was turned away). Asked as ea-bot, whose sign-in it is."""
+    last run was turned away). Asked as ea-bot, whose sign-in it is. With
+    `others` set up here, the fix also says how to go without Codex."""
     import codex_login as cl
     name = "ea-bot: Codex program"
     version = cl.program_version(cl.ASSISTANT)
@@ -304,16 +312,23 @@ def check_ea_bot_codex():
     elif found == cl.UNKNOWN:
         warn(name, "codex login status gave no answer", f"{cl.sign_in_command(cl.ASSISTANT)}, if Codex does not answer")
     else:
-        fail(name, cl.words(cl.ASSISTANT, found) + ", so every turn on Codex fails",
-             cl.sign_in_command(cl.ASSISTANT))
+        fail(name, cl.words(cl.ASSISTANT, found) + ", so nothing runs on Codex until it is signed in",
+             cl.sign_in_command(cl.ASSISTANT) + (_without("codex", "Codex") if others else ""))
+
+
+def _claude_sorts() -> bool:
+    """Claude sorts the mail while the owner's Codex cannot: it is set up
+    here, and your own account is not known to be signed out of it."""
+    import claude_cli
+    import model_routing
+    return bool(model_routing.hosted_ready().get("claude")) and claude_cli.owner_signed_in() is not False
 
 
 def check_owner_codex():
     """The owner's own Codex, where it has work: it sorts the mail while
     the routing table gives that to Codex (codex_login.owner_used). It has a
-    sign-in of its own. Where Claude is set up it sorts the mail meanwhile."""
+    sign-in of its own. Where Claude can, it sorts the mail meanwhile."""
     import codex_login as cl
-    import model_routing
     if not cl.owner_used():
         return
     name = "your Codex login"
@@ -321,7 +336,7 @@ def check_owner_codex():
     if found == cl.SIGNED_IN:
         ok(name, "codex login status: logged in (it sorts your mail)")
         return
-    instead = model_routing.fallback("codex")
+    instead = _claude_sorts()
     tell = warn if instead else fail
     then = "Claude sorts your mail meanwhile" if instead else "no mail is sorted until it is signed in"
     if not cl.command(cl.OWNER)[0]:
@@ -361,9 +376,7 @@ def check_ea_bot_claude(home: Path, others: list[str] | tuple = ()):
         # the Mac login is the year-long token.
         login_fix = (f"bash {REPO}/scripts/install/ea-bot-token.sh in a terminal: a link to approve, "
                      "then the code and the token (docs/macos-claude-binary.md)")
-    without = (". You do not use Claude? Then run: " + shlex.join(
-        [sys.executable, str(REPO / "preprocessor/model_routing.py"), "set-up", "--remove", "claude"])
-        if others else "")
+    without = _without("claude", "Claude") if others else ""
     # The CLI's own answer first: a credentials file can exist with its
     # tokens wiped, which the file test below would still pass.
     if r is not None and r.returncode == 0:
@@ -557,7 +570,7 @@ def check_codex_probe():
     if stand_in:
         _codex_probe(name, [sys.executable, stand_in, "probe"], "codex login --device-auth", warn)
         return
-    if "codex" not in (_models_set_up() or []):
+    if "codex" not in (_models_watched() or []):
         warn(name, "Codex is not set up here; nothing to probe", f"to add it: {ENABLE_CODEX}")
         return
     import codex_harness
@@ -568,10 +581,9 @@ def check_codex_probe():
         _codex_probe(name, codex_harness._bot_env() + ["python3", str(codex_harness.BOT_TREE / CODEX_CLI), "probe"],
                      cl.sign_in_command(cl.ASSISTANT), fail)
     if cl.owner_used() and cl.command(cl.OWNER)[0]:
-        import model_routing
         _codex_probe("codex probe (your own account)",
                      [sys.executable, str(REPO / "preprocessor/hosted_text.py"), "probe", "--as-owner"],
-                     cl.sign_in_command(cl.OWNER), warn if model_routing.fallback("codex") else fail)
+                     cl.sign_in_command(cl.OWNER), warn if _claude_sorts() else fail)
 
 
 def check_codex_confined():

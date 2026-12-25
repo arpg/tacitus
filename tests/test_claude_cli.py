@@ -241,6 +241,23 @@ def _doctor():
     return m
 
 
+@pytest.mark.parametrize("said, want", [
+    ('{"loggedIn": true}', True), ('{"loggedIn": false}', False), ("", None), ("made up", None), ("[]", None),
+    (None, None), (FileNotFoundError(), False), (subprocess.TimeoutExpired("claude", 1), None)])
+def test_the_owners_own_claude_says_whether_it_is_signed_in(monkeypatch, said, want):
+    """No program is a no; no clear answer is no answer."""
+    asked = []
+
+    def status(exe):
+        asked.append(exe)
+        if isinstance(said, Exception):
+            raise said
+        return None if said is None else subprocess.CompletedProcess([exe], 0, said, "")
+    monkeypatch.setattr(claude_cli, "_auth_status", status)
+    monkeypatch.setenv("EA_CLAUDE_BIN", "/opt/made-up/claude")
+    assert claude_cli.owner_signed_in() is want and asked == ["/opt/made-up/claude"]
+
+
 def _probe(monkeypatch, stdout, stderr="", rc=0):
     m = _doctor()
     monkeypatch.setattr(m, "_as_ea_bot", lambda *a: subprocess.CompletedProcess(a, 0, "", ""))

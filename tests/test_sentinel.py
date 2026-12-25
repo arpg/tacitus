@@ -630,8 +630,8 @@ def _login_probe(logged_in, refresh, lost_in_log=False):
     """Fake the three probes: the CLI's answer, the credentials file and
     the bot log. Claude alone is set up."""
     orig = (sentinel._ea_bot_logged_in, sentinel._ea_bot_refresh_token_present,
-            sentinel._login_lost_in_bot_log, sentinel._models_set_up)
-    sentinel._models_set_up = lambda: ["claude"]
+            sentinel._login_lost_in_bot_log, sentinel._models_watched)
+    sentinel._models_watched = lambda: ["claude"]
     sentinel._ea_bot_logged_in = lambda: logged_in
     sentinel._ea_bot_refresh_token_present = lambda: refresh
     sentinel._login_lost_in_bot_log = lambda: lost_in_log
@@ -640,7 +640,7 @@ def _login_probe(logged_in, refresh, lost_in_log=False):
 
 def _restore(orig):
     (sentinel._ea_bot_logged_in, sentinel._ea_bot_refresh_token_present,
-     sentinel._login_lost_in_bot_log, sentinel._models_set_up) = orig
+     sentinel._login_lost_in_bot_log, sentinel._models_watched) = orig
 
 
 def test_ea_bot_login_gone_fails_with_the_fix():
@@ -697,35 +697,32 @@ def test_a_claude_that_is_not_set_up_is_not_asked_about():
     orig = _login_probe(False, False, lost_in_log=True)
     try:
         for up in (["codex"], []):
-            sentinel._models_set_up = lambda: up
+            sentinel._models_watched = lambda: up
             assert sentinel.check_ea_bot_login() == (True, "Claude is not set up here; check does not apply")
-        sentinel._models_set_up = lambda: None      # not readable: looked at
+        sentinel._models_watched = lambda: None      # not readable: looked at
         assert not sentinel.check_ea_bot_login()[0]
-    finally:
-        _restore(orig)
-
-
-def test_a_claude_no_task_is_set_to_says_that_nothing_stopped(monkeypatch):
-    import model_routing
-    orig = _login_probe(False, True)
-    try:
-        sentinel._models_set_up = lambda: ["claude", "codex"]
-        monkeypatch.setattr(model_routing, "hosted_model", lambda task, **kw: "codex")
-        assert sentinel.CLAUDE_SPARE in sentinel.check_ea_bot_login()[1]
-        monkeypatch.setattr(model_routing, "hosted_model", lambda task, **kw: "claude" if task == "chat" else "codex")
-        assert sentinel.CLAUDE_SPARE not in sentinel.check_ea_bot_login()[1]
     finally:
         _restore(orig)
 
 
 @pytest.fixture
 def codex_sign_in(monkeypatch):
-    """Codex alone is set up; `found[account]` is each sign-in's state."""
+    """Codex alone is set up; `found[account]` is each sign-in's state,
+    `claude` that of ea-bot's Claude and `owner_claude` that of the owner's.
+    Codex has every task, and no plugin needs Claude."""
+    import claude_cli
     import codex_login as cl
     import model_routing
-    found = {cl.ASSISTANT: cl.SIGNED_IN, cl.OWNER: cl.SIGNED_IN, "sorts": True, "up": ["codex"]}
-    monkeypatch.setattr(sentinel, "_models_set_up", lambda: found["up"])
-    monkeypatch.setattr(model_routing, "is_set_up", lambda key: key in found["up"])
+    import plugin_registry
+    found = {cl.ASSISTANT: cl.SIGNED_IN, cl.OWNER: cl.SIGNED_IN, "sorts": True, "up": ["codex"],
+             "claude": True, "owner_claude": True, "chat": "codex", "plugins": False}
+    monkeypatch.setattr(sentinel, "_models_watched", lambda: found["up"])
+    monkeypatch.setattr(sentinel, "_claude_login", lambda: (found["claude"], "made up"))
+    monkeypatch.setattr(claude_cli, "owner_signed_in", lambda: found["owner_claude"])
+    monkeypatch.setattr(model_routing, "hosted_ready", lambda home=None: {k: k in found["up"] for k in ("claude", "codex")})
+    monkeypatch.setattr(model_routing, "hosted_model",
+                        lambda task, **kw: found["chat"] if task == "chat" else "codex")
+    monkeypatch.setattr(plugin_registry, "claude_writes", lambda: found["plugins"])
     monkeypatch.setattr(cl, "state", lambda account: found[account])
     monkeypatch.setattr(cl, "owner_used", lambda: found["sorts"])
     return found
@@ -759,10 +756,38 @@ def test_a_codex_that_gives_no_answer_or_has_no_work_alerts_nobody(codex_sign_in
         assert "does not apply" in sentinel.check_owner_codex_login()[1]
 
 
-def test_with_claude_too_the_detail_says_that_claude_does_the_work(codex_sign_in):
+@pytest.mark.parametrize("gone", ["signed-out", "refused"])
+def test_the_other_model_does_the_work_only_while_its_own_sign_in_works(codex_sign_in, gone):
+    """ea-bot's Codex leans on ea-bot's Claude, the owner's Codex on the
+    owner's Claude. With both lost, neither alert names a stand-in."""
     import codex_login as cl
-    codex_sign_in.update({cl.ASSISTANT: cl.SIGNED_OUT, "up": ["claude", "codex"]})
+    gone = {"signed-out": cl.SIGNED_OUT, "refused": cl.REFUSED}[gone]
+    codex_sign_in.update({cl.ASSISTANT: gone, cl.OWNER: gone, "up": ["claude", "codex"]})
     assert sentinel.CODEX_COVERED in sentinel.check_ea_bot_codex_login()[1]
+    assert sentinel.CODEX_COVERED in sentinel.check_owner_codex_login()[1]
+    codex_sign_in["claude"] = False
+    ok, detail = sentinel.check_ea_bot_codex_login()
+    assert not ok and "Claude" not in detail
+    ok, detail = sentinel.check_ea_bot_login()
+    assert not ok and sentinel.CLAUDE_SPARE not in detail
+    assert sentinel.CODEX_COVERED in sentinel.check_owner_codex_login()[1], "the owner's own Claude sorts the mail"
+    codex_sign_in.update({"claude": True, "owner_claude": False})
+    assert sentinel.CODEX_COVERED in sentinel.check_ea_bot_codex_login()[1]
+    ok, detail = sentinel.check_owner_codex_login()
+    assert not ok and "Claude" not in detail
+
+
+def test_a_lost_claude_stops_nothing_only_where_no_work_needs_it(codex_sign_in):
+    import codex_login as cl
+    codex_sign_in.update({"up": ["claude", "codex"], "claude": False})
+    ok, detail = sentinel.check_ea_bot_login()
+    assert not ok and sentinel.CLAUDE_SPARE in detail
+    for needs in ({"chat": "claude"}, {"plugins": True}, {cl.ASSISTANT: cl.SIGNED_OUT}, {"up": ["claude"]}):
+        was = dict(codex_sign_in)
+        codex_sign_in.update(needs)
+        ok, detail = sentinel.check_ea_bot_login()
+        assert not ok and sentinel.CLAUDE_SPARE not in detail, needs
+        codex_sign_in.update(was)
 
 
 def test_a_turn_that_met_a_refused_token_alerts_though_the_cli_says_logged_in():

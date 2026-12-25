@@ -554,7 +554,7 @@ if [ "$ON_MAC" = 1 ]; then
 fi
 
 echo "[codex] 3/4 login as ea-bot (a device code; open the link in any browser)"
-if as_bot codex login status 2>/dev/null | grep -q "Logged in"; then
+if says_signed_in codex; then
     echo "  already logged in"
 else
     as_bot codex login --device-auth
