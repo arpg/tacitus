@@ -42,6 +42,9 @@
 #                       full-run jobs, so macOS (ten Linux minutes per
 #                       minute) runs on a push to main, a full-ci pull
 #                       request and Run workflow, never on a plain pull request
+#   install-check-codex the same steps for a person who has Codex and no
+#                       Claude, with a made-up Codex, on Linux and on a Mac:
+#                       no step may ask for Claude
 #
 # Every push to main and every tag runs the full tiers (the repository is
 # public, so standard runners cost nothing). A pull request runs the lint,
@@ -520,6 +523,42 @@ jobs:
           EA_SMOKE_PYTHON: /opt/homebrew/opt/python@3.12/libexec/bin/python3
         run: bash tests/install/smoke.sh
 
+  install-check-codex:
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    name: install-check-codex (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Plain directories, as on a new machine
+        # The reason is in install-check-linux below.
+        if: runner.os == 'Linux'
+        run: |
+          sudo setfacl -b /opt && sudo chmod 755 /opt
+          sudo setfacl -k /home
+
+      - name: Install check with Codex alone, assistant mode, no accounts
+        # The made-up Codex is tests/install/fake-codex.sh.
+        run: python3 scripts/dev/vm_install_check.py --ci --models codex --out vm-reports
+
+      - name: Report
+        if: always()
+        run: |
+          for f in vm-reports/*.md; do [ -e "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"; done; true
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: install-check-codex-${{ matrix.os }}
+          path: vm-reports
+          if-no-files-found: ignore
+
   install-check-linux:
     if: contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     # Two Ubuntu releases, because the root step takes another path on each
@@ -601,7 +640,7 @@ jobs:
     # The one check branch protection requires. always() keeps it running
     # when a job it needs was skipped; the step reads each result.
     if: always()
-    needs: [changes, lint-and-validate, browser, browser-stress, wall, mac-helper-record, sandbox-live, wall-shifted, wall-docker, bootstrap-linux, bootstrap-macos, install-smoke-linux, install-smoke-macos, install-check-linux, install-check-macos]
+    needs: [changes, lint-and-validate, browser, browser-stress, wall, mac-helper-record, sandbox-live, wall-shifted, wall-docker, bootstrap-linux, bootstrap-macos, install-smoke-linux, install-smoke-macos, install-check-codex, install-check-linux, install-check-macos]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

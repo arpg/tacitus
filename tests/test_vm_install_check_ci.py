@@ -61,6 +61,18 @@ def test_the_linux_install_check_runs_on_two_ubuntu_releases():
     assert "ubuntu-24.04" in vic.TARGETS
 
 
+def test_the_workflow_runs_the_codex_case_on_linux_and_on_a_mac():
+    workflow = ROOT / ".github" / "workflows" / "ci.yml"
+    if not workflow.exists():  # an installed tree and the container's copy carry no workflows
+        pytest.skip("this copy of the repository has no CI workflow file")
+    wf = workflow.read_text()
+    block = wf.split("\n  install-check-codex:\n", 1)[1].split("\n\n  install-check-linux:", 1)[0]
+    assert "vm_install_check.py --ci --models codex" in block and "'full-ci'" in block
+    assert "        os: [ubuntu-latest, macos-latest]\n" in block
+    assert "          name: install-check-codex-${{ matrix.os }}\n" in block
+    assert "install-check-codex" in wf.split("needs: [changes, lint-and-validate", 1)[1].split("]", 1)[0]
+
+
 def test_a_machine_with_no_tailscale_stops_the_root_step_at_a_person(tmp_path):
     out = "    steps to run = bot-login, web-serve\nfailed: bot-login web-serve\n"
     _, rep, _ = base._run(tmp_path, overrides=[("root-step.exp", lambda: vic.Result(1, out))])

@@ -12,7 +12,12 @@ same rows (docs/dev/vm-install-check.md).
     python3 scripts/dev/vm_install_check.py --host admin@<address> --local . --wall
     python3 scripts/dev/vm_install_check.py --host admin@<address> --reset
     python3 scripts/dev/vm_install_check.py --list-steps --target ubuntu-24.04
+    python3 scripts/dev/vm_install_check.py --host admin@<address> --models codex
     python3 scripts/dev/vm_install_check.py --ci          # on a GitHub-hosted runner only (CI)
+
+`--models codex` is the person who has Codex and no Claude. A made-up Codex
+(tests/install/fake-codex.sh) stands in for theirs, install.sh finds it and
+asks nothing, and no step may ask for a Claude sign-in.
 
 A step ends in one of four results:
 
@@ -69,6 +74,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
 DEFAULT_ANSWERS = REPO / "tests" / "install" / "answers-assistant.json"
+FAKE_CODEX = REPO / "tests" / "install" / "fake-codex.sh"
 DEFAULT_REPO_URL = "https://github.com/arpg/tacitus.git"
 WORK = "vmcheck"          # the harness's own folder in the target user's home
 CHECKOUT = "ea-system"    # the checkout, where docs/INSTALL.md puts it
@@ -76,6 +82,12 @@ TAIL_LINES = 25
 MIN_FREE_GB = 4
 
 RESULTS = ("pass", "person", "fail", "skip")
+
+# The made-up Codex of a --models codex run, and its made-up sign-in; a
+# real one is not a link into the harness's own folder.
+RESET_FAKE_CODEX = (f"case \"$(readlink ~/.local/bin/codex 2>/dev/null)\" in */{WORK}/*) "
+                    "rm -f ~/.local/bin/codex; grep -qs made_up ~/.codex/auth.json && rm -f ~/.codex/auth.json;; "
+                    "esac; true")
 
 # ── What differs between systems: data ──────────────────────────────
 
@@ -123,6 +135,7 @@ FAMILIES = {
             "sudo -n dscl . -delete /Users/ea-bot 2>/dev/null; sudo -n dscl . -delete /Groups/ea 2>/dev/null; sudo -n rm -rf /Users/ea-bot; true",
             "rm -rf ~/.ea ~/.ea-private ~/.ea-mediator-staging ~/ea-system ~/.local/share/ea-system ~/crontab.master",
             "rm -rf ~/.local/bin/claude ~/.local/share/claude",
+            RESET_FAKE_CODEX,
             "chmod o+x ~ 2>/dev/null; true",
         ],
         "reset_keeps": [
@@ -162,6 +175,7 @@ FAMILIES = {
             "sudo -n userdel -r ea-bot 2>/dev/null; sudo -n groupdel ea 2>/dev/null; true",
             "rm -rf ~/.ea ~/.ea-private ~/.ea-mediator-staging ~/ea-system ~/.local/share/ea-system ~/crontab.master",
             "rm -rf ~/.local/bin/claude ~/.local/share/claude",
+            RESET_FAKE_CODEX,
             "chmod o+x ~ 2>/dev/null; true",
         ],
         "reset_keeps": [
@@ -217,6 +231,12 @@ TARGETS = {
 EXPECTED_MISSING = "ea-bot: Claude login,auth: msal_token_cache.json,EA-Managed calendar"
 EXPECTED_MISSING_BEFORE_ROOT = (EXPECTED_MISSING + ",owner trust: chat settings,service:,ea-bot user,"
                                 "owner in group ea,ea-bot:,dir: ~/.ea,crontab")
+# With Codex alone the made-up Codex is signed in, so no model's login is missing.
+CLAUDE_MISS = "ea-bot: Claude login,"
+# What asks a person for Claude. With Codex alone no step may print it.
+ASKS_FOR_CLAUDE = re.compile(
+    r"claude setup-token|claude auth login|claude\.ai/install\.sh|ea-bot-token\.sh|\bbot-login\b"
+    r"|Claude (?:login|sign-in)|(?:sign|log)(?:s|ed)?(?:[ -]\w+){0,2} in to Claude", re.I)
 # The root steps only a person can finish (deploy/apply-host*.sh unit names).
 PERSON_UNITS = {"bot-login": "ea-bot's Claude login: open the link the root step prints, approve with "
                              "a Claude account, paste the code back, then paste the token "
@@ -309,6 +329,7 @@ class Step:
     needs: tuple = ()         # step ids that must pass (or stop at a person) first
     optional: bool = False    # runs only when asked (the wall)
     chat_only: bool = False   # runs only in a mode with a chat
+    codex_only: bool = False  # runs only with --models codex
 
 
 STEPS = [
@@ -318,8 +339,10 @@ STEPS = [
          person="install what install.sh names that this harness cannot (Homebrew, sudo rights)",
          needs=("safety",)),
     Step("fetch", "The code: a clone of the ref, or the local work as a git bundle", 600, needs=("prereqs",)),
+    Step("codex-program", "A made-up Codex as the person's own, and no Claude", 60, needs=("fetch",),
+         codex_only=True),
     Step("install-check", "./install.sh --check", 120, needs=("fetch",)),
-    Step("install", "./install.sh --no-launch (Claude Code, the Python packages)", 1200,
+    Step("install", "./install.sh --no-launch (the AI program, the Python packages)", 1200,
          needs=("install-check",)),
     Step("setup-mode", "setup.sh --profile <mode> --acknowledged (the /setup skill, section 1)", 900,
          needs=("install",)),
@@ -330,6 +353,8 @@ STEPS = [
     Step("root-plan", "sudo bash deploy/apply-host.sh --plan", 300, needs=("setup-questions",)),
     Step("root", "sudo bash deploy/apply-host.sh (the one root step, values typed back)", 1800,
          person=ROOT_PERSON, needs=("root-plan",)),
+    Step("codex", "The person's own Codex sign-in, then bash deploy/enable-codex.sh", 600, needs=("root",),
+         codex_only=True),
     Step("root-again", "The root step again: it runs only what is missing and changes nothing else", 900,
          person=ROOT_PERSON, needs=("root",)),
     Step("doctor", "The doctor: only the misses no account can fill", 300, needs=("root",)),
@@ -338,6 +363,8 @@ STEPS = [
          chat_only=True),
     Step("first-run-briefing", "One briefing by hand: completes, or stops at the first account it needs", 600,
          person=OUTLOOK_SIGN_IN, needs=("root",)),
+    Step("codex-alone", "Codex is the one model set up, and no Claude was installed", 60, needs=("codex",),
+         codex_only=True),
     Step("wall", "python3 tests/run_wall.py with the install's Python", 5400, needs=("install",), optional=True),
 ]
 STEP_IDS = [s.id for s in STEPS]
@@ -581,6 +608,16 @@ def failed_sections(out: str, head: int = 4, tail: int = 12) -> str:
     return "\n".join(kept)
 
 
+def _codex_alone(run: Run) -> bool:
+    return run.opts.models == "codex"
+
+
+def _person_units(run: Run) -> dict:
+    """The root steps that may wait for a person: with Codex alone, never
+    the Claude sign-in."""
+    return {k: v for k, v in PERSON_UNITS.items() if k != "bot-login" or not _codex_alone(run)}
+
+
 def _has_chat(mode: str) -> bool:
     return mode in ("assistant", "collaborator")
 
@@ -714,7 +751,55 @@ def step_install_check(run, step):
     return _simple(lambda run: f"cd ~/{CHECKOUT} && ./install.sh --check </dev/null")(run, step)
 
 
+def step_codex_program(run, step):
+    """The made-up Codex, laid out as Codex's own installer leaves the real
+    one: a package folder, and a link to its program in ~/.local/bin."""
+    folder = f"~/{WORK}/codex"
+    look = ('export PATH="$HOME/.local/bin:$PATH"; for p in claude codex; do f="$(command -v $p)" || continue; '
+            f'case "$(readlink "$f")" in */{WORK}/codex/bin/codex) ;; *) echo "found: $f";; esac; done')
+    there = run.sh(look, 30)
+    found = [ln[len("found: "):] for ln in there.out.splitlines() if ln.startswith("found: ")]
+    if found:
+        return "fail", "the machine has an AI program of its own: " + ", ".join(found), there, look
+    r = run.runner.put(FAKE_CODEX.read_bytes(), f"{folder}/bin/codex", mode="755")
+    if r.rc != 0:
+        return "fail", "could not send the made-up Codex", r, f"ssh cat > {folder}/bin/codex"
+    cmd = (f"mkdir -p {folder}/codex-resources ~/.local/bin && echo made up > {folder}/codex-resources/README && "
+           f"ln -sfn {folder}/bin/codex ~/.local/bin/codex && ~/.local/bin/codex --version")
+    r = run.sh(cmd, step.timeout)
+    return ("pass" if r.rc == 0 else "fail"), r.out.strip()[-60:], r, cmd
+
+
+def step_codex(run, step):
+    """The two sign-ins of a person who uses Codex alone: their own, then
+    ea-bot's, which the Codex step makes."""
+    return _simple(lambda run: f"{ENV} && codex login --device-auth </dev/null && "
+                               "bash deploy/enable-codex.sh </dev/null")(run, step)
+
+
+def step_codex_alone(run, step):
+    cmd = (f"{ENV} && python3 preprocessor/model_routing.py set-up --json && "
+           "python3 preprocessor/model_routing.py show | grep 'Hosted model' && "
+           f"for p in ~/.local/bin/claude {run.family['bot_home']}/.local/bin/claude; do "
+           "sudo -n test -e \"$p\" && echo \"found: $p\"; done; true")
+    r = run.sh(cmd, step.timeout)
+    found = [ln[len("found: "):] for ln in r.out.splitlines() if ln.startswith("found: ")]
+    if found:
+        return "fail", "a Claude was installed: " + ", ".join(found), r, cmd
+    up = re.search(r"\[[^\]]*\]", r.out)
+    hosted = re.search(r"Hosted model:\W*\w+", r.out)
+    good = r.rc == 0 and up is not None and up[0] == '["codex"]' and hosted is not None and hosted[0].endswith(" Codex")
+    return ("pass" if good else "fail"), f"set up: {up[0] if up else '?'}; {hosted[0] if hosted else 'no model'}", r, cmd
+
+
 def step_install(run, step):
+    if _codex_alone(run):
+        res, note, r, cmd = _simple(lambda run: (
+            f"cd ~/{CHECKOUT} && ./install.sh --no-launch </dev/null && "
+            'echo "recorded: $(cat ~/.local/share/ea-system/models)"'))(run, step)
+        if res == "pass" and "recorded: codex\n" not in r.out + "\n":
+            return "fail", "install.sh did not take Codex, the only one here, as the answer", r, cmd
+        return res, note + "; it found Codex and asked nothing", r, cmd
     res, note, r, cmd = _simple(lambda run: f"cd ~/{CHECKOUT} && ./install.sh --no-launch </dev/null")(run, step)
     if res == "pass":
         note += "; setup itself starts with `claude \"/setup\"`, which needs a Claude sign-in"
@@ -747,8 +832,9 @@ def step_setup_questions(run, step):
 
 def _doctor(expect: str):
     def fn(run: Run, step: Step):
+        misses = expect.replace(CLAUDE_MISS, "") if _codex_alone(run) else expect
         cmd = (f"{ENV} && python3 scripts/ea-doctor.py --profile {run.opts.mode} "
-               f"--expect-missing {shlex.quote(expect)}")
+               f"--expect-missing {shlex.quote(misses)}")
         r = run.sh(cmd, step.timeout)
         fails = re.findall(r"\[ FAIL \] ([^(\n]+?)\s{2}", r.out)
         summary = re.findall(r"(\d+ ok, \d+ warn, \d+ FAIL)", r.out)
@@ -826,14 +912,14 @@ def _root(again: bool):
                 changed = [ln for ln in after.splitlines() if ln not in before.splitlines()]
                 return ("fail", "the second run changed: " + "; ".join(changed[:4])
                         + "; it ran: " + (", ".join(sorted(todo)) or "nothing"), r, cmd)
-            extra = todo - set(PERSON_UNITS)
+            extra = todo - set(_person_units(run))
             if extra:
                 return "fail", "the second run ran again: " + ", ".join(sorted(extra)), r, cmd
         ran = _root_ran(r.out)
         ran_note = "; ran for real: " + (", ".join(ran) or "nothing") + _tool_python(r.out)
         if r.rc == 0 and not failed:
             return "pass", "every root step done" + ("; nothing changed" if again else ran_note), r, cmd
-        if failed and failed <= set(PERSON_UNITS):
+        if failed and failed <= set(_person_units(run)):
             return "person", (f"stops only at {', '.join(sorted(failed))}"
                               + ("; nothing else ran or changed" if again else ran_note)), r, cmd
         run.data["root_tail"] = failed_sections(r.out)
@@ -872,7 +958,7 @@ def step_briefing(run, step):
     if r.rc == 0 and not r.timed_out:
         return "pass", "the briefing completed", r, cmd
     for pat, who in BRIEFING_STOPS:
-        if pat.search(r.out):
+        if pat.search(r.out) and not (_codex_alone(run) and who == PERSON_UNITS["bot-login"]):
             return "person", "stops at " + who.split(":")[0], r, cmd
     return "fail", f"exit {r.rc}: stopped before any account was needed", r, cmd
 
@@ -911,6 +997,7 @@ def step_wall(run, step):
 
 RUNNERS = {
     "facts": step_facts, "safety": step_safety, "prereqs": step_prereqs, "fetch": step_fetch,
+    "codex-program": step_codex_program, "codex": step_codex, "codex-alone": step_codex_alone,
     "install-check": step_install_check, "install": step_install, "setup-mode": step_setup_mode,
     "setup-questions": step_setup_questions, "doctor-setup": _doctor(EXPECTED_MISSING_BEFORE_ROOT),
     "root-plan": step_root_plan, "root": _root(False), "root-again": _root(True),
@@ -929,6 +1016,8 @@ def run_steps(runner, opts) -> Run:
             why_skip = f"not asked (--{step.id})"
         elif step.chat_only and not _has_chat(opts.mode):
             why_skip = f"the {opts.mode} mode has no chat"
+        elif step.codex_only and not _codex_alone(run):
+            why_skip = "only with --models codex"
         elif opts.only and step.id not in opts.only and step.id not in ("facts", "safety"):
             why_skip = "not in --only"
         else:
@@ -950,6 +1039,11 @@ def run_steps(runner, opts) -> Run:
             row.result, row.note = "fail", note + " (a stop this step does not declare)"
         if r is not None and r.timed_out:
             row.result, row.note = "fail", f"timed out after {step.timeout} s"
+        # The wall's own output names what its tests are about.
+        asked = _codex_alone(run) and step.id != "wall" and r is not None and ASKS_FOR_CLAUDE.search(_clean(r.out))
+        if asked:
+            said = next(ln for ln in _clean(r.out).splitlines() if asked[0] in ln).strip()
+            row.result, row.note = "fail", f"with Codex alone, it asks for Claude: {said[:160]}"
         if row.result in ("fail", "person"):
             row.tail = _tail(r.out if r is not None else "")
             early = _head(run.data.pop("root_tail", "")) if row.id in ("root", "root-again") else ""
@@ -1002,7 +1096,7 @@ def report_json(run: Run, started: str) -> dict:
     code, line = verdict(run)
     return {
         "tool": "vm_install_check", "version": 1, "started": started,
-        "target": run.target, "mode": run.opts.mode, "ref": run.opts.ref if not run.opts.local else "local",
+        "target": run.target, "mode": run.opts.mode, "models": run.opts.models, "ref": run.opts.ref if not run.opts.local else "local",
         "commit": run.data.get("commit", ""),
         "facts": {k: v for k, v in run.facts.items() if k not in ("machine_id", "hostname")},
         "steps": [vars(r) for r in run.rows], "verdict": line, "exit": code,
@@ -1013,7 +1107,8 @@ def report_markdown(rep: dict) -> str:
     f = rep["facts"]
     mem = int(f.get("memory_bytes") or 0) / 2 ** 30
     free = int(f.get("free_kb") or 0) / 2 ** 20
-    out = [f"# Install check: {rep['target'] or 'unknown target'}, {rep['mode']} mode", "",
+    alone = ", Codex alone" if rep["models"] == "codex" else ""
+    out = [f"# Install check: {rep['target'] or 'unknown target'}, {rep['mode']} mode{alone}", "",
            f"- Machine: {f.get('name', '?')} {f.get('version', '')} {f.get('build', '')}, {f.get('arch', '')}, "
            f"{f.get('cpu', '')}".rstrip(", "),
            f"- Memory {mem:.0f} GB, free disk at the start {free:.1f} GB",
@@ -1037,8 +1132,9 @@ def report_markdown(rep: dict) -> str:
 def write_reports(rep: dict, out_dir: Path) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = rep["started"].replace(":", "").replace("-", "")[:15]
-    base = out_dir / f"{stamp}-{rep['target'] or 'unknown'}-{rep['mode']}"
-    jp, mp = base.with_suffix(".json"), base.with_suffix(".md")
+    alone = "-codex" if rep["models"] == "codex" else ""
+    base = out_dir / f"{stamp}-{rep['target'] or 'unknown'}-{rep['mode']}{alone}"
+    jp, mp = Path(f"{base}.json"), Path(f"{base}.md")  # a version has a dot, so no with_suffix
     jp.write_text(json.dumps(rep, indent=1) + "\n")
     mp.write_text(report_markdown(rep))
     return jp, mp
@@ -1055,6 +1151,8 @@ def list_steps(target: str) -> str:
             flags.append(f"only with --{s.id}")
         if s.chat_only:
             flags.append("chat modes only")
+        if s.codex_only:
+            flags.append("only with --models codex")
         lines.append(f"  {s.id:20} {s.timeout:5} s  {s.title}" + (f"  [{'; '.join(flags)}]" if flags else ""))
     if target:
         lines.append("Prerequisites:")
@@ -1070,6 +1168,8 @@ def main(argv=None, runner_factory=SshRunner) -> int:
     ap.add_argument("--local", help="a worktree whose committed work is sent as a git bundle in place of --ref")
     ap.add_argument("--repo-url", default=DEFAULT_REPO_URL)
     ap.add_argument("--mode", default="assistant", choices=["reviewer", "assistant", "collaborator"])
+    ap.add_argument("--models", default="claude", choices=["claude", "codex"],
+                    help="the AI the person has: claude (default), or codex alone, with a made-up Codex")
     ap.add_argument("--answers", default=str(DEFAULT_ANSWERS), help="made-up answers (example domains only)")
     ap.add_argument("--target", default="", help=f"one of {', '.join(TARGETS)}; default: from the facts")
     ap.add_argument("--wall", action="store_true", help="also run the test wall on the target")
