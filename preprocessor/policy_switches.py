@@ -30,7 +30,11 @@ that may write the file, so an install gets its copy, and a switch a newer
 release adds, with no step of the owner's. From then on an edit of the
 resident's copy can only turn a switch off. The run adopts before it
 looks at either pause or a lane's hour gate, so nothing the resident
-writes keeps a run from adopting.
+writes keeps a run from adopting a file that can be read. While
+ea-config.json cannot be used, no write of policy.json copies a switch
+from it: the default of a switch is not what the file says. The first
+write that can read the file copies them. A file that is not there gives
+the defaults.
 
 A read never writes. policy.json is read-only to the mail mediator and to
 the tools it runs (deploy/mediator-sandbox.sh), which are owner processes
@@ -163,6 +167,18 @@ def resident_values() -> dict[str, bool]:
     }
 
 
+def _resident_unusable() -> str:
+    """Why ea-config.json cannot be used, or "" when it can be and when it
+    is not there. ea_config.load gives the defaults for both, and a copy of
+    those would stand after the file is repaired."""
+    ec = _ea_config()
+    try:
+        ec._file_paused(Path(ec.CONFIG_FILE))
+    except ec.PauseUnreadable as e:
+        return str(e)
+    return ""
+
+
 def _parse(text: str) -> dict:
     """policy.json's text as {"version", "switches", "adopted"}; raises
     Refused when it is not a JSON object with a switches object."""
@@ -181,11 +197,14 @@ def _render(doc: dict) -> str:
 
 def _filled(old: str, extra: dict[str, bool] | None = None) -> str | None:
     """The new text of policy.json: every switch it does not name copied
-    from the resident's copy, then `extra` laid over it. None when nothing
+    from the resident's copy, then `extra` laid over it. While the
+    resident's copy cannot be used, `extra` alone. None when nothing
     changes."""
     doc = _parse(old) if old.strip() else {"version": VERSION, "switches": {}}
     sw = doc["switches"]
     missing = [s for s in SWITCHES if s not in sw]
+    if missing and _resident_unusable():
+        missing = []
     if missing:
         res = resident_values()
         adopted = doc.get("adopted") if isinstance(doc.get("adopted"), dict) else {}
@@ -244,7 +263,8 @@ def adopt() -> dict:
     resident's copy and write policy.json (once for each switch): every
     scheduled run does this as it starts (run-agent.sh), in an owner
     process outside the mail mediator's sandbox, where the file can be
-    written. Owner processes only. Returns {"written": bool, "why": str};
+    written. While ea-config.json cannot be used it writes nothing and says
+    why. Owner processes only. Returns {"written": bool, "why": str};
     never raises."""
     if not _owner():
         return {"written": False, "why": "not the owner's process"}
@@ -255,7 +275,11 @@ def adopt() -> dict:
         wrote = bool(_owner_trust.update_owner_file(path(), _filled))
     except (Refused, _owner_trust.OwnerTrustError, OSError) as e:
         return {"written": False, "why": str(e)[:200]}
-    return {"written": wrote, "why": f"copied from the assistant's copy: {', '.join(missing)}"}
+    if not wrote:
+        why = _resident_unusable()
+        return {"written": False, "why": f"no switch is copied while {why}" if why
+                else "the copy names every switch"}
+    return {"written": True, "why": f"copied from the assistant's copy: {', '.join(missing)}"}
 
 
 def allows(name: str) -> bool:
@@ -399,7 +423,7 @@ def _with_pause(old: str, on: bool) -> str | None:
     """policy.json's new text with the pause set or lifted (its switches
     filled first, as any write does). None when nothing changes."""
     text = _filled(old) or old
-    doc = _parse(text)
+    doc = _parse(text) if text.strip() else {"version": VERSION, "switches": {}}
     if text == old and (doc.get(PAUSE_KEY) is True if on else PAUSE_KEY not in doc):
         return None
     if on:
@@ -479,9 +503,10 @@ def report() -> dict:
     process or the copy cannot be used), the resident's copy and what an
     owner process applies."""
     res = resident_values()
-    owner, why, waiting = None, "", []
+    owner, why, waiting, held = None, "", [], False
     if _owner():
         try:
+            held = bool(_read())
             owner = owner_copy()
             waiting = unadopted()
         except Refused as e:
@@ -496,6 +521,7 @@ def report() -> dict:
     except Exception:
         resident_on = True
     return {"owner_process": _owner(), "refused": why, "switches": rows, "unadopted": waiting,
+            "has_copy": held,
             "file": str(path()) if _owner() else "",
             "paused": {"owner": owner_paused() if _owner() else None,
                        "resident": not resident_on}}
@@ -515,7 +541,7 @@ def render(rep: dict) -> str:
                      f"({mine}assistant's {on(r['resident'])} in {WHERE[s]}). "
                      f"On means {SAYS[s]}.")
     if rep.get("unadopted"):
-        if len(rep["unadopted"]) == len(SWITCHES):
+        if not rep["has_copy"]:
             lines.append("You have no copy yet. Until the next scheduled run makes it (or "
                          "`policy_switches.py adopt`, run as yourself), the assistant's copy decides.")
         else:
@@ -571,7 +597,9 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(out, sort_keys=True))
         if out.get("set_aside"):
             print(f"ea-config.json could not be used. It is kept as {out['set_aside']}. The settings in it "
-                  f"read as the defaults until you copy them into a new ea-config.json.", file=sys.stderr)
+                  f"read as the defaults until you copy them into a new ea-config.json. After that, "
+                  f"`policy_switches.py show` lists what applies, and `set <switch> on` turns on a switch "
+                  f"that is off in your own copy.", file=sys.stderr)
         if out.get("blocked"):
             print(f"Your pause is lifted, but the chat still answers nothing and no scheduled run "
                   f"starts: {out['blocked']}.",
