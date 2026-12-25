@@ -54,11 +54,13 @@ try:
     import card_text as _ct
     import owner_trust as _owner_trust
     import plugin_cards as _pcards
+    import resident_python as _rpy
 except ModuleNotFoundError:  # imported as preprocessor.publish_gate
     from preprocessor import brand as _brand
     from preprocessor import card_text as _ct
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import plugin_cards as _pcards
+    from preprocessor import resident_python as _rpy
 
 STAGE_FILE = "pending-publish.json"
 TOKEN_NAMESPACE = "core"
@@ -246,10 +248,14 @@ def _resident_home() -> Path:
 def resident_argv(target: str, args: list[str], *, tree: Path, home: Path, ea_dir: str,
                   token: str = "") -> list[str]:
     """The command line that runs a tool verb as the resident: the code of
-    `tree` (the bot's own, deployed tree), the system interpreter with the
+    `tree` (the bot's own, deployed tree), the system interpreter (on a Mac
+    the one setup filled, when the service file names it) with the
     environment's Python variables ignored, and a clean environment."""
-    python = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else "python3"
-    env = [f"HOME={home}", f"EA_DIR={ea_dir}", "PATH=/usr/local/bin:/usr/bin:/bin",
+    filled = _rpy.installed_dir()
+    python = (f"{filled}/python3" if filled
+              else "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else "python3")
+    env = [f"HOME={home}", f"EA_DIR={ea_dir}",
+           "PATH=" + _rpy.with_installed("/usr/local/bin:/usr/bin:/bin"),
            "GIT_TERMINAL_PROMPT=0"]
     if token:
         env.append(f"{TOKEN_ENV}={token}")

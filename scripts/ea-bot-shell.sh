@@ -139,11 +139,18 @@ if [[ -z "$PROMPT_ARG" ]]; then
     echo "  as its own room:          open a channel for session $SESSION_ID   (#tmp-${SESSION_ID:0:8})"
     echo "  back here later:          bash scripts/ea-bot-shell.sh --resume $SESSION_ID"
 fi
+# On a Mac the system python3 is Apple's 3.9, which runs none of the tools:
+# the folder of the Python setup filled comes before the system ones. It is
+# read from the service file, which only root writes.
+PY_DIR=""
+if [[ "$(uname -s)" == Darwin ]]; then
+    PY_DIR=$(python3 -I "$CODE_DIR/preprocessor/resident_python.py" --installed 2>/dev/null || true)
+fi
 cd /
 exec sudo -u ea-bot env \
     HOME="$EA_BOT_HOME" \
     EA_DIR="$EA_BOT_HOME/.ea" \
-    PATH="$EA_BOT_HOME/ea-system/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/bin:$EA_BOT_HOME/.local/bin" \
+    PATH="$EA_BOT_HOME/ea-system/.venv/bin:${PY_DIR:+$PY_DIR:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/bin:$EA_BOT_HOME/.local/bin" \
     EA_BOT_CLAUDE="$EA_BOT_CLAUDE" \
     bash -c '
         cd "$HOME/ea-system" || exit 1

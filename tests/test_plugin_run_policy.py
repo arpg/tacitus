@@ -41,6 +41,46 @@ def _code() -> str:
     return "\n".join(ln for ln in _src().splitlines() if not ln.lstrip().startswith("#"))
 
 
+# ── the assistant's Python ─────────────────────────────────────────────
+
+def _python_and_paths(tmp_path, system: str, venv: str = "") -> list[str]:
+    """[the collector's python3, its PATH, the model's PATH] as the script's
+    own lines make them, with a helper that names a folder."""
+    base = tmp_path / f"{system}{len(venv)}"
+    home, tree, fake = base / "home", base / "tree", base / "bin"
+    for d in (home, tree / "preprocessor", fake):
+        d.mkdir(parents=True)
+    (tree / "preprocessor" / "resident_python.py").write_text(
+        "import sys\nassert sys.argv[1:] == ['--installed'] and sys.flags.isolated\nprint('/made/up/bin')\n")
+    (fake / "uname").write_text(f"#!/bin/sh\necho {system}\n")
+    (fake / "uname").chmod(0o755)
+    if venv:
+        (home / venv).parent.mkdir(parents=True)
+        (home / venv).symlink_to(sys.executable)
+    src = _src()
+    start = src.index('EA_BOT_PY_DIR=""\n')
+    choose = src[start:src.index("\nfi\n", src.index('EA_BOT_PYTHON3="/usr/bin/python3"')) + 4]
+    paths = re.findall(r'^    PATH=(".*") \\$', src, re.M)
+    assert len(paths) == 2
+    script = "set -euo pipefail\n" + choose + 'echo "$EA_BOT_PYTHON3"\n' + "".join(f"echo {p}\n" for p in paths)
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
+                       env={"PATH": host_tools.stub_path(fake, base="/usr/bin:/bin"), "PYTHON3": sys.executable,
+                            "SCRIPT_DIR": str(tree), "EA_BOT_HOME": str(home), "EA_BOT_SCRIPT_DIR": str(tree)})
+    assert r.returncode == 0, r.stderr
+    return r.stdout.replace(str(home), "~").splitlines()
+
+
+def test_on_a_mac_a_plugin_runs_on_the_python_setup_filled(tmp_path):
+    """Apple's /usr/bin/python3 is 3.9, which runs none of the tools."""
+    system = "/usr/local/bin:/usr/bin:/bin"
+    paths = [f"/made/up/bin:{system}", f"~/.local/bin:/made/up/bin:{system}"]
+    assert _python_and_paths(tmp_path, "Darwin") == ["/made/up/bin/python3", *paths]
+    # an environment of the assistant's own still comes first
+    own = ".local/venv/bin/python3"
+    assert _python_and_paths(tmp_path, "Darwin", own) == [f"~/{own}", *paths]
+    assert _python_and_paths(tmp_path, "Linux") == ["/usr/bin/python3", system, f"~/.local/bin:{system}"]
+
+
 # ── a timed-out run ───────────────────────────────────────────────────
 
 def _model_run_block() -> str:
