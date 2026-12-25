@@ -332,7 +332,8 @@ on: it makes a pasted sign-in address the routine way back in.
 row names a scheduled plugin whose runs on an older release put its
 secret values on the `sudo` command line. sudo writes its command lines
 to the system's log (the auth log or the journal), which members of an
-administrator group can read, so those values may still be there.
+administrator group can read, so those values may still be there. The
+row does not show where nobody but you can sign in and read that log.
 
 **The step.** At each service the plugin signs in to, make new values
 and revoke the old ones. Save the new values in the plugin's
