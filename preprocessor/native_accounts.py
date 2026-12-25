@@ -215,9 +215,11 @@ _LIMIT: ContextVar[tuple[float, float] | None] = ContextVar("native_time_limit",
 def time_limit(seconds: float = MAIL_TIMEOUT_S):
     """One command's time for all its requests to the helper, of any kind:
     each waits for what is left, never for more. A limit inside another is
-    part of the outer one. A client method that asks Mail more than once
+    part of the outer one. A client method that asks more than once
     opens one, so a process that runs on has the whole time for each read; a
-    command that calls several methods opens one around them."""
+    command that calls several methods opens one around them. It holds for the
+    thread that opened it: work given to another thread needs a
+    contextvars.copy_context()."""
     if _LIMIT.get() is not None:
         yield
         return
@@ -368,17 +370,18 @@ class NativeHelper:
                 raise NativeError("permission-denied",
                                   f"{verb} is gated: it runs only after the owner's approval")
             approval.used = True
+        account = req["args"].get("account")
+        if _LIMIT.get() is not None:
+            ends, seconds = _LIMIT.get()
+            left = ends - time.monotonic()
+            if left < LEAST_WAIT_S:
+                whom = f"the Mail account {account!r}" if account else "for more"
+                raise NativeError("timeout", f"no time was left to ask {whom}: the requests before "
+                                  f"it took {seconds - left:.0f} of the {seconds:.0f} s for one command")
+            req["wait"] = left
         try:
-            if _LIMIT.get() is not None:
-                ends, seconds = _LIMIT.get()
-                left = ends - time.monotonic()
-                if left < LEAST_WAIT_S:
-                    raise NativeError("timeout", f"the request was not made: {max(0.0, left):.0f} of "
-                                      f"the {seconds:.0f} s for one command were left")
-                req["wait"] = left
             return parse_response(req, self._transport(req))
         except NativeError as e:
-            account = req["args"].get("account")
             if e.code != "timeout" or not account:
                 raise
             reason = str(e).split(": ", 1)[-1]
@@ -972,6 +975,16 @@ class NativeMailClient:
                 "account": acct.name, "drafts_mailbox": acct.mailboxes["drafts"],
                 "message_id": entry["mail_message_id"]})
 
+    def _clean_up_in_mail(self, entry: dict) -> list[str]:
+        """Remove the Mail draft that an edit or a send, already done, leaves
+        behind. A failure does not undo that; it is a warning."""
+        try:
+            self._remove_from_mail(entry)
+        except NativeError as e:
+            return [f"The old copy may still be in the Drafts of the Mail account "
+                    f"{entry['account']!r}; delete it there ({e})."]
+        return []
+
     def _draft_message(self, handle: str) -> dict:
         entry = self.drafts.get(handle)
         if entry is None:
@@ -1053,10 +1066,9 @@ class NativeMailClient:
         old = dict(entry)
         entry.update(changes)
         entry["mail_message_id"] = self._save_to_mail(entry)
-        self._remove_from_mail(old)
         entry["updated"] = _iso_utc(self._now())
         self.drafts.put(handle, entry)
-        return self._draft_message(handle)
+        return {**self._draft_message(handle), "warnings": self._clean_up_in_mail(old)}
 
     def update_draft(self, message_id: str, body: str, content_type: str = "Text") -> dict:
         """The draft's body replaced. Mail keeps no editable draft, so this
@@ -1161,12 +1173,8 @@ class NativeMailClient:
                 mail_snapshot.sent_quietly()
             except Exception:
                 pass
-            try:
-                self._remove_from_mail(entry)
-            except NativeError:
-                pass
             self.drafts.delete(message_id)
-            return {"status": "sent", "warnings": []}
+            return {"status": "sent", "warnings": self._clean_up_in_mail(entry)}
 
     # inbox state
 
@@ -1344,6 +1352,7 @@ class NativeCalendarClient:
                     view[i] = ch
         return "".join(view)
 
+    @time_limit()
     def get_schedule_detail(self, emails: list[str], start: datetime, end: datetime,
                             interval_minutes: int = 15) -> dict:
         """getSchedule's answer, {email: {"view", "error"}}. The owner's own
@@ -1422,6 +1431,7 @@ class NativeCalendarClient:
             approval=_Approval("create-event")).get("event") or {}
         return graph_event(ev, self.scope)
 
+    @time_limit()
     def clear_hold(self, event_id: str) -> dict:
         """Delete one EA hold: tagged, shown as tentative, no attendees, the
         owner's own. Anything else is refused, as graph_client.clear_hold

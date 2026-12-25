@@ -547,7 +547,8 @@ def test_no_request_starts_that_cannot_end_in_time(slow, read):
     with pytest.raises(na.NativeError) as e:
         read(mail)
     assert e.value.code == "timeout" and helper.accounts() == ["Work"]
-    assert "'Home'" in str(e.value) and "was not made: 4 of the 110 s" in str(e.value)
+    assert "no time was left to ask the Mail account 'Home': the requests before it took 106 of the 110 s" \
+        in str(e.value)
 
     mail, helper = slow(na.MAIL_TIMEOUT_S - na.LEAST_WAIT_S, 1)
     assert len(read(mail)) == 4 and helper.asked[1][1] == na.LEAST_WAIT_S
@@ -601,8 +602,45 @@ def test_a_send_with_no_time_left_does_not_go_out(slow, fake, tokens):
     helper.takes = [108]
     with pytest.raises(na.NativeError) as e:
         mail.send_draft(d["id"], "t", fp)
-    assert e.value.code == "timeout" and "was not made" in str(e.value)
+    assert e.value.code == "timeout" and "no time was left to ask" in str(e.value)
     assert fake.sent == [] and mail.get_message_full(d["id"])["subject"] == "Agenda"
+
+
+def test_an_edit_or_a_send_with_no_time_to_clean_up_stands_and_says_so(slow, fake, tokens):
+    mail, helper = slow(1)
+    d = mail.create_draft(["alex@example.org"], "Agenda", "Here.")
+    old = d["internetMessageId"]
+    helper.takes = [106, 1]
+    out = mail.update_draft(d["id"], "New.")
+    assert out["id"] == d["id"] and out["body"]["content"] == "New." and out["internetMessageId"] != old
+    assert "may still be in the Drafts of the Mail account 'Work'" in out["warnings"][0]
+    assert mail.get_message_full(d["id"])["internetMessageId"] == out["internetMessageId"]
+    assert [m["content"] for m in _drafts(fake)] == ["Here.", "New."]
+    helper.takes = [1]          # the next edit starts from the new copy
+    assert mail.update_draft(d["id"], "Newer.")["warnings"] == []
+    assert [m["content"] for m in _drafts(fake)] == ["Here.", "Newer."]
+
+    fp = mail.draft_fingerprint(d["id"])
+    tokens.grant("t", "send", d["id"], fp)
+    helper.takes = [60, 48, 1]
+    out = mail.send_draft(d["id"], "t", fp)
+    assert out["status"] == "sent" and "may still be in the Drafts" in out["warnings"][0]
+    assert len(fake.sent) == 1 and mail.drafts.get(d["id"]) is None
+
+
+def test_the_calendar_commands_that_ask_twice_share_one_time_limit(slow, fake):
+    mail, helper = slow(1)
+    cal = na.NativeCalendarClient(mail.helper, mail.scope, now=lambda: NOW)
+    hold = cal.create_event("Hold", NOW, NOW + timedelta(hours=1), hold=True, calendar_id="CAL-EA")
+    helper.asked, helper.takes = [], [55]
+    assert cal.clear_hold(hold["id"])["status"] == "deleted"
+    assert [wait for _, wait, _ in helper.asked] == [60, 55]
+    helper.asked = []
+    start = helper.now
+    with pytest.raises(na.NativeError) as e:
+        cal.get_schedule_detail([ME, "me@example.org", "pat@example.edu"], NOW, NOW + timedelta(hours=1))
+    assert e.value.code == "timeout" and "no time was left to ask for more" in str(e.value)
+    assert [wait for _, wait, _ in helper.asked] == [60, 55] and helper.now - start == 110
 
 
 def test_a_command_with_other_requests_puts_one_time_limit_around_all(slow, fake):

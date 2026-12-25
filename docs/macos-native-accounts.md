@@ -902,8 +902,10 @@ both sides together.
 reply looks for its message and then saves the draft. All the requests of one
 client method share 110 seconds, so the command ends with a reason before the
 mediator ends it. When the time runs out, the error is `timeout`; a request
-for one account names it. The messages already read from the other accounts are
-not returned, since they would look like all the mail. Each method starts with
+for one account names it, and says so when Mail was not asked. The messages already read from the other accounts are
+not returned, since they would look like all the mail. An edit or a send that
+is done stands when no time is left to delete the old draft: the answer
+carries a warning that a copy may still be in Drafts. Each method starts with
 the whole time, so a scheduled job that runs on has it for each read. A command
 that calls more than one method, also of the calendar, opens
 `native_accounts.time_limit()` around them.
