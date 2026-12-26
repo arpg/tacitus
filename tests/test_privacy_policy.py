@@ -544,14 +544,14 @@ def test_the_engaged_store_reads_a_year_of_sent_mail_once(env):
     class G:
         def graph_get_all(self, path, params):
             seen.append(params["$filter"])
-            return [{"sentDateTime": "2026-02-01T10:00:00Z", "toRecipients": [
+            return [{"id": "s1", "conversationId": "c-old", "from": {"emailAddress": {"address": ME}},
+                     "sentDateTime": "2026-02-01T10:00:00Z", "toRecipients": [
                 {"emailAddress": {"address": APPLICANT}}], "ccRecipients": []}]
-    st = {"engaged_seeded": "2026-10-01T00:00:00Z"}            # a store started from a month's read
-    assert mp._note_engaged(st, [], {ME}, graph=G(), now=NOW) == 1
-    assert seen == ["sentDateTime ge 2025-11-03T18:00:00Z"] and st["engaged_days"] == 365
-    assert st["engaged_seeded"] == "2026-10-01T00:00:00Z"
+    st = {}
+    assert mp._note_sends(st, [], {ME}, graph=G(), now=NOW) == 1
+    assert seen == ["sentDateTime ge 2025-11-03T18:00:00Z"] and st["sent_rule"] == pr.SENT_RULE
     assert APPLICANT in pr.load_engaged()
-    assert mp._note_engaged(st, [], {ME}, graph=G(), now=NOW) == 0 and len(seen) == 1, "once"
+    assert mp._note_sends(st, [], {ME}, graph=G(), now=NOW) == 0 and len(seen) == 1, "once"
 
 
 # ── the bot's wiring ──────────────────────────────────────────────────

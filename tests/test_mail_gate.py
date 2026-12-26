@@ -64,7 +64,15 @@ def _rec(mid, conv, state="fyi", needs=False, kept="", status="ok", frm="alice@e
 def _msg(mid, conv, frm="alice@example.edu", received=NOW - timedelta(hours=1)):
     return {"id": mid, "conversationId": conv, "receivedDateTime": _iso(received),
             "from": {"emailAddress": {"address": frm}}, "subject": f"subject {mid}",
+            "parentFolderId": "f-sent" if frm == ME else "f-inbox",
             "bodyPreview": f"RAW TEXT of {mid}"}
+
+
+class FakeGraph:
+    def get_folder(self, name):
+        assert name == "sentitems"
+        return {"id": "f-sent"}
+
 
 def _unified_outlook(verb, m):
     """What mail_actions prints for an Outlook read of Graph message `m`:
@@ -90,7 +98,7 @@ def _item(mid, conv):
 
 def _gate(msgs, **kw):
     kw.setdefault("now", NOW)
-    kw.setdefault("graph", object())
+    kw.setdefault("graph", FakeGraph())
     return mg.Gate(msgs, label="test", **kw)
 
 
@@ -136,7 +144,7 @@ def test_unread_mail_is_read_inline(store, monkeypatch):
                 "result": {"state": "todo", "needs_reply": False, "summary": "fill the form"}}
     monkeypatch.setattr(mp, "process", fake_process)
     g = _gate([_msg("n1", "c1"), _msg("mine", "c2", frm=ME)])
-    assert calls == ["n1"]                                        # the user's own mail is not read
+    assert calls == ["n1"]                                        # mail the user sent is not read
     out = g.items([_item("n1", "c1")])
     assert out[0]["body_preview"] == "summary of n1" or out[0]["body_preview"].startswith("fill the form")
 

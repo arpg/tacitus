@@ -120,7 +120,7 @@ def world(tmp_path, monkeypatch):
     store = priv / remote_llm.STORE_DIRNAME
     store.mkdir(parents=True, mode=0o700)
     priv.chmod(0o700)
-    (store / "engaged.json").write_text(json.dumps({"version": 1, "people": {
+    (store / "engaged.json").write_text(json.dumps({"version": 2, "people": {
         "rvale@mail.example.net": "2026-02-20T10:00:00Z"}}))
     recs = [{"key": "k1", "from": "lee@example.edu", "received": "2026-03-03T09:00:00Z", "subject": "x",
              "keep_facts": {"name": "", "participants": ["lee@example.edu", "frontdesk@example.edu",

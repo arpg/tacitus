@@ -103,7 +103,7 @@ def world(tmp_path, monkeypatch):
     store = priv / remote_llm.STORE_DIRNAME
     store.mkdir(parents=True, mode=0o700)
     priv.chmod(0o700)
-    (store / "engaged.json").write_text(json.dumps({"version": 1, "people": {
+    (store / "engaged.json").write_text(json.dumps({"version": 2, "people": {
         "ana.lima@example.edu": "2026-02-20T10:00:00Z"}}))
     (store / "engaged.json").chmod(0o600)
     ea = tmp_path / "ea"

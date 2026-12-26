@@ -282,7 +282,7 @@ class Gate:
 
     def record_fields(self, item: dict) -> dict | None:
         """The remote record's fields (state, scheduling, offered_times, ask,
-        ...) for one message, or None when the gate is off, the message is
+        ...) for one message, or None when the gate is off, the message
         names the user as its sender, or no good record exists yet."""
         if not self.on:
             return None
