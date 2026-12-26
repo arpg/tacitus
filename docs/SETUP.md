@@ -1202,6 +1202,30 @@ computer can change your Codex program, or when Codex keeps its login in a keyri
 Mac the card works after `deploy/enable-codex.sh` has checked your Codex program. The
 Docker install has no Codex, so it has no such card ([docker.md](docker.md)).
 
+### When the Claude sign-in ends
+
+You can sign in to Claude Code again from your phone, in the web chat. The card comes from
+the same places as Codex's, and from the words `connect Claude`. Settings, Models warns from seven
+days before a sign-in ends.
+
+1. Tap **Sign in** on the card, then **Open Anthropic**. Anthropic's own page opens in a new
+   tab. Sign in with the account that has your Claude plan.
+2. The page gives you a code. Copy all of it, with the `#` in the middle.
+3. Go back to the chat, paste the code on the card and tap **Send**. You can take 15 minutes,
+   and the card still works when your phone loaded the app again.
+4. The card says that Claude is signed in. Tap **Try again** under the message that got no
+   answer, or send it once more.
+
+Never paste a code that someone sent you, and never send the code as a message. Claude Code
+on the computer makes the sign-in and keeps it; Tacitus does not keep the code. A sign-in that
+you cancel changes nothing. When an old token from `scripts/install/ea-bot-token.sh` is there and
+Anthropic refuses it, it goes after the new sign-in has worked once.
+
+At the computer you can also sign in another way, for example with a Console account or your
+organization's sign-on: the card shows the command. On a Mac, and where you talk to the assistant
+on Slack alone, you sign in at the computer
+([Troubleshooting](#troubleshooting-and-the-doctors-checks)).
+
 ### Add the other one later
 
 One command adds the second AI. Then the choice between the two appears in Settings,
@@ -2101,7 +2125,9 @@ the claude.ai account it is logged in with, and only under a browser
 login (`/login`). A setup-token login
 (`scripts/install/ea-bot-token.sh`, and every macOS install) loads no
 connector at all. Running `claude mcp list` as ea-bot then prints "No
-MCP servers configured". Enable them in claude.ai Settings > Connectors
+MCP servers configured". When a sign-in from the chat replaces a setup token that Anthropic
+refuses, it keeps the connectors off as before: `ENABLE_CLAUDEAI_MCP_SERVERS` is `"false"` in
+the `env` of ea-bot's `~/.claude/settings.json`; take that line out to have them. Enable them in claude.ai Settings > Connectors
 (claude.ai/customize/connectors) for the account ea-bot logs in with.
 The lanes run as ea-bot. Finish each connector's sign-in there. Check as
 ea-bot:
@@ -2433,7 +2459,8 @@ builder) is the normal state of a new install.
   and proves it with one short call; run it again before the year ends
   (`docs/macos-claude-binary.md`). A stored token the server refuses
   reads as logged in to `claude auth status` and fails every turn with a
-  401: the bot's reply and the sentinel name it from the first such turn. Your own Claude Code's
+  401: the bot's reply and the sentinel name it from the first such turn. From the web chat, say
+  `connect Claude` ([When the Claude sign-in ends](#when-the-claude-sign-in-ends)). Your own Claude Code's
   login is separate: `claude`, then `/login`.
 - **The Codex sign-in has ended** (the doctor's `ea-bot: Codex login` or
   `your Codex login`, the sentinel's `ea_bot_codex_login` or

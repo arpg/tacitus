@@ -90,7 +90,7 @@ you), and **a network peer** (a device on your network or tailnet).
 | The network limit ("Threat model") | this computer's services, your local networks, your tailnet and the Tailscale daemon's controls | a hijacked assistant | the internet stays open, so it is no egress control; on a Mac ICMP and multicast pass | `enable-resident-netpolicy.sh --status`; the audit's `tailscaled:` line; the doctor's `network policy` row | the root step, or step 2 |
 | The web chat's sign-in ("Web chat") | the chat, its cards and their buttons | another local account, a network peer, a hijacked assistant | over loopback TCP the proof is weaker; a browser on the bot's own computer pairs with the token; a device paired through the relay trusts the relay's copy of the app | the doctor's `web chat: Tailscale sign-in` row | the private socket (step 3) |
 | Sign-in addresses left out ("Outlook sign-in from the chat") | the code in a pasted sign-in address | a hijacked assistant | on Slack your message stays as you sent it; only the readers leave the code out | none needed | none |
-| The AI sign-in card ("AI sign-in from the chat") | your Codex account, and the login the assistant works with | a hijacked assistant, another local account | OpenAI's page gives the login to whoever made the code, so a code from anywhere but this card is yours to turn down | `hosted-signin.log` in the owner's logs | none |
+| The AI sign-in card ("AI sign-in from the chat") | your Codex or Claude account, and the login the assistant works with | a hijacked assistant, another local account | OpenAI's page gives the login to whoever made the code, so a code from anywhere but this card is yours to turn down; a changed copy of the assistant's own Claude Code could show a link that asks for more, or keep the login, which the assistant's account holds in any case | `hosted-signin.log` in the owner's logs | none |
 | Owner trust rules | owner processes, from data planted in ea-bot space | a hijacked assistant | content the resident writes still shapes what the EA does and shows, by design | `scripts/boundary_lint.py` in the pre-commit hook and CI; the doctor's `owner trust` rows | none |
 | Plugin secrets and the lock ([plugins.md](plugins.md)) | a plugin's secrets, and what a plugin may do | another local account, a hijacked assistant | an old-style plugin you never adopted is unchecked; a plugin's code runs as the resident with its secrets | `ea-plugin.py verify`; the doctor's plugin rows | rotate or adopt when the doctor says (steps 5 and 6) |
 | Signed updates and pinned packages ([updates.md](updates.md)) | the code and Python packages that run as you | a network peer, a change on GitHub without the signing key | whoever holds the release signing key; system packages are never installed | the doctor's `updates` row; `update.py status` | none, unless updates are off |
@@ -225,7 +225,7 @@ it holds no chat credential (Layer 4).
 | Publish a site, push to Overleaf | button-required | Puts the EA's work in front of the public, partners or co-authors ("Public publishing" under Layer 3) |
 | Generic web form data entry, uploads and submission | button-required | Autosave and upload widgets can disclose data before Submit. `web_browser.py` first stages an exact plan for review; only the owner's click authorizes execution |
 | Sign in to Outlook again from the chat | button-required | A new mail sign-in is the owner's to make. See "Outlook sign-in from the chat" below |
-| Sign in to Codex again from the chat | button-required | The approval hands your Codex account to the program that made the code. See "AI sign-in from the chat" below |
+| Sign in to Codex or Claude again from the chat | button-required | The approval hands your account to the program that made the code or the link. See "AI sign-in from the chat" below |
 
 ### Outlook sign-in from the chat
 
@@ -293,16 +293,18 @@ gate's step all the same.
 
 ### AI sign-in from the chat
 
-`preprocessor/hosted_signin.py` signs in to Codex on the owner side, and
-`preprocessor/chatbot/model_signin.py` draws the card. Codex asks OpenAI
+`preprocessor/hosted_signin.py` signs in to Codex and to Claude on the owner
+side, and `preprocessor/chatbot/model_signin.py` draws the card. Most rules
+hold for both; "Claude Code signs itself in" below has what differs.
+Codex asks OpenAI
 for a link and a code. The owner opens the link on any device, signs in
 and types the code there. OpenAI then gives the login to the program that
 made the code. So the card shows only a link and a code from a program
 that the assistant cannot change.
 
-- **The trigger is a tap.** `connect Codex` (the owner's own message, or a
-  button in Settings or on the status light, which says it) only posts a
-  :lock: card. The bot also posts the card under a reply that failed
+- **The trigger is a tap.** `connect Codex` or `connect Claude` (the
+  owner's own message, or a button in Settings or on the status light,
+  which says it) only posts a :lock: card. The bot also posts the card under a reply that failed
   because the sign-in ended; its own code reads the run's error for that.
   The tap on Sign in has the checks of every card: the owner's id, a
   button and not a reaction or a typed code, and the 48-hour guard. It
@@ -313,7 +315,7 @@ that the assistant cannot change.
   assistant asks for a sign-in or changes the card. The model lanes' deny
   list and the mediator gate name the script, and each step refuses a
   process that is not the owner's.
-- **The program.** It is the owner's own Codex. The assistant's copy in its
+- **The program, for Codex.** It is the owner's own Codex. The assistant's copy in its
   own folder is never the one that shows a code. Every folder on the
   program's path must be closed to other accounts
   (`owner_trust.held_path`). npm installs a launcher that starts the real
@@ -322,12 +324,12 @@ that the assistant cannot change.
   checked. An install with no such program shows no code: the reply names
   the step at the computer. The Docker install works with Claude only
   ([docker.md](docker.md)), so it has no such sign-in.
-- **Its folder.** Each sign-in runs in a new 0700 folder of the owner's
+- **Its folder.** Each Codex sign-in runs in a new 0700 folder of the owner's
   own, with none of the bot's secrets in its environment. `codex login`
   ends the login of the folder it runs in, so the working login is never
   there. The folder goes when the sign-in ends.
-- **The link and the code.** The link must be exactly the provider's one
-  device page, and the code must have its exact form, each alone on its
+- **The link and the code.** For Codex the link must be exactly the one
+  device page of OpenAI, and the code must have its exact form, each alone on its
   line. Another link or another form there ends the sign-in; a link inside
   a sentence is passed over. The program's own output is never shown, kept
   or logged.
@@ -359,9 +361,75 @@ that the assistant cannot change.
   time, the step and whether the account changed. It never holds a code,
   a link, a login or an address.
   A sign-in also writes its time owner-private, and the status light reads
-  it to clear "Codex sign-in needs you" at once.
-- **Claude.** Settings shows Claude's state and the step at the computer.
-  Its sign-in needs a token pasted back, which this card does not take.
+  it to clear "Codex sign-in needs you" or "Claude sign-in needs you" at
+  once.
+
+**Claude Code signs itself in.** For Claude the web app is a window on
+Claude Code's own sign-in, as a terminal is. Tacitus has no sign-in to
+Anthropic of its own: it is no client there, and it asks for, exchanges and
+keeps no login.
+
+- **What runs.** `claude auth login`, unmodified, as the account that needs
+  the login and with that account's own home. The card shows the link that
+  Claude Code printed. The person signs in on Anthropic's own page, which
+  gives a code, and pastes the code on the card. Claude Code exchanges it
+  and writes its login where it always does. No code of Tacitus opens,
+  copies or moves that file.
+- **The way of the code.** From the owner's request to the program's stdin,
+  through the memory of the bot and of its child, and to nothing else. It
+  is on no command line and in no environment, file, log, message, audit
+  row or error text, and it is dropped as soon as it is written. The field
+  in the app has no name and is in no form, it asks the browser to
+  remember nothing, and it is empty before the request leaves. The code
+  is never asked for as a chat message.
+- **Who may give it.** `/api/settings/signin-live` gives the link to, and
+  takes the code from, a request that may press a card's buttons, and from
+  no other. The request names the card and the one question that it
+  answers, so a code for another card, or a second code for one question,
+  is refused. The state is in the bot, so the card still takes the code
+  after the phone loaded the app again. Slack has no such place: the card
+  there sends the person to the web app, and on an install without the web
+  app the reply names the step at the computer.
+- **The program, and what is left.** The owner's sign-in runs the owner's
+  own Claude Code, held to the path rules above. The assistant's sign-in
+  runs the assistant's own copy as the assistant's account, because the
+  login has to be written there by the program that uses it. The assistant
+  can change that copy. A changed copy could keep the login, or show a link
+  of its own. The first gives it nothing new: the assistant's account reads
+  its own login file in any case. For the second, the card shows a link
+  only when the whole of it has the form of Anthropic's sign-in page, so it
+  cannot lead to another site. It could still ask Anthropic for more rights
+  than Claude Code does, or give the login to someone else who made the
+  link; Anthropic's page names what is asked. That risk is also there when
+  a person runs the same copy in a terminal. Only the owner's tap starts a
+  sign-in, so a link that comes without one is not from this card.
+- **The login before.** An attempt that is cancelled, refused or cut off
+  leaves it as it is: Claude Code writes only after the exchange. A token
+  in the account's settings (`scripts/install/ea-bot-token.sh`) goes before
+  a login made in a browser. So after the sign-in one short run without the
+  token proves the new login. Only then, and only when a run on the token
+  shows that Anthropic refuses it, does the token go. A token that works
+  stays.
+- **Connectors.** A browser login can load the account's claude.ai
+  connectors, and a setup token loads none. When a refused token is taken
+  away, the assistant's settings turn those connectors off
+  (`ENABLE_CLAUDEAI_MCP_SERVERS`), so a new sign-in gives the assistant no
+  new tools. The model lanes' deny lists hold the connectors' write verbs
+  for an account that has them on.
+- **Two accounts.** The assistant's Claude, and the owner's where it sorts
+  the mail, each sign in for themselves. The card asks for the ones that
+  are signed out, one after the other. No login goes from one account to
+  the other.
+- **It leaves nothing running.** The child holds the program by its stdin.
+  Cancel, the time limit and the end of the bot close it, and that ends
+  the program and all that it started, also as the other account.
+- **The other ways stay.** The card names the command for the computer,
+  where Claude Code offers its other sign-in methods. On a Mac the sign-in
+  is done there for both accounts, since Claude Code keeps logins in the
+  Keychain there.
+- **When it ends.** Settings, Models reads `claude auth status`, which
+  names the end of a browser login and starts no model run. It warns from
+  seven days before.
 
 ### Ungated actions (safe to call directly)
 
@@ -3455,7 +3523,8 @@ owner's only when it carries the owner's credential (Web chat, above).
 | `preprocessor/gate_passkey_page.py` | Settings, Passkey for Send: keeps a new passkey as a request for the root step; the drafts a tap on Send stands for |
 | `preprocessor/graph_gate_client.py` | The owner's side: `graph_client` sends its requests to the gate and holds no token |
 | `preprocessor/outlook_signin.py` | Outlook signs in again from the chat: begun only by the owner's tap (a token minted at the tap), the code traded owner side, the cache saved only for the account it held ("Outlook sign-in from the chat", above); where the Graph gate holds the sign-in and root turned its chat sign-in on, the gate's token, link and trade, relayed |
-| `preprocessor/hosted_signin.py` | Codex signs in again from the chat: begun only by the owner's tap (a token minted at the tap), the link and the code taken only from a program the assistant cannot change, the login written as the account it is for ("AI sign-in from the chat", above) |
+| `preprocessor/claude_login.py` | Claude Code's sign-ins: whether each account has one and when it ends, `claude auth login` run for the chat as the account that needs it, and the check of the new login before a refused token is taken away |
+| `preprocessor/hosted_signin.py` | Codex and Claude sign in again from the chat: begun only by the owner's tap (a token minted at the tap), the link and the code taken only from a program the assistant cannot change, the login written as the account it is for ("AI sign-in from the chat", above) |
 | `preprocessor/signin_addresses.py` | A pasted sign-in address (Google's or Outlook's, with or without its scheme): found, its code left out of every reader that hands chat text on, and the warning for one no link of the bot's made |
 | `preprocessor/plugin_cards.py` | plugin card click tokens: minted owner-private on a mediated install; a resident executor's check is the mediated SAFE verb `plugin_cards consume-token`, so no token file the resident writes counts |
 | `deploy/enable-mail-mediation.sh` | Installs/arms mediation; `--status` / `--rollback` (the tokens stay owner-only either way) |
