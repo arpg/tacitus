@@ -26,6 +26,7 @@ os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-calrecon-")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "preprocessor"))
 
 import calendar_reconciler as cr
+import scheduling_engine as se
 
 
 # ---------------------------------------------------------------------------
@@ -205,6 +206,67 @@ def test_an_accepted_invite_from_someone_else_qualifies_though_it_shows_as_free(
     assert cr.qualifies_as_protected(invited)
     assert not cr.qualifies_as_protected(dict(invited, attendees=[dict(me, responseStatus="needsAction")]))
     assert not cr.qualifies_as_protected(dict(invited, organizer={"email": me["email"], "self": True}))
+
+
+def _solver_view(item, *mirrors):
+    """What the solver reads for a raw Google event and its mirrors: the
+    client's shape, with the names the solver matches a mirror by."""
+    cal = "jo.ambrose4@example.com"
+    events = [{"id": item["recurringEventId"], "source_type": "google", "source_calendar": cal, "calendar_id": cal,
+               "recurring_event_id": item["recurringEventId"], "subject": item["summary"],
+               "response_status": cr._google_response(item), "start": item["start"], "end": item["end"]}]
+    return events + [{"source_type": "google", "source_calendar": "ea-managed", "subject": m["summary"],
+                      "mirror_of": cr.parse_source_key(m["description"]),
+                      "start": m["start"], "end": m["end"]} for m in mirrors]
+
+
+def test_a_declined_google_event_keeps_its_mirror_only_while_the_solver_counts_it():
+    """The solver counts a declined event of less than a day as busy, so the
+    [note] that frees it stays. It frees a longer one itself, so that one's
+    mirror goes: a p0 would close the time again."""
+    declined = [{"email": "jo.ambrose4@example.com", "self": True, "responseStatus": "declined"}]
+
+    def plan(item, title):
+        times = (item["start"]["dateTime"], item["end"]["dateTime"])
+        protected = cr.scan_google(lambda e, c: [item], lambda e, c, s: _master(start=times[0], end=times[1]),
+                                   [{"email": "jo.ambrose4@example.com"}])
+        mirror = _mirror(summary=title, start=times[0], end=times[1])
+        return [a["op"] for a in cr.plan_actions(protected, {LECTURE_INFO_KEY: mirror}, set(), set())], mirror
+
+    short = _instance(attendees=declined)
+    ops, note = plan(short, "[note] [auto] Kit lecture")
+    assert ops == [] and se._build_busy_intervals(_solver_view(short, note)) == []
+    assert len(se._build_busy_intervals(_solver_view(short))) == 1
+
+    # Two days, one day of 23 hours, one day of 25.
+    for start, end in (("2026-08-20T08:00:00-06:00", "2026-08-21T18:00:00-06:00"),
+                       ("2027-03-14T00:00:00-07:00", "2027-03-15T00:00:00-06:00"),
+                       ("2026-10-31T12:00:00-06:00", "2026-11-01T12:00:00-07:00")):
+        item = _instance(attendees=declined, start=start, end=end)
+        assert plan(item, "p0 [auto] Kit lecture")[0] == ["remove"], start
+        assert se._build_busy_intervals(_solver_view(item)) == [], start
+
+
+def test_a_whole_day_with_no_flag_keeps_its_mirror_and_the_mirror_decides():
+    """Midnight to midnight, busy, no all-day flag. Its p0 closes the day,
+    whatever the title says, and the user's [note] frees it."""
+    for title in ("Workshop", "Kit travel"):
+        item = _instance(title, start="2026-08-20T00:00:00-06:00", end="2026-08-21T00:00:00-06:00")
+        protected = cr.scan_google(
+            lambda e, c: [item],
+            lambda e, c, s: _master(title, start="2026-08-20T00:00:00-06:00", end="2026-08-21T00:00:00-06:00"),
+            [{"email": "jo.ambrose4@example.com"}])
+        assert protected[LECTURE_INFO_KEY]["level"] == "p0"
+        for level, busy in (("p0", 1), ("p1", 1), ("[note]", 0)):
+            mirror = _mirror(summary=f"{level} [auto] {title}", start=item["start"]["dateTime"],
+                             end=item["end"]["dateTime"])
+            assert cr.plan_actions(protected, {LECTURE_INFO_KEY: mirror}, set(), set()) == []
+            events = _solver_view(item, mirror)
+            assert len(se._build_busy_intervals(events)) == busy, (title, level)
+            assert se._get_all_day_events_on_date(cr.date(2026, 8, 20), events) == [], (title, level)
+        assert [d["subject"] for d in se._get_all_day_events_on_date(
+            cr.date(2026, 8, 20), _solver_view(item))] == [title], "no mirror yet: judged by its title"
+    assert cr.qualifies_outlook(_view_item(start="2026-08-20T06:00:00", end="2026-08-21T06:00:00"))
 
 
 def test_qualifies_outlook():
