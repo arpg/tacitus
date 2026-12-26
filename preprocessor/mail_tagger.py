@@ -23,6 +23,7 @@ Division of labour:
     A tick that meets HTTP 429 from Graph makes the next three ticks skip
     (retry_policy.TickBackoff, state in ~/.ea/state/tick-backoff.json), so
     a mailbox Microsoft throttles is not asked again every two minutes.
+    Mail the model gave no answer for waits (the next section).
   * `backfill --days N`: the same pass over older inbox mail that still
     has no `auto-tagged` category.
   * `status`: the state file in one screen.
@@ -34,14 +35,29 @@ the user's) is tagged by the local model in a batch of its own, and when
 that model gives no answer it ends with the marker alone (kept_skipped).
 It never reaches the hosted call.
 
+No answer: a call that gives no verdict at all (the model is signed out,
+at its limit, down) is no fault of the messages in it, so none of their
+RETRY_LIMIT attempts is spent. They wait in the state file, and a later
+tick lists the inbox back to the oldest one and asks again, RETRY_MIN
+minutes later at first and RETRY_MAX_MIN at most. A signed-out model, a
+spent limit, a busy service or a missing program holds new mail back
+too, with no call until that time. A message that has waited WAIT_LIMIT
+when its batch again gets no answer ends with the marker alone, so a
+batch whose own text makes the model fail does not repeat without end. A
+tick asks each model for TICK_BATCHES batches at most, new mail before
+waiting mail and never in one batch with it, and stops asking a model
+whose first call gave nothing. The user's own answers sent while the mail
+waited are looked up when it is tagged (_flip_late).
+
 The feature is per install: off unless ea-config.json sets
 `mail_tagger.enabled` to true. Off, `tick` runs only the plugin mail
 triggers, when a plugin declares one, and those see no topic tags.
 
 State (owner-private, 0600): STATE_FILE holds the last tick time, the
 ids tagged recently (so a message whose PATCH failed is retried, and one
-that keeps failing is given `auto-tagged` alone after RETRY_LIMIT
-attempts), and the last labels given to each sender, whose topic tag
+the model answers for without a usable verdict is given `auto-tagged`
+alone after RETRY_LIMIT attempts), the ids and times of the mail that
+waits for an answer, when each model is asked again, and the last labels given to each sender, whose topic tag
 the next prompt offers as a hint. The project call leans on the store
 instead: each project line carries its parent, aliases, people and the
 first sentence of its summary, since a project is mostly a who and its
@@ -88,6 +104,15 @@ FIRST_RUN_LOOKBACK = timedelta(hours=6)
 TICK_OVERLAP = timedelta(minutes=10)
 BATCH_CAP = 25
 RETRY_LIMIT = 3
+# Mail the model gave no answer for: how long it waits, the minutes to the
+# next ask (doubled each time, up to the maximum), and what one tick asks
+# and lists at most.
+WAIT_LIMIT = timedelta(days=2)
+WAIT_KEEP = timedelta(days=3)
+RETRY_MIN = 2
+RETRY_MAX_MIN = 15
+TICK_BATCHES = 4
+WAIT_TOP = 1000
 RECENT_TTL = timedelta(days=7)
 SENDER_TTL = timedelta(days=120)
 MODEL_TIMEOUT_S = 120
@@ -138,7 +163,7 @@ def _parse_iso(s: str) -> datetime | None:
 
 
 def _empty_state() -> dict:
-    return {"last_tick": "", "recent": {}, "failures": {}, "senders": {}}
+    return {"last_tick": "", "recent": {}, "failures": {}, "senders": {}, "waiting": {}, "pause": {}}
 
 
 def load_state(path: Path | None = None) -> dict:
@@ -154,6 +179,9 @@ def load_state(path: Path | None = None) -> dict:
     base = _empty_state()
     if isinstance(data, dict):
         base.update({k: v for k, v in data.items() if k in base})
+    for key in ("waiting", "pause"):
+        rows = base[key] if isinstance(base[key], dict) else {}
+        base[key] = {k: v for k, v in rows.items() if isinstance(v, dict)}
     return base
 
 
@@ -479,22 +507,30 @@ def ask_remote(prompt: str) -> tuple[dict, dict]:
                                               "model": r.get("model"), "cost_usd": 0.0}
 
 
-def ask_hosted(prompt: str, model: str) -> tuple[dict, dict] | None:
+def _no_answer(error: str) -> tuple[dict, dict]:
+    """A hosted call that gave no answer, with what happened
+    (hosted_failure.kind): hold() reads it."""
+    import hosted_failure
+    return {}, {"failed": hosted_failure.kind(error)}
+
+
+def ask_hosted(prompt: str, model: str) -> tuple[dict, dict]:
     """The tags from one tool-less call on `model`, a hosted model other
     than Claude (Codex), as the owner (hosted_text.call: the prompt carries
-    mail text, which stays in the owner's processes); None when it gave no
-    answer."""
+    mail text, which stays in the owner's processes); _no_answer when it
+    gave none."""
     import hosted_text
     r = hosted_text.call(model, prompt, task="tagging", timeout=MODEL_TIMEOUT_S, as_owner=True)
     if r.get("rc") or not r.get("text"):
         print(f"mail_tagger: {model} did not answer ({r.get('stderr')})", file=sys.stderr)
-        return None
+        return _no_answer(str(r.get("stderr") or ""))
     return parse_verdicts(r["text"]), {"model": model, "cost_usd": None, "usage": r.get("usage")}
 
 
 def ask_model(prompt: str, model: str | None = None) -> tuple[dict, dict]:
     """One tool-less model call. Returns (verdicts, usage); verdicts is
-    {} when the call failed or returned no JSON. In the enforce mode the
+    {} when the call failed or returned no JSON, and usage["failed"] then
+    says what happened to a hosted call (_no_answer). In the enforce mode the
     remote model answers and no hosted model is called; hosted, the
     routing table's hosted model for `tagging` does (Codex as the owner,
     with Claude when Codex gives no answer and Claude is set up here). With
@@ -511,10 +547,8 @@ def ask_model(prompt: str, model: str | None = None) -> tuple[dict, dict]:
         return {}, {}
     if not hosted_text.is_base(hosted):
         got = ask_hosted(prompt, hosted)
-        if got is not None:
+        if not got[1].get("failed") or not model_routing.fallback(hosted):
             return got
-        if not model_routing.fallback(hosted):
-            return {}, {}
         print("mail_tagger: Claude tags", file=sys.stderr)
     model = model or model_name()
     exe = _claude_cmd()
@@ -531,7 +565,7 @@ def ask_model(prompt: str, model: str | None = None) -> tuple[dict, dict]:
                              timeout=MODEL_TIMEOUT_S, cwd=cwd, env=env)
     except (OSError, subprocess.SubprocessError) as e:
         print(f"mail_tagger: model call failed: {e}", file=sys.stderr)
-        return {}, {}
+        return _no_answer("command not found" if isinstance(e, FileNotFoundError) else str(e))
     out = res.stdout or ""
     try:
         env = json.loads(out[out.find("{"):out.rfind("}") + 1])
@@ -547,7 +581,12 @@ def ask_model(prompt: str, model: str | None = None) -> tuple[dict, dict]:
     if not isinstance(env, dict):
         print(f"mail_tagger: model returned no JSON (rc={res.returncode}): "
               f"{(res.stderr or out)[:300]}", file=sys.stderr)
-        return {}, {}
+        return _no_answer(res.stderr or out)
+    if res.returncode or env.get("is_error"):
+        # The CLI writes its own error (a limit, a sign-in) as the result.
+        error = f"{env.get('result') or ''} {res.stderr or ''}".strip()
+        print(f"mail_tagger: model did not answer (rc={res.returncode}): {error[:300]}", file=sys.stderr)
+        return _no_answer(error)
     usage = {"cost_usd": env.get("total_cost_usd"), "duration_ms": env.get("duration_ms"),
              "model": model}
     return parse_verdicts(env.get("result")), usage
@@ -645,16 +684,82 @@ def _hosted_tagger() -> bool:
     return not _remote_mode()
 
 
+def hold(state: dict, who: str, kind: str, now: datetime) -> None:
+    """`who` (hosted or local) gave no answer: when its waiting mail is asked
+    again, and whether new mail waits as long (`all`), which it does when
+    the next call would meet the same thing."""
+    import hosted_failure as hf
+    n = _count(state["pause"].get(who), "n") + 1
+    minutes = min(RETRY_MAX_MIN, RETRY_MIN * 2 ** min(n - 1, 8))
+    # Half a minute early, so the tick that is due then takes it.
+    state["pause"][who] = {"until": _iso(now + timedelta(minutes=minutes, seconds=-30)), "n": n,
+                           "all": kind in (hf.LIMIT, hf.BUSY, hf.SIGN_IN, hf.MISSING)}
+
+
+def _count(row, key: str) -> int:
+    n = (row or {}).get(key)
+    return n if isinstance(n, int) and n > 0 else 0
+
+
+def _held(state: dict, who: str, now: datetime) -> str:
+    """What waits for `who` now: "all" mail, the "waiting" mail, or ""."""
+    pause = state["pause"].get(who) or {}
+    until = _parse_iso(pause.get("until"))
+    # A time further off than hold() ever sets comes from a wrong clock.
+    if until is None or not now < until <= now + timedelta(minutes=RETRY_MAX_MIN):
+        return ""
+    return "all" if pause.get("all") else "waiting"
+
+
+def _wait(state: dict, msg: dict, who: str, now: datetime, *, asked: bool) -> None:
+    """Keep `msg` for a later tick, which asks `who`. Its wait counts from
+    the first time."""
+    got = _parse_iso(msg.get("receivedDateTime"))
+    row = state["waiting"].setdefault(msg["id"], {"since": _iso(now), "received": _iso(got or now)})
+    row.update(who=who, tries=_count(row, "tries") + bool(asked))
+
+
+def _waited_out(state: dict, mid: str, now: datetime) -> bool:
+    since = _parse_iso((state["waiting"].get(mid) or {}).get("since"))
+    return since is not None and now - since >= WAIT_LIMIT
+
+
+def _wait_start(state: dict, now: datetime) -> str:
+    """The received time of the oldest message that waits and is asked for
+    now; "" with none."""
+    return min((str(r.get("received") or "") for r in state["waiting"].values()
+                if _parse_iso(r.get("received")) and not _held(state, str(r.get("who") or "hosted"), now)),
+               default="")
+
+
+def _batches(part: list[dict], waiting: dict) -> list[list[dict]]:
+    """New mail first, then waiting mail, the least tried and newest of it
+    first; no batch holds both, so a text that makes the model fail holds up
+    only the mail that waited beside it."""
+    fresh = [m for m in part if m["id"] not in waiting]
+    late = sorted((m for m in part if m["id"] in waiting),
+                  key=lambda m: m.get("receivedDateTime") or "", reverse=True)
+    late.sort(key=lambda m: _count(waiting[m["id"]], "tries"))
+    return [rows[i:i + BATCH_CAP] for rows in (fresh, late) for i in range(0, len(rows), BATCH_CAP)]
+
+
 def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
                  now: datetime, vocab: list[dict] | None = None,
                  asker=None, log_path: Path | None = None, local_asker=None,
-                 kept: set[str] | None = None) -> dict:
+                 kept: set[str] | None = None, wait: bool = True) -> dict:
     """Tag every message in msgs that has no marker yet. Returns a summary.
     When the tagger runs on a hosted model, a message kept from hosted
     models (kept_ids) goes to the local model (`local_asker`, ask_remote)
     in a batch of its own, never to the hosted one; when the local model
-    gives no answer it gets the marker alone and counts as kept_skipped."""
+    gives no answer for WAIT_LIMIT it gets the marker alone and counts as
+    kept_skipped.
+    With `wait` (a tick), mail with no answer waits in the state and one
+    pass asks for TICK_BATCHES batches at most (the module docstring);
+    without it (a backfill, which a person runs again) the pass takes all
+    the mail and leaves the rest as it is."""
     user = _user_addresses()
+    state.setdefault("waiting", {})
+    state.setdefault("pause", {})
     todo = [m for m in msgs if not is_tagged(m) and m.get("id")
             and (dry_run or m["id"] not in state["recent"])]
     if not todo:
@@ -667,56 +772,107 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
         kept = kept if kept is not None else kept_ids(todo)
     else:
         kept = set()
-    kept_skipped = 0
-    tagged = failed = 0
-    details = []
-    batches = [(todo_part[i:i + BATCH_CAP], local) for todo_part, local in
-               (([m for m in todo if m["id"] not in kept], False),
-                ([m for m in todo if m["id"] in kept], True))
-               for i in range(0, len(todo_part), BATCH_CAP)]
-    for batch, local in batches:
-        compacted = [compact(m, i, user) for i, m in enumerate(batch)]
-        prompt = build_prompt(compacted, vocab, state.get("senders") or {})
-        if local:
-            # A local model that gives no answer leaves the batch to the
-            # retries below, and then the marker alone: never a hosted call.
-            verdicts, usage = (local_asker or ask_remote)(prompt)
-            usage = {**(usage or {}), "kept": True}
-        else:
-            verdicts, usage = asker(prompt)
-        for i, m in enumerate(batch):
-            mid = m["id"]
-            cats = validate(verdicts.get(str(i)), vocab_ids)
-            if cats is None:
-                n = int(state["failures"].get(mid, 0)) + 1
-                state["failures"][mid] = n
-                if n < RETRY_LIMIT:
-                    failed += 1
+    waiting = state["waiting"]
+    tagged = failed = kept_skipped = held = 0
+    details, late = [], []
+
+    def put(m: dict, cats: list[str], usage: dict) -> None:
+        nonlocal tagged, failed
+        mid = m["id"]
+        final = merge(_cats(m), cats)
+        details.append({"subject": (m.get("subject") or "")[:70], "cats": final})
+        if not dry_run:
+            try:
+                _set(graph, mid, final)
+            except Exception as e:  # one bad PATCH never stops the batch
+                failed += 1
+                n = state["failures"][mid] = int(state["failures"].get(mid, 0)) + 1
+                if n >= RETRY_LIMIT:
+                    waiting.pop(mid, None)
+                print(f"mail_tagger: PATCH failed for {mid[-12:]}: {e}", file=sys.stderr)
+                return
+            state["recent"][mid] = {"at": _iso(now), "cats": final}
+            state["failures"].pop(mid, None)
+            if waiting.pop(mid, None):
+                late.append(m)
+            if cats != [MARKER]:
+                remember_sender(state, _addr(m.get("from")), final, now)
+            _append_log({"ts": _iso(now), "event": "tagged", "id": mid,
+                         "conversation_id": m.get("conversationId") or "",
+                         "from": _addr(m.get("from")),
+                         "subject": (m.get("subject") or "")[:120],
+                         "cats": final, "usage": usage}, log_path)
+        tagged += 1
+
+    for who, part in (("hosted", [m for m in todo if m["id"] not in kept]),
+                      ("local", [m for m in todo if m["id"] in kept])):
+        local = who == "local"
+        batches = _batches(part, waiting)
+        asked, rest = batches, []
+        if wait:
+            on_hold = _held(state, who, now)
+            asked = [b for b in batches if not on_hold
+                     or (on_hold == "waiting" and b[0]["id"] not in waiting)][:TICK_BATCHES]
+            rest = [b for b in batches if b not in asked]
+        answered = late_answered = False
+        silent = None
+        for k, batch in enumerate(asked):
+            was_waiting = batch[0]["id"] in waiting
+            compacted = [compact(m, i, user) for i, m in enumerate(batch)]
+            prompt = build_prompt(compacted, vocab, state.get("senders") or {})
+            if local:
+                # A local model that gives no answer leaves the batch to
+                # wait, and then the marker alone: never a hosted call.
+                verdicts, usage = (local_asker or ask_remote)(prompt)
+                usage = {**(usage or {}), "kept": True}
+            else:
+                verdicts, usage = asker(prompt)
+            if not verdicts:
+                silent = str((usage or {}).get("failed") or "")
+                for m in batch:
+                    if wait and _waited_out(state, m["id"], now):
+                        put(m, [MARKER], usage)
+                        kept_skipped += local
+                    else:
+                        held += 1
+                        if wait:
+                            _wait(state, m, who, now, asked=True)
+                if answered:
                     continue
-                cats = [MARKER]           # give up on judgement, keep the marker
-                kept_skipped += bool(local)
-            final = merge(_cats(m), cats)
-            details.append({"subject": (m.get("subject") or "")[:70], "cats": final})
-            if not dry_run:
-                try:
-                    _set(graph, mid, final)
-                except Exception as e:  # one bad PATCH never stops the batch
-                    failed += 1
-                    state["failures"][mid] = int(state["failures"].get(mid, 0)) + 1
-                    print(f"mail_tagger: PATCH failed for {mid[-12:]}: {e}", file=sys.stderr)
-                    continue
-                state["recent"][mid] = {"at": _iso(now), "cats": final}
-                state["failures"].pop(mid, None)
-                if cats != [MARKER]:
-                    remember_sender(state, _addr(m.get("from")), final, now)
-                _append_log({"ts": _iso(now), "event": "tagged", "id": mid,
-                             "conversation_id": m.get("conversationId") or "",
-                             "from": _addr(m.get("from")),
-                             "subject": (m.get("subject") or "")[:120],
-                             "cats": final, "usage": usage}, log_path)
-            tagged += 1
+                rest += asked[k + 1:]
+                break
+            answered = True
+            late_answered |= was_waiting
+            for i, m in enumerate(batch):
+                mid = m["id"]
+                cats = validate(verdicts.get(str(i)), vocab_ids)
+                if cats is None:
+                    n = int(state["failures"].get(mid, 0)) + 1
+                    state["failures"][mid] = n
+                    if n < RETRY_LIMIT:
+                        failed += 1
+                        continue
+                    cats = [MARKER]           # give up on judgement, keep the marker
+                    kept_skipped += local
+                put(m, cats, usage)
+        for batch in rest:
+            held += len(batch)
+            if wait:
+                for m in batch:
+                    _wait(state, m, who, now, asked=False)
+        if wait and silent is not None:
+            if late_answered:
+                state["pause"].pop(who, None)
+            hold(state, who, silent, now)
+        elif wait and answered and (late_answered or not any(b[0]["id"] in waiting for b in rest)):
+            state["pause"].pop(who, None)
     out = {"tagged": tagged, "failed": failed, "skipped": len(msgs) - len(todo),
            "details": details}
+    if held:
+        out["waiting"] = held
+    if late:
+        out["late"] = [{"id": m["id"], "conversation_id": m.get("conversationId") or "",
+                        "received": m.get("receivedDateTime") or ""} for m in late]
     if kept:
         out["kept_local"] = sum(1 for m in todo if m["id"] in kept)
         out["kept_skipped"] = kept_skipped
@@ -764,6 +920,25 @@ def flip_answered(sent: list[dict], *, graph, user: set[str] | None = None,
     return {"flipped": flipped, "conversations": len(latest), "details": details}
 
 
+def _flip_late(late: list[dict], *, graph, state: dict, now: datetime,
+               log_path: Path | None = None) -> int:
+    """Mail tagged after a wait: the user may have answered it meanwhile, in
+    a send older than the tick's own Sent Items window, so its threads are
+    looked up from the oldest of it on."""
+    late = [m for m in late if m["conversation_id"]
+            and {"needs-reply", "scheduling"} & set((state["recent"].get(m["id"]) or {}).get("cats") or [])]
+    if not late:
+        return 0
+    cids = {m["conversation_id"] for m in late}
+    try:
+        sent = _sent_since(graph, min(m["received"] for m in late), top=WAIT_TOP)
+    except Exception as e:  # the tags are on; only this look-up is lost
+        print(f"mail_tagger: sent mail of the wait unreadable: {str(e)[:160]}", file=sys.stderr)
+        return 0
+    return flip_answered([m for m in sent if m.get("conversationId") in cids], graph=graph,
+                         dry_run=False, now=now, log_path=log_path)["flipped"]
+
+
 def _route(inbox: list[dict], *, graph, now: datetime, cats_by_id: dict,
            tagged_only: bool, dry_run: bool) -> dict:
     import plugin_mail
@@ -783,8 +958,21 @@ def tick(*, dry_run: bool = False, graph=None, now: datetime | None = None,
     last = _parse_iso(state.get("last_tick") or "")
     since_dt = (last - TICK_OVERLAP) if last else (now - FIRST_RUN_LOOKBACK)
     since = _iso(since_dt)
+    waited = set(state["waiting"])
     if inbox is None:
-        inbox = _inbox_since(graph, since)
+        start = _wait_start(state, now) if tag else ""
+        if start:
+            start = min(start, since)
+            rows = _inbox_since(graph, start, top=WAIT_TOP)
+            if len(rows) < WAIT_TOP:
+                # Moved out of the inbox, or tagged by hand: it waits no more.
+                here = {m.get("id") for m in rows if not is_tagged(m)}
+                state["waiting"] = {k: v for k, v in state["waiting"].items()
+                                    if k in here or str(v.get("received") or "") < start}
+            # Other mail older than the tick's own window is not this tick's.
+            inbox = [m for m in rows if (m.get("receivedDateTime") or "") >= since or m.get("id") in waited]
+        else:
+            inbox = _inbox_since(graph, since)
     if sent is None:
         sent = _sent_since(graph, since) if tag else []
     summary = {"since": since, "inbox_rows": len(inbox), "sent_rows": len(sent)}
@@ -793,6 +981,9 @@ def tick(*, dry_run: bool = False, graph=None, now: datetime | None = None,
                                       now=now, vocab=vocab, asker=asker, log_path=log_path)
         summary["flip"] = flip_answered(sent, graph=graph, dry_run=dry_run, now=now,
                                         log_path=log_path)
+        if not dry_run:
+            summary["flip"]["flipped"] += _flip_late(summary["tag"].get("late") or [], graph=graph,
+                                                     state=state, now=now, log_path=log_path)
     cats_by_id = {mid: r.get("cats") for mid, r in state["recent"].items()
                   if isinstance(r, dict) and r.get("cats")}
     try:
@@ -809,6 +1000,9 @@ def tick(*, dry_run: bool = False, graph=None, now: datetime | None = None,
         scut = _iso(now - SENDER_TTL)
         state["senders"] = {k: v for k, v in (state.get("senders") or {}).items()
                             if (v.get("at") or "") >= scut}
+        wcut = _iso(now - WAIT_KEEP)
+        state["waiting"] = {k: v for k, v in state["waiting"].items()
+                            if str(v.get("since") or "") >= wcut}
         state["last_tick"] = _iso(now)
         save_state(state, state_path)
     return summary
@@ -876,7 +1070,7 @@ def backfill(*, days: int = 30, dry_run: bool = False, graph=None,
     rows = graph.get_messages("inbox", days_back=days)
     rows = [r for r in rows if not is_tagged(r)]
     summary = tag_messages(rows, graph=graph, state=state, dry_run=dry_run, now=now,
-                           log_path=log_path)
+                           log_path=log_path, wait=False)
     if not dry_run:
         save_state(state, state_path)
     return summary
@@ -922,6 +1116,7 @@ def main(argv=None) -> int:
         st = load_state()
         _print({"enabled": enabled(), "model": model_name(), "last_tick": st.get("last_tick"),
                 "recent": len(st.get("recent") or {}), "failing": len(st.get("failures") or {}),
+                "waiting": len(st["waiting"]), "asked_again_at": {k: v.get("until") for k, v in st["pause"].items()},
                 "senders": len(st.get("senders") or {}),
                 "state_file": str(STATE_FILE)})
         return 0
@@ -947,6 +1142,8 @@ def main(argv=None) -> int:
     r = s.get("route") or {}
     line = (f"{_iso(_now())} tagged={t.get('tagged', 0)} failed={t.get('failed', 0)} "
             f"skipped={t.get('skipped', 0)} flipped={f.get('flipped', 0)}")
+    if t.get("waiting"):
+        line += f" waiting={t['waiting']}"
     if r.get("matched") or r.get("kept") or r.get("error"):
         line += (f" plugin_mail={r.get('delivered', 0)}"
                  + (f" kept={r['kept']}" if r.get("kept") else "")

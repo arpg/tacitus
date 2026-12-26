@@ -167,7 +167,7 @@ def test_with_one_model_a_failed_call_ends_and_says_what_to_do(computer, only):
         assert computer.called() == [only], task
     if only == "codex":
         assert r["failed"] == (":warning: Codex hit a usage limit. Wait until the limit resets, then try again.")
-    assert mail_tagger.ask_model("the text") == ({}, {})
+    assert mail_tagger.ask_model("the text")[0] == {}
     assert computer.called() == [only], "the messages stay for the next tick"
 
 

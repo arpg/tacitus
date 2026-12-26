@@ -2,9 +2,12 @@
 categories, the model-output parser, and the two passes on injected
 Graph data."""
 import json
+import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -125,7 +128,8 @@ def test_tag_messages_gives_up_with_marker_after_retry_limit(tmp_path):
     state = mt._empty_state()
     state["failures"]["m0"] = mt.RETRY_LIMIT - 1
     s = mt.tag_messages([_msg(0)], graph=g, state=state, dry_run=False, now=NOW, vocab=VOCAB,
-                        asker=lambda p: ({}, {}), log_path=tmp_path / "log.jsonl")
+                        asker=lambda p: ({"0": {"project": "x", "state": ["nope"]}}, {}),
+                        log_path=tmp_path / "log.jsonl")
     assert s["tagged"] == 1
     assert g.patches == [("/me/messages/m0", ["auto-tagged"])]
 
@@ -278,3 +282,268 @@ def test_an_open_breaker_ends_the_tick_in_one_line(tmp_path, monkeypatch, capsys
     assert len(out) == 1 and "graph-background circuit open" in out[0]
     # an open breaker is no throttled answer: nothing to skip
     assert retry_policy.TickBackoff(mt.BACKOFF_JOB).pending() == 0
+
+
+# ── mail the model gives no answer for ────────────────────────────────
+
+T0 = datetime(2026, 10, 5, 8, 0, tzinfo=timezone.utc)
+
+
+def _mail(i, at, cid=None, **kw):
+    return {**_msg(i, cid=cid or f"c{i}", **kw), "receivedDateTime": mt._iso(at)}
+
+
+class Box(FakeGraph):
+    """An inbox and Sent Items over time: a listing gives the newest `top`
+    rows since `since`, and a tag stays on its message."""
+
+    def __init__(self, inbox=(), sent=()):
+        super().__init__()
+        self.inbox, self.sent, self.asks = list(inbox), list(sent), []
+
+    def list_folder_messages(self, folder, top=25, order_by="receivedDateTime", since=None):
+        self.asks.append((folder, top, since))
+        rows = self.inbox if folder == "inbox" else self.sent
+        rows = sorted((m for m in rows if not since or m[order_by] >= since),
+                      key=lambda m: m[order_by], reverse=True)
+        return [dict(m) for m in rows[:top]], len(rows) > top
+
+    def set_categories(self, mid, cats):
+        super().set_categories(mid, cats)
+        next(m for m in self.inbox if m["id"] == mid)["categories"] = list(cats)
+
+    def get_folder_conversation(self, folder, cid, fields, top=50):
+        return [dict(m) for m in self.inbox if m["conversationId"] == cid]
+
+    def tags(self, i):
+        return next(m for m in self.inbox if m["id"] == f"m{i}")["categories"]
+
+
+class Model:
+    """A model that is up or down; `calls` holds the subjects of each call."""
+
+    def __init__(self, down="", state="fyi"):
+        self.down, self.state, self.calls = down, state, []
+
+    def __call__(self, prompt):
+        subjects = re.findall(r'"subject": "([^"]*)"', prompt)
+        self.calls.append(subjects)
+        if self.down or "poison" in subjects:
+            return {}, {"failed": self.down or "error"}
+        return {str(i): {"project": "bs-ai", "state": [self.state]} for i in range(len(subjects))}, {}
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch):
+    monkeypatch.setattr(mt, "_hosted_tagger", lambda: True)
+    monkeypatch.setattr(mt, "kept_ids", lambda msgs, cfg=None: set())
+    routed = []
+
+    def tick(box, model, at, **kw):
+        kw.setdefault("router", lambda inbox, **k: routed.append((inbox, k)) or {})
+        return mt.tick(graph=box, now=at, state_path=tmp_path / "st.json", vocab=VOCAB,
+                       log_path=tmp_path / "log.jsonl", asker=model, **kw)
+    tick.state = lambda: mt.load_state(tmp_path / "st.json")
+    tick.path, tick.routed = tmp_path / "st.json", routed
+    return tick
+
+
+def _ticks(run, box, model, start, end, step=2):
+    at = start
+    while at < end:
+        run(box, model, at)
+        at += timedelta(minutes=step)
+    return at
+
+
+@pytest.mark.parametrize("kind", ["limit", "sign-in", "timeout", "error"])
+def test_mail_that_got_no_answer_is_sorted_when_the_model_is_back(run, kind):
+    """An outage much longer than the tick's own window costs the messages
+    none of their attempts, and the first ask after it reaches them."""
+    box, model = Box([_mail(0, T0 - timedelta(minutes=1)), _mail(1, T0 + timedelta(hours=2))]), Model(kind)
+    back = _ticks(run, box, model, T0, T0 + timedelta(hours=5))
+    assert box.patches == [] and run.state()["failures"] == {}
+    assert set(run.state()["waiting"]) == {"m0", "m1"}
+    model.down = ""
+    _ticks(run, box, model, back, back + timedelta(minutes=mt.RETRY_MAX_MIN + 2))
+    assert box.tags(0) == box.tags(1) == ["auto-tagged", "bs-ai", "fyi"]
+    st = run.state()
+    assert st["waiting"] == {} and st["pause"] == {}
+    # The tick after it reads its own small window again.
+    box.asks.clear()
+    run(box, model, back + timedelta(hours=1))
+    assert box.asks[0][1] == 100
+
+
+def test_an_outage_costs_few_calls_and_one_a_tick(run):
+    box = Box([_mail(i, T0 - timedelta(minutes=1)) for i in range(60)])
+    model = Model("limit")
+    run(box, model, T0)
+    assert len(model.calls) == 1, "three batches, and the first gave nothing"
+    assert len(run.state()["waiting"]) == 60
+    box.inbox.append(_mail(99, T0 + timedelta(minutes=5)))
+    _ticks(run, box, model, T0 + timedelta(minutes=2), T0 + timedelta(hours=2))
+    assert len(model.calls) <= 12, "60 ticks"
+    gaps = run.state()["pause"]["hosted"]
+    assert gaps["all"] is True
+
+
+def test_new_mail_is_still_asked_for_when_the_failure_says_nothing_about_the_next_call(run):
+    box, model = Box([_mail(0, T0, subject="poison")]), Model()
+    run(box, model, T0)
+    run(box, model, T0 + timedelta(minutes=2))
+    box.inbox.append(_mail(1, T0 + timedelta(minutes=3)))
+    s = run(box, model, T0 + timedelta(minutes=4))
+    assert box.tags(1) and s["tag"]["waiting"] == 1
+    assert model.calls[-1] == ["s"], "never in one batch with the mail that failed"
+
+
+def test_a_backlog_is_taken_a_few_batches_a_tick(run):
+    box = Box([_mail(i, T0 - timedelta(seconds=i)) for i in range(100)])
+    model = Model("limit")
+    run(box, model, T0)
+    box.inbox += [_mail(200 + i, T0 + timedelta(minutes=1, seconds=i)) for i in range(80)]
+    run(box, model, T0 + timedelta(minutes=2))
+    model.down, model.calls = "", []
+    at = T0 + timedelta(minutes=20)
+    s = run(box, model, at)
+    assert len(model.calls) == mt.TICK_BATCHES and s["tag"]["tagged"] == 100
+    assert s["tag"]["waiting"] == 80
+    s = run(box, model, at + timedelta(minutes=2))
+    assert s["tag"]["tagged"] == 80 and run.state()["waiting"] == {}
+
+
+def test_mail_that_makes_the_model_fail_each_time_ends_with_the_marker_after_the_wait(run):
+    box, model = Box([_mail(0, T0, subject="poison")]), Model()
+    end = T0 + mt.WAIT_LIMIT
+    at = _ticks(run, box, model, T0, end)
+    assert box.patches == []
+    assert len(model.calls) <= 2 * 24 * 60 / (mt.RETRY_MAX_MIN - 1) + 5
+    _ticks(run, box, model, at, end + timedelta(minutes=mt.RETRY_MAX_MIN + 2))
+    assert box.tags(0) == ["auto-tagged"]
+    assert run.state()["waiting"] == {}
+    calls = len(model.calls)
+    _ticks(run, box, model, end + timedelta(hours=1), end + timedelta(hours=2))
+    assert len(model.calls) == calls
+
+
+def test_an_answer_that_leaves_a_waiting_message_out_counts(run):
+    box, model = Box([_mail(0, T0)]), Model("limit")
+    run(box, model, T0)
+
+    def leaves_out(prompt):
+        return {"7": {"project": "bs-ai", "state": ["fyi"]}}, {}
+    at = T0 + timedelta(hours=3)
+    for n in range(1, mt.RETRY_LIMIT):
+        run(box, leaves_out, at + timedelta(minutes=2 * n))
+        assert run.state()["failures"] == {"m0": n} and box.patches == []
+    run(box, leaves_out, at + timedelta(minutes=10))
+    assert box.tags(0) == ["auto-tagged"]
+
+
+def test_kept_mail_waits_for_the_local_model_and_never_goes_to_the_hosted_one(run, monkeypatch):
+    monkeypatch.setattr(mt, "kept_ids", lambda msgs, cfg=None: {m["id"] for m in msgs if m["id"] == "m0"})
+    local = Model("error")
+    monkeypatch.setattr(mt, "ask_remote", local)
+    box, model = Box([_mail(0, T0, subject="kept"), _mail(1, T0, subject="open")]), Model()
+    at = _ticks(run, box, model, T0, T0 + timedelta(hours=3))
+    assert box.tags(0) == [] and box.tags(1)
+    assert all("kept" not in c for c in model.calls)
+    local.down = ""
+    _ticks(run, box, model, at, at + timedelta(minutes=mt.RETRY_MAX_MIN + 2))
+    assert box.tags(0) == ["auto-tagged", "bs-ai", "fyi"]
+    assert all("kept" not in c for c in model.calls)
+
+
+def test_kept_mail_with_no_local_answer_for_the_whole_wait_gets_the_marker_alone(monkeypatch, tmp_path):
+    monkeypatch.setattr(mt, "_hosted_tagger", lambda: True)
+    state = mt._empty_state()
+    state["waiting"]["m0"] = {"since": mt._iso(NOW - mt.WAIT_LIMIT), "received": mt._iso(NOW - mt.WAIT_LIMIT)}
+    g, model = FakeGraph(), Model()
+    s = mt.tag_messages([_msg(0)], graph=g, state=state, dry_run=False, now=NOW, vocab=VOCAB, asker=model,
+                        local_asker=lambda p: ({}, {}), kept={"m0"}, log_path=tmp_path / "log.jsonl")
+    assert g.patches == [("/me/messages/m0", ["auto-tagged"])] and s["kept_skipped"] == 1
+    assert model.calls == []
+
+
+def test_mail_answered_during_the_wait_is_tagged_as_answered(run):
+    box = Box([_mail(0, T0), _mail(1, T0)],
+              [{"id": "s0", "conversationId": "c0", "sentDateTime": mt._iso(T0 + timedelta(minutes=30)),
+                "receivedDateTime": mt._iso(T0 + timedelta(minutes=30))}])
+    model = Model("limit", state="needs-reply")
+    at = _ticks(run, box, model, T0, T0 + timedelta(hours=3))
+    model.down = ""
+    _ticks(run, box, model, at, at + timedelta(minutes=mt.RETRY_MAX_MIN + 2))
+    assert box.tags(0) == ["auto-tagged", "bs-ai", "awaiting-reply"]
+    assert box.tags(1) == ["auto-tagged", "bs-ai", "needs-reply"]
+
+
+def test_a_plugin_gets_the_mail_when_it_is_sorted_and_no_old_mail_with_it(run):
+    old = _mail(5, T0 + timedelta(minutes=10))
+    box, model = Box([_mail(0, T0), old]), Model("limit")
+    run(box, model, T0)
+    old["categories"] = ["auto-tagged", "fyi"]      # tagged by hand meanwhile
+    at = _ticks(run, box, model, T0 + timedelta(minutes=2), T0 + timedelta(hours=3))
+    model.down = ""
+    run.routed.clear()
+    _ticks(run, box, model, at, at + timedelta(minutes=mt.RETRY_MAX_MIN + 2))
+    got = [(sorted(m["id"] for m in inbox), sorted(k["cats_by_id"])) for inbox, k in run.routed]
+    assert (["m0"], ["m0"]) in got and all("m5" not in ids for ids, _ in got)
+
+
+def test_mail_moved_out_of_the_inbox_waits_no_more(run):
+    box, model = Box([_mail(0, T0)]), Model("limit")
+    run(box, model, T0)
+    box.inbox.clear()
+    _ticks(run, box, model, T0 + timedelta(hours=1), T0 + timedelta(hours=2))
+    assert run.state()["waiting"] == {} and len(model.calls) == 1
+
+
+def test_a_state_file_with_no_waiting_mail_in_it_reads(tmp_path):
+    p = tmp_path / "st.json"
+    p.write_text(json.dumps({"last_tick": "2026-10-05T07:58:00Z", "recent": {"m9": {"at": "x", "cats": []}},
+                             "failures": {"m0": 2}, "senders": {}}))
+    st = mt.load_state(p)
+    assert st["failures"] == {"m0": 2} and st["recent"]["m9"] and st["waiting"] == {} == st["pause"]
+    p.write_text(json.dumps({"waiting": {"m0": "x", "m1": {"since": 3, "tries": "y"}}, "pause": ["x"]}))
+    st = mt.load_state(p)
+    assert st["waiting"] == {"m1": {"since": 3, "tries": "y"}} and st["pause"] == {}
+    s = mt.tag_messages([_msg(1)], graph=FakeGraph(), state=st, dry_run=False, now=NOW, vocab=VOCAB, kept=set(),
+                        asker=lambda p: ({}, {}), log_path=tmp_path / "log.jsonl")
+    assert s["waiting"] == 1 and st["waiting"]["m1"]["tries"] == 1
+
+
+def test_a_backfill_with_no_answer_leaves_nothing_behind(tmp_path):
+    state, model = mt._empty_state(), Model("limit")
+    msgs = [_msg(i) for i in range(60)]
+    s = mt.tag_messages(msgs, graph=FakeGraph(), state=state, dry_run=False, now=NOW, vocab=VOCAB, kept=set(),
+                        asker=model, log_path=tmp_path / "log.jsonl", wait=False)
+    assert len(model.calls) == 1 and s["waiting"] == 60 and state == mt._empty_state()
+
+
+@pytest.mark.parametrize("rc,result,kind", [
+    (1, "You've hit your limit. It resets 5pm", "limit"), (0, "Not logged in. Please run /login", "sign-in")])
+def test_the_error_claude_writes_as_its_result_is_no_answer(monkeypatch, tmp_path, rc, result, kind):
+    import subprocess
+    import hosted_text
+    import item_work
+    import model_routing
+    monkeypatch.setattr(mt, "_remote_mode", lambda: False)
+    monkeypatch.setattr(mt, "_owner_state_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosted_text, "model_for", lambda task: model_routing.BASE)
+    monkeypatch.setattr(model_routing, "need_set_up", lambda *a: None)
+    monkeypatch.setattr(item_work, "hosted_call", lambda *a, **k: None)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a, rc, json.dumps({"is_error": True, "result": result}), ""))
+    assert mt.ask_model("p", "haiku") == ({}, {"failed": kind})
+
+
+def test_a_missing_program_is_no_answer(monkeypatch, tmp_path):
+    import hosted_text
+    import model_routing
+    monkeypatch.setattr(mt, "_remote_mode", lambda: False)
+    monkeypatch.setattr(mt, "_owner_state_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosted_text, "model_for", lambda task: model_routing.BASE)
+    monkeypatch.setattr(model_routing, "need_set_up", lambda *a: None)
+    monkeypatch.setattr(mt, "_claude_cmd", lambda: [str(tmp_path / "no-such-program")])
+    assert mt.ask_model("p", "haiku") == ({}, {"failed": "missing"})
