@@ -76,6 +76,7 @@ import string
 import struct
 import subprocess
 import sys
+import threading
 import time
 import zlib
 from datetime import date, datetime, timedelta, timezone
@@ -1895,17 +1896,19 @@ FILE_HELD_CAP = 6
 SEEN_CONVS_CAP = 4000
 _FILE_THREADS: "dict[str, tuple[float, list]]" = {}   # conversation id -> (read at, messages)
 _SEEN_CONVS: "dict[str, str]" = {}                    # message id -> conversation id, from served reads
+_SEEN_CONVS_LOCK = threading.Lock()                   # reads are logged on several threads
 
 
 def _note_convs(pairs) -> None:
     """Remember the thread of each message a read served, so the check of
     a file of one reads the thread at once."""
-    for mid, conv in pairs:
-        if mid and conv:
-            _SEEN_CONVS.pop(mid, None)
-            _SEEN_CONVS[mid] = conv
-    while len(_SEEN_CONVS) > SEEN_CONVS_CAP:
-        _SEEN_CONVS.pop(next(iter(_SEEN_CONVS)))
+    with _SEEN_CONVS_LOCK:
+        for mid, conv in pairs:
+            if mid and conv:
+                _SEEN_CONVS.pop(mid, None)
+                _SEEN_CONVS[mid] = conv
+        while len(_SEEN_CONVS) > SEEN_CONVS_CAP:
+            _SEEN_CONVS.pop(next(iter(_SEEN_CONVS)))
 
 
 def _thread_to_check(conv: str, graph, **limits) -> list[dict]:
@@ -2197,23 +2200,6 @@ def _walk_ids(obj, conv: str = "", out=None) -> list[tuple[str, str]]:
     return out
 
 
-# What the last Gmail read of this process decided (_release): the run,
-# the verb, the count of its rows, each thread's keep level and a digest
-# of the output it served. The mediator answers one read and then calls
-# note_release in the same process with that output, which takes the
-# levels from here, so the log holds the levels the read was served at
-# and no thread is read a second time. Every Gmail read clears it before
-# it decides anything, and only a read that was served sets it, so a read
-# that was refused or failed leaves nothing for a later one to be logged
-# with.
-_GMAIL_RELEASE: dict = {}
-
-
-def _served_digest(stdout: str) -> str:
-    import hashlib
-    return hashlib.sha256((stdout or "").encode("utf-8", "replace")).hexdigest()
-
-
 def configured_provider() -> str:
     """"gmail" when the install's own mail backend is Gmail (its mail is
     then read through the graph_actions verbs too), else "outlook"."""
@@ -2237,18 +2223,18 @@ def _gmail_thread_keys(verb: str, data, index: dict, cfg: dict, ctx: dict) -> di
     return out
 
 
-def _note_gmail_release(verb: str, run_id: str, stdout: str, model: str) -> None:
+def _note_gmail_release(verb: str, run_id: str, stdout: str, model: str,
+                        decided: dict | None = None) -> None:
     """note_release for a Gmail read whose graph_actions twin is `verb`:
     one row in the release log with `provider` "gmail", the threads by keep
     level and what the lane read of each. The levels are the ones the read
-    itself decided (_GMAIL_RELEASE); with the gate not enforcing, the ones
-    the rows give in code, with no thread read."""
-    held = dict(_GMAIL_RELEASE)
-    _GMAIL_RELEASE.clear()
+    itself decided (`decided`, which release_filter filled for this read);
+    with the gate not enforcing, the ones the rows give in code, with no
+    thread read."""
     if verb not in SEAL_VERBS or not remote_llm.reading("mail"):
         return
-    if (held.get("run_id"), held.get("verb"), held.get("served")) == (run_id, verb, _served_digest(stdout)):
-        by_thread, messages = dict(held.get("levels") or {}), int(held.get("messages") or 0)
+    if decided:
+        by_thread, messages = dict(decided["levels"]), int(decided["messages"])
     else:
         try:
             data = gmail_rows(verb, json.loads(stdout or ""))
@@ -2299,17 +2285,19 @@ def _note_gmail_release(verb: str, run_id: str, stdout: str, model: str) -> None
 
 
 def note_release(tool: str, verb: str, argv: list, run_id: str, stdout: str,
-                 model: str = "") -> None:
+                 model: str = "", decided: dict | None = None) -> None:
     """Record which threads a mediated mail read handed to a lane, their
     shadow class and keep level, and the model of the turn that read
     them (`model`, the name the turn's request carries, kept as data:
     counted by name, classed by model_routing.is_hosted). A row names its
-    `provider`. Called by the mediator after it has answered; never raises
-    and never changes what the caller received."""
+    `provider`. `decided` is the dict release_filter got for this same
+    read, so a row holds the levels its own read was served at, whatever
+    other read runs meanwhile. Called by the mediator after it has
+    answered; never raises and never changes what the caller received."""
     try:
         gmail = gmail_read(tool, verb, argv)
         if gmail:
-            _note_gmail_release(gmail, run_id, stdout, model)
+            _note_gmail_release(gmail, run_id, stdout, model, decided)
             return
         tool, verb = as_graph_read(tool, verb, argv)
         if tool != "graph_actions" or verb not in RELEASE_VERBS:
@@ -2459,10 +2447,10 @@ SEAL_VERBS = {"get-message", "get-conversation", "search-mail", "list-mail"}
 SEAL_BUDGET_S = 75.0
 SEAL_INLINE_CAP = 12        # threads fetched per sync_briefs pass
 INLINE_MSG_CAP = 40         # messages one sealed read extracts inline, within the budget
-# A kept Gmail row's record is made at the read (_transient_records), inside
-# the mediator's queue loop, so the read waits this long at most; a row the
-# local model is still reading then comes back `remote_unread`, and its
-# record serves the next read from memory.
+# A kept Gmail row's record is made at the read (_transient_records), while
+# the lane waits, so the read has the local model this long at most; a row
+# the model is still reading then comes back `remote_unread`, and its record
+# serves the next read from memory.
 TRANSIENT_BUDGET_S = 20.0
 # Records held in this process's memory, by message id and a digest of the
 # text the model was shown. Never written anywhere.
@@ -3176,7 +3164,23 @@ def kept_rows(verb: str, data, *, index: dict, cfg: dict, ctx: dict | None = Non
     return out
 
 
-def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -> tuple[str, str]:
+def waits_on_model(tool: str, verb: str, argv: list) -> bool:
+    """True for a read whose answer may wait for the local model: a message
+    or a thread, on either provider, while the gate replaces kept text by
+    the model's record (seal_output). The other reads carry no text a
+    record replaces, and no record is made of a draft."""
+    if remote_llm.mode("mail") not in ("enforce", "ghost", "sealed") or _flag_value(argv, "--draft-id"):
+        return False
+    twin = gmail_read(tool, verb, argv)
+    if not twin:
+        tool, twin = as_graph_read(tool, verb, argv)
+        if tool != "graph_actions":
+            return False
+    return twin in ("get-message", "get-conversation")
+
+
+def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str,
+                   decided: dict | None = None) -> tuple[str, str]:
     """(stdout, refusal) for a lane's read after it ran. enforce: a cron
     lane loses the rows kept on the machine and is refused such a message
     or thread; every lane, on any model, gets a message kept at any level
@@ -3194,7 +3198,9 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -
     A Gmail read (gmail_read) passes the same rule in the shape of its
     twin: a row kept below full comes back as the keep view an Outlook row
     gets, a cron lane loses or is refused what is kept on the machine, and
-    every other row comes back as the Gmail verb printed it.
+    every other row comes back as the Gmail verb printed it. `decided`, a
+    dict the caller made for this one read, is filled with its row count
+    and each thread's level when the read is served, for note_release.
 
     A read of Teams chats (teams_read) has a rule of its own: a kept chat
     is a fixed line in every gate mode, for every lane but the owner's own
@@ -3203,7 +3209,7 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -
         return _release_chats(run_id, stdout)
     gmail = gmail_read(tool, verb, argv)
     if gmail:
-        return _release_gmail(gmail, argv, run_id, stdout)
+        return _release_gmail(gmail, argv, run_id, stdout, decided)
     tool, verb = as_graph_read(tool, verb, argv)
     if tool != "graph_actions" or verb not in RELEASE_VERBS:
         return stdout, ""
@@ -3354,11 +3360,12 @@ def _release_chats(run_id: str, stdout: str) -> tuple[str, str]:
         return "", f"The keep rules could not check this Teams read ({str(e)[:120]}); refused."
 
 
-def _release_gmail(verb: str, argv: list, run_id: str, stdout: str) -> tuple[str, str]:
+def _release_gmail(verb: str, argv: list, run_id: str, stdout: str,
+                   decided: dict | None = None) -> tuple[str, str]:
     """release_filter for a Gmail read whose graph_actions twin is `verb`.
     A file verb's output names no message text and was decided before it
-    ran (_gmail_precheck)."""
-    _GMAIL_RELEASE.clear()
+    ran (_gmail_precheck). `decided` is filled only when the read is
+    served."""
     if verb not in SEAL_VERBS or not remote_llm.enforcing("mail") or not (stdout or "").strip():
         return stdout, ""
     try:
@@ -3386,10 +3393,8 @@ def _release_gmail(verb: str, argv: list, run_id: str, stdout: str) -> tuple[str
             final = json.dumps(_gmail_restore(verb, original, shaped, json.loads(out)), indent=2, default=str)
         except Exception as e:
             return "", f"The mail gate could not check this read ({str(e)[:120]}); refused."
-    if isinstance(gmail.get("decided"), dict):
-        # What this read decided, for the release log (note_release), named
-        # by the output it served.
-        _GMAIL_RELEASE.update(gmail["decided"], run_id=run_id, verb=verb, served=_served_digest(final))
+    if decided is not None:
+        decided.update(gmail.get("decided") or {})
     return final, ""
 
 
@@ -3577,7 +3582,6 @@ def _inline_records(msgs: list[dict], *, graph, cfg: dict, chat=None,
     in the store as it finishes. Workers are daemon threads, so a late
     answer never holds the caller."""
     import queue
-    import threading
     if not msgs:
         return
     user = user if user is not None else _user_addresses()
@@ -3633,7 +3637,10 @@ def _graph_message(m: dict) -> dict:
 
 _TRANSIENT: "dict[str, dict]" = {}      # key -> record, oldest first
 _TRANSIENT_BUSY: set = set()             # keys the local model is reading now
-_TRANSIENT_LOCK = __import__("threading").Lock()
+_TRANSIENT_LOCK = threading.Lock()
+# One read at a time asks for new records: each has the model's places and
+# the whole of its budget, whatever other read waits.
+_TRANSIENT_TURN = threading.Lock()
 
 
 def _transient_key(m: dict) -> str:
@@ -3669,19 +3676,29 @@ def _transient_records(verb: str, decided: list, *, cfg: dict, chat=None,
     INLINE_MSG_CAP rows, the newest first. When the budget ends, no
     further call starts; a call already with the model ends on its own
     and its record waits in memory for the next read. No more than
-    max_parallel calls are with the model at once, across reads. A row
-    the model did not finish, or could not read, has no entry, so its
+    max_parallel calls are with the model at once, across reads. Reads
+    that need the model take turns (_TRANSIENT_TURN), and budget_s starts
+    with the turn; a read whose rows are all in memory waits for no one. A
+    row the model did not finish, or could not read, has no entry, so its
     view says `remote_unread`."""
-    import queue
-    import threading
     if verb not in ("get-message", "get-conversation"):
         return {}
     todo = [m for m, rec, dec in decided
             if rec is None and m.get("id") and dec.get("level", "full") != "full"
             and not (fixed_local and dec.get("level") == "local")
             and not m.get("is_draft") and not m.get("draft_id") and _row_text(m).strip()]
-    if not todo:
-        return {}
+    with _TRANSIENT_LOCK:
+        held = {m["id"]: _TRANSIENT.get(_transient_key(m)) for m in todo}
+    if all(held.values()):
+        return held
+    with _TRANSIENT_TURN:
+        return _ask_transient(todo, cfg=cfg, chat=chat, budget_s=budget_s, user=user)
+
+
+def _ask_transient(todo: list, *, cfg: dict, chat, budget_s: float, user: set[str] | None) -> dict:
+    """_transient_records' turn with the model: the records `todo` has in
+    memory by now, and the ones the model makes within budget_s."""
+    import queue
     out: dict = {}
     ask: list = []
     with _TRANSIENT_LOCK:
