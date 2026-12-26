@@ -39,7 +39,7 @@ turn = len(list(here.glob("run-*"))) + 1
 (here / f"run-{turn}").write_text(json.dumps({"pid": os.getpid(), "home": str(home), "env": sorted(os.environ),
     "settings": (home / "config.toml").read_text()}))
 if how.get("child"):
-    p = subprocess.Popen(["/usr/bin/sleep", "300"])
+    p = subprocess.Popen(["/bin/sleep", "300"])
     (here / "child").write_text(str(p.pid))
 if how.get("ignore_term"):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)

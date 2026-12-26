@@ -67,7 +67,9 @@ def place(tmp_path, monkeypatch):
     monkeypatch.setattr(codex_harness, "BOT_HOME", bot)
     monkeypatch.setattr(codex_harness, "_bot_env", lambda extra=None: ["env", "-i", f"HOME={bot}", f"PATH={path}"])
     import codex_cli
+    import update_status
     monkeypatch.setattr(codex_cli, "resident_program", lambda: str(exe))
+    monkeypatch.setattr(update_status, "in_container", lambda: False)  # also where the tests run in one
     states = {A: cl.REFUSED, O: cl.SIGNED_IN}
     monkeypatch.setattr(cl, "state", lambda a: states[a])
     monkeypatch.setattr(cl, "owner_used", lambda: True)
@@ -448,6 +450,11 @@ def test_a_model_turn_cannot_run_or_stage_a_sign_in():
 
 # ── (a) the program whose code the owner reads ───────────────────────
 
+# On a Mac the setup step's record of the file decides (the Mac test below).
+by_its_path = pytest.mark.skipif(sys.platform == "darwin", reason="a Mac asks the setup step's record, not the path")
+
+
+@by_its_path
 def test_a_program_that_another_account_can_change_shows_no_code(place):
     """The launcher and the program it starts, with the folders of both."""
     real = Path(H.trusted_program("codex"))
@@ -463,6 +470,7 @@ def test_a_program_that_another_account_can_change_shows_no_code(place):
     assert H.trusted_program("codex") == str(real)
 
 
+@by_its_path
 def test_the_program_that_was_checked_is_the_one_that_runs(place):
     """The launcher is not run at all, so it leads the sign-in nowhere."""
     ran = place.prog / "launcher-ran"
@@ -471,6 +479,7 @@ def test_the_program_that_was_checked_is_the_one_that_runs(place):
     assert out["status"] == "ok" and not ran.exists()
 
 
+@by_its_path
 @pytest.mark.parametrize("vendor", ["lib/codex-linux-x64/vendor", "lib/codex/vendor"])
 def test_the_program_is_found_in_each_place_npm_keeps_it(place, vendor):
     import shutil
@@ -729,7 +738,7 @@ def test_a_helper_that_cannot_be_ended_is_not_waited_for(monkeypatch):
     start = time.time()
     monkeypatch.setattr(cl.bounded, "__kwdefaults__", {"given": None, "timeout": 0.3})
     try:
-        assert cl._run(["/usr/bin/sleep", "20"]) is None
+        assert cl._run(["/bin/sleep", "20"]) is None
         monkeypatch.setattr(codex_harness, "_bot_env", lambda extra=None: ["/usr/bin/python3", "-c",
                                                                                "import time; time.sleep(20)"])
         assert H._store("save", A, b"made-up") == "" and time.time() - start < 5
