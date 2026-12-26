@@ -1720,16 +1720,22 @@ def test_cut_tag_moves_the_stable_pointer_to_a_signed_release_only(tmp_path):
                 "preprocessor/ea_config.py"):
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPO / rel, repo / rel)
+    (repo / "tests" / "release").mkdir(parents=True)
+    (repo / "tests" / "release" / "run_release.py").write_text("raise RuntimeError('made up')\n")
     shutil.copy(str(key) + ".pub", repo / ".release-key.pub")
     git(repo, "init", "-q")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "one")
     sign_tag(repo, "v0.1.1", key)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, EA_MODEL="made-up",
                GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
-    cmd = ["bash", str(repo / "scripts" / "cut-tag.sh"), "--stable", "--skip-tests"]
+    cmd = ["bash", str(repo / "scripts" / "cut-tag.sh"), "--stable"]
+    r = subprocess.run(cmd, cwd=str(repo), capture_output=True, text=True, env=env)
+    assert r.returncode == 1 and "ended with no report (exit 1)" in r.stderr, r.stdout + r.stderr
+    assert not git(repo, "tag", "--list", "channels/stable")
+    cmd.append("--skip-tests")
     r = subprocess.run(cmd, cwd=str(repo), capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
     assert git(repo, "rev-parse", "channels/stable^{commit}") == git(repo, "rev-parse", "HEAD")
@@ -1739,6 +1745,36 @@ def test_cut_tag_moves_the_stable_pointer_to_a_signed_release_only(tmp_path):
     r = subprocess.run(cmd, cwd=str(repo), capture_output=True, text=True, env=env)
     assert r.returncode != 0 and "does not verify" in r.stderr
     assert git(repo, "rev-parse", "channels/stable^{commit}") != git(repo, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("suite, force, says, tagged", [
+    ("raise RuntimeError('made up')", False, "ended with no report (exit 1)", False),
+    ("print('nothing ran')", False, "ended with no report (exit 0)", False),
+    ("print('Release tests r1: RED'); raise SystemExit(1)", False, "a regression case failed", False),
+    ("print('Release tests r1: AMBER'); raise SystemExit(1)", False, "amber", True),
+    ("print('Release tests r1: GREEN')", False, "tagged v9.9.9", True),
+    ("raise RuntimeError('made up')", True, "exited 1 with no report", True),
+], ids=["crash", "no-report", "red", "amber", "green", "crash-forced"])
+def test_cut_tag_tags_only_a_release_whose_tests_gave_a_report(tmp_path, suite, force, says, tagged):
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "tests" / "release").mkdir(parents=True)
+    shutil.copy(REPO / "scripts" / "cut-tag.sh", repo / "scripts" / "cut-tag.sh")
+    (repo / "tests" / "release" / "run_release.py").write_text(suite + "\n")
+    (repo / "CHANGELOG.md").write_text("## v9.9.9\n\nMade up.\n")
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "one")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, EA_MODEL="made-up",
+               GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+    r = subprocess.run(["bash", str(repo / "scripts" / "cut-tag.sh"), "v9.9.9", *["--force"] * force],
+                       cwd=str(repo), capture_output=True, text=True, env=env)
+    out = r.stdout + r.stderr
+    assert says in out and (r.returncode == 0) is tagged, out
+    assert bool(git(repo, "tag", "--list", "v9.9.9")) is tagged
+    assert ("amber" in out) is ("AMBER" in suite), out
 
 
 # ── the boundary audit and the sentinel know the layout ─────────────

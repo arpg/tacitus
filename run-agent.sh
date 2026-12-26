@@ -357,7 +357,7 @@ if [[ -n "$PREPROCESS_MODE" ]]; then
     if ! $PREPROCESS_OK; then
         log "WARNING: Preprocessor failed."
         # For always-run agents, continue with stale briefing if one exists
-        if echo "$ALWAYS_RUN_AGENTS" | grep -qw "$AGENT" && [[ -f "$BRIEFING_FILE" ]]; then
+        if grep -qw "$AGENT" <<< "$ALWAYS_RUN_AGENTS" && [[ -f "$BRIEFING_FILE" ]]; then
             log "Continuing with stale briefing for always-run agent: $AGENT"
             # GNU stat, then BSD stat (macOS), whose -c is another option.
             BRIEFING_MTIME=$(stat -c %Y "$BRIEFING_FILE" 2>/dev/null || stat -f %m "$BRIEFING_FILE")
@@ -416,7 +416,7 @@ print(items)
 
     # Always run briefings and audits; only skip for other agent types,
     # and never on a --now run.
-    if [[ "$DELTA_SIZE" -eq 0 && "$NOW" != true ]] && ! echo "$ALWAYS_RUN_AGENTS" | grep -qw "$AGENT"; then
+    if [[ "$DELTA_SIZE" -eq 0 && "$NOW" != true ]] && ! grep -qw "$AGENT" <<< "$ALWAYS_RUN_AGENTS"; then
         log "No new items in delta (count=$DELTA_SIZE). Skipping Claude to save tokens."
         # list-digest polls a few times a day and usually finds no new
         # digest. A "nothing new" post each time would be the very noise
@@ -1046,9 +1046,13 @@ CLAUDE_OUTPUT=$(strip_preamble <<< "$CLAUDE_OUTPUT" 2>>"$LOG_FILE")
 # -------------------------------------------------------------------
 # The error text of a hosted model's program (a limit, a sign-in, an outage).
 # Pattern list mirrors tests/evals/provider._CLI_FAILURE_MARKERS.
+# Here and below the text goes in as a here-string, never through a pipe: a
+# reader that stops early (head, grep -q) ends the writer with SIGPIPE, and
+# under pipefail that failure stands in place of the reader's answer.
 says_model_error() {
-    printf '%s' "$1" | head -3 | grep -qiE \
-        "hit your (session |weekly |usage )?limit|rate limit|usage limit reached|credit balance is too low|invalid api key|authentication_error|please run /login|oauth token has expired|overloaded_error"
+    grep -qiE \
+        "hit your (session |weekly |usage )?limit|rate limit|usage limit reached|credit balance is too low|invalid api key|authentication_error|please run /login|oauth token has expired|overloaded_error" \
+        <<< "$(head -3 <<< "$1")"
 }
 
 validate_output() {
@@ -1067,7 +1071,7 @@ validate_output() {
 
     # Check for meta-commentary patterns (case-insensitive)
     local lower
-    lower=$(echo "$output" | head -5 | tr '[:upper:]' '[:lower:]')
+    lower=$(head -5 <<< "$output" | tr '[:upper:]' '[:lower:]')
     local meta_patterns=(
         "state updated"
         "briefing posted"
@@ -1082,7 +1086,7 @@ validate_output() {
         "briefing above"
     )
     for pat in "${meta_patterns[@]}"; do
-        if echo "$lower" | grep -qF "$pat"; then
+        if grep -qF "$pat" <<< "$lower"; then
             echo "meta-commentary: $pat"
             return
         fi
@@ -1098,7 +1102,7 @@ validate_output() {
     # because it doesn't start with a :shortcode: pattern.
     case "$agent" in
         morning-briefing|afternoon-catchup|list-digest|admissions-digest)
-            if ! echo "$output" | head -1 | grep -qE '^[[:space:]]*:[a-z0-9_]+:'; then
+            if ! grep -qE '^[[:space:]]*:[a-z0-9_]+:' <<< "$(head -1 <<< "$output")"; then
                 echo "missing-format-anchor: expected a Slack shortcode emoji on first line"
                 return
             fi
@@ -1196,12 +1200,13 @@ if [[ "$REMOTE_BRIEFING" == 0 && ( "$VALIDATION" != "ok" || "$LAST_RC" != 0 ) ]]
     if [[ -z "$CLAUDE_OUTPUT" && "$LAST_RC" != 0 ]] || says_model_error "$CLAUDE_OUTPUT"; then
         if [[ "$CODEX_LANE" == 1 ]]; then
             if [[ -z "$CODEX_WHY" ]]; then
-                CODEX_WHY=$(printf '%s' "$CLAUDE_OUTPUT" | head -3 | codex_why)
+                CODEX_WHY=$(head -3 <<< "$CLAUDE_OUTPUT" | codex_why)
                 CODEX_WHY="${CODEX_WHY#*|}"
                 CODEX_WHY="${CODEX_WHY#:warning: }"
             fi
         else
-        FIRST_LINE=$(printf '%s' "$CLAUDE_OUTPUT" | head -1 | head -c 160)
+        FIRST_LINE=$(head -1 <<< "$CLAUDE_OUTPUT")
+        FIRST_LINE="${FIRST_LINE:0:160}"
         # Why, and what to do: hosted_failure.py's words for the error.
         FAILED_LINE=$(printf '%s' "$CLAUDE_OUTPUT" | "$PYTHON3" "$SCRIPT_DIR/preprocessor/hosted_failure.py" ended \
             --model claude --again "ask for it again in chat" 2>>"$LOG_FILE") || FAILED_LINE=""
@@ -1388,7 +1393,7 @@ set -e
 # exists to stop. Anything else that validated is a real post.
 LIST_DIGEST_DISPOSITION=""
 if [[ "$AGENT" == "list-digest" && "$VALIDATION" == "ok" ]]; then
-    if printf '%s' "$CLAUDE_OUTPUT" | head -1 | grep -q "NOTHING_RELEVANT"; then
+    if grep -q "NOTHING_RELEVANT" <<< "$(head -1 <<< "$CLAUDE_OUTPUT")"; then
         log "list-digest: nothing relevant in this digest; not posting."
         LIST_DIGEST_DISPOSITION="silent"
         CLAUDE_OUTPUT=""

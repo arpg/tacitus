@@ -554,6 +554,11 @@ def live_write(action: str, args: dict, job: dict, *, runner=None, writer=None,
             event = dict(event, **route)
         else:
             raise StepError(f"{action} needs event as an object or a list of objects")
+        if any(not e.get("calendar") for e in (event if isinstance(event, list) else [event])):
+            import accounts
+            cannot = accounts.calendar_write_refusal(owner=True)
+            if cannot:
+                return {"status": "refused", "note": f"Nothing was staged. {cannot} Say so in your reply."}, action
         path = str(EA_BOT_HOME / ".ea" / "state" / STAGED_FILES[action])
         rc, _out, err = writer(path, json.dumps(event, indent=1))
         if rc != 0:

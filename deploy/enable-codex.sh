@@ -378,7 +378,10 @@ newer() {
         for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0)
         exit b != "" }'
 }
-says_signed_in() { as_bot env CODEX_HOME="$SETTINGS" "$1" login status 2>&1 | grep -q "^Logged in"; }
+says_signed_in() {
+    local said
+    said="$(as_bot env CODEX_HOME="$SETTINGS" "$1" login status 2>&1)" && grep -q "^Logged in" <<< "$said"
+}
 knows_the_options() {
     as_bot sh -c 'cd "$1" && EA_CODEX_BIN="$2" exec python3 "$3" accepts' \
         sh "$EA_BOT_HOME" "$1" "$BOT_TREE/preprocessor/codex_cli.py" >/dev/null 2>&1
