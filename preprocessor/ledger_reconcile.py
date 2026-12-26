@@ -962,7 +962,7 @@ def row_changed(row: dict, since: datetime | None, *, now: datetime, events: dic
 def _own_sent() -> dict:
     try:
         import mail_privacy
-        return mail_privacy.load_state().get("own_sent") or {}
+        return mail_privacy.load_state().get("sent_threads") or {}
     except Exception:
         return {}
 

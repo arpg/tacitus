@@ -2643,7 +2643,8 @@ def ingest_letters(gate, inbox: list) -> list:
         recs, levels = [], {}
         for m in inbox or []:
             rec = by_id.get(m.get("id") or "")
-            if not rec or rec.get("status") != "ok" or rec.get("own"):
+            if (not rec or rec.get("status") != "ok" or rec.get("own")
+                    or (rec.get("from") or "") in getattr(gate, "user", ())):
                 continue
             name = ((m.get("from") or {}).get("emailAddress") or {}).get("name") or ""
             recs.append(dict(rec, from_name=name))
