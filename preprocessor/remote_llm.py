@@ -220,7 +220,7 @@ _owner = _owner_trust.is_owner_process
 class RemoteLLMError(RuntimeError):
     """The endpoint failed, refused, or answered with something unusable."""
 
-    # Whether the failed call reached the server at all.
+    # False on the errors that say no request was sent.
     sent = True
 
 
@@ -1271,8 +1271,8 @@ def fault(e: Exception) -> str:
     refused request); TEXT, the server broke on the call (a crash, a
     timeout, a dropped connection), which this text or an outage can cause;
     SERVER, the server answers nobody now (a timeout while connecting
-    included). A 404 is SERVER: the endpoint
-    does not have the model, whatever the text is."""
+    included). A 404 is SERVER: the endpoint does not have the model,
+    whatever the text is."""
     text = str(e)
     if text.startswith("HTTP 404"):
         return SERVER
