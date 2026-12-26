@@ -177,10 +177,10 @@ def _native_calendar(config_path=None):
     if sys.platform != "darwin":
         return None
     try:
-        import native_accounts
-        if native_accounts.backends(config_path).get("calendar") != "macos":
+        import accounts
+        if accounts.configured("calendar", config_path=config_path) != "macos":
             return None
-        return native_accounts.calendar_client()
+        return accounts.calendar()
     except Exception:
         return None
 

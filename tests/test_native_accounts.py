@@ -637,16 +637,18 @@ def test_the_calendar_commands_that_ask_twice_share_one_time_limit(slow, fake):
     assert [wait for _, wait, _ in helper.asked] == [60, 55]
     helper.asked = []
     start = helper.now
-    with pytest.raises(na.NativeError) as e:
-        cal.get_schedule_detail([ME, "me@example.org", "pat@example.edu"], NOW, NOW + timedelta(hours=1))
-    assert e.value.code == "timeout" and "no time was left to ask for more" in str(e.value)
+    out = cal.get_schedule_detail([ME, "pat@example.edu"], NOW, NOW + timedelta(hours=1))
+    # list-calendars and the owner's events took it all: Pat's calendar has no
+    # view, and the answer says so.
+    assert out[ME] == {"view": "0000", "error": ""}
+    assert out["pat@example.edu"]["view"] == "" and "did not answer in time" in out["pat@example.edu"]["error"]
     assert [wait for _, wait, _ in helper.asked] == [60, 55] and helper.now - start == 110
 
 
 def test_a_command_with_other_requests_puts_one_time_limit_around_all(slow, fake):
     """Calendar and status requests count against it too, and wait no longer
     than what is left of it."""
-    mail, helper = slow(20)
+    mail, helper = slow(14)
     cal = na.NativeCalendarClient(mail.helper, mail.scope, now=lambda: NOW)
     with na.time_limit():
         mail.helper.call("status")
@@ -657,8 +659,8 @@ def test_a_command_with_other_requests_puts_one_time_limit_around_all(slow, fake
             mail.get_message_full(na.message_handle("reply-3@example.org"))
     assert e.value.code == "timeout" and "Mail account" not in str(e.value)
     assert [(req["verb"], wait) for _, wait, req in helper.asked] == [
-        ("status", 60), ("list-events", 60), ("list-messages", 70), ("list-messages", 50),
-        ("list-events", 30), ("get-message", 10)]
+        ("status", 60), ("list-calendars", 60), ("list-events", 60), ("list-messages", 68),
+        ("list-messages", 54), ("list-calendars", 40), ("list-events", 26), ("get-message", 12)]
     cal.get_calendar_view()
     assert helper.asked[-1][1] == na.DEFAULT_TIMEOUT_S
 
@@ -920,6 +922,101 @@ def test_a_hold_on_ea_managed_needs_no_token_and_clear_hold_takes_only_holds(cal
     assert "EV-1\x1f" in fake.events
     assert cal.clear_hold(hold["id"]) == {"status": "deleted", "id": hold["id"]}
     assert not any(e["title"] == "Hold: site visit" for e in fake.events.values())
+
+
+def _view(cal, first, last):
+    return cal.get_calendar_view(datetime.fromisoformat(first), datetime.fromisoformat(last))
+
+
+@pytest.mark.parametrize("start, end, first, after", [
+    # one day, in the zone's summer and winter offsets
+    ("2026-10-05T00:00:00-06:00", "2026-10-05T23:59:59-06:00", "2026-10-05", "2026-10-06"),
+    ("2026-12-01T00:00:00-07:00", "2026-12-01T23:59:59-07:00", "2026-12-01", "2026-12-02"),
+    # over the end of daylight saving time (the last day has the other offset)
+    ("2026-10-31T00:00:00-06:00", "2026-11-02T23:59:59-07:00", "2026-10-31", "2026-11-03"),
+    # the app writes the offset of the zone it started in: an hour off after the change
+    ("2026-11-02T01:00:00-06:00", "2026-11-03T00:59:59-06:00", "2026-11-02", "2026-11-03"),
+    ("2026-03-09T23:00:00-07:00", "2026-03-10T22:59:59-07:00", "2026-03-10", "2026-03-11"),
+    # an end written as the next midnight
+    ("2026-10-05T00:00:00-06:00", "2026-10-07T00:00:00-06:00", "2026-10-05", "2026-10-07"),
+])
+def test_an_all_day_event_keeps_its_dates_over_a_clock_change(cal, fake, start, end, first, after):
+    fake.add_event("CAL-WORK", "Conference", start, end, all_day=True)
+    [e] = _view(cal, "2026-01-01T00:00:00+00:00", "2027-01-01T00:00:00+00:00")
+    assert (e["start"]["dateTime"][:19], e["end"]["dateTime"][:19]) == (f"{first}T00:00:00", f"{after}T00:00:00")
+    assert e["isAllDay"] is True
+
+
+def test_each_occurrence_keeps_its_own_time_over_a_clock_change(cal, fake):
+    """A weekly 9:00 is 15:00 UTC before the clocks change and 16:00 after;
+    the app gives each occurrence, moved ones too, with its own times."""
+    for day, offset in (("2026-10-26", "-06:00"), ("2026-11-02", "-07:00"), ("2026-11-09", "-07:00")):
+        hour = "11" if day == "2026-11-09" else "09"  # the last one was moved
+        fake.add_event("CAL-WORK", "Group", f"{day}T{hour}:00:00{offset}", f"{day}T{hour}:30:00{offset}",
+                       id="SERIES", occurrence=f"{day}T09:00:00{offset}", recurring=True)
+    got = _view(cal, "2026-10-25T00:00:00+00:00", "2026-11-15T00:00:00+00:00")
+    assert [e["start"]["dateTime"][:19] for e in got] == [
+        "2026-10-26T15:00:00", "2026-11-02T16:00:00", "2026-11-09T18:00:00"]
+    assert len({e["id"] for e in got}) == 3 and len({e["seriesMasterId"] for e in got}) == 1
+    assert cal.get_event(got[2]["id"])["start"] == got[2]["start"]
+
+
+def test_an_event_in_another_time_zone_is_read_at_its_instant(cal, fake):
+    fake.add_event("CAL-WORK", "Call", "2026-10-28T10:00:00+01:00", "2026-10-28T11:30:00+01:00")
+    fake.add_event("CAL-WORK", "Dawn", "2026-10-28T05:30:00+05:30", "2026-10-28T06:30:00+05:30")
+    got = _view(cal, "2026-10-28T00:00:00+00:00", "2026-10-29T00:00:00+00:00")
+    assert [(e["subject"], e["start"]["dateTime"][:16], e["start"]["timeZone"]) for e in got] == [
+        ("Dawn", "2026-10-28T00:00", "UTC"), ("Call", "2026-10-28T09:00", "UTC")]
+
+
+def test_a_cancelled_event_is_not_on_the_calendar(cal, fake):
+    fake.add_event("CAL-WORK", "Off", "2026-10-28T10:00:00Z", "2026-10-28T11:00:00Z", status="canceled")
+    assert _view(cal, "2026-10-28T00:00:00+00:00", "2026-10-29T00:00:00+00:00") == []
+
+
+def test_an_event_with_no_readable_time_fails_the_read(cal, fake):
+    ev = fake.add_event("CAL-WORK", "Odd", "2026-10-28T10:00:00Z", "2026-10-28T11:00:00Z")
+    real = fake._v_list_events
+    fake._v_list_events = lambda args: {"events": [dict(ev, end="")] if real(args) else []}
+    with pytest.raises(na.NativeError) as e:
+        _view(cal, "2026-10-28T00:00:00+00:00", "2026-10-29T00:00:00+00:00")
+    assert e.value.code == "protocol"
+
+
+def test_only_the_calendar_the_scope_names_is_ea_managed(fake, tokens):
+    """The solver takes the events of "ea-managed" for rules (`wh`, `p0`), so
+    a calendar is that by the scope's id, never by its title."""
+    doc = json.loads(json.dumps(SCOPE))
+    doc["calendar"]["calendars"][0]["title"] = "ea-managed"
+    client = na.NativeCalendarClient(na.NativeHelper(fake), na.scope_from_dict(doc), now=lambda: NOW)
+    for cid in ("CAL-WORK", "CAL-EA"):
+        fake.add_event(cid, "wh Working Hours", "2026-10-28T10:00:00Z", "2026-10-28T11:00:00Z", id=cid)
+    got = {e["calendar_id"]: e["source_calendar"]
+           for e in _view(client, "2026-10-28T00:00:00+00:00", "2026-10-29T00:00:00+00:00")}
+    # Its rules are no meetings, so the calendar view leaves them out.
+    assert got == {"CAL-WORK": "ea-managed (Mac)"}
+    [wh] = client.ea_managed_events(NOW, NOW + timedelta(days=7))
+    assert (wh["calendar_id"], wh["source_calendar"]) == ("CAL-EA", "ea-managed")
+
+
+@pytest.mark.parametrize("load, words", [
+    (lambda: (_ for _ in ()).throw(FileNotFoundError()), "no calendar has been chosen yet"),
+    (lambda: (_ for _ in ()).throw(ValueError("bad")), "is damaged"),
+    (lambda: na.scope_from_dict({"calendar": {"calendars": []}}), "no calendar has been chosen yet"),
+], ids=["no scope file", "a damaged scope file", "no calendar in it"])
+def test_a_calendar_nobody_chose_is_a_failed_read_not_an_empty_one(fake, load, words):
+    client = na.NativeCalendarClient(na.NativeHelper(fake), load)
+    with pytest.raises(na.NativeError) as e:
+        client.get_calendar_view(days_ahead=7)
+    line = client.failure_line(e.value)
+    assert words in line and line.endswith("Your calendar was not read, so no time can be called free.")
+
+
+def test_a_calendar_gone_from_the_mac_fails_the_read_of_the_others(cal, fake):
+    del fake.calendars["CAL-FAM"]
+    with pytest.raises(na.NativeError) as e:
+        cal.get_calendar_view(days_ahead=7)
+    assert e.value.code == "not-found" and "1 of the 2 chosen calendars" in str(e.value)
 
 
 def test_a_permission_the_owner_denied_comes_back_as_its_code(cal, fake):

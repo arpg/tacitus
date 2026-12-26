@@ -214,6 +214,9 @@ def place(conversation_id: str, body: str, recipients, *, draft_id: str = "", wh
     days = hold_days()
     if days <= 0 or (draft_id and no_hold(draft_id)):
         return []
+    import accounts
+    if accounts.calendar_write_refusal(owner=True):
+        return []  # a calendar that is only read takes no hold
     import institution
     own = institution.own_address()
     people = [a for a in (str(x or "").strip().strip("<>").lower() for x in recipients or ())

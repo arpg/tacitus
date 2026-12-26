@@ -32,9 +32,18 @@ install. The closure scrubber's live check (closure_scrubber.read_mail)
 reads a client with no graph_get through the contract: sent mail, the
 inbox and the archive, three reads a run, served by the shared listings.
 
-A value that is not wired (`macos`) gives the `graph` client, which is what
-every reader did before the seam with any value, and the doctor fails it
-with a sentence that says what is wired (`unwired_message`). A value outside
+For calendar `macos`, accounts.calendar() returns a
+native_accounts.NativeCalendarClient over the Mac app, which reads the
+calendars the owner-private native-accounts.json names. It only reads: a
+command or a staged event that would change a calendar answers
+`calendar_write_refusal()`. A calendar it cannot read raises, so a reader
+never takes it for an empty one. A resident process under mail mediation
+gets the PermissionError here too, since the app answers only the owner's
+processes.
+
+A value that is not wired (`macos` for mail) gives the `graph` client, and
+the doctor fails it with a sentence that says what is wired
+(`unwired_message`). A value outside
 the known choices reads as the default, as ea_config.get_backends reads it.
 
 Where the choice is read
@@ -265,7 +274,7 @@ CALENDAR_CONTRACT = {
 # The backends each setting can name (ea_config.BACKEND_CHOICES) and the
 # ones wired to a client.
 KNOWN = {"mail": ("graph", "gmail", "macos"), "calendar": ("graph", "google", "macos")}
-WIRED = {"mail": ("graph", "gmail"), "calendar": ("graph", "google")}
+WIRED = {"mail": ("graph", "gmail"), "calendar": ("graph", "google", "macos")}
 DEFAULT = "graph"
 
 
@@ -282,9 +291,10 @@ def _graph():
 
 
 def _refuse_resident(what: str) -> None:
-    """A resident process under mail mediation holds no Google token: the
-    same PermissionError a refused graph_client import gives it, so its
-    caller's own fallback to the mediator runs."""
+    """A resident process under mail mediation holds no Google token and
+    does not reach the Mac app: the same PermissionError a refused
+    graph_client import gives it, so its caller's own fallback to the
+    mediator runs."""
     if _mod("mail_mediation").should_mediate():
         raise PermissionError(13, f"Permission denied: a resident process reads no {what} "
                                   f"token under mail mediation; the mediator reads it")
@@ -303,8 +313,35 @@ def _google_calendar():
     return _mod("google_calendar_backend").GoogleCalendarBackend(account("calendar"))
 
 
+def _macos_calendar():
+    """The calendars on this Mac, through the app the owner's processes
+    reach."""
+    _refuse_resident("Mac Calendar")
+    return _mod("native_accounts").calendar_client()
+
+
 _CLIENTS = {"mail": {"graph": _graph, "gmail": _gmail},
-            "calendar": {"graph": _graph, "google": _google_calendar}}
+            "calendar": {"graph": _graph, "google": _google_calendar, "macos": _macos_calendar}}
+
+
+def calendar_write_refusal(*, owner: bool | None = None) -> str:
+    """Why this install cannot add, move or delete an event on the main
+    calendar, in one plain sentence, or "" when it can. The Google calendars
+    a staged event names with its `calendar` key are not the main calendar."""
+    if configured("calendar", owner=owner) != "macos":
+        return ""
+    return _mod("native_accounts").no_writes_line()
+
+
+def calendar_write_note(*, owner: bool | None = None) -> str:
+    """What a lane's prompt says where calendar_write_refusal refuses, ""
+    where the main calendar takes changes."""
+    line = calendar_write_refusal(owner=owner)
+    return (f"THE USER'S MAIN CALENDAR IS ONLY READ ON THIS INSTALL. {line} Never stage an event, a hold, "
+            "a move or a delete on it (a pending-event*.json with no \"calendar\" key), and never say one is "
+            "coming: give the time and say to change it in the Calendar app. Offered times are not held. A "
+            "Google account named in \"calendar\" and the EA-Managed calendar on Google work as always."
+            if line else "")
 
 
 # The owner's copy of the choice, in the owner-private directory.

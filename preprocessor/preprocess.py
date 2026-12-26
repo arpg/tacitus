@@ -2295,9 +2295,33 @@ LAST_CALENDAR_FETCH_ERRORS: list = []
 LAST_WORK_HOURS: dict = {}
 
 
+def _mac_not_read(exc) -> dict | None:
+    """The `calendar_fetch_errors` entry for a failed read of the calendars
+    on this Mac (native_accounts), or None for any other error."""
+    import calendar_reads
+    import native_accounts
+    line = native_accounts.not_read_line(exc)
+    return {"account": calendar_reads.MAC_ACCOUNT, "kind": "macos", "error": line, "code": exc.code} if line else None
+
+
+def _read_calendar(*windows: dict) -> tuple[list, dict | None]:
+    """(the calendar view of each window, None). The calendars on a Mac that
+    cannot be read give empty views and the entry that says so: the run goes
+    on for the mail, and compute_merged_availability offers no time. Every
+    other backend's error ends the run."""
+    try:
+        return [calendar_client.get_calendar_view(**w) for w in windows], None
+    except Exception as e:
+        entry = _mac_not_read(e)
+        if entry is None:
+            raise
+        return [[] for _ in windows], entry
+
+
 def compute_merged_availability(
     outlook_events: list,
     days_ahead: int = 14,
+    not_read: dict | None = None,
 ) -> list:
     """
     Free time slots across ALL calendars:
@@ -2310,16 +2334,33 @@ def compute_merged_availability(
     the solver reads them. A second implementation here would publish
     slots the solver rejects.
 
-    A slot is free ONLY if free in ALL calendars.
+    A slot is free ONLY if free in ALL calendars. `not_read` is
+    _read_calendar's entry when the owner's own calendar was not read: no
+    slot is published then.
     """
     # Fetch Google Calendar events for all configured accounts
     google_events = gcal.get_all_events(days_ahead=days_ahead)
 
-    result = sched_engine.compute_free_slots(
-        outlook_events=outlook_events,
-        google_events=google_events,
-        days_ahead=days_ahead,
-    )
+    now = datetime.now(timezone.utc)
+    try:
+        # A plain event on an EA-Managed calendar the Mac holds takes its time.
+        own = sched_engine.own_ea_managed_events(now, now + timedelta(days=days_ahead))
+        google_events = google_events + (own or [])
+        result = sched_engine.compute_free_slots(
+            outlook_events=outlook_events,
+            google_events=google_events,
+            days_ahead=days_ahead,
+        )
+    except Exception as e:
+        # The EA-Managed calendar can be on the Mac too.
+        entry = _mac_not_read(e)
+        if entry is None:
+            raise
+        not_read = not_read or entry
+        result = {"calendar_fetch_errors": sched_engine.calendar_fetch_errors(), "ea_managed_read": False}
+    if not_read:
+        result = {**result, "slots": [],
+                  "calendar_fetch_errors": [not_read, *result.get("calendar_fetch_errors", [])]}
 
     # Surface per-account fetch failures instead of silently treating a
     # dead account as "completely free" (which makes the solver propose
@@ -2341,6 +2382,7 @@ def compute_merged_availability(
     calendar_reads.note("google", sched_engine.calendar_fetch_errors(),
                         no_working_hours=no_working_hours(result),
                         no_ea_calendar=result.get("ea_managed_read", True) is None)
+    calendar_reads.note("macos", [{**not_read, "error": not_read["code"]}] if not_read else [])
 
     return result.get("slots", [])
 
@@ -2868,7 +2910,7 @@ def run_full_daily(force_full: bool = False) -> dict:
         print(f"  Archive: unavailable ({e})", file=sys.stderr)
 
     flagged = graph.get_flagged()
-    calendar = calendar_client.get_calendar_view(days_ahead=14)
+    (calendar,), calendar_not_read = _read_calendar({"days_ahead": 14})
     working_hours = calendar_client.get_working_hours()
 
     # Pre-briefing closure scrubber: walks open ledger items and closes
@@ -3128,7 +3170,7 @@ def run_full_daily(force_full: bool = False) -> dict:
         print(f"  Teams DMs: failed ({e}), continuing without", file=sys.stderr)
 
     # Compute availability for scheduling requests
-    availability = compute_merged_availability(calendar)
+    availability = compute_merged_availability(calendar, not_read=calendar_not_read)
 
     open_obligations = _ledger_mod.get_open_entries()
 
@@ -3256,7 +3298,7 @@ def run_full_daily(force_full: bool = False) -> dict:
             "total_delta_items": delta_item_count,
             "total_inbox": len(inbox),
             "flagged_count": len(flagged),
-            "events_next_14d": len(calendar),
+            "events_next_14d": None if calendar_not_read else len(calendar),
             "open_obligations": len(all_open),
             # ea-config.json "obligation_split": {"enabled": true}; off, the
             # footer keeps its one total.
@@ -3375,13 +3417,13 @@ def run_scheduling_check() -> dict:
 
     inbox = graph.get_messages("inbox", days_back=2)
     sent = graph.get_sent(days_back=7)
-    calendar = calendar_client.get_calendar_view(days_ahead=14)
+    (calendar,), calendar_not_read = _read_calendar({"days_ahead": 14})
     working_hours = calendar_client.get_working_hours()
 
     gate = _mail_gate(inbox, "scheduling-check")
     new_scheduling, _queued = queue_scheduling(detect_scheduling_requests(inbox, sent, gate=gate), gate)
 
-    availability = compute_merged_availability(calendar)
+    availability = compute_merged_availability(calendar, not_read=calendar_not_read)
 
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -3587,11 +3629,9 @@ def run_full_weekly() -> dict:
     print(f"  Sent: {len(sent)} messages ({sent_days_back}d window)", file=sys.stderr)
 
     flagged = graph.get_flagged()
-    calendar = calendar_client.get_calendar_view(days_ahead=21)
-    past_calendar = calendar_client.get_calendar_view(
-        start=datetime.now(timezone.utc) - timedelta(days=60),
-        end=datetime.now(timezone.utc),
-    )
+    now_utc = datetime.now(timezone.utc)
+    (calendar, past_calendar), calendar_not_read = _read_calendar(
+        {"days_ahead": 21}, {"start": now_utc - timedelta(days=60), "end": now_utc})
     working_hours = calendar_client.get_working_hours()
     todo_lists = graph.get_todo_lists()
 
@@ -3615,7 +3655,7 @@ def run_full_weekly() -> dict:
 
     open_obligations = _ledger_mod.get_open_entries()
     _mark_keep(open_obligations)
-    availability = compute_merged_availability(calendar)
+    availability = compute_merged_availability(calendar, not_read=calendar_not_read)
 
     # RESET delta tracking for the new week
     # This means Monday morning's run will be a "first run" with full context
@@ -3634,7 +3674,7 @@ def run_full_weekly() -> dict:
             "sent_window_days": sent_days_back,
             "sent_count": len(sent),
             "flagged_count": len(flagged),
-            "events_next_21d": len(calendar),
+            "events_next_21d": None if calendar_not_read else len(calendar),
             "open_obligations": len(open_obligations),
             "archived_this_week": sum(1 for o in open_obligations if o.get("email_archived")),
             "todo_lists": len(todo_lists),

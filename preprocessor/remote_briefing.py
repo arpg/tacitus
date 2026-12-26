@@ -1863,6 +1863,19 @@ def room_entries(cands: dict[str, dict], lists: dict) -> list[dict]:
     return out
 
 
+def _calendar_lines(b: dict) -> list[str]:
+    """One warning for each calendar the briefing could not read. The
+    calendars on a Mac say it in their own words (native_accounts)."""
+    out = []
+    for err in b.get("calendar_fetch_errors") or []:
+        if isinstance(err, dict) and err.get("kind") == "macos":
+            out.append(f":warning: {_clean(err.get('error'), 400)}")
+        else:
+            acct = err.get("account") if isinstance(err, dict) else err
+            out.append(f":warning: Calendar source {_clean(acct, 60)} failed to load; free time below may be wrong.")
+    return out
+
+
 def render_morning(b: dict, cands: dict[str, dict], plan: dict, *, now: datetime,
                    drafts: list[dict], escalated: list[dict], audit: dict | None = None,
                    stale: bool = False, fallback: str = "", still_open: int = 0) -> str:
@@ -1874,9 +1887,7 @@ def render_morning(b: dict, cands: dict[str, dict], plan: dict, *, now: datetime
     out = [f":sunny: *Morning Briefing, {local:%a %b} {local.day}*"]
     if stale:
         out.append(":warning: The mail sync failed this run; this briefing uses older data.")
-    for err in b.get("calendar_fetch_errors") or []:
-        acct = err.get("account") if isinstance(err, dict) else err
-        out.append(f":warning: Calendar source {_clean(acct, 60)} failed to load; free time below may be wrong.")
+    out += _calendar_lines(b)
     if fallback:
         out.append(f":warning: {fallback}")
     for r, line in lists["due"]:
@@ -1976,6 +1987,7 @@ def render_afternoon(b: dict, cands: dict[str, dict], plan: dict, *, now: dateti
     out = [f":coffee: *Afternoon Update, {local:%a %b} {local.day}*"]
     if stale:
         out.append(":warning: The mail sync failed this run; this update uses older data.")
+    out += _calendar_lines(b)
     if fallback:
         out.append(f":warning: {fallback}")
     out += ["", f"*{_sections.word('since', 'post')}:*"]

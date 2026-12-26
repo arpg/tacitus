@@ -214,9 +214,10 @@ def _guestless_enabled() -> bool:
 
 def _create_guestless_event(channel: str, thread_ts: str | None, ev: dict) -> bool:
     """Create a staged guestless Outlook event at once. False sends it to a
-    Create card: it has guests, is on a Google calendar, is past the cap, or
-    the create failed, or the install turned the option off."""
-    if not _guestless_enabled() or not _is_guestless(ev):
+    Create card: it has guests, is on a Google calendar, is past the cap, the
+    create failed, the install turned the option off, or the main calendar
+    is only read (the card step says so)."""
+    if not _guestless_enabled() or not _is_guestless(ev) or _calendar_write_refusal():
         return False
     start, end = _event_time_local(ev.get("start", "")), _event_time_local(ev.get("end", ""))
     subject = str(ev.get("subject", ""))
@@ -383,13 +384,27 @@ def _google_calendar_account(name) -> tuple[str, str]:
     return "", f"unknown calendar '{want}'; use outlook or one of: {known}"
 
 
+def _calendar_write_refusal() -> str:
+    """accounts.calendar_write_refusal by the owner's choice of calendar:
+    why nothing can change on the main calendar, or ""."""
+    from preprocessor import accounts as _accounts
+    return _accounts.calendar_write_refusal(owner=True)
+
+
 def _staged_google_target(kind: str, subject: str, calendar, attendees="",
                           optional_attendees="", channel: str = "",
                           thread_ts: str | None = None) -> tuple[str, bool]:
     """(Google account or "", ok) for a staged event's `calendar` key. On an
-    unknown name, or attendees on a Google event (which invites no one),
+    unknown name, a main calendar that is only read (_calendar_write_refusal), or attendees on a Google event (which invites no one),
     posts why in the thread and returns ok False: no button is posted."""
     google, err = _google_calendar_account(calendar)
+    if not google and not err:
+        cannot = _calendar_write_refusal()
+        if cannot:
+            log.warning(f"staged {kind} refused: the main calendar is only read")
+            FRONTEND.post(channel=channel, thread_ts=thread_ts,
+                          text=f":x: No {kind} button for '{subject or 'the event'}'. {cannot}")
+            return "", False
     if google and not err and (_csv(attendees) or _csv(optional_attendees)):
         err = (f"an event on {google} cannot invite anyone; stage it without "
                f"\"calendar\" to send Outlook invites, or drop the attendees")

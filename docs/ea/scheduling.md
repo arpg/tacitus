@@ -189,6 +189,12 @@ series id moves or deletes every occurrence; an occurrence id only that
 one. A move changes the time, title or location; to change a series'
 days, delete it and stage a new one.
 
+**A calendar that is only read:** when a calendar verb answers
+`"status": "unsupported"`, or the bot says there is no button because it
+cannot add, move or delete events, nothing was changed and staging again
+does not help. Give the user the time and say to change it in the
+Calendar app.
+
 **Holds on Outlook:** add `"hold": true` to a pending event with no
 attendees. It is created shown as tentative and tagged "EA Hold", and you
 may release it later yourself with

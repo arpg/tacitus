@@ -1305,6 +1305,14 @@ def agreed_time(thread: dict, src) -> str:
     return times[0] if at.timestamp() > float(src.now) else ""
 
 
+def _calendar_only_read() -> bool:
+    if __package__:
+        from . import accounts
+    else:
+        import accounts
+    return bool(accounts.calendar_write_refusal(owner=True))
+
+
 def meeting_tap(f: Found, src) -> str:
     """One list: the fixed note the opened item offers for its meeting:
     "times" (Reply with times) where the thread's record asks to meet, the
@@ -1313,7 +1321,8 @@ def meeting_tap(f: Found, src) -> str:
     Only on an open reply, question with a reply behind it, or to-do with
     a mail thread that the owner has not answered since, never on a kept
     one, with no draft waiting for his Send, and not while a note's turn
-    runs on it or after that tap's turn answered today."""
+    runs on it or after that tap's turn answered today. "invite" only where
+    the main calendar takes events (accounts.calendar_write_refusal)."""
     kind = f.item.get("kind")
     if f.keep or not f.conv or kind not in ("reply", "question", "item") or not _open_row(f):
         return ""
@@ -1325,6 +1334,8 @@ def meeting_tap(f: Found, src) -> str:
         return ""
     sched = str(thread.get("scheduling") or (f.reply or {}).get("scheduling") or "none")
     which = "times" if sched in ASKS_TO_MEET else "invite" if agreed_time(thread, src) else ""
+    if which == "invite" and _calendar_only_read():
+        return ""
     note = f.note or {}
     if note.get("state") == "working" or (note.get("tap") == which and note.get("state") != "failed"):
         return ""

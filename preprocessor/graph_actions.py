@@ -1302,13 +1302,49 @@ def _user_zone():
     return user_tz.zone(graph.EA_DIR)
 
 
+def _accounts():
+    try:
+        import accounts
+    except ModuleNotFoundError:
+        from preprocessor import accounts
+    return accounts
+
+
+def _event_client():
+    """Where the calendar verbs read: the client for the calendars on this
+    Mac when they are the install's calendar (accounts.configured), else
+    Graph. The owner's own choice counts, since the resident's calls come
+    through the mediator."""
+    acc = _accounts()
+    return acc.calendar() if acc.configured("calendar") == "macos" else graph
+
+
+def _event_read_error(client, exc) -> str:
+    """What a failed read of the calendar says: the backend's own sentence
+    when it has one."""
+    line = client.failure_line(exc) if client is not graph else None
+    return line or str(exc)
+
+
+def _no_event_write(**which) -> bool:
+    """True, with the refusal printed, when this install cannot change its
+    calendar (accounts.calendar_write_refusal). Asked before a one-time
+    approval is spent."""
+    refusal = _accounts().calendar_write_refusal()
+    if refusal:
+        print(json.dumps({"status": "unsupported", "error": refusal, **which}, indent=2))
+    return bool(refusal)
+
+
 def cmd_calendar_view(args):
-    """Outlook calendar events for a date range: the grounding primitive for
+    """The main calendar's events for a date range: the grounding primitive for
     'is X actually on the calendar?' checks, past the briefing's
     today/tomorrow window. Use --start/--end (ISO; naive = the user's zone) or
     --days. The my_response field (none/accepted/tentativelyAccepted/declined/
     organizer) answers 'did I accept the invite?'."""
+    client = _event_client()
     start = end = None
+    window = {"days_ahead": args.days}
     if getattr(args, "start", None) and getattr(args, "end", None):
         try:
             mt = _user_zone()
@@ -1321,9 +1357,17 @@ def cmd_calendar_view(args):
                 d = d.replace(tzinfo=mt)
             return d
         start, end = _parse(args.start), _parse(args.end)
-        events = graph.get_calendar_view(start, end)
-    else:
-        events = graph.get_calendar_view(days_ahead=args.days)
+        window = {"start": start, "end": end}
+    try:
+        events = client.get_calendar_view(**window)
+    except Exception as e:
+        line = _event_read_error(client, e) if client is not graph else ""
+        if not line:
+            raise
+        # An error and a failed exit, never an empty list: a calendar that
+        # was not read is not a calendar with nothing on it.
+        print(json.dumps({"error": line}))
+        sys.exit(1)
 
     def _f(dct, *path, default=""):
         cur = dct
@@ -1403,13 +1447,18 @@ def cmd_calendar_view(args):
             # reconciler: an occurrence of a standing series carries its
             # master id, and showAs distinguishes a real block from an
             # event marked Free.
-            "series_master_id": e.get("seriesMasterId", ""),
+            # A Mac gives no rule for a series, so its occurrences stand
+            # alone and the reconciler mirrors each one.
+            "series_master_id": e.get("seriesMasterId", "") if client is graph else "",
             "event_type": e.get("type", ""),
             "show_as": e.get("showAs", ""),
             # The EA's own tentative holds, which clear-hold may release
             # without a button; everything else needs the Delete button.
             "categories": e.get("categories", []) or [],
-            "ea_hold": graph.is_ea_hold(e)[0],
+            "ea_hold": client.is_ea_hold(e)[0],
+            # Only on a Mac calendar the scope file marks as not blocking
+            # (a family calendar): it takes none of the user's time.
+            **({"blocks_availability": False} if e.get("blocks_availability") is False else {}),
         })
     print(json.dumps({"count": len(out),
                       "times": "start/end are UTC wall-clock with no offset; start_local/end_local are "
@@ -1501,6 +1550,8 @@ def _recurrence_from_args(args, start, end):
 
 
 def cmd_create_event(args):
+    if _no_event_write(subject=args.subject):
+        return
     # In the user's zone before anything reads the date (the recurrence
     # range): the card showed the staged time converted there.
     start = graph.to_user_local(datetime.fromisoformat(args.start))
@@ -1565,6 +1616,8 @@ def cmd_create_event(args):
 
 def cmd_update_event(args):
     """Update (reschedule) an existing calendar event. Requires --confirm-token."""
+    if _no_event_write(event_id=args.event_id):
+        return
     if not args.confirm_token:
         print(json.dumps({
             "error": "BLOCKED: update-event requires --confirm-token. "
@@ -1614,6 +1667,8 @@ def cmd_update_event(args):
 
 def cmd_delete_event(args):
     """Delete a calendar event. Requires --confirm-token."""
+    if _no_event_write(event_id=args.event_id):
+        return
     if not args.confirm_token:
         print(json.dumps({
             "error": "BLOCKED: delete-event requires --confirm-token. "
@@ -1647,11 +1702,12 @@ def cmd_delete_event(args):
 
 def cmd_get_event(args):
     """Retrieve a single calendar event by ID."""
+    client = _event_client()
     try:
-        result = graph.get_event(args.event_id)
+        result = client.get_event(args.event_id)
         print(json.dumps(result, indent=2))
     except Exception as e:
-        print(json.dumps({"error": str(e), "event_id": args.event_id}, indent=2))
+        print(json.dumps({"error": _event_read_error(client, e), "event_id": args.event_id}, indent=2))
 
 
 def cmd_clear_hold(args):
@@ -1659,6 +1715,8 @@ def cmd_clear_hold(args):
     reads the event and deletes it only when it is tagged 'EA Hold', shown
     as tentative, has no attendees and the user organises it; anything
     else comes back refused with the failed check named."""
+    if _no_event_write(event_id=args.event_id):
+        return
     try:
         out = graph.clear_hold(args.event_id)
         if out.get("status") == "hold_cleared":

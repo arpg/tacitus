@@ -777,6 +777,15 @@ def _record(conversation_id: str) -> dict:
         return {}
 
 
+def _no_writes() -> str:
+    """Why no invite can be made on this install's calendar, or ""."""
+    try:
+        import accounts
+    except ModuleNotFoundError:
+        from preprocessor import accounts
+    return accounts.calendar_write_refusal(owner=True)
+
+
 def offer(draft_id: str, conversation_id: str, draft: dict, *, said: str, where: dict, route: dict,
           read, staged=(), ctx: dict | None = None, record: dict | None = None,
           now: datetime | None = None, runner=None, acceptances=None, holds=None, cal=None):
@@ -786,7 +795,7 @@ def offer(draft_id: str, conversation_id: str, draft: dict, *, said: str, where:
     conversation the draft came from ({"ea_channel", "thread_ts"}), `read`
     get-conversation for a conversation id, `staged` the events of the
     Create cards that wait. The offer is kept in the store."""
-    if not draft_id or not conversation_id:
+    if not draft_id or not conversation_id or _no_writes():
         return None
     rec_ = _record(conversation_id) if record is None else record
     ctx = ctx or _acc().context()
@@ -822,6 +831,10 @@ def tap(draft_id: str, rec: dict, *, staged=(), now: float | None = None, runner
     if start is None or start.timestamp() < now + GRACE.total_seconds():
         settle(draft_id, "retired", "passed")
         return {"said": ":zzz: Not staged: the meeting time has passed."}
+    cannot = _no_writes()
+    if cannot:
+        settle(draft_id, "retired", "read-only")
+        return {"said": f":no_entry_sign: Not staged: {cannot}"}
     seen = check(ev, names=rec.get("names") or (), staged=staged, acceptances=acceptances,
                  offers=load(), draft_id=draft_id, runner=runner, holds=holds, read=cal)
     if seen["exists"]:

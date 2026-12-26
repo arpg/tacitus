@@ -396,7 +396,7 @@ def _fetch_evidence(*, no_fetch: bool = False,
         except Exception as e:
             status["sent"] = f"unavailable: {type(e).__name__}: {e}"
         try:
-            events = graph.get_calendar_view(days_ahead=30)
+            events = accounts.calendar().get_calendar_view(days_ahead=30)
             status["calendar"] = f"ok ({len(events)} events)"
         except Exception as e:
             status["calendar"] = f"unavailable: {type(e).__name__}: {e}"
