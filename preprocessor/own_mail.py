@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
 """Whether the user sent a message, from what his mailbox says.
 
-A sender line is text in the message. What the mailbox itself records is
-where it keeps the message, so the keep rules (mail_privacy.py,
-privacy_rules.py) ask here before they count a message as the user's own.
+The keep rules (mail_privacy.py, privacy_rules.py) ask here before they
+count a message as the user's own.
 
 Outlook: a sent message is in the mailbox's Sent Items folder
 (`parentFolderId` is the id of the well-known folder `sentitems`).
 
 Gmail: a sent message has the label SENT, none of DRAFT, INBOX, SPAM and
 TRASH, and none of the header fields a mail server writes on a message it
-delivers (DELIVERY_HEADERS). SENT alone is not enough: it is a label, not
-a record of a send. The Gmail readers (gmail_client.py, gmail_backend.py)
-hold the labels and the headers, so they answer with gmail_sent() and hand
-the answer on as SENT_COPY. The Outlook read verbs (graph_actions.py) put
-the same key on each row that names the user as its sender.
+delivers (DELIVERY_HEADERS). All of these are needed. The Gmail readers
+(gmail_client.py, gmail_backend.py) hold the labels and the headers, so
+they answer with gmail_sent() and hand the answer on as SENT_COPY. The
+Outlook read verbs (graph_actions.py) put the same key on each row that
+names the user as its sender.
 
 In both, the sender must be an address of the user too. Whatever cannot be
 seen counts as "no": the message is then read and scored like anyone

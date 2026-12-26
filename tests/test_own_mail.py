@@ -190,7 +190,7 @@ def test_an_automatic_reply_says_so(more, answer):
 
 # ── the mail tick ─────────────────────────────────────────────────────
 
-def test_received_mail_with_the_users_address_lifts_nothing_now_or_later(env):
+def test_mail_the_mailbox_shows_as_received_lifts_nothing_now_or_later(env):
     first = mail("a1", "c1", hours=5)
     copy = mail("x1", "c1", frm=ME, to=APPLICANT, hours=4)
     out = tick(Mailbox(first, copy))
