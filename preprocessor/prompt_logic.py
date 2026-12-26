@@ -1051,8 +1051,6 @@ def asks_for_claude_file(msg: str) -> bool:
     The claude-handoff skill and the turn's hand-off mark
     (owner_words.is_handoff_ask) both read this, so they agree."""
     text = " ".join(str(msg or "").split()).lower().replace("\u2019", "'")
-    if "claude" not in text:
-        return False
     for sentence in _SENTENCE_END.split(text):
         for m in _CLAUDE_FILE.finditer(sentence):
             if not _NOT_ASKED.search(sentence[:m.start()].rsplit(",", 1)[-1]):
