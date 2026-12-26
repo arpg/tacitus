@@ -2520,8 +2520,8 @@ function stateShown() {
 }
 
 // The Claude button shows with Done, unless the bot says Claude is not set up on its computer (/me's
-// `claude`, false only then). Each /me read while the app is open brings it up to date.
-function claudeShown() { $('to-claude').hidden = $('thread-state').hidden || (S.me || {}).claude === false; }
+// `claude`, false only then). Each /me read while the app is open (`me`) brings it up to date.
+function claudeShown(me) { if (me && S.me) S.me.claude = me.claude; $('to-claude').hidden = $('thread-state').hidden || (S.me || {}).claude === false; }
 
 // The Claude button: asks Tacitus for one file for the Claude app (skills/claude-handoff.md),
 // back on its reply with Send to Claude (claudeButton). A canned text a tap
@@ -2860,6 +2860,7 @@ async function reconnect(handle) {
   try {
     await pickTransport();
     const me = await call('GET', '/me');
+    claudeShown(me);
     if (relayCopy() && !(await checkBundle())) {
       // the copy is being replaced or refused: look again, never stop here
       setTimeout(() => reconnect(handle), 30000);
@@ -6072,7 +6073,7 @@ async function lookAgain(me) {
   S.looking = true;
   try {
     const now = me || await call('GET', '/me');
-    if (now) { S.me.claude = now.claude; claudeShown(); }
+    claudeShown(now);
     if (!now || !now.bundle || now.bundle === S.me.bundle) return;
     if (!T.relay || relayCopy()) await checkBundle();
     else await updateOverRelay();

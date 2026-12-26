@@ -217,6 +217,56 @@ def test_a_hand_off_ask_is_the_button_or_words_that_load_the_skill():
     assert ow.asks_to_include("and include the kept mail from Rowan") and not ow.asks_to_include("thanks")
 
 
+@pytest.mark.parametrize("text", [
+    "Make me a file for the Claude app",       # the browser test's own words
+    "Give me a file to take to the Claude app.",
+    "I need a file for Claude",
+    "please make a file for claude, please",
+    "No, make one file of this conversation for the Claude app",
+    "Can you put this in a file I can upload to the Claude app?",
+    "Can I have a document for the Claude app",
+    "A file for the Claude app, please",
+    "I\u2019d like a file for my Claude chat about the budget",
+    "Package this for the Claude app",
+    "Export this thread to the Claude app",
+    "I want to take this conversation to the Claude app",
+    "Make a Claude hand-off file",
+])
+def test_a_plain_request_for_the_file_is_a_hand_off_ask_and_loads_the_skill(text):
+    """The mark that lets the file be attached and the skill that writes it
+    read the same words, and the export flow, which takes a thread's turn
+    over, stays out."""
+    import prompt_logic as pl
+    assert ow.is_handoff_ask(text)
+    for in_thread in (True, False):
+        skills = pl.detect_skills(text, in_thread)
+        assert "claude-handoff" in skills and "context-export" not in skills, skills
+
+
+@pytest.mark.parametrize("text", [
+    "Is the Claude app better than the one I use?",
+    "Read the file for the Claude workshop",
+    "Write a document for the Claude app workshop",
+    "Write a short note about how to use the Claude app",
+    "I need to pay for the Claude app",
+    "The file for the Claude app is missing",
+    "Did you make a file for the Claude app?",
+    "Don\u2019t make a file for the Claude app, answer here",
+    "Do not send this to the Claude app",
+    "Make a file for Claude and Rowan",        # a person of that name
+    "Send the file for Claude, Rowan and Sam",
+    "Send this to Claude",
+    "Draft a letter for Claude",
+    "Make a file for Rowan. Claude is not set up here",
+    "Put the budget file in the shared folder",
+])
+def test_talk_about_claude_is_no_hand_off_ask(text):
+    """A match changes how the turn reads mail, so only a request counts."""
+    import prompt_logic as pl
+    assert not ow.is_handoff_ask(text)
+    assert "claude-handoff" not in pl.detect_skills(text, False)
+
+
 def test_owner_staged_keeps_what_he_typed_and_whether_he_started_the_turn():
     owner_staged.remember("m-tap", "", started=False, handoff=True)
     assert not owner_staged.holds("m-tap") and owner_staged.handoff_ask("m-tap")
@@ -474,7 +524,8 @@ def test_a_claude_file_is_attached_only_from_a_hand_off_turn_as_codes_copy(tmp_p
     assert attach("main", "t5", reply, (), "mono") == 1
     assert uploads == [("plan.pdf", b"%PDF")] and built == []
     assert posts == [":information_source: plan-2026-11-30.claude.md is not attached: a file for Claude "
-                     "comes only when you ask for one."]
+                     "comes only when you ask for one. To get it, type: make a Claude handoff file."]
+    assert ow.is_handoff_ask(posts[0].split("type: ")[1]), "the words the notice gives work"
     asked = {"handoff": True, "mode": "off", "words": "", "proof": None}
     (docs / "plan-2026-11-30.claude.md").write_bytes(b"# Plan v2\n")
     assert attach("main", "t6", reply, (), "mono", handoff=asked, run_id="run-h") == 2

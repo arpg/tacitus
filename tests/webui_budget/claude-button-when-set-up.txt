@@ -1,1 +1,1 @@
-+6  a conversation's Claude button shows only while Claude is set up on the computer, and follows each /me the open page reads
++7  a conversation's Claude button shows only while Claude is set up on the computer, and follows each /me the open page reads
