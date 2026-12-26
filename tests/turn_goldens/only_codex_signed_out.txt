@@ -74,14 +74,14 @@ reply_check.harness_of(claude=False, hosted='codex') -> 'codex'
 _LIVE_RUNS.unregister('run-0001') -> None
 _LIVE_RUNS.finish('run-0001') -> False
 _owner_staged.after_turn('1700000000.000100', 'run-0001') -> ''
-style_guard.strip_em_dashes(<text 60f98adffb>) -> (<text 60f98adffb>, 0)
-_scrub_turn_reply('C-MAIN', <text 60f98adffb>) -> <text 60f98adffb>
+style_guard.strip_em_dashes(<text 6c9371eba6>) -> (<text 6c9371eba6>, 0)
+_scrub_turn_reply('C-MAIN', <text 6c9371eba6>) -> <text 6c9371eba6>
 _tiers.tier_of_model('model-codex') -> 'opus'
 _brand.assistant() -> 'Tacitus'
 _tiers.label('opus', backstop=None, note='') -> 'opus'
 _routing.harness_of('opus') -> 'claude'
 _record_invocation('model-codex', 1.5, '', cost_usd=0.0, usage={}, label='Tacitus · opus', provider='claude') -> <text 32a6dad9d6>
-_note_answer('1700000000.000100', <text 60f98adffb>) -> None
+_note_answer('1700000000.000100', <text 6c9371eba6>) -> None
 _turn_lane('C-MAIN', 'U-OWNER') -> 'main'
 _tiers.note_turn(tier='opus', source='default', lane='main', model='model-codex', channel='C-MAIN', thread_ts='1700000000.000100', note='', elapsed_s=1.5) -> None
 prompt_logic._extract_entities('What is on my calendar this week?') -> {'entity-a'}
@@ -90,25 +90,26 @@ _staged_exists('pending-event-update.json', 'tok-1') -> False
 _staged_exists('pending-event-delete.json', 'tok-1') -> False
 _routing.harness_of('opus') -> 'claude'
 dispatch_log.log_claude(msg='What is on my calendar this week?', path='claude_single', tool_calls=[], briefing_ids=['item-1'], entities=['entity-a'], duration_ms=1500, cost_usd=0.0, num_turns=0, produced_draft=False, produced_event=False, produced_ledger_op=False, prompt_size={'kind': 'main', 'bytes': 3984, 'harness': 'claude'}) -> None
-_ghost_note_turn(run_id='run-0001', channel='C-MAIN', thread_ts='1700000000.000100', user_id='U-OWNER', user_msg='What is on my calendar this week?', response=<text df3f4f3815>, cr=<result 1> ClaudeResult(output=<text 60f98adffb>, returncode=1), model='model-codex') -> None
+_ghost_note_turn(run_id='run-0001', channel='C-MAIN', thread_ts='1700000000.000100', user_id='U-OWNER', user_msg='What is on my calendar this week?', response=<text b81194068b>, cr=<result 1> ClaudeResult(output=<text 6c9371eba6>, returncode=1), model='model-codex') -> None
 _detect_skills_logic('What is on my calendar this week?', False) -> []
-opik_trace.trace_slack(msg='What is on my calendar this week?', is_thread=False, skills=[], modules=set(), complexity='session-new', use_mcp=False, dispatch_path='claude_single', output=<text df3f4f3815>, duration_s=1.5, model='model-default') -> None
+opik_trace.trace_slack(msg='What is on my calendar this week?', is_thread=False, skills=[], modules=set(), complexity='session-new', use_mcp=False, dispatch_path='claude_single', output=<text b81194068b>, duration_s=1.5, model='model-default') -> None
 _format_scheduler_trace(<result 1>.tool_calls) -> ''
-_smart_chunk(<text df3f4f3815>, 3000) -> [<text df3f4f3815>]
-FRONTEND.post(channel='C-MAIN', thread_ts='1700000000.000100', text=<text df3f4f3815>) -> 'ref-1'
+_smart_chunk(<text b81194068b>, 3000) -> [<text b81194068b>]
+FRONTEND.post(channel='C-MAIN', thread_ts='1700000000.000100', text=<text b81194068b>) -> 'ref-1'
 log INFO 'Posted chunk 1/1 to Slack thread 1700000000.000100'
-_retry_button('C-MAIN', '1700000000.000100', '1700000000.000100', 'ref-1', <text df3f4f3815>) -> None
+_retry_button('C-MAIN', '1700000000.000100', '1700000000.000100', 'ref-1', <text b81194068b>) -> None
 _swap_reaction('C-MAIN', '1700000000.000100', 'eyes', 'warning') -> None
-_write_scheduler_dump(msg_ts='1700000000.000100', user_msg='What is on my calendar this week?', thread_ts='1700000000.000100', needed_modules=set(), prompt_mode='mono', cr=<result 1>, claude_text=<text df3f4f3815>, scheduler_trace='', draft_id=None, always=False) -> None
+_offer_model_signin('C-MAIN', '1700000000.000100', 'codex', '401 Unauthorized') -> False
+_write_scheduler_dump(msg_ts='1700000000.000100', user_msg='What is on my calendar this week?', thread_ts='1700000000.000100', needed_modules=set(), prompt_mode='mono', cr=<result 1>, claude_text=<text b81194068b>, scheduler_trace='', draft_id=None, always=False) -> None
 _surface_run_drafts('C-MAIN', '1700000000.000100', 4096, 'run-0001', 'mono', tool_calls=<result 1>.tool_calls) -> []
-draft_events.gmail_ids_in(<text 60f98adffb>) -> []
+draft_events.gmail_ids_in(<text 6c9371eba6>) -> []
 _called_gmail_draft_tool(<result 1>.tool_calls) -> False
 _post_unjournalled_gmail_drafts('C-MAIN', '1700000000.000100', [], called_gmail_tool=False, run_started=1800000001.0, label='mono') -> None
 _claim_event_actions(newer_than=1800000001.0, token='tok-1') -> []
 _post_claimed_actions('C-MAIN', '1700000000.000100', [], 'mono') -> None
 _open_rooms_for_new_projects('C-MAIN', '1700000000.000100', 1800000001.0, 'mono') -> None
-_attach_reply_files('C-MAIN', '1700000000.000100', <text df3f4f3815>, [], 'mono', handoff=None, run_id='run-0001') -> None
-_warn_if_button_promised('C-MAIN', '1700000000.000100', <text 60f98adffb>, 'mono') -> None
+_attach_reply_files('C-MAIN', '1700000000.000100', <text b81194068b>, [], 'mono', handoff=None, run_id='run-0001') -> None
+_warn_if_button_promised('C-MAIN', '1700000000.000100', <text 6c9371eba6>, 'mono') -> None
 <event 1>.set()
 _LIVE_RUNS.forget('run-0001') -> None
 _active_threads.discard('1700000000.000100') -> None

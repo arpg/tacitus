@@ -467,6 +467,13 @@ th { background: var(--code-bg); font-weight: 600; }
 .card-away p { margin: 0 0 6px; }
 .card-away[role=note] p { color: var(--muted); font-size: 13px; }
 .card-note:empty { display: none; }
+/* an AI sign-in on its card: the link, then the code, large enough to read across to another screen */
+.signin { margin: 8px 0; }
+.signin p { margin: 8px 0; }
+.signin-open { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.signin-code { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.signin-code code { font-size: 26px; font-weight: 600; letter-spacing: 1px; white-space: nowrap; user-select: all; -webkit-user-select: all; padding: 6px 10px; }
+.signin .signin-left, .signin .signin-care { font-size: 13px; color: var(--muted); }
 /* The day control: the native date field and Use with the day in words on one row where they fit, the hint under them. */
 .day-pick .card-ask { flex: 1 1 10em; max-width: 18em; min-height: 44px; } .day-use { flex: 0 0 auto; min-height: 44px; }
 .day-hint { flex: 1 1 100%; margin: 0; color: var(--muted); font-size: 13px; } .day-hint:empty { display: none; }
@@ -735,6 +742,14 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
 #settings-default .s-custom { color: var(--text); border-left: 3px solid var(--accent); padding-left: 8px; }
 #settings-default > .btn { grid-column: 1 / -1; justify-self: start; }
 #simple-note:empty { display: none; }
+#signins h3 { margin: 0 0 4px; font-size: 14px; }
+#signin-rows { list-style: none; margin: 0 0 16px; padding: 0; }
+#signin-rows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); }
+#signin-rows p { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--muted); }
+#signin-rows .s-out { color: var(--danger); }
+#signin-rows .s-works { font-weight: 400; color: var(--muted); }
+#signin-rows .s-step { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#signin-rows .s-step code { overflow-wrap: anywhere; }
 #settings-advanced > summary { padding-block: 8px; font-weight: 600; cursor: pointer; }
 .s-adv { display: grid; gap: 12px; margin-top: 4px; }
 @media (max-width: 599px) { #settings-default { grid-template-columns: minmax(0, 1fr); } } /* the pick under its name */

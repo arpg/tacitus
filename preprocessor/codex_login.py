@@ -139,13 +139,38 @@ def note(account: str, result: dict) -> None:
 
 # ── the programs ─────────────────────────────────────────────────────
 
-def _run(cmd: list[str], env: dict | None = None) -> subprocess.CompletedProcess | None:
-    """One short look; None when it did not end. The tests stand in here."""
+def bounded(cmd: list[str], *, given=None, timeout: float = TIMEOUT_S, **kw) -> subprocess.CompletedProcess | None:
+    """Run `cmd` with `given` on its stdin; None when it did not start or
+    did not end within `timeout`. A helper that sudo starts is root's, so
+    this process cannot end it: it is left behind then, with its pipes
+    closed, and never waited for (subprocess.run would wait for ever)."""
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_S, cwd="/", env=env,
-                              stdin=subprocess.DEVNULL)
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL if given is None else subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd="/", **kw)
     except (OSError, subprocess.SubprocessError):
         return None
+    try:
+        out, err = proc.communicate(given, timeout=timeout)
+        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    finally:
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                if pipe is not None:
+                    pipe.close()
+            except OSError:
+                pass
+
+
+def _run(cmd: list[str], env: dict | None = None) -> subprocess.CompletedProcess | None:
+    """One short look; None when it did not end. The tests stand in here."""
+    return bounded(cmd, env=env, text=True)
 
 
 def command(account: str) -> tuple[list[str], dict | None]:
