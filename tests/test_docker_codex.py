@@ -108,11 +108,17 @@ def test_the_seccomp_list_is_dockers_own_plus_five_calls():
     assert source in note and "seccomp/v0.3.0" in note
 
 
-def test_the_smoke_tries_the_settings_and_docker_s_defaults_and_ci_runs_it():
+def test_the_smoke_tries_the_settings_and_docker_s_defaults():
     smoke = (ROOT / "tests" / "install" / "docker-smoke.sh").read_text()
     part = smoke[smoke.index("\nsmoke_codex() {"):smoke.index("\ncase \"$PART\" in", smoke.index("smoke_codex() {"))]
     assert "codex_compose run --rm -T agent" in part and "codex_compose --default run --rm -T agent" in part
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+
+
+def test_ci_runs_that_smoke_on_the_image_it_built():
+    workflow = ROOT / ".github" / "workflows" / "ci.yml"
+    if not workflow.exists():
+        pytest.skip("the image holds no workflows")
+    ci = workflow.read_text()
     job = ci[ci.index("\n  wall-docker:"):ci.index("\n  bootstrap-linux:")]
     assert "docker-smoke.sh codex" in job and "docker build -t ea-system:ci" in job
 
