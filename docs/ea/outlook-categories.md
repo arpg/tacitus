@@ -67,6 +67,9 @@ signed out, at its limit, too busy or not installed, mail waits for up to
 two weeks. After that it keeps no tag, and `backfill` still takes it. Any
 other failure can come from the text of a message, so a message whose
 batch failed so 180 times (about two days) gets `auto-tagged` alone.
+Each such failure halves the next batch of waiting mail, and each answer
+doubles it again, so one message that makes the model fail does not keep
+the mail beside it from its tags.
 Mail kept from hosted models waits for the local model in the same way
 and never goes to a hosted one. The same
 tick lists Sent Items since the last tick and, for every conversation

@@ -58,7 +58,10 @@ next ask, and the mail waits for up to WAIT_KEEP. It then leaves the
 state file with no marker, so a backfill still takes it. Any other
 failure (an error, a timeout, an answer that is no JSON) can come from the
 batch's own text, so it is counted, and a message with WAIT_TRIES of them
-ends with the marker alone.
+ends with the marker alone. Each such failure halves the next batch of
+waiting mail and each answer to waiting mail doubles it, up to BATCH_CAP:
+one text that makes the model fail is parted from the mail beside it in a
+few asks, and after an outage the batches are soon whole again.
 
 The feature is per install: off unless ea-config.json sets
 `mail_tagger.enabled` to true. Off, `tick` runs only the plugin mail
@@ -711,15 +714,20 @@ def _hosted_tagger() -> bool:
     return not _remote_mode()
 
 
-def hold(state: dict, who: str, kind: str, now: datetime) -> None:
+def hold(state: dict, who: str, kind: str, now: datetime, size: int = BATCH_CAP) -> None:
     """`who` (hosted or local) gave no answer: when its waiting mail is asked
-    again, and whether new mail waits as long (`all`), which it does when
-    the next call would meet the same thing."""
+    again, in batches of `size`, and whether new mail waits as long (`all`),
+    which it does when the next call would meet the same thing."""
     n = _count(state["pause"].get(who), "n") + 1
     minutes = min(RETRY_MAX_MIN, RETRY_MIN * 2 ** min(n - 1, 8))
     # Half a minute early, so the tick that is due then takes it.
     state["pause"][who] = {"until": _iso(now + timedelta(minutes=minutes, seconds=-30)), "n": n,
-                           "all": kind in OUTAGE}
+                           "all": kind in OUTAGE, "size": size}
+
+
+def _batch_size(state: dict, who: str) -> int:
+    """How many waiting messages `who` is asked for in one call."""
+    return min(_count(state["pause"].get(who), "size") or BATCH_CAP, BATCH_CAP)
 
 
 def _count(row, key: str) -> int:
@@ -761,8 +769,8 @@ def _in_turn(ids, waiting: dict) -> list[str]:
 def _waiting_mail(graph, state: dict, window: list[dict], now: datetime) -> list[dict]:
     """The waiting messages this tick asks for that its own listing
     (`window`) does not hold, each read by id: a listing is one page, and a
-    long wait outgrows any page. While a model gives no answer, one batch is
-    read to ask it with. A message deleted, moved out of the inbox or tagged
+    long wait outgrows any page. Until a model answers whole batches again, one
+    batch is read to ask it with. A message deleted, moved out of the inbox or tagged
     meanwhile waits no more; one that cannot be read now stays for later."""
     import retry_policy
     waiting = state["waiting"]
@@ -773,7 +781,7 @@ def _waiting_mail(graph, state: dict, window: list[dict], now: datetime) -> list
     due: list[str] = []
     for who in ("hosted", "local"):
         if not _held(state, who, now):
-            most = BATCH_CAP if who in state["pause"] else TICK_BATCHES * BATCH_CAP
+            most = _batch_size(state, who) if who in state["pause"] else TICK_BATCHES * BATCH_CAP
             due += _in_turn([i for i, r in waiting.items() if _whose(r) == who], waiting)[:most]
     out, inbox_id, missed = [], "", 0
     for mid in due:
@@ -798,14 +806,14 @@ def _waiting_mail(graph, state: dict, window: list[dict], now: datetime) -> list
     return out
 
 
-def _batches(part: list[dict], waiting: dict) -> list[list[dict]]:
-    """New mail first, then waiting mail in its turn (_in_turn); no batch
-    holds both, so a text that makes the model fail holds up only the mail
-    that waited beside it."""
+def _batches(part: list[dict], waiting: dict, size: int = BATCH_CAP) -> list[list[dict]]:
+    """New mail first, then waiting mail in its turn (_in_turn), `size` in a
+    batch; no batch holds both, so a text that makes the model fail holds up
+    only the mail that waited beside it."""
     fresh = [m for m in part if m["id"] not in waiting]
     by_id = {m["id"]: m for m in part if m["id"] in waiting}
     late = [by_id[i] for i in _in_turn(by_id, waiting)]
-    return [rows[i:i + BATCH_CAP] for rows in (fresh, late) for i in range(0, len(rows), BATCH_CAP)]
+    return [rows[i:i + n] for rows, n in ((fresh, BATCH_CAP), (late, size)) for i in range(0, len(rows), n)]
 
 
 def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
@@ -872,7 +880,8 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
     for who, part in (("hosted", [m for m in todo if m["id"] not in kept]),
                       ("local", [m for m in todo if m["id"] in kept])):
         local = who == "local"
-        batches = _batches(part, waiting)
+        size = _batch_size(state, who) if wait else BATCH_CAP
+        batches = _batches(part, waiting, size)
         asked, rest = batches, []
         if wait:
             on_hold = _held(state, who, now)
@@ -895,6 +904,8 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
             if not verdicts:
                 silent = str((usage or {}).get("failed") or "")
                 counts = silent not in OUTAGE
+                if counts:
+                    size = max(1, min(size, len(batch) // 2))
                 for m in batch:
                     if wait and _wait(state, m, who, now, counts=counts) >= WAIT_TRIES and counts:
                         put(m, [MARKER], usage)
@@ -906,7 +917,8 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
                 rest += asked[k + 1:]
                 break
             answered = True
-            late_answered |= was_waiting
+            if was_waiting:
+                late_answered, size = True, min(size * 2, BATCH_CAP)
             for i, m in enumerate(batch):
                 mid = m["id"]
                 cats = validate(verdicts.get(str(i)), vocab_ids)
@@ -927,10 +939,14 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
         if wait and silent is not None:
             if late_answered:
                 state["pause"].pop(who, None)
-            hold(state, who, silent, now)
-        elif wait and answered and (late_answered or not any(_whose(r) == who for r in waiting.values())):
+            hold(state, who, silent, now, size)
+        elif wait and answered:
             # New mail that is answered says nothing about the mail that waits.
-            state["pause"].pop(who, None)
+            left = any(_whose(r) == who for r in waiting.values())
+            if late_answered or not left:
+                state["pause"].pop(who, None)
+            if late_answered and left and size < BATCH_CAP:
+                state["pause"][who] = {"size": size}    # asked again at the next tick
     out = {"tagged": tagged, "failed": failed, "skipped": len(msgs) - len(todo),
            "details": details}
     if wait:
@@ -1174,7 +1190,7 @@ def main(argv=None) -> int:
         st = load_state()
         _print({"enabled": enabled(), "model": model_name(), "last_tick": st.get("last_tick"),
                 "recent": len(st.get("recent") or {}), "failing": len(st.get("failures") or {}),
-                "waiting": len(st["waiting"]), "asked_again_at": {k: v.get("until") for k, v in st["pause"].items()},
+                "waiting": len(st["waiting"]), "asked_again_at": {k: v["until"] for k, v in st["pause"].items() if v.get("until")},
                 "senders": len(st.get("senders") or {}),
                 "state_file": str(STATE_FILE)})
         return 0

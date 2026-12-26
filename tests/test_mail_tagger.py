@@ -456,6 +456,36 @@ def test_mail_that_makes_the_model_fail_each_time_ends_with_the_marker_alone(run
     assert run.state()["waiting"] == {} and len(model.calls) == mt.WAIT_TRIES
 
 
+def test_one_message_that_makes_the_model_fail_does_not_keep_the_others(run):
+    """It is parted from the 24 beside it in a few asks, and it alone ends
+    with the marker."""
+    box = Box([_mail(i, T0 - timedelta(seconds=i), subject="poison" if i == 7 else "s") for i in range(25)])
+    model = Model()
+    at = _ticks(run, box, model, T0, T0 + timedelta(hours=2))
+    assert all("bs-ai" in m["categories"] for m in box.inbox if m["id"] != "m7")
+    assert set(run.state()["waiting"]) == {"m7"} and len(model.calls) < 25
+    _ticks(run, box, model, at, T0 + timedelta(days=3))
+    assert box.tags(7) == ["auto-tagged"] and run.state()["pause"]["hosted"]["size"] == 1
+
+
+def test_after_hours_of_failures_the_mail_is_asked_for_in_whole_batches_again(run):
+    """The model was down in a way the mail could have caused: the batches
+    shrink, and grow back with the answers."""
+    box, model = Box([_mail(i, T0 - timedelta(seconds=i)) for i in range(100)]), Model("timeout")
+    at = _ticks(run, box, model, T0, T0 + timedelta(hours=8))
+    assert [len(c) for c in model.calls[:6]] == [25, 12, 6, 3, 1, 1]
+    model.down, model.calls = "", []
+    _ticks(run, box, model, at, at + timedelta(minutes=45))
+    assert all(m["categories"] for m in box.inbox) and run.state()["pause"] == {}
+    assert [len(c) for c in model.calls] == [1, 2, 4, 8, 16, 25, 25, 19]
+
+
+def test_an_outage_that_no_mail_can_cause_leaves_the_batches_whole(run):
+    box, model = Box([_mail(i, T0 - timedelta(seconds=i)) for i in range(60)]), Model("limit")
+    _ticks(run, box, model, T0, T0 + timedelta(hours=3))
+    assert {len(c) for c in model.calls} == {25}
+
+
 @pytest.mark.parametrize("kind", ["limit", "sign-in", "busy", "missing", "permission"])
 def test_a_long_outage_never_ends_the_wait(run, kind):
     """A model that answers nobody says nothing about the mail: five days of
