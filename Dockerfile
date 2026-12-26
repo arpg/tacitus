@@ -159,10 +159,12 @@ RUN set -eu; \
     su -s /bin/sh ea-bot -c '/home/ea-bot/.local/bin/claude --version'
 
 # Codex, at the pinned version, for the person who picks it in setup. Root
-# owns it and no other user can write it: ea-bot runs it from
-# /usr/local/bin. bwrap (codex-resources) makes the sandbox around each
-# command of a turn and rg (codex-path) is its search, so both stay beside
-# bin/, where Codex looks for them; the voice programs stay out. The file
+# owns it and no other user can write it. A turn, the check at the start and
+# the doctor run /opt/codex/bin/codex by that path
+# (preprocessor/codex_confined.py, image_program). bwrap (codex-resources)
+# makes the sandbox around each command of a turn and rg (codex-path) is its
+# search, so both stay beside bin/, where Codex looks for them; the voice
+# programs stay out. The file
 # container-check says that no Codex turn runs here before the entrypoint
 # has shown that the sandbox holds (preprocessor/codex_confined.py).
 # ~ea-bot/.codex is the ea-bot-codex volume of compose.codex.yaml. The owner

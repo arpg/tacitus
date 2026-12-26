@@ -211,6 +211,9 @@ def check(*, codex_bin: str = "", home=None, runner=None) -> tuple[bool, str, bo
     """(holds, plain reason, got out), run as the account whose turns Codex runs."""
     import codex_cli
     runner = runner or subprocess.run
+    trouble = image_program_trouble() if in_image() else ""
+    if trouble:
+        return False, trouble, False
     exe = codex_bin or codex_cli.binary()
     if not exe:
         return False, f"codex not on PATH ({codex_cli.CODEX_BIN})", False
@@ -257,13 +260,55 @@ def check(*, codex_bin: str = "", home=None, runner=None) -> tuple[bool, str, bo
 # can take the setting that does (deploy/docker/codex.yaml) away again. The
 # image carries CONTAINER_MARK, in root's folder. The entrypoint, as root,
 # checks as ea-bot at each start and writes the answer to CONTAINER_RECORD,
-# where neither the owner nor ea-bot can write.
+# where neither the owner nor ea-bot can write. The check, each turn and the
+# doctor start the image's own program by its path (image_program), and the
+# PATH of a turn holds no folder that ea-bot can change
+# (codex_harness.resident_path), since Codex looks there for the programs
+# that make its sandbox.
 
 CONTAINER_MARK = Path("/opt/codex/container-check")
+IMAGE_CODEX = Path("/opt/codex/bin/codex")
+IMAGE_SANDBOX = Path("/opt/codex/codex-resources/bwrap")
 CONTAINER_RECORD = Path("/run/ea-codex/sandbox.json")
 CONTAINER_KEEPER = 0        # root
 REFUSED = "the Codex sandbox check has not passed in this container"
+NOT_ITS_OWN = "the Codex in this container is not the one that it came with"
 APPARMOR_LIMIT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+
+
+def in_image() -> bool:
+    """This process runs in a container of the image."""
+    return os.path.lexists(CONTAINER_MARK)
+
+
+def image_program() -> str:
+    """The one Codex that runs in a container, by its path; '' on a computer
+    that is no container. No PATH and no setting names another one there."""
+    return str(IMAGE_CODEX) if in_image() else ""
+
+
+def image_program_trouble() -> str:
+    """NOT_ITS_OWN with the file, when the image's Codex or the program that
+    makes its sandbox is not root's alone to change; '' when both are."""
+    top = CONTAINER_MARK.parent
+    for path in {p: None for f in (IMAGE_CODEX, IMAGE_SANDBOX) for p in (f, *f.parents) if p.is_relative_to(top)}:
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return f"{NOT_ITS_OWN} ({path})"
+        if st.st_uid != CONTAINER_KEEPER or st.st_mode & 0o022:
+            return f"{NOT_ITS_OWN} ({path})"
+    return ""
+
+
+def start_again() -> str:
+    """The command that starts every container of this install anew, the bot
+    with them where the install has a chat: Compose leaves out a service
+    whose profile the command does not name."""
+    import ea_config
+    stored = ea_config.stored_config()
+    chat = bool(stored.get("profile")) and ea_config.resolve_profile(stored)[0] in ("assistant", "collaborator")
+    return f"docker compose {'--profile assistant ' if chat else ''}up -d --force-recreate"
 
 
 def container_record() -> dict | None:
@@ -282,14 +327,17 @@ def container_record() -> dict | None:
 
 def container_refusal() -> str:
     """Why no Codex turn may run in this container; '' when the check passed
-    at its start, and on a computer that is no container."""
-    if not os.path.lexists(CONTAINER_MARK):
+    at its start, and on a computer that is no container. REFUSED alone means
+    that no check was made at the start: Codex was picked after it. A check
+    that did not pass adds its reason (hosted_failure.todo tells them apart)."""
+    if not in_image():
         return ""
     record = container_record()
-    if record is not None and record.get("ok") is True:
+    if record is None:
+        return REFUSED
+    if record.get("ok") is True:
         return ""
-    why = str((record or {}).get("detail") or "")
-    return REFUSED + (f": {why}" if why else "")
+    return f"{REFUSED}: {record.get('detail') or 'it gave no reason'}"
 
 
 def _apparmor_limits() -> bool:
@@ -302,6 +350,8 @@ def _apparmor_limits() -> bool:
 def what_to_do(detail: str) -> str:
     """For a check that did not pass in a container: what the person changes,
     by the cause that bwrap's words name."""
+    if NOT_ITS_OWN in detail:
+        return "To use Codex, put a new copy in: docker compose build."
     runc = 'write EA_CODEX_APPARMOR=runc in the file named .env. This computer needs that name'
     if "RTM_NEWADDR" in detail:
         return f"To use Codex, {runc}."

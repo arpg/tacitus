@@ -59,8 +59,10 @@ PROBE_DIR_NAME = ".ea-codex-probe"
 
 
 def binary() -> str | None:
-    """The codex binary on PATH (or EA_CODEX_BIN), None when absent."""
-    return shutil.which(CODEX_BIN)
+    """The codex binary on PATH (or EA_CODEX_BIN), None when absent. In a
+    container it is the image's own (codex_confined.image_program)."""
+    import codex_confined
+    return codex_confined.image_program() or shutil.which(CODEX_BIN)
 
 
 def resident_program() -> str:
@@ -68,7 +70,12 @@ def resident_program() -> str:
     the PATH the prefix sets. On a Mac that PATH also holds Homebrew's
     folders, where the owner's Codex can be, so there it is the resident's
     own copy by its path: the one deploy/enable-codex.sh checked. An
-    EA_CODEX_BIN that is a path is used as it is."""
+    EA_CODEX_BIN that is a path is used as it is. In a container it is the
+    image's own by its path (codex_confined.image_program): the one the
+    check at the start tried."""
+    import codex_confined
+    if own := codex_confined.image_program():
+        return own
     if sys.platform != "darwin" or "/" in CODEX_BIN:
         return CODEX_BIN
     import owner_trust
