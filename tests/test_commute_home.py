@@ -67,6 +67,9 @@ class FakeCommute:
         self.calls.append(("ready", kw["store"], kw["channel"], kw["changed"]))
         return {"built": [], "gone": [], "removed": []}
 
+    def orders(self):
+        self.calls.append(("orders",))
+
     def sweep(self, now, store):
         self.calls.append(("sweep", store))
         return []
@@ -273,13 +276,15 @@ def test_the_commute_waits_while_claude_is_not_set_up_and_comes_back(monkeypatch
         assert home.tick()["commute"] is None
         assert home.commute_mode() == "off" and home.commute_card() == {"show": False, "lines": []}
         assert home.commute("prepare", 1) == {"ok": False, "said": commute.NEEDS_CLAUDE}
-        assert [c[0] for c in cm.calls] == ["sweep"]                  # as with the switch off
+        assert [c[0] for c in cm.calls] == ["sweep", "orders"]        # no pick, no text
+        assert home._live_sources("").commute_on is False             # no For my commute on an opened item
         cm.calls.clear()
         fe.claude_on = lambda: True                                   # set up later, no restart
         home._cache.clear()
         assert home.tick()["commute"] == CARD
         assert [c[0] for c in cm.calls] == ["tick", "ready"]
         assert home.commute("prepare", 1)["ok"]
+        assert home._live_sources("").commute_on is True
         monkeypatch.setattr(H, "_live_web_block", lambda: {"home": {}})
         fe.claude_on = lambda: False
         assert home.commute("prepare", 1)["said"] == "The commute is not turned on."
@@ -295,7 +300,8 @@ def test_the_command_line_says_why_nothing_shows(monkeypatch, capsys):
 
     def unread(_model):
         raise model_routing.SetUpUnread("not read", "not read")
-    for answer, note in ((lambda m: False, True), (lambda m: True, False), (unread, False)):
+    codex_alone, claude_alone = (lambda m: m == "codex"), (lambda m: m == model_routing.BASE)
+    for answer, note in ((codex_alone, True), (claude_alone, False), (unread, False)):
         monkeypatch.setattr(model_routing, "is_set_up", answer)
         commute._show(F.at(7, 30), False)
         assert (commute.NEEDS_CLAUDE in capsys.readouterr().out) is note

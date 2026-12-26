@@ -1095,6 +1095,13 @@ def due(now: float, cfg: dict | None = None, *, ahead: bool = False) -> bool:
     return commute_day(local, cfg) and in_window(local, cfg, ahead=ahead)
 
 
+def orders() -> None:
+    """The item turns of a work order already taken in: the queued ones
+    start, one a restart cut short is ended, so its summary comes. Home's
+    tick runs it while the commute is on, with Claude set up or not."""
+    _mod("commute_order").drain()
+
+
 def tick(mode: str, *, now: float | None = None, home_mode: str = "normal", briefed: bool = True,
          build=None) -> dict | None:
     """Home's tick: on a commute day in the morning window (from
@@ -1107,7 +1114,7 @@ def tick(mode: str, *, now: float | None = None, home_mode: str = "normal", brie
     now = time.time() if now is None else now
     try:
         if mode == "on":
-            _mod("commute_order").drain()
+            orders()
         cfg = settings()
         day = _local(now).date().isoformat()
         if _TICKED.get(mode) == day or not briefed or not due(now, cfg, ahead=True):
@@ -2882,10 +2889,10 @@ def act(n: int, what: str, *, now: float | None = None) -> dict:
     return update_record(fn)
 
 
-# Why Home shows no commute where it is turned on: its text is for the
-# Claude app (Home.commute_mode; `show` prints it).
-NEEDS_CLAUDE = ("Claude is not set up on your computer, so Home shows nothing for your commute. "
-                "It comes back when Claude is set up.")
+# Why Home shows no commute, true with the switch on or off: its text is
+# for the Claude app (Home.commute_mode; `show` prints it).
+NEEDS_CLAUDE = ("Home offers work for your commute only while Claude is set up on your computer. "
+                "It is not set up now.")
 
 
 def claude_missing() -> str:

@@ -1995,7 +1995,9 @@ class Home:
         owner's local model first), on a thread of its own when Home runs
         in the background, so drawing Home never waits on a model.
         Otherwise only, once a day, the texts an earlier morning made leave
-        the web store (commute.sweep)."""
+        the web store (commute.sweep), and, where the block says "on" and
+        Claude is what is missing, a work order already taken in goes on
+        (commute.orders)."""
         mode = self.commute_mode()
         now = self.clock()
         today = datetime.fromtimestamp(now, _home_zone()).date()
@@ -2006,6 +2008,11 @@ class Home:
                     _commute().sweep(now, self.fe.store)
                 except Exception as e:
                     log.warning("home: the commute's old files were not swept: %s", e)
+            if self.settings.get("commute") == "on":
+                try:
+                    _commute().orders()
+                except Exception as e:
+                    log.warning("home: a commute's work order did not go on: %s", e)
             return
         briefed = any(r.get("kind") == "morning-briefing"
                       and datetime.fromtimestamp(float(r.get("at") or 0), _home_zone()).date() == today

@@ -2556,7 +2556,9 @@ Claude button uses (`/api/me`'s `claude`), so with no record of what is
 set up, the card stays unless the computer shows only another AI. In that
 time the commute is as with `off`: no pick, no text made, no model call,
 no For my commute on an opened item. `commute.py show` says why. A work
-order from an earlier commute is still carried out.
+order from an earlier commute is still carried out: with the switch `on`,
+each Home tick starts its queued item turns and ends one a restart cut
+short, so its summary comes.
 
 The text. Code builds each choice's text (`commute.prepare`), plain text
 within 4,000 characters, for a paste and a voice talk: about 650 words,
@@ -2733,7 +2735,7 @@ choices with their titles, `commute.py brief --batch N --out <file>`
 writes choice N's text (a document's reading made first), `commute.py
 run-order --file <order>` prints what each line of an order would do
 (`--apply` carries it out; its item turns start at the bot's next Home
-tick while the commute is on), `commute.py mark --key <item key>` puts an
+tick while the switch is `on`), `commute.py mark --key <item key>` puts an
 item on the next commute (the mark goes once its item went out in a text
 he copied, or at a morning's pick once the item closed or is no longer
 commute work), and `commute.py report` counts the shadow.
