@@ -517,10 +517,9 @@ def ask_remote(prompt: str) -> tuple[dict, dict]:
                             max_tokens=4000, timeout=MODEL_TIMEOUT_S)
     except remote_llm.RemoteLLMError as e:
         print(f"mail_tagger: remote call failed: {e}", file=sys.stderr)
-        if (isinstance(e, remote_llm.ModelOutputError) or remote_llm._client_fault(e)
-                or str(e).startswith(("HTTP 500", "server error"))):
-            return {}, {"failed": _hf.OTHER}
-        return {}, {"failed": _hf.TIMEOUT if "timed out" in str(e) else _hf.BUSY}
+        if remote_llm.fault(e) == remote_llm.SERVER:
+            return {}, {"failed": _hf.BUSY}
+        return {}, {"failed": _hf.TIMEOUT if "timed out" in str(e) else _hf.OTHER}
     return parse_verdicts(r.get("content")), {"duration_ms": r.get("latency_ms"),
                                               "model": r.get("model"), "cost_usd": 0.0}
 

@@ -499,7 +499,7 @@ CATALOGUE: list[Tip] = [
     Tip("model-settings",
         "You can choose which jobs run on your own AI model.",
         "Open the menu, tap Settings, then Models.",
-        "Private mail can stay on your own machine, and harder jobs go to Claude.",
+        "Private mail can stay on your own machine, and harder jobs go to a stronger AI model.",
         uses=lambda u: u.routing_set(),
         ready=lambda u: u.local_model and u.web_on,
         needs="a local model and the web chat"),

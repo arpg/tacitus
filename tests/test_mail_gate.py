@@ -329,6 +329,59 @@ def test_a_tick_and_the_gate_reading_one_message_at_once_ask_the_model_once(stor
     assert not g.held and g.record_fields(_item("form-1", "c-form"))["ask"] == "Send the form."
 
 
+def test_the_gate_reads_mail_of_an_outage_once_the_model_is_back(store, quiet_tick):
+    """While the server is down the mail is held, with no text shown, and
+    one more try a run is all the waiting mail costs. The first run with a
+    working model reads it."""
+    msgs = [_full_msg(f"o{i}", f"c{i}") for i in range(6)]
+    for i, m in enumerate(msgs):
+        m["receivedDateTime"] = _iso(NOW - timedelta(minutes=30 + i))
+    graph, asked = _Graph(msgs), []
+
+    def down(messages, **kw):
+        asked.append(1)
+        raise rl.RemoteLLMError("request failed: <urlopen error [Errno 111] Connection refused>")
+    g = _gate(msgs, graph=graph, chat=down)
+    assert len(asked) == 6 and len(g.held) == 0
+    assert g.items([_item("o1", "c1")]) == [] and g.held == {"o1"} and g.ready(msgs) == []
+    del asked[:]
+    late = _gate(msgs, graph=graph, chat=down, now=NOW + timedelta(hours=5))
+    assert 1 <= len(asked) <= rl.max_parallel(rl.config())
+    out = late.items([_item("o1", "c1")])
+    assert out[0]["remote_unread"] and "RAW" not in json.dumps(out)
+    g = _gate(msgs, graph=graph, chat=lambda messages, **kw: (dict(RESULT), {"latency_ms": 5}))
+    assert g.record_fields(_item("o1", "c1"))["ask"] == "Send the form."
+    assert len(g.items([_item(m["id"], m["conversationId"]) for m in msgs])) == 6
+
+
+def test_the_gate_reads_new_mail_before_mail_that_waits(store, quiet_tick, monkeypatch):
+    monkeypatch.setattr(rl, "max_parallel", lambda cfg=None: 1)
+    old, new, asked = _full_msg("w-old", "c-old"), _full_msg("w-new", "c-new"), []
+
+    def down(messages, **kw):
+        raise rl.RemoteLLMError("HTTP 502: no answer from the backend")
+    _gate([old], graph=_Graph([old]), chat=down)
+
+    class Graph(_Graph):
+        def get_message_full(self, mid):
+            asked.append(mid)
+            return super().get_message_full(mid)
+    _gate([old, new], graph=Graph([old, new]), chat=lambda messages, **kw: (dict(RESULT), {"latency_ms": 5}))
+    assert asked == ["w-new", "w-old"]
+
+
+def test_the_gate_leaves_an_answer_it_cannot_use_to_the_tick(store, quiet_tick):
+    msg, asked = _full_msg("bad-1"), []
+
+    def chat(messages, **kw):
+        asked.append(1)
+        raise rl.ModelOutputError("completion is not valid JSON")
+    for _ in range(2):
+        g = _gate([msg], graph=_Graph([msg]), chat=chat)
+        assert g.items([_item("bad-1", "c-form")]) == []
+    assert len(asked) == 1
+
+
 def test_a_copy_of_a_read_message_in_a_second_folder_is_not_read_again(store, quiet_tick):
     """A copy in a second folder shares the message's key under another
     id. The gate looked records up by id alone, so it read the copy again

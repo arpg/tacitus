@@ -125,6 +125,50 @@ def test_the_claude_button_asks_for_a_handoff_and_its_file_goes_to_the_share_she
     assert not errors2, errors2
 
 
+def test_the_claude_button_shows_only_while_claude_is_set_up(app):
+    """/api/me's `claude`: false (Codex alone) leaves the header with Done
+    and no Claude button, on a phone and on a computer; true (Claude alone,
+    or both) and a bot that does not say show it. A typed ask for the file
+    works either way, and its file keeps its button. The next /me the open
+    page reads, back on the screen or on a new stream, moves the button."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    btn, done = "#to-claude", "#thread-state"
+    for viewport in (PHONE["viewport"], None):
+        for claude, shows in ((False, False), (True, True), (None, True)):
+            page, stub, errors = app(viewport=viewport, claude=claude)
+            open_thread(page, "Here is the figure")
+            expect(page.locator(done)).to_be_visible()
+            (expect(page.locator(btn)).to_be_visible if shows else expect(page.locator(btn)).to_be_hidden)()
+            assert not errors, errors
+
+    page, stub, errors = app(claude=False)
+    open_thread(page, "Here is the figure")
+    tk = key_of(stub, "Here is the figure")
+    page.fill("#text", "Make me a file for the Claude app")
+    page.press("#text", "Enter")
+    wait_for(lambda: [p["text"] for p in stub.posts], equals=["Make me a file for the Claude app"])
+    stub.files["f9"] = ("plan.claude.md", "text/markdown", b"# Plan\n")
+    stub.add(W.MAIN, "", kind="file", thread_key=tk, event="message",
+             file={"id": "f9", "name": "plan.claude.md", "url": "", "mimetype": "text/markdown", "size": 7})
+    expect(page.locator(".to-claude-file")).to_be_visible()
+
+    # Claude set up, then removed, while the page is open: no page load.
+    page.evaluate("window.__same = true")
+    stub.claude = True
+    page.evaluate("lookAgain()")
+    expect(page.locator(btn)).to_be_visible()
+    stub.claude = False
+    stub.drop_streams(refuse=1)
+    expect(page.locator(btn)).to_be_hidden(timeout=10000)
+    expect(page.locator(done)).to_be_visible()
+    wait_for(lambda: page.evaluate("window.__same") is True)
+    to_channel(page)
+    page.evaluate("lookAgain()")  # in the channel, with no thread open, neither shows
+    expect(page.locator(btn)).to_be_hidden()
+    assert not [e for e in errors if "EventSource" not in e and "503" not in e], errors
+
+
 def go(page, title):
     """Open a thread from its row while another is open: its title is the
     header's once its route ran."""
