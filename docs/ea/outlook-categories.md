@@ -57,21 +57,28 @@ usable verdict for, is retried on later ticks and after three misses gets
 `auto-tagged` alone. When the model gives no answer at all (it is signed
 out, at its limit or down), the batch waits: a later tick asks again, two
 minutes later at first and every 15 minutes at most, and reads each
-waiting message by its id. A message deleted, moved out of the inbox or
-tagged meanwhile waits no more. New mail is asked for before waiting
-mail, and one tick takes four batches of 25 at most. While the model is
-signed out, at its limit, too busy or not installed, mail waits for up to
-two weeks. After that it keeps no tag, and `backfill` still takes it. Any
+waiting message by its id. One that cannot be read then goes behind the
+others and is tried again 15 minutes later. A message deleted, moved out of
+the inbox or tagged meanwhile waits no more. New mail is asked for before waiting
+mail, and one tick takes four batches of 25 at most. After a time away
+(the computer was off for a weekend) a tick lists all the mail since the
+last tick by id, two weeks back at most. It reads and sorts the newest 100,
+and each later tick takes the next 100. Only one tick or backfill runs at a
+time. While the model is signed out, at its limit, too busy or not
+installed, mail waits for up to two weeks. After that it keeps no tag, and `backfill` still takes it. Any
 other failure can come from the text of a message, so a message whose
 batch failed so 180 times (about two days) gets `auto-tagged` alone.
+Each such failure halves the next batch of waiting mail, and each answer
+doubles it again, so one message that makes the model fail does not keep
+the mail beside it from its tags.
 Mail kept from hosted models waits for the local model in the same way
 and never goes to a hosted one. The same
 tick lists Sent Items since the last tick and, for every conversation
 the user wrote in, replaces `needs-reply` and `scheduling` on the
 thread's inbox messages with `awaiting-reply`. A tick with nothing new
 is two Graph GETs and no model call. `backfill --days N` labels older
-inbox mail; `status` shows how much mail waits and the state file
-(`~/.ea-private/mail-tagger.json`, log beside it as `.jsonl`).
+inbox mail, also mail from a time away of more than two weeks; `status`
+shows how much mail waits and the state file (`~/.ea-private/mail-tagger.json`, log beside it as `.jsonl`).
 
 The project tag comes from the project store. The prompt lists each
 active project with its parent, aliases, the addresses of its people and

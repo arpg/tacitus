@@ -227,6 +227,7 @@ class WorldGmail(FakeGmail):
         self.scopes = {self.MODIFY}
         self.calls = []
         self.fail = {}
+        self.broken = {}
 
     @property
     def messages_by_id(self):

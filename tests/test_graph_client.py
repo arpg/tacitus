@@ -687,6 +687,21 @@ def test_list_folder_messages_does_not_paginate():
     assert has_more is True
 
 
+def test_list_folder_ids_reads_every_page_by_id_alone():
+    seen = {}
+
+    def fake_all(endpoint, params=None):
+        seen.update(endpoint=endpoint, params=params)
+        return [{"id": "m2", "conversationId": "c2"}, {"id": "m1"}]
+
+    with patch.object(gc, "graph_get_all", side_effect=fake_all):
+        rows = gc.list_folder_ids("sentitems", "2026-07-01T00:00:00Z", order_by="sentDateTime")
+    assert rows == [{"id": "m2", "conversationId": "c2"}, {"id": "m1", "conversationId": ""}]
+    assert seen["endpoint"] == "/me/mailFolders/sentitems/messages"
+    assert seen["params"] == {"$select": "id,conversationId", "$top": gc.INBOX_INDEX_PAGE,
+                              "$filter": "sentDateTime ge 2026-07-01T00:00:00Z", "$orderby": "sentDateTime desc"}
+
+
 # ---------------------------------------------------------------------------
 # Body rendering: hard wraps vs breaks the author meant
 # ---------------------------------------------------------------------------
