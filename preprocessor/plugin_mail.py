@@ -204,12 +204,8 @@ def _sealed(cfg) -> bool:
 # ── the pass ─────────────────────────────────────────────────────────
 
 def _default_triggers() -> list[tuple]:
-    try:
-        import plugin_registry
-        return [(lp.name, lp.zone, t) for lp, t in plugin_registry.mail_triggers()]
-    except Exception as e:
-        print(f"plugin_mail: no plugin triggers ({str(e)[:120]})", file=sys.stderr)
-        return []
+    import plugin_registry
+    return [(lp.name, lp.zone, t) for lp, t in plugin_registry.mail_triggers()]
 
 
 FETCH_FIELDS = ("id", "body", "internetMessageId", "internetMessageHeaders")
@@ -279,7 +275,8 @@ def route(msgs: list[dict], *, graph, now: datetime | None = None, cats_by_id=No
     With tagged_only, a message the tagger has not tagged yet goes to the
     triggers that name no topic, and to the others on a later tick, once its
     topic is known. Returns a summary; its `failed` holds the ids whose read
-    or delivery failed, for the caller to hand over again."""
+    or delivery failed, for the caller to hand over again, and is absent when
+    no plugin asks for mail. A plugin list that cannot be read raises."""
     now = now or _now()
     if not msgs:
         return {"delivered": 0, "matched": 0}
@@ -356,7 +353,12 @@ def main(argv=None) -> int:
         print(__doc__.strip().rsplit("Usage:", 1)[-1].strip())
         return 2
     rows = []
-    for plugin, zone, t in _default_triggers():
+    try:
+        triggers = _default_triggers()
+    except Exception as e:
+        print(f"plugin_mail: the plugins cannot be read ({str(e)[:120]})", file=sys.stderr)
+        return 1
+    for plugin, zone, t in triggers:
         items = _read_owner_json(queue_path(plugin), [])
         rows.append({"plugin": plugin, "zone": zone, "trigger": t["id"],
                      "queued": sum(1 for i in items if i.get("trigger") == t["id"]),
