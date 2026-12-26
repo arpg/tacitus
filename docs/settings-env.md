@@ -13,7 +13,6 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_AUDIT_REFRESH` | `deploy/apply-host.sh`, `deploy/audit-refresh.sh` |  |
 | `EA_BOT_CLAUDE` | `scripts/ea-bot-shell.sh`, `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_BOT_COLLECT_OUT` | `run-plugin.sh` |  |
-| `EA_BOT_CREDENTIALS` | `preprocessor/sentinel.py` |  |
 | `EA_BOT_EA_DIR` | `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_BOT_HOME` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/entrypoint.sh`, `deploy/enable-codex.sh`, `deploy/enable-dashboard.sh`, `deploy/enable-deck-builder.sh`, and 33 more | `/home/ea-bot` |
 | `EA_BOT_PLUGIN_DIR` | `run-plugin.sh` |  |
@@ -36,7 +35,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_CARD_ITEM` | `preprocessor/plugin_cards.py` |  |
 | `EA_CARD_TOKEN` | `preprocessor/overleaf_tools.py`, `preprocessor/plugin_cards.py`, `preprocessor/publish_gate.py`, `preprocessor/site_tools.py` |  |
 | `EA_CHANNEL_LABEL` | `ea-chat-bot.py`, `preprocessor/chatbot/turn_session.py` |  |
-| `EA_CLAUDE_BIN` | `preprocessor/claude_cli.py`, `preprocessor/mail_tagger.py` |  |
+| `EA_CLAUDE_BIN` | `preprocessor/claude_cli.py`, `preprocessor/claude_login.py`, `preprocessor/mail_tagger.py` |  |
 | `EA_CLAUDE_HOME` | `preprocessor/session_index.py` | `str(Path.home() / '.claude')` |
 | `EA_CLAUDE_PROBE` | `preprocessor/claude_cli.py` | `''` |
 | `EA_CLAUDE_PROJECT_DIR` | `preprocessor/session_index.py` |  |
