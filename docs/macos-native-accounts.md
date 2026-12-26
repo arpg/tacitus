@@ -255,7 +255,8 @@ not offer this, so it is turned on by hand, as the owner, in this order:
 6. Write the same in `~/.ea/config/ea-config.json`: `"calendar":
    {"backend": "macos"}`. With no Microsoft sign-in, also
    `"availability": {"provider": "none"}` ("Other people's free/busy").
-7. Restart Tacitus, then run `python3 scripts/ea-doctor.py`. The rows
+7. Restart the services ([macos-services.md](macos-services.md), "Restart by
+   hand"), then run `python3 scripts/ea-doctor.py`. The rows
    `calendar backend` and `native accounts: ...` say what is missing.
 
 **What changes.** The briefing, the times offered, the check of a draft's
