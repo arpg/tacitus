@@ -15,15 +15,18 @@ The file is that list, unchanged, with three rules at its end:
 
 | Call | When |
 |---|---|
-| `clone` | only to start a program in a new user namespace |
+| `clone` | with the flag for a new user namespace; the call can ask for other new namespaces with it |
 | `unshare` | only for a new user namespace and nothing beside it |
 | `mount`, `umount2`, `pivot_root` | always; the kernel still asks for rights that a program here has only inside its own namespace |
 
 bwrap, which Codex ships, makes the sandbox around each command with these
 five calls. Without any one of them it stops, and Codex runs no command.
-`clone3` and `setns` are not needed and stay as Docker has them.
+It asks for all its namespaces in one `clone`, so the rule looks at that one
+flag and lets the others pass. `clone3` and `setns` are not needed and stay
+as Docker has them. What this allows a program: docs/security-model.md,
+"Codex in a container".
 
-`tests/test_docker_stack.py` says that nothing else differs: it takes the
+`tests/test_docker_codex.py` says that nothing else differs: it takes the
 three rules off and compares the sum above. To take a later version, get its
 `default.json`, add the three rules, write the new tag and sum here and in
 the test, then run `bash tests/install/docker-smoke.sh codex`.

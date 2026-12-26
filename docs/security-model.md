@@ -746,8 +746,9 @@ which Docker's default settings refuse. `deploy/docker/codex.yaml` allows
 them, and only where a person turned Codex on.
 
 - *What it is.* A seccomp list, which is Docker's default plus five calls:
-  `clone` for a new user namespace, `unshare` for a new user namespace and
-  nothing beside it, and `mount`, `umount2` and `pivot_root`
+  `clone` for a new user namespace and any other namespaces asked for with it
+  (Codex makes all of its own in one call), `unshare` for a new user
+  namespace and nothing beside it, and `mount`, `umount2` and `pivot_root`
   (`deploy/docker/codex-seccomp.md`). And an AppArmor name in place of
   `docker-default`: `unconfined`, or `runc` where Ubuntu asks for a named
   profile. No service is privileged, none gets a capability, and the masks
@@ -756,17 +757,25 @@ them, and only where a person turned Codex on.
   `setup`, `agent` and `owner`. The mediator, which holds the mail tokens,
   `init` and `signin` keep Docker's defaults. With Claude alone every
   container does.
-- *What it costs.* A program in these five containers can reach more of the
-  kernel's code: a fault there in user namespaces or mounts is one step
-  nearer to the computer. The bot and the scheduler are among them, and they
-  hold the owner's sign-ins and secrets. AppArmor no longer stops a write in `/proc` or
-  `/sys` that the other limits allow. The rest of the container's wall
-  stays: its users are not root, and it has Docker's few capabilities.
+- *What it costs.* A program in these five containers can make namespaces of
+  its own and hold every capability inside them. It has no more rights over
+  the computer or the container, and it reaches much more of the kernel's
+  code: mounts, network devices, the packet filter and packet sockets. A
+  fault in that code can lead out of the container. That is what an owner
+  weighs for the bot and the scheduler, which hold the owner's sign-ins and
+  secrets; without Codex neither has the allowance. AppArmor no longer stops
+  a write in `/proc` or `/sys` that the other limits allow. The rest of the
+  container's wall stays: its users are not root, and it has Docker's few
+  capabilities.
 - *What a refusal does.* At each start of these containers root asks for the
   check (`codex_confined.py check`, as ea-bot) and keeps the answer in
   `/run/ea-codex`, where neither ea-bot nor the owner can write.
   `codex_cli.run` starts no Codex turn without an answer that passed. There
   is no setting for a run without the sandbox.
+- *Which program runs.* The check, each turn and the doctor start the image's
+  own Codex by its path, with the image's own folders as the PATH. The check
+  does not pass when anyone but root can change that Codex or the program
+  that makes its sandbox.
 
 **Connectors load only where a lane grants one.** The account's claude.ai
 connectors (task trackers, docs, design, CRM, as well as Gmail, Calendar and
