@@ -548,16 +548,16 @@ def plan(key: str) -> dict:
     "title", "lines"} or {"status": "error", "text"}. The accounts are the
     ones whose sign-in is gone; with none, the assistant's own. Asks each
     account's program, so it takes a second or two."""
+    import codex_confined as cc
     import codex_login as cl
     p = PROVIDERS[key]
-    first = _container_first(p)
-    if first:
-        return {"status": "error", "text": first}
     states = {cl.ASSISTANT: cl.state(cl.ASSISTANT)}
     if cl.owner_used():
         states[cl.OWNER] = cl.state(cl.OWNER)
     broken = [a for a, s in states.items() if s in (cl.SIGNED_OUT, cl.REFUSED)]
-    if not broken and states[cl.ASSISTANT] == cl.UNKNOWN and not cl.program_version(cl.ASSISTANT):
+    # A container has its image's Codex; available() says what is missing there.
+    if (not broken and states[cl.ASSISTANT] == cl.UNKNOWN and not cc.in_image()
+            and not cl.program_version(cl.ASSISTANT)):
         return {"status": "error", "text":
                 f":information_source: {p.name} is not set up on {_brand.product()}'s computer yet. The "
                 "step for it is done there: `bash deploy/enable-codex.sh`. If someone set "
@@ -1139,11 +1139,12 @@ def _codex_row() -> dict:
 
 
 def _claude_row() -> dict:
+    import claude_cli
     import sentinel
     ok, _detail = sentinel._claude_login()
     if ok:
         return {"ok": True, "words": "Signed in."}
-    return {"ok": False, "words": "Signed out. Sign in again at the computer:", "step": sentinel.LOGIN_FIX}
+    return {"ok": False, "words": "Signed out. Sign in again at the computer:", "step": claude_cli.sign_in_command()}
 
 
 def _unknown_row() -> dict:

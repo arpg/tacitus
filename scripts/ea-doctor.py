@@ -398,11 +398,9 @@ def check_ea_bot_claude(home: Path, others: list[str] | tuple = ()):
              "(ea-bot's own install; docs/SETUP.md 'The service account')")
     probe = ("import json,sys; d=json.load(open(sys.argv[1])); "
              "print('yes' if (d.get('env') or {}).get('CLAUDE_CODE_OAUTH_TOKEN') else 'no')")
-    login_fix = (f"cd / && sudo -u ea-bot env HOME={home} {own}, then /login, then Ctrl+C "
-                 "(docs/SETUP.md 'Common failures')")
-    if _in_container():
-        login_fix = "docker compose run --rm agent claude auth login"
-    elif sys.platform == "darwin":
+    import claude_cli
+    login_fix = claude_cli.sign_in_command(home)
+    if sys.platform == "darwin":
         # ea-bot has no keychain on a Mac, so a /login there does not last:
         # the Mac login is the year-long token.
         login_fix = (f"bash {REPO}/scripts/install/ea-bot-token.sh in a terminal: a link to approve, "
@@ -436,8 +434,7 @@ def check_ea_bot_claude(home: Path, others: list[str] | tuple = ()):
         warn("ea-bot: Claude login", "cannot check as ea-bot (sudo asks for a password)")
     else:
         fail("ea-bot: Claude login", "neither .claude/.credentials.json nor a token in .claude/settings.json",
-             "Linux: bash scripts/ea-bot-shell.sh and run /login once; macOS: claude setup-token "
-             "as ea-bot (docs/macos-claude-binary.md)" + without)
+             login_fix + without)
 
 
 TOKEN_KEY = "CLAUDE_CODE_OAUTH_TOKEN"

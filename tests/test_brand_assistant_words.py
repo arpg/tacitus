@@ -75,14 +75,14 @@ RUN = textwrap.dedent(r"""
     out["onboarding"] = onboarding.load_bank()
 
     # -- chat lines, card lines, push titles --------------------------------
-    import ast, brand
+    import ast, brand, claude_cli
     # the bot and its parts (preprocessor/chatbot/, docs/dev/bot-split.md)
     bot = [root / "ea-chat-bot.py", *sorted((root / "preprocessor" / "chatbot").glob("*.py"))]
     tree = ast.Module(body=[n for f in bot for n in ast.parse(f.read_text()).body], type_ignores=[])
     keep = [n for n in tree.body
             if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "_ROOM_PICKER_FOOTER" for t in n.targets)
             or isinstance(n, ast.FunctionDef) and n.name == "_login_lost_message"]
-    ns = {"_brand": brand, "EA_BOT_USER": "ea-bot", "EA_BOT_HOME": "/home/ea-bot", "CLAUDE_BIN": "claude"}
+    ns = {"_brand": brand, "_claude_cli": claude_cli, "EA_BOT_HOME": "/home/ea-bot", "CLAUDE_BIN": "claude"}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "ea-chat-bot.py", "exec"), ns)
     import app_home, claude_usage, doc_write, google_signin, mail_links, owner_trust
     import persistence_digest, publish_gate, push_notify

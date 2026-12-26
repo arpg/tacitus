@@ -290,6 +290,18 @@ def test_where_the_card_cannot_work_in_docker_the_step_is_the_compose_command(do
     assert "`docker compose run --rm agent codex login --device-auth`" in H.plan("codex")["text"]
 
 
+def test_a_codex_in_docker_that_says_nothing_is_never_told_the_step_of_a_computer(docker, monkeypatch):
+    docker.said[A] = cl.UNKNOWN
+    monkeypatch.setattr(cl, "program_version", lambda a: "")
+    assert H.plan("codex")["accounts"] == [A], "the image has its Codex, so the card can still work"
+    monkeypatch.setattr(H, "trusted_program", lambda key: "")
+    assert "`docker compose run --rm agent codex login --device-auth`" in H.plan("codex")["text"]
+    docker.record.unlink()
+    docker.answer.unlink()
+    text = H.plan("codex")["text"]
+    assert "`docker compose run --rm setup`" in text and "enable-codex" not in text
+
+
 def test_the_owners_ended_sign_in_is_offered_while_the_assistant_has_no_codex(place, monkeypatch):
     monkeypatch.setattr(cl, "program_version", lambda a: "")
     place.said.update({A: cl.UNKNOWN, O: cl.SIGNED_OUT})
@@ -885,8 +897,13 @@ def test_claude_signed_out_names_the_computers_step(place, monkeypatch):
     import sentinel
     page = _models(monkeypatch, ["claude"], "claude")
     monkeypatch.setattr(sentinel, "_claude_login", lambda: (False, "made-up"))
+    monkeypatch.delenv("EA_CONTAINER", raising=False)
     [row] = page.get()["models"]
-    assert row["ok"] is False and row["step"] == sentinel.LOGIN_FIX and "action" not in row
+    assert row["ok"] is False and row["step"].startswith("cd / && sudo -u ea-bot env HOME=") and "action" not in row
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    page.forget()
+    [row] = page.get()["models"]
+    assert row["step"] == "docker compose run --rm agent claude auth login" and "action" not in row
 
 
 def test_where_the_chat_has_no_sign_in_settings_names_the_step(place, monkeypatch):

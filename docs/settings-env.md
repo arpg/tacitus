@@ -47,7 +47,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_CODEX_CLI` | `scripts/ea-doctor.py` |  |
 | `EA_CODEX_MODEL` | `deploy/enable-codex.sh` |  |
 | `EA_CODEX_SRC` | `deploy/enable-codex.sh` |  |
-| `EA_CONTAINER` | `preprocessor/codex_login.py`, `scripts/ea-doctor.py` |  |
+| `EA_CONTAINER` | `preprocessor/claude_cli.py`, `preprocessor/codex_login.py`, `scripts/ea-doctor.py` |  |
 | `EA_CORE_DIR` | `preprocessor/plugin_install.py`, `preprocessor/plugin_registry.py` |  |
 | `EA_CRONTAB_MASTER` | `preprocessor/sentinel.py` |  |
 | `EA_CRON_DIR` | `deploy/deny-resident-cron.sh` | `/usr/lib/cron` |
@@ -92,7 +92,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_MANAGED_CALENDAR_ID` | `preprocessor/google_calendar_client.py`, `preprocessor/mail_mediation.py` | `''` |
 | `EA_MEDIATED_VERB` | `preprocessor/email_writer.py`, `preprocessor/graph_actions.py`, `preprocessor/id_handles.py`, `preprocessor/mail_mediation.py`, `preprocessor/mail_privacy.py` |  |
 | `EA_MODEL` | `deploy/harden-permissions.sh`, `deploy/macos/ea-service-run.sh`, `deploy/macos/install-services.sh`, `ea-chat-bot.py`, `preprocessor/ea_config.py`, `preprocessor/model_tiers.py`, and 5 more | `'claude-opus-5-5[1m]'` |
-| `EA_MODELS_FILE` | `deploy/docker/entrypoint.sh`, `deploy/models.sh`, `install.sh`, `scripts/ea-doctor.py`, `scripts/install/owner_steps.py`, `scripts/install/setup.sh` |  |
+| `EA_MODELS_FILE` | `deploy/docker/entrypoint.sh`, `deploy/models.sh`, `install.sh`, `preprocessor/codex_confined.py`, `scripts/ea-doctor.py`, `scripts/install/owner_steps.py`, and 1 more |  |
 | `EA_NETPOLICY_ETC` | `deploy/macos/resident-netpolicy.sh` | `/etc/ea` |
 | `EA_NETPOLICY_PY` | `deploy/macos/resident-netpolicy.sh` | `/usr/bin/python3` |
 | `EA_NETPOLICY_RUN` | `deploy/macos/resident-netpolicy.sh` | `/var/run` |
@@ -108,7 +108,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_POLL_DIRECT` | `preprocessor/mail_mediator.py`, `preprocessor/poll_filler.py` |  |
 | `EA_PRESENTATIONS_SRC` | `deploy/enable-deck-builder.sh` |  |
 | `EA_PRIVATE_DIR` | `botcore/botcore/chat/cards.py`, `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/crontab.py`, `deploy/enable-codex.sh`, `deploy/enable-tool-gateway.sh`, and 28 more | `~/.ea-private` |
-| `EA_PROFILE` | `deploy/docker/entrypoint.sh`, `deploy/docker/prepare_ea_dir.py`, `scripts/ea-doctor.py` | `reviewer` |
+| `EA_PROFILE` | `deploy/docker/entrypoint.sh`, `deploy/docker/prepare_ea_dir.py` | `reviewer` |
 | `EA_PYTHON` | `install.sh` |  |
 | `EA_REPLY` | `preprocessor/chatbot/dash_rewrite.py`, `preprocessor/graph_client.py` |  |
 | `EA_REPLY_END` | `preprocessor/chatbot/dash_rewrite.py`, `preprocessor/graph_actions.py`, `preprocessor/graph_client.py` |  |

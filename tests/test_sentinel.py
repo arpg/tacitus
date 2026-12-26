@@ -803,6 +803,18 @@ def test_a_turn_that_met_a_refused_token_alerts_though_the_cli_says_logged_in():
         _restore(orig)
 
 
+@pytest.mark.parametrize("probe", [(True, True, True), (False, True), (None, False)])
+def test_in_docker_a_lost_claude_login_names_the_compose_command(monkeypatch, probe):
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    orig = _login_probe(*probe)
+    try:
+        ok, detail = sentinel.check_ea_bot_login()
+        assert not ok and detail.endswith("docker compose run --rm agent claude auth login")
+        assert "sudo" not in detail and "ea-bot-token.sh" not in detail
+    finally:
+        _restore(orig)
+
+
 def test_the_bot_log_signal_has_a_window():
     import tempfile
     import time as _time

@@ -277,7 +277,10 @@ docker compose run --rm agent claude setup-token
 
 Then set `CLAUDE_CODE_OAUTH_TOKEN` in ea-bot's Claude settings.
 Follow the same steps that `docs/macos-claude-binary.md` describes
-for macOS. The `setup` role does this when you choose the token.
+for macOS. The `setup` role does this when you choose the token. Claude
+uses a token in these settings before any other login. When the token stops
+working, put a new one there, or remove it and sign in with the first
+command.
 
 The image pins Claude Code by version and checksum. The first start turns
 the self-updater off in ea-bot's settings. To move to a new version, see
