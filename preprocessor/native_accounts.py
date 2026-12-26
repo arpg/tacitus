@@ -607,19 +607,22 @@ def backends(config_path=None, scope: NativeScope | None = None) -> dict:
     """{"mail", "calendar", "availability"}. ea-config.json gives the value the
     resident and the doctor read; in an owner process the owner-private
     scope file's `backend` block outranks it, since the resident can write
-    ea-config.json. Neither value widens what the resident may do: the
+    ea-config.json, and accounts.json outranks both for mail and calendar,
+    as accounts.configured reads them. Neither value widens what the resident may do: the
     verb gate is the same on every backend."""
+    import accounts
     import ea_config
     out = dict(ea_config.get_backends(config_path))
-    if scope is None:
+    owner = accounts.is_owner()
+    if scope is None and owner:
         try:
-            from owner_trust import is_owner_process
-            if is_owner_process() and scope_path().exists():
-                scope = load_scope()
+            scope = load_scope() if scope_path().exists() else None
         except Exception:
             scope = None
     if scope is not None:
         out.update(scope.backend)
+    if owner and accounts.owner_file().exists():
+        out.update({kind: accounts.configured(kind, owner=True) for kind in accounts.KNOWN})
     return out
 
 
@@ -1229,8 +1232,37 @@ def _dedupe(msgs: list) -> list:
 
 # ── calendar ─────────────────────────────────────────────────────────
 
-def _local_date(value: str) -> str:
-    return str(value or "")[:10]
+# The name the solver knows the EA-Managed calendar by. Only the calendar the
+# scope names as `ea_managed` carries it: a title is anyone's text.
+EA_MANAGED = "ea-managed"
+
+
+def _instant(ev: dict, key: str) -> datetime:
+    """An event's start or end. An event with no readable time is a fault of
+    the read, never an event to leave out: the time it takes would look
+    free."""
+    try:
+        when = datetime.fromisoformat(str(ev.get(key) or "").replace("Z", "+00:00"))
+    except ValueError:
+        when = None
+    if when is None or when.tzinfo is None:
+        raise NativeError("protocol", f"the helper gave an event with no readable {key}")
+    return when
+
+
+def _all_day_dates(ev: dict) -> tuple:
+    """(first date, the date after the last) of an all-day event. The app
+    writes its first midnight and either the last second of its last day or
+    the midnight after it, in the offset of the zone the app started in, so
+    each is read as the date of the nearest midnight."""
+    first, after = ((_instant(ev, k) + timedelta(hours=12)).date() for k in ("start", "end"))
+    return first, max(after, first + timedelta(days=1))
+
+
+def _source_calendar(calendar_id: str, title: str, scope: NativeScope) -> str:
+    if calendar_id and calendar_id == scope.ea_managed:
+        return EA_MANAGED
+    return f"{title} (Mac)" if title.strip().lower() == EA_MANAGED else title
 
 
 def graph_event(ev: dict, scope: NativeScope) -> dict:
@@ -1239,17 +1271,10 @@ def graph_event(ev: dict, scope: NativeScope) -> dict:
     all-day event's are midnights of its local dates, the end exclusive,
     as Graph gives them."""
     if ev.get("all_day"):
-        start_day = _local_date(ev.get("start"))
-        end_day = _local_date(ev.get("end"))
-        try:
-            end_excl = (datetime.fromisoformat(end_day) + timedelta(days=1)).date().isoformat()
-        except ValueError:
-            end_excl = end_day
-        start = {"dateTime": f"{start_day}T00:00:00.0000000", "timeZone": "UTC"}
-        end = {"dateTime": f"{end_excl}T00:00:00.0000000", "timeZone": "UTC"}
+        times = [f"{d.isoformat()}T00:00:00.0000000" for d in _all_day_dates(ev)]
     else:
-        start = {"dateTime": _graph_time(ev.get("start")).rstrip("Z") + ".0000000", "timeZone": "UTC"}
-        end = {"dateTime": _graph_time(ev.get("end")).rstrip("Z") + ".0000000", "timeZone": "UTC"}
+        times = [_iso_utc(_instant(ev, k)).rstrip("Z") + ".0000000" for k in ("start", "end")]
+    start, end = ({"dateTime": t, "timeZone": "UTC"} for t in times)
     org = ev.get("organizer") or {}
     attendees = []
     me = None
@@ -1265,13 +1290,17 @@ def graph_event(ev: dict, scope: NativeScope) -> dict:
     is_organizer = bool(org.get("is_current_user")) or not org
     hold = HOLD_MARKER in str(ev.get("notes") or "")
     recurring = bool(ev.get("recurring"))
-    cal = scope.calendars.get(ev.get("calendar_id"), {})
+    cid = ev.get("calendar_id", "")
+    cal = scope.calendars.get(cid, {})
+    show = SHOW_AS.get(ev.get("availability", "busy"), "busy")
+    if show == "busy" and "tentative" in (ev.get("status"), (me or {}).get("status")):
+        show = "tentative"
     return {
         "id": event_handle(ev.get("id", ""), ev.get("occurrence", "") if recurring else ""),
         "subject": ev.get("title") or "",
         "start": start, "end": end,
         "isAllDay": bool(ev.get("all_day")),
-        "showAs": SHOW_AS.get(ev.get("availability", "busy"), "busy"),
+        "showAs": show,
         "attendees": attendees,
         "organizer": _addr(org.get("name", ""), org.get("email", "")) if org else _addr("", ""),
         "isOrganizer": is_organizer,
@@ -1283,37 +1312,119 @@ def graph_event(ev: dict, scope: NativeScope) -> dict:
         "seriesMasterId": event_handle(ev.get("id", "")) if recurring else None,
         "isCancelled": ev.get("status") == "canceled",
         "bodyPreview": " ".join(str(ev.get("notes") or "").split())[:255],
-        "source_calendar": cal.get("title") or ev.get("calendar_title", ""),
+        "source_calendar": _source_calendar(cid, cal.get("title") or ev.get("calendar_title", ""),
+                                            scope),
         "source_type": "macos",
-        "calendar_id": ev.get("calendar_id", ""),
+        "calendar_id": cid,
         "blocks_availability": cal.get("blocking", True),
     }
+
+
+# What a person reads when the Mac's calendars were not read, by the helper's
+# error code: what is wrong, and what to do about it.
+_NOT_READ = {
+    "permission-denied": ("The Mac does not let {product} read your calendars. On the Mac, open System "
+                          "Settings, Privacy & Security, Calendars, and give {product} full access."),
+    "not-determined": ("{product} still needs your permission to read the calendars on your Mac. "
+                       "On the Mac, answer its question about Calendar, or give it full access in "
+                       "System Settings, Privacy & Security, Calendars."),
+    "timeout": ("The {product} app on your Mac did not answer in time. Check that the Mac is awake "
+                "and that you are logged in."),
+}
+_NOT_READ_ELSE = "{product} could not read the calendars on your Mac ({why})."
+NO_WRITES = ("{product} can read the calendars on your Mac but cannot add, move or delete events "
+             "there. Make the change in the Calendar app.")
+
+
+def _product() -> str:
+    try:
+        import brand
+    except ModuleNotFoundError:
+        from preprocessor import brand
+    return brand.product()
+
+
+def not_read_line(exc) -> str | None:
+    """One plain sentence or two for a NativeError of a calendar read, else
+    None. It ends with what the failure means: the times are not known, so
+    none is free."""
+    if not isinstance(exc, NativeError):
+        return None
+    why = str(exc).split(": ", 1)[-1][:200]
+    line = _NOT_READ.get(exc.code, _NOT_READ_ELSE).format(product=_product(), why=why)
+    return f"{line} Your calendar was not read, so no time can be called free."
+
+
+def no_writes_line() -> str:
+    """The refusal of every change to a calendar on this Mac."""
+    return NO_WRITES.format(product=_product())
 
 
 class NativeCalendarClient:
     """EventKit through the helper, in graph_client's shapes. EventKit
     reads attendees but cannot add them, and reads no one else's free/busy;
-    those calls answer "unsupported" rather than doing less than asked."""
+    those calls answer "unsupported" rather than doing less than asked.
 
-    def __init__(self, helper: NativeHelper, scope: NativeScope, *, approve=None, now=None):
+    `scope` is a NativeScope or a function that loads one at the first read.
+    A calendar that cannot be read raises a NativeError and never reads as
+    empty: no scope file, no calendar in it, a calendar that is no longer on
+    the Mac, a permission that is not given, no answer in time."""
+
+    # get_schedule_detail answers only for the calendars on this Mac; the
+    # solver asks the availability provider for other people.
+    reads_other_people = False
+
+    def __init__(self, helper: NativeHelper, scope, *, approve=None, now=None):
         self.helper = helper
-        self.scope = scope
+        self._scope = scope
         self._approve = approve or _default_approve
         self._now = now or (lambda: datetime.now(timezone.utc))
+
+    @property
+    def scope(self) -> NativeScope:
+        if callable(self._scope):
+            try:
+                self._scope = self._scope()
+            except FileNotFoundError:
+                raise NativeError("out-of-scope", "no calendar has been chosen yet") from None
+            except Exception as e:
+                raise NativeError("out-of-scope", "the list of calendars to read is damaged "
+                                  f"({type(e).__name__})") from None
+        return self._scope
 
     def can_read(self, email: str) -> bool:
         """True for an address whose calendar is on this Mac: the owner's
         own, or a colleague's shared calendar the scope maps to it."""
         key = str(email or "").lower()
-        return key in self.scope.addresses() or key in self.scope.shared
+        try:
+            return key in self.scope.addresses() or key in self.scope.shared
+        except NativeError:
+            return False
 
-    def _events(self, start: datetime, end: datetime, calendars) -> list:
-        if not calendars:
-            return []
-        res = self.helper.call("list-events", {"calendars": list(calendars),
+    def _on_mac(self) -> set:
+        return {c.get("id") for c in self.helper.call("list-calendars").get("calendars") or []}
+
+    def _events(self, start: datetime, end: datetime, calendars, on_mac: set | None = None) -> list:
+        """The events of `calendars` in the window, the cancelled ones left
+        out. Each calendar must be on the Mac (`on_mac`, asked for when not
+        given): the app reads the ones it finds and says nothing of the
+        others."""
+        wanted = list(calendars)
+        if not wanted:
+            raise NativeError("out-of-scope", "no calendar has been chosen yet")
+        on_mac = self._on_mac() if on_mac is None else on_mac
+        gone = [c for c in wanted if c not in on_mac]
+        if gone:
+            raise NativeError("not-found", f"{len(gone)} of the {len(wanted)} chosen calendars "
+                              "cannot be found there any more")
+        res = self.helper.call("list-events", {"calendars": wanted,
                                                "start": _iso_utc(start), "end": _iso_utc(end)})
-        return [e for e in res.get("events") or [] if e.get("calendar_id") in calendars]
+        if not isinstance(res.get("events"), list):
+            raise NativeError("protocol", "the helper gave no list of events")
+        return [e for e in res["events"] if e.get("calendar_id") in wanted
+                and e.get("status") != "canceled"]
 
+    @time_limit()
     def get_calendar_view(self, start: datetime | None = None, end: datetime | None = None,
                           days_ahead: int = 14) -> list:
         start = start or self._now()
@@ -1324,6 +1435,35 @@ class NativeCalendarClient:
         evs = [graph_event(e, self.scope) for e in self._events(start, end, own)]
         evs.sort(key=lambda e: e["start"]["dateTime"])
         return evs
+
+    def get_working_hours(self) -> dict:
+        """{}: EventKit keeps none. Working hours are the `wh` events of the
+        EA-Managed calendar, on every backend."""
+        return {}
+
+    @time_limit()
+    def ea_managed_events(self, start: datetime, end: datetime) -> list | None:
+        """The events of the calendar the scope names as `ea_managed` (the
+        working hours and the other rules the solver reads), or None when it
+        names none."""
+        if not self.scope.ea_managed:
+            return None
+        return [graph_event(e, self.scope) for e in self._events(start, end, [self.scope.ea_managed])]
+
+    def failure_line(self, exc) -> str | None:
+        return not_read_line(exc)
+
+    def is_ea_hold(self, event: dict) -> tuple:
+        """As graph_client.is_ea_hold: (True, "") for a hold the EA made."""
+        if EA_HOLD_CATEGORY not in (event.get("categories") or []):
+            return False, f"not tagged '{EA_HOLD_CATEGORY}'"
+        if event.get("attendees"):
+            return False, f"has {len(event['attendees'])} attendee(s)"
+        if event.get("isOrganizer") is not True:
+            return False, "the user is not the organiser"
+        if event.get("showAs") not in ("tentative", "busy"):
+            return False, f"shown as {event.get('showAs')}"
+        return True, ""
 
     def get_event(self, event_id: str) -> dict:
         try:
@@ -1339,12 +1479,13 @@ class NativeCalendarClient:
         slots = max(0, int((end - start).total_seconds() // (interval * 60)))
         view = ["0"] * slots
         for ev in events:
-            g = graph_event(ev, self.scope)
-            if g["isAllDay"] or g["isCancelled"]:
+            show = graph_event(ev, self.scope)["showAs"]
+            # An all-day event takes the day when it is marked so; a birthday
+            # is on a calendar that keeps no such mark.
+            if ev.get("all_day") and ev.get("availability") not in ("busy", "tentative", "unavailable"):
                 continue
-            ch = VIEW_CHAR.get(g["showAs"], "2")
-            s = datetime.fromisoformat(g["start"]["dateTime"][:19]).replace(tzinfo=timezone.utc)
-            t = datetime.fromisoformat(g["end"]["dateTime"][:19]).replace(tzinfo=timezone.utc)
+            ch = VIEW_CHAR.get(show, "2")
+            s, t = _instant(ev, "start"), _instant(ev, "end")
             for i in range(slots):
                 a = start + timedelta(minutes=interval * i)
                 b = a + timedelta(minutes=interval)
@@ -1365,8 +1506,8 @@ class NativeCalendarClient:
             end = end.replace(tzinfo=timezone.utc)
         own = self.scope.addresses()
         blocking = [c for c, v in self.scope.calendars.items() if v.get("blocking", True)
-                    and c not in self.scope.shared.values()]
-        out = {}
+                    and c not in self.scope.shared.values() and c != self.scope.ea_managed]
+        out, on_mac = {}, None
         for email in emails:
             key = email.lower()
             if key in own:
@@ -1378,8 +1519,12 @@ class NativeCalendarClient:
                     "free/busy of other people is not available on the macos backend: "
                     "EventKit reads only the calendars on this Mac")}
                 continue
-            out[email] = {"view": self._view(self._events(start, end, cals), start, end,
-                                             interval_minutes), "error": ""}
+            try:
+                on_mac = self._on_mac() if on_mac is None else on_mac
+                events = self._events(start, end, cals, on_mac)
+                out[email] = {"view": self._view(events, start, end, interval_minutes), "error": ""}
+            except NativeError as e:
+                out[email] = {"view": "", "error": not_read_line(e)}
         return out
 
     def get_schedule(self, emails, start, end, interval_minutes: int = 15) -> dict:
@@ -1436,17 +1581,8 @@ class NativeCalendarClient:
         """Delete one EA hold: tagged, shown as tentative, no attendees, the
         owner's own. Anything else is refused, as graph_client.clear_hold
         refuses it."""
-        event = self.get_event(event_id)
-        reason = ""
-        if EA_HOLD_CATEGORY not in event["categories"]:
-            reason = f"not tagged '{EA_HOLD_CATEGORY}'"
-        elif event["attendees"]:
-            reason = f"has {len(event['attendees'])} attendee(s)"
-        elif not event["isOrganizer"]:
-            reason = "the user is not the organiser"
-        elif event["showAs"] not in ("tentative", "busy"):
-            reason = f"shown as {event['showAs']}"
-        if reason:
+        hold, reason = self.is_ea_hold(self.get_event(event_id))
+        if not hold:
             return {"status": "refused", "error": f"not an EA hold: {reason}"}
         eid, occ = event_of(event_id)
         self.helper.call("delete-event", {"id": eid, "occurrence": occ, "span": "this"},
@@ -1588,6 +1724,10 @@ class FakeNativeHelper:
         cals = set(args.get("calendars") or [])
         if not cals:
             raise NativeError("bad-request", "list-events names its calendars")
+        # As the app: a calendar that is gone is left out, and only when all
+        # are gone is it an error.
+        if not cals & set(self.calendars):
+            raise NativeError("not-found", "none of the calendars named exists")
         s, t = args["start"], args["end"]
 
         def utc(v):
@@ -1803,7 +1943,7 @@ def doctor_rows(*, config_path=None, scope: NativeScope | None = None, scope_fil
             scope = load_scope(scope_file)
         except FileNotFoundError:
             scope = None
-        except (ValueError, OSError) as e:
+        except Exception as e:
             row("FAIL", "native accounts: scope", f"unreadable: {e}",
                 "docs/macos-native-accounts.md 'The scope file'")
             return rows
@@ -1881,11 +2021,13 @@ def doctor_rows(*, config_path=None, scope: NativeScope | None = None, scope_fil
         try:
             have = {c["id"] for c in helper.call("list-calendars").get("calendars") or []}
             gone = sorted(set(scope.calendars) - have)
-            row("FAIL" if gone else "PASS", "native accounts: calendars",
-                f"{len(gone)} calendar(s) in the scope not on this Mac" if gone
-                else f"{len(scope.calendars)} in scope",
+            own = [c for c in scope.calendars if c not in scope.shared.values()]
+            row("FAIL" if gone or not own else "PASS", "native accounts: calendars",
+                f"{len(gone)} calendar(s) in the scope not on this Mac: no calendar is read" if gone
+                else f"{len(scope.calendars)} in scope" if own
+                else "no calendar of the owner's in the scope: no calendar is read",
                 "python3 preprocessor/native_accounts.py calendars, then fix the scope file"
-                if gone else "")
+                if gone or not own else "")
         except NativeError as e:
             row("WARN", "native accounts: calendars", str(e))
     return rows
@@ -1907,8 +2049,9 @@ def mail_client() -> NativeMailClient:
 
 def calendar_client() -> NativeCalendarClient:
     """The calendar client graph_actions and the solver use on a macos
-    calendar backend."""
-    return NativeCalendarClient(helper_for_services(), load_scope())
+    calendar backend. The scope is read at the first call, so a module that
+    takes its client at import meets a missing one as a failed read."""
+    return NativeCalendarClient(helper_for_services(), load_scope)
 
 
 # ── owner CLI ────────────────────────────────────────────────────────

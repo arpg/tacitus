@@ -322,12 +322,14 @@ def _schedule_detail(emails: list[str], start: datetime, end: datetime,
                      interval_minutes: int = 15) -> dict:
     """Attendee free/busy: the fixture in canned mode, else the
     availability provider (availability.py; Graph getSchedule by default,
-    through graph_client's fetch)."""
+    through graph_client's fetch). A calendar backend that reads only the
+    owner's calendars is not the fetch: the provider finds its own."""
     canned = _canned()
     if canned is not None:
         return _canned_schedule_detail(canned, emails, start, end, interval_minutes)
-    return availability.schedule_detail(emails, start, end, interval_minutes,
-                                        fetch=graph.get_schedule_detail)
+    fetch = (getattr(graph, "get_schedule_detail", None)
+             if getattr(graph, "reads_other_people", True) else None)
+    return availability.schedule_detail(emails, start, end, interval_minutes, fetch=fetch)
 
 
 def _fetch_all_events(days_ahead: int = 14) -> tuple[list, list]:
@@ -467,6 +469,13 @@ def _non_blocking_calendars() -> set:
             if not a.get("blocks_availability", True)}
 
 
+def _never_blocks(e: dict, non_blocking) -> bool:
+    """The event is on a calendar that never takes the user's time: a Google
+    account in `non_blocking`, or a calendar whose own events say so (the
+    Mac's, from the scope file)."""
+    return e.get("blocks_availability") is False or e.get("source_calendar", "") in non_blocking
+
+
 def _all_day_disposition(e: dict, non_blocking: set = frozenset()) -> dict | None:
     """Metadata + engine disposition for one all-day event, or None when the
     event needs no judgment.
@@ -496,7 +505,7 @@ def _all_day_disposition(e: dict, non_blocking: set = frozenset()) -> dict | Non
     effect = {"hard_block": "blocked", "soft_penalty": "penalized",
               "unknown": "penalized", "ignore": "none"}[classification]
     note = ""
-    if source_cal in non_blocking:
+    if _never_blocks(e, non_blocking):
         # Same rule as _build_busy_intervals: a calendar marked non-blocking
         # never costs the user time. Still surfaced, so the LLM can overrule.
         effect = "none"
@@ -703,7 +712,9 @@ def _fetch_ea_managed_events(earliest_date: date, latest_date: date) -> list | N
     A single seam so tests can mock the calendar read. get_events expands
     recurrences (singleEvents=True), so each instance already has a concrete
     date -- no weekday math needed here. A read that fails returns [] and
-    leaves its line in gcal.LAST_FETCH_ERRORS.
+    leaves its line in gcal.LAST_FETCH_ERRORS. With no Google EA-Managed
+    calendar, a calendar backend that keeps one answers (the Mac's, when
+    its scope file names one); a read of that one that fails raises.
     """
     start = datetime(earliest_date.year, earliest_date.month, earliest_date.day,
                      0, 0, 0, tzinfo=USER_TZ).astimezone(timezone.utc)
@@ -714,7 +725,8 @@ def _fetch_ea_managed_events(earliest_date: date, latest_date: date) -> list | N
         return _canned_in_window(canned["ea_managed"], start, end)
     ea = gcal._ea_managed_source()
     if not ea:
-        return None
+        own = getattr(graph, "ea_managed_events", None)
+        return own(start, end) if own else None
     return gcal.get_events(ea["email"], start, end, calendar_id=ea["calendar_id"])
 
 
@@ -989,7 +1001,7 @@ def _build_busy_intervals(all_events: list, keep_soft: bool = False,
     busy = []
     for e in all_events:
         source_cal = e.get("source_calendar", "")
-        if source_cal in non_blocking:
+        if _never_blocks(e, non_blocking):
             continue
         # Tokened EA-Managed events (wh/nm/p0/p1/p2/wr) are scheduling
         # CONSTRAINTS, not busy time -- applied in _build_candidate_slots, not
@@ -3396,11 +3408,8 @@ def cmd_reschedule_brief(args):
     except Exception as e:
         past = []
         print(f"history fetch failed: {e}", file=sys.stderr)
-    try:
-        future = graph.get_calendar_view(now, now + timedelta(days=45), 45)
-    except Exception as e:
-        future = []
-        print(f"calendar fetch failed: {e}", file=sys.stderr)
+    # Not caught: an unread calendar is not one with no meeting on it.
+    future = graph.get_calendar_view(now, now + timedelta(days=45), 45)
     meetings = [_compact_event(e) for e in events_with_attendee(future, sender)
                 if e.get("type") != "seriesMaster"]
     profile = history_profile(past, sender, now)
@@ -3555,14 +3564,18 @@ GRAPH_TEMPFAIL_EXIT = 75
 
 
 def run_verb(args) -> None:
-    """Run a parsed verb. Graph down or throttled past the call's retries
-    ends it with one plain line on stderr and GRAPH_TEMPFAIL_EXIT, no
-    traceback: the turn reads the line and runs the verb again instead of
-    reporting that no times could be found."""
+    """Run a parsed verb. Graph down or throttled past the call's retries,
+    or the Mac's calendars not read, ends it with one plain line on stderr
+    and GRAPH_TEMPFAIL_EXIT, no traceback: the turn reads the line and runs
+    the verb again instead of reporting that no times could be found."""
     try:
         args.func(args)
     except Exception as e:
         line = graph.failure_line(e)
+        # With the calendar on another backend, the thread or an attendee's
+        # free/busy may still have come from Graph.
+        if line is None and (gc := sys.modules.get("graph_client")) is not None and gc is not graph:
+            line = gc.failure_line(e)
         if line is None:
             raise
         print(line, file=sys.stderr)
