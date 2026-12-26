@@ -449,6 +449,31 @@ def test_m(page):
     assert [m for _l, _w, m, _at in found] == ["the thread drew its last message", "the older messages are drawn above"]
 
 
+def test_a_stream_dropped_while_an_event_is_on_its_way_ends_at_once(monkeypatch):
+    """Else the page waits 15 s for the drop, longer than a test does."""
+    import threading
+    import urllib.request
+    import webui_stub_server as W
+    server, stub = W.serve()
+    sending, go_on = threading.Event(), threading.Event()
+    monkeypatch.setattr(stub, "lag", lambda: (sending.set(), go_on.wait(10)))
+    try:
+        ask = f"http://127.0.0.1:{server.server_port}{W.BASE}/api/events"
+        go_on.set()                                             # the request's own wait
+        with urllib.request.urlopen(ask, timeout=5) as stream:
+            assert stream.readline().startswith(b"retry")
+            go_on.clear()
+            sending.clear()
+            stub.add(W.MAIN, "an event", event="message")
+            assert sending.wait(5)
+            stub.drop_streams()
+            go_on.set()
+            assert b"an event" in stream.read()                 # to the stream's end, within the 5 s
+    finally:
+        go_on.set()
+        W.stop(server, stub)
+
+
 if __name__ == "__main__":
     import pytest
     sys.exit(pytest.main([__file__, "-q"]))
