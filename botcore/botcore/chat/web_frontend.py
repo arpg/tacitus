@@ -110,7 +110,8 @@ removing one drops its push subscriptions.
 
 The Claude button: the host's `claude_set_up` says whether Claude is set up
 on the computer; `/api/me` carries the answer as `claude`, and the app
-shows a conversation's Claude button only when it is true.
+shows a conversation's Claude button only when it is true. Home shows its
+commute card by the same answer (`claude_on`).
 
 Rooms: the host's `rooms_enabled` says whether the install opens project
 rooms at all; `/api/me` carries the answer as `rooms`, and the app shows
