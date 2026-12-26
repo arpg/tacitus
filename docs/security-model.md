@@ -56,7 +56,7 @@ vulnerability, read [SECURITY.md](../SECURITY.md).
   Reschedule, Delete, Publish, Cancel). **A one-time token** is a random
   value the bot makes when you press such a button. It allows that one
   action for 30 minutes and works once.
-- **The Graph gate** is an optional service, on Linux only, that holds
+- **The Graph gate** is an optional service that holds
   the Microsoft sign-in so that no process of your account does.
 - **The doctor** (`scripts/ea-doctor.py`) is the health check you run.
   **The boundary audit** (`scripts/boundary-audit.py`) runs as you every
@@ -85,7 +85,7 @@ you), and **a network peer** (a device on your network or tailnet).
 | One-time tokens and the content fingerprint (Layers 3 and 4) | every send, event, delete, deferred send and publish | a hijacked assistant | you can approve a bad draft: the card shows all of it, so read it | the lock on each card; a changed draft gets a new card | none |
 | Mail mediation (Layer 5) | the mail tokens | a hijacked assistant | the resident still reads mail and makes drafts through the mediator's SAFE verbs | the audit's mediator lines and decoy requests; the doctor's `mediator` row | the root step |
 | The mediator's sandbox (Layer 5) | your other files and services | a compromised owner-side service: a fault in the mediator or a tool it runs | the network stays open; without AppArmor 3 or later a guarded file is writable after its first rewrite until the mediator restarts; on a Mac the profile is allow-default | the audit's `mediator guard:` line; the doctor's `hardening:` rows | the root step |
-| The Graph gate (Layer 6, optional, Linux) | the Microsoft sign-in | a compromised owner-side service, a process of your account | a process of your account can still ask for a confirmed send, unless a passkey is installed; Google tokens stay yours | the audit's `graph gate:` lines; `enable-graph-gate.sh --status` | installing it, then `--update` when the audit asks |
+| The Graph gate (Layer 6, optional) | the Microsoft sign-in | a compromised owner-side service, a process of your account | a process of your account can still ask for a confirmed send, unless a passkey is installed; Google tokens stay yours | the audit's `graph gate:` lines; `enable-graph-gate.sh --status` | installing it, then `--update` when the audit asks |
 | Attachment reading ("Mail attachments") | owner processes, and the mail tokens, from a sender's file | a hostile attachment | the separated level does not confine `pdftotext` to a set of files; the not-read level gives no text | the doctor's `PDF reader` row; `pdf_child.py --check`; the status light | a kernel with Landlock, or poppler's `pdftotext` |
 | The network limit ("Threat model") | this computer's services, your local networks, your tailnet and the Tailscale daemon's controls | a hijacked assistant | the internet stays open, so it is no egress control; on a Mac ICMP and multicast pass | `enable-resident-netpolicy.sh --status`; the audit's `tailscaled:` line; the doctor's `network policy` row | the root step, or step 2 |
 | The web chat's sign-in ("Web chat") | the chat, its cards and their buttons | another local account, a network peer, a hijacked assistant | over loopback TCP the proof is weaker; a browser on the bot's own computer pairs with the token; a device paired through the relay trusts the relay's copy of the app | the doctor's `web chat: Tailscale sign-in` row | the private socket (step 3) |
@@ -112,7 +112,7 @@ flowchart TB
     end
     subgraph rootowned["Owned by root"]
         code["/opt/ea-system<br/>the code the services run"]
-        gate["Graph gate, optional, Linux<br/>holds the Microsoft sign-in"]
+        gate["Graph gate, optional<br/>holds the Microsoft sign-in"]
         netlimit["Network limit on ea-bot"]
     end
     cloud["Microsoft 365, Gmail, Google Calendar"]
@@ -599,7 +599,7 @@ flowchart LR
 
 Security rests on six layers. Each holds on its own, so getting past one
 does not get past the others. Layers 1 to 5 are on every install. Layer
-6, the Graph gate, is optional and on Linux only.
+6, the Graph gate, is optional.
 
 ### Layer 1: Process isolation (OS-enforced)
 
@@ -1786,8 +1786,9 @@ naming an owner-only file, and fails when one is not refused.
 Mail mediation keeps the tokens from the resident. The Graph gate also
 keeps the Microsoft sign-in away from the owner's own processes: the bot,
 the mediator, a scheduled job, and a coding session at the owner's
-terminal. The Graph gate is optional and works only on Linux. Enable it
-with `sudo bash deploy/enable-graph-gate.sh`.
+terminal. The Graph gate is optional. Enable it, on Linux or on a Mac
+with Apple silicon, with `sudo bash deploy/enable-graph-gate.sh` from
+your git checkout.
 
 **Protects** the Microsoft sign-in. **Against** a compromised
 owner-side service or another process of your account. **Limit:** a
@@ -1800,7 +1801,7 @@ then `--update` when the audit says its list differs
 
 - **Who holds the sign-in.** A dedicated user, `ea-keys`, owns it. That user has a home directory
   (`/var/lib/ea-keys`) that no other user can open. The MSAL cache lives there. The gate is the only
-  process that runs as that user (`ea-graph-gate.service`). The gate is a process that controls
+  process that runs as that user (`ea-graph-gate.service`; on a Mac see "On a Mac" below). The gate is a process that controls
   which Graph requests leave the system.
 - **What it runs.** The gate runs `preprocessor/graph_gate.py` from `/opt/ea-gate`. This directory
   holds a copy of the committed `preprocessor/` and `botcore/` that root owns. It runs on the system
@@ -1960,15 +1961,31 @@ then `--update` when the audit says its list differs
   refuse and marks the line `"observed"`. Read those lines for a day or two, then `--enforce`. A
   request to an address that is not Microsoft's mail API is refused in both modes. The token never
   goes there.
+- **On a Mac.** The same script takes the same steps in the same order, and the gate's code, list,
+  record, limits and options are the same (`deploy/macos/graph-gate.sh`). What macOS does its own way:
+  - *The account.* `ea-keys` is a hidden user with an id of its own below 500, no password and no
+    shell.
+  - *The Python.* The gate runs on Apple's Python from the Command Line Tools, since root alone can
+    change it. The packages it needs are a list with fixed versions and hashes
+    (`deploy/macos/graph-gate-packages.txt`), inside the gate's own tree. One of them has no current
+    version for an Intel Mac, so the script says so there and changes nothing. When Apple's tools
+    bring another Python version, run `--update` once.
+  - *The service.* A LaunchDaemon (`org.ea-system.ea-graph-gate`) starts a small program of root's.
+    It makes the socket's folder, reads the gate's settings, becomes `ea-keys` and starts the gate
+    in a sandbox. The sandbox lets the gate write only in its own folders, and it cannot read the
+    people's homes. Its last words are in `/var/log/ea-graph-gate.log`, which only root reads.
+  - *The network.* macOS has no form of the unit's address-family limit, and the sandbox leaves the
+    network open.
+  - *Who asks.* The gate reads the caller's uid and pid from the socket, as on Linux. A caller it
+    cannot read is not served.
+  - *The sign-in.* `--sign-in` prints a link. Open it in a browser on that Mac.
 
 This section does not cover the following. The Google tokens stay the
 owner's. A sign-in that an owner plugin supplies (no MSAL cache) is not
 moved. The installer stops and says so. The refresh token the owner held
 before the move stays valid at Microsoft until the owner signs out
 everywhere and signs in again as the gate (`--sign-in`; or
-`connect Outlook` in the chat, where root turned that on). The gate is
-Linux only. On a Mac, no gate is installed (docs/dev/macos-parity.md), so
-the chat's sign-in there is the owner's side above.
+`connect Outlook` in the chat, where root turned that on).
 
 ## The MCP server (optional, off by default)
 

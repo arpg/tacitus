@@ -86,7 +86,8 @@ run. On Linux the scripts are, in order:
 
 On a Mac the same command runs the Mac order: the services as
 LaunchDaemons, mail mediation with the mediator's sandbox, the network
-limit as pf rules, the ssh deny and the cron and `at` deny. The audit
+limit as pf rules, the ssh deny, the cron and `at` deny and, on an
+install that has it, the Graph gate. The audit
 lists the protections that have no Mac form as not available
 ([dev/macos-parity.md](dev/macos-parity.md)).
 
@@ -268,7 +269,7 @@ sudo bash <your git checkout>/deploy/enable-graph-gate.sh --update
 bash /opt/ea-system/deploy/enable-graph-gate.sh --status          # no sudo needed
 ```
 
-**When.** Only on a Linux install where root installed the Graph gate
+**When.** Only on an install where root installed the Graph gate
 (the gate holds the Microsoft sign-in, so no process of yours does).
 The gate runs from its own tree in `/opt/ea-gate`, which updates do
 not touch. When a release changes the gate or its list, the audit's
@@ -295,7 +296,8 @@ gate's tree and restarts the gate. The gate's settings in
 `/etc/ea-gate/gate.env`, its mode and its sign-in from the chat among
 them, stay as they are.
 
-**What it restarts.** The gate's service, `ea-graph-gate`. A repair by
+**What it restarts.** The gate's service, `ea-graph-gate` (on a Mac
+`org.ea-system.ea-graph-gate`). A repair by
 step 1 also restarts the gate's clients.
 
 **How to verify.** `--status` shows the gate's state, and the audit's

@@ -75,11 +75,12 @@ esac
 ORDER="harden-permissions deny-resident-cron enable-mail-mediation pin-auth-dir enable-resident-netpolicy ssh-deny-resident stage-proc-hidepid enable-graph-gate"
 
 # On macOS the services are LaunchDaemons that deploy/macos/install-services.sh
-# writes. Four scripts run there as on Linux: mail mediation, the network
+# writes. Five scripts run there as on Linux: mail mediation, the network
 # policy (pf rules there: deploy/macos/resident-netpolicy.sh), ssh's DenyUsers
-# drop-in (macOS includes sshd_config.d too) and the cron and at deny lines
+# drop-in (macOS includes sshd_config.d too), the cron and at deny lines
 # (deny-resident-cron.sh, the Mac form of the hardening's scheduling step;
-# on Linux the hardening does it and the audit names that). The others have
+# on Linux the hardening does it and the audit names that) and the Graph gate
+# (its Mac parts: deploy/macos/graph-gate.sh). The others have
 # no macOS form: they call systemctl, bind mounts or /proc, and would
 # stop part-way or change the wrong thing, so the audit's findings for them
 # are printed as not available, not as steps, except a hardening line about
@@ -89,7 +90,7 @@ ORDER="harden-permissions deny-resident-cron enable-mail-mediation pin-auth-dir 
 OS="$(uname -s)"
 OS_LABEL="$OS"
 RUNNABLE="$ORDER"
-[ "$OS" = Darwin ] && { RUNNABLE="deny-resident-cron enable-mail-mediation enable-resident-netpolicy ssh-deny-resident"; OS_LABEL=macOS; }
+[ "$OS" = Darwin ] && { RUNNABLE="deny-resident-cron enable-mail-mediation enable-resident-netpolicy ssh-deny-resident enable-graph-gate"; OS_LABEL=macOS; }
 what(){
   case "$1" in
     harden-permissions)        echo "runs your services from /opt with your private settings files, and denies cron to $PRODUCT's user, ea-bot" ;;
@@ -644,10 +645,10 @@ BY_HAND='{print "  " $1 ": " $3; if ($5 != "") print "      found: " $5; if ($4 
 holds_gate_commit(){ as_owner git -C "$CODE" cat-file -e HEAD:preprocessor/graph_gate.py 2>/dev/null; }
 # The findings as they came, except from a tree without that commit: a line
 # for the gate's script is then one to do by hand, its fix run from your git
-# checkout. Linux only: on macOS the gate is not available.
+# checkout.
 gate_lines(){
   local lines; lines="$(cat)"
-  if [ "$OS" != Darwin ] && printf '%s\n' "$lines" | cut -f2 | grep -qx enable-graph-gate && ! holds_gate_commit; then
+  if printf '%s\n' "$lines" | cut -f2 | grep -qx enable-graph-gate && ! holds_gate_commit; then
     printf '%s\n' "$lines" | awk -F'\t' -v OFS='\t' '
       $2 == "enable-graph-gate" {
         $2 = "-"; gsub(/[^ ]*deploy\/enable-graph-gate\.sh/, "<your git checkout>/deploy/enable-graph-gate.sh", $4) }
