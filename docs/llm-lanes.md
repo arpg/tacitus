@@ -738,7 +738,8 @@ The weekly admissions digest from a made-up week:
 
 In `enforce`, `mail_tagger.py` (every 2 minutes) asks the remote model for
 the Outlook categories instead of Claude Haiku. The prompt and the parser
-do not change.
+do not change. Mail that a model gives no answer for waits for a later tick
+(docs/ea/outlook-categories.md, "The tagger").
 
 ### 2.8 Scheduling (`scheduling = shadow`)
 
@@ -2464,7 +2465,7 @@ sealed read or a thread brief includes it.
 
 | Event | What happens | What the user sees |
 |---|---|---|
-| The endpoint is down | New mail is held. After 4 hours it passes as sender and subject. The tagger skips. The digests exit with an error and the mail stays in place. The writer falls back to the subagent. | `held_for_remote_read` above 0 in the lanes' JSON; a late digest |
+| The endpoint is down | New mail is held. After 4 hours it passes as sender and subject. New mail waits for its tags (section 2.7). The digests exit with an error and the mail stays in place. The writer falls back to the subagent. | `held_for_remote_read` above 0 in the lanes' JSON; a late digest |
 | The server is loading the model (3.5 to 5 minutes; docs/remote-llm.md, "When the server reloads the model") | No breaker counts it. One background caller waits for the load and asks again; the other ticks skip and the jobs wait without asking. The inline read stops at its budget; the next run reads the mail, which costs it no attempt. The writer falls back at once. | A draft written by the subagent; nothing on the status light unless it lasts longer than this install's loads have (10 to 20 minutes) |
 | The remote model files an actionable message as FYI | Claude never sees it. It is in `mail-digest`. | The item in the digest. Ask in `#ea` to act on it |
 | The gate itself fails | Unread mail is held. Raw text never passes. | `error` in the `mail_gate` block |
