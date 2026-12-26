@@ -22,11 +22,21 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 FALLBACK = "UTC"
 CONFIG_FILES = ("user-profile.json", "scheduling-preferences.json")
+
+
+def whole_days(start, end):
+    """(first_day, last_day) INCLUSIVE when an event runs from midnight to
+    midnight, else None. Both ends are datetimes on the user's clock, so a
+    day of 23 or 25 hours counts as a day."""
+    if start.time() != time.min or end.time() != time.min or end.date() <= start.date():
+        return None
+    return start.date(), end.date() - timedelta(days=1)
 
 
 def _ea_dir() -> Path:

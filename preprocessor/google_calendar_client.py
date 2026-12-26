@@ -374,6 +374,8 @@ def get_events(
                 "is_all_day": is_all_day,
                 # The account's own meeting (the solver's owner_placed).
                 "organizer_self": (item.get("organizer") or {}).get("self") is True,
+                # "transparent": the calendar shows the event as free.
+                "transparency": item.get("transparency", "opaque"),
                 "status": item.get("status", "confirmed"),
                 "response_status": next(
                     (

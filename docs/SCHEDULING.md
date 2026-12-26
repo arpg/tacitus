@@ -146,6 +146,13 @@ All-day events are classified by the solver using keywords:
 
 The LLM makes the final judgment call on ambiguous all-day events.
 
+An event that runs from midnight to midnight on the user's clock is an
+all-day event, also when its calendar does not mark it as one
+(`user_tz.whole_days`). Any other timed event is busy from its start to
+its end, however long: a workshop from Monday 08:00 to Tuesday 18:00
+leaves Tuesday evening free. One of a day or more that is shown as free,
+or that the user declined, costs no time.
+
 ### Informational events (`[note]`)
 
 Some calendar entries record WHEN something happens without committing
