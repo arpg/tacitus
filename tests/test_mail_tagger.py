@@ -1156,6 +1156,51 @@ def test_an_answer_that_leaves_a_waiting_message_out_counts(run):
     assert box.tags(0) == ["auto-tagged"]
 
 
+def _nameless(prompt):
+    """A model whose answer names no message it was asked about."""
+    return {"99": {"project": "bs-ai", "state": ["fyi"]}}, {}
+
+
+def test_a_message_that_is_gone_is_no_longer_counted_as_failing(run, monkeypatch, capsys):
+    """One archived between the listing and the write, and the plain counts an
+    older state file holds for mail that is long gone."""
+    run.path.write_text(json.dumps({"last_tick": mt._iso(T0), "failures": {"old1": 1, "old2": 7}}))
+    box = Box([_mail(0, T0), _mail(1, T0)])
+    run(box, _nameless, T0)
+    assert run.state()["failures"] == {"m0": 1, "m1": 1}
+    del box.inbox[0]
+    run(box, _nameless, T0 + timedelta(minutes=2))
+    assert run.state()["failures"] == {"m1": 2}
+    monkeypatch.setattr(mt, "STATE_FILE", run.path)
+    assert mt.main(["status"]) == 0 and json.loads(capsys.readouterr().out)["failing"] == 1
+
+
+def test_a_message_out_of_one_listing_keeps_its_count(run):
+    """A listing that could not be read whole, and a page that could not be
+    read at all, give the message no new attempts."""
+    box = Box([_mail(0, T0)])
+    run(box, _nameless, T0)
+    box.inbox += [_mail(i, T0 + timedelta(minutes=1)) for i in range(1, 3)]
+    box.page, box.broken = 2, {"inbox": NoAnswer(503)}
+    run(box, Model(), T0 + timedelta(minutes=2))        # the page holds m1 and m2 alone
+    assert box.tags(1) and not box.tags(0) and run.state()["failures"] == {"m0": 1}
+    box.broken, listing = {}, box.list_folder_messages
+
+    def unreadable(folder, **kw):
+        if folder == "inbox":
+            raise NoAnswer(500)
+        return listing(folder, **kw)
+    box.list_folder_messages = unreadable
+    box.fail = {"m0": 503}
+    run(box, _nameless, T0 + timedelta(minutes=4))      # its own read by id fails too
+    assert run.state()["failures"] == {"m0": 1} and "m0" in run.state()["waiting"]
+    box.fail, box.list_folder_messages = {}, listing
+    run(box, _nameless, T0 + timedelta(minutes=30))     # past the listing, it is read by its id
+    assert run.state()["failures"] == {"m0": 2}
+    run(box, _nameless, T0 + timedelta(minutes=32))
+    assert box.tags(0) == ["auto-tagged"] and run.state()["failures"] == {}
+
+
 def test_kept_mail_waits_for_the_local_model_and_never_goes_to_the_hosted_one(run, monkeypatch):
     monkeypatch.setattr(mt, "kept_ids", lambda msgs, cfg=None: {m["id"] for m in msgs if m["id"] == "m0"})
     local = Model("error")

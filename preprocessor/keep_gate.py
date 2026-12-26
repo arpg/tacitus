@@ -34,7 +34,8 @@ in plain words (privacy_rules.PLAIN), the same on its thread brief
 A label with no level beside it reads `facts`, as does a reply-queue
 entry's `kept`. What the records say: the strictest level among the thread's
 records and the message's own (mail_privacy), and `local` for anyone on
-the keep list among the item's addresses. When those cannot be read,
+the keep list among the item's addresses, the people who asked on a row
+before the one it names now included. When those cannot be read,
 every item from mail (one with a conversation or message id) reads
 `local`. The records live in the owner's private store, so every caller
 is an owner process.
@@ -57,6 +58,8 @@ LABELS = ("kept_from_frontier", "kept_from_claude")
 _FROM_PLAIN = {v: k for k, v in privacy_rules.PLAIN.items()}
 _ADDRESS_KEYS = ("from", "from_email", "sender")
 _LIST_KEYS = ("to", "cc")
+# Who asked on a row before the person it names now (preprocess's reopen).
+_EARLIER_KEY = "earlier_senders"
 
 # The note the reply queue records for an item kept from hosted models
 # that needs more than a reply (the remote briefing's Answer needed pick).
@@ -186,7 +189,8 @@ def _from_mail(item: dict) -> bool:
 
 
 def _addresses(item: dict) -> list[str]:
-    out = []
+    out = [a for obj in (item, _meta(item)) for a in obj.get(_EARLIER_KEY) or []
+           if isinstance(a, str) and "@" in a]
     for k in _ADDRESS_KEYS:
         v = item.get(k)
         if isinstance(v, dict):

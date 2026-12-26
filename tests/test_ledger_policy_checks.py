@@ -389,6 +389,7 @@ def test_the_log_finds_the_mail_the_close_just_archived(led, monkeypatch, capsys
         return {"archived": True}
     monkeypatch.setattr(ledger, "_archive_conversation", archive)
     monkeypatch.setattr(accounts, "mail", Mail)
+    monkeypatch.setattr(accounts, "calendar", Mail)
     monkeypatch.setattr(lmc, "LOG_PATH", led["tmp"] / "missed-closures.log")
     in_chat_turn(monkeypatch)
     cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-said", "the poster is printed")

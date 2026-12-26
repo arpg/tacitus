@@ -2295,9 +2295,39 @@ LAST_CALENDAR_FETCH_ERRORS: list = []
 LAST_WORK_HOURS: dict = {}
 
 
+def _mac_not_read(exc) -> dict | None:
+    """The `calendar_fetch_errors` entry for a failed read of the calendars
+    on this Mac (native_accounts), or None for any other error."""
+    import calendar_reads
+    import native_accounts
+    line = native_accounts.not_read_line(exc)
+    return {"account": calendar_reads.MAC_ACCOUNT, "kind": "macos", "error": line, "code": exc.code} if line else None
+
+
+def _read_calendar(*windows: dict) -> tuple[list, dict | None]:
+    """(the calendar view of each window, None). The calendars on a Mac that
+    cannot be read give empty views and the entry that says so: the run goes
+    on for the mail, and compute_merged_availability offers no time. Every
+    other backend's error ends the run."""
+    try:
+        return [calendar_client.get_calendar_view(**w) for w in windows], None
+    except Exception as e:
+        entry = _mac_not_read(e)
+        if entry is None:
+            raise
+        return [[] for _ in windows], entry
+
+
+def _events_ahead(calendar: list, not_read: dict | None) -> int | None:
+    """How many events the calendar holds; None when it was not read, which
+    is not a calendar with none."""
+    return None if not_read else len(calendar)
+
+
 def compute_merged_availability(
     outlook_events: list,
     days_ahead: int = 14,
+    not_read: dict | None = None,
 ) -> list:
     """
     Free time slots across ALL calendars:
@@ -2310,16 +2340,33 @@ def compute_merged_availability(
     the solver reads them. A second implementation here would publish
     slots the solver rejects.
 
-    A slot is free ONLY if free in ALL calendars.
+    A slot is free ONLY if free in ALL calendars. `not_read` is
+    _read_calendar's entry when the owner's own calendar was not read: no
+    slot is published then.
     """
     # Fetch Google Calendar events for all configured accounts
     google_events = gcal.get_all_events(days_ahead=days_ahead)
 
-    result = sched_engine.compute_free_slots(
-        outlook_events=outlook_events,
-        google_events=google_events,
-        days_ahead=days_ahead,
-    )
+    now = datetime.now(timezone.utc)
+    try:
+        # A plain event on an EA-Managed calendar the Mac holds takes its time.
+        own = sched_engine.own_ea_managed_events(now, now + timedelta(days=days_ahead))
+        google_events = google_events + (own or [])
+        result = sched_engine.compute_free_slots(
+            outlook_events=outlook_events,
+            google_events=google_events,
+            days_ahead=days_ahead,
+        )
+    except Exception as e:
+        # The EA-Managed calendar can be on the Mac too.
+        entry = _mac_not_read(e)
+        if entry is None:
+            raise
+        not_read = not_read or entry
+        result = {"calendar_fetch_errors": sched_engine.calendar_fetch_errors(), "ea_managed_read": False}
+    if not_read:
+        result = {**result, "slots": [],
+                  "calendar_fetch_errors": [not_read, *result.get("calendar_fetch_errors", [])]}
 
     # Surface per-account fetch failures instead of silently treating a
     # dead account as "completely free" (which makes the solver propose
@@ -2341,6 +2388,7 @@ def compute_merged_availability(
     calendar_reads.note("google", sched_engine.calendar_fetch_errors(),
                         no_working_hours=no_working_hours(result),
                         no_ea_calendar=result.get("ea_managed_read", True) is None)
+    calendar_reads.note("macos", [{**not_read, "error": not_read["code"]}] if not_read else [])
 
     return result.get("slots", [])
 
@@ -2416,10 +2464,11 @@ def _reopen_mail_row_if_newer(entry_id: str, item: dict, kind: dict) -> bool:
     """A thread's row is keyed by the conversation, so a second ask in a
     thread whose row was closed found the id taken and was dropped. When
     the new message arrived after the close, the row opens again on it:
-    the new source id, the new ask, and closure's renew record (the close
-    stood; evidence from before the new message does not close it again,
-    and evidence after it proposes the close). A message
-    whose record asks nothing, or only for an acknowledgement
+    the new source id, the new ask, the person who sent it, and closure's
+    renew record (the close stood; evidence from before the new message
+    does not close it again, and evidence after it proposes the close).
+    When another person sent it, the row's people gain them and keep the
+    first. A message whose record asks nothing, or only for an acknowledgement
     (ledger.record_courtesy_only), opens nothing."""
     row = _ledger_mod.get_entry(entry_id)
     if not row or row.get("status") not in ("completed", "closed"):
@@ -2439,17 +2488,35 @@ def _reopen_mail_row_if_newer(entry_id: str, item: dict, kind: dict) -> bool:
         # new: the close stands, and so does the reply that made it.
         print(f"  {entry_id} stays closed: the new message asks nothing", file=sys.stderr)
         return False
+    first = (row.get("from_email") or "").strip().lower()
+    sender = (item.get("from") or "").strip()
+    # The reply that answers the new ask goes to the person who asks it
+    # (closure_scrubber._forward_only_reason). The user's own message asks
+    # him nothing, so it never takes the other person's place, and neither
+    # does a sender no reply can be addressed to (an internal directory name).
+    moved = "@" in sender and sender.lower() != first \
+        and sender.lower() not in _institution.owner_addresses()
+    asker = {"from_email": sender, "from_name": item.get("from_name") or ""} if moved else {}
+    # The keep check reads everyone who has asked on the row
+    # (keep_gate._addresses), so the first person's address stays with it.
+    earlier = {"earlier_senders": lambda had: sorted({*(had or []), first})} if moved and first else {}
     try:
         now = _ledger_mod._now()
         _ledger_mod.patch(
-            entry_id, {"status": "open", "source_message_id": item.get("message_id", ""),
+            entry_id, {**asker, "status": "open", "source_message_id": item.get("message_id", ""),
                        "description": kind["description"], "notes": kind["notes"][:500],
                        "last_action": f"{now[:10]}: reopened, a new message after the close",
                        "closed_at": None, "email_archived": 0},
+            earlier,
             renew=received, actor="detector:intake", verb="renew", skip=RENEW_SKIPS)
         # His word at the close stands on the new ask: the notes were just
         # replaced by the new message's.
         _ledger_mod.carry_owner_decisions(entry_id)
+        if moved:
+            seen = _row_people(item)
+            # The first person is the row's already, by the role they have.
+            seen["exclude"] = sorted({*seen["exclude"], first} - {""})
+            _ledger_mod.link_people(entry_id, seen, actor="detector:intake", verb="renew")
         try:
             import thread_keys
             thread_keys.note(entry_id, via="renew", sender=item.get("from") or "")
@@ -2869,7 +2936,7 @@ def run_full_daily(force_full: bool = False) -> dict:
         print(f"  Archive: unavailable ({e})", file=sys.stderr)
 
     flagged = graph.get_flagged()
-    calendar = calendar_client.get_calendar_view(days_ahead=14)
+    (calendar,), calendar_not_read = _read_calendar({"days_ahead": 14})
     working_hours = calendar_client.get_working_hours()
 
     # Pre-briefing closure scrubber: walks open ledger items and closes
@@ -3129,7 +3196,7 @@ def run_full_daily(force_full: bool = False) -> dict:
         print(f"  Teams DMs: failed ({e}), continuing without", file=sys.stderr)
 
     # Compute availability for scheduling requests
-    availability = compute_merged_availability(calendar)
+    availability = compute_merged_availability(calendar, not_read=calendar_not_read)
 
     open_obligations = _ledger_mod.get_open_entries()
 
@@ -3257,7 +3324,7 @@ def run_full_daily(force_full: bool = False) -> dict:
             "total_delta_items": delta_item_count,
             "total_inbox": len(inbox),
             "flagged_count": len(flagged),
-            "events_next_14d": len(calendar),
+            "events_next_14d": _events_ahead(calendar, calendar_not_read),
             "open_obligations": len(all_open),
             # ea-config.json "obligation_split": {"enabled": true}; off, the
             # footer keeps its one total.
@@ -3376,13 +3443,13 @@ def run_scheduling_check() -> dict:
 
     inbox = graph.get_messages("inbox", days_back=2)
     sent = graph.get_sent(days_back=7)
-    calendar = calendar_client.get_calendar_view(days_ahead=14)
+    (calendar,), calendar_not_read = _read_calendar({"days_ahead": 14})
     working_hours = calendar_client.get_working_hours()
 
     gate = _mail_gate(inbox, "scheduling-check")
     new_scheduling, _queued = queue_scheduling(detect_scheduling_requests(inbox, sent, gate=gate), gate)
 
-    availability = compute_merged_availability(calendar)
+    availability = compute_merged_availability(calendar, not_read=calendar_not_read)
 
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -3588,11 +3655,9 @@ def run_full_weekly() -> dict:
     print(f"  Sent: {len(sent)} messages ({sent_days_back}d window)", file=sys.stderr)
 
     flagged = graph.get_flagged()
-    calendar = calendar_client.get_calendar_view(days_ahead=21)
-    past_calendar = calendar_client.get_calendar_view(
-        start=datetime.now(timezone.utc) - timedelta(days=60),
-        end=datetime.now(timezone.utc),
-    )
+    now_utc = datetime.now(timezone.utc)
+    (calendar, past_calendar), calendar_not_read = _read_calendar(
+        {"days_ahead": 21}, {"start": now_utc - timedelta(days=60), "end": now_utc})
     working_hours = calendar_client.get_working_hours()
     todo_lists = graph.get_todo_lists()
 
@@ -3616,7 +3681,7 @@ def run_full_weekly() -> dict:
 
     open_obligations = _ledger_mod.get_open_entries()
     _mark_keep(open_obligations)
-    availability = compute_merged_availability(calendar)
+    availability = compute_merged_availability(calendar, not_read=calendar_not_read)
 
     # RESET delta tracking for the new week
     # This means Monday morning's run will be a "first run" with full context
@@ -3635,7 +3700,7 @@ def run_full_weekly() -> dict:
             "sent_window_days": sent_days_back,
             "sent_count": len(sent),
             "flagged_count": len(flagged),
-            "events_next_21d": len(calendar),
+            "events_next_21d": _events_ahead(calendar, calendar_not_read),
             "open_obligations": len(open_obligations),
             "archived_this_week": sum(1 for o in open_obligations if o.get("email_archived")),
             "todo_lists": len(todo_lists),

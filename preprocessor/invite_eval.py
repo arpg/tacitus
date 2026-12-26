@@ -256,7 +256,7 @@ def run(days: int, *, post: bool, json_path: str) -> dict:
         start = _dt((rec.get("event") or {}).get("start"))
         if start:
             try:
-                cal = graph.get_calendar_view(start - timedelta(hours=2), start + timedelta(hours=4))
+                cal = accounts.calendar().get_calendar_view(start - timedelta(hours=2), start + timedelta(hours=4))
             except Exception as e:
                 print(f"  calendar not read: {e}", file=sys.stderr)
         scores.append(score_invite(rec, state, wants_phone=phone, calendar=cal, user_tz=tz))
