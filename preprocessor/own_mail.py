@@ -39,6 +39,11 @@ DELIVERY_HEADERS = ("Delivered-To", "X-Delivered-To", "X-Original-To", "Envelope
                     "ARC-Seal", "ARC-Message-Signature", "ARC-Authentication-Results",
                     "X-Forwarded-To", "X-Forwarded-For")
 _DELIVERY = frozenset(h.lower() for h in DELIVERY_HEADERS)
+# The ones only the last delivery writes. A sending service may add
+# Authentication-Results and ARC-* itself, so on an Outlook message, whose
+# folder is the proof, those say nothing.
+_LAST_DELIVERY = frozenset({"delivered-to", "x-delivered-to", "x-original-to", "envelope-to",
+                            "return-path", "x-received", "received-spf"})
 _NOT_SENT_LABELS = frozenset({"DRAFT", "INBOX", "SPAM", "TRASH"})
 
 
@@ -111,7 +116,20 @@ def sent_by_user(m: dict, user, graph=None, *, strict: bool = False) -> bool:
         return False
 
 
-_AUTO_SUBJECT = re.compile(r"^\s*(automatic reply|auto(matic)?[- ]?reply|out of office)\s*:", re.IGNORECASE)
+def delivered(m: dict) -> bool:
+    """Whether the headers of a message in Sent Items say that it was
+    delivered to the mailbox, so it was not sent from it. False when the
+    message shows no headers, as a sent copy mostly does."""
+    return any(str((h or {}).get("name") or "").lower() in _LAST_DELIVERY
+               for h in m.get("internetMessageHeaders") or [])
+
+
+# What Outlook and Gmail put before the subject of an automatic reply, in
+# English and in the languages Outlook is most used in.
+_AUTO_SUBJECT = re.compile(
+    r"^\s*(automatic reply|auto(matic)?[- ]?reply|out of office|automatische antwort|automatisch antwoord"
+    r"|r[ée]ponse automatique|respuesta autom[áa]tica|risposta automatica|resposta autom[áa]tica)\s*:",
+    re.IGNORECASE)
 
 
 def automatic(m: dict) -> bool:

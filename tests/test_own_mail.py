@@ -1,7 +1,9 @@
 """Whether the user sent a message, from what his mailbox says
-(own_mail.py), and what the keep rules do with the answer: the mail tick,
-the engaged store, the read verbs, the thread briefs and the gate.
+(own_mail.py), and what the rules do with the answer: the mail tick, the
+engaged store, the read verbs, the thread briefs, the gate and the ledger.
 Made-up people and domains only; nothing reaches the network."""
+import contextlib
+import io
 import json
 import sys
 from datetime import timedelta
@@ -12,6 +14,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gmail_backend  # noqa: E402
+import graph_actions as ga  # noqa: E402
+import graph_client  # noqa: E402
+import ledger  # noqa: E402
+import ledger_reconcile  # noqa: E402
 import mail_gate as mg  # noqa: E402
 import mail_privacy as mp  # noqa: E402
 import own_mail  # noqa: E402
@@ -25,7 +31,8 @@ INBOX, SENT, ARCHIVE = "f-inbox", "f-sent", "f-archive"
 
 class Mailbox:
     """A mail client over a list of messages, each in its folder. `down`
-    makes the listing of Sent Items fail, `no_folder` its id."""
+    makes the listing of Sent Items fail, `no_folder` its id, `no_headers`
+    the listing that asks for the header fields."""
     MAIL_FIELDS = "id"
 
     def __init__(self, *msgs, down=False, no_folder=False, no_headers=False):
@@ -45,7 +52,9 @@ class Mailbox:
         if self.down or (self.no_headers and "internetMessageHeaders" in params["$select"]):
             raise RuntimeError("HTTP 503")
         since = params["$filter"].split()[-1]
-        return [dict(m) for m in self.msgs if m["parentFolderId"] == SENT and m["sentDateTime"] >= since]
+        asked = params["$select"].split(",")
+        return [{k: v for k, v in m.items() if k in asked} for m in self.msgs
+                if m["parentFolderId"] == SENT and m["sentDateTime"] >= since]
 
     def get_message_full(self, mid):
         return next(dict(m) for m in self.msgs if m["id"] == mid)
@@ -183,9 +192,22 @@ def _heads(*pairs):
     (_heads(("X-Auto-Response-Suppress", "All")), False),
     ({"subject": "Automatic reply: Visit"}, True),
     ({"subject": "The automatic reply we set up"}, False),
+    ({"subject": "Automatische Antwort: Besuch"}, True),
+    ({"subject": "R\u00e9ponse automatique : Visite"}, True),
+    ({"subject": "Respuesta autom\u00e1tica: Visita"}, True),
 ])
 def test_an_automatic_reply_says_so(more, answer):
     assert own_mail.automatic({**sent("s1", "c1"), **more}) is answer
+
+
+@pytest.mark.parametrize("more,answer", [
+    ({}, False),
+    (_heads(("Received", "x"), ("Authentication-Results", "x"), ("ARC-Seal", "x"), ("X-MS-Has-Attach", "")), False),
+    (_heads(("Return-Path", ME)), True),
+    (_heads(("delivered-to", ME)), True),
+])
+def test_a_delivered_message_says_so(more, answer):
+    assert own_mail.delivered({**sent("s1", "c1"), **more}) is answer
 
 
 # ── the mail tick ─────────────────────────────────────────────────────
@@ -214,13 +236,23 @@ def test_mail_the_user_sent_lifts_the_thread_and_the_persons_next_one(env):
     assert level("a2") == "summary"
 
 
-@pytest.mark.parametrize("no_headers", [False, True])
-def test_an_automatic_reply_is_not_the_user_writing(env, no_headers):
-    auto = sent("s1", "c1", **{"subject": "Automatic reply: " + APPLY_SUBJECT},
-                **_heads(("Auto-Submitted", "auto-replied")))
-    tick(Mailbox(mail("a1", "c1", hours=5), auto, no_headers=no_headers))
-    assert level("a1") == "local"
-    assert mp.load_state()["sent_threads"] == {} and pr.load_engaged() == {}
+@pytest.mark.parametrize("subject", ["Automatic reply: " + APPLY_SUBJECT, "I am away this week"])
+def test_an_automatic_reply_is_not_the_user_writing(env, subject):
+    """Also when the listing fails once with the header fields in it: the
+    tick waits, and never takes the answer without them."""
+    auto = sent("s1", "c1", subject=subject, **_heads(("Auto-Submitted", "auto-replied")))
+    box = Mailbox(mail("a1", "c1", hours=5), auto, no_headers=True)
+    for i, box.no_headers in enumerate([True, False, False]):
+        tick(box, now=NOW + timedelta(minutes=10 * i))
+        assert level("a1") == "local"
+        assert not mp.load_state().get("sent_threads") and pr.load_engaged() == {}
+    assert mp.load_state()["sent_rule"] == pr.SENT_RULE and len(box.sent_reads) == 3
+
+
+def test_a_delivered_message_lifts_nothing(env):
+    filed = sent("x1", "c1", **_heads(("Received", "x"), ("Return-Path", ME)))
+    tick(Mailbox(mail("a1", "c1", hours=5), filed))
+    assert level("a1") == "local" and pr.load_engaged() == {}
 
 
 def test_a_list_copy_of_the_users_mail_reads_as_before(env):
@@ -261,6 +293,14 @@ def test_a_sent_message_he_moved_keeps_what_it_recorded(env):
     moved = {**reply, "id": "s1-moved", "parentFolderId": ARCHIVE}
     tick(Mailbox(first, moved), now=NOW + timedelta(minutes=10))
     assert level("a1") == "summary" and mp.load_state()["sent_threads"].keys() == {"c1"}
+
+
+def test_a_sent_message_filed_before_the_tick_lists_it_lifts_nothing(env):
+    first, reply = mail("a1", "c1", hours=5), sent("s1", "c1", hours=4, folder=ARCHIVE)
+    tick(Mailbox(first, reply))
+    assert level("a1") == "local" and pr.load_engaged() == {}
+    tick(Mailbox(first, reply, sent("s2", "c1", hours=1)), now=NOW + timedelta(minutes=10))
+    assert level("a1") == "summary", "his next one does"
 
 
 def test_the_pass_waits_for_the_folder_it_could_not_read(env):
@@ -316,6 +356,17 @@ def test_stored_entries_count_for_nothing_until_they_are_made_again(env):
     assert len(box.sent_reads) == n, "once"
 
 
+def test_a_person_whose_sent_mail_was_archived_waits_for_his_next_message(env):
+    first, filed = mail("a1", "c1", hours=5), sent("s1", "c1", hours=24 * 60, folder=ARCHIVE)
+    _earlier()
+    box = Mailbox(first, filed)
+    tick(box)
+    assert level("a1") == "local" and pr.load_engaged() == {}
+    box.msgs.append(sent("s2", "c2", hours=1))
+    tick(box, now=NOW + timedelta(minutes=10))
+    assert level("a1") == "summary" and pr.load_engaged().keys() == {APPLICANT}
+
+
 def test_the_users_stored_records_are_his_only_when_he_sent_them(env):
     real, copy = sent("s1", "c1", hours=4), mail("x2", "c2", frm=ME, to=COLLEAGUE, hours=4)
     _earlier(real, copy)
@@ -329,23 +380,105 @@ def test_the_users_stored_records_are_his_only_when_he_sent_them(env):
     assert sum(r["id"] == "s1" for r in rl.read(mp.EXTRACTIONS)) == 2, "stored once more, and once"
 
 
-def test_a_brief_made_before_is_read_again_and_waits_for_the_sent_mail(env):
+def _row(rid, conv, **brief):
+    """An open row; with `brief`, one whose thread brief an earlier version
+    wrote."""
+    return {"id": rid, "conversation_id": conv, "type": "follow_up", **({"thread_brief": {
+        "updated": _iso(NOW), "latest": _iso(NOW - timedelta(hours=4)), "own_checked": True, "message_count": 1,
+        "messages": [{"gist": "RAW"}], **brief}} if brief else {})}
+
+
+def _briefs(box, *rows, now=NOW, **more):
+    by_id = {r["id"]: r for r in rows}
+    out = mp.sync_briefs(graph=box, chat=_chat(), rows=list(rows), now=now,
+                         write=lambda i, **f: by_id[i].update(f), **more)
+    fresh()
+    return out
+
+
+def test_a_brief_made_before_is_read_again_when_the_sent_mail_is_read(env):
     first, copy = mail("a1", "c1", hours=5), mail("x1", "c1", frm=ME, to=APPLICANT, hours=4)
     _earlier(copy)
-    row = {"id": "r1", "conversation_id": "c1",
-           "thread_brief": {"updated": _iso(NOW), "latest": copy["receivedDateTime"], "own_checked": True,
-                            "message_count": 2, "keep_level": "summary"}}
-    box = Mailbox(first, copy, down=True)
-
-    def briefs(now):
-        return mp.sync_briefs(graph=box, chat=_chat(), rows=[row], now=now, write=lambda i, **f: row.update(f))
-    assert "skipped" in briefs(NOW)
-    box.down = False
+    row = _row("r1", "c1", keep_level="summary")
+    box = Mailbox(first, copy)
     tick(box)
-    assert briefs(NOW)["fetched"] == 1
-    fresh()
-    assert row["thread_brief"]["keep_level"] == "local"
-    assert briefs(NOW + timedelta(minutes=10))["fetched"] == 0, "once"
+    assert _briefs(box, row)["fetched"] == 1
+    assert row["thread_brief"]["keep_level"] == "local" and row["thread_brief"]["message_count"] == 2
+    assert _briefs(box, row, now=NOW + timedelta(minutes=10))["fetched"] == 0, "once"
+
+
+def test_a_brief_made_before_never_stays_more_open_while_the_sent_mail_cannot_be_read(env):
+    """Only the threads with such a record wait for it, and only for their
+    fetch: each brief gets the stricter level at once."""
+    first, copy = mail("a1", "c1", hours=5), mail("x1", "c1", frm=ME, to=APPLICANT, hours=4)
+    alone = mail("x2", "c2", frm=ME, to=COLLEAGUE, hours=4)
+    plain = mail("p3", "c3", frm=COLLEAGUE, subject="Seminar on Friday", body="The room is 210.")
+    _earlier(copy, alone)
+    held, lone, other = _row("r1", "c1", keep_level=""), _row("r2", "c2", keep_level=""), _row("r3", "c3")
+    box = Mailbox(first, copy, alone, plain, down=True)
+    tick(box)
+    out = _briefs(box, held, lone, other)
+    assert out["fetched"] == 1 and other["thread_brief"]["own_checked"] is True
+    assert held["thread_brief"]["keep_level"] == "local" and "RAW" not in json.dumps([held, lone])
+    assert "own_rule" not in held["thread_brief"] and "own_rule" not in lone["thread_brief"]
+    assert _briefs(box, held, lone, other)["written"] == 0, "nothing new to say"
+    box.down = False
+    tick(box, now=NOW + timedelta(minutes=10))
+    assert _briefs(box, held, lone, other, now=NOW + timedelta(minutes=10))["fetched"] == 2
+    assert [r["thread_brief"]["message_count"] for r in (held, lone)] == [2, 1]
+    assert held["thread_brief"]["keep_level"] == lone["thread_brief"]["keep_level"] == "local"
+
+
+def test_a_thread_that_left_the_mailbox_is_fetched_once(env):
+    gone = [mail(f"x{i}", f"c{i}", frm=ME, to=APPLICANT, hours=4) for i in range(mp.SEAL_INLINE_CAP + 2)]
+    _earlier(*gone)
+    rows = [_row(f"r{i}", f"c{i}", keep_level="") for i in range(len(gone))]
+    rows[1].pop("thread_brief")
+    live = _row("live", "c-live")
+    box = Mailbox(mail("a1", "c-live", hours=5), sent("s1", "c-live", hours=4))
+    tick(box)
+    assert _briefs(box, *rows, live)["fetched"] == mp.SEAL_INLINE_CAP
+    assert _briefs(box, *rows, live)["fetched"] == 3
+    assert _briefs(box, *rows, live)["fetched"] == 0
+    assert live["thread_brief"]["message_count"] == 2 and "RAW" not in json.dumps(rows)
+    assert all(r["thread_brief"]["messages"] == [] for r in rows)
+
+
+def test_a_thread_that_waits_for_the_other_side_still_waits_when_he_filed_his_question(env):
+    first, filed = mail("a1", "c1", hours=5), sent("s1", "c1", hours=4, folder=ARCHIVE)
+    since = filed["receivedDateTime"]
+    _earlier(filed)
+    row = _row("r1", "c1", waiting_on_reply={"since": since, "asked": "RAW"})
+    box = Mailbox(first, filed)
+    tick(box)
+    _briefs(box, row)
+    assert row["thread_brief"]["own_rule"] == pr.SENT_RULE
+    assert row["thread_brief"]["waiting_on_reply"] == {"since": since, "asked": ""}
+    assert ledger.waiting_on_reply(row, NOW.date())
+    box.msgs.append(mail("a2", "c1", hours=1))
+    tick(box, now=NOW + timedelta(minutes=10))
+    _briefs(box, row, now=NOW + timedelta(minutes=10))
+    assert "waiting_on_reply" not in row["thread_brief"] and not ledger.waiting_on_reply(row, NOW.date())
+
+
+def test_a_thread_brief_reads_his_messages_by_what_the_mailbox_says(env):
+    """Before any tick: the received one gets a sender's record and level,
+    the sent one is his, and keeps its record when he moves it."""
+    received, own = mail("x1", "c1", frm=ME, to=COLLEAGUE), sent("s2", "c2", to=COLLEAGUE)
+    rows = _row("r1", "c1"), _row("r2", "c2")
+    box = Mailbox(received, own, no_folder=True)
+    assert _briefs(box, *rows)["errors"] == 2 and rl.read(mp.EXTRACTIONS) == []
+    assert all("thread_brief" not in r for r in rows), "a folder that cannot be read is asked for again"
+    box.no_folder = False
+    assert _briefs(box, *rows)["own_extracted"] == 2
+    by_id = mp.load_index()["by_id"]
+    assert "own" not in by_id["x1"] and not by_id["x1"]["key"].endswith(mp.SENT_KEY) and level("x1") == "local"
+    assert by_id["s2"]["own"] is True and by_id["s2"]["key"].endswith(mp.SENT_KEY)
+    box.msgs[1] = {**own, "id": "s2-moved", "parentFolderId": ARCHIVE}
+    later = NOW + timedelta(minutes=10)
+    out = _briefs(box, rows[1], now=later, own_sent={"c2": _iso(later)})
+    assert out["fetched"] == 1 and out["own_extracted"] == 0
+    assert [r["id"] for r in rl.read(mp.EXTRACTIONS) if r.get("own")] == ["s2"]
 
 
 # ── the read verbs and the gate ───────────────────────────────────────
@@ -365,6 +498,98 @@ def test_a_read_gives_the_users_own_words_when_he_sent_them(env):
         out, refusal = mp.release_filter("graph_actions", "get-message", argv, "cron-morning-1",
                                          _read("m2", "c2", **more))
         assert "RAW" not in out + refusal, more
+
+
+PLACES = {"/me/mailFolders/sentitems/messages": SENT, "/me/mailFolders/inbox/messages": INBOX}
+
+
+@pytest.fixture
+def outlook(monkeypatch):
+    """graph_client over a list of messages: each answer holds only the
+    fields the request names, as Graph's does."""
+    msgs = [mail("x1", "c1", frm=ME, to=COLLEAGUE), sent("s2", "c2", to=COLLEAGUE, body=APPLY_BODY)]
+
+    def graph_get(path, params=None, **_kw):
+        want = str((params or {}).get("$select") or "").split(",")
+
+        def shown(m):
+            return {k: v for k, v in m.items() if k in want}
+        if path == "/me/mailFolders/sentitems":
+            return {"id": SENT}
+        if path.startswith("/me/messages/"):
+            return next(shown(m) for m in msgs if m["id"] == path.rsplit("/", 1)[1])
+        where = str((params or {}).get("$filter") or "")
+        return {"value": [shown(m) for m in msgs if m["parentFolderId"] == PLACES.get(path, m["parentFolderId"])
+                          and ("conversationId" not in where or f"'{m['conversationId']}'" in where)]}
+    monkeypatch.setattr(graph_client, "graph_get", graph_get)
+    monkeypatch.setattr(own_mail, "_SENT_FOLDER", (None, ""))
+    monkeypatch.setattr(ga, "_user_addresses", lambda: {ME})
+    monkeypatch.setattr(ga, "message_attachments", lambda m: ([], ""))
+    monkeypatch.setattr(mp, "_default_graph", lambda: graph_client)
+    monkeypatch.setattr(mp, "_FILE_THREADS", {})
+    monkeypatch.setattr(mp, "_SEEN_CONVS", {})
+    return msgs
+
+
+@pytest.mark.parametrize("argv", [
+    ["get-message", "--message-id", "{id}"], ["get-conversation", "--conversation-id", "{conv}"],
+    ["search-mail", "--query", "position"], ["list-mail", "--folder", "{folder}"]], ids=lambda a: a[0])
+def test_every_outlook_read_says_whether_the_mailbox_shows_it_as_sent(env, outlook, argv):
+    for m, folder, answer in ((outlook[0], "inbox", False), (outlook[1], "sentitems", True)):
+        call = [a.format(id=m["id"], conv=m["conversationId"], folder=folder) for a in argv]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ga.run_verb(ga.build_parser().parse_args(call))
+        data = json.loads(out.getvalue())
+        rows = data.get("messages", [data]) if isinstance(data, dict) else data
+        assert next(r for r in rows if r["id"] == m["id"])["sent_copy"] is answer
+        words = APPLY_BODY[:40]
+        assert words in out.getvalue()
+        got, refusal = mp.release_filter("graph_actions", argv[0], call, "cron-morning-1", out.getvalue())
+        shown = refusal == "" and words in json.dumps(
+            next((r for r in _rows(got) if r.get("id") == m["id"]), {}))
+        assert shown is answer, argv[0]
+
+
+def _rows(text):
+    data = json.loads(text)
+    return data.get("messages", [data]) if isinstance(data, dict) else data
+
+
+def test_the_files_of_a_message_are_his_when_the_mailbox_shows_it_as_sent(env, outlook):
+    def files(mid):
+        return mp.release_precheck("graph_actions", "download-attachment",
+                                   ["download-attachment", "--message-id", mid], "1a2b-c3d4")
+    assert files("x1") == mp.FILES_REFUSAL and files("s2") == ""
+
+
+def test_a_gmail_read_carries_the_proof_to_the_gate(env):
+    row = {"id": "g1", "thread_id": "t1", "from": ME, "to": COLLEAGUE, "subject": APPLY_SUBJECT, "body": APPLY_BODY}
+    index, cfg = mp.load_index(), rl.config()
+    for more, want in (({"sent_copy": True}, "full"), ({"sent_copy": False}, "local"), ({}, "local")):
+        got = mp._gmail_row({**row, **more})
+        assert got["sent_copy"] is (want == "full")
+        assert mp.row_decision(got, index, cfg)[1]["level"] == want
+    m = {"id": "g1", "from": {"emailAddress": {"address": ME}}, "sent_copy": True, "subject": "x"}
+    assert gmail_backend._pick(m, ["id", "from"]) == {k: m[k] for k in ("id", "from", "sent_copy")}
+    assert "sent_copy" not in gmail_backend._pick(m, ["id", "subject"])
+
+
+def test_a_message_read_on_the_way_out_is_his_when_the_mailbox_shows_it_as_sent(env):
+    received = mail("x1", "c1", frm=ME, to=APPLICANT)
+    own = sent("s2", "c2", to=COLLEAGUE)
+    asked = []
+
+    def chat(text, **kw):
+        asked.append(json.dumps(text, default=str))
+        return _chat()(text, **kw)
+    mp._inline_records([received, own], graph=Mailbox(received, own), cfg=rl.config(), chat=chat,
+                       budget_s=20, user={ME})
+    fresh()
+    by_id = mp.load_index()["by_id"]
+    assert "own" not in by_id["x1"] and not by_id["x1"]["key"].endswith(mp.SENT_KEY) and level("x1") == "local"
+    assert by_id["s2"]["own"] is True and by_id["s2"]["key"].endswith(mp.SENT_KEY)
+    assert sum("sent by the user himself" in t for t in asked) == 1
 
 
 def test_a_draft_of_the_users_reads_as_his(env):
@@ -388,3 +613,50 @@ def test_the_gate_holds_no_sent_mail_and_reads_the_rest(env, monkeypatch):
                     "body_preview": m["bodyPreview"]} for m in (real, plain, kept)])
     assert len(asked) == 2
     assert {o["message_id"] for o in out} == {"s1", "x1"}
+    assert g.classify({"message_id": "x1"}) == ("own", None) == g.classify({"message_id": "s1"})
+    assert g.classify({"message_id": "x2"})[0] == "kept"
+
+
+# ── the ledger ────────────────────────────────────────────────────────
+
+def test_a_received_copy_of_the_users_mail_makes_no_row_and_closes_none():
+    def rec(mid, frm, hours, state):
+        return {"key": mid, "id": mid, "conversation_id": "c1", "from": frm, "subject": "Visit", "status": "ok",
+                "received": _iso(NOW - timedelta(hours=hours)), "keep_from_frontier": "listed domain mil",
+                "result": {"state": state, "needs_reply": state == "todo", "ask": "", "summary": "x",
+                           "deadline": "", "scheduling": "none"}}
+
+    def plan(recs, rows):
+        return mp.kept_row_plan({"by_key": {r["key"]: r for r in recs}, "by_conv": {"c1": recs}}, rows,
+                                user={ME}, now=NOW)
+    assert plan([rec("x1", ME, 1, "todo")], [])["create"] == []
+    asks, copy = rec("m1", "sam@unit.mil", 5, "todo"), rec("x1", ME, 1, "fyi")
+    [row] = plan([asks], [])["create"]
+    row = {"status": "open", "source_message_id": "m1", **row}
+    assert plan([asks, copy], [row]) == {"create": [], "update": [], "close": []}
+    later = rec("m2", "sam@unit.mil", 1, "fyi")
+    assert len(plan([asks, later], [row])["close"]) == 1, "the other side's message does propose it"
+
+
+def test_a_received_copy_of_the_users_mail_opens_no_case(monkeypatch):
+    import cases
+    import preprocess
+    seen = []
+    monkeypatch.setattr(cases, "ingest", lambda recs, **kw: seen.extend(r["id"] for r in recs) or [])
+    monkeypatch.setattr(preprocess, "_letter_rows_for", lambda recs: {})
+
+    class Gate:
+        on, user = True, {ME}
+        index = {"by_id": {"x1": {"id": "x1", "status": "ok", "from": ME},
+                           "m1": {"id": "m1", "status": "ok", "from": COLLEAGUE}}}
+
+        def decision(self, rec):
+            return {"level": "full"}
+    preprocess.ingest_letters(Gate(), [{"id": "x1"}, {"id": "m1"}])
+    assert seen == ["m1"]
+
+
+def test_the_nightly_check_reads_the_threads_he_wrote_in(env):
+    reply = sent("s1", "c1")
+    tick(Mailbox(reply))
+    assert ledger_reconcile._own_sent() == {"c1": reply["sentDateTime"]}

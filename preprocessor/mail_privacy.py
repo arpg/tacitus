@@ -1306,7 +1306,7 @@ def _note_sends(st: dict, msgs: list[dict], user: set[str], *, graph, now: datet
     ids = set()
     try:
         for m in _sent_since(graph, since):
-            if not own_mail.from_line_names(m, user) or m.get("isDraft"):
+            if not own_mail.from_line_names(m, user) or m.get("isDraft") or own_mail.delivered(m):
                 continue
             ids.add(m.get("id"))
             if own_mail.automatic(m):
@@ -4232,6 +4232,17 @@ def _read_own(msgs: list[dict], *, graph, cfg: dict, chat, user: set[str],
     return own, len(todo)
 
 
+def _keep_waiting(prev: dict | None, brief: dict) -> None:
+    """Carry over that the thread waits for the other side while no newer
+    message is in it. A message the user filed out of Sent Items is read as
+    anyone's, so its new record does not say it. Only the mark is kept, not
+    the words."""
+    since = str(((prev or {}).get("waiting_on_reply") or {}).get("since") or "")
+    if (since > str(brief.get("last_inbound") or "") and since >= str(brief.get("last_from_user") or "")
+            and "waiting_on_reply" not in brief):
+        brief["waiting_on_reply"] = {"since": since, "asked": ""}
+
+
 def _brief_stale(prev: dict | None, brief: dict) -> bool:
     if not prev:
         return True
@@ -4255,8 +4266,10 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
     (the tick's state): a thread he wrote in after its brief is fetched
     again even when nothing came in. A thread with a record of the user's
     that says nothing of the mailbox (load_index, `old_own`) is fetched once
-    more, and its stored brief stays until then, unless the new one is kept
-    closer. Owner process; a no-op unless mail is enforced."""
+    more, when the sent mail is read (_note_sends). Its stored brief stays
+    until then, unless the new one is kept closer. A thread with no record
+    left gets a brief with no messages. Owner process; a no-op unless mail
+    is enforced."""
     cfg = remote_llm.config()
     if not remote_llm.enforcing("mail", cfg):
         return {"skipped": "mail switch is not enforce or sealed"}
@@ -4268,8 +4281,9 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
     index = load_index()
     if own_sent is None:
         own_sent = load_state().get("sent_threads") or {}
-    if index.get("old_own") and load_state().get("sent_rule") != privacy_rules.SENT_RULE:
-        return {"skipped": "the sent mail is not read yet"}
+    # Until the sent mail is read, a record of his own may come back with no
+    # model call (_keep_own_records), so those threads are not fetched yet.
+    unread = bool(index.get("old_own")) and load_state().get("sent_rule") != privacy_rules.SENT_RULE
     out = {"rows": 0, "written": 0, "fetched": 0, "own_extracted": 0, "errors": 0}
     for row in rows:
         conv = (row.get("conversation_id") or "").strip()
@@ -4292,7 +4306,7 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
                     and str(own_sent.get(conv) or "") <= str(prev.get("updated") or ""))
         own_checked = same and bool(prev.get("own_checked"))
         own_next = str(prev.get("own_next") or "") if same else ""
-        if not own_checked and own_next <= _iso(now) and out["fetched"] < cap:
+        if not own_checked and own_next <= _iso(now) and out["fetched"] < cap and not (old and unread):
             try:
                 graph = graph or _default_graph()
                 msgs, _trunc = graph.get_conversation_messages(conv, top=50)
@@ -4311,11 +4325,18 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
                 out["errors"] += 1
                 print(f"mail_privacy.sync_briefs: {conv[-12:]}: {str(e)[:120]}", file=sys.stderr)
         brief = thread_brief(conv, index, user=user, now=now)
-        if brief is None or (refresh and prev and privacy_rules.rank(brief.get("keep_level") or "full")
+        empty = brief is None and old and (own_checked or bool(unread and prev))
+        if empty:
+            # The record it was made from counts for nothing, and there is
+            # no other: the message left the mailbox, or is not read yet.
+            brief = {"updated": _iso(now), "conversation_id": conv, "messages": [], "message_count": 0,
+                     "latest": "", "written_by": "remote model"}
+        if brief is None or (refresh and prev and not empty and privacy_rules.rank(brief.get("keep_level") or "full")
                              >= privacy_rules.rank(prev.get("keep_level") or "full")):
             continue
         if old and not refresh:
             brief["own_rule"] = privacy_rules.SENT_RULE
+        _keep_waiting(prev, brief)
         brief["own_checked"] = own_checked
         if own_next:
             brief["own_next"] = own_next
@@ -4684,20 +4705,16 @@ def claude_sample() -> dict:
 
 def _sent_since(graph, since: datetime) -> list[dict]:
     """The messages in Sent Items sent since `since`, newest first, with the
-    header fields own_mail.automatic reads, or without them where the
-    listing gives none (the subject alone then says "automatic reply")."""
-    def read(more: str) -> list[dict]:
-        return graph.graph_get_all("/me/mailFolders/sentitems/messages", {
-            "$select": "id,conversationId,sentDateTime,receivedDateTime,from,isDraft,subject,"
-                       "toRecipients,ccRecipients" + more,
-            "$filter": f"sentDateTime ge {_iso(since)}",
-            "$orderby": "sentDateTime desc",
-            "$top": 200,
-        })
-    try:
-        return read(",internetMessageHeaders")
-    except Exception:
-        return read("")
+    header fields own_mail reads. A listing that fails is raised and never
+    asked again without those fields: the caller tries again later, while an
+    automatic reply taken for the user's own words would count for good."""
+    return graph.graph_get_all("/me/mailFolders/sentitems/messages", {
+        "$select": "id,conversationId,sentDateTime,receivedDateTime,from,isDraft,subject,"
+                   "toRecipients,ccRecipients,internetMessageHeaders",
+        "$filter": f"sentDateTime ge {_iso(since)}",
+        "$orderby": "sentDateTime desc",
+        "$top": 200,
+    })
 
 
 def _ledger_rows(since: datetime) -> list[dict]:
