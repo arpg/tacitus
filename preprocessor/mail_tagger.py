@@ -79,7 +79,8 @@ that of Sent Items), the ids tagged recently (so a message whose PATCH failed is
 the model answers for without a usable verdict is given `auto-tagged`
 alone after RETRY_LIMIT attempts), the failed attempts of each message a
 tick can still take (in its listing or waiting; the count of any other one
-goes), the ids and times of the mail that
+goes, so older mail gets the marker alone only from RETRY_LIMIT backfills
+with no tick between them), the ids and times of the mail that
 waits for an answer or for its first read, when each model is asked again,
 the threads whose sent mail is still to be looked at, the ids whose copy to a
 plugin failed, and the last labels given to each sender, whose topic tag the next prompt offers as a hint. The project call leans on the store
