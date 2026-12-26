@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+import repo_files
+
 REPO = Path(__file__).resolve().parent.parent
 RUN_AGENT = (REPO / "run-agent.sh").read_text()
 # More than a pipe holds, so a writer cannot finish before its reader leaves.
@@ -91,18 +93,16 @@ def _offences(text: str) -> list[str]:
 
 
 def _pipefail_scripts() -> dict[str, str]:
-    """The tracked shell scripts that set pipefail, and the ones with no
+    """The repository's shell scripts that set pipefail, and the ones with no
     interpreter line, which run in the shell of the script that reads them."""
-    names = subprocess.run(["git", "ls-files", "-z"], cwd=REPO, capture_output=True, text=True, check=True).stdout
     found = {}
-    for name in filter(None, names.split("\0")):
-        path = REPO / name
-        if not path.is_file() or path.suffix not in ("", ".sh"):
+    for path in repo_files.files():
+        if path.suffix not in ("", ".sh"):
             continue
         text = path.read_text(errors="replace")
         shell = re.match(r"#!.*\b(?:ba|z)?sh\b", text)
         if (shell and re.search(r"^set -.*\bpipefail\b", text, re.M)) or (path.suffix == ".sh" and text[:2] != "#!"):
-            found[name] = text
+            found[path.relative_to(REPO).as_posix()] = text
     return found
 
 
