@@ -169,6 +169,7 @@ enable(){
 }
 
 status(){
+    local token
     need_root --status
     trusted_repo
     echo "== job =="
@@ -179,7 +180,8 @@ status(){
     fi
     echo "== pf =="
     pfctl -s info 2>/dev/null | sed -n '1s/^/  /p'
-    if [ -s "$TOKEN" ] && grep -qx "$(cat "$TOKEN")" <<< "$(pfctl -s References 2>/dev/null | awk '{print $3}')"; then
+    token="$(cat "$TOKEN" 2>/dev/null || true)"
+    if [ -n "$token" ] && grep -qx "$token" <<< "$(pfctl -s References 2>/dev/null | awk '{print $3}')"; then
         echo "  the policy's enable reference is held"
     else
         echo "  the policy holds no enable reference (the job takes one again within five minutes)"

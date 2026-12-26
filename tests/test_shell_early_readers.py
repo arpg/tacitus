@@ -4,6 +4,12 @@ into a command that stops early (`echo "$x" | head -1 | grep -q ...`).
 bash writes a variable line by line. A reader that has its answer leaves, the
 writer gets SIGPIPE, and under pipefail the pipeline fails: a match is then
 read as no match, by chance. A here-string has no writer to end.
+
+The check of every script reads one command at a time and looks for `echo` or
+`printf` piped into `grep` with -q or -m, and, where the script also runs
+under errexit, into a `head` whose output is assigned. It does not see another
+writer or reader (`cat f |`, `| sed 1q`), a `{ ...; }` group as the writer, or
+a `head` inside a test (`[[ $(echo "$x" | head -1) == a ]]`).
 """
 
 import re
@@ -60,8 +66,13 @@ def test_nothing_relevant_with_long_text_after_it_stays_silent():
 
 
 # ── every script ─────────────────────────────────────────────────────
-_STAGES = r"(?:(?!&&|\|\||;).)*\|&?\s*"
-_QUIET_GREP = re.compile(r"\b(?:echo|printf)\b" + _STAGES + r"[ef]?grep\s(?:\S+\s+)*?(?:-[a-zA-Z]*q|--quiet\b)")
+_QUOTED = r""""(?:\\.|[^"\\])*"|'[^']*'|\\."""
+# Up to a pipe, then what may stand before the reader's name.
+_STAGES = rf"(?:{_QUOTED}|(?!&&|\|\||;)[^\"'\\])*\|&?\s*(?:\w+=\S*\s+|command\s+)*(?:[\w./]*/)?"
+# grep's own words: not past the end of the command, a comment or `--`.
+_WORDS = rf"(?:(?!#|--\s)(?:{_QUOTED}|[^\s;&|()\"'\\])+\s+)*?"
+_QUIET_GREP = re.compile(r"\b(?:echo|printf)\b" + _STAGES + r"[ef]?grep\s+" + _WORDS
+                         + r"(?:-[a-zA-Z]*[qm]|--(?:quiet|silent|max-count)\b)")
 # `x=$(printf ... | head -1)` ends a script that also runs under errexit.
 _HEAD_VALUE = re.compile(r"\b\w+=\"?\$\((?:echo|printf)\b" + _STAGES + r"head\b")
 
@@ -74,7 +85,7 @@ def _commands(text: str) -> list[str]:
 
 
 def _offences(text: str) -> list[str]:
-    errexit = re.search(r"^set -\w*e", text, re.M)
+    errexit = re.search(r"^set -(?:\w*e|.*\berrexit\b)", text, re.M)
     return [c.strip() for c in _commands(text)
             if _QUIET_GREP.search(c) or (errexit and _HEAD_VALUE.search(c))]
 
@@ -107,7 +118,12 @@ def test_no_pipefail_script_pipes_a_variable_into_an_early_reader():
     'if ! echo "$x" | head -1 | grep -qE "^a"; then',
     "printf '%s' \"$x\" | grep -q A && echo yes",
     'printf "%s\\n" "$x" \\\n    | cut -f2 |\n  grep -F -q a',
+    'if echo "$x" | LC_ALL=C grep -q A; then',
+    'if echo "$x" | command grep --silent A; then',
+    'if echo "$x" | /usr/bin/grep -m1 A >/dev/null; then',
+    'if echo "a; $x" | grep -E "a b|c" -q; then',
     'set -e\nfirst=$(printf "%s" "$x" | head -1)',
+    'set -o errexit\nfirst="$(echo "$x" | head -1)"',
 ])
 def test_the_check_sees_the_shape(command):
     assert _offences(command)
@@ -118,6 +134,12 @@ def test_the_check_sees_the_shape(command):
     'echo start; id -nG | grep -qx ea',
     '# echo "$x" | grep -q A',
     'printf "%s\\n" "$x" | grep -c A',
+    'echo "$x" | grep -c a; grep -q b f',
+    'echo "$x" | grep -v a > f && grep -q b f',
+    'echo "$x" | grep a  # not -q',
+    'echo "$x" | grep -- -quit',
+    '[ $(echo "$x" | grep -c a) -eq 1 ]',
+    'echo "a"; id -nG | tee "f" | grep -qx ea',
 ])
 def test_the_check_lets_the_rest_pass(command):
     assert not _offences(command)
