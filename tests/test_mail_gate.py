@@ -47,8 +47,9 @@ def store(tmp_path, monkeypatch):
 
 
 def _rec(mid, conv, state="fyi", needs=False, kept="", status="ok", frm="alice@example.edu",
-         received=NOW - timedelta(hours=1), **res):
-    r = {"key": f"k-{mid}", "id": mid, "conversation_id": conv, "received": _iso(received),
+         received=NOW - timedelta(hours=1), read=None, **res):
+    r = {"ts": _iso(read or received + timedelta(minutes=5)),
+         "key": f"k-{mid}", "id": mid, "conversation_id": conv, "received": _iso(received),
          "from": frm, "subject": f"subject {mid}", "status": status, "keep_from_anthropic": kept}
     if status == "ok":
         r["result"] = {"state": state, "needs_reply": needs, "summary": f"summary of {mid}",
@@ -252,6 +253,87 @@ def test_dated_fyi_mail_stays_in_the_digest_until_its_day(store):
     coming = text.split("*Coming up*")[1]
     assert "summary of talk" in coming and "Due 2026-10-11" in coming
     assert "far" not in coming and "task" not in coming
+
+
+def _digest_at(at):
+    """The text the digest of `at` posts, "" for none."""
+    posted = []
+    assert "error" not in mg.digest(now=at, post=lambda text, now: posted.append(text) or True)
+    return "".join(posted)
+
+
+NOON = NOW.replace(hour=12)
+
+
+def test_mail_read_after_the_digest_of_its_time_is_in_the_next_one_only(store):
+    at = NOON - timedelta(minutes=10)
+    _digest_at(NOON - timedelta(hours=4))
+    _rec("late", "c1", status="error", received=at)
+    assert _digest_at(NOON) == ""
+    # Its read started just before that digest and ended after it.
+    _rec("late", "c1", received=at, read=NOON - timedelta(minutes=2), deadline="2026-10-11")
+    _rec("new", "c2", received=NOON + timedelta(hours=1))
+    text = _digest_at(NOON + timedelta(hours=5))
+    assert text.count("summary of late") == 1
+    line = next(ln for ln in text.splitlines() if "summary of late" in ln)
+    assert f"(arrived {at.astimezone():%a %H:%M}, read late)" in line
+    assert "read late" not in next(ln for ln in text.splitlines() if "summary of new" in ln)
+    assert "read late" not in _digest_at(NOON + timedelta(hours=6)).split("*Coming up*")[0]
+    assert rl.read(mg.DIGEST_STATE)[-1]["rows"] == 0
+
+
+def test_kept_mail_listed_before_it_was_read_is_not_listed_again(store):
+    at = NOON - timedelta(minutes=10)
+    _rec("k1", "c1", status="error", kept="listed domain mil", received=at)
+    assert "subject k1: (not read)" in _digest_at(NOON)
+    _rec("k1", "c1", kept="listed domain mil", received=at, read=NOON + timedelta(hours=1))
+    assert _digest_at(NOON + timedelta(hours=5)) == ""
+
+
+def test_old_mail_read_now_fills_no_digest(store):
+    """The first digest of an install covers a day; later ones take late
+    mail of three days, and mail whose record is older than the last
+    digest was left out by it."""
+    read = NOW + timedelta(minutes=30)
+    _rec("backfill", "c1", received=NOW - timedelta(days=2), read=NOW - timedelta(minutes=5))
+    _rec("new", "c2")
+    assert "backfill" not in _digest_at(NOW)
+    _rec("backfill", "c1", received=NOW - timedelta(days=2), read=read)
+    assert _digest_at(NOW + timedelta(hours=1)) == ""
+    later = NOW + timedelta(days=6)
+    _digest_at(later)
+    _rec("old", "c3", received=later - timedelta(days=4), read=later + timedelta(minutes=5))
+    _rec("left-out", "c4", received=later - timedelta(hours=5), read=later - timedelta(hours=4))
+    _rec("late", "c5", received=later - timedelta(days=2), read=later + timedelta(minutes=5))
+    text = _digest_at(later + timedelta(hours=1))
+    assert "summary of late" in text and "old" not in text and "left-out" not in text
+
+
+def test_a_digest_that_did_not_post_loses_no_late_mail(store):
+    _digest_at(NOON)
+    _rec("late", "c1", received=NOON - timedelta(minutes=10), read=NOON + timedelta(hours=1))
+    assert mg.digest(now=NOW, post=lambda *a: False) == {"error": "post failed", "rows": 1}
+    assert "summary of late" in _digest_at(NOW + timedelta(hours=14))
+
+
+def test_a_window_that_kept_no_list_of_its_mail_stays_closed(store):
+    """The state of the version before, and of a run with debug mode off."""
+    for st in ({}, {"muted": True}):
+        rl.append(mg.DIGEST_STATE, {"ts": _iso(NOON), "until": NOON.isoformat(), "rows": 3, **st})
+    _rec("before", "c1", received=NOON - timedelta(hours=1), read=NOON + timedelta(minutes=5))
+    _rec("after", "c2", received=NOON + timedelta(minutes=30), read=NOW + timedelta(minutes=30))
+    assert _digest_at(NOW) and rl.read(mg.DIGEST_STATE)[-1]["listed"] == ["k-after"]
+
+
+def test_two_digests_at_once_post_once(store):
+    _rec("f1", "c1")
+    second = []
+
+    def post(text, now):
+        second.append(mg.digest(now=NOW, post=lambda *a: pytest.fail("posted twice")))
+        return True
+    assert mg.digest(now=NOW, post=post) == {"posted": True, "rows": 1}
+    assert second == [{"skipped": "another digest is running"}]
 
 
 # ── one extraction per message ───────────────────────────────────────
