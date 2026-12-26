@@ -557,6 +557,29 @@ the sent mail of the mailbox the owner's mail tick reads: one sent from a
 second account, such as Gmail beside Outlook, does not lift the level. A
 record that still holds an older exemption of that kind reads `local` too.
 
+**Mail the user sent.** A message is the user's own when his mailbox shows
+that he sent it, and never by its sender line alone (`own_mail.py`):
+
+| Mailbox | What shows it |
+|---|---|
+| Outlook | the message is in the folder Sent Items (its `parentFolderId` is the id of `sentitems`), it is no draft, and its sender is an address of the user |
+| Gmail | the message has the label `SENT` and none of `DRAFT`, `INBOX`, `SPAM` and `TRASH`, its sender is an address of the user, and it has none of the headers a delivered message gets on its way (`own_mail.DELIVERY_HEADERS`: `Delivered-To`, `Return-Path`, `Received-SPF`, `Authentication-Results`, `ARC-*` and others) |
+
+A read verb gives the answer on each row as `sent_copy`. A message that
+does not pass is read, scored and kept as any sender's is. That holds for
+a sent message the user moved to another folder, a copy that a mailing
+list returns to the Inbox, a message in a shared mailbox, and mail other
+software sends in the user's name. The thread keeps its lift, since the
+tick notes a sent message while it is in Sent Items. When the id of Sent
+Items cannot be read, the tick leaves such a message for its next run.
+
+An automatic reply (the header `Auto-Submitted` with a value other than
+`no`, or a subject that starts with "Automatic reply:") is not the user
+writing: it lifts no thread and no person.
+
+The drafts of the user are his own: only his own programs and the EA
+write a draft in his mailbox.
+
 ```
 preferences.py list --scope privacy
 preferences.py add --kind instruction --scope privacy \
@@ -585,7 +608,16 @@ decision does, and the owner rewrites it after every change.
 
 The engaged-person store (`<private_dir>/remote-llm/engaged.json`) holds
 each address the user has written to; the tick adds to it from the
-user's sent mail, and its first read takes a year of Sent Items. A new
+user's sent mail, and its first read takes a year of Sent Items. The same
+read fills `sent_threads` in the tick's state: the conversations the user
+wrote in, with his latest message in each. Both carry the number of the
+rule that filled them (`privacy_rules.ENGAGED_VERSION` and `SENT_RULE`).
+An entry of another rule counts for nothing: the next tick that can read
+Sent Items fills both again, and until then applicant mail is `local`, a
+stored record of the user's own message is not used, and the thread
+briefs stay as they are. A record of his own message whose text is in
+Sent Items is used again; the others are read again when an open ledger
+row needs them, within the tick's limit. A new
 thread from an applicant the user has answered starts at the engaged
 level, and the user's reply lifts that applicant's earlier mail too. The
 style profiles, the VIP file, the list settings and the project store are

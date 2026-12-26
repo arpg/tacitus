@@ -2575,6 +2575,7 @@ Each row is independent. Turning back needs no code change and no restart.
 | `ea-chat-bot.py` | The arm's run (`arm_env`, `run_kw`, `_rerun_on_claude`), the backstop on a remote scheduling turn (`_backstop_remote_turn`, `_withdraw_remote_turn`), `which model` / `use claude` in `_handle_bot_command` |
 | `preprocessor/ghost_week.py` | The ghost week: the read records (`record_read`, `ghost_read_async`), the turn notes (`note_turn`), the judges (`grade_mail`, `grade_sched`), the measures, the pass levels and verdicts, `final`, the `gate` the switch reads, the tripwire |
 | `preprocessor/ghost_backtest.py` | The same judge on past exchanges from the transcripts, with the ledger brief graded beside the record and an optional replay A/B |
+| `preprocessor/own_mail.py` | Whether the user sent a message, from what his mailbox says (docs/remote-llm.md, "Mail the user sent") |
 | `preprocessor/mail_gate.py` | The gate (`Gate`) and the remote digest (`digest`) |
 | `preprocessor/preprocess.py` | `_mail_gate` in each mode, around the detectors' output |
 | `preprocessor/mail_mediator.py`, `mail_mediation.py` | `email_writer` as a mediated verb on its own thread; the kept checks before and after a read |
