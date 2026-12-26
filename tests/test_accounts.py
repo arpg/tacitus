@@ -111,7 +111,7 @@ def _fresh_config():
 @pytest.mark.parametrize("doc", [
     None,
     {"mail": {"backend": "graph"}, "calendar": {"backend": "graph"}},
-    {"mail": {"backend": "macos"}, "calendar": {"backend": "macos"}},
+    {"mail": {"backend": "macos"}, "calendar": {"backend": "graph"}},
     {"mail": {"backend": "bogus"}, "calendar": "not a block"},
 ])
 def test_both_calls_return_the_graph_client_module(doc):
@@ -146,6 +146,37 @@ def test_a_mediated_resident_gets_permission_error_for_gmail_and_google(monkeypa
             call()
 
 
+@pytest.mark.parametrize("mail", ["graph", "gmail"])
+def test_calendar_macos_gives_the_mac_client_and_leaves_mail_where_it_is(mail):
+    import gmail_backend
+    import native_accounts
+    _write_config({"mail": {"backend": mail, "account": "rook.talbot@example.com"},
+                   "calendar": {"backend": "macos"}})
+    cal = accounts.calendar()  # no helper is asked, no scope read, until a call
+    assert isinstance(cal, native_accounts.NativeCalendarClient)
+    if mail == "graph":
+        assert accounts.mail() is graph_client
+    else:
+        assert isinstance(accounts.mail(), gmail_backend.GmailBackend)
+
+
+def test_a_mediated_resident_gets_permission_error_for_the_mac_calendar(monkeypatch):
+    import mail_mediation
+    monkeypatch.setattr(mail_mediation, "should_mediate", lambda: True)
+    _write_config({"calendar": {"backend": "macos"}})
+    with pytest.raises(PermissionError):
+        accounts.calendar()
+
+
+@pytest.mark.parametrize("backend, refused", [("graph", False), ("google", False), ("macos", True)])
+def test_a_calendar_that_is_only_read_refuses_a_write_in_plain_words(backend, refused):
+    _write_config({"calendar": {"backend": backend}})
+    line = accounts.calendar_write_refusal(owner=False)
+    assert bool(line) is refused
+    if refused:
+        assert "cannot add, move or delete events" in line and "Calendar app" in line
+
+
 def test_a_torn_config_file_still_gives_graph():
     ea_config.CONFIG_FILE.write_text("{not json")
     assert accounts.configured("mail") == "graph"
@@ -156,7 +187,7 @@ def test_configured_reports_the_value_and_what_is_wired():
     _write_config({"mail": {"backend": "gmail"}, "calendar": {"backend": "macos"}})
     assert accounts.configured("mail") == "gmail"
     assert accounts.configured("calendar") == "macos"
-    assert accounts.WIRED == {"mail": ("graph", "gmail"), "calendar": ("graph", "google")}
+    assert accounts.WIRED == {"mail": ("graph", "gmail"), "calendar": ("graph", "google", "macos")}
     assert set(accounts.KNOWN["mail"]) == set(ea_config.BACKEND_CHOICES["mail"][1])
     assert set(accounts.KNOWN["calendar"]) == set(ea_config.BACKEND_CHOICES["calendar"][1])
 
@@ -187,16 +218,26 @@ SPLIT = {("preprocessor/preprocess.py", "<module>", "calendar")}
 # transcript watcher reads the owner's calendar to name a transcript's
 # meeting; the email writer reads the owner's messages in the threads a
 # row's `elsewhere` record names when it was given no thread or draft; the
-# closure check between briefings reads the calendar of a Gmail install
-# through the seam; the thread-key backfill, a verb only a person runs,
+# closure check between briefings reads the calendar of an install that is
+# not on Graph for both through the seam, as the log of a closure it missed
+# and the score of the invites do; the thread-key backfill, a verb only a person runs,
 # reads each row's message by the provider's id; the Teams people
-# directory reads the owner's people list with the mail sign-in.
-ADDED = {("preprocessor/thread_keys.py", "_client", "mail"),
+# directory reads the owner's people list with the mail sign-in; the
+# free/busy provider takes the calendars on this Mac from the seam; the
+# lookup of meetings with someone and the calendar commands take the
+# calendars on this Mac from the seam (Google and Outlook as before).
+ADDED = {("preprocessor/availability.py", "_native_calendar", "calendar"),
+         ("preprocessor/calendar_people.py", "LiveCalendars.read", "calendar"),
+         ("preprocessor/calendar_people.py", "LiveCalendars.get", "calendar"),
+         ("preprocessor/graph_actions.py", "_event_client", "calendar"),
+         ("preprocessor/thread_keys.py", "_client", "mail"),
          ("preprocessor/scheduling_engine.py", "cmd_reschedule_brief", "mail"),
          ("preprocessor/mail_routes.py", "gmail_client_or_none", "mail"),
          ("preprocessor/transcript_watch.py", "_calendar_events", "calendar"),
          ("preprocessor/email_writer.py", "_compose_and_write", "mail"),
          ("preprocessor/closure_scrubber.py", "_backend_calendar", "calendar"),
+         ("preprocessor/log_missed_closure.py", "_fetch_evidence", "calendar"),
+         ("preprocessor/invite_eval.py", "run", "calendar"),
          ("preprocessor/teams_directory.py", "_fetch", "mail")}
 NOW_ROUTED = [s for s in NOW["accounts"]
               if (s["file"], s["scope"], s["kind"]) not in SPLIT | ADDED]
@@ -374,6 +415,9 @@ def test_the_gmail_and_google_backends_meet_the_contract():
                          accounts.MAIL_CONTRACT) == {}
     assert contract_gaps(google_calendar_backend.GoogleCalendarBackend("rook.talbot@example.com"),
                          accounts.CALENDAR_CONTRACT) == {}
+    import native_accounts
+    assert contract_gaps(native_accounts.NativeCalendarClient.__new__(native_accounts.NativeCalendarClient),
+                         accounts.CALENDAR_CONTRACT) == {}
 
 
 def test_the_contract_is_written_in_the_docstring():
@@ -404,9 +448,6 @@ def test_the_other_clients_gaps_are_reported():
         "native_accounts.NativeMailClient": contract_gaps(
             native_accounts.NativeMailClient.__new__(native_accounts.NativeMailClient),
             accounts.MAIL_CONTRACT),
-        "native_accounts.NativeCalendarClient": contract_gaps(
-            native_accounts.NativeCalendarClient.__new__(native_accounts.NativeCalendarClient),
-            accounts.CALENDAR_CONTRACT),
         "gmail_client (mail)": contract_gaps(gmail_client, accounts.MAIL_CONTRACT),
     }
     text = json.dumps(report, indent=1, sort_keys=True)
@@ -429,15 +470,16 @@ def test_the_doctor_passes_graph_and_fails_what_is_not_wired():
     rows = {r["name"]: r for r in accounts.doctor_rows(
         {"mail": "macos", "calendar": "macos", "availability": "owa"})}
     mail, cal = rows["mail backend"], rows["calendar backend"]
-    assert mail["status"] == cal["status"] == "FAIL"
+    assert mail["status"] == "FAIL"
     assert mail["detail"] == ('mail.backend is "macos", but Tacitus cannot read mail from this Mac\'s '
                               'own accounts yet. It reads mail through Microsoft 365 (Outlook) ("graph") '
                               'or Gmail ("gmail"); with this value it reads Microsoft 365 (Outlook) '
                               '("graph"), so this install still needs a Microsoft sign-in and reads '
                               'nothing from this Mac\'s own accounts.')
-    assert "this Mac's own accounts" in cal["detail"]
-    assert 'set calendar.backend to "graph"' in cal["fix"]
-    assert "\u2014" not in mail["detail"] + cal["detail"] + mail["fix"]
+    assert 'set mail.backend to "graph"' in mail["fix"]
+    assert "\u2014" not in mail["detail"] + mail["fix"]
+    assert cal["status"] == "PASS"
+    assert cal["detail"] == "macos: this Mac's own accounts"
 
 
 def _doctor():
@@ -450,8 +492,9 @@ def _doctor():
 
 def test_the_doctor_records_a_fail_for_a_mac_config_and_still_checks_the_graph_sign_in(tmp_path, monkeypatch):
     """The config that used to pass (mail and calendar on macos, free/busy
-    from outlook-web-auth) gets a FAIL for each backend, and the Graph
-    sign-in is checked, since intake reads Outlook whatever the value."""
+    from outlook-web-auth) gets a FAIL for the mail backend, and the Graph
+    sign-in is checked, since intake reads Outlook whatever the value. The
+    calendar is read from the Mac."""
     doc = _doctor()
     ea = tmp_path / "ea"
     (ea / "config").mkdir(parents=True)
@@ -465,7 +508,7 @@ def test_the_doctor_records_a_fail_for_a_mac_config_and_still_checks_the_graph_s
     doc.check_auth(ea, env={})
     rows = {r["name"]: r for r in doc.RESULTS}
     assert rows["mail backend"]["status"] == "FAIL"
-    assert rows["calendar backend"]["status"] == "FAIL"
+    assert rows["calendar backend"]["status"] == "PASS"
     assert "auth: graph and google tokens" not in rows
     assert rows["auth: msal_token_cache.json"]["status"] == "FAIL"
 
@@ -611,6 +654,20 @@ def test_set_writes_the_owner_copy_only_in_an_owner_process(private, monkeypatch
     assert accounts.owner_choice()[0]["calendar"] == {"backend": "graph", "account": ""}
 
 
+def test_the_resident_cannot_change_which_calendar_an_owner_process_reads(private, monkeypatch):
+    """ea-config.json is the resident's to write. With the owner's choice on
+    this Mac's calendars, or on Graph, an owner process reads that whatever
+    ea-config.json says, and the doctor names the disagreement."""
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    for owner_value, resident_value in (("macos", "graph"), ("graph", "macos")):
+        _owner_copy(private, {"mail": {"backend": "graph"}, "calendar": {"backend": owner_value}})
+        _write_config({"calendar": {"backend": resident_value}})
+        assert accounts.configured("calendar") == owner_value
+        assert bool(accounts.calendar_write_refusal()) is (owner_value == "macos")
+        assert bool(accounts.calendar_write_note(owner=True)) is (owner_value == "macos")
+        assert len(accounts.disagreements()) == 1
+
+
 # ── 7. the doctor on a Gmail install ──────────────────────────────────
 
 def _gmail_install(tmp_path, *, calendar="google", availability="none", token=True):
@@ -663,3 +720,11 @@ def test_a_calendar_or_free_busy_on_graph_still_needs_the_microsoft_sign_in(
                       monkeypatch)
     assert rows["auth: gmail sign-in"]["status"] == "PASS"
     assert rows["auth: msal_token_cache.json"]["status"] == "FAIL"
+
+
+def test_a_mac_calendar_beside_gmail_needs_no_microsoft_sign_in(tmp_path, monkeypatch):
+    rows = _auth_rows(_doctor(), _gmail_install(tmp_path, calendar="macos"), monkeypatch)
+    assert rows["calendar backend"]["status"] == "PASS"
+    assert rows["calendar backend"]["detail"] == "macos: this Mac's own accounts"
+    assert rows["auth: graph sign-in"]["detail"].startswith("not needed")
+    assert "auth: google calendar sign-in" not in rows
