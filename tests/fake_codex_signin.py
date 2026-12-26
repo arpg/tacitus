@@ -1,8 +1,9 @@
 """A made-up Codex for the sign-in tests (test_hosted_signin.py): no
 network, no account, made-up logins.
 
-`install(folder, how)` writes a program that answers `--version`, `login
-status` and `login --device-auth` as Codex does. `how` says what the
+`install(folder, how)` writes npm's layout: `codex` in `folder` links to a
+launcher in the package, and the launcher starts the program, which answers
+`--version`, `login status` and `login --device-auth` as Codex does. `how` says what the
 device sign-in prints and does; the program waits for the file `approve`
 beside it before it writes the login, as the real one waits for OpenAI.
 """
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
+import platform
 from pathlib import Path
 
 LINK = "https://auth.openai.com/codex/device"
@@ -17,14 +19,15 @@ CODE = "ABCD-12345"
 
 SCRIPT = r'''#!/usr/bin/python3
 import json, os, pathlib, signal, subprocess, sys, time
-here = pathlib.Path(__file__).resolve().parent
+here = pathlib.Path("@HERE@")
 how = json.loads((here / "how.json").read_text())
 home = pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path(os.environ["HOME"]) / ".codex")
 args = sys.argv[1:]
 if args == ["--version"]:
     print("codex-cli 9.9.9"); raise SystemExit
 if args == ["login", "status"]:
-    if (home / "auth.json").exists():
+    # `refuses`: a login that the program does not take, by a part of its text.
+    if (home / "auth.json").exists() and how.get("refuses", "\0") not in (home / "auth.json").read_text():
         print("Logged in using ChatGPT"); raise SystemExit
     print("Not logged in"); raise SystemExit(1)
 assert args == ["login", "--device-auth"], args
@@ -40,6 +43,10 @@ if how.get("child"):
     (here / "child").write_text(str(p.pid))
 if how.get("ignore_term"):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if how.get("before"):
+    print(how["before"], flush=True)
+if how.get("no_code"):
+    print(how["no_code"], file=sys.stderr); raise SystemExit(1)
 print("\nWelcome to Codex\n\nFollow these steps to sign in with ChatGPT using device code authorization:\n")
 print("1. Open this link in your browser and sign in to your account")
 print("   \x1b[94m" + how.get("link", "https://auth.openai.com/codex/device") + "\x1b[0m\n")
@@ -76,13 +83,25 @@ def install(folder: Path, **how) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     how.setdefault("logins", [login("pat", 2), login("pat", 3)])
     (folder / "how.json").write_text(json.dumps(how))
+    pkg = folder / "lib" / "codex"
+    real = program(pkg / "node_modules" / "@openai" / "codex-linux-x64" / "vendor", folder)
+    launcher = pkg / "bin" / "codex.js"
+    launcher.parent.mkdir(exist_ok=True)
+    launcher.write_text(f'#!/bin/sh\nexec "{real}" "$@"\n')
+    launcher.chmod(0o755)
     exe = folder / "codex"
-    exe.write_text(SCRIPT)
-    exe.chmod(0o755)
-    # npm's launcher is a node script, so the program is trusted only with
-    # a node beside it that is the owner's too.
-    node = folder / "node"
-    node.write_text("#!/bin/sh\n")
-    node.chmod(0o755)
+    if not exe.is_symlink():
+        exe.symlink_to(launcher)
     folder.chmod(0o755)
     return exe
+
+
+def program(vendor: Path, folder: Path) -> Path:
+    """The program itself, where a package keeps it for this computer; its
+    notes go in `folder`."""
+    kind = {"arm64": "aarch64"}.get(platform.machine(), platform.machine())
+    real = vendor / f"{kind}-unknown-linux-musl" / "bin" / "codex"
+    real.parent.mkdir(parents=True, exist_ok=True)
+    real.write_text(SCRIPT.replace("@HERE@", str(folder)))
+    real.chmod(0o755)
+    return real

@@ -5,8 +5,8 @@ A made-up codex (fake_codex_signin.py) prints a link and a code and waits;
 no real program, account or network is used. The tests hold: the tap's
 one-time token starts it and nothing else does; only the provider's exact
 link and a code of its form reach the card; the program must be one that
-the assistant's account cannot change; the working login stays until the
-new one is whole; it is written as the account it is for, through no link;
+the assistant's account cannot change, behind its launcher too; the working login stays until the
+new one is whole and Codex takes it; it is written as the account it is for, through no link;
 one sign-in at a time, ended with its program by Cancel, the clock and a
 bot that stopped; no code, login or address in a file or a log.
 """
@@ -15,6 +15,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import platform
 import stat
 import subprocess
 import sys
@@ -139,14 +140,17 @@ def _gone(pid: int) -> bool:
 # ── the words, and what a card offers ────────────────────────────────
 
 @pytest.mark.parametrize("text", ["connect Codex", "Connect codex.", "reconnect Codex", "sign in to Codex",
-                                  "sign in to codex again"])
+                                  "sign in to codex again", "please connect Codex", "Connect to Codex, please",
+                                  "log in to Codex", "login to codex", "sign in again to Codex", "connect ChatGPT",
+                                  "sign in to my ChatGPT again"])
 def test_the_command(text):
     assert H.parse_command(text) == "codex"
     assert H.parse_command(H.words("codex")) == "codex"
 
 
 @pytest.mark.parametrize("text", ["", "connect Outlook", "connect Claude", "why is Codex signed out?",
-                                  "connect Codex and then send the mail", "please connect Codex"])
+                                  "connect Codex and then send the mail", "sign in to Codex and Claude",
+                                  "reconnect me with Codex tomorrow", "log out of Codex", "please"])
 def test_other_words_are_not_the_command(text):
     assert H.parse_command(text) == ""
 
@@ -188,6 +192,54 @@ def test_an_assistant_with_no_codex_is_told_the_step_for_it(place, monkeypatch):
     assert out["status"] == "error" and "deploy/enable-codex.sh" in out["text"]
 
 
+def test_no_codex_on_this_computer_is_told_the_step_for_it(place, monkeypatch):
+    """Not the command of a Codex that is not there."""
+    monkeypatch.setattr(hosted_text, "owner_binary", lambda: "")
+    monkeypatch.setattr(cl, "owner_used", lambda: False)
+    monkeypatch.setattr(cl, "program_version", lambda a: "")
+    place.said[A] = cl.UNKNOWN
+    out = H.plan("codex")
+    assert out["status"] == "error" and "not set up" in out["text"] and "login --device-auth" not in out["text"]
+
+
+def test_the_owners_ended_sign_in_is_offered_while_the_assistant_has_no_codex(place, monkeypatch):
+    monkeypatch.setattr(cl, "program_version", lambda a: "")
+    place.said.update({A: cl.UNKNOWN, O: cl.SIGNED_OUT})
+    out = H.plan("codex")
+    assert out["status"] == "ok" and out["accounts"] == [O]
+
+
+def test_where_the_chat_has_no_sign_in_the_step_is_for_the_account_that_ended(place, monkeypatch):
+    place.said.update({A: cl.SIGNED_IN, O: cl.SIGNED_OUT})
+    monkeypatch.setattr(H, "trusted_program", lambda key: "")
+    assert "`codex login --device-auth`" in H.plan("codex")["text"]
+
+
+def test_a_login_with_a_key_is_named_before_the_tap_and_after(place):
+    (place.homes[A] / "auth.json").write_text(json.dumps({"OPENAI_API_KEY": "made-up-key"}))
+    place.said[A] = cl.SIGNED_IN
+    out = H.plan("codex")
+    assert out["title"] == "Sign in to Codex again" and any("works with an OpenAI key now" in x for x in out["lines"])
+    out, _ = _run(place)
+    assert out["status"] == "ok" and "worked with an OpenAI key before" in out["text"]
+    assert "made-up-key" not in json.dumps(out) + place.kept() and '"account_changed": "key"' in place.kept()
+
+
+@pytest.mark.parametrize("was", ["not json", "{}", '{"tokens": {"id_token": "x"}}'])
+def test_a_login_that_could_not_be_read_is_not_said_to_be_the_same_account(place, was):
+    (place.homes[A] / "auth.json").write_text(was)
+    assert H.plan("codex")["title"] == "Sign in to Codex again"
+    out, _ = _run(place)
+    assert out["status"] == "ok" and "could not read the sign-in from before" in out["text"]
+    assert '"account_changed": "unread"' in place.kept()
+
+
+def test_a_first_login_warns_of_no_other_account(place):
+    (place.homes[A] / "auth.json").unlink()
+    out, _ = _run(place)
+    assert ":warning:" not in out["text"] and '"account_changed": false' in place.kept()
+
+
 def test_a_login_kept_in_the_keyring_is_signed_in_at_the_computer(place):
     (place.homes[A] / "config.toml").write_text('model = "made-up"\ncli_auth_credentials_store = "keyring"\n')
     out = H.plan("codex")
@@ -223,6 +275,19 @@ def test_a_second_one_that_fails_says_that_the_first_worked(place):
     out, _ = _run(place, (A, O))
     assert out["status"] == "ended" and out["saved"] == 1 and "first of the two" in out["text"]
     assert place.login(A) == fake.login("pat", 2) and place.login(O) == fake.login("pat")
+
+
+def test_another_account_is_said_when_the_second_sign_in_does_not_end_well(place):
+    place.how(codes=["AAAA-11111", "not-a-code"], logins=[fake.login("sam", 2)])
+    out, _ = _run(place, (A, O))
+    assert out["status"] == "ended" and out["saved"] == 1 and "different OpenAI account" in out["text"]
+    place.how(codes=["AAAA-11111", "BBBB-22222"], logins=[fake.login("kim", 2), fake.login("pat", 3)])
+    for p in place.prog.glob("run-*"):
+        p.unlink()
+    out, _ = _run(place, (A, O))
+    assert out["status"] == "ok" and "different OpenAI account" in out["text"]
+    log = [json.loads(x) for x in next(place.private.rglob(H.AUDIT_LOG)).read_text().splitlines()]
+    assert [x["account_changed"] for x in log if x["event"] == "signed in"] == [True, True, False]   # each its own
 
 
 # ── who and what may start one ───────────────────────────────────────
@@ -283,17 +348,47 @@ def test_a_model_turn_cannot_run_or_stage_a_sign_in():
 
 # ── (a) the program whose code the owner reads ───────────────────────
 
-def test_a_program_that_another_account_can_change_shows_no_code(place, monkeypatch):
-    exe = place.prog / "codex"
-    assert H.trusted_program("codex") == str(exe)
-    for path in (exe, place.prog, place.prog / "node"):
+def test_a_program_that_another_account_can_change_shows_no_code(place):
+    """The launcher and the program it starts, with the folders of both."""
+    real = Path(H.trusted_program("codex"))
+    launcher = place.prog / "codex"
+    assert real.name == "codex" and "vendor" in real.parts and launcher.resolve() != real
+    folders = [d for d in {*real.parents, *launcher.resolve().parents} if d.is_relative_to(place.prog)]
+    assert len(folders) > 5
+    for path in (launcher.resolve(), real, *folders):
         was = stat.S_IMODE(path.stat().st_mode)
         path.chmod(was | stat.S_IWOTH)
         assert H.trusted_program("codex") == "", path
         path.chmod(was)
-    (place.prog / "node").unlink()
-    monkeypatch.setattr(H, "_search_path", lambda _exe: str(place.prog))
-    assert H.trusted_program("codex") == ""                     # no node that is known to be ours
+    assert H.trusted_program("codex") == str(real)
+
+
+def test_the_program_that_was_checked_is_the_one_that_runs(place):
+    """The launcher is not run at all, so it leads the sign-in nowhere."""
+    ran = place.prog / "launcher-ran"
+    (place.prog / "codex").resolve().write_text(f"#!/bin/sh\ntouch {ran}\n")
+    out, _ = _run(place)
+    assert out["status"] == "ok" and not ran.exists()
+
+
+@pytest.mark.parametrize("vendor", ["lib/codex-linux-x64/vendor", "lib/codex/vendor"])
+def test_the_program_is_found_in_each_place_npm_keeps_it(place, vendor):
+    import shutil
+    shutil.rmtree(place.prog / "lib" / "codex" / "node_modules")
+    assert H.trusted_program("codex") == ""                     # a launcher with nothing known behind it
+    real = fake.program(place.prog / vendor, place.prog)
+    assert H.trusted_program("codex") == str(real)
+    other = real.parents[1]
+    other.rename(other.with_name("made_up_cpu-unknown-linux-musl"))
+    assert H.trusted_program("codex") == ""                     # another kind of computer's
+
+
+def test_a_program_with_no_launcher_is_used_as_it_is(place, monkeypatch, tmp_path):
+    exe = tmp_path / "single"
+    exe.write_bytes(b"\x7fELF made up")
+    exe.chmod(0o755)
+    monkeypatch.setattr(hosted_text, "owner_binary", lambda: str(exe))
+    assert H.trusted_program("codex") == str(exe)
 
 
 def test_the_assistants_own_copy_is_never_the_one_that_shows_a_code(place, monkeypatch):
@@ -367,11 +462,48 @@ def test_a_code_of_another_form_ends_the_sign_in(place, code):
 
 def test_a_second_link_after_the_right_one_is_refused_too():
     p = H.PROVIDERS["codex"]
-    assert H.read_code(p, f"Open {p.link}\n") is None
-    assert H.read_code(p, f"Open {p.link}\n\nABCD-EFGH") is None            # the line is not whole yet
-    assert H.read_code(p, f"Open {p.link}\n\nABCD-EFGH\n") == "ABCD-EFGH"
+    assert H.read_code(p, f"   {p.link}\n") is None
+    assert H.read_code(p, f"{p.link}\n\nABCD-EFGH") is None                 # the line is not whole yet
+    assert H.read_code(p, f"{p.link}\n\nABCD-EFGH\n") == "ABCD-EFGH"
     with pytest.raises(H._Ended):
-        H.read_code(p, f"{p.link}\nor https://example.test/x\nABCD-EFGH\n")
+        H.read_code(p, f"{p.link}\nhttps://example.test/x\nABCD-EFGH\n")
+
+
+def test_a_code_counts_only_after_the_providers_link_on_its_own_line():
+    p = H.PROVIDERS["codex"]
+    for said in ("ABCD-EFGH\n", f"Open {p.link}x now\nABCD-EFGH\n", "See https://example.test/x here\nABCD-EFGH\n"):
+        assert H.read_code(p, said) is None, said
+
+
+def test_a_notice_with_a_link_does_not_end_the_sign_in(place):
+    place.how(before="A new release is out: see https://example.test/releases for what is new.")
+    out, lines = _run(place)
+    assert out["status"] == "ok" and lines[0]["link"] == fake.LINK and "example.test/rel" not in json.dumps(lines)
+
+
+@pytest.mark.parametrize("said,why,words", [
+    ("Error: failed to request device code: error sending request for url (https://auth.openai.com/api/x)",
+     "unreached", "OpenAI did not answer"),
+    ("Error logging in with device code: device code request failed with status 503 Service Unavailable",
+     "unreached", "OpenAI did not answer"),
+    ("Error logging in with device code: device code request failed with status 429 Too Many Requests",
+     "busy", "Wait a few minutes"),
+    ("Error: device code login is not enabled for this server.", "off", "gives no codes to this account"),
+    ("made-up trouble", "failed", "did not finish")])
+def test_a_sign_in_with_no_code_says_what_went_wrong(place, said, why, words):
+    place.how(no_code=said)
+    out, lines = _run(place)
+    assert lines == [] and out["why"] == why and words in out["text"]
+    assert "link I do not know" not in out["text"] and "auth.openai.com" not in out["text"]
+
+
+@pytest.mark.parametrize("said,why", [
+    ("device auth timed out after 15 minutes", "expired"), ("device auth failed with status 502", "unreached"),
+    ("device code exchange failed: error sending request for url (https://auth.openai.com/oauth/token)",
+     "unreached")])
+def test_a_sign_in_that_fails_after_the_code_says_what_went_wrong(place, said, why):
+    place.how(fail=said)
+    assert _run(place)[0]["why"] == why
 
 
 # ── (c) what is kept nowhere ─────────────────────────────────────────
@@ -481,6 +613,87 @@ def test_a_bot_that_is_killed_leaves_no_program(place):
     assert H.remove_old_folders() == 1 and not left.exists()
 
 
+def test_a_helper_that_cannot_be_ended_is_not_waited_for(monkeypatch):
+    """One that sudo starts is root's: this process may not end it."""
+    made = []
+
+    class Held(subprocess.Popen):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            made.append(self)
+
+        def kill(self):
+            raise PermissionError("made-up")
+    monkeypatch.setattr(cl.subprocess, "Popen", Held)
+    start = time.time()
+    monkeypatch.setattr(cl.bounded, "__kwdefaults__", {"given": None, "timeout": 0.3})
+    try:
+        assert cl._run(["/usr/bin/sleep", "20"]) is None
+        monkeypatch.setattr(codex_harness, "_bot_env", lambda extra=None: ["/usr/bin/python3", "-c",
+                                                                               "import time; time.sleep(20)"])
+        assert H._store("save", A, b"made-up") == "" and time.time() - start < 5
+    finally:
+        monkeypatch.undo()
+        for proc in made:
+            os.kill(proc.pid, 9)
+            proc.wait(5)
+
+
+def _hang(tmp_path, body):
+    """A child of the bot that runs `body` in place of a sign-in."""
+    script = tmp_path / "child.py"
+    script.write_text("import json, signal, sys, time\n" + body)
+    return lambda: subprocess.Popen([sys.executable, str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True)
+
+
+CODE_LINE = ("print(json.dumps({'status': 'code', 'n': 1, 'of': 1, 'link': 'l', 'code': 'c', "
+             "'until': time.time() + 0.2}), flush=True)\n")
+
+
+@pytest.mark.parametrize("body,cancel", [
+    ("time.sleep(60)\n", False), (CODE_LINE + "time.sleep(60)\n", False), (CODE_LINE + "time.sleep(60)\n", True),
+    ("signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" + CODE_LINE + "time.sleep(60)\n", False)])
+def test_a_child_that_hangs_is_ended_and_frees_the_place(place, tmp_path, monkeypatch, body, cancel):
+    monkeypatch.setattr(H, "AROUND_S", 60 if cancel else 1)
+    monkeypatch.setattr(H, "CODE_WAIT_S", 0.5)
+    monkeypatch.setattr(H, "GRACE_S", 0)
+    monkeypatch.setattr(H, "CANCEL_S", 0.5)
+    monkeypatch.setattr(H.Live, "LOOK_S", 0.05)
+    monkeypatch.setattr(H.Live, "STOP_S", 0.5)
+    live = H.Live(_hang(tmp_path, body))
+    left = H._new_folder()
+    live.take("codex", "made-up", "C1", "m1")
+    start, seen = time.time(), []
+    out = live.run("made-up", lambda line: seen.append(line) or (cancel and live.cancel("made-up")))
+    assert time.time() - start < 20 and len(seen) == (CODE_LINE in body)
+    assert (out["why"] == "cancelled" and "cancelled" in out["text"]) if cancel else out == {}
+    assert live.running() is None and not left.exists() and live.take("codex", "next", "C1", "m2")
+    assert '"why": "hung"' in place.kept()
+
+
+def test_a_code_whose_time_is_up_is_not_shown():
+    live = H.Live()
+    live.take("codex", "n", "C1", "m1")
+    live._now.update(n=1, of=1, link="l", code="c", until=time.time() + 5)
+    assert live.shown()["code"] == "c"
+    live._now["until"] = time.time() - 1
+    assert live.shown() == {}
+
+
+@pytest.mark.parametrize("mark,left", [(False, {}), (True, {"codex": True})])
+def test_a_finished_sign_in_takes_away_the_record_that_codex_is_not_used_here(place, mark, left):
+    import model_routing as mr
+    mr.mark_set_up("codex", mark)
+    place.how(codes=["not-a-code"])
+    _run(place)
+    assert mr.set_up_marks() == {"codex": mark}                             # one that fails changes nothing
+    for p in place.prog.glob("run-*"):
+        p.unlink()
+    place.how()
+    assert _run(place)[0]["status"] == "ok" and mr.set_up_marks() == left
+
+
 # ── (e) the login before stays until the new one is whole ────────────
 
 @pytest.mark.parametrize("how", [
@@ -494,6 +707,21 @@ def test_a_sign_in_that_fails_leaves_the_login_as_it_was(place, how):
     assert H.signed_in_at(None, "codex", A) is None
     assert "example.test" not in json.dumps(out) + place.kept()
     assert os.listdir(place.homes[A]) == ["auth.json"]
+
+
+def test_a_login_that_codex_does_not_take_replaces_nothing(place):
+    place.how(refuses="made-up-access-pat-2")
+    out, _ = _run(place)
+    assert out["status"] == "ended" and out["saved"] == 0 and "did not finish" in out["text"]
+    assert place.login(A) == fake.login("pat")
+    assert H.signed_in_at(None, "codex", A) is None             # so the status light stays as it is
+
+
+def test_a_saved_login_that_the_account_does_not_take_is_not_noted_as_signed_in(place, monkeypatch):
+    monkeypatch.setattr(cl, "says_signed_in", lambda a: False)
+    out, _ = _run(place)
+    assert out["status"] == "ended" and "does not take it" in out["text"] and "at the computer" in out["text"]
+    assert H.signed_in_at(None, "codex", A) is None
 
 
 # ── (f) another account ──────────────────────────────────────────────
@@ -561,10 +789,11 @@ def test_no_settings_page_starts_a_sign_in(place):
 def test_the_words_on_the_card_are_plain(place):
     from plain_words import JARGON
     p = H.PROVIDERS["codex"]
-    texts = [H.done_text(p, True), p.help]
-    texts += [H._ended_text(p, w) for w in ("cancelled", "expired", "off", "link", "code", "silent", "failed")]
+    texts = [H.done_text(p, [w]) for w in ("saved", "same", "changed", "key", "unread")] + [p.help]
+    texts += [H._ended_text(p, w) for w in ("cancelled", "expired", "off", "link", "code", "silent", "failed", "busy",
+                                             "unreached")]
     for accounts, broken in (([A], True), ([A], False), ([O], True), ([A, O], True)):
-        texts += H._card_lines(p, accounts, broken)
+        texts += H._card_lines(p, accounts, broken, with_key=True)
     for text in texts:
         assert not JARGON.search(text) and "—" not in text, text
 
