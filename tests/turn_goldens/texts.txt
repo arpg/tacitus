@@ -2075,9 +2075,6 @@ STAGE TOKEN tok-1
 --- text 5e3e6f7518 (96 chars)
 remote backstop withheld the turn (); drafts withdrawn ['draft-w1'], put back 1, cards retired 0
 --- end
---- text 60f98adffb (120 chars)
-:warning: The bot’s Codex account needs to sign in. Sign in to Codex again on the computer that runs it, then ask again.
---- end
 --- text 618f923247 (3976 chars)
 You are the EA agent responding to a real-time PS[platform] message.
 
@@ -2222,6 +2219,9 @@ Reminders:
 STAGE TOKEN tok-1
 
 CONVERSATION INDEX
+--- end
+--- text 6c9371eba6 (117 chars)
+:warning: The bot’s Codex account needs to sign in. Say `connect Codex` in the chat to sign in again, then ask again.
 --- end
 --- text 6d3ea068c5 (25 chars)
 Done: the reply.
@@ -3722,6 +3722,10 @@ actually want.
 --- text b6cffd4591 (126 chars)
 :octagonal_sign: Stopped: "Draft the reply to the committee". A draft it made before the stop keeps its card; cancel it there.
 --- end
+--- text b81194068b (126 chars)
+:warning: The bot’s Codex account needs to sign in. Say `connect Codex` in the chat to sign in again, then ask again.
+_footer_
+--- end
 --- text b93bebb0cc (618 chars)
 
 This is a FOLLOW-UP message in an ongoing thread. Here is the full
@@ -4430,10 +4434,6 @@ PS[format_rule_closing]
 CONVERSATION INDEX
 
 STAGE TOKEN tok-1
---- end
---- text df3f4f3815 (129 chars)
-:warning: The bot’s Codex account needs to sign in. Sign in to Codex again on the computer that runs it, then ask again.
-_footer_
 --- end
 --- text dfc02468b6 (73 chars)
 Using the compact scheduling prompt (prompts/CLAUDE-scheduling-remote.md)

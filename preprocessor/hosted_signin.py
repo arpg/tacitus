@@ -950,7 +950,7 @@ class SignInSettings:
             print(f"hosted_signin: the models set up here are not known: {type(e).__name__}", file=sys.stderr)
             return []
         return [{"model": k, "name": mr.MODEL_NAMES[k], "works": k == works,
-                 **(_codex_row() if k == "codex" else _claude_row())} for k in here]
+                 **_ROWS.get(mr.REGISTRY[k]["harness"], _unknown_row)()} for k in here]
 
 
 # The page the bot serves; a finished sign-in makes it look again (forget).
@@ -978,6 +978,15 @@ def _claude_row() -> dict:
     if ok:
         return {"ok": True, "words": "Signed in."}
     return {"ok": False, "words": "Signed out. Sign in again at the computer:", "step": sentinel.LOGIN_FIX}
+
+
+def _unknown_row() -> dict:
+    return {"ok": None, "words": "I cannot check the sign-in of this one."}
+
+
+# Each program that runs a model has one sign-in, so its row is by the
+# program. One with no row here gets no other program's state.
+_ROWS = {"codex": _codex_row, "claude": _claude_row}
 
 
 if __name__ == "__main__":

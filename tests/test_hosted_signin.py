@@ -525,6 +525,12 @@ def test_settings_shows_each_ai_set_up_who_works_and_the_button(place, monkeypat
     assert codex["ok"] and "action" not in codex
 
 
+def test_an_ai_with_no_sign_in_check_never_shows_anothers_state(place, monkeypatch):
+    rows = _models(monkeypatch, ["claude", "codex", "antigravity"]).get()["models"]
+    assert rows[0]["ok"] is True and rows[2]["name"] == "Antigravity"
+    assert rows[2]["ok"] is None and "action" not in rows[2] and "step" not in rows[2]
+
+
 def test_with_claude_alone_settings_says_nothing_about_codex(place, monkeypatch):
     out = _models(monkeypatch, ["claude"], "claude").get()
     assert [r["model"] for r in out["models"]] == ["claude"] and "odex" not in json.dumps(out)

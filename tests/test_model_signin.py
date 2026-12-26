@@ -113,6 +113,7 @@ def bot(place, monkeypatch):  # noqa: F811 - the fixture's own name
     monkeypatch.setattr(H, "LIVE", live)
     b.live = live
     monkeypatch.setattr(H, "SIGN_IN_PAGE", H.SignInSettings())
+    monkeypatch.setitem(H._ROWS, "claude", lambda: {"ok": True, "words": "Signed in."})
     monkeypatch.setattr(M, "_model_signin_mod", lambda: H)
     monkeypatch.setattr(M, "_MODEL_SIGNIN_STARTED", [False])
     monkeypatch.setattr(M, "_MODEL_SIGNIN_LAST", {})
