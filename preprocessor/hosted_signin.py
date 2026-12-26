@@ -109,6 +109,7 @@ class Provider:
     settings: str       # the settings file of the new folder
     login_file: str     # where the program leaves the login
     help: str           # what to do when the page turns the code down
+    needs_check: bool = False   # in a container, only after the check of codex_confined.py
 
 
 PROVIDERS = {
@@ -123,7 +124,8 @@ PROVIDERS = {
         settings='cli_auth_credentials_store = "file"\n',
         login_file="auth.json",
         help="If the page does not take codes, turn on device code sign-in in ChatGPT, under "
-             "Settings, Security, and start again."),
+             "Settings, Security, and start again.",
+        needs_check=True),
 }
 
 # What a person calls each provider's sign-in.
@@ -396,13 +398,13 @@ def _container_first(p: Provider) -> str:
     after a check that passed, and only those settings give ea-bot a volume
     that keeps its login (docs/docker.md, Codex)."""
     import codex_confined as cc
-    if p.key != "codex" or not cc.in_image():
+    if not p.needs_check or not cc.in_image():
         return ""
     import codex_harness
     import hosted_failure
     trouble = cc.image_program_trouble()
     why = f"{cc.REFUSED}: {trouble}" if trouble else cc.container_refusal()
-    if why and (why != cc.REFUSED or cc.picked()):
+    if why and (why != cc.REFUSED or cc.picked(p.key)):
         return hosted_failure.ended(why, p.name, again=f"say `{words(p.key)}`")
     kept = os.path.ismount(codex_harness.BOT_HOME / ".codex")
     if not why and kept:

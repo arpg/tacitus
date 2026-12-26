@@ -325,11 +325,11 @@ def container_record() -> dict | None:
     return doc if isinstance(doc, dict) else None
 
 
-def picked() -> bool:
-    """Codex is in the last answer that setup got in this container. The
+def picked(model: str) -> bool:
+    """`model` is in the last answer that setup got in this container. The
     container's start reads the same file (deploy/models.sh)."""
     try:
-        return "codex" in Path(os.environ["EA_MODELS_FILE"]).read_text(encoding="utf-8").split()
+        return model in Path(os.environ["EA_MODELS_FILE"]).read_text(encoding="utf-8").split()
     except (KeyError, OSError, ValueError):
         return False
 
