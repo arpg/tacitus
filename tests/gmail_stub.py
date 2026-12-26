@@ -84,6 +84,7 @@ class FakeGmail:
     answers."""
 
     MODIFY = "https://www.googleapis.com/auth/gmail.modify"
+    page = 500  # the most ids one messages.list gives
 
     def __init__(self, messages: dict | None = None, labels: list | None = None,
                  attachments: dict | None = None, scopes=None):
@@ -93,7 +94,6 @@ class FakeGmail:
         self.scopes = set(scopes if scopes is not None else [self.MODIFY])
         self.calls: list = []
         self.fail: dict = {}
-        self.page = 500  # the most ids one messages.list gives
 
     def _may_write(self):
         if self.MODIFY not in self.scopes:
