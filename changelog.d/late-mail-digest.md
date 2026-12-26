@@ -4,4 +4,4 @@
   with the time it arrived. Old mail read again fills no digest. A reply you
   sent while the model timed out is read after the outage too, so the summary of
   its conversation shows it. After ten tries over about 28 hours Tacitus leaves
-  such a reply alone.
+  such a reply alone until its conversation has newer mail.
