@@ -284,9 +284,12 @@ before the next. Three kinds of request run on threads of their own, so that the
   model's record, a read of one message or one thread waits for that record
   (`mail_privacy.waits_on_model`). `READ_MAX` (3) of them run at a time and the rest wait their
   turn in arrival order; none goes back to the loop. The request file stays in the queue until the
-  answer is written, so a mediator that starts again answers a read it had not finished. Three
-  reads and the loop's own call are four requests at a time for one mailbox, which is Microsoft's
-  limit. Searches, lists, drafts, files and the calendar never ask the model and stay in the loop.
+  answer is written, so a mediator that starts again answers a read it had not finished. A read
+  whose caller has stopped waiting (`TIMEOUT_S` after it asked) is dropped when its turn comes: no
+  tool runs, and the mediator's log says `CALLER-GONE`. Three leaves room for the loop's own call
+  under Microsoft's limit of four requests of one app at a time for one mailbox. It does not bound
+  the total: the verbs of `ASYNC_VERBS` below and the owner's scheduled jobs read the mailbox too,
+  and a call that meets the limit waits and tries again (`graph_client`). Searches, lists, drafts, files and the calendar never ask the model and stay in the loop.
 - **A verb that is a model's work itself** (`ASYNC_VERBS`) or a tool that is slow by nature
   (`ASYNC_TOOLS`): `ASYNC_MAX` at a time. With every place taken, the next one runs in the loop.
 - **A resident-net call**, in its own slots.

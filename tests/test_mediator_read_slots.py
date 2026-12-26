@@ -55,11 +55,12 @@ class Mediator:
         out = self.mail[cmd[cmd.index("--message-id") + 1]] if verb == "get-message" else {"messages": []}
         return types.SimpleNamespace(stdout=json.dumps(out), stderr="", returncode=0)
 
-    def ask(self, tool, verb, argv) -> str:
+    def ask(self, tool, verb, argv, **fields) -> str:
         self.count += 1
         rid = f"{self.count:04d}"
         (self.queue / f"req-{rid}.json").write_text(json.dumps(
-            {"tool": tool, "verb": verb, "argv": argv, "run_id": G.CHAT, "model": "hosted-model-1"}))
+            {"tool": tool, "verb": verb, "argv": argv, "run_id": G.CHAT, "model": "hosted-model-1",
+             "ts": time.time(), **fields}))
         return rid
 
     def turn(self) -> None:
@@ -152,9 +153,10 @@ def test_reads_at_the_same_time_are_each_logged_with_their_own_levels(med, model
     med.mail = {"g1": G.gmail("g1", "t1", frm=G.SUMMARY, name="Sam Lund"),
                 "g2": G.gmail("g2", "t2", frm=G.PLAIN, name="Kim")}
     model.go.set()
-    both, note = threading.Barrier(2), mp.note_release
+    both, note, decided = threading.Barrier(2), mp.note_release, []
 
     def noted(*a, **k):
+        decided.append(k["decided"])
         both.wait(timeout=WAIT_S)
         note(*a, **k)
     monkeypatch.setattr(mp, "note_release", noted)
@@ -165,6 +167,26 @@ def test_reads_at_the_same_time_are_each_logged_with_their_own_levels(med, model
     rows = rl.read(mp.RELEASES)
     assert sorted(json.dumps(r["levels"]) for r in rows) == ['{"full": 1}', '{"summary": 1}']
     assert all(r["messages"] == 1 and r["provider"] == "gmail" for r in rows)
+    # The levels come from the read's own gate, not from a second look at
+    # what it served.
+    assert sorted(json.dumps(d, sort_keys=True) for d in decided) == [
+        '{"levels": {"t1": "summary"}, "messages": 1}', '{"levels": {"t2": "full"}, "messages": 1}']
+
+
+def test_a_read_whose_caller_gave_up_takes_no_place(med, model):
+    _summary_mail(med, "g1", "g2", "g3", "g4")
+    late = med.ask(*_get("g1"), ts=time.time() - M.TIMEOUT_S - 1)
+    model.go.set()
+    med.turn()
+    _until(lambda: not MM._reading, "the read never left the queue")
+    assert med.ran == [] and model.calls == [] and med.answer(late) is None
+    assert list(med.queue.glob("req-*")) == []
+    assert med.audit.read_text().count("CALLER-GONE") == 1
+    # A request that does not say when it was sent is answered.
+    for mid, ts in (("g2", None), ("g3", "soon"), ("g4", 10 ** 400)):
+        rid = med.ask(*_get(mid), ts=ts)
+        med.turn()
+        assert json.loads(med.finished(rid)["stdout"])["body"].startswith("Sam asks")
 
 
 def test_a_read_that_breaks_is_answered_and_leaves_the_queue(med, model, monkeypatch):
@@ -179,7 +201,7 @@ def test_a_read_that_breaks_is_answered_and_leaves_the_queue(med, model, monkeyp
 
 
 def test_reads_that_ask_the_local_model_take_turns_and_each_gets_its_records(summary_rule, monkeypatch):  # noqa: F811
-    """Each read has the model for its whole budget: a second read neither
+    """With a model that answers within the budget, a second read neither
     finds the model's places taken nor spends its time waiting for them."""
     answer = rl.chat_json
 
@@ -202,6 +224,39 @@ def test_reads_that_ask_the_local_model_take_turns_and_each_gets_its_records(sum
     for t in readers:
         t.join(timeout=WAIT_S)
     assert len(got) == 4 and all(m["body"].startswith("Sam asks") for m in got.values()), got
+
+
+def test_a_read_that_finds_the_model_held_by_a_late_call_ends_at_once(summary_rule, monkeypatch):  # noqa: F811
+    """A model slower than the budget: its late call keeps the one place,
+    so the next read asks nothing, waits for nothing and shows no kept
+    text. When that call ends, a read is answered again."""
+    answer, go = rl.chat_json, threading.Event()
+
+    def held(messages, **kw):
+        out = answer(messages, **kw)
+        go.wait(timeout=WAIT_S)
+        return out
+    G.MODEL["answer"] = G.ANSWER
+    monkeypatch.setattr(rl, "chat_json", held)
+    monkeypatch.setattr(rl, "max_parallel", lambda cfg=None: 1)
+    monkeypatch.setattr(mp, "TRANSIENT_BUDGET_S", 0.2)
+
+    def read(mid):
+        out, refusal = mp.release_filter(*_get(mid), G.CHAT, json.dumps(
+            G.gmail(mid, f"t-{mid}", frm=G.SUMMARY, name="Sam Lund", body=f"{mid} {G.RAW}")))
+        assert refusal == "" and "RAW" not in out
+        return json.loads(out)
+    try:
+        assert read("g0")["remote_unread"] is True
+        monkeypatch.setattr(mp, "TRANSIENT_BUDGET_S", WAIT_S)
+        t0 = time.monotonic()
+        assert read("g1")["remote_unread"] is True
+        assert time.monotonic() - t0 < WAIT_S / 2 and len(G.MODEL["calls"]) == 1
+    finally:
+        go.set()
+        G._settle(WAIT_S)
+    assert read("g0")["body"].startswith("Sam asks") and len(G.MODEL["calls"]) == 1
+    assert read("g1")["body"].startswith("Sam asks") and len(G.MODEL["calls"]) == 2
 
 
 @pytest.mark.parametrize("tool, argv, waits", [
@@ -235,13 +290,21 @@ def test_a_read_stays_in_the_loop_when_no_model_reads_kept_mail(env, monkeypatch
 
 
 def test_the_threads_of_served_messages_are_kept_from_many_reads_at_once(monkeypatch):
-    monkeypatch.setattr(mp, "_SEEN_CONVS", {})
+    class Seen(dict):
+        """Gives way to the other threads between the look for the oldest
+        entry and its removal."""
+
+        def __iter__(self):
+            first = super().__iter__()
+            time.sleep(0.002)
+            return first
+    monkeypatch.setattr(mp, "_SEEN_CONVS", Seen())
     monkeypatch.setattr(mp, "SEEN_CONVS_CAP", 3)
     failed: list = []
 
     def note(n):
         try:
-            for i in range(2000):
+            for i in range(20):
                 mp._note_convs([(f"m{n}-{i}", f"c{i}")])
         except Exception as e:
             failed.append(e)

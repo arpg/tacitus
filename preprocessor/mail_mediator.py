@@ -89,9 +89,11 @@ _browser_slots = threading.BoundedSemaphore(2)
 # mail (mail_privacy.waits_on_model). Such reads run here, READ_MAX at a time
 # and the rest in arrival order, never in the queue loop, so every other verb
 # is served meanwhile. Outlook answers four requests of one app at a time for
-# one mailbox: three reads leave the loop's own call its place. A caller
-# waits for each answer before it sends its next request, so a read after a
-# draft still sees the draft.
+# one mailbox. Three leaves room for the loop's own call; it is no bound on
+# the total, since ASYNC_VERBS and the owner's scheduled jobs read mail too,
+# and graph_client waits and asks again when Outlook says there are too many.
+# A caller waits for each answer before it sends its next request, so a read
+# after a draft still sees the draft.
 READ_MAX = 3
 _reads = ThreadPoolExecutor(READ_MAX, thread_name_prefix="mail-read")
 # The request files of the reads accepted and not yet answered. A file stays
@@ -784,9 +786,17 @@ def handle(req_path: str):
 
     if _waits_on_model(tool, verb, argv):
         _reading.add(name)
+        gone_at = _caller_gone_at(req.get("ts"))
 
         def read():
             try:
+                if time.time() > gone_at:
+                    # Nobody waits for this answer: the place goes to the next.
+                    _audit(tool, verb, "CALLER-GONE")
+                    _cleanup(req_path)
+                    if stage_dir is not None:
+                        shutil.rmtree(stage_dir, ignore_errors=True)
+                    return
                 _execute(rid, tool, verb, argv, run_id, child_argv, stage_dir,
                          deliveries, rewrites, req_path, lane=lane, model=model)
             except Exception as e:
@@ -1143,6 +1153,15 @@ def _gate_precheck(tool, verb, argv, run_id) -> str:
         return mail_privacy.release_precheck(tool, verb, list(argv), run_id)
     except Exception as e:
         return _gate_error(tool, verb, run_id, e, argv)
+
+
+def _caller_gone_at(sent) -> float:
+    """When the caller of a request sent at `sent` stops waiting for its
+    answer (mail_mediation._request); never, for a request with no time."""
+    try:
+        return float(sent) + M.TIMEOUT_S
+    except (TypeError, ValueError, OverflowError):
+        return float("inf")
 
 
 def _waits_on_model(tool, verb, argv) -> bool:

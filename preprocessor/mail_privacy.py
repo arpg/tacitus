@@ -3638,8 +3638,9 @@ def _graph_message(m: dict) -> dict:
 _TRANSIENT: "dict[str, dict]" = {}      # key -> record, oldest first
 _TRANSIENT_BUSY: set = set()             # keys the local model is reading now
 _TRANSIENT_LOCK = threading.Lock()
-# One read at a time asks for new records: each has the model's places and
-# the whole of its budget, whatever other read waits.
+# One read at a time asks for new records, so a read shares the model's
+# places with no other read that still waits. A call that outlived the budget
+# of an earlier read keeps its place until the model ends it.
 _TRANSIENT_TURN = threading.Lock()
 
 
@@ -3679,8 +3680,10 @@ def _transient_records(verb: str, decided: list, *, cfg: dict, chat=None,
     max_parallel calls are with the model at once, across reads. Reads
     that need the model take turns (_TRANSIENT_TURN), and budget_s starts
     with the turn; a read whose rows are all in memory waits for no one. A
-    row the model did not finish, or could not read, has no entry, so its
-    view says `remote_unread`."""
+    read whose turn finds every place held by an earlier read's late calls
+    asks nothing and ends at once. A row the model did not finish, was not
+    asked for or could not read has no entry, so its view says
+    `remote_unread`."""
     if verb not in ("get-message", "get-conversation"):
         return {}
     todo = [m for m, rec, dec in decided

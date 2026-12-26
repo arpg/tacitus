@@ -1077,9 +1077,11 @@ thread when a lane acts on it or the user asks in a room or thread.
   for it. Reads that need new records take turns with the local model,
   and each waits 20 seconds at most from the start of its turn; when they
   end, no further call starts, and a call already with the model
-  ends on its own and serves the next read. A thread with more kept rows
-  than one read takes gets its newest rows first. A row the model does
-  not answer for in time, a draft (alone or inside a thread) and a
+  ends on its own and serves the next read. Such a late call keeps its
+  place with the model until it ends; a read whose turn finds no free
+  place asks nothing and comes back at once. A thread with more kept rows
+  than one read takes gets its newest rows first. A row the model was not
+  asked for or does not answer for in time, a draft (alone or inside a thread) and a
   search row come back with no summary (`remote_unread`). A cron lane
   loses a row kept on the machine and is refused such a message or a
   thread that holds one. The release log counts a Gmail read as it does
