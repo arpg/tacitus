@@ -26,7 +26,10 @@
 #          the answer codex refuses there too and records nothing; with the
 #          settings and a made-up sign-in it ends with a doctor that says
 #          nothing about Claude; and a Codex turn starts only in a container
-#          that has the settings. No real sign-in, no model call.
+#          that has the settings. In a second project, an install with a
+#          chat: Codex is picked while the bot runs, and the command that
+#          setup prints last gives the bot a check of its own that passed.
+#          No real sign-in, no model call.
 #
 #   bash tests/install/docker-smoke.sh              # all, image ea-system:worktree-check
 #   bash tests/install/docker-smoke.sh setup        # one of them: setup, host or codex
@@ -48,7 +51,10 @@ NAME="ea-install-smoke-$$"
 VOLUMES=("$NAME-data" "$NAME-private" "$NAME-claude")
 
 cleanup() {
-    [ "$PART" = setup ] || [ "$PART" = host ] || codex_compose down -v --remove-orphans >/dev/null 2>&1 || true
+    [ "$PART" = setup ] || [ "$PART" = host ] || {
+        codex_compose down -v --remove-orphans
+        CODEX_MODE=assistant codex_compose --profile assistant down -v --remove-orphans
+    } >/dev/null 2>&1 || true
     rm -rf "$WORK"
     docker rm -f "$NAME" "$NAME-setup" >/dev/null 2>&1 || true
     docker volume rm -f "${VOLUMES[@]}" >/dev/null 2>&1 || true
@@ -132,18 +138,49 @@ ROOT
 }
 
 # compose with the shipped files, this image and a project of this run. The
-# computer's own .env is not read.
+# computer's own .env is not read. CODEX_MODE is the install's mode, and
+# each mode has a project of its own; Docker picks the web chat's port.
+CODEX_MODE=reviewer
 codex_compose() {
-    local file=compose.codex.yaml name=unconfined
+    local file=compose.codex.yaml name=unconfined project="$NAME-$CODEX_MODE"
     if [ "${1:-}" = --default ]; then file=compose.yaml; shift; fi
     # The line docs/docker.md (Codex) gives for this computer.
     [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] || name=runc
     env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u OWNER_USER \
-        EA_IMAGE="$IMAGE" EA_PROFILE=reviewer TZ=UTC EA_CODEX_APPARMOR="$name" \
-        docker compose --progress quiet --env-file /dev/null -p "$NAME" -f "$REPO/$file" "$@"
+        EA_IMAGE="$IMAGE" EA_PROFILE="$CODEX_MODE" TZ=UTC WEBCHAT_PORT=0 EA_CODEX_APPARMOR="$name" \
+        docker compose --progress quiet --env-file /dev/null -p "$project" -f "$REPO/$file" "$@"
 }
 
 fail() { echo "docker-smoke: $*" >&2; exit 1; }
+
+# Codex picked while the bot runs on Claude: the command that setup prints
+# is run as it stands, so a command that leaves the bot out fails here.
+smoke_codex_chat() {
+    local CODEX_MODE=assistant word record=/run/ea-codex/sandbox.json line cmd
+    for word in claude codex; do
+        jq --arg ai "$word" '. + {ai: $ai}' "$REPO/tests/install/answers-assistant.json" > "$WORK/chat.json"
+        chmod 644 "$WORK/chat.json"
+        log "codex: an install with a chat, setup with the answer $word"
+        [ "$word" = claude ] || codex_compose run --rm -T agent \
+            sh -c 'umask 077; echo "{\"made_up\": true}" > "$HOME/.codex/auth.json"'
+        codex_compose run --rm -T -v "$WORK/chat.json:/answers.json:ro" \
+            setup --answers /answers.json 2>&1 | tee "$WORK/chat" || fail "setup did not end well"
+        line="$(grep -o 'run: docker compose .*up -d.*' "$WORK/chat" | tail -1)"
+        cmd="${line#run: docker compose }"; cmd="${cmd% ==}"
+        [ -n "$line" ] || fail "setup named no command to start"
+        log "codex: docker compose $cmd"
+        # shellcheck disable=SC2086
+        codex_compose $cmd
+        if [ "$word" = claude ]; then
+            codex_compose --profile assistant exec -T bot test ! -e "$record" || fail "a check ran for Claude alone"
+        fi
+    done
+    for _ in $(seq 30); do
+        ! codex_compose --profile assistant exec -T bot cat "$record" 2>/dev/null > "$WORK/record" || break
+        sleep 1
+    done
+    jq -e '.ok == true' "$WORK/record" || fail "the bot that runs has no check that passed"
+}
 
 smoke_codex() {
     local check=/home/ea-bot/ea-system/preprocessor/codex_confined.py rc run
@@ -184,6 +221,7 @@ print("exit", codex_cli.run("hello", cwd="/tmp", prefix=["false"], timeout=20)["
     grep -qx "exit 1" "$WORK/turn" || fail "no Codex turn starts with the settings"
     codex_compose --default run --rm -T owner python3 -c "$run" | tee "$WORK/turn"
     grep -qx "exit 126" "$WORK/turn" || fail "a Codex turn starts without the settings"
+    smoke_codex_chat
     log "codex: all passed"
 }
 

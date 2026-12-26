@@ -163,11 +163,12 @@ run_as_owner_with_env() {
 
 # A command as ea-bot in its deployed tree, as the agent role runs one, with
 # umask 027: a config file scripts/install/user_init.py writes lands at 0640, readable by
-# the owner through group ea and by no one else.
+# the owner through group ea and by no one else. The image's own folders come
+# first in its PATH: a program that is in them is the one that runs.
 run_as_ea_bot() {
     setpriv --reuid=ea-bot --regid=ea --init-groups \
         env HOME="$EA_BOT_HOME" USER=ea-bot LOGNAME=ea-bot SHELL=/bin/bash \
-            EA_DIR="$EA_DIR" PATH="$EA_BOT_HOME/.local/bin:$PATH" \
+            EA_DIR="$EA_DIR" PATH="$PATH:$EA_BOT_HOME/.local/bin" \
             bash -c 'umask 027; cd "$1"; shift; exec "$@"' _ "$DEPLOY_DIR" "$@"
 }
 
@@ -188,6 +189,32 @@ codex_check() {
         timeout 120 python3 "$CODE_DIR/preprocessor/codex_confined.py" check 2>/dev/null)" || rc=$?
     [ -n "$CODEX_CHECK" ] || CODEX_CHECK='{}'
     return "$rc"
+}
+
+# The mode of this install as preprocessor/ea_config.py reads it: an old
+# name counts as its mode.
+install_mode() {
+    run_as_ea_bot python3 -c '
+import json, sys
+sys.path.insert(0, sys.argv[2])
+import ea_config
+try:
+    stored = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    stored = {}
+stored = stored if isinstance(stored, dict) else {}
+print(ea_config.resolve_profile(stored)[0] if stored.get("profile") else "reviewer")
+' "$EA_DIR/config/ea-config.json" "$DEPLOY_DIR/preprocessor"
+}
+
+# start_command [--force-recreate]: the one command that starts every
+# container of this install. Compose leaves the bot out when the command
+# does not name its profile (preprocessor/codex_confined.py, start_again).
+start_command() {
+    local chat=""
+    [ -n "$SETUP_PROFILE" ] || SETUP_PROFILE="$(install_mode)" || SETUP_PROFILE=""
+    ! setup_has_chat || chat="--profile assistant "
+    printf 'docker compose %sup -d%s\n' "$chat" "${1:+ $1}"
 }
 
 # What the person changes, in plain words, and then to do $1; then the
@@ -218,7 +245,7 @@ codex_gate() {
     chmod -f 0644 "$CODEX_RECORD" || true
     if [ "$rc" != 0 ] && [ "${1:-}" = loud ]; then
         log "Codex is off in this container: its safety check did not pass."
-        codex_check_words "Then start the containers again with --force-recreate." | while IFS= read -r line; do log "$line"; done
+        codex_check_words "Then run: $(start_command --force-recreate)" | while IFS= read -r line; do log "$line"; done
     fi
     return 0
 }
@@ -256,6 +283,7 @@ SETUP_CLAUDE_LOGIN=0
 SETUP_CODEX_LOGIN=0
 SETUP_AI_BEFORE=""
 SETUP_WORKER_BEFORE=""
+SETUP_AI_ANSWERED=0
 SETUP_CHAT_ARGS=()
 SETUP_PHASE_ARGS=()
 
@@ -352,11 +380,15 @@ setup_answers_copy() {
 # Which AI does the work: the question and the answers install.sh has
 # (deploy/models.sh). With Codex its sandbox is checked first: when that
 # does not pass, setup says what to change and stops with nothing recorded,
-# so an install that runs on Claude goes on as it was.
+# so an install that runs on Claude goes on as it was. The choice that Enter
+# alone takes names the AI that does the work now: the switch, which the
+# Models page changes too, and the last answer where nobody set the switch.
 setup_ai_question() {
     local product now pick worker
     SETUP_AI_BEFORE="$(ai_picked)"
     SETUP_WORKER_BEFORE="$(run_as_owner bash -c '. "$1"; models_worker "$HOME"' _ "$CODE_DIR/deploy/models.sh")"
+    now="$(live_worker)"
+    SETUP_WORKER_BEFORE="${now:-$SETUP_WORKER_BEFORE}"
     case "$SETUP_AI_BEFORE:$SETUP_WORKER_BEFORE" in
         codex:*) now=2 ;;
         "claude codex:codex") now=4 ;;
@@ -372,6 +404,7 @@ setup_ai_question() {
             models_question "$product" "$now"
             read -r REPLY || { log "no answer"; exit 2; }
         fi
+        [ -z "$REPLY" ] || SETUP_AI_ANSWERED=1
         case "${REPLY:-$now}" in
             1|claude) pick=claude worker=claude; break ;;
             2|codex) pick=codex worker=codex; break ;;
@@ -633,31 +666,38 @@ setup_codex_login() {
 # every image, so with Codex alone the record says that Claude is not in use.
 # A first setup with Claude alone writes nothing: that is what a missing
 # record means. Codex with the work and no sign-in yet is recorded as set up,
-# so its later sign-in needs no second setup. The switch follows a changed
-# answer and nothing else, so a choice made on the Models page stays.
+# so its later sign-in needs no second setup. An answer the person gave sets
+# the switch where it says something else. Enter alone, or an answers file
+# with no "ai", leaves the switch as it is.
 setup_ai_routing() {
-    local pick worker before how=--look
+    local pick worker how=--look
     pick="$(ai_picked)"
     worker="$(run_as_owner bash -c '. "$1"; models_worker "$HOME"' _ "$CODE_DIR/deploy/models.sh")"
-    before="${SETUP_WORKER_BEFORE:-claude}"
     [ "$worker:$SETUP_CODEX_LOGIN" != codex:0 ] || how=--add
-    [ "$pick:${SETUP_AI_BEFORE:-claude}" != claude:claude ] || return 0
-    case "$pick" in
-        codex)
+    case "$pick:${SETUP_AI_BEFORE:-claude}" in
+        claude:claude) ;;
+        codex:*)
             routing_table set-up "$how" codex
             routing_table set-up --remove claude ;;
-        claude)
+        claude:*)
             routing_table set-up --look claude
             routing_table set-up --remove codex ;;
         *)
             routing_table set-up --look claude
             routing_table set-up "$how" codex ;;
     esac
-    if [ "$worker" != "$before" ]; then
+    if [ "$SETUP_AI_ANSWERED" = 1 ] && [ "$worker" != "${SETUP_WORKER_BEFORE:-claude}" ]; then
         routing_table set-hosted "$worker"
     elif [ "$worker" = codex ]; then
         routing_table set-hosted codex --if-not-chosen
     fi
+}
+
+# Which AI the switch gives the work to: claude, codex, or nothing when
+# nobody set it.
+live_worker() {
+    run_as_owner_with_env python3 "$CODE_DIR/preprocessor/model_routing.py" show --json 2>/dev/null \
+        | jq -r 'if .hosted_default_set then .hosted_default else empty end' 2>/dev/null || true
 }
 
 routing_table() {
@@ -730,7 +770,7 @@ setup_google_signin() {
 setup_doctor() {
     # The misses a container has at this point: the EA-Managed calendar
     # (docs/SETUP.md, Google OAuth app, in Google Calendar) and whichever login was skipped.
-    local expect="EA-Managed calendar" rc=0
+    local expect="EA-Managed calendar" rc=0 again=""
     case "$(ai_picked)" in
         codex) ;;
         *) [ "$SETUP_CLAUDE_LOGIN" = 1 ] || expect="$expect,ea-bot: Claude login" ;;
@@ -743,10 +783,10 @@ setup_doctor() {
     run_as_owner_with_env python3 "$CODE_DIR/scripts/ea-doctor.py" \
         --profile "$SETUP_PROFILE" --expect-missing "$expect" || rc=$?
     if [ "$rc" = 0 ]; then
-        say "setup done: docker compose up -d starts the stack (docs/docker.md)"
-        # A container that runs already checked the sandbox for the old answer.
-        [ "$(ai_picked)" = "${SETUP_AI_BEFORE:-claude}" ] \
-            || echo "  Does it run already? Then add --force-recreate, so that it takes your new answer."
+        # A container that runs already keeps the answer, and the sandbox
+        # check, of its own start.
+        case "$(ai_picked):${SETUP_AI_BEFORE:-claude}" in claude:claude) ;; *) again=--force-recreate ;; esac
+        say "setup done. To start everything, run: $(start_command $again)"
     else
         say "setup: the doctor exited $rc; fix what it names, then run setup again"
     fi
@@ -772,19 +812,7 @@ setup_role() {
     fi
     prepare_volumes
     setup_answers_copy
-    # The mode as the install reads it (preprocessor/ea_config.py): an old
-    # name counts as its mode.
-    SETUP_PROFILE="$(run_as_ea_bot python3 -c '
-import json, sys
-sys.path.insert(0, sys.argv[2])
-import ea_config
-try:
-    stored = json.load(open(sys.argv[1]))
-except (OSError, ValueError):
-    stored = {}
-stored = stored if isinstance(stored, dict) else {}
-print(ea_config.resolve_profile(stored)[0] if stored.get("profile") else "reviewer")
-' "$EA_DIR/config/ea-config.json" "$DEPLOY_DIR/preprocessor")"
+    SETUP_PROFILE="$(install_mode)"
     say "EA setup in the container: mode $SETUP_PROFILE (EA_PROFILE in compose's .env)"
     setup_ai_question
     setup_config_phases
@@ -848,7 +876,7 @@ case "$role" in
         cd "$DEPLOY_DIR"
         exec setpriv --reuid=ea-bot --regid=ea --init-groups \
             env HOME="$EA_BOT_HOME" USER=ea-bot LOGNAME=ea-bot SHELL=/bin/bash \
-                EA_DIR="$EA_DIR" PATH="$EA_BOT_HOME/.local/bin:$PATH" \
+                EA_DIR="$EA_DIR" PATH="$PATH:$EA_BOT_HOME/.local/bin" \
                 bash -c 'umask 002; exec "$@"' _ "${@:-bash}"
         ;;
     owner)

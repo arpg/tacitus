@@ -33,6 +33,7 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 
 import codex_cli  # noqa: E402
 import codex_confined as cc  # noqa: E402
+import codex_harness  # noqa: E402
 import codex_login  # noqa: E402
 import hosted_failure as hf  # noqa: E402
 import model_routing as mr  # noqa: E402
@@ -52,6 +53,29 @@ def test_the_image_pins_codex_and_root_owns_it():
     assert 'echo "${sum}  /tmp/codex.tgz" | sha256sum -c -' in text
     assert "chown -R root:root /opt/codex" in text and "go-w /opt/codex" in text
     assert str(cc.CONTAINER_MARK) == "/opt/codex/container-check" and f": > {cc.CONTAINER_MARK}" in text
+
+
+@pytest.mark.parametrize("target,machine,platform,arg", [
+    ("amd64", "arm64", "linux-x64", "X64"), ("arm64", "amd64", "linux-arm64", "ARM64"),
+    ("", "arm64", "linux-arm64", "ARM64")])
+@pytest.mark.parametrize("program", ["CLAUDE_CODE", "CODEX"])
+def test_each_processor_gets_its_own_program_and_checksum(program, target, machine, platform, arg):
+    text = (ROOT / "Dockerfile").read_text()
+    step = next(s for s in text.split("\nRUN ") if f"${program}_SHA256_X64" in s)
+    lines = step[:step.index("esac;")].replace("\\\n", "\n") + "esac"
+    r = subprocess.run(
+        ["sh", "-c", f"dpkg() {{ echo {machine}; }}\n{lines}\necho $platform $sum"], capture_output=True, text=True,
+        env={"PATH": os.environ["PATH"], "TARGETARCH": target,
+             f"{program}_SHA256_X64": "sum-X64", f"{program}_SHA256_ARM64": "sum-ARM64"})
+    assert r.stdout.split() == [platform, f"sum-{arg}"], r.stdout + r.stderr
+    assert "${platform}" in step[step.index("esac;"):]
+    sums = re.findall(rf"^ARG {program}_SHA256_\w+=(\w+)$", text, re.M)
+    assert len(set(sums)) == 2
+
+
+def test_the_image_s_folders_come_first_for_the_assistant():
+    """A program of the image is never the assistant's own copy."""
+    assert set(re.findall(r'PATH="(\S*EA_BOT_HOME\S*)"', ENTRY)) == {"$PATH:$EA_BOT_HOME/.local/bin"}
 
 
 def _yaml(path: Path) -> dict:
@@ -112,6 +136,7 @@ def test_the_smoke_tries_the_settings_and_docker_s_defaults():
     smoke = (ROOT / "tests" / "install" / "docker-smoke.sh").read_text()
     part = smoke[smoke.index("\nsmoke_codex() {"):smoke.index("\ncase \"$PART\" in", smoke.index("smoke_codex() {"))]
     assert "codex_compose run --rm -T agent" in part and "codex_compose --default run --rm -T agent" in part
+    assert "smoke_codex_chat\n" in part and "codex_compose $cmd\n" in smoke, "the command setup prints is run"
 
 
 def test_ci_runs_that_smoke_on_the_image_it_built():
@@ -147,18 +172,22 @@ set -euo pipefail
 log() { printf '%s\n' "$*"; }
 say() { printf '== %s\n' "$*"; }
 run_as_owner() { env HOME="$OWNER_HOME" "$@"; }
-run_as_owner_with_env() { echo "owner: ${*##*/}" >> "$CALLS"; }
+run_as_owner_with_env() {
+    case "$*" in *"model_routing.py show --json") printf '%s\n' "${SWITCH:-}"; return ;; esac
+    echo "owner: ${*##*/}" >> "$CALLS"
+}
 run_as_ea_bot() { case "$1" in claude|codex) echo "ea-bot: $*" >> "$CALLS" ;; *) "$@" ;; esac; }
 codex_check() { CODEX_CHECK="$CHECK_SAYS"; echo "check" >> "$CALLS"; jq -e .ok <<<"$CODEX_CHECK" >/dev/null; }
 claude_logged_in() { grep -qx "ea-bot: claude auth login" "$CALLS"; }
 codex_logged_in() { grep -q "^ea-bot: codex login" "$CALLS"; }
 mountpoint() { [ "${NO_VOLUME:-}" != 1 ]; }
 SETUP_ANSWERS="$ANSWERS_FILE"; SETUP_CLAUDE_LOGIN=0; SETUP_CODEX_LOGIN=0; SETUP_GRAPH_SIGNED_IN=1
-SETUP_PROFILE=reviewer
+SETUP_PROFILE="${MODE:-reviewer}"; SETUP_AI_ANSWERED=0
 . "$CODE_DIR/deploy/models.sh"
 """
 ASKS = ("answer", "ask", "ask_secret", "ask_yn", "ai_picked", "codex_check_words", "codex_gate", "setup_ai_question",
-        "setup_claude_login", "setup_codex_login", "setup_ai_routing", "routing_table", "setup_doctor")
+        "setup_claude_login", "setup_codex_login", "setup_ai_routing", "routing_table", "live_worker",
+        "setup_has_chat", "install_mode", "start_command", "setup_doctor")
 
 
 @pytest.fixture
@@ -197,6 +226,15 @@ def box(tmp_path):
     return Box()
 
 
+def _switch(worker=None):
+    """What model_routing.py show --json says; None: nobody chose."""
+    return json.dumps({"hosted_default": worker or "claude", "hosted_default_set": bool(worker)})
+
+
+def _routing(did):
+    return [ln.split("model_routing.py ")[1] for ln in did if "model_routing.py" in ln]
+
+
 def _doctor(did):
     return next(ln for ln in did if "ea-doctor.py" in ln)
 
@@ -207,8 +245,7 @@ def test_codex_alone_asks_for_no_claude_sign_in(box):
     assert box.picked() == ("codex", "codex")
     assert "ea-bot: codex login --device-auth" in box.did
     assert not [ln for ln in box.did if ln.startswith("ea-bot: claude")] and "Claude login" not in r.stdout
-    routing = [ln for ln in box.did if "model_routing.py" in ln]
-    assert [ln.split("model_routing.py ")[1] for ln in routing] == \
+    assert _routing(box.did) == \
         ["set-up --look codex", "set-up --remove claude", "set-hosted codex"]
     assert "login" not in _doctor(box.did)
     assert json.loads(box.record.read_text()) == {"ok": True, "detail": "made-up reason"}
@@ -275,6 +312,78 @@ def test_setup_run_again_offers_the_answer_and_keeps_the_model(box):
     assert 'model = "made-up-' in box.conf.read_text()
     assert not any("set-hosted codex" in ln and "--if-not-chosen" not in ln for ln in box.did), \
         "a choice made since on the Models page stays"
+
+
+CLAUDE_REC, CODEX_REC = ["set-up --look claude", "set-up --remove codex"], ["set-up --look codex", "set-up --remove claude"]
+BOTH_REC = ["set-up --look claude", "set-up --look codex"]
+
+
+@pytest.mark.parametrize("before,switch,answer,offered,writes", [
+    # The answer sets the switch where the switch says something else.
+    (("claude codex", "claude"), "codex", "both-claude", "4", [*BOTH_REC, "set-hosted claude"]),
+    (("claude codex", "claude"), "codex", "claude", "4", [*CLAUDE_REC, "set-hosted claude"]),
+    (("claude codex", "claude"), "codex", "codex", "4", [*CODEX_REC, "set-hosted codex --if-not-chosen"]),
+    (("claude codex", "codex"), "claude", "both-codex", "3", [*BOTH_REC, "set-hosted codex"]),
+    (("claude codex", "codex"), "claude", "both-claude", "3", BOTH_REC),
+    (("codex", "codex"), "codex", "claude", "2", [*CLAUDE_REC, "set-hosted claude"]),
+    (("claude", "claude"), "codex", "claude", "1", ["set-hosted claude"]),
+    # Enter alone leaves the switch as it is.
+    (("claude codex", "claude"), "codex", None, "4", [*BOTH_REC, "set-hosted codex --if-not-chosen"]),
+    (("claude codex", "codex"), "claude", None, "3", BOTH_REC),
+    (("claude", "claude"), "codex", None, "1", []),
+    # Nobody chose yet: the last answer counts.
+    (("claude codex", "codex"), None, None, "4", [*BOTH_REC, "set-hosted codex --if-not-chosen"]),
+    (("claude codex", "codex"), None, "both-claude", "4", [*BOTH_REC, "set-hosted claude"]),
+    ((None, None), None, "claude", "1", []),
+])
+@pytest.mark.parametrize("typed", [True, False])
+def test_the_answer_and_the_switch_agree(box, before, switch, answer, offered, writes, typed):
+    for f, word in zip(("models", "harness"), before):
+        if word:
+            (box.priv / f).write_text(word + "\n")
+    number = {"claude": "1", "codex": "2", "both-claude": "3", "both-codex": "4", None: ""}[answer]
+    r = box.run("setup_ai_question; SETUP_CODEX_LOGIN=1; setup_ai_routing", SWITCH=_switch(switch),
+                **({"typed": number + "\n"} if typed else {"answers": {"ai": answer} if answer else {}}))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not typed or f"Enter alone means {offered}" in r.stdout
+    assert _routing(box.did) == writes
+
+
+@pytest.mark.parametrize("answer,how", [("codex", "--add"), ("both-codex", "--add"), ("both-claude", "--look")])
+def test_codex_with_the_work_and_no_sign_in_yet_is_recorded(box, answer, how):
+    box.run(answers={"ai": answer})
+    assert f"set-up {how} codex" in _routing(box.did)
+
+
+@pytest.mark.parametrize("mode,profile", [("reviewer", ""), ("assistant", "--profile assistant "),
+                                          ("collaborator", "--profile assistant ")])
+def test_setup_ends_with_the_one_command_that_starts_everything(box, mode, profile):
+    def last(answer):
+        r = box.run(answers={"ai": answer}, MODE=mode)
+        return r.stdout.strip().splitlines()[-1].split("run: ")[1]
+    plain = f"docker compose {profile}up -d"
+    assert last("claude") == plain, "nothing to take anew"
+    assert last("codex") == last("codex") == f"{plain} --force-recreate", "a container keeps the check of its start"
+    assert last("claude") == f"{plain} --force-recreate" and last("claude") == plain
+    (box.priv / "models").write_text("codex\n")
+    r = box.run("codex_gate loud", holds=False, detail=NO_NAMESPACE, MODE=mode)
+    assert f"Then run: {plain} --force-recreate\n" in r.stdout
+
+
+def test_the_entrypoint_and_the_chat_name_the_same_command(box, tmp_path, monkeypatch):
+    import ea_config
+    config = tmp_path / "ea/config/ea-config.json"
+    config.parent.mkdir(parents=True)
+    monkeypatch.setattr(ea_config, "CONFIG_FILE", config)
+    for stored in (None, "not json", "[]", "{}", *('{"profile": "%s"}' % p for p in (
+            "assistant", "collaborator", "reviewer", "email", "review-only"))):
+        if stored is not None:
+            config.write_text(stored)
+        r = box.run('SETUP_PROFILE=""; start_command --force-recreate', EA_DIR=str(tmp_path / "ea"),
+                    DEPLOY_DIR=str(ROOT))
+        assert r.stdout.strip() == cc.start_again(), (stored, r.stderr)
+        assert ("--profile assistant" in r.stdout) == (stored is not None and '"assistant"' in stored
+                                                       or "collaborator" in str(stored))
 
 
 def test_each_start_keeps_the_check_s_answer(box):
@@ -346,6 +455,69 @@ def test_only_the_keeper_s_own_file_counts(container, tmp_path, monkeypatch):
     assert cc.container_refusal() == "", "a computer that is no container"
 
 
+def _program(path: Path, says: str, out: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f'#!/bin/sh\ncat >/dev/null\necho "{says} $PATH" >> {out}\nexit 1\n')
+    path.chmod(0o755)
+    return path
+
+
+@pytest.fixture
+def image(container, tmp_path, monkeypatch):
+    """A container with a made-up Codex of the image, and another one in the
+    assistant's own folder, which leads the PATH here."""
+    top, home, ran = tmp_path / "opt/codex", tmp_path / "home", tmp_path / "ran"
+    own = _program(top / "bin/codex", "image", ran)
+    _program(top / "codex-resources/bwrap", "image", ran)
+    top.chmod(0o755)
+    (top / "container-check").touch()
+    other = _program(home / ".local/bin/codex", "other", ran)
+    for d in (top / "bin", top / "codex-resources"):
+        d.chmod(0o755)
+    monkeypatch.setattr(cc, "CONTAINER_MARK", top / "container-check")
+    monkeypatch.setattr(cc, "IMAGE_CODEX", own)
+    monkeypatch.setattr(cc, "IMAGE_SANDBOX", top / "codex-resources/bwrap")
+    monkeypatch.setattr(codex_harness, "BOT_HOME", home)
+    monkeypatch.setattr(codex_harness, "BOT_TREE", home / "ea-system")
+    monkeypatch.setenv("PATH", f"{other.parent}:{os.environ['PATH']}")
+    monkeypatch.setattr(codex_login, "note", lambda *a: None)
+    return type("Image", (), {"own": own, "other": other, "home": home, "top": top, "ran": ran})
+
+
+@pytest.mark.parametrize("setting", ["codex", "a path"])
+def test_every_way_to_codex_is_the_image_s_own(image, container, tmp_path, monkeypatch, setting):
+    monkeypatch.setattr(codex_cli, "CODEX_BIN", str(image.other) if setting == "a path" else setting)
+    assert codex_cli.binary() == codex_cli.resident_program() == str(image.own)
+    assert not [d for d in codex_harness.resident_path() if Path(d).is_relative_to(image.home)]
+    container('{"ok": true}')
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    bot = [w for w in codex_harness._bot_env() if w not in ("sudo", "-n", "-u", codex_harness.RESIDENT)]
+    codex_cli.run("hello", cwd=tmp_path, prefix=bot, timeout=20)
+    codex_cli.run("hello", cwd=tmp_path, timeout=20)
+    first, second = image.ran.read_text().splitlines()
+    assert first.split() == ["image", ":".join(codex_harness.system_path())]
+    assert second.startswith("image ")
+
+
+@pytest.mark.parametrize("part", ["bin/codex", "bin", "codex-resources/bwrap", "codex-resources", "."])
+def test_the_check_wants_a_codex_that_only_root_can_change(image, monkeypatch, part):
+    assert cc.image_program_trouble() == ""
+    (image.top / part).chmod(0o775)
+    holds, why, _ = cc.check()
+    assert not holds and why.startswith(cc.NOT_ITS_OWN) and not image.ran.exists()
+    says = cc.what_to_do(why)
+    assert "docker compose build" in says and ".env" not in says
+    (image.top / part).chmod(0o755)
+    assert cc.image_program_trouble() == ""
+    monkeypatch.setattr(cc, "CONTAINER_KEEPER", os.getuid() + 1)
+    assert cc.check()[1].startswith(cc.NOT_ITS_OWN)
+
+
+def test_a_missing_program_does_not_pass(image):
+    (image.top / "codex-resources/bwrap").unlink()
+    assert cc.check()[1].startswith(cc.NOT_ITS_OWN)
+
+
 def test_a_container_without_the_check_does_not_offer_codex(container, monkeypatch):
     monkeypatch.setattr(mr, "set_up_marks", lambda: {"codex": True, "claude": True})
     assert mr.hosted_ready()["codex"] is False and mr.hosted_ready()["claude"] is True
@@ -359,6 +531,19 @@ def test_a_failed_run_says_what_happened_in_plain_words():
     assert "safety check" in hf.detail(error, "Codex") and "Run setup again" in hf.todo(error, "Codex")
     import mail_tagger
     assert hf.SANDBOX in mail_tagger.OUTAGE, "mail waits for it, as for a lost sign-in"
+
+
+def test_a_container_that_runs_since_before_codex_says_how_to_start_it_again(container, tmp_path, monkeypatch):
+    """Setup has passed; the bot that runs has no answer of its own yet."""
+    import ea_config
+    config = tmp_path / "ea-config.json"
+    config.write_text('{"profile": "assistant", "profile_version": 2}')
+    monkeypatch.setattr(ea_config, "CONFIG_FILE", config)
+    said = hf.ended(cc.container_refusal(), "Codex")
+    assert "`docker compose --profile assistant up -d --force-recreate`" in said and "setup" not in said
+    container('{"ok": false, "detail": ""}')
+    said = hf.ended(cc.container_refusal(), "Codex")
+    assert "Run setup again" in said and "docker compose" not in said, "a check that did not pass needs a change"
 
 
 @pytest.mark.parametrize("detail,limits,says", [

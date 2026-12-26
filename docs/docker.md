@@ -75,7 +75,7 @@ Then run three commands:
 ```bash
 docker compose build                 # 1. the image (a few minutes)
 docker compose run --rm setup        # 2. the first configuration, once
-docker compose up -d                 # 3. the stack
+docker compose up -d                 # 3. the stack; setup's last line has your own command
 ```
 
 Step 2 asks the setup questions in your terminal and ends with the doctor's checklist
@@ -201,8 +201,10 @@ weekly style sync does the same work once the token is available.
 
 Run `setup` again to change an answer. Each phase shows the current
 value as its default and rewrites its file. A login that already
-exists is kept. Finish with `docker compose up -d --force-recreate`: each
-container reads the answer about the AI when it starts.
+exists is kept. Finish with the command that setup prints last: each
+container reads the answer about the AI when it starts. In a mode with a chat
+the command names the bot's profile, since `up` leaves the bot as it was
+without it.
 
 **Without prompts.** `--answers FILE` takes every answer from a JSON file by key
 (`scripts/install/user_init.py --answers`; `docs/install-testing.md` lists the keys, and
@@ -290,28 +292,40 @@ allowance, and `compose.codex.yaml` holds it.
 
 **To turn it on**, in the file `.env`, on Linux, Mac and Windows alike:
 
-1. Take the `# ` off the start of this line:
+1. Take the `# ` off the start of this line. Is the line not there? Then
+   add it, without the `# `:
 
    ```bash
    COMPOSE_FILE=compose.codex.yaml
    ```
 
 2. Only on a computer with Ubuntu 23.10 or later, change the next setting
-   to this. Everywhere else, leave `unconfined`:
+   to this, or add it when it is not there. Everywhere else, leave
+   `unconfined`, or no line at all:
 
    ```bash
    EA_CODEX_APPARMOR=runc
    ```
 
-3. Run setup, pick Codex, then start the stack again:
+3. Run setup and pick Codex:
 
    ```bash
    docker compose run --rm setup
-   docker compose up -d --force-recreate
    ```
 
-The same three steps add Codex to an install that runs on Claude. Setup
-offers each earlier answer as the default.
+4. Start the stack again with the command that setup prints last. With a
+   chat it is this one. Without a chat, it has no `--profile assistant`:
+
+   ```bash
+   docker compose --profile assistant up -d --force-recreate
+   ```
+
+The same four steps add Codex to an install that runs on Claude. A chat that
+runs answers nothing on Codex until step 4.
+
+Setup offers each earlier answer as the default. For the AI question it
+offers the one that does the work now, also when you changed that on the
+chat's Models page. Press Enter to keep it. Another answer changes it.
 
 **The check.** Setup runs one command in the sandbox and looks at what it
 can reach. It needs no sign-in and asks no model. When the check does not
@@ -329,6 +343,7 @@ docker compose run --rm agent python3 /home/ea-bot/ea-system/preprocessor/codex_
 |---|---|---|
 | `No permissions to create a new namespace` | the allowance is not on | step 1, and step 2 on Ubuntu |
 | `Failed RTM_NEWADDR` | Ubuntu lets only programs with a named profile make a sandbox | `EA_CODEX_APPARMOR=runc` |
+| `is not the one that it came with` | the Codex in the image changed | `docker compose build` |
 | `Failed to make / slave` | Docker's own AppArmor profile is on | `EA_CODEX_APPARMOR=unconfined`, or `runc` on Ubuntu |
 
 **What it allows, and where.** The five services that can run a turn have
@@ -353,7 +368,7 @@ COMPOSE_FILE=compose.codex.yaml:compose.override.yaml
 On Windows, put a `;` between the two names.
 
 **To go back to Claude**, run setup and pick Claude. Then put the `# ` back
-and run `docker compose up -d --force-recreate`.
+and run the command that setup prints last.
 
 ## Config
 
@@ -750,8 +765,11 @@ block.
 ```bash
 git pull                     # or a release: git fetch --tags && git checkout vX.Y.Z
 docker compose build
-docker compose up -d
+docker compose up -d         # with a chat: docker compose --profile assistant up -d
 ```
+
+Your `.env` stays as it is, so it has no line for a setting that is new. To
+use Codex on an older install, add the lines that [Codex](#codex) names.
 
 The updater (`scripts/update.py`, [updates.md](updates.md)) does not run
 inside a container, because the code is already in the image. Running
@@ -786,7 +804,8 @@ To move a Python package, edit `deploy/docker/requirements.top`, run
 - **Debian packages** come from the trixie archive at build time. The base
   image, the Python packages, supercronic, Claude Code and Codex are pinned.
 - **One Codex sign-in.** The mail tagger's own Codex account (SETUP.md, The
-  two Codex sign-ins) is not in the containers.
+  two Codex sign-ins) is not in the containers. So with Codex alone, no mail
+  is sorted there, unless a local model does that work.
 
 ## Stage 2 (not built)
 

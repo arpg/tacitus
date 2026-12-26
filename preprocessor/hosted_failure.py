@@ -74,6 +74,13 @@ def _until(error: str, provider: str) -> str:
     return f" {provider} says to try again {again.group(1).lower()} {again.group(2).strip(' ,')}." if again else ""
 
 
+def _not_checked(error: str) -> bool:
+    """True for a container that was not started since Codex was picked:
+    codex_confined.container_refusal then gives no reason."""
+    import codex_confined
+    return codex_confined.REFUSED in str(error or "") and f"{codex_confined.REFUSED}: " not in str(error)
+
+
 def detail(error: str, provider: str) -> str:
     """Why the run gave no answer, in plain words, with the time a spent
     limit ends where the error says it. Never the error's own text."""
@@ -83,7 +90,8 @@ def detail(error: str, provider: str) -> str:
         BUSY: f"{provider} was too busy.",
         SIGN_IN: f"The bot’s {provider} account needs to sign in.",
         MISSING: f"The bot has no {provider} program that it can run.",
-        SANDBOX: f"{provider} is off, because its safety check did not pass.",
+        SANDBOX: f"{provider} is off, because its safety check " + (
+            "has not run since you picked it." if _not_checked(error) else "did not pass."),
         PERMISSION: f"{provider} could not access a file it needed on the bot’s host.",
         TIMEOUT: f"{provider} timed out.",
     }.get(k, f"{provider} could not complete the request. The bot log has the details.")
@@ -92,13 +100,17 @@ def detail(error: str, provider: str) -> str:
 def todo(error: str, provider: str, again: str = "ask again") -> str:
     """What the person can do about it, in one plain sentence. `again` is
     how this work is started once more."""
+    k = kind(error)
+    if k == SANDBOX and _not_checked(error):
+        import codex_confined
+        return f"On the computer that runs the bot, type `{codex_confined.start_again()}`. Then {again}."
     return {
         LIMIT: f"Wait until the limit resets, then {again}.",
         BUSY: f"Wait a few minutes, then {again}.",
         SIGN_IN: f"Sign in to {provider} again on the computer that runs it, then {again}.",
         MISSING: f"Set up {provider} on the computer that runs the bot, then {again}.",
         SANDBOX: f"Run setup again on the computer that runs the bot. It says what to change. Then {again}.",
-    }.get(kind(error), f"{again[:1].upper()}{again[1:]}. If it fails again, the computer that runs it needs a look.")
+    }.get(k, f"{again[:1].upper()}{again[1:]}. If it fails again, the computer that runs it needs a look.")
 
 
 def fell_back(error: str, provider: str, other: str = "Claude") -> str:

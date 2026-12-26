@@ -237,11 +237,6 @@ ADD_CLAUDE = f"bash {shlex.quote(str(REPO / 'scripts/install/ea-bot-token.sh'))}
 # In a container setup asks which AI does the work, each time it runs.
 CONTAINER_SETUP = "docker compose run --rm setup"
 
-
-def _container_up() -> str:
-    """The command that starts every container of this install anew."""
-    chat = os.environ.get("EA_PROFILE") in ("assistant", "collaborator")
-    return f"docker compose {'--profile assistant ' if chat else ''}up -d --force-recreate"
 NO_MODEL = "ea-bot: a model to answer with"
 
 
@@ -719,10 +714,10 @@ def _check_codex_confined_container():
         fail(name, f"the check gave no answer, so no work runs on Codex: {why}", CONTAINER_SETUP)
     elif not said["ok"]:
         fail(name, f"{said['detail']}. No work runs on Codex until this passes",
-             f"{codex_confined.what_to_do(said['detail'])} Then run: {_container_up()}")
+             f"{codex_confined.what_to_do(said['detail'])} Then run: {codex_confined.start_again()}")
     elif codex_confined.container_refusal():
         fail(name, "it holds now, and it was not shown at this container's start, so no work runs on Codex",
-             _container_up())
+             codex_confined.start_again())
     else:
         ok(name, said["detail"])
 

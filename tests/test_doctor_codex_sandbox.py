@@ -15,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import codex_harness  # noqa: E402,F401 -- before a test says the platform is another one
+import ea_config  # noqa: E402
 import model_routing  # noqa: E402
 
 HOME = Path("/Users/ea-bot")
@@ -127,6 +128,7 @@ def _in_a_container(monkeypatch, tmp_path, *, picked, start, **kw):
     models.write_text(picked + "\n")
     monkeypatch.setenv("EA_MODELS_FILE", str(models))
     monkeypatch.setattr(codex_confined, "container_refusal", lambda: start)
+    monkeypatch.setattr(ea_config, "CONFIG_FILE", tmp_path / "ea-config.json")
     return _row(monkeypatch, platform="linux", **kw)
 
 
@@ -136,7 +138,8 @@ def test_in_a_container_codex_needs_the_check_now_and_at_the_start(monkeypatch, 
     assert row["status"] == "PASS" and ran[-1][-1] == "check"
     row, _ran = _in_a_container(monkeypatch, tmp_path, picked="codex", start="not shown", answer=holds)
     assert row["status"] == "FAIL" and row["fix"] == "docker compose up -d --force-recreate"
-    monkeypatch.setenv("EA_PROFILE", "assistant")
+    monkeypatch.setenv("EA_PROFILE", "reviewer")
+    (tmp_path / "ea-config.json").write_text('{"profile": "assistant", "profile_version": 2}')
     refused = ('{"ok": false, "detail": "bwrap: No permissions to create a new namespace"}', 1)
     row, _ran = _in_a_container(monkeypatch, tmp_path, picked="claude codex", start="not shown", answer=refused)
     assert row["status"] == "FAIL" and "No work runs on Codex until this passes" in row["detail"]
