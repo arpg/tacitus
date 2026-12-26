@@ -205,6 +205,8 @@ def test_an_accepted_invite_from_someone_else_qualifies_though_it_shows_as_free(
     assert cr.qualifies_as_protected(invited)
     assert not cr.qualifies_as_protected(dict(invited, attendees=[dict(me, responseStatus="needsAction")]))
     assert not cr.qualifies_as_protected(dict(invited, organizer={"email": me["email"], "self": True}))
+    declined = dict(invited, transparency="opaque", attendees=[dict(me, responseStatus="declined")])
+    assert not cr.qualifies_as_protected(declined), "Google lists a declined event too"
 
 
 def test_midnight_to_midnight_with_no_flag_gets_no_mirror():

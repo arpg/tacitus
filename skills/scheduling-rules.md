@@ -601,9 +601,6 @@ Each record:
 }
 ```
 
-A timed event that runs from midnight to midnight is listed here too. Any
-other timed event is busy from its start to its end, however long.
-
 `classification` -> `effect` mapping, applied in code:
 
 | classification | effect | what the solver did | matched on |
