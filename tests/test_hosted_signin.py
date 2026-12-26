@@ -67,7 +67,9 @@ def place(tmp_path, monkeypatch):
     monkeypatch.setattr(codex_harness, "BOT_HOME", bot)
     monkeypatch.setattr(codex_harness, "_bot_env", lambda extra=None: ["env", "-i", f"HOME={bot}", f"PATH={path}"])
     import codex_cli
+    import update_status
     monkeypatch.setattr(codex_cli, "resident_program", lambda: str(exe))
+    monkeypatch.setattr(update_status, "in_container", lambda: False)  # also where the tests run in one
     states = {A: cl.REFUSED, O: cl.SIGNED_IN}
     monkeypatch.setattr(cl, "state", lambda a: states[a])
     monkeypatch.setattr(cl, "owner_used", lambda: True)
