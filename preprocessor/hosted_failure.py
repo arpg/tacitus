@@ -8,10 +8,10 @@ the work ends, and the line names that model, the reason and what to do
 (`ended`). The lines carry no raw provider text and no host path.
 
 `kind` names what happened. A spent limit, a sign-in that ended, a missing
-program and a sandbox that did not pass its check are the kinds that a second run a moment later would meet
-again, so run-agent.sh makes none. A busy service (too many requests or
-tokens in one minute) is another kind: it passes, so it gets the second
-run.
+program and a sandbox that did not pass its check are the kinds that a
+second run a moment later would meet again, so run-agent.sh makes none. A
+busy service (too many requests or tokens in one minute) is another kind: it
+passes, so it gets the second run.
 
 `python3 hosted_failure.py ended --model codex` reads the error on stdin
 and prints that line, for a scheduled run (run-agent.sh, run-plugin.sh).

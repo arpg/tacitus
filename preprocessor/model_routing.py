@@ -565,14 +565,17 @@ NETWORK_PROBED = frozenset({"antigravity"})
 # The harnesses whose turn on a Mac starts the resident's own copy of the
 # program and no other (codex_cli.resident_program).
 MAC_OWN_COPY = frozenset({"codex"})
+# The harnesses whose turn in a container starts only where the sandbox check
+# passed at the container's start (codex_confined.container_refusal).
+CONTAINER_CHECKED = frozenset({"codex"})
 
 
 def _sandbox_shown_closed(harness: str) -> bool | None:
     """For a harness in NETWORK_PROBED, whether its last network probe
-    passed; None when this process may not look. For Codex, False in a
-    container whose sandbox check did not pass (codex_confined), since no
-    turn of it starts there. True for any other harness."""
-    if harness == "codex":
+    passed; None when this process may not look. For one in
+    CONTAINER_CHECKED, False in a container whose sandbox check did not
+    pass, since no turn of it starts there. True for any other harness."""
+    if harness in CONTAINER_CHECKED:
         import codex_confined
         return not codex_confined.container_refusal()
     if harness not in NETWORK_PROBED:

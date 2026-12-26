@@ -40,8 +40,9 @@ deploy/enable-codex.sh runs it on a Mac as ea-bot before the sign-in and
 stops when it does not pass; the doctor runs it on a Mac and in a container
 where ea-bot has Codex. In a container the entrypoint runs it at each start
 where Codex is picked and root keeps the answer: codex_cli.run starts no
-turn there without one that passed (container_refusal). Reads are not confined by Codex on any system: what a command may
-read is what the account may read.
+turn there without one that passed (container_refusal). Reads are not
+confined by Codex on any system: what a command may read is what the account
+may read.
 """
 from __future__ import annotations
 

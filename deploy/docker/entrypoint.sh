@@ -190,9 +190,11 @@ codex_check() {
     return "$rc"
 }
 
-# What the person changes, in plain words, then the check's own reason.
+# What the person changes, in plain words, and then to do $1; then the
+# check's own reason.
 codex_check_words() {
     python3 -I "$CODE_DIR/preprocessor/codex_confined.py" what-to-do <<<"$CODEX_CHECK"
+    printf '%s\n' "$1"
     jq -r '"(What the check said: " + (.detail // "nothing") + ")"' <<<"$CODEX_CHECK" 2>/dev/null || true
 }
 
@@ -216,7 +218,7 @@ codex_gate() {
     chmod -f 0644 "$CODEX_RECORD" || true
     if [ "$rc" != 0 ] && [ "${1:-}" = loud ]; then
         log "Codex is off in this container: its safety check did not pass."
-        codex_check_words | while IFS= read -r line; do log "$line"; done
+        codex_check_words "Then start the containers again with --force-recreate." | while IFS= read -r line; do log "$line"; done
     fi
     return 0
 }
@@ -366,7 +368,7 @@ setup_ai_question() {
         if [ -n "$SETUP_ANSWERS" ]; then
             REPLY="$(answer ai)"
         else
-            product="$(python3 -I "$CODE_DIR/preprocessor/brand.py" show --json | jq -r .product)"
+            product="$(run_as_owner python3 "$CODE_DIR/preprocessor/brand.py" show --json | jq -r .product)"
             models_question "$product" "$now"
             read -r REPLY || { log "no answer"; exit 2; }
         fi
@@ -387,8 +389,7 @@ setup_ai_question() {
         if ! codex_check; then
             echo
             echo "  Codex cannot run on this computer yet. Its safety check did not pass."
-            codex_check_words | sed 's/^/  /'
-            echo "  Then run setup again. Nothing was changed."
+            codex_check_words "Then run setup again. Nothing was changed." | sed 's/^/  /'
             exit 1
         fi
         if ! mountpoint -q "$EA_BOT_HOME/.codex"; then
@@ -599,14 +600,14 @@ codex_logged_in() {
 # ea-bot's Codex: the settings file a normal install has
 # (deploy/models.sh, codex_config), then the sign-in with a link and a code.
 setup_codex_login() {
-    local has model effort
+    local has model effort conf="$EA_BOT_HOME/.codex/config.toml"
     case "$(ai_picked)" in *codex) ;; *) return 0 ;; esac
     say "Codex sign-in for ea-bot (kept in the ea-bot-codex volume)"
-    has="$(run_as_ea_bot cat "$EA_BOT_HOME/.codex/config.toml" 2>/dev/null || true)"
+    has="$(run_as_ea_bot cat "$conf" 2>/dev/null || true)"
     model="$(codex_setting model <<<"$has")"
     effort="$(codex_setting model_reasoning_effort <<<"$has")"
     codex_config "$EA_BOT_HOME" "${model:-$CODEX_MODEL}" "${effort:-medium}" \
-        | run_as_ea_bot sh -c 'umask 077; cat > "$1.new" && mv "$1.new" "$1"' _ "$EA_BOT_HOME/.codex/config.toml"
+        | run_as_ea_bot sh -c 'umask 077; cat > "$1.new" && mv "$1.new" "$1"' _ "$conf"
     if codex_logged_in; then
         echo "  ea-bot is signed in already."
         SETUP_CODEX_LOGIN=1
