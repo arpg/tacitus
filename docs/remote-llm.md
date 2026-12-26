@@ -317,6 +317,16 @@ it (`remote_llm.call_lane`):
   waits, without a request, for the loader's outcome, then makes its call.
   A message the extraction tick meets during a load costs none of its
   three attempts, and the tick reads it next time.
+  Mail that arrives while the server is down costs none either: it waits,
+  and the tick reads it when the server answers again. An answer that
+  cannot be used (empty, not JSON, a refused request) spends an attempt.
+  A message can also be the cause itself: the server breaks on its text
+  each time. The tick asks for the waiting mail in turn, so that message
+  does not hold up the others. A call with no answer counts against a
+  message only when the server answers for other mail in the same tick.
+  After ten of those over at least two days the tick gives it up. An
+  outage counts for nothing, however long it is and whatever it looks
+  like (refused, a timeout, HTTP 502).
 - **Interactive callers** (the writer, whose budget is shorter than a
   load, the chat lane on the local tier through the tool gateway, a
   question or an image read inside a turn, the spoken commute, the bot's
@@ -662,7 +672,9 @@ outside `mail = shadow`, the drafting A/B unless `drafting = ab`, and
 the shadow scheduling counters while the ghost week reports the same
 turns over its window.
 
-`mail_privacy.py backfill --days N` extracts older mail once.
+`mail_privacy.py backfill --days N` extracts older mail once. Its output
+counts under `waiting` the mail the server gave no answer for: run it
+again when the server is up.
 `mail_privacy.py redo-withheld` re-extracts mail an earlier version held
 back from the remote model.
 
@@ -970,7 +982,8 @@ thread when a lane acts on it or the user asks in a room or thread.
   (four at a time, 60 to 120 seconds per run); what is still unread is
   held, out of the run's seen sets, so a later run surfaces it. Mail
   unread four hours after it arrived passes as sender, subject and ids
-  (`remote_unread`), so an endpoint outage loses nothing.
+  (`remote_unread`), so an endpoint outage loses nothing. It
+  is read once the endpoint answers again.
 - **The remote digest.** `mail_gate.py digest` (cron, three times a
   weekday and once a day at weekends) posts the left-out mail to the
   web chat's digest channel ("Mail digests", kind `digest`), or on Slack
