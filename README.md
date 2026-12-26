@@ -336,7 +336,7 @@ yet. Linux is the primary platform. macOS is supported: the install,
 the services, mail mediation with the mediator's sandbox and the
 assistant's network limit work there, and the update job is in place.
 [docs/dev/macos-parity.md](docs/dev/macos-parity.md) lists every
-difference; the main ones are that a Mac has no Graph gate, cannot pin
+difference; the main ones are that a Mac cannot pin
 the token folder or hide other processes from the assistant's account,
 and takes no Tailscale sign-in in the web chat (each browser pairs once
 with the token). Windows (WSL2 is untested) and a hosted service are out

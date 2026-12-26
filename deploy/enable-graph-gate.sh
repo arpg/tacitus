@@ -38,6 +38,10 @@
 # published app and a confidential client all work. A sign-in that comes
 # from an owner plugin's auth source (no MSAL cache) is not moved yet: the
 # script stops and says so.
+#
+# On a Mac the same command does the same steps in the same order; the parts
+# macOS does its own way (the account, the service, the Python) are in
+# deploy/macos/graph-gate.sh, which this script reads there.
 set -uo pipefail
 
 REAL_USER="${SUDO_USER:-$(id -un)}"
@@ -74,11 +78,73 @@ TOKENS="msal_token_cache.json msal_tokens.json"
 # reaches (mail_links takes card_text from botcore). tests/test_graph_gate.py
 # imports graph_client from a copy of exactly these.
 GATE_PATHS="preprocessor botcore"
+ROOT_GROUP=root
+PY_QUIET=""
+# Where a gate that does not start says why.
+GATE_WHY="journalctl -u ea-graph-gate"
+# The sign-in: where its link opens, and what opens it (none: Python's own).
+LINK_WHERE="any browser"
+LINK_OPENER=""
 
 red(){ printf '\033[31m%s\033[0m\n' "$*"; }
 grn(){ printf '\033[32m%s\033[0m\n' "$*"; }
 say(){ printf '%s\n' "$*"; }
 die(){ red "$*"; exit 1; }
+
+# What differs by system. deploy/macos/graph-gate.sh has the Mac form of each.
+host_ready(){
+    [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null \
+        || die "The Graph gate is installed on Linux with systemd, or on a Mac."
+}
+packages_ready(){
+    # The gate runs on the system Python with root's packages only (-I): a
+    # package in a user's own directory is code that user can change.
+    if ! "$PY" -I -c 'import msal, requests' 2>/dev/null; then
+        if command -v apt-get >/dev/null; then
+            say "  installing python3-msal and python3-requests (the gate's two libraries)"
+            apt-get install -y python3-msal python3-requests >/dev/null \
+                || die "Could not install python3-msal and python3-requests."
+        fi
+        "$PY" -I -c 'import msal, requests' 2>/dev/null \
+            || die "The system Python has no msal or requests package. Install both for all users, then run this again."
+    fi
+}
+passkey_package_ready(){
+    # The signature check of a passkey is the system's cryptography package.
+    if ! "$PY" -I -c 'import cryptography' 2>/dev/null; then
+        command -v apt-get >/dev/null && apt-get install -y python3-cryptography >/dev/null
+        "$PY" -I -c 'import cryptography' 2>/dev/null \
+            || die "The system Python has no cryptography package. Install it for all users, then run this again."
+    fi
+}
+make_account(){
+    if ! id "$GATE_USER" >/dev/null 2>&1; then
+        useradd --system --user-group --home-dir "$GATE_HOME" --shell /usr/sbin/nologin "$GATE_USER" \
+            || die "Could not make the user $GATE_USER."
+    fi
+}
+make_log_dir(){
+    # The owner reads the log and cannot change it: the directory and the
+    # file are the gate's, the owner's group may read (the set-group-id bit
+    # gives each new file the directory's group).
+    install -d -o "$GATE_USER" -g "$REAL_GROUP" -m 2750 "$GATE_LOG_DIR"
+}
+finish_tree(){ :; }   # $1: the new tree, root's already, before it goes in place
+gate_state(){ systemctl is-active ea-graph-gate 2>/dev/null || true; }
+gate_stop(){ systemctl stop ea-graph-gate 2>/dev/null; }
+gate_off(){ gate_stop; systemctl disable ea-graph-gate >/dev/null 2>&1; }
+gate_start(){
+    systemctl enable ea-graph-gate >/dev/null 2>&1
+    systemctl restart ea-graph-gate
+}
+gate_last_words(){ journalctl -u ea-graph-gate -n 15 --no-pager 2>/dev/null; }
+restart_services(){
+    local u
+    for u in ea-mail-mediator ea-chat-bot; do
+        systemctl try-restart "$u" 2>/dev/null && say "  restarted $u"
+    done
+    say "  Restart your own long-running jobs too (the dashboard: systemctl --user restart ea-dashboard)."
+}
 
 need_root(){ [ "$(id -u)" = 0 ] || die "Run this with sudo."; }
 
@@ -98,7 +164,7 @@ info_field(){ "$PY" -I -c 'import json,sys; print(json.loads(sys.argv[1] or "{}"
 status(){
     say "Graph gate"
     if [ -e "$MARKER" ]; then say "  installed:  yes ($MARKER)"; else say "  installed:  no"; fi
-    say "  service:    $(systemctl is-active ea-graph-gate 2>/dev/null || true)"
+    say "  service:    $(gate_state)"
     # The mode comes from the gate itself: the owner cannot read its
     # settings file.
     local got; got="$(gate_info)"
@@ -118,47 +184,25 @@ status(){
 }
 
 preflight(){
-    [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null \
-        || die "The Graph gate is installed on Linux with systemd only."
+    host_ready
     # install_tree takes the code from this commit. /opt/ea-system is a copy
     # with no git data.
     sudo -u "$REAL_USER" git -C "$SRC" cat-file -e HEAD:preprocessor/graph_gate.py 2>/dev/null \
         || die "$SRC holds no git commit with the gate's code. Nothing was changed. Run the script from your git checkout: sudo bash <your git checkout>/deploy/enable-graph-gate.sh${ASKED:+ $ASKED}"
-    # The gate runs on the system Python with root's packages only (-I): a
-    # package in a user's own directory is code that user can change.
-    if ! "$PY" -I -c 'import msal, requests' 2>/dev/null; then
-        if command -v apt-get >/dev/null; then
-            say "  installing python3-msal and python3-requests (the gate's two libraries)"
-            apt-get install -y python3-msal python3-requests >/dev/null \
-                || die "Could not install python3-msal and python3-requests."
-        fi
-        "$PY" -I -c 'import msal, requests' 2>/dev/null \
-            || die "The system Python has no msal or requests package. Install both for all users, then run this again."
-    fi
+    packages_ready
 }
 
 preflight_passkey(){
-    # The signature check of a passkey is the system's cryptography package.
-    if ! "$PY" -I -c 'import cryptography' 2>/dev/null; then
-        command -v apt-get >/dev/null && apt-get install -y python3-cryptography >/dev/null
-        "$PY" -I -c 'import cryptography' 2>/dev/null \
-            || die "The system Python has no cryptography package. Install it for all users, then run this again."
-    fi
+    passkey_package_ready
     [ -f "$GATE_TREE/preprocessor/graph_gate_passkey.py" ] \
         || die "The installed gate is older than the passkey. Run first: sudo bash deploy/enable-graph-gate.sh --update"
 }
 
 make_user(){
-    if ! id "$GATE_USER" >/dev/null 2>&1; then
-        useradd --system --user-group --home-dir "$GATE_HOME" --shell /usr/sbin/nologin "$GATE_USER" \
-            || die "Could not make the user $GATE_USER."
-    fi
+    make_account
     install -d -o "$GATE_USER" -g "$GATE_USER" -m 700 "$GATE_HOME" "$GATE_HOME/.ea" "$GATE_AUTH"
-    # The owner reads the log and cannot change it: the directory and the
-    # file are the gate's, the owner's group may read (the set-group-id bit
-    # gives each new file the directory's group).
-    install -d -o "$GATE_USER" -g "$REAL_GROUP" -m 2750 "$GATE_LOG_DIR"
-    install -d -o root -g root -m 755 "$GATE_ETC"
+    make_log_dir
+    install -d -o root -g "$ROOT_GROUP" -m 755 "$GATE_ETC"
 }
 
 install_tree(){
@@ -177,8 +221,9 @@ install_tree(){
         rm -rf "$new"; die "The committed tree holds a link under $GATE_PATHS; the gate does not install it."
     fi
     printf '%s\n' "$commit" > "$new/COMMIT"
-    chown -R root:root "$new"
+    chown -R "root:$ROOT_GROUP" "$new"
     chmod -R u=rwX,go=rX "$new"
+    finish_tree "$new"
     rm -rf "$GATE_TREE.old"
     [ -e "$GATE_TREE" ] && mv "$GATE_TREE" "$GATE_TREE.old"
     mv "$new" "$GATE_TREE" || die "Could not put the new tree at $GATE_TREE."
@@ -251,8 +296,7 @@ EOF
 }
 
 restart_gate(){
-    systemctl enable ea-graph-gate >/dev/null 2>&1
-    systemctl restart ea-graph-gate || return 1
+    gate_start || return 1
     local i
     for i in $(seq 1 40); do [ -S "$SOCKET" ] && return 0; sleep 0.25; done
     return 1
@@ -264,11 +308,7 @@ answers(){ [ "$(info_field "$(gate_info)" ok)" = True ]; }
 restart_clients(){
     # Processes that started before the move still hold the old token in
     # memory; a restart makes them ask the gate.
-    local u
-    for u in ea-mail-mediator ea-chat-bot; do
-        systemctl try-restart "$u" 2>/dev/null && say "  restarted $u"
-    done
-    say "  Restart your own long-running jobs too (the dashboard: systemctl --user restart ea-dashboard)."
+    restart_services
 }
 
 auth_is_owners(){ [ "$(tc_uid .)" = "$REAL_UID" ]; }
@@ -320,10 +360,10 @@ enable(){
     copied="$(copy_tokens)"
     [ -n "$copied" ] && say "  copied to the gate: $copied"
     if ! restart_gate || ! signed_in; then
-        systemctl stop ea-graph-gate 2>/dev/null
+        gate_stop
         for t in $copied; do rm -f "$GATE_AUTH/$t"; done
         red "The gate did not start with a working sign-in. Your token files are as they were."
-        journalctl -u ea-graph-gate -n 15 --no-pager 2>/dev/null
+        gate_last_words
         exit 1
     fi
     # The gate works: the owner's copies go.
@@ -342,7 +382,7 @@ set_mode(){
     need_root
     [ -e "$MARKER" ] || die "The Graph gate is not installed."
     write_env "$1"
-    restart_gate && signed_in || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    restart_gate && signed_in || die "The gate did not come back. See: $GATE_WHY"
     grn "The Graph gate is in $1 mode."
 }
 
@@ -353,7 +393,7 @@ update(){
     need_root; preflight
     [ -e "$MARKER" ] || die "The Graph gate is not installed."
     install_tree
-    restart_gate && answers || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    restart_gate && answers || die "The gate did not come back. See: $GATE_WHY"
     grn "The gate runs the repo's gate and list."
     if ! signed_in; then
         say "Its Microsoft sign-in is gone. Sign in here: sudo bash deploy/enable-graph-gate.sh --sign-in"
@@ -384,17 +424,17 @@ chat_sign_in(){
     tmp="$(mktemp "$GATE_ETC/.gate.env.XXXXXX")"
     { grep -v '^EA_GATE_CHAT_SIGNIN=' "$GATE_ENV"; printf 'EA_GATE_CHAT_SIGNIN=%s\n' "$1"; } > "$tmp"
     chown root:"$GATE_USER" "$tmp"; chmod 640 "$tmp"; mv "$tmp" "$GATE_ENV"
-    restart_gate && answers || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    restart_gate && answers || die "The gate did not come back. See: $GATE_WHY"
     grn "The sign-in from the chat is $1."
 }
 
 sign_in(){
     need_root
     [ -d "$GATE_TREE/preprocessor" ] || die "The Graph gate is not installed."
-    say "A Microsoft sign-in as the gate. Open the link it prints in any browser."
+    say "A Microsoft sign-in as the gate. Open the link it prints in $LINK_WHERE."
     # The unit's environment file, read as data, then graph_client's own
     # sign-in. A sign-in that still works is kept.
-    sudo -u "$GATE_USER" env -i PATH=/usr/bin:/bin "$PY" -I -c '
+    sudo -u "$GATE_USER" env -i PATH=/usr/bin:/bin ${LINK_OPENER:+"BROWSER=$LINK_OPENER"} "$PY" -I $PY_QUIET -c '
 import os, sys
 for line in open(sys.argv[2]):
     key, eq, value = line.rstrip("\n").partition("=")
@@ -405,7 +445,7 @@ import graph_client
 graph_client._SIGN_IN_REQUESTED = True
 graph_client.authenticate()
 print("The gate is signed in.")' "$GATE_TREE/preprocessor" "$GATE_ENV" || die "The sign-in did not finish."
-    restart_gate && signed_in || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    restart_gate && signed_in || die "The gate did not come back. See: $GATE_WHY"
     grn "The gate has the new sign-in."
 }
 
@@ -469,7 +509,7 @@ passkey_add(){
     printf '%s' "$req" | passkey_edit add install || die "The passkey was not installed."
     chown root:"$GATE_USER" "$PASSKEYS"; chmod 640 "$PASSKEYS"
     sudo -u "$REAL_USER" rm -f "$PENDING"
-    restart_gate && signed_in || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    restart_gate && signed_in || die "The gate did not come back. See: $GATE_WHY"
     grn "From now on, a send needs your device to confirm it is you."
     say "A lost device: sudo bash deploy/enable-graph-gate.sh --passkey-remove CODE (or all)."
 }
@@ -480,7 +520,7 @@ passkey_remove(){
     say "Installed passkeys now:"
     passkey_edit remove "$1" || die "Nothing was removed."
     [ -e "$PASSKEYS" ] && { chown root:"$GATE_USER" "$PASSKEYS"; chmod 640 "$PASSKEYS"; }
-    restart_gate && signed_in || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    restart_gate && signed_in || die "The gate did not come back. See: $GATE_WHY"
     grn "Removed. With no passkey installed, a send needs only the Send button, as before."
 }
 
@@ -492,20 +532,22 @@ pass_hours(){
     tmp="$(mktemp "$GATE_ETC/.gate.env.XXXXXX")"
     { grep -v '^EA_GATE_PASS_HOURS=' "$GATE_ENV"; printf 'EA_GATE_PASS_HOURS=%s\n' "$1"; } > "$tmp"
     chown root:"$GATE_USER" "$tmp"; chmod 640 "$tmp"; mv "$tmp" "$GATE_ENV"
-    restart_gate && signed_in || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    restart_gate && signed_in || die "The gate did not come back. See: $GATE_WHY"
     grn "The day pass is $1 hour(s). Every pass given before now has ended."
 }
 
 rollback(){
     need_root
-    systemctl stop ea-graph-gate 2>/dev/null
-    systemctl disable ea-graph-gate >/dev/null 2>&1
+    gate_off
     return_tokens || die "Nothing else was changed. Fix the auth directory (deploy/enable-mail-mediation.sh), then run --rollback again."
     rm -f "$MARKER"
     restart_clients
     grn "The Microsoft sign-in is the owner's again; the gate is off."
     say "The user $GATE_USER, $GATE_TREE and $GATE_LOG_DIR stay; remove them by hand if you want."
 }
+
+# A Mac's own forms take the place of the ones above.
+[ "$(uname -s)" != Darwin ] || . "$SRC/deploy/macos/graph-gate.sh"
 
 AUDIT_AFTER=""
 case "${1:-}" in

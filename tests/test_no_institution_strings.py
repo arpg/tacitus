@@ -37,6 +37,7 @@ LEGACY_LABEL_FILES = {
     "preprocessor/launchd_labels.py",
     "deploy/enable-mail-mediation.sh",
     "deploy/macos/deploy.sh",
+    "deploy/macos/graph-gate.sh",
     "deploy/macos/install-services.sh",
 }
 # Tests that spell a name only to assert it is absent from the product.

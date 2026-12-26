@@ -1591,6 +1591,8 @@ def check_auth(ea_dir: Path, env: dict | None = None):
         got = _graph_gate.info(fresh=True)
         fix = "sudo bash deploy/enable-graph-gate.sh --status"
         if not got.get("ok"):
+            if sys.platform == "darwin":
+                fix += "; its last words: sudo tail /var/log/ea-graph-gate.log"
             fail("auth: graph sign-in (the Graph gate)", "the gate does not answer", fix)
         elif not got.get("signed_in"):
             chat = "say connect Outlook in the chat, or " if isinstance(got.get("signin"), dict) else ""

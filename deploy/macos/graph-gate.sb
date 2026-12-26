@@ -1,0 +1,16 @@
+(version 1)
+; The Graph gate's sandbox on macOS (deploy/macos/graph-gate-run.py puts the
+; gate in it). It says what ProtectSystem, ProtectHome and ReadWritePaths say
+; in the Linux unit: the gate writes in its own three folders only, opens
+; nothing in a person's home, and starts no job that outlives it.
+(allow default)
+
+(deny file-write*)
+(allow file-write*
+    (subpath "/private/var/lib/ea-keys")
+    (subpath "/private/var/log/ea-gate")
+    (subpath "/private/var/run/ea-gate")
+    (literal "/dev/null"))
+
+(deny file-read* (subpath "/Users"))
+(deny job-creation)
