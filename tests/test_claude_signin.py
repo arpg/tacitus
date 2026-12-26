@@ -1,0 +1,631 @@
+#!/usr/bin/env python3
+"""Claude Code's own sign-in from the chat (hosted_signin.py,
+claude_login.py; docs/security-model.md, "AI sign-in from the chat").
+
+A made-up Claude Code (fake_claude_signin.py) prints a link and reads a
+code; no real program, account or network is used. The tests hold: it runs
+`claude auth login` as the account that needs it and shows that program's
+own link; the code goes to its stdin once, from the card that asked, and
+is in no command line, variable, file, log, answer or error; an attempt
+that ends early leaves the login and the settings as they were, and no
+program behind; a kept token goes only after the new login answered and
+the token was refused; no code opens the file a login is in.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-claude-signin-")
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+sys.path.insert(0, str(REPO / "preprocessor"))
+sys.path.insert(0, str(HERE))
+
+import pytest  # noqa: E402
+
+import claude_login as C  # noqa: E402
+import codex_harness  # noqa: E402
+import fake_claude_signin as fake  # noqa: E402
+import graph_actions as ga  # noqa: E402
+import hosted_signin as H  # noqa: E402
+import owner_trust  # noqa: E402
+import sentinel  # noqa: E402
+import update_status  # noqa: E402
+
+A, O = C.ASSISTANT, C.OWNER
+TOKEN = "made-up-kept-token"
+OLD = {"email": "pat@example.test", "n": 1, "ends": None}
+
+
+@pytest.fixture
+def place(tmp_path, monkeypatch):
+    """An owner process on a scratch install on Linux: the assistant's home
+    and the owner's, each with a login and settings of its own, and one
+    made-up Claude Code."""
+    priv, bot, own, prog = (tmp_path / n for n in ("private", "bot", "own", "prog"))
+    for d in (priv, bot, own):
+        d.mkdir(mode=0o700)
+    exe = fake.install(prog)
+    for home in (bot, own):
+        (home / ".claude").mkdir(mode=0o700)
+        (home / ".claude" / "login.json").write_text(json.dumps(OLD))
+        (home / ".local" / "bin").mkdir(parents=True)
+        (home / ".local" / "bin" / "claude").symlink_to(exe)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(priv))
+    monkeypatch.setenv("HOME", str(own))
+    monkeypatch.setenv("EA_CLAUDE_BIN", str(exe))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(update_status, "in_container", lambda: False)
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: True)
+    monkeypatch.setattr(ga, "PENDING_CONFIRMS_FILE", priv / "pending-confirmations.json")
+    monkeypatch.setattr(ga, "PENDING_CONFIRMS_LOCK", priv / "pending-confirmations.lock")
+    monkeypatch.setattr(codex_harness, "BOT_HOME", bot)
+    monkeypatch.setattr(codex_harness, "_bot_env", lambda extra=None: ["env", "-i", f"HOME={bot}", "PATH=/usr/bin:/bin"])
+    monkeypatch.setattr(H, "trusted_program", lambda key: str(exe))
+    monkeypatch.setattr(C, "owner_used", lambda: True)
+    monkeypatch.setattr(sentinel, "LOG_DIR", priv / "logs")
+
+    class Place:
+        private, homes = priv, {A: bot, O: own}
+        folder = prog
+
+        def how(self, **how):
+            fake.install(prog, **how)
+
+        def login(self, account=A):
+            f = self.homes[account] / ".claude" / "login.json"
+            return json.loads(f.read_text()) if f.exists() else None
+
+        def keep_token(self, account=A, **more):
+            f = self.homes[account] / ".claude" / "settings.json"
+            f.write_text(json.dumps({"model": "made-up", "env": {C.TOKEN_VAR: TOKEN, "OTHER": "1"}, **more}))
+
+        def settings(self, account=A):
+            return json.loads((self.homes[account] / ".claude" / "settings.json").read_text())
+
+        def notes(self, what="run"):
+            return [json.loads(p.read_text()) for p in sorted(prog.glob(what + "-*"))]
+
+        def everything(self):
+            """Every name and byte under the scratch install but the made-up
+            program's own answers, and what is in the pages."""
+            out = []
+            for p in sorted(tmp_path.rglob("*")):
+                out.append(p.name)
+                if p.is_file() and p not in (prog / "how.json", exe) and not p.is_symlink():
+                    out.append(p.read_text(errors="replace"))
+            return "\n".join(out)
+    return Place()
+
+
+def _card(accounts=(A,)) -> tuple[str, str]:
+    nonce = H.new_card("claude", list(accounts))
+    assert H.claim_card(nonce) == "ok"
+    return nonce, ga._mint_confirmation(H.TOKEN_ACTION, nonce, "made-up tap")
+
+
+def _run(accounts=(A,), codes=(fake.CODE,), request=None):
+    """A tapped card's sign-in in this process, with a person who pastes
+    `codes` one for each question; None closes the card."""
+    nonce, token = _card(accounts)
+    lines, left, (r, w) = [], list(codes), os.pipe()
+    opened = [True]
+
+    def emit(line):
+        lines.append(line)
+        if line["status"] == "ask" and left:
+            code = left.pop(0)
+            if code is None:
+                os.close(w)
+                opened[0] = False
+            else:
+                os.write(w, (code + "\n").encode())
+    try:
+        return H.run(request or {"token": token, "nonce": nonce}, r, emit), lines
+    finally:
+        os.close(r)
+        if opened[0]:
+            os.close(w)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def _gone(pid: int) -> bool:
+    end = time.time() + 8
+    while _alive(pid) and time.time() < end:
+        time.sleep(0.02)
+    return not _alive(pid)
+
+
+def _lost(place, ago=0):
+    """The bot's log says that a turn met a login that is refused."""
+    (place.private / "logs").mkdir(exist_ok=True)
+    at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - ago))
+    (place.private / "logs" / sentinel.BOT_LOG).write_text(f"{at},000 ERROR [mono] ea-bot's {sentinel.LOGIN_LOST_MARKER}\n")
+
+
+# ── the words, and what a card offers ────────────────────────────────
+
+@pytest.mark.parametrize("text", ["connect Claude", "sign in to Claude Code", "reconnect claude", "Log in to Claude again",
+                                  "please sign in to Claude."])
+def test_the_command(text):
+    assert H.parse_command(text) == "claude" == H.parse_command(H.words("claude"))
+
+
+@pytest.mark.parametrize("text", ["ask Claude to sign in", "connect Claude and Codex", "why is Claude signed out?"])
+def test_other_words_are_not_the_command(text):
+    assert H.parse_command(text) == ""
+
+
+def test_the_card_says_what_happens_and_names_the_step_at_the_computer(place):
+    """Whose page it is, where the code goes, and the way for a person who
+    signs in by another method."""
+    (place.homes[A] / ".claude" / "login.json").unlink()
+    plan = H.plan("claude")
+    said = " ".join(plan["lines"])
+    assert plan["title"] == "Sign in to Claude Code" and plan["accounts"] == [A]
+    assert "Anthropic's own page" in said and "does not keep it" in said and "paste the code" in said
+    assert "another way" in said and sentinel.LOGIN_FIX in said
+    assert "pproved by" not in said and "official" not in said.lower()
+
+
+def test_one_card_repairs_what_is_signed_out(place):
+    def out(*accounts):
+        for a in (A, O):
+            f = place.homes[a] / ".claude" / "login.json"
+            f.unlink() if a in accounts and f.exists() else a in accounts or f.write_text(json.dumps(OLD))
+        return H.plan("claude")
+    assert out(A)["accounts"] == [A]
+    assert out(O)["accounts"] == [O] and "sorts your mail" in out(O)["lines"][0]
+    both = out(A, O)
+    assert both["accounts"] == [A, O] and both["lines"][0].startswith("Two sign-ins are needed")
+    none = out()
+    assert none["accounts"] == [A] and "stays as it is until" in none["lines"][0]
+
+
+def test_the_owners_claude_is_left_alone_while_no_task_uses_it(place, monkeypatch):
+    monkeypatch.setattr(C, "owner_used", lambda: False)
+    (place.homes[O] / ".claude" / "login.json").unlink()
+    assert H.plan("claude")["accounts"] == [A]
+
+
+def test_the_owners_copy_must_be_one_that_no_other_account_can_change(place, monkeypatch):
+    """The assistant's own copy signs in for the assistant alone."""
+    monkeypatch.setattr(H, "trusted_program", lambda key: "")
+    (place.homes[O] / ".claude" / "login.json").unlink()
+    plan = H.plan("claude")
+    assert plan["status"] == "error" and "`claude auth login`" in plan["text"]
+    with pytest.raises(H.Refused):
+        _run((O,))
+    assert place.notes() == []
+
+
+@pytest.mark.parametrize("where,step", [("darwin", "bash scripts/install/ea-bot-token.sh"),
+                                        ("nothing", sentinel.LOGIN_FIX)])
+def test_a_mac_or_a_missing_program_has_a_clear_step_at_the_computer(place, monkeypatch, where, step):
+    if where == "darwin":
+        monkeypatch.setattr(sys, "platform", "darwin")
+    else:
+        monkeypatch.setattr(C, "program", lambda account: "")
+    plan = H.plan("claude")
+    assert plan["status"] == "error" and step in plan["text"] and "ask them" in plan["text"]
+
+
+def test_in_a_container_the_card_is_the_same_and_the_step_is_the_containers(place, monkeypatch):
+    monkeypatch.setattr(update_status, "in_container", lambda: True)
+    plan = H.plan("claude")
+    assert plan["status"] == "ok" and "docker compose run --rm agent claude auth login" in " ".join(plan["lines"])
+
+
+# ── the sign-in, start to end ────────────────────────────────────────
+
+def test_claude_code_runs_its_own_sign_in_as_the_account_that_needs_it(place):
+    out, lines = _run()
+    assert (lines[0]["status"], lines[0]["link"], lines[0]["n"], lines[0]["of"]) == ("ask", fake.LINK, 1, 1)
+    assert 14 * 60 < lines[0]["until"] - time.time() <= 15 * 60
+    [ran] = place.notes()
+    assert ran["args"] == ["auth", "login"] and ran["home"] == str(place.homes[A])
+    assert ran["env"]["BROWSER"] == "/usr/bin/true"             # the person's own device opens the page
+    assert out["status"] == "ok" and "Claude is signed in" in out["text"] and "different" not in out["text"]
+    assert place.login(A)["n"] == 2 and place.login(O) == OLD
+    assert H.signed_in_at(None, "claude", A) and H.signed_in_at(None, "claude", O) is None
+
+
+def test_two_accounts_sign_in_one_after_the_other_and_no_login_is_copied(place):
+    out, lines = _run((A, O), codes=(fake.CODE, fake.CODE))
+    assert [(x["n"], x["of"]) for x in lines if x["status"] == "ask"] == [(1, 2), (2, 2)]
+    assert out["status"] == "ok" and [r["home"] for r in place.notes()] == [str(place.homes[A]), str(place.homes[O])]
+    assert (place.login(A)["n"], place.login(O)["n"]) == (2, 3)
+    out, _ = _run((A, O), codes=(fake.CODE, None))
+    assert out["status"] == "ended" and out["saved"] == 1 and "first of the two" in out["text"]
+
+
+def test_another_account_than_before_is_said_without_its_name(place):
+    place.how(email="sam@example.test")
+    out, _ = _run()
+    assert out["status"] == "ok" and "different Anthropic account" in out["text"] and "sam" not in out["text"]
+
+
+def test_half_a_code_is_asked_for_again(place):
+    out, lines = _run(codes=("made-up-half", fake.CODE))
+    asks = [x for x in lines if x["status"] == "ask"]
+    assert [x["again"] for x in asks] == [False, True] and out["status"] == "ok" and len(place.notes()) == 1
+
+
+@pytest.mark.parametrize("link", ["https://claude.ai.example.test/oauth/authorize?x=1", "http://claude.ai/oauth/authorize?x=1",
+                                  "https://claude.ai/oauth/authorize?x=1\"onclick", "https://claude.ai/login?x=1",
+                                  "https://claude.ai@example.test/oauth/authorize?x=1"])
+def test_only_a_link_to_anthropics_sign_in_page_is_shown(place, monkeypatch, link):
+    monkeypatch.setattr(H, "CODE_WAIT_S", 1)
+    place.how(link=link)
+    out, lines = _run()
+    assert lines == [] and out["why"] == "silent" and "example.test" not in json.dumps(out)
+    assert _gone(place.notes()[0]["pid"])
+
+
+def test_each_form_of_the_link_is_read_whole():
+    for link in (fake.LINK, "https://claude.com/cai/oauth/authorize?code=true&client_id=a-b&scope=x%3Ay+z"):
+        assert H.read_link(f"visit: {link}\n") == link and H.read_link(f"visit: {link}") == ""
+
+
+# ── who and what may start one, and give the code ────────────────────
+
+def test_without_the_taps_token_no_program_starts(place):
+    nonce, token = _card()
+    _other, other_token = _card()
+    for request in ({}, {"nonce": nonce}, {"nonce": nonce, "token": other_token}):
+        with pytest.raises(H.Refused):
+            H.run(request, 0, None)
+    out, _ = _run(request={"token": token, "nonce": nonce})
+    assert out["status"] == "ok"
+    with pytest.raises(H.Refused):
+        H.run({"token": token, "nonce": nonce}, 0, None)
+    assert len(place.notes()) == 1
+
+
+def _spawn(place, monkeypatch):
+    """The bot's child as it runs, on the scratch install of `place`."""
+    start = ("import os, sys; sys.path.insert(0, %r); import hosted_signin as H, claude_login as C, codex_harness, "
+             "owner_trust, update_status, graph_actions as ga; from pathlib import Path; "
+             "bot, priv = %r, Path(os.environ['EA_PRIVATE_DIR']); sys.platform = 'linux'; "
+             "owner_trust.is_owner_process = lambda: True; codex_harness.BOT_HOME = Path(bot); "
+             "codex_harness._bot_env = lambda e=None: ['env', '-i', 'HOME=' + bot, 'PATH=/usr/bin:/bin']; "
+             "ga.PENDING_CONFIRMS_FILE = priv / 'pending-confirmations.json'; "
+             "ga.PENDING_CONFIRMS_LOCK = priv / 'pending-confirmations.lock'; "
+             "raise SystemExit(H.main(['run']))") % (str(REPO / "preprocessor"), str(place.homes[A]))
+    return lambda: subprocess.Popen([sys.executable, "-c", start], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True)
+
+
+def _bot(place, monkeypatch, on_ask):
+    """The bot's side of a tapped card: (the sign-in's end, the Live)."""
+    live = H.Live(_spawn(place, monkeypatch))
+    nonce, token = _card()
+    assert live.take("claude", nonce, "C1", "m1")
+    return live.run(token, lambda line: on_ask(live, nonce, line)), live
+
+
+def test_the_page_takes_the_code_once_from_the_card_that_asked(place, monkeypatch):
+    """Also after the app was loaded again: the answer to GET is all it needs."""
+    tried = []
+
+    def on_ask(live, nonce, line):
+        page = H.LiveSettings(live)
+        s = page.get()["signin"]
+        assert s["paste"] and s["link"] == fake.LINK and s["company"] == "Anthropic" and s["again"] is False
+        assert page.get()["signin"] == s                                    # a second look, as after a reload
+        good = {"channel": "C1", "id": "m1", "ask": s["ask"]}
+        for wrong in ({**good, "id": "m2"}, {**good, "channel": "C2"}, {**good, "ask": "x"}, {**good, "ask": ""}, {}):
+            with pytest.raises(ValueError) as e:
+                page.save({**wrong, "code": fake.CODE})
+            tried.append(str(e.value))
+        for bad in ("", "  ", "two words", "x" * 2000, "line\nbreak", None, 7, "coöde"):
+            with pytest.raises(ValueError) as e:
+                page.save({**good, "code": bad})
+            tried.append(str(e.value))
+        body = {**good, "code": f" {fake.CODE}\n"}
+        after = page.save(body)
+        assert "code" not in body and after["signin"]["ask"] == "" and fake.CODE not in json.dumps(after)
+        with pytest.raises(ValueError):
+            page.save({**good, "code": fake.CODE})
+    out, live = _bot(place, monkeypatch, on_ask)
+    assert out["status"] == "ok" and place.login(A)["n"] == 2 and H.LiveSettings(live).get() == {"signin": None}
+    assert not any(fake.CODE in x for x in tried)
+    with pytest.raises(ValueError):
+        H.LiveSettings(live).save({"channel": "C1", "id": "m1", "ask": "x", "code": fake.CODE})
+
+
+def test_no_page_starts_a_sign_in(place):
+    with pytest.raises(ValueError):
+        H.LiveSettings(H.Live()).save({"start": True})
+    with pytest.raises(ValueError):
+        H.SignInSettings().save({"start": True})
+    assert place.notes() == []
+
+
+# ── the code is kept nowhere ─────────────────────────────────────────
+
+# With ids of their own: pytest puts a test's name in its environment.
+@pytest.mark.parametrize("code", [fake.CODE, "made-up-wrong-8K2#made-up-state-9Z"], ids=["taken", "refused"])
+def test_the_code_is_in_no_file_log_command_line_variable_or_answer(place, monkeypatch, capfd, caplog, code):
+    """Searched for in every file the sign-in could write, in the command
+    line and the environment of each process while it runs, in what is
+    printed and logged, and in every answer."""
+    seen, stop = [], threading.Event()
+    parts = [code.encode(), *(p.encode() for p in code.split("#"))]
+    found = []
+
+    def look():
+        me = os.getpid()
+        while not stop.is_set():
+            for p in Path("/proc").iterdir():
+                if p.name.isdigit() and int(p.name) != me:
+                    for what in ("cmdline", "environ"):
+                        try:
+                            raw = (p / what).read_bytes()
+                        except OSError:
+                            continue
+                        found.extend(what for x in parts if x in raw)
+    watcher = threading.Thread(target=look)
+    watcher.start()
+
+    def on_ask(live, nonce, line):
+        page = H.LiveSettings(live)
+        seen.append(line)
+        seen.append(page.save({"channel": "C1", "id": "m1", "ask": page.get()["signin"]["ask"], "code": code}))
+        seen.append({k: v for k, v in live._now.items()})
+    try:
+        out, live = _bot(place, monkeypatch, on_ask)
+    finally:
+        stop.set()
+        watcher.join()
+    assert out["status"] == ("ok" if code == fake.CODE else "ended")
+    if code != fake.CODE:
+        assert out["why"] == "turned down" and "did not take that code" in out["text"]
+        assert place.login(A) == OLD
+    pages = json.dumps([seen, out, H.LiveSettings(live).get(), H.SignInSettings().get(), H.plan("claude")], default=str)
+    said = capfd.readouterr()
+    for part in parts:
+        for where in (place.everything(), pages, caplog.text, said.out, said.err):
+            assert part.decode() not in where
+    assert found == []
+
+
+def test_the_audit_log_has_the_steps_and_no_address_or_link(place):
+    _run()
+    log = next(place.private.rglob(H.AUDIT_LOG)).read_text()
+    assert '"signed in"' in log and '"provider": "claude"' in log
+    for part in ("example.test", "claude.ai", "made-up"):
+        assert part not in log
+
+
+def test_no_code_opens_the_file_that_a_login_is_in():
+    """Claude Code alone reads and writes it. A check that the file is there
+    does not open it."""
+    named = re.compile(r"\.credentials\.json|CREDENTIALS_FILE")
+    opens = re.compile(r"open\(|read_text|read_bytes|\bcat\b|\bcp\b|copy|\bjq\b|json\.load|\bmv\b")
+    bad = []
+    for d in ("preprocessor", "botcore", "scripts", "deploy", "skills"):
+        for p in (REPO / d).rglob("*"):
+            if p.suffix in (".py", ".sh", ".js") and p.is_file() and "node_modules" not in p.parts:
+                for n, ln in enumerate(p.read_text(errors="replace").splitlines(), 1):
+                    if named.search(ln.split("#")[0]) and opens.search(ln):
+                        bad.append(f"{p.relative_to(REPO)}:{n}")
+    assert bad == []
+    for f in ("claude_login.py", "hosted_signin.py", "sentinel.py", "claude_usage.py"):
+        assert not named.search((REPO / "preprocessor" / f).read_text()), f
+    assert "setup-token" not in (REPO / "preprocessor" / "claude_login.py").read_text()
+
+
+# ── an attempt that ends early ───────────────────────────────────────
+
+@pytest.mark.parametrize("codes,how,why", [
+    ((None,), {}, "cancelled"), (("made-up-wrong#code",), {}, "turned down"),
+    ((), {"fail": "connect: network error for pat@example.test"}, "unreached"), ((), {"fail": "made-up trouble"}, "failed")])
+def test_it_leaves_the_login_the_settings_and_the_token_as_they_were(place, codes, how, why):
+    place.keep_token()
+    place.how(child=True, ignore_term=True, **how)
+    before = {p: p.read_bytes() for p in (place.homes[A] / ".claude").iterdir()}
+    out, _ = _run(codes=codes)
+    assert out["status"] == "ended" and out["why"] == why and "example.test" not in json.dumps(out)
+    assert {p: p.read_bytes() for p in (place.homes[A] / ".claude").iterdir()} == before
+    assert _gone(place.notes()[0]["pid"]) and _gone(int((place.folder / "child").read_text()))
+    assert H.signed_in_at(None, "claude", A) is None
+
+
+def test_the_clock_ends_it(place, monkeypatch):
+    monkeypatch.setattr(H, "CODE_TTL_S", 0.5)
+    out, lines = _run(codes=())
+    assert len(lines) == 1 and out["why"] == "expired" and "time for this sign-in is up" in out["text"]
+    assert _gone(place.notes()[0]["pid"])
+
+
+def test_a_program_that_hangs_on_the_code_is_ended(place, monkeypatch):
+    monkeypatch.setattr(H, "CODE_WAIT_S", 1.5)
+    place.how(hang=True)
+    out, _ = _run()
+    assert out["status"] == "ended" and out["why"] == "unreached" and _gone(place.notes()[0]["pid"])
+
+
+def test_the_runner_ends_the_program_by_itself_when_its_time_is_up(place):
+    """Also where nothing else is left to end it."""
+    cmd, env = C.runner(A, C.program(A), 1)
+    r, w = os.pipe()
+    try:
+        assert subprocess.run(cmd, stdin=r, stdout=subprocess.DEVNULL, env=env, timeout=30).returncode == 124
+    finally:
+        os.close(r)
+        os.close(w)
+    assert _gone(place.notes()[0]["pid"])
+
+
+def test_cancel_ends_the_bots_sign_in(place, monkeypatch):
+    place.how(child=True)
+
+    def on_ask(live, nonce, line):
+        ask = live.shown()["ask"]
+        assert live.cancel(nonce) and live.shown() == {}
+        with pytest.raises(ValueError):
+            live.give("C1", "m1", ask, fake.CODE)
+    out, live = _bot(place, monkeypatch, on_ask)
+    assert out["why"] == "cancelled" and live.running() is None and place.login(A) == OLD
+    assert _gone(place.notes()[0]["pid"]) and _gone(int((place.folder / "child").read_text()))
+
+
+@pytest.mark.parametrize("how", ["stopped", "killed"])
+def test_a_bot_that_goes_away_leaves_no_program_behind(place, monkeypatch, how):
+    place.how(child=True, ignore_term=True)
+    nonce, token = _card()
+    proc = _spawn(place, monkeypatch)()
+    proc.stdin.write(json.dumps({"token": token, "nonce": nonce}) + "\n")
+    proc.stdin.flush()
+    assert json.loads(proc.stdout.readline())["status"] == "ask"
+    proc.stdin.close() if how == "stopped" else proc.kill()
+    assert _gone(place.notes()[0]["pid"]) and _gone(int((place.folder / "child").read_text()))
+    proc.wait(20)
+    proc.stdout.close()
+    if how == "killed":
+        proc.stdin.close()
+    assert place.login(A) == OLD
+
+
+# ── a token that is kept in the settings ─────────────────────────────
+
+def test_a_kept_token_that_is_refused_goes_once_the_new_login_answered(place):
+    """It would stand in front of the new login on every run. The account's
+    connectors stay out of its runs, as they were with the token."""
+    place.keep_token()
+    out, _ = _run()
+    assert out["status"] == "ok" and "removed an old sign-in token" in out["text"] and TOKEN not in json.dumps(out)
+    assert place.settings() == {"model": "made-up", "env": {"OTHER": "1", C.CONNECTORS_VAR: "false"}}
+    f = place.homes[A] / ".claude" / "settings.json"
+    assert f.stat().st_mode & 0o777 == 0o600 and [p.name for p in f.parent.iterdir() if "tmp" in p.name] == []
+    turns = place.notes("turn")
+    assert ["--settings" in t["args"] for t in turns] == [True, False]      # the proof first, without the token
+    assert all(t["args"][t["args"].index("--tools") + 1] == "" and "--strict-mcp-config" in t["args"] for t in turns)
+
+
+@pytest.mark.parametrize("how,said", [({"good_token": TOKEN}, "older token on the computer still works"),
+                                      ({"limit": True}, "could not try it yet")])
+def test_a_kept_token_that_works_or_that_nothing_proved_useless_stays(place, how, said):
+    place.keep_token()
+    place.how(**how)
+    out, _ = _run()
+    assert out["status"] == "ok" and said in out["text"] and place.settings()["env"][C.TOKEN_VAR] == TOKEN
+
+
+def test_a_new_login_that_is_refused_takes_no_token_and_says_so(place):
+    place.keep_token()
+    place.how(login_refused=True)
+    out, _ = _run()
+    assert out["status"] == "ended" and out["why"] == "not taken" and "at the computer" in out["text"]
+    assert place.settings()["env"][C.TOKEN_VAR] == TOKEN and H.signed_in_at(None, "claude", A) is None
+
+
+def test_the_owners_settings_get_no_setting_that_was_not_there(place):
+    place.keep_token(O)
+    out, _ = _run((O,))
+    assert out["status"] == "ok" and place.settings(O)["env"] == {"OTHER": "1"}
+
+
+@pytest.mark.parametrize("text", ["not json", "[]", '{"env": 7}'])
+def test_settings_that_cannot_be_read_are_left_as_they_are(place, text):
+    f = place.homes[A] / ".claude" / "settings.json"
+    f.write_text(text)
+    assert C._settings(A, "drop") == "unread" and f.read_text() == text
+
+
+def test_a_link_in_place_of_the_settings_is_not_followed(place, tmp_path):
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"env": {C.TOKEN_VAR: TOKEN}}))
+    f = place.homes[A] / ".claude" / "settings.json"
+    f.symlink_to(other)
+    assert C._settings(A, "drop") == "unread" and f.is_symlink() and TOKEN in other.read_text()
+
+
+# ── what Settings says ───────────────────────────────────────────────
+
+@pytest.fixture
+def row(place, monkeypatch):
+    import model_routing as mr
+    here = ["claude"]
+    monkeypatch.setattr(mr, "set_up", lambda *a, **k: list(here))
+    monkeypatch.setattr(mr, "watched", lambda *a, **k: list(here))
+    monkeypatch.setattr(mr, "hosted_default", lambda *a: "")
+
+    def look(*up, ends=None, out=()):
+        here[:] = up or ["claude"]
+        for a in (A, O):
+            f = place.homes[a] / ".claude" / "login.json"
+            f.unlink(missing_ok=True)
+            if a not in out:
+                f.write_text(json.dumps({**OLD, "ends": ends}))
+        return H.SignInSettings().get()["models"][0]
+    return look
+
+
+def test_the_row_offers_the_button_when_claude_is_signed_out(row, place):
+    assert row() == {"model": "claude", "name": "Claude", "works": False, "ok": True, "words": "Signed in."}
+    got = row(out=(A,))
+    assert got["words"] == "Signed out." and got["action"] == {"label": "Sign in again", "say": "connect Claude"}
+    assert row(out=(O,))["words"] == "Signed out for sorting your mail."
+    assert "example.test" not in json.dumps(got) and place.notes("turn") == []       # no model runs for it
+
+
+def test_the_row_warns_some_days_before_the_login_ends(row, place, monkeypatch):
+    soon = datetime.now(timezone.utc) + timedelta(days=5)
+    got = row(ends=soon.isoformat().replace("+00:00", "Z"))
+    day = soon.astimezone()
+    assert got["ok"] is False and got["words"] == f"Signed in, but this ends about {day.day} {day:%B}."
+    assert got["action"]["say"] == "connect Claude" and place.notes("turn") == []
+    assert row(ends=(soon + timedelta(days=30)).isoformat())["words"] == "Signed in."
+    monkeypatch.setattr(sys, "platform", "darwin")
+    got = row(ends=soon.isoformat())
+    assert "action" not in got and got["step"] == "bash scripts/install/ea-bot-token.sh"
+
+
+def test_the_switch_to_codex_is_named_only_where_codex_is_set_up(row):
+    assert "Codex" not in row(out=(A,))["words"]
+    assert "Codex is set up here too" in row("claude", "codex", out=(A,))["words"]
+    assert "Codex" not in row("claude", "codex")["words"]
+
+
+def test_a_refused_token_reads_as_signed_out_until_a_sign_in_from_the_chat(row, place):
+    """`auth status` counts a refused token as a login; the bot's log does not."""
+    assert row()["ok"] is True
+    _lost(place)
+    assert row()["words"] == "Signed out." and sentinel._login_lost_in_bot_log()
+    H._record("claude", A)
+    at = time.time() + 2
+    H._owner_trust.update_owner_file(H._dir() / H.SIGNED_IN_FILE, lambda old: json.dumps({"claude:assistant": at}))
+    assert row()["ok"] is True and not sentinel._login_lost_in_bot_log()
+
+
+def test_the_words_are_plain(place):
+    from plain_words import JARGON
+    p = H.PROVIDERS["claude"]
+    texts = [H.done_text(p, ["changed"]), H.done_text(p, ["same"]), H.cut_off_text("claude")]
+    texts += [H._ended_text(p, w) for w in ("cancelled", "expired", "silent", "turned down", "failed", "unreached")]
+    texts += [line for line in H.plan("claude")["lines"] if "at the computer" not in line]
+    for text in texts:
+        assert not JARGON.search(text) and "—" not in text, text
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))

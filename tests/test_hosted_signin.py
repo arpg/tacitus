@@ -150,7 +150,7 @@ def test_the_command(text):
     assert H.parse_command(H.words("codex")) == "codex"
 
 
-@pytest.mark.parametrize("text", ["", "connect Outlook", "connect Claude", "why is Codex signed out?",
+@pytest.mark.parametrize("text", ["", "connect Outlook", "why is Codex signed out?",
                                   "connect Codex and then send the mail", "sign in to Codex and Claude",
                                   "reconnect me with Codex tomorrow", "log out of Codex", "please"])
 def test_other_words_are_not_the_command(text):
@@ -786,8 +786,9 @@ def _models(monkeypatch, here, works="codex"):
     monkeypatch.setattr(mr, "set_up", lambda *a, **k: list(here))
     monkeypatch.setattr(mr, "watched", lambda *a, **k: list(here))
     monkeypatch.setattr(mr, "hosted_default", lambda *a: works)
-    import sentinel
-    monkeypatch.setattr(sentinel, "_claude_login", lambda: (True, "made-up"))
+    import claude_login
+    monkeypatch.setattr(claude_login, "state", lambda account: (True, None))
+    monkeypatch.setattr(claude_login, "owner_used", lambda: False)
     return H.SignInSettings()
 
 
@@ -800,23 +801,47 @@ def test_settings_shows_each_ai_set_up_who_works_and_the_button(place, monkeypat
     assert codex["ok"] and "action" not in codex
 
 
+def _agy(monkeypatch, *replies):
+    """The Antigravity row after runs that end with `replies`: a reply, an
+    error, or None for a run that ended with nothing."""
+    from types import SimpleNamespace
+
+    from preprocessor import antigravity_turn as agy
+    for said in replies:
+        answer = {"status": "SUCCESS", "response": said} if said == "made-up reply" else {"status": "ERROR", "error": said}
+        out = SimpleNamespace(stdout=json.dumps({"event": "result", "result": answer}), stderr="", returncode=0)
+        agy.run_turn("made-up", run_id="r", probe=True, runner=lambda *a, **k: out, prepare=lambda *a: True,
+                     cleanup=lambda *a: None)
+    return _models(monkeypatch, ["claude", "codex", "antigravity"]).get()["models"][2]
+
+
+def test_antigravity_says_that_nothing_is_known_before_its_first_run(place, monkeypatch):
+    row = _agy(monkeypatch)
+    assert row["name"] == "Antigravity" and row["ok"] is None and row["words"].startswith("Not known yet")
+    assert "action" not in row and "step" not in row
+
+
+def test_antigravity_that_answered_is_signed_in(place, monkeypatch):
+    row = _agy(monkeypatch, "Authentication required", "made-up reply")
+    assert (row["ok"], row["words"]) == (True, "Signed in.")
+    assert _agy(monkeypatch, "resource_exhausted: quota")["ok"] is True      # a limit says nothing of the sign-in
+
+
+def test_antigravity_turned_away_names_the_step(place, monkeypatch):
+    row = _agy(monkeypatch, "made-up reply", "Authentication required for pat@example.test")
+    assert row["ok"] is False and row["words"].startswith("Signed out.") and row["step"].endswith(" agy")
+    assert "example.test" not in place.kept() + json.dumps(row)
+
+
 def test_an_ai_with_no_sign_in_check_never_shows_anothers_state(place, monkeypatch):
-    rows = _models(monkeypatch, ["claude", "codex", "antigravity"]).get()["models"]
-    assert rows[0]["ok"] is True and rows[2]["name"] == "Antigravity"
-    assert rows[2]["ok"] is None and "action" not in rows[2] and "step" not in rows[2]
+    monkeypatch.delitem(H._ROWS, "antigravity")
+    row = _models(monkeypatch, ["claude", "codex", "antigravity"]).get()["models"][2]
+    assert row["ok"] is None and "action" not in row and "step" not in row
 
 
 def test_with_claude_alone_settings_says_nothing_about_codex(place, monkeypatch):
     out = _models(monkeypatch, ["claude"], "claude").get()
     assert [r["model"] for r in out["models"]] == ["claude"] and "odex" not in json.dumps(out)
-
-
-def test_claude_signed_out_names_the_computers_step(place, monkeypatch):
-    import sentinel
-    page = _models(monkeypatch, ["claude"], "claude")
-    monkeypatch.setattr(sentinel, "_claude_login", lambda: (False, "made-up"))
-    [row] = page.get()["models"]
-    assert row["ok"] is False and row["step"] == sentinel.LOGIN_FIX and "action" not in row
 
 
 def test_where_the_chat_has_no_sign_in_settings_names_the_step(place, monkeypatch):

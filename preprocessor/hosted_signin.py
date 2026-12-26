@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sign in to a hosted model again from the chat (docs/security-model.md,
-"AI sign-in from the chat"). Codex is the one provider with a sign-in here;
-PROVIDERS holds what differs between two.
+"AI sign-in from the chat"). PROVIDERS holds what differs between Codex and
+Claude; the card, its one tap and the run around a sign-in are the same.
 
 A Codex sign-in is a device code: the owner's Codex asks OpenAI for a link
 and a code, the owner opens the link on any device, signs in and types the
@@ -29,6 +29,19 @@ it: the assistant's as the assistant's account, the owner's as the owner.
 It is written to a new file beside the old one and renamed onto it, with no
 link followed, so the old login stands until the new one is whole and the
 program that made it has said that it is signed in.
+
+A Claude sign-in goes the other way round, and Claude Code does all of it,
+as in a terminal (claude_login.py). `claude auth login` runs as the account
+that needs the login, with that account's own home, and prints a link to
+Anthropic's page. The owner signs in there and gets a code, and the card
+takes it. The code goes from the owner's request to that program's stdin
+(LiveSettings, Live.give, _paste_sign_in) and to no command line, variable,
+file, log, message or error text. Claude Code exchanges it and keeps its own
+login; no file of a login is read, copied or moved here. An attempt that is
+given up or turned down leaves the login before it as it was. The assistant's
+account can change its own copy of Claude Code, and it can use its own login
+anyway, so its copy signs in for that account alone, and only a link to
+Anthropic's sign-in page goes on the card.
 
 What starts one: the owner's own tap on the card's button, with a one-time
 token bound to that card (graph_actions.py request-confirm), like the
@@ -77,6 +90,12 @@ CODE_TTL_S = 15 * 60
 # code's time is up.
 CODE_WAIT_S = 60
 GRACE_S = 20
+# How long the checks of a new Claude login may take, each a short run.
+PROVE_S = 300
+# From how long before its end a login is worth a new one.
+SOON_S = 7 * 24 * 3600
+# The longest code that a person may paste.
+PASTE_MAX = 1000
 # How long the bot waits for its child besides: for the checks and the save
 # around a login, and after Cancel.
 AROUND_S = 180
@@ -107,6 +126,7 @@ class Provider:
     settings: str       # the settings file of the new folder
     login_file: str     # where the program leaves the login
     help: str           # what to do when the page turns the code down
+    paste: bool = False     # the page gives the code, and the program takes it
 
 
 PROVIDERS = {
@@ -122,10 +142,17 @@ PROVIDERS = {
         login_file="auth.json",
         help="If the page does not take codes, turn on device code sign-in in ChatGPT, under "
              "Settings, Security, and start again."),
+    "claude": Provider(
+        key="claude", name="Claude", company="Anthropic", link="", code=re.compile(r"[!-~]{1,%d}" % PASTE_MAX),
+        args=("auth", "login"), home_var="", settings="", login_file="", help="", paste=True),
 }
 
+# The sign-in page that Claude Code links to, in the forms its releases print.
+CLAUDE_LINK_RE = re.compile(
+    r"https://(?:claude\.ai/oauth|claude\.com/cai/oauth)/authorize\?[A-Za-z0-9._~%+=&:/-]{1,2000}")
+
 # What a person calls each provider's sign-in.
-NAMES = {"codex": "codex", "chatgpt": "codex"}
+NAMES = {"codex": "codex", "chatgpt": "codex", "claude code": "claude", "claude": "claude"}
 # "connect Codex", "please reconnect Codex", "sign in to Codex again", "log
 # in to ChatGPT".
 COMMAND_RE = re.compile(
@@ -359,8 +386,9 @@ def _is_script(path: str) -> bool:
 def trusted_program(key: str) -> str:
     """The program whose link and code the owner can trust, or '' when this
     computer has none that the assistant's account cannot change."""
+    import claude_login
     import hosted_text
-    exe = {"codex": hosted_text.owner_binary}[key]()
+    exe = {"codex": hosted_text.owner_binary, "claude": claude_login.owner_binary}[key]()
     if not exe or _owner_trust.inside_roots(exe, _owner_trust.resident_roots()):
         return ""
     if sys.platform == "darwin":
@@ -371,6 +399,8 @@ def trusted_program(key: str) -> str:
         return ""
     try:
         if _is_script(exe):
+            if key != "codex":
+                return ""
             # The launcher starts another file, and that one makes the code:
             # it is checked as well, and run in the launcher's place.
             exe = _behind_launcher(exe)
@@ -382,6 +412,10 @@ def trusted_program(key: str) -> str:
 def at_the_computer(key: str, account: str = "") -> str:
     """The step on the computer, where the chat has no sign-in to offer."""
     import codex_login as cl
+    if PROVIDERS[key].paste:
+        import claude_login
+        return (f"This sign-in is done at the computer: `{claude_login.sign_in_command(account or cl.ASSISTANT)}`. "
+                f"If someone set {_brand.product()} up for you, ask them.")
     return (f"On this computer, the {PROVIDERS[key].name} sign-in is done at the computer: "
             f"`{cl.sign_in_command(account or cl.ASSISTANT)}`. It shows a link and a code. If someone "
             f"set {_brand.product()} up for you, ask them.")
@@ -393,11 +427,24 @@ def available(key: str, account: str = "") -> tuple[bool, str]:
     if key not in PROVIDERS:
         return False, ":x: I have no sign-in for that."
     try:
-        if _owner_trust.is_owner_process() and trusted_program(key):
+        if _owner_trust.is_owner_process() and (
+                _claude_here(account) if PROVIDERS[key].paste else trusted_program(key)):
             return True, ""
     except Exception as e:  # noqa: BLE001 - what cannot be checked is not used
         print(f"hosted_signin: the program was not checked: {type(e).__name__}", file=sys.stderr)
     return False, ":information_source: " + at_the_computer(key, account)
+
+
+def _claude_here(account: str) -> bool:
+    """Claude Code can sign `account` in from the chat. On a Mac it keeps a
+    login in the keychain, which a program in the background may not open, so
+    there the step is at the computer. The owner's own copy is held to the
+    same checks as the owner's Codex."""
+    import claude_login
+    if sys.platform == "darwin":
+        return False
+    return bool(trusted_program("claude") if account == claude_login.OWNER
+                else claude_login.program(claude_login.ASSISTANT))
 
 
 # ── the login file of an account ─────────────────────────────────────
@@ -519,6 +566,8 @@ def plan(key: str) -> dict:
     account's program, so it takes a second or two."""
     import codex_login as cl
     p = PROVIDERS[key]
+    if p.paste:
+        return _paste_plan(p)
     states = {cl.ASSISTANT: cl.state(cl.ASSISTANT)}
     if cl.owner_used():
         states[cl.OWNER] = cl.state(cl.OWNER)
@@ -565,11 +614,42 @@ def _card_lines(p: Provider, accounts: list[str], broken: bool, with_key: bool =
     return lines
 
 
+def _paste_plan(p: Provider) -> dict:
+    """The plan of a Claude sign-in: the accounts that are signed out, or
+    whose login ends soon; with none, the assistant's own. An account that
+    cannot sign in from here gets its step."""
+    import claude_login as cl
+    states = {a: cl.state(a) for a in (cl.ASSISTANT, *([cl.OWNER] if cl.owner_used() else []))}
+    broken = [a for a, (ok, _ends) in states.items() if ok is False]
+    accounts = broken or [a for a, (_ok, ends) in states.items() if ends_soon(ends)] or [cl.ASSISTANT]
+    here = [a for a in accounts if available(p.key, a)[0]]
+    if not here:
+        return {"status": "error", "text": available(p.key, accounts[0])[1]}
+    lines = []
+    if len(here) > 1:
+        lines.append("Two sign-ins are needed: for the Claude that answers you, and for the one that sorts your "
+                     "mail. You do them one after the other.")
+    elif here == [cl.OWNER]:
+        lines.append("This is the Claude sign-in that sorts your mail.")
+    elif not broken:
+        lines.append("Claude is signed in now. It stays as it is until the new sign-in is complete.")
+    lines += [f"Tap Sign in to get a link from Claude Code. It opens {p.company}'s own page. Sign in there and copy "
+              "the code it gives you.",
+              "Then come back here and paste the code. It goes to Claude Code on "
+              f"{_brand.product()}'s computer, and {_brand.product()} does not keep it.",
+              f"To sign in another way, do it at the computer: `{cl.sign_in_command(here[0])}`"]
+    return {"status": "ok", "accounts": here, "title": "Sign in to Claude Code", "lines": lines}
+
+
+def ends_soon(ends: float | None) -> bool:
+    return ends is not None and ends - time.time() < SOON_S
+
+
 # ── one sign-in ──────────────────────────────────────────────────────
 
 class _Ended(Exception):
     """The sign-in ended without a login: `why` is cancelled, expired,
-    failed, off, busy, unreached, link, code or silent."""
+    failed, off, busy, unreached, link, code, silent or turned down."""
 
 
 def _program_env(p: Provider, exe: str, home: Path) -> dict[str, str]:
@@ -681,6 +761,103 @@ def _sign_in(p: Provider, exe: str, home: Path, on_code, control: int) -> bytes:
         proc.stdout.close()
 
 
+def read_link(said: str) -> str:
+    """The first whole word of the program's output that is a link to
+    Anthropic's sign-in page, '' while there is none. No other link in it is
+    shown to anyone."""
+    for word in re.findall(r"\S+(?=\s)", _ANSI_RE.sub("", said)):
+        if CLAUDE_LINK_RE.fullmatch(word):
+            return word
+    return ""
+
+
+def _paste_sign_in(account: str, on_ask, control: int) -> None:
+    """Run Claude Code's own sign-in as `account` until it says that it is
+    done. `on_ask(link, until, again)` gets the link once, and again when the
+    program wants the whole code. `control` is the descriptor whose lines are
+    the code, and whose end cancels: what comes in is written to the program
+    and to nothing else. Raises _Ended."""
+    import claude_login
+    exe = claude_login.program(account)
+    if not exe:
+        raise _Ended("failed")
+    cmd, env = claude_login.runner(account, exe, CODE_WAIT_S + CODE_TTL_S + GRACE_S)
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            cwd="/", start_new_session=True, env=env)
+    said, link, asked, last = "", "", False, time.time() + CODE_WAIT_S
+    try:
+        with selectors.DefaultSelector() as sel:
+            sel.register(proc.stdout, selectors.EVENT_READ, "out")
+            sel.register(control, selectors.EVENT_READ, "control")
+            over, until = False, last
+            while not over:
+                left = until - time.time()
+                if left <= 0:
+                    raise _Ended("silent" if not link else "expired" if asked else "unreached")
+                for got, _ in sel.select(min(left, 5)):
+                    if got.data == "control":
+                        if not (code := os.read(control, 4096)):
+                            raise _Ended("cancelled")
+                        if asked:
+                            said, asked, until = "", False, time.time() + CODE_WAIT_S
+                            try:
+                                proc.stdin.write(code)
+                                proc.stdin.flush()
+                            except OSError:
+                                pass        # it ended; its output says why
+                        del code
+                        continue
+                    chunk = os.read(proc.stdout.fileno(), 4096)
+                    over = not chunk
+                    said += chunk.decode("utf-8", "replace")
+                    if len(said) > OUTPUT_MAX:
+                        raise _Ended("failed")
+                if not link and (link := read_link(said)):
+                    said, asked, last = "", True, time.time() + CODE_TTL_S
+                    until = last
+                    on_ask(link, last, False)
+                elif link and not asked and not over and "the full code" in said:
+                    said, asked, until = "", True, last
+                    on_ask(link, last, True)
+        try:
+            rc = proc.wait(10)
+        except subprocess.TimeoutExpired:
+            raise _Ended("failed") from None
+        if rc != 0 or not link:
+            raise _Ended("turned down" if "code" in said and "accepted" in said else _why_failed(said, False))
+    finally:
+        # The end of its stdin ends the program and all it started, also
+        # where it runs as another account and takes no signal from here.
+        for pipe in (proc.stdin, proc.stdout):
+            try:
+                pipe.close()
+            except OSError:
+                pass
+        try:
+            proc.wait(12)
+        except subprocess.TimeoutExpired:
+            _kill(proc)
+
+
+def _settle(p: Provider, account: str, was: dict) -> tuple[str, str]:
+    """The new Claude login of `account`, tried once (claude_login.settle).
+    Returns _account_line's word for the account that is in place, and what
+    to say besides. `was`: what the program said of the login before."""
+    import claude_login
+    now = claude_login.status(account)
+    proof, token = claude_login.settle(account) if now.get("loggedIn") else ("refused", "")
+    if proof == "refused":
+        raise Refused(f":x: The new sign-in is in place, but {p.company} does not take it. "
+                      + at_the_computer(p.key, account), "not taken")
+    _record(p.key, account)
+    more = {"gone": f" I removed an old sign-in token that {p.company} refuses.",
+            "works": " An older token on the computer still works, and Claude Code uses it first."}.get(token, "")
+    if not proof:
+        more += f" I could not try it yet. If your next message gets no answer, say `{words(p.key)}` again."
+    changed = was.get("email") and now.get("email") and was["email"] != now["email"]
+    return "changed" if changed else "same", more
+
+
 def _new_login(p: Provider, exe: str, home: Path) -> bytes:
     """The finished login of the new folder, checked to be whole and to be
     one that the program itself takes."""
@@ -704,6 +881,11 @@ def cut_off_text(key: str) -> str:
 
 def _ended_text(p: Provider, why: str) -> str:
     again = f"Say `{words(p.key)}` for a new card."
+    if p.paste and why in ("expired", "silent", "turned down"):
+        return {"expired": f":hourglass: The time for this sign-in is up. {again}",
+                "silent": f":x: Claude Code gave no answer in time. {again}",
+                "turned down": f":x: {p.company} did not take that code. Each code works once, for a few minutes. "
+                               f"{again}"}[why]
     return {
         "cancelled": ":no_entry_sign: The sign-in was cancelled.",
         "expired": f":hourglass: The code's time is up. {again}",
@@ -805,14 +987,14 @@ def _account_line(p: Provider, before: list[str]) -> str:
     return ""
 
 
-def done_text(p: Provider, before: list[str]) -> str:
+def done_text(p: Provider, before: list[str], more: str = "") -> str:
     return (f":white_check_mark: {p.name} is signed in. If a message got no answer, tap Try again under it, or "
-            "send it once more." + _account_line(p, before))
+            "send it once more." + more + _account_line(p, before))
 
 
 def run(request: dict, control: int, emit) -> dict:
     """The tapped card's sign-in, start to end; the last line's fields.
-    `emit` gets the line of each code."""
+    `emit` gets the line of each code, or of each link that waits for one."""
     _require_owner()
     nonce = str(request.get("nonce") or "")
     _consume(str(request.get("token") or ""), nonce)
@@ -821,18 +1003,29 @@ def run(request: dict, control: int, emit) -> dict:
     accounts = [a for a in row.get("accounts") or [] if a in ("assistant", "owner")]
     if got != "ok" or p is None or not accounts:
         raise Refused(":x: I have no record of this card, so no sign-in started.", "no card")
-    exe = trusted_program(p.key)
-    if not exe:
+    exe = "" if p.paste else trusted_program(p.key)
+    if not (exe or p.paste and all(available(p.key, a)[0] for a in accounts)):
         raise Refused(":information_source: " + at_the_computer(p.key), "no trusted program")
     audit("started", provider=p.key, accounts=accounts)
     before: list[str] = []
+    more = ""
     for n, account in enumerate(accounts, 1):
-        home = _new_folder()
+        home = None if p.paste else _new_folder()
         try:
-            raw = _sign_in(p, exe, home, lambda code, until, n=n: emit(
-                {"status": "code", "n": n, "of": len(accounts), "link": p.link, "code": code, "until": until}),
-                control)
-            before.append(_put(p, account, raw))
+            if p.paste:
+                import claude_login
+                was = claude_login.status(account)
+                _paste_sign_in(account, lambda link, until, again, n=n: emit(
+                    {"status": "ask", "n": n, "of": len(accounts), "link": link, "until": until, "again": again}),
+                    control)
+                word, said = _settle(p, account, was)
+                before.append(word)
+                more = said or more
+            else:
+                raw = _sign_in(p, exe, home, lambda code, until, n=n: emit(
+                    {"status": "code", "n": n, "of": len(accounts), "link": p.link, "code": code, "until": until}),
+                    control)
+                before.append(_put(p, account, raw))
         except (_Ended, Refused) as e:
             why = e.why if isinstance(e, Refused) else str(e)
             audit("ended", provider=p.key, account=account, why=why)
@@ -842,12 +1035,13 @@ def run(request: dict, control: int, emit) -> dict:
                 text += _account_line(p, before)
             return {"status": "ended", "why": why, "text": text, "saved": n - 1}
         finally:
-            shutil.rmtree(home, ignore_errors=True)
+            if home:
+                shutil.rmtree(home, ignore_errors=True)
         audit("signed in", provider=p.key, account=account,
               account_changed={"saved": False, "same": False, "changed": True}.get(before[-1], before[-1]))
         emit({"status": "saved", "n": n, "of": len(accounts)})
     _unmark(p.key)
-    return {"status": "ok", "text": done_text(p, before), "saved": len(accounts)}
+    return {"status": "ok", "text": done_text(p, before, more), "saved": len(accounts)}
 
 
 def main(argv=None) -> int:
@@ -890,7 +1084,8 @@ def main(argv=None) -> int:
 
 class Live:
     """The one sign-in that runs, held in the bot's memory: the card it is
-    on, and the link and the code while they work. Nothing here is written
+    on, and the link and the code while they work. A code that the owner
+    pastes is passed on (`give`) and not held. Nothing here is written
     anywhere. A sign-in that hangs is ended, so its place comes free."""
     LOOK_S = 1      # how often the clock of the child is looked at
     STOP_S = 15     # what the child gets to clean up, before a kill
@@ -953,16 +1148,18 @@ class Live:
                     out = json.loads(line)
                 except ValueError:
                     continue
-                if out.get("status") == "code":
+                if out.get("status") in ("code", "ask"):
                     with self._lock:
                         if now.get("cancelled"):
                             continue
-                        now.update({k: out.get(k) for k in ("n", "of", "link", "code", "until")})
+                        now.update({k: out.get(k) for k in ("n", "of", "link", "until")}, code=out.get("code") or "",
+                                   again=bool(out.get("again")), sent=False,
+                                   ask=secrets.token_urlsafe(12) if out["status"] == "ask" else "")
                         self._end = float(out["until"]) + GRACE_S + AROUND_S
                     on_code(out)
                 elif out.get("status") == "saved":
                     with self._lock:
-                        now.update(code="", link="")
+                        now.update(code="", link="", ask="")
                         if not now.get("cancelled"):
                             self._end = time.time() + CODE_WAIT_S + AROUND_S
                     if on_saved is not None:
@@ -996,14 +1193,34 @@ class Live:
         with self._lock:
             if self._now is None or self._now["nonce"] != nonce:
                 return False
-            self._now.update(cancelled=True, code="", link="")
-            self._end = min(self._end, time.time() + CANCEL_S)
+            sent = self._now.get("sent")
+            self._now.update(cancelled=True, code="", link="", ask="")
+            if not sent:        # a login that is in place is still checked
+                self._end = min(self._end, time.time() + CANCEL_S)
             if self._proc is not None:
                 try:
                     self._proc.stdin.close()
                 except OSError:
                     pass
             return True
+
+    def give(self, channel: str, msg_id: str, ask: str, code: str) -> None:
+        """The code that the owner pasted, to the program that asked for it
+        and to nothing else. `ask` names the one question it answers, so a
+        code goes in once. ValueError when nothing here waits for it."""
+        with self._lock:
+            now = self._now
+            if now is None or self._proc is None or now.get("cancelled") or not now.get("ask") \
+                    or (now["channel"], now["id"]) != (channel, msg_id) \
+                    or not secrets.compare_digest(now["ask"].encode(), ask.encode("utf-8", "replace")):
+                raise ValueError("This card does not wait for a code now.")
+            now.update(ask="", again=False, sent=True)
+            self._end = time.time() + CODE_WAIT_S + PROVE_S
+            try:
+                self._proc.stdin.write(code + "\n")
+                self._proc.stdin.flush()
+            except (OSError, ValueError):
+                raise ValueError("The sign-in ended before the code arrived. Ask for a new card.") from None
 
     def give_up(self, nonce: str) -> None:
         """Leave the place `take` held, for a sign-in that never ran."""
@@ -1020,9 +1237,12 @@ class Live:
         """What the card shows now; {} with none."""
         with self._lock:
             now = dict(self._now or {})
-        if not now.get("code") or time.time() >= float(now.get("until") or 0):
+        if not now.get("link") or time.time() >= float(now.get("until") or 0):
             return {}
         p = PROVIDERS[now["provider"]]
+        if p.paste:
+            return {**{k: now[k] for k in ("channel", "id", "n", "of", "link", "until", "ask", "again")},
+                    "paste": True, "name": "Claude Code", "company": p.company}
         return {**{k: now[k] for k in ("channel", "id", "n", "of", "link", "code", "until")},
                 "name": p.name, "company": p.company, "help": p.help}
 
@@ -1034,8 +1254,9 @@ LIVE = Live()
 
 class LiveSettings:
     """`/api/settings/signin-live`: the link and the code of the sign-in
-    that runs, for the owner's own app to draw on its card. `acts`: the web
-    front end gives it only to a request that may press a card's buttons."""
+    that runs, for the owner's own app to draw on its card, and the way in
+    for a code that the owner pastes there. `acts`: the web front end takes
+    both only from a request that may press a card's buttons."""
     acts = True
 
     def __init__(self, live: Live | None = None):
@@ -1045,7 +1266,15 @@ class LiveSettings:
         return {"signin": self.live.shown() or None}
 
     def save(self, body: dict) -> dict:
-        raise ValueError("Tap Sign in on the card to start.")
+        """Pass the pasted code on. No error here holds any of it."""
+        code = body.pop("code", None)
+        if not isinstance(code, str) or not code.strip():
+            raise ValueError("Paste the code first.")
+        code = code.strip()
+        if not PROVIDERS["claude"].code.fullmatch(code):
+            raise ValueError("That is not a code from Anthropic's page. Copy the code there and paste it here.")
+        self.live.give(*(str(body.get(k) or "") for k in ("channel", "id", "ask")), code)
+        return self.get()
 
 
 class SignInSettings:
@@ -1104,11 +1333,50 @@ def _codex_row() -> dict:
 
 
 def _claude_row() -> dict:
-    import sentinel
-    ok, _detail = sentinel._claude_login()
-    if ok:
+    """Claude's row. The end of a sign-in comes from the program's own word
+    for it (`claude auth status`), and no model runs for it."""
+    import claude_login as cl
+    states = {a: cl.state(a) for a in (cl.ASSISTANT, *([cl.OWNER] if cl.owner_used() else []))}
+    bad = [a for a, (ok, _ends) in states.items() if ok is False]
+    soon = [a for a, (_ok, ends) in states.items() if ends_soon(ends)]
+    if not (bad or soon):
+        known = all(ok for ok, _ends in states.values())
+        return {"ok": True if known else None, "words": "Signed in." if known else "I could not check the sign-in."}
+    if bad:
+        said = "Signed out." if cl.ASSISTANT in bad else "Signed out for sorting your mail."
+    else:
+        said = f"Signed in, but this ends about {_day(min(states[a][1] for a in soon))}."
+    if _other_ready("codex", "claude"):
+        said += " Codex is set up here too: pick it below to use it now."
+    if any(available("claude", a)[0] for a in bad or soon):
+        return {"ok": False, "words": said, "action": {"label": "Sign in again", "say": words("claude")}}
+    return {"ok": False, "words": said + " Sign in again at the computer:",
+            "step": cl.sign_in_command((bad or soon)[0])}
+
+
+def _other_ready(other: str, works: str) -> bool:
+    """`other` is set up here while `works` does the work, so the owner can
+    change to it on the same page."""
+    try:
+        import model_routing as mr
+        return other in mr.set_up() and mr.default_model() == works
+    except Exception:  # noqa: BLE001 - what is not known is not offered
+        return False
+
+
+def _day(at: float) -> str:
+    d = datetime.fromtimestamp(at)
+    return f"{d.day} {d:%B}"
+
+
+def _antigravity_row() -> dict:
+    """Antigravity's row, from what its last run said; no run starts for it."""
+    import antigravity_login as al
+    if (found := al.state()) == al.SIGNED_OUT:
+        return {"ok": False, "words": "Signed out. Sign in again at the computer:", "step": al.sign_in_command()}
+    if found == al.SIGNED_IN:
         return {"ok": True, "words": "Signed in."}
-    return {"ok": False, "words": "Signed out. Sign in again at the computer:", "step": sentinel.LOGIN_FIX}
+    return {"ok": None, "words": "Not known yet. I can tell after its next answer."}
 
 
 def _unknown_row() -> dict:
@@ -1117,7 +1385,7 @@ def _unknown_row() -> dict:
 
 # Each program that runs a model has one sign-in, so its row is by the
 # program. One with no row here gets no other program's state.
-_ROWS = {"codex": _codex_row, "claude": _claude_row}
+_ROWS = {"codex": _codex_row, "claude": _claude_row, "antigravity": _antigravity_row}
 
 
 if __name__ == "__main__":
