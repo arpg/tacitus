@@ -346,6 +346,41 @@ def _outlook_from_chat() -> bool:
         return False
 
 
+# The Codex sign-ins, by the account of each check (codex_login.py): they
+# come back from the chat too, on a card whose one tap repairs every
+# account that is signed out (hosted_signin.py).
+CODEX_ACCOUNT = {"ea_bot_codex_login": "assistant", "owner_codex_login": "owner"}
+CODEX_CHAT_ACTION = {"label": "Sign in again", "say": "connect Codex"}
+CODEX_CHAT_TODO = (f"Tap Sign in again, and {_brand.product()} sends you a card to sign in to "
+                   "Codex again from your phone.")
+
+
+def _hosted_signin():
+    try:
+        import hosted_signin
+    except ModuleNotFoundError:
+        from preprocessor import hosted_signin
+    return hosted_signin
+
+
+def _codex_from_chat() -> bool:
+    """Whether Codex signs in again from the chat on this install."""
+    try:
+        return _hosted_signin().available("codex")[0]
+    except Exception:
+        return False
+
+
+def _codex_back(ctx: Ctx, account: str, checked: float | None) -> bool:
+    """A chat sign-in put this account's login in place after the
+    sentinel's last run, which found it gone (hosted_signin.signed_in_at)."""
+    try:
+        at = _hosted_signin().signed_in_at(ctx.private, "codex", account)
+    except Exception:
+        return False
+    return bool(at and checked and at > checked)
+
+
 def _signed_in_since(ctx: Ctx, checked: float | None) -> bool:
     """A chat sign-in saved the Outlook account after the sentinel's last
     run: the mail sign-in it found gone is back. The owner-private record
@@ -420,6 +455,8 @@ def src_sentinel(ctx: Ctx) -> list[Condition]:
             continue
         if check == "mail_sign_in" and _signed_in_since(ctx, checked):
             continue
+        if check in CODEX_ACCOUNT and _codex_back(ctx, CODEX_ACCOUNT[check], checked):
+            continue
         detail = str(r.get("detail") or "")[:DETAIL_CHARS]
         if check == "recent_failures":
             # A failed run the briefing checks and the record of scheduled runs already show (or that a retry
@@ -433,6 +470,8 @@ def src_sentinel(ctx: Ctx) -> list[Condition]:
         action = dict(SENTINEL_ACTIONS[check]) if check in SENTINEL_ACTIONS else None
         if check == "mail_sign_in" and _outlook_from_chat():
             todo, action = OUTLOOK_CHAT_TODO, dict(OUTLOOK_CHAT_ACTION)
+        if check in CODEX_ACCOUNT and _codex_from_chat():
+            todo, action = CODEX_CHAT_TODO, dict(CODEX_CHAT_ACTION)
         out.append(Condition(f"sentinel:{check}", level, title, line, todo, "sentinel",
                              f"Sentinel check {check}, last run {_iso(checked)}:\n{detail}",
                              since=_ts(since.get(check)), push=push, action=action))

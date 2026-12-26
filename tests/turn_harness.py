@@ -350,6 +350,7 @@ def defaults(h: "Harness") -> dict:
         "_format_scheduler_trace": "",
         "_smart_chunk": Call(lambda text, limit: [text[i:i + limit] for i in range(0, len(text), limit)] or [""]),
         "_retry_button": None,
+        "_offer_model_signin": False,
         "_write_scheduler_dump": None,
         "_surface_run_drafts": [],
         "_called_gmail_draft_tool": False,
