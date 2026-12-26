@@ -67,6 +67,18 @@ def test_the_app_opens_beside_today_with_the_date_the_count_and_one_list(app):
     assert not errors, errors
 
 
+def test_an_unread_calendar_is_never_shown_as_an_empty_day(app):
+    from playwright.sync_api import expect
+    page, stub, errors = home_app(app)
+    line = page.locator(".h-cal-none")
+    stub.set_home({**home(), "calendar": [], "calendar_not_read": ""})
+    expect(line).to_have_text("Nothing on your calendar today.")
+    said = "Tacitus may not read Calendar on this Mac. Your calendar was not read, so no time can be called free."
+    stub.set_home({**home(), "calendar": [], "calendar_not_read": said})
+    expect(line).to_have_text(said)
+    assert not errors, errors
+
+
 def test_a_long_list_folds_after_a_screen_in_the_same_order(app):
     """More than a screen of rows: the first ten, then "Show N more", in
     the bot's order; a fold, not a judgment."""

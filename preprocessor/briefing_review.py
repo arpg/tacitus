@@ -1437,7 +1437,7 @@ def enabled(cfg: dict | None = None) -> bool:
 
 def _calendar_lines(b: dict, today: date) -> list[str]:
     import remote_briefing as rb
-    return rb._calendar(b, today)
+    return rb.calendar_for_model(b, today)
 
 
 def _recipients(c: dict, b: dict, *, headers=None) -> int | None:

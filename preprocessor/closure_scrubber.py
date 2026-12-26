@@ -2867,14 +2867,25 @@ class GraphReads:
         return items[:cap]
 
 
-def read_graph(graph, open_entries: list[dict], *,
+def _seam_events(calendar, window: tuple) -> list:
+    """The events of the accounts seam's calendar client in `window`, less
+    those of a calendar that does not hold his time (a colleague's or a
+    subscribed one, `blocks_availability` False): Graph's default calendar
+    has none, and a meeting there is no evidence of his."""
+    return [e for e in calendar.get_calendar_view(start=window[0], end=window[1]) or []
+            if e.get("blocks_availability") is not False][:CALENDAR_CAP]
+
+
+def read_graph(graph, open_entries: list[dict], *, calendar=None,
                now: datetime | None = None, clock=time.monotonic,
                deadline_s: float = READ_DEADLINE_S) -> dict:
     """The Graph evidence of one live check: {"sent", "inbox", "archive",
     "calendar"} lists, "calls" (graph_get calls, one a page, each with any
     retries it made), "stopped" (why the reads ended early, or "") and
     "failed" (the reads a call failed in or that were never made).
-    Reads that ended early log one line."""
+    `calendar` is the accounts seam's client where the calendar is not on
+    Graph: its events are read in place of Graph's, which are another
+    calendar. Reads that ended early log one line."""
     now = now or datetime.now(timezone.utc)
     reads = GraphReads(graph, deadline_s=deadline_s, clock=clock)
     since = (now - timedelta(days=MAIL_DAYS_BACK)).isoformat()
@@ -2891,7 +2902,7 @@ def read_graph(graph, open_entries: list[dict], *,
             # Items. See `_split_archive`.
             mail("archive", "archive", ARCHIVE_FIELDS)]
     window = calendar_window(open_entries, now)
-    if window is not None:
+    if window is not None and calendar is None:
         plan.append(("calendar", "/me/calendarView",
                      {"startDateTime": window[0].isoformat(),
                       "endDateTime": window[1].isoformat(),
@@ -2912,6 +2923,12 @@ def read_graph(graph, open_entries: list[dict], *,
         print(f"  closure_scrubber: Graph reads ended early, {reads.stopped}; "
               f"not read: {', '.join(unread) or 'nothing'}; the next run reads "
               "again", file=sys.stderr)
+    if window is not None and calendar is not None:
+        try:
+            out["calendar"] = _seam_events(calendar, window)
+        except Exception as e:
+            print(f"  WARNING: calendar read failed: {e}", file=sys.stderr)
+            unread.append("calendar")
     out["calls"] = reads.calls
     out["stopped"] = reads.stopped
     out["failed"] = sorted(set(reads.failed) | set(unread))
@@ -2940,8 +2957,7 @@ def read_backend(client, open_entries: list[dict], *, calendar=None,
             ("archive", lambda: client.get_messages("archive", days_back=MAIL_DAYS_BACK))]
     window = calendar_window(open_entries) if calendar is not None else None
     if window is not None:
-        plan.append(("calendar", lambda: calendar.get_calendar_view(
-            start=window[0], end=window[1])))
+        plan.append(("calendar", lambda: _seam_events(calendar, window)))
     for name, read in plan:
         if stopped:
             failed.append(name)
@@ -2966,10 +2982,10 @@ def read_backend(client, open_entries: list[dict], *, calendar=None,
 
 
 def read_mail(client, open_entries: list[dict], calendar=None) -> dict:
-    """read_graph for a Graph client, read_backend for any other, which
+    """read_graph for a Graph client, read_backend for any other. Either
     reads the calendar through `calendar` when one is given."""
     if hasattr(client, "graph_get"):
-        return read_graph(client, open_entries)
+        return read_graph(client, open_entries, calendar=calendar)
     return read_backend(client, open_entries, calendar=calendar)
 
 
@@ -3060,18 +3076,27 @@ def cmd_new_ask_reply(args) -> int:
     return 0
 
 
+class _Unreadable:
+    """A calendar with no client: each read fails, so the run counts the
+    calendar as not read and never reads another one in its place."""
+
+    def __init__(self, why: str):
+        self.why = why
+
+    def get_calendar_view(self, **_kw):
+        raise RuntimeError(f"no calendar client: {self.why}")
+
+
 def _backend_calendar(mail_client):
-    """The calendar client for a mail client with no Graph calls (Gmail),
-    from the accounts seam; None for a Graph client (read_graph reads its
-    own calendar) and when the seam gives none."""
-    if hasattr(mail_client, "graph_get"):
-        return None
+    """The accounts seam's calendar client; None when mail and calendar
+    are both on Graph (read_graph reads its own calendar)."""
     try:
         import accounts
+        if hasattr(mail_client, "graph_get") and accounts.configured("calendar") == "graph":
+            return None
         return accounts.calendar()
     except Exception as e:
-        print(f"  WARNING: no calendar client: {type(e).__name__}", file=sys.stderr)
-        return None
+        return _Unreadable(type(e).__name__)
 
 
 def cmd_check(args) -> int:

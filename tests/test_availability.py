@@ -127,6 +127,19 @@ def test_no_native_reader_off_a_mac(monkeypatch):
     assert isinstance(av.get_provider("graph", fetch=Fetch()), av.GraphAvailability)
 
 
+def test_the_macs_own_calendars_answer_first_when_the_calendar_is_the_macs(monkeypatch):
+    import accounts
+    client = object()
+    backend = ["macos"]
+    monkeypatch.setattr(av.sys, "platform", "darwin")
+    monkeypatch.setattr(accounts, "configured", lambda kind, **kw: backend[0])
+    monkeypatch.setattr(accounts, "calendar", lambda: client)
+    p = av.get_provider("graph", fetch=Fetch())
+    assert isinstance(p, av.LocalFirst) and p.native is client
+    backend[0] = "graph"
+    assert isinstance(av.get_provider("graph", fetch=Fetch()), av.GraphAvailability)
+
+
 # ── the solver ───────────────────────────────────────────────────────
 
 def test_the_solver_asks_graph_by_default_through_its_own_fetch():
