@@ -567,8 +567,7 @@ def discover_interactive_plugins(plugins_dir=None, lock=None) -> list:
         # (alert_unadopted).
         _UNADOPTED_REFUSED.clear()
         _UNADOPTED_REFUSED.update(refused)
-    _CACHE["sig"] = sig
-    _CACHE["plugins"] = plugins
+    _CACHE.update(sig=sig, plugins=plugins)
     return plugins
 
 
@@ -795,7 +794,9 @@ def read_lock(path=None) -> dict:
         data = _empty_lock()
     if not isinstance(data, dict) or not isinstance(data.get("plugins"), dict):
         data = _empty_lock()
-    _LOCK_CACHE["key"], _LOCK_CACHE["lock"] = key, data
+    # Both in one step: a thread that reads the cache meanwhile never gets
+    # an earlier lock under the new key.
+    _LOCK_CACHE.update(key=key, lock=data)
     return data
 
 
