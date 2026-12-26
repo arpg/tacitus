@@ -357,6 +357,8 @@ def test_a_failed_run_says_what_happened_in_plain_words():
     error = f"{cc.REFUSED}: bwrap: too many requests, not logged in"
     assert hf.kind(error) == hf.SANDBOX, "the reason's own words do not name another kind"
     assert "safety check" in hf.detail(error, "Codex") and "Run setup again" in hf.todo(error, "Codex")
+    import mail_tagger
+    assert hf.SANDBOX in mail_tagger.OUTAGE, "mail waits for it, as for a lost sign-in"
 
 
 @pytest.mark.parametrize("detail,limits,says", [
