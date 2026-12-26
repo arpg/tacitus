@@ -1074,8 +1074,9 @@ thread when a lane acts on it or the user asks in a room or thread.
   its own memory (400 records at most, gone at its restart), by the
   message's id and a digest of its text, so a second read of the same
   message asks the local model nothing. No thread and no file is read
-  for it. The read waits 20 seconds at most for the local model; when
-  they end, no further call starts, and a call already with the model
+  for it. Reads that need new records take turns with the local model,
+  and each waits 20 seconds at most from the start of its turn; when they
+  end, no further call starts, and a call already with the model
   ends on its own and serves the next read. A thread with more kept rows
   than one read takes gets its newest rows first. A row the model does
   not answer for in time, a draft (alone or inside a thread) and a
