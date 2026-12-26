@@ -479,6 +479,79 @@ def test_intake_reopens_a_closed_row_on_a_newer_message(led):
     assert led["demoted"] == []
 
 
+ASK = {"description": "Needs response: the room", "notes": "Can you confirm the room?"}
+AT = "2026-11-19T10:00:00Z"
+
+
+def _closed_mail_row(rid: str) -> None:
+    put(rid, type="response_needed", status="completed", closed_at=CLOSED, conversation_id="conv-r",
+        source_message_id="m-old", from_email="pat@example.org", from_name="Pat Moss",
+        metadata={"closed_by": {"signal": "user_replied_outlook", "tier": "decisive", "at": CLOSED}})
+
+
+@pytest.mark.parametrize("item, named", [
+    ({"from": "sam@example.org", "from_name": "Sam Reed"}, ("sam@example.org", "Sam Reed")),
+    # no name with the new address: the first person's name never stays beside it
+    ({"from": "sam@example.org"}, ("sam@example.org", "")),
+    ({"from": "pat@example.org", "from_name": "P. Moss"}, ("pat@example.org", "Pat Moss")),
+    ({"from": "Pat@Example.org", "from_name": ""}, ("pat@example.org", "Pat Moss")),
+    ({}, ("pat@example.org", "Pat Moss")),
+    ({"from": "", "from_name": "Sam Reed"}, ("pat@example.org", "Pat Moss")),
+    # the owner's own message in the thread
+    ({"from": "me@example.edu", "from_name": "Me"}, ("pat@example.org", "Pat Moss")),
+], ids=["another person", "no name", "same person", "same person, other case", "no sender",
+        "a name alone", "the owner"])
+def test_a_reopened_row_names_the_person_who_wrote_the_new_message(led, monkeypatch, item, named):
+    monkeypatch.setattr(preprocess._institution, "owner_addresses", lambda prof=None: {"me@example.edu"})
+    _closed_mail_row("response-r1")
+    assert preprocess._reopen_mail_row_if_newer(
+        "response-r1", {"message_id": "m-new", "received": AT, **item}, ASK) is True
+    row = snap("response-r1")
+    assert (row["status"], row["source_message_id"]) == ("open", "m-new")
+    assert (row["from_email"], row["from_name"]) == named
+
+
+def test_a_reply_to_the_new_person_answers_a_reopened_row_and_one_to_the_first_does_not(led, monkeypatch):
+    """The scrubber's reading of his sent mail on the row intake reopened
+    on another person's message, and what the close policy does with it."""
+    import closure_scrubber
+    monkeypatch.setattr(closure_scrubber, "_user_addresses", lambda: {"me@example.edu"})
+
+    def mail(frm, at, to):
+        return {"from": {"emailAddress": {"address": frm}}, "receivedDateTime": at, "sentDateTime": at,
+                "toRecipients": [{"emailAddress": {"address": to}}]}
+
+    _closed_mail_row("response-r2")
+    item = {"message_id": "m-new", "received": AT, "from": "sam@example.org", "from_name": "Sam Reed"}
+    assert preprocess._reopen_mail_row_if_newer("response-r2", item, ASK) is True
+    entry = ledger.get_entry("response-r2")
+    sent_at = "2026-11-20T18:00:00Z"
+    ask = mail("sam@example.org", AT, "me@example.edu")
+
+    def verdict(to, *, thread=False, missed=None):
+        answer = mail("me@example.edu", sent_at, to)
+        return closure_scrubber._user_replied_outlook(
+            entry, {"conv-r": sent_at}, sent_by_conv={"conv-r": [answer]}, near_misses=missed,
+            thread_fetch=(lambda cid: [ask, answer]) if thread else None)
+
+    assert verdict("sam@example.org") == (True, f"user_replied_outlook (sent={sent_at})")
+    assert verdict("sam@example.org", thread=True) == (True, f"replied_to_new_ask (sent={sent_at})")
+    missed = []
+    assert verdict("pat@example.org", thread=True, missed=missed) == (False, "")
+    assert missed[0]["suppressed_because"].startswith("forward only")
+
+    conn = sqlite3.connect(str(ledger.DB_PATH))
+    conn.row_factory = sqlite3.Row
+    try:
+        def settle(signal):
+            return closure.settle(conn, "response-r2", signal=signal, actor="ledger_sync", note="n",
+                                  evidence_ts=sent_at)["action"]
+        assert settle("user_replied_outlook") == "proposed"
+        assert settle(closure.NEW_ASK_REPLY) == "closed"
+    finally:
+        conn.close()
+
+
 def test_intake_notes_a_staged_draft_claim_that_no_longer_holds(led):
     put("response-p2", type="response_needed", conversation_id="conv-p2",
         last_action="Draft staged in Outlook drafts awaiting send")

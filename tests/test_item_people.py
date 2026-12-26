@@ -295,6 +295,50 @@ def test_intake_links_its_sender_its_cc_and_the_records_roles_with_codes_identit
     no_secret(add["evidence"])
 
 
+def _reopen(rid: str, frm: str, name: str, **item) -> list[dict]:
+    """Close the row, reopen it on a newer message of its thread; the
+    events the reopen wrote."""
+    conn = sqlite3.connect(str(ledger.DB_PATH))
+    conn.execute("UPDATE ledger SET status = 'completed', closed_at = '2026-03-09T12:00:00Z' WHERE id = ?", (rid,))
+    conn.commit()
+    conn.close()
+    before = len(events(rid))
+    item = {"message_id": "m-next", "received": "2026-03-10T09:00:00Z", "from": frm, "from_name": name, **item}
+    assert preprocess._reopen_mail_row_if_newer(rid, item, {"description": "Needs response", "notes": "And me?"})
+    return events(rid)[before:]
+
+
+def test_a_row_reopened_by_another_person_gains_them_and_keeps_the_first(world):
+    rid = _intake()
+    had = links(rid)
+    new = _reopen(rid, BEN, "Ben Ito", to=[OWNER, ANA], cc=[DEE])
+    # Ana stays the first asker and is not also a copied person.
+    assert links(rid) == sorted(had + [(rid, "asker", f"mail:{BEN}", 1, "header", "detector:intake"),
+                                       (rid, "copied", f"mail:{DEE}", 1, "header", "detector:intake")])
+    (ev,) = [e["ev"] for e in new if "people" in e["ev"]]
+    assert ev["verb"] == "renew" and len(ev["people"]["added"]) == 2
+    no_secret(json.dumps(new, default=str))
+
+
+def test_a_row_reopened_by_the_same_person_keeps_its_people_as_they_are(world):
+    rid = _intake()
+    had = links(rid)
+    new = _reopen(rid, ANA, "Ana Lima", to=[OWNER], cc=[DEE])
+    assert links(rid) == had and not [e for e in new if "people" in e["ev"]]
+
+
+def test_a_people_store_that_fails_never_stops_the_reopen(world, monkeypatch, capsys):
+    rid = _intake()
+    had = links(rid)
+
+    def broken(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(ledger, "write_people", broken)
+    _reopen(rid, BEN, "Ben Ito")
+    assert links(rid) == had and ledger.get_entry(rid)["from_email"] == BEN
+    no_secret(capsys.readouterr().err)
+
+
 def test_a_name_the_threads_headers_do_not_pair_becomes_a_name_only_person_and_a_question(world):
     _intake()
     ana = P.person_for("mail", ANA)
