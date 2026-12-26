@@ -378,7 +378,9 @@ keeps no login.
 - **The way of the code.** From the owner's request to the program's stdin,
   through the memory of the bot and of its child, and to nothing else. It
   is on no command line and in no environment, file, log, message, audit
-  row or error text, and it is dropped as soon as it is written. The field
+  row or error text, and it is dropped as soon as it is written. The link
+  is on no command line of Tacitus, and the program starts no browser here:
+  its `BROWSER` names nothing that can run. The field
   in the app has no name and is in no form, it asks the browser to
   remember nothing, and it is empty before the request leaves. The code
   is never asked for as a chat message.
@@ -395,27 +397,42 @@ keeps no login.
   runs the assistant's own copy as the assistant's account, because the
   login has to be written there by the program that uses it. The assistant
   can change that copy. A changed copy could keep the login, or show a link
-  of its own. The first gives it nothing new: the assistant's account reads
-  its own login file in any case. For the second, the card shows a link
+  of its own. As for the first, the assistant's account reads its own login
+  file in any case, and that holds for a sign-in at the computer too. A
+  browser login has more of the account's rights than a setup token, which
+  can only ask a model; Connectors below has what holds those. For the
+  second, the card shows a link
   only when the whole of it has the form of Anthropic's sign-in page, so it
   cannot lead to another site. It could still ask Anthropic for more rights
   than Claude Code does, or give the login to someone else who made the
   link; Anthropic's page names what is asked. That risk is also there when
   a person runs the same copy in a terminal. Only the owner's tap starts a
-  sign-in, so a link that comes without one is not from this card.
-- **The login before.** An attempt that is cancelled, refused or cut off
-  leaves it as it is: Claude Code writes only after the exchange. A token
+  sign-in, so a link that comes without one is not from this card. While it
+  runs, Claude Code also listens on this computer for its own browser, so
+  another program here can end the sign-in; the card then says that it
+  failed.
+- **The login before.** An attempt that ends before the code is sent, or
+  whose code Anthropic refuses, leaves it as it is: Claude Code writes only
+  after the exchange. Once Claude Code has the code it can finish. So Cancel,
+  the time limit or a bot that stops gives it a moment to end, looks at
+  which login is in place, and says so on the card. When nothing tells, the
+  card says that the sign-in may be complete and where to look.
+- **A kept token.** A token
   in the account's settings (`scripts/install/ea-bot-token.sh`) goes before
   a login made in a browser. So after the sign-in one short run without the
   token proves the new login. Only then, and only when a run on the token
   shows that Anthropic refuses it, does the token go. A token that works
-  stays.
+  stays. So does one that gave no clear answer, and the card then names it
+  and where it is. A refused token that cannot be taken out is no success:
+  the card names the line to take out, and the status light stays on.
 - **Connectors.** A browser login can load the account's claude.ai
-  connectors, and a setup token loads none. When a refused token is taken
-  away, the assistant's settings turn those connectors off
-  (`ENABLE_CLAUDEAI_MCP_SERVERS`), so a new sign-in gives the assistant no
-  new tools. The model lanes' deny lists hold the connectors' write verbs
-  for an account that has them on.
+  connectors and Claude Code's own tools that publish, share or notify, and
+  a setup token loads none. When a refused token is taken
+  away, the assistant's settings turn the connectors off
+  (`ENABLE_CLAUDEAI_MCP_SERVERS`). That is a setting of the assistant's own
+  account, a default and no wall. The model lanes' deny lists hold the
+  connectors' write verbs and those tools by name, whatever the setting
+  says.
 - **Two accounts.** The assistant's Claude, and the owner's where it sorts
   the mail, each sign in for themselves. The card asks for the ones that
   are signed out, one after the other. No login goes from one account to
@@ -429,7 +446,8 @@ keeps no login.
   Keychain there.
 - **When it ends.** Settings, Models reads `claude auth status`, which
   names the end of a browser login and starts no model run. It warns from
-  seven days before.
+  seven days before. A release of Claude Code that does not name the end,
+  as the one in the Docker image, gets no warning.
 
 ### Ungated actions (safe to call directly)
 

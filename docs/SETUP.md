@@ -1206,7 +1206,8 @@ Docker install has no Codex, so it has no such card ([docker.md](docker.md)).
 
 You can sign in to Claude Code again from your phone, in the web chat. The card comes from
 the same places as Codex's, and from the words `connect Claude`. Settings, Models warns from seven
-days before a sign-in ends.
+days before a sign-in ends. The Docker install does not warn: its version of Claude Code does not
+say when a sign-in ends.
 
 1. Tap **Sign in** on the card, then **Open Anthropic**. Anthropic's own page opens in a new
    tab. Sign in with the account that has your Claude plan.
@@ -1218,8 +1219,10 @@ days before a sign-in ends.
 
 Never paste a code that someone sent you, and never send the code as a message. Claude Code
 on the computer makes the sign-in and keeps it; Tacitus does not keep the code. A sign-in that
-you cancel changes nothing. When an old token from `scripts/install/ea-bot-token.sh` is there and
-Anthropic refuses it, it goes after the new sign-in has worked once.
+you cancel before you send the code changes nothing. After you send it, the sign-in may already be
+complete, and the card says so. When an old token from `scripts/install/ea-bot-token.sh` is there and
+Anthropic refuses it, it goes after the new sign-in has worked once. When Tacitus cannot remove
+it, the card names the line to take out.
 
 At the computer you can also sign in another way, for example with a Console account or your
 organization's sign-on: the card shows the command. On a Mac, and where you talk to the assistant

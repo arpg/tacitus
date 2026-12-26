@@ -240,7 +240,10 @@ docker compose run --rm agent claude auth login
 ```
 
 Follow the link it prints and paste the code back. The login is kept in
-the `ea-bot-claude` volume.
+the `ea-bot-claude` volume. From the web chat, `connect Claude` does the
+same ([SETUP.md](SETUP.md#when-the-claude-sign-in-ends)). Settings, Models
+does not warn before the login ends here: the pinned Claude Code does not
+say when that is.
 
 To log in without a browser on this machine, create a long-lived token
 instead:
