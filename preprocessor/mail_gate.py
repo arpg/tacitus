@@ -176,18 +176,24 @@ class Gate:
         return mail_privacy._addr(msg.get("from")) in self.user
 
     def _needs_read(self, msg: dict) -> bool:
+        import mail_privacy
+        rec = self.index["by_id"].get(msg.get("id"))
         return (not msg.get("isDraft") and not self._own(msg)
-                and msg.get("id") not in self.index["by_id"])
+                and (rec is None or mail_privacy.waits_for_server(rec)))
 
     def _read(self, msgs: list[dict], graph, chat, budget_s: float) -> None:
         """Extract the unread messages now, four at a time, for at most
         budget_s. Workers are daemon threads: a late call never holds the
-        preprocessor open, and a record that lands late serves the next run."""
+        preprocessor open, and a record that lands late serves the next run.
+        Mail an earlier try met the server down for comes last, and no
+        more of it is asked for once the server gives no answer again."""
         import mail_privacy
         graph = graph or mail_privacy._default_graph()
         todo: queue.Queue = queue.Queue()
-        for m in msgs:
+        waited = {m.get("id") for m in msgs} & set(self.index["by_id"])
+        for m in sorted(msgs, key=lambda m: m.get("id") in waited):
             todo.put(m)
+        down = threading.Event()
         left = [len(msgs)]
         lock = threading.Lock()
         done = threading.Event()
@@ -201,7 +207,10 @@ class Gate:
                 try:
                     # Under the message's claim: a tick reading the same
                     # message at once leaves one model call and one record.
-                    mail_privacy.read_once(m, graph=graph, cfg=self.cfg, chat=chat)
+                    if not (down.is_set() and m.get("id") in waited):
+                        rec, _asked = mail_privacy.read_once(m, graph=graph, cfg=self.cfg, chat=chat)
+                        if mail_privacy.waits_for_server(rec):
+                            down.set()
                 except Exception as e:
                     print(f"mail_gate: read failed: {str(e)[:120]}", file=sys.stderr)
                 with lock:
