@@ -520,7 +520,7 @@ def test_a_phone_through_the_relay_adds_a_computer(browser, relay_bot, tmp_path)
         open_thread(page, "Here is the plan")
         expect(page.locator("#to-claude")).to_be_visible()
         fe.claude_set_up = lambda: False
-        assert page.evaluate("relayCopy()") is True
+        wait_for(lambda: page.evaluate("relayCopy()") is True)
         page.evaluate("() => { reconnect(S.es); }")
         expect(page.locator("#to-claude")).to_be_hidden(timeout=10000)
         expect(page.locator("#thread-state")).to_be_visible()

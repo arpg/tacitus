@@ -162,7 +162,7 @@ def test_the_claude_button_shows_only_while_claude_is_set_up(app):
     stub.drop_streams(refuse=1)
     expect(page.locator(btn)).to_be_hidden(timeout=10000)
     expect(page.locator(done)).to_be_visible()
-    assert page.evaluate("window.__same") is True
+    wait_for(lambda: page.evaluate("window.__same") is True)
     to_channel(page)
     page.evaluate("lookAgain()")  # in the channel, with no thread open, neither shows
     expect(page.locator(btn)).to_be_hidden()
