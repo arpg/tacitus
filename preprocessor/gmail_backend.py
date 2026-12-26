@@ -80,6 +80,8 @@ The other readers' functions (accounts.READER_CONTRACT), on Gmail:
 
     list_folder_messages      the folder's label (or the archive query)
                               with after:<since>, one page of `top`
+    list_folder_ids           the same query, every page, and no message is
+                              read by itself
     get_folder_conversation   the thread (threads.get), less the messages
                               outside the folder
     set_categories            the message's own labels become exactly the
@@ -467,7 +469,11 @@ class GmailBackend:
         return self._user_labels
 
     def _list_ids(self, label_ids=None, query: str = "") -> list:
-        ids, token = [], None
+        return [m["id"] for m in self._list(label_ids, query)]
+
+    def _list(self, label_ids=None, query: str = "") -> list:
+        """Every hit as Gmail lists it (`id`, `threadId`), newest first."""
+        found, token = [], None
         while True:
             kw = {"userId": "me", "maxResults": PAGE_SIZE}
             if label_ids:
@@ -477,10 +483,10 @@ class GmailBackend:
             if token:
                 kw["pageToken"] = token
             resp = self._execute(self._svc().users().messages().list(**kw))
-            ids += [m["id"] for m in resp.get("messages") or [] if m.get("id")]
+            found += [m for m in resp.get("messages") or [] if m.get("id")]
             token = resp.get("nextPageToken")
             if not token:
-                return ids
+                return found
 
     def _messages(self, ids, full_body: bool) -> list:
         labels = self._labels()
@@ -699,6 +705,12 @@ class GmailBackend:
         msgs = self._messages(ids, False)
         msgs.sort(key=lambda m: m.get(order_by) or _sort_key(m), reverse=True)
         return msgs[:top], bool(resp.get("nextPageToken"))
+
+    def list_folder_ids(self, folder: str, since: str, order_by: str = "receivedDateTime") -> list:
+        label_ids, query = self._folder_query(folder)
+        query.append(f"after:{_epoch(since)}")
+        return [{"id": m["id"], "conversationId": m.get("threadId") or ""}
+                for m in self._list(label_ids, " ".join(query))]
 
     def get_folder_conversation(self, folder: str, conversation_id: str, fields,
                                 top: int = 50) -> list:

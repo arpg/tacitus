@@ -159,6 +159,10 @@ that sign-in.
 - list_folder_messages(folder, top=25, order_by="receivedDateTime",
   since=None) -> (list[message], has_more). The newest page of one folder
   since a time. The tagger's tick.
+- list_folder_ids(folder, since, order_by="receivedDateTime") ->
+  list[dict]. Every message of one folder since a time, newest first, by
+  `id` and `conversationId` alone, so that one message the service cannot
+  read does not cost the others. The tagger's tick after a time away.
 - get_folder_conversation(folder, conversation_id, fields, top=50) ->
   list[dict]. The named fields of a thread's messages in one folder. The
   tagger's answered pass.
@@ -252,6 +256,7 @@ MAIL_CONTRACT = {
 
 READER_CONTRACT = {
     "list_folder_messages": (("folder", "top=", "order_by=", "since="), "(list[message], bool)"),
+    "list_folder_ids": (("folder", "since", "order_by="), "list[dict]"),
     "get_folder_conversation": (("folder", "conversation_id", "fields", "top="), "list[dict]"),
     "set_categories": (("message_id", "categories"), "dict"),
     "find_rfc_message": (("rfc_id", "top=", "deadline="), "(list[message], bool)"),

@@ -2319,6 +2319,15 @@ def list_folder_messages(folder: str = "inbox", top: int = 25,
     return data.get("value", []), has_more
 
 
+def list_folder_ids(folder: str, since: str, order_by: str = "receivedDateTime") -> list:
+    """Every message of one folder since a Graph datetime literal, newest
+    first, by id and thread alone: [{"id", "conversationId"}]."""
+    rows = graph_get_all(f"/me/mailFolders/{resolve_folder(folder)}/messages", {
+        "$select": "id,conversationId", "$filter": f"{order_by} ge {since}",
+        "$orderby": f"{order_by} desc", "$top": INBOX_INDEX_PAGE})
+    return [{"id": m["id"], "conversationId": m.get("conversationId") or ""} for m in rows if m.get("id")]
+
+
 def search_param(query: str) -> str:
     """The $search value for a query. Graph reads it as one quoted string,
     so a quotation mark or backslash inside (an exact phrase, from:"A Name")
