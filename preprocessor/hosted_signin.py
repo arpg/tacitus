@@ -531,7 +531,7 @@ def _sign_in(p: Provider, exe: str, home: Path, on_code, control: int) -> bytes:
     _owner_trust.write_owner_file(home / "config.toml", p.settings)
     proc = subprocess.Popen([exe, *p.args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, cwd=str(home), start_new_session=True,
-                            env=_program_env(p, exe, home))
+                            env=_program_env(p, exe, home), umask=0o077)
     said, code, until = "", None, time.time() + CODE_WAIT_S
     try:
         with selectors.DefaultSelector() as sel:
