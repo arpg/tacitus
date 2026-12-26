@@ -1267,8 +1267,8 @@ from preprocessor.chatbot.event_cards import (  # noqa: E402,F401
     _guestless_enabled, _create_guestless_event, _announce_guestless, _load_button_payloads,
     _save_button_payloads, _stash_button_payload, _drop_button_payload, _staged_button_value,
     _staged_button_payload, _OUTLOOK_CALENDAR_NAMES, _google_calendar_account,
-    _staged_google_target, _post_event_confirmation, _event_calendar_check, _STAGED_REFUSALS,
-    _refuse_staged_invite, _invite_body_as_sent, _event_attendee_warning,
+    _calendar_write_refusal, _staged_google_target, _post_event_confirmation,
+    _event_calendar_check, _STAGED_REFUSALS, _refuse_staged_invite, _invite_body_as_sent, _event_attendee_warning,
     _post_event_update_confirmation, _post_event_delete_confirmation, _refuse_event_card,
 )
 
