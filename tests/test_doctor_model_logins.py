@@ -117,6 +117,17 @@ def test_the_owners_own_login_counts_only_where_it_sorts_the_mail(look):
     assert "Claude" not in " ".join(map(str, look(["codex"], codex=lost, sorts=True).values()))
 
 
+def test_the_docker_install_says_that_no_mail_is_sorted(look, monkeypatch):
+    """Its containers keep no Codex sign-in for the owner, so a second
+    sign-in is no cure and the row names none."""
+    monkeypatch.setattr(cl, "sorts_mail", lambda: True)
+    rows = look(["codex"], codex={cl.OWNER: cl.SIGNED_OUT})
+    assert "your Codex login" not in rows
+    row = rows["codex: sorting mail"]
+    assert row["status"] == "WARN" and "no mail is sorted" in row["detail"] and "login" not in row["fix"]
+    assert "codex: sorting mail" not in look(["claude", "codex"]), "Claude sorts it"
+
+
 def test_a_codex_that_is_not_kept_current_gets_the_one_command(look, monkeypatch):
     import update_status
     said = {"mode": "layout", "channel": "stable"}

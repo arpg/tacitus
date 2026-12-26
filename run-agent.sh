@@ -926,7 +926,7 @@ work_prompt_file() {
 # CLAUDE_OUTPUT (empty when the run failed) and CLAUDE_RC, and for a failed
 # run CODEX_WHY, why and what to do in plain words (hosted_failure.py), and
 # CODEX_GONE=1 when a second run now would meet the same (a usage limit, no
-# sign-in, no program). The program's own error goes to the run log alone.
+# sign-in, no program, a sandbox check that did not pass). The program's own error goes to the run log alone.
 CODEX_WHY=""
 CODEX_GONE=0
 codex_why() {
@@ -950,7 +950,7 @@ run_codex_lane() {
         why=$(codex_why < "${err:-/dev/null}")
         CODEX_WHY="${why#*|}"
         CODEX_WHY="${CODEX_WHY#:warning: }"
-        case "${why%%|*}" in limit|sign-in|missing) CODEX_GONE=1 ;; esac
+        case "${why%%|*}" in limit|sign-in|missing|sandbox) CODEX_GONE=1 ;; esac
         log "WARNING: the Codex run failed (rc=$CLAUDE_RC): $CODEX_WHY"
     fi
     if [[ -n "$err" ]]; then rm -f "$err"; fi

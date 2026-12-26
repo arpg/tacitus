@@ -32,6 +32,7 @@ host install's split and pins what it downloads.
   config phase as ea-bot, writes ~/.ea/.env as ea-bot at 0640 and the
   secrets as the owner at 0600, logs in as the right user and ends with
   the doctor; the docker smoke runs that role with the answers file.
+test_docker_codex.py has the parts that Codex needs.
 """
 from __future__ import annotations
 
@@ -361,7 +362,7 @@ def test_compose_ports_images_and_profiles():
 def test_compose_settings_are_in_the_example():
     example = (DOCKER / "env.example").read_text()
     defined = set(re.findall(r"^([A-Z][A-Z0-9_]*)=", example, re.M))
-    for path in (ROOT / "compose.yaml", TLS / "compose.caddy.yaml"):
+    for path in (ROOT / "compose.yaml", DOCKER / "codex.yaml", TLS / "compose.caddy.yaml"):
         compose = path.read_text()
         used = set(re.findall(r"\$\{([A-Z][A-Z0-9_]*)", compose))
         used |= set(re.findall(r'environment: "([A-Z][A-Z0-9_]*)"', compose))
@@ -417,7 +418,7 @@ def test_shell_scripts_parse_and_new_files_have_no_dashes():
     for script in ("entrypoint.sh", "lock.sh"):
         r = subprocess.run(["bash", "-n", str(DOCKER / script)], capture_output=True, text=True)
         assert r.returncode == 0, (script, r.stderr)
-    files = [ROOT / "Dockerfile", ROOT / "compose.yaml", ROOT / ".dockerignore",
+    files = [ROOT / "Dockerfile", ROOT / "compose.yaml", ROOT / "compose.codex.yaml", ROOT / ".dockerignore",
              ROOT / "docs" / "docker.md", *sorted(p for p in DOCKER.iterdir() if p.is_file()),
              *sorted(p for p in TLS.iterdir() if p.is_file())]
     for f in files:
@@ -711,9 +712,9 @@ def test_entrypoint_setup_role_logs_in_as_the_right_users_and_ends_with_the_doct
     assert 'expect="EA-Managed calendar"' in doctor
     assert "ea-bot: Claude login" in doctor and "auth: msal_token_cache.json" in doctor
     role = _shell_fn(text, "setup_role")
-    order = ["prepare_volumes", "setup_answers_copy", "setup_config_phases", "setup_graph_env",
+    order = ["prepare_volumes", "setup_answers_copy", "setup_ai_question", "setup_config_phases", "setup_graph_env",
              "setup_chat_env", "setup_state_phase", "setup_push_phase", "setup_claude_login",
-             "setup_graph_signin", "setup_tone_phase", "setup_google_signin", "install_overlay",
+             "setup_codex_login", "setup_ai_routing", "setup_graph_signin", "setup_tone_phase", "setup_google_signin", "install_overlay",
              "setup_doctor"]
     positions = [role.index(step) for step in order]
     assert positions == sorted(positions), "the role's steps run in the documented order"

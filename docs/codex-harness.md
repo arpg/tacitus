@@ -194,7 +194,10 @@ grades it against Claude.
   refusal (`preprocessor/codex_login.py`, `codex-runs.json` in the owner's
   logs), and a run that answers clears it. The doctor (`ea-bot: Codex
   login`, `your Codex login`) and the sentinel read both, and name the
-  account and the command. A spent limit or an outage is not a sign-out
+  account and the command. The owner signs in again from the chat with
+  `connect Codex` (`preprocessor/hosted_signin.py`; docs/security-model.md,
+  "AI sign-in from the chat"). A turn starts a new Codex, so the next
+  message uses the new login. A spent limit or an outage is not a sign-out
   (`preprocessor/hosted_failure.py`).
 
 ## Production

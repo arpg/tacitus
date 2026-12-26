@@ -172,6 +172,11 @@ Bash(*git * config *alias.*)
 # import in `-c`. No lane has a use for the name.
 Bash(*outlook_signin*)
 
+# --- hosted_signin.py: the owner's AI sign-in from the chat ----------
+# The same rule, for the same reason: `run` needs the one-time token of
+# the owner's tap, and no lane has a use for the name.
+Bash(*hosted_signin*)
+
 # --- Plugin verbs ----------------------------------------------------
 # A plugin's own gated verbs are denied by its manifest
 # (capabilities.denied_tools, docs/plugins.md). Every lane adds the

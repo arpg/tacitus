@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/install/docker-smoke.sh: the install in throwaway containers.
 #
-# Two proofs from the EA image (docs/docker.md), neither touching this
+# Three proofs from the EA image (docs/docker.md), none touching this
 # machine's install:
 #
 #   setup  the container path: the entrypoint's setup role with
@@ -20,8 +20,21 @@
 #          and deployed copy are removed first, since a host has neither
 #          before the installers run.
 #
-#   bash tests/install/docker-smoke.sh              # both, image ea-system:worktree-check
-#   bash tests/install/docker-smoke.sh setup        # one of them: setup or host
+#   codex  Codex in the containers, through the compose files as they ship
+#          and a project of its own: Codex's sandbox check passes with
+#          compose.codex.yaml and refuses with compose.yaml alone; setup with
+#          the answer codex refuses there too and records nothing; with the
+#          settings and a made-up sign-in it ends with a doctor that says
+#          nothing about Claude; and a Codex turn starts only in a container
+#          that has the settings. In a second project, an install with a
+#          chat: Codex is picked while the bot runs, and the command that
+#          setup prints last gives the bot a check of its own that passed.
+#          There the web app's sign-in card is ready, with the image's own
+#          Codex, and a login it saves is in the next container.
+#          No real sign-in, no model call.
+#
+#   bash tests/install/docker-smoke.sh              # all, image ea-system:worktree-check
+#   bash tests/install/docker-smoke.sh setup        # one of them: setup, host or codex
 #   EA_SMOKE_IMAGE=ea-system:latest bash tests/install/docker-smoke.sh
 #
 # Settings: EA_SMOKE_IMAGE, EA_SMOKE_PROFILE (the setup role's mode,
@@ -40,17 +53,23 @@ NAME="ea-install-smoke-$$"
 VOLUMES=("$NAME-data" "$NAME-private" "$NAME-claude")
 
 cleanup() {
+    [ "$PART" = setup ] || [ "$PART" = host ] || {
+        codex_compose down -v --remove-orphans
+        CODEX_MODE=assistant codex_compose --profile assistant down -v --remove-orphans
+    } >/dev/null 2>&1 || true
+    rm -rf "$WORK"
     docker rm -f "$NAME" "$NAME-setup" >/dev/null 2>&1 || true
     docker volume rm -f "${VOLUMES[@]}" >/dev/null 2>&1 || true
 }
+WORK="$(mktemp -d)"
 trap cleanup EXIT
 
 log() { printf '\n=== docker-smoke: %s ===\n' "$*"; }
 die() { echo "docker-smoke: $*" >&2; exit 2; }
 
 case "$PART" in
-    setup|host|all) ;;
-    *) die "usage: docker-smoke.sh [setup|host|all]" ;;
+    setup|host|codex|all) ;;
+    *) die "usage: docker-smoke.sh [setup|host|codex|all]" ;;
 esac
 [ -f "$ANSWERS" ] || die "answers file $ANSWERS is missing"
 # A bind mount takes an absolute path.
@@ -120,8 +139,126 @@ ROOT
     docker rm -f "$NAME" >/dev/null 2>&1 || true
 }
 
+# compose with the shipped files, this image and a project of this run. The
+# computer's own .env is not read. CODEX_MODE is the install's mode, and
+# each mode has a project of its own; Docker picks the web chat's port.
+CODEX_MODE=reviewer
+codex_compose() {
+    local file=compose.codex.yaml name=unconfined project="$NAME-$CODEX_MODE"
+    if [ "${1:-}" = --default ]; then file=compose.yaml; shift; fi
+    # The line docs/docker.md (Codex) gives for this computer.
+    [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] || name=runc
+    env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u OWNER_USER \
+        EA_IMAGE="$IMAGE" EA_PROFILE="$CODEX_MODE" TZ=UTC WEBCHAT_PORT=0 EA_CODEX_APPARMOR="$name" \
+        docker compose --progress quiet --env-file /dev/null -p "$project" -f "$REPO/$file" "$@"
+}
+
+fail() { echo "docker-smoke: $*" >&2; exit 1; }
+
+# Codex picked while the bot runs on Claude: the command that setup prints
+# is run as it stands, so a command that leaves the bot out fails here.
+smoke_codex_chat() {
+    local CODEX_MODE=assistant word record=/run/ea-codex/sandbox.json line cmd
+    for word in claude codex; do
+        jq --arg ai "$word" '. + {ai: $ai}' "$REPO/tests/install/answers-assistant.json" > "$WORK/chat.json"
+        chmod 644 "$WORK/chat.json"
+        log "codex: an install with a chat, setup with the answer $word"
+        [ "$word" = claude ] || codex_compose run --rm -T agent \
+            sh -c 'umask 077; echo "{\"made_up\": true}" > "$HOME/.codex/auth.json"'
+        codex_compose run --rm -T -v "$WORK/chat.json:/answers.json:ro" \
+            setup --answers /answers.json 2>&1 | tee "$WORK/chat" || fail "setup did not end well"
+        line="$(grep -o 'run: docker compose .*up -d.*' "$WORK/chat" | tail -1)"
+        cmd="${line#run: docker compose }"; cmd="${cmd% ==}"
+        [ -n "$line" ] || fail "setup named no command to start"
+        log "codex: docker compose $cmd"
+        # shellcheck disable=SC2086
+        codex_compose $cmd
+        if [ "$word" = claude ]; then
+            codex_compose --profile assistant exec -T bot test ! -e "$record" || fail "a check ran for Claude alone"
+        fi
+    done
+    for _ in $(seq 30); do
+        ! codex_compose --profile assistant exec -T bot cat "$record" 2>/dev/null > "$WORK/record" || break
+        sleep 1
+    done
+    jq -e '.ok == true' "$WORK/record" || fail "the bot that runs has no check that passed"
+    smoke_codex_card
+}
+
+# The web app's sign-in card, in the bot's container and as its account: the
+# program that would show the link and the code is the image's own, only
+# ea-bot's sign-in is asked for, and a login that the card saves is there for
+# the next turn after the container is made again. The login is made up.
+in_bot() {
+    local owner; owner="$(image_owner)"
+    codex_compose --profile assistant exec -T --user "$owner" -e "HOME=/home/$owner" -e "USER=$owner" bot "$@"
+}
+smoke_codex_card() {
+    local login head='import json, sys; sys.path.insert(0, "/opt/ea-system/preprocessor")
+import codex_login as cl, hosted_signin as hs'
+    login="$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$REPO/tests" python3 -c \
+        'import json, fake_codex_signin as f; print(json.dumps(f.login("pat")))')"
+    log "codex: the sign-in card in the bot's container"
+    in_bot ea-entrypoint __with_env python3 -c "$head"'
+plan = hs.plan("codex")
+assert plan["status"] == "ok" and plan["accounts"] == [cl.ASSISTANT], plan
+assert hs.available("codex")[0] and hs.trusted_program("codex") == "/opt/codex/bin/codex"
+print("saved over:", hs._put(hs.PROVIDERS["codex"], cl.ASSISTANT, sys.argv[1].encode()))' "$login" \
+        || fail "the sign-in card does not work in the container"
+    codex_compose --profile assistant up -d --force-recreate
+    in_bot ea-entrypoint __with_env python3 -c "$head"'
+assert cl.state(cl.ASSISTANT) == cl.SIGNED_IN, cl.state(cl.ASSISTANT)
+assert hs._store("look", cl.ASSISTANT) == "there"' || fail "the next container does not have the saved sign-in"
+    [ "$(codex_compose run --rm -T agent sh -c 'cat "$HOME/.codex/auth.json"')" = "$login" ] \
+        || fail "the saved sign-in is not the one in ea-bot's volume"
+}
+
+smoke_codex() {
+    local check=/home/ea-bot/ea-system/preprocessor/codex_confined.py rc run
+    log "codex: the sandbox check with the shipped settings (must pass)"
+    codex_compose run --rm -T agent python3 "$check" check || fail "the check did not pass with compose.codex.yaml"
+
+    log "codex: the sandbox check with Docker's defaults (must refuse)"
+    rc=0
+    codex_compose --default run --rm -T agent python3 "$check" check | tee "$WORK/refused" || rc=$?
+    [ "$rc" = 1 ] || fail "the check gave $rc with compose.yaml alone, not 1"
+    grep -q '"got_out": false' "$WORK/refused" || fail "a command got out of the sandbox"
+
+    jq '. + {ai: "codex"}' "$ANSWERS" > "$WORK/answers.json"
+    chmod 755 "$WORK"; chmod 644 "$WORK/answers.json"
+    log "codex: setup with the answer codex and Docker's defaults (must stop)"
+    rc=0
+    codex_compose --default run --rm -T -v "$WORK/answers.json:/answers.json:ro" \
+        setup --answers /answers.json 2>&1 | tee "$WORK/stopped" || rc=$?
+    [ "$rc" = 1 ] || fail "setup gave $rc, not 1"
+    grep -q "Nothing was changed." "$WORK/stopped" || fail "setup did not say that nothing changed"
+    codex_compose run --rm -T owner sh -c '! test -e "$HOME/.ea-private/models"' \
+        || fail "setup recorded an answer it had refused"
+
+    log "codex: setup with the answer codex, the settings and a made-up sign-in"
+    codex_compose run --rm -T agent sh -c 'umask 077; echo "{\"made_up\": true}" > "$HOME/.codex/auth.json"'
+    codex_compose run --rm -T -v "$WORK/answers.json:/answers.json:ro" \
+        setup --answers /answers.json 2>&1 | tee "$WORK/setup" || fail "setup did not end well"
+    grep -q '^no unexpected FAIL$' "$WORK/setup" || fail "the doctor reported an unexpected FAIL"
+    grep -q '^\[  ok  \] codex: sandbox' "$WORK/setup" || fail "the doctor has no row for the sandbox"
+    ! grep -E '^\[ *[a-z]+ *\].*[Cc]laude (login|program)' "$WORK/setup" \
+        || fail "the doctor names Claude with Codex alone"
+
+    # The program is one that ends at once: whether a turn starts is all this asks.
+    run='import sys; sys.path.insert(0, "/opt/ea-system/preprocessor"); import codex_cli
+print("exit", codex_cli.run("hello", cwd="/tmp", prefix=["false"], timeout=20)["exit_code"])'
+    log "codex: a turn starts with the settings, and none without them"
+    codex_compose run --rm -T owner python3 -c "$run" | tee "$WORK/turn"
+    grep -qx "exit 1" "$WORK/turn" || fail "no Codex turn starts with the settings"
+    codex_compose --default run --rm -T owner python3 -c "$run" | tee "$WORK/turn"
+    grep -qx "exit 126" "$WORK/turn" || fail "a Codex turn starts without the settings"
+    smoke_codex_chat
+    log "codex: all passed"
+}
+
 case "$PART" in
     setup) smoke_setup ;;
     host) smoke_host ;;
-    all) smoke_setup; smoke_host ;;
+    codex) smoke_codex ;;
+    all) smoke_setup; smoke_host; smoke_codex ;;
 esac

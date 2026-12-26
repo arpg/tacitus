@@ -108,6 +108,7 @@ FRONTEND.post(channel='C-MAIN', thread_ts='1700000000.000100', text=<text 3d3d68
 log INFO 'Posted chunk 1/1 to Slack thread 1700000000.000100'
 _retry_button('C-MAIN', '1700000000.000100', '1700000000.000100', 'ref-1', <text 3d3d68925d>) -> None
 _swap_reaction('C-MAIN', '1700000000.000100', 'eyes', 'warning') -> None
+_offer_model_signin('C-MAIN', '1700000000.000100', 'codex', 'usage limit reached') -> False
 _write_scheduler_dump(msg_ts='1700000000.000100', user_msg='What is on my calendar this week?', thread_ts='1700000000.000100', needed_modules=set(), prompt_mode='mono', cr=<result 2>, claude_text=<text 3d3d68925d>, scheduler_trace='', draft_id=None, always=False) -> None
 _surface_run_drafts('C-MAIN', '1700000000.000100', 4096, 'run-0001', 'mono', tool_calls=<result 2>.tool_calls) -> []
 draft_events.gmail_ids_in(<text ec1accc9b3>) -> []

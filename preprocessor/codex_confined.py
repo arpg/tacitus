@@ -12,6 +12,9 @@ account's own ~/.codex/config.toml.
     codex_confined.py check     exit 0 when the sandbox holds, 3 when a
                                 command got out of it, 1 when neither is shown
     codex_confined.py try ...   the one command (check runs it)
+    codex_confined.py what-to-do   a check's JSON on stdin; for a check that
+                                did not pass in a container, what the person
+                                changes, in plain words
 
 `check` prints {"ok", "detail", "got_out"}; `detail` is a plain reason.
 `got_out` is true only when the command answered and did what a turn may
@@ -34,9 +37,12 @@ port the attempt outside would fail too. The internet has no such control (a com
 may be offline): the local listeners are the control for the network.
 
 deploy/enable-codex.sh runs it on a Mac as ea-bot before the sign-in and
-stops when it does not pass; the doctor runs it on a Mac where ea-bot has
-Codex. Reads are not confined by Codex on any system: what a command may
-read is what the account may read.
+stops when it does not pass; the doctor runs it on a Mac and in a container
+where ea-bot has Codex. In a container the entrypoint runs it at each start
+where Codex is picked and root keeps the answer: codex_cli.run starts no
+turn there without one that passed (container_refusal). Reads are not
+confined by Codex on any system: what a command may read is what the account
+may read.
 """
 from __future__ import annotations
 
@@ -45,6 +51,7 @@ import os
 import secrets
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -204,6 +211,9 @@ def check(*, codex_bin: str = "", home=None, runner=None) -> tuple[bool, str, bo
     """(holds, plain reason, got out), run as the account whose turns Codex runs."""
     import codex_cli
     runner = runner or subprocess.run
+    trouble = image_program_trouble() if in_image() else ""
+    if trouble:
+        return False, trouble, False
     exe = codex_bin or codex_cli.binary()
     if not exe:
         return False, f"codex not on PATH ({codex_cli.CODEX_BIN})", False
@@ -245,12 +255,138 @@ def check(*, codex_bin: str = "", home=None, runner=None) -> tuple[bool, str, bo
     return verdict(control, inside, why)
 
 
+# ── in a container ────────────────────────────────────────────────────
+# Docker's default settings do not let Codex make its sandbox, and a person
+# can take the setting that does (deploy/docker/codex.yaml) away again. The
+# image carries CONTAINER_MARK, in root's folder. The entrypoint, as root,
+# checks as ea-bot at each start and writes the answer to CONTAINER_RECORD,
+# where neither the owner nor ea-bot can write. The check, each turn and the
+# doctor start the image's own program by its path (image_program), and the
+# PATH of a turn holds no folder that ea-bot can change
+# (codex_harness.resident_path), since Codex looks there for the programs
+# that make its sandbox.
+
+CONTAINER_MARK = Path("/opt/codex/container-check")
+IMAGE_CODEX = Path("/opt/codex/bin/codex")
+IMAGE_SANDBOX = Path("/opt/codex/codex-resources/bwrap")
+CONTAINER_RECORD = Path("/run/ea-codex/sandbox.json")
+CONTAINER_KEEPER = 0        # root
+REFUSED = "the Codex sandbox check has not passed in this container"
+NOT_ITS_OWN = "the Codex in this container is not the one that it came with"
+APPARMOR_LIMIT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+
+
+def in_image() -> bool:
+    """This process runs in a container of the image."""
+    return os.path.lexists(CONTAINER_MARK)
+
+
+def image_program() -> str:
+    """The one Codex that runs in a container, by its path; '' on a computer
+    that is no container. No PATH and no setting names another one there."""
+    return str(IMAGE_CODEX) if in_image() else ""
+
+
+def image_program_trouble() -> str:
+    """NOT_ITS_OWN with the file, when the image's Codex or the program that
+    makes its sandbox is not root's alone to change; '' when both are."""
+    top = CONTAINER_MARK.parent
+    for path in {p: None for f in (IMAGE_CODEX, IMAGE_SANDBOX) for p in (f, *f.parents) if p.is_relative_to(top)}:
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return f"{NOT_ITS_OWN} ({path})"
+        if st.st_uid != CONTAINER_KEEPER or st.st_mode & 0o022:
+            return f"{NOT_ITS_OWN} ({path})"
+    return ""
+
+
+def start_again() -> str:
+    """The command that starts every container of this install anew, the bot
+    with them where the install has a chat: Compose leaves out a service
+    whose profile the command does not name."""
+    import ea_config
+    stored = ea_config.stored_config()
+    chat = bool(stored.get("profile")) and ea_config.resolve_profile(stored)[0] in ("assistant", "collaborator")
+    return f"docker compose {'--profile assistant ' if chat else ''}up -d --force-recreate"
+
+
+def container_record() -> dict | None:
+    """The last start's answer; None with none, or with one root did not write."""
+    try:
+        fd = os.open(CONTAINER_RECORD, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != CONTAINER_KEEPER or st.st_mode & 0o022:
+                return None
+            doc = json.loads(f.read(4096))
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def picked(model: str) -> bool:
+    """`model` is in the last answer that setup got in this container. The
+    container's start reads the same file (deploy/models.sh)."""
+    try:
+        return model in Path(os.environ["EA_MODELS_FILE"]).read_text(encoding="utf-8").split()
+    except (KeyError, OSError, ValueError):
+        return False
+
+
+def container_refusal() -> str:
+    """Why no Codex turn may run in this container; '' when the check passed
+    at its start, and on a computer that is no container. REFUSED alone means
+    that no check was made at the start: Codex was picked after it. A check
+    that did not pass adds its reason (hosted_failure.todo tells them apart)."""
+    if not in_image():
+        return ""
+    record = container_record()
+    if record is None:
+        return REFUSED
+    if record.get("ok") is True:
+        return ""
+    return f"{REFUSED}: {record.get('detail') or 'it gave no reason'}"
+
+
+def _apparmor_limits() -> bool:
+    try:
+        return APPARMOR_LIMIT.read_text().strip() == "1"
+    except OSError:
+        return False
+
+
+def what_to_do(detail: str) -> str:
+    """For a check that did not pass in a container: what the person changes,
+    by the cause that bwrap's words name."""
+    if NOT_ITS_OWN in detail:
+        return "To use Codex, put a new copy in: docker compose build."
+    runc = 'write EA_CODEX_APPARMOR=runc in the file named .env. This computer needs that name'
+    if "RTM_NEWADDR" in detail:
+        return f"To use Codex, {runc}."
+    if "new namespace" in detail:
+        return ("To use Codex, open the file named .env and add the line COMPOSE_FILE=compose.codex.yaml "
+                "(it may be there already, with a # in front: take the # away)."
+                + (f" Also {runc}." if _apparmor_limits() else ""))
+    if "Failed to make / slave" in detail:
+        return ("To use Codex, look at the line EA_CODEX_APPARMOR= in the file named .env. It must say "
+                + ("runc." if _apparmor_limits() else "unconfined."))
+    return "The part named Codex in docs/docker.md says what this computer must allow."
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv == ["check"]:
         ok, detail, got_out = check()
         print(json.dumps({"ok": ok, "detail": detail, "got_out": got_out}))
         return 0 if ok else (GOT_OUT if got_out else 1)
+    if argv == ["what-to-do"]:
+        try:
+            doc = json.loads(sys.stdin.read(4096))
+        except ValueError:
+            doc = {}
+        print(what_to_do(str(doc.get("detail") or "") if isinstance(doc, dict) else ""))
+        return 0
     if argv[:1] == ["try"] and len(argv) == 3:
         print(f"{MARK} {argv[1]} {json.dumps(attempt(json.loads(argv[2])))}")
         return 0

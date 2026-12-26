@@ -133,7 +133,7 @@ RETRY_LIMIT = 3
 # can cause, how long mail waits, how many failures its own batch may have
 # (about two days of them), the minutes to the next ask (doubled each time,
 # up to the maximum) and the batches one tick asks for at most.
-OUTAGE = frozenset({_hf.LIMIT, _hf.BUSY, _hf.SIGN_IN, _hf.MISSING, _hf.PERMISSION})
+OUTAGE = frozenset({_hf.LIMIT, _hf.BUSY, _hf.SIGN_IN, _hf.MISSING, _hf.SANDBOX, _hf.PERMISSION})
 WAIT_KEEP = timedelta(days=14)
 WAIT_TRIES = 180
 RETRY_MIN = 2

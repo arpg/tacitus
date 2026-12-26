@@ -59,8 +59,10 @@ PROBE_DIR_NAME = ".ea-codex-probe"
 
 
 def binary() -> str | None:
-    """The codex binary on PATH (or EA_CODEX_BIN), None when absent."""
-    return shutil.which(CODEX_BIN)
+    """The codex binary on PATH (or EA_CODEX_BIN), None when absent. In a
+    container it is the image's own (codex_confined.image_program)."""
+    import codex_confined
+    return codex_confined.image_program() or shutil.which(CODEX_BIN)
 
 
 def resident_program() -> str:
@@ -68,7 +70,12 @@ def resident_program() -> str:
     the PATH the prefix sets. On a Mac that PATH also holds Homebrew's
     folders, where the owner's Codex can be, so there it is the resident's
     own copy by its path: the one deploy/enable-codex.sh checked. An
-    EA_CODEX_BIN that is a path is used as it is."""
+    EA_CODEX_BIN that is a path is used as it is. In a container it is the
+    image's own by its path (codex_confined.image_program): the one the
+    check at the start tried."""
+    import codex_confined
+    if own := codex_confined.image_program():
+        return own
     if sys.platform != "darwin" or "/" in CODEX_BIN:
         return CODEX_BIN
     import owner_trust
@@ -452,8 +459,16 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
     of the features the run turns off stops before the turn and names it:
     the run then starts again without that name, and says so on stderr.
 
+    In a container nothing starts before the check of Codex's own sandbox
+    has passed there (codex_confined.container_refusal).
+
     What the result says about the account's sign-in is kept for the doctor
     and the sentinel (codex_login.note)."""
+    import codex_confined
+    if refused := codex_confined.container_refusal():
+        return {"output": "", "tool_calls": [], "exit_code": 126, "duration_s": 0.0,
+                "harness_error": refused, "num_turns": 0,
+                "usage": {}, "files": [], "stderr": refused}
     prefix = list(prefix or ())
     b = codex_bin or binary()
     if not b and not prefix:
