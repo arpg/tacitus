@@ -327,6 +327,11 @@ it (`remote_llm.call_lane`):
   After ten of those over at least two days the tick gives it up. An
   outage counts for nothing, however long it is and whatever it looks
   like (refused, a timeout, HTTP 502).
+  Your own replies, which the tick reads for the thread briefs, wait the
+  same way: for up to 14 days while the server answers nobody. A reply the
+  server breaks on (a timeout, a dropped connection, HTTP 500) is asked for
+  ten times over about 28 hours, with a longer wait after each try, and
+  then left alone.
 - **Interactive callers** (the writer, whose budget is shorter than a
   load, the chat lane on the local tier through the tool gateway, a
   question or an image read inside a turn, the spoken commute, the bot's
@@ -994,7 +999,9 @@ thread when a lane acts on it or the user asks in a room or thread.
   places. With none of them (Slack without that webhook, or no chat) it
   posts nothing, says so and keeps its window for the next run; the EA
   channel is never the fall-back. Mail the list digest covers is not
-  repeated. It is a diagnostic: it posts only in debug mode
+  repeated. Mail read late (after an outage) is in the first digest after
+  its read, for three days after it arrived; each message is in one digest
+  only. It is a diagnostic: it posts only in debug mode
   (docs/webchat.md, Debug mode), and with debug mode off each run still
   moves its window on.
 - **Cron lanes' reads.** A `cron-` run (a Codex ghost's `cron-ghost-codex-`

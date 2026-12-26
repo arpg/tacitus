@@ -4,6 +4,7 @@ calendar shim and the reduced briefing. Nothing here reaches the network
 or the real private dir."""
 import json
 import sys
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -969,6 +970,88 @@ def test_the_users_own_reply_in_another_thread_sent_in_an_outage_is_read_later(p
     assert fetched(_chat()) == 1
     assert mp.load_index()["by_key"][mp.message_key(own)]["status"] == "ok"
     assert fetched(_chat()) == 0
+
+
+CRASHED = rl.RemoteLLMError("HTTP 500: crashed")
+LOAD_TIMED_OUT = rl.ModelLoadingError(1e12, now=1e12 - 200, form="timeout", sent=True)
+
+
+@pytest.fixture(params=["its own thread", "another thread"])
+def reply_ticks(request, priv, monkeypatch):
+    """The user's reply in a row's own thread, or in another thread of the
+    row's people. The function returned runs one tick's end at `now`."""
+    _sealed(priv, mail="enforce")
+    inbound = _msg(1, cid="convS", received="2026-10-09T10:00:00Z")
+    own = _msg(2, frm="owner@example.edu", cid="convS", received="2026-10-09T15:00:00Z")
+    _store(inbound)
+    thread = [dict(m, body={"contentType": "text", "content": "x"}) for m in (inbound, own)]
+    row = {"id": "row-s", "conversation_id": "convS"}
+    rows = [row]
+    if request.param == "another thread":
+        rows = []
+        monkeypatch.setattr(mp, "_elsewhere_convs", lambda rows, ledger: {"convS": own["receivedDateTime"]})
+
+    class Graph(FakeGraph):
+        def get_conversation_messages(self, cid, top=50, include_drafts=False):
+            return thread, False
+
+    def tick(chat, now):
+        monkeypatch.setattr(mp, "_now", lambda: now)
+        out = mp.sync_briefs(graph=Graph([]), chat=chat, rows=rows, own_sent={},
+                             write=lambda i, **f: row.update(f), now=now)
+        return out, mp.load_index()["by_key"].get(mp.message_key(own)) or {}, row.get("thread_brief")
+    return tick
+
+
+@pytest.mark.parametrize("error", [TIMED_OUT, CRASHED, BAD_GATEWAY, LOAD_TIMED_OUT])
+def test_the_users_own_reply_met_in_a_timeout_outage_is_read_after_it(reply_ticks, error):
+    for i in range(18):     # three hours of ticks
+        _, rec, brief = reply_ticks(_fails(error), NOW + timedelta(minutes=10 * i))
+        assert rec["status"] == "error" and (brief is None or brief["own_checked"] is False)
+    # The server answers: read at the next try, which is due within hours.
+    asked = 0
+    for i in range(18, 40):
+        out, rec, brief = reply_ticks(_chat(), NOW + timedelta(minutes=10 * i))
+        asked += out["own_extracted"]
+    assert rec["status"] == "ok" and asked == 1
+    assert brief is None or (brief["own_checked"] is True and "own_next" not in brief
+                             and brief["user_replied_after_latest"] is True)
+
+
+@pytest.mark.parametrize("error", [TIMED_OUT, CRASHED, LOAD_TIMED_OUT])
+def test_an_own_reply_the_server_always_breaks_on_has_a_fixed_number_of_tries(reply_ticks, error):
+    asked, last = [], None
+    for i in range(6 * 24 * 3):     # three days of ticks
+        now = NOW + timedelta(minutes=10 * i)
+        # Between two tries the server can also be down for all.
+        chat = _fails(REFUSED) if i == 3 else _fails(error, asked=asked)
+        n = len(asked)
+        out, rec, brief = reply_ticks(chat, now)
+        last = now if len(asked) > n else last
+    assert len(asked) == mp.OWN_TRIES == rec["tries"]
+    assert timedelta(hours=24) < last - NOW < mp.WAIT_TIME, "the tries outlive an outage of a night"
+    assert out["fetched"] == 0 and (brief is None or brief["own_checked"] is True)
+
+
+def test_an_own_reply_with_no_answer_in_the_ticks_time_counts_as_a_try(reply_ticks, monkeypatch):
+    """The tick ends before the call does, so the call can leave no record.
+    One that fails after all is the same try."""
+    monkeypatch.setattr(mp, "SEAL_BUDGET_S", 0.5)
+    go, before = threading.Event(), set(threading.enumerate())
+
+    def slow(messages, **kw):
+        go.wait(30)
+        raise TIMED_OUT
+    try:
+        _, rec, brief = reply_ticks(slow, NOW)
+    finally:
+        go.set()
+        for t in set(threading.enumerate()) - before:
+            t.join(30)      # it writes to this test's store
+    assert rec["tries"] == 1 and rec["own"] is True and rec["keep_level"] == "full"
+    assert mp.errors_by_kind([rec]) == {"endpoint": 1}
+    assert brief is None or brief["own_checked"] is False
+    assert mp.load_index()["by_key"][rec["key"]]["tries"] == 1
 
 
 def test_the_tick_keeps_the_users_latest_send_per_thread(priv):
