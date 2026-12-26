@@ -249,6 +249,7 @@ mcp__claude_ai_Google_Drive__update_file
 mcp__claude_ai_Google_Drive__copy_file
 mcp__claude_ai_Google_Drive__trash_file
 mcp__claude_ai_Google_Drive__share_file
+mcp__claude_ai_Google_Drive__request_access
 
 # --- Slack MCP: posting ----------------------------------------------
 # Slack MCP is read-only by design. The orchestrator posts the agent's
@@ -281,7 +282,8 @@ mcp__claude_ai_Gmail__delete_label
 # The lanes run on a shared Claude account, and each connector on it loads
 # into a run that does not pass --strict-mcp-config. Task trackers, docs,
 # design and CRM connectors post comments, assign people and share files,
-# which notifies people, and no lane uses one. A rule that names a server
+# which notifies people, and no lane uses one. The Microsoft 365 connector
+# also reads a mailbox beside the mail mediator. A rule that names a server
 # denies all of its tools. The headless lanes run in dontAsk mode, where a
 # tool the allow list does not name is refused anyway; the bypass lanes
 # (the resident pane, the ea-bot shell) have only this list.
@@ -289,11 +291,16 @@ mcp__claude_ai_Asana
 mcp__claude_ai_Atlassian
 mcp__claude_ai_Box
 mcp__claude_ai_Canva
+mcp__claude_ai_Claude_Data
 mcp__claude_ai_Claude_Docs
 mcp__claude_ai_Figma
+mcp__claude_ai_Google_Docs
+mcp__claude_ai_Google_Sheets
+mcp__claude_ai_Google_Slides
 mcp__claude_ai_HubSpot
 mcp__claude_ai_Intercom
 mcp__claude_ai_Linear
+mcp__claude_ai_Microsoft_365
 mcp__claude_ai_Notion
 mcp__claude_ai_monday_com
 # A connector added to the account later is caught by verb: a deny rule
@@ -351,6 +358,46 @@ mcp__claude_ai_*__edit*
 mcp__claude_ai_*__*_edit*
 mcp__claude_ai_*__batch*
 mcp__claude_ai_*__*_batch*
+mcp__claude_ai_*__request*
+mcp__claude_ai_*__*_request*
+mcp__claude_ai_*__accept*
+mcp__claude_ai_*__*_accept*
+mcp__claude_ai_*__decline*
+mcp__claude_ai_*__*_decline*
+mcp__claude_ai_*__cancel*
+mcp__claude_ai_*__*_cancel*
+mcp__claude_ai_*__insert*
+mcp__claude_ai_*__*_insert*
+mcp__claude_ai_*__append*
+mcp__claude_ai_*__*_append*
+mcp__claude_ai_*__replace*
+mcp__claude_ai_*__*_replace*
+mcp__claude_ai_*__write*
+mcp__claude_ai_*__*_write*
+mcp__claude_ai_*__merge*
+mcp__claude_ai_*__*_merge*
+mcp__claude_ai_*__submit*
+mcp__claude_ai_*__*_submit*
+mcp__claude_ai_*__close*
+mcp__claude_ai_*__*_close*
+mcp__claude_ai_*__complete*
+mcp__claude_ai_*__*_complete*
+mcp__claude_ai_*__run*
+mcp__claude_ai_*__*_run*
+mcp__claude_ai_*__execute*
+mcp__claude_ai_*__*_execute*
+mcp__claude_ai_*__save*
+mcp__claude_ai_*__*_save*
+mcp__claude_ai_*__import*
+mcp__claude_ai_*__*_import*
+mcp__claude_ai_*__unshare*
+mcp__claude_ai_*__*_unshare*
+mcp__claude_ai_*__label_*
+mcp__claude_ai_*__*_label_*
+mcp__claude_ai_*__mark*
+mcp__claude_ai_*__*_mark*
+mcp__claude_ai_*__subscribe*
+mcp__claude_ai_*__*_subscribe*
 
 # --- File tools: the stores that steer every later session -------------
 # `~` is the running user's home (ea-bot's in every lane). Claude Code
