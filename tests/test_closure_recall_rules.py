@@ -291,6 +291,18 @@ def test_his_answer_to_the_one_person_who_wrote_since_the_close():
              MINE) == ""
     other = _mail("sam@example.org", "2026-09-02T10:30:00Z", ["me@example.edu"])
     assert f(RENEWED, [ask, other, answer], MINE) == ""
+    # a second person who wrote between the close and the reopening message,
+    # and one who wrote before the close
+    between = _mail("sam@example.org", "2026-09-02T09:00:00Z", ["me@example.edu"])
+    closed = dict(RENEWED, closed_by={"at": "2026-09-01T12:00:00Z"})
+    assert f(closed, [old, ask, answer], MINE) == "2026-09-02T11:00:00Z"
+    assert f(closed, [old, between, ask, answer], MINE) == ""
+    assert f(closed, [old, between, ask], MINE, sent_now=True) == ""
+    assert f(dict(RENEWED, closed_by={"at": "2026-09-02T09:30:00Z"}), [old, between, ask, answer],
+             MINE) == "2026-09-02T11:00:00Z"
+    # a close time that cannot be read, or is later than the message
+    for at in ("", None, "soon", "2026-09-03T00:00:00Z"):
+        assert f(dict(RENEWED, closed_by={"at": at}), [old, ask, answer], MINE) == "2026-09-02T11:00:00Z"
     # a row no new message reopened, and a thread Graph could not give
     assert f({"id": "response-b"}, [ask, answer], MINE) == ""
     assert f(RENEWED, None, MINE) == ""

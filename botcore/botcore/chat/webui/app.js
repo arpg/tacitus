@@ -2015,7 +2015,7 @@ function renderHome(box) {
   if (cal.length) {
     fold('h-cal', `Today's calendar (${cal.length})`, h('ul', {}, cal.map((e) => h('li', { class: e.past ? 'past' : null },
       h('time', {}, e.all_day ? 'All day' : `${hm(e.start)} to ${hm(e.end)}`), h('span', { class: 'h-title' }, e.title)))));
-  } else folds.push(h('p', { class: 'h-card h-cal-none' }, 'Nothing on your calendar today.'));
+  } else folds.push(h('p', { class: 'h-card h-cal-none' }, x.calendar_not_read || 'Nothing on your calendar today.'));
   // To read: the newest mail digests, each opening beside Today; a digest not yet read carries its count. Its menu
   // mutes or unmutes the digests, as a colour's menu does a project.
   const dg = S.channels.find((c) => c.kind === 'digest' && !c.archived && !c.hidden), reads = dg ? newest(topicsOf(dg.id)).slice(0, 4) : [];

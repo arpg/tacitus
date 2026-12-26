@@ -394,6 +394,8 @@ def qualifies_outlook(view_item: dict) -> bool:
     meant not to block (an interview's candidate-facing copy)."""
     if view_item.get("all_day"):
         return False
+    if view_item.get("blocks_availability") is False:
+        return False  # on a calendar the user set as not taking his time
     if ((view_item.get("show_as") or "").lower() == "free"
             and (view_item.get("my_response") or "") != "accepted"):
         return False
@@ -1334,13 +1336,13 @@ def _user_domain() -> str:
 
 
 def _graph_actions(*argv) -> dict:
-    """Run a graph_actions verb as a subprocess (the mediated Outlook path
-    that works for ea-bot). Raises on failure so the caller can mark the
+    """Run a graph_actions verb as a subprocess (the mediated path
+    that works for ea-bot, to Outlook or to the calendars on a Mac). Raises on failure so the caller can mark the
     Outlook source unreliable instead of treating it as empty."""
     cmd = ["python3", str(SCRIPT_DIR / "graph_actions.py"), *argv]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip()[:300] or "graph_actions failed")
+        raise RuntimeError((proc.stderr.strip() or proc.stdout.strip())[:300] or "graph_actions failed")
     out = proc.stdout
     return json.loads(out[out.index("{"):])
 

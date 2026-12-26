@@ -4,12 +4,13 @@ whether the EA-Managed calendar it read holds working hours.
 
 The owner-side preprocess reads every Google calendar before it works out
 free time (preprocess.compute_merged_availability). Each account whose
-read failed is noted here (`note`) with its kind (google, outlook), since
+read failed is noted here (`note`) with its kind (google, outlook, macos), since
 when it fails, the time of the last read and a fixed kind of reason; an
 account of that kind that the next read reads well drops out. The bot's
 lookup of meetings with an item's people (calendar_people) notes one
 calendar at a time (`mark`) when it was not read on several reads in a
-row, and drops an Outlook calendar it reads well. The status light reads
+row, and drops an Outlook or Mac calendar it reads well. The calendars on a Mac
+are one entry: they are read together or not at all. The status light reads
 the record (status_light.src_calendars) and shows one condition for
 every account in it. Each scheduling answer still says in its own reply
 when its times are not authoritative.
@@ -51,7 +52,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 import owner_trust  # noqa: E402
 
 FILE_NAME = "calendar-reads.json"
-KINDS = ("google", "outlook")
+KINDS = ("google", "outlook", "macos")
+# The one entry of kind macos: every calendar on the Mac.
+MAC_ACCOUNT = "Mac Calendar"
 # sign-in: the saved sign-in is gone or refused; service: the calendar
 # service did not answer (a server error, a limit, no answer in time);
 # other: anything else.
@@ -62,6 +65,17 @@ ACCOUNT_CHARS = 120
 _SIGN_IN = re.compile(r"(?i)\bhttp 401\b|auth|token|sign.?in|invalid_grant|expired|revoked|credential")
 _SERVICE = re.compile(r"(?i)\bhttp (?:429|5\d\d)\b|timed? ?out|timeout|connection|unavailable")
 _PRINTABLE = re.compile(r"[^\x20-\x7e]")
+
+
+def mac_not_read(briefing) -> str:
+    """The plain sentence of a briefing whose read of the calendars on this
+    Mac failed (its `calendar_fetch_errors` entry of kind macos), else "".
+    That briefing holds no event, so a reader that shows or judges the day
+    asks this before it takes no event for an empty day."""
+    for e in (briefing or {}).get("calendar_fetch_errors") or []:
+        if isinstance(e, dict) and e.get("kind") == "macos":
+            return str(e.get("error") or "") or "Your calendar was not read."
+    return ""
 
 
 def record_path() -> Path:

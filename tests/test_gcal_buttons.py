@@ -244,7 +244,7 @@ def test_the_card_names_the_google_calendar_instead_of_attendees():
     assert outlook.title == ":lock: *Confirm calendar invite*"
 
 
-def _post_ns():
+def _post_ns(cannot=""):
     ns = _bot_ns({"scheduling-preferences.json": PREFS, "user-profile.json": PROFILE})
     posted, cards, payloads = [], [], []
     ns.update(
@@ -259,6 +259,7 @@ def _post_ns():
         _event_time_text=lambda v, *a: v,
         # A Google event gets no join block: the card shows the text as staged.
         _invite_body_as_sent=lambda body, online: body + ("+JOIN" if online else ""),
+        _calendar_write_refusal=lambda: cannot,
         _deliver_confirmation=lambda *a: None)
     exec(_bot_fn("_staged_google_target"), ns)
     exec(_bot_fn("_post_event_confirmation"), ns)
@@ -512,7 +513,31 @@ def test_the_reschedule_and_delete_cards_name_the_google_calendar():
         assert "Calendar" not in [f.label for f in card.fields]
 
 
-def _stage_ns():
+ONLY_READ = "It can read the calendars on your Mac but cannot add, move or delete events there."
+
+
+def test_a_main_calendar_that_is_only_read_gets_no_create_button_and_a_google_one_does():
+    post, posted, cards, _ = _post_ns(ONLY_READ)
+    for calendar in ("", "outlook"):
+        post("C", "T", "Lunch", "s", "e", "", calendar=calendar)
+    assert not cards and [p["text"] for p in posted] == [
+        f":x: No Create button for 'Lunch'. {ONLY_READ}"] * 2
+    post("C", "T", "Dinner", "s", "e", "", calendar=FAMILY)
+    assert len(cards) == 1 and len(posted) == 2
+
+
+def test_a_main_calendar_that_is_only_read_gets_no_move_or_delete_button():
+    ns, posted, cards, _payloads = _stage_ns(ONLY_READ)
+    ns["_post_event_update_confirmation"]("C", "T", "E1", "Lunch", "2027-02-11T11:00:00", "2027-02-11T12:15:00")
+    ns["_post_event_delete_confirmation"]("C", "T", "E1", "")
+    assert not cards and ns["reads"] == [] and [p["text"] for p in posted] == [
+        f":x: No Reschedule button for 'Lunch'. {ONLY_READ}",
+        f":x: No Delete button for 'the event'. {ONLY_READ}"]
+    ns["_post_event_delete_confirmation"]("C", "T", "E1", "Night class", calendar=FAMILY)
+    assert len(cards) == 1
+
+
+def _stage_ns(cannot=""):
     ns = _bot_ns({"scheduling-preferences.json": PREFS, "user-profile.json": PROFILE})
     posted, cards, payloads, reads = [], [], [], []
     ns.update(
@@ -524,6 +549,7 @@ def _stage_ns():
         or _read(),
         _event_span_text=lambda s, e, *a: f"{s} to {e}",
         _event_time_local=lambda v: v,
+        _calendar_write_refusal=lambda: cannot,
         _deliver_confirmation=lambda *a: None)
     ns["reads"] = reads
     exec(_bot_fn("_staged_google_target"), ns)

@@ -92,6 +92,19 @@ def test_send_an_invite_shows_where_the_record_carries_the_one_time_they_took():
         assert not any(x.startswith(("They picked", "They offered")) for x in it["brief"]["standing"])
 
 
+def test_no_invite_is_offered_where_the_calendar_is_only_read(monkeypatch):
+    import accounts
+    backend = ["graph"]
+    monkeypatch.setattr(accounts, "configured", lambda kind, **kw: backend[0] if kind == "calendar" else "graph")
+
+    def tap(src):
+        return I.meeting_tap(I.find(src, "reply:response-r1"), src)
+    assert tap(_src("confirmation", [_iso(2)])) == "invite"
+    backend[0] = "macos"
+    assert tap(_src("confirmation", [_iso(2)])) == ""
+    assert tap(_src("request")) == "times"                                       # a reply needs no calendar write
+
+
 def test_the_utc_and_the_local_forms_of_a_time_both_count():
     zulu = datetime.fromtimestamp(F.at(13, 10) + 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     naive = _iso(1)[:19]
