@@ -393,7 +393,7 @@ unit_done(){
       serve_ok ;;
     harden) [ -L "$LIVE" ] || [ -f "$LIVE/.deployed-commit" ] ;;
     trust) read_plan; [ -n "$PLAN_JSON" ] && [ "$(plan_get must)" = 0 ] ;;
-    cron) crontab -l -u "$REAL_USER" 2>/dev/null | grep -v '^[[:space:]]*#' | grep -qF "$LIVE/" ;;
+    cron) grep -qF "$LIVE/" <<< "$(crontab -l -u "$REAL_USER" 2>/dev/null | grep -v '^[[:space:]]*#')" ;;
   esac
 }
 unit_run(){
@@ -647,7 +647,7 @@ holds_gate_commit(){ as_owner git -C "$CODE" cat-file -e HEAD:preprocessor/graph
 # checkout. Linux only: on macOS the gate is not available.
 gate_lines(){
   local lines; lines="$(cat)"
-  if [ "$OS" != Darwin ] && printf '%s\n' "$lines" | cut -f2 | grep -qx enable-graph-gate && ! holds_gate_commit; then
+  if [ "$OS" != Darwin ] && grep -qx enable-graph-gate <<< "$(cut -f2 <<< "$lines")" && ! holds_gate_commit; then
     printf '%s\n' "$lines" | awk -F'\t' -v OFS='\t' '
       $2 == "enable-graph-gate" {
         $2 = "-"; gsub(/[^ ]*deploy\/enable-graph-gate\.sh/, "<your git checkout>/deploy/enable-graph-gate.sh", $4) }
@@ -696,7 +696,7 @@ before="$(printf '%s\n' "$before" | gate_lines)"
 todo=""
 unavailable=""
 for s in $ORDER; do
-  if printf '%s\n' "$before" | awk -F'\t' -v s="$s" '$2 == s' | grep -q .; then
+  if [ -n "$(awk -F'\t' -v s="$s" '$2 == s' <<< "$before")" ]; then
     case " $RUNNABLE " in
       *" $s "*) todo="$todo $s" ;;
       *) unavailable="$unavailable $s" ;;

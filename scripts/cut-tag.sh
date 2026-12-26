@@ -64,11 +64,11 @@ run_release_tests() {
     RC=$?
     set -e
     printf '%s\n' "$OUT"
-    RUN_LINE=$(printf '%s\n' "$OUT" | grep -E "^Release tests " | head -1)
+    RUN_LINE=$(grep -m 1 "^Release tests " <<< "$OUT" || true)
     VERDICT_LINE="${RUN_LINE:-Release tests: exited $RC with no report}"
     case $RC in
         0) ;;
-        1) if printf '%s' "$RUN_LINE" | grep -q "RED"; then
+        1) if grep -q "RED" <<< "$RUN_LINE"; then
                $FORCE || fail "a regression case failed; fix it or --force"
            else
                echo "cut-tag: amber (a lane's mean fell); going on, the verdict is in the tag message"

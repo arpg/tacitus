@@ -178,8 +178,8 @@ status(){
         echo "  $LABEL: not loaded"
     fi
     echo "== pf =="
-    pfctl -s info 2>/dev/null | head -1 | sed 's/^/  /'
-    if [ -s "$TOKEN" ] && pfctl -s References 2>/dev/null | awk '{print $3}' | grep -qx "$(cat "$TOKEN")"; then
+    pfctl -s info 2>/dev/null | sed -n '1s/^/  /p'
+    if [ -s "$TOKEN" ] && grep -qx "$(cat "$TOKEN")" <<< "$(pfctl -s References 2>/dev/null | awk '{print $3}')"; then
         echo "  the policy's enable reference is held"
     else
         echo "  the policy holds no enable reference (the job takes one again within five minutes)"
@@ -221,7 +221,7 @@ rollback(){
         chmod -a "user:$RESIDENT inherited deny read,execute,readattr,readextattr,readsecurity" "$f" 2>/dev/null || true
         chmod -a "user:$RESIDENT deny write,append" "$f" 2>/dev/null || true
     done
-    if pfctl -a "$ANCHOR" -s rules 2>/dev/null | grep -q .; then
+    if [ -n "$(pfctl -a "$ANCHOR" -s rules 2>/dev/null)" ]; then
         die "the anchor $ANCHOR still has rules"
     fi
     say "done: the job, the anchor's rules, the enable reference, $RULES and the deny entries on Tailscale's local API are gone; $RESIDENT's connections are as before."
