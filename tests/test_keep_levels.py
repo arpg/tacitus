@@ -720,7 +720,7 @@ def test_the_digest_says_where_the_mail_is_kept(env):
     _extract(_msg("m1", "c1", received=_iso(NOW - timedelta(hours=1))), APPLY_BODY)
     rows = mg.digest_rows(NOW - timedelta(hours=3), NOW)
     text = mg.render_digest(rows, NOW - timedelta(hours=3))
-    assert "*Kept on your machine*" in text and "no hosted model saw these" in text
+    assert "*Kept on your machine*" in text and "no hosted model read their text" in text
 
 
 # ── Teams chats ───────────────────────────────────────────────────────

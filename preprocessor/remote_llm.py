@@ -113,6 +113,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -1420,6 +1421,16 @@ def chat(messages: list[dict], *, purpose: str, schema: dict | None = None,
         _let_go(loader)
 
 
+# The threads of this process whose request is at the server now.
+_asking: set[int] = set()
+
+
+def is_asking(thread_id: int) -> bool:
+    """Whether this thread's request is at the server now. A thread that
+    waits for a slot or for a load has none there."""
+    return thread_id in _asking
+
+
 def _attempt(messages: list[dict], payload: dict, *, purpose: str, use_model: str, cfg: dict,
              key: str, timeout: float, opener, slot_wait: float | None, breaker) -> dict:
     """One request: a slot, the post, the answer checked, the call record,
@@ -1441,8 +1452,12 @@ def _attempt(messages: list[dict], payload: dict, *, purpose: str, use_model: st
         rec["queue_ms"] = int((time.monotonic() - waited) * 1000)
         started = _clock()
         try:
-            data = _post(cfg["endpoint"] + "/chat/completions", key, payload,
-                         timeout, opener=opener)
+            _asking.add(threading.get_ident())
+            try:
+                data = _post(cfg["endpoint"] + "/chat/completions", key, payload,
+                             timeout, opener=opener)
+            finally:
+                _asking.discard(threading.get_ident())
             if "error" in data:
                 msg = data["error"].get("message", "") if isinstance(data["error"], dict) else str(data["error"])
                 raise RemoteLLMError(f"server error: {msg[:200]}")
