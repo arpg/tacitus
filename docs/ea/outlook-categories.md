@@ -62,8 +62,7 @@ tagged meanwhile waits no more. New mail is asked for before waiting
 mail, and one tick takes four batches of 25 at most. After a time away
 (the computer was off for a weekend) a tick reads all the mail since the
 last tick, two weeks back at most, sorts four batches, and the rest waits
-in the same way. While the model is
-signed out, at its limit, too busy or not installed, mail waits for up to
+in the same way. While the model is signed out, at its limit, too busy or not installed, mail waits for up to
 two weeks. After that it keeps no tag, and `backfill` still takes it. Any
 other failure can come from the text of a message, so a message whose
 batch failed so 180 times (about two days) gets `auto-tagged` alone.
@@ -76,8 +75,8 @@ tick lists Sent Items since the last tick and, for every conversation
 the user wrote in, replaces `needs-reply` and `scheduling` on the
 thread's inbox messages with `awaiting-reply`. A tick with nothing new
 is two Graph GETs and no model call. `backfill --days N` labels older
-inbox mail, also mail from a time away of more than two weeks; `status` shows how much mail waits and the state file
-(`~/.ea-private/mail-tagger.json`, log beside it as `.jsonl`).
+inbox mail, also mail from a time away of more than two weeks; `status`
+shows how much mail waits and the state file (`~/.ea-private/mail-tagger.json`, log beside it as `.jsonl`).
 
 The project tag comes from the project store. The prompt lists each
 active project with its parent, aliases, the addresses of its people and
