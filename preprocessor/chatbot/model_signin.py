@@ -1,14 +1,18 @@
 """The AI sign-in card (preprocessor/hosted_signin.py; docs/security-model.md,
-"AI sign-in from the chat"): `connect Codex` posts it, the owner's tap on
-its Sign in button starts the sign-in, and the card shows the link and the
-code while they work.
+"AI sign-in from the chat"): `connect Codex` or `connect Claude` posts it,
+the owner's tap on its Sign in button starts the sign-in, and the card shows
+the link while it works. Codex gives a code with it, to type on the page
+behind the link. For Claude that page gives the code, and the owner pastes it
+on the card in the web app, the one place that passes it on
+(hosted_signin.LiveSettings): it is never asked for as a chat message, and
+nothing here sees it.
 
 `connect Codex` comes from the owner's message, a tap in Settings or on the
 status light, and the card alone also follows a reply that failed because
 the sign-in ended. None of them starts anything. A tap on the card does,
 through a one-time token minted at the tap (graph_actions.py
 request-confirm, as the Send button's is). The sign-in runs as this
-process's child, the owner; the link and the code stay in memory
+process's child, the owner; the link and Codex's code stay in memory
 (hosted_signin.Live), on the card for as long as they work, and nowhere
 else.
 """
@@ -86,6 +90,13 @@ def _model_signin_card(nonce: str, title: str, lines: list, *, thread_ts: str, e
         ea_channel=ea_channel, no_default=True, live=live, passing=passing or [], failed=failed)
 
 
+def _model_signin_app() -> bool:
+    """The web app is here, alone or beside Slack: the one place where a
+    card takes a pasted code."""
+    return any(isinstance(getattr(fe, "settings_pages", None), dict)
+               for fe in (FRONTEND, getattr(FRONTEND, "shadow", None)))
+
+
 def _draw_model_signin(channel: str, msg_id: str, card: "_chat.ConfirmationCard") -> None:
     """The card at its new step, in place of the one before."""
     ref = _card_ref(channel, msg_id)
@@ -102,7 +113,10 @@ def _post_model_signin_card(key: str, channel: str, thread_ts: str | None) -> bo
     (_deliver_confirmation), or the line that says what to do instead. True
     when the card went out."""
     hs = _model_signin_mod()
-    plan = hs.plan(key)
+    if hs.PROVIDERS[key].paste and not _model_signin_app():
+        plan = {"status": "error", "text": f":information_source: {hs.at_the_computer(key)}"}
+    else:
+        plan = hs.plan(key)
     if plan.get("status") != "ok":
         FRONTEND.post(channel=channel, thread_ts=thread_ts or None,
                       text=plan.get("text") or MODEL_SIGNIN_FAILED)
@@ -118,8 +132,8 @@ def _post_model_signin_card(key: str, channel: str, thread_ts: str | None) -> bo
 
 
 def _handle_model_signin(channel: str, thread_ts: str, msg_ts: str, user_msg: str) -> bool:
-    """`connect Codex` posts the sign-in card, with no model call. True when
-    the message was that."""
+    """`connect Codex` or `connect Claude` posts the sign-in card, with no
+    model call. True when the message was that."""
     hs = _model_signin_mod()
     key = hs.parse_command(user_msg) if hs is not None else ""
     if not key:
@@ -148,7 +162,7 @@ def _offer_model_signin(channel: str, thread_ts: str, key: str, error: str) -> b
         if hs is None or key not in hs.PROVIDERS or _failure.kind(error) != _failure.SIGN_IN:
             return False
         nonce, at, thread = _MODEL_SIGNIN_LAST.get(key) or ("", "", "")
-        if hs.LIVE.running() or not hs.available(key)[0] \
+        if hs.LIVE.running() or not hs.available(key)[0] or hs.PROVIDERS[key].paste and not _model_signin_app() \
                 or ((at, thread) == (channel, thread_ts or "") and hs.card_live(nonce)):
             return False
         return _post_model_signin_card(key, channel, thread_ts)
@@ -205,6 +219,7 @@ def _run_model_signin(key: str, nonce: str, card_channel: str, card_id: str, whe
     p = hs.PROVIDERS[key]
     title = hs.card_words(nonce)[0] or f"Sign in to {p.name}"
     accounts = hs.card_accounts(nonce)
+    asks, gives = ("Claude Code", "link") if p.paste else (p.company, "code")
 
     def draw(lines, **kw):
         _draw_model_signin(card_channel, card_id, _model_signin_card(nonce, title, lines, **kw, **where))
@@ -213,20 +228,24 @@ def _run_model_signin(key: str, nonce: str, card_channel: str, card_id: str, whe
         n, of = int(line.get("n") or 1), int(line.get("of") or 1)
         # Which of the two it is, so an owner with two accounts gives each its own.
         which = MODEL_SIGNIN_FOR.get(accounts[n - 1] if n <= len(accounts) else "", "")
-        draw([f"Sign-in {n} of {of}{which}." if of > 1 else "Open the link, sign in and type the code."],
-             live="signin", passing=[str(line["link"]), f"Your code: `{line['code']}`", _model_signin_care(p)])
-        log.info(f"AI sign-in: {key} code {n} of {of} is on the card")
+        if line.get("again"):
+            return      # the app, where the code was pasted, asks for all of it
+        step = "Open the link, sign in and " + ("copy the code." if p.paste else "type the code.")
+        draw([f"Sign-in {n} of {of}{which}." if of > 1 else step],
+             live="signin", passing=[str(line["link"]), _model_signin_app_step() if p.paste
+                                     else f"Your code: `{line['code']}`", _model_signin_care(p)])
+        log.info(f"AI sign-in: {key} {gives} {n} of {of} is on the card")
 
     landed: list = []
 
     def on_saved(line):
         landed.append(line)
         if int(line.get("n") or 1) < int(line.get("of") or 1):
-            draw([f"The first sign-in worked. Asking {p.company} for the second code..."])
+            draw([f"The first sign-in worked. Asking {asks} for the second {gives}..."])
 
     out: dict = {}
     try:
-        draw([f"Asking {p.company} for your link and code..."])
+        draw([f"Asking {asks} for your link{'' if p.paste else ' and code'}..."])
         out = hs.LIVE.run(_mint_model_signin_token(nonce), on_code, on_saved)
     except Exception as e:
         log.error(f"AI sign-in: {type(e).__name__}")
@@ -239,8 +258,18 @@ def _run_model_signin(key: str, nonce: str, card_channel: str, card_id: str, whe
         _model_signin_landed(hs)
 
 
+def _model_signin_app_step() -> str:
+    """Where the code goes, for a card outside the web app."""
+    from preprocessor import brand
+    return (f"The page gives you a code. Paste it on this same card in the {brand.product()} app in your browser. "
+            "Never send it as a message.")
+
+
 def _model_signin_care(p) -> str:
-    """The line under a code: what it gives away, and to whom."""
+    """The line under a sign-in: what the code gives away, and to whom."""
+    if p.paste:
+        return (f"The link opens {p.company}'s own page. Sign in there only because you tapped Sign in here. "
+                "Never paste a code that someone sent you.")
     return (f"Type it only on {p.company}'s own page, and only because you tapped Sign in here. "
             f"Never type a code that someone sent you. {p.help}")
 

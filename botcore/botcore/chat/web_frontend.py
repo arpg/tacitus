@@ -152,7 +152,9 @@ in (`cookie` or `header`) and the device a relayed request names, for its
 change log.
 A POST must pass the same Host, Sec-Fetch-Site and Origin checks as
 every other, and a relayed one (`X-Tacitus-Relay`) is refused: settings
-change only in the owner's own web chat.
+change only in the owner's own web chat. A page with `acts` changes no
+setting: it goes with a card, so it is read and answered by a request
+that may press that card's buttons, and by no other.
 
 The state of a conversation (docs/webchat-state.md, thread_state.py):
 the `thread_state` table holds one state per thread (needs_you, working,
@@ -7866,23 +7868,26 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         """`/api/settings/<name>`: a settings page the host registered.
         GET answers its data; POST saves the JSON body, which only the
         owner's own web chat may do (never a relayed request). A page
-        with `acts` holds what a card's button started, so it answers only
-        a request that may press a card."""
+        with `acts` holds what a card's button started, so it answers and
+        takes a body only from a request that may press a card, as the
+        button itself does."""
         page = self.fe.settings_pages.get(name)
         if page is None:
             raise _HttpError(404, "no such settings page")
+        acts = getattr(page, "acts", False)
+        if acts and not self._relay_cards_allowed():
+            raise _HttpError(403, "this device does not press card buttons")
         if method == "GET":
-            if getattr(page, "acts", False) and not self._relay_cards_allowed():
-                raise _HttpError(403, "this device does not press card buttons")
             try:
                 out = page.get()
             except ValueError as e:   # a page that cannot be read says why
                 raise _HttpError(400, str(e)[:500]) from None
             self._json(200, out)
             return
-        if self.headers.get("X-Tacitus-Relay") is not None:
-            raise _HttpError(403, "settings change only in the owner's own web chat")
-        self._refuse_code_paired("change a setting")
+        if not acts:
+            if self.headers.get("X-Tacitus-Relay") is not None:
+                raise _HttpError(403, "settings change only in the owner's own web chat")
+            self._refuse_code_paired("change a setting")
         body = self._read_json()
         # Who made the change, for a page that logs it: the credential that
         # signed this request in, and the device a relayed request names.

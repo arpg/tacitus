@@ -89,7 +89,7 @@ def detail(error: str, provider: str) -> str:
 # The AI services a person signs in to again from the chat, by name, and
 # the words that ask for the card (hosted_signin.PROVIDERS). Where the card
 # cannot work, the same words give the step on the computer.
-CHAT_SIGN_IN = {"Codex": "connect Codex"}
+CHAT_SIGN_IN = {"Codex": "connect Codex", "Claude": "connect Claude"}
 
 
 def todo(error: str, provider: str, again: str = "ask again") -> str:

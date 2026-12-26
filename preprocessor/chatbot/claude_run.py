@@ -48,14 +48,15 @@ _LOGIN_LOST_MARKERS = (_NOT_LOGGED_IN, "Failed to authenticate",
 
 def _login_lost_message() -> str:
     """What a turn posts in place of the CLI's 'Not logged in' line: the
-    one command that restores ea-bot's login (docs/SETUP.md 'Common
-    failures')."""
-    return (f"{_brand.assistant()} is offline: ea-bot's Claude login has lapsed or its stored token is "
-            "refused, so no turn can run. Restore the login in a terminal on the host: "
+    words that ask for the sign-in card, and the command that restores
+    ea-bot's login at the computer (docs/SETUP.md 'Common failures'). With
+    the card under it, hosted_failure.with_card changes its second sentence."""
+    return (f"{_brand.assistant()} is offline: its Claude sign-in ended or is refused. "
+            "Say `connect Claude` in the chat to sign in again, then ask again. "
+            "Or restore the login in a terminal on the computer that runs it: "
             f"`cd / && sudo -u {EA_BOT_USER} env HOME={EA_BOT_HOME} {CLAUDE_BIN}`, then "
             "`/login`, then Ctrl+C. A token kept by scripts/install/ea-bot-token.sh is "
-            "renewed by running that script again. The sentinel reports the same on the "
-            "health channel until it is fixed.")
+            "renewed by running that script again.")
 
 
 def _plain_mail_id(value) -> bool:
@@ -232,6 +233,9 @@ class ClaudeResult:
     stalled: bool = False
     # True when the user stopped the run (a `stop` in its thread).
     cancelled: bool = False
+    # True when the CLI said that its login is gone, before any model wrote
+    # a word: a reply that only quotes such a line is not one.
+    login_lost: bool = False
 
 
 def _stop_claude(proc: subprocess.Popen, grace_s: float = 10.0) -> None:
@@ -643,6 +647,7 @@ def _run_claude_streaming(
             returncode=proc.returncode,
             stderr="\n".join(stderr_lines),
             gmail_draft_ids=gmail_draft_ids,
+            login_lost=bool(_hit) and not usage.get("output_tokens"),
         ))
 
     # Should never reach here, but satisfy the return type

@@ -1415,6 +1415,7 @@ from preprocessor.chatbot.model_signin import (  # noqa: E402,F401
     _MODEL_SIGNIN_STARTED, _MODEL_SIGNIN_LOCK, _model_signin_mod, _mint_model_signin_token,
     _model_signin_card, _draw_model_signin, _post_model_signin_card, _handle_model_signin,
     _offer_model_signin, on_model_signin_start, _run_model_signin, _model_signin_care,
+    _model_signin_app, _model_signin_app_step,
     _model_signin_landed, on_model_signin_cancel, _settle_cut_off_signins,
 )
 

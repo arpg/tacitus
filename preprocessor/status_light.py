@@ -346,13 +346,19 @@ def _outlook_from_chat() -> bool:
         return False
 
 
-# The Codex sign-ins, by the account of each check (codex_login.py): they
-# come back from the chat too, on a card whose one tap repairs every
-# account that is signed out (hosted_signin.py).
-CODEX_ACCOUNT = {"ea_bot_codex_login": "assistant", "owner_codex_login": "owner"}
-CODEX_CHAT_ACTION = {"label": "Sign in again", "say": "connect Codex"}
-CODEX_CHAT_TODO = (f"Tap Sign in again, and {_brand.product()} sends you a card to sign in to "
-                   "Codex again from your phone.")
+# The AI sign-ins, by the service and the account of each check
+# (codex_login.py, claude_login.py): they come back from the chat too, on a
+# card whose one tap repairs every account that is signed out
+# (hosted_signin.py).
+AI_ACCOUNT = {"ea_bot_login": ("claude", "Claude", "assistant"),
+              "ea_bot_codex_login": ("codex", "Codex", "assistant"),
+              "owner_codex_login": ("codex", "Codex", "owner")}
+
+
+def _ai_chat_words(name: str) -> tuple[str, dict]:
+    """What to do and the button, where the service signs in from the chat."""
+    return (f"Tap Sign in again, and {_brand.product()} sends you a card to sign in to {name} again from your phone.",
+            {"label": "Sign in again", "say": f"connect {name}"})
 
 
 def _hosted_signin():
@@ -363,19 +369,19 @@ def _hosted_signin():
     return hosted_signin
 
 
-def _codex_from_chat() -> bool:
-    """Whether Codex signs in again from the chat on this install."""
+def _ai_from_chat(key: str) -> bool:
+    """Whether this service signs in again from the chat on this install."""
     try:
-        return _hosted_signin().available("codex")[0]
+        return _hosted_signin().available(key)[0]
     except Exception:
         return False
 
 
-def _codex_back(ctx: Ctx, account: str, checked: float | None) -> bool:
+def _ai_back(ctx: Ctx, key: str, account: str, checked: float | None) -> bool:
     """A chat sign-in put this account's login in place after the
     sentinel's last run, which found it gone (hosted_signin.signed_in_at)."""
     try:
-        at = _hosted_signin().signed_in_at(ctx.private, "codex", account)
+        at = _hosted_signin().signed_in_at(ctx.private, key, account)
     except Exception:
         return False
     return bool(at and checked and at > checked)
@@ -455,7 +461,8 @@ def src_sentinel(ctx: Ctx) -> list[Condition]:
             continue
         if check == "mail_sign_in" and _signed_in_since(ctx, checked):
             continue
-        if check in CODEX_ACCOUNT and _codex_back(ctx, CODEX_ACCOUNT[check], checked):
+        ai, name, account = AI_ACCOUNT.get(check, ("", "", ""))
+        if ai and _ai_back(ctx, ai, account, checked):
             continue
         detail = str(r.get("detail") or "")[:DETAIL_CHARS]
         if check == "recent_failures":
@@ -470,8 +477,8 @@ def src_sentinel(ctx: Ctx) -> list[Condition]:
         action = dict(SENTINEL_ACTIONS[check]) if check in SENTINEL_ACTIONS else None
         if check == "mail_sign_in" and _outlook_from_chat():
             todo, action = OUTLOOK_CHAT_TODO, dict(OUTLOOK_CHAT_ACTION)
-        if check in CODEX_ACCOUNT and _codex_from_chat():
-            todo, action = CODEX_CHAT_TODO, dict(CODEX_CHAT_ACTION)
+        if ai and _ai_from_chat(ai):
+            todo, action = _ai_chat_words(name)
         out.append(Condition(f"sentinel:{check}", level, title, line, todo, "sentinel",
                              f"Sentinel check {check}, last run {_iso(checked)}:\n{detail}",
                              since=_ts(since.get(check)), push=push, action=action))
