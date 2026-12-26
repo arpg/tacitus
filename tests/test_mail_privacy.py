@@ -979,7 +979,9 @@ LOAD_TIMED_OUT = rl.ModelLoadingError(1e12, now=1e12 - 200, form="timeout", sent
 @pytest.fixture(params=["its own thread", "another thread"])
 def reply_ticks(request, priv, monkeypatch):
     """The user's reply in a row's own thread, or in another thread of the
-    row's people. The function returned runs one tick's end at `now`."""
+    row's people. The function returned runs one tick's end at `now`; its
+    `send` puts one more reply of his in the thread, and `thread` is the
+    thread's mail."""
     _sealed(priv, mail="enforce")
     inbound = _msg(1, cid="convS", received="2026-10-09T10:00:00Z")
     own = _msg(2, frm="owner@example.edu", cid="convS", received="2026-10-09T15:00:00Z")
@@ -987,9 +989,11 @@ def reply_ticks(request, priv, monkeypatch):
     thread = [dict(m, body={"contentType": "text", "content": "x"}) for m in (inbound, own)]
     row = {"id": "row-s", "conversation_id": "convS"}
     rows = [row]
+    sent = {}
     if request.param == "another thread":
         rows = []
-        monkeypatch.setattr(mp, "_elsewhere_convs", lambda rows, ledger: {"convS": own["receivedDateTime"]})
+        monkeypatch.setattr(mp, "_elsewhere_convs", lambda rows, ledger: {
+            "convS": sent.get("convS", own["receivedDateTime"])})
 
     class Graph(FakeGraph):
         def get_conversation_messages(self, cid, top=50, include_drafts=False):
@@ -997,9 +1001,16 @@ def reply_ticks(request, priv, monkeypatch):
 
     def tick(chat, now):
         monkeypatch.setattr(mp, "_now", lambda: now)
-        out = mp.sync_briefs(graph=Graph([]), chat=chat, rows=rows, own_sent={},
+        out = mp.sync_briefs(graph=Graph([]), chat=chat, rows=rows, own_sent=sent,
                              write=lambda i, **f: row.update(f), now=now)
         return out, mp.load_index()["by_key"].get(mp.message_key(own)) or {}, row.get("thread_brief")
+
+    def send(now):
+        msg = _msg(3, frm="owner@example.edu", cid="convS", received=mp._iso(now))
+        thread.append(dict(msg, body={"contentType": "text", "content": "y"}))
+        sent["convS"] = msg["receivedDateTime"]
+        return mp.message_key(msg)
+    tick.send, tick.thread = send, thread
     return tick
 
 
@@ -1033,22 +1044,108 @@ def test_an_own_reply_the_server_always_breaks_on_has_a_fixed_number_of_tries(re
     assert out["fetched"] == 0 and (brief is None or brief["own_checked"] is True)
 
 
-def test_an_own_reply_with_no_answer_in_the_ticks_time_counts_as_a_try(reply_ticks, monkeypatch):
-    """The tick ends before the call does, so the call can leave no record.
-    One that fails after all is the same try."""
-    monkeypatch.setattr(mp, "SEAL_BUDGET_S", 0.5)
-    go, before = threading.Event(), set(threading.enumerate())
+def test_an_own_reply_that_waits_is_read_though_a_newer_one_was_read_first(reply_ticks):
+    for i in range(10):     # his first reply times out; its next try is not due yet
+        now = NOW + timedelta(minutes=10 * i)
+        _, rec, _ = reply_ticks(_fails(TIMED_OUT), now)
+    now += timedelta(minutes=5)
+    assert rec["tries"] == 4 and not mp._own_due(rec, now)
+    newer = reply_ticks.send(now)
+    asked = []
+    out, rec, brief = reply_ticks(_chat(calls=asked), now)
+    assert mp.load_index()["by_key"][newer]["status"] == "ok" and len(asked) == 1
+    assert rec["status"] == "error" and (brief is None or brief["own_checked"] is False)
+    for i in range(1, 6 * 7):
+        out, rec, brief = reply_ticks(_chat(calls=asked), now + timedelta(minutes=10 * i))
+    assert rec["status"] == "ok" and len(asked) == 2 and out["fetched"] == 0
+    assert brief is None or brief["own_checked"] is True
 
-    def slow(messages, **kw):
+
+def test_two_own_replies_that_wait_are_each_read_at_their_own_time(reply_ticks):
+    for i in range(10):
+        now = NOW + timedelta(minutes=10 * i)
+        reply_ticks(_fails(TIMED_OUT), now)
+    now += timedelta(minutes=5)
+    newer = reply_ticks.send(now)
+    reply_ticks(_fails(TIMED_OUT), now)     # its first try; the older one waits for its fifth
+    _, rec, _ = reply_ticks(_chat(), now + mp.OWN_GAP)
+    assert mp.load_index()["by_key"][newer]["status"] == "ok" and rec["status"] == "error"
+
+
+def test_an_own_reply_out_of_tries_has_one_more_when_its_thread_has_newer_mail(reply_ticks):
+    asked = []
+    for i in range(6 * 24 * 2):
+        now = NOW + timedelta(minutes=10 * i)
+        _, rec, _ = reply_ticks(_fails(TIMED_OUT, asked=asked), now)
+    assert len(asked) == mp.OWN_TRIES == rec["tries"]
+    reply_ticks.send(now + timedelta(minutes=5))
+    old_only = _fails(TIMED_OUT, only="\nx", asked=asked)
+    for i in range(1, 6 * 24):      # it breaks the server once more, and that is all
+        out, rec, _ = reply_ticks(old_only, now + timedelta(minutes=10 * i))
+    assert rec["tries"] == mp.OWN_TRIES + 1 and out["fetched"] == 0
+    assert len(asked) == mp.OWN_TRIES + 2, "one call more for each reply"
+
+
+def test_an_own_reply_gone_from_its_thread_is_not_looked_for_without_end(reply_ticks):
+    reply_ticks(_fails(TIMED_OUT), NOW)
+    reply_ticks.thread.pop()
+    for i in range(16):
+        out, _, _ = reply_ticks(_chat(), NOW + timedelta(days=i))
+    assert out["fetched"] == 0
+
+
+@pytest.fixture
+def real_client(monkeypatch):
+    """The real client on a server that never answers in the tick's time:
+    the list of requests that went out, and a function that ends the calls."""
+    monkeypatch.setattr(mp, "SEAL_BUDGET_S", 0.5)
+    monkeypatch.setattr(rl, "api_key", lambda: "k")
+    go, before, sent = threading.Event(), set(threading.enumerate()), []
+
+    def post(url, key, payload, timeout, opener=None):
+        sent.append(payload)
         go.wait(30)
         raise TIMED_OUT
-    try:
-        _, rec, brief = reply_ticks(slow, NOW)
-    finally:
+
+    def end():
         go.set()
         for t in set(threading.enumerate()) - before:
             t.join(30)      # it writes to this test's store
-    assert rec["tries"] == 1 and rec["own"] is True and rec["keep_level"] == "full"
+    monkeypatch.setattr(rl, "_post", post)
+    monkeypatch.setattr(rl, "_sleep", lambda s: go.wait(30))
+    yield sent, end
+    end()
+
+
+@pytest.mark.parametrize("held", ["another reader has the message", "no free slot", "the model loads"])
+def test_an_own_reply_whose_request_did_not_go_out_has_used_no_try(reply_ticks, real_client, held):
+    sent, _end = real_client
+    msg = reply_ticks.thread[1]
+    slots, claim = [], None
+    if held == "no free slot":
+        slots = [rl._acquire_slot(9) for _ in range(9)]
+    elif held == "the model loads":
+        t = rl._clock()
+        rl._edit_reload(lambda st: st.update(episode={"since": t, "until": t + 200, "seen": t}))
+    else:
+        claim = mp._message_claim(mp.message_key(msg)).__enter__()
+    try:
+        _, rec, brief = reply_ticks(None, NOW)
+        assert sent == [] and rec == {} and (brief is None or brief["own_checked"] is False)
+    finally:
+        for fd in slots:
+            rl.os.close(fd)
+        if claim:
+            claim.__exit__()
+
+
+def test_an_own_reply_with_no_answer_in_the_ticks_time_counts_as_a_try(reply_ticks, real_client):
+    """The tick ends before the call does, so the call can leave no record.
+    One that fails after all is the same try."""
+    sent, end = real_client
+    _, rec, brief = reply_ticks(None, NOW)
+    end()
+    assert len(sent) == 1 and rec["tries"] == 1 and rec["own"] is True and rec["keep_level"] == "full"
     assert mp.errors_by_kind([rec]) == {"endpoint": 1}
     assert brief is None or brief["own_checked"] is False
     assert mp.load_index()["by_key"][rec["key"]]["tries"] == 1

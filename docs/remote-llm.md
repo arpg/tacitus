@@ -330,8 +330,11 @@ it (`remote_llm.call_lane`):
   Your own replies, which the tick reads for the thread briefs, wait the
   same way: for up to 14 days while the server answers nobody. A reply the
   server breaks on (a timeout, a dropped connection, HTTP 500) is asked for
-  ten times over about 28 hours, with a longer wait after each try, and
-  then left alone.
+  ten times over about 28 hours, with a longer wait after each try. A
+  request with no answer when the tick's time ends (75 seconds) is a try
+  too, also while the server loads the model; a reply that still waits for
+  a free slot has used none. Then the reply is left alone, except for one
+  more try when the tick reads its thread again for newer mail.
 - **Interactive callers** (the writer, whose budget is shorter than a
   load, the chat lane on the local tier through the tool gateway, a
   question or an image read inside a turn, the spoken commute, the bot's

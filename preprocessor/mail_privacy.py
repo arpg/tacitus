@@ -436,15 +436,16 @@ def waits_for_server(rec: dict | None) -> bool:
 
 def _own_waits(rec: dict | None, now: datetime) -> bool:
     """Whether the user's own message, whose record is `rec`, is still to
-    be read: an outage or a load left it. While the server answers nobody
-    it is asked for again for OWN_WAIT; one the server breaks on has
-    OWN_TRIES calls."""
+    be read: an outage or a load left it. It is asked for again for
+    OWN_WAIT; one the server breaks on has OWN_TRIES calls in that time."""
     if rec is None:
         return True
+    at = _parse(rec.get("received") or "")
+    if at is not None and now - at >= OWN_WAIT:
+        return False
     if rec.get("status") == "error" and rec.get("fault") == remote_llm.TEXT:
         return int(rec.get("tries") or 0) < OWN_TRIES
-    at = _parse(rec.get("received") or "")
-    return waits_for_server(rec) and (at is None or now - at < OWN_WAIT)
+    return waits_for_server(rec)
 
 
 def _own_next(rec: dict | None) -> str:
@@ -3733,8 +3734,8 @@ def _inline_records(msgs: list[dict], *, graph, cfg: dict, chat=None,
     budget_s and at most INLINE_MSG_CAP messages (a cap of twelve left the
     rest of every long thread unread in the backtest); each record lands
     in the store as it finishes. Workers are daemon threads, so a late
-    answer never holds the caller. Returns the messages asked for that had
-    no answer when the budget ran out."""
+    answer never holds the caller. Returns the messages whose request was
+    at the server with no answer when the budget ran out."""
     import queue
     if not msgs:
         return []
@@ -3745,7 +3746,7 @@ def _inline_records(msgs: list[dict], *, graph, cfg: dict, chat=None,
     left = [min(len(msgs), INLINE_MSG_CAP)]
     lock = threading.Lock()
     done = threading.Event()
-    asking: dict[int, dict] = {}
+    reading: dict[int, dict] = {}
 
     def work():
         while True:
@@ -3754,14 +3755,14 @@ def _inline_records(msgs: list[dict], *, graph, cfg: dict, chat=None,
             except queue.Empty:
                 return
             with lock:
-                asking[id(m)] = m
+                reading[threading.get_ident()] = m
             try:
                 read_once(m, graph=graph, cfg=cfg, chat=chat, full=m,
                           own=_addr(m.get("from")) in user)
             except Exception as e:
                 print(f"mail_privacy: inline read failed: {str(e)[:120]}", file=sys.stderr)
             with lock:
-                asking.pop(id(m), None)
+                reading.pop(threading.get_ident(), None)
                 left[0] -= 1
                 if left[0] == 0:
                     done.set()
@@ -3770,7 +3771,7 @@ def _inline_records(msgs: list[dict], *, graph, cfg: dict, chat=None,
         threading.Thread(target=work, daemon=True).start()
     done.wait(timeout=budget_s)
     with lock:
-        return list(asking.values())
+        return [m for thread, m in reading.items() if remote_llm.is_asking(thread)]
 
 
 def _graph_message(m: dict) -> dict:
@@ -4130,16 +4131,20 @@ def _read_own(msgs: list[dict], *, graph, cfg: dict, chat, user: set[str],
               now: datetime) -> tuple[list[dict], int]:
     """Read the user's own messages among a thread's `msgs` that have no
     good record. Returns (his messages, how many were asked for). One the
-    server broke on waits for its next try, and is left alone after the
-    last one."""
+    server broke on waits for its next try. After the last one it is left
+    alone, but for one more try each time newer mail is in the thread."""
     import admissions_filter as af
     by_key = load_index()["by_key"]
     own = [m for m in msgs if not m.get("isDraft") and _addr(m.get("from")) in user]
-    todo = []
-    for m in own:
-        rec = by_key.get(message_key(m)) or {}
-        if rec.get("status") != "ok" and (rec.get("fault") != remote_llm.TEXT or _own_due(rec, now)):
-            todo.append(m)
+    newest = max((m.get("receivedDateTime") or "" for m in msgs if not m.get("isDraft")), default="")
+
+    def ask(rec: dict) -> bool:
+        if rec.get("status") == "ok":
+            return False
+        if rec.get("fault") != remote_llm.TEXT:
+            return True
+        return _own_due(rec, now) if _own_waits(rec, now) else newest > str(rec.get("ts") or "")
+    todo = [m for m in own if ask(by_key.get(message_key(m)) or {})]
     for m in _inline_records(todo, graph=graph, cfg=cfg, chat=chat, user=user, budget_s=SEAL_BUDGET_S):
         # The call outlives the tick's time, and the tick's end can end it
         # with no record. The try is noted here; a late answer still counts.
@@ -4243,11 +4248,10 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
             continue
         if out["fetched"] >= cap:
             break
-        recs = index["by_conv"].get(conv) or []
-        have = max((str(r.get("received") or "") for r in recs
-                    if r.get("own") and not _own_due(r, now)), default="")
-        if have and have >= at:
-            continue    # his newest message there has its record, or waits for its next try
+        recs = [r for r in index["by_conv"].get(conv) or [] if r.get("own")]
+        have = max((str(r.get("received") or "") for r in recs), default="")
+        if have and have >= at and not any(_own_due(r, now) for r in recs):
+            continue    # his newest message there has its record, and none there is due
         try:
             graph = graph or _default_graph()
             msgs, _trunc = graph.get_conversation_messages(conv, top=50)
