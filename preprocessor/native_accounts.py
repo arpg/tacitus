@@ -1234,7 +1234,7 @@ def _dedupe(msgs: list) -> list:
 
 # The name the solver knows the EA-Managed calendar by. Only the calendar the
 # scope names as `ea_managed` carries it: a title is anyone's text.
-EA_MANAGED = "ea-managed"
+MANAGED_SOURCE = "ea-managed"
 
 
 def _instant(ev: dict, key: str) -> datetime:
@@ -1261,8 +1261,8 @@ def _all_day_dates(ev: dict) -> tuple:
 
 def _source_calendar(calendar_id: str, title: str, scope: NativeScope) -> str:
     if calendar_id and calendar_id == scope.ea_managed:
-        return EA_MANAGED
-    return f"{title} (Mac)" if title.strip().lower() == EA_MANAGED else title
+        return MANAGED_SOURCE
+    return f"{title} (Mac)" if title.strip().lower() == MANAGED_SOURCE else title
 
 
 def graph_event(ev: dict, scope: NativeScope) -> dict:
