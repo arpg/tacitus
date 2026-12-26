@@ -325,6 +325,15 @@ def container_record() -> dict | None:
     return doc if isinstance(doc, dict) else None
 
 
+def picked() -> bool:
+    """Codex is in the last answer that setup got in this container. The
+    container's start reads the same file (deploy/models.sh)."""
+    try:
+        return "codex" in Path(os.environ["EA_MODELS_FILE"]).read_text(encoding="utf-8").split()
+    except (KeyError, OSError, ValueError):
+        return False
+
+
 def container_refusal() -> str:
     """Why no Codex turn may run in this container; '' when the check passed
     at its start, and on a computer that is no container. REFUSED alone means

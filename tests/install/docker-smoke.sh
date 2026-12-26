@@ -29,6 +29,8 @@
 #          that has the settings. In a second project, an install with a
 #          chat: Codex is picked while the bot runs, and the command that
 #          setup prints last gives the bot a check of its own that passed.
+#          There the web app's sign-in card is ready, with the image's own
+#          Codex, and a login it saves is in the next container.
 #          No real sign-in, no model call.
 #
 #   bash tests/install/docker-smoke.sh              # all, image ea-system:worktree-check
@@ -180,6 +182,35 @@ smoke_codex_chat() {
         sleep 1
     done
     jq -e '.ok == true' "$WORK/record" || fail "the bot that runs has no check that passed"
+    smoke_codex_card
+}
+
+# The web app's sign-in card, in the bot's container and as its account: the
+# program that would show the link and the code is the image's own, only
+# ea-bot's sign-in is asked for, and a login that the card saves is there for
+# the next turn after the container is made again. The login is made up.
+in_bot() {
+    local owner; owner="$(image_owner)"
+    codex_compose --profile assistant exec -T --user "$owner" -e "HOME=/home/$owner" -e "USER=$owner" bot "$@"
+}
+smoke_codex_card() {
+    local login head='import json, sys; sys.path.insert(0, "/opt/ea-system/preprocessor")
+import codex_login as cl, hosted_signin as hs'
+    login="$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$REPO/tests" python3 -c \
+        'import json, fake_codex_signin as f; print(json.dumps(f.login("pat")))')"
+    log "codex: the sign-in card in the bot's container"
+    in_bot ea-entrypoint __with_env python3 -c "$head"'
+plan = hs.plan("codex")
+assert plan["status"] == "ok" and plan["accounts"] == [cl.ASSISTANT], plan
+assert hs.available("codex")[0] and hs.trusted_program("codex") == "/opt/codex/bin/codex"
+print("saved over:", hs._put(hs.PROVIDERS["codex"], cl.ASSISTANT, sys.argv[1].encode()))' "$login" \
+        || fail "the sign-in card does not work in the container"
+    codex_compose --profile assistant up -d --force-recreate
+    in_bot ea-entrypoint __with_env python3 -c "$head"'
+assert cl.state(cl.ASSISTANT) == cl.SIGNED_IN, cl.state(cl.ASSISTANT)
+assert hs._store("look", cl.ASSISTANT) == "there"' || fail "the next container does not have the saved sign-in"
+    [ "$(codex_compose run --rm -T agent sh -c 'cat "$HOME/.codex/auth.json"')" = "$login" ] \
+        || fail "the saved sign-in is not the one in ea-bot's volume"
 }
 
 smoke_codex() {

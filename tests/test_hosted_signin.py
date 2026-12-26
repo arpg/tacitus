@@ -207,22 +207,23 @@ def docker(place, tmp_path, monkeypatch):
     """The made-up install in a container of the image, ready for Codex:
     the settings are there, Codex is picked and the check passed."""
     import codex_confined as cc
-    import model_routing
     mark, record = tmp_path / "container-check", tmp_path / "sandbox.json"
     mark.touch()
     monkeypatch.setattr(cc, "CONTAINER_MARK", mark)
     monkeypatch.setattr(cc, "CONTAINER_RECORD", record)
     monkeypatch.setattr(cc, "CONTAINER_KEEPER", os.getuid())
     monkeypatch.setenv("EA_CONTAINER", "docker")
-    here = {"trouble": "", "marks": {"codex": True}, "kept": True}
+    here = {"trouble": "", "kept": True}
+    answer = tmp_path / "models"
+    monkeypatch.setenv("EA_MODELS_FILE", str(answer))
+    answer.write_text("claude codex\n")
     monkeypatch.setattr(cc, "image_program_trouble", lambda: here["trouble"])
-    monkeypatch.setattr(model_routing, "set_up_marks", lambda: here["marks"])
     monkeypatch.setattr(H.os.path, "ismount", lambda p: here["kept"] and Path(p) == place.homes[A])
 
     def check(text):
         record.write_text(text)
         record.chmod(0o644)
-    place.here, place.record, place.check = here, record, check
+    place.here, place.record, place.check, place.answer = here, record, check, answer
     check('{"ok": true, "detail": ""}')
     return place
 
@@ -256,15 +257,18 @@ def test_docker_without_codex_is_told_the_setup_command(docker):
     """With Claude alone the image still has a Codex, signed out."""
     docker.said[A] = cl.SIGNED_OUT
     docker.record.unlink()
-    docker.here.update(marks={}, kept=False)
+    docker.answer.unlink()
+    docker.here["kept"] = False
     text = _no_card_in_docker(docker)
     assert "`COMPOSE_FILE=compose.codex.yaml`" in text and "`docker compose run --rm setup`" in text
     docker.here["kept"] = True
     text = _no_card_in_docker(docker)
     assert "COMPOSE_FILE" not in text and "computer, run `docker compose run --rm setup`" in text
+    docker.answer.write_text("claude\n")
+    assert _no_card_in_docker(docker) == text
     # A check that passed, and nothing that would keep the login.
     docker.check('{"ok": true}')
-    docker.here.update(marks={"codex": True}, kept=False)
+    docker.here["kept"] = False
     assert "COMPOSE_FILE" in _no_card_in_docker(docker)
 
 

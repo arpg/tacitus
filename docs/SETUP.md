@@ -1201,8 +1201,10 @@ The card also makes the first sign-in for ea-bot, when `deploy/enable-codex.sh` 
 Codex in place and the sign-in was skipped. On a computer where the card cannot work, the
 answer names the command for the terminal. That is so when another account on the
 computer can change your Codex program, or when Codex keeps its login in a keyring. On a
-Mac the card works after `deploy/enable-codex.sh` has checked your Codex program. The
-Docker install has no Codex, so it has no such card ([docker.md](docker.md)).
+Mac the card works after `deploy/enable-codex.sh` has checked your Codex program.
+
+The card works in the Docker install too. Where Codex is not turned on there, the answer
+to `connect Codex` names the setup command ([docker.md](docker.md), Codex).
 
 ### Add the other one later
 

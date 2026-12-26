@@ -352,7 +352,10 @@ the allowance: `bot`, `scheduler`, `setup`, `agent` and `owner`. `init`,
 none gets a capability. [security-model.md](security-model.md), "Codex in a
 container", says what the allowance costs.
 
-**The sign-in.** To sign `ea-bot` in to Codex again:
+**The sign-in.** When the Codex sign-in ends, say `connect Codex` in the
+chat and tap **Sign in** on the card (SETUP.md, When a Codex sign-in ends).
+The new sign-in stays when the containers are made again. At the computer,
+or without a chat, this command does the same:
 
 ```bash
 docker compose run --rm agent codex login --device-auth
@@ -805,7 +808,8 @@ To move a Python package, edit `deploy/docker/requirements.top`, run
   image, the Python packages, supercronic, Claude Code and Codex are pinned.
 - **One Codex sign-in.** The mail tagger's own Codex account (SETUP.md, The
   two Codex sign-ins) is not in the containers. So with Codex alone, no mail
-  is sorted there, unless a local model does that work.
+  is sorted there, unless a local model does that work. The doctor says so,
+  and the sign-in card asks for ea-bot's sign-in alone.
 
 ## Stage 2 (not built)
 

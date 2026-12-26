@@ -400,14 +400,9 @@ def _container_first(p: Provider) -> str:
         return ""
     import codex_harness
     import hosted_failure
-    import model_routing
     trouble = cc.image_program_trouble()
     why = f"{cc.REFUSED}: {trouble}" if trouble else cc.container_refusal()
-    try:
-        picked = model_routing.set_up_marks().get(p.key) is True
-    except model_routing.SetUpUnread:
-        picked = False
-    if why and (picked or why != cc.REFUSED):
+    if why and (why != cc.REFUSED or cc.picked()):
         return hosted_failure.ended(why, p.name, again=f"say `{words(p.key)}`")
     kept = os.path.ismount(codex_harness.BOT_HOME / ".codex")
     if not why and kept:

@@ -320,8 +320,10 @@ that the assistant cannot change.
   program: that program is checked the same way and runs directly, so no
   `node` takes part. On a Mac it is the program that the setup step
   checked. An install with no such program shows no code: the reply names
-  the step at the computer. The Docker install works with Claude only
-  ([docker.md](docker.md)), so it has no such sign-in.
+  the step at the computer. In the Docker install it is the image's own
+  Codex, by its path, which root alone can change. A sign-in is offered
+  there only in a container whose sandbox check passed and that keeps
+  ea-bot's login in a volume ("Codex in a container").
 - **Its folder.** Each sign-in runs in a new 0700 folder of the owner's
   own, with none of the bot's secrets in its environment. `codex login`
   ends the login of the folder it runs in, so the working login is never

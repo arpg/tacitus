@@ -7,7 +7,8 @@
   Codex sign-ins ended, the card asks for them one after the other and
   says which one each code is for. Your old sign-in stays until Codex
   takes the new one, and the card says when the account is another one
-  than before. The card works in the web chat and on Slack.
+  than before. The card works in the web chat and on Slack,
+  and in the Docker install too.
 - **Settings, Models shows whether each AI is signed in.** It lists each
   AI that is set up on the computer and which one does the work. For
   Claude it gives the step at the computer.
