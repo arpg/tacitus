@@ -40,6 +40,7 @@ SECURITY NOTE: an interactive plugin's skill is injected into the main bot
 prompt, which runs with the bot's tool allowlist. Interactive plugin skills
 are therefore as privileged as core skills, so installation is trust.
 """
+from __future__ import annotations
 
 import hashlib
 import importlib.util

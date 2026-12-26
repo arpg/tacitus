@@ -125,7 +125,7 @@ finish_tree(){
     # must load as the gate's user before it goes in place.
     local new="$1"
     say "  installing the gate's packages (the pinned list)"
-    if ! env -i PATH=/usr/bin:/bin HOME=/var/root "$PY" -I -m pip install --isolated --quiet \
+    if ! env -i PATH=/usr/bin:/bin HOME=/var/root "$PY" -I -m pip install --isolated --quiet --quiet \
             --disable-pip-version-check --no-cache-dir --no-deps --require-hashes --only-binary :all: \
             --target "$new/.packages" -r "$new/deploy/macos/graph-gate-packages.txt"; then
         rm -rf "$new"; die "Could not install the gate's packages. Your sign-in is where it was. Check the internet connection, then run this again."
