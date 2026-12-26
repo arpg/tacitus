@@ -399,6 +399,22 @@ mcp__claude_ai_*__*_mark*
 mcp__claude_ai_*__subscribe*
 mcp__claude_ai_*__*_subscribe*
 
+# --- Claude Code's own tools that reach past this computer --------------
+# A signed-in Claude Code can have built-in tools that publish a page, share
+# a guide or a file, send a notice, or start and time runs outside a turn. A
+# turn's work leaves by the ways in this file's header, with the owner's
+# click, and no lane uses one of these. A name that an installed release does
+# not have changes nothing.
+RemoteTrigger
+CronCreate
+Artifact
+ArtifactData
+ArtifactComments
+ShareOnboardingGuide
+DesignSync
+SendUserFile
+PushNotification
+
 # --- File tools: the stores that steer every later session -------------
 # `~` is the running user's home (ea-bot's in every lane). Claude Code
 # settings carry hooks and permissions, CLAUDE.md, skills, agents,

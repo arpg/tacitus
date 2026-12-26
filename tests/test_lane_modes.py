@@ -418,6 +418,14 @@ def test_the_connector_write_verbs_are_denied(tool):
     assert _denied(tool, _deny_entries()), tool
 
 
+@pytest.mark.parametrize("tool", [
+    "RemoteTrigger", "CronCreate", "Artifact", "ArtifactData", "ArtifactComments", "ShareOnboardingGuide",
+    "DesignSync", "SendUserFile", "PushNotification"])
+def test_the_programs_own_outward_tools_are_denied(tool):
+    """By their plain names, which take the tool away in every lane."""
+    assert tool in _deny_entries()
+
+
 def test_the_steering_files_are_denied_in_every_lane():
     lines = set(_deny_entries())
     for rule in RW.STEERING_RULES:
