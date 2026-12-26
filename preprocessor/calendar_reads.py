@@ -9,7 +9,7 @@ when it fails, the time of the last read and a fixed kind of reason; an
 account of that kind that the next read reads well drops out. The bot's
 lookup of meetings with an item's people (calendar_people) notes one
 calendar at a time (`mark`) when it was not read on several reads in a
-row, and drops an Outlook calendar it reads well. The calendars on a Mac
+row, and drops an Outlook or Mac calendar it reads well. The calendars on a Mac
 are one entry: they are read together or not at all. The status light reads
 the record (status_light.src_calendars) and shows one condition for
 every account in it. Each scheduling answer still says in its own reply
@@ -53,6 +53,8 @@ import owner_trust  # noqa: E402
 
 FILE_NAME = "calendar-reads.json"
 KINDS = ("google", "outlook", "macos")
+# The one entry of kind macos: every calendar on the Mac.
+MAC_ACCOUNT = "Mac Calendar"
 # sign-in: the saved sign-in is gone or refused; service: the calendar
 # service did not answer (a server error, a limit, no answer in time);
 # other: anything else.

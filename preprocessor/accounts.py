@@ -328,6 +328,17 @@ def calendar_write_refusal(*, owner: bool | None = None) -> str:
     return _mod("native_accounts").no_writes_line()
 
 
+def calendar_write_note(*, owner: bool | None = None) -> str:
+    """What a lane's prompt says where calendar_write_refusal refuses, ""
+    where the main calendar takes changes."""
+    line = calendar_write_refusal(owner=owner)
+    return (f"THE USER'S MAIN CALENDAR IS ONLY READ ON THIS INSTALL. {line} Never stage an event, a hold, "
+            "a move or a delete on it (a pending-event*.json with no \"calendar\" key), and never say one is "
+            "coming: give the time and say to change it in the Calendar app. Offered times are not held. A "
+            "Google account named in \"calendar\" and the EA-Managed calendar on Google work as always."
+            if line else "")
+
+
 # The owner's copy of the choice, in the owner-private directory.
 OWNER_FILE = "accounts.json"
 

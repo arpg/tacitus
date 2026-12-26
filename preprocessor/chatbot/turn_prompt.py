@@ -15,7 +15,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from preprocessor import claude_cli as _claude_cli, packs as _packs
+from preprocessor import accounts as _accounts, claude_cli as _claude_cli, packs as _packs
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -1032,6 +1032,9 @@ def _tools_block(body_file: str, needed_modules: set[str] | None = None) -> str:
   the Google event_id (from google_calendar_client.py get-events) in
   pending-event-update.json or pending-event-delete.json.
 """ if _USER_GOOGLE_CALENDARS else "")
+    calendar_note = _accounts.calendar_write_note(owner=True)
+    if calendar_note:
+        google_calendar_block += f"- {calendar_note}\n"
     return f"""Tools available:
 - COMMAND SHAPE (every lane): the Bash allowlist matches the literal
   command line. One script per Bash call, always as

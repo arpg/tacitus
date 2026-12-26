@@ -10,7 +10,8 @@ default) and matches.
 
 Owner-side and read-only on the calendars: the reads need the owner's
 tokens (Outlook through graph_client, each Google account through the
-calendar client), so a resident process gets them through the mediated
+calendar client) or the Mac's app (the accounts seam, where the calendar
+backend is `macos`), so a resident process gets them through the mediated
 verbs `graph_actions.py events-with` and `check-tie`.
 
 How the calendars are read (window). The span is read in two parts: the
@@ -32,11 +33,11 @@ quiet spell finds them read.
 What is logged (the logger `calendar_people`: the bot's log and its
 journal): a read slower than a turn waits, with its seconds; a turn that
 stopped waiting, and what it got; a calendar not read, by kind (Outlook,
-Google) and the error's type, never an address; a read that failed as a
+Google, the Mac) and the error's type, never an address; a read that failed as a
 whole; a calendar read again. A calendar not read on FAIL_REPEAT reads of
 the days ahead in a row goes to the status light's calendar condition
-(calendar_reads.mark): an Outlook calendar only where the calendar
-backend is Outlook, cleared by the next good read; a Google one, cleared
+(calendar_reads.mark): an Outlook or Mac calendar only where it is the
+calendar backend, cleared by the next good read; a Google one, cleared
 by the preprocess's next good read, as the light's other notes are.
 
 Identity. An event is with a person for certain when one of its
@@ -106,6 +107,8 @@ MATCHES = ("certain", "possible")
 STATUSES = ("found", "possible", "none", "unread", "no_people")
 TIE_WHY = ("with_people", "offer_hold", "owner_named")
 OUTLOOK = "outlook"
+# The calendars on this Mac, one calendar here: read together or not at all.
+MAC = "macos"
 # The one name a window gives in `unread` when no calendar answered (a slow
 # or failed read with no good read to serve): never a calendar's own name.
 EVERY = "every calendar"
@@ -192,8 +195,9 @@ def event(*, id: str, calendar: str, start, end, title: str = "", all_day: bool 
             "cancelled": bool(cancelled), "hold": bool(hold)}
 
 
-def from_graph(e: dict, me: set[str]) -> dict:
-    """A Graph calendarView event in the shape above."""
+def from_graph(e: dict, me: set[str], calendar: str = OUTLOOK) -> dict:
+    """A Graph calendarView event in the shape above. The client for the
+    calendars on a Mac gives the same shape (`calendar` MAC)."""
     def addr(x):
         return str(((x or {}).get("emailAddress") or {}).get("address") or "").strip().lower()
     others = {addr(a) for a in e.get("attendees") or [] if str(a.get("type") or "").lower() != "resource"}
@@ -202,7 +206,7 @@ def from_graph(e: dict, me: set[str]) -> dict:
     others = {a for a in others if a and a not in me}
     cats = {str(c).strip().lower() for c in e.get("categories") or []}
     all_day = bool(e.get("isAllDay"))
-    return event(id=e.get("id", ""), calendar=OUTLOOK, start=(e.get("start") or {}).get("dateTime"),
+    return event(id=e.get("id", ""), calendar=calendar, start=(e.get("start") or {}).get("dateTime"),
                  end=(e.get("end") or {}).get("dateTime"), title=e.get("subject") or "", all_day=all_day,
                  others=others, cancelled=bool(e.get("isCancelled")), hold=EA_HOLD_CATEGORY in cats)
 
@@ -223,8 +227,9 @@ def from_google(item: dict, account: str, me: set[str]) -> dict:
 
 
 class LiveCalendars:
-    """The owner's own calendars: Outlook, and each Google account's own
-    calendar (scheduling-preferences.json). Owner process only."""
+    """The owner's own calendars: Outlook or the calendars on his Mac, and
+    each Google account's own calendar (scheduling-preferences.json). Owner
+    process only."""
 
     def accounts(self) -> list[str]:
         try:
@@ -237,7 +242,16 @@ class LiveCalendars:
         of those: its exception}). The caller logs the failures (window)."""
         me = _mod("institution").owner_addresses()   # never someone he meets
         events, read, unread, errors = [], [], [], {}
-        if _outlook_is_read():
+        backend = _backend()
+        if backend == MAC:
+            try:
+                got = _mod("accounts").calendar().get_calendar_view(start, end)
+                events += [from_graph(e, me, MAC) for e in got]
+                read.append(MAC)
+            except Exception as e:
+                unread.append(MAC)
+                errors[MAC] = e
+        elif backend != "google":
             try:
                 graph = _mod("graph_client")
                 params = {"startDateTime": start.isoformat(), "endDateTime": end.isoformat(),
@@ -281,6 +295,13 @@ class LiveCalendars:
                                                   {"$select": OUTLOOK_SELECT}), me)
             except Exception as e:
                 if getattr(getattr(e, "response", None), "status_code", None) in (404, 410):
+                    return None
+                raise
+        if calendar == MAC:
+            try:
+                return from_graph(_mod("accounts").calendar().get_event(event_id), me, MAC)
+            except Exception as e:
+                if getattr(e, "code", "") == "not-found":
                     return None
                 raise
         svc = _mod("google_calendar_client")._build_service(calendar)
@@ -351,7 +372,8 @@ _FAILS: dict = {}       # calendar -> reads of the days ahead in a row that did 
 _NOTED: set = set()     # calendars this process put on the status light
 _CLEARED: set = set()   # calendars this process cleared from it at least once
 _SLACK = timedelta(hours=1)
-_LABEL = {"outlook": "the Outlook calendar", "google": "a Google calendar"}
+_LABEL = {"outlook": "the Outlook calendar", "google": "a Google calendar",
+          MAC: "the calendars on the Mac"}
 
 
 def _mono() -> float:
@@ -369,8 +391,8 @@ def clear_cache() -> None:
 
 
 def _kind(calendar: str) -> str:
-    """outlook or google: which calendar, never the account's address."""
-    return OUTLOOK if calendar == OUTLOOK else "google"
+    """outlook, macos or google: which calendar, never the account's address."""
+    return calendar if calendar in (OUTLOOK, MAC) else "google"
 
 
 def _owner() -> bool:
@@ -380,33 +402,45 @@ def _owner() -> bool:
         return False
 
 
-def _outlook_is_read() -> bool:
-    """Whether the lookup reads Outlook: any install whose calendar is not
-    Google. The unwired `macos` value takes the Graph client in the accounts
-    seam, so it reads Outlook too."""
+def _backend() -> str:
+    """This install's calendar backend, by the owner's choice
+    (accounts.configured); "" when it cannot be told. "google" and "macos"
+    have no Outlook calendar to read; every other answer reads it."""
     try:
-        return _mod("accounts").configured("calendar", owner=True) != "google"
+        return _mod("accounts").configured("calendar", owner=True)
     except Exception:
-        return True
+        return ""
 
 
-def _outlook_is_the_calendar() -> bool:
-    """Whether this install's calendar is Outlook (accounts.configured): an
-    Outlook calendar that is not read goes to the light only there."""
-    try:
-        return _mod("accounts").configured("calendar", owner=True) == "graph"
-    except Exception:
-        return True
+def _is_the_calendar(kind: str) -> bool:
+    """Whether the main calendar, Outlook or the Mac's, is this install's: one
+    that is not read goes to the light only there."""
+    return (_backend() or "graph") == {OUTLOOK: "graph", MAC: "macos"}[kind]
+
+
+def _light_error(err) -> str:
+    """What the light's record keeps of an error: a NativeError's code, since
+    its text may hold a word that reads as another reason."""
+    if err is None:
+        return ""
+    code = getattr(err, "code", None)
+    return code if isinstance(code, str) and code else f"{type(err).__name__}: {err}"
+
+
+def _light_name(calendar: str) -> str:
+    """The calendar's name in the light's record: the Mac's calendars are
+    one entry there, the same one the preprocess notes."""
+    return _mod("calendar_reads").MAC_ACCOUNT if calendar == MAC else calendar
 
 
 def _to_light(calendar: str, err) -> bool:
     """A calendar not read on FAIL_REPEAT reads of the days ahead in a row,
     in the owner's record the status light shows (calendar_reads.mark)."""
     kind = _kind(calendar)
-    if not _owner() or (kind == OUTLOOK and not _outlook_is_the_calendar()):
+    if not _owner() or (kind != "google" and not _is_the_calendar(kind)):
         return False
     try:
-        _mod("calendar_reads").mark(kind, calendar, f"{type(err).__name__}: {err}" if err is not None else "")
+        _mod("calendar_reads").mark(kind, _light_name(calendar), _light_error(err))
     except Exception as e:
         log.warning("calendar_people: the status light's record was not written: %s", type(e).__name__)
         return False
@@ -415,14 +449,14 @@ def _to_light(calendar: str, err) -> bool:
 
 
 def _off_light(calendar: str) -> None:
-    """An Outlook calendar read well: off the light, when this process put it
+    """An Outlook or Mac calendar read well: off the light, when this process put it
     there or has not looked yet (a Google one the preprocess clears)."""
-    if _kind(calendar) != OUTLOOK or not _owner():
+    if _kind(calendar) == "google" or not _owner():
         return
     if calendar not in _NOTED and calendar in _CLEARED:
         return
     try:
-        _mod("calendar_reads").mark(OUTLOOK, calendar, None)
+        _mod("calendar_reads").mark(_kind(calendar), _light_name(calendar), None)
     except Exception as e:
         log.warning("calendar_people: the status light's record was not written: %s", type(e).__name__)
         return

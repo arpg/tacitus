@@ -245,12 +245,15 @@ def _live_reads(monkeypatch, backend):
     return got, calls
 
 
-def test_the_lookup_reads_outlook_only_where_the_calendar_is_not_google(monkeypatch):
+def test_the_lookup_reads_outlook_only_where_the_calendar_is_outlook(monkeypatch):
     (events, read, unread, errors), calls = _live_reads(monkeypatch, "google")
     assert (read, unread, errors, calls) == ([G1], [], {}, [])
-    for backend in ("graph", "macos"):
-        (events, read, unread, errors), calls = _live_reads(monkeypatch, backend)
-        assert (read, unread, calls) == ([G1], ["outlook"], ["/me/calendarView"])
+    (events, read, unread, errors), calls = _live_reads(monkeypatch, "graph")
+    assert (read, unread, calls) == ([G1], ["outlook"], ["/me/calendarView"])
+    # The Mac's calendars are read through the seam, and no answer of theirs
+    # sends the lookup to Outlook.
+    (events, read, unread, errors), calls = _live_reads(monkeypatch, "macos")
+    assert (read, unread, calls) == ([G1], ["macos"], [])
 
 
 # ── the days back and the days ahead ─────────────────────────────────

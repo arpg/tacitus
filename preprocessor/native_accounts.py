@@ -1430,8 +1430,10 @@ class NativeCalendarClient:
         start = start or self._now()
         end = end or start + timedelta(days=days_ahead)
         # A colleague's shared calendar answers free/busy for that colleague
-        # only; it is never the owner's time.
-        own = [c for c in self.scope.calendars if c not in self.scope.shared.values()]
+        # only; it is never the owner's time. The EA-Managed calendar holds
+        # the EA's rules and mirrors, no meetings: ea_managed_events.
+        own = [c for c in self.scope.calendars
+               if c not in self.scope.shared.values() and c != self.scope.ea_managed]
         evs = [graph_event(e, self.scope) for e in self._events(start, end, own)]
         evs.sort(key=lambda e: e["start"]["dateTime"])
         return evs

@@ -2298,9 +2298,10 @@ LAST_WORK_HOURS: dict = {}
 def _mac_not_read(exc) -> dict | None:
     """The `calendar_fetch_errors` entry for a failed read of the calendars
     on this Mac (native_accounts), or None for any other error."""
+    import calendar_reads
     import native_accounts
     line = native_accounts.not_read_line(exc)
-    return {"account": "Mac Calendar", "kind": "macos", "error": line, "code": exc.code} if line else None
+    return {"account": calendar_reads.MAC_ACCOUNT, "kind": "macos", "error": line, "code": exc.code} if line else None
 
 
 def _read_calendar(*windows: dict) -> tuple[list, dict | None]:
@@ -2340,7 +2341,11 @@ def compute_merged_availability(
     # Fetch Google Calendar events for all configured accounts
     google_events = gcal.get_all_events(days_ahead=days_ahead)
 
+    now = datetime.now(timezone.utc)
     try:
+        # A plain event on an EA-Managed calendar the Mac holds takes its time.
+        own = sched_engine.own_ea_managed_events(now, now + timedelta(days=days_ahead))
+        google_events = google_events + (own or [])
         result = sched_engine.compute_free_slots(
             outlook_events=outlook_events,
             google_events=google_events,

@@ -620,6 +620,16 @@ def _stage_one(it: dict, acc: dict, *, log, runner, set_last_action, now: dateti
             elif not check["checked"]:
                 notes.append("The calendar check did not run.")
     if event:
+        import accounts
+        cannot = accounts.calendar_write_refusal(owner=True)
+        if cannot:
+            free = "It is free. " if check.get("checked") and not check.get("fetch_errors") else (
+                "I could not check that it is free. ")
+            why = f"They took {acc.get('when') or 'a time'}. {free}{cannot}"
+            event = None
+            if it.get("kept") and it.get("row_id"):  # no thread opens for a kept item
+                set_last_action(it["row_id"], f"{now.date().isoformat()}: {why}")
+    if event:
         # The other side picked this time: the thread's holds on the
         # other times go; this one stays until its invite exists.
         try:

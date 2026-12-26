@@ -993,9 +993,10 @@ def test_only_the_calendar_the_scope_names_is_ea_managed(fake, tokens):
         fake.add_event(cid, "wh Working Hours", "2026-10-28T10:00:00Z", "2026-10-28T11:00:00Z", id=cid)
     got = {e["calendar_id"]: e["source_calendar"]
            for e in _view(client, "2026-10-28T00:00:00+00:00", "2026-10-29T00:00:00+00:00")}
-    assert got == {"CAL-WORK": "ea-managed (Mac)", "CAL-EA": "ea-managed"}
+    # Its rules are no meetings, so the calendar view leaves them out.
+    assert got == {"CAL-WORK": "ea-managed (Mac)"}
     [wh] = client.ea_managed_events(NOW, NOW + timedelta(days=7))
-    assert wh["calendar_id"] == "CAL-EA"
+    assert (wh["calendar_id"], wh["source_calendar"]) == ("CAL-EA", "ea-managed")
 
 
 @pytest.mark.parametrize("load, words", [
@@ -1015,7 +1016,7 @@ def test_a_calendar_gone_from_the_mac_fails_the_read_of_the_others(cal, fake):
     del fake.calendars["CAL-FAM"]
     with pytest.raises(na.NativeError) as e:
         cal.get_calendar_view(days_ahead=7)
-    assert e.value.code == "not-found" and "1 of the 3 chosen calendars" in str(e.value)
+    assert e.value.code == "not-found" and "1 of the 2 chosen calendars" in str(e.value)
 
 
 def test_a_permission_the_owner_denied_comes_back_as_its_code(cal, fake):

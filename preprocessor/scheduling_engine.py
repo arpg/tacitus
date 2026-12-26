@@ -346,8 +346,22 @@ def _fetch_all_events(days_ahead: int = 14) -> tuple[list, list]:
 
     outlook_events = graph.get_calendar_view(now, end, days_ahead)
     google_events = gcal.get_all_events(now, end, days_ahead)
+    own = own_ea_managed_events(now, end)
+    if own:
+        google_events = sorted(google_events + own, key=lambda e: e["start"]["dateTime"])
 
     return outlook_events, google_events
+
+
+def own_ea_managed_events(start: datetime, end: datetime) -> list | None:
+    """The events of the EA-Managed calendar a calendar backend keeps itself
+    (the Mac's, when its scope file names one), read only where no Google
+    account holds one; None where there is no such calendar. A read that
+    fails raises."""
+    if gcal._ea_managed_source():
+        return None
+    read = getattr(graph, "ea_managed_events", None)
+    return read(start, end) if read else None
 
 
 # --- Token-based scheduling preferences (EA-Managed calendar) ---------------
@@ -725,8 +739,7 @@ def _fetch_ea_managed_events(earliest_date: date, latest_date: date) -> list | N
         return _canned_in_window(canned["ea_managed"], start, end)
     ea = gcal._ea_managed_source()
     if not ea:
-        own = getattr(graph, "ea_managed_events", None)
-        return own(start, end) if own else None
+        return own_ea_managed_events(start, end)
     return gcal.get_events(ea["email"], start, end, calendar_id=ea["calendar_id"])
 
 
@@ -3446,7 +3459,8 @@ def cmd_reschedule_brief(args):
         "options": ranked, "solver_status": prop.get("status", prop.get("error", "")),
         "proposed_times": validated,
         "recommendation": rec,
-        "how_to_stage": ("write ~/.ea/state/pending-event-update.json with event_id, subject, "
+        "how_to_stage": accounts.calendar_write_refusal() or (
+                         "write ~/.ea/state/pending-event-update.json with event_id, subject, "
                          "original_start, start, end and thread_ts; the bot posts the Reschedule button"),
     }, indent=2, default=str))
 

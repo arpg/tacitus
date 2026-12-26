@@ -222,8 +222,13 @@ SPLIT = {("preprocessor/preprocess.py", "<module>", "calendar")}
 # through the seam; the thread-key backfill, a verb only a person runs,
 # reads each row's message by the provider's id; the Teams people
 # directory reads the owner's people list with the mail sign-in; the
-# free/busy provider takes the calendars on this Mac from the seam.
+# free/busy provider takes the calendars on this Mac from the seam; the
+# lookup of meetings with someone and the calendar commands take the
+# calendars on this Mac from the seam (Google and Outlook as before).
 ADDED = {("preprocessor/availability.py", "_native_calendar", "calendar"),
+         ("preprocessor/calendar_people.py", "LiveCalendars.read", "calendar"),
+         ("preprocessor/calendar_people.py", "LiveCalendars.get", "calendar"),
+         ("preprocessor/graph_actions.py", "_event_client", "calendar"),
          ("preprocessor/thread_keys.py", "_client", "mail"),
          ("preprocessor/scheduling_engine.py", "cmd_reschedule_brief", "mail"),
          ("preprocessor/mail_routes.py", "gmail_client_or_none", "mail"),

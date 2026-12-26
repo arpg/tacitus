@@ -387,6 +387,10 @@ def stage_event(args: dict, client: str) -> dict:
     # do. mcp_server checks it too.
     if not args.get("attendees"):
         raise Refusal("invalid", "an event needs at least one attendee")
+    import accounts
+    cannot = accounts.calendar_write_refusal(owner=False)
+    if cannot:
+        raise Refusal("unsupported", cannot)
     event = {"subject": str(args["subject"]), "start": str(args["start"]),
              "end": str(args["end"]), "attendees": ", ".join(args["attendees"]),
              "optional_attendees": ", ".join(args.get("optional_attendees") or []),

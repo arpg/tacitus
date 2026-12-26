@@ -34,7 +34,7 @@ class _Atomic:
         Path(path).write_text(json.dumps(data))
 
 
-def _ns(tmp: Path, *, create_ok=True, enabled=True):
+def _ns(tmp: Path, *, create_ok=True, enabled=True, cannot=""):
     created, posts, cards = [], [], []
     ns = {
         "json": json, "time": time, "threading": threading, "_atomic": _Atomic,
@@ -60,6 +60,7 @@ def _ns(tmp: Path, *, create_ok=True, enabled=True):
     exec(compile(_block("# An Outlook event with no attendees mails no one",
                         "def _load_button_payloads("), "ea-chat-bot.py[block]", "exec"), ns)
     ns["_guestless_enabled"] = lambda: enabled
+    ns["_calendar_write_refusal"] = lambda: cannot
     exec(compile(_fn_src("_post_staged_action"), "ea-chat-bot.py[fn]", "exec"), ns)
     return ns, created, posts, cards
 
@@ -96,6 +97,16 @@ def test_a_guest_or_a_google_calendar_still_gets_the_card():
         assert [d["subject"] for d, _ in created] == ["Mine"]
         assert [c["subject"] for c in cards] == ["Invite", "Optional", "Family"]
         assert len(posts) == 1
+
+
+def test_a_calendar_that_is_only_read_creates_nothing_and_goes_to_the_card_step():
+    """The card step says why there is no button; no create is tried and no
+    claim is kept, so the event is created once the calendar takes it."""
+    with tempfile.TemporaryDirectory() as td:
+        ns, created, _posts, cards = _ns(Path(td), cannot="It is only read.")
+        ns["_post_staged_action"]("C1", "T1", {"action": "event_create", **_ev()})
+        assert created == [] and [c["subject"] for c in cards] == ["Panel"]
+        assert list(Path(td).iterdir()) == []
 
 
 def test_a_single_staged_event_takes_the_same_path():
