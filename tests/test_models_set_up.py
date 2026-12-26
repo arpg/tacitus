@@ -167,7 +167,7 @@ def test_with_one_model_a_failed_call_ends_and_says_what_to_do(computer, only):
         assert computer.called() == [only], task
     if only == "codex":
         assert r["failed"] == (":warning: Codex hit a usage limit. Wait until the limit resets, then try again.")
-    assert mail_tagger.ask_model("the text") == ({}, {})
+    assert mail_tagger.ask_model("the text")[0] == {}
     assert computer.called() == [only], "the messages stay for the next tick"
 
 
@@ -192,7 +192,7 @@ def test_a_pick_of_claude_waits_until_the_owner_says_claude_is_gone(computer, ca
     for task in mr.TASKS:
         r = hosted_text.run(task, "the text", "a-model", timeout=20)
         assert not r["text"] and r["rc"] and what in r["failed"], (task, r)
-    assert mail_tagger.ask_model("the text") == ({}, {})
+    assert mail_tagger.ask_model("the text") == ({}, {"failed": "missing"})
     for agent in [*mr.AGENT_TASK, "an-agent-with-no-task"]:
         with pytest.raises(mr.NotSetUp) as no:
             mr.harness(agent)
@@ -455,7 +455,7 @@ def test_a_record_that_cannot_be_used_starts_nothing_and_says_so(computer, capsy
     record.chmod(mode)
     r = hosted_text.run("briefing", "the text", "a-model", timeout=20)
     assert not r["text"] and "cannot read its list of the models" in r["failed"] and str(record) in r["failed"]
-    assert mail_tagger.ask_model("the text") == ({}, {})
+    assert mail_tagger.ask_model("the text") == ({}, {"failed": "missing"})
     assert computer.called() == []
     capsys.readouterr()
     assert mr.main(["harness", "--agent", "morning-briefing"]) == 3

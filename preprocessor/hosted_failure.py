@@ -38,8 +38,8 @@ LIMIT, BUSY, SIGN_IN, MISSING, PERMISSION, TIMEOUT, OTHER = (
 
 # In this order: the first kind with a hint in the error is the answer.
 _HINTS = (
-    (LIMIT, re.compile(r"usage[ _]limit|weekly limit|session limit|hit your limit|(?<!disk )quota|out of credits"
-                       r"|credit balance is too low|resource_exhausted")),
+    (LIMIT, re.compile(r"usage[ _]limit|weekly limit|session limit|(?:hit|reached) your (?:[a-z0-9-]+ ){0,2}limit"
+                       r"|(?<!disk )quota|out of credits|credit balance is too low|resource_exhausted")),
     (BUSY, re.compile(r"rate[ _]limit|too many requests|\b429\b|overloaded")),
     (SIGN_IN, re.compile(r"\b401\b|unauthorized|not logged in|\bsign in\b|\blog in again\b|codex login|run /login"
                          r"|refresh token|token (?:has|is) expired|access token is invalid|invalid api key"

@@ -438,8 +438,11 @@ names matches:
 A trigger must have `from` or `topics`. A trigger with no `from` must
 set `"bulk": true`. A topic alone never hands a colleague's mail to a
 plugin. There are at most ten triggers. A plugin reads its copies with
-`mail.delivered()` (below). The copy is taken on arrival. Mail that is
-deleted or moved before the plugin's run is still in the copy. A move
+`mail.delivered()` (below). For a trigger with no `topics`, the copy is
+taken on arrival. For a trigger with `topics`, it is taken when the tagger
+gives the message its topic. That is a few minutes after arrival, or later
+when the AI is signed out or at its limit. Mail that is deleted or moved
+after the copy, before the plugin's run, is still in the copy. A move
 changes a message's Graph id. A mailbox search does not cover Deleted
 Items.
 
