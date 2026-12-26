@@ -466,7 +466,9 @@ Claude account the EA runs on (claude.ai, Settings, Connectors).
 
 The Claude button, or an ask for a hand-off typed in chat, runs one turn
 that writes a `.claude.md` file the owner shares into the Claude app
-(skills/claude-handoff.md). The file leaves this machine, so its turn
+(skills/claude-handoff.md). The button shows only while Claude is set up on
+the computer ([Claude or Codex](SETUP.md#claude-or-codex)); a typed ask works
+on every install. The file leaves this machine, so its turn
 reads mail by its own setting, never by `chat_reads` and never by whether
 the ask was a tap or typed words:
 

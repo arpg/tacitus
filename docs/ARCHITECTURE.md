@@ -3122,6 +3122,9 @@ What Claude actually sees. Two different compositions depending on path.
    |        "family schedule" --> family-sync.md
    |        "sync calendar"   --> calendar-bridge.md
    |        "claude handoff"  --> claude-handoff.md
+   |          (or a plain request, "a file for the Claude app":
+   |          asks_for_claude_file, which owner_words.is_handoff_ask
+   |          reads too; context-export.md then stays out)
    |        "export this"     --> context-export.md
    |        "dispute"         --> dispute-tracker.md
    |      Multiple skills can load if message spans concerns.

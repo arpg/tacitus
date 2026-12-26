@@ -36,8 +36,8 @@ sys.path.insert(0, str(TESTS))
 sys.path.insert(0, str(TESTS.parent / "botcore"))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    WEBUI, _kept, _owner_context, _pair_and_approve, _worker_state, app, browser, open_devices, relay_bot,
-    stub_factory, wait_for,
+    WEBUI, _kept, _owner_context, _pair_and_approve, _worker_state, app, browser, open_devices, open_thread,
+    relay_bot, stub_factory, wait_for,
 )
 
 VECTORS = json.loads((TESTS / "fixtures" / "relay_vectors.json").read_text())["handoff"]
@@ -483,7 +483,8 @@ def test_a_phone_through_the_relay_adds_a_computer(browser, relay_bot, tmp_path)
     the code for it (`by`, that phone), the computer takes it, and the phone
     approves the computer it added. The owner hears of both in the DM. The
     website serves the bot's own release: the computer still loads its page
-    once more after approval, so the bot's security policy runs it."""
+    once more after approval, so the bot's security policy runs it. On that
+    copy too, a new stream (the bot restarted) moves the Claude button."""
     from playwright.sync_api import expect
     fe = relay_bot["fe"]
     site, url = _hosted(relay_bot, tmp_path)
@@ -515,6 +516,14 @@ def test_a_phone_through_the_relay_adds_a_computer(browser, relay_bot, tmp_path)
         wait_for(lambda: any("approved the computer" in t and new["id"] in t for t in dm()), 10)
         _runs_the_bots_release(page, fe, new["id"])
         assert len(loads) == 2, loads  # the reload after the first adoption wrote the headers
+        fe.post("main", "Here is the plan")
+        open_thread(page, "Here is the plan")
+        expect(page.locator("#to-claude")).to_be_visible()
+        fe.claude_set_up = lambda: False
+        wait_for(lambda: page.evaluate("relayCopy()") is True)
+        page.evaluate("() => { reconnect(S.es); }")
+        expect(page.locator("#to-claude")).to_be_hidden(timeout=10000)
+        expect(page.locator("#thread-state")).to_be_visible()
         assert not errors, errors
         assert not phone_errors, phone_errors
     finally:
