@@ -597,8 +597,9 @@ def _source_token() -> Optional[str]:
     return (docs/plugins.md), or None. Loaded only in an owner process,
     from the owner's private dir; a token is reused until a minute before
     it expires."""
-    if _SOURCE_TOKEN["token"] and _SOURCE_TOKEN["exp"] - time.time() > 60:
-        return _SOURCE_TOKEN["token"]
+    held = _SOURCE_TOKEN["token"]   # read once: another thread may drop it
+    if held and _SOURCE_TOKEN["exp"] - time.time() > 60:
+        return held
     _SOURCE_TOKEN["token"], _SOURCE_TOKEN["exp"] = None, 0.0
     try:
         try:

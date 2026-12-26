@@ -56,7 +56,7 @@ def test_the_mediator_runs_a_plugin_verb_from_the_owners_lock(monkeypatch, tmp_p
     for name in ("_audit", "_note_release"):
         monkeypatch.setattr(MM, name, lambda *a, **k: None)
     monkeypatch.setattr(MM, "_cleanup", lambda path: None)
-    monkeypatch.setattr(MM, "_gate_filter", lambda tool, verb, argv, run_id, out: (out, ""))
+    monkeypatch.setattr(MM, "_gate_filter", lambda tool, verb, argv, run_id, out, decided: (out, ""))
     MM._execute("r1", "plugin:p", "get-x", ["get-x", "--days", "2"], "", ["get-x", "--days", "2"],
                 None, [], [], str(tmp_path / "req.json"))
     assert seen["rc"] == 0 and json.loads(seen["out"]) == ["get-x", "--days", "2"]
@@ -122,7 +122,7 @@ def test_the_mediator_runs_a_plugin_verb_with_the_core_importable(monkeypatch, t
     monkeypatch.setattr(MM, "_respond", lambda rid, out, err, rc: seen.update(out=out, err=err, rc=rc))
     for name in ("_audit", "_note_release", "_cleanup"):
         monkeypatch.setattr(MM, name, lambda *a, **k: None)
-    monkeypatch.setattr(MM, "_gate_filter", lambda tool, verb, argv, run_id, out: (out, ""))
+    monkeypatch.setattr(MM, "_gate_filter", lambda tool, verb, argv, run_id, out, decided: (out, ""))
     MM._execute("r1", "plugin:p", "get-x", ["get-x"], "", ["get-x"], None, [], [],
                 str(tmp_path / "req.json"))
     assert seen["rc"] == 0, seen["err"]
