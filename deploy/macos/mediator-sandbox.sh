@@ -138,6 +138,7 @@ guestless-events.json
 event-claims/
 google-signin/
 outlook-signin/
+hosted-signin/
 deploy-pending.json
 persistence-digest.json
 outbound-review-seen.json
