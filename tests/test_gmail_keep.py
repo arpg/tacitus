@@ -73,11 +73,9 @@ def env(tmp_path, monkeypatch):
     # unless a test gives MODEL["answer"], and MODEL["calls"] holds each
     # request (the configured model's name and the text it was shown).
     MODEL.update(answer=None, calls=[])
-    # The records and the log's holder live in the process: each test
-    # starts with none.
+    # The records live in the process: each test starts with none.
     monkeypatch.setattr(mp, "_TRANSIENT", {}, raising=False)
     monkeypatch.setattr(mp, "_TRANSIENT_BUSY", set(), raising=False)
-    mp._GMAIL_RELEASE.clear()
 
     def chat_json(messages, *, purpose, schema, **kw):
         MODEL["calls"].append({"purpose": purpose, "model": (kw.get("cfg") or {}).get("model"),
@@ -926,19 +924,22 @@ def test_a_read_that_was_refused_leaves_nothing_for_the_log(summary_rule):
     """The levels one read decided are logged with that read alone."""
     MODEL["answer"] = ANSWER
     # A served read whose log call never came (the delivery failed).
-    out, refusal = mp.release_filter(*GET, CHAT, json.dumps(gmail(frm=SUMMARY), indent=2))
-    assert refusal == "" and mp._GMAIL_RELEASE["levels"] == {"t1": "summary"}
+    first: dict = {}
+    out, refusal = mp.release_filter(*GET, CHAT, json.dumps(gmail(frm=SUMMARY), indent=2), first)
+    assert refusal == "" and first["levels"] == {"t1": "summary"}
     # The next read of that run and verb printed nothing: it has no row,
     # and never the earlier read's.
-    assert mp.release_filter(*GET, CHAT, "") == ("", "")
-    mp.note_release(*GET, CHAT, "", model="hosted-model-1")
-    assert rl.read(mp.RELEASES) == [] and mp._GMAIL_RELEASE == {}
+    second: dict = {}
+    assert mp.release_filter(*GET, CHAT, "", second) == ("", "")
+    mp.note_release(*GET, CHAT, "", model="hosted-model-1", decided=second)
+    assert rl.read(mp.RELEASES) == [] and second == {}
     # A read the gate refuses holds nothing either.
-    assert served(*GET, CRON, gmail()) == (None, mp.KEPT_REFUSAL)
-    assert mp._GMAIL_RELEASE == {}
-    # A served read is logged only with the output it served.
-    out, _ = mp.release_filter(*GET, CHAT, json.dumps(gmail(frm=SUMMARY), indent=2))
-    mp.note_release(*GET, CHAT, json.dumps(gmail("g2", "t2", frm=PLAIN), indent=2), model="hosted-model-1")
+    refused: dict = {}
+    assert mp.release_filter(*GET, CRON, json.dumps(gmail()), refused) == ("", mp.KEPT_REFUSAL)
+    assert refused == {}
+    # A read with nothing decided is logged from the rows it served.
+    mp.note_release(*GET, CHAT, json.dumps(gmail("g2", "t2", frm=PLAIN), indent=2), model="hosted-model-1",
+                    decided={})
     assert rl.read(mp.RELEASES)[-1]["levels"] == {"full": 1}
 
 
@@ -948,7 +949,6 @@ def test_a_view_logged_from_its_rows_keeps_the_level_it_was_served_at(env):
     THREADS["t5"] = [gmail("g0", "t5"), gmail("g1", "t5", frm=PLAIN, name="Kim")]
     out, refusal = mp.release_filter(*GET, CHAT, json.dumps(gmail("g1", "t5", frm=PLAIN, name="Kim"), indent=2))
     assert refusal == "" and json.loads(out)["kept_level"] == "Kept on your machine"
-    mp._GMAIL_RELEASE.clear()
     mp.note_release(*GET, CHAT, out, model="hosted-model-1")
     assert rl.read(mp.RELEASES)[-1]["levels"] == {"local": 1}
 

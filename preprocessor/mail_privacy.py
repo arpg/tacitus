@@ -76,6 +76,7 @@ import string
 import struct
 import subprocess
 import sys
+import threading
 import time
 import zlib
 from datetime import date, datetime, timedelta, timezone
@@ -103,7 +104,16 @@ SAMPLES = "samples.jsonl"
 TICK_OVERLAP = timedelta(minutes=10)
 FIRST_LOOKBACK = timedelta(hours=1)
 TICK_CAP = 40
+# An answer that cannot be used costs a message one of RETRY_LIMIT attempts.
+# A call with no answer counts only in a pass where the server answered for
+# other mail: then the server is up and the message's own text breaks it. A
+# message ends after WAIT_TRIES of those over at least WAIT_TIME. While the
+# server answers nobody, nothing counts.
 RETRY_LIMIT = 3
+WAIT_TRIES = 10
+WAIT_TIME = timedelta(days=2)
+# How long the user's own message is asked for again after an outage.
+OWN_WAIT = timedelta(days=14)
 # The weekly report's reload line covers this many days.
 RELOAD_DAYS = 7
 # The daily report is a diagnostic: its reader is the health room, in debug
@@ -308,19 +318,21 @@ def load_state() -> dict:
         if isinstance(st, dict):
             st.setdefault("seen", {})
             st.setdefault("attempts", {})
+            st.setdefault("waits", {})
             return st
     except FileNotFoundError:
         pass
     except Exception as e:
         print(f"mail_privacy: state unreadable, starting fresh: {e}", file=sys.stderr)
-    return {"last_tick": "", "seen": {}, "attempts": {}}
+    return {"last_tick": "", "seen": {}, "attempts": {}, "waits": {}}
 
 
 def save_state(st: dict) -> None:
     cutoff = _now() - SEEN_TTL
     st["seen"] = {k: v for k, v in st.get("seen", {}).items()
                   if (_parse(v) or _now()) >= cutoff}
-    st["attempts"] = {k: v for k, v in st.get("attempts", {}).items() if k not in st["seen"]}
+    for name in ("attempts", "waits"):
+        st[name] = {k: v for k, v in st.get(name, {}).items() if k not in st["seen"]}
     _owner_trust.write_owner_file(remote_llm.store_dir() / STATE_FILE,
                                   (json.dumps(st) + "\n").encode(), mode=0o600)
 
@@ -406,6 +418,37 @@ def _under_id(rec: dict, msg: dict) -> dict:
     return alias
 
 
+def waits_for_server(rec: dict | None) -> bool:
+    """Whether a record is the error of a server that answered nobody: the
+    message has not been read, and a later try can read it."""
+    return bool(rec) and rec.get("status") == "error" and rec.get("fault") == remote_llm.SERVER
+
+
+def _own_waits(rec: dict | None, now: datetime) -> bool:
+    """Whether the user's own message, whose record is `rec`, is still to
+    be read: an outage or a load left it. One the server never answers for
+    is asked again for OWN_WAIT."""
+    if rec is None:
+        return True
+    at = _parse(rec.get("received") or "")
+    return waits_for_server(rec) and (at is None or now - at < OWN_WAIT)
+
+
+def _tells_more(rec: dict, prev: dict | None) -> bool:
+    """Whether a new record is worth storing over the message's earlier one
+    (never a good one here). A try that did not reach the text carries no
+    keep facts, and the earlier record's decision stands; one more try
+    with the same failure and the same decision says nothing new."""
+    if not prev or rec.get("status") == "ok":
+        return True
+    if "keep_facts" not in rec:
+        return False
+    if rec.get("fault") not in (remote_llm.TEXT, remote_llm.SERVER):
+        return True
+    same = ("status", "id", "fault", KEEP_FIELD, "keep_level", "keep_rule", "keep_facts")
+    return json.dumps([rec.get(k) for k in same]) != json.dumps([prev.get(k) for k in same])
+
+
 def read_once(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
               own: bool = False, wait_s: float = CLAIM_WAIT_S) -> tuple[dict | None, bool]:
     """The message's one record: (record, asked). A stored record that
@@ -432,7 +475,7 @@ def read_once(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = Non
             if rec is not None:
                 return _under_id(rec, msg), False
             rec = process(msg, graph=graph, cfg=cfg, chat=chat, **extra)
-            if not rec.get("loading"):
+            if not rec.get("loading") and _tells_more(rec, load_index()["by_key"].get(key)):
                 # A message met while the server loads the model has no
                 # record yet: the next reader asks again.
                 remote_llm.append(EXTRACTIONS, rec)
@@ -958,6 +1001,13 @@ def _base_record(msg: dict) -> dict:
     }
 
 
+def _no_answer(e: remote_llm.RemoteLLMError) -> dict:
+    """The record's fields for a failed model call. `unsent`: no request
+    left this computer (the breaker, a load someone else waits for)."""
+    out = {"status": "error", "error": str(e)[:300], "fault": remote_llm.fault(e)}
+    return out if e.sent else {**out, "unsent": True}
+
+
 def process(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
             own: bool = False) -> dict:
     """One message: fetch its text, label it, extract. Returns the record
@@ -1017,10 +1067,10 @@ def process(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
     except remote_llm.ModelLoadingError as e:
         # The server is loading the model: not this message's fault, so it
         # costs no attempt (run_pass).
-        rec.update(status="error", error=str(e)[:300], loading=True)
+        rec.update(_no_answer(e), loading=True)
         return rec
     except remote_llm.RemoteLLMError as e:
-        rec.update(status="error", error=str(e)[:300])
+        rec.update(_no_answer(e))
         return rec
     except Exception as e:
         # Anything the endpoint did not raise: the frozen setup's own steps
@@ -1068,16 +1118,36 @@ def _received_since(graph, since: datetime) -> list[dict]:
     return rows
 
 
+PASS_COUNTS = ("ok", "error", "skipped", "kept", "held", "loading", "waiting")
+
+
 def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None,
-             user: set[str], chat=None, log=print) -> dict:
-    counts = {"ok": 0, "error": 0, "skipped": 0, "kept": 0, "held": 0, "loading": 0}
-    done = 0
-    for msg in msgs:
+             user: set[str], chat=None, log=print, now: datetime | None = None) -> dict:
+    """Read the messages not read yet, at most `cap`. New mail goes first,
+    then the mail that waits (`state["waits"]`, in the order of the last
+    try), so a message the server gives no answer for goes behind all the
+    others. After such a failure the pass asks only for messages with no
+    record, until one is answered: each still gets its keep decision, and
+    the others wait for the next tick."""
+    now = now or _now()
+    counts = dict.fromkeys(PASS_COUNTS, 0)
+    waits = state.setdefault("waits", {})
+    order = {key: i for i, key in enumerate(waits)}
+    recorded = load_index()["by_key"]
+    unanswered: dict[str, dict] = {}
+    done, down, answered = 0, False, False
+    for msg in sorted(msgs, key=lambda m: order.get(message_key(m), -1)):
         if cap is not None and done >= cap:
             break
         key = message_key(msg)
         if key in state["seen"] or _addr(msg.get("from")) in user:
             counts["skipped"] += 1
+            continue
+        # A message that has failed often beside others that were answered is
+        # asked for only when the server has just answered.
+        suspect = waits.get(key, {}).get("tries", 0) >= RETRY_LIMIT and not answered
+        if (down and key in recorded) or suspect:
+            counts["waiting"] += 1
             continue
         rec, asked = read_once(msg, graph=graph, cfg=cfg, chat=chat)
         if rec is None:
@@ -1091,20 +1161,46 @@ def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None
             state["seen"][key] = _iso(_now())
             counts["skipped"] += 1
             continue
-        if rec.get("loading"):
-            # The server is loading the model: the rest of the pass would
-            # only wait or skip too. The message keeps its attempts, and the
-            # next tick reads it.
-            counts["loading"] += 1
-            break
+        waiting = False
+        if rec.get("fault") in (remote_llm.TEXT, remote_llm.SERVER):
+            if rec.get("unsent"):
+                # Nothing was asked, so the message keeps its place.
+                waits.setdefault(key, {})
+            else:
+                waits[key] = waits.pop(key, {})
+                unanswered[key] = rec
+            if rec.get("loading"):
+                # The server is loading the model: the rest of the pass would
+                # only wait or skip too. The message keeps its attempts, and
+                # the next tick reads it.
+                counts["loading"] += 1
+                break
+            down = waiting = True
+            counts["waiting"] += 1
+        elif rec["status"] == "ok" or rec.get("fault") == remote_llm.ANSWER:
+            down, answered = False, True
         done += 1
         counts[rec["status"]] += 1
         counts["kept"] += bool(kept_reason(rec))
+        if waiting:
+            continue
         if rec["status"] == "error":
             n = state["attempts"].get(key, 0) + 1
             state["attempts"][key] = n
             if n < RETRY_LIMIT:
                 continue
+        state["seen"][key] = rec["ts"]
+    for key, rec in unanswered.items() if answered else ():
+        wait = waits[key]
+        wait["tries"] = wait.get("tries", 0) + 1
+        since = _parse(wait.setdefault("since", _iso(now))) or now
+        if wait["tries"] < WAIT_TRIES or now - since < WAIT_TIME:
+            continue
+        # The message ends. Its record says that its text is the cause, so
+        # no reader asks for it again as mail of an outage.
+        counts["loading" if rec.get("loading") else "waiting"] -= 1
+        remote_llm.append(EXTRACTIONS, {**{k: v for k, v in rec.items() if k != "loading"},
+                                        "fault": remote_llm.TEXT})
         state["seen"][key] = rec["ts"]
     return counts
 
@@ -1199,14 +1295,23 @@ def tick(*, graph=None, chat=None, now: datetime | None = None) -> dict:
                 # shows them.
                 st["privacy_seeded"] = _iso(now)
             counts = run_pass(msgs, graph=graph, cfg=cfg, state=st, cap=TICK_CAP,
-                              user=user, chat=chat)
+                              user=user, chat=chat, now=now)
             if engaged:
                 counts["engaged_new"] = engaged
+            # Mail that left the mailbox waits no more.
+            listed = {message_key(m) for m in msgs}
+            st["waits"] = {k: n for k, n in st["waits"].items() if k in listed}
             # A capped pass, one that met a message another reader still
-            # held, or one the model's load stopped, leaves the clock where
-            # it was, so the next tick picks up the rest.
-            if counts["ok"] + counts["error"] < TICK_CAP and not counts["held"] and not counts["loading"]:
+            # held, one the model's load stopped, or one with mail the
+            # server did not answer for, leaves the clock where it was, so
+            # the next tick picks up the rest.
+            if counts["ok"] + counts["error"] < TICK_CAP and not (
+                    counts["held"] or counts["loading"] or counts["waiting"]):
                 st["last_tick"] = _iso(now)
+            elif not last:
+                # A first tick with mail left to read: the clock starts where
+                # this tick's listing did.
+                st["last_tick"] = _iso(since + TICK_OVERLAP)
             save_state(st)
     except _Busy:
         return {"skipped": "another pass is running"}
@@ -1263,7 +1368,7 @@ def backfill(days: int, *, graph=None, chat=None) -> dict:
                 st["last_tick"] = _iso(start)
             save_state(st)
             msgs = _received_since(graph, start - timedelta(days=days))
-            counts = {"ok": 0, "error": 0, "skipped": 0, "kept": 0, "held": 0, "loading": 0}
+            counts = dict.fromkeys(PASS_COUNTS, 0)
             user = _user_addresses()
             for i in range(0, len(msgs), 25):
                 part = run_pass(msgs[i:i + 25], graph=graph, cfg=cfg, state=st, cap=None,
@@ -1895,17 +2000,19 @@ FILE_HELD_CAP = 6
 SEEN_CONVS_CAP = 4000
 _FILE_THREADS: "dict[str, tuple[float, list]]" = {}   # conversation id -> (read at, messages)
 _SEEN_CONVS: "dict[str, str]" = {}                    # message id -> conversation id, from served reads
+_SEEN_CONVS_LOCK = threading.Lock()                   # reads are logged on several threads
 
 
 def _note_convs(pairs) -> None:
     """Remember the thread of each message a read served, so the check of
     a file of one reads the thread at once."""
-    for mid, conv in pairs:
-        if mid and conv:
-            _SEEN_CONVS.pop(mid, None)
-            _SEEN_CONVS[mid] = conv
-    while len(_SEEN_CONVS) > SEEN_CONVS_CAP:
-        _SEEN_CONVS.pop(next(iter(_SEEN_CONVS)))
+    with _SEEN_CONVS_LOCK:
+        for mid, conv in pairs:
+            if mid and conv:
+                _SEEN_CONVS.pop(mid, None)
+                _SEEN_CONVS[mid] = conv
+        while len(_SEEN_CONVS) > SEEN_CONVS_CAP:
+            _SEEN_CONVS.pop(next(iter(_SEEN_CONVS)))
 
 
 def _thread_to_check(conv: str, graph, **limits) -> list[dict]:
@@ -2197,23 +2304,6 @@ def _walk_ids(obj, conv: str = "", out=None) -> list[tuple[str, str]]:
     return out
 
 
-# What the last Gmail read of this process decided (_release): the run,
-# the verb, the count of its rows, each thread's keep level and a digest
-# of the output it served. The mediator answers one read and then calls
-# note_release in the same process with that output, which takes the
-# levels from here, so the log holds the levels the read was served at
-# and no thread is read a second time. Every Gmail read clears it before
-# it decides anything, and only a read that was served sets it, so a read
-# that was refused or failed leaves nothing for a later one to be logged
-# with.
-_GMAIL_RELEASE: dict = {}
-
-
-def _served_digest(stdout: str) -> str:
-    import hashlib
-    return hashlib.sha256((stdout or "").encode("utf-8", "replace")).hexdigest()
-
-
 def configured_provider() -> str:
     """"gmail" when the install's own mail backend is Gmail (its mail is
     then read through the graph_actions verbs too), else "outlook"."""
@@ -2237,18 +2327,18 @@ def _gmail_thread_keys(verb: str, data, index: dict, cfg: dict, ctx: dict) -> di
     return out
 
 
-def _note_gmail_release(verb: str, run_id: str, stdout: str, model: str) -> None:
+def _note_gmail_release(verb: str, run_id: str, stdout: str, model: str,
+                        decided: dict | None = None) -> None:
     """note_release for a Gmail read whose graph_actions twin is `verb`:
     one row in the release log with `provider` "gmail", the threads by keep
     level and what the lane read of each. The levels are the ones the read
-    itself decided (_GMAIL_RELEASE); with the gate not enforcing, the ones
-    the rows give in code, with no thread read."""
-    held = dict(_GMAIL_RELEASE)
-    _GMAIL_RELEASE.clear()
+    itself decided (`decided`, which release_filter filled for this read);
+    with the gate not enforcing, the ones the rows give in code, with no
+    thread read."""
     if verb not in SEAL_VERBS or not remote_llm.reading("mail"):
         return
-    if (held.get("run_id"), held.get("verb"), held.get("served")) == (run_id, verb, _served_digest(stdout)):
-        by_thread, messages = dict(held.get("levels") or {}), int(held.get("messages") or 0)
+    if decided:
+        by_thread, messages = dict(decided["levels"]), int(decided["messages"])
     else:
         try:
             data = gmail_rows(verb, json.loads(stdout or ""))
@@ -2299,17 +2389,19 @@ def _note_gmail_release(verb: str, run_id: str, stdout: str, model: str) -> None
 
 
 def note_release(tool: str, verb: str, argv: list, run_id: str, stdout: str,
-                 model: str = "") -> None:
+                 model: str = "", decided: dict | None = None) -> None:
     """Record which threads a mediated mail read handed to a lane, their
     shadow class and keep level, and the model of the turn that read
     them (`model`, the name the turn's request carries, kept as data:
     counted by name, classed by model_routing.is_hosted). A row names its
-    `provider`. Called by the mediator after it has answered; never raises
-    and never changes what the caller received."""
+    `provider`. `decided` is the dict release_filter got for this same
+    read, so a row holds the levels its own read was served at, whatever
+    other read runs meanwhile. Called by the mediator after it has
+    answered; never raises and never changes what the caller received."""
     try:
         gmail = gmail_read(tool, verb, argv)
         if gmail:
-            _note_gmail_release(gmail, run_id, stdout, model)
+            _note_gmail_release(gmail, run_id, stdout, model, decided)
             return
         tool, verb = as_graph_read(tool, verb, argv)
         if tool != "graph_actions" or verb not in RELEASE_VERBS:
@@ -2459,10 +2551,10 @@ SEAL_VERBS = {"get-message", "get-conversation", "search-mail", "list-mail"}
 SEAL_BUDGET_S = 75.0
 SEAL_INLINE_CAP = 12        # threads fetched per sync_briefs pass
 INLINE_MSG_CAP = 40         # messages one sealed read extracts inline, within the budget
-# A kept Gmail row's record is made at the read (_transient_records), inside
-# the mediator's queue loop, so the read waits this long at most; a row the
-# local model is still reading then comes back `remote_unread`, and its
-# record serves the next read from memory.
+# A kept Gmail row's record is made at the read (_transient_records), while
+# the lane waits, so the read has the local model this long at most; a row
+# the model is still reading then comes back `remote_unread`, and its record
+# serves the next read from memory.
 TRANSIENT_BUDGET_S = 20.0
 # Records held in this process's memory, by message id and a digest of the
 # text the model was shown. Never written anywhere.
@@ -3176,7 +3268,23 @@ def kept_rows(verb: str, data, *, index: dict, cfg: dict, ctx: dict | None = Non
     return out
 
 
-def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -> tuple[str, str]:
+def waits_on_model(tool: str, verb: str, argv: list) -> bool:
+    """True for a read whose answer may wait for the local model: a message
+    or a thread, on either provider, while the gate replaces kept text by
+    the model's record (seal_output). The other reads carry no text a
+    record replaces, and no record is made of a draft."""
+    if remote_llm.mode("mail") not in ("enforce", "ghost", "sealed") or _flag_value(argv, "--draft-id"):
+        return False
+    twin = gmail_read(tool, verb, argv)
+    if not twin:
+        tool, twin = as_graph_read(tool, verb, argv)
+        if tool != "graph_actions":
+            return False
+    return twin in ("get-message", "get-conversation")
+
+
+def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str,
+                   decided: dict | None = None) -> tuple[str, str]:
     """(stdout, refusal) for a lane's read after it ran. enforce: a cron
     lane loses the rows kept on the machine and is refused such a message
     or thread; every lane, on any model, gets a message kept at any level
@@ -3194,7 +3302,9 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -
     A Gmail read (gmail_read) passes the same rule in the shape of its
     twin: a row kept below full comes back as the keep view an Outlook row
     gets, a cron lane loses or is refused what is kept on the machine, and
-    every other row comes back as the Gmail verb printed it.
+    every other row comes back as the Gmail verb printed it. `decided`, a
+    dict the caller made for this one read, is filled with its row count
+    and each thread's level when the read is served, for note_release.
 
     A read of Teams chats (teams_read) has a rule of its own: a kept chat
     is a fixed line in every gate mode, for every lane but the owner's own
@@ -3203,7 +3313,7 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -
         return _release_chats(run_id, stdout)
     gmail = gmail_read(tool, verb, argv)
     if gmail:
-        return _release_gmail(gmail, argv, run_id, stdout)
+        return _release_gmail(gmail, argv, run_id, stdout, decided)
     tool, verb = as_graph_read(tool, verb, argv)
     if tool != "graph_actions" or verb not in RELEASE_VERBS:
         return stdout, ""
@@ -3354,11 +3464,12 @@ def _release_chats(run_id: str, stdout: str) -> tuple[str, str]:
         return "", f"The keep rules could not check this Teams read ({str(e)[:120]}); refused."
 
 
-def _release_gmail(verb: str, argv: list, run_id: str, stdout: str) -> tuple[str, str]:
+def _release_gmail(verb: str, argv: list, run_id: str, stdout: str,
+                   decided: dict | None = None) -> tuple[str, str]:
     """release_filter for a Gmail read whose graph_actions twin is `verb`.
     A file verb's output names no message text and was decided before it
-    ran (_gmail_precheck)."""
-    _GMAIL_RELEASE.clear()
+    ran (_gmail_precheck). `decided` is filled only when the read is
+    served."""
     if verb not in SEAL_VERBS or not remote_llm.enforcing("mail") or not (stdout or "").strip():
         return stdout, ""
     try:
@@ -3386,10 +3497,8 @@ def _release_gmail(verb: str, argv: list, run_id: str, stdout: str) -> tuple[str
             final = json.dumps(_gmail_restore(verb, original, shaped, json.loads(out)), indent=2, default=str)
         except Exception as e:
             return "", f"The mail gate could not check this read ({str(e)[:120]}); refused."
-    if isinstance(gmail.get("decided"), dict):
-        # What this read decided, for the release log (note_release), named
-        # by the output it served.
-        _GMAIL_RELEASE.update(gmail["decided"], run_id=run_id, verb=verb, served=_served_digest(final))
+    if decided is not None:
+        decided.update(gmail.get("decided") or {})
     return final, ""
 
 
@@ -3577,7 +3686,6 @@ def _inline_records(msgs: list[dict], *, graph, cfg: dict, chat=None,
     in the store as it finishes. Workers are daemon threads, so a late
     answer never holds the caller."""
     import queue
-    import threading
     if not msgs:
         return
     user = user if user is not None else _user_addresses()
@@ -3633,7 +3741,11 @@ def _graph_message(m: dict) -> dict:
 
 _TRANSIENT: "dict[str, dict]" = {}      # key -> record, oldest first
 _TRANSIENT_BUSY: set = set()             # keys the local model is reading now
-_TRANSIENT_LOCK = __import__("threading").Lock()
+_TRANSIENT_LOCK = threading.Lock()
+# One read at a time asks for new records, so a read shares the model's
+# places with no other read that still waits. A call that outlived the budget
+# of an earlier read keeps its place until the model ends it.
+_TRANSIENT_TURN = threading.Lock()
 
 
 def _transient_key(m: dict) -> str:
@@ -3669,19 +3781,31 @@ def _transient_records(verb: str, decided: list, *, cfg: dict, chat=None,
     INLINE_MSG_CAP rows, the newest first. When the budget ends, no
     further call starts; a call already with the model ends on its own
     and its record waits in memory for the next read. No more than
-    max_parallel calls are with the model at once, across reads. A row
-    the model did not finish, or could not read, has no entry, so its
-    view says `remote_unread`."""
-    import queue
-    import threading
+    max_parallel calls are with the model at once, across reads. Reads
+    that need the model take turns (_TRANSIENT_TURN), and budget_s starts
+    with the turn; a read whose rows are all in memory waits for no one. A
+    read whose turn finds every place held by an earlier read's late calls
+    asks nothing and ends at once. A row the model did not finish, was not
+    asked for or could not read has no entry, so its view says
+    `remote_unread`."""
     if verb not in ("get-message", "get-conversation"):
         return {}
     todo = [m for m, rec, dec in decided
             if rec is None and m.get("id") and dec.get("level", "full") != "full"
             and not (fixed_local and dec.get("level") == "local")
             and not m.get("is_draft") and not m.get("draft_id") and _row_text(m).strip()]
-    if not todo:
-        return {}
+    with _TRANSIENT_LOCK:
+        held = {m["id"]: _TRANSIENT.get(_transient_key(m)) for m in todo}
+    if all(held.values()):
+        return held
+    with _TRANSIENT_TURN:
+        return _ask_transient(todo, cfg=cfg, chat=chat, budget_s=budget_s, user=user)
+
+
+def _ask_transient(todo: list, *, cfg: dict, chat, budget_s: float, user: set[str] | None) -> dict:
+    """_transient_records' turn with the model: the records `todo` has in
+    memory by now, and the ones the model makes within budget_s."""
+    import queue
     out: dict = {}
     ask: list = []
     with _TRANSIENT_LOCK:
@@ -4003,7 +4127,10 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
                     _inline_records(own_new, graph=graph, cfg=cfg, chat=chat, user=user)
                     out["own_extracted"] += len(own_new)
                     index = load_index()
-                own_checked = True
+                # Not while the server answers nobody or loads the model:
+                # his reply there is read on a later tick.
+                own_checked = not any(_own_waits(index["by_key"].get(message_key(m)), now or _now())
+                                      for m in own_new)
             except Exception as e:
                 out["errors"] += 1
                 print(f"mail_privacy.sync_briefs: {conv[-12:]}: {str(e)[:120]}", file=sys.stderr)
@@ -4029,7 +4156,8 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
         if out["fetched"] >= cap:
             break
         recs = index["by_conv"].get(conv) or []
-        have = max((str(r.get("received") or "") for r in recs if r.get("own")), default="")
+        have = max((str(r.get("received") or "") for r in recs
+                    if r.get("own") and not _own_waits(r, now or _now())), default="")
         if have and have >= at:
             continue    # his newest message there has its record
         try:
@@ -4970,7 +5098,7 @@ def status() -> dict:
     st = load_state() if _owner_trust.is_owner_process() else {}
     return {"mail": remote_llm.mode("mail", cfg), "scheduling": remote_llm.mode("scheduling", cfg),
             "shadow_until": cfg.get("shadow_until"), "last_tick": st.get("last_tick"),
-            "seen": len(st.get("seen", {})), "pending_retries": len(st.get("attempts", {})),
+            "seen": len(st.get("seen", {})), "pending_retries": len({*st.get("attempts", {}), *st.get("waits", {})}),
             "extractions": len(remote_llm.read(EXTRACTIONS)),
             "releases": len(remote_llm.read(RELEASES))}
 

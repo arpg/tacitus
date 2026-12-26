@@ -1234,7 +1234,7 @@ def _mediator_execute(tool, verb, argv, run):
          patch.object(MED, "_audit", lambda *a: None), \
          patch.object(MED, "_cleanup", lambda *a: None), \
          patch.object(MED, "_note_release", lambda *a: None), \
-         patch.object(MED, "_gate_filter", lambda t, v, a, r, out: (out, "")), \
+         patch.object(MED, "_gate_filter", lambda t, v, a, r, out, d: (out, "")), \
          patch.object(MED, "DRAFT_LOCK_WAIT_S", 0.2), \
          patch.object(MED.subprocess, "run", run):
         MED._execute("rid1", tool, verb, argv, "", argv, None, [], [], "/nonexistent")

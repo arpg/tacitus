@@ -220,16 +220,27 @@ _owner = _owner_trust.is_owner_process
 class RemoteLLMError(RuntimeError):
     """The endpoint failed, refused, or answered with something unusable."""
 
+    # False on the errors that say no request was sent.
+    sent = True
+
 
 class ModelOutputError(RemoteLLMError):
-    """The server answered, but the model's output was empty. A fault of
-    the prompt or the token budget, not of the server, so it never counts
-    toward the circuit breaker."""
+    """The server answered, but the model's output was empty or not the
+    JSON the caller asked for. A fault of the prompt or the token budget,
+    not of the server, so it never counts toward the circuit breaker."""
 
 
 class NoSlotError(RemoteLLMError):
     """Every request slot stayed taken for the caller's whole wait. Says
     nothing about the server, so it never counts toward the breaker."""
+
+    sent = False
+
+
+class BreakerOpenError(RemoteLLMError):
+    """The breaker is open after repeated failures: no request was sent."""
+
+    sent = False
 
 
 class ModelLoadingError(RemoteLLMError):
@@ -1246,6 +1257,33 @@ def _client_fault(e: Exception) -> bool:
     return bool(m) and m.group(1).startswith("4") and m.group(1) not in ("401", "403", "408", "429")
 
 
+# Whose fault a failed call is, for a caller that keeps mail to try again.
+ANSWER, TEXT, SERVER = "answer", "text", "server"
+# urllib wraps a failure to connect in "<urlopen error ...>": a timeout there
+# is a computer that is off, one without it a request that got no answer.
+_TEXT_FAULTS = re.compile(r"HTTP 500\b|server error|request failed: (?:(?!<urlopen error).*timed out"
+                          r"|.*(?:connection reset|closed connection))", re.I)
+
+
+def fault(e: Exception) -> str:
+    """Whose fault the failed call `e` (a RemoteLLMError) is: ANSWER, the
+    server answered this text and the answer is no use (empty, not JSON, a
+    refused request); TEXT, the server broke on the call (a crash, a
+    timeout, a dropped connection), which this text or an outage can cause;
+    SERVER, the server answers nobody now (a timeout while connecting
+    included). A 404 is SERVER: the endpoint does not have the model,
+    whatever the text is."""
+    text = str(e)
+    if text.startswith("HTTP 404"):
+        return SERVER
+    if isinstance(e, ModelOutputError) or _client_fault(e):
+        return ANSWER
+    if isinstance(e, ModelLoadingError):
+        # This call's own timeout, read as a load because others were answered.
+        return TEXT if e.sent and e.form == "timeout" else SERVER
+    return TEXT if _TEXT_FAULTS.match(text) else SERVER
+
+
 def _acquire_slot(n: int, wait_s: float | None = None) -> int:
     """Hold one of `n` request slots (lock files in the store) and return
     its descriptor; while all are taken, wait for the first to free. With
@@ -1311,7 +1349,7 @@ def chat(messages: list[dict], *, purpose: str, schema: dict | None = None,
         raise RemoteLLMError(f"{SECRET_NAME} is not in the private secrets.env")
     breaker = _breaker(purpose)
     if breaker is not None and breaker.is_open():
-        raise RemoteLLMError("circuit open after repeated failures")
+        raise BreakerOpenError("circuit open after repeated failures")
     use_model = (model or cfg["model"]).strip()
 
     payload = {
@@ -1466,9 +1504,9 @@ def _parse_obj(text: str) -> dict:
     try:
         obj = json.loads(_FENCE.sub("", text.strip()))
     except ValueError:
-        raise RemoteLLMError("completion is not valid JSON") from None
+        raise ModelOutputError("completion is not valid JSON") from None
     if not isinstance(obj, dict):
-        raise RemoteLLMError("completion is not a JSON object")
+        raise ModelOutputError("completion is not a JSON object")
     return obj
 
 
