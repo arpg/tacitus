@@ -303,12 +303,14 @@ class Box(FakeGraph):
     """An inbox and Sent Items over time: a listing gives the newest `top`
     rows since `since`, `page` of them at most, and a tag stays on its
     message. `reads` holds the ids read one by one; `fail` maps an id to the
-    status its read answers with."""
+    status its read answers with. `windows` holds the days of each read of a
+    whole window, which ends at `now`; `broken` makes those reads fail."""
 
     def __init__(self, inbox=(), sent=(), page=1000):
         super().__init__()
         self.inbox, self.sent, self.asks = list(inbox), list(sent), []
         self.page, self.reads, self.fail, self.moved = page, [], {}, []
+        self.now, self.windows, self.broken = T0, [], None
 
     def get_folder(self, name):
         return {"id": f"id-of-{name}"}
@@ -330,6 +332,13 @@ class Box(FakeGraph):
                       key=lambda m: m[order_by], reverse=True)
         top = min(top, self.page)
         return [dict(m) for m in rows[:top]], len(rows) > top
+
+    def get_messages(self, folder="inbox", days_back=None):
+        self.windows.append((folder, days_back))
+        if self.broken:
+            raise self.broken
+        since = mt._iso(self.now - timedelta(days=days_back))
+        return [dict(m) for m in (self.inbox if folder == "inbox" else self.sent) if m["receivedDateTime"] >= since]
 
     def set_categories(self, mid, cats):
         super().set_categories(mid, cats)
@@ -364,6 +373,7 @@ def run(tmp_path, monkeypatch):
 
     def tick(box, model, at, **kw):
         kw.setdefault("router", lambda inbox, **k: routed.append((inbox, k)) or {})
+        box.now = at
         return mt.tick(graph=box, now=at, state_path=tmp_path / "st.json", vocab=VOCAB,
                        log_path=tmp_path / "log.jsonl", asker=model, **kw)
     tick.state = lambda: mt.load_state(tmp_path / "st.json")
@@ -620,6 +630,101 @@ def test_an_outage_on_gmail_loses_no_mail(run):
     names = {lb["id"]: lb["name"] for lb in svc.label_list}
     for mid in ("m0", "m1"):
         assert {"auto-tagged", "bs-ai", "fyi"} <= {names.get(x) for x in raw[mid]["labelIds"]}
+
+
+def _away(n, days=2, page=1000, **kw):
+    """A tick at T0, then `n` messages spread over the `days` after it."""
+    step = timedelta(days=days) / (n + 1)
+    return Box([_mail(i, T0 + step * (i + 1), **kw) for i in range(n)], page=page), T0 + timedelta(days=days)
+
+
+@pytest.mark.parametrize("page", [1000, 30])
+def test_mail_of_a_time_away_is_all_sorted(run, page):
+    model = Model()
+    run(Box(), model, T0)
+    box, back = _away(250, page=page)
+    s = run(box, model, back)
+    assert len(model.calls) == mt.TICK_BATCHES and s["tag"]["tagged"] == 100 and s["tag"]["waiting"] == 150
+    assert "m0" in {m["id"] for m in run.routed[-1][0]}, "a plugin sees the oldest one too"
+    _ticks(run, box, model, back + timedelta(minutes=2), back + timedelta(minutes=8))
+    assert all(m["categories"] for m in box.inbox) and run.state()["waiting"] == {}
+    assert len(box.windows) == 1, "the window is read once"
+
+
+def test_a_normal_tick_is_two_listings_of_one_page(run):
+    box, model = Box([_mail(0, T0)]), Model()
+    run(box, model, T0)
+    run(box, model, T0 + timedelta(minutes=2))
+    assert [a[:2] for a in box.asks] == [("inbox", 100), ("sentitems", 50)] * 2
+    assert box.windows == box.reads == []
+
+
+def test_a_window_that_cannot_be_read_is_read_by_a_later_tick(run, capsys):
+    run(Box(), Model(), T0)
+    box, back = _away(150)
+    model, box.broken = Model(), RuntimeError("503")
+    run(box, model, back)
+    assert sum(bool(m["categories"]) for m in box.inbox) == 100, "the newest page is sorted meanwhile"
+    assert "the next tick reads it again" in capsys.readouterr().err
+    box.inbox.append(_mail(900, back + timedelta(minutes=1)))
+    run(box, model, back + timedelta(minutes=2))
+    assert box.tags(900) and not box.tags(0)
+    box.broken = None
+    _ticks(run, box, model, back + timedelta(minutes=4), back + timedelta(minutes=10))
+    assert all(m["categories"] for m in box.inbox) and run.state()["last_tick"] == mt._iso(back + timedelta(minutes=8))
+    asked = [s for c in model.calls for s in c]
+    assert len(asked) == 151, "no message is asked for twice"
+
+
+def test_a_very_long_time_away_is_bounded(run):
+    run(Box(), Model(), T0)
+    box, back = _away(900, days=60)
+    model = Model()
+    _ticks(run, box, model, back, back + timedelta(minutes=10))
+    assert box.windows == [("inbox", mt.WAIT_KEEP / timedelta(days=1))]
+    old = [m for m in box.inbox if m["receivedDateTime"] < mt._iso(back - mt.WAIT_KEEP)]
+    assert old and not any(m["categories"] for m in old)
+    assert all(m["categories"] for m in box.inbox if m not in old)
+
+
+def test_answers_sent_in_a_busy_time_away_are_all_seen(run):
+    """The oldest of 80 sent messages answers mail tagged before the time away."""
+    box, model = Box([_mail(0, T0)]), Model(state="needs-reply")
+    run(box, model, T0)
+    assert "needs-reply" in box.tags(0)
+    for i in range(80):
+        at = mt._iso(T0 + timedelta(minutes=30 + i))
+        box.sent.append({"id": f"s{i}", "conversationId": f"c{i}", "sentDateTime": at, "receivedDateTime": at})
+    run(box, model, T0 + timedelta(days=2))
+    assert "awaiting-reply" in box.tags(0) and [w[0] for w in box.windows] == ["sentitems"]
+
+
+def test_the_plugin_triggers_alone_see_the_mail_of_a_time_away(run):
+    run(Box(), Model(), T0, tag=False)
+    box, back = _away(150)
+    run(box, Model(), back, tag=False)
+    assert len(run.routed[-1][0]) == 150 and run.state()["waiting"] == {}
+
+
+def test_a_time_away_on_gmail_loses_no_mail(run):
+    """The real Gmail backend over pages of 40: its window ends at the real
+    time, and it reads each message by itself."""
+    from gmail_backend import GmailBackend
+    from gmail_stub import FakeGmail, from_graph
+    back = datetime.now(timezone.utc)
+    left = back - timedelta(days=2)
+    svc = FakeGmail()
+    svc.page = 40
+    box, model = GmailBackend("wren.fairbanks84@example.edu", service=svc), Model()
+    run(box, model, left)
+    msgs = [_mail(i, left + timedelta(minutes=10 * i)) for i in range(150)]
+    svc.messages_by_id.update({m["id"]: from_graph({**m, "sentDateTime": m["receivedDateTime"]}) for m in msgs})
+    s = run(box, model, back)
+    assert s["tag"]["tagged"] == 100 and s["tag"]["waiting"] == 50
+    run(box, model, back + timedelta(minutes=2))
+    assert run.state()["waiting"] == {} and sum(map(len, model.calls)) == 150
+    names = {lb["id"]: lb["name"] for lb in svc.label_list}
+    assert all("auto-tagged" in {names.get(x) for x in m["labelIds"]} for m in svc.messages_by_id.values())
 
 
 def test_an_answer_that_leaves_a_waiting_message_out_counts(run):

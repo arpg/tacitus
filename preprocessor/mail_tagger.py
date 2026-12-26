@@ -45,6 +45,12 @@ in one batch with it, and stops asking a model whose first call gave
 nothing. The user's own answers sent while the mail waited are looked up
 when it is tagged (_flip_late).
 
+Mail a tick cannot hold: a listing is one page. When more mail came since
+the last tick (the computer was off for a weekend), the tick reads all of
+it, WAIT_KEEP back at most, asks for its TICK_BATCHES batches, and the rest
+waits as above (_mail_since). When that read fails, the next tick starts at
+the same time again.
+
 How long it waits depends on what happened. A model that cannot answer
 anyone (OUTAGE: signed out, at its limit, too busy, not installed) says
 nothing about the mail: new mail is held back too, with no call until the
@@ -638,16 +644,20 @@ def _default_graph():
     return graph
 
 
-def _inbox_since(graph, since: str, top: int = 100) -> list[dict]:
-    rows, _ = graph.list_folder_messages("inbox", top=top, order_by="receivedDateTime",
-                                         since=since)
-    return rows
-
-
-def _sent_since(graph, since: str, top: int = 50) -> list[dict]:
-    rows, _ = graph.list_folder_messages("sentitems", top=top, order_by="sentDateTime",
-                                         since=since)
-    return rows
+def _mail_since(graph, folder: str, since: datetime, now: datetime) -> tuple[list[dict], bool]:
+    """(the folder's mail since `since`, whether that is all of it). One
+    page holds a normal tick's mail. After a time away it does not, and the
+    whole window is read; when that read fails, the newest page stands."""
+    top, order = (100, "receivedDateTime") if folder == "inbox" else (50, "sentDateTime")
+    rows, more = graph.list_folder_messages(folder, top=top, order_by=order, since=_iso(since))
+    if not more:
+        return rows, True
+    try:
+        return graph.get_messages(folder, days_back=(now - since) / timedelta(days=1)), True
+    except Exception as e:
+        print(f"mail_tagger: {folder} since {_iso(since)} unreadable, the next tick reads it again: "
+              f"{str(e)[:160]}", file=sys.stderr)
+        return rows, False
 
 
 def _inbox_conversation(graph, cid: str) -> list[dict]:
@@ -1011,15 +1021,15 @@ def tick(*, dry_run: bool = False, graph=None, now: datetime | None = None,
     graph = graph or _default_graph()
     state = load_state(state_path)
     last = _parse_iso(state.get("last_tick") or "")
-    since_dt = (last - TICK_OVERLAP) if last else (now - FIRST_RUN_LOOKBACK)
-    since = _iso(since_dt)
+    since_dt = max(last - TICK_OVERLAP, now - WAIT_KEEP) if last else now - FIRST_RUN_LOOKBACK
+    whole = sent_whole = True
     if inbox is None:
-        inbox = _inbox_since(graph, since)
+        inbox, whole = _mail_since(graph, "inbox", since_dt, now)
         if tag:
             inbox += _waiting_mail(graph, state, inbox, now)
     if sent is None:
-        sent = _sent_since(graph, since) if tag else []
-    summary = {"since": since, "inbox_rows": len(inbox), "sent_rows": len(sent)}
+        sent, sent_whole = _mail_since(graph, "sentitems", since_dt, now) if tag else ([], True)
+    summary = {"since": _iso(since_dt), "inbox_rows": len(inbox), "sent_rows": len(sent)}
     if tag:
         summary["tag"] = tag_messages(inbox, graph=graph, state=state, dry_run=dry_run,
                                       now=now, vocab=vocab, asker=asker, log_path=log_path)
@@ -1050,7 +1060,8 @@ def tick(*, dry_run: bool = False, graph=None, now: datetime | None = None,
             print(f"mail_tagger: {len(state['waiting']) - len(left)} message(s) got no answer for "
                   f"{WAIT_KEEP.days} days and keep no tag; `backfill` tags them", file=sys.stderr)
         state["waiting"] = left
-        state["last_tick"] = _iso(now)
+        # After a listing that was cut short, the next tick starts where this one did.
+        state["last_tick"] = _iso(now if whole and sent_whole else since_dt + TICK_OVERLAP)
         save_state(state, state_path)
     return summary
 
