@@ -974,10 +974,49 @@ def test_a_cancelled_event_is_not_on_the_calendar(cal, fake):
     assert _view(cal, "2026-10-28T00:00:00+00:00", "2026-10-29T00:00:00+00:00") == []
 
 
-def test_an_event_with_no_readable_time_fails_the_read(cal, fake):
+def test_a_tentative_event_is_tentative_and_a_declined_one_is_free(cal, fake):
+    def me(status):
+        return [{"name": "Me", "email": ME, "status": status, "is_current_user": True}]
+    span = ("2026-10-28T10:00:00Z", "2026-10-28T11:00:00Z")
+    fake.add_event("CAL-WORK", "a", *span, status="tentative")
+    fake.add_event("CAL-WORK", "b", *span, attendees=me("tentative"))
+    fake.add_event("CAL-WORK", "c", *span, attendees=me("accepted"))
+    fake.add_event("CAL-WORK", "d", *span, attendees=me("declined"))
+    fake.add_event("CAL-WORK", "e", *span, attendees=[{"name": "Robin", "email": "robin@example.com",
+                                                       "status": "declined"}])
+    got = _view(cal, "2026-10-28T00:00:00+00:00", "2026-10-29T00:00:00+00:00")
+    assert {e["subject"]: e["showAs"] for e in got} == {
+        "a": "tentative", "b": "tentative", "c": "busy", "d": "free", "e": "busy"}
+    start = datetime(2026, 10, 28, 10, 0, tzinfo=timezone.utc)
+    for title in "bce":
+        fake.events = {k: e for k, e in fake.events.items() if e["title"] != title}
+    assert cal.get_schedule([ME], start, start + timedelta(hours=1), 60) == {ME: "1"}
+    fake.events = {k: e for k, e in fake.events.items() if e["title"] == "d"}
+    assert cal.get_schedule([ME], start, start + timedelta(hours=1), 60) == {ME: "0"}
+
+
+def test_an_all_day_event_takes_the_day_only_when_it_is_marked_busy(cal, fake):
+    start = datetime(2026, 10, 28, 16, 0, tzinfo=timezone.utc)
+    for mark, view in (("free", "0"), ("not-supported", "0"), ("busy", "2")):
+        fake.events.clear()
+        fake.add_event("CAL-WORK", "Birthday", "2026-10-28T00:00:00-06:00", "2026-10-28T23:59:59-06:00",
+                       all_day=True, availability=mark)
+        assert cal.get_schedule([ME], start, start + timedelta(hours=1), 60) == {ME: view}, mark
+
+
+@pytest.mark.parametrize("answer", [{}, {"events": None}, {"events": {"a": 1}}])
+def test_an_answer_with_no_list_of_events_is_a_failed_read(cal, fake, answer):
+    fake._v_list_events = lambda args: answer
+    with pytest.raises(na.NativeError) as e:
+        _view(cal, "2026-10-28T00:00:00+00:00", "2026-10-29T00:00:00+00:00")
+    assert e.value.code == "protocol" and na.not_read_line(e.value)
+
+
+@pytest.mark.parametrize("end", ["", "2026-10-28T11:00:00"], ids=["none", "no zone"])
+def test_an_event_with_no_readable_time_fails_the_read(cal, fake, end):
     ev = fake.add_event("CAL-WORK", "Odd", "2026-10-28T10:00:00Z", "2026-10-28T11:00:00Z")
     real = fake._v_list_events
-    fake._v_list_events = lambda args: {"events": [dict(ev, end="")] if real(args) else []}
+    fake._v_list_events = lambda args: {"events": [dict(ev, end=end)] if real(args) else []}
     with pytest.raises(na.NativeError) as e:
         _view(cal, "2026-10-28T00:00:00+00:00", "2026-10-29T00:00:00+00:00")
     assert e.value.code == "protocol"

@@ -1295,6 +1295,11 @@ def graph_event(ev: dict, scope: NativeScope) -> dict:
     show = SHOW_AS.get(ev.get("availability", "busy"), "busy")
     if show == "busy" and "tentative" in (ev.get("status"), (me or {}).get("status")):
         show = "tentative"
+    # Calendar goes on showing a declined meeting as busy. The solver reads
+    # blocks_availability, the free/busy view reads showAs.
+    declined = (me or {}).get("status") == "declined"
+    if declined:
+        show = "free"
     return {
         "id": event_handle(ev.get("id", ""), ev.get("occurrence", "") if recurring else ""),
         "subject": ev.get("title") or "",
@@ -1316,7 +1321,7 @@ def graph_event(ev: dict, scope: NativeScope) -> dict:
                                             scope),
         "source_type": "macos",
         "calendar_id": cid,
-        "blocks_availability": cal.get("blocking", True),
+        "blocks_availability": cal.get("blocking", True) and not declined,
     }
 
 

@@ -24,7 +24,7 @@ MT = ZoneInfo("America/Denver")
 ME = "me@example.edu"
 SCOPE = {
     "backend": {"calendar": "macos"},
-    "calendar": {"addresses": [ME], "calendars": [
+    "calendar": {"calendars": [
         {"id": "CAL-WORK", "title": "Calendar"},
         {"id": "CAL-FAM", "title": "Family", "blocking": False},
         {"id": "CAL-EA", "title": "EA-Managed"}],
@@ -150,6 +150,92 @@ def test_the_solver_offers_no_time_from_a_calendar_it_could_not_read(mac, fake, 
     assert "Traceback" not in err and "native" not in err.lower()
 
 
+def test_a_meeting_the_owner_declined_leaves_its_time_free(mac, fake):
+    _working_hours(fake)
+    day = _weekday(3)
+    ev = fake.add_event("CAL-WORK", "Panel", _z(_at(day, 9)), _z(_at(day, 17)), attendees=[
+        {"name": "Me", "email": ME, "status": "accepted", "is_current_user": True}])
+
+    def free():
+        got = se.compute_free_slots(outlook_events=mac.get_calendar_view(days_ahead=14),
+                                    google_events=[], days_ahead=14)
+        return [s for s in got["slots"] if s["start"].startswith(str(day))]
+    assert free() == []
+    ev["attendees"][0]["status"] = "declined"
+    assert free()
+
+
+def test_the_scope_file_the_docs_show_is_enough(fake, monkeypatch, mac, capsys):
+    """Read out of docs/macos-native-accounts.md: the calendars alone."""
+    doc = (ROOT / "docs" / "macos-native-accounts.md").read_text()
+    part = doc[doc.index("## Read the calendars on this Mac"):]
+    text = part[part.index("```json") + 7:]
+    text = text[:text.index("```")]
+    assert text.count('"<id>"') == 2
+    scope = json.loads(text.replace("<id>", "CAL-WORK", 1).replace("<id>", "CAL-FAM", 1))
+    client = na.NativeCalendarClient(na.NativeHelper(fake), na.scope_from_dict(scope))
+    monkeypatch.setattr(se, "graph", client)
+    day = _weekday(3)
+    fake.add_event("CAL-WORK", "Seminar", _z(_at(day, 9)), _z(_at(day, 10)))
+    fake.add_event("CAL-FAM", "School play", _z(_at(day, 13)), _z(_at(day, 14)))
+    fake.add_event("CAL-EA", "wh Working Hours", _z(_at(day, 9)), _z(_at(day, 17)))
+    got = client.get_calendar_view(days_ahead=14)
+    assert [(e["subject"], e["blocks_availability"]) for e in got] == [("Seminar", True), ("School play", False)]
+    code, out, _err = _run(["validate-draft", "--times", json.dumps([_at(day, 9).isoformat()])], capsys)
+    assert code == 0 and "Seminar" in out
+
+
+RESCHEDULE = ["reschedule-brief", "--sender", "robin@example.com"]
+
+
+@pytest.mark.parametrize("how", UNREAD)
+def test_a_reschedule_brief_never_says_no_meeting_when_it_could_not_read(mac, fake, capsys, monkeypatch, how):
+    monkeypatch.setattr(se, "_run_self", lambda *a: pytest.fail("went on without the calendar"))
+    _unread(fake, how)
+    code, out, err = _run(RESCHEDULE, capsys)
+    assert code == se.GRAPH_TEMPFAIL_EXIT and out == ""
+    assert err.splitlines()[-1].endswith("Your calendar was not read, so no time can be called free.")
+    assert "Traceback" not in err
+
+
+def test_a_reschedule_brief_finds_the_meeting_and_stages_nothing(only_read, mac, fake, capsys, monkeypatch):
+    monkeypatch.setattr(se, "_run_self", lambda *a: {"options": [], "status": "ok"})
+    day = _weekday(3)
+    fake.add_event("CAL-WORK", "Coffee", _z(_at(day, 9)), _z(_at(day, 10)), attendees=[
+        {"name": "Robin", "email": "robin@example.com", "status": "accepted"}])
+    code, out, _err = _run(RESCHEDULE, capsys)
+    got = json.loads(out)
+    assert code == 0 and [m["subject"] for m in got["meetings"]] == ["Coffee"]
+    assert "cannot add, move or delete events" in got["how_to_stage"]
+    assert "pending-event-update" not in out
+    monkeypatch.setattr(only_read, "configured", lambda kind, **kw: "graph")
+    _code, out, _err = _run(RESCHEDULE, capsys)
+    assert "pending-event-update.json" in json.loads(out)["how_to_stage"]
+
+
+def test_a_graph_failure_beside_the_mac_ends_the_verb_in_its_own_words(mac, monkeypatch, capsys):
+    """The thread, or a colleague's free/busy, can still come from Graph."""
+    import graph_client
+
+    class Down(Exception):
+        pass
+    monkeypatch.setattr(graph_client, "failure_line", lambda e: "Outlook is down." if isinstance(e, Down) else None)
+
+    def func(args):
+        raise Down()
+    with pytest.raises(SystemExit) as e:
+        se.run_verb(type("A", (), {"func": staticmethod(func)}))
+    assert e.value.code == se.GRAPH_TEMPFAIL_EXIT and capsys.readouterr().err == "Outlook is down.\n"
+
+
+def test_the_mac_is_never_asked_for_a_colleagues_free_busy_as_graph_is(mac, monkeypatch):
+    seen = []
+    monkeypatch.setattr(se.availability, "schedule_detail", lambda *a, fetch, **k: seen.append(fetch) or {})
+    start = datetime.now(timezone.utc)
+    se._schedule_detail(["robin@example.com"], start, start + timedelta(hours=1))
+    assert seen == [None]
+
+
 # ── the briefing ──────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -190,6 +276,63 @@ def test_the_briefing_goes_on_without_the_calendar_and_offers_no_free_time(pre, 
     import remote_briefing
     [line] = remote_briefing._calendar_lines({"calendar_fetch_errors": pre.LAST_CALENDAR_FETCH_ERRORS[:1]})
     assert "no time can be called free" in line
+
+
+def test_the_count_of_events_ahead_is_unknown_after_a_failed_read(pre, fake):
+    fake.add_event("CAL-WORK", "Seminar", _z(_at(_weekday(3), 9)), _z(_at(_weekday(3), 10)))
+    (calendar,), not_read = pre._read_calendar({"days_ahead": 14})
+    assert pre._events_ahead(calendar, not_read) == 1
+    fake.events.clear()
+    (calendar,), not_read = pre._read_calendar({"days_ahead": 14})
+    assert pre._events_ahead(calendar, not_read) == 0
+    _unread(fake, "denied")
+    (calendar,), not_read = pre._read_calendar({"days_ahead": 14})
+    assert pre._events_ahead(calendar, not_read) is None
+
+
+def test_a_plain_event_on_the_macs_ea_managed_calendar_takes_its_time(pre, fake):
+    _working_hours(fake)
+    day = _weekday(3)
+
+    def free():
+        (calendar,), not_read = pre._read_calendar({"days_ahead": 14})
+        return [s for s in pre.compute_merged_availability(calendar, not_read=not_read)
+                if s["start"].startswith(str(day))]
+    assert free()
+    fake.add_event("CAL-EA", "Dentist", _z(_at(day, 9)), _z(_at(day, 17)))
+    assert free() == []
+
+
+def _brief_of(pre, **more):
+    """The parts of a briefing Home, the plan and the review read, from the
+    read as the fake helper gives it now."""
+    (calendar,), not_read = pre._read_calendar({"days_ahead": 14})
+    pre.compute_merged_availability(calendar, not_read=not_read)
+    return {"todays_events": calendar, "calendar_fetch_errors": pre.LAST_CALENDAR_FETCH_ERRORS, **more}
+
+
+def test_home_the_plan_and_the_review_tell_an_unread_calendar_from_an_empty_day(pre, fake):
+    import briefing_review
+    import home_fixtures
+    import home_screen
+    import remote_briefing
+    now = datetime(2026, 11, 20, 15, 0, tzinfo=timezone.utc)
+
+    def seen():
+        b = _brief_of(pre)
+        src = home_fixtures.sources("normal")
+        src.briefing = b
+        prompts = []
+        remote_briefing.ask_plan("morning-briefing", b, {}, rules="", now=now,
+                                 chat=lambda msgs, **kw: prompts.append(json.loads(msgs[1]["content"])) or ({}, {}))
+        home = home_screen.build(src)
+        return home["calendar"], home["calendar_not_read"], prompts[0]["today_calendar"], \
+            briefing_review._calendar_lines(b, now.date())
+    assert seen() == ([], "", [], [])
+    _unread(fake, "denied")
+    events, line, plan, review = seen()
+    assert events == [] and line.endswith("Your calendar was not read, so no time can be called free.")
+    assert plan == review and plan[0].startswith("NOT READ")
 
 
 def test_a_good_read_clears_the_warning(pre, fake, tmp_path):
@@ -320,7 +463,7 @@ def test_the_lookup_of_meetings_reads_the_mac(ga, fake, monkeypatch):
     now = datetime.now(timezone.utc)
     day = _weekday(3)
     fake.add_event("CAL-WORK", "Coffee", _z(_at(day, 9)), _z(_at(day, 10)), attendees=[
-        {"name": "Me", "email": ME, "status": "accepted", "is_me": True},
+        {"name": "Me", "email": ME, "status": "accepted", "is_current_user": True},
         {"name": "Robin", "email": "robin@example.com", "status": "accepted"}])
     events, read, unread, errors = cp.LiveCalendars().read(now, now + timedelta(days=30))
     assert (read, unread, errors) == (["macos"], [], {})
@@ -410,6 +553,7 @@ def test_a_time_they_took_is_told_and_not_staged(only_read, monkeypatch):
         def hold_ids(self, *a):
             return []
     event = {"subject": "Coffee", "start": "2027-01-05T10:00:00-07:00", "end": "2027-01-05T10:30:00-07:00"}
+    accept = {"message_id": "m", "conversation_id": "c", "row_id": "r1", "kept": False}
     rows = []
     for kept in (False, True):
         out = sa.stage([{"message_id": f"m{kept}", "conversation_id": "c", "row_id": "r1", "kept": kept,
@@ -422,6 +566,11 @@ def test_a_time_they_took_is_told_and_not_staged(only_read, monkeypatch):
             assert "staged_event" not in it
             assert it["handoff"].startswith("They took Tue Jan 5 at 10:00. It is free. ")
             assert it["handoff"].endswith("Make the change in the Calendar app.") and rows == []
+    for check in ({"fetch_errors": ["Mac Calendar"], "checked": True}, {"fetch_errors": [], "checked": False}):
+        monkeypatch.setattr(sa, "validate", lambda *a, **k: {"conflicts": [], **check})
+        [it] = sa.stage([dict(accept, acceptance={"event": dict(event), "when": "Tue Jan 5 at 10:00"})],
+                        record=False, holds=Holds(), set_last_action=lambda *a: None)
+        assert "I could not check that it is free." in it["handoff"] and "It is free" not in it["handoff"]
     [(row, said)] = rows
     assert row == "r1" and "They took Tue Jan 5 at 10:00." in said
 
@@ -448,10 +597,32 @@ def test_a_lane_stages_nothing_on_it_but_can_on_a_google_calendar(only_read):
     assert e.value.code == "unsupported"
 
 
-def test_every_chat_turn_is_told_that_the_calendar_is_only_read(only_read, monkeypatch):
+def test_every_chat_turn_is_told_that_the_calendar_is_only_read(only_read, monkeypatch, tmp_path):
     import resident_context
     note = only_read.calendar_write_note(owner=True)
     assert "ONLY READ" in note and "Google" in note
     assert resident_context._calendar_note() == note
+    monkeypatch.setattr(resident_context, "STATE_FILE", tmp_path / "resident-context.json")
+    import bot_source
+    bot_source.bind_private_state()
+    from preprocessor.chatbot import turn_prompt
+    monkeypatch.setattr(turn_prompt._accounts, "configured", only_read.configured)
+
+    def built():
+        text, _debug = resident_context.build_dispatch(
+            user_msg="move my lunch", thread_ts="t1", msg_ts="m1", session_id="s-1", briefing_blurb="",
+            skill_blurb="", detected_skills=[], scheduling_ctx="", needed_modules=set())
+        return note in text, note in turn_prompt._tools_block("/x/body.txt")
+    assert built() == (True, True)
     monkeypatch.setattr(only_read, "configured", lambda kind, **kw: "graph")
     assert only_read.calendar_write_note(owner=True) == "" == resident_context._calendar_note()
+    monkeypatch.setattr(turn_prompt._accounts, "configured", only_read.configured)
+    assert built() == (False, False)
+
+
+def test_an_item_names_the_macs_calendars_it_could_not_read():
+    import item_context
+    data = item_context._calendar_data({"status": "unread", "horizon_days": 30, "people": [], "read": [],
+                                        "unread": ["macos"]}, [])
+    assert data["unread_kinds"] == {"macos": 1}
+    assert item_context._unread_words(data["unread_kinds"]) == "the calendars on his Mac"

@@ -267,13 +267,17 @@ before, and an event can still be added to one of those.
 **When the Mac's calendars cannot be read** (the app is not there, a
 permission is not given, a chosen calendar is gone, no answer in time), the
 read fails. All the chosen calendars are read or none is. The solver gives
-one plain sentence and no time, the briefing goes on and says so, and the
-status light has a condition for it. An unread calendar never counts as an
+one plain sentence and no time, the briefing goes on and says so, Home shows
+that sentence where today's calendar is, and the status light has a
+condition for it. An unread calendar never counts as an
 empty one.
 
 **When a change is asked for,** the answer is one plain sentence: make it in
 the Calendar app. No button, hold or invitation is offered for the main
 calendar.
+
+**A meeting you declined** in Calendar takes none of your time. An all-day
+trip or conference still blocks its days, as it does on Outlook.
 
 **Times.** A timed event is an instant in UTC, so a change to or from
 daylight saving time moves nothing. An all-day event keeps its dates in
@@ -281,7 +285,8 @@ every zone. Each occurrence of a repeating event is an event of its own,
 with an id of its own, and the EA-Managed mirror gets each on its own.
 
 **To go back,** run step 5 with `--calendar graph` or `--calendar google`,
-and write the same in `ea-config.json`.
+and write the same in `ea-config.json`. Setup run again keeps the Mac's
+calendars, whatever mail account is picked there, and says so.
 
 ## Identities
 

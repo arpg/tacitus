@@ -2318,6 +2318,12 @@ def _read_calendar(*windows: dict) -> tuple[list, dict | None]:
         return [[] for _ in windows], entry
 
 
+def _events_ahead(calendar: list, not_read: dict | None) -> int | None:
+    """How many events the calendar holds; None when it was not read, which
+    is not a calendar with none."""
+    return None if not_read else len(calendar)
+
+
 def compute_merged_availability(
     outlook_events: list,
     days_ahead: int = 14,
@@ -3298,7 +3304,7 @@ def run_full_daily(force_full: bool = False) -> dict:
             "total_delta_items": delta_item_count,
             "total_inbox": len(inbox),
             "flagged_count": len(flagged),
-            "events_next_14d": None if calendar_not_read else len(calendar),
+            "events_next_14d": _events_ahead(calendar, calendar_not_read),
             "open_obligations": len(all_open),
             # ea-config.json "obligation_split": {"enabled": true}; off, the
             # footer keeps its one total.
@@ -3674,7 +3680,7 @@ def run_full_weekly() -> dict:
             "sent_window_days": sent_days_back,
             "sent_count": len(sent),
             "flagged_count": len(flagged),
-            "events_next_21d": None if calendar_not_read else len(calendar),
+            "events_next_21d": _events_ahead(calendar, calendar_not_read),
             "open_obligations": len(open_obligations),
             "archived_this_week": sum(1 for o in open_obligations if o.get("email_archived")),
             "todo_lists": len(todo_lists),
