@@ -22,7 +22,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    _pair_and_approve, API, app, browser, relay_bot, stub_factory, wait_for,
+    _pair_and_approve, API, app, browser, open_thread, relay_bot, stub_factory, wait_for,
 )
 
 ME = re.compile(r".*/chat/api/me$")
@@ -356,7 +356,8 @@ def test_a_move_to_the_relay_takes_what_the_bot_allows_there_and_does_not_wait_f
     back. When the API goes out of reach again, the next call moves the app
     to the relay: the owner's rows hide, the note says the path, and the
     stream opens while the look for a release is still running. An answer of
-    the API that is an error is said as that."""
+    the API that is an error is said as that. The Claude button follows what
+    the bot says on the path the app moved to, by the move alone."""
     from playwright.sync_api import expect
     contexts = []
     try:
@@ -386,12 +387,27 @@ def test_a_move_to_the_relay_takes_what_the_bot_allows_there_and_does_not_wait_f
         expect(page.locator("#settings-direct")).to_have_text("Try my own network")
         page.click("#settings-close")
 
-        page.evaluate("directGet = () => new Promise((r) => { setTimeout(() => r({ status: 503 }), 100); })")
+        page.evaluate("() => { window.__get = directGet;"
+                      " directGet = () => new Promise((r) => { setTimeout(() => r({ status: 503 }), 100); }); }")
         page.evaluate("pathNote()")
         page.locator("#relay-note button", has_text="Try my own network").click()
         expect(page.locator("#relay-note")).to_contain_text(
             "Your own network answered with an error (503). Still on the away-from-home connection.")
         wait_for(lambda: page.evaluate("[T.relay, PATH.status]"), equals=[True, 503])
+
+        # Claude removed from the computer meanwhile: the move back hides its button. Nothing else that
+        # draws the header runs here (no look for a release, no second read of the thread).
+        fe = relay_bot["fe"]
+        fe.post("main", "Here is the plan")
+        open_thread(page, "Here is the plan")
+        expect(page.locator("#to-claude")).to_be_visible()
+        fe.claude_set_up = lambda: False
+        page.evaluate("() => { resync = () => {}; directGet = window.__get; }")
+        ctx.unroute(API)
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        wait_for(lambda: page.evaluate("[T.relay, PATH.ui]"), 15, equals=[False, False])
+        expect(page.locator("#to-claude")).to_be_hidden()
+        expect(page.locator("#thread-state")).to_be_visible()
         assert not errors, errors
     finally:
         for c in contexts:

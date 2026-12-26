@@ -757,8 +757,9 @@ def context(*, refresh: bool = False) -> dict:
     """The decision context, cached for CTX_TTL_S per process (the
     mediator and the mail tick are long-running)."""
     now = time.monotonic()
-    if not refresh and _CTX["ctx"] is not None and now - _CTX["at"] < CTX_TTL_S:
-        return _CTX["ctx"]
+    held = _CTX["ctx"]   # read once: reset() may clear it in another thread
+    if not refresh and held is not None and now - _CTX["at"] < CTX_TTL_S:
+        return held
     ctx = build_context()
     _CTX.update(at=now, ctx=ctx)
     return ctx

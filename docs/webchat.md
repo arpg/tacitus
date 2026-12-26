@@ -468,7 +468,7 @@ subset and escapes everything else; it never injects HTML from text.
 
 | Verb | Path | Body / result |
 |---|---|---|
-| GET | `/api/me` | `{"owner": "...", "bot": "...", "public_url": ..., "push": bool, "relay": bool, "card_actions": bool, "owner_routes": "all" \| "handoff" \| "none", "handoff": bool, "bundle": "<hash>", "rooms": bool, "settings": ["notify", "routing"]}`; `owner_routes` is which device routes this request reaches (`"all"` in the owner's own web chat, `"handoff"` through the relay from an approved phone paired on the bot's own origin, `"none"` from any other device; `docs/webchat-relay.md`, the relayed owner routes), `handoff` whether "A computer" works from here now; `bundle` is the bundle hash the bot signs now, "" when it signs none (Code integrity); `rooms` whether the install's mode opens project rooms (the collaborator mode; the app shows its New room button only then); `settings` names the settings pages the host registered; `light` whether the bot runs the status light (Status light); `home` whether it runs Home (Home); `brand` the names the app shows, `{"product", "assistant", "engine", "powered_by", "manifest"}`, with `manifest` the branded web manifest's name or null (docs/brand.md) |
+| GET | `/api/me` | `{"owner": "...", "bot": "...", "public_url": ..., "push": bool, "relay": bool, "card_actions": bool, "owner_routes": "all" \| "handoff" \| "none", "handoff": bool, "bundle": "<hash>", "rooms": bool, "claude": bool, "settings": ["notify", "routing"]}`; `owner_routes` is which device routes this request reaches (`"all"` in the owner's own web chat, `"handoff"` through the relay from an approved phone paired on the bot's own origin, `"none"` from any other device; `docs/webchat-relay.md`, the relayed owner routes), `handoff` whether "A computer" works from here now; `bundle` is the bundle hash the bot signs now, "" when it signs none (Code integrity); `rooms` whether the install's mode opens project rooms (the collaborator mode; the app shows its New room button only then); `claude` whether Claude is set up on the computer (the app shows a conversation's Claude button only then); `settings` names the settings pages the host registered; `light` whether the bot runs the status light (Status light); `home` whether it runs Home (Home); `brand` the names the app shows, `{"product", "assistant", "engine", "powered_by", "manifest"}`, with `manifest` the branded web manifest's name or null (docs/brand.md) |
 | GET | `/manifest.sig.json` | the signed manifest of the app's files, without auth (Code integrity); 404 when the bot signs none |
 | GET | `/api/bundle` | the same document, for the owner: the route the relay reaches |
 | GET | `/api/app/{file}` | a file that the signed manifest names, its bytes as on disk (`headers.json` as the bot writes it), as an attachment with the sandbox policy and the type of its name; 404 for any other name. A phone off the tailnet, or on the relay's origin, takes a new release here, through the relay (Code integrity) |
@@ -2906,7 +2906,8 @@ the row (each row of `GET /api/channels/{ch}/threads` carries `last`, the
 newest reply, and `cards`, the cards that wait: `WebStore.threads`). A
 thread the owner named carries the name over its row. A tap on a row or
 its reply line opens the thread in the same pane (`#/<place>/<thread>`):
-a row back to the channel over its title, Claude and Done in its header,
+a row back to the channel over its title, Claude (while Claude is set up on
+the computer) and Done in its header,
 and its own box, which replies in it. The channel's box starts a new
 top-level message, a stored thread of its own; the channel stays on show
 with the new row at its foot, where the reply line shows the answer

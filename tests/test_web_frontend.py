@@ -1773,6 +1773,18 @@ def routing_page(tmp_path, monkeypatch):
     return model_routing.WebSettings(), priv
 
 
+def test_me_says_whether_claude_is_set_up_on_the_computer(fe):
+    """The app hides a conversation's Claude button on false alone: with no
+    word from the host, or one it could not give, the answer is yes."""
+    said = lambda: json.loads(owner(fe, "GET", "/api/me")[2])["claude"]
+    assert said() is True
+    for answer, want in ((lambda: False, False), (lambda: True, True), (lambda: 1 / 0, True)):
+        fe.claude_set_up = answer
+        assert said() is want
+    bot = (ROOT / "ea-chat-bot.py").read_text()
+    assert "_web.claude_set_up = lambda: _model_routing.is_set_up(_model_routing.BASE)" in bot
+
+
 def test_the_settings_routes_answer_the_owner_and_save_the_routing_table(fe, routing_page):
     page, priv = routing_page
     path = "/api/settings/routing"

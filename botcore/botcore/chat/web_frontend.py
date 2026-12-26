@@ -108,6 +108,10 @@ routes it reaches (`owner_routes`). A new device is announced in the DM
 channel, and so is a handoff or an approval made through the relay;
 removing one drops its push subscriptions.
 
+The Claude button: the host's `claude_set_up` says whether Claude is set up
+on the computer; `/api/me` carries the answer as `claude`, and the app
+shows a conversation's Claude button only when it is true.
+
 Rooms: the host's `rooms_enabled` says whether the install opens project
 rooms at all; `/api/me` carries the answer as `rooms`, and the app shows
 its New room button only when it is true. The owner renames a room (`PATCH /api/channels/<id>`), archives
@@ -4130,6 +4134,10 @@ class WebFrontend(ChatFrontend):
         # None means it does). /api/me says so, and the app shows its New
         # room button only then.
         self.rooms_enabled: Any = None
+        # Whether Claude is set up on the computer (a callable the host sets;
+        # None means it is). /api/me says so, and the app shows a
+        # conversation's Claude button only then.
+        self.claude_set_up: Any = None
         # Whether the owner's debug mode is on (a callable the host sets;
         # None means it is). While it is off, /api/channels marks each
         # diagnostic channel `hidden` and the app leaves it out of the drawer.
@@ -4234,6 +4242,16 @@ class WebFrontend(ChatFrontend):
             return True
         try:
             return bool(self.rooms_enabled())
+        except Exception:
+            return True
+
+    def claude_on(self) -> bool:
+        """The host's answer to "is Claude set up on this computer"; True
+        when the host set no claude_set_up or its answer failed."""
+        if self.claude_set_up is None:
+            return True
+        try:
+            return bool(self.claude_set_up())
         except Exception:
             return True
 
@@ -7353,6 +7371,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                                  **self._owner_routes(),
                                  "bundle": fe.bundle_hash(),
                                  "rooms": fe.rooms_on(),
+                                 "claude": fe.claude_on(),
                                  "settings": sorted(fe.settings_pages),
                                  "light": fe.light is not None,
                                  "home": fe.home is not None,

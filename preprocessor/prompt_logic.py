@@ -988,10 +988,12 @@ SKILL_SIGNALS: list[tuple[str, tuple[str, ...]]] = [
         "auto-bridge",
     )),
     # A file to take to the Claude app (skills/claude-handoff.md), and the
-    # return block the user pastes back from that chat. Before
-    # context-export, whose in-thread phrases take over the turn.
+    # return block the user pastes back from that chat. A plain request for
+    # the file ("make me a file for the Claude app") loads it too
+    # (asks_for_claude_file).
     ("claude-handoff", (
         "claude handoff", "handoff file", "handoff doc", "hand off to claude",
+        "claude hand-off", "hand-off file", "hand-off doc",
         "take this to claude", "talk it over in claude", "for a claude chat",
         "for a claude project", "tacitus return",
     )),
@@ -1012,6 +1014,48 @@ SKILL_SIGNALS: list[tuple[str, tuple[str, ...]]] = [
         "fill out the", "fill in the",
     )),
 ]
+
+
+# The parts of a plain request for a file for the Claude app. Claude is also a
+# person's name and a subject people talk about, so the request needs a verb
+# that asks, then the file, then where it goes; "Claude" with no "app" counts
+# only for "file", with nothing after it that makes it a person or a topic.
+_ASK_VERB = (r"\b(?:make|create|write|build|prepare|generate|produce|give|need|want|like|put|turn|save|export|"
+             r"package|pack|bundle|redo|update|(?:send|get) me|(?:can|could|may) i (?:have|get))\b")
+_CLAUDE_APP = (r"(?:the |my |a |a new )?claude (?:(?:phone|mobile|desktop) )?(?:app|chat|project)"
+               r"(?=$|[.,;:!?)]| (?:please|now|today|tonight|tomorrow|later|instead|about|on|with|from|of|that|"
+               r"so|to|and|in|before|because)\b)")
+_CLAUDE_ALONE = r"claude(?=$|[.;:!?)]|,? (?:please|now|so i|about)\b)"
+_CARRY = r"(?: (?:that |which )?(?:i|we) (?:can|could|will)| to)"
+_CLAUDE_FILE = re.compile(
+    r"(?:" + _ASK_VERB + r"[^.,;!?]{0,60}?|^(?:please |now |ok |okay )?(?:(?:a|one|another) )?)(?:"
+    # "a file (of this conversation) for / to take to the Claude app"
+    r"\b(?:files?(?: (?:of|about|on|from|with)\b[^.,;!?]{0,50}?)?|docs?|documents?|package|summary),?"
+    r"(?: for|" + _CARRY + r" (?:take|bring|carry|upload|send|share|give|add|open|use|paste|put|read|discuss)"
+    r"(?: it| this)? (?:to|into|in|with)) " + _CLAUDE_APP +
+    # "a file for / to take to Claude"
+    r"|\bfile,?(?: for|" + _CARRY + r" (?:take|bring|carry|upload|open|paste)(?: it| this)? (?:to|into|in|with)) "
+    + _CLAUDE_ALONE + r")"
+    # "take this conversation to the Claude app"
+    r"|\b(?:take|bring|send|move|share|export|package|pack|bundle) (?:this|it|that)(?: [a-z]+)?"
+    r" (?:for|to|into|over to) " + _CLAUDE_APP)
+_NOT_ASKED = re.compile(r"(?:\b(?:not|never|without|stop|did|cannot)|n't)\b")
+_SENTENCE_END = re.compile(r"(?<=[.!?;]) ")
+
+
+def asks_for_claude_file(msg: str) -> bool:
+    """True when a sentence of the message asks in plain words for a file for
+    the Claude app: "Make me a file for the Claude app", "I need a file for
+    Claude", "Take this conversation to the Claude app". Talk about Claude, a
+    question about a file made before and "do not make one" are no request.
+    The claude-handoff skill and the turn's hand-off mark
+    (owner_words.is_handoff_ask) both read this, so they agree."""
+    text = " ".join(str(msg or "").split()).lower().replace("\u2019", "'")
+    for sentence in _SENTENCE_END.split(text):
+        for m in _CLAUDE_FILE.finditer(sentence):
+            if not _NOT_ASKED.search(sentence[:m.start()].rsplit(",", 1)[-1]):
+                return True
+    return False
 
 
 def detect_skills(msg: str, is_thread_reply: bool, plugin_signals=()) -> list[str]:
@@ -1039,9 +1083,14 @@ def detect_skills(msg: str, is_thread_reply: bool, plugin_signals=()) -> list[st
 
     # Keyword matching for all built-in skill categories
     for skill_name, keywords in SKILL_SIGNALS:
-        if any_keyword(keywords, msg_lower):
+        if any_keyword(keywords, msg_lower) or (skill_name == "claude-handoff" and asks_for_claude_file(msg)):
             if skill_name not in skills:  # avoid duplicates
                 skills.append(skill_name)
+    # In a thread the export flow takes the turn over and makes an archive. A
+    # request for a file for Claude ("package this for the Claude app") is
+    # not one for that.
+    if "claude-handoff" in skills and "context-export" in skills:
+        skills.remove("context-export")
 
     # Interactive plugins contribute their own keyword/regex triggers.
     for sig in plugin_signals:

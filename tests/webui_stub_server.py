@@ -495,7 +495,7 @@ class Stub:
                  sign: bool = False, relay_pairing: bool = False, settings: bool | list = False,
                  push: bool = False, handoff: bool = False, owner_routes: str | None = None,
                  subscriptions: list | None = None, public_url: str | None = None,
-                 rooms: bool | None = None, debug: bool | None = None, status: dict | None = None,
+                 rooms: bool | None = None, claude: bool | None = None, debug: bool | None = None, status: dict | None = None,
                  home: dict | None = None, details: bool | None = None, home_src=None,
                  one_list: bool = False, sky: dict | bool | None = None, brand: dict | None = None,
                  cards_in_thread: bool = False, quick: bool | None = None, transcripts: dict | None = None,
@@ -581,6 +581,8 @@ class Stub:
         self.public_url = public_url
         # /api/me's `rooms`: None leaves it out, as a bot from before it did
         self.rooms = rooms
+        # /api/me's `claude` (Claude is set up on the computer): None leaves it out, as such a bot does
+        self.claude = claude
         self.handoff = handoff
         self.owner_routes = owner_routes
         self.handoffs: list[dict] = []
@@ -1971,6 +1973,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "home": s.home is not None, "one_list": s.one_list,
                                     **({"brand": s.brand} if s.brand is not None else {}),
                                     **({"rooms": s.rooms} if s.rooms is not None else {}),
+                                    **({"claude": s.claude} if s.claude is not None else {}),
                                     **({"relay": True} if s.relay_pairing else {}),
                                     **({"owner_routes": "none" if s.code_paired else "all",
                                         "pair_codes": not s.code_paired, "code_paired": s.code_paired}

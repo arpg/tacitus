@@ -39,7 +39,7 @@ the block starts.
 
 A hand-off ask (is_handoff_ask) is any message that asks for a file for
 the Claude app: the Claude button's words, or words that load the
-hand-off skill (prompt_logic). Its turn reads mail as a lane on its own
+hand-off skill (prompt_logic: its phrases, or a plain request for the file). Its turn reads mail as a lane on its own
 whatever the owner's setting, since its file leaves the machine.
 """
 from __future__ import annotations
@@ -176,6 +176,17 @@ def _handoff_phrases() -> tuple[str, ...]:
     return ("claude handoff", "handoff file", "handoff doc", "hand off to claude")
 
 
+def _asks_for_file(text) -> bool:
+    try:
+        try:
+            from . import prompt_logic as _pl
+        except ImportError:
+            import prompt_logic as _pl
+        return _pl.asks_for_claude_file(text)
+    except Exception:
+        return False
+
+
 def is_handoff_ask(text) -> bool:
     """True when the message asks for a file for the Claude app (the Claude
     button's words, or words that load the hand-off skill), not when it
@@ -185,7 +196,7 @@ def is_handoff_ask(text) -> bool:
     if is_order(text):
         return False
     low = _norm(text)
-    return any(p in low for p in _handoff_phrases())
+    return any(p in low for p in _handoff_phrases()) or _asks_for_file(text)
 
 
 def asks_to_include(words) -> bool:
