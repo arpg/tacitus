@@ -2113,6 +2113,46 @@ def get_conversation_fields(conversation_id: str, fields, top: int = 25) -> list
     return data.get("value") or []
 
 
+# The size Exchange keeps for a message (PidTagMessageSize): a Graph message
+# has no size field of its own.
+MESSAGE_SIZE_PROPERTY = "Long 0x0E08"
+
+
+def find_rfc_message(rfc_id: str, top: int = 3, *, deadline: Optional[float] = None) -> tuple:
+    """(messages, more): the messages of the mailbox, in any folder, whose
+    Message-ID is `rfc_id` (without angle brackets), `top` at most, each
+    with `id`, `conversationId`, `parentFolderId`, `from`,
+    `receivedDateTime`, `internetMessageId` and `size` (None when unknown).
+    `more` is True when the list may not be whole. One request; a second
+    one, for the sizes, only when several messages answer. The filter names
+    the id in angle brackets, as RFC 5322 writes it: a message whose own
+    Message-ID has none is not among the answers. Raises what graph_get
+    raises."""
+    kw = {} if deadline is None else {"deadline": deadline}
+    where = f"internetMessageId eq '<{_odata_quote(rfc_id)}>'"
+    data = graph_get("/me/messages", {
+        "$filter": where, "$top": top,
+        "$select": "id,conversationId,parentFolderId,from,receivedDateTime,internetMessageId"}, **kw)
+    found = [dict(m, size=None) for m in data.get("value") or []]
+    more = "@odata.nextLink" in data or len(found) > top
+    if len(found) < 2 or more:
+        return found, more
+    try:
+        sized = graph_get("/me/messages", {
+            "$filter": where, "$top": top, "$select": "id",
+            "$expand": f"singleValueExtendedProperties($filter=id eq '{MESSAGE_SIZE_PROPERTY}')"}, **kw)
+    except requests.exceptions.HTTPError as e:
+        if getattr(getattr(e, "response", None), "status_code", None) != 400:
+            raise
+        return found, more  # this service does not give the size
+    sizes = {}
+    for m in sized.get("value") or []:
+        for prop in m.get("singleValueExtendedProperties") or []:
+            if str(prop.get("value") or "").isdigit():
+                sizes[m.get("id")] = int(prop["value"])
+    return [dict(m, size=sizes.get(m.get("id"))) for m in found], more
+
+
 # The page size of the inbox index: Graph's largest for messages, so an
 # inbox of up to this many messages is one request.
 INBOX_INDEX_PAGE = 1000

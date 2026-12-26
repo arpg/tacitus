@@ -172,6 +172,17 @@ that sign-in.
 - get_message_fields(message_id, fields) -> dict, as above, with `body`,
   `internetMessageId` and `internetMessageHeaders` as well. The plugin mail
   fetch.
+- find_rfc_message(rfc_id, top=3, deadline=None) -> (list[message], more).
+  The messages of the mailbox, in any folder, that carry one Message-ID
+  (given without angle brackets), `top` at most, each with `id`,
+  `conversationId`, `parentFolderId`, `from`, `receivedDateTime`,
+  `internetMessageId` and `size` (None when unknown). `more` is True when
+  the list may not be whole. `deadline` is a time.monotonic() value. The
+  sender chose the Message-ID, so an answer is a set of candidates:
+  thread_keys.resolve decides. Graph: GET /me/messages with an
+  `internetMessageId eq` filter, and a second read for the sizes when
+  several answer. Gmail: an `rfc822msgid:` search and one read for each
+  message found.
 - get_list_mail(lists, days_back) -> list[message]. Inbox mail of the
   window that may be list mail; list_digest.match_list decides. Graph: the
   whole window. Gmail: the window's mail from a list's sender or carrying a
@@ -248,6 +259,7 @@ READER_CONTRACT = {
     "list_folder_ids": (("folder", "since", "order_by="), "list[dict]"),
     "get_folder_conversation": (("folder", "conversation_id", "fields", "top="), "list[dict]"),
     "set_categories": (("message_id", "categories"), "dict"),
+    "find_rfc_message": (("rfc_id", "top=", "deadline="), "(list[message], bool)"),
     "get_list_mail": (("lists", "days_back"), "list[message]"),
     "ensure_folder": (("name",), "str"),
     "move_message": (("message_id", "destination"), "dict"),

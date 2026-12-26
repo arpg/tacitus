@@ -12,14 +12,15 @@ message it was lodged from:
     what the sender wrote       rfc_message_id, rfc_root_id, rfc_references
 
 A line holds no more than a hosted lane may read of the message. The
-sender on a line is the one the row was lodged with; fill never writes
+sender on a line is the one intake gave with the message: the row's, or,
+for a row reopened on a newer message, that message's. fill never writes
 one. For a message kept on the machine (keep level `local`) fill records
-the provider's conversation id and date alone, in state `kept`: no RFC id
-and no folder.
+the provider's conversation id and date alone, in state `kept`: no RFC
+id, no folder and no sender.
 
 Nothing joins on it. No closure signal, no intake dedupe and no draft path
-reads this table; `compare` below measures what a join would do, and
-prints counts.
+reads this table; `compare` below measures what a join would do, `check`
+asks the mailbox where each row's message is now, and both print counts.
 
 The rule a later reader keeps: a Message-ID is a hint, never proof
 -----------------------------------------------------------------
@@ -40,6 +41,24 @@ The table is in the ledger database, which the resident writes as it
 writes the row's own `conversation_id`. A reader that acts on a line reads
 the provider again and requires it to agree; the line alone decides
 nothing.
+
+From a line to a message: resolve
+---------------------------------
+
+`resolve` asks the mail client for the messages that carry the line's
+Message-ID (find_rfc_message, any folder) and answers one of:
+
+    same        one message, under the ids the row holds
+    moved       one message, under another id: the answer has the
+                provider's own message id and conversation id
+    not found   no message; or one whose sender or date is not the line's
+    ambiguous   several messages carry the Message-ID, or the provider did
+                not show them all
+
+Several are one message only when their sender, date, size and
+conversation all agree; with the size unknown they are not. The ids in an
+answer come from the provider, never from the line. It writes nothing, and
+an error of the provider is raised, never an answer.
 
 How a line is made
 ------------------
@@ -70,6 +89,16 @@ subject):
     thread_keys.py status
     thread_keys.py backfill [--limit 50] [--days 30] [--retry-failed]
     thread_keys.py compare [--db PATH] [--days N]
+    thread_keys.py check [--limit 200] [--days 30]
+
+`check` is read-only: for every open row and every row closed in the last
+--days days it resolves the row's line and compares the answer with the
+ids the row holds. It asks for one line at a time, --limit lines at most
+(CHECK_MAX the ceiling). A line costs one request on Outlook, two when
+several messages carry its Message-ID; on Gmail one search and one read
+for each message found, FIND_TOP at most; a request the client tries
+again counts once here. It stops at the first sign that the provider
+cannot answer (provider_down) and when its time is spent.
 """
 from __future__ import annotations
 
@@ -81,6 +110,7 @@ import sqlite3
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from email.utils import parseaddr
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -101,6 +131,14 @@ FILL_SECONDS = 20.0
 MAX_TRIES = 3
 BACKFILL_DEFAULT = 50
 BACKFILL_MAX = 500
+# Lines one `check` asks the provider about, and the messages one search
+# shows: a second one already makes a Message-ID ambiguous or a copy.
+CHECK_DEFAULT = 200
+CHECK_MAX = 1000
+FIND_TOP = 3
+# The seconds a run may spend for each line, and the most one line may.
+SECONDS_PER_LINE = 3.0
+LINE_SECONDS = 30.0
 # A References chain is kept as its first id (the root) and its newest ids.
 MAX_REFERENCES = 40
 MAX_ID_CHARS = 512
@@ -154,14 +192,14 @@ def line_from_message(asked_id: str, msg: dict, *, level: str = "full") -> dict:
     """The columns one read fills (pure). The provider's `id` must be the id
     asked for: an answer for another id binds nothing (`unbound`). The
     sender is never among them. At keep level `local` the line is `kept`
-    and holds KEPT_COLUMNS alone."""
+    and holds KEPT_COLUMNS alone: a sender noted on it is taken off."""
     got = str((msg or {}).get("id") or "")
     if not isinstance(msg, dict) or got != asked_id:
         return {"state": "unbound"}
     out = {"thread_id": str(msg.get("conversationId") or ""),
            "message_date": str(msg.get("receivedDateTime") or "")[:32]}
     if level == "local":
-        return dict(out, state="kept")
+        return dict(out, state="kept", from_email="")
     ids = rfc_ids(msg)
     out.update({"mailbox": str(msg.get("parentFolderId") or ""),
                 "rfc_message_id": ids["message_id"],
@@ -281,9 +319,10 @@ def _primary() -> tuple[str, str]:
     return "graph", ""
 
 
-def note(entry_id: str, *, conn=None, db_path=None, via: str = "note") -> bool:
+def note(entry_id: str, *, conn=None, db_path=None, via: str = "note", sender: str | None = None) -> bool:
     """A pending line for the message the row names now (a row reopened on
-    a newer message names a new one). Never raises."""
+    a newer message names a new one). `sender` is that message's sender,
+    the row's when omitted. Never raises."""
     own = conn is None
     try:
         db = _open(db_path) if own else conn
@@ -295,7 +334,10 @@ def note(entry_id: str, *, conn=None, db_path=None, via: str = "note") -> bool:
         if row is None:
             return False
         keys = ("source_message_id", "conversation_id", "gmail_thread_id", "from_email")
-        ok = ledger.note_thread_key(db, entry_id, dict(zip(keys, tuple(row))), via=via)
+        fields = dict(zip(keys, tuple(row)))
+        if sender is not None:
+            fields["from_email"] = sender
+        ok = ledger.note_thread_key(db, entry_id, fields, via=via)
         if own:
             db.commit()
         return ok
@@ -420,22 +462,30 @@ def retry_failed(*, provider: str | None = None, db_path=None) -> int:
         db.close()
 
 
+# The rows a backfill and a check look at: from mail, open or closed since
+# a time (one parameter).
+_LIVE_ROWS = ("COALESCE(l.source_message_id, '') != '' AND (l.status NOT IN ('completed', 'closed') "
+              "OR COALESCE(l.closed_at, l.updated_at) >= ?)")
+
+
+def _since(days: int, now: datetime | None) -> str:
+    return ((now or datetime.now(timezone.utc)) - timedelta(days=max(0, days))
+            ).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def note_missing(*, days: int = 30, limit: int = BACKFILL_MAX, db_path=None,
                  now: datetime | None = None) -> int:
     """Pending lines for rows that name a message and have no line for it:
     every open row, and each row closed in the last `days` days; `limit`
     at most, the newest first. Returns how many were noted."""
-    since = ((now or datetime.now(timezone.utc)) - timedelta(days=max(0, days))
-             ).strftime("%Y-%m-%dT%H:%M:%SZ")
     db = _open(db_path)
     try:
         rows = db.execute(
             "SELECT l.id, l.source_message_id, l.conversation_id, l.gmail_thread_id, l.from_email "
-            "FROM ledger l WHERE COALESCE(l.source_message_id, '') != '' "
-            "AND (l.status NOT IN ('completed', 'closed') OR COALESCE(l.closed_at, l.updated_at) >= ?) "
+            f"FROM ledger l WHERE {_LIVE_ROWS} "
             "AND NOT EXISTS (SELECT 1 FROM thread_keys k WHERE k.entry_id = l.id "
             "AND k.message_id = l.source_message_id) ORDER BY l.created_at DESC LIMIT ?",
-            (since, max(0, int(limit)))).fetchall()
+            (_since(days, now), max(0, int(limit)))).fetchall()
         n = sum(1 for r in rows if ledger.note_thread_key(db, r["id"], dict(r), via="backfill"))
         db.commit()
         return n
@@ -457,7 +507,7 @@ def backfill(client, *, limit: int = BACKFILL_DEFAULT, days: int = 30, db_path=N
         account = acct if account is None else account
     again = retry_failed(provider=provider, db_path=db_path) if retry else 0
     noted = note_missing(days=days, limit=limit, db_path=db_path)
-    got = fill(client, limit=limit, seconds=max(FILL_SECONDS, limit * 3.0), via="backfill",
+    got = fill(client, limit=limit, seconds=max(FILL_SECONDS, limit * SECONDS_PER_LINE), via="backfill",
                db_path=db_path, provider=provider, account=account, keep=keep)
     other = got.pop("skipped", 0)
     db = _open(db_path, read_only=True)
@@ -529,6 +579,173 @@ def _duplicates(lines) -> frozenset:
             seen.setdefault(key, set()).add(same if all(same) else ("id", ln.get("message_id") or ""))
     return frozenset(k for k, v in seen.items() if len(v) > 1)
 
+
+def _row_thread(row: dict) -> str:
+    return str(row.get("conversation_id") or row.get("gmail_thread_id") or "").strip()
+
+
+def _by_entry(lines) -> dict[str, list]:
+    out: dict[str, list] = {}
+    for ln in lines:
+        out.setdefault(ln["entry_id"], []).append(ln)
+    return out
+
+
+def _line_of(row: dict, mine: list) -> dict | None:
+    """The line of the message the row names now, among the row's lines
+    `mine`; a row whose message id was healed after a move keeps the line
+    of its thread."""
+    thread = _row_thread(row)
+    return next((ln for ln in mine if ln["message_id"] == row["source_message_id"]), None) or \
+        next((ln for ln in sorted(mine, key=lambda x: x.get("noted_at") or "", reverse=True)
+              if thread and ln.get("thread_id") == thread), None)
+
+
+# ── resolve: from a line to the provider's own ids ──────────────────────
+
+def _address(value) -> str:
+    """The bare address, in lower case, of a message's `from` or of a
+    line's sender."""
+    if isinstance(value, dict):
+        value = (value.get("emailAddress") or {}).get("address")
+    return parseaddr(str(value or ""))[1].strip().lower()
+
+
+def _instant(value) -> int | None:
+    """An ISO 8601 time in seconds, or None when it names no instant."""
+    try:
+        dt = datetime.fromisoformat(str(value or "").strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return int(dt.timestamp()) if dt.tzinfo else None
+
+
+def unresolvable(line: dict, *, duplicates: frozenset = frozenset()) -> str:
+    """"" when a line has what `resolve` compares, else why it has not."""
+    why = usable(line, duplicates=duplicates)
+    if not why and not _address(line.get("from_email")):
+        why = "no sender"
+    if not why and _instant(line.get("message_date")) is None:
+        why = "no date"
+    return why
+
+
+def _one_message(a: dict, b: dict) -> bool:
+    """Whether two messages with one Message-ID are copies of one."""
+    return (bool(a.get("size")) and a.get("size") == b.get("size")
+            and bool(_address(a.get("from"))) and _address(a.get("from")) == _address(b.get("from"))
+            and _instant(a.get("receivedDateTime")) is not None
+            and _instant(a.get("receivedDateTime")) == _instant(b.get("receivedDateTime"))
+            and a.get("conversationId") == b.get("conversationId"))
+
+
+def resolve(client, line: dict, *, message_id: str | None = None, thread_id: str | None = None,
+            duplicates: frozenset = frozenset(), deadline: float | None = None) -> dict:
+    """Where the message of one line is now, asked of `client` (the
+    docstring above names the answers): {"answer", "why", "asked",
+    "message_id", "thread_id", "thread_changed"}. `message_id` and
+    `thread_id` are the ids to compare with, those of the line when
+    omitted. The answer holds ids only for `same` and `moved`. A line that
+    is not usable, or names no sender or no date, is answered with no read
+    (`asked` False). Raises what the client raises."""
+    def answer(word, why="", *, asked=True, found=None):
+        now = str((found or {}).get("conversationId") or "")
+        return {"answer": word, "why": why, "asked": asked,
+                "message_id": str((found or {}).get("id") or ""), "thread_id": now,
+                "thread_changed": bool(found and held_thread and now != held_thread)}
+
+    held = str(line.get("message_id") if message_id is None else message_id)
+    held_thread = str((line.get("thread_id") if thread_id is None else thread_id) or "")
+    why = unresolvable(line, duplicates=duplicates)
+    if why:
+        return answer("ambiguous" if why == "ambiguous" else "not found", why, asked=False)
+    want = line["rfc_message_id"].casefold()
+    found, more = client.find_rfc_message(line["rfc_message_id"], top=FIND_TOP, deadline=deadline)
+    if more:
+        return answer("ambiguous", "more than one read shows")
+    found = [m for m in found if bare(m.get("internetMessageId")).casefold() == want]
+    if not found:
+        return answer("not found", "no message")
+    if not all(_one_message(found[0], m) for m in found[1:]):
+        return answer("ambiguous", "several messages")
+    m = next((m for m in found if m.get("id") == held), None) or \
+        min(found, key=lambda m: str(m.get("id") or ""))
+    if not m.get("id") or not m.get("conversationId"):
+        return answer("not found", "no provider id")
+    if _address(m.get("from")) != _address(line["from_email"]):
+        return answer("not found", "another sender")
+    if _instant(m.get("receivedDateTime")) != _instant(line["message_date"]):
+        return answer("not found", "another date")
+    same = m["id"] == held and (not held_thread or m["conversationId"] == held_thread)
+    return answer("same" if same else "moved", found=m)
+
+
+def check(client, *, limit: int = CHECK_DEFAULT, days: int = 30, db_path=None,
+          provider: str | None = None, account: str | None = None, now: datetime | None = None,
+          clock=time.monotonic) -> dict:
+    """Read-only, and counts only: where the messages of the ledger's live
+    rows are now, against the ids the rows hold. `left_out` counts by
+    reason the rows whose line cannot be asked about, `not_checked` the
+    rows past the limit or after a stop. The rows made last come first."""
+    if provider is None:
+        provider, acct = _primary()
+        account = acct if account is None else account
+    limit = max(1, min(int(limit), CHECK_MAX))
+    out = {"table": True, "rows": 0, "left_out": {}, "searched": 0, "same": 0, "moved": 0,
+           "not_found": 0, "ambiguous": 0, "thread_changed": 0, "why": {}, "refused": 0,
+           "not_checked": 0, "stopped": ""}
+    db = _open(db_path, read_only=True)
+    try:
+        rows = [dict(r) for r in db.execute(
+            "SELECT l.id, l.source_message_id, l.conversation_id, l.gmail_thread_id FROM ledger l "
+            f"WHERE {_LIVE_ROWS} ORDER BY l.created_at DESC, l.id", (_since(days, now),))]
+        out["rows"] = len(rows)
+        if not _has_table(db):
+            return dict(out, table=False)
+        lines = [dict(r) for r in db.execute("SELECT * FROM thread_keys")]
+    finally:
+        db.close()
+    dup, by_entry = _duplicates(lines), _by_entry(lines)
+    start, seconds = clock(), max(FILL_SECONDS, limit * SECONDS_PER_LINE)
+
+    def count(where: dict, why: str) -> None:
+        where[why] = where.get(why, 0) + 1
+
+    for r in rows:
+        line = _line_of(r, by_entry.get(r["id"]) or [])
+        why = "no line" if line is None else unresolvable(line, duplicates=dup)
+        if not why and (line["provider"], line["account"] or "") != (provider, account or ""):
+            why = "another mailbox"
+        if why and why != "ambiguous":
+            count(out["left_out"], why)
+            continue
+        left = seconds - (clock() - start)
+        if not out["stopped"] and left <= 0:
+            out["stopped"] = "time"
+        if out["stopped"] or (not why and out["searched"] >= limit):
+            out["not_checked"] += 1
+            continue
+        try:
+            got = resolve(client, line, message_id=r["source_message_id"], thread_id=_row_thread(r),
+                          duplicates=dup, deadline=time.monotonic() + min(left, LINE_SECONDS))
+        except Exception as e:
+            down = provider_down(e)
+            if not down and _status_code(e) == 400:
+                out["searched"] += 1
+                out["refused"] += 1  # the provider refuses this one id
+                continue
+            out["stopped"] = f"provider: {down}" if down else f"error: {type(e).__name__}"
+            out["not_checked"] += 1
+            continue
+        out["searched"] += got["asked"]
+        out[got["answer"].replace(" ", "_")] += 1
+        out["thread_changed"] += got["thread_changed"]
+        if got["why"]:
+            count(out["why"], got["why"])
+    return out
+
+
+# ── compare, the join ───────────────────────────────────────────────────
 
 class _Sets:
     """Union-find over hashable keys."""
@@ -606,20 +823,13 @@ def compare(*, db_path=None, days: int | None = None, now: datetime | None = Non
     finally:
         db.close()
     dup = _duplicates(lines)
-    by_entry: dict[str, list] = {}
-    for ln in lines:
-        by_entry.setdefault(ln["entry_id"], []).append(ln)
+    by_entry = _by_entry(lines)
     left: dict[str, int] = {}
     kept = []
     moved = 0
     for r in rows:
-        thread = str(r.get("conversation_id") or r.get("gmail_thread_id") or "").strip()
-        mine = by_entry.get(r["id"]) or []
-        # The line of the message the row names now; a row whose message id
-        # was healed after a move keeps the line of its thread.
-        line = next((ln for ln in mine if ln["message_id"] == r["source_message_id"]), None) or \
-            next((ln for ln in sorted(mine, key=lambda x: x.get("noted_at") or "", reverse=True)
-                  if thread and ln.get("thread_id") == thread), None)
+        thread = _row_thread(r)
+        line = _line_of(r, by_entry.get(r["id"]) or [])
         why = "no line" if line is None else usable(line, duplicates=dup)
         if not why and not thread:
             why = "no provider thread id on the row"
@@ -678,6 +888,13 @@ def main(argv=None) -> int:
                                        "recorded RFC ids")
     c.add_argument("--db", default=None, help="a ledger database to read (default: this install's)")
     c.add_argument("--days", type=int, default=None, help="rows made in the last N days (default: all)")
+    k = sub.add_parser("check", help="read-only: where the messages of the live rows are now; an "
+                                     "owner process; a bounded number of reads")
+    k.add_argument("--limit", type=int, default=CHECK_DEFAULT,
+                   help=f"lines to ask about (default {CHECK_DEFAULT}, at most {CHECK_MAX}); a line "
+                        f"costs 1 or 2 requests on Outlook, at most {1 + FIND_TOP} on Gmail")
+    k.add_argument("--days", type=int, default=30,
+                   help="closed rows as far back as this many days (default 30); open rows always")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "status":
@@ -688,10 +905,11 @@ def main(argv=None) -> int:
             try:
                 client = _client()
             except PermissionError:
-                print(json.dumps({"status": "error", "message": "backfill reads mail: run it as the "
+                print(json.dumps({"status": "error", "message": f"{args.cmd} reads mail: run it as the "
                                   "owner, who holds the mail sign-in"}))
                 return 2
-            out = backfill(client, limit=args.limit, days=args.days, retry=args.retry_failed)
+            out = (check(client, limit=args.limit, days=args.days) if args.cmd == "check" else
+                   backfill(client, limit=args.limit, days=args.days, retry=args.retry_failed))
     except ledger.UnsafeDatabase:
         print(json.dumps({"status": "error", "message": "an owner process opens only the install's "
                           "own ledger: leave --db out, or run compare --db as the assistant's account"}))
