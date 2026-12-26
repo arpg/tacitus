@@ -8,7 +8,11 @@
 #                                                 (assistant or collaborator mode;
 #                                                 --profile collaborator does the same)
 #   docker compose run --rm agent claude          Claude as ea-bot (auth login)
+#   docker compose run --rm agent codex           Codex as ea-bot (login)
 #   docker compose run --rm owner <command>       a command as the owner
+#
+# Codex needs compose.codex.yaml: name it in .env (COMPOSE_FILE), where the
+# line is ready. No service here has an allowance beyond Docker's default.
 name: ea-system
 
 x-ea: &ea
@@ -101,8 +105,8 @@ services:
 
   # The first configuration, one interactive run (docs/docker.md, First
   # run): the config questions as ea-bot, ~/.ea/.env and the owner's
-  # secrets, the Claude login as ea-bot, the mail sign-in as the owner,
-  # the overlay, then the doctor. On the host's network, so a
+  # secrets, the sign-in of Claude or Codex as ea-bot, the mail sign-in as
+  # the owner, the overlay, then the doctor. On the host's network, so a
   # confidential-client redirect to localhost:8400 reaches it.
   # `docker compose run --rm -v ./answers.json:/answers.json:ro setup
   # --answers /answers.json` runs it with no prompts (the install tests).
