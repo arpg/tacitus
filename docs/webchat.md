@@ -1121,7 +1121,7 @@ me, rather just prioritize order."
 | Done today (`done`) | the ledger rows closed today, one per mail conversation, each by "You" (the owner's word, a confirm, a send, an archive) or "Tacitus" (a lapse, a sibling, a rule); the requests answered today. A draft that waits for Send is not here: its Send card is a row of the list until he sends it |
 | Today's calendar (`calendar`) | today's events from the briefing, each placed by its own start (a declined or cancelled one left out; one that ended `past`) |
 | The briefing (`reports`) | today's text only where the briefing goes to Home alone (`home.briefing` "home"); with "both" (the default) it is in chat and Today shows nothing of it |
-| The commute card (`commute`) | where the web block's `home.commute` is "on" and the card shows (its own morning window, `commute.card`), on a normal day; drawn folded to its one line |
+| The commute card (`commute`) | where the web block's `home.commute` is "on", Claude is set up on the computer and the card shows (its own morning window, `commute.card`), on a normal day; drawn folded to its one line |
 | The sky (`sky`) | `sky.tile`, with the travel and vacation reading of the day (`mode`: an all-day vacation or out-of-office block, a trip or conference block, travel mode or a device in another zone) for its scenery alone |
 
 `stale_after` is midnight or an event's start or end: the app reads Today
@@ -2548,6 +2548,15 @@ morning briefing arrived, and writes only hashed keys, kinds and scores to
 `<private dir>/commute/shadow.jsonl`, for the owner to judge with
 `commute.py show` before he turns it on; `on` also keeps the day's
 choices, makes their texts ahead and shows the card.
+
+The commute needs Claude. While Claude is not set up on the computer,
+Home shows nothing for it, whatever the switch says; it comes back by
+itself when Claude is set up. The answer is the one a conversation's
+Claude button uses (`/api/me`'s `claude`), so with no record of what is
+set up, the card stays unless the computer shows only another AI. In that
+time the commute is as with `off`: no pick, no text made, no model call,
+no For my commute on an opened item. `commute.py show` says why. A work
+order from an earlier commute is still carried out.
 
 The text. Code builds each choice's text (`commute.prepare`), plain text
 within 4,000 characters, for a paste and a voice talk: about 650 words,

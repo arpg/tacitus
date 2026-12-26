@@ -2882,6 +2882,22 @@ def act(n: int, what: str, *, now: float | None = None) -> dict:
     return update_record(fn)
 
 
+# Why Home shows no commute where it is turned on: its text is for the
+# Claude app (Home.commute_mode; `show` prints it).
+NEEDS_CLAUDE = ("Claude is not set up on your computer, so Home shows nothing for your commute. "
+                "It comes back when Claude is set up.")
+
+
+def claude_missing() -> str:
+    """NEEDS_CLAUDE while Claude is not set up here, else ''. A record that
+    cannot be read keeps the commute, as WebFrontend.claude_on does."""
+    try:
+        mr = _mod("model_routing")
+        return "" if mr.is_set_up(mr.BASE) else NEEDS_CLAUDE
+    except Exception:
+        return ""
+
+
 # What the card says, ready to draw (card): every word the app shows on it.
 CARD = {"title": "For your commute",
         "under": "About {minutes} minutes with Claude. Pick one. {assistant} does the work after.",
@@ -2970,12 +2986,15 @@ def _show(now: float, as_json: bool) -> int:
     snap = live_snap(now=now, record=rec)
     cands = candidates(snap, cfg)
     batches = pick(cands, now, cfg=cfg, record=rec)
+    missing = claude_missing()
     if as_json:
-        print(json.dumps({"full": snap.full, "candidates": len(cands), "batches": [
+        print(json.dumps({**({"note": missing} if missing else {}), "full": snap.full, "candidates": len(cands), "batches": [
             {k: b[k] for k in ("rank", "kind", "minutes", "score", "line", "project")}
             | {"items": [{k: c[k] for k in ("key", "kind", "title", "level", "due", "minutes")}
                          for c in b["items"]]} for b in batches]}, indent=2, ensure_ascii=False))
         return 0
+    if missing:
+        print(missing)
     print(f"{len(cands)} candidates; the file reads {'everything at full' if snap.full else 'each keep level'}.")
     for b in batches:
         print(f"\n{b['rank']}. {b['line']}  ({b['kind']}, score {b['score']})")

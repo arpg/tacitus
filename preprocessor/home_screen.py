@@ -111,7 +111,9 @@ DEFAULT_REGISTRY = "off"
 # and logs it hashed; "on" also keeps the day's batches, makes their texts
 # ahead (a document's reading first) and draws the commute card. Set in the web
 # block's `home` by hand, read again at each use (Home.commute_mode), so a
-# change needs no restart; Settings keeps it.
+# change needs no restart; Settings keeps it. While Claude is not set up on
+# this computer it is "off" whatever the block says: a commute's text is for
+# the Claude app.
 COMMUTE_MODES = ("off", "shadow", "on")
 DEFAULT_COMMUTE = "off"
 # Home's store record of what the work record last kept of Home's lists
@@ -2041,9 +2043,10 @@ class Home:
         (commute.prepare: the text goes into the web store, and one made
         meanwhile is the one he gets), `start` it, or `not_today`; Home is
         read again after it. Only with the web block's `home.commute`
-        "on"."""
+        "on" and Claude set up."""
         if self.commute_mode() != "on":
-            return {"ok": False, "said": "The commute is not turned on."}
+            on = self.settings.get("commute") == "on"  # in the block: Claude is what is missing
+            return {"ok": False, "said": _commute().NEEDS_CLAUDE if on else "The commute is not turned on."}
         cm = _commute()
         if act == "prepare":
             out = cm.prepare(n, now=self.clock(), store=self.fe.store, channel=self._dm(), tap=True)
@@ -2068,7 +2071,9 @@ class Home:
         """The web block's `home.commute` as the owner-private chat.json
         says it now, read at each use (a Home tick is a minute), so a change
         by hand needs no restart; the value Home holds when the file cannot
-        be read (any process but the owner's)."""
+        be read (any process but the owner's). "off" while Claude is not set
+        up here (the front end's claude_on, as a conversation's Claude button
+        asks): no pick, no text made and no card, until it is."""
         web = _live_web_block()
         if web is not None:
             mode = home_settings(web).get("commute", DEFAULT_COMMUTE)
@@ -2076,7 +2081,9 @@ class Home:
                 self.settings.pop("commute", None)
             else:
                 self.settings["commute"] = mode
-        return self.settings.get("commute", DEFAULT_COMMUTE)
+        mode = self.settings.get("commute", DEFAULT_COMMUTE)
+        claude_on = getattr(self.fe, "claude_on", None)
+        return mode if mode == DEFAULT_COMMUTE or claude_on is None or claude_on() else DEFAULT_COMMUTE
 
     def _record_shown(self) -> None:
         """Home's own lists in the work record (item_work.py), with the
