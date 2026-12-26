@@ -71,10 +71,12 @@ one text that makes the model fail is parted from the mail beside it in a
 few asks, and after an outage the batches are soon whole again.
 
 A failed write: a message whose tags the mailbox does not take waits in the
-same list, and the next try asks the model again. A batch with no tag
-written pauses the waiting mail like a call with no answer, so a mailbox
-that takes no tag costs one call at a time, however much mail waits, and new
-mail is still asked for. A write that never works ends the wait after
+same list, and the next try asks the model again. A batch of waiting mail
+with no tag written pauses that mail like a call with no answer, so a mailbox
+that takes no tag costs one call at a time, however much mail waits. A batch
+of new mail with no tag written ends the asking for new mail in that pass
+alone: it can be one message that was just moved, so the waiting mail has its
+turn and says what the mailbox does. A write that never works ends the wait after
 WAIT_TRIES failures (and RETRY_LIMIT more, for the marker alone) or after
 WAIT_KEEP, with no marker. A message the model answers for without a usable
 verdict waits too, for its RETRY_LIMIT attempts. A backfill, which a person
@@ -886,8 +888,9 @@ def _waiting_mail(graph, state: dict, window: list[dict], now: datetime, tag: bo
     mail that waits for a model that is asked now. With the window's new mail
     they are as many as one tick asks for (TICK_BATCHES); a model that failed
     gets one batch to ask it with. A message deleted, moved out of the inbox
-    or tagged meanwhile waits no more. With `tag` False (the tagger is off)
-    a message read once is done."""
+    or tagged meanwhile waits no more; a tagged one is in the result too, for
+    a plugin that waits for its topic. With `tag` False (the tagger is off) a
+    message read once is done."""
     waiting = state["waiting"]
     here = {m.get("id") for m in window}
     new = [m for m in window if not is_tagged(m) and _is_new(m.get("id"), waiting)]
@@ -907,7 +910,7 @@ def _waiting_mail(graph, state: dict, window: list[dict], now: datetime, tag: bo
         if who == UNREAD:
             out, room = rows, room - len(rows)
         else:
-            out += [m for m in rows if not is_tagged(m)]
+            out += rows
     return out
 
 
@@ -954,9 +957,10 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
     tagged = failed = kept_skipped = held = 0
     details, late = [], []
 
-    def put(m: dict, cats: list[str], usage: dict) -> bool:
+    def put(m: dict, cats: list[str], usage: dict, counted: bool = False) -> bool:
         """Whether the tags are on the message; one that did not take them
-        waits (module docstring, "A failed write")."""
+        waits (module docstring, "A failed write"). `counted`: this pass has
+        counted a failure of the message already."""
         nonlocal tagged, failed
         mid = m["id"]
         final = merge(_cats(m), cats)
@@ -967,8 +971,8 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
             except Exception as e:  # one bad PATCH never stops the batch
                 failed += 1
                 print(f"mail_tagger: PATCH failed for {mid[-12:]}: {e}", file=sys.stderr)
-                # The marker alone, due from WAIT_TRIES, gets its tries too.
-                if wait and _wait(state, m, who, now, counts=True) >= WAIT_TRIES + RETRY_LIMIT:
+                # The marker alone, due from WAIT_TRIES, gets RETRY_LIMIT more tries.
+                if wait and _wait(state, m, who, now, counts=not counted) >= WAIT_TRIES + RETRY_LIMIT:
                     waiting.pop(mid)
                     print(f"mail_tagger: {mid[-12:]} keeps no tag; `backfill` tags it", file=sys.stderr)
                 return False
@@ -997,10 +1001,13 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
             asked = [b for b in batches if not on_hold
                      or (on_hold == "waiting" and _is_new(b[0]["id"], waiting))][:TICK_BATCHES]
             rest = [b for b in batches if b not in asked]
-        answered = late_answered = False
+        answered = late_answered = refused = False
         silent = None
         for k, batch in enumerate(asked):
             was_waiting = not _is_new(batch[0]["id"], waiting)
+            if refused and not was_waiting:
+                rest.append(batch)
+                continue
             compacted = [compact(m, i, user) for i, m in enumerate(batch)]
             prompt = build_prompt(compacted, vocab, state.get("senders") or {})
             if local:
@@ -1017,7 +1024,7 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
                     size = max(1, min(size, len(batch) // 2))
                 for m in batch:
                     if wait and _wait(state, m, who, now, counts=counts) >= WAIT_TRIES and counts:
-                        put(m, [MARKER], usage)
+                        put(m, [MARKER], usage, counted=True)
                         kept_skipped += local
                     else:
                         held += 1
@@ -1025,6 +1032,8 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
                     continue
                 rest += asked[k + 1:]
                 break
+            if was_waiting:
+                size = min(size * 2, BATCH_CAP)
             wrote = []
             for i, m in enumerate(batch):
                 mid = m["id"]
@@ -1041,16 +1050,18 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
                     kept_skipped += local
                 wrote.append(put(m, cats, usage))
             if wrote and not any(wrote):
-                # The mailbox takes no tag now: the next batch would be asked
-                # for nothing, like one after a call with no answer.
+                # The mailbox may take no tag now: the next batch of this
+                # kind would be asked for nothing.
+                if not was_waiting:
+                    refused = True
+                    continue
                 silent = "write"
                 if answered:
                     continue
                 rest += asked[k + 1:]
                 break
             answered = True
-            if was_waiting:
-                late_answered, size = True, min(size * 2, BATCH_CAP)
+            late_answered = late_answered or was_waiting
         for batch in rest:
             held += len(batch)
             if wait:
