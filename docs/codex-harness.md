@@ -1,11 +1,23 @@
 # Running a lane on Codex
 
 The EA's agent lanes run on Claude Code (`claude -p`, built by
-`preprocessor/claude_cli.py`). The same skill can be measured on OpenAI's
-Codex CLI (`codex exec`) through `preprocessor/codex_cli.py`, the one
-builder for a non-interactive Codex run: in the evals and the release
-suite, which measure it, and in production when the owner chooses Codex
-in Settings ("Production" below).
+`preprocessor/claude_cli.py`) or on OpenAI's Codex CLI (`codex exec`,
+built by `preprocessor/codex_cli.py`, the one builder for a
+non-interactive Codex run). Which one is the owner's pick. The evals and
+the release suite run the same skills on both.
+
+An install has Claude alone, Codex alone or both, and each is a full
+install (docs/SETUP.md, "Claude or Codex"):
+
+- **Claude alone.** Everything runs on Claude, and nothing on this page
+  applies.
+- **Codex alone.** Everything runs on Codex, and there is no Claude Code
+  and no Claude login. What stops with it is the list in docs/SETUP.md,
+  "What you do not get with Codex alone". Where this page says that
+  Claude takes a turn or a call over, nothing does: the work waits, and
+  the line in the chat says why.
+- **Both.** The one switch below says which one works, and the other one
+  takes over a turn that failed before it changed anything.
 
 ## What differs
 
@@ -187,7 +199,7 @@ grades it against Claude.
 
 ## Production
 
-The owner moves every task to Codex, and back, with one switch: "Which
+With both set up, the owner moves every task to Codex, and back, with one switch: "Which
 AI does the work" at the top of the web chat's Models page, or `model_routing.py
 set-hosted codex|claude` (the routing table's `hosted_default`,
 docs/model-routing.md, "The hosted model: one switch"). A task can be
@@ -433,7 +445,8 @@ do: write beside its folder, in ea-bot's home, in its Codex settings, in
 /tmp, in the system's temp folder and through a link; reach a program on
 the Mac over TCP, UDP and a socket file; reach the internet and look up a
 name. The same command runs once outside the sandbox, so an attempt that
-fails there too counts as no proof. `deploy/enable-codex.sh` runs it
+fails there too counts as no proof. The program it tries over TCP listens in
+the range that ea-bot's firewall lets it connect to. `deploy/enable-codex.sh` runs it
 on the new copy, which waits with its new settings in folders of its own
 (`~ea-bot/.local/codex-vendor.new` and `codex-settings.new`), before that
 copy takes the place of the one in use. When it does not pass, the step
@@ -445,8 +458,12 @@ Codex ea-bot had before, if any:
   ea-bot's sign-in is kept. Work that it started before goes on until it
   ends; a restart of the Mac stops it at once.
 - **No clear answer** (a time-out, a failed `sudo`, a check that cannot
-  tell): it stays, and the step says to run it again and to use Claude
-  until it passes.
+  tell): it stays, and the step says to run it again and, when Claude is
+  set up, to use Claude until it passes.
+
+With Codex alone there is no other AI to do the work on a Mac where the
+check does not pass. Update macOS and Codex and run the step again, or add
+Claude with `bash scripts/install/ea-bot-token.sh`.
 
 The check also decides about the Codex in your own account, which sorts
 your mail when Codex is the pick for that. The step removes
@@ -455,7 +472,8 @@ the path and the SHA-256 of the Codex it checked. Mail sorting starts that
 Codex and no other. After you update Codex, the record is not true until the
 updater has checked the new one (docs/updates.md, "Codex"), or you run the
 step again. While there is no record that is true, after a refusal or a stopped
-check, Claude sorts the mail. A run with `EA_CODEX_SRC` set to a Codex that
+check, Claude sorts the mail; with Codex alone the mail is not sorted until
+the check passes, and the doctor says so. A run with `EA_CODEX_SRC` set to a Codex that
 is not the one your account starts gives no record, and the step says so.
 Scheduled work can start another Codex than your terminal does (Homebrew's
 comes first). The step then names it, with the command that checks it.
@@ -466,14 +484,14 @@ had. A run that was killed between the two moves leaves the old copy in
 `codex-vendor.old`, and the next run puts it back first.
 
 While Codex is the pick and ea-bot has none, the scheduled work on it (the
-briefing, the weekly check, the digests) fails, and a chat goes to Claude.
-Put Claude back with `python3 preprocessor/model_routing.py set-hosted
+briefing, the weekly check, the digests) fails, and a chat goes to Claude
+when Claude is set up. Then put Claude back with `python3 preprocessor/model_routing.py set-hosted
 claude`; the step and the doctor print it with the full path of a Python
 that is new enough. A task set to Codex on its own stays on Codex after
 that: `set-hosted --clear-task <task>`, or the Settings page.
 
 The doctor runs the check each time (`codex: sandbox`). A FAIL there means:
-put Claude back, then update macOS and Codex and run the step again. A WARN
+put Claude back if you have it, then update macOS and Codex and run the step again. A WARN
 says that a task is set to Codex and ea-bot has none. CI runs the check
 against a real Codex on a Mac (`tests/test_codex_confined.py`, the
 `sandbox-live` job).
@@ -524,11 +542,13 @@ run that executes a tool anyway counts as no answer.
   on PATH for `node`. On a Mac the call starts only the Codex that passed
   the setup step's last check (`~/.ea-private/codex-checked`, "On a Mac"
   above). Without that record, with another Codex first on PATH, or after
-  an update of Codex, Claude sorts the mail.
+  an update of Codex, Claude sorts the mail, when it is set up.
 
 A Codex call that gives no answer (a harness error, a timeout, an empty
-reply, a tool call) hands the call to Claude once, and the run log says
-so. `python3 preprocessor/hosted_text.py probe [--as-owner]` makes one
+reply, a tool call) hands the call to Claude once, when Claude is set up,
+and the run log says so. With Codex alone the call has no answer: the
+tagger tries the message three times in all, and a review that did not run
+says so. `python3 preprocessor/hosted_text.py probe [--as-owner]` makes one
 call.
 
 ## Not covered

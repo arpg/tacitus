@@ -146,11 +146,21 @@ def test_no_answer_is_no_failure(look):
     assert _bad(look(["codex"], codex={cl.ASSISTANT: cl.UNKNOWN})) == {"ea-bot: Codex login": "WARN"}
 
 
-def test_no_model_at_all_is_one_failure_that_says_how_to_add_one(look):
+@pytest.mark.parametrize("picked, claude, codex", [
+    (None, True, True), ("claude codex", True, True), ("made up", True, True),
+    ("claude", True, False), ("codex", False, True)])
+def test_no_model_at_all_is_one_failure_that_says_how_to_add_one(look, monkeypatch, tmp_path, picked, claude, codex):
+    """One command for each model; only the one the person picked in setup."""
+    answer = tmp_path / "models"
+    monkeypatch.setenv("EA_MODELS_FILE", str(answer))
+    if picked:
+        answer.write_text(picked + "\n")
     rows = look([])
     assert len(rows) == 1 and _bad(rows) == {"ea-bot: a model to answer with": "FAIL"}
     fix = next(iter(rows.values()))["fix"]
-    assert "Claude:" in fix and "Codex:" in fix and "deploy/enable-codex.sh" in fix
+    assert ("Claude" in fix, "Codex" in fix) == (claude, codex)
+    assert (f"bash {ROOT}/scripts/install/ea-bot-token.sh" in fix) is claude
+    assert (f"bash {ROOT}/deploy/enable-codex.sh" in fix) is codex
 
 
 def test_a_computer_that_shows_no_model_counts_as_none(monkeypatch):

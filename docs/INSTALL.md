@@ -1,8 +1,8 @@
 # Installing Tacitus
 
 An install has three parts. You prepare the accounts, which is mostly
-waiting for your IT group. You run one command, and Claude Code walks you
-through setup, on a page in your browser or in the terminal. Then, for
+waiting for your IT group. You run one command, and setup asks you its
+questions, on a page in your browser or in the terminal. Then, for
 the first week, the EA asks you one question a day to learn your
 preferences.
 
@@ -24,8 +24,7 @@ sitting.
 | What | Needed for | Lead time | How |
 |---|---|---|---|
 | An always-on machine with `sudo` | every mode | none | Linux (a server, a NUC) or macOS. WSL2 is untested. |
-| Claude Pro or Max | every mode | minutes | The EA's service account signs in with its own copy and uses your quota. |
-| Codex with a ChatGPT plan | optional | minutes | Only if you want Codex to do the work. With the Codex CLI on the machine, setup asks once: Claude or Codex. Without it, setup asks nothing about models (SETUP.md "Claude or Codex"). With Codex and no Claude Code, `install.sh` installs no Claude Code and starts setup on its page in your browser. The service account still gets a Claude Code of its own, since reading mail and writing replies stay on Claude. |
+| An AI plan: Claude Pro or Max, or a ChatGPT plan with Codex | every mode, one of the two or both | minutes | The assistant does its work with it, on your quota. The assistant's own account on the computer signs in for itself. Setup installs Claude Code for you; you install Codex first (`npm install -g @openai/codex`, or `brew install --cask codex` on a Mac). What differs: SETUP.md "Claude or Codex". |
 | An Outlook app registration | every mode | days, sometimes weeks | Send [docs/it-request.md](it-request.md) to your IT group. It lists the permissions, the data flow and the security model. If you can register apps yourself, see SETUP.md "Microsoft Graph app registration". |
 | A Google Cloud OAuth app | Google Calendar or Gmail | 15 minutes | SETUP.md "Google OAuth app". Google shows an "unverified app" screen at sign-in; continue through "Advanced". You are the only user. Publish the app, or Google ends the sign-in every 7 days. |
 | An `EA-Managed` Google calendar | `assistant` and `collaborator` (optional on `reviewer`) | 2 minutes | A secondary calendar where your scheduling rules live as recurring events. Setup tells you when to create it. |
@@ -80,25 +79,32 @@ curl -fsSL https://raw.githubusercontent.com/arpg/tacitus/main/install.sh | bash
 
 `install.sh` checks for git, curl, Python and sudo. It names the command for
 anything it finds missing. It reports how many of the later steps you must
-perform yourself and how many require your password. It installs Claude Code
-if Claude Code is not on your PATH. It clones the repository to `~/ea-system`
-when you are not already inside a checkout. It installs the Python packages.
-It opens Claude Code on the `/setup` skill. Running `install.sh` again reports
-what is already done and moves on to the remaining steps.
+perform yourself and how many require your password. It clones the repository
+to `~/ea-system` when you are not already inside a checkout, and installs the
+Python packages. Running `install.sh` again reports what is already done and
+moves on to the remaining steps.
 
-If Codex is on your PATH and Claude Code is not installed, the script
-does not install Claude Code. It tells you that setup will use Codex. It
-starts the setup page (`scripts/install/setup_web.py`), which asks the
-same questions in your browser with no AI behind it and ends with the
-steps left for the terminal. It records your choice in
-`~/.local/share/ea-system/harness`. The "Claude or Codex" question in
-setup starts from that recorded choice.
+It also finds out which AI you use:
+
+- **Claude alone.** It installs Claude Code if that is missing, and opens it on
+  the `/setup` skill.
+- **Codex alone.** It installs no Claude Code, and no later step asks for a
+  Claude login. It shows what you do not get with Codex alone, and why you sign
+  in to Codex twice. Then it starts the setup page
+  (`scripts/install/setup_web.py`), which asks the same questions in your
+  browser with no AI behind it and ends with the steps left for the terminal.
+- **Both.** It sets up both, and you pick the one that does the work.
+
+It asks you only when the computer does not show the answer: neither program is
+there, or both are and you use both (SETUP.md "Claude or Codex"). It keeps your
+answer for the later steps and for the next run.
 
 | Option | Effect |
 |---|---|
 | `./install.sh --check` | Print what the computer has and how many steps are yours; install nothing |
 | `./install.sh --no-launch` | Install, then print the two commands to start setup by hand (`cd ~/ea-system`, then `claude "/setup"`, or the setup page on Codex) |
-| `./install.sh --harness codex` | With Claude Code and Codex both installed, run setup on Codex (the setup page); `claude`, the default, runs it in Claude Code and installs Claude Code when only Codex is here. `EA_HARNESS=codex` does the same |
+| `./install.sh --models codex` | Say which AI you use, `claude`, `codex` or `both`, in place of the question |
+| `./install.sh --harness codex` | With both, give the work to Codex, and run setup on the setup page; `claude` gives it to Claude. `EA_HARNESS=codex` does the same |
 | `EA_SRC=<dir>` | Clone somewhere other than `~/ea-system` |
 | `EA_REPO=<url>` | Clone from another URL, for example your fork |
 | `EA_PYTHON=<path>` | Use this Python when the first one on PATH is too old or too new |
@@ -107,7 +113,7 @@ setup starts from that recorded choice.
 ### Keep a second terminal open
 
 Some steps need your password or a pasted address. These are the Google
-sign-in and the one root step (steps 4 and 6 below). Claude Code cannot type
+sign-in and the one root step (steps 4 and 6 below). Setup cannot type
 those for you. Setup asks you to open a second terminal in the checkout. It
 gives you the exact line to run there. It checks the result before it goes on.
 
@@ -141,14 +147,14 @@ ask. The page's "More questions" link, or
 4. **Google** (optional). The accounts to read, a sign-in, the
    `EA-Managed` calendar, and your working hours.
 5. **The service account.** It is part of the one root step (step 6
-   below). Then, only when Codex is on this machine,
-   one question: Claude or Codex. You can change it later in the chat's
-   Settings, then Models.
+   below). Setup does not ask again which AI you use; `install.sh` has
+   your answer. With both, you can change which one does the work in the
+   chat's Settings, then Models.
 6. **Chat** (`assistant` and `collaborator`). Setup asks which: the web chat
    (recommended, self-hosted) or Slack. For the web chat it asks this
    machine's tailnet name and your Tailscale login and writes the
    settings; the one root step publishes the chat on your tailnet.
-7. **Extras** (optional). Claude Code connectors. A model you host is an
+7. **Extras** (optional). Claude Code connectors, when you use Claude. A model you host is an
    advanced step that setup skips unless you ask for it.
 8. **Acceptance.** The one root step creates the service account, locks
    down permissions and installs the scheduled jobs. Then the health
@@ -166,9 +172,10 @@ setup page also read; `python3 scripts/install/owner_steps.py list --mode
 <name>` prints it for your machine and mode, with what each step needs.
 
 1. **Start the installer.** In a terminal on the machine:
-   `./install.sh` (section 3). It installs Claude Code (unless Codex is
-   there in its place) and the Python packages, then opens setup.
-2. **Sign in to Outlook.** In Claude Code, with a `!` in front:
+   `./install.sh` (section 3). It installs Claude Code (unless you use
+   Codex alone) and the Python packages, then opens setup.
+2. **Sign in to Outlook.** In Claude Code, with a `!` in front (in a
+   terminal, without it, when setup runs on its page):
    `! python3 preprocessor/graph_client.py --align --write`. It prints a
    link for your browser and keeps the EA's permissions to what the app
    grants.
@@ -189,7 +196,8 @@ setup page also read; `python3 scripts/install/owner_steps.py list --mode
    your login, which decide who can press Send. Then, in order and only
    where its check finds a step missing, it creates the `ea-bot` user and
    turns mail mediation on, writes the install overlay, signs ea-bot in
-   to Claude (a link for your browser, then the code and the token),
+   to Claude when you use Claude (a link for your browser, then the code
+   and the token),
    publishes the web chat on your tailnet, moves the services to
    `/opt/ea-system` and starts them, installs the scheduled jobs and runs
    the root scripts the boundary audit names. Each step says what it does
@@ -204,10 +212,13 @@ setup page also read; `python3 scripts/install/owner_steps.py list --mode
    already signed in makes codes too (Settings, then Pair a browser).
 
 The count leaves out the IT request, which comes before the install,
-and the questions you answer, since setup writes the files. Picking
-Codex adds one step after step 6: in Claude Code (in a terminal when
-setup runs on its page), `! bash deploy/enable-codex.sh` signs
-ea-bot in to Codex with a code in your browser. Naming Google
+and the questions you answer, since setup writes the files. Codex, alone
+or beside Claude, adds two steps, and both use your own ChatGPT account.
+Before step 6, `codex login` in a terminal (`codex login --device-auth` on a
+computer without a screen) signs in the Codex of your own account, which sorts
+your mail. After step 6, `bash deploy/enable-codex.sh`
+(in Claude Code, with a `!` in front) signs ea-bot in to a Codex of its
+own with a code in your browser, and tests it. Naming Google
 Drive accounts adds one: the Drive sign-in, which you start in the chat
 (`connect Google Drive <account>`), or on `reviewer` in the second
 terminal with `python3 preprocessor/drive_client.py setup --email <account>`.
@@ -222,7 +233,7 @@ the same command, with the same one screen. It follows the macOS
 order defined in `deploy/apply-host-macos.sh` (see SETUP.md "macOS notes"
 and "launchd"). The steps are: the account with `dscl`
 (`scripts/install/setup-ea-user-macos.sh`), the overlay, ea-bot's token
-login (ea-bot has no keychain), the web chat's `tailscale serve` line, the
+login when you use Claude (ea-bot has no keychain), the web chat's `tailscale serve` line, the
 LaunchDaemons (`deploy/macos/install-services.sh`), mail mediation
 (`deploy/enable-mail-mediation.sh`), and the cron lines: seven
 steps for `assistant`, as on Linux.
@@ -382,7 +393,7 @@ Linux-only scripts print as not available.
 
 `apply-host.sh` is the one root step on Linux and macOS. Run it at install time and after every
 update. On an install that has the install's own steps, `apply-host.sh` says in one line that
-those steps are done: the service account, the overlay, the Claude login, the web chat's
+those steps are done: the service account, the overlay, the Claude login (when you use Claude), the web chat's
 address, the hardening, the cron lines. `--plan` lists each step as done. Then `apply-host.sh`
 runs the boundary audit. It runs only the root scripts whose checks fail: hardening, mail
 mediation, the auth pin, the network policy, ssh, the process view. On a Mac, the auth pin and
@@ -451,7 +462,7 @@ These files stay until you delete them: `~/.ea` (the ledger, the config,
 and the tokens in `auth/`), `~/.ea-private` (your secrets, the push and
 chat settings, the web chat's history and its nightly snapshots in
 `backups/webchat/`, the owner logs), the checkout, your own Claude Code
-(`~/.local/bin/claude`), and the Python packages with the
+(`~/.local/bin/claude`) or Codex, and the Python packages with the
 `~/.local/share/ea-system` shim. Also revoke the EA's access where you
 granted it: the Microsoft app's consent (or ask IT to remove the
 registration), the Google OAuth client, the claude.ai connectors, and

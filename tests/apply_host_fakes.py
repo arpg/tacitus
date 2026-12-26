@@ -109,11 +109,15 @@ def _host(tmp_path, chat=None, web=None):
     (code / "deploy").mkdir(parents=True)
     (code / "deploy" / "apply-host.sh").write_bytes(SCRIPT.read_bytes())
     (code / "deploy" / "audit-refresh.sh").write_bytes((ROOT / "deploy" / "audit-refresh.sh").read_bytes())
+    (code / "deploy" / "models.sh").write_bytes((ROOT / "deploy" / "models.sh").read_bytes())
     (code / "scripts").mkdir()
     (code / "scripts" / "boundary-audit.py").write_text("")  # the fake sudo answers for it
     (code / "preprocessor").mkdir()
     for name in ("owner_trust.py", "ea_config.py"):
         (code / "preprocessor" / name).write_bytes((ROOT / "preprocessor" / name).read_bytes())
+    # The hosted models' record: the commands that change it, in the log.
+    (code / "preprocessor" / "model_routing.py").write_text(
+        f'import sys\nopen("{log}", "a").write("model_routing " + " ".join(sys.argv[1:]) + "\\n")\n')
     block = chat if chat is not None else {
         "frontend": "web", "web": {"port": 8470, "base_path": "/chat", "public_url": WEB_URL,
                                    "tailscale_login": WEB_LOGIN, **(web or {})}}
@@ -129,7 +133,7 @@ def _host(tmp_path, chat=None, web=None):
         f'printf \'import sys\\nopen("{log}", "a").write("overlay " + " ".join(sys.argv[1:]) + "\\\\n")\\n\' '
         f'> {bot}/ea-system/preprocessor/install_overlay.py\n')
     _sh(code / "scripts" / "install" / "ea-bot-token.sh",
-        f'echo "ea-bot-token $*" >> {log}\nmkdir -p {bot}/.claude && touch {bot}/.claude/.credentials.json\n')
+        f'echo "ea-bot-token $*" >> {log}\nmkdir -p {bot}/.claude && echo "{{}}" > {bot}/.claude/.credentials.json\n')
     (code / "preprocessor" / "install_overlay.py").write_text(
         f'import sys, pathlib\nopen("{log}", "a").write("overlay " + " ".join(sys.argv[1:]) + "\\n")\n'
         'pathlib.Path(sys.argv[sys.argv.index("--tree") + 1], "CLAUDE.local.md").touch()\n')
@@ -161,9 +165,15 @@ def _host(tmp_path, chat=None, web=None):
     _sh(fake / "uname", "echo Linux\n")
     env = dict(os.environ, PATH=host_tools.stub_path(fake), SUDO_USER="owner",
                EA_LIVE_DIR=str(live), TERM="dumb")
-    for name in ("EA_DIR", "EA_PRIVATE_DIR", "EA_BOT_HOME"):
+    # Every path is one of the made-up home's own.
+    for name in ("EA_DIR", "EA_PRIVATE_DIR", "EA_BOT_HOME", "EA_HARNESS_FILE", "EA_MODELS_FILE"):
         env.pop(name, None)
     return code / "deploy" / "apply-host.sh", env, log, state, owner
+
+
+def picked(owner: Path, models: str) -> None:
+    """The answer install.sh writes down: claude, codex or "claude codex"."""
+    (owner / ".local/share/ea-system/models").write_text(models + "\n")
 
 
 def _logged(log) -> list[str]:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -131,6 +132,36 @@ def test_the_check_fails_on_an_open_sandbox_and_on_another_runs_line(home):
     stale = subprocess.CompletedProcess([], 0, f"{C.MARK} 0000 {json.dumps(GOOD)}\n", "")
     held, said, out = _checked(home, _fake(lambda cmd: stale))
     assert not held and not out and said.startswith("Codex did not run a command")
+
+
+def test_the_tcp_listener_is_where_the_assistants_firewall_lets_it_connect(home):
+    """On a Mac the assistant's account reaches only its allowlist on this
+    computer. On another port the attempt outside fails, and the check could
+    never pass there."""
+    import resident_netpolicy as N
+    lo, hi = N._deck_ports()
+    seen = []
+
+    def run(cmd, **kw):
+        if "sandbox" in cmd[:2]:
+            return _in_sandbox(cmd, GOOD)
+        seen.append(json.loads(cmd[-1])["reach"]["tcp"][1])
+        return _fake(None)(cmd, **kw)
+    held, said, _out = _checked(home, run)
+    assert held, said
+    assert [h for h, _p in seen] == ["127.0.0.1"] and all(lo <= p <= hi for _h, p in seen), seen
+
+
+def test_a_taken_port_is_passed_over_and_a_full_range_takes_any(monkeypatch):
+    import deck_serve
+    with socket.socket() as first, socket.socket() as second:
+        first.bind(("127.0.0.1", 0))
+        first.listen(1)
+        taken = first.getsockname()[1]
+        monkeypatch.setattr(deck_serve, "PORT_RANGE", (taken, taken))
+        C._listen_tcp(second)
+        assert second.getsockname()[1] != taken
+        assert C._reach("tcp", second.getsockname())
 
 
 def test_no_codex_is_a_plain_failure(home, monkeypatch):

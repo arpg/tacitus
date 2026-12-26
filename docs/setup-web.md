@@ -130,7 +130,8 @@ and `/setup` read.
 - the Graph and Google sign-ins (a browser redirect on this machine or a
   pasted address), and the writing-style scan, which reads sent mail;
 - the one root step (`sudo bash deploy/apply-host.sh`), on Linux and
-  macOS: the service account, the install overlay, ea-bot's Claude login,
+  macOS: the service account, the install overlay, ea-bot's Claude login
+  (when you use Claude),
   the web chat's `tailscale serve` line, the hardening and services
   (on macOS the LaunchDaemons, then mail mediation), the cron install
   and the remaining root steps, with one screen of values first; the
@@ -138,10 +139,11 @@ and `/setup` read.
   first-week questions.
 
 These items are also terminal only: more than one group list or
-deadline domain per run, `--style-only`, and the one model question,
-Claude or Codex. `/setup` asks the model question after the service
-account and only when Codex is on the machine (docs/SETUP.md "Claude or
-Codex"). The page asks nothing about models, and nothing about a model
+deadline domain per run and `--style-only`. The page asks nothing about
+models: `install.sh` has the answer, Claude, Codex or both, and the steps
+at the end of the page follow it (docs/SETUP.md "Claude or Codex"). With
+Codex, the two Codex sign-ins are among them, and with Codex alone the
+list starts with what you do not get. The page asks nothing about a model
 of the owner's own.
 
 ## API

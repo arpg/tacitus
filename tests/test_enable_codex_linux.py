@@ -48,8 +48,17 @@ def test_the_step_copies_the_package_signs_in_and_probes(tmp_path):
     assert 'model = "m-test"' in (bot / ".codex" / "config.toml").read_text()
 
 
+def test_an_owner_with_no_codex_settings_of_their_own_gets_through(tmp_path):
+    """A first `codex login` writes the sign-in and no config.toml."""
+    bot, _src, _log, env = _linux(tmp_path)
+    (tmp_path / "home" / ".codex" / "config.toml").unlink()
+    r = _run(env)
+    assert r.returncode == 0 and "4/4 probe" in r.stdout, r.stdout + r.stderr
+    assert 'model = "gpt-5.6-sol"' in (bot / ".codex" / "config.toml").read_text()
+
+
 def test_the_step_lets_the_computer_answer_for_codex_and_no_trouble_with_that_fails_it(tmp_path):
-    """The last thing: an old record that says no Codex is here is dropped
+    """At the end: an old record that says no Codex is here is dropped
     (preprocessor/model_routing.py set-up --look)."""
     _bot, _src, log, env = _linux(tmp_path, signed_in=True)
     r = _run(env)   # no such program in this tree: the step is done all the same
@@ -59,7 +68,8 @@ def test_the_step_lets_the_computer_answer_for_codex_and_no_trouble_with_that_fa
     said.write_text(f"import sys\nopen({str(log)!r}, 'a').write('routing ' + ' '.join(sys.argv[1:]) + '\\n')\n")
     r = _run(env)
     assert r.returncode == 0 and "The list of models" not in r.stderr
-    assert log.read_text().splitlines()[-1] == "routing set-up --look codex"
+    assert [ln for ln in log.read_text().splitlines() if ln.startswith("routing")] == [
+        "routing set-up --look codex", "routing needs claude", "routing show --json"]
 
 
 def test_the_folder_of_a_turns_last_message_is_there_and_a_second_run_changes_nothing(tmp_path):

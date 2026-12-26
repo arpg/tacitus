@@ -615,6 +615,15 @@ def test_the_page_stays_small():
     assert lines <= 700, f"{lines} lines: docs/setup-web.md keeps the page near 600"
 
 
+def test_a_test_never_writes_the_answers_of_this_computers_install():
+    """Every test starts with files of its own for them (tests/conftest.py):
+    the real ones steer the setup of the install this computer has."""
+    import pwd
+    real = pwd.getpwuid(os.getuid()).pw_dir + "/.local/"
+    for path in (setup_web.owner_steps.harness_file(), setup_web.owner_steps.models_file()):
+        assert not str(path).startswith(real), path
+
+
 # -- in a browser ---------------------------------------------------------
 
 @pytest.fixture(scope="module")
@@ -636,6 +645,7 @@ def browser():
 
 def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     from playwright.sync_api import expect
+    setup_web.owner_steps.models_file().write_text("codex\n")
     _c, srv, t = start()
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, color_scheme="dark")
     page = ctx.new_page()
@@ -685,6 +695,8 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     expect(page.locator("#rows li.row.ok").first).to_be_visible(timeout=60000)
     expect(page.locator("#steps")).to_contain_text("./scripts/install/setup.sh --profile reviewer")
     expect(page.locator("#steps li .why").first).to_contain_text("Why:")
+    # What does not come with Codex alone is a list, one item to a line.
+    expect(page.locator("#steps li").first.locator("ul > li")).to_have_count(len(setup_web.owner_steps.CODEX_ALONE))
     from webui_browser import wait_for
     wait_for(lambda: page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
     expect(page.locator("body")).to_have_css("background-color", "rgb(21, 23, 27)")

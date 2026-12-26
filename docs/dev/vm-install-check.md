@@ -39,6 +39,7 @@ python3 scripts/dev/vm_install_check.py --list-steps --target ubuntu-24.04
 | `--ref` | The branch or tag the target clones (default `main`). |
 | `--local DIR` | Send the commits of the worktree `DIR` since `origin/main` as a git bundle, in place of `--ref`. Uncommitted changes are refused, so a report always names a commit. |
 | `--mode` | `assistant` (default), `reviewer` or `collaborator`. |
+| `--models` | `claude` (default): the person has no AI program yet, and setup installs Claude Code. `codex`: the person has Codex and no Claude, played by a made-up Codex (`tests/install/fake-codex.sh`), and no step may ask for Claude. |
 | `--answers` | Another made-up answers file (the keys are in [install-testing.md](../install-testing.md)). |
 | `--target` | Force a target from the table below; by default the facts pick it. |
 | `--wall` | Also run `python3 tests/run_wall.py` on the target. |
@@ -63,18 +64,22 @@ failed.
 | `safety` | The target is not this machine and has no Tacitus install or data (or `--disposable`) | |
 | `prereqs` | What `install.sh` asks for, installed the way its hint says (on a Mac, `brew install python@3.12`) | Homebrew, the Command Line Tools, sudo rights |
 | `fetch` | The code, cloned to `~/ea-system` | |
+| `codex-program` | `--models codex` only: the made-up Codex is on the machine as the person's own, and no other AI program is | |
 | `install-check` | `./install.sh --check` | |
-| `install` | `./install.sh --no-launch`: Claude Code and the Python packages. Setup itself starts with `claude "/setup"`, which needs a Claude sign-in, so the harness runs setup's own commands next | |
+| `install` | `./install.sh --no-launch`: the AI program and the Python packages; with `--models codex` it finds Codex, asks nothing and records it. Setup itself starts with `claude "/setup"`, which needs a Claude sign-in, so the harness runs setup's own commands next | |
 | `setup-mode` | `scripts/install/setup.sh --profile <mode> --acknowledged` (the skill's section 1) | |
 | `setup-questions` | Each setup phase from the made-up answers (`user_init.py --answers`, the skill's sections 2 to 6) | |
 | `doctor-setup` | The doctor after setup: its only FAILs are the ones the root step and the accounts fill | |
 | `root-plan` | `sudo bash deploy/apply-host.sh --plan` | |
-| `root` | The one root step, driven by `expect`: each value on its one screen typed back as shown, then yes | ea-bot's Claude sign-in (a browser and a Claude account); on a machine with no Tailscale, the web chat's `web-serve` unit |
+| `root` | The one root step, driven by `expect`: each value on its one screen typed back as shown, then yes | ea-bot's Claude sign-in (a browser and a Claude account); on a machine with no Tailscale, the web chat's `web-serve` unit. With `--models codex` the first of these is a failure |
+| `codex` | `--models codex` only: `codex login --device-auth`, the person's own sign-in, then `bash deploy/enable-codex.sh`, which puts Codex on ea-bot's account and signs it in | |
 | `root-again` | The root step a second time: it runs nothing but the person steps, and a listing of what the root step owns (the service files, the sudoers rules, the private settings, the account, the service process ids, the cron lines) is the same before and after | the same |
 | `doctor` | `scripts/ea-doctor.py --profile <mode>`: its only FAILs are the three no account can fill ([install-testing.md](../install-testing.md), "Expected misses") | |
 | `first-run-services` | The mediator, and in a chat mode the bot, are running | |
 | `first-run-webchat` | The web chat answers on `127.0.0.1:8470/chat/` (chat modes) | |
 | `first-run-briefing` | `./run-agent.sh morning-briefing --now` completes, or stops at the first account it needs | the Outlook sign-in |
+| `owner-steps` | `--models codex` only: `scripts/install/owner_steps.py list` names both Codex sign-ins, and nothing of Claude | |
+| `codex-alone` | `--models codex` only: Codex is the one model on record and does the work, and neither account has a Claude program | |
 | `wall` | `python3 tests/run_wall.py` with the install's Python, as CI runs it: its test tools installed, `HOME` and `EA_DIR` pointed at empty folders (`--wall` only) | |
 
 On a machine with no accounts, a clean run ends with `root`, `root-again`
@@ -82,6 +87,15 @@ and `first-run-briefing` as person steps and every other step passed; a
 machine with no Tailscale (a CI runner) also stops `root` at `web-serve`. The
 first report's wall had one failure, a check of the installed Claude Code's
 wording that only a machine with Claude Code runs (#785).
+
+With `--models codex` the output of every step but `wall` is also searched
+for a request for Claude: a sign-in, a login command, a start of the program
+or its install.
+One hit fails the step, with the line in the report. The made-up Codex says
+it is signed in once `codex login` has run, answers OK to setup's test
+question and, on a Mac, runs a command under the system's own sandbox so
+that the sandbox check passes. It proves the steps of setup, not the
+answers or the sandbox of the real Codex.
 
 ## What differs between systems
 
@@ -110,7 +124,8 @@ machine on each pull request. The test Mac can run on a schedule
 
 ## The reports
 
-Each run writes `<time>-<target>-<mode>.json` and `.md` under `--out`: the
+Each run writes `<time>-<target>-<mode>.json` and `.md` (with `-codex` after
+the mode for `--models codex`) under `--out`: the
 machine's facts at the top (no host name, no address, no machine id), then
 one row per step, then the command and the last lines of each step that
 stopped. The JSON has the same rows as data. The last line printed is the
@@ -126,8 +141,8 @@ on a Mac ssh's `DenyUsers` drop-in, ea-bot's lines in the cron and `at`
 deny files and its network policy (the boot job, the pf anchor's rules and
 enable reference, the rules file and the loader), `/opt/ea-system`, the
 `ea-bot` account, group and home, `~/.ea`,
-`~/.ea-private`, the checkout, the Python shim and the Claude Code that
-`install.sh` installed. Then it checks that nothing of Tacitus is left.
+`~/.ea-private`, the checkout, the Python shim, the Claude Code that
+`install.sh` installed and the made-up Codex with its sign-in. Then it checks that nothing of Tacitus is left.
 
 It does not remove: the Python the `prereqs` step installed and the
 packages pip put into it, Homebrew and the Command Line Tools (or the apt
@@ -153,19 +168,20 @@ runner is a disposable machine, so `--disposable` is implied, `--host`,
 runner's own checkout (a pull request's merge commit), cloned as a new
 person's checkout.
 
-`.github/workflows/ci.yml` has two jobs, `install-check-linux` and
-`install-check-macos`. The Linux job runs twice, on `ubuntu-latest` and on
-`ubuntu-24.04`; the macOS job runs on `macos-latest`. Both jobs run on a push
-to main, on a pull request with the `full-ci` label and on Run workflow, and
+`.github/workflows/ci.yml` has three jobs, `install-check-linux`,
+`install-check-macos` and `install-check-codex`. The Linux job runs twice, on `ubuntu-latest` and on
+`ubuntu-24.04`; the macOS job runs on `macos-latest`; the Codex
+job is the check with `--models codex`, on `ubuntu-latest` and on
+`macos-latest`. All three run on a push to main, on a pull request with the `full-ci` label and on Run workflow, and
 never on a plain pull request.
 Each job's summary holds the report table, and the report files are kept as
 the artifact `install-check-<runner>` (`install-check-ubuntu-24.04`; the Mac's
-is `install-check-macos`). On a runner with no accounts a clean
+is `install-check-macos`, the Codex job's `install-check-codex-<runner>`). On a runner with no accounts a clean
 run ends as the table above says: `root`, `root-again` and
 `first-run-briefing` stop at a person, every other step passes.
 
 The guard's refusal is unit tested from the real environment; its accept
-path is proven only by these two jobs.
+path is proven only by these jobs.
 
 ## Scheduled run
 

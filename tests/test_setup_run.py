@@ -136,3 +136,18 @@ def test_setup_installs_slacks_packages_only_where_the_chat_runs_on_slack(
     assert ("requirements-slack.txt" in call) is slack, call
     assert ("Slack's packages too" in r.stdout) is slack
     assert "uninstall" not in log.read_text()
+
+
+@pytest.mark.parametrize("models, offered", [(None, True), ("claude", True), ("claude codex", True), ("codex", False)])
+def test_the_next_steps_name_claudes_connectors_only_with_claude(tmp_path, models, offered):
+    """With Codex alone the person has no Claude account to connect."""
+    live = _live_tree(tmp_path)
+    rec = tmp_path / "home" / ".local/share/ea-system/models"
+    rec.parent.mkdir(parents=True, exist_ok=True)
+    if models:
+        rec.write_text(models + "\n")
+    _, _, r = _run_setup(tmp_path, live, answer="n", profile="reviewer")
+    said = r.stdout[r.stdout.index("Next steps, each"):]
+    assert ("claude.ai connectors" in said) is offered and "  7. Test with:" in said
+    if not offered:
+        assert "Claude" not in said

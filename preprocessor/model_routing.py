@@ -1770,6 +1770,8 @@ def main(argv=None) -> int:
     sh.add_argument("model", nargs="?", choices=list(HOSTED),
                     help="hosted provider for tasks without an override, or for the task named by --task")
     sh.add_argument("--task", choices=list(TASKS), help="set an override for this task only")
+    sh.add_argument("--if-not-chosen", action="store_true",
+                    help="for setup: change nothing when a hosted model is chosen already")
     sh.add_argument("--clear-task", action="append", default=[], choices=list(TASKS),
                     help="drop this task's override, so it follows the hosted model again (repeatable)")
     pr = sub.add_parser("preset", help="list, apply or save a preset")
@@ -1846,6 +1848,10 @@ def _run(a, ap) -> int:
             ap.error("set-hosted needs a model, --clear-task, or both")
         if a.task and not a.model:
             ap.error("--task needs a model")
+        chosen = _block(None).get("hosted_default", "")
+        if a.if_not_chosen and chosen:
+            print(json.dumps({"hosted_default": chosen}))
+            return 0
         hosted = {t: FOLLOW for t in a.clear_task}
         if a.task:
             hosted[a.task] = a.model

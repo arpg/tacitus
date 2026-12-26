@@ -196,8 +196,8 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .later { color: var(--muted); font-size: .9rem; font-style: italic; }
 
 .steps { padding-left: 1.25rem; }
-.steps li { margin: 0 0 1.25rem; }
-.steps p { margin: 0 0 .4rem; color: var(--muted); }
+.steps > li { margin: 0 0 1.25rem; }
+.steps p, .steps ul { margin: 0 0 .4rem; color: var(--muted); }
 .cmd {
   margin: .3rem 0;
   padding: .6rem .7rem;

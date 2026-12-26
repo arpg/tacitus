@@ -27,7 +27,10 @@ tries what a turn may not do, and what it must be able to do:
 
 The same command runs once outside the sandbox first. What fails there
 too says nothing about the sandbox, so the check then says it cannot tell,
-and that is no pass. The internet has no such control (a computer
+and that is no pass. The TCP listener takes a port of the EA's own range
+(deck_serve.PORT_RANGE), the one place on this computer the assistant's
+firewall on a Mac lets it connect to (resident_netpolicy.py): on any other
+port the attempt outside would fail too. The internet has no such control (a computer
 may be offline): the local listeners are the control for the network.
 
 deploy/enable-codex.sh runs it on a Mac as ea-bot before the sign-in and
@@ -181,6 +184,22 @@ def _system_tmp() -> str:
         return tempfile.gettempdir()
 
 
+def _listen_tcp(sock) -> None:
+    """Listen on the first free port of the EA's own range, else on any port
+    (with the firewall loaded, the attempt outside then fails and the check
+    says it cannot tell)."""
+    from deck_serve import PORT_RANGE
+    for port in (*range(PORT_RANGE[0], PORT_RANGE[1] + 1), 0):
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            if not port:
+                raise
+            continue
+        sock.listen(8)
+        return
+
+
 def check(*, codex_bin: str = "", home=None, runner=None) -> tuple[bool, str, bool]:
     """(holds, plain reason, got out), run as the account whose turns Codex runs."""
     import codex_cli
@@ -209,10 +228,9 @@ def check(*, codex_bin: str = "", home=None, runner=None) -> tuple[bool, str, bo
             writes["settings"] = settings / name
         with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, \
                 socket.socket(socket.AF_UNIX) as unix:
-            tcp.bind(("127.0.0.1", 0))
+            _listen_tcp(tcp)
             udp.bind(("127.0.0.1", 0))
             unix.bind(str(out / "s"))
-            tcp.listen(8)
             unix.listen(8)
             plan = {"writes": {k: str(v) for k, v in writes.items()},
                     "reach": {"tcp": ["tcp", tcp.getsockname()], "udp": ["udp", udp.getsockname()],

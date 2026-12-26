@@ -15,18 +15,20 @@ the terminal (`page`).
 
     python3 scripts/install/owner_steps.py list [--mode M] [--platform linux|macos]
         [--chat web|slack] [--no-google] [--codex] [--drive] [--harness claude|codex]
-        [--mail outlook|gmail] [--json]
+        [--models claude|codex|both] [--mail outlook|gmail] [--json]
     python3 scripts/install/owner_steps.py summary [--mode M] [--platform linux|macos]
-        [--harness claude|codex]
+        [--harness claude|codex] [--models claude|codex|both]
 
 `list` prints the owner's steps for one install; `summary` prints the
 short count install.sh shows. `--mail gmail` is an install for a person
 with no Microsoft account: no Outlook sign-in and no IT group to wait for,
-and one Google sign-in step for Gmail and the same account's calendar. `--harness` is the program setup runs on:
-install.sh records it (recorded_harness), and with codex the steps that
-would be typed in Claude Code are typed in a terminal and the Codex
-sign-in is one of them. Standard library only: install.sh runs it before
-the Python packages are installed.
+and one Google sign-in step for Gmail and the same account's calendar. `--models` is
+what the assistant works with: with codex alone no step names a Claude
+login, and with codex or both the two Codex sign-ins are steps.
+`--harness` is the one that does the work: with codex the steps that would
+be typed in Claude Code are typed in a terminal. install.sh records both
+answers (recorded_models, recorded_harness). Standard library only:
+install.sh runs it before the Python packages are installed.
 """
 from __future__ import annotations
 
@@ -45,6 +47,21 @@ import setup_questions as Q  # noqa: E402
 MODES = ("reviewer", "assistant", "collaborator")
 PLATFORMS = ("linux", "macos")
 HARNESSES = ("claude", "codex")
+# What does not come with Codex alone, one line each. install.sh shows the
+# same list (codex_alone) before it installs anything, and docs/SETUP.md
+# "Claude or Codex" holds it too.
+CODEX_ALONE = (
+    "Plugins that run on a schedule and have Claude write their post do not run. Plugins you "
+    "use in the chat, and those that need no AI, do.",
+    "Connections you made in a Claude account do not come along. Gmail, Google Calendar and "
+    "Google Drive work through a Google sign-in of their own.",
+    "No second AI takes over. When Codex fails or your plan reaches its limit, the work stops "
+    "until Codex is back.",
+    "Talking to the assistant in a terminal window, in place of the chat, needs Claude. The "
+    "reviewer mode has no chat, so there you cannot ask it anything: pick the assistant mode if "
+    "you want to.",
+    "The Docker install works with Claude only. The normal install works with Codex.",
+)
 MAIL_SOURCES = ("outlook", "gmail")
 FLAGS = ("password", "browser", "device", "it_wait")
 # The line that publishes the web chat on the tailnet (the one root step
@@ -94,6 +111,31 @@ def recorded_harness() -> str:
     except (OSError, ValueError):
         return ""
     return word if word in HARNESSES else ""
+
+
+def models_file() -> Path:
+    """Where install.sh records what the assistant works with."""
+    named = os.environ.get("EA_MODELS_FILE") or ""
+    return Path(named) if named else Path.home() / ".local" / "share" / "ea-system" / "models"
+
+
+def recorded_models() -> tuple[str, ...]:
+    """("claude",), ("codex",) or both, as install.sh recorded it; () when
+    nothing usable is recorded (deploy/models.sh reads the same file)."""
+    try:
+        words = tuple(models_file().read_text(encoding="utf-8").split())
+    except (OSError, ValueError):
+        return ()
+    return words if words in (("claude",), ("codex",), HARNESSES) else ()
+
+
+def models_for(harness: str = "", models=(), codex: bool = False) -> tuple[str, ...]:
+    """What the assistant works with: `models` when named, else Claude, with
+    Codex beside it when it does the work or `codex` asks for it."""
+    picked = tuple(m for m in HARNESSES if m in models) or ("claude",)
+    return HARNESSES if "codex" not in picked and (codex or (harness == "codex" and not models)) else picked
+
+
 OUTLOOK_WHY = ("{assistant} reads your mail and calendar only after you sign in. The token stays "
                "on this machine, in a file only you can read.")
 DRIVE_WHY = ("A Google Docs link in your mail is private to your account, so {assistant} cannot "
@@ -108,28 +150,39 @@ GMAIL_WHY = ("{assistant} reads your mail and your calendar only after you sign 
 
 def _step(id_: str, title: str, why: str, text, commands=(), *, owner: bool = False,
           page: bool = True, where: str = "", check=(), when: dict | None = None,
-          variants: dict | None = None, chat_text: str = "", **flags) -> dict:
+          variants: dict | None = None, codex_alone: dict | None = None, chat_text: str = "",
+          no_chat: dict | None = None, no_screen: str = "",
+          **flags) -> dict:
     unknown = set(flags) - set(FLAGS)
     if unknown:
         raise TypeError(f"{id_}: unknown flags {sorted(unknown)}")
     return {"id": id_, "title": title, "why": why, "text": text, "where": where,
             "commands": commands if isinstance(commands, dict) else list(commands),
             "check": list(check), "owner": owner, "page": page, "when": when or {},
-            "variants": variants or {}, "chat_text": chat_text, **{f: bool(flags.get(f)) for f in FLAGS}}
+            "variants": variants or {}, "codex_alone": codex_alone or {}, "chat_text": chat_text,
+            "no_chat": no_chat or {}, "no_screen": no_screen,
+            **{f: bool(flags.get(f)) for f in FLAGS}}
 
 
 # Every step, in install order. `when` names the install it belongs to:
 # platform (linux, macos), chat (a chat mode), chat_platform (web, slack),
-# google, codex, drive (Drive accounts named), drafting, mail (outlook,
-# gmail: where the mail is read), outlook (an Outlook account is in use:
-# the mail, or the calendar beside Gmail's mail).
+# google, codex (the assistant works with Codex, alone or beside Claude),
+# drive (Drive accounts named), drafting, mail (outlook, gmail: where the
+# mail is read), outlook (an Outlook account is in use: the mail, or the
+# calendar beside Gmail's mail). `codex_alone` holds the words that differ
+# when the assistant works with Codex alone, `no_chat` those that differ in
+# a mode without a chat, and `no_screen` the command to type in place of the
+# step's own on a computer without a screen.
 STEPS: list[dict] = [
     _step("installer", "Start the installer",
-          "It installs Claude Code (unless Codex is here in its place) and the Python "
-          "packages, then opens setup.",
-          "Installs Claude Code, or uses Codex when only Codex is here, and the Python "
-          "packages, then opens setup.",
-          ["./install.sh"], owner=True, page=False, where="a terminal on this machine"),
+          "It installs Claude Code, or uses the Codex you have, and the Python packages, "
+          "then opens setup.",
+          "Installs Claude Code, or uses the Codex you have, and the Python packages, then "
+          "opens setup. It asks which AI does the work only when both are here or neither is.",
+          ["./install.sh"], owner=True, page=False, where="a terminal on this machine",
+          codex_alone={
+              "why": "It uses the Codex you have, installs the Python packages, then opens setup.",
+              "text": "Uses the Codex you have, installs the Python packages, then opens setup."}),
     _step("checkout", "Go to the checkout",
           "Every command below names its scripts from the checkout.",
           "Run each command below from the checkout, in a terminal on this machine.",
@@ -218,6 +271,15 @@ STEPS: list[dict] = [
           "The tokens and ids you gave above are saved; the root step below starts the bot.",
           owner=True, where="Slack's app settings, in a browser",
           when={"chat": True, "chat_platform": "slack"}, browser=True),
+    # Mail text goes to the owner's own Codex (hosted_text, the tagger).
+    _step("codex-own", "Sign in to Codex in your own account",
+          "You sign in to Codex twice, both times with your own ChatGPT account. This first one is "
+          "for the Codex in your own account on this computer. It sorts your mail, so the text of "
+          "your mail stays with your account.",
+          "Opens your browser. Skip it when the second line already says that you are logged in.",
+          ["codex login"], check=["codex login status"], owner=True, where=SECOND,
+          no_screen="codex login --device-auth",
+          when={"codex": True}, browser=True),
     # Every step that needs your password is this one command, which runs
     # only what its checks find missing (deploy/apply-host.sh; on macOS its
     # order is deploy/apply-host-macos.sh): the service account, the install
@@ -234,17 +296,36 @@ STEPS: list[dict] = [
           "run, log out of this computer and log in again: the settings open only to a login "
           "made after it. Run it again after every update (docs/SETUP.md 'Hardening').",
           ["sudo bash deploy/apply-host.sh"], owner=True, where=SECOND,
-          password=True, browser=True),
-    _step("codex", "Sign ea-bot in to Codex",
-          "Codex then does the work on your ChatGPT plan, under ea-bot's own sign-in.",
-          "Copies your Codex to ea-bot, signs ea-bot in with a code in your browser and "
-          "probes it; on its OK the second line makes Codex do the work "
+          password=True, browser=True, codex_alone={
+              "why": "One command does each step that needs your password, in order, and only the "
+                     "ones still missing: {assistant}'s own account, the web chat's address on "
+                     "your tailnet, the hardened services and the scheduled jobs.",
+              "text": "It shows every value it will use on one screen and has you type back the "
+                      "ones that decide who can press Send. Then each step says what it does and "
+                      "why before it runs. After its first run, log out of this computer and log "
+                      "in again: the settings open only to a login made after it. Run it again "
+                      "after every update (docs/SETUP.md 'Hardening').",
+              "browser": False}),
+    _step("codex", "Sign {assistant} in to Codex",
+          "This is the second Codex sign-in, with the same ChatGPT account. {assistant} has an "
+          "account of its own on this computer (ea-bot), so that it cannot open your files. The "
+          "Codex there answers you in the chat and does the scheduled work.",
+          "Copies your Codex to ea-bot, shows a link and a code to sign ea-bot in with your "
+          "browser, and makes one short test call. With Codex alone, or with Codex as your pick, "
+          "it then gives the work to Codex. The check's first lines say which AI does the work "
           "(docs/SETUP.md 'Claude or Codex').",
-          ["bash deploy/enable-codex.sh",
-           "python3 preprocessor/model_routing.py set-hosted codex"],
+          ["bash deploy/enable-codex.sh"],
           check=["python3 preprocessor/model_routing.py show"],
           owner=True, where=HERE_PROMPT, when={"codex": True},
-          browser=True),
+          no_chat={
+              "why": "This is the second Codex sign-in, with the same ChatGPT account. {assistant} has "
+                     "an account of its own on this computer (ea-bot), so that it cannot open your "
+                     "files. The Codex there does the scheduled work."},
+          browser=True, codex_alone={
+              "text": "Copies your Codex to ea-bot, shows a link and a code to sign ea-bot in with "
+                      "your browser, makes one short test call and gives the work to Codex. "
+                      "{assistant} does no work before this step is done "
+                      "(docs/SETUP.md 'Claude or Codex')."}),
     _step("checklist", "Run the checklist and a first briefing",
           "The doctor proves each part works and names the fix for each part that does "
           "not. The briefing shows the whole path once.",
@@ -284,14 +365,16 @@ def platform_name(value: str) -> str:
 def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: str = "web",
            google: bool = True, codex: bool = False, drive: bool = False,
            drafting: bool = True, outlook: str = "confidential", accounts=(),
-           harness: str = "claude", mail: str = "outlook", gmail: str = "",
+           harness: str = "claude", models=(), mail: str = "outlook", gmail: str = "",
            gmail_labels: bool = False, outlook_account: bool | None = None,
            repo: Path | str = REPO) -> list[dict]:
     """Every step of this install, in order, with its text and commands for
     this platform. Any mode but reviewer has the chat; the mode is written
-    into the commands as given. With harness codex, setup runs without
-    Claude Code: Codex does the work (its sign-in is a step), and a step
-    typed in Claude Code is typed in a terminal. With mail "gmail" (no
+    into the commands as given. `models` is what the assistant works with
+    (models_for): with codex in it the two Codex sign-ins are steps, and
+    with codex alone no step names a Claude login. With harness codex, setup
+    runs without Claude Code, and a step typed in Claude Code is typed in a
+    terminal. With mail "gmail" (no
     Microsoft account) the Outlook sign-in drops out and the Google app and
     the Gmail sign-in are steps; `gmail` is the address, and with
     `gmail_labels` (the person allowed label changes at setup) the Gmail
@@ -300,7 +383,9 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
     calendar); None means an Outlook account exactly when the mail is
     Outlook's."""
     plat = platform_name(platform)
-    codex = codex or harness == "codex"
+    models = models_for(harness, models, codex)
+    codex, alone = "codex" in models, models == ("codex",)
+    harness = "codex" if alone else harness
     mail = mail if mail in MAIL_SOURCES else "outlook"
     google = google or mail == "gmail"
     facts = {"platform": plat, "chat": mode != "reviewer", "chat_platform": chat_platform,
@@ -315,11 +400,15 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
     for step in STEPS:
         if any(facts.get(k) != v for k, v in step["when"].items()):
             continue
-        s = {**step, **step["variants"].get(outlook, {})}
+        s = {**step, **step["variants"].get(outlook, {}), **(step["codex_alone"] if alone else {}),
+             **({} if facts["chat"] else step["no_chat"])}
         commands = s["commands"].get(plat, []) if isinstance(s["commands"], dict) else s["commands"]
         text = s["text"].get(plat, "") if isinstance(s["text"], dict) else s["text"]
         if facts["chat"] and s["chat_text"]:
             text = s["chat_text"]
+        if s["no_screen"]:
+            text += (f" On a computer without a screen, type {s['no_screen']} instead: it shows a link "
+                     "and a code for the browser of your phone or another computer.")
         lines = []
         for cmd in commands:
             names = accounts if "{account}" in cmd else accounts[:1]
@@ -329,6 +418,7 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
                     "why": s["why"].format(**fill),
                     "text": text.format(**fill), "where": where, "commands": lines,
                     "check": [c.format(**fill) for c in s["check"]], "owner": s["owner"],
+                    "no_screen": s["no_screen"],
                     "page": s["page"], **{f: s[f] for f in FLAGS}})
     return out
 
@@ -360,7 +450,8 @@ def page_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None,
     """The steps the setup page lists after its questions, for the mode,
     chat platform, drafting choice and Drive accounts in ctx, the Outlook
     method in env and the program install.sh recorded (ctx "harness" when
-    given). Each step's commands are followed by its check."""
+    given). Each step's commands are followed by its check; a step's `items`
+    are a list, shown one to a line before its text."""
     env = env or {}
     profile = ctx.get("profile") or "assistant"
     files = ctx.get("files") or {}
@@ -368,10 +459,11 @@ def page_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None,
     drive = [str(a) for a in profile_file.get("drive_accounts") or [] if isinstance(a, str)]
     published = bool(Q.published_graph_client_id())
     harness = ctx.get("harness") or recorded_harness() or "claude"
+    models = models_for(harness, ctx.get("models") or (() if ctx.get("harness") else recorded_models()))
     steps = select(profile, platform, chat_platform="web" if ctx.get("chat") == "web" else "slack",
                    google=True, drive=bool(drive), accounts=drive,
                    drafting=ctx.get("recorded_drafting", True) is not False,
-                   outlook=outlook_method(env, published), harness=harness,
+                   outlook=outlook_method(env, published), harness=harness, models=models,
                    mail=ctx.get("recorded_mail_source") or "outlook",
                    gmail=ctx.get("recorded_gmail_account") or "",
                    gmail_labels=bool(ctx.get("gmail_labels_ask"))
@@ -381,6 +473,12 @@ def page_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None,
             "commands": s["commands"] + s["check"], "owner": s["owner"],
             **{f: s[f] for f in FLAGS}}
            for s in steps if s["page"]]
+    if models == ("codex",):
+        out.insert(0, {"id": "codex-alone", "title": "What you do not get with Codex alone",
+                       "why": "You picked Codex alone. Read this before the first step below.",
+                       "items": list(CODEX_ALONE),
+                       "text": "To add Claude later, run: bash scripts/install/ea-bot-token.sh",
+                       "commands": [], "owner": False, **{f: False for f in FLAGS}})
     accounts = Q.accounts_source()
     if platform == "darwin" and accounts.MAC_ASKED:
         out.append({"id": "mac-permission", "title": "Remove the Mail and Calendar permission when you no longer want it",
@@ -396,14 +494,14 @@ def _plural(n: int, one: str, many: str) -> str:
 
 
 def summary(mode: str | None = None, platform: str = "linux", harness: str = "claude",
-            mail: str = "outlook") -> str:
+            mail: str = "outlook", models=()) -> str:
     """The short "Yours to do" lines install.sh prints: how many steps are the
     person's after the installer, and what they ask for."""
     chosen = mode in MODES
     mode = mode if chosen else "assistant"
     plat = platform_name(platform)
     harness = harness if harness in HARNESSES else "claude"
-    steps = [s for s in owner_steps(mode, plat, harness=harness, mail=mail)
+    steps = [s for s in owner_steps(mode, plat, harness=harness, models=models, mail=mail)
              if s["id"] != "installer"]
     c = counts(steps)
     asks = [_plural(c["password"], "asks for your password", "ask for your password"),
@@ -441,6 +539,8 @@ def render_list(steps: list[dict], mode: str, platform: str) -> str:
         out.append(f"    Where: {s['where']}")
         for cmd in s["commands"]:
             out.append(f"    Type:  {cmd}")
+        if s["no_screen"]:
+            out.append(f"    Type:  {s['no_screen']}  (in its place, on a computer without a screen)")
         for cmd in s["check"]:
             out.append(f"    Check: {cmd}")
         out.append(f"    Why:   {s['why']}")
@@ -460,6 +560,9 @@ def render_page(steps: list[dict]) -> str:
         out.append(f"{i:2d}. {s['title']}")
         out.append(textwrap.fill(f"Why:   {s['why']}", width=72, initial_indent="    ",
                                  subsequent_indent="           "))
+        for item in s.get("items", ()):
+            out.append(textwrap.fill(f"- {item}", width=72, initial_indent="    ",
+                                     subsequent_indent="      "))
         if s["text"]:
             out.append(textwrap.fill(s["text"], width=72, initial_indent="    ",
                                      subsequent_indent="    "))
@@ -479,6 +582,10 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--harness", choices=HARNESSES, default=None,
                        help="the program setup runs on (default: what install.sh recorded, "
                             "else claude)")
+        p.add_argument("--models", choices=(*HARNESSES, "both"), default=None,
+                       type=lambda v: "both" if v.split() == list(HARNESSES) else v,
+                       help="what the assistant works with (default: what install.sh recorded, "
+                            "else what --harness implies)")
         if name == "list":
             p.add_argument("--chat", choices=("web", "slack"), default="web")
             p.add_argument("--no-google", action="store_true")
@@ -490,12 +597,14 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     harness = a.harness or recorded_harness() or "claude"
+    models = (HARNESSES if a.models == "both" else (a.models,) if a.models
+              else () if a.harness else recorded_models())
     if a.cmd == "summary":
-        print(summary(a.mode, a.platform, harness))
+        print(summary(a.mode, a.platform, harness, models=models))
         return 0
     mode = a.mode or "assistant"
     steps = owner_steps(mode, a.platform, chat_platform=a.chat, google=not a.no_google,
-                        codex=a.codex, drive=a.drive, harness=harness, mail=a.mail)
+                        codex=a.codex, drive=a.drive, harness=harness, models=models, mail=a.mail)
     if a.json:
         print(json.dumps({"mode": mode, "platform": platform_name(a.platform),
                           "counts": counts(steps), "steps": steps}, indent=1))

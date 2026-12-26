@@ -16,11 +16,12 @@
 # with its check:
 #
 #   service-account  dscl knows ea-bot, ~/.ea is a link into its home, its copy of the
-#                    code and its own Claude Code are there, and sudo -n -u ea-bot works
-#                    for you (scripts/install/setup-ea-user-macos.sh)
+#                    code is there (and its own Claude Code, with Claude picked), and
+#                    sudo -n -u ea-bot works for you (scripts/install/setup-ea-user-macos.sh)
 #   overlay          CLAUDE.local.md is in ea-bot's copy of the code (install_overlay.py)
 #   bot-login        ea-bot's Claude settings hold its year-long token; ea-bot has no
-#                    keychain (scripts/install/ea-bot-token.sh)
+#                    keychain (scripts/install/ea-bot-token.sh). Only with Claude picked
+#                    (deploy/models.sh)
 #   web-serve        tailscale serve lists the web chat, on a web chat install
 #   services         /opt/ea-system is deployed and the LaunchDaemons are loaded: the
 #                    mediator, in its sandbox, and the bot in a chat mode
@@ -39,7 +40,8 @@
 # nothing, run through sudo. Bash 3.2, the one macOS ships: no arrays and no
 # bash 4 forms. It uses apply-host.sh's red, grn, bold, read_plan, plan_get,
 # plan_is_confirmed, serve_args, serve_read, serve_ok, serve_line,
-# config_tree, TOKEN_PROBE, REAL_USER, CODE and PLAN.
+# config_tree, own_claude, models_want_claude, TOKEN_PROBE, REAL_USER, CODE
+# and PLAN.
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   echo "This file is part of the one root step: run  sudo bash deploy/apply-host.sh" >&2
@@ -191,7 +193,7 @@ mac_title(){
 }
 mac_what(){
   case "$1" in
-    service-account) echo "creates the hidden user ea-bot that $PRODUCT runs as (dscl), moves ~/.ea into its home, gives it a Claude Code of its own and the sudoers rule that lets you act as it (scripts/install/setup-ea-user-macos.sh)" ;;
+    service-account) echo "creates the hidden user ea-bot that $PRODUCT runs as (dscl), moves ~/.ea into its home, $(own_claude)writes the sudoers rule that lets you act as it (scripts/install/setup-ea-user-macos.sh)" ;;
     overlay)         echo "writes your institution's facts into the install overlay, the file every $PRODUCT session reads (install_overlay.py render, then install)" ;;
     bot-login)       echo "signs ea-bot in to Claude with a token that lasts about a year, kept in ea-bot's settings since ea-bot has no keychain: open the link it prints, approve, paste the code back, then paste the token it shows (scripts/install/ea-bot-token.sh)" ;;
     web-serve)       echo "publishes the web chat on your tailnet only: tailscale serve $(serve_args)" ;;
@@ -216,6 +218,7 @@ mac_why(){
 # 0 when the step applies to this install.
 mac_applies(){
   case "$1" in
+    bot-login) models_want_claude "$REAL_HOME" ;;
     web-serve) [ "$(plan_get web)" = 1 ] ;;
     # After a first install the services step has seeded; a value new since
     # then (the EA-Managed calendar named later) is seeded on its own.
@@ -228,7 +231,7 @@ mac_done(){
   case "$1" in
     service-account)
       mac_bot_exists && [ -L "$REAL_HOME/.ea" ] && [ -e "$EA_BOT_HOME/ea-system/CLAUDE.md" ] \
-        && as_bot test -x "$EA_BOT_HOME/.local/bin/claude" 2>/dev/null \
+        && { ! models_want_claude "$REAL_HOME" || as_bot test -x "$EA_BOT_HOME/.local/bin/claude" 2>/dev/null; } \
         && ( cd / && mac_as "$REAL_USER" sudo -n -u ea-bot true ) >/dev/null 2>&1 ;;
     overlay) mac_bot_exists && [ -e "$EA_BOT_HOME/ea-system/CLAUDE.local.md" ] ;;
     bot-login)

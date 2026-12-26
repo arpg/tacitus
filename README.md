@@ -121,7 +121,7 @@ The steps in full, and what a relay can and cannot do, are in
 
 1. Send [docs/it-request.md](docs/it-request.md) to your IT group for the Outlook app registration. This is usually the longest wait.
 2. On the machine, run `git clone https://github.com/arpg/tacitus.git ea-system && cd ea-system && ./install.sh`, or `curl -fsSL https://raw.githubusercontent.com/arpg/tacitus/main/install.sh | bash` from anywhere. `./install.sh --check` only lists what is missing.
-3. The installer opens Claude Code on `/setup`, which offers a setup page: you answer the questions on your phone or laptop, one screen per topic.
+3. The assistant works with Claude (a Claude Pro or Max plan), with Codex (a ChatGPT plan) or with both. The installer sees what you have, asks only when it cannot tell, and [says what differs](docs/SETUP.md#claude-or-codex). Then it opens setup: you answer the questions on a page on your phone or laptop, one screen per topic.
 4. Setup runs the rest. It stops only for a step that needs your password, a browser sign-in or your phone: [seven steps](docs/INSTALL.md#your-steps) for the full install with the web chat on Linux, one of them a single command with your password.
 5. Setup is done when the health check, `python3 scripts/ea-doctor.py`, reports no FAIL.
 
@@ -339,9 +339,8 @@ assistant's network limit work there, and the update job is in place.
 difference; the main ones are that a Mac has no Graph gate, cannot pin
 the token folder or hide other processes from the assistant's account,
 and takes no Tailscale sign-in in the web chat (each browser pairs once
-with the token). Codex is generally supported but is not thoroughly
-tested. Windows (WSL2 is untested) and a hosted service are out of scope
-until someone contributes them. Expect rough edges in the install.
+with the token). Windows (WSL2 is untested) and a hosted service are out
+of scope until someone contributes them. Expect rough edges in the install.
 
 - A question or help with an install: [Discussions](https://github.com/arpg/tacitus/discussions).
 - A bug: [an issue](https://github.com/arpg/tacitus/issues/new/choose),

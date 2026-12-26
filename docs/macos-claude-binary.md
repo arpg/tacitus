@@ -3,6 +3,10 @@
 *First written 2026-10-16 on a macOS install during `/setup`. Revised 2026-10-16 with
 the v1.2.0 upgrade: ea-bot now has its own Claude Code.*
 
+This page is for an install that uses Claude, alone or beside Codex. With
+Codex alone, ea-bot has no Claude Code and none of this applies
+(SETUP.md "Claude or Codex").
+
 ## The decision
 
 ea-bot runs **its own native install** of Claude Code at `/Users/ea-bot/.local/bin/claude` (a

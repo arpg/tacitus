@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import test_vm_install_check as base  # noqa: E402
 
 vic = base.vic
+_fixed_local_names = base._fixed_local_names    # an autouse fixture holds in its own module only
 
 
 def test_the_local_runner_runs_plain_commands(tmp_path):
@@ -59,6 +60,18 @@ def test_the_linux_install_check_runs_on_two_ubuntu_releases():
     for runner in ("ubuntu-latest", "ubuntu-24.04"):
         assert f"install-check-linux ({runner})" in doc
     assert "ubuntu-24.04" in vic.TARGETS
+
+
+def test_the_workflow_runs_the_codex_case_on_linux_and_on_a_mac():
+    workflow = ROOT / ".github" / "workflows" / "ci.yml"
+    if not workflow.exists():  # an installed tree and the container's copy carry no workflows
+        pytest.skip("this copy of the repository has no CI workflow file")
+    wf = workflow.read_text()
+    block = wf.split("\n  install-check-codex:\n", 1)[1].split("\n\n  install-check-linux:", 1)[0]
+    assert "vm_install_check.py --ci --models codex" in block and "'full-ci'" in block
+    assert "        os: [ubuntu-latest, macos-latest]\n" in block
+    assert "          name: install-check-codex-${{ matrix.os }}\n" in block
+    assert "install-check-codex" in wf.split("needs: [changes, lint-and-validate", 1)[1].split("]", 1)[0]
 
 
 def test_a_machine_with_no_tailscale_stops_the_root_step_at_a_person(tmp_path):
