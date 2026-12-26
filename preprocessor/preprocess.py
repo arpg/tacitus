@@ -2464,10 +2464,11 @@ def _reopen_mail_row_if_newer(entry_id: str, item: dict, kind: dict) -> bool:
     """A thread's row is keyed by the conversation, so a second ask in a
     thread whose row was closed found the id taken and was dropped. When
     the new message arrived after the close, the row opens again on it:
-    the new source id, the new ask, and closure's renew record (the close
-    stood; evidence from before the new message does not close it again,
-    and evidence after it proposes the close). A message
-    whose record asks nothing, or only for an acknowledgement
+    the new source id, the new ask, the person who sent it, and closure's
+    renew record (the close stood; evidence from before the new message
+    does not close it again, and evidence after it proposes the close).
+    When another person sent it, the row's people gain them and keep the
+    first. A message whose record asks nothing, or only for an acknowledgement
     (ledger.record_courtesy_only), opens nothing."""
     row = _ledger_mod.get_entry(entry_id)
     if not row or row.get("status") not in ("completed", "closed"):
@@ -2487,17 +2488,35 @@ def _reopen_mail_row_if_newer(entry_id: str, item: dict, kind: dict) -> bool:
         # new: the close stands, and so does the reply that made it.
         print(f"  {entry_id} stays closed: the new message asks nothing", file=sys.stderr)
         return False
+    first = (row.get("from_email") or "").strip().lower()
+    sender = (item.get("from") or "").strip()
+    # The reply that answers the new ask goes to the person who asks it
+    # (closure_scrubber._forward_only_reason). The user's own message asks
+    # him nothing, so it never takes the other person's place, and neither
+    # does a sender no reply can be addressed to (an internal directory name).
+    moved = "@" in sender and sender.lower() != first \
+        and sender.lower() not in _institution.owner_addresses()
+    asker = {"from_email": sender, "from_name": item.get("from_name") or ""} if moved else {}
+    # The keep check reads everyone who has asked on the row
+    # (keep_gate._addresses), so the first person's address stays with it.
+    earlier = {"earlier_senders": lambda had: sorted({*(had or []), first})} if moved and first else {}
     try:
         now = _ledger_mod._now()
         _ledger_mod.patch(
-            entry_id, {"status": "open", "source_message_id": item.get("message_id", ""),
+            entry_id, {**asker, "status": "open", "source_message_id": item.get("message_id", ""),
                        "description": kind["description"], "notes": kind["notes"][:500],
                        "last_action": f"{now[:10]}: reopened, a new message after the close",
                        "closed_at": None, "email_archived": 0},
+            earlier,
             renew=received, actor="detector:intake", verb="renew", skip=RENEW_SKIPS)
         # His word at the close stands on the new ask: the notes were just
         # replaced by the new message's.
         _ledger_mod.carry_owner_decisions(entry_id)
+        if moved:
+            seen = _row_people(item)
+            # The first person is the row's already, by the role they have.
+            seen["exclude"] = sorted({*seen["exclude"], first} - {""})
+            _ledger_mod.link_people(entry_id, seen, actor="detector:intake", verb="renew")
         try:
             import thread_keys
             thread_keys.note(entry_id, via="renew", sender=item.get("from") or "")

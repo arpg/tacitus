@@ -89,6 +89,24 @@ def test_the_records_and_the_keep_list_decide_what_a_label_misses(store):
     assert keep_gate.refusal([{"id": "row-c", "conversation_id": "c-plain"}], conversation_id="c-plain") == ""
 
 
+def test_everyone_who_has_asked_on_a_row_counts_for_its_level(store):
+    """No record of the thread: the keep list alone decides, and it reads
+    the people who asked before the one the row names now."""
+    listed = "editor@reviews.example.org"
+    rows = [
+        {"id": "row-a", "conversation_id": "c-new", "from_email": "sam@example.org", "earlier_senders": [listed]},
+        # the ledger's raw row keeps the key in its metadata
+        {"id": "row-b", "conversation_id": "c-new", "from_email": "sam@example.org",
+         "metadata": json.dumps({"earlier_senders": [listed]})},
+        {"id": "row-c", "conversation_id": "c-new", "from_email": "sam@example.org",
+         "earlier_senders": ["pat@example.org"]},
+    ]
+    empty = (rl.config(), {"by_id": {}, "by_conv": {}}, {})
+    for records in (None, empty):
+        assert keep_gate.levels(rows, records=records) == {
+            "row-a": "local", "row-b": "local", "row-c": "full"}
+
+
 def test_the_check_fails_closed(monkeypatch):
     def broken():
         raise OSError("store locked")
