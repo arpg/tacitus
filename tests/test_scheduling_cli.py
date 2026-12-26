@@ -819,6 +819,24 @@ def test_a_timed_event_of_two_days_leaves_no_option_on_its_days():
                 assert bool(conflicts) is not free, (where, when, conflicts)
 
 
+def test_a_week_under_one_long_event_is_named():
+    """'On call' from Monday to Monday, with no mirror: the no_options answer
+    and the briefing's closed days say which event it is. A day that it only
+    touches is not closed by it."""
+    ev = outlook_event("On call", _mt(2026, 7, 21, 8), _mt(2026, 7, 28, 8))
+    for extra in ([], [outlook_event("On call", _mt(2026, 7, 28, 8), _mt(2026, 8, 4, 8))]):
+        with _patched_engine(outlook_events=[ev, *extra]):
+            result = _run_propose_meeting({"attendees": [], "duration": 30, "num_options": 3,
+                                           "earliest_date": "2026-07-21", "latest_date": "2026-07-23"})
+            free = se.compute_free_slots([ev, *extra], [], start=_mt(2026, 7, 20, 0), end=_mt(2026, 7, 29, 0))
+        assert result["status"] == "no_options"
+        reason = "On call (Tue Jul 21 8:00 AM to Tue Jul 28 8:00 AM)"
+        assert result["infeasible_days"] == {f"2026-07-{d}": reason for d in (21, 22, 23)}
+        assert free["unavailable_days"]["2026-07-24"] == reason
+        assert "2026-07-20" not in free["unavailable_days"]
+        assert ("2026-07-28" in free["unavailable_days"]) is bool(extra)
+
+
 def test_all_day_event_ends_on_its_exclusive_end_date():
     """A one-day all-day event must not swallow the next morning: Graph's
     end is midnight of the FOLLOWING day."""

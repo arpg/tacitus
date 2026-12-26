@@ -929,6 +929,14 @@ def test_a_timed_token_over_several_days_applies_on_each_of_them():
     assert hours("2026-10-07T00:00:00-06:00") == [(5, 480, 1440), (6, 0, 1440)]
 
 
+def test_a_timed_wh_over_several_days_opens_its_first_day_only():
+    """Spread over its days like a p0, it would open the nights between them."""
+    office = {"subject": "wh Office", "is_all_day": False, "source_calendar": "ea-managed",
+              "start": {"dateTime": "2026-10-05T09:00:00-06:00"}, "end": {"dateTime": "2026-10-09T17:00:00-06:00"}}
+    [inst] = _token_constraints_from([office], date(2026, 10, 5), date(2026, 10, 9))["instances"]
+    assert (inst["date"].day, inst["start_min"], inst["end_min"]) == (5, 540, 1440)
+
+
 # --- timed events of a day or more -------------------------------------------
 
 def _timed(subject, start_local, end_local, **over):
@@ -977,9 +985,33 @@ def test_a_long_event_that_claims_no_time_costs_none():
                _timed("Film festival", *span, response_status="declined", **google),
                _timed("[note] Film festival", *span)):
         assert se._build_busy_intervals([ev]) == [], ev
+        # Exactly one day is long. An hour is not: it takes its time.
+        day = dict(ev, end=_timed("x", span[0], "2026-10-06T08:00")["end"])
+        assert se._build_busy_intervals([day]) == [], day
+        hour = dict(ev, end=_timed("x", span[0], "2026-10-05T09:00")["end"])
+        assert len(se._build_busy_intervals([hour])) == (0 if "[note]" in ev["subject"] else 1), hour
+        # Whole days with no flag, one of them of 23 hours, on a title that
+        # closes the day of a flagged event.
+        for first, last in (("2026-10-05T00:00", "2026-10-10T00:00"), ("2027-03-14T00:00", "2027-03-15T00:00")):
+            whole = {**ev, **{k: _timed("x", first, last)[k] for k in ("start", "end")}}
+            whole["subject"] = ev["subject"].replace("Film festival", "Conference")
+            assert se._build_busy_intervals([whole]) == []
+            assert (se._all_day_disposition(whole) or {"effect": "none"})["effect"] == "none", whole
+            flagged = se._all_day_disposition(dict(whole, isAllDay=True))
+            assert flagged is None or flagged["effect"] == "blocked"
     away = _timed("Film festival", *span, source_calendar="kit@example.com")
     with patch.object(se, "_non_blocking_calendars", return_value={"kit@example.com"}):
         assert se._build_busy_intervals([away]) == []
+
+
+def test_a_whole_day_with_no_flag_is_not_a_past_meeting():
+    """The sender's usual hours come from meetings, not from days away."""
+    now = datetime(2026, 10, 20, tzinfo=timezone.utc)
+    kit = {"attendees": [{"emailAddress": {"address": "kit@example.com"}}]}
+    whole = _timed("Workshop", "2026-10-05T00:00", "2026-10-06T00:00", **kit)
+    call = _timed("Call", "2026-10-07T10:00", "2026-10-07T11:00", **kit)
+    assert (se.history_profile([whole, call], "kit@example.com", now=now)
+            == se.history_profile([call], "kit@example.com", now=now))
 
 
 def test_the_google_client_says_when_an_event_is_shown_as_free():

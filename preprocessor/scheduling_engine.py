@@ -403,7 +403,8 @@ def _is_note_event(summary: str) -> bool:
 # Raw API items ({"start": {"date": "2026-10-05"}}) are accepted too, so a
 # direct API read or a hand-built event still classifies. So is a timed event
 # with no flag that runs from midnight to midnight on the user's clock: some
-# calendar apps write a whole day that way.
+# calendar apps write a whole day that way. Once such an event has an [auto]
+# mirror, the mirror's level decides, as for any other timed event.
 
 def _flagged_all_day(e: dict) -> bool:
     """True when the event itself says all-day, in any of the shapes above."""
@@ -417,13 +418,17 @@ def _flagged_all_day(e: dict) -> bool:
 
 def _unflagged_whole_days(e: dict) -> tuple | None:
     """(first_day, last_day) INCLUSIVE of a timed event that runs from
-    midnight to midnight on the user's clock, else None."""
+    midnight to midnight on the user's clock (a day of 23 or 25 hours
+    counts), else None."""
     try:
-        return _user_tz.whole_days(
-            _parse_dt(e["start"]["dateTime"]).astimezone(USER_TZ),
-            _parse_dt(e["end"]["dateTime"]).astimezone(USER_TZ))
+        start = _parse_dt(e["start"]["dateTime"]).astimezone(USER_TZ)
+        end = _parse_dt(e["end"]["dateTime"]).astimezone(USER_TZ)
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
+    midnight = datetime.min.time()
+    if start.time() != midnight or end.time() != midnight or end.date() <= start.date():
+        return None
+    return start.date(), end.date() - timedelta(days=1)
 
 
 def _is_all_day_event(e: dict) -> bool:
@@ -486,14 +491,17 @@ def _non_blocking_calendars() -> set:
             if not a.get("blocks_availability", True)}
 
 
-def _all_day_disposition(e: dict, non_blocking: set = frozenset()) -> dict | None:
+def _all_day_disposition(e: dict, non_blocking: set = frozenset(),
+                         mirrors: dict | None = None) -> dict | None:
     """Metadata + engine disposition for one all-day event, or None when the
     event needs no judgment.
 
     None is returned for: anything that is not all-day, a `[note]` event
-    (informational by definition), and an EA-Managed token event
+    (informational by definition), an EA-Managed token event
     (wh/nm/p0/p1/p2/wr), whose meaning is already applied as a scheduling
-    constraint and must not be double-counted here.
+    constraint and must not be double-counted here, and a whole day with no
+    flag that has a level in `mirrors` (_mirror_index): that level decides
+    (_build_busy_intervals).
 
     Otherwise the dict carries what `skills/scheduling-rules.md` ("All-day
     event judgment") promises the LLM: title, dates, showAs, calendar, the
@@ -510,6 +518,11 @@ def _all_day_disposition(e: dict, non_blocking: set = frozenset()) -> dict | Non
     if source_cal == "ea-managed" and _is_token_event(subject):
         return None
 
+    unflagged = not _flagged_all_day(e)
+    if unflagged and mirrors and _mirror_level(
+            e, _parse_dt(e["start"]["dateTime"]), _parse_dt(e["end"]["dateTime"]), mirrors):
+        return None
+
     first, last = span
     classification = _classify_all_day_event(subject, e.get("showAs", ""))
     effect = {"hard_block": "blocked", "soft_penalty": "penalized",
@@ -520,6 +533,11 @@ def _all_day_disposition(e: dict, non_blocking: set = frozenset()) -> dict | Non
         # never costs the user time. Still surfaced, so the LLM can overrule.
         effect = "none"
         note = "calendar does not block availability"
+    elif unflagged and _shown_free_or_declined(e):
+        # Outlook shows a flagged all-day event as free by default. On a
+        # timed one the user chose it.
+        effect = "none"
+        note = "shown as free, or declined"
 
     return {
         "subject": subject or "(no subject)",
@@ -752,7 +770,8 @@ def _load_token_constraints(earliest_date: date, latest_date: date) -> dict:
     A multi-day all-day token (`nm IROS travel` dragged across a week) yields
     ONE instance PER DAY it covers, clamped to the requested horizon, so a
     five-day travel block closes five working days. A timed token that
-    crosses midnight yields one per day too, each with its own hours.
+    crosses midnight yields one per day too, each with its own hours. A timed
+    wh stops at the first midnight: spread, it would open the nights.
     """
     journal = getattr(gcal, "LAST_FETCH_ERRORS", None)
     before = len(journal) if isinstance(journal, list) else 0
@@ -780,7 +799,9 @@ def _load_token_constraints(earliest_date: date, latest_date: date) -> dict:
                 start_min = sdt.hour * 60 + sdt.minute
                 end_min = edt.hour * 60 + edt.minute
                 first, last = sdt.date(), edt.date()
-                if last > first and end_min == 0:   # ends at midnight
+                if last > first and token == "wh":
+                    last, end_min = first, 1440
+                elif last > first and end_min == 0:   # ends at midnight
                     last -= timedelta(days=1)
                     end_min = 1440
         except Exception:
@@ -874,6 +895,7 @@ def _get_all_day_events_on_date(target_date: date, all_events: list) -> list[dic
     from (see `_all_day_disposition`). Multi-day events count on every day of
     their span, `[note]` events and EA-Managed tokens are left out."""
     non_blocking = _non_blocking_calendars()
+    mirrors = _mirror_index(all_events)
     result = []
     for e in all_events:
         span = _all_day_span(e)
@@ -882,7 +904,7 @@ def _get_all_day_events_on_date(target_date: date, all_events: list) -> list[dic
         first, last = span
         if not (first <= target_date <= last):
             continue
-        disposition = _all_day_disposition(e, non_blocking)
+        disposition = _all_day_disposition(e, non_blocking, mirrors)
         if disposition is None:
             continue
         result.append(disposition)
@@ -1002,9 +1024,14 @@ def _shown_free_or_declined(e: dict) -> bool:
             or response == "declined")
 
 
+def _lasts_a_day(start: datetime, end: datetime) -> bool:
+    return _user_tz.lasts_a_day(start.astimezone(USER_TZ), end.astimezone(USER_TZ))
+
+
 def _build_busy_intervals(all_events: list, keep_soft: bool = False,
                           guard: "RequestGuard | None" = None) -> list[tuple]:
-    """Build busy intervals from events, skipping non-blocking calendars and all-day events.
+    """Build busy intervals from events, skipping non-blocking calendars and
+    all-day events (one with no flag that has a mirror is a timed event here).
     Returns list of (start_dt, end_dt, event_dict) tuples.
 
     An event whose [auto] mirror says p2 or [note] is not busy time; with
@@ -1033,7 +1060,7 @@ def _build_busy_intervals(all_events: list, keep_soft: bool = False,
         # classification in _build_candidate_slots, not treated as busy time.
         # Detection covers BOTH producers' shapes: a camelCase-only check
         # lets every Google all-day event through as a 24-hour busy block.
-        if _is_all_day_event(e):
+        if _flagged_all_day(e):
             continue
         dt_str = e.get("start", {}).get("dateTime", "")
         if not dt_str:
@@ -1041,14 +1068,15 @@ def _build_busy_intervals(all_events: list, keep_soft: bool = False,
         try:
             s = _parse_dt(dt_str)
             t = _parse_dt(e.get("end", {}).get("dateTime", ""))
-            # An event of a day or more that is shown as free or declined is
-            # no commitment. An accepted invite that came marked Free blocks
-            # by its mirror (calendar_reconciler).
-            if t - s >= timedelta(days=1) and _shown_free_or_declined(e):
-                continue
         except Exception:
             continue
         level = _mirror_level(e, s, t, mirrors)
+        # With no mirror to state its level, a whole day is judged by its
+        # title, and an event of a day or more that is shown as free or
+        # declined is no commitment.
+        if not level and (_unflagged_whole_days(e) or (
+                _lasts_a_day(s, t) and _shown_free_or_declined(e))):
+            continue
         tagged = {**e, "mirror_level": level} if level else e
         if level in ("p2", "note") and not keep_soft:
             if not (level == "p2" and guard is not None and guard.protects(tagged)):
@@ -1092,6 +1120,20 @@ def _subtract_interval(intervals: list, s, e) -> list:
         if b > e:
             out.append((e, b))
     return out
+
+
+def _long_events_over(hours: list, busy: list) -> str:
+    """The names of the events of a day or more that leave nothing of
+    `hours`, one day's [(start, end)] working hours, or "". Said beside a
+    closed day, so a week under one long event does not read as an
+    unexplained full calendar."""
+    left, names = list(hours), []
+    for s, t, e in busy:
+        if _lasts_a_day(s, t) and any(s < b and t > a for a, b in hours):
+            left = _subtract_interval(left, s, t)
+            names.append("{} ({:%a %b %-d %-I:%M %p} to {:%a %b %-d %-I:%M %p})".format(
+                e.get("subject") or "(no subject)", s.astimezone(USER_TZ), t.astimezone(USER_TZ)))
+    return "" if left else "; ".join(dict.fromkeys(names))
 
 
 def _local_dt(day: date, minute_of_day: int) -> datetime:
@@ -1156,6 +1198,7 @@ def compute_free_slots(
 
     busy = _build_busy_intervals(all_events)
     non_blocking = _non_blocking_calendars()
+    mirrors = _mirror_index(all_events)
 
     # All-day events: same classification the solver applies, so a
     # conference week is gone from availability instead of arriving as a
@@ -1167,7 +1210,7 @@ def compute_free_slots(
         span = _all_day_span(e)
         if span is None:
             continue
-        disposition = _all_day_disposition(e, non_blocking)
+        disposition = _all_day_disposition(e, non_blocking, mirrors)
         if disposition is None:
             continue
         first, last = span
@@ -1215,6 +1258,11 @@ def compute_free_slots(
             else:
                 merged.append((s, e))
         free = merged
+        long_events = _long_events_over(free, busy)
+        if long_events:
+            unavailable_days[day.isoformat()] = long_events
+            day += timedelta(days=1)
+            continue
 
         # nm / p0 are hard blocks; p1 / p2 annotate.
         soft_windows = []
@@ -2098,18 +2146,27 @@ def _build_candidate_slots(
             else:
                 hard_blocked.add(s)
 
+    # A day whose working hours are all under events of a day or more.
+    for day, insts in insts_by_date.items():
+        hours = [(_local_dt(day, i["start_min"]), _local_dt(day, i["end_min"]))
+                 for i in insts if i["token"] == "wh"]
+        long_events = _long_events_over(hours, organizer_busy)
+        if long_events:
+            infeasible_days[day.isoformat()] = long_events
+
     # All-day events on the organizer's calendars.
     # The engine classifies and applies (hard block / soft penalty / ignore);
     # the same metadata goes out in `all_day_events` so the LLM can overrule
     # the call it disagrees with (skills/scheduling-rules.md, "All-day event
     # judgment").
     non_blocking = _non_blocking_calendars()
+    mirrors = _mirror_index(organizer_events)
     all_day_events = []
     for e in organizer_events:
         span = _all_day_span(e)
         if span is None:
             continue
-        disposition = _all_day_disposition(e, non_blocking)
+        disposition = _all_day_disposition(e, non_blocking, mirrors)
         if disposition is None:
             continue
 
