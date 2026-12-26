@@ -36,6 +36,7 @@ import tempfile
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -84,6 +85,21 @@ ASYNC_VERBS = {("mail_actions", "describe-attachment"), ("mail_actions", "ask")}
 ASYNC_MAX = 4
 _async_slots = threading.BoundedSemaphore(ASYNC_MAX)
 _browser_slots = threading.BoundedSemaphore(2)
+# A read of a message or a thread may wait for the local model to read kept
+# mail (mail_privacy.waits_on_model). Such reads run here, READ_MAX at a time
+# and the rest in arrival order, never in the queue loop, so every other verb
+# is served meanwhile. Outlook answers four requests of one app at a time for
+# one mailbox. Three leaves room for the loop's own call; it is no bound on
+# the total, since ASYNC_VERBS and the owner's scheduled jobs read mail too,
+# and graph_client waits and asks again when Outlook says there are too many.
+# A caller waits for each answer before it sends its next request, so a read
+# after a draft still sees the draft.
+READ_MAX = 3
+_reads = ThreadPoolExecutor(READ_MAX, thread_name_prefix="mail-read")
+# The request files of the reads accepted and not yet answered. A file stays
+# in the queue until its answer is written, so a mediator that starts again
+# meanwhile answers the read; the loop passes over it by its name here.
+_reading: set[str] = set()
 from log_paths import owner_log  # the mediator runs only as the owner
 AUDIT = owner_log("mail-mediator.log")
 IDLE_S = 0.3
@@ -669,6 +685,8 @@ def _refusal(message: str, run_id: str) -> str:
 
 def handle(req_path: str):
     name = Path(req_path).name           # req-<rid>.json
+    if name in _reading:
+        return
     rid = name[len("req-"):-len(".json")]
     try:
         # The request is the resident's file: read it with the resident's
@@ -764,6 +782,32 @@ def handle(req_path: str):
         _cleanup(req_path)
         if stage_dir is not None:
             shutil.rmtree(stage_dir, ignore_errors=True)
+        return
+
+    if _waits_on_model(tool, verb, argv):
+        _reading.add(name)
+        gone_at = _caller_gone_at(req.get("ts"))
+
+        def read():
+            try:
+                if time.time() > gone_at:
+                    # Nobody waits for this answer: the place goes to the next.
+                    _audit(tool, verb, "CALLER-GONE")
+                    _cleanup(req_path)
+                    if stage_dir is not None:
+                        shutil.rmtree(stage_dir, ignore_errors=True)
+                    return
+                _execute(rid, tool, verb, argv, run_id, child_argv, stage_dir,
+                         deliveries, rewrites, req_path, lane=lane, model=model)
+            except Exception as e:
+                # No answer was written: the caller gets one.
+                _audit(tool, verb, f"READ-ERR {type(e).__name__}")
+                _cleanup(req_path)
+                _respond(rid, "", json.dumps(
+                    {"status": "error", "message": "the read failed; try again"}), 3)
+            finally:
+                _reading.discard(name)
+        _reads.submit(read)
         return
 
     pool = _browser_slots if tool in RESIDENT_BROWSER_TOOLS else _async_slots
@@ -868,6 +912,7 @@ def _execute(rid, tool, verb, argv, run_id, child_argv, stage_dir, deliveries, r
     # A verb that changes a draft runs under that draft's lock, the lock a
     # send holds from its content check to the send (draft_lock.py).
     scope = None if plugin_name else M.draft_lock_scope(tool, verb, argv)
+    decided: dict = {}   # what this read's mail gate decided, for its own log row
     try:
         if scope is None:
             p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
@@ -879,7 +924,7 @@ def _execute(rid, tool, verb, argv, run_id, child_argv, stage_dir, deliveries, r
                                    timeout=timeout, env=env)
         out, err_txt, rc = p.stdout, p.stderr, p.returncode
         if rc == 0:
-            out, refusal = _gate_filter(tool, verb, argv, run_id, out)
+            out, refusal = _gate_filter(tool, verb, argv, run_id, out, decided)
             if refusal:
                 err_txt, rc = _refusal(refusal, run_id), 2
                 deliveries = []
@@ -906,7 +951,7 @@ def _execute(rid, tool, verb, argv, run_id, child_argv, stage_dir, deliveries, r
         if not errors:
             _audit(tool, verb, f"rc={rc}")
             if rc == 0:
-                _note_release(tool, verb, argv, run_id, out, model)
+                _note_release(tool, verb, argv, run_id, out, model, decided)
     except subprocess.TimeoutExpired:
         if tool == "web_browser" and verb == "submit":
             _respond(rid, json.dumps({"ok": False, "submitted": None,
@@ -1110,10 +1155,29 @@ def _gate_precheck(tool, verb, argv, run_id) -> str:
         return _gate_error(tool, verb, run_id, e, argv)
 
 
-def _gate_filter(tool, verb, argv, run_id, out):
+def _caller_gone_at(sent) -> float:
+    """When the caller of a request sent at `sent` stops waiting for its
+    answer (mail_mediation._request); never, for a request with no time."""
+    try:
+        return float(sent) + M.TIMEOUT_S
+    except (TypeError, ValueError, OverflowError):
+        return float("inf")
+
+
+def _waits_on_model(tool, verb, argv) -> bool:
+    """Whether the read may wait for the local model
+    (mail_privacy.waits_on_model). A gate that does not load asks no model."""
     try:
         import mail_privacy
-        return mail_privacy.release_filter(tool, verb, list(argv), run_id, out)
+        return mail_privacy.waits_on_model(tool, verb, list(argv))
+    except Exception:
+        return False
+
+
+def _gate_filter(tool, verb, argv, run_id, out, decided=None):
+    try:
+        import mail_privacy
+        return mail_privacy.release_filter(tool, verb, list(argv), run_id, out, decided)
     except Exception as e:
         refusal = _gate_error(tool, verb, run_id, e, argv)
         return ("", refusal) if refusal else (out, "")
@@ -1164,14 +1228,14 @@ def _gate_error(tool, verb, run_id, e, argv=()) -> str:
     return f"The mail gate failed ({str(e)[:100]}); refused{' for a cron lane' if cron else ''}."
 
 
-def _note_release(tool, verb, argv, run_id, out, model=""):
+def _note_release(tool, verb, argv, run_id, out, model="", decided=None):
     """The remote-LLM layer's record of which threads a mail read handed
     to a lane, at which keep level and to which model (docs/remote-llm.md).
     It runs after the answer is sent, does nothing while the mail switch
     is off, and never raises."""
     try:
         import mail_privacy
-        mail_privacy.note_release(tool, verb, list(argv), run_id, out, model=model)
+        mail_privacy.note_release(tool, verb, list(argv), run_id, out, model=model, decided=decided)
     except Exception:
         pass
 

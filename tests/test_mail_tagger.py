@@ -1218,7 +1218,9 @@ def test_mail_moved_out_of_the_inbox_waits_no_more(run):
 @pytest.mark.parametrize("error,kind", [
     ("request failed: <urlopen error [Errno 111] Connection refused>", "busy"),
     ("circuit open after repeated failures", "busy"), ("HTTP 401: no", "busy"), ("HTTP 503: starting", "busy"),
-    ("request failed: timed out", "timeout"), ("HTTP 400: too long", "error"), ("HTTP 500: crashed", "error")])
+    ("request failed: timed out", "timeout"), ("HTTP 400: too long", "error"), ("HTTP 500: crashed", "error"),
+    ("HTTP 404: no such model", "busy"),
+    ("request failed: Remote end closed connection without response", "error")])
 def test_the_local_model_says_whether_the_mail_can_be_the_cause(monkeypatch, error, kind):
     import remote_llm
 
