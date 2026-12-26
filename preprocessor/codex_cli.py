@@ -452,8 +452,16 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
     of the features the run turns off stops before the turn and names it:
     the run then starts again without that name, and says so on stderr.
 
+    In a container nothing starts before the check of Codex's own sandbox
+    has passed there (codex_confined.container_refusal).
+
     What the result says about the account's sign-in is kept for the doctor
     and the sentinel (codex_login.note)."""
+    import codex_confined
+    if refused := codex_confined.container_refusal():
+        return {"output": "", "tool_calls": [], "exit_code": 126, "duration_s": 0.0,
+                "harness_error": refused, "num_turns": 0,
+                "usage": {}, "files": [], "stderr": refused}
     prefix = list(prefix or ())
     b = codex_bin or binary()
     if not b and not prefix:

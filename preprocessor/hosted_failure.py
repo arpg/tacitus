@@ -7,8 +7,8 @@ it gives one, the line says which model answers in place of the first
 the work ends, and the line names that model, the reason and what to do
 (`ended`). The lines carry no raw provider text and no host path.
 
-`kind` names what happened. A spent limit, a sign-in that ended and a
-missing program are the kinds that a second run a moment later would meet
+`kind` names what happened. A spent limit, a sign-in that ended, a missing
+program and a sandbox that did not pass its check are the kinds that a second run a moment later would meet
 again, so run-agent.sh makes none. A busy service (too many requests or
 tokens in one minute) is another kind: it passes, so it gets the second
 run.
@@ -33,11 +33,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cli_limit  # noqa: E402
 
-LIMIT, BUSY, SIGN_IN, MISSING, PERMISSION, TIMEOUT, OTHER = (
-    "limit", "busy", "sign-in", "missing", "permission", "timeout", "error")
+LIMIT, BUSY, SIGN_IN, MISSING, SANDBOX, PERMISSION, TIMEOUT, OTHER = (
+    "limit", "busy", "sign-in", "missing", "sandbox", "permission", "timeout", "error")
 
 # In this order: the first kind with a hint in the error is the answer.
 _HINTS = (
+    # codex_confined.REFUSED; its reason follows, in words of any kind.
+    (SANDBOX, re.compile(r"codex sandbox check has not passed")),
     (LIMIT, re.compile(r"usage[ _]limit|weekly limit|session limit|hit your limit|(?<!disk )quota|out of credits"
                        r"|credit balance is too low|resource_exhausted")),
     (BUSY, re.compile(r"rate[ _]limit|too many requests|\b429\b|overloaded")),
@@ -57,8 +59,8 @@ TAIL = 600      # the error is the last thing a run writes
 
 
 def kind(error: str) -> str:
-    """What happened: LIMIT, BUSY, SIGN_IN, MISSING, PERMISSION, TIMEOUT or
-    OTHER."""
+    """What happened: LIMIT, BUSY, SIGN_IN, MISSING, SANDBOX, PERMISSION,
+    TIMEOUT or OTHER."""
     text = str(error or "").lower()
     return next((k for k, hint in _HINTS if hint.search(text)), OTHER)
 
@@ -81,6 +83,7 @@ def detail(error: str, provider: str) -> str:
         BUSY: f"{provider} was too busy.",
         SIGN_IN: f"The bot’s {provider} account needs to sign in.",
         MISSING: f"The bot has no {provider} program that it can run.",
+        SANDBOX: f"{provider} is off, because its safety check did not pass.",
         PERMISSION: f"{provider} could not access a file it needed on the bot’s host.",
         TIMEOUT: f"{provider} timed out.",
     }.get(k, f"{provider} could not complete the request. The bot log has the details.")
@@ -94,6 +97,7 @@ def todo(error: str, provider: str, again: str = "ask again") -> str:
         BUSY: f"Wait a few minutes, then {again}.",
         SIGN_IN: f"Sign in to {provider} again on the computer that runs it, then {again}.",
         MISSING: f"Set up {provider} on the computer that runs the bot, then {again}.",
+        SANDBOX: f"Run setup again on the computer that runs the bot. It says what to change. Then {again}.",
     }.get(kind(error), f"{again[:1].upper()}{again[1:]}. If it fails again, the computer that runs it needs a look.")
 
 

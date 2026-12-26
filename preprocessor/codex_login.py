@@ -222,6 +222,8 @@ def sign_in_command(account: str) -> str:
     a code to type there."""
     if account == OWNER:
         return "codex login --device-auth"
+    if os.environ.get("EA_CONTAINER") == "docker":      # compose.yaml sets it
+        return "docker compose run --rm agent codex login --device-auth"
     cmd, _ = command(ASSISTANT)
     # Without sudo's -n: the person is there to give the password.
     return "cd / && " + shlex.join([a for a in cmd if a != "-n"] + ["login", "--device-auth"])

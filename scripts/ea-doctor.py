@@ -234,7 +234,22 @@ def _login_state(stdout: str) -> bool | None:
 
 ENABLE_CODEX = f"bash {shlex.quote(str(REPO / 'deploy/enable-codex.sh'))}"
 ADD_CLAUDE = f"bash {shlex.quote(str(REPO / 'scripts/install/ea-bot-token.sh'))}"
+# In a container setup asks which AI does the work, each time it runs.
+CONTAINER_SETUP = "docker compose run --rm setup"
+
+
+def _container_up() -> str:
+    """The command that starts every container of this install anew."""
+    chat = os.environ.get("EA_PROFILE") in ("assistant", "collaborator")
+    return f"docker compose {'--profile assistant ' if chat else ''}up -d --force-recreate"
 NO_MODEL = "ea-bot: a model to answer with"
+
+
+def _add_model(model: str) -> str:
+    """The command that puts `model` on ea-bot's account."""
+    if _in_container():
+        return CONTAINER_SETUP
+    return ENABLE_CODEX if model == "codex" else ADD_CLAUDE
 
 
 def _model_picked() -> str:
@@ -267,6 +282,8 @@ def _models_watched() -> list[str] | None:
 
 def _without(model: str, name: str) -> str:
     """The end of a lost sign-in's fix, for a person who has another model."""
+    if _in_container():
+        return f". You do not use {name}? Then run setup again and pick the other one: {CONTAINER_SETUP}"
     return f". You do not use {name}? Then run: " + shlex.join(
         [sys.executable, str(REPO / "preprocessor/model_routing.py"), "set-up", "--remove", model])
 
@@ -280,8 +297,9 @@ def check_model_logins(home: Path, ea_dir: Path):
         return
     if not up:
         fail(NO_MODEL, "no model is set up on this computer, so nothing can answer you",
-             {"claude": f"add Claude: {ADD_CLAUDE}", "codex": f"add Codex: {ENABLE_CODEX}"}.get(
+             {"claude": f"add Claude: {_add_model('claude')}", "codex": f"add Codex: {_add_model('codex')}"}.get(
                  _model_picked(),
+                 f"add the one you have an account for: {CONTAINER_SETUP}" if _in_container() else
                  f"add the one you have an account for. Claude: {ADD_CLAUDE}. Codex: {ENABLE_CODEX}"))
         return
     if "claude" in up:
@@ -304,7 +322,8 @@ def check_ea_bot_codex(others: list[str] | tuple = ()):
         if _as_ea_bot("true") is None:
             warn(name, "cannot test as ea-bot: sudo asks for a password")
         else:
-            fail(name, "ea-bot's Codex does not start", ENABLE_CODEX)
+            fail(name, "ea-bot's Codex does not start",
+                 "build the image again: docker compose build" if _in_container() else ENABLE_CODEX)
         return
     import update_status
     st = update_status.load_status(_private_dir())
@@ -383,7 +402,9 @@ def check_ea_bot_claude(home: Path, others: list[str] | tuple = ()):
              "print('yes' if (d.get('env') or {}).get('CLAUDE_CODE_OAUTH_TOKEN') else 'no')")
     login_fix = (f"cd / && sudo -u ea-bot env HOME={home} {own}, then /login, then Ctrl+C "
                  "(docs/SETUP.md 'Common failures')")
-    if sys.platform == "darwin":
+    if _in_container():
+        login_fix = "docker compose run --rm agent claude auth login"
+    elif sys.platform == "darwin":
         # ea-bot has no keychain on a Mac, so a /login there does not last:
         # the Mac login is the year-long token.
         login_fix = (f"bash {REPO}/scripts/install/ea-bot-token.sh in a terminal: a link to approve, "
@@ -583,7 +604,7 @@ def check_codex_probe():
         _codex_probe(name, [sys.executable, stand_in, "probe"], "codex login --device-auth", warn)
         return
     if "codex" not in (_models_watched() or []):
-        warn(name, "Codex is not set up here; nothing to probe", f"to add it: {ENABLE_CODEX}")
+        warn(name, "Codex is not set up here; nothing to probe", f"to add it: {_add_model('codex')}")
         return
     import codex_harness
     import codex_login as cl
@@ -604,7 +625,11 @@ def check_codex_confined():
     (preprocessor/codex_confined.py, run as ea-bot; no model call). Nothing
     else confines a Codex turn there, so a check that does not pass FAILs.
     Where ea-bot has no Codex: WARN when a task is set to Codex, else no
-    row. No row on Linux."""
+    row. In a container _check_codex_confined_container has the row. No row
+    on a computer with Linux, where the system itself makes the sandbox."""
+    if _in_container():
+        _check_codex_confined_container()
+        return
     if sys.platform != "darwin":
         return
     name = "codex: sandbox"
@@ -644,16 +669,13 @@ def check_codex_confined():
                  + (f". Or give the work to Claude: {back}" if claude else ""))
         return
     script = home / "ea-system/preprocessor/codex_confined.py"
-    r = _as_ea_bot("env", f"HOME={home}", f"PATH={bin_path}", "python3", str(script), "check")
-    try:
-        said = json.loads(r.stdout)
-        held, detail = said["ok"] is True, str(said["detail"])
-    except (AttributeError, ValueError, KeyError, TypeError):
-        why = " ".join(r.stderr.split())[-160:] if r is not None else "it did not finish"
+    said, why = _codex_check_answer(home, bin_path)
+    if said is None:
         warn(name, f"the check gave no answer: {why}",
              f"sudo -u ea-bot env HOME={home} PATH={bin_path} python3 {script} check")
         return
-    if held:
+    detail = said["detail"]
+    if said["ok"]:
         ok(name, detail)
         _check_codex_sorts_mail()
     else:
@@ -664,6 +686,45 @@ def check_codex_confined():
              "takes one whose commands get out of the sandbox off ea-bot's account)"
              + ("" if claude else ". Nothing else is set up here to do the work until then. "
                 f"To add Claude: {ADD_CLAUDE}"))
+
+
+def _codex_check_answer(home: Path, bin_path: str) -> tuple[dict | None, str]:
+    """(the answer of codex_confined.py check as ea-bot, ""), or (None, why)."""
+    script = home / "ea-system/preprocessor/codex_confined.py"
+    r = _as_ea_bot("env", f"HOME={home}", f"PATH={bin_path}", "python3", str(script), "check")
+    try:
+        said = json.loads(r.stdout)
+        return {"ok": said["ok"] is True, "detail": str(said["detail"])}, ""
+    except (AttributeError, ValueError, KeyError, TypeError):
+        return None, " ".join(r.stderr.split())[-160:] if r is not None else "it did not finish"
+
+
+def _check_codex_confined_container():
+    """In a container where Codex is in use or picked: its sandbox holds in
+    this one, which has the settings of the others that run turns
+    (deploy/docker/codex.yaml), and the entrypoint's own check at the start
+    passed. No turn of Codex runs without both, so a miss FAILs, with what to
+    change by its cause. No row where only Claude is used."""
+    if _model_picked() == "claude" or (not _model_picked() and "codex" not in (_models_watched() or [])):
+        return
+    name = "codex: sandbox"
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    try:
+        import codex_confined
+        import codex_harness
+        said, why = _codex_check_answer(_resident_home(), ":".join(codex_harness.resident_path()))
+    except (KeyError, ImportError) as e:
+        said, why = None, str(e)
+    if said is None:
+        fail(name, f"the check gave no answer, so no work runs on Codex: {why}", CONTAINER_SETUP)
+    elif not said["ok"]:
+        fail(name, f"{said['detail']}. No work runs on Codex until this passes",
+             f"{codex_confined.what_to_do(said['detail'])} Then run: {_container_up()}")
+    elif codex_confined.container_refusal():
+        fail(name, "it holds now, and it was not shown at this container's start, so no work runs on Codex",
+             _container_up())
+    else:
+        ok(name, said["detail"])
 
 
 def login_before_root_step(ea_dir: Path) -> bool:

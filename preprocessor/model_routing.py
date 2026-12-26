@@ -569,8 +569,12 @@ MAC_OWN_COPY = frozenset({"codex"})
 
 def _sandbox_shown_closed(harness: str) -> bool | None:
     """For a harness in NETWORK_PROBED, whether its last network probe
-    passed; None when this process may not look, True for any other
-    harness."""
+    passed; None when this process may not look. For Codex, False in a
+    container whose sandbox check did not pass (codex_confined), since no
+    turn of it starts there. True for any other harness."""
+    if harness == "codex":
+        import codex_confined
+        return not codex_confined.container_refusal()
     if harness not in NETWORK_PROBED:
         return True
     try:
@@ -1337,8 +1341,8 @@ def rows(*, cfg: dict | None = None, routing: dict | None = None,
 def hosted_ready(home: Path | None = None) -> dict[str, bool]:
     """{model: ready} for the page's one choice: set up on this computer
     (the record, else what the computer shows) and, for a model whose
-    sandbox is probed, the last probe passed, since its turns start on
-    nothing else. Unlike `set_up` it says False for every model on a
+    sandbox is probed, and for Codex in a container, the last probe passed,
+    since its turns start on nothing else. Unlike `set_up` it says False for every model on a
     computer that shows none."""
     marks = set_up_marks()
     found = _on_machine(home if home is not None else _resident_home())
