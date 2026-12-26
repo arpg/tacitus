@@ -254,7 +254,8 @@ def _run_model_signin(key: str, nonce: str, card_channel: str, card_id: str, whe
         hs.end_card(nonce)
         _replace_buttons_with_status(card_channel, card_id, out.get("text") or MODEL_SIGNIN_FAILED)
     log.info(f"AI sign-in: {key} {out.get('status') or 'gave no answer'}")
-    if landed:
+    # A login that is in place, or that may be: Settings looks again.
+    if landed or out.get("why") in ("sent", "old token stays", "not taken"):
         _model_signin_landed(hs)
 
 
@@ -290,8 +291,8 @@ def _model_signin_landed(hs) -> None:
 
 @app.action("model_signin_cancel")
 def on_model_signin_cancel(ev: "_chat.ActionEvent"):
-    """Cancel: a sign-in that runs ends, and its card says so when its
-    program is gone; a card that still waits goes."""
+    """Cancel: a sign-in that runs ends, and its card says how it ended when
+    its program is gone; a card that still waits goes."""
     if not _verify_button_user(ev):
         return
     hs = _model_signin_mod()
@@ -316,4 +317,4 @@ def _settle_cut_off_signins() -> None:
         if hs is None:
             return
         for card in hs.cut_off_cards():
-            _replace_buttons_with_status(card["channel"], card["id"], hs.cut_off_text(card["provider"]))
+            _replace_buttons_with_status(card["channel"], card["id"], hs.cut_off_text(card["provider"], card["sent"]))

@@ -829,8 +829,17 @@ def test_antigravity_that_answered_is_signed_in(place, monkeypatch):
 
 def test_antigravity_turned_away_names_the_step(place, monkeypatch):
     row = _agy(monkeypatch, "made-up reply", "Authentication required for pat@example.test")
-    assert row["ok"] is False and row["words"].startswith("Signed out.") and row["step"].endswith(" agy")
+    assert row["ok"] is False and row["step"].endswith(" agy")
+    # What it said last, not what is true now: a sign-in in between does not show before the next answer.
+    assert "last answer said it was signed out" in row["words"] and "changes after its next answer" in row["words"]
     assert "example.test" not in place.kept() + json.dumps(row)
+
+
+@pytest.mark.parametrize("doc", ['{"sign_in": "made-up word"}', '{"sign_in": ["signed in"]}', '{"sign_in": null}', "[]", "x"])
+def test_a_record_with_an_unknown_word_says_nothing_of_the_sign_in(monkeypatch, doc):
+    import antigravity_login as al
+    monkeypatch.setattr(H._owner_trust, "read_owner_file", lambda path, *a, **k: doc)
+    assert al.state() == al.UNKNOWN and H._antigravity_row()["ok"] is None
 
 
 def test_an_ai_with_no_sign_in_check_never_shows_anothers_state(place, monkeypatch):

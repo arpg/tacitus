@@ -10,6 +10,7 @@ The bot's side is in tests/test_model_signin.py.
 """
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -246,10 +247,19 @@ def test_the_card_takes_the_code_of_anthropics_page_at_phone_width(app):
     expect(part.locator(".signin-left")).to_have_text("This sign-in stays open for 15 more minutes.")
     wait_for(lambda: not JARGON.search(part.inner_text()) and "\u2014" not in part.inner_text())
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
-    stub.on_page_post = lambda _name, _body: _paste(card, ask="")
-    stub.serve_page("signin-live", _paste(card, ask=""))
+    held = threading.Event()
+
+    def on_post(_name, _body):
+        held.wait(20)
+        return _paste(card, ask="")
+    stub.on_page_post = on_post
     field.fill(f" {claude.CODE} ")
     send.click()
+    wait_for(lambda: len(stub.page_posts), equals=1)
+    expect(field).to_have_value("")                     # empty already while the request waits for its answer
+    _nowhere(page, stub)
+    stub.serve_page("signin-live", _paste(card, ask=""))
+    held.set()
     expect(part).to_have_text("Claude Code checks your code. This can take a minute.")
     wait_for(lambda: stub.page_posts, equals=[("signin-live", {"channel": card["channel"], "id": card["id"],
                                                                "ask": "ask-1", "code": claude.CODE})])

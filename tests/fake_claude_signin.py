@@ -7,7 +7,9 @@ login` and one short run (`-p`) as Claude Code does. A login is the file
 env.CLAUDE_CODE_OAUTH_TOKEN of the settings.json there, and goes before the
 login unless `--settings` leaves it out. `auth login` prints a link, reads a
 code from its stdin, says so and waits when the code has no "#", and refuses
-any code but `how["code"]`. It notes what it was started with, never a code.
+any code but `how["code"]`. With a good code it waits `linger` seconds before
+it keeps the login, and `linger_after` before it says that it is done. It
+notes what it was started with, never a code.
 """
 from __future__ import annotations
 
@@ -43,7 +45,7 @@ if args[:1] == ["-p"]:
         good = token() == how.get("good_token")
     else:
         good = login.exists() and not how.get("login_refused")
-    if how.get("limit"):
+    if how.get("limit") or how.get("token_limit") and token():
         print(json.dumps({"is_error": True, "result": "You've hit your session limit"})); raise SystemExit(1)
     print(json.dumps({"is_error": False, "result": "OK"} if good else {"is_error": True, "api_error_status": 401,
         "result": "Failed to authenticate. API Error: 401 Invalid bearer token"}))
@@ -70,9 +72,11 @@ while True:
 if how.get("hang"):
     time.sleep(300)
 if said.strip() != how["code"]:
-    print("\nCouldn't log in: That code wasn't accepted. Codes work once and expire after a few minutes.")
+    print("\n" + how.get("wrong", "Couldn't log in: That code wasn't accepted. Codes work once and expire after a few minutes."))
     raise SystemExit(1)
+time.sleep(how.get("linger", 0))
 login.write_text(json.dumps({"email": how.get("email", "pat@example.test"), "n": n + 1, "ends": how.get("ends")}))
+time.sleep(how.get("linger_after", 0))
 print("\nLogin successful.")
 '''
 

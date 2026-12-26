@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 import time
@@ -54,7 +55,9 @@ _TURNED_AWAY = re.compile(r"failed to authenticate|invalid (?:bearer|api|authent
 # Runs `claude auth login` as the account: its output comes out, the lines
 # that come in go to it. The end of the input, a signal or the time limit
 # ends the program and all it started, so a bot that stops leaves none.
-# The program opens no browser here: the person's own device does.
+# The program opens no browser here: the person's own device does. So its
+# BROWSER names nothing that can run, and it starts no other program with
+# the link.
 _RUNNER = r'''
 import os, selectors, signal, subprocess, sys, time
 exe, limit = sys.argv[1], time.monotonic() + float(sys.argv[2])
@@ -66,7 +69,7 @@ for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
     signal.signal(s, stop)
 child = subprocess.Popen([exe, "auth", "login"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, start_new_session=True,
-                         env=dict(os.environ, BROWSER="/usr/bin/true", NO_COLOR="1", TERM="dumb"))
+                         env=dict(os.environ, BROWSER="/nonexistent", NO_COLOR="1", TERM="dumb"))
 try:
     with selectors.DefaultSelector() as sel:
         sel.register(child.stdout, selectors.EVENT_READ)
@@ -227,10 +230,11 @@ def owner_used() -> bool:
         return False
 
 
-def sign_in_command(account: str) -> str:
-    """The one step at the computer that signs `account` in again. Claude
-    Code offers its other ways to sign in there."""
-    import sentinel
+def sign_in_command(account: str, exe: str = "") -> str:
+    """The one step at the computer that signs `account` in again: a command
+    to paste as it stands. Claude Code offers its other ways to sign in
+    there. `exe`: the assistant's Claude Code, where the caller knows it."""
+    import codex_harness
     import update_status
     if account == OWNER:
         return "claude auth login"
@@ -238,7 +242,18 @@ def sign_in_command(account: str) -> str:
         return "docker compose run --rm agent claude auth login"
     if sys.platform == "darwin":
         return "bash scripts/install/ea-bot-token.sh"
-    return sentinel.LOGIN_FIX
+    home = codex_harness.BOT_HOME
+    return "cd / && " + shlex.join(["sudo", "-u", codex_harness.RESIDENT, "env", f"HOME={home}",
+                                    exe or f"{home}/.local/bin/claude", "auth", "login"])
+
+
+def token_place(account: str) -> str:
+    """The settings file where a token of `account` is kept, for a step that
+    a person does there."""
+    import codex_harness
+    home = f"{codex_harness.BOT_HOME}/.claude" if account == ASSISTANT else \
+        os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
+    return f"{home}/settings.json"
 
 
 def runner(account: str, exe: str, limit_s: float) -> tuple[list[str], dict | None]:
@@ -290,21 +305,24 @@ def _settings(account: str, mode: str) -> str:
 def settle(account: str) -> tuple[str, str]:
     """After `claude auth login` said that it is done: what one run on the
     new login says ("ok", "refused" or ''), and what became of a token kept
-    in the settings: "none", "works" (left alone), "gone" (Anthropic
-    refuses it, so it is taken out) or "kept" (left, since nothing proved
-    that it is of no use). The token goes only after the new login answered."""
+    in the settings: "none" (nothing stands in front of the new login),
+    "works" (left alone), "gone" (Anthropic refuses it, so it is taken out),
+    "stuck" (Anthropic refuses it, and it could not be taken out) or "kept"
+    (left, since nothing proved that it is of no use). The token goes only
+    after the new login answered. Settings that cannot be read may hold one,
+    so there the run that uses them says it."""
     exe = program(account)
     proof = _turn(account, exe, kept_token=False) if exe else ""
     kept = _settings(account, "look")
     if kept == "no":
         return proof, "none"
-    if proof != "ok" or kept != "yes":
+    if proof != "ok":
         return proof, "kept"
     old = _turn(account, exe, kept_token=True)
     if old == "ok":
-        return proof, "works"
-    if old == "refused" and _settings(account, "drop") == "gone":
-        return proof, "gone"
+        return proof, "works" if kept == "yes" else "none"
+    if old == "refused":
+        return proof, "gone" if kept == "yes" and _settings(account, "drop") == "gone" else "stuck"
     return proof, "kept"
 
 
