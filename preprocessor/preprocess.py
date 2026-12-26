@@ -2444,10 +2444,14 @@ def _reopen_mail_row_if_newer(entry_id: str, item: dict, kind: dict) -> bool:
     sender = (item.get("from") or "").strip()
     # The reply that answers the new ask goes to the person who asks it
     # (closure_scrubber._forward_only_reason). The user's own message asks
-    # him nothing, so it never takes the other person's place.
-    moved = bool(sender) and sender.lower() != first \
+    # him nothing, so it never takes the other person's place, and neither
+    # does a sender no reply can be addressed to (an internal directory name).
+    moved = "@" in sender and sender.lower() != first \
         and sender.lower() not in _institution.owner_addresses()
     asker = {"from_email": sender, "from_name": item.get("from_name") or ""} if moved else {}
+    # The keep check reads everyone who has asked on the row
+    # (keep_gate._addresses), so the first person's address stays with it.
+    earlier = {"earlier_senders": lambda had: sorted({*(had or []), first})} if moved and first else {}
     try:
         now = _ledger_mod._now()
         _ledger_mod.patch(
@@ -2455,6 +2459,7 @@ def _reopen_mail_row_if_newer(entry_id: str, item: dict, kind: dict) -> bool:
                        "description": kind["description"], "notes": kind["notes"][:500],
                        "last_action": f"{now[:10]}: reopened, a new message after the close",
                        "closed_at": None, "email_archived": 0},
+            earlier,
             renew=received, actor="detector:intake", verb="renew", skip=RENEW_SKIPS)
         # His word at the close stands on the new ask: the notes were just
         # replaced by the new message's.

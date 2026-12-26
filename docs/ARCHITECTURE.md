@@ -1837,7 +1837,9 @@ each path has:
 
 A row a new person's message reopens (`renew`) takes the same step
 (`ledger.link_people`): the new asker and the message's copied people are
-added, and the links the row has stay.
+added, and the links the row has stay. The addresses the row named before
+stay in its metadata (`earlier_senders`), and the keep check reads them with
+the one it names now.
 
 The first four and the reopen are owner processes, so their sender is a
 `header` link. A resident process (a chat turn's `ledger.py add`) cannot
@@ -4735,7 +4737,11 @@ health channel; `closure.hill_climb` in `ea-config.json` turns it off, and
 the owner's copy of the switch (Policy switches, below) decides whether it
 may be on. A new
 message on a closed row's thread reopens it as a `renew` and names its
-sender, so a reply to them is the one that counts. The close stood
+sender, so a reply to them is the one that counts. His reply closes a
+reopened reply row (`replied_to_new_ask`) only when one other person has
+written in the thread since the close; when more have, a reply to any of
+them is `user_replied_outlook`, and one to somebody who has not asked is a
+forward. The close stood
 (no false close, no veto on its signal), older evidence is refused, and
 newer evidence proposes, since on the owner's record a reply or an
 archive ends an active thread's work less often. A new message whose

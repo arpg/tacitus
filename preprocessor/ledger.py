@@ -1775,13 +1775,15 @@ def _lodge_people(entry_id: str, fields: dict, meta: dict, seen: dict | None, *,
 
 def link_people(entry_id: str, seen: dict | None = None, *, actor: str, verb: str) -> dict:
     """The people step for a row that exists and whose message is a new one
-    (intake's reopen): the links lodge would work out from the row as it
-    stands, added to the ones it has. Nothing is removed. Returns
+    (intake's reopen): the links lodge would work out from the row's columns
+    and `seen`, added to the ones it has. Nothing is removed. Returns
     write_people's result, {} when nothing was linked. Never raises: the
     owner's backfill finds what a failure leaves out."""
     try:
         entry = get_entry(entry_id)
-        links = _lodge_people(entry_id, entry, entry.get("metadata") or {}, seen, verb=verb) if entry else []
+        # No metadata goes in: the row's thread brief describes the thread
+        # before the new message, so a wait it holds is not on this sender.
+        links = _lodge_people(entry_id, entry, {}, seen, verb=verb) if entry else []
         if not links:
             return {}
         db = _patch_db(None)

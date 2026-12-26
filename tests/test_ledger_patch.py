@@ -497,10 +497,13 @@ def _closed_mail_row(rid: str) -> None:
     ({"from": "Pat@Example.org", "from_name": ""}, ("pat@example.org", "Pat Moss")),
     ({}, ("pat@example.org", "Pat Moss")),
     ({"from": "", "from_name": "Sam Reed"}, ("pat@example.org", "Pat Moss")),
+    # a directory name no reply can be addressed to
+    ({"from": "/o=exchangelabs/ou=ex/cn=recipients/cn=sam", "from_name": "Sam Reed"},
+     ("pat@example.org", "Pat Moss")),
     # the owner's own message in the thread
     ({"from": "me@example.edu", "from_name": "Me"}, ("pat@example.org", "Pat Moss")),
 ], ids=["another person", "no name", "same person", "same person, other case", "no sender",
-        "a name alone", "the owner"])
+        "a name alone", "no address", "the owner"])
 def test_a_reopened_row_names_the_person_who_wrote_the_new_message(led, monkeypatch, item, named):
     monkeypatch.setattr(preprocess._institution, "owner_addresses", lambda prof=None: {"me@example.edu"})
     _closed_mail_row("response-r1")
@@ -509,6 +512,32 @@ def test_a_reopened_row_names_the_person_who_wrote_the_new_message(led, monkeypa
     row = snap("response-r1")
     assert (row["status"], row["source_message_id"]) == ("open", "m-new")
     assert (row["from_email"], row["from_name"]) == named
+    # the replaced address stays on the row, for the keep check
+    assert row["metadata"].get("earlier_senders") == (
+        ["pat@example.org"] if named[0] == "sam@example.org" else None)
+
+
+def test_a_row_reopened_again_keeps_every_person_who_asked_before(led, monkeypatch):
+    monkeypatch.setattr(preprocess._institution, "owner_addresses", lambda prof=None: {"me@example.edu"})
+    _closed_mail_row("response-r4")
+    for n, frm in enumerate(["sam@example.org", "lee@example.org", "lee@example.org"]):
+        if n:
+            conn = sqlite3.connect(str(ledger.DB_PATH))
+            conn.execute("UPDATE ledger SET status = 'completed', closed_at = ? WHERE id = 'response-r4'", (CLOSED,))
+            conn.commit()
+            conn.close()
+        item = {"message_id": f"m-{n}", "received": f"2026-11-2{n + 1}T10:00:00Z", "from": frm}
+        assert preprocess._reopen_mail_row_if_newer("response-r4", item, ASK) is True
+    row = snap("response-r4")
+    assert row["from_email"] == "lee@example.org"
+    assert row["metadata"]["earlier_senders"] == ["pat@example.org", "sam@example.org"]
+    import keep_gate
+    assert {"pat@example.org", "sam@example.org"} <= set(keep_gate._addresses(ledger.get_entry("response-r4")))
+
+
+def _msg(frm, at, *to):
+    return {"from": {"emailAddress": {"address": frm}}, "receivedDateTime": at, "sentDateTime": at,
+            "toRecipients": [{"emailAddress": {"address": a}} for a in to]}
 
 
 def test_a_reply_to_the_new_person_answers_a_reopened_row_and_one_to_the_first_does_not(led, monkeypatch):
@@ -517,19 +546,15 @@ def test_a_reply_to_the_new_person_answers_a_reopened_row_and_one_to_the_first_d
     import closure_scrubber
     monkeypatch.setattr(closure_scrubber, "_user_addresses", lambda: {"me@example.edu"})
 
-    def mail(frm, at, to):
-        return {"from": {"emailAddress": {"address": frm}}, "receivedDateTime": at, "sentDateTime": at,
-                "toRecipients": [{"emailAddress": {"address": to}}]}
-
     _closed_mail_row("response-r2")
     item = {"message_id": "m-new", "received": AT, "from": "sam@example.org", "from_name": "Sam Reed"}
     assert preprocess._reopen_mail_row_if_newer("response-r2", item, ASK) is True
     entry = ledger.get_entry("response-r2")
     sent_at = "2026-11-20T18:00:00Z"
-    ask = mail("sam@example.org", AT, "me@example.edu")
+    ask = _msg("sam@example.org", AT, "me@example.edu")
 
     def verdict(to, *, thread=False, missed=None):
-        answer = mail("me@example.edu", sent_at, to)
+        answer = _msg("me@example.edu", sent_at, to)
         return closure_scrubber._user_replied_outlook(
             entry, {"conv-r": sent_at}, sent_by_conv={"conv-r": [answer]}, near_misses=missed,
             thread_fetch=(lambda cid: [ask, answer]) if thread else None)
@@ -550,6 +575,79 @@ def test_a_reply_to_the_new_person_answers_a_reopened_row_and_one_to_the_first_d
         assert settle(closure.NEW_ASK_REPLY) == "closed"
     finally:
         conn.close()
+
+
+ME, PAT, SAM, LEE = "me@example.edu", "pat@example.org", "sam@example.org", "lee@example.org"
+# Pat asked between the close and the message that reopened the row.
+PAT_ASKED = _msg(PAT, "2026-11-19T09:40:00Z", ME)
+SAM_ASKED = _msg(SAM, AT, ME)
+SENT = "2026-11-20T18:00:00Z"
+
+
+@pytest.mark.parametrize("thread, to, does", [
+    # two people have asked since the close: his reply answers one of them
+    ([PAT_ASKED, SAM_ASKED], [SAM], "proposed"),
+    ([PAT_ASKED, SAM_ASKED], [PAT], "proposed"),
+    ([PAT_ASKED, SAM_ASKED], [SAM, PAT], "proposed"),
+    ([SAM_ASKED, _msg(PAT, "2026-11-19T11:00:00Z", ME)], [PAT], "proposed"),
+    # what Pat wrote before the close is answered
+    ([_msg(PAT, "2026-11-18T09:00:00Z", ME), SAM_ASKED], [SAM], "closed"),
+    # Pat has asked nothing since
+    ([_msg(PAT, "2026-11-18T09:00:00Z", ME), SAM_ASKED], [PAT], ""),
+    # he passed the request to Lee, who wrote back
+    ([SAM_ASKED, _msg(ME, "2026-11-19T12:00:00Z", LEE), _msg(LEE, "2026-11-19T13:00:00Z", ME)], [LEE], ""),
+], ids=["second person", "first person", "both", "first person after", "one asker", "nothing new",
+        "a forward and its thread"])
+def test_a_reply_closes_a_reopened_row_only_when_one_person_asked_since_the_close(
+        led, monkeypatch, thread, to, does):
+    """From the thread to what closure.settle does with the scrubber's signal."""
+    import closure_scrubber
+    monkeypatch.setattr(closure_scrubber, "_user_addresses", lambda: {ME})
+    _closed_mail_row("response-r3")
+    item = {"message_id": "m-new", "received": AT, "from": SAM, "from_name": "Sam Reed"}
+    assert preprocess._reopen_mail_row_if_newer("response-r3", item, ASK) is True
+    msgs = [*thread, _msg(ME, SENT, *to)]
+    sent = [m for m in msgs if m["from"]["emailAddress"]["address"] == ME]
+    fired, reason = closure_scrubber._user_replied_outlook(
+        ledger.get_entry("response-r3"), {"conv-r": SENT}, sent_by_conv={"conv-r": sent},
+        near_misses=[], thread_fetch=lambda cid: msgs)
+    assert fired is bool(does)
+    if not does:
+        return
+    assert reason.endswith(f"(sent={SENT})")
+    conn = sqlite3.connect(str(ledger.DB_PATH))
+    conn.row_factory = sqlite3.Row
+    try:
+        assert closure.settle(conn, "response-r3", signal=reason.split(" ")[0], actor="ledger_sync",
+                              note="n", evidence_ts=SENT)["action"] == does
+    finally:
+        conn.close()
+
+
+def test_a_meeting_or_a_confirmation_is_matched_to_the_person_a_reopened_row_names(led, monkeypatch):
+    """The signals that read the row's person outside its thread follow the
+    name: a meeting with the new person fires, one with the first does not."""
+    import closure_scrubber
+    put("scheduling-r1", type="scheduling", status="completed", closed_at=CLOSED,
+        conversation_id="conv-r", source_message_id="m-old", description="Glacier check-in",
+        from_email=PAT, from_name="Pat Moss")
+    item = {"message_id": "m-new", "received": AT, "from": SAM, "from_name": "Sam Reed"}
+    kind = {"description": "Glacier check-in", "notes": "When can we meet?"}
+    assert preprocess._reopen_mail_row_if_newer("scheduling-r1", item, kind) is True
+    entry = ledger.get_entry("scheduling-r1")
+
+    def meeting(name, addr):
+        return closure_scrubber._calendar_event_satisfies(entry, [{
+            "subject": "Check-in", "start": {"dateTime": "2026-11-25T16:00:00Z"}, "end": {},
+            "organizer": {"emailAddress": {"name": "", "address": ME}},
+            "attendees": [{"emailAddress": {"name": name, "address": addr}}]}], vetoed=False)[0]
+
+    def confirmed(name):
+        return closure_scrubber._confirmation_email_satisfies(entry, [{
+            "from": {"emailAddress": {"address": "no-reply@zoom.us"}}, "receivedDateTime": SENT,
+            "subject": f"Confirmation: glacier with {name}", "bodyPreview": ""}])[0]
+    assert meeting("Sam Reed", SAM) and not meeting("Pat Moss", PAT)
+    assert confirmed("Sam Reed") and not confirmed("Pat Moss")
 
 
 def test_intake_notes_a_staged_draft_claim_that_no_longer_holds(led):

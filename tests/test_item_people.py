@@ -320,6 +320,16 @@ def test_a_row_reopened_by_another_person_gains_them_and_keeps_the_first(world):
     no_secret(json.dumps(new, default=str))
 
 
+def test_a_wait_on_the_first_person_is_not_put_on_the_one_who_reopened_the_row(world):
+    """The row's thread brief describes the thread before the new message."""
+    rid = _intake()
+    ledger.patch(rid, meta={"thread_brief": {"waiting_on_reply": {"since": "2026-03-08T09:00:00Z"}}},
+                 actor="code:test")
+    had = links(rid)
+    _reopen(rid, BEN, "Ben Ito")
+    assert links(rid) == sorted(had + [(rid, "asker", f"mail:{BEN}", 1, "header", "detector:intake")])
+
+
 def test_a_row_reopened_by_the_same_person_keeps_its_people_as_they_are(world):
     rid = _intake()
     had = links(rid)

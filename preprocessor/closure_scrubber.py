@@ -948,6 +948,50 @@ def _forward_only_reason(entry: dict, msgs: list, entry_date: str) -> str:
             f"correspondent {addr} not among the recipients")
 
 
+def _writer(m: dict) -> str:
+    return (((m.get("from") or {}).get("emailAddress") or {}).get("address") or "").strip().lower()
+
+
+def _msg_time(m: dict) -> str:
+    """The arrival, the renewal's own clock (closure.note_renew); a sender's
+    clock can read a few seconds before it."""
+    return m.get("receivedDateTime") or m.get("sentDateTime") or ""
+
+
+def _since_close(entry: dict, msgs: list | None) -> list[dict]:
+    """The thread's messages since the close a new message reopened, oldest
+    first. The close can be days before that message (the row's `closed_by`
+    says when), and another person may have asked in between. A row that
+    does not say when it closed starts at the reopening message."""
+    start = closure.renewed_at(entry)
+    by = entry.get("closed_by")
+    closed = closure._parse(by.get("at")) if isinstance(by, dict) else None
+    renewed = closure._parse(start)
+    if closed is not None and closed.tzinfo and renewed is not None and closed < renewed:
+        start = closed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return sorted((m for m in msgs or [] if not m.get("isDraft") and _msg_time(m) > start), key=_msg_time)
+
+
+def _wrote_to_another_asker(entry: dict, msgs: list | None, mine: set[str]) -> bool:
+    """On a reopened row, whether the user's own message since goes to
+    someone who wrote in the thread after the close, before he wrote to
+    them: a reply to another ask there, not a forward. A person he passed
+    the request to writes only after he does."""
+    since = closure.renewed_at(entry)
+    asked: set[str] = set()
+    told: set[str] = set()
+    for m in _since_close(entry, msgs) if since and mine else []:
+        who = _writer(m)
+        if who in mine:
+            to = _msg_recipients(m)
+            if _msg_time(m) > since and to & asked:
+                return True
+            told |= to
+        elif who and who not in told:
+            asked.add(who)
+    return False
+
+
 def _user_replied_outlook(entry: dict, sent_conv_times: dict[str, str],
                           sent_by_conv: dict[str, list] | None = None,
                           near_misses: list[dict] | None = None,
@@ -961,11 +1005,14 @@ def _user_replied_outlook(entry: dict, sent_conv_times: dict[str, str],
     With `sent_by_conv` the sent messages are checked for the entry's
     correspondent among their recipients (`_forward_only_reason`); a
     forward of the request to third parties holds the entry open and is
-    recorded in `near_misses`; with `thread_fetch` (the thread's messages
-    from every folder, by conversation id) a reply on a row a new message
-    reopened fires as `replied_to_new_ask` when it answers the one person
-    who wrote since (answers_new_ask); a reply that carries a file, on any row but
-    a detector row, fires as `replied_with_document`. Without it (the missed-closure autopsy,
+    recorded in `near_misses`. With `thread_fetch` (the thread's messages
+    from every folder, by conversation id), on a row a new message
+    reopened, a reply fires as `replied_to_new_ask` when it answers the one
+    person who wrote since the close (answers_new_ask), and a reply to
+    somebody else who asked since the close is no forward
+    (_wrote_to_another_asker): it fires as `user_replied_outlook`. A reply
+    that carries a file, on any row but a detector row, fires as
+    `replied_with_document`. Without it (the missed-closure autopsy,
     older callers) the time index alone decides, as before.
     """
     cid = entry.get("conversation_id") or ""
@@ -980,6 +1027,9 @@ def _user_replied_outlook(entry: dict, sent_conv_times: dict[str, str],
     if sent_by_conv is not None:
         why = _forward_only_reason(entry, sent_by_conv.get(cid) or [], entry_date)
         if why:
+            if thread_fetch is not None and closure.renewed_at(entry) \
+                    and _wrote_to_another_asker(entry, thread_fetch(cid), _user_addresses()):
+                return (True, f"user_replied_outlook (sent={last_sent})")
             if near_misses is not None:
                 near_misses.append({
                     "id": entry.get("id") or "",
@@ -1004,10 +1054,11 @@ def answers_new_ask(entry: dict, msgs: list | None, mine: set[str], *,
                     sent_now: bool = False) -> str:
     """When the user answered the one person who wrote after this row's
     close, or "". A new message reopened the row (closure.renewed_at).
-    Since then exactly one other person has written in the thread, and the
-    user wrote after them, to them: a two-sided exchange, where his reply
-    is the answer. With two or more people writing, a reply can answer one
-    of them and leave the other's ask open, so nothing is claimed.
+    Since the close (_since_close) exactly one other person has written in
+    the thread, and the user wrote after the message that reopened it, to
+    them: a two-sided exchange, where his reply is the answer. With two or
+    more people writing, a reply can answer one of them and leave the
+    other's ask open, so nothing is claimed.
     `msgs` are the thread's messages from every folder (Graph fields
     from, toRecipients, ccRecipients, receivedDateTime, sentDateTime).
     `sent_now` is the Send button's case: his reply to the thread's
@@ -1017,22 +1068,14 @@ def answers_new_ask(entry: dict, msgs: list | None, mine: set[str], *,
     since = closure.renewed_at(entry)
     if not since or not msgs or not mine:
         return ""
-
-    def who(m):
-        return (((m.get("from") or {}).get("emailAddress") or {}).get("address") or "").strip().lower()
-
-    def when(m):
-        # The arrival is the renewal's own clock (closure.note_renew); a
-        # sender's clock can read a few seconds before it.
-        return m.get("receivedDateTime") or m.get("sentDateTime") or ""
-    later = [m for m in msgs if not m.get("isDraft") and when(m) > since]
-    inbound = [m for m in later if who(m) and who(m) not in mine]
-    askers = {who(m) for m in inbound}
-    if len(askers) != 1:
+    later = _since_close(entry, msgs)
+    askers = {_writer(m) for m in later} - mine - {""}
+    inbound = [_msg_time(m) for m in later if _writer(m) in askers and _msg_time(m) > since]
+    if len(askers) != 1 or not inbound:
         return ""
-    asker, first = next(iter(askers)), min(when(m) for m in inbound)
-    own = [when(m) for m in later
-           if who(m) in mine and when(m) > first and asker in _msg_recipients(m)]
+    asker, first = next(iter(askers)), min(inbound)
+    own = [_msg_time(m) for m in later
+           if _writer(m) in mine and _msg_time(m) > first and asker in _msg_recipients(m)]
     if own:
         return max(own)
     return _utc_now() if sent_now else ""
@@ -3040,8 +3083,8 @@ def _load_user_gmail_accounts() -> list[str]:
 def cmd_new_ask_reply(args) -> int:
     """Print {"signal": ...} for a send in one row's thread: the signal
     `replied_to_new_ask` when the row was reopened by a new message and
-    the send answers the one person who wrote since, else "". The bot asks
-    before it settles a send on the thread's reply row."""
+    the send answers the one person who wrote since its close, else "". The
+    bot asks before it settles a send on the thread's reply row."""
     out = {"signal": ""}
     entry = ledger_mod.get_entry(args.id) or {}
     conv = (entry.get("conversation_id") or "").strip()
