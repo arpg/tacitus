@@ -401,16 +401,35 @@ def _is_note_event(summary: str) -> bool:
 #          "<exclusive end date>T23:59:59".
 #
 # Raw API items ({"start": {"date": "2026-10-05"}}) are accepted too, so a
-# direct API read or a hand-built event still classifies.
+# direct API read or a hand-built event still classifies. So is a timed event
+# with no flag that runs from midnight to midnight on the user's clock: some
+# calendar apps write a whole day that way.
 
-def _is_all_day_event(e: dict) -> bool:
-    """True for an all-day event from ANY of the shapes above."""
+def _flagged_all_day(e: dict) -> bool:
+    """True when the event itself says all-day, in any of the shapes above."""
     if e.get("isAllDay") or e.get("is_all_day"):
         return True
     start = e.get("start") or {}
     if not isinstance(start, dict):
         return False
     return bool(start.get("date")) and not start.get("dateTime")
+
+
+def _unflagged_whole_days(e: dict) -> tuple | None:
+    """(first_day, last_day) INCLUSIVE of a timed event that runs from
+    midnight to midnight on the user's clock, else None."""
+    try:
+        return _user_tz.whole_days(
+            _parse_dt(e["start"]["dateTime"]).astimezone(USER_TZ),
+            _parse_dt(e["end"]["dateTime"]).astimezone(USER_TZ))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def _is_all_day_event(e: dict) -> bool:
+    """True for an all-day event, flagged or written midnight to midnight.
+    Any other timed event is busy from its start to its end, however long."""
+    return _flagged_all_day(e) or _unflagged_whole_days(e) is not None
 
 
 def _event_day(part: dict) -> date | None:
@@ -441,8 +460,8 @@ def _all_day_span(e: dict) -> tuple | None:
     end at or before the start (a hand-built event using an inclusive end)
     means a single day. A Mon-Fri conference therefore covers five days.
     """
-    if not _is_all_day_event(e):
-        return None
+    if not _flagged_all_day(e):
+        return _unflagged_whole_days(e)
     first = _event_day(e.get("start") or {})
     if first is None:
         return None
@@ -732,7 +751,8 @@ def _load_token_constraints(earliest_date: date, latest_date: date) -> dict:
 
     A multi-day all-day token (`nm IROS travel` dragged across a week) yields
     ONE instance PER DAY it covers, clamped to the requested horizon, so a
-    five-day travel block closes five working days.
+    five-day travel block closes five working days. A timed token that
+    crosses midnight yields one per day too, each with its own hours.
     """
     journal = getattr(gcal, "LAST_FETCH_ERRORS", None)
     before = len(journal) if isinstance(journal, list) else 0
@@ -754,24 +774,23 @@ def _load_token_constraints(earliest_date: date, latest_date: date) -> dict:
                     continue
                 first, last = span
                 start_min, end_min = 0, 1440
-                days = []
-                d = max(first, earliest_date)
-                while d <= min(last, latest_date):
-                    days.append(d)
-                    d += timedelta(days=1)
             else:
                 sdt = _parse_dt(e.get("start", {}).get("dateTime", "")).astimezone(USER_TZ)
                 edt = _parse_dt(e.get("end", {}).get("dateTime", "")).astimezone(USER_TZ)
                 start_min = sdt.hour * 60 + sdt.minute
                 end_min = edt.hour * 60 + edt.minute
-                if edt.date() > sdt.date():   # crosses midnight -> clamp to day end
+                first, last = sdt.date(), edt.date()
+                if last > first and end_min == 0:   # ends at midnight
+                    last -= timedelta(days=1)
                     end_min = 1440
-                days = [sdt.date()]
         except Exception:
             continue
+        days = [first + timedelta(days=i) for i in range((last - first).days + 1)
+                if earliest_date <= first + timedelta(days=i) <= latest_date]
         for d in days:
             instances.append({"token": token, "label": label, "date": d,
-                              "start_min": start_min, "end_min": end_min,
+                              "start_min": start_min if d == first else 0,
+                              "end_min": end_min if d == last else 1440,
                               "all_day": is_all_day})
         if days and token == "wh":
             has_wh = True
@@ -974,6 +993,15 @@ def _mirror_level(e: dict, start, end, index: dict) -> str:
     return ""
 
 
+def _shown_free_or_declined(e: dict) -> bool:
+    """True for an event the calendar shows as free (Graph's showAs, Google's
+    transparency) or that the user declined."""
+    response = e.get("response_status") or (e.get("responseStatus") or {}).get("response")
+    return (str(e.get("showAs") or "").lower() == "free"
+            or e.get("transparency") == "transparent"
+            or response == "declined")
+
+
 def _build_busy_intervals(all_events: list, keep_soft: bool = False,
                           guard: "RequestGuard | None" = None) -> list[tuple]:
     """Build busy intervals from events, skipping non-blocking calendars and all-day events.
@@ -1013,8 +1041,10 @@ def _build_busy_intervals(all_events: list, keep_soft: bool = False,
         try:
             s = _parse_dt(dt_str)
             t = _parse_dt(e.get("end", {}).get("dateTime", ""))
-            # Skip events spanning 24+ hours (all-day without flag)
-            if (t - s).total_seconds() >= 86400:
+            # An event of a day or more that is shown as free or declined is
+            # no commitment. An accepted invite that came marked Free blocks
+            # by its mirror (calendar_reconciler).
+            if t - s >= timedelta(days=1) and _shown_free_or_declined(e):
                 continue
         except Exception:
             continue
@@ -3192,7 +3222,7 @@ def history_profile(events: list, addr: str, now: datetime | None = None) -> dic
             en = _parse_dt((e.get("end") or {}).get("dateTime", ""))
         except Exception:
             continue
-        if st >= now or e.get("isAllDay"):
+        if st >= now or _is_all_day_event(e):
             continue
         past.append((st.astimezone(USER_TZ), en.astimezone(USER_TZ), e.get("subject", "")))
     if not past:

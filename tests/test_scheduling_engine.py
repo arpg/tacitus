@@ -14,6 +14,8 @@ import sys
 import traceback
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import MagicMock, patch
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "preprocessor"))
 
@@ -907,6 +909,89 @@ def test_timed_token_events_still_land_on_one_day():
     assert inst["date"] == date(2026, 10, 5)
     assert (inst["start_min"], inst["end_min"]) == (12 * 60, 13 * 60)
 
+
+def test_a_timed_token_over_several_days_applies_on_each_of_them():
+    """`p0 Site visit` from Monday 08:00 to Wednesday 18:00 closes the rest
+    of Monday, all of Tuesday and Wednesday until 18:00. One that ends at
+    midnight leaves the next day alone."""
+    def token(end):
+        return {"subject": "p0 Site visit", "is_all_day": False,
+                "start": {"dateTime": "2026-10-05T08:00:00-06:00"},
+                "end": {"dateTime": end}, "source_calendar": "ea-managed"}
+
+    def hours(end, first=5, last=9):
+        tc = _token_constraints_from([token(end)], date(2026, 10, first), date(2026, 10, last))
+        assert not any(i["all_day"] for i in tc["instances"])
+        return [(i["date"].day, i["start_min"], i["end_min"]) for i in tc["instances"]]
+
+    assert hours("2026-10-07T18:00:00-06:00") == [(5, 480, 1440), (6, 0, 1440), (7, 0, 1080)]
+    assert hours("2026-10-07T18:00:00-06:00", 6, 7) == [(6, 0, 1440), (7, 0, 1080)]
+    assert hours("2026-10-07T00:00:00-06:00") == [(5, 480, 1440), (6, 0, 1440)]
+
+
+# --- timed events of a day or more -------------------------------------------
+
+def _timed(subject, start_local, end_local, **over):
+    """A Graph timed event: naive UTC ends for two times on the user's clock."""
+    def utc(s):
+        return (datetime.fromisoformat(s).replace(tzinfo=se.USER_TZ)
+                .astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.0000000"))
+    return {"subject": subject, "isAllDay": False, "showAs": "busy", "attendees": [],
+            "start": {"dateTime": utc(start_local), "timeZone": "UTC"},
+            "end": {"dateTime": utc(end_local), "timeZone": "UTC"}, **over}
+
+
+def test_midnight_to_midnight_with_no_flag_is_an_all_day_event():
+    """Also when the day has 23 or 25 hours, and on a zone east of UTC, where
+    Graph's UTC date is the day before."""
+    for zone in ("America/Denver", "Asia/Tokyo", "UTC"):
+        with patch.object(se, "USER_TZ", ZoneInfo(zone)):
+            for first, end, last in (("2026-10-05", "2026-10-06", "2026-10-05"),
+                                     ("2026-10-05", "2026-10-10", "2026-10-09"),
+                                     ("2026-11-01", "2026-11-02", "2026-11-01"),    # 25 hours in Denver
+                                     ("2027-03-14", "2027-03-15", "2027-03-14")):   # 23 hours in Denver
+                ev = _timed("Birthday", f"{first}T00:00", f"{end}T00:00")
+                assert se._all_day_span(ev) == (date.fromisoformat(first), date.fromisoformat(last)), (zone, first)
+                assert se._all_day_disposition(ev)["classification"] == "ignore"
+                assert se._build_busy_intervals([ev]) == []
+
+
+def test_a_long_timed_event_is_busy_from_its_start_to_its_end():
+    for start, end in (("2026-10-05T08:00", "2026-10-06T18:00"),
+                       ("2026-10-05T08:00", "2026-10-06T08:00"),
+                       ("2026-10-05T00:00", "2026-10-06T12:00"),
+                       ("2026-10-31T12:00", "2026-11-01T12:00")):
+        ev = _timed("Workshop", start, end)
+        assert not se._is_all_day_event(ev) and se._all_day_disposition(ev) is None
+        [(s, t, _e)] = se._build_busy_intervals([ev])
+        assert s.astimezone(se.USER_TZ).strftime("%Y-%m-%dT%H:%M") == start
+        assert t.astimezone(se.USER_TZ).strftime("%Y-%m-%dT%H:%M") == end
+
+
+def test_a_long_event_that_claims_no_time_costs_none():
+    span = ("2026-10-05T08:00", "2026-10-06T18:00")
+    google = {"source_type": "google", "source_calendar": "jo.ambrose4@example.com"}
+    for ev in (_timed("Film festival", *span, showAs="free"),
+               _timed("Film festival", *span, responseStatus={"response": "declined"}),
+               _timed("Film festival", *span, transparency="transparent", **google),
+               _timed("Film festival", *span, response_status="declined", **google),
+               _timed("[note] Film festival", *span)):
+        assert se._build_busy_intervals([ev]) == [], ev
+    away = _timed("Film festival", *span, source_calendar="kit@example.com")
+    with patch.object(se, "_non_blocking_calendars", return_value={"kit@example.com"}):
+        assert se._build_busy_intervals([away]) == []
+
+
+def test_the_google_client_says_when_an_event_is_shown_as_free():
+    item = {"id": "e1", "summary": "Film festival",
+            "start": {"dateTime": "2026-10-05T08:00:00-06:00"}, "end": {"dateTime": "2026-10-06T18:00:00-06:00"}}
+    service = MagicMock()
+    service.events.return_value.list.return_value.execute.return_value = {
+        "items": [{**item, "transparency": "transparent"}, item]}
+    with patch.object(se.gcal, "_build_service", return_value=service):
+        free, busy = se.gcal.get_events("jo.ambrose4@example.com")
+    assert se._build_busy_intervals([free]) == []
+    assert len(se._build_busy_intervals([busy])) == 1
 
 
 # --- the [auto] mirror decides what a real event costs ------------------------

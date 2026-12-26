@@ -236,6 +236,18 @@ def test_a_multi_day_all_day_conference_removes_every_day_it_covers():
         assert "IROS" in proposal["infeasible_days"][d.isoformat()]
 
 
+def test_a_timed_event_of_more_than_a_day_removes_its_hours():
+    """Friday 10:00 to Monday 14:00, on either calendar: the briefing's free
+    time stops when it starts and begins again when it ends."""
+    for where, source in (("outlook", "Outlook"), ("google", "jo.ambrose4@example.com")):
+        ev = _timed_event("Project retreat", datetime(2026, 8, 21, 10, 0, tzinfo=MT),
+                          datetime(2026, 8, 24, 14, 0, tzinfo=MT), source=source)
+        with _calendars(**{where: [ev]}):
+            slots = _free(**{where: [ev]})["slots"]
+        assert [(_local(s).strftime("%a %H:%M"), _local(s, "end").strftime("%a %H:%M"))
+                for s in slots] == [("Fri 09:00", "Fri 10:00"), ("Mon 14:00", "Mon 17:00")], where
+
+
 def test_an_informational_all_day_event_does_not_block_the_day():
     birthday = [_google_all_day("Someone's birthday", FRIDAY,
                                 FRIDAY + timedelta(days=1),

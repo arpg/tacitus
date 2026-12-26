@@ -352,6 +352,17 @@ def source_key(account: str, series_id: str) -> str:
     return f"{account}/{series_id}"
 
 
+def _whole_days(start: str, end: str, naive_is_utc: bool = False) -> bool:
+    """True for a timed event that runs from midnight to midnight on the
+    user's clock: an all-day event with no flag (user_tz.whole_days, the
+    rule scheduling_engine reads too)."""
+    try:
+        return _user_tz.whole_days(
+            *(datetime.fromisoformat(_to_local(t, naive_is_utc)) for t in (start, end))) is not None
+    except (TypeError, ValueError):
+        return False
+
+
 def qualifies_as_protected(item: dict) -> bool:
     """Standing-commitment test on a raw Google API event instance.
 
@@ -366,6 +377,8 @@ def qualifies_as_protected(item: dict) -> bool:
         return False
     if "dateTime" not in item.get("start", {}):
         return False  # all-day events have their own judgment path
+    if _whole_days(item["start"]["dateTime"], (item.get("end") or {}).get("dateTime") or ""):
+        return False  # a whole day with no flag: the same path
     if item.get("transparency") == "transparent" and not _accepted_google_invite(item):
         return False  # shown as Free; blocks nothing, needs no reflection
     # A p0/p1/p2 or [note] title is the user's label, read by source_label.
@@ -392,7 +405,8 @@ def qualifies_outlook(view_item: dict) -> bool:
     sent it as Free (Google's "Show as: Available"), and Outlook keeps
     that on acceptance. The user's own free events stay out: those are
     meant not to block (an interview's candidate-facing copy)."""
-    if view_item.get("all_day"):
+    if view_item.get("all_day") or _whole_days(
+            view_item.get("start") or "", view_item.get("end") or "", naive_is_utc=True):
         return False
     if ((view_item.get("show_as") or "").lower() == "free"
             and (view_item.get("my_response") or "") != "accepted"):

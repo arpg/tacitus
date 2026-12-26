@@ -793,6 +793,32 @@ def test_all_day_conference_blocks_every_day_and_is_reported():
     assert ad["end_date"] == "2026-07-22", "end_date is the INCLUSIVE last day"
 
 
+def test_a_timed_event_of_two_days_leaves_no_option_on_its_days():
+    """Tuesday 08:00 to Wednesday 18:00, on Outlook and on Google: no option
+    inside it, a conflict for a time on either day, and the evening after it
+    is free."""
+    def long_days(first, last):
+        return {"has_wh": True, "instances": [
+            {"token": "wh", "label": "wh Long days", "date": date(2026, 7, d),
+             "start_min": 540, "end_min": 1200, "all_day": False} for d in range(20, 24)]}
+
+    for make, where in ((outlook_event, "outlook_events"), (google_event, "google_events")):
+        ev = make("Project workshop", _mt(2026, 7, 21, 8), _mt(2026, 7, 22, 18))
+        with _patched_engine(**{where: [ev]}, token_constraints_fn=long_days):
+            result = _run_propose_meeting({
+                "attendees": [], "duration": 30, "num_options": 200,
+                "earliest_date": "2026-07-20", "latest_date": "2026-07-23"})
+            starts = [o["start"][:16] for o in result["options"]]
+            inside = [s for s in starts if "2026-07-21T08:00" <= s < "2026-07-22T18:00"]
+            assert not inside, (where, inside)
+            assert "2026-07-22T18:00" in starts, "the evening after it is free"
+            assert {"2026-07-20", "2026-07-23"} <= {s[:10] for s in starts}
+            for when, free in (("2026-07-21T10:00:00-06:00", False), ("2026-07-22T10:00:00-06:00", False),
+                               ("2026-07-22T18:30:00-06:00", True)):
+                conflicts = [i for i in _run_validate_draft([when])["issues"] if i["type"] == "conflict"]
+                assert bool(conflicts) is not free, (where, when, conflicts)
+
+
 def test_all_day_event_ends_on_its_exclusive_end_date():
     """A one-day all-day event must not swallow the next morning: Graph's
     end is midnight of the FOLLOWING day."""
