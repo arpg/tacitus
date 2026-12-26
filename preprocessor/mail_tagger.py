@@ -19,7 +19,9 @@ Division of labour:
     every inbox message of a conversation the user has written in. A
     tick with nothing new costs two mailbox reads and no model call. Last,
     it hands the tick's tagged mail to plugin_mail.route(), which copies
-    each message a plugin's mail trigger matches to that plugin.
+    each message a plugin's mail trigger matches to that plugin. A copy
+    that failed is made again by the next ticks for COPY_KEEP, the message
+    read by its id, until it succeeds or the message is gone.
     A tick that meets HTTP 429 from Graph makes the next three ticks skip
     (retry_policy.TickBackoff, state in ~/.ea/state/tick-backoff.json), so
     a mailbox Microsoft throttles is not asked again every two minutes.
@@ -71,7 +73,8 @@ State (owner-private, 0600): STATE_FILE holds the last tick time, the
 ids tagged recently (so a message whose PATCH failed is retried, and one
 the model answers for without a usable verdict is given `auto-tagged`
 alone after RETRY_LIMIT attempts), the ids and times of the mail that
-waits for an answer, when each model is asked again, and the last labels
+waits for an answer, when each model is asked again, the ids whose copy
+to a plugin failed, and the last labels
 given to each sender, whose topic tag the next prompt offers as a hint. The project call leans on the store
 instead: each project line carries its parent, aliases, people and the
 first sentence of its summary, since a project is mostly a who and its
@@ -135,6 +138,7 @@ WAIT_FIELDS = ("id", "subject", "from", "toRecipients", "ccRecipients", "receive
                "sentDateTime", "bodyPreview", "hasAttachments", "conversationId", "flag", "isRead",
                "importance", "categories", "isDraft", "parentFolderId")
 RECENT_TTL = timedelta(days=7)
+COPY_KEEP = timedelta(days=1)
 SENDER_TTL = timedelta(days=120)
 MODEL_TIMEOUT_S = 120
 PREVIEW_CHARS = 320
@@ -184,7 +188,8 @@ def _parse_iso(s: str) -> datetime | None:
 
 
 def _empty_state() -> dict:
-    return {"last_tick": "", "recent": {}, "failures": {}, "senders": {}, "waiting": {}, "pause": {}}
+    return {"last_tick": "", "recent": {}, "failures": {}, "senders": {}, "waiting": {}, "pause": {},
+            "copies": {}}
 
 
 def load_state(path: Path | None = None) -> dict:
@@ -203,6 +208,8 @@ def load_state(path: Path | None = None) -> dict:
     for key in ("waiting", "pause"):
         rows = base[key] if isinstance(base[key], dict) else {}
         base[key] = {k: v for k, v in rows.items() if isinstance(v, dict)}
+    copies = base["copies"] if isinstance(base["copies"], dict) else {}
+    base["copies"] = {k: v for k, v in copies.items() if isinstance(v, str)}
     return base
 
 
@@ -772,7 +779,6 @@ def _waiting_mail(graph, state: dict, window: list[dict], now: datetime) -> list
     long wait outgrows any page. Until a model answers whole batches again, one
     batch is read to ask it with. A message deleted, moved out of the inbox or tagged
     meanwhile waits no more; one that cannot be read now stays for later."""
-    import retry_policy
     waiting = state["waiting"]
     here = {m.get("id") for m in window}
     for m in window:
@@ -783,27 +789,35 @@ def _waiting_mail(graph, state: dict, window: list[dict], now: datetime) -> list
         if not _held(state, who, now):
             most = _batch_size(state, who) if who in state["pause"] else TICK_BATCHES * BATCH_CAP
             due += _in_turn([i for i, r in waiting.items() if _whose(r) == who], waiting)[:most]
-    out, inbox_id, missed = [], "", 0
-    for mid in due:
-        if mid in here:
-            continue
+    rows, gone = _by_id(graph, [i for i in due if i not in here])
+    for mid in gone + [m["id"] for m in rows if is_tagged(m)]:
+        waiting.pop(mid)
+    return [m for m in rows if not is_tagged(m)]
+
+
+def _by_id(graph, ids: list[str]) -> tuple[list[dict], list[str]]:
+    """(the messages of `ids` that are in the inbox, the ids of those deleted
+    or moved out of it). One that cannot be read now is in neither."""
+    import retry_policy
+    out, gone, inbox_id, missed = [], [], "", 0
+    for mid in ids:
         try:
             inbox_id = inbox_id or graph.get_folder("inbox")["id"]
             m = graph.get_message_fields(mid, WAIT_FIELDS)
         except Exception as e:
             if getattr(getattr(e, "response", None), "status_code", None) == 404:
-                waiting.pop(mid)
+                gone.append(mid)
                 continue
-            print(f"mail_tagger: waiting mail unreadable: {str(e)[:160]}", file=sys.stderr)
+            print(f"mail_tagger: a message read by its id gave nothing: {str(e)[:160]}", file=sys.stderr)
             missed += 1
             if missed >= RETRY_LIMIT or retry_policy.is_throttled(e) or retry_policy.find_circuit_open(e):
                 break
             continue
-        if m.get("parentFolderId") != inbox_id or is_tagged(m):
-            waiting.pop(mid)
+        if m.get("parentFolderId") != inbox_id:
+            gone.append(mid)
         else:
             out.append(m)
-    return out
+    return out, gone
 
 
 def _batches(part: list[dict], waiting: dict, size: int = BATCH_CAP) -> list[list[dict]]:
@@ -1027,6 +1041,29 @@ def _route(inbox: list[dict], *, graph, now: datetime, cats_by_id: dict,
                              tagged_only=tagged_only, dry_run=dry_run)
 
 
+def _copies_again(graph, state: dict, window: list[dict]) -> list[dict]:
+    """The messages whose copy to a plugin failed on an earlier tick and that
+    this tick's mail (`window`) does not hold, each read by its id, BATCH_CAP
+    of them at most."""
+    here = {m.get("id") for m in window}
+    rows, gone = _by_id(graph, [i for i in state["copies"] if i not in here][:BATCH_CAP])
+    for mid in gone:
+        del state["copies"][mid]
+    return rows
+
+
+def _note_copies(state: dict, handed: list[dict], failed, now: datetime) -> None:
+    """Keep the ids whose copy failed, each for COPY_KEEP from its first
+    failure; one that was handed over with no failure is done."""
+    copies = state["copies"]
+    for mid in {m.get("id") for m in handed} - set(failed):
+        copies.pop(mid, None)
+    for mid in failed:
+        copies.setdefault(mid, _iso(now))
+    cut = _iso(now - COPY_KEEP)
+    state["copies"] = {k: v for k, v in copies.items() if v >= cut}
+
+
 def tick(*, dry_run: bool = False, graph=None, now: datetime | None = None,
          state_path: Path | None = None, log_path: Path | None = None,
          inbox: list | None = None, sent: list | None = None, asker=None,
@@ -1057,9 +1094,11 @@ def tick(*, dry_run: bool = False, graph=None, now: datetime | None = None,
     cats_by_id = {mid: r.get("cats") for mid, r in state["recent"].items()
                   if isinstance(r, dict) and r.get("cats")}
     try:
-        summary["route"] = (router or _route)(inbox, graph=graph, now=now,
+        handed = inbox + _copies_again(graph, state, inbox)
+        summary["route"] = (router or _route)(handed, graph=graph, now=now,
                                               cats_by_id=cats_by_id, tagged_only=tag,
                                               dry_run=dry_run)
+        _note_copies(state, handed, summary["route"].get("failed") or [], now)
     except Exception as e:  # a plugin hand-off never stops the tagger
         print(f"mail_tagger: plugin mail routing failed: {e}", file=sys.stderr)
         summary["route"] = {"error": str(e)[:200]}

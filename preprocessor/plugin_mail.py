@@ -278,7 +278,8 @@ def route(msgs: list[dict], *, graph, now: datetime | None = None, cats_by_id=No
     `cats_by_id` overrides a row's categories (the tagger's fresh tags).
     With tagged_only, a message the tagger has not tagged yet goes to the
     triggers that name no topic, and to the others on a later tick, once its
-    topic is known. Returns a summary."""
+    topic is known. Returns a summary; its `failed` holds the ids whose read
+    or delivery failed, for the caller to hand over again."""
     now = now or _now()
     if not msgs:
         return {"delivered": 0, "matched": 0}
@@ -290,7 +291,7 @@ def route(msgs: list[dict], *, graph, now: datetime | None = None, cats_by_id=No
     seen = _read_owner_json(sp, {})
     out: dict[tuple, list[dict]] = {}
     matched = skipped_kept = 0
-    details = []
+    details, failed = [], set()
     for m in msgs:
         mid = m.get("id")
         if not mid or mid in seen:
@@ -308,8 +309,9 @@ def route(msgs: list[dict], *, graph, now: datetime | None = None, cats_by_id=No
             try:
                 full = _fetch(graph, mid)
             except Exception as e:
-                # Not marked seen: the next tick tries again.
+                # Not marked seen: a later tick tries again.
                 print(f"plugin_mail: fetch failed for {mid[-12:]}: {e}", file=sys.stderr)
+                failed.add(mid)
                 continue
         seen[early if untagged else mid] = _iso(now)
         bulk = is_bulk((full or {}).get("internetMessageHeaders"))
@@ -341,10 +343,11 @@ def route(msgs: list[dict], *, graph, now: datetime | None = None, cats_by_id=No
                 for r in recs:
                     seen.pop(r["id"], None)
                     seen.pop(f"{r['id']} early", None)
+                    failed.add(r["id"])
         cut = _iso(now - SEEN_TTL)
         _write_owner_json(sp, {k: v for k, v in seen.items() if v >= cut})
     return {"delivered": delivered, "matched": matched, "kept": skipped_kept,
-            "details": details}
+            "details": details, "failed": sorted(failed)}
 
 
 def main(argv=None) -> int:

@@ -354,15 +354,15 @@ class Box(FakeGraph):
 class Model:
     """A model that is up or down; `calls` holds the subjects of each call."""
 
-    def __init__(self, down="", state="fyi"):
-        self.down, self.state, self.calls = down, state, []
+    def __init__(self, down="", state="fyi", **more):
+        self.down, self.state, self.calls, self.more = down, state, [], more
 
     def __call__(self, prompt):
         subjects = re.findall(r'"subject": "([^"]*)"', prompt)
         self.calls.append(subjects)
         if self.down or "poison" in subjects:
             return {}, {"failed": self.down or "error"}
-        return {str(i): {"project": "bs-ai", "state": [self.state]} for i in range(len(subjects))}, {}
+        return {str(i): {"project": "bs-ai", "state": [self.state], **self.more} for i in range(len(subjects))}, {}
 
 
 @pytest.fixture
@@ -552,6 +552,72 @@ def test_a_throttled_mailbox_is_not_asked_for_each_waiting_message(run):
         box.reads, box.fail = [], {m["id"]: status for m in box.inbox}
         run(box, model, T0 + timedelta(hours=1))
         assert len(box.reads) == reads and len(run.state()["waiting"]) == 20
+
+
+# ── a plugin's copy that failed ───────────────────────────────────────
+
+class CopyBox(Box):
+    """A mailbox whose read of a whole message, which the copy needs, fails
+    while `down` holds; `copied` counts those reads."""
+    down, copied = True, 0
+
+    def get_message_fields(self, mid, fields):
+        if "body" not in fields:
+            return super().get_message_fields(mid, fields)
+        self.copied += 1
+        if self.down:
+            raise NoAnswer(503)
+        return {"id": mid, "internetMessageHeaders": [{"name": "List-Id", "value": "x"}],
+                "body": {"contentType": "text", "content": "b"}}
+
+
+@pytest.fixture
+def copies(run, tmp_path, monkeypatch):
+    """Ticks that hand the mail tagged hiring to one plugin; `.queue()` gives
+    the ids that arrived."""
+    import plugin_mail
+    monkeypatch.setattr(plugin_mail._rio, "_owner_check", lambda: False)
+    trigger = {"id": "t", "from": [], "topics": ["hiring"], "subject": [], "exclude_from": [], "bulk": True}
+
+    def router(msgs, **kw):
+        return plugin_mail.route(msgs, triggers=[("p", "agent", trigger)], base=tmp_path, ea_dir=tmp_path / "ea",
+                                 cfg={}, **kw)
+
+    def tick(box, model, at, **kw):
+        return run(box, model, at, router=router, **kw)
+    tick.state, tick.queue = run.state, lambda: [
+        r["id"] for r in plugin_mail._read_owner_json(plugin_mail.queue_path("p", tmp_path), [])]
+    return tick
+
+
+def _late_tags(copies, n=1):
+    """Mail that got its topic hours after it arrived, and whose copy to the
+    plugin failed then."""
+    box, model = CopyBox([_mail(i, T0) for i in range(n)]), Model("limit", topic="hiring")
+    copies(box, model, T0)
+    model.down, at = "", T0 + timedelta(hours=5)
+    copies(box, model, at)
+    assert box.tags(0) and copies.queue() == [] and len(copies.state()["copies"]) == n
+    return box, model, at
+
+
+def test_a_copy_that_failed_after_a_long_wait_is_made_once_by_a_later_tick(copies):
+    box, model, at = _late_tags(copies)
+    box.down, asked = False, len(model.calls)
+    copies(box, model, at + timedelta(minutes=2), dry_run=True)
+    assert copies.queue() == [] and copies.state()["copies"], "a dry run changes nothing"
+    _ticks(copies, box, model, at + timedelta(minutes=2), at + timedelta(minutes=10))
+    assert copies.queue() == ["m0"] and copies.state()["copies"] == {}
+    assert len(model.calls) == asked and box.copied == 3
+
+
+def test_a_copy_ends_with_the_message_or_after_a_day(copies):
+    box, model, at = _late_tags(copies, n=3)
+    box.inbox, box.moved = box.inbox[2:], [box.inbox[1]]         # m0 deleted, m1 moved
+    copies(box, model, at + timedelta(minutes=2))
+    assert set(copies.state()["copies"]) == {"m2"}
+    copies(box, model, at + mt.COPY_KEEP + timedelta(minutes=2))
+    assert copies.state()["copies"] == {}
 
 
 def test_waiting_mail_is_read_with_the_fields_of_a_listing():

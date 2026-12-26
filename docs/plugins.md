@@ -441,7 +441,8 @@ plugin. There are at most ten triggers. A plugin reads its copies with
 `mail.delivered()` (below). For a trigger with no `topics`, the copy is
 taken on arrival. For a trigger with `topics`, it is taken when the tagger
 gives the message its topic. That is a few minutes after arrival, or later
-when the AI is signed out or at its limit. Mail that is deleted or moved
+when the AI is signed out or at its limit. A copy that fails is tried
+again at each tick for a day. Mail that is deleted or moved
 after the copy, before the plugin's run, is still in the copy. A move
 changes a message's Graph id. A mailbox search does not cover Deleted
 Items.
