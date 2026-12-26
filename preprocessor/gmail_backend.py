@@ -103,6 +103,12 @@ The other readers' functions (accounts.READER_CONTRACT), on Gmail:
                               "archive") and INBOX comes off, in one
                               messages.modify; the id stays, and the move
                               is recorded for ledger_sync (ea_moves)
+    find_rfc_message          the query rfc822msgid:<id>, spam and trash
+                              included, then a metadata read of each
+                              message found (`size` is sizeEstimate); an id
+                              with a character that means something in a
+                              Gmail query is not searched, and the answer
+                              says the list may not be whole
     get_folder                inbox INBOX, sentitems SENT, drafts DRAFT,
                               deleteditems TRASH, archive ARCHIVE
     list_conversation_messages  the thread, each message with its
@@ -131,6 +137,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from email.utils import getaddresses, parseaddr, parsedate_to_datetime
@@ -154,6 +161,9 @@ SCOPE_REASONS = {"insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}
 ARCHIVE_QUERY = "-in:inbox -in:sent -in:drafts -in:spam -in:trash -in:chats"
 PREVIEW_CHARS = 255
 PAGE_SIZE = 500
+# The Message-IDs a search may hold: none of the spaces, double quotes,
+# parentheses and braces that Gmail reads as part of a query.
+_QUERY_SAFE = re.compile(r"[A-Za-z0-9!#$%&'*+/=?^_`~.@:\[\]-]+")
 
 RATE_REASONS = {"rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"}
 RETRY_STATUSES = {500, 502, 503, 504}
@@ -611,6 +621,26 @@ class GmailBackend:
             raise
         msgs = thread.get("messages") or []
         return [_fields(m, fields) for m in msgs[-max(1, int(top)):]]
+
+    def find_rfc_message(self, rfc_id: str, top: int = 3, *, deadline=None) -> tuple:
+        if not _QUERY_SAFE.fullmatch(rfc_id or ""):
+            return [], True
+        resp = self._execute(self._svc().users().messages().list(
+            userId="me", q=f"rfc822msgid:{rfc_id}", includeSpamTrash=True, maxResults=top),
+            deadline=deadline)
+        ids = [m["id"] for m in resp.get("messages") or [] if m.get("id")]
+        out = []
+        for mid in ids[:top]:
+            try:
+                raw = self._get(mid, "metadata", headers=["From", "Message-ID"], deadline=deadline)
+            except NotFound:
+                continue  # deleted between the search and the read
+            h = _headers(raw.get("payload") or {})
+            m = _fields(raw, ("id", "conversationId", "parentFolderId", "receivedDateTime"))
+            m.update({"from": _one(h.get("from", "")), "internetMessageId": h.get("message-id", ""),
+                      "size": raw.get("sizeEstimate")})
+            out.append(m)
+        return out, bool(resp.get("nextPageToken")) or len(ids) > top
 
     def get_inbox_index(self) -> dict:
         """Every message whose parentFolderId reads INBOX (folder_of: the
