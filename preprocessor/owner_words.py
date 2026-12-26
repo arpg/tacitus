@@ -53,7 +53,7 @@ HANDOFF_ASK = "Make a Claude handoff file for this conversation."
 # the status light's actions (status_light.py, `say`). A test reads both
 # sources and fails on a canned send missing here.
 TAP_TEXTS = (HANDOFF_ASK, "version", "connect Google Drive", "connect Google Calendar",
-             "connect Gmail", "connect Outlook")
+             "connect Gmail", "connect Outlook", "connect Codex")
 
 RETURN_MARK = "TACITUS RETURN"
 # The fixed lines of a return block (skills/claude-handoff.md), each alone
