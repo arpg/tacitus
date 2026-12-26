@@ -77,7 +77,10 @@ triggers, when a plugin declares one, and those see no topic tags.
 State (owner-private, 0600): STATE_FILE holds the last tick time (and
 that of Sent Items), the ids tagged recently (so a message whose PATCH failed is retried, and one
 the model answers for without a usable verdict is given `auto-tagged`
-alone after RETRY_LIMIT attempts), the ids and times of the mail that
+alone after RETRY_LIMIT attempts), the failed attempts of each message a
+tick can still take (in its listing or waiting; the count of any other one
+goes, so older mail gets the marker alone only from RETRY_LIMIT backfills
+with no tick between them), the ids and times of the mail that
 waits for an answer or for its first read, when each model is asked again,
 the threads whose sent mail is still to be looked at, the ids whose copy to a
 plugin failed, and the last labels given to each sender, whose topic tag the next prompt offers as a hint. The project call leans on the store
@@ -1217,6 +1220,11 @@ def tick(*, dry_run: bool = False, graph=None, now: datetime | None = None,
             print(f"mail_tagger: {len(state['waiting']) - len(left)} message(s) got no answer for "
                   f"{WAIT_KEEP.days} days and keep no tag; `backfill` tags them", file=sys.stderr)
         state["waiting"] = left
+        # A failure counts while a tick can still take its message. A listing
+        # that was cut short does not say which mail is gone.
+        if whole:
+            still = {m.get("id") for m in inbox} | set(left)
+            state["failures"] = {k: n for k, n in state["failures"].items() if k in still}
         # After a listing that was cut short, the next tick starts where this
         # one did, in that folder alone.
         state["last_tick"] = _iso(now if whole else since_dt + TICK_OVERLAP)

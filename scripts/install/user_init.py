@@ -1568,6 +1568,20 @@ def add_google_calendar(account: str, key: str | None = None) -> None:
     save_config(Q.SCHED_FILE, prefs)
 
 
+def kept_mac_calendar() -> dict | None:
+    """The calendar block to write again when the owner's copy reads the
+    calendars on this Mac, else None. That choice is made by hand (docs/
+    macos-native-accounts.md, "Read the calendars on this Mac") and the
+    accounts list has no row for it, so no pick there takes it back. Only
+    the owner's copy counts: the resident can write ea-config.json."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
+    import accounts
+    doc, _err = accounts.owner_choice()
+    if ((doc or {}).get("calendar") or {}).get("backend") != "macos":
+        return None
+    return {"backend": "macos", "account": ""}
+
+
 def write_gmail_choice(account: str, labels: bool | None = None,
                        calendar: str = "google") -> dict:
     """Mail from Gmail, the calendar from the same Google account, and no
@@ -1581,15 +1595,17 @@ def write_gmail_choice(account: str, labels: bool | None = None,
     only: it shapes the sign-in line the setup page and the doctor print,
     and no sign-in reads it. With `calendar` "graph" (an Outlook account
     picked beside the Gmail one) the calendar view and colleagues'
-    free/busy are Outlook's, and the Gmail calendar counts beside them."""
+    free/busy are Outlook's, and the Gmail calendar counts beside them. A
+    calendar read from this Mac stays so (kept_mac_calendar)."""
     account = account.strip().lower()
+    mac = kept_mac_calendar()
     cal = {"backend": "google", "account": account} if calendar == "google" \
         else {"backend": "graph", "account": ""}
-    choice = {"mail": {"backend": "gmail", "account": account}, "calendar": cal}
+    choice = {"mail": {"backend": "gmail", "account": account}, "calendar": mac or cal}
     path = CONFIG_DIR / "ea-config.json"
     data = load_existing("ea-config.json") if present(path) else template_values("ea-config.json")
     data.update({k: dict(v) for k, v in choice.items()})
-    if calendar != "google":
+    if data["calendar"]["backend"] == "graph":
         data["calendar"] = {"backend": "graph"}
     if isinstance(labels, bool):
         data["mail"]["labels"] = labels
@@ -1609,7 +1625,9 @@ def write_gmail_choice(account: str, labels: bool | None = None,
                                   "blocks_availability": True}}
         prefs["calendars"] = cals
         save_config(Q.SCHED_FILE, prefs)
-    if calendar == "google":
+    if mac:
+        print(f"  Mail comes from {account}.")
+    elif calendar == "google":
         print(f"  Mail and calendar come from {account}. Colleagues' free time is not read; "
               f"the people you invite pick from the times offered.")
     else:
@@ -1625,7 +1643,8 @@ def write_other_accounts(picks: list, gmail: str, mail_kind: str) -> None:
     yours too (alt_emails). With the mail in Outlook and another account
     picked, or a choice an earlier setup recorded that read mail or the
     calendar elsewhere, Outlook's choice goes into both copies, so the
-    owner's copy says which account's mail is read."""
+    owner's copy says which account's mail is read. A calendar read from
+    this Mac stays so (kept_mac_calendar)."""
     src = Q.accounts_source()
     work = src.work_address(EA_DIR)
     for kind, addr in picks:
@@ -1639,11 +1658,12 @@ def write_other_accounts(picks: list, gmail: str, mail_kind: str) -> None:
             add_gmail_account_to_profile(addr, key="alt_emails")
     if mail_kind != "outlook":
         return
-    rec = src.recorded(EA_DIR)
-    moved = any((rec.get(k) or {}).get("backend", "graph") != "graph" for k in ("mail", "calendar"))
+    rec, mac = src.recorded(EA_DIR), kept_mac_calendar()
+    moved = any((rec.get(k) or {}).get("backend", "graph") != "graph"
+                for k in ("mail", "calendar") if not (mac and k == "calendar"))
     if len(picks) > 1 or moved:
         write_backend_choice({"mail": {"backend": "graph", "account": ""},
-                              "calendar": {"backend": "graph", "account": ""}}, "graph")
+                              "calendar": mac or {"backend": "graph", "account": ""}}, "graph")
 
 
 def auth_picks(values: dict) -> list[tuple[str, str]]:
@@ -1746,6 +1766,7 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
     read; each Google account's calendar counts toward free time, and the
     calendar view is Outlook's while an Outlook account is picked."""
     AUTH_DIR.mkdir(parents=True, exist_ok=True)
+    mac_calendar = kept_mac_calendar()
     picks = auth_picks(values)
     gmail_mail = values.get("mail-source") == "gmail"
     outlook = any(k == "outlook" for k, _a in picks)
@@ -1806,11 +1827,15 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
         # reads them: setup_accounts.pickable); the scope file names what
         # they may read (docs/macos-native-accounts.md).
         write_backend_choice({"mail": {"backend": "macos", "account": ""},
-                              "calendar": {"backend": "graph" if outlook else "macos",
-                                           "account": ""}}, "graph" if outlook else "none")
+                              "calendar": mac_calendar
+                              or {"backend": "graph" if outlook else "macos", "account": ""}},
+                             "graph" if outlook else "none")
         print("  Mail comes from this Mac's Mail. Name the accounts, mailboxes and calendars "
               "it may read: docs/macos-native-accounts.md 'The scope file'.")
     write_other_accounts(picks, gmail, values.get("mail-source") or "outlook")
+    if mac_calendar:
+        print("  Your calendar is still read from Calendar on this Mac. To change that: "
+              "docs/macos-native-accounts.md, 'To go back'.")
 
     if sign_in and outlook and not gmail_mail:
         if values.get("google-calendar-now"):

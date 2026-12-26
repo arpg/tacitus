@@ -101,6 +101,19 @@ GUARDRAIL = ("[Reminders: NEVER send-draft (bot handles Send buttons); "
              "Slack mrkdwn *single asterisks*, no em-dashes.]")
 
 
+def _calendar_note() -> str:
+    """accounts.calendar_write_note by the owner's choice of calendar, ""
+    when it cannot be read."""
+    try:
+        try:
+            import accounts
+        except ImportError:
+            from preprocessor import accounts  # type: ignore
+        return accounts.calendar_write_note(owner=True)
+    except Exception:
+        return ""
+
+
 def _tracker_shape(data) -> dict:
     """The tracker fields and types this module writes, and nothing else:
     session_id, primer_injected and threads (thread key to a list of
@@ -232,6 +245,9 @@ def build_dispatch(*, user_msg: str, thread_ts: str, msg_ts: str,
 
     # Always-on guardrail (cheap; survives compaction).
     parts.append(GUARDRAIL)
+    note = _calendar_note()
+    if note:
+        parts.append(f"[{note}]")
 
     dispatch_text = "\n\n".join(parts)
     debug = {
