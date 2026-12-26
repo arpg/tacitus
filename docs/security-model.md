@@ -313,39 +313,51 @@ that the assistant cannot change.
   assistant asks for a sign-in or changes the card. The model lanes' deny
   list and the mediator gate name the script, and each step refuses a
   process that is not the owner's.
-- **The program.** It is the owner's own Codex, or the root-owned one of a
-  container. The assistant's copy in its own folder is never the one that
-  shows a code. Every folder on the program's path must be closed to other
-  accounts (`owner_trust.held_path`), and so must the `node` it runs with.
-  On a Mac it is the program that the setup step checked. An install with
-  no such program shows no code: the reply names the step at the computer.
+- **The program.** It is the owner's own Codex. The assistant's copy in its
+  own folder is never the one that shows a code. Every folder on the
+  program's path must be closed to other accounts
+  (`owner_trust.held_path`). npm installs a launcher that starts the real
+  program: that program is checked the same way and runs directly, so no
+  `node` takes part. On a Mac it is the program that the setup step
+  checked. An install with no such program shows no code: the reply names
+  the step at the computer. The Docker install works with Claude only
+  ([docker.md](docker.md)), so it has no such sign-in.
 - **Its folder.** Each sign-in runs in a new 0700 folder of the owner's
   own, with none of the bot's secrets in its environment. `codex login`
   ends the login of the folder it runs in, so the working login is never
   there. The folder goes when the sign-in ends.
 - **The link and the code.** The link must be exactly the provider's one
-  device page, and the code must have its exact form. Anything else ends
-  the sign-in. The program's own output is never shown, kept or logged.
+  device page, and the code must have its exact form, each alone on its
+  line. Another link or another form there ends the sign-in; a link inside
+  a sentence is passed over. The program's own output is never shown, kept
+  or logged.
 - **Where they show.** The link and the code stay in the bot's memory
   while they work. The web chat's store, its event log and its pushes hold
   a card without them; the app reads them from `/api/settings/signin-live`,
   which answers only the owner's signed-in browser, and only where that
-  browser may press a card. On Slack they are on the card itself, never in
+  browser may press a card. The app draws them on the one card whose
+  sign-in runs. On Slack they are on the card itself, never in
   the notification text, until the card changes at the end. A Slack
   workspace that keeps edited messages can keep them longer; the code
   works once and for 15 minutes.
 - **One at a time.** One sign-in runs, and a second tap starts none. It
   ends on Cancel, after 15 minutes, and when the bot stops: the end of its
-  stdin makes it stop the program and all that the program started. At the
+  stdin makes it stop the program and all that the program started. The bot
+  ends a sign-in that is past its time, and each helper it starts has a
+  time limit, so one that hangs keeps no later sign-in waiting. At the
   next start the bot settles a card that a stop cut off.
-- **The login.** The working login stays until the new one is whole. The
-  new one is written by the account it is for, to a new 0600 file beside
+- **The login.** The working login stays until the new one is whole and
+  the program that made it says that it is signed in. The new one is
+  written by the account it is for, to a new 0600 file beside
   the old one, and renamed onto it; no link is followed. A login that is
   kept in a keyring and not in a file is signed in at the computer. When
   the new login is of another account than the one before, the card says
-  so, without its address.
+  so, without its address. It also says when the one before was an OpenAI
+  key, or could not be read. The mail mediator can only read the folder
+  with the sign-in's records.
 - **The record.** `hosted-signin.log` in the owner's log folder has the
-  time and the step. It never holds a code, a link, a login or an address.
+  time, the step and whether the account changed. It never holds a code,
+  a link, a login or an address.
   A sign-in also writes its time owner-private, and the status light reads
   it to clear "Codex sign-in needs you" at once.
 - **Claude.** Settings shows Claude's state and the step at the computer.

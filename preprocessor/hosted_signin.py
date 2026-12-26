@@ -524,6 +524,11 @@ def plan(key: str) -> dict:
         states[cl.OWNER] = cl.state(cl.OWNER)
     broken = [a for a, s in states.items() if s in (cl.SIGNED_OUT, cl.REFUSED)]
     if not broken and states[cl.ASSISTANT] == cl.UNKNOWN and not cl.program_version(cl.ASSISTANT):
+        import update_status
+        if update_status.in_container():
+            return {"status": "error", "text":
+                    f":information_source: {_brand.product()} runs in Docker here, and there it works with Claude "
+                    f"only. So there is no {p.name} to sign in to."}
         return {"status": "error", "text":
                 f":information_source: {p.name} is not set up on {_brand.product()}'s computer yet. The "
                 "step for it is done there: `bash deploy/enable-codex.sh`. If someone set "

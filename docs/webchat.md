@@ -873,10 +873,11 @@ The Models page opens with "Sign-in": each AI that is set up here, which
 one does the work, and whether it is signed in
 (`/api/settings/signin`). A Codex that is signed out has Sign in again,
 which says `connect Codex`; Claude has the command for the computer. An
-AI that is not set up is not in the list. The sign-in card's link and
+AI that is not set up is not in the list. An open Models page reads the
+list again when the status light changes. The sign-in card's link and
 code are not in the stored card: the app reads them from
-`/api/settings/signin-live` while they work and draws them on the card
-with a Copy button (`signinPart` in `app.js`; docs/security-model.md, "AI
+`/api/settings/signin-live` while they work and draws them, on the card
+whose sign-in runs and on no other, with a Copy button (`signinPart` in `app.js`; docs/security-model.md, "AI
 sign-in from the chat").
 
 | Condition | Source | Level |

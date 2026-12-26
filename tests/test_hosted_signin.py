@@ -202,6 +202,15 @@ def test_no_codex_on_this_computer_is_told_the_step_for_it(place, monkeypatch):
     assert out["status"] == "error" and "not set up" in out["text"] and "login --device-auth" not in out["text"]
 
 
+def test_an_install_in_docker_names_no_step_that_is_not_there(place, monkeypatch):
+    import update_status
+    place.said[A] = cl.UNKNOWN
+    monkeypatch.setattr(cl, "program_version", lambda account: "")
+    monkeypatch.setattr(update_status, "in_container", lambda: True)
+    said = H.plan("codex")
+    assert said["status"] == "error" and "works with Claude only" in said["text"] and "enable-codex" not in said["text"]
+
+
 def test_the_owners_ended_sign_in_is_offered_while_the_assistant_has_no_codex(place, monkeypatch):
     monkeypatch.setattr(cl, "program_version", lambda a: "")
     place.said.update({A: cl.UNKNOWN, O: cl.SIGNED_OUT})
@@ -489,6 +498,7 @@ def test_a_notice_with_a_link_does_not_end_the_sign_in(place):
     ("Error logging in with device code: device code request failed with status 429 Too Many Requests",
      "busy", "Wait a few minutes"),
     ("Error: device code login is not enabled for this server.", "off", "gives no codes to this account"),
+    ("Error: the installed certificate has expired", "failed", "did not finish"),       # no code's time was up
     ("made-up trouble", "failed", "did not finish")])
 def test_a_sign_in_with_no_code_says_what_went_wrong(place, said, why, words):
     place.how(no_code=said)
@@ -671,6 +681,33 @@ def test_a_child_that_hangs_is_ended_and_frees_the_place(place, tmp_path, monkey
     assert (out["why"] == "cancelled" and "cancelled" in out["text"]) if cancel else out == {}
     assert live.running() is None and not left.exists() and live.take("codex", "next", "C1", "m2")
     assert '"why": "hung"' in place.kept()
+
+
+def _quick_clock(monkeypatch):
+    for name, s in {"AROUND_S": 0.5, "CODE_WAIT_S": 0.5, "GRACE_S": 0}.items():
+        monkeypatch.setattr(H, name, s)
+    monkeypatch.setattr(H.Live, "LOOK_S", 0.05)
+
+
+def test_a_code_that_still_works_keeps_its_sign_in_running(place, tmp_path, monkeypatch):
+    _quick_clock(monkeypatch)
+    live = H.Live(_hang(tmp_path, CODE_LINE.replace("+ 0.2", "+ 30") + "time.sleep(2.5)\n"
+                        "print(json.dumps({'status': 'ok', 'text': 'made-up'}))\n"))
+    live.take("codex", "made-up", "C1", "m1")
+    assert live.run("made-up", lambda line: None) == {"status": "ok", "text": "made-up"}
+
+
+def test_a_code_that_comes_after_cancel_goes_on_no_card(place, tmp_path):
+    live = H.Live(_hang(tmp_path, "sys.stdin.read()\n" + CODE_LINE.replace("+ 0.2", "+ 30")))
+    live.take("codex", "made-up", "C1", "m1")
+    seen, out = [], {}
+    t = threading.Thread(target=lambda: out.update(live.run("made-up", seen.append)))
+    t.start()
+    while live._proc is None:
+        time.sleep(0.01)
+    assert live.cancel("made-up")
+    t.join(30)
+    assert seen == [] and out["why"] == "cancelled" and live.running() is None
 
 
 def test_a_code_whose_time_is_up_is_not_shown():

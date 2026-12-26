@@ -1188,15 +1188,19 @@ same card, and so do the words `connect Codex` in the chat.
 
 The code works for 15 minutes. Type it only on OpenAI's page, and never type a code that
 someone sent you. When both Codex sign-ins ended, the card says so and shows two codes,
-one after the other. If OpenAI's page does not take codes, turn on device code sign-in in
+one after the other, and names the one each code is for. If OpenAI's page does not take codes, turn on device code sign-in in
 ChatGPT, under Settings, Security. The same card works on Slack.
+
+Your old sign-in stays until Codex takes the new one. If you used another ChatGPT account
+than before, the card says so. If Codex worked with an OpenAI key, the card says before you
+tap that it will work with your ChatGPT account from then on.
 
 The card also makes the first sign-in for ea-bot, when `deploy/enable-codex.sh` has put
 Codex in place and the sign-in was skipped. On a computer where the card cannot work, the
 answer names the command for the terminal. That is so when another account on the
 computer can change your Codex program, or when Codex keeps its login in a keyring. On a
-Mac the card works after `deploy/enable-codex.sh` has checked your Codex program. In a
-container it uses the Codex program of the container.
+Mac the card works after `deploy/enable-codex.sh` has checked your Codex program. The
+Docker install has no Codex, so it has no such card ([docker.md](docker.md)).
 
 ### Add the other one later
 

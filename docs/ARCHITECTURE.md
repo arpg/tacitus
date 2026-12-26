@@ -4497,7 +4497,8 @@ and so does a reply that failed because the sign-in ended
 (`turn_after.py`). The owner's tap mints a token
 (`request-confirm --action hosted_sign_in`) and starts one child process,
 which runs the owner's Codex in a new folder, reads its link and code,
-and writes the finished login to the account that needs it. The bot holds
+checks that Codex takes the new login, and writes it to the account that
+needs it. The bot ends a child that is past its time. The bot holds
 the link and the code in memory (`hosted_signin.LIVE`); the web app reads
 them from `/api/settings/signin-live`, and the stored card has neither.
 The web chat's Cancel button passes the message and run IDs directly to
