@@ -411,10 +411,19 @@ def gate(msgs: list[dict], label: str, **kw) -> Gate:
 # code alone, to a place the briefing's chat reader does not read
 # (chat_notify.post_digest).
 
+# One line per run: `until` ends its window, `listed` holds the keys of the
+# messages it posted. A run that posts nowhere (`muted`) has no `listed`.
 DIGEST_STATE = "digest-state.json"
+DIGEST_LOCK = "mail-digest.lock"
 DIGEST_KEY = "mail-digest"
 DIGEST_CAP = 60
 DIGEST_FIRST = timedelta(hours=24)
+# Mail read after the digest of its time is in the next one, for this long
+# after it arrived: a backfill's old mail stays out.
+DIGEST_LATE = timedelta(days=3)
+# A record is dated when its read starts, so the last digest can have
+# missed one dated this long before it.
+READ_TIME = timedelta(hours=1)
 DOMAIN_ORDER = ("research", "teaching", "service", "professional", "personal")
 COMING_DAYS = 7
 COMING_CAP = 10
@@ -430,18 +439,37 @@ def _list_senders() -> set[str]:
         return set()
 
 
+def _digests_so_far(since: datetime) -> tuple[datetime, set[str]]:
+    """(the time no late mail is listed from before, the keys of the mail
+    the digests listed). Nothing tells what a run without `listed` posted,
+    so its window stays closed."""
+    lines = remote_llm.read(DIGEST_STATE)
+    ends = [_parse(st.get("until") or "") or since for st in lines]
+    closed = [end for st, end in zip(lines, ends) if not isinstance(st.get("listed"), list)]
+    floor = max(closed) if closed else ends[0] - DIGEST_FIRST if ends else since
+    return floor, {str(k) for st in lines for k in st.get("listed") or []}
+
+
 def digest_rows(since: datetime, until: datetime) -> list[tuple[str, dict]]:
-    """(kind, record) for the mail left out of the lanes that arrived in
-    (since, until]: `kept` (kept on the machine, any state) and `fyi`,
-    oldest first. The digest goes to the user alone, never to a model."""
+    """(kind, record) for the mail left out of the lanes that no digest
+    listed yet: `kept` (kept on the machine, any state) and `fyi`, oldest
+    first. It arrived in (since, until], or up to DIGEST_LATE before
+    `until` and was read after the digest at `since`. The digest goes to
+    the user alone, never to a model."""
     import mail_privacy
+    floor, listed = _digests_so_far(since)
+    floor = max(floor, until - DIGEST_LATE)
     user = mail_privacy._user_addresses()
     lists = _list_senders()
     rows = []
     for rec in mail_privacy.load_index()["by_key"].values():
         got = _parse(rec.get("received") or "")
-        if not got or not (since < got <= until):
+        if not got or got > until or rec.get("key") in listed:
             continue
+        if got <= since:
+            read = _parse(rec.get("ts") or "")
+            if got <= floor or not read or read <= since - READ_TIME:
+                continue
         frm = (rec.get("from") or "").lower()
         if frm in user or frm in lists:
             continue
@@ -478,7 +506,7 @@ def coming_up(since: datetime, until: datetime) -> list[dict]:
     return out[:COMING_CAP]
 
 
-def _line(rec: dict) -> str:
+def _line(rec: dict, late: str = "") -> str:
     res = rec.get("result") or {}
     who = rec.get("from") or "unknown sender"
     subj = (rec.get("subject") or "(no subject)").strip()
@@ -494,7 +522,7 @@ def _line(rec: dict) -> str:
             tag = f" ({privacy_rules.plain(level)})"
     except Exception:
         pass
-    return f"• *{who}*, {subj}{tag}: {text}{due}"
+    return f"• *{who}*, {subj}{tag}{late}: {text}{due}"
 
 
 def render_digest(rows: list[tuple[str, dict]], since: datetime,
@@ -506,14 +534,19 @@ def render_digest(rows: list[tuple[str, dict]], since: datetime,
     local = since.astimezone()
     out = [f"*Mail your own model held back from the hosted models since {local:%a %H:%M}* "
            f"({len(fyi)} FYI, {len(kept)} kept). Written by your own model; no hosted model "
-           "saw these. Ask in #ea to act on one."]
+           "read their text. Ask in #ea to act on one."]
+
+    def line(rec: dict) -> str:
+        got = _parse(rec.get("received") or "")
+        late = f" (arrived {got.astimezone():%a %H:%M}, read late)" if got and got <= since else ""
+        return _line(rec, late)
     shown = 0
     if kept:
         out.append("\n*Kept on your machine*")
         for r in kept[:DIGEST_CAP]:
             res = r.get("result") or {}
             flag = " *Needs your reply.*" if res.get("needs_reply") else ""
-            out.append(_line(r) + flag)
+            out.append(line(r) + flag)
             shown += 1
     by_domain: dict[str, list] = {}
     for r in fyi:
@@ -526,7 +559,7 @@ def render_digest(rows: list[tuple[str, dict]], since: datetime,
         for r in recs:
             if shown >= DIGEST_CAP:
                 break
-            out.append(_line(r))
+            out.append(line(r))
             shown += 1
     if len(rows) > shown:
         out.append(f"\n…and {len(rows) - shown} more.")
@@ -556,10 +589,19 @@ def _post_digest(text: str, now: datetime) -> bool:
 def digest(*, dry_run: bool = False, now: datetime | None = None, post=None) -> dict:
     """Post the left-out mail since the last digest. Runs only in enforce.
     With debug mode off the digest goes nowhere, so it is not built (a
-    caller with its own `post` builds it either way)."""
+    caller with its own `post` builds it either way). One run at a time: a
+    second one would post the same mail."""
     if not active():
         return {"skipped": "mail switch is not enforce"}
-    now = now or _now()
+    import mail_privacy
+    try:
+        with mail_privacy._tick_lock(DIGEST_LOCK):
+            return _digest(dry_run=dry_run, now=now or _now(), post=post)
+    except mail_privacy._Busy:
+        return {"skipped": "another digest is running"}
+
+
+def _digest(*, dry_run: bool, now: datetime, post) -> dict:
     if not dry_run and post is None:
         import chat_notify
         if chat_notify.diagnostic_muted(DIGEST_KEY, "the mail digest"):
@@ -572,7 +614,8 @@ def digest(*, dry_run: bool = False, now: datetime | None = None, post=None) -> 
     st = (remote_llm.read(DIGEST_STATE) or [{}])[-1]
     since = _parse(st.get("until") or "") or (now - DIGEST_FIRST)
     rows = digest_rows(since, now)
-    text = render_digest(rows, since, coming_up(since, now))
+    keys = {rec.get("key") for _, rec in rows}
+    text = render_digest(rows, since, [r for r in coming_up(since, now) if r.get("key") not in keys])
     if dry_run:
         return {"rows": len(rows), "kept": sum(1 for k, _ in rows if k == "kept"),
                 "chars": len(text)}
@@ -580,7 +623,7 @@ def digest(*, dry_run: bool = False, now: datetime | None = None, post=None) -> 
         return {"error": "post failed", "rows": len(rows)}
     remote_llm.append(DIGEST_STATE, {"ts": now.isoformat(timespec="seconds"),
                                      "until": now.isoformat(timespec="seconds"),
-                                     "rows": len(rows)})
+                                     "rows": len(rows), "listed": sorted(map(str, keys))})
     return {"posted": bool(text), "rows": len(rows)}
 
 
