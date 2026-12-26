@@ -1494,7 +1494,8 @@ the model reads about items").
 commute"). Three steps, each code's:
 
 1. The pick, once a workday morning from Home's tick behind the web
-   block's `home.commute` (`off` | `shadow` | `on`). `live_snap` reads the
+   block's `home.commute` (`off` | `shadow` | `on`; `off` while Claude is
+   not set up here, `Home.commute_mode`). `live_snap` reads the
    item registry's items with their states and steps, their keep levels,
    his word, each letter's status (letters_work.status), each reply's
    stored deeper briefing ("What Tacitus does not know"), his Later and

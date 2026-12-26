@@ -584,7 +584,8 @@ SETTINGS: dict[str, Spec] = {
                                  "days Home asks about a room for a new project that has none (0: never)"),
     # The commute (commute.py): which work Home offers for a spoken
     # conversation on the way in, when, and how much of it.
-    "commute.days": Spec("weekdays", "commute", "DAYS", "", "the days Home offers work for your commute"),
+    "commute.days": Spec("weekdays", "commute", "DAYS", "",
+                         "the days Home offers work for your commute (nothing shows while Claude is not set up)"),
     "commute.from": Spec("morning", "commute", "WINDOW", "from",
                          "the time the work for your commute starts showing on Home"),
     "commute.until": Spec("morning", "commute", "WINDOW", "until",
