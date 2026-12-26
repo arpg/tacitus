@@ -19,6 +19,8 @@ import sys
 import traceback
 from pathlib import Path
 
+import pytest
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
@@ -1481,9 +1483,22 @@ def test_a_lapsed_login_posts_the_fix_not_the_cli_line():
     assert '_NOT_LOGGED_IN = "Not logged in"' in BOT_SRC
     for m in ("_NOT_LOGGED_IN", "Failed to authenticate", "OAuth access token is invalid", "API Error: 401"):
         assert m in markers, m
-    msg = _fn_body("_login_lost_message")
-    assert "/login" in msg and "sudo -u" in msg and "Ctrl+C" in msg
-    assert "ea-bot-token.sh" in msg
+
+
+@pytest.mark.parametrize("kind,step", [
+    ("linux", "auth login`. A token kept by scripts/install/ea-bot-token.sh is renewed"),
+    ("darwin", "`bash scripts/install/ea-bot-token.sh`."),
+    ("container", "`docker compose run --rm agent claude auth login`.")])
+def test_a_lapsed_login_names_the_step_of_this_kind_of_install(monkeypatch, kind, step):
+    from preprocessor import claude_login, update_status as pkg_status
+    from preprocessor.chatbot import claude_run
+    import update_status
+    for mod in (update_status, pkg_status):
+        monkeypatch.setattr(mod, "in_container", lambda: kind == "container")
+    monkeypatch.setattr(sys, "platform", "darwin" if kind == "darwin" else "linux")
+    said = claude_run._login_lost_message()
+    assert step in said and ("sudo" in said) is (kind == "linux") and ", then `" not in said
+    assert claude_login.sign_in_command(claude_login.ASSISTANT, claude_run.CLAUDE_BIN) in said
 
 
 # ---------------------------------------------------------------------------

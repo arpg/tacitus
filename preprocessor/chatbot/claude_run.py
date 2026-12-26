@@ -48,15 +48,17 @@ _LOGIN_LOST_MARKERS = (_NOT_LOGGED_IN, "Failed to authenticate",
 
 def _login_lost_message() -> str:
     """What a turn posts in place of the CLI's 'Not logged in' line: the
-    words that ask for the sign-in card, and the command that restores
-    ea-bot's login at the computer (docs/SETUP.md 'Common failures'). With
-    the card under it, hosted_failure.with_card changes its second sentence."""
+    words that ask for the sign-in card, and the step at the computer for
+    this kind of install (claude_login.sign_in_command; docs/SETUP.md 'Common
+    failures'). With the card under it, hosted_failure.with_card changes its
+    second sentence."""
+    from preprocessor import claude_login
+    step = claude_login.sign_in_command(claude_login.ASSISTANT, CLAUDE_BIN)
+    token = ("" if step.startswith(("docker", "bash")) else
+             " A token kept by scripts/install/ea-bot-token.sh is renewed by running that script again.")
     return (f"{_brand.assistant()} is offline: its Claude sign-in ended or is refused. "
             "Say `connect Claude` in the chat to sign in again, then ask again. "
-            "Or restore the login in a terminal on the computer that runs it: "
-            f"`cd / && sudo -u {EA_BOT_USER} env HOME={EA_BOT_HOME} {CLAUDE_BIN}`, then "
-            "`/login`, then Ctrl+C. A token kept by scripts/install/ea-bot-token.sh is "
-            "renewed by running that script again.")
+            f"Or restore the login in a terminal on the computer that runs it: `{step}`.{token}")
 
 
 def _plain_mail_id(value) -> bool:
