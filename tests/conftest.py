@@ -340,7 +340,6 @@ def pytest_collectstart(collector):
         return
     _swap_our_modules({})
     _swap_environ(_ENVIRON)
-    _load_guarded()
     os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-file-")
     os.makedirs(os.path.join(os.environ["EA_DIR"], "config"), exist_ok=True)
     _retention.mark_in_use(os.environ["EA_DIR"])
@@ -348,6 +347,7 @@ def pytest_collectstart(collector):
     # mail sync's run counts) is no record of the next file's.
     os.environ["EA_PRIVATE_DIR"] = tempfile.mkdtemp(prefix="ea-private-test-")
     _retention.mark_in_use(os.environ["EA_PRIVATE_DIR"])
+    _load_guarded()  # last: draft_events fixes its journal's path as it loads
 
 
 def pytest_collectreport(report):

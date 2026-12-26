@@ -47,6 +47,8 @@ def test_first():
     for name in ("EA_DIR", "EA_PRIVATE_DIR"):
         with open(os.path.join(os.environ[name], "left.json"), "w") as f:
             f.write("{}")
+    draft_events.JOURNAL.parent.mkdir(parents=True, exist_ok=True)
+    draft_events.JOURNAL.write_text("{}")
     sys.modules["retry_policy"] = types.SimpleNamespace()
     sys.modules["preprocessor.retry_policy"] = types.SimpleNamespace()
     for name in ("owner_trust", "preprocessor.calendar_people", "calendar_people", "_tmp_retention"):
@@ -69,6 +71,7 @@ def test_the_modules_conftest_guards():
     import _tmp_retention, calendar_people, draft_events, owner_trust
     from preprocessor import calendar_people as packaged
     assert not hasattr(draft_events, "LEFT") and hasattr(owner_trust, "private_dir")
+    assert not draft_events.JOURNAL.exists()
     assert packaged is calendar_people and hasattr(_tmp_retention, "prune")
     assert calendar_people.SOURCE.read(0, 1) == ([], ["test-calendar"], [])  # no test reads a real calendar
 """
