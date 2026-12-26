@@ -7,6 +7,7 @@ before it knew a Mac. Made-up values only.
 from __future__ import annotations
 
 import ast
+import base64
 import importlib.util
 import json
 import os
@@ -15,6 +16,7 @@ import re
 import struct
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -75,6 +77,20 @@ def test_a_mac_gets_the_gate_and_the_owner_keeps_no_copy(mac):
         "launchctl bootstrap system", "launchctl kickstart -k system/org.ea-system.ea-chat-bot")]
     assert order == sorted(order), calls
     assert "launchctl kickstart -k system/org.ea-system.ea-mail-mediator" not in calls   # no such job here
+    # The code loads as the gate's user, never as root.
+    assert calls[_at(calls, "load-check") - 1] == "as ea-keys: env"
+    # A job that was switched off once starts only after `enable`.
+    assert _at(calls, "launchctl enable system/org.ea-system.ea-graph-gate") < _at(calls, "launchctl bootstrap")
+
+
+def test_the_owners_services_start_again_under_the_label_they_have(mac):
+    mac.mark("mediator")
+    (mac.root / "Library/LaunchDaemons/edu.colorado.ea-chat-bot.plist").write_text("")
+    r = mac.run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [c for c in mac.calls() if "kickstart" in c] == [
+        "launchctl kickstart -k system/org.ea-system.ea-mail-mediator",
+        "launchctl kickstart -k system/edu.colorado.ea-chat-bot"]
 
 
 def test_the_account_is_a_hidden_one_with_an_id_of_its_own(mac):
@@ -91,6 +107,17 @@ def test_the_account_is_a_hidden_one_with_an_id_of_its_own(mac):
     assert (mac.state / "ds/Users/ea-keys/UniqueID").read_text().strip() == "496"
 
 
+@pytest.mark.parametrize("uid, gid", [("0", "490"), ("501", "490"), ("490", "0"), ("490", "501")])
+def test_an_account_with_roots_id_or_a_persons_is_refused(mac, uid, gid):
+    for there, name, number in (("Users", "UniqueID", uid), ("Groups", "PrimaryGroupID", gid)):
+        (mac.state / "ds" / there / "ea-keys").mkdir(parents=True)
+        (mac.state / "ds" / there / "ea-keys" / name).write_text(number)
+    r = mac.run()
+    assert r.returncode == 1 and "it needs an id of its own below 500" in r.stdout
+    assert not [c for c in mac.calls() if c.startswith("dscl")]
+    _nothing_moved(mac)
+
+
 def test_the_log_is_the_owners_to_read_by_his_own_rule(mac):
     """The main group of a person on a Mac holds every person, so the
     folder opens to no group and the owner gets a rule that only reads."""
@@ -103,6 +130,9 @@ def test_the_log_is_the_owners_to_read_by_his_own_rule(mac):
     assert not granted & {"write", "append", "delete", "delete_child", "add_file", "add_subdirectory",
                           "writeattr", "writeextattr", "writesecurity", "chown"}
     assert "file_inherit" in granted
+    # An older rule goes first, and the job's own output is root's alone.
+    assert calls.index("chmod -N /var/log/ea-gate") < calls.index(rule)
+    assert "install -o root -g wheel -m 600 /dev/null /var/log/ea-graph-gate.log" in calls
 
 
 def test_the_tree_is_roots_and_its_packages_are_the_pinned_list(mac):
@@ -136,7 +166,9 @@ def _nothing_moved(mac):
 
 def test_a_gate_that_does_not_answer_leaves_the_owners_sign_in(mac):
     mac.mark("no-start")
+    mac.at("/var/log/ea-graph-gate.log").write_text("the gate's last words\n")
     r = mac.run()
+    assert "the gate's last words" in r.stdout
     assert r.returncode == 1 and "Your token files are as they were." in r.stdout
     _nothing_moved(mac)
     assert not (mac.state / "loaded").exists(), "the job is off again"
@@ -152,6 +184,7 @@ def test_a_gate_with_no_working_sign_in_leaves_the_owners_sign_in(mac):
 @pytest.mark.parametrize("mark,words", [
     ("no-packages", "Could not install the gate's packages. Your sign-in is where it was."),
     ("no-load", "The gate's code does not load on this Mac. Your sign-in is where it was."),
+    ("package-link", "A package holds a link; the gate does not install it."),
 ])
 def test_a_tree_that_is_not_whole_is_not_put_in_place(mac, mark, words):
     mac.mark(mark)
@@ -172,6 +205,42 @@ def test_a_mac_that_cannot_hold_the_gate_is_told_so_before_any_change(mac, mark,
     assert r.returncode == 1 and words in r.stdout and "Nothing was changed." in r.stdout
     assert mac.calls() == []
     _nothing_moved(mac)
+
+
+@pytest.mark.parametrize("persons", ["python3", "python3.real"])
+def test_a_python_that_is_a_persons_is_refused(mac, persons):
+    """The file itself, and the file a link leads to."""
+    real = mac.python.with_name("python3.real")
+    mac.python.rename(real)
+    mac.python.symlink_to(real)
+    mac.persons(mac.python if persons == "python3" else real.resolve())
+    r = mac.run()
+    assert r.returncode == 1 and "can be changed by a user other than root" in r.stdout
+    assert mac.calls() == []
+
+
+def test_the_mac_parts_run_macoss_own_tools_only():
+    """sudo on a Mac keeps the PATH of the person who runs it."""
+    lines = [line for line in (MACOS / "graph-gate.sh").read_text().splitlines()
+             if line and not line.startswith("#")]
+    assert lines[:2] == ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "export PATH"]
+    assert [line for line in lines if re.search(r"(^|export )PATH=", line)] == lines[:1]
+
+
+def test_another_python_version_is_named_and_the_way_back_works(mac):
+    """The package list is for one Python version. pip would end with an
+    error of its own that reads as a network one."""
+    script = (MACOS / "graph-gate.sh").read_text()
+    version = re.search(r"^PY_FOR=(\S+)$", script, re.M).group(1)
+    assert f"({version})" in (MACOS / "graph-gate-packages.txt").read_text()
+    assert f"({version})" in (ROOT / "docs" / "security-model.md").read_text()
+    assert mac.run().returncode == 0
+    mac.python_version("3.12")
+    for args in ((), ("--update",)):
+        r = mac.run(*args)
+        assert r.returncode == 1 and "is 3.12, and this version of the gate needs 3.9" in r.stdout
+        assert "enable-graph-gate.sh --rollback" in r.stdout and mac.calls() == []
+    assert mac.run("--rollback").returncode == 0 and mac.token.read_text() == TOKEN
 
 
 def test_no_sign_in_file_changes_nothing(mac):
@@ -205,9 +274,74 @@ def test_an_update_that_does_not_load_leaves_the_running_gate(mac):
     r = mac.run("--update")
     assert r.returncode == 1 and (mac.state / "loaded").exists()
     assert (mac.at("/opt/ea-gate") / "COMMIT").read_text() == before
-    (mac.state / "no-load").unlink()
+    mac.unmark("no-load")
     assert mac.run("--update").returncode == 0
     assert (mac.at("/opt/ea-gate") / "COMMIT").read_text() != before
+
+
+@pytest.mark.parametrize("system", ["Linux", "Darwin"])
+def test_a_gate_that_does_not_come_back_is_no_success(tmp_path, system):
+    """The old gate's socket is still there when the new one does not start."""
+    host = Host(tmp_path, system)
+    assert host.run().returncode == 0
+    host.mark("no-start")
+    for args in (("--update",), ("--enforce",), ("--pass-hours", "3")):
+        r = host.run(*args)
+        assert r.returncode == 1 and "The gate did not come back." in r.stdout, args
+
+
+def test_the_sign_in_from_the_chat_is_asked_before_it_is_on(mac):
+    mac.run()
+    env = mac.at("/etc/ea-gate/gate.env")
+    mac.types("n")
+    r = mac.run("--chat-sign-in", "on")
+    assert r.returncode == 1 and "Nothing was changed." in r.stdout
+    assert "EA_GATE_CHAT_SIGNIN" not in env.read_text()
+    mac.types("y")
+    r = mac.run("--chat-sign-in", "on")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "EA_GATE_CHAT_SIGNIN=on\n" in env.read_text()
+
+
+def test_a_passkey_goes_in_and_out(mac):
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    import graph_gate_passkey as pk
+    mac.run()
+    r = mac.run("--passkey")
+    assert r.returncode == 1 and "No passkey waits to be installed." in r.stdout
+    public = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    key = {"id": "made-up", "public_key": base64.urlsafe_b64encode(public).decode().rstrip("="),
+           "rp_id": "ea.example.test", "origin": "https://ea.example.test", "name": "a phone"}
+    waiting = mac.owner / ".ea-private" / "gate-passkey-pending.json"
+    waiting.write_text(json.dumps(key))
+    kept = mac.at("/etc/ea-gate/passkeys.json")
+    mac.mark("no-load")
+    r = mac.run("--passkey")
+    assert r.returncode == 1 and "Run first: sudo bash deploy/enable-graph-gate.sh --update" in r.stdout
+    mac.unmark("no-load")
+    mac.types("n")
+    assert mac.run("--passkey").returncode == 1 and not kept.exists() and waiting.exists()
+    mac.types("y")
+    r = mac.run("--passkey")
+    assert r.returncode == 0, r.stdout + r.stderr
+    code = pk.code_of(key["public_key"])
+    assert code in r.stdout and [k["id"] for k in json.loads(kept.read_text())["keys"]] == ["made-up"]
+    assert not waiting.exists() and "chown root:ea-keys /etc/ea-gate/passkeys.json" in mac.calls()
+    r = mac.run("--passkey-remove", "0000-0000")
+    assert r.returncode == 1 and "Nothing was removed." in r.stdout
+    assert mac.run("--passkey-remove", code).returncode == 0
+    assert json.loads(kept.read_text())["keys"] == []
+
+
+def test_a_wrong_option_prints_the_whole_note(mac):
+    r = mac.run("--no-such-option")
+    assert r.returncode == 2 and mac.calls() == []
+    lines = r.stdout.splitlines()
+    assert lines[0].startswith("# enable-graph-gate.sh: ") and "# On a Mac the same command" in r.stdout
+    assert all(line.startswith("#") for line in lines)
 
 
 def test_status_tells_an_installed_gate_from_none(mac):
@@ -227,6 +361,41 @@ def test_rollback_gives_the_sign_in_back_and_removes_the_job(mac):
     assert not mac.at(MARKER).exists() and not mac.at(UNIT).exists()
     calls = mac.calls()
     assert _at(calls, "launchctl bootout") < _at(calls, "install -o OWNER") < _at(calls, "launchctl kickstart")
+
+
+def test_the_sign_in_is_copied_only_after_the_job_is_gone(mac):
+    """launchctl returns before the job has ended."""
+    mac.run()
+    mac.mark("slow-stop")
+    assert mac.run("--rollback").returncode == 0
+    assert _at(mac.calls(), "install -o OWNER") and "the job still runs" not in mac.calls()
+
+
+@pytest.mark.parametrize("system", ["Linux", "Darwin"])
+@pytest.mark.parametrize("why", ["disk-full", "a link"])
+def test_a_rollback_that_stops_half_way_loses_nothing(tmp_path, system, why):
+    host = Host(tmp_path, system)
+    assert host.run().returncode == 0
+    if why == "disk-full":
+        host.mark("disk-full")
+    else:
+        host.auth.rename(host.bot / "moved")
+        host.auth.symlink_to(host.bot / "moved")
+    r = host.run("--rollback")
+    assert r.returncode == 1 and "The gate still holds the Microsoft sign-in" in r.stdout
+    assert "is the owner's again" not in r.stdout
+    assert host.at(GATE_TOKEN).read_text() == TOKEN and host.at(MARKER).exists()
+    assert not host.token.exists(), "no part of the file stays with the owner"
+    # The gate comes back from there, and so does the sign-in later.
+    assert host.run("--update").returncode == 0
+    assert host.run("--enforce").returncode == 0
+    if why == "disk-full":
+        host.unmark("disk-full")
+    else:
+        host.auth.unlink()
+        (host.bot / "moved").rename(host.auth)
+    assert host.run("--rollback").returncode == 0
+    assert host.token.read_text() == TOKEN and not host.at(GATE_TOKEN).exists()
 
 
 def test_the_gates_sign_in_prints_its_link(mac):
@@ -294,6 +463,56 @@ def test_the_launcher_leaves_root_or_stops(monkeypatch):
     now.update(uid=0, leaky=True)
     with pytest.raises(SystemExit, match="could not leave root"):
         launcher.become(498, 498)
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """main() with each step that needs root replaced by a line in a list."""
+    steps = []
+
+    def step(name, answer=None):
+        return lambda *a: steps.append((name, *a)) or answer
+    who = types.SimpleNamespace(pw_uid=496, pw_gid=497)
+    monkeypatch.setattr(launcher.pwd, "getpwnam", lambda name: who if name == "ea-keys" else None)
+    monkeypatch.setattr(launcher, "settings", step("settings", {"EA_GATE_MODE": "enforce"}))
+    for name in ("trim_log", "make_run_dir", "become"):
+        monkeypatch.setattr(launcher, name, step(name))
+    for name in ("umask", "chdir", "execve"):
+        monkeypatch.setattr(launcher.os, name, step(name))
+    monkeypatch.setenv("MADE_UP", "from launchd")
+    return steps, who
+
+
+def test_the_launcher_does_each_step_and_then_becomes_the_gate(started):
+    steps, _who = started
+    launcher.main()
+    assert steps == [
+        ("settings", "/etc/ea-gate/gate.env"),
+        ("trim_log", 2),
+        ("make_run_dir", "/var/run/ea-gate", 496, 497),
+        ("umask", 0o027),
+        ("chdir", "/"),
+        ("become", 496, 497),
+        ("execve", "/usr/bin/sandbox-exec", launcher.command(launcher.TREE),
+         {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "EA_GATE_MODE": "enforce"})]
+
+
+@pytest.mark.parametrize("ids", [{"pw_uid": 0}, {"pw_gid": 0}])
+def test_the_launcher_stops_when_the_gates_user_is_root(started, ids):
+    steps, who = started
+    vars(who).update(ids)
+    with pytest.raises(SystemExit, match="must not be root"):
+        launcher.main()
+    assert steps == []
+
+
+def test_the_job_log_starts_again_once_it_is_large(tmp_path):
+    f = tmp_path / "log"
+    for size, left in ((launcher.LOG_MAX, launcher.LOG_MAX), (launcher.LOG_MAX + 1, 0)):
+        f.write_bytes(b"x" * size)
+        with f.open("ab") as fh:
+            launcher.trim_log(fh.fileno())
+        assert f.stat().st_size == left
 
 
 def test_the_gate_starts_in_its_sandbox():
@@ -457,8 +676,54 @@ def test_linux_takes_the_same_steps_in_the_same_order(tmp_path):
         assert pc.calls() == want, args
     assert pc.token.read_text() == TOKEN
     pc.mark("no-start")
-    assert pc.run().returncode == 1
+    r = pc.run()
+    assert r.returncode == 1 and "the last words of the gate" in r.stdout
     assert pc.calls()[-1] == "systemctl stop ea-graph-gate" and pc.token.read_text() == TOKEN
+
+
+_LINUX_UNIT = """\
+[Unit]
+Description=EA Graph gate (holds the Microsoft sign-in; checks each request against a fixed list)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ea-keys
+Group=ea-keys
+EnvironmentFile=/etc/ea-gate/gate.env
+ExecStart=/python3 -I /opt/ea-gate/preprocessor/graph_gate.py
+Restart=always
+RestartSec=3
+RuntimeDirectory=ea-gate
+RuntimeDirectoryMode=0755
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+ReadWritePaths=/var/lib/ea-keys /var/log/ea-gate
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+def test_the_linux_service_and_its_socket_are_the_same(tmp_path):
+    pc = Host(tmp_path, "Linux")
+    assert pc.run().returncode == 0
+    unit = pc.at("/etc/systemd/system/ea-graph-gate.service").read_text()
+    assert unit.replace(str(pc.root), "") == _LINUX_UNIT
+    script = (ROOT / "deploy" / "enable-graph-gate.sh").read_text()
+    where = re.search(r"^SOCKET=(\S+)$", script, re.M).group(1)
+    assert where == "/run/ea-gate/gate.sock"
+    assert f'else "{where}"' in (ROOT / "preprocessor" / "graph_gate.py").read_text()
 
 
 def test_another_system_is_refused_before_any_change(tmp_path):

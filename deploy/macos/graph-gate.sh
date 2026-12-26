@@ -29,6 +29,8 @@ UNIT="/Library/LaunchDaemons/$GATE_LABEL.plist"
 JOB_LOG=/var/log/ea-graph-gate.log
 GATE_WHY="sudo tail $JOB_LOG"
 PY=/Library/Developer/CommandLineTools/usr/bin/python3
+# The Python version that graph-gate-packages.txt has files for.
+PY_FOR=3.9
 # urllib3 warns about the TLS library Apple builds its Python with.
 PY_QUIET="-W ignore:urllib3"
 # The gate's user has no screen, so its sign-in prints the link and the
@@ -54,10 +56,14 @@ root_alone(){
 host_ready(){
     [ "$(uname -m)" = arm64 ] \
         || die "The Graph gate needs a Mac with Apple silicon: one of its packages has no current version for Intel. Nothing was changed."
-    "$PY" -I -c 'import sys' 2>/dev/null \
+    local version
+    version="$("$PY" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)" && [ -n "$version" ] \
         || die "Apple's Python is not here. Install the Command Line Tools with xcode-select --install, then run this again. Nothing was changed."
     root_alone "$PY" && root_alone "$(readlink -f "$PY")" \
         || die "$PY can be changed by a user other than root, so the gate does not run on it. Install the Command Line Tools again, then run this again. Nothing was changed."
+    # Checked here and not left to pip, whose failure reads as a network one.
+    [ "$version" = "$PY_FOR" ] \
+        || die "Apple's Python on this Mac is $version, and this version of the gate needs $PY_FOR. Nothing was changed. If the gate is installed here, Outlook mail is off until an update supports the new Python. To get mail back now: sudo bash deploy/enable-graph-gate.sh --rollback"
 }
 packages_ready(){ :; }   # finish_tree puts them in the gate's own tree
 passkey_package_ready(){
@@ -172,7 +178,10 @@ gate_stop(){
     # The old gate's socket answers no one; the next gate makes its own.
     rm -f "$SOCKET"
 }
-gate_off(){ gate_stop; rm -f "$UNIT"; }
+# launchd starts each job whose file is there, so the file goes. It goes last:
+# a rollback that stops half-way leaves a gate that --update starts again.
+gate_off(){ gate_stop; }
+gate_remove(){ rm -f "$UNIT"; }
 gate_start(){
     gate_stop
     launchctl enable "system/$GATE_LABEL"

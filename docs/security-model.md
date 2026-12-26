@@ -2042,8 +2042,10 @@ then `--update` when the audit says its list differs
   - *The Python.* The gate runs on Apple's Python from the Command Line Tools, since root alone can
     change it. The packages it needs are a list with fixed versions and hashes
     (`deploy/macos/graph-gate-packages.txt`), inside the gate's own tree. One of them has no current
-    version for an Intel Mac, so the script says so there and changes nothing. When Apple's tools
-    bring another Python version, run `--update` once.
+    version for an Intel Mac, so the script says so there and changes nothing. The list is for one
+    Python version (3.9). If Apple's tools bring another one, the gate stops and Outlook mail is off.
+    `--rollback` then gives the sign-in back to you at once. After an update whose list is for the
+    new version, install the gate again. Until then the script says so and changes nothing.
   - *The service.* A LaunchDaemon (`org.ea-system.ea-graph-gate`) starts a small program of root's.
     It makes the socket's folder, reads the gate's settings, becomes `ea-keys` and starts the gate
     in a sandbox. The sandbox lets the gate write only in its own folders, and it cannot read the

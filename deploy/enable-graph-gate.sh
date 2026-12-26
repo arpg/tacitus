@@ -133,6 +133,7 @@ finish_tree(){ :; }   # $1: the new tree, root's already, before it goes in plac
 gate_state(){ systemctl is-active ea-graph-gate 2>/dev/null || true; }
 gate_stop(){ systemctl stop ea-graph-gate 2>/dev/null; }
 gate_off(){ gate_stop; systemctl disable ea-graph-gate >/dev/null 2>&1; }
+gate_remove(){ :; }   # after a rollback: what must not stay (the Linux unit stays, disabled)
 gate_start(){
     systemctl enable ea-graph-gate >/dev/null 2>&1
     systemctl restart ea-graph-gate
@@ -340,8 +341,11 @@ return_tokens(){
     ( tc_enter "$AUTH" && auth_is_owners || { red "  the auth directory is not the owner's; the files stay with the gate"; exit 1; }
       for t in $TOKENS; do
           if [ -f "$GATE_AUTH/$t" ]; then
+              # The gate keeps its file until the owner has the whole of it,
+              # and a part of one never stays in the owner's folder.
               install -o "$REAL_USER" -g "$REAL_GROUP" -m 600 -- "$GATE_AUTH/$t" "./$t" \
-                  && rm -f -- "$GATE_AUTH/$t" && say "  returned $t"
+                  || { rm -f -- "./$t"; red "  could not copy $t to $AUTH; the gate keeps it"; exit 1; }
+              rm -f -- "$GATE_AUTH/$t" && say "  returned $t"
           fi
       done )
 }
@@ -539,8 +543,9 @@ pass_hours(){
 rollback(){
     need_root
     gate_off
-    return_tokens || die "Nothing else was changed. Fix the auth directory (deploy/enable-mail-mediation.sh), then run --rollback again."
+    return_tokens || die "The gate still holds the Microsoft sign-in and is stopped, so Outlook mail is off. Check that the disk is not full and that the auth directory is yours (deploy/enable-mail-mediation.sh), then run --rollback again. To start the gate again instead, run --update."
     rm -f "$MARKER"
+    gate_remove
     restart_clients
     grn "The Microsoft sign-in is the owner's again; the gate is off."
     say "The user $GATE_USER, $GATE_TREE and $GATE_LOG_DIR stay; remove them by hand if you want."
@@ -567,7 +572,7 @@ case "${1:-}" in
     --pass-hours) pass_hours "${2:-}" ;;
     --status)    status ;;
     --rollback)  AUDIT_AFTER=1; rollback ;;
-    *)           sed -n '2,40p' "$0"; exit 2 ;;
+    *)           sed -n '2,/^set -uo/{/^#/p;}' "$0"; exit 2 ;;
 esac
 rc=$?
 [ "$rc" != 0 ] || [ -z "$AUDIT_AFTER" ] || audit_refresh "$REAL_USER" "$SRC"

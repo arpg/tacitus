@@ -6,3 +6,9 @@
   a Mac with Apple silicon as it does on Linux, with the same options,
   and `--rollback` gives the sign-in back. Your sign-in moves only after
   the gate answers with it.
+- **`--rollback` of the Graph gate says when it could not give the sign-in
+  back.** On Linux and on a Mac, a file that cannot be copied stays with
+  the gate, the command ends with an error, and `--update` starts the
+  gate again.
+- **The Graph gate answers many requests that come at the same moment.**
+  Its waiting line held five callers, and the next one was refused.

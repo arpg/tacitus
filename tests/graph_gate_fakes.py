@@ -50,6 +50,7 @@ class Host:
         self.token = self.auth / "msal_token_cache.json"
         self.token.write_text(TOKEN)
         self.info(SIGNED_IN)
+        self.python_version("3.9")
         self._code(script)
         self._python()
         self.path = host_tools.toolbox(base, self._stubs(), TOOLS)
@@ -60,8 +61,24 @@ class Host:
 
     def mark(self, name: str) -> None:
         """A mark a stub looks for: machine-intel, no-python, python-writable,
-        no-start, no-packages, no-load."""
+        no-start, no-packages, package-link, no-load, slow-stop (the job is
+        there for a while after its stop), disk-full (a copy into the
+        owner's folder ends half-way), mediator (that job is there too)."""
         (self.state / name).write_text("")
+
+    def unmark(self, name: str) -> None:
+        (self.state / name).unlink()
+
+    def python_version(self, version: str) -> None:
+        (self.state / "version").write_text(version)
+
+    def persons(self, path: Path) -> None:
+        """The file at `path` belongs to a person, not to root."""
+        (self.state / "persons").write_text(f"{path}\n")
+
+    def types(self, answer: str) -> None:
+        """What the person at the terminal answers to a question."""
+        (self.state / "typed").write_text(f"{answer}\n")
 
     def at(self, path: str) -> Path:
         return self.root / path.lstrip("/")
@@ -97,6 +114,7 @@ class Host:
                              "/etc/systemd/system/"):
                     text = text.replace(path, f"{self.root}{path}")
                 text = self._swap(text, "SOCKET=/run/", f"SOCKET={self.root}/run/")
+                text = text.replace("</dev/tty", f'<"{self.state}/typed"')
             elif rel == "deploy/macos/graph-gate.sh":
                 text = self._swap(text, "PATH=/usr/bin:/bin:/usr/sbin:/sbin\nexport PATH\n", "")
                 text = self._swap(text, "SOCKET=/var/run/", f"SOCKET={self.root}/var/run/")
@@ -132,12 +150,21 @@ S="{self.state}"
 case "$*" in
   *"c.info(fresh=True)"*)
     if {sockets}; then cat "$S/info"; else echo '{{"ok": false}}'; fi ;;
+  *"sys.version_info"*) cat "$S/version" ;;
   *"-m pip install"*)
     echo "pip $*" >> "$S/log"
     [ ! -e "$S/no-packages" ] || exit 1
-    while [ $# -gt 0 ]; do [ "$1" != --target ] || mkdir -p "$2"; shift; done ;;
+    while [ $# -gt 0 ]; do
+      if [ "$1" = --target ]; then
+        mkdir -p "$2"; [ ! -e "$S/package-link" ] || ln -s /elsewhere "$2/link"
+      fi
+      shift
+    done ;;
   *"import graph_gate, graph_client, msal"*) echo "load-check" >> "$S/log"; [ ! -e "$S/no-load" ] ;;
-  *"import msal, requests"*|*"import cryptography"*|*"import sys") ;;
+  *"import release_packages, cryptography"*)
+    for at; do :; done
+    [ ! -e "$S/no-load" ] && [ -f "$at/release_packages.py" ] && [ -d "$at/../.packages" ] ;;
+  *"import msal, requests"*|*"import cryptography"*) ;;
   *"graph_client.authenticate()"*) echo "sign-in BROWSER=${{BROWSER:-}}" >> "$S/log" ;;
   *) exec "{sys.executable}" "$@" ;;
 esac
@@ -164,22 +191,24 @@ esac
 esac
 """,
             "sudo": head + '[ "$1" = -u ] && { u="$2"; shift 2; } || u=root\nlog "as $u: ${1##*/}"\nexec "$@"\n',
-            "install": head + """log "install $*"
+            "install": head + f"""log "install $*"
 dir= mode=
 while [ $# -gt 0 ]; do case "$1" in
   -d) dir=1; shift ;; -o|-g) shift 2 ;; -m) mode="$2"; shift 2 ;; --) shift; break ;; *) break ;; esac; done
+[ ! -e "$S/stopping" ] || log "the job still runs"
+case "$1" in "{r}"/var/lib/ea-keys/*) [ ! -e "$S/disk-full" ] || {{ echo part > "$2"; exit 1; }} ;; esac
 if [ -n "$dir" ]; then mkdir -p "$@"; else cp "$1" "$2" && command chmod "$mode" "$2"; fi
 """,
             "chown": head + 'log "chown $*"\n',
             "chmod": head + f'log "chmod $*"\ncase "$1" in -N|+a) exit 0 ;; esac\n'
                             f'exec "{host_tools.host_tool("chmod")}" "$@"\n',
             "sleep": "#!/bin/sh\nexit 0\n",
-            "stat": head + '[ "$1" = -f ] || exit 1\n[ "$2" = %u ] && { echo 0; exit; }\n'
+            "stat": head + '[ "$1" = -f ] || exit 1\n[ "$2" = %u ] && { grep -qxF "$3" "$S/persons" 2>/dev/null && echo 501 || echo 0; exit; }\n'
                            '[ -e "$S/python-writable" ] && echo 775 || echo 755\n',
             "useradd": head + 'log "useradd $*"; touch "$S/user"\n',
             "systemctl": head + listen + f"""log "systemctl $*"
 case "$1" in
-  restart) listen "{r}/run/ea-gate"; touch "$S/running" ;;
+  restart) rm -f "{r}/run/ea-gate/gate.sock"; listen "{r}/run/ea-gate"; touch "$S/running" ;;
   stop) rm -f "$S/running" "{r}/run/ea-gate/gate.sock" ;;
   is-active) [ -e "$S/running" ] && echo active || echo inactive ;;
 esac
@@ -187,12 +216,20 @@ exit 0
 """,
             "journalctl": head + 'echo "the last words of the gate"\n',
             "launchctl": head + listen + f"""[ "$1" = print ] || log "launchctl $*"
+old() {{ [ -e "{r}/Library/LaunchDaemons/edu.colorado.ea-chat-bot.plist" ]; }}
 case "$1 $2" in
-  "print system/org.ea-system.ea-graph-gate") [ -e "$S/loaded" ] && printf '\\tpid = 4242\\n' || exit 113 ;;
-  "print system/org.ea-system.ea-chat-bot") ;;
+  "print system/org.ea-system.ea-graph-gate")
+    if [ -s "$S/stopping" ]; then sed 1d "$S/stopping" > "$S/left"; mv "$S/left" "$S/stopping"
+    elif [ -e "$S/stopping" ]; then rm -f "$S/stopping" "$S/loaded"; fi
+    [ -e "$S/loaded" ] && printf '\\tpid = 4242\\n' || exit 113 ;;
+  "print system/org.ea-system.ea-chat-bot") ! old || exit 113 ;;
+  "print system/edu.colorado.ea-chat-bot") old || exit 113 ;;
+  "print system/org.ea-system.ea-mail-mediator") [ -e "$S/mediator" ] || exit 113 ;;
   print*) exit 113 ;;
   "bootstrap system") touch "$S/loaded"; listen "{r}/var/run/ea-gate" ;;
-  bootout*) rm -f "$S/loaded" ;;
+  bootout*)
+    if [ -e "$S/slow-stop" ] && [ -e "$S/loaded" ]; then printf 'a\\nb\\nc\\n' > "$S/stopping"
+    else rm -f "$S/loaded"; fi ;;
 esac
 """,
             "plutil": head + f'exec "{py}" -c \'import plistlib,sys; plistlib.load(open(sys.argv[1], "rb"))\' "$2"\n',
