@@ -171,3 +171,15 @@ def test_consent_text_and_who_needs_it():
     text = "\n".join(PM.describe(o))
     assert "owner verb get-example-dms [SAFE]" in text and "graph_actions get-example-dms" in text
     assert "[GATED]" in text and "owner cron refresh" in text
+
+
+def test_the_consent_text_calls_named_hosts_no_limit():
+    norm, _ = PM.load(FIX / "example-notes")
+    s = PM.capability_summary(norm)
+    for hosts, words in ((["a.example", "b.example"], "says it uses a.example, b.example"), ([], "names no internet site")):
+        s["network"]["domains"] = hosts
+        lines = [ln for ln in PM.describe(s) if ln.startswith("network: ") and "resident may reach" not in ln]
+        assert lines == [f"network: {words} (not a limit: it can reach any site)"]
+    owner, _ = PM.load(FIX / "example-chat-reader")
+    assert "sending mail as you" in PM.describe(PM.capability_summary(owner))[0]
+    assert "sending mail as you" not in PM.describe(s)[0]
