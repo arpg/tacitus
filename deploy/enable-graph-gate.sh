@@ -82,6 +82,9 @@ ROOT_GROUP=root
 PY_QUIET=""
 # Where a gate that does not start says why.
 GATE_WHY="journalctl -u ea-graph-gate"
+# The sign-in: where its link opens, and what opens it (none: Python's own).
+LINK_WHERE="any browser"
+LINK_OPENER=""
 
 red(){ printf '\033[31m%s\033[0m\n' "$*"; }
 grn(){ printf '\033[32m%s\033[0m\n' "$*"; }
@@ -428,10 +431,10 @@ chat_sign_in(){
 sign_in(){
     need_root
     [ -d "$GATE_TREE/preprocessor" ] || die "The Graph gate is not installed."
-    say "A Microsoft sign-in as the gate. Open the link it prints in any browser."
+    say "A Microsoft sign-in as the gate. Open the link it prints in $LINK_WHERE."
     # The unit's environment file, read as data, then graph_client's own
     # sign-in. A sign-in that still works is kept.
-    sudo -u "$GATE_USER" env -i PATH=/usr/bin:/bin "$PY" -I $PY_QUIET -c '
+    sudo -u "$GATE_USER" env -i PATH=/usr/bin:/bin ${LINK_OPENER:+"BROWSER=$LINK_OPENER"} "$PY" -I $PY_QUIET -c '
 import os, sys
 for line in open(sys.argv[2]):
     key, eq, value = line.rstrip("\n").partition("=")

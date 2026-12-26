@@ -31,6 +31,10 @@ GATE_WHY="sudo tail $JOB_LOG"
 PY=/Library/Developer/CommandLineTools/usr/bin/python3
 # urllib3 warns about the TLS library Apple builds its Python with.
 PY_QUIET="-W ignore:urllib3"
+# The gate's user has no screen, so its sign-in prints the link and the
+# person opens it. The address Microsoft sends them back to is this Mac's.
+LINK_WHERE="a browser on this Mac"
+LINK_OPENER="/bin/echo %s"
 ROOT_GROUP=wheel
 GATE_PATHS="$GATE_PATHS deploy/macos/graph-gate-run.py deploy/macos/graph-gate.sb deploy/macos/graph-gate-packages.txt"
 
