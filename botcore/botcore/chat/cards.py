@@ -131,6 +131,15 @@ class ConfirmationCard:
     # chat shows it as an alert line above the buttons; Slack as a context
     # line. Empty on a card no press failed on.
     failed: str = ""
+    # Lines that work for minutes and must not stay in the chat record (a
+    # sign-in's link and code). A front end that keeps the record itself
+    # stores none of them: the web chat's app reads what `live` names from
+    # the bot's memory and draws it on the card. Slack shows them on the
+    # card alone, never in the notification text, until the next update.
+    passing: list[str] = field(default_factory=list)
+    # What the web app fetches for this card and draws on it: "signin"
+    # (`/api/settings/signin-live`), or empty.
+    live: str = ""
 
 
 # Reactions the owner can put on a card, by the role of the action they pick.

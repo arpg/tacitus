@@ -91,9 +91,20 @@ def _is_pair_link_text(text: str) -> bool:
     return signin_addresses.has_pair_link(text)
 
 
+def _is_model_signin_text(text: str) -> bool:
+    """`connect Codex` (hosted_signin.py): the bot's own to answer, since
+    the model that would read it can be the one that is signed out."""
+    try:
+        from preprocessor import hosted_signin
+    except Exception as e:
+        log.warning(f"AI sign-in unavailable: {e}")
+        return False
+    return bool(hosted_signin.parse_command(text))
+
+
 def _is_bot_command(text: str) -> bool:
     return (bool(_BOT_COMMAND_RE.match(text or "")) or _is_google_signin_text(text)
-            or _is_outlook_signin_text(text) or _is_pair_link_text(text))
+            or _is_outlook_signin_text(text) or _is_pair_link_text(text) or _is_model_signin_text(text))
 
 
 # How long one membership answer for a registered room stands.

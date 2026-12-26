@@ -230,7 +230,7 @@ def command(computer, monkeypatch):
     monkeypatch.setattr(rs, "_swap_reaction", lambda *a: None)
     monkeypatch.setattr(rs, "_turn_lane", lambda *a: "main")
     for name in ("_handle_usage_tip_reply", "_handle_outlook_signin", "_handle_google_signin",
-                 "_handle_unmatched_signin"):
+                 "_handle_model_signin", "_handle_unmatched_signin"):
         monkeypatch.setattr(rs, name, lambda *a, **k: False)
     monkeypatch.setattr(model_arms, "pin", lambda ch, th, arm, **k: pins.append(arm))
     monkeypatch.setattr(model_arms, "arm_of", lambda *a: None)
@@ -677,8 +677,8 @@ def test_the_line_for_a_run_that_did_not_finish(capsys, monkeypatch):
     monkeypatch.setattr(sys, "stdin", io.StringIO("401 Unauthorized"))
     assert hosted_failure.main(["ended", "--model", "codex", "--again", "ask for it again in chat"]) == 0
     assert capsys.readouterr().out == (
-        ":warning: The bot’s Codex account needs to sign in. Sign in to Codex again on the computer that "
-        "runs it, then ask for it again in chat.\n")
+        ":warning: The bot’s Codex account needs to sign in. Say `connect Codex` in the chat to "
+        "sign in again, then ask for it again in chat.\n")
 
 
 # ── the context export ────────────────────────────────────────────────
