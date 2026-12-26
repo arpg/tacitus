@@ -1,9 +1,11 @@
 # macOS native accounts
 
-- **Status:** a prototype tested on Linux against a fake helper, and a
-  read-only probe tested against a made-up Mac. The prototype is in no
-  install, no real account is read on a Mac, and nothing is wired into
-  `graph_actions.py` or the accounts seam. "Design for the native
+- **Status:** the calendars are wired in, read only: with
+  `calendar.backend` `macos` the briefing, the times Tacitus offers and
+  the calendar commands read the calendars on the Mac. Setup does not offer
+  it; "Read the calendars on this Mac" says how to turn it on by hand. Mail
+  is a prototype and is in no install. Both are tested against a fake
+  helper; no real account has been read on a Mac. "Design for the native
   backend" below is the plan for the product; "First tests on a Mac" is
   the order to try the helper in. The helper is Tacitus.app, which only
   reads and runs in its own sandbox; CI builds it and runs it on a Mac
@@ -23,7 +25,7 @@
   `tests/test_native_accounts.py`, `tests/test_native_app.py`,
   `tests/test_mac_helper_release.py`,
   `tests/test_native_helper_app.py`, `tests/test_native_helper_live.py`,
-  `tests/test_availability.py`.
+  `tests/test_mac_calendar.py`, `tests/test_availability.py`.
 - **Companion:** [model-routing.md](model-routing.md), the per-task local
   or hosted model table the same user asked for.
 
@@ -58,7 +60,7 @@ read `~/.ea-private/native-accounts.json` instead (its `backend` block;
 `preprocessor/accounts.py`, "Where the choice is read"). None of the three values
 widens what the resident may do. The verb gate is the same on every backend.
 
-**Recommended Mac default:** `mail.backend` `macos`, `calendar.backend`
+**The Mac default once mail is built:** `mail.backend` `macos`, `calendar.backend`
 `macos`, `availability.provider` `owa`. The long-term path for free/busy,
 and for registration-free Graph and Google on every platform, is one
 Tacitus app per provider ("The long-term path").
@@ -221,6 +223,65 @@ python3 preprocessor/native_accounts.py calendars   # every calendar EventKit se
   comes from the Mac.
 - `contacts.enabled`: the Contacts framework answers `resolve-contact`.
 
+## Read the calendars on this Mac
+
+Tacitus reads the calendars that Calendar shows on this Mac. It cannot add,
+move or delete an event there. Mail stays on Outlook or Gmail. Setup does
+not offer this, so it is turned on by hand, as the owner, in this order:
+
+1. Put the app on the Mac: `python3 scripts/native_app.py install`.
+2. Open Mail, then run `python3 preprocessor/native_accounts.py
+   request-access` and answer at the Mac's screen. It asks for Calendars,
+   Contacts and Mail; only Calendars is needed.
+3. List the calendars: `python3 preprocessor/native_accounts.py calendars`.
+4. Write `~/.ea-private/native-accounts.json` (mode 0600) with the
+   calendars Tacitus may read. No `mail` part is needed:
+
+   ```json
+   {"calendar": {"calendars": [
+      {"id": "<id>", "title": "Work"},
+      {"id": "<id>", "title": "Family", "blocking": false}]}}
+   ```
+
+   A calendar with `"blocking": false` is shown and never takes your time.
+   A calendar the Google part of Tacitus reads already stays out of the
+   list, or its events count twice. A calendar with the EA's own rules is
+   named as `ea_managed` too ("The scope file"); its rules count only when
+   no Google account holds an EA-Managed calendar.
+5. Choose it. Name the mail you have, with its account when it is Gmail:
+   `python3 preprocessor/accounts.py set --mail graph --calendar macos`, or
+   `... set --mail gmail --mail-account <address> --calendar macos`. This is
+   the owner's copy, which the assistant cannot change.
+6. Write the same in `~/.ea/config/ea-config.json`: `"calendar":
+   {"backend": "macos"}`. With no Microsoft sign-in, also
+   `"availability": {"provider": "none"}` ("Other people's free/busy").
+7. Restart Tacitus, then run `python3 scripts/ea-doctor.py`. The rows
+   `calendar backend` and `native accounts: ...` say what is missing.
+
+**What changes.** The briefing, the times offered, the check of a draft's
+times, the lookup of meetings with someone and the closure check read the
+Mac. Google accounts in `scheduling-preferences.json` are read beside it as
+before, and an event can still be added to one of those.
+
+**When the Mac's calendars cannot be read** (the app is not there, a
+permission is not given, a chosen calendar is gone, no answer in time), the
+read fails. All the chosen calendars are read or none is. The solver gives
+one plain sentence and no time, the briefing goes on and says so, and the
+status light has a condition for it. An unread calendar never counts as an
+empty one.
+
+**When a change is asked for,** the answer is one plain sentence: make it in
+the Calendar app. No button, hold or invitation is offered for the main
+calendar.
+
+**Times.** A timed event is an instant in UTC, so a change to or from
+daylight saving time moves nothing. An all-day event keeps its dates in
+every zone. Each occurrence of a repeating event is an event of its own,
+with an id of its own, and the EA-Managed mirror gets each on its own.
+
+**To go back,** run step 5 with `--calendar graph` or `--calendar google`,
+and write the same in `ea-config.json`.
+
 ## Identities
 
 | Graph | Native | Note |
@@ -262,13 +323,13 @@ the fake), **design** (specified here, not yet built), **partial**,
 | `snooze-message`, `wake-snoozed` | SAFE | Mail flag, move to archive, the same `snoozed-messages.json` | emulated: Mail flags carry no due date |
 | `create-todo` | SAFE | EventKit reminders (a fourth prompt) | design, optional |
 | `resolve-contact` | SAFE | Contacts framework (`native_accounts.resolve_contact`) | partial: the People API's ranking by recent contact is lost |
-| `calendar-view` | SAFE | `list-events`, Graph's calendarView shape | built |
-| `get-event` | SAFE | `get-event` | built |
-| `clear-hold` | SAFE | `delete-event` on a hold: the `[EA Hold]` line in the notes stands in for the category | built |
+| `calendar-view` | SAFE | `list-events`, Graph's calendarView shape | built, wired |
+| `get-event` | SAFE | `get-event` | built, wired |
+| `clear-hold` | SAFE | `delete-event` on a hold: the `[EA Hold]` line in the notes stands in for the category | client built; the verb refuses until slice 10 |
 | `send-draft` | GATED | `send-message` after the gate | built (Mail behaviour to verify) |
 | `schedule-send` | GATED | `scheduled_sends.py` calls `send_draft` with its signed credential | design; the agent must be running at send time |
-| `create-event` | GATED | `create-event`, attendee-less | built; **with attendees: gap** [S6] [S7]. Experiment: Calendar.app scripting [S9]. Until then the answer is `unsupported`, and the owner sends the invitation from Calendar or Outlook. |
-| `update-event`, `delete-event` | GATED | EventKit `save`, `remove` | helper built, client design; whether the server notifies attendees when the organizer moves or deletes a meeting through EventKit is to verify |
+| `create-event` | GATED | `create-event`, attendee-less | client built, the verb refuses until slice 10; **with attendees: gap** [S6] [S7]. Experiment: Calendar.app scripting [S9]. Until then the answer is `unsupported`, and the owner sends the invitation from Calendar or Outlook. |
+| `update-event`, `delete-event` | GATED | EventKit `save`, `remove` | design, the verbs refuse until slice 10; whether the server notifies attendees when the organizer moves or deletes a meeting through EventKit is to verify |
 | free/busy (getSchedule) | SAFE (solver) | the availability provider | see "Other people's free/busy" |
 | mailbox settings, working hours | read | none | gap; the EA-Managed `wh` tokens are already the solver's source |
 | Teams DMs plugin, Outlook-category tagger | owner | none | Graph-only |
@@ -316,14 +377,13 @@ the agent, so it reports the agent's grants, not the shell's:
 | `native accounts: outlook-web-auth token` (owa) | the plugin holds a token | no token now | |
 | `native accounts: <calendar, mail, contacts> permission` | authorized | not asked yet; Mail not running | denied (fix: the Privacy & Security pane) |
 | `native accounts: Mail account <name>` | its role mailboxes exist | | not in Mail, or a mailbox is missing |
-| `native accounts: calendars` | every scope calendar exists | | one is gone |
+| `native accounts: calendars` | every scope calendar exists, and one is the owner's own | the helper did not list them | one is gone, or none is the owner's own: no calendar is read |
 
-Until the readers switch to the native clients ("The order of build",
-slices 3 and 4), intake
-reads Outlook no matter what `mail.backend` says. The doctor fails
-`mail backend` and `calendar backend` for `macos` (`check_backends`,
-`accounts.doctor_rows`). The failure message says only that `graph` is read
-today. The doctor also checks the Microsoft sign-in on every install.
+`calendar backend` passes for `macos`. `mail backend` fails for it
+(`check_backends`, `accounts.doctor_rows`): until slice 4 of "The order of
+build", intake reads Outlook when `mail.backend` says `macos`. The doctor
+checks the Microsoft sign-in when mail, the calendar or other people's
+free/busy comes from Graph.
 
 The app is signed ad hoc, so macOS ties a grant to its code hash. An app
 with changed code is expected to ask again (to verify). The same app, byte
@@ -1112,6 +1172,8 @@ plain sentence. Nothing is skipped silently.
 | Editing a draft | Mail keeps no editable draft for a script. An edit saves a new draft and deletes the old one, and the earlier approval no longer fits it. A change the person makes in Mail is seen at send time, when the helper reads the draft from Mail and compares it with what was approved. | A new Send card: "You changed this draft in Mail. This is what will go." |
 | Send behind the Send button | The helper verifies the token, marks it used, checks the draft in Mail against the approved content, then tells Mail to send. Mail answers before the message leaves; a failure in Mail's outbox (offline, a password prompt) reaches no script. So the helper looks for the Message-ID in Sent for up to a minute. | "Sent." only when it is in Sent. Else: "Handed to Mail. It is not in Sent yet; I will check again." and a health line if it never arrives. |
 | Scheduled send | The helper holds its own record from the moment of the Schedule click and sends at the time, so this Mac must be awake then. A draft that changed since the click is not sent; the person gets a new card. | Before the person confirms: "This Mac must be awake at 8:00. If it sleeps, the mail goes when it wakes." |
+| A calendar that cannot be read | The read fails as a whole; the solver gives no time ("Read the calendars on this Mac"). | "The Mac does not let Tacitus read your calendars. On the Mac, open System Settings, Privacy & Security, Calendars, and give Tacitus full access. Your calendar was not read, so no time can be called free." |
+| Every change to a calendar, until slice 10 | `create-event`, `update-event`, `delete-event` and `clear-hold` answer `unsupported` before an approval is used, and nothing stages one for the main calendar. | "Tacitus can read the calendars on your Mac but cannot add, move or delete events there. Make the change in the Calendar app." |
 | Invitations | EventKit cannot add attendees or send an invitation. An event with guests answers `unsupported`; the event is made on the owner's calendar without them. | "Calendar on this Mac cannot invite for me. The event is on your calendar; add the guests in Calendar." |
 | Other people's free/busy | None without a provider ("Other people's free/busy"). | "I could not see their calendars. I offered times; they pick." |
 | Search | A scan in Mail, over the scope's mailboxes and `search_days`. | "I searched the last 90 days of Inbox, Sent and Archive." |
@@ -1220,7 +1282,7 @@ Mac" is what only a person at a Mac with real accounts can prove.
 | 0 | The probe (built; [dev/mac-accounts-probe.md](dev/mac-accounts-probe.md)) | masking and the report against a made-up Mac; the hand-over to Terminal with stand-ins; on the test Mac: the empty case, the SSH case, the start time | a contributor's report with an Exchange account: account type, mailbox names, bulk-read times, Message-ID form, threading headers, the prompt texts |
 | 1 | RFC ids on rows, the resolver, `thread_keys.py check` and `shadow` | lodge fills the columns on Graph and Gmail fixtures; the grep test that no join reads them; a duplicate Message-ID resolves to `ambiguous`, and a stranger's message that names a row's root is no evidence on the fallback join | the owner runs `check` and `shadow` on the Outlook mailbox (read-only; counts) |
 | 2 | The helper as a product part: an app that only reads, its own sandbox, the queue checks (built); the build on GitHub, the install and the update of it (built; the first record is still to come, issue #990) | CI's macOS job builds it, runs `version` and `status`, and checks that the profile refuses a write outside the queue and its own folder, any network, any program but `osascript`; that it does not start unconfined; that a verb that changes something, a link and a file with a second name are refused; an app exchanged for another under a launch agent, and a dead one exchanged back; the recorded app fetched, checked and started | no Gatekeeper warning; the prompts name Tacitus; a changed app asks again and the same app does not (First tests, items 1 to 4) |
-| 3 | Calendar read through the seam: `macos` in `accounts.WIRED` for calendars | `CALENDAR_CONTRACT` against the fake; the solver skips non-blocking calendars; doctor rows | Exchange, Google and iCloud calendars, recurring and all-day events (items 5 and 6). The first thing a Mac user sees work. |
+| 3 | Calendar read through the seam (built): `macos` in `accounts.WIRED` for calendars, turned on by hand | `CALENDAR_CONTRACT` against the fake; the solver skips non-blocking calendars; doctor rows | Exchange, Google and iCloud calendars, recurring and all-day events (items 5 and 6). The first thing a Mac user sees work. |
 | 4 | Mail read: the mail contract and the readers' reads, with the time budgets | `tests/test_accounts.py` (it prints what the native client lacks) passes for `macos`; the budgets with a slow fake | a large inbox: every read inside its budget, Mail still usable meanwhile (items 8 to 12) |
 | 5 | Setup: the scope file from the picks (issue #862), the account list through the helper (issue #861, option B), the helper installed before the accounts step | setup against the fake helper; the install check on the test Mac to the accounts step | a new Mac, from install to a first briefing, with a throwaway account |
 | 6 | Closure on this backend: sent and archive joins on the thread root, the meeting answer from the event's status, `ledger_sync`'s states | the closure corpus replayed through the fake native client; a duplicate Message-ID and a forged References chain close nothing | a week in shadow on a contributor's Mac, verdicts compared by hand |
@@ -1238,8 +1300,8 @@ long that takes; what Exchange and Google do when EventKit moves a
 meeting; sleep, wake, logout and a FileVault restart; a tenant that
 refuses Mail's sign-in.
 
-**Where the wiring goes.** Slices 3 and 4 add `macos` to
-`accounts.WIRED`; the readers (`preprocess.py`, `closure_scrubber`,
+**Where the wiring goes.** `accounts.WIRED` has `macos` for calendars, and
+slice 4 adds it for mail; the readers (`preprocess.py`, `closure_scrubber`,
 `ledger_sync`, `scheduling_engine._fetch_all_events`) already take their
 client from `accounts.mail()` and `accounts.calendar()`, behind the
 owner-private choice, as `gmail` and `google` are. Slices 7 to 10 give

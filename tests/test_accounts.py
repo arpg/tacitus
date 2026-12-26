@@ -218,8 +218,9 @@ SPLIT = {("preprocessor/preprocess.py", "<module>", "calendar")}
 # transcript watcher reads the owner's calendar to name a transcript's
 # meeting; the email writer reads the owner's messages in the threads a
 # row's `elsewhere` record names when it was given no thread or draft; the
-# closure check between briefings reads the calendar of a Gmail install
-# through the seam; the thread-key backfill, a verb only a person runs,
+# closure check between briefings reads the calendar of an install that is
+# not on Graph for both through the seam, as the log of a closure it missed
+# and the score of the invites do; the thread-key backfill, a verb only a person runs,
 # reads each row's message by the provider's id; the Teams people
 # directory reads the owner's people list with the mail sign-in; the
 # free/busy provider takes the calendars on this Mac from the seam; the
@@ -235,6 +236,8 @@ ADDED = {("preprocessor/availability.py", "_native_calendar", "calendar"),
          ("preprocessor/transcript_watch.py", "_calendar_events", "calendar"),
          ("preprocessor/email_writer.py", "_compose_and_write", "mail"),
          ("preprocessor/closure_scrubber.py", "_backend_calendar", "calendar"),
+         ("preprocessor/log_missed_closure.py", "_fetch_evidence", "calendar"),
+         ("preprocessor/invite_eval.py", "run", "calendar"),
          ("preprocessor/teams_directory.py", "_fetch", "mail")}
 NOW_ROUTED = [s for s in NOW["accounts"]
               if (s["file"], s["scope"], s["kind"]) not in SPLIT | ADDED]
@@ -651,6 +654,20 @@ def test_set_writes_the_owner_copy_only_in_an_owner_process(private, monkeypatch
     assert accounts.owner_choice()[0]["calendar"] == {"backend": "graph", "account": ""}
 
 
+def test_the_resident_cannot_change_which_calendar_an_owner_process_reads(private, monkeypatch):
+    """ea-config.json is the resident's to write. With the owner's choice on
+    this Mac's calendars, or on Graph, an owner process reads that whatever
+    ea-config.json says, and the doctor names the disagreement."""
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    for owner_value, resident_value in (("macos", "graph"), ("graph", "macos")):
+        _owner_copy(private, {"mail": {"backend": "graph"}, "calendar": {"backend": owner_value}})
+        _write_config({"calendar": {"backend": resident_value}})
+        assert accounts.configured("calendar") == owner_value
+        assert bool(accounts.calendar_write_refusal()) is (owner_value == "macos")
+        assert bool(accounts.calendar_write_note(owner=True)) is (owner_value == "macos")
+        assert len(accounts.disagreements()) == 1
+
+
 # ── 7. the doctor on a Gmail install ──────────────────────────────────
 
 def _gmail_install(tmp_path, *, calendar="google", availability="none", token=True):
@@ -703,3 +720,11 @@ def test_a_calendar_or_free_busy_on_graph_still_needs_the_microsoft_sign_in(
                       monkeypatch)
     assert rows["auth: gmail sign-in"]["status"] == "PASS"
     assert rows["auth: msal_token_cache.json"]["status"] == "FAIL"
+
+
+def test_a_mac_calendar_beside_gmail_needs_no_microsoft_sign_in(tmp_path, monkeypatch):
+    rows = _auth_rows(_doctor(), _gmail_install(tmp_path, calendar="macos"), monkeypatch)
+    assert rows["calendar backend"]["status"] == "PASS"
+    assert rows["calendar backend"]["detail"] == "macos: this Mac's own accounts"
+    assert rows["auth: graph sign-in"]["detail"].startswith("not needed")
+    assert "auth: google calendar sign-in" not in rows

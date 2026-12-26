@@ -422,11 +422,41 @@ def test_a_failed_calendar_read_lands_in_failed_and_the_run_goes_on():
     assert out["calls"] == 4 and out["stopped"] == ""
 
 
-def test_a_graph_client_ignores_the_calendar_argument():
-    cal = FakeCalendar()
+def test_graph_mail_reads_the_calendar_of_another_backend_and_not_graphs():
+    """Mail on Graph and the calendar on a Mac or Google: Graph's own
+    calendar is another one, so it is never read; an event on a calendar
+    that does not hold his time is no evidence."""
+    cal = FakeCalendar([{"subject": "Mine", "blocks_availability": True}, {"subject": "Plain"},
+                        {"subject": "A colleague's", "blocks_availability": False}])
     graph = FakeGraph([page(100)] * 40)
-    cs.read_mail(graph, [row("a", iso(NOW))], calendar=cal)
-    assert cal.calls == []
+    out = cs.read_mail(graph, [row("a", iso(NOW))], calendar=cal)
+    assert [e["subject"] for e in out["calendar"]] == ["Mine", "Plain"] and len(cal.calls) == 1
+    assert not [c for c in graph.calls if "calendarView" in str(c)] and "calendar" not in out["failed"]
+
+
+def test_a_calendar_that_failed_beside_graph_mail_is_failed_and_not_empty():
+    graph = FakeGraph([page(100)] * 40)
+    out = cs.read_mail(graph, [row("a", iso(NOW))], calendar=FakeCalendar(fail=RuntimeError("boom")))
+    assert out["failed"] == ["calendar"] and out["calendar"] == [] and out["sent"]
+    assert not [c for c in graph.calls if "calendarView" in str(c)]
+
+
+def test_the_calendar_client_comes_from_the_seam_unless_both_are_on_graph(monkeypatch):
+    import accounts
+    graph, chosen = FakeGraph([]), {"calendar": "graph"}
+    monkeypatch.setattr(accounts, "configured", lambda kind, **kw: chosen[kind])
+    monkeypatch.setattr(accounts, "calendar", lambda: "the client")
+    assert cs._backend_calendar(graph) is None
+    assert cs._backend_calendar(object()) == "the client"
+    chosen["calendar"] = "macos"
+    assert cs._backend_calendar(graph) == "the client"
+
+    def refuse():
+        raise PermissionError("not for this process")
+    monkeypatch.setattr(accounts, "calendar", refuse)
+    out = cs.read_mail(FakeGraph([page(100)] * 40), [row("a", iso(NOW))],
+                       calendar=cs._backend_calendar(graph))
+    assert out["failed"] == ["calendar"]
 
 
 def test_a_failed_gmail_read_lands_in_failed_and_keeps_the_others():
