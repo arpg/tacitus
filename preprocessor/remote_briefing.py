@@ -99,6 +99,7 @@ from zoneinfo import ZoneInfo
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import briefing_sections as _sections  # noqa: E402
+import calendar_reads  # noqa: E402
 import draft_gate  # noqa: E402
 import institution as _institution  # noqa: E402
 import keep_gate  # noqa: E402
@@ -619,6 +620,15 @@ def _calendar(b: dict, today: date) -> list[str]:
     return out[:14]
 
 
+def calendar_for_model(b: dict, today: date) -> list[str]:
+    """Today's events as a prompt carries them. Calendars on this Mac that
+    were not read say so: an empty list means a day with no event."""
+    lines = _calendar(b, today)
+    if not lines and calendar_reads.mac_not_read(b):
+        return ["NOT READ: the calendar could not be read. Do not say that the day is free or empty."]
+    return lines
+
+
 def _free(b: dict, today: date) -> list[str]:
     out = []
     for s in b.get("availability_merged") or []:
@@ -704,7 +714,7 @@ def ask_plan(agent: str, b: dict, cands: dict[str, dict], *, rules: str, now: da
         profile=_profile(), now=f"{local:%A %Y-%m-%d %H:%M}", rules=rules or "")
     user = {"today_top": top_refs(b, cands) if morning else [],
             "items": _prompt_items(cands, local.date()),
-            "today_calendar": _calendar(b, local.date()), "free_today": _free(b, local.date()),
+            "today_calendar": calendar_for_model(b, local.date()), "free_today": _free(b, local.date()),
             "recently_closed": [_clean(r.get("description"), 120)
                                 for r in (b.get("recently_closed") or [])][:20]}
     # The work record (item_work.py): the call is about every candidate,

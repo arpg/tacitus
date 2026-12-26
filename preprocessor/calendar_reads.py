@@ -67,6 +67,17 @@ _SERVICE = re.compile(r"(?i)\bhttp (?:429|5\d\d)\b|timed? ?out|timeout|connectio
 _PRINTABLE = re.compile(r"[^\x20-\x7e]")
 
 
+def mac_not_read(briefing) -> str:
+    """The plain sentence of a briefing whose read of the calendars on this
+    Mac failed (its `calendar_fetch_errors` entry of kind macos), else "".
+    That briefing holds no event, so a reader that shows or judges the day
+    asks this before it takes no event for an empty day."""
+    for e in (briefing or {}).get("calendar_fetch_errors") or []:
+        if isinstance(e, dict) and e.get("kind") == "macos":
+            return str(e.get("error") or "") or "Your calendar was not read."
+    return ""
+
+
 def record_path() -> Path:
     return owner_trust.private_dir() / FILE_NAME
 
