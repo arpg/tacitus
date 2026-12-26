@@ -276,7 +276,7 @@ def test_a_service_that_is_busy_for_a_moment_gets_the_second_run(lane, error):
 
 @pytest.mark.parametrize("error,runs,words", [
     ("exceeded retry limit, last status: 429 Too Many Requests", 2, "Codex was too busy. Wait a few minutes"),
-    ("unexpected status 401 Unauthorized", 1, "The bot’s Codex account needs to sign in. Sign in to Codex again on"),
+    ("unexpected status 401 Unauthorized", 1, "The bot’s Codex account needs to sign in. Say `connect Codex` in"),
     ("stream disconnected before completion", 2, "Codex could not complete the request."),
 ])
 def test_another_failure_gives_its_reason_and_only_a_passing_one_a_second_run(lane, error, runs, words):

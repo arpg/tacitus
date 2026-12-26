@@ -698,6 +698,12 @@ unchanged.
   unbinds its `e`, and the line reads `e.timeout` (case `stall_resumed`
   records the `UnboundLocalError`). Recorded as it is; #823.
 
+## Parts written as parts
+
+`model_signin.py` (the AI sign-in card) was never in `ea-chat-bot.py`. It
+follows the same rules: the bot imports every name it defines back and
+binds `FRONTEND`, `_CARDS` and `_swap_reaction`.
+
 ## Rerunning a part after a merge
 
 A part is done when the bot no longer defines its first name. After a

@@ -97,6 +97,12 @@ def detail(error: str, provider: str) -> str:
     }.get(k, f"{provider} could not complete the request. The bot log has the details.")
 
 
+# The AI services a person signs in to again from the chat, by name, and
+# the words that ask for the card (hosted_signin.PROVIDERS). Where the card
+# cannot work, the same words give the step on the computer.
+CHAT_SIGN_IN = {"Codex": "connect Codex"}
+
+
 def todo(error: str, provider: str, again: str = "ask again") -> str:
     """What the person can do about it, in one plain sentence. `again` is
     how this work is started once more."""
@@ -104,6 +110,8 @@ def todo(error: str, provider: str, again: str = "ask again") -> str:
     if k == SANDBOX and _not_checked(error):
         import codex_confined
         return f"On the computer that runs the bot, type `{codex_confined.start_again()}`. Then {again}."
+    if k == SIGN_IN and provider in CHAT_SIGN_IN:
+        return f"Say `{CHAT_SIGN_IN[provider]}` in the chat to sign in again, then {again}."
     return {
         LIMIT: f"Wait until the limit resets, then {again}.",
         BUSY: f"Wait a few minutes, then {again}.",
@@ -113,9 +121,21 @@ def todo(error: str, provider: str, again: str = "ask again") -> str:
     }.get(k, f"{again[:1].upper()}{again[1:]}. If it fails again, the computer that runs it needs a look.")
 
 
+def with_card(line: str) -> str:
+    """`line`, a failed reply's, once the sign-in card is under it: it
+    points to the card in place of the words that ask for one."""
+    for words in CHAT_SIGN_IN.values():
+        line = line.replace(f"Say `{words}` in the chat to sign in again, then ask again.",
+                            "Sign in again with the card below, then tap Try again.")
+    return line
+
+
 def fell_back(error: str, provider: str, other: str = "Claude") -> str:
     """The line for a run whose work `other` takes over."""
-    return f":warning: {detail(error, provider)} The bot tried {other} as a fallback."
+    line = f":warning: {detail(error, provider)} The bot tried {other} as a fallback."
+    if kind(error) == SIGN_IN and provider in CHAT_SIGN_IN:
+        line += f" Say `{CHAT_SIGN_IN[provider]}` in the chat to sign in again."
+    return line
 
 
 def ended(error: str, provider: str, *, started_work: bool = False, again: str = "ask again") -> str:

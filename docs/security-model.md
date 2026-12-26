@@ -90,6 +90,7 @@ you), and **a network peer** (a device on your network or tailnet).
 | The network limit ("Threat model") | this computer's services, your local networks, your tailnet and the Tailscale daemon's controls | a hijacked assistant | the internet stays open, so it is no egress control; on a Mac ICMP and multicast pass | `enable-resident-netpolicy.sh --status`; the audit's `tailscaled:` line; the doctor's `network policy` row | the root step, or step 2 |
 | The web chat's sign-in ("Web chat") | the chat, its cards and their buttons | another local account, a network peer, a hijacked assistant | over loopback TCP the proof is weaker; a browser on the bot's own computer pairs with the token; a device paired through the relay trusts the relay's copy of the app | the doctor's `web chat: Tailscale sign-in` row | the private socket (step 3) |
 | Sign-in addresses left out ("Outlook sign-in from the chat") | the code in a pasted sign-in address | a hijacked assistant | on Slack your message stays as you sent it; only the readers leave the code out | none needed | none |
+| The AI sign-in card ("AI sign-in from the chat") | your Codex account, and the login the assistant works with | a hijacked assistant, another local account | OpenAI's page gives the login to whoever made the code, so a code from anywhere but this card is yours to turn down | `hosted-signin.log` in the owner's logs | none |
 | Owner trust rules | owner processes, from data planted in ea-bot space | a hijacked assistant | content the resident writes still shapes what the EA does and shows, by design | `scripts/boundary_lint.py` in the pre-commit hook and CI; the doctor's `owner trust` rows | none |
 | Plugin secrets and the lock ([plugins.md](plugins.md)) | a plugin's secrets, and what a plugin may do | another local account, a hijacked assistant | an old-style plugin you never adopted is unchecked; a plugin's code runs as the resident with its secrets | `ea-plugin.py verify`; the doctor's plugin rows | rotate or adopt when the doctor says (steps 5 and 6) |
 | Signed updates and pinned packages ([updates.md](updates.md)) | the code and Python packages that run as you | a network peer, a change on GitHub without the signing key | whoever holds the release signing key; system packages are never installed | the doctor's `updates` row; `update.py status` | none, unless updates are off |
@@ -224,6 +225,7 @@ it holds no chat credential (Layer 4).
 | Publish a site, push to Overleaf | button-required | Puts the EA's work in front of the public, partners or co-authors ("Public publishing" under Layer 3) |
 | Generic web form data entry, uploads and submission | button-required | Autosave and upload widgets can disclose data before Submit. `web_browser.py` first stages an exact plan for review; only the owner's click authorizes execution |
 | Sign in to Outlook again from the chat | button-required | A new mail sign-in is the owner's to make. See "Outlook sign-in from the chat" below |
+| Sign in to Codex again from the chat | button-required | The approval hands your Codex account to the program that made the code. See "AI sign-in from the chat" below |
 
 ### Outlook sign-in from the chat
 
@@ -288,6 +290,78 @@ gate's step all the same.
   each link, refusal, and sign-in, and a hash of the account's id. It never holds a code,
   a link, or a token. A sign-in also writes its time owner-private. The status light and
   the sentinel read this to clear "Mail sign-in needs you" before the next mail check.
+
+### AI sign-in from the chat
+
+`preprocessor/hosted_signin.py` signs in to Codex on the owner side, and
+`preprocessor/chatbot/model_signin.py` draws the card. Codex asks OpenAI
+for a link and a code. The owner opens the link on any device, signs in
+and types the code there. OpenAI then gives the login to the program that
+made the code. So the card shows only a link and a code from a program
+that the assistant cannot change.
+
+- **The trigger is a tap.** `connect Codex` (the owner's own message, or a
+  button in Settings or on the status light, which says it) only posts a
+  :lock: card. The bot also posts the card under a reply that failed
+  because the sign-in ended; its own code reads the run's error for that.
+  The tap on Sign in has the checks of every card: the owner's id, a
+  button and not a reaction or a typed code, and the 48-hour guard. It
+  claims the card once in an owner-private record and mints a one-time
+  token bound to that card (`graph_actions.py request-confirm --action
+  hosted_sign_in`). Which account the sign-in is for comes from the
+  record, never from the button. No staged file, ledger row or text of the
+  assistant asks for a sign-in or changes the card. The model lanes' deny
+  list and the mediator gate name the script, and each step refuses a
+  process that is not the owner's.
+- **The program.** It is the owner's own Codex. The assistant's copy in its
+  own folder is never the one that shows a code. Every folder on the
+  program's path must be closed to other accounts
+  (`owner_trust.held_path`). npm installs a launcher that starts the real
+  program: that program is checked the same way and runs directly, so no
+  `node` takes part. On a Mac it is the program that the setup step
+  checked. An install with no such program shows no code: the reply names
+  the step at the computer. The Docker install works with Claude only
+  ([docker.md](docker.md)), so it has no such sign-in.
+- **Its folder.** Each sign-in runs in a new 0700 folder of the owner's
+  own, with none of the bot's secrets in its environment. `codex login`
+  ends the login of the folder it runs in, so the working login is never
+  there. The folder goes when the sign-in ends.
+- **The link and the code.** The link must be exactly the provider's one
+  device page, and the code must have its exact form, each alone on its
+  line. Another link or another form there ends the sign-in; a link inside
+  a sentence is passed over. The program's own output is never shown, kept
+  or logged.
+- **Where they show.** The link and the code stay in the bot's memory
+  while they work. The web chat's store, its event log and its pushes hold
+  a card without them; the app reads them from `/api/settings/signin-live`,
+  which answers only the owner's signed-in browser, and only where that
+  browser may press a card. The app draws them on the one card whose
+  sign-in runs. On Slack they are on the card itself, never in
+  the notification text, until the card changes at the end. A Slack
+  workspace that keeps edited messages can keep them longer; the code
+  works once and for 15 minutes.
+- **One at a time.** One sign-in runs, and a second tap starts none. It
+  ends on Cancel, after 15 minutes, and when the bot stops: the end of its
+  stdin makes it stop the program and all that the program started. The bot
+  ends a sign-in that is past its time, and each helper it starts has a
+  time limit, so one that hangs keeps no later sign-in waiting. At the
+  next start the bot settles a card that a stop cut off.
+- **The login.** The working login stays until the new one is whole and
+  the program that made it says that it is signed in. The new one is
+  written by the account it is for, to a new 0600 file beside
+  the old one, and renamed onto it; no link is followed. A login that is
+  kept in a keyring and not in a file is signed in at the computer. When
+  the new login is of another account than the one before, the card says
+  so, without its address. It also says when the one before was an OpenAI
+  key, or could not be read. The mail mediator can only read the folder
+  with the sign-in's records.
+- **The record.** `hosted-signin.log` in the owner's log folder has the
+  time, the step and whether the account changed. It never holds a code,
+  a link, a login or an address.
+  A sign-in also writes its time owner-private, and the status light reads
+  it to clear "Codex sign-in needs you" at once.
+- **Claude.** Settings shows Claude's state and the step at the computer.
+  Its sign-in needs a token pasted back, which this card does not take.
 
 ### Ungated actions (safe to call directly)
 
@@ -3418,6 +3492,7 @@ owner's only when it carries the owner's credential (Web chat, above).
 | `preprocessor/gate_passkey_page.py` | Settings, Passkey for Send: keeps a new passkey as a request for the root step; the drafts a tap on Send stands for |
 | `preprocessor/graph_gate_client.py` | The owner's side: `graph_client` sends its requests to the gate and holds no token |
 | `preprocessor/outlook_signin.py` | Outlook signs in again from the chat: begun only by the owner's tap (a token minted at the tap), the code traded owner side, the cache saved only for the account it held ("Outlook sign-in from the chat", above); where the Graph gate holds the sign-in and root turned its chat sign-in on, the gate's token, link and trade, relayed |
+| `preprocessor/hosted_signin.py` | Codex signs in again from the chat: begun only by the owner's tap (a token minted at the tap), the link and the code taken only from a program the assistant cannot change, the login written as the account it is for ("AI sign-in from the chat", above) |
 | `preprocessor/signin_addresses.py` | A pasted sign-in address (Google's or Outlook's, with or without its scheme): found, its code left out of every reader that hands chat text on, and the warning for one no link of the bot's made |
 | `preprocessor/plugin_cards.py` | plugin card click tokens: minted owner-private on a mediated install; a resident executor's check is the mediated SAFE verb `plugin_cards consume-token`, so no token file the resident writes counts |
 | `deploy/enable-mail-mediation.sh` | Installs/arms mediation; `--status` / `--rollback` (the tokens stay owner-only either way) |
