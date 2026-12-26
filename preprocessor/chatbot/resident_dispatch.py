@@ -102,7 +102,7 @@ def _attach_reply_files(channel: str, thread_ts: str | None, reply: str,
                 log.info(f"reply file not attached ({label}): {path}: not a hand-off ask's turn")
                 FRONTEND.post(channel=channel, thread_ts=thread_ts,
                               text=f":information_source: {name} is not attached: a file for Claude "
-                                   "comes only from the Claude button or an ask for one.")
+                                   "comes only when you ask for one.")
                 continue
             if not _SENT_FILES.first_time(thread_ts, _file_digest(safe)):
                 continue
