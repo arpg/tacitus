@@ -1773,6 +1773,31 @@ def _lodge_people(entry_id: str, fields: dict, meta: dict, seen: dict | None, *,
         return []
 
 
+def link_people(entry_id: str, seen: dict | None = None, *, actor: str, verb: str) -> dict:
+    """The people step for a row that exists and whose message is a new one
+    (intake's reopen): the links lodge would work out from the row as it
+    stands, added to the ones it has. Nothing is removed. Returns
+    write_people's result, {} when nothing was linked. Never raises: the
+    owner's backfill finds what a failure leaves out."""
+    try:
+        entry = get_entry(entry_id)
+        links = _lodge_people(entry_id, entry, entry.get("metadata") or {}, seen, verb=verb) if entry else []
+        if not links:
+            return {}
+        db = _patch_db(None)
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            out = write_people(db, entry_id, add=links, actor=actor, verb=verb)
+            db.commit()
+            return out
+        finally:
+            db.close()      # an open transaction rolls back
+    except Exception as e:
+        print(f"NOTE: the people of {entry_id} were not linked: {type(e).__name__}: {str(e)[:160]}",
+              file=sys.stderr)
+        return {}
+
+
 # ── lodge: the one door a new row comes in by ──────────────────────────
 # Every path that creates a row calls lodge(): the CLI's `add` (the model
 # lanes, the plugin helper), add_entry (intake's scheduling and priority

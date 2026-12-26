@@ -2660,7 +2660,7 @@ def mark_asked(proposal_id: int, now: datetime) -> None:
 # The lodge paths whose sender comes from the mail's own headers, in an
 # owner process (intake, its scheduling rows, the kept-mail rows, a work
 # case's rows). Every other path's links are the assistant's claim.
-HEADER_VERBS = ("intake", "add_entry", "kept", "case")
+HEADER_VERBS = ("intake", "add_entry", "kept", "case", "renew")
 # Whose word a link's identifier is in the store (STORE_SRCS), by the
 # link's src (ledger.PEOPLE_SRCS).
 LINK_STORE_SRC = {"owner": "owner", "header": "header", "code": "header", "case": "assistant",
@@ -2912,7 +2912,8 @@ def records_of(row: dict, index: dict | None) -> tuple:
 
 def lodge_links(entry_id: str, fields: dict, meta: dict, seen: dict | None = None, *, verb: str = "",
                 now: datetime | None = None, index: dict | None = None) -> list[dict]:
-    """ledger.lodge's people step: a new row's links (row_links) and, in an
+    """ledger.lodge's people step, and ledger.link_people's for a row a
+    new message reopened: the row's links (row_links) and, in an
     owner process with a store, each one's person at once (_resolve). In
     any other process every link is the assistant's claim with no person:
     the owner's pass fills it (fill_links, from the nightly build, and

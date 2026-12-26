@@ -705,9 +705,7 @@ ids in an answer are the provider's.
   with.
 - *The sender is the line's.* A line noted with a person who did not send
   the message answers `not found`, reason "another sender": some "waiting
-  on" rows, and a line that `backfill` notes for a row reopened on another
-  person's message, which keeps its first sender (issue #1175). It is
-  listed and not re-keyed.
+  on" rows. It is listed and not re-keyed.
 - *An id with no angle brackets.* Outlook is asked for the id as the
   standard writes it, in brackets. A message whose own Message-ID has none
   answers `not found`, reason "no message", though it exists.

@@ -1835,10 +1835,15 @@ each path has:
 | a kept-mail row (`mail_privacy.sync_kept_rows`) | kept | the sender, and the mail records (participants, the letter and work fields) |
 | the CLI's `add` (the lanes, the plugin helper) | add | `--from-email` as the asker and each `--person ROLE:WHO`, all the assistant's claim |
 
-The first four are owner processes, so their sender is a `header` link. A
-resident process (a chat turn's `ledger.py add`) cannot open the people
-store or the mail records: every link it writes is `assistant` with no
-person, and a name it gives never reaches an existing person.
+A row a new person's message reopens (`renew`) takes the same step
+(`ledger.link_people`): the new asker and the message's copied people are
+added, and the links the row has stay.
+
+The first four and the reopen are owner processes, so their sender is a
+`header` link. A resident process (a chat turn's `ledger.py add`) cannot
+open the people store or the mail records: every link it writes is
+`assistant` with no person, and a name it gives never reaches an existing
+person.
 
 **The owner's pass.** The nightly `people.py build` gives every link with no
 person its person (`fill_links`), as lodge would have, and removes a
@@ -4729,7 +4734,8 @@ the record does not earn is dropped). Each move posts one line to the
 health channel; `closure.hill_climb` in `ea-config.json` turns it off, and
 the owner's copy of the switch (Policy switches, below) decides whether it
 may be on. A new
-message on a closed row's thread reopens it as a `renew`: the close stood
+message on a closed row's thread reopens it as a `renew` and names its
+sender, so a reply to them is the one that counts. The close stood
 (no false close, no veto on its signal), older evidence is refused, and
 newer evidence proposes, since on the owner's record a reply or an
 archive ends an active thread's work less often. A new message whose
