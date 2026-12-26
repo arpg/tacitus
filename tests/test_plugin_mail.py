@@ -188,6 +188,19 @@ def test_a_failed_delivery_is_tried_again(d):
     assert s["delivered"] == 1 and len(_inbox(d)) == 1
 
 
+def test_a_plugin_list_that_cannot_be_read_is_no_empty_list(d, monkeypatch, capsys):
+    """route() raises, so its caller keeps the messages; with no plugin that
+    asks for mail it says of no message that it was handed over."""
+    def broken(*a, **k):
+        raise OSError("not readable")
+    monkeypatch.setattr(R, "mail_triggers", broken)
+    with pytest.raises(OSError):
+        _route([_msg(1)], d, None)
+    assert PMAIL.main(["status"]) == 1 and "cannot be read" in capsys.readouterr().err
+    monkeypatch.setattr(R, "mail_triggers", lambda *a, **k: [])
+    assert "failed" not in _route([_msg(1)], d, None)
+
+
 def test_a_domain_entry_matches_the_domain_only(d):
     t = dict(PIVOT, **{"from": ["@grants.example.org"]})
     msgs = [_msg(1, frm="news@grants.example.org"), _msg(2, frm="news@notgrants.example.org")]
