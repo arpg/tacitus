@@ -1,5 +1,6 @@
 """What a test file sees does not depend on the files collected before it:
-each has its own copies of the repository's modules (tests/conftest.py,
+each has its own copies of the repository's modules, its own EA tree and its
+own owner-private dir (tests/conftest.py, pytest_collectstart and
 _file_ea_dir), so two files give the same result in either order in one
 pytest process, whatever words, paths or stand-ins one of them leaves. The
 run's own modules in tests/ (conftest's _SHARED) are the one exception: they
@@ -22,6 +23,7 @@ PAIRS = [
     ("tests/test_draft_gate.py", "tests/test_remote_briefing.py"),
     ("tests/test_snooze_wake.py", "tests/test_teams_graph.py"),
     ("tests/test_remote_llm.py", "tests/test_remote_llm_reload.py"),
+    ("tests/test_ledger_patch.py", "tests/test_closure_scorecard.py"),
 ]
 
 
@@ -42,6 +44,9 @@ closure.LEFT = packaged.LEFT = draft_events.LEFT = "by the first file"
 def test_first():
     assert os.environ["EA_MADE_UP"] == "first"
     assert closure.LEFT
+    for name in ("EA_DIR", "EA_PRIVATE_DIR"):
+        with open(os.path.join(os.environ[name], "left.json"), "w") as f:
+            f.write("{}")
     sys.modules["retry_policy"] = types.SimpleNamespace()
     sys.modules["preprocessor.retry_policy"] = types.SimpleNamespace()
     for name in ("owner_trust", "preprocessor.calendar_people", "calendar_people", "_tmp_retention"):
@@ -54,6 +59,8 @@ def test_second():
     import retry_policy as now
     assert not hasattr(closure, "LEFT") and not hasattr(of_package, "LEFT")
     assert "EA_MADE_UP" not in os.environ
+    for name in ("EA_DIR", "EA_PRIVATE_DIR"):
+        assert os.path.isdir(os.environ[name]) and not os.path.exists(os.path.join(os.environ[name], "left.json"))
     assert now is retry_policy and hasattr(now, "CircuitBreaker")
     from preprocessor import retry_policy as packaged
     assert hasattr(packaged, "CircuitBreaker")
@@ -69,8 +76,9 @@ def test_the_modules_conftest_guards():
 
 def test_a_file_never_meets_what_another_left_on_a_module(tmp_path):
     """Two made-up files: what the first sets on a module and in the
-    environment as it is imported, and the stand-ins it leaves in
-    sys.modules, are gone in the second."""
+    environment as it is imported, the stand-ins it leaves in sys.modules
+    and the files its test writes in the EA tree and the owner-private dir
+    are gone in the second."""
     (tmp_path / "test_a_first.py").write_text(FIRST)
     (tmp_path / "test_b_second.py").write_text(SECOND)
     r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest",
