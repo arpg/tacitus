@@ -452,6 +452,52 @@ def test_going_back_to_outlook_alone_puts_both_copies_back(tmp_path, monkeypatch
     assert json.loads((root / "private" / "accounts.json").read_text())["mail"]["backend"] == "graph"
 
 
+def _mac_calendar(mail: dict, provider: str):
+    """An install whose owner chose the calendars on this Mac by hand
+    (docs/macos-native-accounts.md), in both copies."""
+    def before(ea):
+        (ea / "config" / "ea-config.json").write_text(json.dumps(
+            {"mail": mail, "calendar": {"backend": "macos"}, "availability": {"provider": provider}}))
+        accounts.write_owner_choice({"mail": mail, "calendar": {"backend": "macos", "account": ""}})
+    return before
+
+
+@pytest.mark.parametrize("mail, provider, picks, want_mail, want_provider", [
+    # Enter, on Gmail and on Outlook
+    ({"backend": "gmail", "account": HOME_GMAIL}, "none", None, "gmail", "none"),
+    ({"backend": "graph"}, "graph", None, "graph", "graph"),
+    # another account beside it, and another mail account
+    ({"backend": "graph"}, "graph", [f"outlook:{WORK}", f"gmail:{HOME_GMAIL}"], "graph", "graph"),
+    ({"backend": "gmail", "account": HOME_GMAIL}, "none", [f"outlook:{WORK}"], "graph", "graph"),
+    ({"backend": "graph"}, "graph", [f"gmail:{HOME_GMAIL}"], "gmail", "none"),
+])
+def test_setup_run_again_keeps_the_calendars_on_this_mac(
+        tmp_path, monkeypatch, capsys, mail, provider, picks, want_mail, want_provider):
+    if picks is None:
+        ea = _ea(tmp_path / "enter", monkeypatch)
+        _mac_calendar(mail, provider)(ea)
+        picks = A.default_picks(ea)
+    said = io.StringIO()
+    monkeypatch.setattr(sys.modules[__name__], "_quiet", lambda: __import__("contextlib").redirect_stdout(said))
+    answers = {"accounts": picks, **({"gmail-labels": False, "gmail-sign-in-now": False}
+                                     if picks[0].startswith("gmail") else GRAPH)}
+    root = _auth_run(tmp_path, monkeypatch, "again", answers, before=_mac_calendar(mail, provider))
+    cfg = json.loads((root / "ea" / "config" / "ea-config.json").read_text())
+    own = json.loads((root / "private" / "accounts.json").read_text())
+    for doc in (cfg, own):
+        assert doc["calendar"]["backend"] == "macos" and doc["mail"]["backend"] == want_mail
+    assert cfg["availability"]["provider"] == want_provider
+    assert said.getvalue().count("Your calendar is still read from Calendar on this Mac.") == 1
+    assert "Mail and calendar come from" not in said.getvalue()
+
+
+def test_only_the_owners_copy_keeps_the_calendars_on_this_mac(tmp_path, monkeypatch):
+    def before(ea):
+        (ea / "config" / "ea-config.json").write_text(json.dumps({"calendar": {"backend": "macos"}}))
+    root = _auth_run(tmp_path, monkeypatch, "resident", {"accounts": [f"outlook:{WORK}"], **GRAPH}, before=before)
+    assert json.loads((root / "private" / "accounts.json").read_text())["calendar"]["backend"] == "graph"
+
+
 def test_the_steps_left_count_the_same_for_outlook_alone_and_gmail_alone(tmp_path, monkeypatch):
     for name, answers, want in (("o", {"accounts": [f"outlook:{WORK}"], **GRAPH},
                                  O.owner_steps("assistant", "linux")),
