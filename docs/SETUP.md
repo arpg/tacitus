@@ -1174,6 +1174,30 @@ that Codex's own sandbox keeps a command in its folder and off the network. When
 does not, the step installs nothing and stops before the sign-in
 ([docs/codex-harness.md](codex-harness.md), "On a Mac").
 
+### When a Codex sign-in ends
+
+You can sign in again from your phone. A reply that failed for this has a card under it.
+The status light and Settings, Models have a **Sign in again** button that asks for the
+same card, and so do the words `connect Codex` in the chat.
+
+1. Tap **Sign in** on the card. It shows a link and a code after a few seconds.
+2. Tap the link. OpenAI's page opens in a new tab. Sign in with your ChatGPT account.
+3. Tap **Copy** next to the code, and paste the code on OpenAI's page.
+4. Go back to the chat. The card says that Codex is signed in. Tap **Try again** under
+   the message that got no answer, or send it once more.
+
+The code works for 15 minutes. Type it only on OpenAI's page, and never type a code that
+someone sent you. When both Codex sign-ins ended, the card says so and shows two codes,
+one after the other. If OpenAI's page does not take codes, turn on device code sign-in in
+ChatGPT, under Settings, Security. The same card works on Slack.
+
+The card also makes the first sign-in for ea-bot, when `deploy/enable-codex.sh` has put
+Codex in place and the sign-in was skipped. On a computer where the card cannot work, the
+answer names the command for the terminal. That is so when another account on the
+computer can change your Codex program, or when Codex keeps its login in a keyring. On a
+Mac the card works after `deploy/enable-codex.sh` has checked your Codex program. In a
+container it uses the Codex program of the container.
+
 ### Add the other one later
 
 One command adds the second AI. Then the choice between the two appears in Settings,
@@ -2410,9 +2434,11 @@ builder) is the normal state of a new install.
 - **The Codex sign-in has ended** (the doctor's `ea-bot: Codex login` or
   `your Codex login`, the sentinel's `ea_bot_codex_login` or
   `owner_codex_login`, or the status light's "Codex sign-in needs you"):
-  run the command that the doctor prints, in a terminal. It shows a link
-  and a code to type there. ea-bot and your own account sign in
-  separately; the row names the one that is signed out.
+  say `connect Codex` in the chat ([When a Codex sign-in
+  ends](#when-a-codex-sign-in-ends)), or run the command that the doctor
+  prints, in a terminal. Both show a link and a code to type there. ea-bot
+  and your own account sign in separately; the row names the one that is
+  signed out, and the card repairs each one that is.
 - **Microsoft says "Need admin approval"** (`AADSTS65001`: no consent
   for the app; `AADSTS90094`: the permissions need an administrator):
   your tenant lets only its administrators grant the EA's Graph

@@ -866,14 +866,24 @@ do is complete without the details: a step only someone at Tacitus's
 computer can take says so in plain words and ends "If someone set
 Tacitus up for you, ask them.", and the details hold the commands for
 that person. Where the app can start the step (Connect starts the Drive
-sign-in; Sign in again asks for the Outlook sign-in card), the condition
-carries that button instead.
+sign-in; Sign in again asks for the Outlook or the Codex sign-in card),
+the condition carries that button instead.
+
+The Models page opens with "Sign-in": each AI that is set up here, which
+one does the work, and whether it is signed in
+(`/api/settings/signin`). A Codex that is signed out has Sign in again,
+which says `connect Codex`; Claude has the command for the computer. An
+AI that is not set up is not in the list. The sign-in card's link and
+code are not in the stored card: the app reads them from
+`/api/settings/signin-live` while they work and draws them on the card
+with a Copy button (`signinPart` in `app.js`; docs/security-model.md, "AI
+sign-in from the chat").
 
 | Condition | Source | Level |
 |---|---|---|
 | Tacitus stopped (the bot's service); no briefing today | the sentinel's `results.json`, every 10 minutes | problem |
 | Scheduled work stopped (the cron heartbeat) | the sentinel | problem, pushes |
-| Claude sign-in needs you; Codex sign-in needs you | the sentinel, for each model in use here (model_routing.watched); Codex's is ea-bot's own sign-in, and yours where your own Codex sorts the mail (codex_login.py) | problem, pushes; warn while it stops nothing: Claude, itself signed in, does the work of a Codex that is signed out, or no task and no scheduled plugin needs Claude and Codex is signed in |
+| Claude sign-in needs you; Codex sign-in needs you | the sentinel, for each model in use here (model_routing.watched); Codex's is ea-bot's own sign-in, and yours where your own Codex sorts the mail (codex_login.py) | problem, pushes. Codex's carries Sign in again, which says `connect Codex` (preprocessor/hosted_signin.py), except where the card cannot work, and it clears at once when the new login is in place; warn while it stops nothing: Claude, itself signed in, does the work of a Codex that is signed out, or no task and no scheduled plugin needs Claude and Codex is signed in |
 | Mail sign-in needs you (the ledger sync's last run found no Outlook token); Mail helper stopped (the mediator's unit, where mail mediation is on) | the sentinel | problem, pushes. Mail sign-in needs you carries Sign in again, which says `connect Outlook` (preprocessor/outlook_signin.py), except where the Graph gate holds the sign-in with its sign-in from the chat off (the default); it clears once a chat sign-in saved, before the sentinel's next run |
 | Program files unprotected (the deploy tree's check) | the sentinel | problem, pushes |
 | Work held: the pause cannot be read, so no scheduled run starts and chat answers nothing | the pause as a scheduled run reads it (`ea_config.scheduled_pause`), on each tick | problem, pushes |

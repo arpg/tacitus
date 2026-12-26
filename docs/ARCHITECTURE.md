@@ -4491,6 +4491,15 @@ finishes it owner side, and the MSAL cache is saved only for the account
 it already held. No staged file asks for it, and each step runs as a
 subprocess of the bot with its request on stdin. Where the Graph gate
 holds the sign-in, the command names the gate's own step.
+Codex's sign-in again has the same form (`preprocessor/hosted_signin.py`,
+`preprocessor/chatbot/model_signin.py`): `connect Codex` posts the card,
+and so does a reply that failed because the sign-in ended
+(`turn_after.py`). The owner's tap mints a token
+(`request-confirm --action hosted_sign_in`) and starts one child process,
+which runs the owner's Codex in a new folder, reads its link and code,
+and writes the finished login to the account that needs it. The bot holds
+the link and the code in memory (`hosted_signin.LIVE`); the web app reads
+them from `/api/settings/signin-live`, and the stored card has neither.
 The web chat's Cancel button passes the message and run IDs directly to
 `_cancel_thread_runs`. A typed `stop` or `cancel` uses the same registry
 after stripping the room or DM header. The registry tracks the running
