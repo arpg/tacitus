@@ -215,9 +215,10 @@ def new_card(key: str, accounts: list[str]) -> str:
     return nonce
 
 
-def _move(nonce: str, want: str, to: str) -> tuple[str, dict]:
-    """Move the card from `want` to `to` under the lock. Returns ("ok", its
-    row), or why not: "used", "cancelled", "expired", "unknown"."""
+def _move(nonce: str, want: str, to: str, **more) -> tuple[str, dict]:
+    """Move the card from `want` to `to` under the lock, with `more` in its
+    row. Returns ("ok", its row), or why not: "used", "cancelled",
+    "expired", "unknown"."""
     out: list = ["unknown", {}]
 
     def fn(cards, now):
@@ -227,7 +228,7 @@ def _move(nonce: str, want: str, to: str) -> tuple[str, dict]:
         if now - row["at"] > CARD_TTL_S:
             out[0] = "expired"
         elif row.get("state") == want:
-            row.update(state=to, changed=now)
+            row.update(more, state=to, changed=now)
             out[:] = ["ok", dict(row)]
         else:
             out[0] = "cancelled" if row.get("state") == "cancelled" else "used"
@@ -235,11 +236,45 @@ def _move(nonce: str, want: str, to: str) -> tuple[str, dict]:
     return out[0], out[1]
 
 
-def claim_card(nonce: str) -> str:
+def claim_card(nonce: str, channel: str = "", msg_id: str = "") -> str:
     """The tap's claim: "ok" once for a live card younger than CARD_TTL_S,
     else why not. A second tap, a redelivered one or one after a restart
-    finds the card claimed."""
-    return _move(nonce, "live", "claimed")[0]
+    finds the card claimed. `channel` and `msg_id` say where the card is,
+    for cut_off_cards."""
+    return _move(nonce, "live", "claimed", channel=channel, id=msg_id)[0]
+
+
+def card_provider(nonce: str) -> str:
+    """The provider the card was made for, '' for no such card. The record
+    says it, never the button's value."""
+    key = str((_read_json(_base() / CARDS_FILE).get(nonce) or {}).get("provider") or "")
+    return key if key in PROVIDERS else ""
+
+
+def end_card(nonce: str) -> None:
+    """The tapped card's sign-in is over, however it ended."""
+    def fn(cards, now):
+        if cards.get(nonce, {}).get("state") in ("claimed", "begun"):
+            cards[nonce].update(state="ended", changed=now)
+    _cards_update(fn)
+
+
+def cut_off_cards() -> list[dict]:
+    """For the bot's start, when no sign-in runs: the cards whose sign-in a
+    stop of the bot cut off, each {"provider", "channel", "id"}, and what
+    those left behind removed."""
+    out: list[dict] = []
+
+    def fn(cards, now):
+        for row in cards.values():
+            if row.get("state") in ("claimed", "begun"):
+                row.update(state="ended", changed=now)
+                if row.get("channel") and row.get("id") and row.get("provider") in PROVIDERS:
+                    out.append({k: row[k] for k in ("provider", "channel", "id")})
+    if (_base() / CARDS_FILE).exists():
+        _cards_update(fn)
+    remove_old_folders()
+    return out
 
 
 def release_card(nonce: str) -> None:
@@ -581,6 +616,10 @@ def _new_login(p: Provider, home: Path) -> bytes:
     return raw
 
 
+def cut_off_text(key: str) -> str:
+    return f":x: {_brand.product()} restarted, so this sign-in stopped. Say `{words(key)}` for a new card."
+
+
 def _ended_text(p: Provider, why: str) -> str:
     again = f"Say `{words(p.key)}` for a new card."
     return {
@@ -813,7 +852,13 @@ class Live:
             with self._lock:
                 self._now, proc, self._proc = None, self._proc, None
             if proc is not None and proc.poll() is None:
-                proc.kill()
+                # The end of its stdin makes it stop the program it runs; a
+                # kill alone would leave that one behind.
+                try:
+                    proc.stdin.close()
+                    proc.wait(15)
+                except (OSError, subprocess.TimeoutExpired):
+                    proc.kill()
         return out if out.get("status") in ("ok", "ended") else {}
 
     def cancel(self, nonce: str) -> bool:
@@ -828,6 +873,12 @@ class Live:
                 except OSError:
                     pass
             return True
+
+    def give_up(self, nonce: str) -> None:
+        """Leave the place `take` held, for a sign-in that never ran."""
+        with self._lock:
+            if self._now is not None and self._now["nonce"] == nonce and self._proc is None:
+                self._now = None
 
     def running(self) -> dict | None:
         """The card of the sign-in that runs, without its link or code."""
@@ -900,6 +951,10 @@ class SignInSettings:
             return []
         return [{"model": k, "name": mr.MODEL_NAMES[k], "works": k == works,
                  **(_codex_row() if k == "codex" else _claude_row())} for k in here]
+
+
+# The page the bot serves; a finished sign-in makes it look again (forget).
+SIGN_IN_PAGE = SignInSettings()
 
 
 def _codex_row() -> dict:

@@ -160,6 +160,11 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         from preprocessor import status_light as _status_light
         _web.light = _status_light.Light(
             _web, push_on=lambda w=_web: getattr(w, "inbound", None) is None)
+        # The AI services set up here, and the link and the code of an AI
+        # sign-in while they work (preprocessor/chatbot/model_signin.py).
+        from preprocessor import hosted_signin as _hosted_signin
+        _web.settings_pages["signin"] = _hosted_signin.SIGN_IN_PAGE
+        _web.settings_pages["signin-live"] = _hosted_signin.LiveSettings()
         # Home, the screen the app opens on (docs/webchat.md, Home): what
         # Tacitus did today against what is left, built in code; the
         # owner's own model writes its greeting line where one is set up.
@@ -1128,7 +1133,8 @@ from preprocessor.chatbot.event_presses import (  # noqa: E402,F401
 from preprocessor.chatbot import room_scope as _room_scope_part  # noqa: E402
 from preprocessor.chatbot.room_scope import (  # noqa: E402,F401
     _CHANNEL_SCOPE_CACHE, _BOT_COMMAND_RE, _google_signin_mod, _is_google_signin_text,
-    _is_outlook_signin_text, _is_pair_link_text, _is_bot_command, ROOM_MEMBERS_TTL_S, _ROOM_MEMBERS_CACHE, _room_members_ok, _core_room_names,
+    _is_outlook_signin_text, _is_pair_link_text, _is_model_signin_text, _is_bot_command,
+    ROOM_MEMBERS_TTL_S, _ROOM_MEMBERS_CACHE, _room_members_ok, _core_room_names,
     _core_channel, _owned_room, _channel_scope, _adopt_registered_rooms, _record_owner_room,
 )
 
@@ -1395,6 +1401,18 @@ from preprocessor.chatbot.rooms import (  # noqa: E402,F401
     on_outlook_signin_cancel, _open_channel_action, _rename_project,
     _project_renamed, _rename_project_action, _finish_project_renames,
     _open_rooms_for_new_projects,
+)
+
+
+# ── Part: preprocessor/chatbot/model_signin.py ────────────────────────────
+# The AI sign-in card. Every name it defines is importable here.
+from preprocessor.chatbot import model_signin as _model_signin_part  # noqa: E402
+from preprocessor.chatbot.model_signin import (  # noqa: E402,F401
+    MODEL_SIGNIN_FAILED, MODEL_SIGNIN_BUSY, _MODEL_SIGNIN_SCRIPTS, _MODEL_SIGNIN_LAST,
+    _MODEL_SIGNIN_STARTED, _MODEL_SIGNIN_LOCK, _model_signin_mod, _mint_model_signin_token,
+    _model_signin_card, _draw_model_signin, _post_model_signin_card, _handle_model_signin,
+    _offer_model_signin, on_model_signin_start, _run_model_signin, _model_signin_care,
+    _model_signin_landed, on_model_signin_cancel, _settle_cut_off_signins,
 )
 
 
@@ -1821,6 +1839,13 @@ _chatbot.bind(
     _rooms_part,
     CHANNEL_ID=CHANNEL_ID, FRONTEND=FRONTEND, OWNER_USER_ID=OWNER_USER_ID,
     _swap_reaction=_swap_reaction, handle_message_async=handle_message_async,
+)
+
+
+# ── Bound: preprocessor/chatbot/model_signin.py ───────────────────────────
+# The AI sign-in card: bound here, once the bot has made each name it reads.
+_chatbot.bind(
+    _model_signin_part, FRONTEND=FRONTEND, _CARDS=_CARDS, _swap_reaction=_swap_reaction,
 )
 
 

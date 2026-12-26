@@ -82,6 +82,10 @@ new topic posted in the EA channel whose words
 hold a key of `hints` (by default "example project") answers with
 `suggest`, that room, as the bot's project_hint does.
 
+`serve_page(name, answer)` serves one more read-only Settings page
+(/api/settings/<name>; /api/me names it) with that answer, or a refusal
+for a (status, message) pair: `signin` (the AI services set up) and
+`signin-live` (the link and the code of an AI sign-in that runs).
 `debug` (True or False; None, the default, leaves both out) adds the
 health room, with a made-up report in it, and the Debug mode switch in
 the Settings menu (/api/me names `debug`). Its row carries `diagnostic`
@@ -605,6 +609,7 @@ class Stub:
         self.tidy_posts: list[dict] = []
         if tidy is not None:
             self.settings.append("tidy")
+        self.pages: dict[str, dict | tuple] = {}
         # Closed without asking (/api/settings/closed): None, a bot without it.
         self.unasked = json.loads(json.dumps(unasked)) if unasked is not None else None
         self.unasked_posts: list[dict] = []
@@ -932,6 +937,11 @@ class Stub:
         with self.cond:
             m.update({"updated_at": time.time(), **fields})
             self._event(typ, m)
+
+    def serve_page(self, name: str, answer: dict | tuple) -> None:
+        if name not in self.settings:
+            self.settings.append(name)
+        self.pages[name] = answer
 
     def set_status(self, summary: dict) -> None:
         """The status light's new summary, sent as a `light` event; each one
@@ -1967,6 +1977,9 @@ class Handler(BaseHTTPRequestHandler):
                                        if s.paired is not None else {}),
                                     **({"passkeys": s.passkey_apps} if s.passkey_apps else {}),
                                     **({"owner_routes": s.owner_routes, "handoff": s.handoff} if s.owner_routes else {})})
+        if len(parts) == 2 and parts[0] == "settings" and parts[1] in s.pages:
+            got = s.pages[parts[1]]
+            return self._json(got[0], {"error": got[1]}) if isinstance(got, tuple) else self._json(200, got)
         if parts == ["settings", "routing"] and "routing" in s.settings:
             return self._json(200, {**s.routing, "simple": simple(s.routing, s.ready)})
         if parts == ["settings", "notify"] and "notify" in s.settings:

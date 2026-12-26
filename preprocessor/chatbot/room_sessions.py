@@ -20,6 +20,7 @@ from preprocessor.chatbot.rooms import (
     _handle_google_signin, _handle_outlook_signin, _handle_unmatched_signin,
     _leave_out_signin_address,
 )
+from preprocessor.chatbot.model_signin import _handle_model_signin
 from preprocessor.chatbot.bot_commands import _colleague_command
 from preprocessor.chatbot.room_scope import _CHANNEL_SCOPE_CACHE, _channel_scope
 
@@ -98,11 +99,13 @@ def _handle_bot_command(channel: str, thread_ts: str, msg_ts: str,
     # Outlook address finishes the sign-in the card's tap began; before
     # Google's, which answers any pasted address with a state. Google's
     # (google_signin.py): the connect command and the pasted address the
-    # browser landed on. Any other sign-in address gets the warning. Once
+    # browser landed on. An AI service's (hosted_signin.py) is a command
+    # and a card. Any other sign-in address gets the warning. Once
     # answered, a pasted address leaves its code out of the message itself
     # where the front end allows (signin_addresses.py).
     if (_handle_outlook_signin(channel, thread_ts, msg_ts, user_msg)
             or _handle_google_signin(channel, thread_ts, msg_ts, user_msg)
+            or _handle_model_signin(channel, thread_ts, msg_ts, user_msg)
             or _handle_unmatched_signin(channel, thread_ts, msg_ts, user_msg)):
         from preprocessor import signin_addresses as _addresses
         if _addresses.has_address(user_msg):

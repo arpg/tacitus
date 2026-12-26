@@ -1030,6 +1030,42 @@ function openModal(trigger, view) {
 const noCards = () => (T.rec && T.rec.hosted ? `Approve this in ${B.product} on your phone: this computer`
   : `Approve this in ${B.product} on your computer: this phone`) + ' does not press card buttons unless you allow it there.';
 
+// A card's AI sign-in while it runs (`live`): the link opens the company's page in a new tab, and the code stands large
+// with a Copy button. The bot keeps neither in the chat, so the app reads them for this card alone and holds them only
+// as long as it is drawn. The service's words come with them, so the next one needs no change here.
+function signinPart(msg) {
+  const part = h('div', { class: 'signin', 'aria-live': 'polite' });
+  const load = async () => {
+    part.replaceChildren(h('p', {}, 'Getting your code...'));
+    try {
+      const s = (await call('GET', '/settings/signin-live')).signin;
+      if (s) show(s); else part.replaceChildren(h('p', {}, 'This code no longer works.'));
+    } catch (e) {
+      part.replaceChildren(h('p', {}, `Could not get your code: ${e.message}`),
+        h('button', { type: 'button', class: 'btn small', onclick: load }, 'Try again'));
+    }
+  };
+  const show = (s) => {
+    const left = h('p', { class: 'signin-left' });
+    const tick = () => {
+      const min = Math.ceil((s.until * 1000 - Date.now()) / 60000);
+      if (min > 0) left.textContent = `It works for ${min === 1 ? 'one more minute' : `${min} more minutes`}.`;
+      else part.replaceChildren(h('p', {}, 'This code no longer works.'));
+      if (min <= 0 || !part.isConnected) clearInterval(clock);
+    };
+    const clock = setInterval(tick, 5000);
+    part.replaceChildren(h('a', { class: 'btn primary signin-open', href: s.link, target: '_blank', rel: 'noopener noreferrer' }, `Open ${s.company}`),
+      h('p', {}, 'Then type this code there:'),
+      h('div', { class: 'signin-code' }, h('code', {}, s.code),
+        h('button', { type: 'button', class: 'btn', onclick: () => copyText(s.code) }, 'Copy')),
+      left,
+      h('p', { class: 'signin-care' }, `Type it only on ${s.company}'s own page, and only because you tapped Sign in here. Never type a code that someone sent you. ${s.help}`));
+    tick();
+  };
+  load();
+  return part;
+}
+
 // The lock marks a card whose press passes the bot's confirmation gate (its token or its stale-card check: a send, a
 // meeting, a publish, a plugin's or the browser's write); any other card keeps its own leading emoji.
 // The bot says which: it sends `locked` on the card (action_requests.lock), and the app keeps no list of kinds.
@@ -1050,6 +1086,7 @@ function renderCard(msg) {
     box.append(dl);
   }
   for (const ln of c.lines || []) box.append(cardText(ln));
+  if (c.live === 'signin' && !(S.me && S.me.card_actions === false)) box.append(signinPart(msg));
   if (c.body) box.append(h('div', { class: 'card-label' }, 'Body'), h('pre', { class: 'card-body' }, clean(c.body)));
   if (c.quoted) {
     box.append(h('details', { class: 'card-quoted' }, h('summary', {}, QUOTED_LABEL),
@@ -5113,6 +5150,18 @@ function drawRouting(data) {
   rows.querySelectorAll('.s-help-btn').forEach((b) => { if (open.includes(b.getAttribute('aria-controls'))) b.click(); });
 }
 
+// The AI services set up here (/settings/signin): which one does the work and whether each is signed in. A service that
+// signs in from the chat has a button, which asks for the card as saying the words would; the others name the step.
+function drawSignins(d) {
+  const list = d.models || [];
+  $('signins').hidden = !list.length;
+  $('signin-rows').replaceChildren(...list.map((m) => h('li', { 'data-model': m.model },
+    h('span', { class: 's-name' }, m.name, m.works && list.length > 1 ? h('span', { class: 's-works' }, ' does the work') : null),
+    m.action ? h('button', { type: 'button', class: 'btn small primary', onclick: () => { $('settings').close(); statusAction(m.action); } }, m.action.label) : null,
+    h('p', { class: m.ok === false ? 's-out' : '' }, m.words),
+    m.step ? h('p', { class: 's-step' }, h('code', {}, m.step), h('button', { type: 'button', class: 'btn small', onclick: () => copyText(m.step) }, 'Copy')) : null)));
+}
+
 // The sections the bot serves: the routing table, and the notification switches where push works.
 const settingsShown = () => {
   const pages = (S.me && S.me.settings) || [];
@@ -5231,7 +5280,11 @@ async function settingsPage(page, again = false) {
   }
   if (!again) { $('settings-note').textContent = ''; $('settings-advanced').open = false; routeDrawn = routePicks(); }
   $('simple-note').textContent = '';
-  await call('GET', '/settings/routing').then(draw(drawRouting)).catch(failed('simple-note'));
+  const reads = [call('GET', '/settings/routing').then(draw(drawRouting)).catch(failed('simple-note'))];
+  if (((S.me && S.me.settings) || []).includes('signin')) {
+    reads.push(call('GET', '/settings/signin').then(draw(drawSignins), () => { if (settingsPage.run === run) $('signins').hidden = true; }));
+  }
+  await Promise.all(reads);
 }
 
 // The menu's last line, and the status light's while the stream is not open: how this browser reaches

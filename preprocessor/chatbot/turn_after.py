@@ -29,6 +29,7 @@ from preprocessor.chatbot.drafts import _surface_run_drafts
 from preprocessor.chatbot.staged_posting import _post_claimed_actions
 from preprocessor.chatbot.quick import _retry_button
 from preprocessor.chatbot.rooms import _open_rooms_for_new_projects
+from preprocessor.chatbot.model_signin import _offer_model_signin
 from preprocessor.chatbot.resident_dispatch import _attach_reply_files
 from preprocessor.chatbot.room_scope import _channel_scope
 
@@ -300,6 +301,10 @@ def _turn_after(st, *, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_
 
     hosted_failed = live_cr is not None and bool((hosted_turn_rec or {}).get("harness_error"))
     _swap_reaction(channel, msg_ts, "eyes", "warning" if hosted_failed else "white_check_mark")
+    if st.failed_ref and hosted_failed:
+        # The turn wrote nothing because its AI is signed out: the card that
+        # signs in again goes under it.
+        _offer_model_signin(channel, thread_ts, hosted_harness, str(hosted_turn_rec["harness_error"]))
 
     # Per-exchange scheduler dump for postmortems (no-op when no
     # scheduling tool fired). Captures full args + stdout + stderr +
