@@ -765,7 +765,8 @@ def describe(summary: dict) -> list[str]:
     """The consent text: one line per capability, plain enough to read
     before typing --accept-capabilities."""
     lines = [f"zone: {summary['zone']} "
-             + ("(its code runs as the owner, with the owner's tokens)"
+             + ("(its code runs as the owner, with the owner's tokens: it can do anything you can do "
+                "on this computer, sending mail as you included)"
                 if summary["zone"] == "owner" else "(its code runs as the resident)")]
     for s in summary["schedules"]:
         lines.append(f"schedule {s['label']}: {s['cron']} llm={s['llm']} model={s['model']}"
@@ -832,8 +833,10 @@ def describe(summary: dict) -> list[str]:
             what.append("not from " + ", ".join(t["exclude_from"]))
         lines.append(f"mail trigger {t['id']}: new mail {'; '.join(what)} is copied, "
                      "with its text, to the plugin as it arrives")
-    for d in summary["network"]["domains"]:
-        lines.append(f"network: reaches {d}")
+    # Nothing holds a plugin to the hosts it names, so the text must not read as a limit.
+    hosts = summary["network"]["domains"]
+    lines.append("network: " + (f"says it uses {', '.join(hosts)}" if hosts else "names no internet site")
+                 + " (not a limit: it can reach any site)")
     for e in summary["network"]["local"]:
         lines.append(f"network: the resident may reach {e['proto']} {e['daddr']}:{e['ports']} "
                      f"({e['reason']})")

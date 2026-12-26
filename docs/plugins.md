@@ -24,9 +24,9 @@ The design follows OpenClaw's plugin model, without its failure:
 ## Two manifest versions
 
 - **v1** (no `manifest_version`): the original format. Until the owner
-  adopts it (`ea-plugin.py adopt <name> --accept-capabilities`), the
-  plugin's own `plugin.json` decides `enabled`, the cron schedule and the
-  chat block. Once adopted, the copy in the lock decides, as for v2.
+  adopts it (`ea-plugin.py adopt <name> --accept-capabilities`), it gets
+  no chat trigger, no tool grant and no scheduled run. Once adopted, the
+  copy in the lock decides, as for v2.
   Section "v1 reference" has the fields, and "A v1 plugin the owner never
   adopted" what changes for one.
 - **v2** (`"manifest_version": 2`): every capability sits under
@@ -464,8 +464,9 @@ Items.
   cut at 200,000 characters. `python3 preprocessor/plugin_mail.py status`
   counts them per trigger.
 
-**network.** `domains` are the internet hosts the plugin reaches. They
-are listed for consent. The resident's internet access stays open.
+**network.** `domains` are the internet hosts the plugin says it uses.
+They are listed for consent and are not a limit: a plugin can reach any
+site, and the consent text says so.
 `local` entries (`daddr`, `proto`, `ports`, `reason`) join the
 resident's network allowlist as `plugin:<name>`
 (`resident_netpolicy.py`). A root render takes them from a facts file
