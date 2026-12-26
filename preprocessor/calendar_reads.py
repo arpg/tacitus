@@ -4,12 +4,13 @@ whether the EA-Managed calendar it read holds working hours.
 
 The owner-side preprocess reads every Google calendar before it works out
 free time (preprocess.compute_merged_availability). Each account whose
-read failed is noted here (`note`) with its kind (google, outlook), since
+read failed is noted here (`note`) with its kind (google, outlook, macos), since
 when it fails, the time of the last read and a fixed kind of reason; an
 account of that kind that the next read reads well drops out. The bot's
 lookup of meetings with an item's people (calendar_people) notes one
 calendar at a time (`mark`) when it was not read on several reads in a
-row, and drops an Outlook calendar it reads well. The status light reads
+row, and drops an Outlook calendar it reads well. The calendars on a Mac
+are one entry: they are read together or not at all. The status light reads
 the record (status_light.src_calendars) and shows one condition for
 every account in it. Each scheduling answer still says in its own reply
 when its times are not authoritative.
@@ -51,7 +52,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import owner_trust  # noqa: E402
 
 FILE_NAME = "calendar-reads.json"
-KINDS = ("google", "outlook")
+KINDS = ("google", "outlook", "macos")
 # sign-in: the saved sign-in is gone or refused; service: the calendar
 # service did not answer (a server error, a limit, no answer in time);
 # other: anything else.

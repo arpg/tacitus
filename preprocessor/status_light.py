@@ -1166,7 +1166,8 @@ def _kinds(rows: list[dict]) -> str:
 def src_calendars(ctx: Ctx) -> list[Condition]:
     """The calendars the owner's last calendar read could not read: one
     warning for them all, since the oldest; the next good read of an
-    account clears it. And, from the same record, an EA-Managed calendar
+    account clears it (the calendars on a Mac are a warning of their own:
+    no time is offered without them). And, from the same record, an EA-Managed calendar
     that holds no working hours: its own warning, cleared by the next read
     that finds them. And, on a mode that needs the calendar, no EA-Managed
     calendar set up at all: one warning, cleared once it is. Each
@@ -1176,7 +1177,9 @@ def src_calendars(ctx: Ctx) -> list[Condition]:
     except ModuleNotFoundError:
         from preprocessor import calendar_reads
     doc = _owner_json(ctx.private / calendar_reads.FILE_NAME) or {}
-    out = _unread_calendars(calendar_reads.failing(doc))
+    rows = calendar_reads.failing(doc)
+    out = _unread_calendars([r for r in rows if r["kind"] != "macos"])
+    out += [_unread_mac(r) for r in rows if r["kind"] == "macos"]
     wh = calendar_reads.no_working_hours(doc)
     if wh:
         out.append(_no_working_hours(wh))
@@ -1263,6 +1266,25 @@ def _unread_calendars(rows: list[dict]) -> list[Condition]:
         + [CALENDAR_FIX[k] for k in CALENDAR_KINDS if any(r["kind"] == k for r in signed_out)])
     return [Condition("calendars", "warn", "A calendar cannot be read", line, todo, "", detail,
                       since=rows[0]["since"], action=action)]
+
+
+def _unread_mac(r: dict) -> Condition:
+    """The calendars on the Mac were not read (native_accounts), so no
+    meeting time is offered."""
+    slow = r["reason"] == "service"
+    return Condition(
+        "mac-calendar", "warn", "The Mac's calendars cannot be read",
+        f"{_brand.product()} cannot read the calendars on your Mac, so it offers no meeting times.",
+        "Check that the Mac is awake and that you are logged in. This clears at the next calendar read."
+        if slow else
+        "On the Mac, open System Settings, Privacy & Security, Calendars, and give "
+        f"{_brand.product()} full access. If it has full access, {NEEDS_A_LOOK}", "",
+        f"The last calendar read, at {_iso(r['last'])}, could not read the calendars on this Mac "
+        f"(calendar-reads.json, preprocessor/calendar_reads.py): not read since {_iso(r['since'])}; "
+        + ("the app did not answer in time" if slow else CALENDAR_REASONS["other"])
+        + ". The doctor's native accounts rows say which part fails "
+        "(docs/macos-native-accounts.md, Read the calendars on this Mac).",
+        since=r["since"])
 
 
 def _no_working_hours(wh: dict) -> Condition:
