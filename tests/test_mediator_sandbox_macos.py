@@ -156,6 +156,7 @@ OWNER_WRITTEN = {
     "preprocessor/chatbot/staged_claims.py": ("event-claims/",),
     "preprocessor/google_signin.py": ("google-signin/",),
     "preprocessor/outlook_signin.py": ("outlook-signin/",),
+    "preprocessor/hosted_signin.py": ("hosted-signin/",),
     "preprocessor/chatbot/quick.py": ("failed-turns.json",),
     "preprocessor/commute.py": ("commute/",),
     "preprocessor/case_links.py": ("case-links.json",),

@@ -427,7 +427,7 @@ def _failed(card: ConfirmationCard) -> list[dict]:
 def _render_plain(card: ConfirmationCard) -> list[dict]:
     """bulk, close and plugin cards: title, one section per line, then the
     buttons with no divider."""
-    blocks = _title_and_lines(card) + _failed(card)
+    blocks = _title_and_lines(card) + [_section(_card_mrkdwn(ln)) for ln in card.passing] + _failed(card)
     if card.fields:
         blocks.append(_fields_section(card.fields))
     blocks.append(_actions_block(card, [_element(a) for a in card.actions]))
