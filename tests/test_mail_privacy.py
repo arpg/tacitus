@@ -255,13 +255,137 @@ def test_tick_is_a_noop_with_the_switch_off(priv):
     assert mp.tick(graph=FakeGraph([_msg(1)]), chat=_chat()) == {"skipped": "mail switch is off"}
 
 
-def test_errors_retry_then_stop(priv):
-    def boom(messages, **kw):
-        raise rl.RemoteLLMError("down")
+def _fails(error, only=None, asked=None):
+    """A model whose every call raises `error`, or only the calls whose
+    text holds `only`; `asked` collects each call's text."""
+    def fn(messages, **kw):
+        text = messages[-1]["content"]
+        if asked is not None:
+            asked.append(text)
+        if only is None or only in text:
+            raise error
+        return dict(GOOD), {"latency_ms": 1200}
+    return fn
+
+
+REFUSED = rl.RemoteLLMError("request failed: <urlopen error [Errno 111] Connection refused>")
+TIMED_OUT = rl.RemoteLLMError("request failed: timed out")
+
+
+@pytest.mark.parametrize("error", [
+    rl.ModelOutputError("completion is not valid JSON"), rl.ModelOutputError("empty completion (finish: length)"),
+    rl.RemoteLLMError("HTTP 400: too long")])
+def test_an_answer_that_cannot_be_used_stops_after_three_tries(priv, error):
     graph = FakeGraph([_msg(1)])
     for _ in range(mp.RETRY_LIMIT):
-        assert mp.tick(graph=graph, chat=boom, now=NOW)["error"] == 1
-    assert mp.tick(graph=graph, chat=boom, now=NOW)["error"] == 0
+        assert mp.tick(graph=graph, chat=_fails(error), now=NOW)["error"] == 1
+    assert mp.tick(graph=graph, chat=_chat(), now=NOW)["skipped"] == 1
+
+
+@pytest.mark.parametrize("error,whose", [
+    (REFUSED, "server"), (rl.RemoteLLMError("circuit open after repeated failures"), "server"),
+    (rl.RemoteLLMError("HTTP 401: no"), "server"), (rl.RemoteLLMError("HTTP 503: starting"), "server"),
+    (rl.RemoteLLMError("HTTP 404: no such model"), "server"),
+    (rl.RemoteLLMError("answered by other, not m-1"), "server"),
+    (rl.ModelLoadingError(1e12, now=1e12, form="reloaded", sent=True), "server"),
+    (rl.ModelLoadingError(1e12, now=1e12, form="timeout", sent=False), "server"),
+    (rl.ModelLoadingError(1e12, now=1e12, form="timeout", sent=True), "text"),
+    (TIMED_OUT, "text"), (rl.RemoteLLMError("HTTP 500: crashed"), "text"),
+    (rl.RemoteLLMError("server error: crashed"), "text"),
+    (rl.RemoteLLMError("request failed: Remote end closed connection without response"), "text"),
+    (rl.RemoteLLMError("HTTP 400: too long"), "answer"), (rl.ModelOutputError("empty"), "answer")])
+def test_whose_fault_a_failed_call_is(error, whose):
+    assert rl.fault(error) == whose
+
+
+def test_a_completion_that_is_not_json_is_the_models_answer():
+    for text in ("no json here", "[1, 2]"):
+        with pytest.raises(rl.ModelOutputError):
+            rl._parse_obj(text)
+
+
+def test_mail_that_arrives_in_an_outage_is_read_when_the_model_is_back(priv):
+    """Six ticks with the server down, one new message at each: no message
+    spends an attempt, the clock stays, and each has its error record (the
+    keep decision, the health numbers). The first tick with a working
+    model reads them all."""
+    graph = FakeGraph([_msg(9)])
+    mp.tick(graph=graph, chat=_chat(), now=NOW)
+    start = mp.load_state()["last_tick"]
+    for i in range(6):
+        graph.msgs.append(_msg(i))
+        res = mp.tick(graph=graph, chat=_fails(REFUSED), now=NOW + timedelta(minutes=10 * (i + 1)))
+        assert res["waiting"] == i + 1 and res["ok"] == 0
+    st = mp.load_state()
+    assert st["last_tick"] == start and st["attempts"] == {} and len(st["seen"]) == 1
+    assert len(st["waits"]) == 6
+    numbers = mp.warn_numbers()
+    assert numbers["errors"] == 6 and numbers["messages"] == 7
+    assert mp.errors_by_kind(mp.load_index()["by_key"].values()) == {"endpoint": 6}
+    res = mp.tick(graph=graph, chat=_chat(), now=NOW + timedelta(minutes=70))
+    assert res["ok"] == 6 and res["waiting"] == 0
+    st = mp.load_state()
+    assert st["waits"] == {} and st["last_tick"] == mp._iso(NOW + timedelta(minutes=70))
+    assert mp.warn_numbers()["errors"] == 0
+
+
+def test_an_outage_asks_and_stores_little(priv):
+    """Every message gets one try and one record; from then on one try a
+    tick shows whether the server is back, and it stores nothing new."""
+    graph, asked = FakeGraph([_msg(i) for i in range(5)]), []
+    for _ in range(4):
+        assert mp.tick(graph=graph, chat=_fails(REFUSED, asked=asked), now=NOW)["waiting"] == 5
+    assert len(asked) == 5 + 3
+    assert len(rl.read(mp.EXTRACTIONS)) == 5
+
+
+@pytest.mark.parametrize("error", [
+    TIMED_OUT, rl.RemoteLLMError("HTTP 500: crashed"),
+    rl.ModelLoadingError(1e12, now=1e12 - 200, form="timeout", sent=True)])
+def test_mail_the_server_breaks_on_never_holds_up_the_others_and_ends(priv, monkeypatch, error):
+    monkeypatch.setattr(mp, "WAIT_TRIES", 5)
+    graph = FakeGraph([_msg(1, subject="Poison one"), _msg(2, subject="Poison two"), _msg(3)])
+    bad = _fails(error, only="Poison")
+    for i in range(4):
+        mp.tick(graph=graph, chat=bad, now=NOW)
+        graph.msgs.append(_msg(4 + i))
+    seen = mp.load_state()["seen"]
+    assert {mp.message_key(_msg(i)) for i in range(3, 7)} <= set(seen), "the others were read"
+    assert not {mp.message_key(_msg(1)), mp.message_key(_msg(2))} & set(seen)
+    for _ in range(12):
+        res = mp.tick(graph=graph, chat=bad, now=NOW)
+    st = mp.load_state()
+    assert res["waiting"] == res["loading"] == 0 and st["last_tick"] == mp._iso(NOW)
+    assert len(st["seen"]) == 7 and st["waits"] == {}
+    for i in (1, 2):
+        rec = mp.load_index()["by_key"][mp.message_key(_msg(i))]
+        assert rec["status"] == "error" and not mp.waits_for_server(rec)
+
+
+def test_a_try_that_reads_no_text_keeps_the_earlier_keep_decision(priv):
+    """The error record of an outage holds the message's keep level, from
+    its text. A later try that cannot fetch the text knows less, so it
+    does not take that record's place."""
+    graph = FakeGraph([_msg(1, frm="kim@other.example.org", cc=["user@army.mil"])])
+    mp.tick(graph=graph, chat=_fails(REFUSED), now=NOW)
+    before = mp.load_index()["by_key"][mp.message_key(_msg(1))]
+    assert before["keep_level"] and before["keep_facts"]
+
+    def gone(mid):
+        raise RuntimeError("404")
+    graph.get_message_full = gone
+    mp.tick(graph=graph, chat=_chat(), now=NOW)
+    assert mp.load_index()["by_key"][mp.message_key(_msg(1))] == before
+
+
+def test_a_state_file_with_no_waiting_mail_in_it_reads(priv):
+    key = mp.message_key(_msg(1))
+    owner_trust.write_owner_file(rl.store_dir() / mp.STATE_FILE, json.dumps(
+        {"last_tick": "2026-10-09T15:00:00Z", "seen": {}, "attempts": {key: 2}}).encode(), mode=0o600)
+    graph = FakeGraph([_msg(1)])
+    assert mp.tick(graph=graph, chat=_fails(REFUSED), now=NOW)["waiting"] == 1
+    assert mp.load_state()["attempts"] == {key: 2}
+    assert mp.tick(graph=graph, chat=_chat(), now=NOW)["ok"] == 1
 
 
 def test_a_load_costs_no_attempt_stops_the_pass_and_keeps_the_clock(priv):
@@ -723,6 +847,26 @@ def test_sync_briefs_refetches_a_thread_the_user_wrote_in(priv):
     brief = writes[-1][1]["thread_brief"]
     assert brief["message_count"] == 2 and brief["user_replied_after_latest"] is True
     assert brief["waiting_on_reply"]["since"] == "2026-10-09T17:00:00Z"
+
+
+def test_the_users_own_reply_sent_in_an_outage_is_read_later(priv):
+    _sealed(priv, mail="enforce")
+    inbound = _msg(1, cid="convS", received="2026-10-09T10:00:00Z")
+    own = _msg(2, frm="owner@example.edu", cid="convS", received="2026-10-09T15:00:00Z")
+    _store(inbound)
+
+    class Graph(FakeGraph):
+        def get_conversation_messages(self, cid, top=50, include_drafts=False):
+            return [dict(m, body={"contentType": "text", "content": "x"}) for m in (inbound, own)], False
+    row = {"id": "row-s", "conversation_id": "convS"}
+
+    def brief(chat):
+        mp.sync_briefs(graph=Graph([]), chat=chat, rows=[row], own_sent={},
+                       write=lambda i, **f: row.update(f), now=NOW)
+        return row["thread_brief"]["own_checked"]
+    assert brief(_fails(REFUSED)) is False
+    assert brief(_chat()) is True
+    assert mp.load_index()["by_key"][mp.message_key(own)]["status"] == "ok"
 
 
 def test_the_tick_keeps_the_users_latest_send_per_thread(priv):

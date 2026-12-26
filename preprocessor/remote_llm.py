@@ -222,9 +222,9 @@ class RemoteLLMError(RuntimeError):
 
 
 class ModelOutputError(RemoteLLMError):
-    """The server answered, but the model's output was empty. A fault of
-    the prompt or the token budget, not of the server, so it never counts
-    toward the circuit breaker."""
+    """The server answered, but the model's output was empty or not the
+    JSON the caller asked for. A fault of the prompt or the token budget,
+    not of the server, so it never counts toward the circuit breaker."""
 
 
 class NoSlotError(RemoteLLMError):
@@ -1246,6 +1246,30 @@ def _client_fault(e: Exception) -> bool:
     return bool(m) and m.group(1).startswith("4") and m.group(1) not in ("401", "403", "408", "429")
 
 
+# Whose fault a failed call is, for a caller that keeps mail to try again.
+ANSWER, TEXT, SERVER = "answer", "text", "server"
+_TEXT_FAULTS = re.compile(r"HTTP 500\b|server error|request failed: .*(?:timed out|connection reset"
+                          r"|closed connection)", re.I)
+
+
+def fault(e: Exception) -> str:
+    """Whose fault the failed call `e` (a RemoteLLMError) is: ANSWER, the
+    server answered this text and the answer is no use (empty, not JSON, a
+    refused request); TEXT, the server broke on the call (a crash, a
+    timeout, a dropped connection), which this text or an outage can cause;
+    SERVER, the server answers nobody now. A 404 is SERVER: the endpoint
+    does not have the model, whatever the text is."""
+    text = str(e)
+    if text.startswith("HTTP 404"):
+        return SERVER
+    if isinstance(e, ModelOutputError) or _client_fault(e):
+        return ANSWER
+    if isinstance(e, ModelLoadingError):
+        # This call's own timeout, read as a load because others were answered.
+        return TEXT if e.sent and e.form == "timeout" else SERVER
+    return TEXT if _TEXT_FAULTS.match(text) else SERVER
+
+
 def _acquire_slot(n: int, wait_s: float | None = None) -> int:
     """Hold one of `n` request slots (lock files in the store) and return
     its descriptor; while all are taken, wait for the first to free. With
@@ -1466,9 +1490,9 @@ def _parse_obj(text: str) -> dict:
     try:
         obj = json.loads(_FENCE.sub("", text.strip()))
     except ValueError:
-        raise RemoteLLMError("completion is not valid JSON") from None
+        raise ModelOutputError("completion is not valid JSON") from None
     if not isinstance(obj, dict):
-        raise RemoteLLMError("completion is not a JSON object")
+        raise ModelOutputError("completion is not a JSON object")
     return obj
 
 

@@ -103,7 +103,12 @@ SAMPLES = "samples.jsonl"
 TICK_OVERLAP = timedelta(minutes=10)
 FIRST_LOOKBACK = timedelta(hours=1)
 TICK_CAP = 40
+# An answer that cannot be used costs a message one of RETRY_LIMIT attempts.
+# A call the server broke on, which the message's own text can cause, may
+# happen WAIT_TRIES times (about two days of ticks). A server that answers
+# nobody costs nothing (remote_llm.fault).
 RETRY_LIMIT = 3
+WAIT_TRIES = 180
 # The weekly report's reload line covers this many days.
 RELOAD_DAYS = 7
 # The daily report is a diagnostic: its reader is the health room, in debug
@@ -308,19 +313,21 @@ def load_state() -> dict:
         if isinstance(st, dict):
             st.setdefault("seen", {})
             st.setdefault("attempts", {})
+            st.setdefault("waits", {})
             return st
     except FileNotFoundError:
         pass
     except Exception as e:
         print(f"mail_privacy: state unreadable, starting fresh: {e}", file=sys.stderr)
-    return {"last_tick": "", "seen": {}, "attempts": {}}
+    return {"last_tick": "", "seen": {}, "attempts": {}, "waits": {}}
 
 
 def save_state(st: dict) -> None:
     cutoff = _now() - SEEN_TTL
     st["seen"] = {k: v for k, v in st.get("seen", {}).items()
                   if (_parse(v) or _now()) >= cutoff}
-    st["attempts"] = {k: v for k, v in st.get("attempts", {}).items() if k not in st["seen"]}
+    for name in ("attempts", "waits"):
+        st[name] = {k: v for k, v in st.get(name, {}).items() if k not in st["seen"]}
     _owner_trust.write_owner_file(remote_llm.store_dir() / STATE_FILE,
                                   (json.dumps(st) + "\n").encode(), mode=0o600)
 
@@ -406,6 +413,27 @@ def _under_id(rec: dict, msg: dict) -> dict:
     return alias
 
 
+def waits_for_server(rec: dict | None) -> bool:
+    """Whether a record is the error of a server that answered nobody: the
+    message has not been read, and a later try can read it."""
+    return bool(rec) and rec.get("status") == "error" and rec.get("fault") == remote_llm.SERVER
+
+
+def _tells_more(rec: dict, prev: dict | None) -> bool:
+    """Whether a new record is worth storing over the message's earlier one
+    (never a good one here). A try that did not reach the text carries no
+    keep facts, and the earlier record's decision stands; one more try
+    with the same failure and the same decision says nothing new."""
+    if not prev or rec.get("status") == "ok":
+        return True
+    if "keep_facts" not in rec:
+        return False
+    if rec.get("fault") not in (remote_llm.TEXT, remote_llm.SERVER):
+        return True
+    same = ("status", "id", "fault", KEEP_FIELD, "keep_level", "keep_rule", "keep_facts")
+    return json.dumps([rec.get(k) for k in same]) != json.dumps([prev.get(k) for k in same])
+
+
 def read_once(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
               own: bool = False, wait_s: float = CLAIM_WAIT_S) -> tuple[dict | None, bool]:
     """The message's one record: (record, asked). A stored record that
@@ -432,7 +460,7 @@ def read_once(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = Non
             if rec is not None:
                 return _under_id(rec, msg), False
             rec = process(msg, graph=graph, cfg=cfg, chat=chat, **extra)
-            if not rec.get("loading"):
+            if not rec.get("loading") and _tells_more(rec, load_index()["by_key"].get(key)):
                 # A message met while the server loads the model has no
                 # record yet: the next reader asks again.
                 remote_llm.append(EXTRACTIONS, rec)
@@ -1017,10 +1045,10 @@ def process(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
     except remote_llm.ModelLoadingError as e:
         # The server is loading the model: not this message's fault, so it
         # costs no attempt (run_pass).
-        rec.update(status="error", error=str(e)[:300], loading=True)
+        rec.update(status="error", error=str(e)[:300], loading=True, fault=remote_llm.fault(e))
         return rec
     except remote_llm.RemoteLLMError as e:
-        rec.update(status="error", error=str(e)[:300])
+        rec.update(status="error", error=str(e)[:300], fault=remote_llm.fault(e))
         return rec
     except Exception as e:
         # Anything the endpoint did not raise: the frozen setup's own steps
@@ -1068,16 +1096,29 @@ def _received_since(graph, since: datetime) -> list[dict]:
     return rows
 
 
+PASS_COUNTS = ("ok", "error", "skipped", "kept", "held", "loading", "waiting")
+
+
 def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None,
              user: set[str], chat=None, log=print) -> dict:
-    counts = {"ok": 0, "error": 0, "skipped": 0, "kept": 0, "held": 0, "loading": 0}
-    done = 0
-    for msg in msgs:
+    """Read the messages not read yet, at most `cap`. New mail goes first,
+    then the mail that waits, least failed first, so a message the server
+    breaks on never holds up the others. While the server gives no answer,
+    the pass asks only for messages with no record: each still gets its
+    keep decision, and the others wait for the next tick."""
+    counts = dict.fromkeys(PASS_COUNTS, 0)
+    waits = state.setdefault("waits", {})
+    recorded = load_index()["by_key"]
+    done, down = 0, False
+    for msg in sorted(msgs, key=lambda m: waits.get(message_key(m), -1)):
         if cap is not None and done >= cap:
             break
         key = message_key(msg)
         if key in state["seen"] or _addr(msg.get("from")) in user:
             counts["skipped"] += 1
+            continue
+        if down and key in recorded:
+            counts["waiting"] += 1
             continue
         rec, asked = read_once(msg, graph=graph, cfg=cfg, chat=chat)
         if rec is None:
@@ -1091,16 +1132,29 @@ def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None
             state["seen"][key] = _iso(_now())
             counts["skipped"] += 1
             continue
+        waiting = rec.get("fault") in (remote_llm.TEXT, remote_llm.SERVER)
+        if waiting:
+            waits[key] = waits.get(key, 0) + (rec["fault"] == remote_llm.TEXT)
+        given_up = waits.get(key, 0) >= WAIT_TRIES
         if rec.get("loading"):
-            # The server is loading the model: the rest of the pass would
-            # only wait or skip too. The message keeps its attempts, and the
-            # next tick reads it.
-            counts["loading"] += 1
-            break
+            if not given_up:
+                # The server is loading the model: the rest of the pass would
+                # only wait or skip too. The message keeps its attempts, and
+                # the next tick reads it.
+                counts["loading"] += 1
+                break
+            # Given up like any other: it gets the record a load leaves out.
+            remote_llm.append(EXTRACTIONS, {k: v for k, v in rec.items() if k != "loading"})
         done += 1
         counts[rec["status"]] += 1
         counts["kept"] += bool(kept_reason(rec))
-        if rec["status"] == "error":
+        if waiting and not given_up:
+            down = True
+            counts["waiting"] += 1
+            continue
+        if rec["status"] == "ok" or rec.get("fault") == remote_llm.ANSWER:
+            down = False
+        if rec["status"] == "error" and not given_up:
             n = state["attempts"].get(key, 0) + 1
             state["attempts"][key] = n
             if n < RETRY_LIMIT:
@@ -1202,10 +1256,15 @@ def tick(*, graph=None, chat=None, now: datetime | None = None) -> dict:
                               user=user, chat=chat)
             if engaged:
                 counts["engaged_new"] = engaged
+            # Mail that left the mailbox waits no more.
+            listed = {message_key(m) for m in msgs}
+            st["waits"] = {k: n for k, n in st["waits"].items() if k in listed}
             # A capped pass, one that met a message another reader still
-            # held, or one the model's load stopped, leaves the clock where
-            # it was, so the next tick picks up the rest.
-            if counts["ok"] + counts["error"] < TICK_CAP and not counts["held"] and not counts["loading"]:
+            # held, one the model's load stopped, or one with mail the
+            # server did not answer for, leaves the clock where it was, so
+            # the next tick picks up the rest.
+            if counts["ok"] + counts["error"] < TICK_CAP and not (
+                    counts["held"] or counts["loading"] or counts["waiting"]):
                 st["last_tick"] = _iso(now)
             save_state(st)
     except _Busy:
@@ -1263,7 +1322,7 @@ def backfill(days: int, *, graph=None, chat=None) -> dict:
                 st["last_tick"] = _iso(start)
             save_state(st)
             msgs = _received_since(graph, start - timedelta(days=days))
-            counts = {"ok": 0, "error": 0, "skipped": 0, "kept": 0, "held": 0, "loading": 0}
+            counts = dict.fromkeys(PASS_COUNTS, 0)
             user = _user_addresses()
             for i in range(0, len(msgs), 25):
                 part = run_pass(msgs[i:i + 25], graph=graph, cfg=cfg, state=st, cap=None,
@@ -4003,7 +4062,10 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
                     _inline_records(own_new, graph=graph, cfg=cfg, chat=chat, user=user)
                     out["own_extracted"] += len(own_new)
                     index = load_index()
-                own_checked = True
+                # Not while the server answers nobody: his reply there is
+                # read on a later tick.
+                own_checked = not any(waits_for_server(index["by_key"].get(message_key(m)))
+                                      for m in own_new)
             except Exception as e:
                 out["errors"] += 1
                 print(f"mail_privacy.sync_briefs: {conv[-12:]}: {str(e)[:120]}", file=sys.stderr)
@@ -4970,7 +5032,7 @@ def status() -> dict:
     st = load_state() if _owner_trust.is_owner_process() else {}
     return {"mail": remote_llm.mode("mail", cfg), "scheduling": remote_llm.mode("scheduling", cfg),
             "shadow_until": cfg.get("shadow_until"), "last_tick": st.get("last_tick"),
-            "seen": len(st.get("seen", {})), "pending_retries": len(st.get("attempts", {})),
+            "seen": len(st.get("seen", {})), "pending_retries": len({*st.get("attempts", {}), *st.get("waits", {})}),
             "extractions": len(remote_llm.read(EXTRACTIONS)),
             "releases": len(remote_llm.read(RELEASES))}
 
