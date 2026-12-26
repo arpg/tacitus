@@ -553,21 +553,25 @@ its cache, and the join sites do not change.**
    (built: `native_accounts.conversation_handle`), so on a Mac the
    References chain is the join. On `graph` and `gmail` it stays the
    provider's id. None of the 109 files changes for this.
-2. **Two new columns: `rfc_message_id` and `rfc_root_id`.** The source
-   message's Message-ID, and the thread root (the first id in References,
-   else In-Reply-To, else its own). On the ledger, and on `case_parts`,
-   `project_messages` and the sent index. Every backend fills them when a
-   row is lodged. Gmail and `macos` have both for free (the headers are
-   already read; the `nm_` and `nt_` handles decode to them). Graph gives
-   `internetMessageId` in a list read (one more field in `$select`, no
-   more requests), but the References header only on a single-message
-   read of the full header list, so on Graph the root is filled later,
-   for open rows only, by the nightly reconcile.
-3. **One resolver** (`thread_keys.py`, new): from a Message-ID to the
-   backend's message id and conversation id. Graph: a filter on
-   `internetMessageId`. Gmail: an `rfc822msgid:` search. `macos`: the
-   handles. The switch uses it, and `ledger_sync` uses it as a second way
-   to heal a stale message id.
+2. **The RFC ids are in one side table, `thread_keys`** (built): the
+   source message's Message-ID, and the thread root (the first id in
+   References, else In-Reply-To, else its own), beside the provider's own
+   ids. No other table has a column for them. The other tables that hold
+   a conversation id reach a line through what they hold already:
+
+   | Table | The way to a line |
+   |---|---|
+   | `case_parts` | each part has a ledger row (`ledger_id`), and the row has the line; a part's own conversation id is the line's `thread_id` |
+   | `project_messages` | its `message_id` and `conversation_id` are the line's `message_id` and `thread_id`. A message no row was lodged from has no line; it has its own sender and date, and on `macos`, the only backend a switch leaves, its handle decodes to the Message-ID, so the resolver has all it compares |
+   | the sent index | none: it is a cache, and a sync builds it again from Sent Items |
+
+   What reaches no line this way (a part whose conversation no line
+   names) is not re-keyed, and is listed.
+3. **One resolver** (`thread_keys.resolve`, built for Outlook and Gmail):
+   from a line to the backend's message id and conversation id. Graph: a
+   filter on `internetMessageId`. Gmail: an `rfc822msgid:` search.
+   `macos`: the handles (not built). The switch uses it, and
+   `ledger_sync` can use it as a second way to heal a stale message id.
 4. **A fallback join only where the cache is empty.** A row that was just
    re-keyed and whose message the new backend has not found yet has RFC
    ids and no `conversation_id`. For such a row alone, the scrubber's maps
@@ -582,9 +586,9 @@ the RFC ids from being taken as proof of which message or which
 conversation a row means. They are part of slice 1 and slice 6, not a
 later hardening.
 
-- *A handle resolves to one message or to none.* A row keeps, beside
-  `rfc_message_id`, what was read when it was lodged: the account, the
-  sender's address and the date. The resolver answers a match only when
+- *A handle resolves to one message or to none.* A line keeps, beside
+  `rfc_message_id`, the account, the date the provider gave and the
+  sender's address the row was lodged with. The resolver answers a match only when
   exactly one message in that account has the Message-ID and its sender
   and date agree with the row. Two or more candidates are `ambiguous`:
   the resolver picks none, the row keeps its RFC ids, gets no
@@ -594,7 +598,9 @@ later hardening.
   binding where Mail still has it.
 - *"One message in two mailboxes" is decided by content, not by id.* Two
   copies count as one message (Gmail's Inbox and All Mail) only when
-  their sender, date and size agree as well as their Message-ID.
+  their sender, date and size agree as well as their Message-ID, and
+  the provider has them in one conversation (else there is no one
+  conversation id to answer with).
   Otherwise they are two messages with one id, which is the ambiguous
   case above; no rule picks the inbox copy.
 - *On a join by the root, only the owner's own Sent mail closes.* The
@@ -679,32 +685,73 @@ ledger's own columns are as they were.
   two. An owner process opens only the install's own ledger, so `compare
   --db <another file>` is for the assistant's account.
 
-Not built: the columns on `case_parts`, `project_messages` and the sent
-index, the resolver, the fallback join, `check` and the corpus replay of
-`shadow`. A row of a second Gmail mailbox beside Outlook keeps a pending
-line: this slice reads the install's own mail backend only.
+**Built: the resolver.** `thread_keys.resolve(client, line)` asks the mail
+client for every message, in any folder, with the line's Message-ID
+(`find_rfc_message`, in the readers' contract of `accounts.py`), and
+answers one of four. It writes nothing and takes no id from the line: the
+ids in an answer are the provider's.
+
+| Answer | When |
+|---|---|
+| `same` | one message, under the ids the row holds |
+| `moved` | one message, under another message id or conversation id; the answer has both |
+| `not found` | no message; or one whose sender or date is not the line's |
+| `ambiguous` | several messages that are not copies of one; or more than the read shows; or two messages recorded with one Message-ID |
+
+- *What it does not ask about.* A line that `usable` refuses (pending,
+  kept, gone, no Message-ID) and a line with no sender or no date get
+  `not found` with the reason, and no read: there is nothing to agree
+  with.
+- *The sender is the row's.* A row lodged with a person who did not send
+  the message (some "waiting on" rows) answers `not found`, reason
+  "another sender". It is listed and not re-keyed.
+- *The size.* Gmail gives one with each message. Outlook gives none in a
+  message; a second read asks for the size Exchange keeps, only when
+  several messages answer. When the size is unknown the messages are not
+  copies, so the answer is `ambiguous`.
+- *An error is no answer.* When the provider is down or refuses, the
+  error reaches the caller; it is never `not found`.
+
+Not built: the resolver on `macos`, the fallback join, the corpus replay
+of `shadow`, the switch. A row of a second Gmail mailbox beside Outlook
+keeps a pending line: `fill` and `check` read the install's own mail
+backend only.
 
 The tests name both cases with made-up mail: a second message with the
 row's Message-ID from another sender (the resolver answers `ambiguous`
-on the fake Graph, the fake Gmail and the fake helper; no draft and no
-re-key lands on it), and a stranger's message whose References names the
+on the fake Graph and the fake Gmail, and on the fake helper when that is
+built; no draft and no re-key lands on it), and a stranger's message whose References names the
 row's root (it closes nothing, it is not a reply target, and it does not
 change the reply's recipients).
 
 **Proving it changes nothing on Outlook, before a Mac user depends on
 it.**
 
-- *By construction.* Step 2 only writes two new columns. A test greps
-  the join sites: none reads the new columns except the resolver and the
+- *By construction.* Step 2 only writes the side table. A test greps
+  the join sites: none reads the table except the resolver and the
   empty-cache fallback, and the fallback's guard is "no `conversation_id`",
   which no Outlook row from mail has.
 - *Round trip, on the owner's mailbox, read-only.* `thread_keys.py
-  check`: for every open row and every row closed in the last 30 days,
-  resolve its `rfc_message_id` and compare with the stored message and
-  conversation ids. It prints counts only: same, moved (the message id
-  changed and `ledger_sync` would heal it), not found. "Same or moved" on
-  every row whose message still exists is the proof that a re-key lands
-  on the right thread.
+  check` (built): for every open row and every row closed in the last 30
+  days, resolve its line and compare with the message and conversation
+  ids the row holds. It prints counts only: the four answers with their
+  reasons, `thread_changed`, and the rows it left out and why. "Same or
+  moved" on every row whose message still exists is the proof that a
+  re-key lands on the right thread.
+
+  ```bash
+  EA_DIR=<the install's data folder> .venv/bin/python3 preprocessor/thread_keys.py check --limit 200
+  ```
+
+  It reads mail, so the owner's account runs it, as `backfill`. It is
+  bounded: 200 lines unless `--limit` says otherwise, 1,000 at most, one
+  at a time, the newest rows first; `not_checked` counts the rest. A line
+  costs one request on Outlook and a second one when several messages
+  answer; on Gmail one search and one read for each message found, three
+  at most. The client's own retries come on top, inside a limit of 30
+  seconds a line and about 3 seconds a line for the run. At the first
+  sign that the provider is down or throttles, the run ends and says so
+  in `stopped`. It changes nothing in the mailbox or the ledger.
 - *Shadow join, on the same data.* `thread_keys.py shadow --days 90`:
   for each row, the set of messages the provider id joins and the set the
   RFC root joins; counts of identical, split and merged threads, by cause
@@ -1181,12 +1228,13 @@ two holes are invitations and other people's free/busy.
      store beside them.
    - For every row that is open, or was closed in the last 30 days, the
      resolver turns its Message-ID into Graph's message id and
-     conversation id, and both are written; the RFC columns stay. A
+     conversation id, and both are written; the row's line stays. A
      Message-ID that more than one message answers to is not re-keyed:
      the row is treated as the next point says, and listed. The same
-     map re-keys `case_parts`, `project_messages`, the chat's thread map,
-     the kept-mail records and the snooze list. The sent index is a cache
-     and is rebuilt.
+     map re-keys `case_parts`, `project_messages` (the table under "The
+     row key" says how each reaches a line), the chat's thread map, the
+     kept-mail records and the snooze list. The sent index is a cache and
+     is rebuilt.
    - A row whose message Graph does not have (it was deleted, or it came
      from the iCloud account) keeps its RFC ids, loses its
      `conversation_id`, and is listed in the result. It stays open, joins
@@ -1218,12 +1266,12 @@ Mac" is what only a person at a Mac with real accounts can prove.
 | # | Slice | On Linux and in CI | On a real Mac |
 |---|---|---|---|
 | 0 | The probe (built; [dev/mac-accounts-probe.md](dev/mac-accounts-probe.md)) | masking and the report against a made-up Mac; the hand-over to Terminal with stand-ins; on the test Mac: the empty case, the SSH case, the start time | a contributor's report with an Exchange account: account type, mailbox names, bulk-read times, Message-ID form, threading headers, the prompt texts |
-| 1 | RFC ids on rows, the resolver, `thread_keys.py check` and `shadow` | lodge fills the columns on Graph and Gmail fixtures; the grep test that no join reads them; a duplicate Message-ID resolves to `ambiguous`, and a stranger's message that names a row's root is no evidence on the fallback join | the owner runs `check` and `shadow` on the Outlook mailbox (read-only; counts) |
+| 1 | RFC ids beside rows, the resolver, `thread_keys.py check` (built); `shadow` with the closure corpus | intake fills the side table on Graph and Gmail fixtures; the grep test that no join reads it; a duplicate Message-ID resolves to `ambiguous`; `check` is bounded and writes nothing | the owner runs `check` and `shadow` on the Outlook mailbox (read-only; counts) |
 | 2 | The helper as a product part: an app that only reads, its own sandbox, the queue checks (built); the build on GitHub, the install and the update of it (built; the first record is still to come, issue #990) | CI's macOS job builds it, runs `version` and `status`, and checks that the profile refuses a write outside the queue and its own folder, any network, any program but `osascript`; that it does not start unconfined; that a verb that changes something, a link and a file with a second name are refused; an app exchanged for another under a launch agent, and a dead one exchanged back; the recorded app fetched, checked and started | no Gatekeeper warning; the prompts name Tacitus; a changed app asks again and the same app does not (First tests, items 1 to 4) |
 | 3 | Calendar read through the seam: `macos` in `accounts.WIRED` for calendars | `CALENDAR_CONTRACT` against the fake; the solver skips non-blocking calendars; doctor rows | Exchange, Google and iCloud calendars, recurring and all-day events (items 5 and 6). The first thing a Mac user sees work. |
 | 4 | Mail read: the mail contract and the readers' reads, with the time budgets | `tests/test_accounts.py` (it prints what the native client lacks) passes for `macos`; the budgets with a slow fake | a large inbox: every read inside its budget, Mail still usable meanwhile (items 8 to 12) |
 | 5 | Setup: the scope file from the picks (issue #862), the account list through the helper (issue #861, option B), the helper installed before the accounts step | setup against the fake helper; the install check on the test Mac to the accounts step | a new Mac, from install to a first briefing, with a throwaway account |
-| 6 | Closure on this backend: sent and archive joins on the thread root, the meeting answer from the event's status, `ledger_sync`'s states | the closure corpus replayed through the fake native client; a duplicate Message-ID and a forged References chain close nothing | a week in shadow on a contributor's Mac, verdicts compared by hand |
+| 6 | Closure on this backend: sent and archive joins on the thread root, the empty-cache fallback join and its closing rule, the meeting answer from the event's status, `ledger_sync`'s states | the closure corpus replayed through the fake native client; a duplicate Message-ID and a forged References chain close nothing; a stranger's message that names a row's root is no evidence on the fallback join | a week in shadow on a contributor's Mac, verdicts compared by hand |
 | 7 | Drafts: new, reply, edit, delete, the pre-send check | the draft registry and the fingerprints against the fake; a healed reply target is never a message from someone who was not on the thread | Mail's real behaviour: Drafts mailbox, signature, threading, the server's copy (items 13, 14, 16) |
 | 8 | Send behind the button, with the helper's own check of the approval (issue #992), the look in Sent, scheduled send | the token check end to end; a replayed request sends nothing; a draft changed after the click is refused; a scheduled send whose queue entry or draft changed sends nothing; a send that never reaches Sent | a real send from each account kind, threading at the recipient (item 15) |
 | 9 | Inbox state: archive, mark read, snooze, local labels | the moves recorded for `ledger_sync`; the wake list | Archive per account kind, Gmail's All Mail (item 17) |
@@ -1335,7 +1383,7 @@ are complete.
 | `preprocessor/availability.py` | the providers `graph`, `owa`, `none`, `LocalFirst`, the seam `scheduling_engine._schedule_detail` calls |
 | `preprocessor/ea_config.py` | `mail.backend`, `calendar.backend`, `availability.provider` and `get_backends()` |
 | `preprocessor/accounts.py` | the seam the readers take their mail and calendar client from, the contract a backend meets, the doctor's backend rows |
-| `preprocessor/thread_keys.py` | the mail ids beside a ledger row (the `thread_keys` table): `fill`, `backfill`, `compare`, `status`, and the rule in `usable` |
+| `preprocessor/thread_keys.py` | the mail ids beside a ledger row (the `thread_keys` table): `fill`, `backfill`, `compare`, `status`, the rule in `usable`, and from a line to the message now: `resolve`, `check` |
 | `scripts/ea-doctor.py` | `check_native_accounts`; `check_backends` fails a backend the seam has not wired |
 | `deploy/macos/tacitus-native/app/main.swift` | the helper: the reads of EventKit and Contacts, the permission checks, the refused verbs, `call`, `serve` and `version` |
 | `deploy/macos/tacitus-native/app/Mail.swift` | the thread for Mail, its limits, the Mail permission, the run of `mail.js` |
