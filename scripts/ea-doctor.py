@@ -356,6 +356,9 @@ def check_owner_codex():
     sign-in of its own. Where Claude can, it sorts the mail meanwhile."""
     import codex_login as cl
     if not cl.owner_used():
+        if cl.sorts_mail() and not _claude_sorts():     # the Docker install (owner_used)
+            warn("codex: sorting mail", "the containers keep no Codex sign-in for this, so no mail is sorted",
+                 "a model of your own can sort it: docs/remote-llm.md")
         return
     name = "your Codex login"
     found = cl.state(cl.OWNER)

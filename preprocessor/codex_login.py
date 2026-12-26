@@ -255,8 +255,16 @@ def sign_in_command(account: str) -> str:
 
 
 def owner_used() -> bool:
-    """The owner's own Codex has work: the mail tagger is on, no local
-    model tags, and the routing table gives the task to Codex."""
+    """The owner's own Codex has work: it sorts the mail (sorts_mail), and
+    this is not the Docker install, which keeps no sign-in of that account
+    (docs/docker.md, One Codex sign-in), so there none is asked for."""
+    import codex_confined
+    return not codex_confined.in_image() and sorts_mail()
+
+
+def sorts_mail() -> bool:
+    """The mail tagger is on, no local model tags, and the routing table
+    gives the task to Codex."""
     try:
         import mail_tagger
         import model_routing

@@ -202,13 +202,88 @@ def test_no_codex_on_this_computer_is_told_the_step_for_it(place, monkeypatch):
     assert out["status"] == "error" and "not set up" in out["text"] and "login --device-auth" not in out["text"]
 
 
-def test_an_install_in_docker_names_no_step_that_is_not_there(place, monkeypatch):
-    import update_status
-    place.said[A] = cl.UNKNOWN
-    monkeypatch.setattr(cl, "program_version", lambda account: "")
-    monkeypatch.setattr(update_status, "in_container", lambda: True)
-    said = H.plan("codex")
-    assert said["status"] == "error" and "works with Claude only" in said["text"] and "enable-codex" not in said["text"]
+@pytest.fixture
+def docker(place, tmp_path, monkeypatch):
+    """The made-up install in a container of the image, ready for Codex:
+    the settings are there, Codex is picked and the check passed."""
+    import codex_confined as cc
+    import model_routing
+    mark, record = tmp_path / "container-check", tmp_path / "sandbox.json"
+    mark.touch()
+    monkeypatch.setattr(cc, "CONTAINER_MARK", mark)
+    monkeypatch.setattr(cc, "CONTAINER_RECORD", record)
+    monkeypatch.setattr(cc, "CONTAINER_KEEPER", os.getuid())
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    here = {"trouble": "", "marks": {"codex": True}, "kept": True}
+    monkeypatch.setattr(cc, "image_program_trouble", lambda: here["trouble"])
+    monkeypatch.setattr(model_routing, "set_up_marks", lambda: here["marks"])
+    monkeypatch.setattr(H.os.path, "ismount", lambda p: here["kept"] and Path(p) == place.homes[A])
+
+    def check(text):
+        record.write_text(text)
+        record.chmod(0o644)
+    place.here, place.record, place.check = here, record, check
+    check('{"ok": true, "detail": ""}')
+    return place
+
+
+def _no_card_in_docker(place) -> str:
+    """The one answer of each place that could offer the card."""
+    import status_light
+    text = H.plan("codex")["text"]
+    assert H.plan("codex")["status"] == "error" and H.available("codex") == (False, text)
+    assert not status_light._codex_from_chat()
+    row = H._codex_row()
+    assert "action" not in row and "step" not in row and row["words"].startswith("Signed out. ")
+    assert row["words"].endswith(text.split(": ", 1)[1])
+    nonce, token = _card()
+    with pytest.raises(H.Refused):
+        H.run({"token": token, "nonce": nonce}, 0, lambda line: None)
+    assert not place.runs() and place.login(A) == fake.login("pat")
+    assert "enable-codex" not in text and "login --device-auth" not in text
+    return text
+
+
+def test_the_card_works_in_docker(docker):
+    import status_light
+    assert H.plan("codex")["accounts"] == [A] and status_light._codex_from_chat()
+    assert H._codex_row()["action"]["say"] == "connect Codex"
+    out, _ = _run(docker)
+    assert out["status"] == "ok" and docker.login(A) == fake.login("pat", 2)
+
+
+def test_docker_without_codex_is_told_the_setup_command(docker):
+    """With Claude alone the image still has a Codex, signed out."""
+    docker.said[A] = cl.SIGNED_OUT
+    docker.record.unlink()
+    docker.here.update(marks={}, kept=False)
+    text = _no_card_in_docker(docker)
+    assert "`COMPOSE_FILE=compose.codex.yaml`" in text and "`docker compose run --rm setup`" in text
+    docker.here["kept"] = True
+    text = _no_card_in_docker(docker)
+    assert "COMPOSE_FILE" not in text and "computer, run `docker compose run --rm setup`" in text
+    # A check that passed, and nothing that would keep the login.
+    docker.check('{"ok": true}')
+    docker.here.update(marks={"codex": True}, kept=False)
+    assert "COMPOSE_FILE" in _no_card_in_docker(docker)
+
+
+def test_a_sandbox_check_in_docker_is_no_sign_in_problem(docker):
+    docker.said[A] = cl.SIGNED_OUT
+    docker.check('{"ok": false, "detail": "made-up reason"}')
+    text = _no_card_in_docker(docker)
+    assert "safety check did not pass" in text and "Run setup again" in text and "made-up" not in text
+    docker.record.unlink()      # picked while the containers ran
+    text = _no_card_in_docker(docker)
+    assert "has not run since you picked it" in text and "up -d --force-recreate`" in text
+    docker.check('{"ok": true}')
+    docker.here["trouble"] = "made-up trouble"
+    assert "safety check did not pass" in _no_card_in_docker(docker)
+
+
+def test_where_the_card_cannot_work_in_docker_the_step_is_the_compose_command(docker, monkeypatch):
+    monkeypatch.setattr(H, "trusted_program", lambda key: "")
+    assert "`docker compose run --rm agent codex login --device-auth`" in H.plan("codex")["text"]
 
 
 def test_the_owners_ended_sign_in_is_offered_while_the_assistant_has_no_codex(place, monkeypatch):
