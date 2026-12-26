@@ -60,6 +60,7 @@ try:
     import house_style as _house_style
     import mail_images as _mail_images
     import mail_links as _mail_links
+    import own_mail as _own_mail
     import owner_trust as _owner_trust
     import published_apps as _published
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
@@ -68,6 +69,7 @@ except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import house_style as _house_style
     from preprocessor import mail_images as _mail_images
     from preprocessor import mail_links as _mail_links
+    from preprocessor import own_mail as _own_mail
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import published_apps as _published
 
@@ -354,7 +356,7 @@ def search_messages(email: str, query: str, max_results: int = 20,
 
     Each item:
       {"id", "thread_id", "subject", "from", "to", "date",
-       "snippet", "label_ids"}
+       "snippet", "label_ids", "sent_copy"}
     and, for each header named in `extra_headers` ("Cc", "Bcc"), its value
     under the lowercased name ("" when the message has none).
     """
@@ -375,7 +377,8 @@ def search_messages(email: str, query: str, max_results: int = 20,
         try:
             msg = service.users().messages().get(
                 userId="me", id=ref["id"], format="metadata",
-                metadataHeaders=["Subject", "From", "To", "Date", *extra],
+                metadataHeaders=["Subject", "From", "To", "Date", *extra,
+                                 *_own_mail.DELIVERY_HEADERS],
             ).execute()
         except HttpError:
             continue
@@ -390,6 +393,7 @@ def search_messages(email: str, query: str, max_results: int = 20,
             "date": headers.get("date", ""),
             "snippet": msg.get("snippet", "")[:300],
             "label_ids": msg.get("labelIds", []),
+            _own_mail.SENT_COPY: _own_mail.gmail_sent(msg.get("labelIds"), headers),
             **{h.lower(): headers.get(h.lower(), "") for h in extra},
         })
     return out
@@ -1039,7 +1043,8 @@ def get_message(email: str, message_id: str) -> dict:
     co-owner account to extract dates / counts / codes), use this.
 
     Returns:
-        {"id", "thread_id", "subject", "from", "to", "cc", "date", "body"}
+        {"id", "thread_id", "subject", "from", "to", "cc", "date", "body",
+        "sent_copy"} (own_mail.gmail_sent: the user sent it from this account)
         or {"error": ...} on failure.
     """
     service = _get_service(email)
@@ -1063,6 +1068,7 @@ def get_message(email: str, message_id: str) -> dict:
         "to": headers.get("to", ""),
         "cc": headers.get("cc", ""),
         "date": headers.get("date", ""),
+        _own_mail.SENT_COPY: _own_mail.gmail_sent(msg.get("labelIds"), headers),
         "body": _extract_body(payload),
         "html": _extract_html(payload),
         "attachments": [_attachment_meta(p)
@@ -1104,6 +1110,7 @@ def get_thread(email: str, thread_id: str) -> dict:
             "date": headers.get("date", ""),
             "body": _extract_body(payload),
             "label_ids": msg.get("labelIds", []),
+            _own_mail.SENT_COPY: _own_mail.gmail_sent(msg.get("labelIds"), headers),
             "attachments": [_attachment_meta(p) for p in _attachment_parts(payload)],
         })
     return {"thread_id": thread_id, "messages": messages}

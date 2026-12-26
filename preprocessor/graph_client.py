@@ -1955,7 +1955,7 @@ MAIL_FIELDS = (
     "id,subject,from,toRecipients,ccRecipients,receivedDateTime,"
     "sentDateTime,bodyPreview,"
     "hasAttachments,conversationId,flag,isRead,importance,categories,"
-    "isDraft"
+    "isDraft,parentFolderId"
 )
 
 MAIL_FIELDS_FULL = MAIL_FIELDS + ",body"
@@ -2912,7 +2912,7 @@ def get_conversation_messages(
 # the message, its text and its thread. The second set is for a thread
 # longer than one page.
 CHECK_FIELDS = ("id,conversationId,subject,from,sender,toRecipients,ccRecipients,bccRecipients,"
-                "receivedDateTime,sentDateTime,isDraft")
+                "receivedDateTime,sentDateTime,isDraft,parentFolderId")
 CHECK_TOP = 100
 CHECK_TOP_LONG = 1000
 
