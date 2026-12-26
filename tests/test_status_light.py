@@ -1608,6 +1608,27 @@ def test_a_pause_that_cannot_be_read_is_red_with_no_sentinel(ctx, monkeypatch, t
     assert L.conditions(ctx, pause) == []
 
 
+def test_a_damaged_record_of_which_mail_and_calendar_is_red_with_no_sentinel(ctx, monkeypatch, tmp_path):
+    """Mail intake stops on it and says so in its own log alone: the light
+    reads the record itself."""
+    import accounts
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path))
+    record = tmp_path / accounts.OWNER_FILE
+    source = [s for s in L.SOURCES if s[0] == "accounts"]
+    assert len(source) == 1 and not ctx.sentinel_dir.exists()
+    for text in (None, "{}", '{"mail": {"backend": "gmail"}}'):
+        if text is not None:
+            record.write_text(text)
+            record.chmod(0o600)
+        assert L.conditions(ctx, source) == [], text
+    record.write_text('{"mail": {"back')
+    [c] = L.conditions(ctx, source)
+    assert (c.id, c.level, c.title, c.push) == ("accounts", "problem", "Mail and calendar are not read", True)
+    assert "cannot read the file" in c.line and "setup" in c.todo and "accounts.json" in c.detail
+    for words in (c.title, c.line, c.todo):
+        assert not JARGON.search(words) and "\u2014" not in words, words
+
+
 # ── the level the owner's PDF reads used ──────────────────────────────
 
 def test_a_pdf_level_below_the_sandbox_shows_and_the_sandbox_clears_it(ctx):

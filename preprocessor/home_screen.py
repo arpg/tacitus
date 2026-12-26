@@ -79,12 +79,14 @@ from zoneinfo import ZoneInfo
 log = logging.getLogger("chat.web.home")
 
 try:
+    import accounts as _accounts
     import brand as _brand
     import calendar_reads as _reads
     import home_insight as _insight
     import sky as _sky
     import urgency as _u
 except ModuleNotFoundError:  # imported as preprocessor.home_screen
+    from preprocessor import accounts as _accounts
     from preprocessor import brand as _brand
     from preprocessor import calendar_reads as _reads
     from preprocessor import home_insight as _insight
@@ -1512,7 +1514,8 @@ def build(src: Sources) -> dict:
     `calendar`, the commute card and, where the briefing goes to Home
     alone, its text are the parts under the list, each folded to a line
     by the app. `calendar_not_read` is the sentence the app shows in place
-    of an empty calendar when the calendars on this Mac were not read."""
+    of an empty calendar when the calendars on this Mac were not read, or
+    the record of which calendar is yours cannot be."""
     evs = events(src)
     md = mode(src, evs)
     listed = _left_all(src)
@@ -1548,7 +1551,7 @@ def build(src: Sources) -> dict:
         "done": [_public(d) for d in got],
         "calendar": [{**{k: e[k] for k in ("title", "start", "end", "all_day")}, "past": e["end"] <= src.now}
                      for e in evs if e["day"] == local.isoformat()],
-        "calendar_not_read": _plain(_reads.mac_not_read(src.briefing), 400),
+        "calendar_not_read": _plain(_reads.mac_not_read(src.briefing) or _accounts.unreadable_line(owner=True), 400),
         # the briefing's text only where it went to Home alone: else it is in chat
         "reports": [{"kind": r["kind"], "title": REPORTS[r["kind"]], "text": r["text"], "at": r["at"]}
                     for r in reps],

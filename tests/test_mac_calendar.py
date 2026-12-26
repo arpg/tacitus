@@ -335,6 +335,17 @@ def test_home_the_plan_and_the_review_tell_an_unread_calendar_from_an_empty_day(
     assert plan == review and plan[0].startswith("NOT READ")
 
 
+def test_home_says_that_the_record_of_the_calendar_cannot_be_read(tmp_path, monkeypatch):
+    import accounts
+    import home_fixtures
+    import home_screen
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path))
+    src = home_fixtures.sources("normal")
+    assert home_screen.build(src)["calendar_not_read"] == ""
+    (tmp_path / accounts.OWNER_FILE).write_text("")
+    assert home_screen.build(src)["calendar_not_read"] == str(accounts.AccountsUnreadable())
+
+
 def test_a_good_read_clears_the_warning(pre, fake, tmp_path):
     _working_hours(fake)
     fake.permissions["calendar"] = "denied"

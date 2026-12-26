@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 import time
+import types
 from datetime import timedelta
 from pathlib import Path
 
@@ -217,7 +218,6 @@ def test_an_outlook_calendar_goes_on_the_light_only_where_the_calendar_is_outloo
 def _live_reads(monkeypatch, backend):
     """LiveCalendars.read on made-up modules: the install's calendar backend
     is `backend`, Graph raises, one Google account reads empty."""
-    import types
     calls = []
 
     def graph_get_all(path, params):
@@ -254,6 +254,29 @@ def test_the_lookup_reads_outlook_only_where_the_calendar_is_outlook(monkeypatch
     # sends the lookup to Outlook.
     (events, read, unread, errors), calls = _live_reads(monkeypatch, "macos")
     assert (read, unread, calls) == ([G1], ["macos"], [])
+
+
+def test_a_damaged_record_of_the_choice_reads_no_main_calendar(monkeypatch, tmp_path):
+    """Which calendar is the main one is not known: Outlook does not answer
+    in its place, and a Google calendar beside it is still read."""
+    import accounts
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path))
+    (tmp_path / accounts.OWNER_FILE).write_text('{"calendar": {"back')
+    real = CP._mod
+    calls = []
+    svc = types.SimpleNamespace(events=lambda: types.SimpleNamespace(
+        list=lambda **kw: types.SimpleNamespace(execute=lambda: {"items": []})))
+    mods = {"accounts": accounts,
+            "graph_client": types.SimpleNamespace(graph_get_all=lambda *a, **kw: calls.append(a) or []),
+            "institution": types.SimpleNamespace(owner_addresses=lambda: set()),
+            "google_calendar_client": types.SimpleNamespace(
+                _get_google_accounts=lambda: [{"email": G1}], _build_service=lambda a: svc)}
+    monkeypatch.setattr(CP, "_mod", lambda name: mods.get(name) or real(name))
+    events, read, unread, errors = CP.LiveCalendars().read(*AHEAD)
+    assert (events, read, unread, calls) == ([], [G1], ["outlook"], [])
+    assert isinstance(errors["outlook"], accounts.AccountsUnreadable)
+    # The status light has a condition of its own for that file.
+    assert not CP._is_the_calendar(CP.OUTLOOK) and not CP._is_the_calendar(CP.MAC)
 
 
 # ── the days back and the days ahead ─────────────────────────────────

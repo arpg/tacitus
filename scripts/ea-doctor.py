@@ -1351,11 +1351,19 @@ def check_backends(ea_dir: Path, owner: bool | None = None) -> None:
     values are the ones this process reads: the owner's copy
     (<private dir>/accounts.json) in an owner process, ea-config.json in
     any other. In an owner process a WARN row names each way ea-config.json
-    and the owner's copy disagree; the owner's copy is what intake reads."""
+    and the owner's copy disagree; the owner's copy is what intake reads. An
+    owner's copy that cannot be read is a FAIL row under that name, alone:
+    nothing is read by any backend then."""
     try:
         import accounts
         cfg = ea_dir / "config" / "ea-config.json"
         owner = accounts.is_owner() if owner is None else owner
+        stopped = accounts.unreadable_line(owner=owner)
+        if stopped:
+            rec("FAIL", "backend choice", f"{stopped} ({'; '.join(accounts.disagreements(cfg))})",
+                "run setup again, or python3 preprocessor/accounts.py set --mail <graph|gmail> "
+                "[--mail-account <address>] --calendar <graph|google|macos>")
+            return
         b = dict(_backends(ea_dir))
         for kind in ("mail", "calendar"):
             b[kind] = accounts.configured(kind, owner=owner, config_path=cfg)

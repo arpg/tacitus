@@ -242,8 +242,16 @@ class LiveCalendars:
         of those: its exception}). The caller logs the failures (window)."""
         me = _mod("institution").owner_addresses()   # never someone he meets
         events, read, unread, errors = [], [], [], {}
-        backend = _backend()
-        if backend == MAC:
+        try:
+            backend, unknown = _backend(), None
+        except _mod("accounts").AccountsUnreadable as e:
+            backend, unknown = "", e
+        if unknown:
+            # The main calendar, whichever it is, is not read: never
+            # Outlook's in place of another.
+            unread.append(OUTLOOK)
+            errors[OUTLOOK] = unknown
+        elif backend == MAC:
             try:
                 got = _mod("accounts").calendar().get_calendar_view(start, end)
                 events += [from_graph(e, me, MAC) for e in got]
@@ -405,17 +413,27 @@ def _owner() -> bool:
 def _backend() -> str:
     """This install's calendar backend, by the owner's choice
     (accounts.configured); "" when it cannot be told. "google" and "macos"
-    have no Outlook calendar to read; every other answer reads it."""
+    have no Outlook calendar to read; every other answer reads it. Raises
+    AccountsUnreadable when the owner's record of the choice is there and
+    cannot be read: no calendar is then the main one."""
+    accounts = _mod("accounts")
     try:
-        return _mod("accounts").configured("calendar", owner=True)
+        return accounts.configured("calendar", owner=True)
+    except accounts.AccountsUnreadable:
+        raise
     except Exception:
         return ""
 
 
 def _is_the_calendar(kind: str) -> bool:
     """Whether the main calendar, Outlook or the Mac's, is this install's: one
-    that is not read goes to the light only there."""
-    return (_backend() or "graph") == {OUTLOOK: "graph", MAC: "macos"}[kind]
+    that is not read goes to the light only there. Neither is while the
+    record of the choice cannot be read: the light has a condition for that
+    (status_light.src_accounts)."""
+    try:
+        return (_backend() or "graph") == {OUTLOOK: "graph", MAC: "macos"}[kind]
+    except _mod("accounts").AccountsUnreadable:
+        return False
 
 
 def _light_error(err) -> str:
