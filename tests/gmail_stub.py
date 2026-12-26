@@ -81,9 +81,11 @@ class FakeGmail:
     """The service object. `messages` maps id -> raw message (format=full);
     `labels` is the labels.list answer; `fail` maps a call name
     ("messages.get", ...) to a list of errors raised in turn before it
-    answers."""
+    answers; `broken` maps a message id to the error each messages.get of it
+    raises."""
 
     MODIFY = "https://www.googleapis.com/auth/gmail.modify"
+    page = 500  # the most ids one messages.list gives
 
     def __init__(self, messages: dict | None = None, labels: list | None = None,
                  attachments: dict | None = None, scopes=None):
@@ -93,6 +95,7 @@ class FakeGmail:
         self.scopes = set(scopes if scopes is not None else [self.MODIFY])
         self.calls: list = []
         self.fail: dict = {}
+        self.broken: dict = {}
 
     def _may_write(self):
         if self.MODIFY not in self.scopes:
@@ -188,11 +191,18 @@ class _Messages:
             hits = [m for m in self.svc.messages_by_id.values()
                     if self.svc._match(m, kw.get("labelIds"), kw.get("q", ""))]
             hits.sort(key=lambda m: int(m["internalDate"]), reverse=True)
-            return {"messages": [{"id": m["id"], "threadId": m["threadId"]} for m in hits]}
+            size = min(int(kw.get("maxResults") or 100), self.svc.page)
+            start = int(kw.get("pageToken") or 0)
+            out = {"messages": [{"id": m["id"], "threadId": m["threadId"]} for m in hits[start:start + size]]}
+            if len(hits) > start + size:
+                out["nextPageToken"] = str(start + size)
+            return out
         return self.svc._call("messages.list", kw, fn)
 
     def get(self, **kw):
         def fn():
+            if kw["id"] in self.svc.broken:
+                raise self.svc.broken[kw["id"]]
             m = self.svc.messages_by_id.get(kw["id"])
             if m is None:
                 raise http_error(404, "notFound")
