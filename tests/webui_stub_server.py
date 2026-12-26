@@ -2482,7 +2482,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"retry: 300\n\n")
             while True:
                 with s.cond:
-                    if not any(e[0] > sent for e in s.events) and not s.closed:
+                    # A drop during a write below woke no one here, so it is looked for before the wait.
+                    if not any(e[0] > sent for e in s.events) and not s.closed and s.generation == generation:
                         s.cond.wait(timeout=15)
                     if s.closed or s.generation != generation:
                         return
