@@ -1030,38 +1030,68 @@ function openModal(trigger, view) {
 const noCards = () => (T.rec && T.rec.hosted ? `Approve this in ${B.product} on your phone: this computer`
   : `Approve this in ${B.product} on your computer: this phone`) + ' does not press card buttons unless you allow it there.';
 
-// A card's AI sign-in while it runs (`live`): the link opens the company's page in a new tab, and the code stands large
-// with a Copy button. The bot keeps neither in the chat, so the app reads them for this card alone and holds them only
-// as long as it is drawn. The code of another card is not drawn here: a card a restart left behind says that its own no
-// longer works. The service's words come with them, so the next one needs no change here.
+// A card's AI sign-in while it runs (`live`): the link opens the company's page in a new tab. Codex gives a code for that
+// page, large and with a Copy button; for Claude (`paste`) that page gives the code, and it goes from the field here to
+// Claude Code. The bot keeps none of it in the chat, so the app reads it for this card alone and holds it only as long as
+// it is drawn: also after the phone loaded the app again. The sign-in of another card is not drawn here. The service's
+// words come with it, so the next one needs no change here.
 function signinPart(msg) {
-  const part = h('div', { class: 'signin', 'aria-live': 'polite' });
-  const load = async () => {
-    part.replaceChildren(h('p', {}, 'Getting your code...'));
+  const part = h('div', { class: 'signin', 'aria-live': 'polite' }), old = () => part.replaceChildren(h('p', {}, 'This sign-in no longer works.'));
+  let sent = false;
+  const load = async (said) => {
+    if (!sent) part.replaceChildren(h('p', {}, 'Getting your sign-in...'));
     try {
       const s = (await call('GET', '/settings/signin-live')).signin;
-      if (s && s.id === msg.id && s.channel === msg.channel) show(s); else part.replaceChildren(h('p', {}, 'This code no longer works.'));
+      if (s && s.id === msg.id && s.channel === msg.channel) show(s, said); else if (!sent) old();
     } catch (e) {
-      part.replaceChildren(h('p', {}, `Could not get your code: ${e.message}`),
-        h('button', { type: 'button', class: 'btn small', onclick: load }, 'Try again'));
+      if (sent) setTimeout(() => { if (part.isConnected) load(); }, 3000);
+      else part.replaceChildren(h('p', {}, `Could not get your sign-in: ${e.message}`),
+        h('button', { type: 'button', class: 'btn small', onclick: () => load() }, 'Try again'));
     }
   };
-  const show = (s) => {
+  const show = (s, said) => {
+    if (s.paste && !s.ask) { // the code is with Claude Code: the bot's next words on the card end this
+      if (!sent) part.replaceChildren(h('p', {}, `${s.name} checks your code. This can take a minute.`));
+      sent = true;
+      setTimeout(() => { if (part.isConnected) load(); }, 1500);
+      return;
+    }
+    sent = false;
     const left = h('p', { class: 'signin-left' });
     const tick = () => {
       const min = Math.ceil((s.until * 1000 - Date.now()) / 60000);
-      if (min > 0) left.textContent = `It works for ${min === 1 ? 'one more minute' : `${min} more minutes`}.`;
-      else part.replaceChildren(h('p', {}, 'This code no longer works.'));
-      if (min <= 0 || !part.isConnected) clearInterval(clock);
+      if (min > 0) left.textContent = `${s.paste ? 'This sign-in stays open' : 'It works'} for ${min === 1 ? 'one more minute' : `${min} more minutes`}.`;
+      else old();
+      if (min <= 0 || !left.isConnected) clearInterval(clock);
     };
     const clock = setInterval(tick, 5000);
     part.replaceChildren(h('a', { class: 'btn primary signin-open', href: s.link, target: '_blank', rel: 'noopener noreferrer' }, `Open ${s.company}`),
-      h('p', {}, 'Then type this code there:'),
-      h('div', { class: 'signin-code' }, h('code', {}, s.code),
-        h('button', { type: 'button', class: 'btn', onclick: () => copyText(s.code) }, 'Copy')),
+      ...(s.paste ? pasted(s, said) : [h('p', {}, 'Then type this code there:'),
+        h('div', { class: 'signin-code' }, h('code', {}, s.code),
+          h('button', { type: 'button', class: 'btn', onclick: () => copyText(s.code) }, 'Copy'))]),
       left,
-      h('p', { class: 'signin-care' }, `Type it only on ${s.company}'s own page, and only because you tapped Sign in here. Never type a code that someone sent you. ${s.help}`));
+      h('p', { class: 'signin-care' }, s.paste ? `The link comes from ${s.name} and opens ${s.company}'s own page. Your code goes to ${s.name} and is kept nowhere else. Never paste a code that someone sent you.`
+        : `Type it only on ${s.company}'s own page, and only because you tapped Sign in here. Never type a code that someone sent you. ${s.help}`));
     tick();
+  };
+  // No form and no name: a browser offers to keep neither the field nor what was in it, and Send empties it first.
+  const pasted = (s, said) => {
+    const field = h('input', { type: 'text', 'aria-label': `The code from ${s.company}'s page`, autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'send' });
+    const send = async () => {
+      const code = field.value.trim();
+      field.value = '';
+      if (!code) return;
+      go.disabled = true;
+      try {
+        const now = (await call('POST', '/settings/signin-live', { channel: msg.channel, id: msg.id, ask: s.ask, code })).signin;
+        if (now) show(now); else load();
+      } catch (e) { load(e.message); }
+    };
+    const go = h('button', { type: 'button', class: 'btn', onclick: send }, 'Send');
+    field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+    return [h('p', {}, 'Sign in there. The page then gives you a code. Copy it, come back and paste it here:'),
+      h('div', { class: 'signin-code' }, field, go),
+      said || s.again ? h('p', { class: 'error' }, said || 'That was not the whole code. Copy all of it, with the # in the middle.') : ''];
   };
   load();
   return part;
