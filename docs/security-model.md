@@ -740,6 +740,34 @@ pass is in force, the Claude run takes the turn. The probe shows the
 sandbox at that moment. A change ea-bot makes to the CLI's own settings
 stands until the next probe, a day at most.
 
+**Codex in a container.** Codex keeps its own sandbox in the Docker install
+(docs/docker.md, Codex). It makes one with the kernel's user namespaces,
+which Docker's default settings refuse. `deploy/docker/codex.yaml` allows
+them, and only where a person turned Codex on.
+
+- *What it is.* A seccomp list, which is Docker's default plus five calls:
+  `clone` for a new user namespace, `unshare` for a new user namespace and
+  nothing beside it, and `mount`, `umount2` and `pivot_root`
+  (`deploy/docker/codex-seccomp.md`). And an AppArmor name in place of
+  `docker-default`: `unconfined`, or `runc` where Ubuntu asks for a named
+  profile. No service is privileged, none gets a capability, and the masks
+  that Docker puts on `/proc` and `/sys` stay.
+- *Which containers.* The ones that can run a turn: `bot`, `scheduler`,
+  `setup`, `agent` and `owner`. The mediator, which holds the mail tokens,
+  `init` and `signin` keep Docker's defaults. With Claude alone every
+  container does.
+- *What it costs.* A program in these five containers can reach more of the
+  kernel's code: a fault there in user namespaces or mounts is one step
+  nearer to the computer. The bot and the scheduler are among them, and they
+  hold the owner's sign-ins and secrets. AppArmor no longer stops a write in `/proc` or
+  `/sys` that the other limits allow. The rest of the container's wall
+  stays: its users are not root, and it has Docker's few capabilities.
+- *What a refusal does.* At each start of these containers root asks for the
+  check (`codex_confined.py check`, as ea-bot) and keeps the answer in
+  `/run/ea-codex`, where neither ea-bot nor the owner can write.
+  `codex_cli.run` starts no Codex turn without an answer that passed. There
+  is no setting for a run without the sandbox.
+
 **Connectors load only where a lane grants one.** The account's claude.ai
 connectors (task trackers, docs, design, CRM, as well as Gmail, Calendar and
 Drive) load into any run that does not pass `--strict-mcp-config`. A lane

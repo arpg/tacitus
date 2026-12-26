@@ -2,15 +2,16 @@
 
 The EA runs as a small set of containers from one image. The image keeps
 the security split of a host install: two users, the tokens with the
-owner, Claude with `ea-bot`. You need no `ea-bot` account, no systemd unit
+owner, Claude and Codex with `ea-bot`. You need no `ea-bot` account, no systemd unit
 and no crontab on the host.
 
 This is stage 1: one image that contains both users and a sudo rule
 inside it. Stage 2 is described at the end of this page. Stage 2 is
 not built.
 
-The containers work with Claude only. To use Codex, take the normal
-install ([INSTALL.md](INSTALL.md)).
+The containers work with Claude, with Codex or with both. Setup asks
+which one does the work. Codex needs one line in the settings file first
+([Codex](#codex)).
 
 ## What runs
 
@@ -21,7 +22,7 @@ install ([INSTALL.md](INSTALL.md)).
 | `scheduler` | owner | supercronic with the cron jobs of your mode. | `up` |
 | `bot` | owner | The chat bot, and the web chat on port 8470 of its container (published on the host's loopback). | `--profile assistant` (or `collaborator`) |
 | `webchat-tls` | (its own) | Caddy, TLS in front of the web chat, from the example in `deploy/docker/webchat-tls/` ([Web chat](#web-chat)). | `--profile assistant`, once copied in |
-| `setup` | root, then ea-bot and the owner in turn | The first configuration, once: the config questions as `ea-bot`, `~/.ea/.env` and the owner's secrets, the Claude login as `ea-bot`, the mail sign-in as the owner, the overlay, the doctor. | `run` only |
+| `setup` | root, then ea-bot and the owner in turn | The first configuration, once: which AI does the work, the config questions as `ea-bot`, `~/.ea/.env` and the owner's secrets, the Claude or Codex sign-in as `ea-bot`, the mail sign-in as the owner, the overlay, the doctor. | `run` only |
 | `agent` | ea-bot | A shell or a command as `ea-bot`, in its deployed tree. | `run` only |
 | `owner` | owner | A shell or a command as the owner, with the EA environment loaded. | `run` only |
 | `signin` | owner | The owner role on the host's network, for sign-ins that redirect to `localhost`. | `run` only |
@@ -33,8 +34,10 @@ secrets, or the tokens once mediation is on.
 ## Requirements
 
 - Docker Engine 24 or later with Compose v2. Buildx is optional;
-  `docker compose build` works without it.
-- About 1 GB of disk for the image (0.8 GB measured with Chromium).
+  `docker compose build` works without it. Codex needs Compose 2.20 or
+  later.
+- About 4 GB of disk for the image: 1.0 GB packed and 2.8 GB unpacked.
+  Codex is 0.2 GB and 0.4 GB of that, and it is in every image.
 - An amd64 or arm64 machine that stays on.
 
 `setup` and `signin` run with `network_mode: host`. This setting lets the
@@ -63,6 +66,10 @@ from the host.
 cp deploy/docker/env.example .env
 ```
 
+Will Codex do the work, alone or beside Claude? Then open `.env` and take the `# ` off the
+start of the line `COMPOSE_FILE=compose.codex.yaml`. On Ubuntu 23.10 or later, also write
+`EA_CODEX_APPARMOR=runc` ([Codex](#codex)).
+
 Then run three commands:
 
 ```bash
@@ -73,7 +80,7 @@ docker compose up -d                 # 3. the stack
 
 Step 2 asks the setup questions in your terminal and ends with the doctor's checklist
 ([First run](#first-run-docker-compose-run---rm-setup) says what it does). Two of its steps need
-you in a browser: the Claude login for `ea-bot` and the Microsoft sign-in. Step 3 starts `init`,
+you in a browser: the Claude or Codex sign-in for `ea-bot` and the Microsoft sign-in. Step 3 starts `init`,
 the mediator and the scheduler. `docker compose --profile assistant up -d` adds the chat bot
 (the same for `collaborator`). In a chat mode, the chat is the web chat the bot serves itself,
 so the stack needs no chat server. Set `WEBCHAT_PUBLIC_URL` in `.env` before step 2 and put TLS
@@ -106,7 +113,14 @@ ea-bot cannot enter `~/.ea-private`. The `init` service runs first,
 because `setup` depends on it. After `init` completes, the volumes hold
 the config templates.
 
-In order:
+First the role asks **which AI does the work**, with the question and the
+four answers of `install.sh`: Claude, Codex, both with Claude at work, or
+both with Codex at work. With Codex in the answer, it runs Codex's safety
+check ([Codex](#codex)). When the check does not pass, the role says what
+to change, records nothing and stops. The answer goes in the `ea-private`
+volume. An install with no answer on record runs on Claude.
+
+Then, in order:
 
 1. **The configuration questions**, as `ea-bot`: `scripts/install/user_init.py --phase
    <phase>` for `identity` (your name, email, role and the institution
@@ -138,13 +152,19 @@ In order:
 4. **The phone push**, on `reviewer`, as the owner:
    `scripts/install/user_init.py --phase push` writes the owner-private `push.json`.
 
-5. **The Claude login for `ea-bot`**, interactive: run
+5. **The Claude login for `ea-bot`**, when Claude is in your answer, interactive: run
    `claude auth login`. Open the link it prints, sign in with the
    subscription the EA runs on, and paste the code back. Alternatively,
    run `claude setup-token` to create a long-lived token. The role
    stores this token in ea-bot's Claude settings. Renew the token
    yearly. `docs/macos-claude-binary.md` describes the same token on
    macOS. The login lives in the `ea-bot-claude` volume.
+
+   **The Codex sign-in for `ea-bot`**, when Codex is in your answer:
+   `codex login --device-auth` prints a link and a code. Open the link on
+   any device and type the code there. The role also writes ea-bot's Codex
+   settings, the same ones a host install has, and keeps a model you chose
+   earlier. Both live in the `ea-bot-codex` volume.
 
 6. **The Microsoft sign-in**, as the owner, interactive:
    `preprocessor/graph_client.py` uses the settings from step 2. The
@@ -174,19 +194,22 @@ weekly style sync does the same work once the token is available.
    `ea-doctor.py --profile <yours> --expect-missing <names>`. The role's exit
    status is the doctor's. The expected misses are the EA-Managed calendar
    (SETUP.md, Google OAuth app: create it in Google Calendar and put its id in
-   `scheduling-preferences.json`; a warning on `reviewer`) and whichever of the
-   two logins you skipped. Everything else the doctor prints as a warning
+   `scheduling-preferences.json`; a warning on `reviewer`) and whichever
+   sign-ins you skipped. Everything else the doctor prints as a warning
    (systemd, `crontab.master`, the optional `EA_*` settings, the Google tokens,
    the deck builder) is the container's normal state. A FAIL names its fix.
 
 Run `setup` again to change an answer. Each phase shows the current
 value as its default and rewrites its file. A login that already
-exists is kept. Finish with `docker compose up -d`.
+exists is kept. Finish with `docker compose up -d --force-recreate`: each
+container reads the answer about the AI when it starts.
 
 **Without prompts.** `--answers FILE` takes every answer from a JSON file by key
 (`scripts/install/user_init.py --answers`; `docs/install-testing.md` lists the keys, and
-the role adds `chat-frontend` (`web` or `slack`), `webchat-public-url`, `slack-owner-id`
-and `claude-login`). It asks nothing and skips the two logins, which need a terminal.
+the role adds `ai` (`claude`, `codex`, `both-claude` or `both-codex`; without it the
+recorded answer stays, and Claude is the first one), `chat-frontend` (`web` or `slack`),
+`webchat-public-url`, `slack-owner-id` and `claude-login`). It asks nothing and skips the
+sign-ins, which need a terminal.
 Mount the file where the argument names it:
 
 ```bash
@@ -206,6 +229,7 @@ this way (`tests/install/docker-smoke.sh setup`, with
 | `ea-data` | `/home/ea-bot/.ea` | `~/.ea` of a host install: config, state, the ledger, the auth directory, plugins. |
 | `ea-private` | `/home/<OWNER_USER>/.ea-private` | The owner's secrets (`secrets.env`), the chat settings (`chat.json`), the web chat's store and pairing token, the plugin lock, logs and the generated crontab. Mode 0700. |
 | `ea-bot-claude` | `/home/ea-bot/.claude` | ea-bot's Claude Code login, config file and session transcripts. |
+| `ea-bot-codex` | `/home/ea-bot/.codex` | ea-bot's Codex sign-in, settings and sessions. Only with `compose.codex.yaml`. |
 
 `OWNER_USER` in `.env` (default `owner`) names the owner user in the
 image. The same value sets the owner's home directory and the mount
@@ -213,7 +237,7 @@ point listed above.
 
 The volumes outlive the containers. `docker compose down` keeps them.
 `docker compose down -v` deletes them, and with them every token, the
-ledger and the Claude login.
+ledger and the Claude and Codex sign-ins.
 
 Use these named volumes, not bind mounts. The image holds each volume's directories with
 their owners and modes, which are the same ones `scripts/install/setup-ea-user.sh` sets
@@ -224,8 +248,8 @@ can change.
 The code is in the image, not in a volume. `/opt/ea-system` holds the
 owner's jobs and services. The bot, the mediator, the scheduler and the
 `owner` role all run from it. Its parent directory belongs to root.
-`/home/ea-bot/ea-system` holds the Claude sessions that the chat lanes
-start. Both directories belong to the owner, and no one else can write
+`/home/ea-bot/ea-system` is where the chat lanes start their Claude and
+Codex sessions. Both directories belong to the owner, and no one else can write
 them. No owner process runs code from the copy in ea-bot's home. ea-bot
 owns the parent of that copy (`docs/security-model.md`, owner services off
 the ea-bot tree).
@@ -256,6 +280,80 @@ for macOS. The `setup` role does this when you choose the token.
 The image pins Claude Code by version and checksum. The first start turns
 the self-updater off in ea-bot's settings. To move to a new version, see
 [Upgrade](#upgrade).
+
+## Codex
+
+Codex runs each command of its work in a sandbox of its own. The sandbox
+lets the command write in one folder and gives it no network. Docker's
+default settings do not let Codex make that sandbox. So Codex needs an
+allowance, and `compose.codex.yaml` holds it.
+
+**To turn it on**, in the file `.env`, on Linux, Mac and Windows alike:
+
+1. Take the `# ` off the start of this line:
+
+   ```bash
+   COMPOSE_FILE=compose.codex.yaml
+   ```
+
+2. Only on a computer with Ubuntu 23.10 or later, change the next setting
+   to this. Everywhere else, leave `unconfined`:
+
+   ```bash
+   EA_CODEX_APPARMOR=runc
+   ```
+
+3. Run setup, pick Codex, then start the stack again:
+
+   ```bash
+   docker compose run --rm setup
+   docker compose up -d --force-recreate
+   ```
+
+The same three steps add Codex to an install that runs on Claude. Setup
+offers each earlier answer as the default.
+
+**The check.** Setup runs one command in the sandbox and looks at what it
+can reach. It needs no sign-in and asks no model. When the check does not
+pass, setup says which line to change and stops. Your install stays as it
+was. The containers that run the AI check again each time they start. When
+the check does not pass there, no Codex turn starts, and `docker compose
+logs bot` (or `scheduler`) says what to change. The doctor shows the same
+in its row `codex: sandbox`. To run the check by hand:
+
+```bash
+docker compose run --rm agent python3 /home/ea-bot/ea-system/preprocessor/codex_confined.py check
+```
+
+| The check says | Cause | What to do |
+|---|---|---|
+| `No permissions to create a new namespace` | the allowance is not on | step 1, and step 2 on Ubuntu |
+| `Failed RTM_NEWADDR` | Ubuntu lets only programs with a named profile make a sandbox | `EA_CODEX_APPARMOR=runc` |
+| `Failed to make / slave` | Docker's own AppArmor profile is on | `EA_CODEX_APPARMOR=unconfined`, or `runc` on Ubuntu |
+
+**What it allows, and where.** The five services that can run a turn have
+the allowance: `bot`, `scheduler`, `setup`, `agent` and `owner`. `init`,
+`mediator` and `signin` keep Docker's defaults. No service is privileged and
+none gets a capability. [security-model.md](security-model.md), "Codex in a
+container", says what the allowance costs.
+
+**The sign-in.** To sign `ea-bot` in to Codex again:
+
+```bash
+docker compose run --rm agent codex login --device-auth
+```
+
+**With an override file.** `COMPOSE_FILE` names every file that Compose
+reads. With a `compose.override.yaml` (the Caddy example, say), name both:
+
+```bash
+COMPOSE_FILE=compose.codex.yaml:compose.override.yaml
+```
+
+On Windows, put a `;` between the two names.
+
+**To go back to Claude**, run setup and pick Claude. Then put the `# ` back
+and run `docker compose up -d --force-recreate`.
 
 ## Config
 
@@ -570,7 +668,8 @@ in the proxy.
   ```
 
   Compose reads `compose.override.yaml` together with `compose.yaml`, so
-  the `webchat-tls` service starts with the bot. It publishes
+  the `webchat-tls` service starts with the bot. With Codex, `COMPOSE_FILE`
+  in `.env` must name this file too ([Codex](#codex)). It publishes
   `WEBCHAT_HTTPS_PORT` (443) and `WEBCHAT_HTTP_PORT` (80). It keeps its
   certificates in the `webchat-tls` volume. It passes every request to
   `bot:8470` with the `Host`, path and body unchanged, and the event
@@ -663,6 +762,13 @@ The volumes keep the state, the config and the logins. To move Claude Code to
 a new version, set `CLAUDE_CODE_VERSION` in the Dockerfile and set the two
 `CLAUDE_CODE_SHA256_*` values from that version's release manifest
 (`https://downloads.claude.ai/claude-code-releases/<version>/manifest.json`).
+To move Codex, set `CODEX_VERSION` and the two `CODEX_SHA256_*` values. Each
+value is the SHA-256 of one file in the npm registry (`x64` and `arm64`):
+
+```bash
+curl -fsSL https://registry.npmjs.org/@openai/codex/-/codex-<version>-linux-x64.tgz | sha256sum
+```
+
 To move a Python package, edit `deploy/docker/requirements.top`, run
 `bash deploy/docker/lock.sh`, and rebuild.
 
@@ -678,7 +784,9 @@ To move a Python package, edit `deploy/docker/requirements.top`, run
   identity header is off and the pairing token is the sign-in
   ([Web chat](#web-chat)).
 - **Debian packages** come from the trixie archive at build time. The base
-  image, the Python packages, supercronic and Claude Code are pinned.
+  image, the Python packages, supercronic, Claude Code and Codex are pinned.
+- **One Codex sign-in.** The mail tagger's own Codex account (SETUP.md, The
+  two Codex sign-ins) is not in the containers.
 
 ## Stage 2 (not built)
 

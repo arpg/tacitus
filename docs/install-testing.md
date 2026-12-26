@@ -216,6 +216,18 @@ warning; neither is a FAIL (docs/docker.md says the same of the
 container). The container is removed at the end whatever the result,
 and no volume is created.
 
+Two more parts prove the containers of docs/docker.md. `setup` runs the
+entrypoint's setup role with the answers file. `codex` proves the allowance
+for Codex: with the shipped settings Codex's sandbox check passes, and with
+Docker's defaults it refuses. It then runs the setup role with the answer
+`codex` and a made-up sign-in, and starts Codex once with the settings and
+once without them. The `wall-docker` job builds the image and runs this
+part on every change to the container files.
+
+```bash
+bash tests/install/docker-smoke.sh codex        # or setup, or host
+```
+
 Nothing in the smoke touches the machine it runs on outside the
 container; never run `smoke.sh` itself on a machine with a live install.
 
