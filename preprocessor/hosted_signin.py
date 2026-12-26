@@ -127,6 +127,7 @@ class Provider:
     login_file: str     # where the program leaves the login
     help: str           # what to do when the page turns the code down
     paste: bool = False     # the page gives the code, and the program takes it
+    launcher: bool = False  # npm puts a script in front of the program
 
 
 PROVIDERS = {
@@ -141,7 +142,8 @@ PROVIDERS = {
         settings='cli_auth_credentials_store = "file"\n',
         login_file="auth.json",
         help="If the page does not take codes, turn on device code sign-in in ChatGPT, under "
-             "Settings, Security, and start again."),
+             "Settings, Security, and start again.",
+        launcher=True),
     "claude": Provider(
         key="claude", name="Claude", company="Anthropic", link="", code=re.compile(r"[!-~]{1,%d}" % PASTE_MAX),
         args=("auth", "login"), home_var="", settings="", login_file="", help="", paste=True),
@@ -399,7 +401,7 @@ def trusted_program(key: str) -> str:
         return ""
     try:
         if _is_script(exe):
-            if key != "codex":
+            if not PROVIDERS[key].launcher:
                 return ""
             # The launcher starts another file, and that one makes the code:
             # it is checked as well, and run in the launcher's place.

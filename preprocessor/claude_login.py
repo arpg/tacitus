@@ -254,8 +254,9 @@ def turn_command(exe: str, *, kept_token: bool) -> list[str]:
     """One short run of Claude Code with no tool and no connector. Without
     `kept_token` it leaves out the token in the account's settings, so the
     login made in the browser answers."""
+    import claude_cli
     cmd = [exe, "-p", "Reply with the word OK", "--model", "haiku", "--output-format", "json",
-           "--strict-mcp-config", "--tools", "", "--permission-mode", "dontAsk"]
+           "--strict-mcp-config", "--tools", "", *claude_cli.permission_flags()]
     return cmd if kept_token else cmd + ["--settings", json.dumps({"env": {TOKEN_VAR: ""}})]
 
 
