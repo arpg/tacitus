@@ -26,7 +26,7 @@ Division of labour:
     A tick that meets HTTP 429 from Graph makes the next three ticks skip
     (retry_policy.TickBackoff, state in ~/.ea/state/tick-backoff.json), so
     a mailbox Microsoft throttles is not asked again every two minutes.
-    Mail the model gave no answer for waits (the next section).
+    Mail with no answer, or whose write failed, waits (the sections below).
   * `backfill --days N`: the same pass over older inbox mail that still
     has no `auto-tagged` category.
   * `status`: the state file in one screen.
@@ -70,18 +70,27 @@ waiting mail and each answer to waiting mail doubles it, up to BATCH_CAP:
 one text that makes the model fail is parted from the mail beside it in a
 few asks, and after an outage the batches are soon whole again.
 
+A failed write: a message whose tags the mailbox does not take waits in the
+same list, and the next try asks the model again. A batch with no tag
+written pauses the waiting mail like a call with no answer, so a mailbox
+that takes no tag costs one call at a time, however much mail waits, and new
+mail is still asked for. A write that never works ends the wait after
+WAIT_TRIES failures (and RETRY_LIMIT more, for the marker alone) or after
+WAIT_KEEP, with no marker. A message the model answers for without a usable
+verdict waits too, for its RETRY_LIMIT attempts. A backfill, which a person
+runs again, leaves nothing in the list.
+
 The feature is per install: off unless ea-config.json sets
 `mail_tagger.enabled` to true. Off, `tick` runs only the plugin mail
 triggers, when a plugin declares one, and those see no topic tags.
 
 State (owner-private, 0600): STATE_FILE holds the last tick time (and
-that of Sent Items), the ids tagged recently (so a message whose PATCH failed is retried, and one
-the model answers for without a usable verdict is given `auto-tagged`
-alone after RETRY_LIMIT attempts), the failed attempts of each message a
+that of Sent Items), the ids tagged recently, how often the model answered without a usable
+verdict (RETRY_LIMIT of those give `auto-tagged` alone) for each message a
 tick can still take (in its listing or waiting; the count of any other one
 goes, so older mail gets the marker alone only from RETRY_LIMIT backfills
 with no tick between them), the ids and times of the mail that
-waits for an answer or for its first read, when each model is asked again,
+waits for an answer, for a write that works or for its first read, when each model is asked again,
 the threads whose sent mail is still to be looked at, the ids whose copy to a
 plugin failed, and the last labels given to each sender, whose topic tag the next prompt offers as a hint. The project call leans on the store
 instead: each project line carries its parent, aliases, people and the
@@ -132,7 +141,7 @@ FIRST_RUN_LOOKBACK = timedelta(hours=6)
 TICK_OVERLAP = timedelta(minutes=10)
 BATCH_CAP = 25
 RETRY_LIMIT = 3
-# Mail the model gave no answer for: the failures no message in the batch
+# Mail that waits for its tags: the failures no message in the batch
 # can cause, how long mail waits, how many failures its own batch may have
 # (about two days of them), the minutes to the next ask (doubled each time,
 # up to the maximum) and the batches one tick asks for at most.
@@ -945,7 +954,9 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
     tagged = failed = kept_skipped = held = 0
     details, late = [], []
 
-    def put(m: dict, cats: list[str], usage: dict) -> None:
+    def put(m: dict, cats: list[str], usage: dict) -> bool:
+        """Whether the tags are on the message; one that did not take them
+        waits (module docstring, "A failed write")."""
         nonlocal tagged, failed
         mid = m["id"]
         final = merge(_cats(m), cats)
@@ -955,11 +966,12 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
                 _set(graph, mid, final)
             except Exception as e:  # one bad PATCH never stops the batch
                 failed += 1
-                n = state["failures"][mid] = int(state["failures"].get(mid, 0)) + 1
-                if n >= RETRY_LIMIT:
-                    waiting.pop(mid, None)
                 print(f"mail_tagger: PATCH failed for {mid[-12:]}: {e}", file=sys.stderr)
-                return
+                # The marker alone, due from WAIT_TRIES, gets its tries too.
+                if wait and _wait(state, m, who, now, counts=True) >= WAIT_TRIES + RETRY_LIMIT:
+                    waiting.pop(mid)
+                    print(f"mail_tagger: {mid[-12:]} keeps no tag; `backfill` tags it", file=sys.stderr)
+                return False
             state["recent"][mid] = {"at": _iso(now), "cats": final}
             state["failures"].pop(mid, None)
             if waiting.pop(mid, None):
@@ -972,6 +984,7 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
                          "subject": (m.get("subject") or "")[:120],
                          "cats": final, "usage": usage}, log_path)
         tagged += 1
+        return True
 
     for who, part in (("hosted", [m for m in todo if m["id"] not in kept]),
                       ("local", [m for m in todo if m["id"] in kept])):
@@ -1012,9 +1025,7 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
                     continue
                 rest += asked[k + 1:]
                 break
-            answered = True
-            if was_waiting:
-                late_answered, size = True, min(size * 2, BATCH_CAP)
+            wrote = []
             for i, m in enumerate(batch):
                 mid = m["id"]
                 cats = validate(verdicts.get(str(i)), vocab_ids)
@@ -1023,10 +1034,23 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
                     state["failures"][mid] = n
                     if n < RETRY_LIMIT:
                         failed += 1
+                        if wait:
+                            _wait(state, m, who, now, counts=False)
                         continue
                     cats = [MARKER]           # give up on judgement, keep the marker
                     kept_skipped += local
-                put(m, cats, usage)
+                wrote.append(put(m, cats, usage))
+            if wrote and not any(wrote):
+                # The mailbox takes no tag now: the next batch would be asked
+                # for nothing, like one after a call with no answer.
+                silent = "write"
+                if answered:
+                    continue
+                rest += asked[k + 1:]
+                break
+            answered = True
+            if was_waiting:
+                late_answered, size = True, min(size * 2, BATCH_CAP)
         for batch in rest:
             held += len(batch)
             if wait:
@@ -1217,8 +1241,8 @@ def tick(*, dry_run: bool = False, graph=None, now: datetime | None = None,
         state["answers"] = _younger(state["answers"], now - WAIT_KEEP)
         left = _younger(state["waiting"], now - WAIT_KEEP)
         if len(left) < len(state["waiting"]):
-            print(f"mail_tagger: {len(state['waiting']) - len(left)} message(s) got no answer for "
-                  f"{WAIT_KEEP.days} days and keep no tag; `backfill` tags them", file=sys.stderr)
+            print(f"mail_tagger: {len(state['waiting']) - len(left)} message(s) got no tag in "
+                  f"{WAIT_KEEP.days} days; `backfill` tags them", file=sys.stderr)
         state["waiting"] = left
         # A failure counts while a tick can still take its message. A listing
         # that was cut short does not say which mail is gone.
