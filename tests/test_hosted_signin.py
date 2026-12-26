@@ -653,7 +653,8 @@ CODE_LINE = ("print(json.dumps({'status': 'code', 'n': 1, 'of': 1, 'link': 'l', 
 
 @pytest.mark.parametrize("body,cancel", [
     ("time.sleep(60)\n", False), (CODE_LINE + "time.sleep(60)\n", False), (CODE_LINE + "time.sleep(60)\n", True),
-    ("signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" + CODE_LINE + "time.sleep(60)\n", False)])
+    ("signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" + CODE_LINE + "time.sleep(60)\n", False)],
+    ids=["before the code", "after the code ended", "after Cancel", "deaf to the end"])
 def test_a_child_that_hangs_is_ended_and_frees_the_place(place, tmp_path, monkeypatch, body, cancel):
     monkeypatch.setattr(H, "AROUND_S", 60 if cancel else 1)
     monkeypatch.setattr(H, "CODE_WAIT_S", 0.5)

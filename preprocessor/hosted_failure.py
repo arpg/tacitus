@@ -105,6 +105,15 @@ def todo(error: str, provider: str, again: str = "ask again") -> str:
     }.get(kind(error), f"{again[:1].upper()}{again[1:]}. If it fails again, the computer that runs it needs a look.")
 
 
+def with_card(line: str) -> str:
+    """`line`, a failed reply's, once the sign-in card is under it: it
+    points to the card in place of the words that ask for one."""
+    for words in CHAT_SIGN_IN.values():
+        line = line.replace(f"Say `{words}` in the chat to sign in again, then ask again.",
+                            "Sign in again with the card below, then tap Try again.")
+    return line
+
+
 def fell_back(error: str, provider: str, other: str = "Claude") -> str:
     """The line for a run whose work `other` takes over."""
     line = f":warning: {detail(error, provider)} The bot tried {other} as a fallback."

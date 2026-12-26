@@ -218,6 +218,7 @@ def test_from_the_tap_to_a_finished_login(bot, caplog):
     bot.say()
     bot.press()
     card = bot.code()
+    assert card.title == ":lock: *Sign in to Codex again*"
     assert card.live == "signin" and card.passing[0] == fake.LINK and fake.CODE in card.passing[1]
     assert "Never type a code that someone sent you" in card.passing[2]
     assert [a.id for a in card.actions] == ["model_signin_cancel"]
@@ -256,7 +257,9 @@ def test_another_card_waits_while_a_sign_in_runs(bot):
     bot.say(thread="t2")
     second = bot.posted[-1][2]
     bot.press(second)
-    assert bot.front.cards[-1].failed == M.MODEL_SIGNIN_BUSY
+    again = bot.front.cards[-1]
+    assert again.failed == M.MODEL_SIGNIN_BUSY
+    assert (again.title, again.lines) == (second.title, second.lines) and second.lines    # it still says what it is for
     assert len(bot.place.runs()) == 1
     bot.press(first, action="model_signin_cancel")
     assert "cancelled" in bot.end()
@@ -321,13 +324,28 @@ def test_two_ended_sign_ins_show_two_codes_on_one_card(bot):
     bot.say()
     assert "Two Codex sign-ins ended" in bot.posted[-1][2].lines[0]
     bot.press()
-    assert "Sign-in 1 of 2." in bot.code().lines
+    assert bot.code().lines == ["Sign-in 1 of 2: the one that answers you."]
     bot.place.approve(1)
     second = _until(lambda: next((c for c in bot.front.cards if any("WXYZ-67890" in p for p in c.passing)), None))
-    assert second.lines == ["Sign-in 2 of 2."] and fake.CODE not in "".join(second.passing)
+    assert second.lines == ["Sign-in 2 of 2: the one that sorts your mail."] and fake.CODE not in "".join(second.passing)
     bot.place.approve(2)
     assert bot.end().startswith(":white_check_mark:")
     assert bot.place.login(A) == fake.login("pat", 2) and bot.place.login(O) == fake.login("pat", 3)
+
+
+def test_the_first_of_two_that_worked_is_in_settings_and_the_light_at_once(bot):
+    bot.place.said[O] = cl.REFUSED
+    bot.place.how(codes=[fake.CODE, "not-a-code"])
+    bot.say()
+    before = H.SIGN_IN_PAGE.get()["models"]
+    bot.press()
+    bot.code()
+    lit = bot.front.lit
+    bot.place.said[A] = cl.SIGNED_IN
+    bot.place.approve(1)
+    assert "The first of the two sign-ins worked" in bot.end()
+    _until(lambda: bot.front.lit > lit)
+    assert H.SIGN_IN_PAGE.get()["models"] != before
 
 
 def test_a_restart_settles_the_card_that_it_cut_off(bot, monkeypatch):
@@ -366,6 +384,27 @@ def test_a_failed_reply_names_the_words_that_work():
     assert "Say `connect Codex`" in F.todo(SIGNED_OUT, "Codex")
     src = bot_source.text()
     assert "if st.failed_ref and hosted_failed:" in src
+
+
+def test_a_failed_reply_with_the_card_under_it_points_to_the_card():
+    line = F.ended(SIGNED_OUT, "Codex")
+    said = F.with_card(line)
+    assert said.endswith("Sign in again with the card below, then tap Try again.") and "connect Codex" not in said
+    assert not JARGON.search(said)
+    for other in (F.ended("rate limit reached", "Codex"), F.ended(SIGNED_OUT, "Claude")):
+        assert F.with_card(other) == other
+    # only when the card went out, and on the line's own note
+    assert ('if _offer_model_signin(channel, thread_ts, hosted_harness, str(hosted_turn_rec["harness_error"])):\n'
+            "            _retry_button(channel, thread_ts, msg_ts, posted_ref, _hosted_failure.with_card(chunks[-1]))"
+            ) in bot_source.text()
+
+
+def test_the_bot_serves_both_pages_and_settles_a_cut_off_sign_in_at_its_start():
+    src = bot_source.text()
+    assert '_web.settings_pages["signin"] = _hosted_signin.SIGN_IN_PAGE' in src
+    assert '_web.settings_pages["signin-live"] = _hosted_signin.LiveSettings()' in src
+    router = (REPO / "preprocessor" / "chatbot" / "router.py").read_text()
+    assert "\n                _settle_cut_off_signins()\n" in router
 
 
 # ── what a front end keeps ───────────────────────────────────────────

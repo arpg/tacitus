@@ -1032,14 +1032,15 @@ const noCards = () => (T.rec && T.rec.hosted ? `Approve this in ${B.product} on 
 
 // A card's AI sign-in while it runs (`live`): the link opens the company's page in a new tab, and the code stands large
 // with a Copy button. The bot keeps neither in the chat, so the app reads them for this card alone and holds them only
-// as long as it is drawn. The service's words come with them, so the next one needs no change here.
+// as long as it is drawn. The code of another card is not drawn here: a card a restart left behind says that its own no
+// longer works. The service's words come with them, so the next one needs no change here.
 function signinPart(msg) {
   const part = h('div', { class: 'signin', 'aria-live': 'polite' });
   const load = async () => {
     part.replaceChildren(h('p', {}, 'Getting your code...'));
     try {
       const s = (await call('GET', '/settings/signin-live')).signin;
-      if (s) show(s); else part.replaceChildren(h('p', {}, 'This code no longer works.'));
+      if (s && s.id === msg.id && s.channel === msg.channel) show(s); else part.replaceChildren(h('p', {}, 'This code no longer works.'));
     } catch (e) {
       part.replaceChildren(h('p', {}, `Could not get your code: ${e.message}`),
         h('button', { type: 'button', class: 'btn small', onclick: load }, 'Try again'));
@@ -2949,7 +2950,7 @@ function apply(type, data, seq = 0) {
     if (data.bundle && S.me && data.bundle !== S.me.bundle) lookAgain().catch(() => {});
     return;
   }
-  if (type === 'light') { S.light = { ...data, details: S.light ? S.light.details : !T.relay }; drawLight(); homeSoon(); return; }
+  if (type === 'light') { S.light = { ...data, details: S.light ? S.light.details : !T.relay }; drawLight(); homeSoon(); signinsAgain(); return; }
   // A thread read on some device: the channel's counts as the bot keeps them.
   if (type === 'read') { takeCounts(data.channel, data); passed(data.channel, seq); redraw(); return; }
   if (type === 'channel') {
@@ -5160,6 +5161,19 @@ function drawSignins(d) {
     m.action ? h('button', { type: 'button', class: 'btn small primary', onclick: () => { $('settings').close(); statusAction(m.action); } }, m.action.label) : null,
     h('p', { class: m.ok === false ? 's-out' : '' }, m.words),
     m.step ? h('p', { class: 's-step' }, h('code', {}, m.step), h('button', { type: 'button', class: 'btn small', onclick: () => copyText(m.step) }, 'Copy')) : null)));
+}
+
+// The light looked again and found a change, so Settings > Models, where it is open, reads the sign-ins again.
+function signinsAgain() {
+  const box = $('settings');
+  if (!box.open || box.dataset.page !== 'routing' || !((S.me && S.me.settings) || []).includes('signin')) return;
+  const run = settingsPage.run;
+  call('GET', '/settings/signin').then((d) => {
+    if (settingsPage.run !== run) return;
+    const at = document.activeElement;
+    drawSignins(d);
+    settingsFocus(at);
+  }, () => {});
 }
 
 // The sections the bot serves: the routing table, and the notification switches where push works.

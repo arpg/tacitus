@@ -23,8 +23,9 @@ TOUCH = {"has_touch": True, "is_mobile": True, "device_scale_factor": 3}
 SMALL = {"width": 320, "height": 640}
 
 
-def _live(**kw):
-    return {"signin": {"channel": W.MAIN, "id": "any", "n": 1, "of": 1, "link": fake.LINK, "code": fake.CODE,
+def _live(card, **kw):
+    """The bot's answer while the sign-in of `card` runs."""
+    return {"signin": {"channel": card["channel"], "id": card["id"], "n": 1, "of": 1, "link": fake.LINK, "code": fake.CODE,
                        "until": time.time() + 14.5 * 60, "name": "Codex", "company": "OpenAI",
                        "help": "If the page takes no code, turn on device codes in the ChatGPT security settings first.",
                        **kw}}
@@ -45,10 +46,10 @@ def _open(app, viewport=PHONE, setup=None, **kw):
     cards = []
 
     def ready(stub):
-        stub.serve_page("signin-live", _live())
+        cards.append(_card(stub))
+        stub.serve_page("signin-live", _live(cards[0]))
         if setup:
             setup(stub)
-        cards.append(_card(stub))
     page, stub, errors = app(viewport=viewport, context={**TOUCH, "permissions": ["clipboard-read", "clipboard-write"]},
                              setup=ready, **kw)
     wait_for(lambda: page.evaluate("S.ready && S.placed"))
@@ -95,18 +96,47 @@ def test_the_card_fits_a_small_phone(app):
 
 def test_a_code_that_could_not_be_read_offers_try_again_and_an_old_one_says_so(app):
     from playwright.sync_api import expect
-    page, stub, _errors, _card = _open(app, setup=lambda s: s.serve_page("signin-live", (503, "made-up trouble")))
+    page, stub, _errors, card = _open(app, setup=lambda s: s.serve_page("signin-live", (503, "made-up trouble")))
     part = page.locator("#messages .signin")
     expect(part).to_contain_text("Could not get your code")
-    stub.serve_page("signin-live", _live())
+    stub.serve_page("signin-live", _live(card))
     part.get_by_role("button", name="Try again").click()
     expect(part.locator(".signin-code code")).to_have_text(fake.CODE)
     stub.serve_page("signin-live", {"signin": None})
     page.reload()
     expect(page.locator("#messages .signin")).to_have_text("This code no longer works.")
-    stub.serve_page("signin-live", _live(until=time.time() - 1))
+    stub.serve_page("signin-live", _live(card, until=time.time() - 1))
     page.reload()
     expect(page.locator("#messages .signin")).to_have_text("This code no longer works.")
+
+
+def test_a_card_shows_no_code_of_another_card(app):
+    """A card that a restart left behind, while another one's sign-in runs."""
+    from playwright.sync_api import expect
+    for other in ({"id": "w-another"}, {"channel": "C-another"}):
+        page, _stub, _errors, _card = _open(app, setup=lambda s: s.serve_page(
+            "signin-live", {"signin": {**s.pages["signin-live"]["signin"], **other}}))
+        expect(page.locator("#messages .signin")).to_have_text("This code no longer works.")
+        assert page.get_by_role("link", name="Open OpenAI").count() == 0
+
+
+def test_the_minutes_count_down_to_a_code_that_no_longer_works(app):
+    from playwright.sync_api import expect
+    page, _stub, _errors, _card = _open(app, setup=lambda s: s.pages["signin-live"]["signin"].update(
+        until=time.time() + 8))
+    expect(page.locator("#messages .signin-left")).to_have_text("It works for one more minute.")
+    expect(page.locator("#messages .signin")).to_have_text("This code no longer works.", timeout=20000)
+    assert page.locator("#messages .signin-code").count() == 0
+
+
+def test_a_device_that_may_press_no_card_button_gets_no_code(app):
+    page, stub, _errors = app(viewport=PHONE, context=TOUCH,
+                              setup=lambda s: s.serve_page("signin-live", _live(_card(s))))
+    wait_for(lambda: page.evaluate("S.ready && S.placed"))
+    page.evaluate("() => { S.me = { ...S.me, card_actions: false }; }")    # as /api/me answers a phone the owner did not allow
+    page.evaluate("([c, k]) => goTo(hashFor(c, k))", [W.MAIN, stub.messages[-1]["thread_key"]])
+    page.wait_for_selector('#messages [data-kind="signin"]')
+    assert page.locator("#messages .signin").count() == 0 and fake.CODE not in page.locator("#messages").inner_text()
 
 
 def _models(app, rows, **kw):
@@ -133,6 +163,18 @@ def test_models_shows_each_ai_and_sign_in_again_asks_for_the_card(app):
     rows.nth(1).get_by_role("button", name="Sign in again").click()
     wait_for(lambda: [m["text"] for m in stub.messages if m["author"] == "owner"][-1], equals="connect Codex")
     expect(page.locator("#settings")).to_be_hidden()
+    assert not errors, errors
+
+
+def test_settings_that_is_open_changes_when_the_light_does(app):
+    from playwright.sync_api import expect
+    page, stub, errors = _models(app, [CLAUDE, OUT])
+    rows = page.locator("#signin-rows li")
+    expect(rows.nth(1)).to_contain_text("Signed out.")
+    stub.serve_page("signin", {"models": [CLAUDE, {**CLAUDE, "model": "codex", "name": "Codex", "works": True}]})
+    stub.set_status({"level": "ok", "conditions": []})
+    expect(rows.nth(1)).to_contain_text("Signed in.")
+    expect(rows.nth(1).get_by_role("button")).to_have_count(0)
     assert not errors, errors
 
 

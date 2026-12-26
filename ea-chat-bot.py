@@ -1408,7 +1408,7 @@ from preprocessor.chatbot.rooms import (  # noqa: E402,F401
 # The AI sign-in card. Every name it defines is importable here.
 from preprocessor.chatbot import model_signin as _model_signin_part  # noqa: E402
 from preprocessor.chatbot.model_signin import (  # noqa: E402,F401
-    MODEL_SIGNIN_FAILED, MODEL_SIGNIN_BUSY, _MODEL_SIGNIN_SCRIPTS, _MODEL_SIGNIN_LAST,
+    MODEL_SIGNIN_FAILED, MODEL_SIGNIN_BUSY, MODEL_SIGNIN_FOR, _MODEL_SIGNIN_SCRIPTS, _MODEL_SIGNIN_LAST,
     _MODEL_SIGNIN_STARTED, _MODEL_SIGNIN_LOCK, _model_signin_mod, _mint_model_signin_token,
     _model_signin_card, _draw_model_signin, _post_model_signin_card, _handle_model_signin,
     _offer_model_signin, on_model_signin_start, _run_model_signin, _model_signin_care,

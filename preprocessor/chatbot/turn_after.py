@@ -7,7 +7,8 @@ Moved from ea-chat-bot.py with every body unchanged (docs/dev/bot-split.md).
 """
 import logging
 import re
-from preprocessor import brand as _brand, model_routing as _routing, model_tiers as _tiers
+from preprocessor import brand as _brand, hosted_failure as _hosted_failure
+from preprocessor import model_routing as _routing, model_tiers as _tiers
 from preprocessor.chatbot.sched_trace import _format_scheduler_trace, _write_scheduler_dump
 from preprocessor.chatbot.turns import _checked_runner, _room_env
 from preprocessor.chatbot.claude_run import (
@@ -304,7 +305,8 @@ def _turn_after(st, *, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_
     if st.failed_ref and hosted_failed:
         # The turn wrote nothing because its AI is signed out: the card that
         # signs in again goes under it.
-        _offer_model_signin(channel, thread_ts, hosted_harness, str(hosted_turn_rec["harness_error"]))
+        if _offer_model_signin(channel, thread_ts, hosted_harness, str(hosted_turn_rec["harness_error"])):
+            _retry_button(channel, thread_ts, msg_ts, posted_ref, _hosted_failure.with_card(chunks[-1]))
 
     # Per-exchange scheduler dump for postmortems (no-op when no
     # scheduling tool fired). Captures full args + stdout + stderr +

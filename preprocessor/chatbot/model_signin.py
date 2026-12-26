@@ -38,6 +38,8 @@ _swap_reaction = None
 _MODEL_SIGNIN_SCRIPTS = Path(__file__).resolve().parents[1]
 MODEL_SIGNIN_FAILED = ":x: The sign-in failed on this computer. Try again in a minute."
 MODEL_SIGNIN_BUSY = "Another sign-in runs now. Finish it or cancel it, then tap Sign in here again."
+# Which sign-in a code is for, where one card has two.
+MODEL_SIGNIN_FOR = {"assistant": ": the one that answers you", "owner": ": the one that sorts your mail"}
 # The card this process posted last for each provider: {provider: (nonce,
 # channel, thread)}, so a second failed reply in one conversation posts no
 # second card.
@@ -105,7 +107,7 @@ def _post_model_signin_card(key: str, channel: str, thread_ts: str | None) -> bo
         FRONTEND.post(channel=channel, thread_ts=thread_ts or None,
                       text=plan.get("text") or MODEL_SIGNIN_FAILED)
         return False
-    nonce = hs.new_card(key, plan["accounts"])
+    nonce = hs.new_card(key, plan["accounts"], plan["title"], plan["lines"])
     card = _model_signin_card(nonce, plan["title"], plan["lines"], thread_ts=thread_ts or "",
                               ea_channel=channel, start=True)
     where, _ts = _deliver_confirmation(channel, thread_ts, card, "The sign-in card", "signin")
@@ -187,8 +189,10 @@ def on_model_signin_start(ev: "_chat.ActionEvent"):
     where = {"thread_ts": str(value.get("thread_ts") or ""), "ea_channel": str(value.get("ea_channel") or "")}
     if not hs.LIVE.take(key, nonce, card.channel, card.id):
         hs.release_card(nonce)
+        title, lines = hs.card_words(nonce)
         _draw_model_signin(card.channel, card.id, _model_signin_card(
-            nonce, f"Sign in to {hs.PROVIDERS[key].name}", [], start=True, failed=MODEL_SIGNIN_BUSY, **where))
+            nonce, title or f"Sign in to {hs.PROVIDERS[key].name}", lines, start=True,
+            failed=MODEL_SIGNIN_BUSY, **where))
         return
     threading.Thread(target=_run_model_signin, args=(key, nonce, card.channel, card.id, where),
                      daemon=True).start()
@@ -199,14 +203,17 @@ def _run_model_signin(key: str, nonce: str, card_channel: str, card_id: str, whe
     card's place. The log gets the step, never the code."""
     hs = _model_signin_mod()
     p = hs.PROVIDERS[key]
-    title = f"Sign in to {p.name}"
+    title = hs.card_words(nonce)[0] or f"Sign in to {p.name}"
+    accounts = hs.card_accounts(nonce)
 
     def draw(lines, **kw):
         _draw_model_signin(card_channel, card_id, _model_signin_card(nonce, title, lines, **kw, **where))
 
     def on_code(line):
         n, of = int(line.get("n") or 1), int(line.get("of") or 1)
-        draw([f"Sign-in {n} of {of}." if of > 1 else "Open the link, sign in and type the code."],
+        # Which of the two it is, so an owner with two accounts gives each its own.
+        which = MODEL_SIGNIN_FOR.get(accounts[n - 1] if n <= len(accounts) else "", "")
+        draw([f"Sign-in {n} of {of}{which}." if of > 1 else "Open the link, sign in and type the code."],
              live="signin", passing=[str(line["link"]), f"Your code: `{line['code']}`", _model_signin_care(p)])
         log.info(f"AI sign-in: {key} code {n} of {of} is on the card")
 
@@ -239,8 +246,9 @@ def _model_signin_care(p) -> str:
 
 
 def _model_signin_landed(hs) -> None:
-    """A login is in place: Settings and the status light look again, so
-    both change on the screen at once."""
+    """A login is in place: Settings' answer is forgotten and the status
+    light looks again. Its change reaches the app, which reads an open
+    Settings page again."""
     hs.SIGN_IN_PAGE.forget()
     for fe in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         light = getattr(fe, "light", None)
