@@ -126,7 +126,7 @@ class FakeGmail:
         return {h["name"].lower(): h["value"] for h in m["payload"]["headers"]}
 
     def _term(self, m: dict, tok: str) -> bool:
-        """from:<addr> or list:<addr> on one message."""
+        """from:<addr>, list:<addr> or rfc822msgid:<id> on one message."""
         h = self._headers(m)
         if tok.startswith("from:"):
             return tok[5:].lower() in h.get("from", "").lower()
@@ -134,6 +134,8 @@ class FakeGmail:
             addr = tok[5:].lower()
             dotted = addr.replace("@", ".", 1)
             return addr in h.get("list-post", "").lower() or dotted in h.get("list-id", "").lower()
+        if tok.startswith("rfc822msgid:"):
+            return tok[12:].lower() == h.get("message-id", "").strip("<>").lower()
         raise AssertionError(f"the stub does not read {tok!r}")
 
     def _match(self, m: dict, label_ids, q: str) -> bool:
@@ -149,7 +151,7 @@ class FakeGmail:
                 return False
             q = head
         for tok in q.split():
-            if tok.startswith(("from:", "list:")):
+            if tok.startswith(("from:", "list:", "rfc822msgid:")):
                 if not self._term(m, tok):
                     return False
                 continue
@@ -172,6 +174,8 @@ class FakeGmail:
         if fmt == "full":
             return json.loads(json.dumps(m))
         out = {k: m[k] for k in ("id", "threadId", "labelIds", "snippet", "internalDate")}
+        if "sizeEstimate" in m:
+            out["sizeEstimate"] = m["sizeEstimate"]
         if fmt == "metadata":
             want = {h.lower() for h in headers or []}
             out["payload"] = {"headers": [h for h in m["payload"]["headers"]
@@ -187,8 +191,13 @@ class _Messages:
         def fn():
             hits = [m for m in self.svc.messages_by_id.values()
                     if self.svc._match(m, kw.get("labelIds"), kw.get("q", ""))]
+            if not kw.get("includeSpamTrash") and not kw.get("labelIds") and "in:" not in kw.get("q", ""):
+                hits = [m for m in hits if not {"SPAM", "TRASH"} & set(m.get("labelIds") or [])]
             hits.sort(key=lambda m: int(m["internalDate"]), reverse=True)
-            return {"messages": [{"id": m["id"], "threadId": m["threadId"]} for m in hits]}
+            start = int(kw.get("pageToken") or 0)
+            end = start + int(kw.get("maxResults") or 100)
+            out = {"messages": [{"id": m["id"], "threadId": m["threadId"]} for m in hits[start:end]]}
+            return dict(out, nextPageToken=str(end)) if len(hits) > end else out
         return self.svc._call("messages.list", kw, fn)
 
     def get(self, **kw):
