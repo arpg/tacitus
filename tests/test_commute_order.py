@@ -278,6 +278,33 @@ def test_a_command_line_apply_queues_the_turns_for_the_bot(world):
     assert not list((C._dir() / CO.TURNS_DIR).glob("*.json"))
 
 
+def test_an_order_taken_in_goes_on_while_claude_is_not_set_up(world, monkeypatch):
+    """Home's tick with the commute on and Claude not set up: the queued
+    turns start, and one that never ends still brings the summary."""
+    import home_fixtures as F
+    import home_screen as H
+    from test_home_screen import FakeFE
+    clock = [NOW]
+    monkeypatch.setattr(CO.time, "time", lambda: clock[0])
+    monkeypatch.setattr(H, "_live_web_block", lambda: {"home": {"commute": "on"}})
+    hooks = dict(CO.HOOKS)
+    CO.set_hooks()                                                   # taken in with no bot in the process
+    CO.run(ORDER, apply=True, now=NOW, where=("C-ask", "t-1"))
+    CO.set_hooks(**hooks)
+    fe = FakeFE()
+    fe.claude_on = lambda: False
+    home = H.Home(fe, clock=lambda: clock[0], sources=lambda tz: F.sources(), background=False)
+    home.tick()
+    assert [t["label"] for t in world["turns"]] == ["L1", "L2"] and world["posts"] == []
+    clock[0] += CO.TURN_LIMIT_S + 60                                 # the same day, a later tick
+    home.tick()
+    (where, summary), = world["posts"]
+    assert where == ["C-ask", "t-1"] and "Did not finish: Dana Reyes and Seminar date." in summary
+    assert _record()["state"] == "done"
+    home.tick()
+    assert len(world["turns"]) == 2 and len(world["posts"]) == 1
+
+
 def test_an_order_with_no_item_turn_posts_its_summary_at_once(world):
     text = ORDER.replace("DO: draft", "DO: nothing").replace("DO: answer", "DO: wait until 2026-12-08")
     got = CO.run(text, apply=True, now=NOW, where=("C-ask", "t-1"))

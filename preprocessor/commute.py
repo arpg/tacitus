@@ -1095,6 +1095,13 @@ def due(now: float, cfg: dict | None = None, *, ahead: bool = False) -> bool:
     return commute_day(local, cfg) and in_window(local, cfg, ahead=ahead)
 
 
+def orders() -> None:
+    """The item turns of a work order already taken in: the queued ones
+    start, one a restart cut short is ended, so its summary comes. Home's
+    tick runs it while the commute is on, with Claude set up or not."""
+    _mod("commute_order").drain()
+
+
 def tick(mode: str, *, now: float | None = None, home_mode: str = "normal", briefed: bool = True,
          build=None) -> dict | None:
     """Home's tick: on a commute day in the morning window (from
@@ -1107,7 +1114,7 @@ def tick(mode: str, *, now: float | None = None, home_mode: str = "normal", brie
     now = time.time() if now is None else now
     try:
         if mode == "on":
-            _mod("commute_order").drain()
+            orders()
         cfg = settings()
         day = _local(now).date().isoformat()
         if _TICKED.get(mode) == day or not briefed or not due(now, cfg, ahead=True):
@@ -2882,6 +2889,22 @@ def act(n: int, what: str, *, now: float | None = None) -> dict:
     return update_record(fn)
 
 
+# Why Home shows no commute, true with the switch on or off: its text is
+# for the Claude app (Home.commute_mode; `show` prints it).
+NEEDS_CLAUDE = ("Home offers work for your commute only while Claude is set up on your computer. "
+                "It is not set up now.")
+
+
+def claude_missing() -> str:
+    """NEEDS_CLAUDE while Claude is not set up here, else ''. A record that
+    cannot be read keeps the commute, as WebFrontend.claude_on does."""
+    try:
+        mr = _mod("model_routing")
+        return "" if mr.is_set_up(mr.BASE) else NEEDS_CLAUDE
+    except Exception:
+        return ""
+
+
 # What the card says, ready to draw (card): every word the app shows on it.
 CARD = {"title": "For your commute",
         "under": "About {minutes} minutes with Claude. Pick one. {assistant} does the work after.",
@@ -2970,12 +2993,15 @@ def _show(now: float, as_json: bool) -> int:
     snap = live_snap(now=now, record=rec)
     cands = candidates(snap, cfg)
     batches = pick(cands, now, cfg=cfg, record=rec)
+    missing = claude_missing()
     if as_json:
-        print(json.dumps({"full": snap.full, "candidates": len(cands), "batches": [
+        print(json.dumps({**({"note": missing} if missing else {}), "full": snap.full, "candidates": len(cands), "batches": [
             {k: b[k] for k in ("rank", "kind", "minutes", "score", "line", "project")}
             | {"items": [{k: c[k] for k in ("key", "kind", "title", "level", "due", "minutes")}
                          for c in b["items"]]} for b in batches]}, indent=2, ensure_ascii=False))
         return 0
+    if missing:
+        print(missing)
     print(f"{len(cands)} candidates; the file reads {'everything at full' if snap.full else 'each keep level'}.")
     for b in batches:
         print(f"\n{b['rank']}. {b['line']}  ({b['kind']}, score {b['score']})")

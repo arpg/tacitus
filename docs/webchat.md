@@ -866,14 +866,25 @@ do is complete without the details: a step only someone at Tacitus's
 computer can take says so in plain words and ends "If someone set
 Tacitus up for you, ask them.", and the details hold the commands for
 that person. Where the app can start the step (Connect starts the Drive
-sign-in; Sign in again asks for the Outlook sign-in card), the condition
-carries that button instead.
+sign-in; Sign in again asks for the Outlook or the Codex sign-in card),
+the condition carries that button instead.
+
+The Models page opens with "Sign-in": each AI that is set up here, which
+one does the work, and whether it is signed in
+(`/api/settings/signin`). A Codex that is signed out has Sign in again,
+which says `connect Codex`; Claude has the command for the computer. An
+AI that is not set up is not in the list. An open Models page reads the
+list again when the status light changes. The sign-in card's link and
+code are not in the stored card: the app reads them from
+`/api/settings/signin-live` while they work and draws them, on the card
+whose sign-in runs and on no other, with a Copy button (`signinPart` in `app.js`; docs/security-model.md, "AI
+sign-in from the chat").
 
 | Condition | Source | Level |
 |---|---|---|
 | Tacitus stopped (the bot's service); no briefing today | the sentinel's `results.json`, every 10 minutes | problem |
 | Scheduled work stopped (the cron heartbeat) | the sentinel | problem, pushes |
-| Claude sign-in needs you; Codex sign-in needs you | the sentinel, for each model in use here (model_routing.watched); Codex's is ea-bot's own sign-in, and yours where your own Codex sorts the mail (codex_login.py) | problem, pushes; warn while it stops nothing: Claude, itself signed in, does the work of a Codex that is signed out, or no task and no scheduled plugin needs Claude and Codex is signed in |
+| Claude sign-in needs you; Codex sign-in needs you | the sentinel, for each model in use here (model_routing.watched); Codex's is ea-bot's own sign-in, and yours where your own Codex sorts the mail (codex_login.py) | problem, pushes. Codex's carries Sign in again, which says `connect Codex` (preprocessor/hosted_signin.py), except where the card cannot work, and it clears at once when the new login is in place; warn while it stops nothing: Claude, itself signed in, does the work of a Codex that is signed out, or no task and no scheduled plugin needs Claude and Codex is signed in |
 | Mail sign-in needs you (the ledger sync's last run found no Outlook token); Mail helper stopped (the mediator's unit, where mail mediation is on) | the sentinel | problem, pushes. Mail sign-in needs you carries Sign in again, which says `connect Outlook` (preprocessor/outlook_signin.py), except where the Graph gate holds the sign-in with its sign-in from the chat off (the default); it clears once a chat sign-in saved, before the sentinel's next run |
 | Program files unprotected (the deploy tree's check) | the sentinel | problem, pushes |
 | Work held: the pause cannot be read, so no scheduled run starts and chat answers nothing | the pause as a scheduled run reads it (`ea_config.scheduled_pause`), on each tick | problem, pushes |
@@ -1121,7 +1132,7 @@ me, rather just prioritize order."
 | Done today (`done`) | the ledger rows closed today, one per mail conversation, each by "You" (the owner's word, a confirm, a send, an archive) or "Tacitus" (a lapse, a sibling, a rule); the requests answered today. A draft that waits for Send is not here: its Send card is a row of the list until he sends it |
 | Today's calendar (`calendar`) | today's events from the briefing, each placed by its own start (a declined or cancelled one left out; one that ended `past`) |
 | The briefing (`reports`) | today's text only where the briefing goes to Home alone (`home.briefing` "home"); with "both" (the default) it is in chat and Today shows nothing of it |
-| The commute card (`commute`) | where the web block's `home.commute` is "on" and the card shows (its own morning window, `commute.card`), on a normal day; drawn folded to its one line |
+| The commute card (`commute`) | where the web block's `home.commute` is "on", Claude is set up on the computer and the card shows (its own morning window, `commute.card`), on a normal day; drawn folded to its one line |
 | The sky (`sky`) | `sky.tile`, with the travel and vacation reading of the day (`mode`: an all-day vacation or out-of-office block, a trip or conference block, travel mode or a device in another zone) for its scenery alone |
 
 `stale_after` is midnight or an event's start or end: the app reads Today
@@ -2549,6 +2560,17 @@ morning briefing arrived, and writes only hashed keys, kinds and scores to
 `commute.py show` before he turns it on; `on` also keeps the day's
 choices, makes their texts ahead and shows the card.
 
+The commute needs Claude. While Claude is not set up on the computer,
+Home shows nothing for it, whatever the switch says; it comes back by
+itself when Claude is set up. The answer is the one a conversation's
+Claude button uses (`/api/me`'s `claude`), so with no record of what is
+set up, the card stays unless the computer shows only another AI. In that
+time the commute is as with `off`: no pick, no text made, no model call,
+no For my commute on an opened item. `commute.py show` says why. A work
+order from an earlier commute is still carried out: with the switch `on`,
+each Home tick starts its queued item turns and ends one a restart cut
+short, so its summary comes.
+
 The text. Code builds each choice's text (`commute.prepare`), plain text
 within 4,000 characters, for a paste and a voice talk: about 650 words,
 room for five short items or one document beside the rules and the work
@@ -2724,7 +2746,7 @@ choices with their titles, `commute.py brief --batch N --out <file>`
 writes choice N's text (a document's reading made first), `commute.py
 run-order --file <order>` prints what each line of an order would do
 (`--apply` carries it out; its item turns start at the bot's next Home
-tick while the commute is on), `commute.py mark --key <item key>` puts an
+tick while the switch is `on`), `commute.py mark --key <item key>` puts an
 item on the next commute (the mark goes once its item went out in a text
 he copied, or at a morning's pick once the item closed or is no longer
 commute work), and `commute.py report` counts the shadow.

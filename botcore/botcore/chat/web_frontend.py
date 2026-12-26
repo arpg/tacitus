@@ -110,7 +110,8 @@ removing one drops its push subscriptions.
 
 The Claude button: the host's `claude_set_up` says whether Claude is set up
 on the computer; `/api/me` carries the answer as `claude`, and the app
-shows a conversation's Claude button only when it is true.
+shows a conversation's Claude button only when it is true. Home shows its
+commute card by the same answer (`claude_on`).
 
 Rooms: the host's `rooms_enabled` says whether the install opens project
 rooms at all; `/api/me` carries the answer as `rooms`, and the app shows
@@ -6095,8 +6096,9 @@ class WebFrontend(ChatFrontend):
     @staticmethod
     def _card_json(card: ConfirmationCard) -> dict:
         """The card as the store keeps it: asdict, through JSON (tuples
-        become lists), so a stored card compares equal to a fresh one."""
-        return json.loads(json.dumps(asdict(card)))
+        become lists), so a stored card compares equal to a fresh one. Its
+        `passing` lines are left out: the store never holds them."""
+        return json.loads(json.dumps({**asdict(card), "passing": []}))
 
     def _card_text(self, card: ConfirmationCard) -> str:
         return self._out(card.fallback_text or card.title or "")
@@ -7863,11 +7865,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _settings(self, method: str, name: str) -> None:
         """`/api/settings/<name>`: a settings page the host registered.
         GET answers its data; POST saves the JSON body, which only the
-        owner's own web chat may do (never a relayed request)."""
+        owner's own web chat may do (never a relayed request). A page
+        with `acts` holds what a card's button started, so it answers only
+        a request that may press a card."""
         page = self.fe.settings_pages.get(name)
         if page is None:
             raise _HttpError(404, "no such settings page")
         if method == "GET":
+            if getattr(page, "acts", False) and not self._relay_cards_allowed():
+                raise _HttpError(403, "this device does not press card buttons")
             try:
                 out = page.get()
             except ValueError as e:   # a page that cannot be read says why

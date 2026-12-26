@@ -621,6 +621,21 @@ def test_a_message_kept_on_the_machine_gets_no_sender_and_no_rfc_id(led):
     assert tk.fill(Client(), provider="graph", account="", keep=keep)["read"] == 0
 
 
+def test_a_line_noted_with_a_sender_loses_it_when_the_message_is_kept(led):
+    """A row reopened on another person's message is noted with that
+    person, who is not on the row itself."""
+    _bare_row("task-kept", "msg-kept")
+    conn = sqlite3.connect(str(led))
+    conn.execute("DELETE FROM thread_keys")
+    conn.commit()
+    conn.close()
+    assert tk.note("task-kept", sender=STRANGER)
+    assert _lines(led)[0]["from_email"] == STRANGER
+    client = Client({"msg-kept": _msg("msg-kept", "conv-kept", "k9@mail.kept.example", frm=STRANGER)})
+    assert tk.fill(client, provider="graph", account="", keep=lambda rid, msg: "local")["kept"] == 1
+    assert "kept.example" not in json.dumps(_lines(led))
+
+
 def test_the_keep_check_reads_the_owner_rules_over_the_message_itself(led, monkeypatch):
     """The default check: a sender on the keep list makes the line kept,
     with no record of the message anywhere."""

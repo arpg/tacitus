@@ -412,7 +412,11 @@ comes first and is flagged when it needs a reply, then FYI mail by domain.
 FYI mail that arrived earlier with a date in the next seven days is
 listed again under "Coming up" until its day, so a dated FYI item keeps
 its deadline in view without reaching Claude. Mail the list digest covers
-is not repeated. It posts at 08:30, 12:30 and
+is not repeated. Each message is in one digest: the first one after the
+remote model read it. Mail that arrived up to three days ago and was read
+after the digest of its time (an endpoint outage) is in the next digest,
+with the time it arrived; `digest-state.json` keeps the keys each digest
+listed. Older mail that a backfill reads is in none. The digest posts at 08:30, 12:30 and
 17:30 on weekdays and at 17:00 at weekends, one topic per day, and only
 in debug mode (docs/webchat.md, Debug mode): with it off, each run moves
 its window on and posts nothing. Kept mail with an ask still reaches the
@@ -422,7 +426,7 @@ The digest for the made-up morning:
 
 <!-- example: digest -->
 ```text
-*Mail your own model held back from the hosted models since Mon 09:00* (2 FYI, 1 kept). Written by your own model; no hosted model saw these. Ask in #ea to act on one.
+*Mail your own model held back from the hosted models since Mon 09:00* (2 FYI, 1 kept). Written by your own model; no hosted model read their text. Ask in #ea to act on one.
 
 *Kept on your machine*
 • *j.doe@contractor.example.com*, Follow-up on the sensing white paper: J. Doe asks Kit to confirm the scope paragraph of the white paper. Due 2026-10-16. *Needs your reply.*
