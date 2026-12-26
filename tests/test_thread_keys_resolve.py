@@ -55,6 +55,7 @@ class GraphBox(Mailbox):
 
     def __init__(self, monkeypatch):
         self.msgs, self.calls, self.fail, self.knows_size = {}, [], None, True
+        self.fail_sizes = None
         monkeypatch.setattr(graph_client, "graph_get", self.get)
         self.client = graph_client
 
@@ -72,11 +73,15 @@ class GraphBox(Mailbox):
         self.calls.append(dict(params or {}, deadline=deadline))
         if self.fail:
             raise self.fail
+        if endpoint.startswith("/me/messages/"):
+            return dict(self.msgs[endpoint.rsplit("/", 1)[1]])
         assert endpoint == "/me/messages"
         want = re.fullmatch(r"internetMessageId eq '<(.*)>'", params["$filter"]).group(1).replace("''", "'")
         hits = [m for m in self.msgs.values() if m["internetMessageId"].lower() == f"<{want}>".lower()]
         rows = [{k: m[k] for k in params["$select"].split(",")} for m in hits]
         if "$expand" in params:
+            if self.fail_sizes:
+                raise self.fail_sizes
             if not self.knows_size:
                 raise requests.exceptions.HTTPError(response=type("R", (), {"status_code": 400})())
             assert params["$expand"] == "singleValueExtendedProperties($filter=id eq 'Long 0x0E08')"
@@ -156,6 +161,18 @@ def test_a_deleted_message_is_not_found(box):
     assert (got["answer"], got["why"]) == ("not found", "no message") and _ids(got) == ("", "")
 
 
+def test_a_message_that_answers_with_another_message_id_is_no_match():
+    class Client:
+        def find_rfc_message(self, rfc_id, top=3, *, deadline=None):
+            return [{"id": "m-1", "conversationId": "c-1", "receivedDateTime": DATE, "size": 4100,
+                     "from": {"emailAddress": {"address": ASKER}},
+                     "internetMessageId": "<another-9@mail.example.org>"}], False
+    line = {"message_id": "m-1", "thread_id": "c-1", "provider": "graph", "mailbox": "inbox-folder",
+            "rfc_message_id": RFC, "from_email": ASKER, "message_date": DATE, "state": "recorded"}
+    got = tk.resolve(Client(), line)
+    assert (got["answer"], got["why"]) == ("not found", "no message") and _ids(got) == ("", "")
+
+
 def test_the_ids_to_compare_with_may_be_the_rows_own(box):
     box.put("m-9", "c-1")
     assert tk.resolve(box.client, _line(box), message_id="m-9", thread_id="c-1")["answer"] == "same"
@@ -204,6 +221,17 @@ def test_outlook_copies_with_no_size_are_ambiguous(monkeypatch):
     box.put("m-1", "c-1")
     box.put("m-5", "c-1")
     assert tk.resolve(box.client, _line(box))["answer"] == "ambiguous"
+
+
+def test_a_size_read_that_fails_gives_an_error_and_no_answer(monkeypatch):
+    import requests
+    box = GraphBox(monkeypatch)
+    box.fail_sizes = requests.exceptions.HTTPError(response=type("R", (), {"status_code": 503})())
+    box.put("m-1", "c-1")
+    box.put("m-5", "c-1")
+    with pytest.raises(requests.exceptions.HTTPError):
+        tk.resolve(box.client, _line(box))
+    assert len(box.calls) == 2
 
 
 def test_an_id_gmail_cannot_search_for_is_ambiguous_and_never_searched(monkeypatch):
@@ -331,12 +359,49 @@ def test_check_compares_with_the_ids_the_row_holds_now(led, box):
     assert _check(box, led)["same"] == 1
 
 
+def test_check_compares_with_the_conversation_the_row_holds_now(led, box):
+    """The line has the conversation the provider gave when it was read;
+    the row's own may be another."""
+    _row(led, box, "drifted", "m-1", "c-1")
+    box.put("m-1", "c-1", "drifted@mail.example.org")
+    conn = sqlite3.connect(str(led))
+    conn.execute("UPDATE ledger SET conversation_id = 'c-0' WHERE id = 'drifted'")
+    conn.commit()
+    conn.close()
+    out = _check(box, led)
+    assert (out["same"], out["moved"], out["thread_changed"]) == (0, 1, 1)
+
+
+def test_a_row_reopened_on_another_persons_message_is_the_same(led, box):
+    """Intake opens a closed row again on a newer message of its thread:
+    the line of that message has the sender of that message."""
+    import preprocess
+    _row(led, box, "response-r1", "m-1", "c-1")
+    box.put("m-1", "c-1", "response-r1@mail.example.org")
+    later = "2026-03-05T09:00:00Z"
+    box.put("m-2", "c-1", "second-2@mail.example.org", frm=STRANGER, date=later)
+    conn = sqlite3.connect(str(led))
+    conn.execute("UPDATE ledger SET status = 'completed', closed_at = '2026-03-02T09:00:00Z'")
+    conn.commit()
+    conn.close()
+    item = {"message_id": "m-2", "conversation_id": "c-1", "from": STRANGER, "received": later}
+    assert preprocess._reopen_mail_row_if_newer("response-r1", item, {"description": "Reply", "notes": ""})
+    got = tk.fill(box.client, provider=box.provider, account=box.account, keep=lambda rid, msg: "full")
+    assert got["recorded"] == 1
+    out = _check(box, led)
+    assert (out["searched"], out["same"], out["why"]) == (1, 1, {})
+
+
 def test_check_asks_for_a_bounded_number_of_lines(led, box):
     for i in range(5):
         _row(led, box, f"r{i}", f"m-{i}", f"c-{i}")
         box.put(f"m-{i}", f"c-{i}", f"r{i}@mail.example.org")
     out = _check(box, led, limit=2)
     assert (out["searched"], out["same"], out["not_checked"]) == (2, 2, 3)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(tk, "CHECK_MAX", 3)
+        out = _check(box, led, limit=10**6)
+    assert (out["searched"], out["not_checked"]) == (3, 2)
     ticks = iter([0.0, 1.0] + [10_000.0] * 9)
     out = _check(box, led, clock=lambda: next(ticks))
     assert (out["searched"], out["not_checked"], out["stopped"]) == (1, 4, "time")

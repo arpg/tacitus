@@ -12,10 +12,11 @@ message it was lodged from:
     what the sender wrote       rfc_message_id, rfc_root_id, rfc_references
 
 A line holds no more than a hosted lane may read of the message. The
-sender on a line is the one the row was lodged with; fill never writes
+sender on a line is the one intake gave with the message: the row's, or,
+for a row reopened on a newer message, that message's. fill never writes
 one. For a message kept on the machine (keep level `local`) fill records
-the provider's conversation id and date alone, in state `kept`: no RFC id
-and no folder.
+the provider's conversation id and date alone, in state `kept`: no RFC
+id, no folder and no sender.
 
 Nothing joins on it. No closure signal, no intake dedupe and no draft path
 reads this table; `compare` below measures what a join would do, `check`
@@ -191,14 +192,14 @@ def line_from_message(asked_id: str, msg: dict, *, level: str = "full") -> dict:
     """The columns one read fills (pure). The provider's `id` must be the id
     asked for: an answer for another id binds nothing (`unbound`). The
     sender is never among them. At keep level `local` the line is `kept`
-    and holds KEPT_COLUMNS alone."""
+    and holds KEPT_COLUMNS alone: a sender noted on it is taken off."""
     got = str((msg or {}).get("id") or "")
     if not isinstance(msg, dict) or got != asked_id:
         return {"state": "unbound"}
     out = {"thread_id": str(msg.get("conversationId") or ""),
            "message_date": str(msg.get("receivedDateTime") or "")[:32]}
     if level == "local":
-        return dict(out, state="kept")
+        return dict(out, state="kept", from_email="")
     ids = rfc_ids(msg)
     out.update({"mailbox": str(msg.get("parentFolderId") or ""),
                 "rfc_message_id": ids["message_id"],
@@ -318,9 +319,10 @@ def _primary() -> tuple[str, str]:
     return "graph", ""
 
 
-def note(entry_id: str, *, conn=None, db_path=None, via: str = "note") -> bool:
+def note(entry_id: str, *, conn=None, db_path=None, via: str = "note", sender: str | None = None) -> bool:
     """A pending line for the message the row names now (a row reopened on
-    a newer message names a new one). Never raises."""
+    a newer message names a new one). `sender` is that message's sender,
+    the row's when omitted. Never raises."""
     own = conn is None
     try:
         db = _open(db_path) if own else conn
@@ -332,7 +334,10 @@ def note(entry_id: str, *, conn=None, db_path=None, via: str = "note") -> bool:
         if row is None:
             return False
         keys = ("source_message_id", "conversation_id", "gmail_thread_id", "from_email")
-        ok = ledger.note_thread_key(db, entry_id, dict(zip(keys, tuple(row))), via=via)
+        fields = dict(zip(keys, tuple(row)))
+        if sender is not None:
+            fields["from_email"] = sender
+        ok = ledger.note_thread_key(db, entry_id, fields, via=via)
         if own:
             db.commit()
         return ok

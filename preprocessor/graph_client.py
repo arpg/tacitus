@@ -2124,8 +2124,10 @@ def find_rfc_message(rfc_id: str, top: int = 3, *, deadline: Optional[float] = N
     with `id`, `conversationId`, `parentFolderId`, `from`,
     `receivedDateTime`, `internetMessageId` and `size` (None when unknown).
     `more` is True when the list may not be whole. One request; a second
-    one, for the sizes, only when several messages answer. Raises what
-    graph_get raises."""
+    one, for the sizes, only when several messages answer. The filter names
+    the id in angle brackets, as RFC 5322 writes it: a message whose own
+    Message-ID has none is not among the answers. Raises what graph_get
+    raises."""
     kw = {} if deadline is None else {"deadline": deadline}
     where = f"internetMessageId eq '<{_odata_quote(rfc_id)}>'"
     data = graph_get("/me/messages", {

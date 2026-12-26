@@ -2452,7 +2452,7 @@ def _reopen_mail_row_if_newer(entry_id: str, item: dict, kind: dict) -> bool:
         _ledger_mod.carry_owner_decisions(entry_id)
         try:
             import thread_keys
-            thread_keys.note(entry_id, via="renew")
+            thread_keys.note(entry_id, via="renew", sender=item.get("from") or "")
         except Exception:
             pass
         print(f"  reopened {entry_id}: a new message arrived after its close", file=sys.stderr)

@@ -562,11 +562,11 @@ its cache, and the join sites do not change.**
    | Table | The way to a line |
    |---|---|
    | `case_parts` | each part has a ledger row (`ledger_id`), and the row has the line; a part's own conversation id is the line's `thread_id` |
-   | `project_messages` | its `message_id` and `conversation_id` are the line's `message_id` and `thread_id`. A message no row was lodged from has no line; it has its own sender and date, and on `macos`, the only backend a switch leaves, its handle decodes to the Message-ID, so the resolver has all it compares |
+   | `project_messages` | its `conversation_id` is the `thread_id` of a line of the same conversation: the only id the nightly filing and the assistant's `file-message` give it. With no such line, its own message can be asked for only when it holds a message id, a sender and an exact time (all three are optional in `file-message`); a conversation handle alone decodes to the thread's root, not to the message |
    | the sent index | none: it is a cache, and a sync builds it again from Sent Items |
 
-   What reaches no line this way (a part whose conversation no line
-   names) is not re-keyed, and is listed.
+   What reaches no line this way (a part or a filed message whose
+   conversation no line names) is not re-keyed, and is listed.
 3. **One resolver** (`thread_keys.resolve`, built for Outlook and Gmail):
    from a line to the backend's message id and conversation id. Graph: a
    filter on `internetMessageId`. Gmail: an `rfc822msgid:` search.
@@ -588,7 +588,7 @@ later hardening.
 
 - *A handle resolves to one message or to none.* A line keeps, beside
   `rfc_message_id`, the account, the date the provider gave and the
-  sender's address the row was lodged with. The resolver answers a match only when
+  sender's address intake gave. The resolver answers a match only when
   exactly one message in that account has the Message-ID and its sender
   and date agree with the row. Two or more candidates are `ambiguous`:
   the resolver picks none, the row keeps its RFC ids, gets no
@@ -629,14 +629,15 @@ ledger's own columns are as they were.
   provider, the account, the folder it was in, the provider's own message
   id and conversation id, the date. And what the sender wrote: the
   Message-ID, the root, and the References chain (its root and its newest
-  ids). The sender's address on a line is the one the row was lodged
-  with; the read never writes one.
+  ids). The sender's address on a line is the one intake gave with the
+  message: the row's, or, for a row reopened on a newer message, that
+  message's. The read never writes one.
 - *A message kept on the machine.* The read is the owner's, and the table
   is one the assistant's account reads, so a line holds no more than a
   hosted lane may read of the message. The read decides the keep level
   from the message itself and its records. At "Kept on your machine" the
   line is `kept`: it holds the provider's conversation id and the date,
-  and no Message-ID, no References and no folder. When the keep rules
+  and no Message-ID, no References, no folder and no sender. When the keep rules
   cannot be read, the run writes nothing.
 - *How it is made.* A new row that names a message gets a `pending` line
   in the row's own write, with no mail read. Intake then reads each
@@ -702,9 +703,14 @@ ids in an answer are the provider's.
   kept, gone, no Message-ID) and a line with no sender or no date get
   `not found` with the reason, and no read: there is nothing to agree
   with.
-- *The sender is the row's.* A row lodged with a person who did not send
-  the message (some "waiting on" rows) answers `not found`, reason
-  "another sender". It is listed and not re-keyed.
+- *The sender is the line's.* A line noted with a person who did not send
+  the message answers `not found`, reason "another sender": some "waiting
+  on" rows, and a line that `backfill` notes for a row reopened on another
+  person's message, which keeps its first sender (issue #1175). It is
+  listed and not re-keyed.
+- *An id with no angle brackets.* Outlook is asked for the id as the
+  standard writes it, in brackets. A message whose own Message-ID has none
+  answers `not found`, reason "no message", though it exists.
 - *The size.* Gmail gives one with each message. Outlook gives none in a
   message; a second read asks for the size Exchange keeps, only when
   several messages answer. When the size is unknown the messages are not
