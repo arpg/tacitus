@@ -354,6 +354,22 @@ def test_the_gate_reads_mail_of_an_outage_once_the_model_is_back(store, quiet_ti
     assert len(g.items([_item(m["id"], m["conversationId"]) for m in msgs])) == 6
 
 
+def test_the_gate_reads_new_mail_before_mail_that_waits(store, quiet_tick, monkeypatch):
+    monkeypatch.setattr(rl, "max_parallel", lambda cfg=None: 1)
+    old, new, asked = _full_msg("w-old", "c-old"), _full_msg("w-new", "c-new"), []
+
+    def down(messages, **kw):
+        raise rl.RemoteLLMError("HTTP 502: no answer from the backend")
+    _gate([old], graph=_Graph([old]), chat=down)
+
+    class Graph(_Graph):
+        def get_message_full(self, mid):
+            asked.append(mid)
+            return super().get_message_full(mid)
+    _gate([old, new], graph=Graph([old, new]), chat=lambda messages, **kw: (dict(RESULT), {"latency_ms": 5}))
+    assert asked == ["w-new", "w-old"]
+
+
 def test_the_gate_leaves_an_answer_it_cannot_use_to_the_tick(store, quiet_tick):
     msg, asked = _full_msg("bad-1"), []
 

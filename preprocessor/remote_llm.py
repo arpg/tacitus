@@ -220,6 +220,9 @@ _owner = _owner_trust.is_owner_process
 class RemoteLLMError(RuntimeError):
     """The endpoint failed, refused, or answered with something unusable."""
 
+    # Whether the failed call reached the server at all.
+    sent = True
+
 
 class ModelOutputError(RemoteLLMError):
     """The server answered, but the model's output was empty or not the
@@ -230,6 +233,14 @@ class ModelOutputError(RemoteLLMError):
 class NoSlotError(RemoteLLMError):
     """Every request slot stayed taken for the caller's whole wait. Says
     nothing about the server, so it never counts toward the breaker."""
+
+    sent = False
+
+
+class BreakerOpenError(RemoteLLMError):
+    """The breaker is open after repeated failures: no request was sent."""
+
+    sent = False
 
 
 class ModelLoadingError(RemoteLLMError):
@@ -1248,8 +1259,10 @@ def _client_fault(e: Exception) -> bool:
 
 # Whose fault a failed call is, for a caller that keeps mail to try again.
 ANSWER, TEXT, SERVER = "answer", "text", "server"
-_TEXT_FAULTS = re.compile(r"HTTP 500\b|server error|request failed: .*(?:timed out|connection reset"
-                          r"|closed connection)", re.I)
+# urllib wraps a failure to connect in "<urlopen error ...>": a timeout there
+# is a computer that is off, one without it a request that got no answer.
+_TEXT_FAULTS = re.compile(r"HTTP 500\b|server error|request failed: (?:(?!<urlopen error).*timed out"
+                          r"|.*(?:connection reset|closed connection))", re.I)
 
 
 def fault(e: Exception) -> str:
@@ -1257,7 +1270,8 @@ def fault(e: Exception) -> str:
     server answered this text and the answer is no use (empty, not JSON, a
     refused request); TEXT, the server broke on the call (a crash, a
     timeout, a dropped connection), which this text or an outage can cause;
-    SERVER, the server answers nobody now. A 404 is SERVER: the endpoint
+    SERVER, the server answers nobody now (a timeout while connecting
+    included). A 404 is SERVER: the endpoint
     does not have the model, whatever the text is."""
     text = str(e)
     if text.startswith("HTTP 404"):
@@ -1335,7 +1349,7 @@ def chat(messages: list[dict], *, purpose: str, schema: dict | None = None,
         raise RemoteLLMError(f"{SECRET_NAME} is not in the private secrets.env")
     breaker = _breaker(purpose)
     if breaker is not None and breaker.is_open():
-        raise RemoteLLMError("circuit open after repeated failures")
+        raise BreakerOpenError("circuit open after repeated failures")
     use_model = (model or cfg["model"]).strip()
 
     payload = {

@@ -320,10 +320,13 @@ it (`remote_llm.call_lane`):
   Mail that arrives while the server is down costs none either: it waits,
   and the tick reads it when the server answers again. An answer that
   cannot be used (empty, not JSON, a refused request) spends an attempt.
-  A timeout, a crash or a dropped connection can be the message's own
-  doing, so `remote_llm.fault` keeps it apart: such a message is asked
-  for after all other mail, and the tick gives it up after 180 tries,
-  about two days.
+  A message can also be the cause itself: the server breaks on its text
+  each time. The tick asks for the waiting mail in turn, so that message
+  does not hold up the others. A call with no answer counts against a
+  message only when the server answers for other mail in the same tick.
+  After ten of those over at least two days the tick gives it up. An
+  outage counts for nothing, however long it is and whatever it looks
+  like (refused, a timeout, HTTP 502).
 - **Interactive callers** (the writer, whose budget is shorter than a
   load, the chat lane on the local tier through the tool gateway, a
   question or an image read inside a turn, the spoken commute, the bot's

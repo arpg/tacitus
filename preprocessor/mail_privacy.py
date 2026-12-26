@@ -104,11 +104,15 @@ TICK_OVERLAP = timedelta(minutes=10)
 FIRST_LOOKBACK = timedelta(hours=1)
 TICK_CAP = 40
 # An answer that cannot be used costs a message one of RETRY_LIMIT attempts.
-# A call the server broke on, which the message's own text can cause, may
-# happen WAIT_TRIES times (about two days of ticks). A server that answers
-# nobody costs nothing (remote_llm.fault).
+# A call with no answer counts only in a pass where the server answered for
+# other mail: then the server is up and the message's own text breaks it. A
+# message ends after WAIT_TRIES of those over at least WAIT_TIME. While the
+# server answers nobody, nothing counts.
 RETRY_LIMIT = 3
-WAIT_TRIES = 180
+WAIT_TRIES = 10
+WAIT_TIME = timedelta(days=2)
+# How long the user's own message is asked for again after an outage.
+OWN_WAIT = timedelta(days=14)
 # The weekly report's reload line covers this many days.
 RELOAD_DAYS = 7
 # The daily report is a diagnostic: its reader is the health room, in debug
@@ -417,6 +421,16 @@ def waits_for_server(rec: dict | None) -> bool:
     """Whether a record is the error of a server that answered nobody: the
     message has not been read, and a later try can read it."""
     return bool(rec) and rec.get("status") == "error" and rec.get("fault") == remote_llm.SERVER
+
+
+def _own_waits(rec: dict | None, now: datetime) -> bool:
+    """Whether the user's own message, whose record is `rec`, is still to
+    be read: an outage or a load left it. One the server never answers for
+    is asked again for OWN_WAIT."""
+    if rec is None:
+        return True
+    at = _parse(rec.get("received") or "")
+    return waits_for_server(rec) and (at is None or now - at < OWN_WAIT)
 
 
 def _tells_more(rec: dict, prev: dict | None) -> bool:
@@ -986,6 +1000,13 @@ def _base_record(msg: dict) -> dict:
     }
 
 
+def _no_answer(e: remote_llm.RemoteLLMError) -> dict:
+    """The record's fields for a failed model call. `unsent`: no request
+    left this computer (the breaker, a load someone else waits for)."""
+    out = {"status": "error", "error": str(e)[:300], "fault": remote_llm.fault(e)}
+    return out if e.sent else {**out, "unsent": True}
+
+
 def process(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
             own: bool = False) -> dict:
     """One message: fetch its text, label it, extract. Returns the record
@@ -1045,10 +1066,10 @@ def process(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
     except remote_llm.ModelLoadingError as e:
         # The server is loading the model: not this message's fault, so it
         # costs no attempt (run_pass).
-        rec.update(status="error", error=str(e)[:300], loading=True, fault=remote_llm.fault(e))
+        rec.update(_no_answer(e), loading=True)
         return rec
     except remote_llm.RemoteLLMError as e:
-        rec.update(status="error", error=str(e)[:300], fault=remote_llm.fault(e))
+        rec.update(_no_answer(e))
         return rec
     except Exception as e:
         # Anything the endpoint did not raise: the frozen setup's own steps
@@ -1100,24 +1121,31 @@ PASS_COUNTS = ("ok", "error", "skipped", "kept", "held", "loading", "waiting")
 
 
 def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None,
-             user: set[str], chat=None, log=print) -> dict:
+             user: set[str], chat=None, log=print, now: datetime | None = None) -> dict:
     """Read the messages not read yet, at most `cap`. New mail goes first,
-    then the mail that waits, least failed first, so a message the server
-    breaks on never holds up the others. While the server gives no answer,
-    the pass asks only for messages with no record: each still gets its
-    keep decision, and the others wait for the next tick."""
+    then the mail that waits (`state["waits"]`, in the order of the last
+    try), so a message the server gives no answer for goes behind all the
+    others. After such a failure the pass asks only for messages with no
+    record, until one is answered: each still gets its keep decision, and
+    the others wait for the next tick."""
+    now = now or _now()
     counts = dict.fromkeys(PASS_COUNTS, 0)
     waits = state.setdefault("waits", {})
+    order = {key: i for i, key in enumerate(waits)}
     recorded = load_index()["by_key"]
-    done, down = 0, False
-    for msg in sorted(msgs, key=lambda m: waits.get(message_key(m), -1)):
+    unanswered: dict[str, dict] = {}
+    done, down, answered = 0, False, False
+    for msg in sorted(msgs, key=lambda m: order.get(message_key(m), -1)):
         if cap is not None and done >= cap:
             break
         key = message_key(msg)
         if key in state["seen"] or _addr(msg.get("from")) in user:
             counts["skipped"] += 1
             continue
-        if down and key in recorded:
+        # A message that has failed often beside others that were answered is
+        # asked for only when the server has just answered.
+        suspect = waits.get(key, {}).get("tries", 0) >= RETRY_LIMIT and not answered
+        if (down and key in recorded) or suspect:
             counts["waiting"] += 1
             continue
         rec, asked = read_once(msg, graph=graph, cfg=cfg, chat=chat)
@@ -1132,33 +1160,46 @@ def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None
             state["seen"][key] = _iso(_now())
             counts["skipped"] += 1
             continue
-        waiting = rec.get("fault") in (remote_llm.TEXT, remote_llm.SERVER)
-        if waiting:
-            waits[key] = waits.get(key, 0) + (rec["fault"] == remote_llm.TEXT)
-        given_up = waits.get(key, 0) >= WAIT_TRIES
-        if rec.get("loading"):
-            if not given_up:
+        waiting = False
+        if rec.get("fault") in (remote_llm.TEXT, remote_llm.SERVER):
+            if rec.get("unsent"):
+                # Nothing was asked, so the message keeps its place.
+                waits.setdefault(key, {})
+            else:
+                waits[key] = waits.pop(key, {})
+                unanswered[key] = rec
+            if rec.get("loading"):
                 # The server is loading the model: the rest of the pass would
                 # only wait or skip too. The message keeps its attempts, and
                 # the next tick reads it.
                 counts["loading"] += 1
                 break
-            # Given up like any other: it gets the record a load leaves out.
-            remote_llm.append(EXTRACTIONS, {k: v for k, v in rec.items() if k != "loading"})
+            down = waiting = True
+            counts["waiting"] += 1
+        elif rec["status"] == "ok" or rec.get("fault") == remote_llm.ANSWER:
+            down, answered = False, True
         done += 1
         counts[rec["status"]] += 1
         counts["kept"] += bool(kept_reason(rec))
-        if waiting and not given_up:
-            down = True
-            counts["waiting"] += 1
+        if waiting:
             continue
-        if rec["status"] == "ok" or rec.get("fault") == remote_llm.ANSWER:
-            down = False
-        if rec["status"] == "error" and not given_up:
+        if rec["status"] == "error":
             n = state["attempts"].get(key, 0) + 1
             state["attempts"][key] = n
             if n < RETRY_LIMIT:
                 continue
+        state["seen"][key] = rec["ts"]
+    for key, rec in unanswered.items() if answered else ():
+        wait = waits[key]
+        wait["tries"] = wait.get("tries", 0) + 1
+        since = _parse(wait.setdefault("since", _iso(now))) or now
+        if wait["tries"] < WAIT_TRIES or now - since < WAIT_TIME:
+            continue
+        # The message ends. Its record says that its text is the cause, so
+        # no reader asks for it again as mail of an outage.
+        counts["loading" if rec.get("loading") else "waiting"] -= 1
+        remote_llm.append(EXTRACTIONS, {**{k: v for k, v in rec.items() if k != "loading"},
+                                        "fault": remote_llm.TEXT})
         state["seen"][key] = rec["ts"]
     return counts
 
@@ -1253,7 +1294,7 @@ def tick(*, graph=None, chat=None, now: datetime | None = None) -> dict:
                 # shows them.
                 st["privacy_seeded"] = _iso(now)
             counts = run_pass(msgs, graph=graph, cfg=cfg, state=st, cap=TICK_CAP,
-                              user=user, chat=chat)
+                              user=user, chat=chat, now=now)
             if engaged:
                 counts["engaged_new"] = engaged
             # Mail that left the mailbox waits no more.
@@ -1266,6 +1307,10 @@ def tick(*, graph=None, chat=None, now: datetime | None = None) -> dict:
             if counts["ok"] + counts["error"] < TICK_CAP and not (
                     counts["held"] or counts["loading"] or counts["waiting"]):
                 st["last_tick"] = _iso(now)
+            elif not last:
+                # A first tick with mail left to read: the clock starts where
+                # this tick's listing did.
+                st["last_tick"] = _iso(since + TICK_OVERLAP)
             save_state(st)
     except _Busy:
         return {"skipped": "another pass is running"}
@@ -4062,9 +4107,9 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
                     _inline_records(own_new, graph=graph, cfg=cfg, chat=chat, user=user)
                     out["own_extracted"] += len(own_new)
                     index = load_index()
-                # Not while the server answers nobody: his reply there is
-                # read on a later tick.
-                own_checked = not any(waits_for_server(index["by_key"].get(message_key(m)))
+                # Not while the server answers nobody or loads the model:
+                # his reply there is read on a later tick.
+                own_checked = not any(_own_waits(index["by_key"].get(message_key(m)), now or _now())
                                       for m in own_new)
             except Exception as e:
                 out["errors"] += 1
@@ -4091,7 +4136,8 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
         if out["fetched"] >= cap:
             break
         recs = index["by_conv"].get(conv) or []
-        have = max((str(r.get("received") or "") for r in recs if r.get("own")), default="")
+        have = max((str(r.get("received") or "") for r in recs
+                    if r.get("own") and not _own_waits(r, now or _now())), default="")
         if have and have >= at:
             continue    # his newest message there has its record
         try:
