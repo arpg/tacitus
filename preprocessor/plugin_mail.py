@@ -14,11 +14,15 @@ key it names matches:
                 Precedence of bulk or list
   exclude_from  the sender is none of these
 
-A matched message is copied as it arrives: ids, sender, subject, time,
+A trigger with no `topics` gets its mail at once. One that names a topic
+waits until the tagger has tagged the message, which takes as long as the
+AI is signed out or at its limit.
+
+A matched message is copied: ids, sender, subject, time,
 the trigger and the body. A move or a delete changes a message's Graph id,
 and Deleted Items is outside a mailbox $search, so a plugin that searched
 for its mail at its own hour missed mail deleted in between. The copy
-taken on arrival does not.
+does not.
 
 Where it goes:
   * queue, owner-private: one file per plugin, the canonical list.
@@ -54,7 +58,8 @@ EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
 MARKER = "auto-tagged"
 RETAIN = timedelta(days=45)
 QUEUE_CAP = 200
-SEEN_TTL = timedelta(days=3)
+# Longer than mail waits for its tags (mail_tagger.WAIT_KEEP).
+SEEN_TTL = timedelta(days=21)
 BODY_CAP = 200_000
 BULK_HEADERS = ("list-unsubscribe", "list-id")
 BULK_PRECEDENCE = ("bulk", "list", "junk")
@@ -271,8 +276,9 @@ def route(msgs: list[dict], *, graph, now: datetime | None = None, cats_by_id=No
           ea_dir: Path | None = None) -> dict:
     """Hand each message in msgs to every plugin whose trigger matches it.
     `cats_by_id` overrides a row's categories (the tagger's fresh tags).
-    With tagged_only, a message the tagger has not tagged yet waits for a
-    later tick, since its topic is not known. Returns a summary."""
+    With tagged_only, a message the tagger has not tagged yet goes to the
+    triggers that name no topic, and to the others on a later tick, once its
+    topic is known. Returns a summary."""
     now = now or _now()
     if not msgs:
         return {"delivered": 0, "matched": 0}
@@ -290,9 +296,13 @@ def route(msgs: list[dict], *, graph, now: datetime | None = None, cats_by_id=No
         if not mid or mid in seen:
             continue
         cats = cats_by_id.get(mid) or m.get("categories") or []
-        if tagged_only and MARKER not in cats:
+        # `early`: the triggers with no topic had this message untagged.
+        early = f"{mid} early"
+        untagged = tagged_only and MARKER not in cats
+        if untagged and early in seen:
             continue
-        hits = [(p, z, t) for p, z, t in triggers if prematch(t, m, cats)]
+        hits = [(p, z, t) for p, z, t in triggers
+                if not (untagged if t.get("topics") else early in seen) and prematch(t, m, cats)]
         full = None
         if hits:
             try:
@@ -301,7 +311,7 @@ def route(msgs: list[dict], *, graph, now: datetime | None = None, cats_by_id=No
                 # Not marked seen: the next tick tries again.
                 print(f"plugin_mail: fetch failed for {mid[-12:]}: {e}", file=sys.stderr)
                 continue
-        seen[mid] = _iso(now)
+        seen[early if untagged else mid] = _iso(now)
         bulk = is_bulk((full or {}).get("internetMessageHeaders"))
         done = set()
         for plugin, zone, t in hits:
@@ -330,6 +340,7 @@ def route(msgs: list[dict], *, graph, now: datetime | None = None, cats_by_id=No
                 print(f"plugin_mail: delivery to {plugin} failed: {e}", file=sys.stderr)
                 for r in recs:
                     seen.pop(r["id"], None)
+                    seen.pop(f"{r['id']} early", None)
         cut = _iso(now - SEEN_TTL)
         _write_owner_json(sp, {k: v for k, v in seen.items() if v >= cut})
     return {"delivered": delivered, "matched": matched, "kept": skipped_kept,

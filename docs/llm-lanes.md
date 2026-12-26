@@ -738,8 +738,8 @@ The weekly admissions digest from a made-up week:
 
 In `enforce`, `mail_tagger.py` (every 2 minutes) asks the remote model for
 the Outlook categories instead of Claude Haiku. The prompt and the parser
-do not change. Mail that a model gives no answer for waits for a later tick,
-for two days at most (docs/ea/outlook-categories.md, "The tagger").
+do not change. Mail that a model gives no answer for waits for a later tick
+(docs/ea/outlook-categories.md, "The tagger").
 
 ### 2.8 Scheduling (`scheduling = shadow`)
 

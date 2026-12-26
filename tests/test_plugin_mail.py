@@ -218,6 +218,56 @@ def test_fresh_tags_win_and_untagged_mail_waits(d):
     assert s["delivered"] == 1
 
 
+def test_a_sender_trigger_has_its_mail_before_it_is_tagged_and_once(d):
+    """The tags can take as long as the AI is away, and the mail can be
+    deleted meanwhile. A trigger that names a topic waits for them."""
+    any_funding = {**PIVOT, "id": "funding", "from": [], "topics": ["funding"], "bulk": True}
+    both, g = [("funding", "agent", PIVOT), ("reader", "agent", any_funding)], Graph(bulk={"m1"})
+    m = _msg(1, cats=())
+    assert _route([m], d, both, graph=g)["delivered"] == 1
+    assert _route([m], d, both, graph=g)["matched"] == 0 and g.gets == ["m1"]
+    assert [r["trigger"] for r in _inbox(d)] == ["alerts"] and _inbox(d, "reader") == []
+    tagged = {"m1": ["auto-tagged", "fyi", "funding"]}
+    assert _route([m], d, both, graph=g, cats_by_id=tagged)["delivered"] == 1
+    assert len(_inbox(d)) == 1 and [r["trigger"] for r in _inbox(d, "reader")] == ["funding"]
+    assert _route([m], d, both, graph=g, cats_by_id=tagged)["matched"] == 0
+
+
+def test_mail_handed_over_early_stays_known_for_the_longest_wait(d):
+    assert PMAIL.SEEN_TTL > mt.WAIT_KEEP
+    g, m = Graph(), _msg(1, cats=())
+    _route([m], d, [("funding", "agent", PIVOT)], graph=g)
+    PMAIL.route([_msg(2)], graph=g, now=NOW + mt.WAIT_KEEP, triggers=[("funding", "agent", PIVOT)], cfg=CFG,
+                base=Path(d), ea_dir=Path(d) / "ea")
+    _route([m], d, [("funding", "agent", PIVOT)], graph=g, cats_by_id={"m1": ["auto-tagged", "fyi"]})
+    assert g.gets == ["m1", "m2"]
+
+
+def test_a_failed_early_hand_over_is_tried_again(d, monkeypatch):
+    m, real = _msg(1, cats=()), PMAIL.deliver
+
+    def full(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(PMAIL, "deliver", full)
+    assert _route([m], d, [("funding", "agent", PIVOT)])["delivered"] == 0
+    monkeypatch.setattr(PMAIL, "deliver", real)
+    assert _route([m], d, [("funding", "agent", PIVOT)])["delivered"] == 1
+
+
+def test_an_outage_of_the_tagger_keeps_no_mail_from_a_sender_trigger(d, monkeypatch):
+    """A whole tick whose AI is signed out, then the owner deletes the mail."""
+    monkeypatch.setattr(mt, "_hosted_tagger", lambda: True)
+    monkeypatch.setattr(mt, "kept_ids", lambda msgs, cfg=None: set())
+
+    def router(inbox, **kw):
+        return PMAIL.route(inbox, triggers=[("funding", "agent", PIVOT)], cfg=CFG, base=Path(d),
+                           ea_dir=Path(d) / "ea", **kw)
+    s = mt.tick(graph=Graph(), now=NOW, inbox=[_msg(1, cats=())], sent=[], vocab=[], router=router,
+                asker=lambda p: ({}, {"failed": "sign-in"}), state_path=Path(d) / "st.json",
+                log_path=Path(d) / "log.jsonl")
+    assert s["tag"]["waiting"] == 1 and [r["id"] for r in _inbox(d)] == ["m1"]
+
+
 def test_with_the_tagger_off_sender_triggers_still_run(d):
     s = _route([_msg(1, cats=())], d, [("funding", "agent", PIVOT)], tagged_only=False)
     assert s["delivered"] == 1

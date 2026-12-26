@@ -56,10 +56,14 @@ PATCHes the categories; a message the answer leaves out, or gives no
 usable verdict for, is retried on later ticks and after three misses gets
 `auto-tagged` alone. When the model gives no answer at all (it is signed
 out, at its limit or down), the batch waits: a later tick asks again, two
-minutes later at first and every 15 minutes at most, and lists the inbox
-back to the oldest message that waits. New mail is asked for before
-waiting mail, one tick takes four batches of 25 at most, and a message
-whose batch still gets no answer after two days gets `auto-tagged` alone.
+minutes later at first and every 15 minutes at most, and reads each
+waiting message by its id. A message deleted, moved out of the inbox or
+tagged meanwhile waits no more. New mail is asked for before waiting
+mail, and one tick takes four batches of 25 at most. While the model is
+signed out, at its limit, too busy or not installed, mail waits for up to
+two weeks. After that it keeps no tag, and `backfill` still takes it. Any
+other failure can come from the text of a message, so a message whose
+batch failed so 180 times (about two days) gets `auto-tagged` alone.
 Mail kept from hosted models waits for the local model in the same way
 and never goes to a hosted one. The same
 tick lists Sent Items since the last tick and, for every conversation
