@@ -141,7 +141,7 @@ COMMAND_RE = re.compile(
 _NONCE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{15,63}")
 _STATE_RE = re.compile(re.escape(STATE_PREFIX) + r"[A-Za-z0-9_-]{20,64}")
 
-# The identity provider's HTTP client for MSAL: None is MSAL's own. Only
+# The identity provider's HTTP client for MSAL: None is graph_client's. Only
 # code in this process sets it (the tests' fake endpoint); nothing read
 # from a file or the environment does.
 _HTTP_CLIENT = None

@@ -632,6 +632,12 @@ def test_the_doctor_names_where_a_macs_gate_says_why(tmp_path, monkeypatch):
         doctor.check_auth(tmp_path, env={})
         (fix,) = [f for n, d, f in rows if n == "auth: graph sign-in (the Graph gate)"]
         assert ("/var/log/ea-graph-gate.log" in fix) is named and "--status" in fix
+    monkeypatch.setattr(graph_gate_client, "info", lambda fresh=False: {
+        "ok": True, "signed_in": True, "why": "made up"})
+    rows.clear()
+    doctor.check_auth(tmp_path, env={})
+    ((detail, fix),) = [(d, f) for n, d, f in rows if n == "auth: graph sign-in (the Graph gate)"]
+    assert "could not renew it: made up" in detail and "--status" in fix      # and no word to sign in again
 
 
 # -- Linux -------------------------------------------------------------------------------

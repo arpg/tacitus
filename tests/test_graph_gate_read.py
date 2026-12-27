@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "preprocessor"))
 
 import graph_gate as gate_mod  # noqa: E402
 import graph_gate_client as client  # noqa: E402
+import http_answer  # noqa: E402
 
 TEXT = b'{"value": "' + b"made up " * 9000 + b'"}'
 RAW_DEFLATE = zlib.compress(TEXT)[2:-4]
@@ -125,7 +126,8 @@ def test_a_body_is_what_requests_gives(server, page, body):
 @pytest.mark.parametrize("body,wbits", [
     (gzip.compress(TEXT), 16 + zlib.MAX_WBITS), (zlib.compress(TEXT), zlib.MAX_WBITS), (RAW_DEFLATE, -zlib.MAX_WBITS)])
 def test_a_compressed_body_ends_where_it_says(body, wbits):
-    assert gate_mod._inflate(body, wbits) == gate_mod._inflate(body + b"more", wbits) == TEXT
+    assert http_answer._inflate(body, wbits, len(TEXT)) == TEXT
+    assert http_answer._inflate(body + b"more", wbits, len(TEXT)) == TEXT
 
 
 class StandIn:
@@ -148,26 +150,24 @@ class StandIn:
 
 def test_each_read_has_a_size_and_takes_the_bytes_as_sent():
     raw = StandIn(b"made ", b"up")
-    assert gate_mod._body(raw, "") == b"made up"
+    assert http_answer.body(raw, "", 7) == b"made up"
     assert raw.reads == [((65536,), {"decode_content": False})] * 3
 
 
-def test_what_the_connection_gives_is_counted(monkeypatch):
-    monkeypatch.setattr(gate_mod, "MAX_ANSWER", 5000)
-
+def test_what_the_connection_gives_is_counted():
     def under(size):
         raw = StandIn()
         raw._fp.fp = io.BufferedReader(io.BytesIO(b"x" * size))
-        gate_mod._body(raw, "")
+        http_answer.body(raw, "", 5000)
         return raw._fp.fp
     assert len(under(10_000).read(20_000)) == 10_000
-    with pytest.raises(gate_mod.TooLarge):
+    with pytest.raises(http_answer._Over):
         under(10_001).read(20_000)
 
 
 def test_a_read_of_the_connection_names_a_size():
     inner = io.BufferedReader(io.BytesIO(TEXT))
-    under = io.BufferedReader(gate_mod._Wire(inner, len(TEXT)))
+    under = io.BufferedReader(http_answer._Wire(inner, len(TEXT)))
     with pytest.raises(http.client.IncompleteRead):
         under.read()
     assert inner.tell() == 0
@@ -191,7 +191,7 @@ def test_the_gate_asks_only_for_encodings_it_undoes(server):
 ], ids=["plain", "chunked", "more than it says", "gzip", "gzip in parts", "deflate", "a redirect"])
 def test_an_answer_has_a_size_limit(server, monkeypatch, page):
     monkeypatch.setattr(gate_mod, "MAX_ANSWER", 5000)
-    with pytest.raises(gate_mod.TooLarge, match="larger than the gate's limit"):
+    with pytest.raises(http_answer.TooLarge, match="larger than the limit"):
         read(server, page, timeout=20)
     assert server.closed.wait(20)      # and the connection is closed
 
@@ -252,7 +252,7 @@ def test_an_answer_over_the_limit_is_asked_for_once(gate, server, monkeypatch):
     waits = []
     monkeypatch.setattr(gate.gc.time, "sleep", waits.append)
     for _ in range(4):
-        with pytest.raises(requests.exceptions.HTTPError, match="larger than the gate's limit") as caught:
+        with pytest.raises(requests.exceptions.HTTPError, match="larger than the limit") as caught:
             gate.gc.graph_get("/me/messages/AAA/attachments", lane="background")
         assert caught.value.response.status_code == 413
         assert not isinstance(caught.value, client.GateRefused)      # the request did reach Microsoft
@@ -296,7 +296,7 @@ def test_a_broken_tls_read_keeps_its_kind():
     from urllib3.exceptions import SSLError
     raw = StandIn(error=SSLError("made up"))
     with pytest.raises(requests.exceptions.SSLError):
-        gate_mod._read_answer(SimpleNamespace(raw=raw, headers={}))
+        http_answer.reader(5000)(SimpleNamespace(raw=raw, headers={}))
     assert raw.closed
 
 

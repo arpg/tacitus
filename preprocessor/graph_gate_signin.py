@@ -95,7 +95,7 @@ REASONS = (
     "save_failed",      # the cache could not be written, so nothing was kept
 )
 
-# The identity provider's HTTP client for MSAL: None is MSAL's own. Only
+# The identity provider's HTTP client for MSAL: None is graph_client's. Only
 # code in this process sets it (the tests' fake endpoint); nothing read
 # from a file or the environment does.
 _HTTP_CLIENT = None

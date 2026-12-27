@@ -1668,6 +1668,9 @@ def check_auth(ea_dir: Path, env: dict | None = None):
             chat = "say connect Outlook in the chat, or " if isinstance(got.get("signin"), dict) else ""
             fail("auth: graph sign-in (the Graph gate)", "the gate has no Microsoft sign-in",
                  chat + "sudo bash deploy/enable-graph-gate.sh --sign-in")
+        elif got.get("why"):
+            fail("auth: graph sign-in (the Graph gate)",
+                 f"the gate has a Microsoft sign-in and could not renew it: {got['why']}", fix)
         else:
             (ok if got.get("mode") == "enforce" else warn)(
                 "auth: graph sign-in (the Graph gate)",
