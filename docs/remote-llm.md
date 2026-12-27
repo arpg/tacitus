@@ -394,9 +394,28 @@ a message scores the whole of it too, with no second read of the mailbox,
 and marks the row (`admissions_filter.whole_score`); the mediator takes the
 mark out of a kept row. A read that carries text is decided from that text
 and from the record, and the closer of the two holds
-(`mail_privacy.text_decision`), so a later read can only make a message
-closer. What the user opened (a rule, a restored sender or thread, a person
-he writes with, his own mail) stays open.
+(`mail_privacy.text_decision`). When a read of a message or a thread finds
+a closer level than the record has, the record gets that level, so every
+other reader (a search, a list, the ledger, the scheduled lanes) follows.
+
+A quote counts by who wrote it (`admissions_filter.match`,
+`mail_privacy._as_quoted`):
+
+- the user's own words, or those of someone at the institution, do not
+  close the mail of a person he writes with. From anyone else the address
+  on a quote is only a claim, so the words count;
+- someone else's words count. When the user opened the message they come
+  from (a rule, a restored sender, a person he writes with) and that
+  message is in the thread, the reply is no closer than it is;
+- the user's own message or draft is as close as the message it quotes.
+
+One phrase of the applicant kind anywhere in a message counts, so a long
+newsletter with one line about open positions is kept whole. A privacy rule
+for its sender ("mail from this address is normal mail") opens it. What the
+user opened (a rule, a restored sender or thread, his own mail) stays open.
+
+The tick decides older records again, once each, a few threads at a time
+and with no model call (`mail_privacy.recheck_levels`; the last 90 days).
 
 | Level | Plain words | The cron lanes | A chat turn | Ledger, threads, cards | Files |
 |---|---|---|---|---|---|

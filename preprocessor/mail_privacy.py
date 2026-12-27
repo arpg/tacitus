@@ -1304,7 +1304,7 @@ def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None
     counts = dict.fromkeys(PASS_COUNTS, 0)
     waits = state.setdefault("waits", {})
     order = {key: i for i, key in enumerate(waits)}
-    recorded = {k for k, r in load_index()["by_key"].items() if r.get("status") != UNREAD}
+    recorded = load_index()["by_key"]
     unanswered: dict[str, dict] = {}
     done, down, answered = 0, False, False
     for msg in sorted(msgs, key=lambda m: order.get(message_key(m), -1)):

@@ -363,6 +363,8 @@ def test_a_message_kept_by_a_read_is_still_new_mail_for_the_model(env, lane):  #
     new, state = {**msg, "id": "m5", "conversationId": "c5"}, {"seen": {}, "attempts": {}, "waits": {}}
     lane.use(msg, new)
     counts = mp.run_pass([new], graph=lane.mail, cfg=rl.config(), state=state, cap=None, user={ME})
+    old = {**mp.load_index()["by_id"]["m1"], "received": "2025-01-01T00:00:00Z", "status": mp.UNREAD}
+    assert mp._read_asks(old, state, {ME}, mp._now())
     assert counts["ok"] == 1 and mp.load_index()["by_id"]["m5"]["status"] == "ok" and _level("m5") == "local"
 
 
@@ -587,3 +589,35 @@ def test_the_users_own_message_and_the_thread_keys_see_the_quoted_words(env, mon
     _fresh()
     rec = mp.load_index()["by_id"]["m3"]
     assert rec["own"] and mp.level_of(rec) == "local"
+
+
+def test_words_below_a_quote_are_the_senders_in_every_reader(mode, lane):
+    """With no mark for a quote the end of it is lost when the HTML becomes
+    text, so the check of a message's files keeps who wrote what."""
+    pr.note_engaged({COLLEAGUE: "2026-11-01T00:00:00Z"})
+    pr.reset()
+    msg = _mail(body=f"<p>On Mon, Nov 2, 2026 at 9:00 AM Someone &lt;{ME}&gt; wrote:</p>"
+                     f"<blockquote><p>See you then.</p></blockquote><p>{OLD}</p>", kind="html")
+    row, _people = mp._check_row(json.loads(json.dumps(msg)))
+    assert mp.row_decision(row, mp.load_index(), rl.config())[1]["level"] == "summary"
+    lane.use(msg)
+    # A row kept at the summary shows no mark, in a turn and in a scheduled run.
+    for run in (CHAT, "cron-morning-1"):
+        got = json.dumps(lane.read("get-message", "m1", run=run))
+        assert af.WHOLE_SCORE in lane.printed
+        assert pr.plain("summary") in got and "SECRET-LINE" not in got and af.WHOLE_SCORE not in got
+    data = json.loads(lane.printed)
+    view = mp.level_view(data, *mp.row_decision(data, mp.load_index(), rl.config()))
+    assert view["kept_level"] == pr.plain("summary") and af.WHOLE_SCORE not in view
+
+
+def test_two_records_of_one_message_keep_who_is_quoted(env):  # noqa: F811
+    pr.note_engaged({COLLEAGUE: "2026-11-01T00:00:00Z"})
+    pr.reset()
+    rec = _extract(_mail(), _quoting(MINE, ME))
+    assert rec["keep_facts"]["quoted"] == [ME] and rec["keep_level"] == "full"
+    assert mp._keep_closest(rec, rec, rl.config())["keep_level"] == "full"
+    other = _extract(_mail(), _quoting(OLD, MORGAN))
+    for a, b in ((rec, other), (other, rec)):
+        got = mp._keep_closest(a, b, rl.config())
+        assert got["keep_facts"]["quoted"] == sorted([ME, MORGAN]) and got["keep_level"] == "summary"
