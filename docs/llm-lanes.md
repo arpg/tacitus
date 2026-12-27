@@ -1244,6 +1244,7 @@ user's reply inline, and the lane receives this:
       "cc": [],
       "sent": "2026-10-13T14:00:00Z",
       "is_draft": false,
+      "sent_copy": true,
       "has_attachments": false,
       "text": "Kit will send the slides Tuesday evening; the budget slide waits on the sponsor's numbers.",
       "remote_record": {
@@ -1460,8 +1461,8 @@ side in 1.9 seconds.
   "inline_extracted": 0,
   "seal_s": 1.9,
   "seal_error": "",
-  "raw_bytes": 989,
-  "sealed_bytes": 1735
+  "raw_bytes": 1008,
+  "sealed_bytes": 1754
 }
 ```
 
@@ -1530,7 +1531,7 @@ The lines the 17:30 report posts on day three (numbers only):
 
 <!-- example: ghost-summary -->
 ```text
-Record quality, mail (day 3 of 7): judged 1 reads, critical record error on 100% of them; errors by field {"deadline": 1}; verdicts {"degraded": 1}; losses by kind {"url": 1}. Reads: 1 sealed on the side (lanes {"bot": 1}), 2 messages, seal failures 0, unread after the budget 0 of 2, seal p95 1.9 s, text 0 KB vs records 1 KB.
+Record quality, mail (day 3 of 7): judged 1 reads, critical record error on 100% of them; errors by field {"deadline": 1}; verdicts {"degraded": 1}; losses by kind {"url": 1}. Reads: 1 sealed on the side (lanes {"bot": 1}), 2 messages, seal failures 0, unread after the budget 0 of 2, seal p95 1.9 s, text 1 KB vs records 1 KB.
 Ghost week, scheduling (day 3 of 7): 1 turns {"ok": 1}; invented times 0; valid times 1/1; p95 28.0 s (Claude 44.0 s). Judged 1: {"edit": 1}; Claude {"send": 1}; better {"claude": 1}; problems {"missing-write": 1}; user's time named {"events": 0, "shadow_named": 0, "claude_named": 0}. Verdict so far: NOT ENOUGH DATA.
 ```
 
@@ -2575,6 +2576,7 @@ Each row is independent. Turning back needs no code change and no restart.
 | `ea-chat-bot.py` | The arm's run (`arm_env`, `run_kw`, `_rerun_on_claude`), the backstop on a remote scheduling turn (`_backstop_remote_turn`, `_withdraw_remote_turn`), `which model` / `use claude` in `_handle_bot_command` |
 | `preprocessor/ghost_week.py` | The ghost week: the read records (`record_read`, `ghost_read_async`), the turn notes (`note_turn`), the judges (`grade_mail`, `grade_sched`), the measures, the pass levels and verdicts, `final`, the `gate` the switch reads, the tripwire |
 | `preprocessor/ghost_backtest.py` | The same judge on past exchanges from the transcripts, with the ledger brief graded beside the record and an optional replay A/B |
+| `preprocessor/own_mail.py` | Whether the user sent a message, from what his mailbox says (docs/remote-llm.md, "Mail the user sent") |
 | `preprocessor/mail_gate.py` | The gate (`Gate`) and the remote digest (`digest`) |
 | `preprocessor/preprocess.py` | `_mail_gate` in each mode, around the detectors' output |
 | `preprocessor/mail_mediator.py`, `mail_mediation.py` | `email_writer` as a mediated verb on its own thread; the kept checks before and after a read |

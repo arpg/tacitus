@@ -493,6 +493,7 @@ def test_the_gmail_sent_read_asks_for_the_cc_and_bcc_headers(monkeypatch):
 def test_search_messages_gives_the_extra_headers_asked_for():
     import gmail_client
     import gmail_stub
+    import own_mail
     msg = {"id": "g-s-1", "conversationId": "g-plan", "subject": "Plan", "sentDateTime": SENT_AT,
            "receivedDateTime": SENT_AT, "from": {"emailAddress": {"address": OWNER}},
            "toRecipients": [{"emailAddress": {"address": PAT}}],
@@ -508,7 +509,8 @@ def test_search_messages_gives_the_extra_headers_asked_for():
     assert got[0]["cc"] == SAM and got[0]["bcc"] == "" and got[0]["thread_id"] == "g-plan"
     assert "cc" not in plain[0] and "bcc" not in plain[0]
     gets = [c for c in fake.calls if c["call"] == "messages.get"]
-    assert gets[0]["metadataHeaders"] == ["Subject", "From", "To", "Date", "Cc", "Bcc"]
+    assert [h for h in gets[0]["metadataHeaders"] if h not in own_mail.DELIVERY_HEADERS] == \
+        ["Subject", "From", "To", "Date", "Cc", "Bcc"]
 
 
 def test_a_gmail_install_briefing_records_it_from_the_gmail_backends_sent_mail(tmp_path):

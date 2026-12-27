@@ -154,6 +154,7 @@ class Gate:
         self.msgs = {m.get("id"): m for m in msgs if m.get("id")}
         self.index = {"by_id": {}, "by_conv": {}, "by_key": {}}
         self.user: set[str] = set()
+        self.graph = graph
         if not self.on:
             return
         try:
@@ -171,9 +172,23 @@ class Gate:
 
     # ── reading ──────────────────────────────────────────────────────
 
+    def _names_user(self, msg: dict) -> bool:
+        """The sender line names the user: no request to him, and no proof
+        that he sent it (_own)."""
+        import own_mail
+        return own_mail.from_line_names(msg, self.user)
+
     def _own(self, msg: dict) -> bool:
+        """The mailbox shows the message as sent by the user (own_mail.py)."""
         import mail_privacy
-        return mail_privacy._addr(msg.get("from")) in self.user
+        import own_mail
+        if not self._names_user(msg):
+            return False
+        try:
+            self.graph = getattr(self, "graph", None) or mail_privacy._default_graph()
+            return own_mail.sent_by_user(msg, self.user, self.graph)
+        except Exception:
+            return False
 
     def _needs_read(self, msg: dict) -> bool:
         import mail_privacy
@@ -267,12 +282,12 @@ class Gate:
 
     def record_fields(self, item: dict) -> dict | None:
         """The remote record's fields (state, scheduling, offered_times, ask,
-        ...) for one message, or None when the gate is off, the message is
-        the user's own, or no good record exists yet."""
+        ...) for one message, or None when the gate is off, the message
+        names the user as its sender, or no good record exists yet."""
         if not self.on:
             return None
         msg = self.msgs.get(item.get("message_id") or item.get("id") or "")
-        if msg is not None and self._own(msg):
+        if msg is not None and self._names_user(msg):
             return None
         rec = self._record(item)
         if not rec or rec.get("status") != "ok":
@@ -289,15 +304,20 @@ class Gate:
     def classify(self, item: dict) -> tuple[str, dict | None]:
         """(class, record): action | fyi | kept | own | pending | unread.
         `kept` is mail kept on the machine (level local); mail kept at
-        facts or summary is action or fyi, and items() gives its view."""
+        facts or summary is action or fyi, and items() gives its view. A
+        received message that names the user as its sender is `own`, whose
+        view has no text, once it is read and its level is full."""
         mid = item.get("message_id") or item.get("id") or ""
         msg = self.msgs.get(mid)
         if msg is not None and self._own(msg):
             return "own", None
         rec = self._record(item)
         if rec is not None:
-            if self.decision(rec)["level"] == "local":
+            level = self.decision(rec)["level"]
+            if level == "local":
                 return "kept", rec
+            if level == "full" and msg is not None and self._names_user(msg):
+                return "own", None
             if rec.get("status") == "ok":
                 return ("action" if actionable(rec) else "fyi"), rec
         if self._listed(item):

@@ -48,6 +48,7 @@ def _msg(i, frm="pat@example.edu", cc=(), subject="Meeting", cid=None, received=
     return {"id": f"AAMk{'x' * 40}{i}", "conversationId": cid or f"conv{i}",
             "receivedDateTime": received or f"2026-10-09T1{i % 10}:00:00Z",
             "subject": subject, "hasAttachments": False, "isDraft": False,
+            "parentFolderId": "f-sent" if frm == "owner@example.edu" else "f-inbox",
             "from": {"emailAddress": {"name": "P", "address": frm}},
             "toRecipients": [{"emailAddress": {"address": "owner@example.edu"}}],
             "ccRecipients": [{"emailAddress": {"address": a}} for a in cc]}
@@ -76,7 +77,11 @@ class FakeGraph:
         self.msgs, self.body, self.fetched = msgs, body, []
 
     def graph_get_all(self, endpoint, params=None):
-        return list(self.msgs)
+        return [m for m in self.msgs if "sentitems" not in endpoint or m["parentFolderId"] == "f-sent"]
+
+    def get_folder(self, name):
+        assert name == "sentitems"
+        return {"id": "f-sent"}
 
     def get_message_full(self, mid):
         self.fetched.append(mid)
@@ -644,7 +649,8 @@ def _sealed(priv, mail="sealed"):
 
 
 def _store(msg, result=GOOD, **extra):
-    rec = dict(mp._base_record(msg), status="ok", latency_ms=5, result=dict(result), **extra)
+    rec = dict(mp._base_record(msg, bool(extra.get("own"))), status="ok", latency_ms=5, result=dict(result),
+               **extra)
     rl.append(mp.EXTRACTIONS, rec)
     mp._INDEX_CACHE.update(mtime=None, index=None)
     return rec
@@ -720,7 +726,7 @@ def test_sealed_get_conversation_extracts_unread_and_own_mail_inline(priv):
                            "has_attachments": False, "text": "RAW INBOUND"},
                           {"id": own["id"], "subject": "RE: Meeting",
                            "from": {"address": "owner@example.edu"}, "to": ["pat@example.edu"],
-                           "cc": [], "sent": own["receivedDateTime"], "is_draft": False,
+                           "cc": [], "sent": own["receivedDateTime"], "is_draft": False, "sent_copy": True,
                            "has_attachments": False, "text": "RAW OWN REPLY"}]})
     calls = []
     data = mp.seal_output("get-conversation", json.loads(raw), graph=FakeGraph([]),
@@ -951,7 +957,7 @@ def test_the_users_own_reply_sent_in_an_outage_is_read_later(priv, error):
         assert brief(_fails(error), now=NOW + mp.OWN_WAIT) is True, "not asked for without end"
         row["thread_brief"]["own_checked"] = False
     assert brief(_chat()) is True
-    assert mp.load_index()["by_key"][mp.message_key(own)]["status"] == "ok"
+    assert mp.load_index()["by_key"][mp.message_key(own, True)]["status"] == "ok"
 
 
 @pytest.mark.parametrize("error", [REFUSED, LOADING])
@@ -968,7 +974,7 @@ def test_the_users_own_reply_in_another_thread_sent_in_an_outage_is_read_later(p
         return mp.sync_briefs(graph=Graph([]), chat=chat, rows=[], own_sent={}, now=NOW)["fetched"]
     assert fetched(_fails(error)) == 1
     assert fetched(_chat()) == 1
-    assert mp.load_index()["by_key"][mp.message_key(own)]["status"] == "ok"
+    assert mp.load_index()["by_key"][mp.message_key(own, True)]["status"] == "ok"
     assert fetched(_chat()) == 0
 
 
@@ -1003,13 +1009,13 @@ def reply_ticks(request, priv, monkeypatch):
         monkeypatch.setattr(mp, "_now", lambda: now)
         out = mp.sync_briefs(graph=Graph([]), chat=chat, rows=rows, own_sent=sent,
                              write=lambda i, **f: row.update(f), now=now)
-        return out, mp.load_index()["by_key"].get(mp.message_key(own)) or {}, row.get("thread_brief")
+        return out, mp.load_index()["by_key"].get(mp.message_key(own, True)) or {}, row.get("thread_brief")
 
     def send(now):
         msg = _msg(3, frm="owner@example.edu", cid="convS", received=mp._iso(now))
         thread.append(dict(msg, body={"contentType": "text", "content": "y"}))
         sent["convS"] = msg["receivedDateTime"]
-        return mp.message_key(msg)
+        return mp.message_key(msg, True)
     tick.send, tick.thread = send, thread
     return tick
 
@@ -1128,7 +1134,7 @@ def test_an_own_reply_whose_request_did_not_go_out_has_used_no_try(reply_ticks, 
         t = rl._clock()
         rl._edit_reload(lambda st: st.update(episode={"since": t, "until": t + 200, "seen": t}))
     else:
-        claim = mp._message_claim(mp.message_key(msg)).__enter__()
+        claim = mp._message_claim(mp.message_key(msg, True)).__enter__()
     try:
         _, rec, brief = reply_ticks(None, NOW)
         assert sent == [] and rec == {} and (brief is None or brief["own_checked"] is False)
@@ -1154,7 +1160,7 @@ def test_an_own_reply_with_no_answer_in_the_ticks_time_counts_as_a_try(reply_tic
 def test_the_tick_keeps_the_users_latest_send_per_thread(priv):
     mine = dict(_msg(3, frm="owner@example.edu", cid="convT"), sentDateTime="2026-10-09T13:00:00Z")
     mp.tick(graph=FakeGraph([_msg(1), mine]), chat=_chat(), now=NOW)
-    assert mp.load_state()["own_sent"]["convT"] == "2026-10-09T13:00:00Z"
+    assert mp.load_state()["sent_threads"]["convT"] == "2026-10-09T13:00:00Z"
 
 
 def test_a_kept_row_is_not_proposed_done_by_the_users_question(priv):

@@ -167,6 +167,23 @@ def test_an_unkept_thread_is_captured_in_the_shared_store_as_before(box):
     assert "bridge survey" in _resident_text(box) and _kept(box) == {}
 
 
+def test_a_draft_is_the_owners_own_writing_whoever_wrote_down_that_it_is_one(box):
+    """The applicant words count in a sender's mail, never in his draft,
+    also where the mail service's answer does not say `isDraft`."""
+    import institution
+    import privacy_rules as pr
+    box.mp.setattr(institution, "owner_addresses", lambda *a, **k: {ME})
+    pr.reset()
+    words = ("I am a prospective PhD student and I am seeking PhD positions in your lab. That is how "
+             "the notes for the open day begin, and I would like you to read them before Friday.")
+    to = [{"emailAddress": {"address": OTHER}}]
+    body = {"contentType": "text", "content": words}
+    assert dc.keep_level({"conversationId": OPEN_CONV, "toRecipients": to, "body": body}) == "full"
+    msg = {"from": {"emailAddress": {"address": ME}}, "toRecipients": to, "body": body}
+    dc.capture("d-open", words, conversation_id=OPEN_CONV, subject="Open day", msg=msg)
+    assert [r["body"] for r in dc.load_all()] == [words] and _kept(box) == {}
+
+
 def test_a_resident_process_captures_as_before(box):
     box.mp.setattr(dc, "_is_owner", lambda: False)
     dc.capture(DRAFT_ID, LOCAL_BODY, verb="create-reply", conversation_id=CONV,

@@ -91,6 +91,7 @@ import draft_owner as _draft_owner  # a draft the owner edited keeps his text
 import draft_fingerprint as _dfp  # what a send approval is bound to
 import mail_links as _mail_links  # the remote resources a Send card names
 import mail_images as _mail_images  # which attachments are images, inline ones too
+import own_mail as _own_mail  # whether the mailbox shows a message as sent by the user
 
 # ---------------------------------------------------------------------------
 # Confirmation gate: destructive actions (send, delete) require a one-time
@@ -495,6 +496,15 @@ def _user_addresses() -> set:
     detecting whether the user already replied in a thread."""
     import institution
     return institution.owner_addresses()
+
+
+def _sent_copy(m: dict, own_addrs) -> dict:
+    """{"sent_copy": whether Sent Items holds this message} for a message
+    whose sender line names the user, {} for any other. The keep rules read
+    it (own_mail.py); `own` beside it is the sender line alone."""
+    if not _own_mail.from_line_names(m, own_addrs):
+        return {}
+    return {_own_mail.SENT_COPY: _own_mail.sent_by_user(m, own_addrs, graph)}
 
 
 def _conversation_drafts(conversation_id: str) -> list:
@@ -1094,6 +1104,7 @@ def cmd_get_conversation(args):
 
     participants: list = []
     out_msgs = []
+    own_addrs = _user_addresses()
     with_images = 0
     for m in msgs:
         text = _body_to_text(m.get("body", {}).get("content", ""),
@@ -1113,6 +1124,7 @@ def cmd_get_conversation(args):
             "cc": _addrs(m, "ccRecipients"),
             "sent": m.get("receivedDateTime") or m.get("sentDateTime", ""),
             "is_draft": bool(m.get("isDraft")),
+            **_sent_copy(m, own_addrs),
             "has_attachments": bool(m.get("hasAttachments")),
             "text": text[:args.max_chars],
         }
@@ -1263,6 +1275,8 @@ def cmd_get_message(args):
         "has_attachments": msg.get("hasAttachments"),
         "importance": msg.get("importance"),
         "conversation_id": msg.get("conversationId"),
+        **({"is_draft": True} if msg.get("isDraft") else {}),
+        **_sent_copy(msg, _user_addresses()),
     }
     # A draft the owner edited in its Send card: this read is what a chat
     # turn he started must make before it revises his text (draft_owner).
@@ -1798,6 +1812,7 @@ def cmd_search_mail(args):
             # which rows those are.
             "is_draft": bool(m.get("isDraft")),
             "own": sender.lower() in own_addrs if sender else False,
+            **_sent_copy(m, own_addrs),
             "received": m.get("receivedDateTime", ""),
             "has_attachments": m.get("hasAttachments", False),
             # The join key for get-conversation. Without it, reading the
@@ -1883,6 +1898,7 @@ def cmd_list_mail(args):
             "from": sender,
             "is_draft": bool(m.get("isDraft")),
             "own": sender.lower() in own_addrs if sender else False,
+            **_sent_copy(m, own_addrs),
             "received": m.get("receivedDateTime", ""),
             "has_attachments": m.get("hasAttachments", False),
             "conversation_id": m.get("conversationId", ""),
