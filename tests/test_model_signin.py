@@ -653,6 +653,24 @@ def test_the_light_offers_the_card_for_claude_and_clears(claude, tmp_path):
     assert L.src_sentinel(ctx) == []
 
 
+def test_the_light_offers_the_card_for_the_claude_that_sorts_the_mail(claude, tmp_path, monkeypatch):
+    import claude_login
+    at = time.time() - 60
+    claude_login.note_owner("Not logged in. Please run /login")
+    [c] = L.src_sentinel(_light(claude.place, tmp_path, at, ("owner_claude_login",)))
+    assert c.action == {"label": "Sign in again", "say": "connect Claude"}
+    claude.say(c.action["say"])
+    claude.press()
+    claude.code()
+    H.LiveSettings(claude.live).save(_answer())
+    claude.end()
+    assert L.src_sentinel(_light(claude.place, tmp_path, at, ("owner_claude_login",))) == []
+    assert len(L.src_sentinel(_light(claude.place, tmp_path, at, ("ea_bot_login",)))) == 1, "the other account's"
+    monkeypatch.setattr(claude_login, "owner_used", lambda: False)      # the bot's container in Docker
+    [c] = L.src_sentinel(_light(claude.place, tmp_path, time.time() + 60, ("owner_claude_login",)))
+    assert c.action is None and c.todo == L.SENTINEL_WORDS["owner_claude_login"][3]
+
+
 def test_where_the_chat_has_no_sign_in_the_light_keeps_the_computers_step(place, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(H, "trusted_program", lambda key: "")
     [c] = L.src_sentinel(_light(place, tmp_path, time.time() - 60))

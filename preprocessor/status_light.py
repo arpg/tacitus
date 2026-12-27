@@ -310,6 +310,11 @@ SENTINEL_WORDS = {
                           "Your own Codex is signed out, so new mail is not sorted.",
                           f"Sign in to Codex again on {_brand.product()}'s computer, in your own account. " + ASK,
                           True),
+    "owner_claude_login": ("problem", "Claude sign-in needs you",
+                           "Your own Claude is signed out, so new mail is not sorted.",
+                           f"Sign in to Claude again on {_brand.product()}'s computer, in your own account. "
+                           "This light changes once mail is sorted again. " + ASK,
+                           True),
     "mail_sign_in": ("problem", "Mail sign-in needs you",
                      f"{_brand.product()} is signed out of Outlook, so it cannot read or send mail.",
                      f"{_brand.product()} needs you to sign in to Outlook again on its computer. " + ASK, True),
@@ -358,7 +363,8 @@ def _outlook_from_chat() -> bool:
 # (hosted_signin.py).
 AI_ACCOUNT = {"ea_bot_login": ("claude", "Claude", "assistant"),
               "ea_bot_codex_login": ("codex", "Codex", "assistant"),
-              "owner_codex_login": ("codex", "Codex", "owner")}
+              "owner_codex_login": ("codex", "Codex", "owner"),
+              "owner_claude_login": ("claude", "Claude", "owner")}
 
 
 def _ai_chat_words(name: str) -> tuple[str, dict]:
@@ -375,10 +381,11 @@ def _hosted_signin():
     return hosted_signin
 
 
-def _ai_from_chat(key: str) -> bool:
-    """Whether this service signs in again from the chat on this install."""
+def _ai_from_chat(key: str, account: str) -> bool:
+    """Whether this account of the service signs in again from the chat on
+    this install."""
     try:
-        return _hosted_signin().available(key)[0]
+        return _hosted_signin().repairs(key, account)
     except Exception:
         return False
 
@@ -493,7 +500,7 @@ def src_sentinel(ctx: Ctx) -> list[Condition]:
         action = dict(SENTINEL_ACTIONS[check]) if check in SENTINEL_ACTIONS else None
         if check == "mail_sign_in" and _outlook_from_chat():
             todo, action = OUTLOOK_CHAT_TODO, dict(OUTLOOK_CHAT_ACTION)
-        if ai and _ai_from_chat(ai):
+        if ai and _ai_from_chat(ai, account):
             todo, action = _ai_chat_words(name)
         out.append(Condition(f"sentinel:{check}", level, title, line, todo, "sentinel",
                              f"Sentinel check {check}, last run {_iso(checked)}:\n{detail}",

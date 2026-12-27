@@ -485,6 +485,13 @@ def test_a_lost_sign_in_is_red_and_yellow_while_the_other_model_does_the_work(ct
     assert (c.level, c.push) == ("warn", False) and other in c.line and "sign in" in c.todo.lower()
 
 
+def test_the_lost_claude_that_sorts_the_mail_is_red_with_words_of_its_own(ctx):
+    sentinel(ctx, [{"check": "owner_claude_login", "ok": False, "detail": "it is signed out; fix: made-up"}])
+    [c] = L.src_sentinel(ctx)
+    assert (c.level, c.push, c.title) == ("problem", True, "Claude sign-in needs you")
+    assert "mail is not sorted" in c.line and "Codex" not in c.line + c.todo
+
+
 def test_worst_of_and_the_overall_line():
     w = L.Condition("a", "warn", "A", "a.")
     p = L.Condition("b", "problem", "B", "b.")

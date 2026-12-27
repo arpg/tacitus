@@ -30,7 +30,7 @@ Checks:
   11. circuit breakers not stuck open       (external service down)
   12. resident tmux Claude pane alive        (when resident mode on)
   13. the sign-in of each hosted model set up here: ea-bot's Claude, ea-bot's
-      Codex, and the owner's own Codex where it sorts the mail
+      Codex, and the owner's own Claude or Codex, whichever sorts the mail
   14. Outlook sign-in renews                 (the ledger sync's last run got a token)
   15. the mail mediator runs                 (when mail mediation is on)
   16. the pause can be read                 (else no chat message is answered
@@ -1114,7 +1114,8 @@ def _claude_covers(account: str) -> bool:
     if account == cl.ASSISTANT:
         return _claude_login()[0]
     import claude_cli
-    return claude_cli.owner_signed_in() is not False
+    import claude_login
+    return claude_cli.owner_signed_in() is not False and not claude_login.owner_refused()
 
 
 def _codex_login(account: str) -> tuple[bool, str]:
@@ -1150,6 +1151,22 @@ def check_owner_codex_login() -> tuple[bool, str]:
     if not codex_login.owner_used():
         return (True, "the owner's own Codex has no work here; check does not apply")
     return _codex_login(codex_login.OWNER)
+
+
+def check_owner_claude_login() -> tuple[bool, str]:
+    """The owner's own Claude sign-in, where that Claude sorts the mail. The
+    mail tagger's last run says it (claude_login.owner_refused), so no run
+    starts here, on any kind of install. The words are the same on each run."""
+    if "claude" not in (_models_watched() or []):
+        return (True, "Claude is not set up here; check does not apply")
+    import claude_login as cl
+    if not cl.owner_used():
+        return (True, "the owner's own Claude has no work here; check does not apply")
+    if not cl.owner_refused():
+        return (True, "no run of the owner's own Claude was turned away for its sign-in")
+    return (False, "your own Claude, which sorts your mail, is signed out (the last run was turned away for "
+                   "its sign-in; after a new sign-in this ends once mail is sorted again); "
+                   f"fix: {cl.sign_in_command(cl.OWNER)}")
 
 
 def _claude_spare() -> bool:
@@ -1431,6 +1448,7 @@ CHECKS = [
     ("ea_bot_login", check_ea_bot_login),
     ("ea_bot_codex_login", check_ea_bot_codex_login),
     ("owner_codex_login", check_owner_codex_login),
+    ("owner_claude_login", check_owner_claude_login),
     ("mail_sign_in", check_mail_sign_in),
     ("gmail_sign_in", check_gmail_sign_in),
     ("tagger_heartbeat", check_tagger_heartbeat),
