@@ -273,6 +273,15 @@ def test_a_persons_mail_and_each_portals_request_join_one_case(conn):
     ("riley.chen@uni.example", "", ["Morgan Vale", "Jo Chen"], "Riley Chen"),
     ("rc1234@uni.example", "rc1234@uni.example", ["Morgan Vale"], ""),
     ("rc1234@uni.example", "Chen, Riley", ["Morgan Vale", "Riley Chen"], "Riley Chen"),
+    # a short name that fits two people, or a person the address rules out
+    ("rc1234@uni.example", "Riley", ["Riley Chen", "Riley Vale"], "Riley"),
+    ("rc1234@uni.example", "R. Chen", ["Riley Chen", "Rosa Chen"], "R. Chen"),
+    ("riley.vale@uni.example", "Riley", ["Riley Chen"], "Riley"),
+    ("rosa.chen@uni.example", "R. Chen", ["Riley Chen"], "R. Chen"),
+    ("rchen7@uni.example", "", ["Jo Chen"], ""),
+    # a surname alone may be a relative's
+    ("chen@uni.example", "", ["Jo Chen"], ""),
+    ("rc1234@uni.example", "Riley Chen (she/her)", [], "Riley Chen"),
 ])
 def test_a_case_takes_its_senders_name_never_a_person_the_mail_mentions(conn, sender, shown, people, name):
     _add(conn, "task-n1", conv="conv-n1", sender=sender)
@@ -282,6 +291,29 @@ def test_a_case_takes_its_senders_name_never_a_person_the_mail_mentions(conn, se
     got = _ingest(conn, rec, ledger_id="task-n1")
     row = conn.execute("SELECT counterpart_name, counterpart_email FROM cases WHERE id = ?", (got["case"],)).fetchone()
     assert tuple(row) == (name, sender)
+
+
+@pytest.mark.parametrize("sender, shown", [
+    ("rchen7@uni.example", ""),
+    ("rchen7@uni.example", "rchen7@uni.example"),
+    ("chen.r@uni.example", ""),
+    ("rileychen@uni.example", ""),
+    ("riley.q.chen@uni.example", ""),
+    ("rchen7@uni.example", "Riley"),
+    ("rc1234@uni.example", "Chen"),
+    ("rc1234@uni.example", "Riley Chen (she/her)"),
+    ("rc1234@uni.example", "Chen, Riley [Student]"),
+    ("rc1234@uni.example", "Riley Chen via Forms"),
+    ("rc1234@uni.example", "R. Chen"),
+])
+def test_a_portals_request_joins_the_case_of_a_sender_whose_mail_shows_part_of_a_name(conn, sender, shown):
+    rec = _own_ask("m-s1", sender, shown)
+    rec["result"].update(ask="Decide whether to write a recommendation letter.",
+                         people=[{"name": n, "role": "student"} for n in ("Morgan Vale", "Riley Chen")])
+    cid = _ingest(conn, rec)["case"]
+    assert _ingest(conn, _portal("m-s2", "Riley Chen", "Northfield University"))["case"] == cid
+    assert [tuple(r) for r in conn.execute("SELECT counterpart_name, counterpart_email FROM cases")] == [
+        ("Riley Chen", sender)]
 
 
 def test_a_confirmation_submits_its_destination_and_the_last_one_closes_the_case(conn):

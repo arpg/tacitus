@@ -227,19 +227,28 @@ def test_a_reply_owed_says_who_asked_what_and_how_long_it_waited():
 MENTIONED = [{"name": "Morgan", "role": "applicant"}]
 
 
-@pytest.mark.parametrize("reply, row, who", [
-    (None, {"from_email": "kim@other.example.org"}, "kim@other.example.org"),
-    ({"from": "lee@other.example.org", "people": MENTIONED}, {}, "lee@other.example.org"),
-    ({"people": MENTIONED}, {}, ""),
-    (None, {}, ""),
+KIM = {"from_name": "Kim Example", "from_email": "kim@other.example.org"}
+LEE = {"from": "lee@other.example.org", "from_name": ""}
+
+
+@pytest.mark.parametrize("kind, reply, row, who", [
+    ("reply", None, {"from_email": "kim@other.example.org"}, "kim@other.example.org"),
+    ("reply", {"from": "lee@other.example.org", "people": MENTIONED}, {}, "lee@other.example.org"),
+    ("reply", {"people": MENTIONED}, {}, ""),
+    ("reply", None, {}, ""),
     # another person than the row's wrote last: the reply goes to them
-    ({"from": "lee@other.example.org", "from_name": ""},
-     {"from_name": "Kim Example", "from_email": "kim@other.example.org"}, "lee@other.example.org"),
-    ({"from": "Kim@other.example.org", "from_name": ""},
-     {"from_name": "Kim Example", "from_email": "kim@other.example.org"}, "Kim Example"),
+    ("reply", LEE, KIM, "lee@other.example.org"),
+    ("question", LEE, KIM, "lee@other.example.org"),
+    # a to-do is still the row's
+    ("item", LEE, KIM, "Kim Example"),
+    ("reply", {**LEE, "from": "Kim@other.example.org"}, KIM, "Kim Example"),
+    # one address missing: nothing says it is another person
+    ("reply", None, KIM, "Kim Example"),
+    ("reply", {"from": ""}, KIM, "Kim Example"),
+    ("reply", LEE, {"from_name": "Kim Example"}, "Kim Example"),
 ])
-def test_an_item_never_names_a_person_the_mail_only_mentions(reply, row, who):
-    f = I.Found(item={"kind": "reply"}, reply=reply, row={**row, "thread_brief": {"people": MENTIONED}})
+def test_an_item_never_names_a_person_the_mail_only_mentions(kind, reply, row, who):
+    f = I.Found(item={"kind": kind}, reply=reply, row={**row, "thread_brief": {"people": MENTIONED}})
     assert I._who(f) == who
 
 
