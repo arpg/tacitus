@@ -1,17 +1,24 @@
 """Dead-man's switch for the EA system.
 
-Runs as the owner from cron every 10 minutes, independent of the
-chat bot process and the run-agent.sh pipeline it monitors. Zero Claude
-tokens. Posts to Slack ONLY when something is wrong (plus one "recovered"
-message when a problem clears).
+Runs as the owner every 10 minutes, from the schedule each install gets
+(scripts/install/install_plan.py: the owner's crontab, or the scheduler
+container's), independent of the chat bot process and the run-agent.sh
+pipeline it monitors. No model tokens. Alerts ONLY when something is wrong
+(plus one "recovered" message when a problem clears).
 
 The bot's internal watchdog can only protect a *running* process, and a
 cron failure only lands in a log file. This sentinel is the outside
 observer of both.
 
+A check asks what its kind of computer has (sentinel_host.py: systemd,
+launchd or the containers) and says "check does not apply" where there is
+nothing to ask. A new install's first day gives no alert for a sign-in that
+is not made yet or a run that failed for want of it (_SETUP_CHECK).
+
 Checks:
-  1.  ea-chat-bot.service is active        (systemctl is-active)
-  2.  ea-chat-bot.service is enabled       (catches "disabled" BEFORE reboot)
+  1.  the bot runs                          (systemctl, launchctl, or its web
+                                              chat in the container)
+  2.  the bot starts with the computer      (catches "disabled" BEFORE reboot)
   3.  no stale user-level bot unit running  (duplicate Socket Mode consumer)
   4.  morning briefing posted today         (agent-post-success.json marker)
   5.  afternoon catch-up posted today       (marker ts age, weekdays)
@@ -37,11 +44,16 @@ Alerting:
     quiet-hours deferral queue (the sentinel must not depend on the flush
     cron it monitors).
   - If the primary webhook fails: retry once, then fall back to the
-    'personal' webhook with a prefix. If both fail, append a JSONL record
-    to ~/.ea-private/logs/sentinel.log and exit non-zero. Never raises uncaught.
+    'personal' webhook with a prefix. A stopped bot, or an alert that no
+    channel took, also goes to the owner's phone push where one is set up
+    (push_notify.py). An alert that reached nobody is tried again on the
+    next runs, then once an hour (_alert_due). Each try appends a JSONL
+    record to ~/.ea-private/logs/sentinel.log. Never raises uncaught.
+  - Two schedules that run it (the installer's line and one of the owner's
+    own) share one state and one lock, so they give one alert.
   - Anti-spam: the fingerprint (sorted failing check names, each with a
-    digest of its failure detail) is stored in
-    ~/.ea/state/sentinel-state.json. An unchanged fingerprint re-alerts at
+    digest of its failure detail, its ages left out) is stored in
+    sentinel-state.json (log_paths.sentinel_dir()). An unchanged fingerprint re-alerts at
     most every REALERT_HOURS; a changed fingerprint — a new check failing,
     OR a different failure of an already-failing check — alerts
     immediately; full recovery posts a single all-clear and resets state.

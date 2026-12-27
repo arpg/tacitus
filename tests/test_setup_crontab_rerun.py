@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import shutil
 
-from setup_crontab_fakes import _jobs, _live_tree, _run_setup, EARLIER
+from setup_crontab_fakes import _jobs, _live_tree, _run_setup, EARLIER, ROOT
 
 
 def test_a_rerun_keeps_the_seen_sets(tmp_path):
@@ -73,6 +73,45 @@ def test_two_reruns_leave_the_crontab_as_one_run_does(tmp_path):
         assert again == hand, profile
         assert ADMISSIONS in again.splitlines()
         assert "5 5 * * * /opt/x/run-agent.sh mine >> /x/m.log 2>&1" in again.splitlines()
+
+
+OWN_CHECK = "*/10 * * * * python3 /opt/ea-system/preprocessor/sentinel.py check >> /x/sentinel.log 2>&1"
+
+
+def _checks(tmp_path) -> list[str]:
+    return [j for j in _jobs((tmp_path / "crontab").read_text()) if "sentinel.py check" in j]
+
+
+def test_an_install_keeps_one_health_check_line(tmp_path):
+    """Setup writes the health check once however often it runs. An install
+    that has a line of its own for it, before the block, after it, or in a
+    crontab from before the block, keeps that line and gets no second one;
+    with that line gone or commented out, setup writes its own."""
+    live = _live_tree(tmp_path)
+    crontab = tmp_path / "crontab"
+    for _ in range(3):
+        _run_setup(tmp_path, live)
+        ours = _checks(tmp_path)
+        assert len(ours) == 1 and str(live) in ours[0], ours
+    fenced = crontab.read_text()
+    for text in (f"{OWN_CHECK}\n{fenced}", f"{fenced}{OWN_CHECK}\n", f"{EARLIER}{OWN_CHECK}\n"):
+        crontab.write_text(text)
+        for _ in range(2):
+            _run_setup(tmp_path, live)
+            assert _checks(tmp_path) == [OWN_CHECK]
+    crontab.write_text(crontab.read_text().replace(OWN_CHECK, "# " + OWN_CHECK))
+    _run_setup(tmp_path, live)
+    assert _checks(tmp_path) == ours and "# " + OWN_CHECK in crontab.read_text()
+
+
+def test_the_fence_lines_are_the_ones_the_table_reads():
+    """install_plan.py leaves setup.sh's own block out of the lines it
+    reads as the owner's, so both hold the same fence."""
+    setup = (ROOT / "scripts/install/setup.sh").read_text()
+    plan = (ROOT / "scripts/install/install_plan.py").read_text()
+    for name in ("CRON_BEGIN", "CRON_END"):
+        value = [ln.split("=", 1)[1] for ln in setup.splitlines() if ln.startswith(name + "=")]
+        assert len(value) == 1 and f"{name} = {value[0]}\n" in plan, name
 
 
 def test_a_rerun_replaces_a_closure_labels_line_added_by_hand(tmp_path):

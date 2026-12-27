@@ -5,9 +5,31 @@ class: symptom → diagnosis → fix → how the system now detects it.
 Per-occurrence notes go in `docs/_local/incidents/<date>-<slug>.md`
 (gitignored); this file holds the durable playbooks.
 
-The sentinel (`preprocessor/sentinel.py`, cron every 10 min) is the
-primary detector for all of these. `python3 preprocessor/sentinel.py
-status` prints all checks on demand.
+The health check, also called the sentinel (`preprocessor/sentinel.py
+check`), is the primary detector for all of these. Each install runs it
+every 10 minutes, as the owner. On a Linux or Mac host the line is in your
+crontab. In Docker the scheduler container runs it. `python3
+preprocessor/sentinel.py status` prints all checks on demand and sends no
+alert.
+
+- **An install from before this line.** An hourly update does not change
+  the crontab. Run `./scripts/install/setup.sh --install-cron` once. The
+  doctor's `crontab: health check` row warns until then. In Docker the line arrives when the scheduler container
+  starts on the new image.
+- **A line of your own.** If your crontab (in Docker, `crontab.extra`)
+  already runs `sentinel.py check`, setup keeps your line and writes no
+  second one.
+- **What does not apply.** Each check asks what this computer has: systemd,
+  launchd or the containers. A check with nothing to look at says "check
+  does not apply" and gives no alert.
+- **The first day.** For 26 hours, a new install gives no alert for a
+  sign-in that is not made yet or for a run that failed.
+- **Where an alert goes.** It goes to the health channel, or to the status
+  light on the web chat. A stopped bot also goes to your phone push, if you
+  set one up ([SETUP.md](SETUP.md)). With no chat and no push, the alert is
+  only in `~/.ea-private/logs/sentinel.log` and in `sentinel.py status`.
+- **How often.** The same problem gives one alert a day. An alert that
+  reached nobody is tried again on the next runs, then once an hour.
 
 ---
 
@@ -23,7 +45,10 @@ systemctl status ea-chat-bot          # system unit: the live one
 pgrep -af ea-chat-bot.py              # expect exactly ONE process
 ```
 
-**Fix:**
+In Docker, run `docker compose ps bot`. On a Mac, run
+`sudo launchctl print system/<label>`; the alert names the label.
+
+**Fix:** the alert names the command for this computer. On Linux:
 ```bash
 sudo systemctl start ea-chat-bot
 systemctl is-enabled ea-chat-bot      # must be 'enabled' to survive reboot
@@ -32,7 +57,9 @@ sudo systemctl enable ea-chat-bot     # if not
 
 **Detection:** The sentinel checks both `service_active` and
 `service_enabled`. The enabled check catches the problem *before* the
-next reboot.
+next reboot. In Docker, the sentinel asks the bot's web chat, and
+`service_enabled` does not apply. A Docker install that uses only Slack
+has no web chat to ask, so neither check applies there.
 
 **Root cause history:** After a reboot, the service was found dead and
 disabled. Nothing was watching it. The internal watchdog only protects
@@ -426,7 +453,7 @@ there and cannot be used, so a pause in it could be missed.
 mode with no chat) name the file, the reason and the repair.
 
 **Detection:** the status light says the work is held, with or without the
-sentinel; sentinel check `pause_readable` where it is scheduled.
+sentinel; sentinel check `pause_readable`.
 
 ## The record of which mail and calendar to read cannot be read
 

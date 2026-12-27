@@ -32,9 +32,11 @@ Which jobs a mode gets:
     the closure scrubber, the calendar reconciler (its [auto] mirrors feed
     the solver that proposes meeting times in any mode, and it moves the
     ledger rows tied to a meeting), the persistence and preferences
-    digests, the outbound review, the nightly closure labels and the
+    digests, the outbound review, the nightly closure labels, the
     quiet-hours flush (the digests and the review post in any mode, and a
-    post held in the quiet hours goes out only with the flush);
+    post held in the quiet hours goes out only with the flush) and the
+    health check, which is left out where a line of the owner's own
+    already runs it;
   - with drafting on: the weekly style sync and the monthly style run (the
     monthly run also purges the draft copies it reads, and a reviewer's
     drafts are copied too);
@@ -49,12 +51,15 @@ Which jobs a mode gets:
 
     python3 scripts/install/install_plan.py cron --profile P --code DIR --log-dir DIR
         [--reports weekdays|daily|none] [--chat 0|1] [--drafting 0|1] [--webchat 0|1]
+        [--crontab -]
     python3 scripts/install/install_plan.py webchat --private-dir DIR < ea-config.json
     python3 scripts/install/install_plan.py requirements --private-dir DIR
         [--profile P] [--config FILE|-]
     python3 scripts/install/install_plan.py missing FILE...
 
-`cron` prints setup.sh's block, without the plugins and the fence;
+`cron` prints setup.sh's block, without the plugins and the fence
+(`--crontab -` reads the crontab there is now on stdin, so a job that a
+line outside the fence runs is not written twice);
 `webchat` prints 1 when the web chat runs, else 0; `requirements` prints
 the requirement files to install, one path a line (`--config -` reads
 ea-config.json on stdin); `missing` prints each package the files name
@@ -168,6 +173,10 @@ JOBS = (
         EVERY, MAINTENANCE,
         "Quiet hours: deliver posts held during the local night once the window ends\n"
         "(the digests and the outbound review above post in every mode)"),
+    Job("9-59/10 * * * *", "python3 {code}/preprocessor/sentinel.py check", "sentinel.log",
+        EVERY, MAINTENANCE,
+        "Health check: every 10 min, looks for a stopped bot, a job that did not run\n"
+        "and an ended sign-in, and says so (docs/RUNBOOK.md)"),
     Job("*/5 * * * *", "python3 {code}/preprocessor/scheduled_sends.py check", "scheduled-sends.log",
         CHAT, MAINTENANCE,
         "Deferred sends (the Schedule button). Needs the signing key from docs/SETUP.md\n"
@@ -209,13 +218,42 @@ def report_jobs(reports: str) -> list[Job]:
     return [j._replace(schedule=j.schedule.format(days=days)) for j in REPORTS]
 
 
+# setup.sh's fence lines, as it writes them.
+CRON_BEGIN = "# >>> EA System setup.sh (begin: setup.sh replaces everything to the end line)"
+CRON_END = "# <<< EA System setup.sh (end)"
+
+# A line that runs the health check, wherever its code is.
+HEALTH_CHECK = re.compile(r"^[^#\n]*\bsentinel\.py[\"']?[ \t]+check\b", re.M)
+
+
+def outside_block(crontab: str) -> str:
+    """The lines of `crontab` that setup.sh keeps: all but its own fenced
+    block, and every line when the fence is not whole."""
+    lines = crontab.splitlines()
+    if CRON_BEGIN not in lines or CRON_END not in lines:
+        return crontab
+    out, skip = [], False
+    for ln in lines:
+        if ln == CRON_BEGIN:
+            skip = True
+        elif skip and ln == CRON_END:
+            skip = False
+        elif not skip:
+            out.append(ln)
+    return "\n".join(out)
+
+
 def wanted_jobs(*, reports: str, chat: bool, drafting: bool, webchat: bool,
-                admissions: bool = False) -> list[Job]:
+                admissions: bool = False, own_lines: str = "") -> list[Job]:
     """Every job an install with these features gets, reports first, in
-    the table's order."""
+    the table's order. `own_lines` are the owner's own cron lines,
+    outside the installer's: when one runs the health check, the table's
+    is left out."""
+    own_check = bool(HEALTH_CHECK.search(own_lines))
     return report_jobs(reports) + [
         j for j in JOBS if wanted(j.needs, chat=chat, drafting=drafting, webchat=webchat,
-                                  admissions=admissions)]
+                                  admissions=admissions)
+        and not (own_check and HEALTH_CHECK.search(j.command))]
 
 
 def command(job: Job, code) -> str:
@@ -235,7 +273,7 @@ RULE = "# " + "=" * 54
 
 
 def setup_block(*, profile: str, code, log_dir, reports: str, chat: bool, drafting: bool,
-                webchat: bool) -> str:
+                webchat: bool, own_lines: str = "") -> str:
     """The lines setup.sh installs between its fence lines, before the
     plugins: a heading per part, a comment above each line. Admissions
     lines are never among them."""
@@ -247,7 +285,8 @@ def setup_block(*, profile: str, code, log_dir, reports: str, chat: bool, drafti
             out += _comment(j.note.format(**fill)) + [_line(j, code, log_dir), ""]
         return out
 
-    mine = wanted_jobs(reports=reports, chat=chat, drafting=drafting, webchat=webchat)
+    mine = wanted_jobs(reports=reports, chat=chat, drafting=drafting, webchat=webchat,
+                       own_lines=own_lines)
     out = ["", RULE, f"# EA System -- Preprocessor (zero Claude tokens), profile: {profile}", RULE]
     out += block(j for j in mine if j.section == CHECKS)
     out += ["# The preprocessor runs inside each run-agent.sh job below, so it has no",
@@ -546,6 +585,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--chat", type=_flag, default=False)
     c.add_argument("--drafting", type=_flag, default=True)
     c.add_argument("--webchat", type=_flag, default=False)
+    c.add_argument("--crontab", choices=["-"], help="read the crontab there is now on stdin")
     w = sub.add_parser("webchat", help="1 when the web chat runs (ea-config.json on stdin)")
     w.add_argument("--private-dir", required=True)
     r = sub.add_parser("requirements", help="the requirement files to install, one a line")
@@ -558,7 +598,8 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "cron":
         print(setup_block(profile=a.profile, code=a.code, log_dir=a.log_dir, reports=a.reports,
-                          chat=a.chat, drafting=a.drafting, webchat=a.webchat))
+                          chat=a.chat, drafting=a.drafting, webchat=a.webchat,
+                          own_lines=outside_block(sys.stdin.read()) if a.crontab else ""))
         return 0
     if a.cmd == "requirements":
         text = None

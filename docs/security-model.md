@@ -2661,8 +2661,8 @@ rules, and where each is enforced:
   logs one `REFUSED` line and exits 1. The doctor's `chat pause` rows
   (`pause` in a mode with no chat) name the file, the reason and the
   repair, and the status light is red while it lasts (it reads the pause
-  itself, on each tick). Where the sentinel is scheduled, its
-  `pause_readable` check alerts on Slack. `resume` renames an
+  itself, on each tick). The sentinel's
+  `pause_readable` check alerts too. `resume` renames an
   ea-config.json that cannot be used to `ea-config.json.damaged-<time>`,
   as the resident and with no link followed, and starts a new one. It
   exits 1 while chat and the scheduled runs stay blocked. A file that is not there is no pause.

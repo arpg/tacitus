@@ -429,6 +429,20 @@ def test_a_crontab_with_the_block_and_no_master_only_warns_about_the_master():
     assert "crontab" not in got and got["crontab.master"]["status"] == "WARN"
 
 
+def test_a_crontab_with_no_health_check_line_warns_with_the_step():
+    """An hourly update does not change the crontab, so an install from
+    before the line hears of it here; a line of the owner's own counts, a
+    commented one does not, and a container's schedule is not a crontab."""
+    block = "# >>> EA System setup.sh (begin)\n0 4 * * * run\n# <<< EA System setup.sh (end)\n"
+    own = "*/10 * * * * python3 /opt/ea-system/preprocessor/sentinel.py check >> /x/s.log 2>&1\n"
+    name = "crontab: health check"
+    for master in (False, True):
+        row = _cron_rows(block + "# " + own, master=master)[name]
+        assert row["status"] == "WARN" and "setup.sh --install-cron" in row["fix"]
+        assert name not in _cron_rows(own + block, master=master)
+    assert name not in _cron_rows("", rc=1, container=True)
+
+
 def test_a_container_keeps_the_master_warning_with_no_crontab():
     got = _cron_rows("", rc=1, container=True)
     assert "crontab" not in got and got["crontab.master"]["status"] == "WARN"

@@ -1483,6 +1483,11 @@ same entries (see docs/docker.md, "Modes and cron jobs"):
 # ~/.ea/state/closure-policy.json for the assistant).
 45 1 * * *         python3 /opt/ea-system/preprocessor/closure_labels.py collect --report >> ~/.ea-private/logs/closure-labels.log 2>&1
 
+# Health check: looks for a stopped bot, a job that did not run and an ended
+# sign-in, and says so in chat and on the web chat's status light
+# (docs/RUNBOOK.md, section 5).
+9-59/10 * * * *    python3 /opt/ea-system/preprocessor/sentinel.py check >> ~/.ea-private/logs/sentinel.log 2>&1
+
 # ---- with drafting on (every mode, unless "drafting": false) ----
 # Weekly: refresh per-contact style profiles from sent mail with real bodies.
 20 4 * * 1         python3 /opt/ea-system/preprocessor/style_profiles.py sync --days 21 >> ~/.ea-private/logs/style-profiles.log 2>&1
@@ -1532,6 +1537,11 @@ between a begin marker line and an end marker line. On a re-run, it
 replaces that block entirely. Every line outside the markers, including
 lines you added by hand, stays. A crontab from before the markers loses
 its old block once, except for the admissions digest line.
+
+An hourly update does not change the crontab. When a new version adds a line,
+such as the health check, run `./scripts/install/setup.sh --install-cron` once.
+If a line outside the markers already runs the health check
+(`sentinel.py check`), setup keeps it and writes no second one.
 
 On an install that keeps a `crontab.master`, add lines to the master and
 run `crontab <master>`. The sentinel's `crontab_drift` check compares the
@@ -2429,7 +2439,7 @@ on a fresh runner with no accounts (`docs/install-testing.md`).
 | `install overlay: rendered`, `install overlay: in the lanes' tree` | [The install overlay](#the-install-overlay) |
 | `systemd`, `service: <unit>`, `hardening: *` | [Services](#services), [Hardening](#hardening) |
 | `owner trust: *` | [Hardening](#hardening) (`owner_trust.py seed`) |
-| `crontab`, `crontab.master` | [Cron schedule](#cron-schedule) |
+| `crontab`, `crontab: health check`, `crontab.master` | [Cron schedule](#cron-schedule) |
 | `remote LLM (optional)`, `phone push (optional)`, `deck builder` | [Optional features](#optional-features), [Phone push](#phone-push) |
 
 ### Expected misses on a new install

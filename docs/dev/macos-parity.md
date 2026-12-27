@@ -63,7 +63,7 @@ request that closed the gap.
 | Scheduled plugins | coreutils `timeout` bounds the run | no `timeout`: `scripts/run-bounded.py` stands in, 124 when the time runs out | test: the stand-in bounded `sudo -u ea-bot sleep 30` to its limit on the test Mac; a plugin's model run needs a Claude login | #866, PR #869 |
 | Log rotation and the state tidy | the persistence digest's tick | the same Python | proven (by hand; its cron line with #865 fixed) | |
 | Briefings and lanes | `run-agent.sh` from cron | the same; by hand they stop at the Outlook sign-in (no account) | test | |
-| The sentinel | reads systemd; no install schedules it | the same | missing (an owner tool, Linux only) | |
+| The sentinel | asks systemd; a line in setup.sh's block runs it | asks launchd for the bot and the mediator (`preprocessor/sentinel_host.py`); the same line | test (made-up launchd answers) | #1236 |
 
 ## Accounts and features
 
