@@ -2495,7 +2495,8 @@ builder) is the normal state of a new install.
   `claude auth login`, or in Docker `docker compose run --rm owner claude
   auth login`. Where that Claude sorts your mail, the sentinel's
   `owner_claude_login` and the status light say when Anthropic turned its
-  last run away.
+  last run away. After a sign-in at the computer, both change once mail is
+  sorted again.
 - **The Codex sign-in has ended** (the doctor's `ea-bot: Codex login` or
   `your Codex login`, the sentinel's `ea_bot_codex_login` or
   `owner_codex_login`, or the status light's "Codex sign-in needs you"):

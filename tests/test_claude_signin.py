@@ -245,20 +245,36 @@ def test_the_card_repairs_the_owners_sign_in_that_only_a_run_found_lost(place):
     C.note_owner("Not logged in. Please run /login")
     assert H.plan("claude")["accounts"] == [O]
     row = H._claude_row()
-    assert row["words"].startswith("Signed out for sorting your mail.") and row["action"]["say"] == "connect Claude"
+    assert row["words"].startswith("Signed out for sorting your mail. ") and row["action"]["say"] == "connect Claude"
     assert _run((O,))[0]["status"] == "ok"
     assert not C.owner_refused() and H.plan("claude")["accounts"] == [A] and H._claude_row()["ok"]
 
 
 @pytest.mark.parametrize("proof, token, ended", [("ok", "none", True), ("ok", "works", True), ("ok", "gone", True),
-                                                 ("ok", "kept", False), ("", "none", False)])
-def test_only_a_run_that_answered_ends_the_owners_lost_sign_in(place, monkeypatch, proof, token, ended):
+                                                 ("", "none", True), ("ok", "kept", False), ("", "kept", False)])
+def test_a_new_sign_in_that_no_kept_token_hides_ends_the_owners_lost_one(place, monkeypatch, proof, token, ended):
     C.note_owner("Not logged in. Please run /login")
     monkeypatch.setattr(C, "settle", lambda account: (proof, token))
     H._settle(H.PROVIDERS["claude"], A, {})
     assert C.owner_refused(), "the assistant's sign-in is another one"
     H._settle(H.PROVIDERS["claude"], O, {})
     assert C.owner_refused() is not ended
+
+
+@pytest.mark.parametrize("kind", ["linux", "darwin"])
+def test_after_a_sign_in_at_the_computer_settings_says_when_the_row_changes(place, monkeypatch, kind):
+    """The record of the refused run stays until the next one, so the row
+    does not only ask for the step that the person has done."""
+    monkeypatch.setattr(sys, "platform", kind)
+    C.note_owner("Not logged in. Please run /login")
+    assert C.state(O)[0] is True, "the new login is in place"
+    row = H._claude_row()
+    assert "After you sign in, this changes once mail is sorted again." in row["words"]
+    assert row.get("step") == (None if kind == "linux" else "claude auth login")
+    C.note_owner("")
+    assert H._claude_row() == {"ok": True, "words": "Signed in."}
+    (place.homes[O] / ".claude" / "login.json").unlink()
+    assert "once mail is sorted" not in H._claude_row()["words"], "no run says it: the program does, at once"
 
 
 def test_an_account_that_cannot_sign_in_from_here_keeps_its_own_step(place, monkeypatch):
@@ -370,10 +386,13 @@ def test_a_run_that_was_turned_away_is_kept_until_one_answers(place):
     assert not record.exists() and not C.owner_refused(), "nothing about the sign-in"
     C.note_owner("Not logged in. Please run /login, pat@example.test")
     assert set(json.loads(record.read_text())) == {O} and "example.test" not in record.read_text()
-    C.note_owner("You've hit your limit")
+    for says_nothing in ("API Error: 500 made up", "rate limit", "no answer"):
+        C.note_owner(says_nothing)
     assert C.owner_refused() and C.state(O)[0] and C.state(A)[0]
-    C.note_owner("")
-    assert not C.owner_refused() and json.loads(record.read_text()) == {}
+    for signed_in in ("", "You've hit your limit"):
+        C.note_owner("Not logged in. Please run /login")
+        C.note_owner(signed_in)
+        assert not C.owner_refused() and json.loads(record.read_text()) == {}
 
 
 def test_the_runs_of_claude_and_codex_are_kept_apart(place):

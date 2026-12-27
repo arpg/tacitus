@@ -778,6 +778,7 @@ def test_a_lost_claude_that_sorts_the_mail_alerts_with_the_step(codex_sign_in, m
     codex_sign_in["claude_refused"] = True
     ok, detail = sentinel.check_owner_claude_login()
     assert not ok and "your own Claude" in detail and detail.endswith(f"; fix: {step}")
+    assert "ends once mail is sorted again" in detail
     assert sentinel.check_owner_claude_login() == (ok, detail), "the same words, so one alert"
     assert sentinel.check_ea_bot_login()[0] and sentinel.check_owner_codex_login()[0], "one alert, not two"
 

@@ -932,7 +932,8 @@ def check_owner_claude_login() -> tuple[bool, str]:
     if not cl.owner_refused():
         return (True, "no run of the owner's own Claude was turned away for its sign-in")
     return (False, "your own Claude, which sorts your mail, is signed out (the last run was turned away for "
-                   f"its sign-in); fix: {cl.sign_in_command(cl.OWNER)}")
+                   "its sign-in; after a new sign-in this ends once mail is sorted again); "
+                   f"fix: {cl.sign_in_command(cl.OWNER)}")
 
 
 def _claude_spare() -> bool:

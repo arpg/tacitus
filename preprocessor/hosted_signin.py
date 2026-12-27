@@ -993,8 +993,10 @@ def _settle(p: Provider, account: str, was: dict) -> tuple[str, str]:
                       f"and {p.company} refuses that one. I could not remove it. At the computer, {out}. If someone "
                       f"set {_brand.product()} up for you, ask them.", "old token stays")
     _record(p.key, account)
-    if account == claude_login.OWNER and proof == "ok" and token != "kept":
-        claude_login.note_owner("")     # it answered, as the next run that sorts mail would
+    if account == claude_login.OWNER and token != "kept":
+        # The refused run was on the login that this one replaces. The next
+        # run that is turned away says it again.
+        claude_login.note_owner("")
     more = {"gone": f" I removed an old sign-in token that {p.company} refuses.",
             "works": " An older token on the computer still works, and Claude Code uses it first."}.get(token, "")
     if not proof:
@@ -1527,13 +1529,17 @@ def _codex_row() -> dict:
     return {"ok": False, "words": said + " Sign in again at the computer:", "step": cl.sign_in_command(account)}
 
 
+# What ends the record of a run that was turned away, for a person who has
+# signed in at the computer since.
+_ONCE_SORTED = " After you sign in, this changes once mail is sorted again."
+
+
 def _owner_row(login) -> dict:
     """The row in a container that does not have the owner's own sign-in
     (`login`: codex_login or claude_login), once a run that sorts the mail
     was turned away. No card can make that sign-in, so the row has the
     command and no button for it."""
-    return {"ok": False, "words": "Signed out for sorting your mail. After you sign in, this changes once "
-                                  "mail is sorted again. Sign in at the computer:",
+    return {"ok": False, "words": f"Signed out for sorting your mail.{_ONCE_SORTED} Sign in at the computer:",
             "step": login.sign_in_command(login.OWNER)}
 
 
@@ -1558,6 +1564,8 @@ def _claude_row() -> dict:
         return {"ok": True if known else None, "words": "Signed in." if known else "I could not check the sign-in."}
     if bad:
         said = "Signed out." if cl.ASSISTANT in bad else "Signed out for sorting your mail."
+        if bad == [cl.OWNER] and cl.owner_refused():
+            said += _ONCE_SORTED
     else:
         said = f"Signed in, but this ends about {_day(min(states[a][1] for a in soon))}."
     if _other_ready("codex", "claude"):

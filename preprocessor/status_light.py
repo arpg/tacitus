@@ -309,7 +309,8 @@ SENTINEL_WORDS = {
                           True),
     "owner_claude_login": ("problem", "Claude sign-in needs you",
                            "Your own Claude is signed out, so new mail is not sorted.",
-                           f"Sign in to Claude again on {_brand.product()}'s computer, in your own account. " + ASK,
+                           f"Sign in to Claude again on {_brand.product()}'s computer, in your own account. "
+                           "This light changes once mail is sorted again. " + ASK,
                            True),
     "mail_sign_in": ("problem", "Mail sign-in needs you",
                      f"{_brand.product()} is signed out of Outlook, so it cannot read or send mail.",
