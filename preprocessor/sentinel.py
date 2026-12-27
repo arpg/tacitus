@@ -451,7 +451,7 @@ def check_service_active() -> tuple[bool, str]:
         _bootstrap("bot_seen_ts")
     if state is not False:
         return (True, detail)
-    return (False, f"{detail} — bot is NOT listening; fix: {sentinel_host.restart_step('ea-chat-bot')}")
+    return (False, f"{detail}; the bot is NOT listening; fix: {sentinel_host.restart_step('ea-chat-bot')}")
 
 
 def check_service_enabled() -> tuple[bool, str]:
@@ -460,7 +460,7 @@ def check_service_enabled() -> tuple[bool, str]:
         return (True, f"Docker starts the bot again itself; {sentinel_host.NOT_HERE}")
     if kind == "mac":
         ok, detail = sentinel_host.job_at_boot("ea-chat-bot")
-        return (ok is not False, detail + (" — will NOT survive a reboot" if ok is False else ""))
+        return (ok is not False, detail + ("; it will NOT survive a reboot" if ok is False else ""))
     if _systemctl("show", "-p", "LoadState", "--value", SERVICE) == "not-found":
         return (True, f"no {SERVICE} on this computer; {sentinel_host.NOT_HERE}")
     state = _systemctl("is-enabled", SERVICE)
@@ -470,7 +470,7 @@ def check_service_enabled() -> tuple[bool, str]:
         return (True, f"this mode has no chat; {sentinel_host.NOT_HERE}")
     return (state == "enabled",
             f"{SERVICE} is {state}" + ("" if state == "enabled"
-                                       else " — will NOT survive a reboot"))
+                                       else "; it will NOT survive a reboot"))
 
 
 def check_no_user_unit() -> tuple[bool, str]:
@@ -1519,7 +1519,7 @@ def cmd_check(as_json: bool, force_alert: bool) -> int:
     # All clear — post recovery exactly once if we were failing.
     if prev_fp:
         if last_alert:      # an alert that reached nobody has no recovery to tell
-            text = f":white_check_mark: *EA SENTINEL* — all checks recovered (was: {prev_fp})"
+            text = f":white_check_mark: *EA SENTINEL*: all checks recovered (was: {prev_fp})"
             if not _post_alert(text):
                 _push_alert(text, "is well again.")
         _log_local({"ts": datetime.now(timezone.utc).isoformat(),
