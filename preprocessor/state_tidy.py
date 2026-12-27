@@ -613,7 +613,11 @@ def _sudo() -> str:
 
 
 def _python() -> str:
-    return "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else "python3"
+    try:
+        import resident_io
+    except ModuleNotFoundError:
+        from preprocessor import resident_io
+    return resident_io._resident_python()
 
 
 def resident_argv(*, apply: bool, now: float) -> list[str]:
