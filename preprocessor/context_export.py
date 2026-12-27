@@ -2,9 +2,16 @@
 """
 Context Export — collect thread context and package for external use.
 
-Two subcommands:
+Three subcommands:
   collect  — gather emails, attachments, and ledger entries from a thread
+  hosted   — print the manifest as a hosted model may have it
   package  — bundle briefing markdown + attachments into deliverables
+
+collect writes manifest.json with everything, for the owner and the local
+model, and messages.json, the mail as it was read. hosted makes from the two
+what a hosted model and the resident's account may have (hosted_manifest),
+by the rules in force when it runs: the bot runs it just before it hands
+the manifest over.
 
 Runs as the owner (needs Graph API access for email fetching). Its workspace is
 an owner-private directory (the bot uses ~/.ea-private/exports/<stamp>/):
@@ -14,6 +21,7 @@ attachment is saved under a safe basename of the name the email gives it.
 
 Usage:
   python3 context_export.py collect --thread-json /path/to/thread.json --output-dir ~/.ea-private/exports/20260331-150000/
+  python3 context_export.py hosted --export-dir ~/.ea-private/exports/20260331-150000/
   python3 context_export.py package --export-dir ~/.ea-private/exports/20260331-150000/ --briefing briefing.md
 """
 
@@ -27,6 +35,7 @@ import tarfile
 from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -35,6 +44,7 @@ import owner_trust
 import resident_io
 
 MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024  # 5MB cap per file
+MESSAGES_FILE = "messages.json"
 
 
 class _HTMLStripper(HTMLParser):
@@ -71,20 +81,23 @@ def html_to_text(html: str) -> str:
 
 
 def extract_message_ids(text: str) -> list[str]:
-    """Extract Outlook AAMk... message IDs from text."""
+    """The Outlook message ids (AAMk...) in the text, each once, in its order.
+    A link writes some characters of an id as %XX: it is the same id."""
     pattern = r"AAMk[A-Za-z0-9_\-+/=]{20,}"
-    ids = list(set(re.findall(pattern, text)))
-    return ids
+    return list(dict.fromkeys(re.findall(pattern, unquote(text))))
 
 
-def fetch_email_context(message_id: str) -> dict | None:
-    """Fetch full email body and metadata via Graph API."""
+def fetch_email_context(message_id: str, held: dict | None = None) -> dict | None:
+    """Fetch full email body and metadata via Graph API. `held` gets the
+    message itself, by its id, for the keep check (hosted_manifest)."""
     try:
         import accounts
         graph = accounts.mail()
         msg = graph.get_message_full(message_id)
         if not msg or "error" in msg:
             return None
+        if held is not None:
+            held[message_id] = msg
 
         body_raw = msg.get("body", {}).get("content", "")
         body_type = msg.get("body", {}).get("contentType", "text")
@@ -118,6 +131,16 @@ def safe_attachment_name(name) -> str:
     base = re.split(r"[\\/]", str(name or ""))[-1]
     base = re.sub(r"[^A-Za-z0-9._ -]", "_", base).strip().lstrip(".")
     return base[:120] or "attachment"
+
+
+def _save_attachment(att_dir: Path, name: str, raw: bytes) -> Path:
+    """The file, under `name`, or with a number before its suffix where
+    another email of the export has a file of that name."""
+    path, n = att_dir / name, 2
+    while path.exists():
+        path, n = att_dir / f"{Path(name).stem}-{n}{Path(name).suffix}", n + 1
+    path.write_bytes(raw)
+    return path
 
 
 def check_workspace(path: Path) -> None:
@@ -164,10 +187,9 @@ def download_attachments(message_id: str, output_dir: Path) -> list[dict]:
                 if att_id:
                     try:
                         raw = graph.download_attachment(message_id, att_id)
-                        file_path = att_dir / name
-                        file_path.write_bytes(raw)
+                        file_path = _save_attachment(att_dir, name, raw)
                         downloaded.append({
-                            "name": name,
+                            "name": file_path.name,
                             "path": str(file_path),
                             "size": len(raw),
                         })
@@ -176,10 +198,9 @@ def download_attachments(message_id: str, output_dir: Path) -> list[dict]:
                 continue
 
             raw = base64.b64decode(content_b64)
-            file_path = att_dir / name
-            file_path.write_bytes(raw)
+            file_path = _save_attachment(att_dir, name, raw)
             downloaded.append({
-                "name": name,
+                "name": file_path.name,
                 "path": str(file_path),
                 "size": len(raw),
             })
@@ -230,6 +251,68 @@ def find_related_ledger_entries(message_ids: list[str], thread_text: str) -> lis
     return matches
 
 
+def hosted_manifest(manifest: dict, held: dict) -> dict:
+    """The manifest as a hosted model and the resident's account may have
+    it: each email and each ledger row as a lane on its own reads it
+    (mail_privacy.messages_view, item_context.rows_for_lane), since the
+    export leaves this computer. `held` is {id: the message the email was
+    made from}. A kept email carries no file list, `emails_kept` counts
+    them, and rows that cannot be checked are left out. A row is no more
+    open than its own label and any email it names. While the keep rules
+    are in force, an email the export could not read counts as kept on the
+    machine; a draft's id does so only where no email of the row was read,
+    since a sent draft is gone."""
+    import item_context
+    import keep_gate
+    import mail_privacy
+    import remote_llm
+    emails = manifest.get("emails") or []
+    views = mail_privacy.messages_view([held.get(e["id"]) or {"id": e["id"], "receivedDateTime": e.get("date")}
+                                        for e in emails])
+    shown: list = []
+    kept: dict = {}
+    read: set = set()
+
+    def named(row: dict) -> list:
+        return [row[k] for k in ("source_message_id", "conversation_id", "draft_id") if row.get(k)]
+
+    for email, view in zip(emails, views):
+        refs = [ref for ref in (email["id"], (held.get(email["id"]) or {}).get("conversationId")) if ref]
+        read.update(refs)
+        if view is None:
+            files = [{k: v for k, v in a.items() if k != "path"} for a in email.get("attachments") or []]
+            shown.append({**email, "attachments": files} if files else email)
+            continue
+        shown.append(view)
+        for ref in refs:
+            kept[ref] = keep_gate.stricter(kept.get(ref, "full"), keep_gate.label_level(view))
+    rows = manifest.get("ledger_entries") or []
+    try:
+        if mail_privacy.rules_unread():
+            raise RuntimeError("the keep rules cannot be read")
+        unread = set(manifest.get("emails_unread") or []) if remote_llm.enforcing("mail") else set()
+        levels = []
+        for row in rows:
+            mail = {row.get("source_message_id"), row.get("conversation_id")} - {None, ""}
+            lost = unread.intersection(named(row))
+            if lost & mail or (lost and not read & mail):
+                # The row of an email that could not be read knows its thread.
+                kept.update(dict.fromkeys(mail, "local"))
+                levels.append("local")
+            else:
+                levels.append(keep_gate.label_level(row))
+        levels = [keep_gate.stricter(lv, *(kept.get(ref, "full") for ref in named(row)))
+                  for row, lv in zip(rows, levels)]
+        rows = item_context.rows_for_lane([r if lv == "full" else {**r, "keep_level": lv}
+                                           for r, lv in zip(rows, levels)])
+    except Exception as e:
+        print(f"context_export: the ledger rows are left out, the keep check failed: {str(e)[:120]}",
+              file=sys.stderr)
+        rows = []
+    out = {k: v for k, v in manifest.items() if k != "export_dir"}
+    return {**out, "emails": shown, "ledger_entries": rows, "emails_kept": sum(v is not None for v in views)}
+
+
 def _refused(e: Exception) -> None:
     print(json.dumps({"status": "error", "error": str(e)}))
     sys.exit(2)
@@ -256,9 +339,10 @@ def cmd_collect(args):
 
     # Fetch emails
     emails = []
+    held: dict = {}
     all_attachments = []
     for mid in message_ids:
-        email_ctx = fetch_email_context(mid)
+        email_ctx = fetch_email_context(mid, held)
         if email_ctx and "error" not in email_ctx:
             emails.append(email_ctx)
             if email_ctx.get("has_attachments"):
@@ -270,11 +354,13 @@ def cmd_collect(args):
     ledger_entries = find_related_ledger_entries(message_ids, thread_text)
 
     # Build manifest
+    read = {e["id"] for e in emails}
     manifest = {
         "exported_at": datetime.now().isoformat(),
         "thread_messages": thread_messages,
         "message_ids_found": message_ids,
         "emails": emails,
+        "emails_unread": [mid for mid in message_ids if mid not in read],
         "ledger_entries": ledger_entries,
         "has_attachments": len(all_attachments) > 0,
         "attachment_count": len(all_attachments),
@@ -283,6 +369,7 @@ def cmd_collect(args):
 
     manifest_path = output_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2, default=str))
+    (output_dir / MESSAGES_FILE).write_text(json.dumps(held, default=str))
 
     print(json.dumps({
         "status": "ok",
@@ -291,6 +378,16 @@ def cmd_collect(args):
         "attachments_downloaded": len(all_attachments),
         "ledger_entries_matched": len(ledger_entries),
     }, indent=2))
+
+
+def cmd_hosted(args):
+    export_dir = Path(args.export_dir)
+    try:
+        check_workspace(export_dir)
+        manifest, held = (json.loads((export_dir / name).read_text()) for name in ("manifest.json", MESSAGES_FILE))
+    except (OSError, ValueError) as e:
+        _refused(e)
+    print(json.dumps(hosted_manifest(manifest, held), indent=2, default=str))
 
 
 def cmd_package(args):
@@ -333,15 +430,19 @@ def cmd_package(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Context Export")
+    parser = argparse.ArgumentParser(description="Context Export", allow_abbrev=False)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_collect = sub.add_parser("collect")
+    p_collect = sub.add_parser("collect", allow_abbrev=False)
     p_collect.add_argument("--thread-json", required=True, help="Path to thread messages JSON")
     p_collect.add_argument("--output-dir", required=True, help="Export output directory")
     p_collect.set_defaults(func=cmd_collect)
 
-    p_package = sub.add_parser("package")
+    p_hosted = sub.add_parser("hosted", allow_abbrev=False)
+    p_hosted.add_argument("--export-dir", required=True, help="Export directory with manifest")
+    p_hosted.set_defaults(func=cmd_hosted)
+
+    p_package = sub.add_parser("package", allow_abbrev=False)
     p_package.add_argument("--export-dir", required=True, help="Export directory with manifest")
     p_package.add_argument("--briefing", required=True, help="Briefing markdown filename (relative to export-dir)")
     p_package.set_defaults(func=cmd_package)
