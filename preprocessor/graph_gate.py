@@ -180,6 +180,7 @@ class Gate:
                  log: Callable[[dict], None],
                  mode: str = ENFORCE,
                  account: Callable[[], dict] = lambda: {},
+                 held: Callable[[], dict] = lambda: {},
                  clock: Callable[[], float] = time.time,
                  per_hour: int = SEND_PER_HOUR, per_day: int = SEND_PER_DAY,
                  passkeys: Callable[[], list] = lambda: [],
@@ -191,6 +192,7 @@ class Gate:
         self._api_base = api_base
         self._log = log
         self._account = account
+        self._held = held                  # the account in the token cache, read with no request
         self._clock = clock
         self.mode = mode if mode in (OBSERVE, ENFORCE) else ENFORCE
         self._per_hour, self._per_day = per_hour, per_day
@@ -226,13 +228,19 @@ class Gate:
         self._facts_ready = threading.Event()
 
     # -- the parts ---------------------------------------------------------
+    def _still_there(self, e: Exception) -> bool:
+        """Whether the sign-in is there after `e` stopped a token: the
+        answer was over the size limit, so it was not read, and the cache
+        holds an account to renew."""
+        return isinstance(e, http_answer.TooLarge) and bool(self._held())
+
     def _token(self, kind: str) -> str:
         with self._lock:
             try:
                 token = self._token_for(kind)
-            except http_answer.TooLarge:
-                raise                      # the sign-in is there; its answer was not read
             except Exception as e:
+                if self._still_there(e):
+                    raise
                 raise Refused(f"the gate has no Microsoft sign-in: {str(e)[:200]}", 401) from None
         if not token:
             raise Refused("the gate has no Microsoft sign-in for this", 401)
@@ -268,7 +276,7 @@ class Gate:
             status, _h, body = self._call("mail", "GET", f"{base}/me/messages/{target}",
                                           params={"$select": select}, timeout=30)
             msg = json.loads(body) if status == 200 else {}
-        except Refused:
+        except (Refused, http_answer.TooLarge):
             raise
         except Exception:
             msg = {}
@@ -618,10 +626,8 @@ class Gate:
         try:
             value = dict(self._account() or {})
             value["signed_in"] = True
-        except http_answer.TooLarge as e:       # met by a renewal, so there is a sign-in to renew
-            value = {"signed_in": True, "why": str(e)}
         except Exception as e:  # noqa: BLE001 - said as the gate's own words
-            value = {"signed_in": False, "why": str(e)[:200]}
+            value = {"signed_in": self._still_there(e), "why": str(e)[:200]}
         with self._facts_lock:
             self._facts = {"at": self._clock(), "value": value}
             self._facts_busy = False
@@ -935,6 +941,7 @@ def main() -> int:
                 pass_s=3600 * float(os.environ.get("EA_GATE_PASS_HOURS", PASS_HOURS) or 0),
                 log=_file_log(os.environ.get("EA_GATE_LOG", LOG_PATH)), mode=mode,
                 account=account,
+                held=signin_mod.SignIn(gc=graph_client, cache=lambda: graph_client._cache).held,
                 per_hour=int(os.environ.get("EA_GATE_SEND_PER_HOUR", SEND_PER_HOUR)),
                 per_day=int(os.environ.get("EA_GATE_SEND_PER_DAY", SEND_PER_DAY)),
                 **chat_signin(os.environ, graph_client))

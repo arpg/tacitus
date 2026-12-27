@@ -127,7 +127,7 @@ def reader(limit: int) -> Callable:
         try:
             resp._content = body(resp.raw, resp.headers.get("Content-Encoding") or "", limit)
             resp._content_consumed = True
-        except wire.ProtocolError as e:
+        except (wire.ProtocolError, ValueError) as e:   # ValueError: a chunk size that is no size
             raise failed.ChunkedEncodingError(e) from e
         except zlib.error as e:
             raise failed.ContentDecodingError(e) from e

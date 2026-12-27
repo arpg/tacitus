@@ -222,17 +222,48 @@ def test_the_limit_is_no_missing_sign_in(signed_in, monkeypatch):
 
 
 def test_the_gate_does_not_say_its_sign_in_is_gone(signed_in):
-    sent = []
+    sent, lines = [], []
     g = gate_mod.Gate(token_for=lambda _kind: gc.authenticate(), send=lambda *a, **kw: sent.append(a),
-                      api_base=lambda: "https://graph.microsoft.com/v1.0", log=lambda _line: None,
-                      account=lambda: {"account": gc.authenticate() and "robin@example.test"})
+                      api_base=lambda: "https://graph.microsoft.com/v1.0", log=lines.append, per_hour=1,
+                      account=lambda: {"account": gc.authenticate() and "robin@example.test"},
+                      held=lambda: {"username": "robin@example.test"})
     base = "https://graph.microsoft.com/v1.0/me/messages/AAA"
-    for method in ("GET", "DELETE"):            # a delete reads the message first
-        got = g.handle({"op": "request", "method": method, "url": base}, (1000, 1))
+    a_send = {"method": "POST", "url": base + "/send", "confirm": {
+        "action": "send", "id": "AAA", "fingerprint": "made-up"}}
+    # A delete and a send read the message first. A send that stops there is
+    # not counted and is no line of the log: the second one meets no limit.
+    for ask in ({"method": "GET", "url": base}, {"method": "DELETE", "url": base}, a_send, a_send):
+        got = g.handle({"op": "request", **ask}, (1000, 1))
         assert got["status"] == 413 and "refused" not in got and "limit of 1 MB" in got["why"]
     info = g.handle({"op": "info"}, (1000, 1))
     assert info["signed_in"] is True and "limit of 1 MB" in info["why"]
-    assert sent == []
+    assert sent == [] and lines == [] and not g._sends
+
+
+@pytest.mark.parametrize("holds", [True, False], ids=["an account to renew", "no account"])
+def test_the_running_gate_knows_a_sign_in_by_its_cache(host, monkeypatch, tmp_path, holds):
+    """With no account, the answer over the limit is the list MSAL asks for
+    when it looks for one."""
+    cache = _cache() if holds else msal.SerializableTokenCache()
+    monkeypatch.setattr(gc, "_cache", cache)
+    monkeypatch.setattr(gc, "_app", gc._build_app("made-up", cache=cache))
+    monkeypatch.setattr(gc, "CACHE_FILE", tmp_path / "msal_token_cache.json")
+    host.pages[TOKEN if holds else ALIASES] = page(OVER)
+    monkeypatch.setenv("EA_GRAPH_GATE", "")              # main sets this and the next one
+    monkeypatch.setattr(gc._owner_trust, "token_file_mode", gc._owner_trust.token_file_mode)
+    monkeypatch.setenv("EA_GATE_LOG", str(tmp_path / "gate.log"))
+    monkeypatch.setenv("EA_GATE_TICKETS", str(tmp_path / "tickets.json"))
+    got = {}
+
+    def serve(gate, *_a):
+        got["info"] = gate.handle({"op": "info"}, (1000, 1))
+        got["read"] = gate.handle({"op": "request", "method": "GET",
+                                   "url": "https://graph.microsoft.com/v1.0/me/messages/AAA"}, (1000, 1))
+        return SimpleNamespace(serve_forever=lambda: None, server_close=lambda: None)
+    monkeypatch.setattr(gate_mod, "serve", serve)
+    assert gate_mod.main() == 0
+    assert got["info"]["signed_in"] is holds and "limit of 1 MB" in got["info"]["why"]
+    assert got["read"]["status"] == (413 if holds else 401)
 
 
 def test_the_sign_in_at_the_computer_has_the_client_too(host, monkeypatch):

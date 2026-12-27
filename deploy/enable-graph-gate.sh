@@ -304,6 +304,11 @@ restart_gate(){
 }
 
 signed_in(){ [ "$(info_field "$(gate_info)" signed_in)" = True ]; }
+renews(){
+    # Signed in, and nothing kept the gate from a token ("why").
+    local got; got="$(gate_info)"
+    [ "$(info_field "$got" signed_in)" = True ] && [ -z "$(info_field "$got" why)" ]
+}
 answers(){ [ "$(info_field "$(gate_info)" ok)" = True ]; }
 
 restart_clients(){
@@ -363,7 +368,7 @@ enable(){
     write_unit
     copied="$(copy_tokens)"
     [ -n "$copied" ] && say "  copied to the gate: $copied"
-    if ! restart_gate || ! signed_in; then
+    if ! restart_gate || ! renews; then
         gate_stop
         for t in $copied; do rm -f "$GATE_AUTH/$t"; done
         red "The gate did not start with a working sign-in. Your token files are as they were."

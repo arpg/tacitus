@@ -130,6 +130,27 @@ def test_a_compressed_body_ends_where_it_says(body, wbits):
     assert http_answer._inflate(body + b"more", wbits, len(TEXT)) == TEXT
 
 
+def test_a_compressed_body_is_never_made_larger_than_the_limit(monkeypatch):
+    made, real = [], zlib.decompressobj
+
+    def counted(wbits):
+        inner = real(wbits)
+
+        class Counted:
+            unused_data = property(lambda self: inner.unused_data)
+            eof = property(lambda self: inner.eof)
+
+            def decompress(self, *args):
+                out = inner.decompress(*args)
+                made.append(len(out))
+                return out
+        return Counted()
+    monkeypatch.setattr(zlib, "decompressobj", counted)
+    with pytest.raises(http_answer.TooLarge):
+        http_answer._inflate(gzip.compress(b"x" * 10 ** 6), 16 + zlib.MAX_WBITS, 5000)
+    assert sum(made) == 5001
+
+
 class StandIn:
     """What requests holds as `raw`, with no connection under it: it notes
     how it is read and whether it is closed."""
@@ -290,6 +311,14 @@ def test_an_error_is_of_the_kind_requests_gives(server, page, cut, kind):
         server.cut.add("/page")
     assert _kind(lambda: read(server, page, timeout=1)) is kind
     assert _kind(lambda: requests.get(server.base + "/page", timeout=1)) is kind
+
+
+@pytest.mark.parametrize("size", [b"-1", b"-138"])
+def test_a_chunk_size_below_zero_is_a_bad_body(server, size):
+    """requests gives this kind or a plain ValueError, by the packages it runs with."""
+    server.cut.add("/page")
+    page = chunked(TEXT).replace(b"\r\n\r\n1388", b"\r\n\r\n" + size, 1)
+    assert _kind(lambda: read(server, page, timeout=1)) is requests.exceptions.ChunkedEncodingError
 
 
 def test_a_broken_tls_read_keeps_its_kind():

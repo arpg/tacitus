@@ -174,8 +174,9 @@ def test_a_gate_that_does_not_answer_leaves_the_owners_sign_in(mac):
     assert not (mac.state / "loaded").exists(), "the job is off again"
 
 
-def test_a_gate_with_no_working_sign_in_leaves_the_owners_sign_in(mac):
-    mac.info(dict(SIGNED_IN, signed_in=False))
+@pytest.mark.parametrize("says", [{"signed_in": False}, {"why": "made up"}], ids=["no sign-in", "no renewal"])
+def test_a_gate_with_no_working_sign_in_leaves_the_owners_sign_in(mac, says):
+    mac.info(dict(SIGNED_IN, **says))
     r = mac.run()
     assert r.returncode == 1
     _nothing_moved(mac)
