@@ -239,6 +239,15 @@ def test_another_time_in_the_message_leaves_a_right_record_alone(monkeypatch, re
     assert found[0]["kind"] == "confirmation" and found[0]["acceptance"]["event"]["start"] == TUE
 
 
+def test_a_limit_around_the_offered_time_opens_a_thread_with_no_record(monkeypatch):
+    found = _detect(monkeypatch, "Tuesday after 2 PM works.", "Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit")
+    assert found[0]["acceptance"]["event"] is None and found[0]["offered_times"] == [TUE]
+    # a condition beside the limit is a doubt that no record settles
+    found = _detect(monkeypatch, "Tuesday after 2 PM works if we can use Zoom.", "Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit",
+                    record=("confirmation", TUE))
+    assert found[0]["acceptance"]["event"] is None
+
+
 @pytest.mark.parametrize("reply", ["Tuesday works, but could we do 3 PM?", "Tuesday after 3 PM works.", "Yes, 3 PM on Tuesday",
                                    "Tuesday at 3 works.", "Tuesday and Wednesday after 3 PM work"])
 def test_a_yes_to_another_hour_keeps_the_times_of_the_record(monkeypatch, reply):

@@ -224,15 +224,18 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
     better is no pick (invite_offer.stands): with nothing else taken or
     named, the reply is "unsure", and a thread reads it. A time on their
     own clock ("4 PM my time") is never another time: it leaves the
-    offered ones on that day in doubt. With no dated time that stands, a
+    offered ones on that day in doubt. The day and the clock by which they
+    ask for something else ("could you review the form by Friday at 5 PM?")
+    are no time to meet. With no dated time that stands, a
     sentence that says yes to a day or a clock only one offered time has
     takes it ("Wednesday works"): invite_offer.taken; never a time another
-    sentence doubts. A yes to a clock he did not offer ("Tuesday after 3 PM
-    works") is a "counter" with no times. A yes with neither takes nothing.
+    sentence doubts. A limit with an offered time inside it ("Tuesday after
+    2 PM works") leaves that time in doubt. A yes to a clock he did not offer
+    ("Tuesday after 3 PM works") is a "counter" with no times. A yes with neither takes nothing.
     `at` is when the reply was written (its "today" and "tomorrow"); else
     noon of `today`."""
     import invite_offer
-    own, zone = invite_offer.said(new_text(text)), tz or _tz()
+    own, zone = invite_offer.no_deadlines(invite_offer.said(new_text(text))), tz or _tz()
     if at is None:
         at = datetime.combine(today or datetime.now(zone).date(), time(12, 0), tzinfo=zone)
     elif at.tzinfo is None:
@@ -267,7 +270,8 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
         return "none", [], []
     return "accepted" if what == "took" else "unsure", [
         {"start": slot["start"], "end": slot.get("end"), "named_end": bool(slot.get("named_end")),
-         "window": slot.get("window") or {"start": slot["start"], "end": slot.get("end")}}], []
+         "window": slot.get("window") or {"start": slot["start"], "end": slot.get("end")},
+         **({"limit": True} if slot.get("limit") else {})}], []
 
 
 # ── the thread ────────────────────────────────────────────────────────

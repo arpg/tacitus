@@ -278,6 +278,33 @@ def test_the_owners_yes_never_takes_a_time_they_refused_or_named_on_their_clock(
     assert _answered(own, their, record=record) is None
 
 
+FOUR = "Tuesday at 4 PM works. Wednesday works only if I can leave early."
+TWO_TO_FOUR = "Would Tue Dec 1, 2-4 PM or Wed Dec 2, 10-11 AM MT work?"
+
+
+@pytest.mark.parametrize("their, own, start", [
+    ("Tue Dec 1 at 2:15 PM is hard, sorry. Tuesday at 4 works.", "Great, see you Tuesday!", None),
+    (FOUR, "Great, see you Tuesday!", None), (FOUR, "Great, see you then!", None),
+    ("How about Tuesday at 4? Wednesday works only if I can leave early.", "Great, see you Tuesday!", None),
+    ("Tue Dec 1 at 2:15 PM my time works.", "Great, see you Tuesday!", None),
+    # his words name his own hour, or a day that their other hour is not on
+    (FOUR, "See you Tuesday at 2:15 PM!", DEC_1), (FOUR, "Great, see you Wednesday!", "2026-12-02T10:15:00-07:00"),
+    ("Tuesday at 4 does not work. Wednesday works only if I can leave early.", "Great, see you then!", "2026-12-02T10:15:00-07:00"),
+    ("Tuesday after 2 PM works.", "Great, see you then!", DEC_1), ("Tuesday after 2 PM works.", "See you Tuesday at 4 PM!", None),
+    ("Tue Dec 1 at 2:15 PM works if we can use Zoom. Could you review the form by Friday at 5 PM?", "Great, see you then!", DEC_1)])
+def test_a_yes_with_no_clock_takes_no_offered_time_beside_their_other_hour(their, own, start):
+    assert _answered(own, their) == start
+
+
+@pytest.mark.parametrize("their, start", [
+    ("Tuesday at 3 works if we can use Zoom.", None), ("Tuesday after 3 works if we can use Zoom.", None),
+    ("Tuesday 2-4 PM works if we can use Zoom.", "2026-12-01T14:00:00-07:00"),
+    ("Tuesday works if we can use Zoom.", "2026-12-01T14:00:00-07:00")])
+def test_an_hour_they_name_inside_his_window_is_not_its_start(their, start):
+    assert _answered("Great, see you Tuesday!", their, offer=TWO_TO_FOUR) == start
+    assert _answered("See you Tuesday at 3 PM!", their, offer=TWO_TO_FOUR) == "2026-12-01T15:00:00-07:00"
+
+
 @pytest.mark.parametrize("own, start", [
     ("Sounds good, I will confirm the room.", DEC_1), ("Sounds good.", DEC_1),
     ("Sounds good. No need to send slides.", DEC_1), ("Tuesday works - no need for Zoom.", DEC_1),
@@ -369,6 +396,11 @@ def test_a_later_date_on_that_weekday_with_no_clock_counts_too():
     ("See you Tuesday at 12 PM MT.", [(SAM, "Could we meet Tue Nov 24 or Thu Nov 26 at 2 PM my time?")], "11-24T12:00"),
     ("See you Tuesday at 12 PM MT.", [(SAM, "Could we meet Tuesday the 24th at 2 PM my time?")], "11-24T12:00"),
     ("See you Tuesday at 11 AM.", [(OWNER, "The talk was on Tue Nov 17 at 3 PM."), (SAM, "Could we meet next week?")], "11-24T11:00"),
+    ("See you Tue Dec 1 at 2:15 PM.", [(SAM, "Could we meet soon?")], "12-01T14:15"),
+    ("See you Dec 1 at 2:15 PM.", [(SAM, "Could we meet soon?")], "12-01T14:15"),
+    ("See you tomorrow, Nov 21 at 2 PM.", [(SAM, "Could we meet soon?")], "11-21T14:00"),
+    ("It was great to see you Tue Dec 1 at 2:15 PM.", [(SAM, "Could we meet soon?")], None),
+    ("Will I see you Tue Dec 1 at 2:15 PM?", [(SAM, "Could we meet soon?")], None),
     ("See you Tuesday at 11 AM, 3rd floor.", [(SAM, "Could we meet next week?")], "11-24T11:00"),
     ("See you Tuesday the 1st at 11 AM.", [(SAM, "Could we meet some time?")], None)])
 def test_a_weekday_that_agrees_with_the_thread_keeps_the_invite(own, thread, start):
