@@ -1546,6 +1546,8 @@ If a line outside the markers already runs the health check
 On an install that keeps a `crontab.master`, add lines to the master and
 run `crontab <master>`. The sentinel's `crontab_drift` check compares the
 two and alerts in either direction (see `docs/RUNBOOK.md`, section 5).
+After `--install-cron`, run `crontab -l > ~/crontab.master`: setup does not
+change the master.
 
 ### The venv on the cron PATH
 

@@ -13,12 +13,15 @@ preprocessor/sentinel.py status` prints all checks on demand and sends no
 alert.
 
 - **An install from before this line.** An hourly update does not change
-  the crontab. Run `./scripts/install/setup.sh --install-cron` once. The
-  doctor's `crontab: health check` row warns until then. In Docker the line arrives when the scheduler container
-  starts on the new image.
+  the crontab. Run `./scripts/install/setup.sh --install-cron` once. If you
+  keep a `~/crontab.master`, then also run `crontab -l > ~/crontab.master`,
+  or `crontab_drift` alerts. The doctor's `crontab: health check` row warns
+  until the line is there. In Docker the line arrives when the scheduler
+  container starts on the new image.
 - **A line of your own.** If your crontab (in Docker, `crontab.extra`)
   already runs `sentinel.py check`, setup keeps your line and writes no
-  second one.
+  second one. A `@reboot` line does not count, because it runs the check
+  only once.
 - **What does not apply.** Each check asks what this computer has: systemd,
   launchd or the containers. A check with nothing to look at says "check
   does not apply" and gives no alert.
@@ -28,8 +31,11 @@ alert.
   light on the web chat. A stopped bot also goes to your phone push, if you
   set one up ([SETUP.md](SETUP.md)). With no chat and no push, the alert is
   only in `~/.ea-private/logs/sentinel.log` and in `sentinel.py status`.
-- **How often.** The same problem gives one alert a day. An alert that
-  reached nobody is tried again on the next runs, then once an hour.
+- **How often.** The same problem gives one alert a day, and a different
+  problem alerts at once. An alert that reached nobody is tried again on the
+  next runs, then once an hour.
+- **A missed report.** It counts as missed until the next one posts. If the
+  computer was off or asleep when the report was due, the alert says so.
 
 ---
 

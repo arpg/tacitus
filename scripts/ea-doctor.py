@@ -3827,8 +3827,9 @@ def check_cron_health_check(text: str) -> None:
     sys.path.append(str(REPO / "scripts" / "install"))  # appended: shadows nothing
     import install_plan
     if not install_plan.HEALTH_CHECK.search(text):
+        master = Path.home() / "crontab.master"  # setup writes no line there
         warn("crontab: health check", "no line runs it, so nothing tells you when the bot or a job stops",
-             "./scripts/install/setup.sh --install-cron")
+             "./scripts/install/setup.sh --install-cron" + (f", then crontab -l > {master}" if master.exists() else ""))
 
 
 def check_cron():

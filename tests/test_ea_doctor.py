@@ -439,6 +439,7 @@ def test_a_crontab_with_no_health_check_line_warns_with_the_step():
     for master in (False, True):
         row = _cron_rows(block + "# " + own, master=master)[name]
         assert row["status"] == "WARN" and "setup.sh --install-cron" in row["fix"]
+        assert row["fix"].endswith("/crontab.master") is master, "setup adds no line to the master"
         assert name not in _cron_rows(own + block, master=master)
     assert name not in _cron_rows("", rc=1, container=True)
 
