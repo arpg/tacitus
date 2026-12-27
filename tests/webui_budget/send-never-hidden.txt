@@ -1,2 +1,2 @@
 # Send stays on the card on every address of the app.
-+2    the hint beside Send leaves every card at once when the gate's request to sign names this address
++1    the hint beside Send leaves every card at once when the gate's request to sign names this address
