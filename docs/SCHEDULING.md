@@ -443,8 +443,9 @@ A short yes takes no hour that nobody agreed on. When they refuse 2:15 PM,
 or name another hour ("Tuesday at 4 works"), "see you Tuesday" gets no
 invite for the 2:15 PM you offered. The same holds when they leave both of
 your times open and your reply does not say which day. Write one of your
-offered hours in your reply, and its invite is there. A deadline for something else ("Could you review the
-form by Friday at 5 PM?") is no time to meet.
+offered hours in your reply, and its invite is there. A deadline for
+something else ("Could you review the form by Friday at 5 PM?") is no time
+to meet.
 
 ```bash
 python3 preprocessor/sched_thread_state.py analyze --thread-file thread.json   # what the thread says
