@@ -355,6 +355,15 @@ def test_a_run_that_was_turned_away_is_kept_until_one_answers(place):
     assert not C.owner_refused() and json.loads(record.read_text()) == {}
 
 
+def test_the_runs_of_claude_and_codex_are_kept_apart(place):
+    codex = C.codex_login
+    C.note_owner("Not logged in. Please run /login")
+    assert C.owner_refused() and codex.recorded_at(O, "refused") is None
+    C.note_owner("")
+    codex.keep(O, lambda: "refused")
+    assert codex.recorded_at(O, "refused") and not C.owner_refused()
+
+
 def test_the_chats_container_knows_of_the_owners_sign_in_from_its_last_run(place, monkeypatch, tmp_path,
                                                                            sorted_by_claude):
     C.note_owner("Not logged in. Please run /login")

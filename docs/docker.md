@@ -166,10 +166,10 @@ Then, in order:
    settings, the same ones a host install has, and keeps a model you chose
    earlier. Both live in the `ea-bot-codex` volume.
 
-   **Your own sign-in**, to the AI that does the work, Claude or Codex. Your
-   mail is sorted apart from the assistant, so that AI needs a second sign-in
-   for it. You can leave it out ([Mail sorting](#mail-sorting)). It lives in
-   the `owner-claude` or the `owner-codex` volume.
+   **Your own sign-in**, to Claude or Codex. Your mail is sorted apart from
+   the assistant, so the AI that sorts it needs a second sign-in. You can
+   leave it out ([Mail sorting](#mail-sorting)). It lives in the
+   `owner-claude` or the `owner-codex` volume.
 
 6. **The Microsoft sign-in**, as the owner, interactive:
    `preprocessor/graph_client.py` uses the settings from step 2. The
@@ -274,9 +274,7 @@ docker compose run --rm agent claude auth login
 
 Follow the link it prints and paste the code back. The login is kept in
 the `ea-bot-claude` volume. From the web chat, `connect Claude` does the
-same ([SETUP.md](SETUP.md#when-the-claude-sign-in-ends)). Settings, Models
-does not warn before the login ends here: the pinned Claude Code does not
-say when that is.
+same ([SETUP.md](SETUP.md#when-the-claude-sign-in-ends)).
 
 Your own Claude, which sorts your mail, has a sign-in of its own
 ([Mail sorting](#mail-sorting)).
@@ -395,10 +393,11 @@ and run the command that setup prints last.
 
 **The second sign-in.** Your mail is sorted apart from the assistant, so the
 AI that sorts it needs a sign-in of your own. Setup offers it after the first
-one, for the AI that does the work. It can be the same account. You can leave
-it out: that AI then cannot sort your mail, and everything else works. The
-doctor says so in its row `claude: sorting mail` or `codex: sorting mail`. A
-local model that sorts your mail needs no sign-in.
+one. With both Claude and Codex, it offers the one that sorts your mail, or the
+one that does the work while mail sorting is off. It can be the same account.
+You can leave it out: that AI then cannot sort your mail, and everything else
+works. The doctor says so in its row `claude: sorting mail` or `codex: sorting
+mail`. A local model that sorts your mail needs no sign-in.
 
 One command makes this sign-in later, or again when it ends (the card in the
 chat does not):

@@ -1187,8 +1187,8 @@ that Codex's own sandbox keeps a command in its folder and off the network. When
 does not, the step installs nothing and stops before the sign-in
 ([docs/codex-harness.md](codex-harness.md), "On a Mac").
 
-In Docker, setup asks for ea-bot's sign-in first. When Codex does the work it then offers
-yours, which you can leave out ([docker.md](docker.md#mail-sorting), Mail sorting).
+In Docker, setup asks for ea-bot's sign-in first. It then offers yours, which sorts your
+mail and which you can leave out ([docker.md](docker.md#mail-sorting), Mail sorting).
 
 ### When a Codex sign-in ends
 
@@ -1218,14 +1218,18 @@ computer can change your Codex program, or when Codex keeps its login in a keyri
 Mac the card works after `deploy/enable-codex.sh` has checked your Codex program.
 
 The card works in the Docker install too. Where Codex is not turned on there, the answer
-to `connect Codex` names the setup command ([docker.md](docker.md), Codex).
+to `connect Codex` names the setup command ([docker.md](docker.md), Codex). In Docker the
+card renews the assistant's sign-in alone. Your own, which sorts your mail, has a command
+([docker.md](docker.md#mail-sorting), Mail sorting).
 
 ### When the Claude sign-in ends
 
 You can sign in to Claude Code again from your phone, in the web chat. The card comes from
 the same places as Codex's, and from the words `connect Claude`. Settings, Models warns from seven
-days before a sign-in ends. The Docker install does not warn: its version of Claude Code does not
-say when a sign-in ends.
+days before a sign-in ends.
+
+In Docker the card renews the assistant's sign-in alone. Your own, which sorts your mail, has a
+command ([docker.md](docker.md#mail-sorting), Mail sorting).
 
 1. Tap **Sign in** on the card, then **Open Anthropic**. Anthropic's own page opens in a new
    tab. Sign in with the account that has your Claude plan.
@@ -2497,7 +2501,8 @@ builder) is the normal state of a new install.
   ends](#when-a-codex-sign-in-ends)), or run the command that the doctor
   prints, in a terminal. Both show a link and a code to type there. ea-bot
   and your own account sign in separately; the row names the one that is
-  signed out, and the card repairs each one that is.
+  signed out, and the card repairs each one that is. In Docker it repairs
+  ea-bot's alone, and the doctor names the command for yours.
 - **Microsoft says "Need admin approval"** (`AADSTS65001`: no consent
   for the app; `AADSTS90094`: the permissions need an administrator):
   your tenant lets only its administrators grant the EA's Graph

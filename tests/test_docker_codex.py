@@ -9,8 +9,8 @@
   words. With Codex alone it asks for no Claude sign-in; with a sandbox that
   does not hold it stops and records nothing; with no record it is Claude.
   Its functions run here with the accounts stubbed.
-- It offers the owner a second sign-in to the AI that does the work, Claude
-  or Codex, for the mail. That one is in a volume of its own, 0700, which no
+- It offers the owner a second sign-in, to the AI that sorts the mail or
+  else the one that does the work. That one is in a volume of its own, 0700, which no
   service of ea-bot's has.
 - At each start the sandbox check's answer is kept for codex_cli.run, which
   starts nothing in a container without one that passed.
@@ -194,7 +194,10 @@ run_as_owner() {
 }
 run_as_owner_with_env() {
     case "$*" in *"model_routing.py show --json") printf '%s\n' "${SWITCH:-}"; return ;; esac
-    case "$*" in *"${SORTER:-codex}_login.py sorts-mail") [ "${SORTS:-0}" = 1 ]; return ;; esac
+    case "$*" in
+        *"/${SORTER:-codex}_login.py sorts-mail") [ "${SORTS:-0}" = 1 ]; return ;;
+        *"_login.py sorts-mail") return 1 ;;
+    esac
     echo "owner: ${*##*/}" >> "$CALLS"
 }
 run_as_ea_bot() { case "$1" in claude|codex) echo "ea-bot: $*" >> "$CALLS" ;; *) "$@" ;; esac; }
@@ -374,6 +377,16 @@ def test_the_owner_is_offered_a_sign_in_to_the_ai_that_works(box, tmp_path, ai, 
     assert box.did.count(f"ea-bot: {LOGIN[ai]}") == 1
     assert not (box.conf.parent / "auth.json").exists(), "neither account gets the other's"
     assert (tmp_path / "owner" / FILE[ai]).exists() == signs
+
+
+@pytest.mark.parametrize("typed,sorter", [("3\n1\n", "codex"), ("4\n1\n", "claude")])
+def test_with_both_the_offer_is_for_the_one_that_sorts_the_mail(box, typed, sorter):
+    """The person can give mail sorting to the AI that does not do the rest."""
+    r = box.run(typed=typed + "\n", SORTS="1", SORTER=sorter)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _offered(r, sorter) and r.stdout.count("sign-in, to sort your mail") == 1
+    assert "you can leave this for later" not in r.stdout
+    assert [ln for ln in box.did if ln.startswith(("owner: claude", "owner: codex"))] == [f"owner: {LOGIN[sorter]}"]
 
 
 def test_setup_makes_the_offer_once_the_choice_of_ai_is_written():

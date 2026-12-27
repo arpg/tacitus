@@ -679,14 +679,22 @@ setup_codex_login() {
     fi
 }
 
-# The owner's own sign-in to the AI that does the work, which sorts the mail
-# (mail_tagger.py runs as the owner). The program makes it itself, in this
-# terminal. The person may leave it out; the doctor then names the same
-# command (sign_in_command of preprocessor/claude_login.py and
+# The owner's own sign-in to the AI that sorts the mail (mail_tagger.py runs
+# as the owner), or to the one that does the work where neither sorts it now.
+# The program makes it itself, in this terminal. The person may leave it out;
+# the doctor then names the same command (sign_in_command of preprocessor/claude_login.py and
 # codex_login.py). It never becomes ea-bot's sign-in, nor ea-bot's this one.
 setup_owner_login() {
-    local ai name open file cmd usual=y
-    ai="$(run_as_owner bash -c '. "$1"; models_worker "$HOME"' _ "$CODE_DIR/deploy/models.sh")"
+    local ai="" one name open file cmd usual=y
+    for one in $(ai_picked); do
+        if run_as_owner_with_env python3 "$CODE_DIR/preprocessor/${one}_login.py" sorts-mail; then
+            ai="$one"
+        fi
+    done
+    if [ -z "$ai" ]; then
+        usual=n
+        ai="$(run_as_owner bash -c '. "$1"; models_worker "$HOME"' _ "$CODE_DIR/deploy/models.sh")"
+    fi
     case "$ai" in
         codex)
             name=Codex file=auth.json cmd="codex login --device-auth"
@@ -704,10 +712,7 @@ setup_owner_login() {
     fi
     echo "  Your mail is sorted apart from the assistant, so $name needs a sign-in of your own for it."
     echo "  Without it $name cannot sort your mail. Everything else works."
-    if ! run_as_owner_with_env python3 "$CODE_DIR/preprocessor/${ai}_login.py" sorts-mail; then
-        echo "  $name sorts no mail here now, so you can leave this for later."
-        usual=n
-    fi
+    [ "$usual" = y ] || echo "  $name sorts no mail here now, so you can leave this for later."
     if [ -z "$SETUP_ANSWERS" ] && ask_yn "owner-$ai-login" "Sign in now?" "$usual"; then
         echo "  $open"
         # shellcheck disable=SC2086 # the words of a command

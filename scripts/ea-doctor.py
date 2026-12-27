@@ -300,7 +300,7 @@ def check_model_logins(home: Path, ea_dir: Path):
     if "claude" in up:
         check_ea_bot_claude(home, others=[m for m in up if m != "claude"])
         check_claude_token_copies(home, ea_dir)
-        check_owner_claude(alone=up == ["claude"])
+        check_owner_claude()
     if "codex" in up:
         check_ea_bot_codex(others=[m for m in up if m != "codex"])
         check_owner_codex()
@@ -343,6 +343,16 @@ def check_ea_bot_codex(others: list[str] | tuple = ()):
              cl.sign_in_command(cl.ASSISTANT) + (_without("codex", "Codex") if others else ""))
 
 
+def _works(model: str) -> bool:
+    """`model` does the work here. Setup offers its second sign-in in the
+    Docker install, also while nothing sorts the mail."""
+    import model_routing
+    try:
+        return model_routing.default_model() == model
+    except Exception:  # noqa: BLE001 - the routing check reports a table that cannot be read
+        return False
+
+
 def _claude_sorts() -> bool:
     """Claude sorts the mail while the owner's Codex cannot: it is set up
     here, and your own account is not known to be signed out of it."""
@@ -356,7 +366,7 @@ def check_owner_codex():
     the routing table gives that to Codex (codex_login.owner_used). It has a
     sign-in of its own. Where Claude can, it sorts the mail meanwhile. In
     the Docker install a person may leave that sign-in out: a warning while
-    Codex is to sort the mail, else a note where Codex is the only AI."""
+    Codex is to sort the mail, else a note where Codex does the work."""
     import codex_login as cl
     if not cl.owner_used():
         if cl.owner_left_out():
@@ -365,7 +375,7 @@ def check_owner_codex():
             if cl.sorts_mail():
                 if not _claude_sorts():
                     warn(row, why + "no mail is sorted. Everything else works", step)
-            elif _model_picked() == "codex":
+            elif _works("codex"):
                 info(row, why + f"Codex cannot sort your mail. Everything else works. To sign in: {step}")
         return
     name = "your Codex login"
@@ -387,12 +397,12 @@ def check_owner_codex():
         tell(name, f"{cl.words(cl.OWNER, found)}; {then}", cl.sign_in_command(cl.OWNER))
 
 
-def check_owner_claude(alone: bool):
+def check_owner_claude():
     """The owner's own Claude in the Docker install, where it has a sign-in
     of its own and a person may leave it out: a warning while Claude is to
-    sort the mail, else a note where Claude is the only AI (`alone`). On a
-    computer that is no container nothing is asked: on a Mac a login is in
-    the keychain, which a run over ssh cannot open."""
+    sort the mail, else a note where Claude does the work. On a computer
+    that is no container nothing is asked: on a Mac a login is in the
+    keychain, which a run over ssh cannot open."""
     import claude_login as cl
     import codex_confined
     if not codex_confined.in_image():
@@ -402,7 +412,7 @@ def check_owner_claude(alone: bool):
         row, why = "claude: sorting mail", "you have no Claude sign-in of your own here, so "
         if cl.sorts_mail():
             warn(row, why + "no mail is sorted. Everything else works", step)
-        elif alone:
+        elif _works("claude"):
             info(row, why + f"Claude cannot sort your mail. Everything else works. To sign in: {step}")
         return
     if not cl.owner_used():

@@ -135,10 +135,10 @@ def test_the_docker_install_says_what_the_missing_second_sign_in_costs(look, mon
     assert "codex: sorting mail" not in look(["claude", "codex"]), "Claude sorts it"
     monkeypatch.setattr(cl, "sorts_mail", lambda: False)    # mail sorting is off
     row = look(["codex"]).get("codex: sorting mail")
-    if picked == "codex":
-        assert row["status"] == "INFO" and "cannot sort your mail" in row["detail"] and command in row["detail"]
-    else:
-        assert row is None
+    assert row["status"] == "INFO" and "cannot sort your mail" in row["detail"] and command in row["detail"]
+    assert "codex: sorting mail" not in look(["claude", "codex"]), "Claude does the work"
+    monkeypatch.setattr(model_routing, "hosted_default", lambda routing=None: "codex")
+    assert "codex: sorting mail" in look(["claude", "codex"]), "setup offers it here too"
     monkeypatch.setattr(cl, "owner_left_out", lambda: False)
     assert "codex: sorting mail" not in look(["codex"])
 
@@ -159,7 +159,9 @@ def test_the_docker_install_says_the_same_of_claude(look, monkeypatch, tmp_path,
         assert row["status"] == "WARN" and "no mail is sorted" in row["detail"] and row["fix"] == command
     else:
         assert row["status"] == "INFO" and "cannot sort your mail" in row["detail"] and command in row["detail"]
-    assert ("claude: sorting mail" in look(["claude", "codex"])) == on, "with both, Codex may sort it"
+    assert "claude: sorting mail" in look(["claude", "codex"]), "Claude does the work"
+    monkeypatch.setattr(model_routing, "hosted_default", lambda routing=None: "codex")
+    assert ("claude: sorting mail" in look(["claude", "codex"])) == on, "Codex does the work"
     assert "claude: sorting mail" not in look(["codex"])
 
 

@@ -1507,7 +1507,7 @@ def _owner_row(login) -> dict:
     """The row in a container that does not have the owner's own sign-in
     (`login`: codex_login or claude_login), once a run that sorts the mail
     was turned away. No card can make that sign-in, so the row has the
-    command and no button."""
+    command and no button for it."""
     return {"ok": False, "words": "Signed out for sorting your mail. After you sign in, this changes once "
                                   "mail is sorted again. Sign in at the computer:",
             "step": login.sign_in_command(login.OWNER)}
@@ -1521,7 +1521,14 @@ def _claude_row() -> dict:
     bad = [a for a, (ok, _ends) in states.items() if ok is False]
     soon = [a for a, (_ok, ends) in states.items() if ends_soon(ends)]
     if not bad and cl.owner_turned_away():
-        return _owner_row(cl)
+        row = _owner_row(cl)
+        if soon:
+            said = f"The assistant's sign-in ends about {_day(min(states[a][1] for a in soon))}"
+            if any(available("claude", a)[0] for a in soon):
+                said += ", and the button renews that one"
+                row["action"] = {"label": "Sign in again", "say": words("claude")}
+            row["words"] = f"{said}. {row['words']}"
+        return row
     if not (bad or soon):
         known = all(ok for ok, _ends in states.values())
         return {"ok": True if known else None, "words": "Signed in." if known else "I could not check the sign-in."}

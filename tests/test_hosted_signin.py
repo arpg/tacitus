@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-hosted-signin-")
@@ -995,6 +996,24 @@ def test_settings_tells_of_a_mail_sorting_sign_in_that_this_container_does_not_s
     assert "owner" not in assistant(False).get("step", ""), "the assistant's own sign-in comes first"
     assistant(True)
     assert H.plan(ai) == before
+
+
+@pytest.mark.parametrize("card", [True, False])
+def test_settings_keeps_the_assistants_warning_beside_the_mail_sorting_one(place, monkeypatch, card):
+    import claude_login
+    page = _models(monkeypatch, ["claude"], "claude")
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    ends = datetime.now().replace(microsecond=0) + timedelta(days=2)
+    monkeypatch.setattr(claude_login, "state", lambda account: (True, ends.timestamp()))
+    monkeypatch.setattr(claude_login, "owner_used", lambda: False)
+    monkeypatch.setattr(claude_login, "owner_turned_away", lambda: True)
+    monkeypatch.setattr(H, "available", lambda *a, **k: (card, ""))
+    [row] = page.get()["models"]
+    assert row["ok"] is False and f"ends about {ends.day} {ends:%B}" in row["words"]
+    assert "Signed out for sorting your mail." in row["words"]
+    assert row["step"] == "docker compose run --rm owner claude auth login"
+    assert (row.get("action") or {}).get("label") == ("Sign in again" if card else None)
+    assert ("the button renews that one" in row["words"]) == card
 
 
 def test_no_settings_page_starts_a_sign_in(place):

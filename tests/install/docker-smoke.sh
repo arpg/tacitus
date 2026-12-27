@@ -176,6 +176,7 @@ smoke_codex_chat() {
         # shellcheck disable=SC2086
         codex_compose $cmd
         if [ "$word" = claude ]; then
+            names_owner_login "$WORK/chat" claude "claude auth login"
             codex_compose --profile assistant exec -T bot test ! -e "$record" || fail "a check ran for Claude alone"
         fi
     done
@@ -218,15 +219,21 @@ assert hs._store("look", cl.ASSISTANT) == "there"' || fail "the next container d
 # The owner's own sign-ins, for the mail: with loose modes at the start of a
 # container each is closed again, and ea-bot reads it in no container.
 smoke_owner_logins() {
-    local cmd="docker compose run --rm owner codex login --device-auth"
     log "the owner's own sign-ins"
-    grep -qF "    $cmd" "$WORK/setup" || fail "setup does not name the command of the second sign-in"
-    grep -E '^\[.*codex: sorting mail' "$WORK/setup" | grep -qF "$cmd" \
-        || fail "the doctor does not name the command of the second sign-in"
+    names_owner_login "$WORK/setup" codex "codex login --device-auth"
     owner_login_is_closed .codex auth.json
     owner_login_is_closed .claude .credentials.json
     codex_compose run --rm -T owner sh -c 'claude --version && ! test -w "$(readlink -f "$(command -v claude)")"' \
         || fail "the owner has no Claude Code, or can change it"
+}
+
+# What setup printed names the command of the second sign-in, in its own
+# words and in the doctor's row at its end.
+names_owner_login() {
+    local cmd="docker compose run --rm owner $3"
+    grep -qF "    $cmd" "$1" || fail "setup does not name the command of the second $2 sign-in"
+    grep -E "^\\[.*$2: sorting mail" "$1" | grep -qF "$cmd" \
+        || fail "the doctor does not name the command of the second $2 sign-in"
 }
 
 owner_login_is_closed() {
