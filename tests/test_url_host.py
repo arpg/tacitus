@@ -32,7 +32,7 @@ UNCLEAR = [
     "https:\\\\site.example/", "https://site example/", "https://site.example%2e/",
     "https://site%20.example/", "https://site.example:80:81/", "https://site.example:0/",
     "https://site.example:99999/", "https://site.example:8x/", "https://site.example:\uff18/",
-    "https://site..example/", "https://" + "a" * 64 + ".example/", "https:///a", "https://:80/",
+    "https://site..example/", "https://" + "\u00fc" * 300 + "/", "https://" + "a" * 64 + ".example/", "https:///a", "https://:80/",
     "https://[::1/", "https://::1/", "https://[fe80::1%25eth0]/", "https://[site.example]/",
     "https://stra\u00dfe.example/", "https://si\u200dte.example/", "https://site\u2100.example/",
     "https://site.example/a\nb", "https://site.example/\x00", "ht\ttps://site.example/", "https:site.example",
@@ -78,3 +78,7 @@ def test_another_scheme_is_refused_and_is_not_called_unclear():
 
 def test_a_reason_never_repeats_what_the_user_info_said():
     assert "word" not in U.unclear("https://name:word@site.example/")
+
+
+def test_a_host_that_is_too_long_is_refused_before_it_is_read():
+    assert U.unclear("https://" + "\u00fc" * 300 + "/") == "the host is not a plain name or address"

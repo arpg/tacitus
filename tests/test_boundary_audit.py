@@ -86,7 +86,7 @@ def _ctx(tree: Path, priv: Path, home: Path, who=STRANGER) -> "audit.Ctx":
 # ── access as the resident ────────────────────────────────────────────
 
 def test_reading_needs_search_on_every_directory_and_read_on_the_file(base):
-    open_file = _file(base / "a" / "open.txt", 0o644)
+    open_file = _file(_dir(base / "a", 0o755) / "open.txt", 0o644)
     shut_file = _file(base / "a" / "shut.txt", 0o600)
     hidden = _file(_dir(base / "h", 0o700) / "open.txt", 0o644)
     assert audit.reads(STRANGER, open_file)
@@ -835,7 +835,7 @@ def _release_layout(base: Path, parent_mode: int = 0o755):
     """<base>/opt/ea-system -> <base>/opt/ea-system.releases/current -> commit.
     Returns (link, real commit directory)."""
     opt = _dir(base / "opt", parent_mode)
-    commit = _dir(opt / "ea-system.releases" / "commit-1", 0o755)
+    commit = _dir(_dir(opt / "ea-system.releases", 0o755) / "commit-1", 0o755)
     _file(commit / "bot.py", 0o644)
     (opt / "ea-system.releases" / "current").symlink_to(commit)
     link = opt / "ea-system"

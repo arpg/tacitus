@@ -67,8 +67,8 @@ def main() -> int:
     text = R.render(report)
     flagged = R.has_flags(report)
     print(text)
-    # The post has one line for the redirects of one link; this log has each.
-    for line in R.grouped_requests(report):
+    # What the post cuts or puts on one line is whole in this log.
+    for line in R.left_out(report):
         print(line)
     # A protection that did not hold is an alert, which the web chat's status
     # light keeps until the owner marks it read (chat_notify, `light`).
