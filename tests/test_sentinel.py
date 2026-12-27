@@ -756,10 +756,10 @@ def test_a_codex_that_gives_no_answer_or_has_no_work_alerts_nobody(codex_sign_in
     assert sentinel.check_ea_bot_codex_login()[0] and sentinel.check_owner_codex_login()[0]
     codex_sign_in.update({cl.ASSISTANT: cl.SIGNED_OUT, cl.OWNER: cl.SIGNED_OUT, "sorts": False})
     assert sentinel.check_owner_codex_login()[0], "its sign-in is the owner's own affair"
-    for up in (["claude"], None):
+    for up, says in ((["claude"], "does not apply"), (None, "check skipped")):
         codex_sign_in.update({"up": up, "sorts": True})
-        assert "does not apply" in sentinel.check_ea_bot_codex_login()[1]
-        assert "does not apply" in sentinel.check_owner_codex_login()[1]
+        for ok, detail in (sentinel.check_ea_bot_codex_login(), sentinel.check_owner_codex_login()):
+            assert ok and says in detail
 
 
 @pytest.mark.parametrize("gone", ["signed-out", "refused"])
@@ -806,7 +806,10 @@ def test_a_claude_that_sorts_no_mail_alerts_nobody(codex_sign_in):
     """Mail sorting is off, or a local model or Codex does it."""
     codex_sign_in.update({"up": ["claude", "codex"], "claude_refused": True})
     assert "does not apply" in sentinel.check_owner_claude_login()[1]
-    for up in (["codex"], [], None):
+    codex_sign_in["up"] = None
+    ok, detail = sentinel.check_owner_claude_login()
+    assert ok and "check skipped" in detail
+    for up in (["codex"], []):
         codex_sign_in.update({"up": up, "claude_sorts": True})
         assert sentinel.check_owner_claude_login() == (True, "Claude is not set up here; check does not apply")
 
@@ -983,6 +986,13 @@ def test_total_delivery_failure_logs_locally():
         assert "alert_delivery_failed" in log
 
 
+def _forget_problems():
+    """The state as it is KNOWN_S after a problem went away."""
+    state = json.loads(sentinel.STATE_FILE.read_text())
+    state["known"] = {key: at - sentinel.KNOWN_S for key, at in state["known"].items()}
+    sentinel.STATE_FILE.write_text(json.dumps(state))
+
+
 def test_recovery_message_once():
     with tempfile.TemporaryDirectory() as td:
         _setup(Path(td))
@@ -996,6 +1006,9 @@ def test_recovery_message_once():
         orig_enabled = sentinel._ea_enabled
         sentinel._ea_enabled = lambda: True
         try:
+            rc = sentinel.cmd_check(as_json=False, force_alert=False)
+            assert rc == 0 and len(rec.calls) == 1      # it may be back at once
+            _forget_problems()
             rc = sentinel.cmd_check(as_json=False, force_alert=False)
             assert rc == 0
             assert len(rec.calls) == 2
@@ -1572,6 +1585,8 @@ def test_an_alert_with_no_channel_is_tried_again_and_then_once_an_hour(alerts):
     rec.calls.clear()
     say["text"] = ""
     assert run() == 0
+    _forget_problems()
+    assert run() == 0
     assert rec.calls == [], "an alert that reached nobody has no recovery to tell"
 
 
@@ -1582,6 +1597,8 @@ def test_the_push_takes_an_alert_that_no_chat_took(alerts):
     run()
     assert len(say["pushed"]) == 1 and "found a problem" in say["pushed"][0]
     say["text"] = ""
+    run()
+    _forget_problems()
     run()
     assert len(say["pushed"]) == 2 and say["pushed"][1].endswith("is well again.")
 

@@ -55,9 +55,13 @@ Alerting:
     a digest of what failed, without ages, run times or an outage's changing
     error), kept in sentinel-state.json (log_paths.sentinel_dir()). A key
     that is not known alerts at once; one that went away does not; while
-    anything fails, one alert each REALERT_HOURS. Full recovery posts a
-    single all-clear and resets the state. A missed report fails until it
-    posts or the next one is due (_report_check).
+    anything fails, one alert each REALERT_HOURS. A problem that goes away
+    stays known for KNOWN_S; when none is known any more, one all-clear is
+    posted and the state is reset. A missed report fails until it posts or
+    the next one is due (_report_check).
+  - A check that got no answer (_NoAnswer) keeps its last failure: only an
+    answer ends one. While the assistant is paused no check runs, and a
+    report due in a pause is not missed (_in_pause).
   - Every run also writes its results (results.json beside the state, mode
     0600): each check, when each failing one began, and the checks that
     recovered in the last two days. The web chat's status light reads it
@@ -143,8 +147,9 @@ DEFERRED_MAX_AGE_H = 12
 WEEKLY_MAX_AGE_DAYS = 8
 # The start of a hit for a failed-attempt file in check_recent_failures' detail.
 FAILED_ATTEMPT = "failed-attempt file:"
-# A daily job's failure stays in view until the next day's run has ended.
-RECENT_H = 26
+# A failed run stays in view for as long as an alert is not repeated, so one
+# failed run is one alert.
+RECENT_H = REALERT_HOURS - 1
 FAILURE_PATTERNS = ("FATAL", "RETRY ALSO FAILED", "OUTPUT VALIDATION FAILED")
 MONITORED_AGENTS = ("morning-briefing", "afternoon-catchup", "weekly-audit")
 # A service that restarts (an update, a deploy) is down for a few seconds:
@@ -153,7 +158,7 @@ LOOKS, LOOK_WAIT_S = 3, 20
 # A computer that slept or was off ran no job meanwhile: a job's log is old
 # until the job has had this long, with no break in the sentinel's own runs.
 RUN_GAP_S = 25 * 60
-BREAKS_KEPT = 10
+BREAKS_KEPT, PAUSES_KEPT = 10, 30
 # An install's first day gives no alert for a sign-in, nor for a run that
 # failed for want of one (check_recent_failures): the person may still be at
 # the setup.
@@ -162,14 +167,15 @@ _SIGN_IN_CHECK = re.compile(r"(_login|sign_in)$")
 # An alert that no channel took is tried again on the next runs, then once
 # an hour.
 QUICK_TRIES, SLOW_TRY_S = 6, 3600
-# A problem that goes away beside others and is back within this time is the
-# same one (_known_problems).
-KNOWN_S = 3600
+# A problem that goes away and is back within this time is the same one, and
+# its recovery is told after it (_known_problems).
+KNOWN_S = 90 * 60
 # The bot's runner logs this phrase when a turn met a lost login or a
 # refused stored token (ea-chat-bot.py, _LOGIN_LOST_MARKERS).
 BOT_LOG = "slack-bot.log"  # the older name; log_paths.bot_log_path picks the one in use
 LOGIN_LOST_MARKER = "Claude login is gone"
 LOGIN_LOST_WINDOW_MIN = 60
+LOGIN_REFUSED = "a chat turn met a lost ea-bot Claude login"
 # In a lost sign-in's detail while it stops nothing: Claude, where it is set
 # up, takes the work of a Codex that is signed out, and a Claude that no work
 # is set to is missed by none. Neither is said when the other sign-in is lost
@@ -222,9 +228,22 @@ def _systemctl(*args: str) -> str:
 def _load_json(path: Path) -> dict:
     """A JSON object from one of sentinel's own files in the owner's home."""
     try:
-        return json.loads(path.read_text())
+        data = json.loads(path.read_text())
     except Exception:
         return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write(path: Path, data: dict) -> bool:
+    """Whether one of sentinel's own files was replaced whole, mode 0600. A
+    full disk leaves the old one as it is; the failure is logged."""
+    try:
+        import atomic_io
+        atomic_io.write_json(path, data, mode=0o600)
+        return True
+    except Exception as e:
+        _log_local({"ts": _iso(time.time()), "event": "not_written", "file": path.name, "error": str(e)[:200]})
+        return False
 
 
 def _read_shared(path: Path) -> str | None:
@@ -284,15 +303,11 @@ def _bootstrap(key: str, stamp: bool = True) -> float | None:
     """The time `key` of the bootstrap file holds; stamped now when it holds
     none, unless `stamp` is off (then None)."""
     boot = _load_json(BOOTSTRAP_FILE)
-    if not isinstance(boot.get(key), (int, float)):
+    if not _number(boot.get(key)):
         if not stamp:
             return None
         boot[key] = time.time()
-        try:
-            BOOTSTRAP_FILE.parent.mkdir(parents=True, exist_ok=True)
-            BOOTSTRAP_FILE.write_text(json.dumps(boot))
-        except Exception:
-            pass
+        _write(BOOTSTRAP_FILE, boot)
     return boot[key]
 
 
@@ -322,17 +337,27 @@ def _number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _note_run() -> None:
+def _spans(value) -> list[list[float]]:
+    """The well-formed [from, to] pairs of a list in running.json."""
+    return [p for p in (value if isinstance(value, list) else [])
+            if isinstance(p, list) and len(p) == 2 and all(_number(t) for t in p)]
+
+
+def _note_run(paused: bool = False) -> None:
     """Record this run, since when the runs come with no long break, and the
-    last breaks as [from, to]. The time to the last run is a break when it is
-    over RUN_GAP_S, unless the computer was awake all through it and the
-    schedule runs the check that seldom: its last runs were as far apart."""
+    last breaks and pauses as [from, to]. The time to the last run is a break
+    when it is over RUN_GAP_S, unless the computer was awake all through it
+    and the schedule runs the check that seldom: its last runs were as far
+    apart. A pause lasts to the first run after it, and is no break."""
     now, awake, was = time.time(), _awake_clock(), _load_json(_running_file())
     last, since = was.get("last"), was.get("since")
-    gaps = [g for g in was.get("gaps") or [] if _number(g)]
-    breaks = was.get("breaks") or []
+    gaps = [g for g in was["gaps"] if _number(g)] if isinstance(was.get("gaps"), list) else []
+    breaks, pauses = _spans(was.get("breaks")), _spans(was.get("pauses"))
+    in_pause = was.get("paused") is True and bool(pauses)
     going = False
-    if _number(last) and _number(since):
+    if in_pause:
+        pauses[-1][1] = now
+    elif _number(last) and _number(since):
         gap = now - last
         stayed_awake = (awake is not None and _number(was.get("awake"))
                         and abs(gap - (awake - was["awake"])) < 60)
@@ -340,22 +365,36 @@ def _note_run() -> None:
         gaps = (gaps + [gap])[-3:]
         if not going:
             breaks = (breaks + [[last, now]])[-BREAKS_KEPT:]
-    try:
-        _running_file().parent.mkdir(parents=True, exist_ok=True)
-        _running_file().write_text(json.dumps({"last": now, "since": since if going else now, "awake": awake,
-                                               "gaps": gaps, "breaks": breaks}))
-    except Exception:
-        pass
+    if paused and not in_pause:
+        pauses = (pauses + [[last if going else now, now]])[-PAUSES_KEPT:]
+    _write(_running_file(), {"last": now, "since": since if going else now, "awake": awake, "gaps": gaps,
+                             "breaks": breaks, "pauses": pauses, "paused": paused})
 
 
 def _just_started() -> str:
     """The words for a job whose log says nothing yet: this computer started,
-    woke or got its schedule less than HEARTBEAT_MAX_AGE_MIN ago. "" after
-    that, or with no record of the runs."""
+    woke, left a pause or got its schedule less than HEARTBEAT_MAX_AGE_MIN
+    ago. "" after that, or with no record of the runs."""
     since = _load_json(_running_file()).get("since")
-    if isinstance(since, (int, float)) and 0 <= time.time() - since < HEARTBEAT_MAX_AGE_MIN * 60:
+    if _number(since) and 0 <= time.time() - since < HEARTBEAT_MAX_AGE_MIN * 60:
         return "the schedule started a short time ago here; the jobs get time to run"
     return ""
+
+
+class _NoAnswer(str):
+    """The detail of a check that could not tell. It gives no alert by
+    itself and ends none: run_checks keeps the check's last failure."""
+
+
+def _unknown(detail: str) -> tuple[bool, str]:
+    return True, _NoAnswer(detail)
+
+
+def _last_failure(check: str) -> str | None:
+    """The detail `check` failed with on the last run; None when it was well."""
+    rows = _load_json(results_file()).get("results")
+    return next((str(r.get("detail")) for r in (rows if isinstance(rows, list) else [])
+                 if isinstance(r, dict) and r.get("check") == check and r.get("ok") is False), None)
 
 
 # One full cycle per agent: a daily agent whose key is still missing 26h
@@ -363,10 +402,6 @@ def _just_started() -> str:
 # the key's absence just means that its first run is still to come.
 GRACE_HOURS = {"morning-briefing": 26, "afternoon-catchup": 26,
                "weekly-audit": 8 * 24}
-
-
-def _missing_key_in_grace(agent: str) -> bool:
-    return _marker_system_age_hours() < GRACE_HOURS[agent]
 
 
 def _expected(agent: str) -> bool:
@@ -434,7 +469,7 @@ def _login_lost_in_bot_log(window_min: int = LOGIN_LOST_WINDOW_MIN) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Checks — each returns (ok: bool, detail: str)
+# Checks — each returns (ok: bool, detail: str), or _unknown(detail)
 # ---------------------------------------------------------------------------
 
 def _unit_state(unit: str) -> tuple[bool | None, str]:
@@ -474,6 +509,12 @@ def _bot_state() -> tuple[bool | None, str]:
     return state, detail
 
 
+def _not_down(detail: str) -> tuple[bool, str]:
+    """The verdict on a service that is not known to be stopped: one whose
+    manager gave no answer ("check skipped") is not known to run either."""
+    return _unknown(detail) if "check skipped" in detail else (True, detail)
+
+
 def check_service_active() -> tuple[bool, str]:
     """The bot runs, by this computer's own word: systemd, launchd, or in
     Docker the bot's container on the containers' network."""
@@ -481,7 +522,7 @@ def check_service_active() -> tuple[bool, str]:
     if state and sentinel_host.kind() == "docker":
         _bootstrap("bot_seen_ts")
     if state is not False:
-        return (True, detail)
+        return _not_down(detail)
     return (False, f"{detail}; the bot is NOT listening; fix: {sentinel_host.restart_step('ea-chat-bot')}")
 
 
@@ -491,12 +532,12 @@ def check_service_enabled() -> tuple[bool, str]:
         return (True, f"Docker starts the bot again itself; {sentinel_host.NOT_HERE}")
     if kind == "mac":
         ok, detail = sentinel_host.job_at_boot("ea-chat-bot")
-        return (ok is not False, detail + ("; it will NOT survive a reboot" if ok is False else ""))
+        return (False, detail + "; it will NOT survive a reboot") if ok is False else _not_down(detail)
     if _systemctl("show", "-p", "LoadState", "--value", SERVICE) == "not-found":
         return (True, f"no {SERVICE} on this computer; {sentinel_host.NOT_HERE}")
     state = _systemctl("is-enabled", SERVICE)
     if not state:
-        return (True, "check skipped (systemctl gave no answer)")
+        return _unknown("check skipped (systemctl gave no answer)")
     if state != "enabled" and not sentinel_host.mode_has_chat():
         return (True, f"this mode has no chat; {sentinel_host.NOT_HERE}")
     return (state == "enabled",
@@ -550,27 +591,46 @@ def _report_days(agent: str) -> set[int]:
     return days
 
 
-def _was_off(agent: str, day: date, now: datetime) -> bool:
-    """Whether the runs of this check had a break at the hour `agent` runs on
-    `day`: the computer was off or asleep, or its containers were stopped."""
+def _run_hour(agent: str, day: date, now: datetime) -> float:
+    """The time of the hour `agent` runs on `day`."""
+    if agent == "morning-briefing":
+        import quiet_hours
+        at = datetime.combine(day, clock(), tzinfo=now.tzinfo)
+        at = at.replace(hour=quiet_hours._effective_hour(agent, quiet_hours.DEFAULT_AGENT_HOURS[agent], at))
+    else:
+        at = datetime.combine(day, clock(AGENT_HOURS[agent]))       # by the computer's own clock
+    return time.time() - (now.timestamp() - at.timestamp())
+
+
+# The hours of the schedule's own lines (scripts/install/install_plan.py).
+AGENT_HOURS = {"afternoon-catchup": 15, "weekly-audit": 20}
+
+
+def _in(spans: str, agent: str, day: date, now: datetime) -> bool:
+    """Whether one of running.json's `spans` holds a part of the hour
+    `agent` runs on `day`."""
     try:
-        if agent == "morning-briefing":
-            import quiet_hours
-            at = datetime.combine(day, clock(), tzinfo=now.tzinfo)
-            at = at.replace(hour=quiet_hours._effective_hour(agent, quiet_hours.DEFAULT_AGENT_HOURS[agent], at))
-        else:
-            at = datetime.combine(day, clock(15))       # by the computer's own clock
-        start = time.time() - (now.timestamp() - at.timestamp())
-        return any(a < start + 3600 and b > start for a, b in _load_json(_running_file()).get("breaks") or [])
+        start = _run_hour(agent, day, now)
+        return any(a < start + 3600 and b > start for a, b in _spans(_load_json(_running_file()).get(spans)))
     except Exception:
         return False
+
+
+def _was_off(agent: str, day: date, now: datetime) -> bool:
+    """The computer was off or asleep then, or its containers were stopped."""
+    return _in("breaks", agent, day, now)
+
+
+def _in_pause(agent: str, day: date, now: datetime) -> bool:
+    """The owner had paused the assistant then."""
+    return _in("pauses", agent, day, now)
 
 
 def _report_check(check: str, agent: str, words: str, hour: int, missed) -> tuple[bool, str]:
     """A daily report, judged from `hour` local on each day it is due. The
     verdict then stands until the report posts or the next one is due: a
-    missed one does not get well at midnight. `missed(day)` answers for a due
-    day with no post."""
+    missed one does not get well at midnight. One due in a pause is not
+    missed. `missed(day)` answers for a due day with no post."""
     now, days = _local_now(), _report_days(agent)
     due = now.date()
     waiting = (f"weekend: {words} not expected" if now.weekday() >= 5 and now.weekday() not in days
@@ -579,13 +639,15 @@ def _report_check(check: str, agent: str, words: str, hour: int, missed) -> tupl
     if waiting:
         back = [due - timedelta(days=n) for n in range(1, 8)]
         due = next((d for d in back if d.weekday() in days), None)
-        was = next((r for r in _load_json(results_file()).get("results") or []
-                    if isinstance(r, dict) and r.get("check") == check and r.get("ok") is False), None)
-        if due is None or was is None or str(_marker(agent).get("date") or "") >= due.isoformat():
+        was = _last_failure(check)
+        if (due is None or was is None or str(_marker(agent).get("date") or "") >= due.isoformat()
+                or _in_pause(agent, due, now)):
             return (True, waiting)
-        return (False, str(was.get("detail")))
+        return (False, was)
     if str(_marker(agent).get("date") or "") == due.isoformat():
         return (True, f"{words} posted today")
+    if _in_pause(agent, due, now):
+        return (True, f"the assistant was paused when the {words} was due")
     # A new install's grace counts to the hour the report was due, so the one
     # that fell in its first day is excused all day long.
     if not _marker(agent) and (_marker_system_age_hours()
@@ -641,10 +703,16 @@ def check_afternoon_posted() -> tuple[bool, str]:
 def check_weekly_audit() -> tuple[bool, str]:
     if not _expected("weekly-audit"):
         return (True, f"no weekly review on this computer's schedule; {sentinel_host.NOT_HERE}")
+    # Each of the last Sundays whose run fell in a pause gives it a week more.
+    now, paused = _local_now(), 0
+    sunday = now.date() - timedelta(days=(now.weekday() + 1) % 7 or (7 if now.hour < 20 else 0))
+    while paused < 5 and _in_pause("weekly-audit", sunday - timedelta(weeks=paused), now):
+        paused += 1
+    more = paused * 7 * 24
     age = _marker_age_hours("weekly-audit")
-    if age is not None and age <= WEEKLY_MAX_AGE_DAYS * 24:
+    if age is not None and age <= WEEKLY_MAX_AGE_DAYS * 24 + more:
         return (True, f"weekly audit posted {age / 24:.1f}d ago")
-    if age is None and _missing_key_in_grace("weekly-audit"):
+    if age is None and _marker_system_age_hours() < GRACE_HOURS["weekly-audit"] + more:
         return (True, "no weekly review yet (new install, first 8d: grace)")
     return (False, "weekly audit not posted in the last "
                    f"{WEEKLY_MAX_AGE_DAYS} days "
@@ -654,13 +722,13 @@ def check_weekly_audit() -> tuple[bool, str]:
 def check_cron_heartbeat() -> tuple[bool, str]:
     if not LEDGER_SYNC_LOG.exists():
         if _just_started():
-            return (True, _just_started())
+            return _unknown(_just_started())
         return (False, "ledger-sync.log missing — cron canary has never run")
     age_min = (time.time() - LEDGER_SYNC_LOG.stat().st_mtime) / 60.0
     if age_min <= HEARTBEAT_MAX_AGE_MIN:
         return (True, f"cron heartbeat ok (ledger-sync {age_min:.0f}m ago)")
     if _just_started():
-        return (True, _just_started())
+        return _unknown(_just_started())
     return (False, f"cron heartbeat STALE — ledger-sync.log untouched for "
                    f"{age_min:.0f}m (15-min job; is cron running / crontab "
                    f"installed?)")
@@ -692,7 +760,7 @@ def check_recent_failures() -> tuple[bool, str]:
                     hits.append(f"{name}: contains '{pat}'")
                     break
     except Exception as e:
-        return (True, f"log scan skipped ({e})")
+        return _unknown(f"log scan skipped ({e})")
     if hits:
         # Failed-attempt files first: the status light shows only these. Then
         # one hit of each kind before a second one, so the first five name all.
@@ -724,6 +792,8 @@ def check_deferred_queue() -> tuple[bool, str]:
     if age_h <= DEFERRED_MAX_AGE_H:
         return (True, f"deferred queue has {len(queue)} item(s), "
                       f"{age_h:.1f}h old — within limits")
+    if _just_started():
+        return _unknown(_just_started())
     return (False, f"deferred-posts queue STUCK: {len(queue)} item(s), "
                    f"untouched for {age_h:.0f}h — quiet-hours flush cron "
                    f"broken?")
@@ -858,7 +928,7 @@ def check_deploy_integrity() -> tuple[bool, str]:
                                    env=env).stdout.strip()
         r = _git_in_deploy_tree("rev-parse", "--short", "HEAD")
     except Exception as e:
-        return (True, f"deploy-integrity check skipped (git error: {e})")
+        return _unknown(f"deploy-integrity check skipped (git error: {e})")
     if r is None:
         return (False, f"DEPLOY TREE UNSAFE ({_UNSAFE_WHY}): {DEPLOY_DIR} or its .git is not a real "
                        f"directory owned by {os.getenv('USER') or 'the owner'} and "
@@ -873,7 +943,7 @@ def check_deploy_integrity() -> tuple[bool, str]:
                      and (deployed_head.startswith(release) or release.startswith(deployed_head))
                      else release)
     if not repo_head or not deployed_head:
-        return (True, "deploy-integrity check skipped (unreadable HEADs)")
+        return _unknown("deploy-integrity check skipped (unreadable HEADs)")
     if repo_head != deployed_head:
         return (False, f"DEPLOY DRIFT: repo HEAD {repo_head} != deployed "
                        f"{deployed_head} — a commit did not deploy "
@@ -975,7 +1045,7 @@ def check_crontab_drift() -> tuple[bool, str]:
         installed = subprocess.run(["crontab", "-l"], capture_output=True,
                                    text=True, timeout=10).stdout
     except Exception as e:
-        return (True, f"crontab -l failed ({e}) — drift check skipped")
+        return _unknown(f"crontab -l failed ({e}) — drift check skipped")
     a, b = _cron_lines(installed), _cron_lines(CRONTAB_MASTER.read_text())
     if a == b:
         return (True, "installed crontab matches crontab.master")
@@ -994,7 +1064,7 @@ def check_circuit_breakers() -> tuple[bool, str]:
         import retry_policy
         open_now = retry_policy.open_breakers()
     except Exception as e:
-        return (True, f"breaker check skipped ({e})")
+        return _unknown(f"breaker check skipped ({e})")
     graph_keys = set(getattr(retry_policy, "GRAPH_BREAKERS", {}).values())
     now = time.time()
     young = [b for b in open_now if b["service"] in graph_keys and b.get("since")
@@ -1079,7 +1149,7 @@ def check_resident_pane() -> tuple[bool, str]:
                        "per-thread sessions; heal: "
                        "scripts/ea-resident-pane.sh ensure")
     except Exception as e:
-        return (True, f"resident check skipped ({e})")
+        return _unknown(f"resident check skipped ({e})")
 
 
 def _models_watched() -> list[str] | None:
@@ -1090,6 +1160,15 @@ def _models_watched() -> list[str] | None:
         return model_routing.watched()
     except Exception:
         return None
+
+
+def _not_watched(model: str) -> tuple[bool, str] | None:
+    """The answer of a sign-in check where `model` has no work; None where
+    its sign-in is asked for."""
+    up = _models_watched()
+    if up is None:
+        return _unknown("sign-in check skipped (the models set up here cannot be read)")
+    return None if model in up else (True, f"{model.capitalize()} is not set up here; check does not apply")
 
 
 def _is_here(model: str) -> bool:
@@ -1128,7 +1207,7 @@ def _codex_login(account: str) -> tuple[bool, str]:
     if found == cl.SIGNED_IN:
         return (True, "Codex login present (codex login status)")
     if found == cl.UNKNOWN:
-        return (True, "Codex login check skipped (codex login status gave no answer)")
+        return _unknown("Codex login check skipped (codex login status gave no answer)")
     covered = f" {CODEX_COVERED};" if _claude_covers(account) else ""
     return (False, f"{cl.words(account, found)};{covered} fix: {cl.sign_in_command(account)} "
                    "(it prints a link and a code to type there)")
@@ -1137,16 +1216,16 @@ def _codex_login(account: str) -> tuple[bool, str]:
 def check_ea_bot_codex_login() -> tuple[bool, str]:
     """ea-bot's Codex sign-in, the one the chat turns and scheduled runs on
     Codex use, where Codex is set up here."""
-    if "codex" not in (_models_watched() or []):
-        return (True, "Codex is not set up here; check does not apply")
+    if out := _not_watched("codex"):
+        return out
     import codex_login
     return _codex_login(codex_login.ASSISTANT)
 
 
 def check_owner_codex_login() -> tuple[bool, str]:
     """The owner's own Codex sign-in, where that Codex sorts the mail."""
-    if "codex" not in (_models_watched() or []):
-        return (True, "Codex is not set up here; check does not apply")
+    if out := _not_watched("codex"):
+        return out
     import codex_login
     if not codex_login.owner_used():
         return (True, "the owner's own Codex has no work here; check does not apply")
@@ -1157,8 +1236,8 @@ def check_owner_claude_login() -> tuple[bool, str]:
     """The owner's own Claude sign-in, where that Claude sorts the mail. The
     mail tagger's last run says it (claude_login.owner_refused), so no run
     starts here, on any kind of install. The words are the same on each run."""
-    if "claude" not in (_models_watched() or []):
-        return (True, "Claude is not set up here; check does not apply")
+    if out := _not_watched("claude"):
+        return out
     import claude_login as cl
     if not cl.owner_used():
         return (True, "the owner's own Claude has no work here; check does not apply")
@@ -1211,7 +1290,7 @@ def _claude_login() -> tuple[bool, str]:
     elif not cl.in_docker():
         old = "renew it with scripts/install/ea-bot-token.sh, or " + old
     if _login_lost_in_bot_log():
-        return (False, "a chat turn met a lost ea-bot Claude login within the last "
+        return (False, f"{LOGIN_REFUSED} within the last "
                        f"{LOGIN_LOST_WINDOW_MIN} min (the bot log) — a stored token the "
                        "server refuses still reads as logged in to `claude auth status`; "
                        "fix: " + old + step)
@@ -1222,7 +1301,7 @@ def _claude_login() -> tuple[bool, str]:
         return (False, "ea-bot's Claude login is GONE (claude auth status: not "
                        "logged in): every run on Claude answers "
                        "'Not logged in'; fix: " + step)
-    return (True, "ea-bot login check skipped (claude auth status gave no answer)")
+    return _unknown("ea-bot login check skipped (claude auth status gave no answer)")
 
 
 def _tail(path: Path, window: int = 64_000) -> list[str]:
@@ -1240,6 +1319,12 @@ def _tail(path: Path, window: int = 64_000) -> list[str]:
 def _last_line(path: Path) -> str:
     """The last non-empty line of a log; "" when it cannot be read."""
     return next(reversed(_tail(path)), "")
+
+
+def _asked_mailbox(line: str) -> bool:
+    """Whether the ledger sync's line is of a run that the mailbox answered,
+    not of one that was skipped or ended in an error."""
+    return '"skipped"' not in line.split('"reads"')[0] and '"error"' not in line[:20] and line.startswith("{")
 
 
 def check_mail_sign_in() -> tuple[bool, str]:
@@ -1265,13 +1350,13 @@ def check_mail_sign_in() -> tuple[bool, str]:
         if accounts.configured("mail") != "graph":
             return (True, f"mail is not read through Outlook on this install; {sentinel_host.NOT_HERE}")
     except Exception as e:
-        return (True, f"Outlook sign-in check skipped ({type(e).__name__})")
+        return _unknown(f"Outlook sign-in check skipped ({type(e).__name__})")
     if not last:
-        return (True, "Outlook sign-in not checked yet (the ledger sync has not run)")
+        return _unknown("Outlook sign-in not checked yet (the ledger sync has not run)")
     if GRAPH_NO_SIGN_IN_MARKER in last:
         return (True, "no Outlook sign-in on this install yet")
-    if '"skipped"' in last:
-        return (True, "Outlook sign-in not checked by the ledger sync's last run")
+    if not _asked_mailbox(last):
+        return _unknown("Outlook sign-in not checked by the ledger sync's last run")
     return (True, "Outlook sign-in renews (the ledger sync's last run)")
 
 
@@ -1295,7 +1380,7 @@ def check_gmail_sign_in() -> tuple[bool, str]:
         import accounts
         backend = accounts.configured("mail")
     except Exception as e:
-        return (True, f"Gmail sign-in check skipped ({type(e).__name__})")
+        return _unknown(f"Gmail sign-in check skipped ({type(e).__name__})")
     if backend != "gmail":
         return (True, "mail is not read through Gmail on this install; check does not apply")
     runs = [ln for ln in _tail(LEDGER_SYNC_LOG) if ln.startswith("{")][-2:]
@@ -1305,10 +1390,10 @@ def check_gmail_sign_in() -> tuple[bool, str]:
         return (False, "Gmail sign-in is GONE: the ledger sync's last runs could not get a Gmail "
                        "token; mail reads, drafts and sends fail until it is renewed; fix: "
                        + GMAIL_SIGN_IN_FIX)
-    if not runs or '"skipped"' in runs[-1]:
-        return (True, "Gmail sign-in not checked by the ledger sync's last run")
-    if GMAIL_SIGN_IN_MARKER in runs[-1]:
-        return (True, "the ledger sync's last run got no Gmail token; its next run tries again")
+    if runs and GMAIL_SIGN_IN_MARKER in runs[-1]:
+        return _unknown("the ledger sync's last run got no Gmail token; its next run tries again")
+    if not runs or not _asked_mailbox(runs[-1]):
+        return _unknown("Gmail sign-in not checked by the ledger sync's last run")
     return (True, "Gmail sign-in renews (the ledger sync's last run)")
 
 
@@ -1338,19 +1423,19 @@ def check_tagger_heartbeat() -> tuple[bool, str]:
     subjects, so no line of it is repeated."""
     runs = _runs_tagger()
     if runs is None:
-        return (True, "tagger check skipped (crontab unreadable)")
+        return _unknown("tagger check skipped (crontab unreadable)")
     if not runs:
         return (True, "no mail tagger on this install")
     try:
         age_min = (time.time() - TAGGER_LOG.stat().st_mtime) / 60.0
     except OSError:
         if _just_started():
-            return (True, _just_started())
+            return _unknown(_just_started())
         return (False, "mail tagger log missing: the tagger has never run (is its crontab line "
                        "installed?)")
     if age_min > TAGGER_MAX_AGE_MIN:
         if _just_started():
-            return (True, _just_started())
+            return _unknown(_just_started())
         return (False, f"mail tagger STALE: its log untouched for {age_min:.0f}m (2-minute job; "
                        "is cron running / the crontab line installed?)")
     lines = [ln for ln in _tail(TAGGER_LOG) if not ln[:1].isspace()]
@@ -1397,12 +1482,12 @@ def check_mail_mediator() -> tuple[bool, str]:
         import mail_mediation
         on = mail_mediation.mediation_active_for_resident()
     except Exception as e:
-        return (True, f"mediator check skipped ({type(e).__name__})")
+        return _unknown(f"mediator check skipped ({type(e).__name__})")
     if not on:
         return (True, "mail mediation is off")
     state, detail = _settled(_mediator_state)
     if state is not False:
-        return (True, detail)
+        return _not_down(detail)
     return (False, f"{detail}: mail reads and drafts from chat turns and cron lanes fail; "
                    f"fix: {sentinel_host.restart_step(MEDIATOR_UNIT)}")
 
@@ -1427,8 +1512,9 @@ def check_ledger_parts() -> tuple[bool, str]:
     try:
         import ledger
     except Exception as e:
-        return (True, f"parts check skipped ({type(e).__name__})")
-    return ledger.parts_health()
+        return _unknown(f"parts check skipped ({type(e).__name__})")
+    ok, detail = ledger.parts_health()
+    return _unknown(detail) if ok and re.search("check skipped|was busy", detail) else (ok, detail)
 
 
 CHECKS = [
@@ -1531,12 +1617,41 @@ def _load_state() -> dict:
     return _load_json(STATE_FILE)
 
 
-def _save_state(state: dict) -> None:
+def _save_state(state: dict) -> bool:
+    """Whether the state was written. When it was not, the caller keeps the
+    alert from being repeated (_sign_told)."""
+    saved = _write(STATE_FILE, state)
+    if saved:
+        _sign_told("", 0)
+    return saved
+
+
+def _lock_file() -> Path:
+    return STATE_FILE.parent / "check.lock"
+
+
+def _sign(fingerprint: str) -> int:
+    return int(hashlib.sha256(fingerprint.encode()).hexdigest()[:7], 16)
+
+
+def _sign_told(fingerprint: str, at: float) -> None:
+    """Mark on the lock file's two times that an alert of these problems
+    went out at `at`: a full disk still takes them, where it takes no state.
+    A state that was written needs no mark."""
     try:
-        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        STATE_FILE.write_text(json.dumps(state, indent=2))
-    except Exception:
+        os.utime(_lock_file(), (_sign(fingerprint) if fingerprint else 0, at))
+    except OSError:
         pass
+
+
+def _told_by_sign(fingerprint: str) -> float:
+    """When an alert of these problems went out that no state records; 0
+    without one."""
+    try:
+        st = _lock_file().stat()
+    except OSError:
+        return 0
+    return st.st_mtime if st.st_mtime and int(st.st_atime) == _sign(fingerprint) else 0
 
 
 def results_file() -> Path:
@@ -1573,12 +1688,7 @@ def write_results(results: list[dict], now: float | None = None) -> None:
                 for name, began in sorted(was.items()) if name not in since and _parse_iso(began)]
     doc = {"version": 1, "checked": _iso(now), "results": results, "since": since,
            "cleared": cleared[-CLEARED_MAX:]}
-    try:
-        import atomic_io
-        path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_io.write_json(path, doc, mode=0o600)
-    except Exception as e:
-        _log_local({"ts": _iso(now), "event": "results_not_written", "error": str(e)[:200]})
+    _write(path, doc)
 
 
 # A service's name in the breaker check's detail: first, or after the
@@ -1607,20 +1717,31 @@ def _problem_keys(check: str, detail: str) -> list[str]:
         parts = [_failure_kind(hit) for hit in detail.split(": ", 1)[-1].split("; ")]
     else:
         parts = [_AGE.sub("#", detail)]
-    return sorted({f"{check}:{hashlib.sha256(part.encode()).hexdigest()[:10]}" for part in parts})
+    # A refused sign-in shows only after a chat turn: it is known for a day.
+    day = ":day" if check == "ea_bot_login" and detail.startswith(LOGIN_REFUSED) else ""
+    return sorted({f"{check}:{hashlib.sha256(part.encode()).hexdigest()[:10]}{day}" for part in parts})
 
 
-def _known_problems(state: dict, now: float) -> dict[str, float]:
+def _known_problems(state: dict, keys: list[str], now: float) -> dict[str, float]:
     """The problems told already, each with the last time it was there: those
     of the last run, however long ago that was, and those gone since. One
-    gone for KNOWN_S is forgotten, so it is new when it comes back; a lost
-    sign-in for a day, since a refused one shows only after a chat turn."""
+    gone for KNOWN_S is forgotten, so it is new when it comes back; a refused
+    sign-in for a day, unless a new one was made after its last alert."""
     last_run = {key: now for key in str(state.get("fingerprint") or "").split(",") if key}
+    if "known" not in state:
+        # Written before the keys were kept: its fingerprint names the checks.
+        told = {key.split(":")[0] for key in last_run}
+        last_run |= {key: now for key in keys if key.split(":")[0] in told}
     gone = state.get("known")
-    gone = {key: seen for key, seen in (gone if isinstance(gone, dict) else {}).items()
-            if _number(seen) and now - seen < (
-                REALERT_HOURS * 3600 if _SIGN_IN_CHECK.search(key.split(":")[0]) else KNOWN_S)}
-    return gone | last_run
+    gone = {key: seen for key, seen in (gone if isinstance(gone, dict) else {}).items() if _number(seen)}
+    long = (REALERT_HOURS * 3600 if any(key.endswith(":day") for key in gone)
+            and (_claude_signed_in_at() or 0) <= _stamp(state, "last_alert_ts") else KNOWN_S)
+    return {key: seen for key, seen in gone.items()
+            if now - seen < (long if key.endswith(":day") else KNOWN_S)} | last_run
+
+
+def _stamp(state: dict, key: str) -> float:
+    return state[key] if _number(state.get(key)) else 0
 
 
 def run_checks() -> list[dict]:
@@ -1629,7 +1750,9 @@ def run_checks() -> list[dict]:
         try:
             ok, detail = fn()
         except Exception as e:
-            ok, detail = True, f"check crashed ({type(e).__name__}: {e}) — skipped"
+            ok, detail = _unknown(f"check crashed ({type(e).__name__}: {e}) — skipped")
+        if isinstance(detail, _NoAnswer) and (was := _last_failure(name)) is not None:
+            ok, detail = False, was
         if not ok and _SIGN_IN_CHECK.search(name) and _marker_system_age_hours() < FIRST_DAY_H:
             ok, detail = True, f"new install, no alert in its first {FIRST_DAY_H}h: {detail}"
         results.append({"check": name, "ok": ok, "detail": detail})
@@ -1642,7 +1765,7 @@ def _only_run() -> object:
     place for the lock, the run goes on."""
     try:
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        lock = open(STATE_FILE.parent / "check.lock", "w")
+        lock = open(_lock_file(), "a")      # its times are kept (_sign_told)
     except OSError:
         return True
     try:
@@ -1658,23 +1781,23 @@ def _alert_due(state: dict, new: bool, now: float) -> bool:
     then once an hour), or REALERT_HOURS since the last one."""
     if new:
         return True
-    tries = state.get("tries", 0)
+    tries = _stamp(state, "tries")
     if tries:
-        return tries < QUICK_TRIES or now - state.get("last_try_ts", 0) >= SLOW_TRY_S
-    return now - state.get("last_alert_ts", 0) >= REALERT_HOURS * 3600
+        return tries < QUICK_TRIES or now - _stamp(state, "last_try_ts") >= SLOW_TRY_S
+    return now - _stamp(state, "last_alert_ts") >= REALERT_HOURS * 3600
 
 
 def cmd_check(as_json: bool, force_alert: bool) -> int:
-    if not _ea_enabled():
-        if as_json:
-            print(json.dumps({"skipped": "ea_enabled is false"}))
-        return 0
-
+    paused = not _ea_enabled()
     lock = _only_run()
     if lock is None:
         print("another run of the sentinel is on; this one ends")
         return 0
-    _note_run()
+    _note_run(paused)
+    if paused:
+        if as_json:
+            print(json.dumps({"skipped": "ea_enabled is false"}))
+        return 0
     _marker_system_age_hours()      # the first run starts a new install's grace
     results = run_checks()
     write_results(results)
@@ -1685,10 +1808,12 @@ def cmd_check(as_json: bool, force_alert: bool) -> int:
     keys = sorted(key for r in failing for key in _problem_keys(r["check"], r["detail"]))
     fingerprint = ",".join(keys)
     state = _load_state()
-    prev_fp = state.get("fingerprint", "")
-    last_alert = state.get("last_alert_ts", 0)
     now_ts = time.time()
-    known = _known_problems(state, now_ts)
+    if keys and (told := _told_by_sign(fingerprint)) > _stamp(state, "last_alert_ts"):
+        state = {**state, "fingerprint": fingerprint, "last_alert_ts": told, "tries": 0}
+    prev_fp = str(state.get("fingerprint") or "")
+    last_alert = _stamp(state, "last_alert_ts")
+    known = _known_problems(state, keys, now_ts)
     no_sign_in = any(_SIGN_IN_CHECK.search(r["check"]) for r in failing)
     new = any(key not in known and not (no_sign_in and key.startswith("recent_failures:")) for key in keys)
     known.update({key: now_ts for key in keys})
@@ -1708,12 +1833,14 @@ def cmd_check(as_json: bool, force_alert: bool) -> int:
             delivered = _post_alert(text)
             if not delivered or any(r["check"] == "service_active" for r in failing):
                 delivered = _push_alert(text) or delivered
-            tries = 0 if delivered else 1 + (0 if new else state.get("tries", 0))
-            _save_state({"fingerprint": fingerprint, "known": known,
-                         "last_alert_ts": now_ts if delivered else last_alert,
-                         "tries": tries, "last_try_ts": now_ts,
-                         "failing_since": state.get("failing_since")
-                         or datetime.now(timezone.utc).isoformat()})
+            tries = 0 if delivered else 1 + (0 if new else _stamp(state, "tries"))
+            saved = _save_state({"fingerprint": fingerprint, "known": known,
+                                 "last_alert_ts": now_ts if delivered else last_alert,
+                                 "tries": tries, "last_try_ts": now_ts,
+                                 "failing_since": state.get("failing_since")
+                                 or datetime.now(timezone.utc).isoformat()})
+            if delivered and not saved:
+                _sign_told(fingerprint, now_ts)
             _log_local({"ts": datetime.now(timezone.utc).isoformat(),
                         "event": "alert", "delivered": delivered,
                         "failing": [r["check"] for r in failing]})
@@ -1725,16 +1852,19 @@ def cmd_check(as_json: bool, force_alert: bool) -> int:
                 print(f"{stamp} PROBLEM {r['check']}: {r['detail']}")
         return 1
 
-    # All clear — post recovery exactly once if we were failing.
-    if prev_fp:
+    # All clear. A problem that went away is known for a time yet; the
+    # recovery is told once none is, and only when the state could be reset.
+    was_fp = prev_fp or str(state.get("was") or "")
+    if known:
+        _save_state({**state, "fingerprint": "", "known": known, "was": was_fp})
+    elif _save_state({}) and was_fp:
         if last_alert:      # an alert that reached nobody has no recovery to tell
-            was = ", ".join(sorted({key.split(":")[0] for key in prev_fp.split(",")}))
+            was = ", ".join(sorted({key.split(":")[0] for key in was_fp.split(",")}))
             text = f":white_check_mark: *EA SENTINEL*: all checks recovered (was: {was})"
             if not _post_alert(text):
                 _push_alert(text, "is well again.")
         _log_local({"ts": datetime.now(timezone.utc).isoformat(),
-                    "event": "recovered", "was": prev_fp})
-    _save_state({})
+                    "event": "recovered", "was": was_fp})
     if not as_json:
         print(f"{stamp} all checks ok")
     return 0

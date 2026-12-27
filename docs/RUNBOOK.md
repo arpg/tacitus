@@ -34,8 +34,16 @@ alert.
 - **How often.** The same problem gives one alert a day, and a different
   problem alerts at once. An alert that reached nobody is tried again on the
   next runs, then once an hour.
+- **When it is well again.** The status light shows it on the next run. The
+  one message that all is well comes an hour and a half after the last
+  problem ended. A problem that is back within that time is the same one. A
+  Claude sign-in that a chat turn found refused is the same one for a day, or
+  until you sign in again.
+- **A check with no answer.** It ends no problem: the last answer stands
+  until the check gets a new one.
 - **A missed report.** It counts as missed until the next one posts. If the
-  computer was off or asleep when the report was due, the alert says so.
+  computer was off or asleep when the report was due, the alert says so. A
+  report that was due while you had paused Tacitus is not missed.
 
 ---
 
