@@ -378,18 +378,44 @@ start is left to find. "Tuesday at 1:00 works" names the start: the card
 carries no such line. "Tuesday after 1:00" and "the 1:00 PM window" name
 none.
 
-An answer that names a weekday takes no time, and waits for you, when it
-leaves a doubt: two offered dates fit it, it says "next Tuesday", it says
-"this Tuesday" and the offered one is later, it names another date or
-month beside the weekday, its clock is on their own zone ("2 PM my time"),
-it puts a condition ("if we can use Zoom"), it says no or maybe, or it
-likes another day or time better ("3 PM would be better"). An offered date
-that has passed does not count when a later one fits.
+An answer names a time by a weekday, a date, a clock, or a day and a
+clock. One rule reads them all. The answer takes no time when it leaves a
+doubt:
+
+- It says no or maybe, or it asks ("Does Tue Dec 1 at 2:15 PM work?").
+- It puts a condition ("if we can use Zoom").
+- It only limits the start of a single time ("after 2:15 PM"), or names a
+  part of the day that the time is not in ("Tuesday morning").
+- Its clock is on their own zone ("2 PM my time", "2 PM London time").
+- It likes another day or time better ("3 PM would be better").
+- Two offered dates fit it, it says "next Tuesday" with no date, or "this
+  Tuesday" when the offered one is later, or it names another date or
+  month. An offered date that has passed does not count when a later one
+  fits.
+
+Words about something else do not undo the yes: "Tue Dec 1 at 2:15 PM
+works. Can we use Zoom?", "..., I can't do Wednesday", "..., no need for
+an agenda". Your own place is your clock: with your calendar on Mountain
+Time, "2:15 PM Denver time" is 2:15 PM. An answer that gives both clocks
+("2:15 PM MT / 4:15 PM my time works") takes your time.
+
+No answer is lost. A scheduling thread opens and reads the answer when it
+names a date and clock you offered and leaves a doubt, says yes to a day
+or a clock of one offered time with a doubt, or names another date and
+clock. Mail that Tacitus keeps away from hosted models opens no thread:
+the reason goes on its item in your list. Any other answer stays in your
+mail as an ordinary message.
 
 An answer that takes an offered window leaves the start to your
 confirming reply: "see you Tuesday at 2:30 PM" puts the invite at 2:30 PM.
 When they limited the start ("Tuesday after 2 PM works") and your reply
 does not name it, Tacitus offers no invite.
+
+Your reply settles an answer that left a condition or a maybe: they write
+"2:15 PM works if we can use Zoom", you write "Zoom is fine, see you
+Tuesday", and the Send an invite button is for the date you offered. After
+a no, a question or a time on their clock, only a reply that names one of
+your times does.
 
 ```bash
 python3 preprocessor/sched_thread_state.py analyze --thread-file thread.json   # what the thread says

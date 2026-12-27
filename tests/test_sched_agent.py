@@ -309,6 +309,31 @@ def test_time_parsing_handles_the_common_shapes():
     assert sa.extract_times("Jan 5 at 10am", TODAY, TZ)[0][0]["start"].year == 2027
 
 
+def test_a_range_is_one_time_with_any_dash_and_a_zone_said_twice():
+    """Outlook writes "8:00 - 9:00 PM" with an en dash."""
+    def spans(text):
+        return [(t["start"].strftime("%m-%d %H:%M"), t["end"] and t["end"].strftime("%H:%M"))
+                for t in sa.extract_times(text, today=date(2026, 11, 20), tz=ZoneInfo("America/Denver"))[0]]
+    for text in ("Dec 1, 8:00–9:00 PM", "Dec 1, 8:00 PM – 9:00 PM", "Dec 1, 8:00 PM MT – 9:00 PM MT",
+                 "Dec 1, 10:00 PM ET - 11:00 PM ET", "Dec 1 – 8:00 to 9:00 PM", "Dec 1–2, 8:00–9:00 PM"):
+        assert spans(text) == [("12-01 20:00", "21:00")], text
+    # two clocks on two zones are the same hour, not a range
+    assert spans("Dec 1, 8:00 PM MT – 10:00 PM ET")[0][0] == "12-01 20:00"
+    assert spans("Dec 1 – 8 PM") == [("12-01 20:00", None)]
+
+
+def test_a_clock_that_no_clock_shows_is_no_time():
+    assert sa.extract_times("Tue Oct 13 at 2:75 PM works.", TODAY, TZ)[0] == []
+    # the end is unread, the start is read
+    assert _fmt(sa.extract_times("Tue Oct 13 2:00-2:75 PM", TODAY, TZ)[0]) == [("10-13 14:00", None)]
+    # every clock two numbers can spell is read or left, and none raises
+    for h in (0, 2, 12, 13, 23, 24, 25, 99):
+        for m in (0, 30, 59, 60, 75, 99):
+            for tail in ("", " PM", " am", " to 3:61 PM"):
+                for t in sa.extract_times(f"Tue Oct 13 at {h}:{m:02d}{tail} works.", TODAY, TZ)[0]:
+                    assert t["start"].minute == m
+
+
 def test_a_month_and_day_take_the_first_year_from_sixty_days_before_the_text():
     """A date with no year is the first one on or after 60 days before the
     day the text was written, across a year's turn both ways."""
