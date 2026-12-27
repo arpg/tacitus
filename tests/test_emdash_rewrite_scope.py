@@ -227,7 +227,7 @@ def _confirm_ns(tmp: Path):
     frontend = MemoryFrontend()
     built = {"body": "rewritten body"}
     ns = {
-        "json": json, "os": __import__("os"), "time": time, "_atomic": _atomic,
+        "json": json, "re": re, "os": __import__("os"), "time": time, "_atomic": _atomic,
         "threading": __import__("threading"),
         "datetime": __import__("datetime").datetime,
         "timezone": __import__("datetime").timezone,

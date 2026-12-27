@@ -5199,6 +5199,29 @@ function drawSignins(d) {
     m.step ? h('p', { class: 's-step' }, h('code', {}, m.step), h('button', { type: 'button', class: 'btn small', onclick: () => copyText(m.step) }, 'Copy')) : null)));
 }
 
+// The private mail threads the owner opened, each with the button of its Home item that takes it back (/settings/opened):
+// shown only while there is one, or to say what the last one's button did.
+function drawOpened(d, said = '') {
+  const list = d.threads || [];
+  $('opened').hidden = !list.length && !said;
+  $('op-list').replaceChildren(...list.map((t) => h('li', {}, h('span', { class: 's-name' }, t.title),
+    h('p', {}, `${t.who ? `${t.who}. ` : ''}${t.at ? `Opened ${new Date(t.at * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })}.` : ''}`),
+    h('button', { type: 'button', class: 'btn small', 'aria-label': `${d.label}: ${t.title}`, onclick: () => keepAgain(t.id) }, d.label))));
+  $('op-note').textContent = said;
+}
+async function keepAgain(id) {
+  $('op-list').querySelectorAll('button').forEach((el) => { el.disabled = true; }); // one at a time: each answer is the whole list
+  try {
+    const got = await call('POST', '/settings/opened', { unshow: id });
+    S.homeStale = true;
+    drawOpened(got, keepAgain.said = got.said);
+  } catch (e) {
+    $('op-note').textContent = keepAgain.said = `Not changed: ${e.message}`;
+    $('op-list').querySelectorAll('button').forEach((el) => { el.disabled = false; });
+  }
+  $('settings-back').focus({ preventScroll: true }); // the button is gone, or was off for a moment
+}
+
 // The light looked again and found a change, so Settings > Models, where it is open, reads the sign-ins again.
 function signinsAgain() {
   const box = $('settings');
@@ -5333,6 +5356,13 @@ async function settingsPage(page, again = false) {
   const reads = [call('GET', '/settings/routing').then(draw(drawRouting)).catch(failed('simple-note'))];
   if (((S.me && S.me.settings) || []).includes('signin')) {
     reads.push(call('GET', '/settings/signin').then(draw(drawSignins), () => { if (settingsPage.run === run) $('signins').hidden = true; }));
+  }
+  if (!again) { $('opened').hidden = true; $('op-list').replaceChildren(); keepAgain.said = ''; }
+  if (((S.me && S.me.settings) || []).includes('opened')) {
+    reads.push(call('GET', '/settings/opened').then(draw((d) => drawOpened(d, keepAgain.said)), (e) => {
+      if (settingsPage.run === run) $('opened').hidden = e.status === 403; // a device that may not press the button
+      failed('op-note', 'the list')(e);
+    }));
   }
   await Promise.all(reads);
 }

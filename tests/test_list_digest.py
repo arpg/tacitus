@@ -508,7 +508,7 @@ def test_resolve_redirect_walks_hops_under_the_address_policy(monkeypatch=None):
         "https://www.example.edu/b": (200, ""),
     }
 
-    def fake_head(url, headers=None, timeout=None, allow_redirects=None, hooks=None):
+    def fake_head(_web, url, headers=None, timeout=None, allow_redirects=None, hooks=None):
         assert allow_redirects is False
         seen_hops.append(url)
         code, loc = responses[url]
@@ -525,8 +525,8 @@ def test_resolve_redirect_walks_hops_under_the_address_policy(monkeypatch=None):
         yield
 
     import requests
-    orig = (requests.head, fetch_url.validate_url, fetch_url.pinned_dns)
-    requests.head, fetch_url.validate_url, fetch_url.pinned_dns = fake_head, fake_validate, fake_pin
+    orig = (requests.Session.head, fetch_url.validate_url, fetch_url.pinned_dns)
+    requests.Session.head, fetch_url.validate_url, fetch_url.pinned_dns = fake_head, fake_validate, fake_pin
     try:
         assert ld.resolve_redirect("https://click.example.edu/?qs=1") == "https://www.example.edu/b"
         assert seen_hops == ["https://click.example.edu/?qs=1", "https://www.example.edu/a",
@@ -545,7 +545,7 @@ def test_resolve_redirect_walks_hops_under_the_address_policy(monkeypatch=None):
             assert ld.resolve_redirect("http://93.184.216.34/a") == "http://93.184.216.34/a"
             assert seen_hops == ["http://93.184.216.34/a"]
     finally:
-        requests.head, fetch_url.validate_url, fetch_url.pinned_dns = orig
+        requests.Session.head, fetch_url.validate_url, fetch_url.pinned_dns = orig
 
 
 def test_newsletter_entry_kind_settings_and_no_job_drops():

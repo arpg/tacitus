@@ -70,7 +70,8 @@ DEFAULT_MAX_ITEM_CHARS = 2200
 RAW_FALLBACK_CHARS = 14000
 MAX_LINKS_PER_ITEM = 8
 REDIRECT_HOPS = 5
-REDIRECT_TIMEOUT_S = 8
+REDIRECT_TIMEOUT_S = 8      # one wait
+REDIRECT_TOTAL_S = 24       # all hops of one link
 
 # Per-list keys the skill needs to see on every entry, with defaults.
 LIST_PASSTHROUGH = {
@@ -630,35 +631,36 @@ def resolve_redirect(url: str, hops: int = REDIRECT_HOPS,
     and pinning DNS the same way, so a newsletter link cannot steer the
     preprocessor at an internal service. Returns the input on any failure;
     the caller keeps the tracking URL, which still works."""
-    import requests
     import fetch_url
+    import http_answer
     import outbound_log
     current = url
     good = url  # the last hop that passed the policy and answered
     walk = secrets.token_hex(8)  # one id for this call's hops (outbound_review)
     try:
-        for hop in range(hops):
-            try:
-                info = fetch_url.validate_url(current)
-            except fetch_url.BlockedURL as e:
-                outbound_log.note("blocked", "list_digest", url=current, reason=str(e),
-                                  method="HEAD", hop=hop)
-                raise
-            current = info["url"]    # the host that was checked, and no other reading of it
-            with fetch_url.pinned_dns(info["host"], info["addrinfo"]):
-                resp = requests.head(current, headers={"User-Agent": fetch_url.USER_AGENT},
-                                     timeout=timeout, allow_redirects=False,
-                                     hooks={"response": fetch_url.one_hop})
-            # Every hop goes on the reviewed outbound log (outbound_log).
-            outbound_log.note("fetch", "list_digest", url=current, host=info["host"],
-                              ip=info["ips"][0], method="HEAD", status=resp.status_code,
-                              hop=hop, walk=walk)
-            good = current
-            loc = resp.headers.get("Location", "")
-            if resp.status_code in fetch_url.REDIRECT_STATUSES and loc:
-                current = fetch_url.next_hop(current, loc)
-                continue
-            return current
+        with http_answer.within(REDIRECT_TOTAL_S) as web:
+            for hop in range(hops):
+                try:
+                    info = fetch_url.validate_url(current)
+                except fetch_url.BlockedURL as e:
+                    outbound_log.note("blocked", "list_digest", url=current, reason=str(e),
+                                      method="HEAD", hop=hop)
+                    raise
+                current = info["url"]    # the host that was checked, and no other reading of it
+                with fetch_url.pinned_dns(info["host"], info["addrinfo"]):
+                    resp = web.head(current, headers={"User-Agent": fetch_url.USER_AGENT},
+                                    timeout=timeout, allow_redirects=False,
+                                    hooks={"response": fetch_url.one_hop})
+                # Every hop goes on the reviewed outbound log (outbound_log).
+                outbound_log.note("fetch", "list_digest", url=current, host=info["host"],
+                                  ip=info["ips"][0], method="HEAD", status=resp.status_code,
+                                  hop=hop, walk=walk)
+                good = current
+                loc = resp.headers.get("Location", "")
+                if resp.status_code in fetch_url.REDIRECT_STATUSES and loc:
+                    current = fetch_url.next_hop(current, loc)
+                    continue
+                return current
     except Exception as e:  # blocked, DNS, timeout: keep the last good hop
         print(f"list_digest: redirect resolve stopped for {url[:60]}...: {e}",
               file=sys.stderr)

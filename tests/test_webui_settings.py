@@ -181,7 +181,7 @@ def test_the_settings_screen_renders_the_rows_and_saves_the_table(app):
     switch.locator("button", has_text="Open Advanced").click()   # it opens the rest in place
     expect(advanced).to_have_attribute("open", "")
     expect(advanced.locator("summary")).to_be_focused()
-    expect(page.locator("#routing-settings .s-key").first).to_have_text(
+    expect(advanced.locator(".s-key").first).to_have_text(
         "Each task runs on your own model, on one of the AI services, or on Auto, which lets Tacitus choose. "
         "Where a task can use more than one AI service, you can choose which.")
     # the presets head Advanced: a button each, and Save current as...

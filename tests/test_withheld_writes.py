@@ -395,7 +395,7 @@ def _card_ns(tmp: Path):
     frontend = MemoryFrontend()
     built = {"fp": "fp-restored"}
     retired_cards = []
-    ns = {"json": json, "os": __import__("os"), "time": time, "_atomic": atomic_io,
+    ns = {"json": json, "re": re, "os": __import__("os"), "time": time, "_atomic": atomic_io,
           "threading": __import__("threading"), "datetime": datetime, "timezone": timezone,
           "EA_DIR": tmp, "MAX_CONFIRM_AGE_HOURS": 48,
           "_private_state": lambda name: tmp / name,

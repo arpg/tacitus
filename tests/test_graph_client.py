@@ -243,7 +243,7 @@ class _FakeResp:
 
 
 def _patched_graph_get(mock_responses):
-    """Run gc.graph_get with requests.get returning a queued sequence
+    """Run gc.graph_get with a request returning a queued sequence
     of fake responses, and time.sleep neutered so the test runs fast."""
     state = {"i": 0, "waits": []}
     def fake_requests_get(*a, **kw):
@@ -252,7 +252,7 @@ def _patched_graph_get(mock_responses):
         return r
     def fake_sleep(s):
         state["waits"].append(s)
-    with patch("requests.get", side_effect=fake_requests_get), \
+    with patch.object(gc, "_direct", side_effect=fake_requests_get), \
          patch.object(gc, "_headers", return_value={}), \
          patch.object(gc, "_api_base", return_value="https://graph"), \
          patch("time.sleep", side_effect=fake_sleep):
@@ -383,7 +383,7 @@ def _lane_get(responses, lane):
         r = responses[state["i"]]
         state["i"] += 1
         return r
-    with patch("requests.get", side_effect=fake_requests_get), \
+    with patch.object(gc, "_direct", side_effect=fake_requests_get), \
          patch.object(gc, "_headers", return_value={}), \
          patch.object(gc, "_api_base", return_value="https://graph"), \
          patch("time.sleep", side_effect=state["waits"].append):
@@ -417,7 +417,7 @@ def test_a_call_does_not_wait_past_its_deadline():
         return responses[state["i"] - 1]
 
     with _fresh_breakers(), \
-         patch("requests.get", side_effect=fake_requests_get), \
+         patch.object(gc, "_direct", side_effect=fake_requests_get), \
          patch.object(gc, "_headers", return_value={}), \
          patch.object(gc, "_api_base", return_value="https://graph"), \
          patch("time.sleep", side_effect=state["waits"].append):

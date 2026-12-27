@@ -294,7 +294,8 @@ def _clean_list(values) -> list[str]:
 def config() -> dict:
     """The validated config. All switches off outside an owner process,
     when the file is absent or malformed, or when it names no https
-    endpoint and model."""
+    endpoint and model. `unread` is set when the file is there and does not
+    read (mail_privacy.rules_unread)."""
     cfg = _off()
     if not _owner():
         return cfg
@@ -305,9 +306,9 @@ def config() -> dict:
         return cfg
     except Exception as e:
         print(f"remote_llm: config unreadable, every switch off: {e}", file=sys.stderr)
-        return cfg
+        return {**cfg, "unread": True}
     if not isinstance(raw, dict):
-        return cfg
+        return {**cfg, "unread": True}
     # Housekeeping (row_housekeeping.py): `nightly` reads a few old rows a
     # night and rewrites notes that went out of date. It runs on the
     # hosted model, so it needs no endpoint here.

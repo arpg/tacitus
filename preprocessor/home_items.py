@@ -287,7 +287,7 @@ NOT_NOW_SAID = f"Not now. {_brand.assistant()} will not ask about this project a
 # on the opened item alone, with the line the app asks before it acts.
 SHOW = {"id": "show", "label": f"Show this thread to {_brand.assistant()}"}
 SHOW_CONFIRM = ("{names} can then read this thread like your other mail, new messages in it too. "
-                "Your other private threads stay private.{files} You can undo this here while the item is on Home.")
+                "Your other private threads stay private.{files} You can undo this here, or later in Settings, Models, on your own network.")
 SHOW_FILES = " Files from applicants stay private too."
 UNSHOW = {"id": "unshow", "label": "Keep it private again", "style": "plain"}
 SHOW_KINDS = ("reply", "question", "item", "proposal", "conversation")  # Keep it private again: any kind

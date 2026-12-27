@@ -141,11 +141,17 @@ def _response(method: str, url: str, status: int, headers: dict, content: bytes,
     resp.url = url
     resp.reason = requests.status_codes._codes.get(status, [""])[0].replace("_", " ").title()
     resp.encoding = "utf-8"
-    try:
-        resp.request = requests.Request(method, url, params=params).prepare()
-    except Exception:
-        pass
+    resp.request = _prepared(method, url, params)
     return resp
+
+
+def _prepared(method: str, url: str, params=None) -> Optional[requests.PreparedRequest]:
+    """The request that an answer or an error names: graph_client tells from
+    its address whether an error is Outlook's."""
+    try:
+        return requests.Request(method, url, params=params).prepare()
+    except Exception:
+        return None
 
 
 def request(method: str, url: str, *, headers: Optional[dict] = None, params=None,
@@ -165,12 +171,18 @@ def request(method: str, url: str, *, headers: Optional[dict] = None, params=Non
     confirm = getattr(_local, "confirm", None)
     if confirm:
         message["confirm"] = confirm
-    answer = _ask(message, float(timeout) + 45)
+    try:
+        answer = _ask(message, float(timeout) + 45)
+    except requests.exceptions.Timeout as e:
+        e.request = _prepared(method, url, params)
+        raise
     if answer.get("ok"):
         return _response(method, url, int(answer["status"]), answer.get("headers") or {},
                          base64.b64decode(answer.get("body_b64") or ""), params)
     status = int(answer.get("status") or 502)
     why = str(answer.get("why") or "the Graph gate failed")
+    if answer.get("timeout"):       # the kind of error that a request with no gate gives
+        raise requests.exceptions.ReadTimeout(why, request=_prepared(method, url, params))
     resp = _response(method, url, status, {"X-EA-Gate": "refused"},
                      _json.dumps({"error": {"code": "GraphGate", "message": why}}).encode("utf-8"),
                      params)
