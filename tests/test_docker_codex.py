@@ -480,8 +480,10 @@ def test_the_tests_in_the_image_see_neither_of_its_programs():
     links = dict(re.findall(r"ln -s (/opt/[\w-]+)/\S+ /usr/local/bin/(\w+);", text))
     assert sorted(links.values()) == ["claude", "codex"], "each is a link into a folder of its own"
     assert not re.search(r"> /usr/local/bin/|/tmp/\w+ /usr/local/bin/", text), "and no program is a file there"
-    run = next(ln for ln in (ROOT / ".github" / "workflows" / "ci.yml").read_text().splitlines()
-               if "docker run" in ln and "--user owner" in ln)
+    workflow = ROOT / ".github" / "workflows" / "ci.yml"
+    if not workflow.exists():
+        pytest.skip("the image holds no workflows")
+    run = next(ln for ln in workflow.read_text().splitlines() if "docker run" in ln and "--user owner" in ln)
     assert set(re.findall(r"--tmpfs (\S+)", run)) == set(links)
 
 
