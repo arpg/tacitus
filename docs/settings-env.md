@@ -13,7 +13,6 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_AUDIT_REFRESH` | `deploy/apply-host.sh`, `deploy/audit-refresh.sh` |  |
 | `EA_BOT_CLAUDE` | `scripts/ea-bot-shell.sh`, `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_BOT_COLLECT_OUT` | `run-plugin.sh` |  |
-| `EA_BOT_CREDENTIALS` | `preprocessor/sentinel.py` |  |
 | `EA_BOT_EA_DIR` | `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_BOT_HOME` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/entrypoint.sh`, `deploy/enable-codex.sh`, `deploy/enable-dashboard.sh`, `deploy/enable-deck-builder.sh`, and 33 more | `/home/ea-bot` |
 | `EA_BOT_PLUGIN_DIR` | `run-plugin.sh` |  |
@@ -36,7 +35,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_CARD_ITEM` | `preprocessor/plugin_cards.py` |  |
 | `EA_CARD_TOKEN` | `preprocessor/overleaf_tools.py`, `preprocessor/plugin_cards.py`, `preprocessor/publish_gate.py`, `preprocessor/site_tools.py` |  |
 | `EA_CHANNEL_LABEL` | `ea-chat-bot.py`, `preprocessor/chatbot/turn_session.py` |  |
-| `EA_CLAUDE_BIN` | `preprocessor/claude_cli.py`, `preprocessor/mail_tagger.py` |  |
+| `EA_CLAUDE_BIN` | `preprocessor/claude_cli.py`, `preprocessor/claude_login.py`, `preprocessor/mail_tagger.py` |  |
 | `EA_CLAUDE_HOME` | `preprocessor/session_index.py` | `str(Path.home() / '.claude')` |
 | `EA_CLAUDE_PROBE` | `preprocessor/claude_cli.py` | `''` |
 | `EA_CLAUDE_PROJECT_DIR` | `preprocessor/session_index.py` |  |
@@ -47,7 +46,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_CODEX_CLI` | `scripts/ea-doctor.py` |  |
 | `EA_CODEX_MODEL` | `deploy/enable-codex.sh` |  |
 | `EA_CODEX_SRC` | `deploy/enable-codex.sh` |  |
-| `EA_CONTAINER` | `preprocessor/claude_cli.py`, `preprocessor/codex_login.py`, `scripts/ea-doctor.py` |  |
+| `EA_CONTAINER` | `preprocessor/codex_login.py`, `scripts/ea-doctor.py` |  |
 | `EA_CORE_DIR` | `preprocessor/plugin_install.py`, `preprocessor/plugin_registry.py` |  |
 | `EA_CRONTAB_MASTER` | `preprocessor/sentinel.py` |  |
 | `EA_CRON_DIR` | `deploy/deny-resident-cron.sh` | `/usr/lib/cron` |
@@ -56,7 +55,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_DASH_TOKEN` | `deploy/enable-dashboard.sh`, `deploy/macos/ea-service-run.sh`, `preprocessor/owner_trust.py`, `preprocessor/project_dashboard.py`, `scripts/ea-doctor.py` | `''` |
 | `EA_DEBUG` | `ea-chat-bot.py`, `preprocessor/graph_client.py`, `scripts/owner-io.sh` |  |
 | `EA_DECKS_ROOT` | `preprocessor/fetch_url.py`, `preprocessor/mail_mediation.py` | `str(Path.home() / 'presentations')` |
-| `EA_DIR` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/crontab.py`, `deploy/docker/entrypoint.sh`, `deploy/enable-dashboard.sh`, `deploy/enable-deck-builder.sh`, and 153 more | `Path.home() / '.ea'` |
+| `EA_DIR` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/crontab.py`, `deploy/docker/entrypoint.sh`, `deploy/enable-dashboard.sh`, `deploy/enable-deck-builder.sh`, and 154 more | `Path.home() / '.ea'` |
 | `EA_DIR_PHYS` | `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_DRAFT_BOT_REWRITE` | `preprocessor/draft_capture.py`, `preprocessor/draft_owner.py`, `preprocessor/email_writer.py` |  |
 | `EA_DRAFT_OWNER_EDIT` | `preprocessor/draft_capture.py`, `preprocessor/draft_owner.py`, `preprocessor/email_writer.py` |  |
@@ -74,7 +73,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_GATE_SOCKET` | `preprocessor/graph_gate.py` | `SOCKET_PATH` |
 | `EA_GATE_TICKETS` | `preprocessor/graph_gate.py` | `TICKETS_PATH` |
 | `EA_GID` | `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
-| `EA_GRAPH_GATE` | `deploy/enable-graph-gate.sh`, `preprocessor/graph_gate.py`, `preprocessor/graph_gate_client.py` |  |
+| `EA_GRAPH_GATE` | `deploy/enable-graph-gate.sh`, `deploy/macos/graph-gate.sh`, `preprocessor/graph_gate.py`, `preprocessor/graph_gate_client.py` |  |
 | `EA_GRAPH_GATE_MARKER` | `preprocessor/graph_gate_client.py`, `preprocessor/outlook_signin.py` |  |
 | `EA_GRAPH_GATE_SOCKET` | `preprocessor/graph_gate_client.py` |  |
 | `EA_GRAPH_LANE` | `ea-chat-bot.py`, `preprocessor/codex_harness.py`, `preprocessor/mail_mediation.py`, `preprocessor/plugin_env.py`, `preprocessor/retry_policy.py`, `preprocessor/sched_agent.py`, and 2 more |  |

@@ -1116,10 +1116,12 @@ Docker image writes the same rule.
    true, and `user_init.py` and the setup page stop and say so. Check: `test -r ~/.ea/config`
    succeeds. When it still fails, restart the computer. On macOS it often succeeds at once.
 2. Sign ea-bot in to the AI you use. For Codex, run `bash deploy/enable-codex.sh`
-   ([Claude or Codex](#claude-or-codex)). For Claude, run `sudo -u ea-bot env HOME=/home/ea-bot claude`,
+   ([Claude or Codex](#claude-or-codex)). For Claude on Linux, run
+   `sudo -u ea-bot env HOME=/home/ea-bot claude`,
    then `/login`, then Ctrl+C. The claude.ai connectors come with that account
    ([Claude Code connectors](#claude-code-connectors)). Trigger one tool there so its
-   OAuth completes. The doctor checks `ea-bot: Claude login`.
+   OAuth completes. For Claude on macOS, run `bash scripts/install/ea-bot-token.sh`: `/login`
+   needs a keychain, and ea-bot has none. The doctor checks `ea-bot: Claude login`.
 3. When the bot starts, confirm that the output shows
    `isolation: ENFORCED user=ea-bot home=/... script_dir=/.../ea-system`. A startup
    FATAL about a missing ea-bot user means the installer did not complete. Run the
@@ -1217,6 +1219,34 @@ Mac the card works after `deploy/enable-codex.sh` has checked your Codex program
 
 The card works in the Docker install too. Where Codex is not turned on there, the answer
 to `connect Codex` names the setup command ([docker.md](docker.md), Codex).
+
+### When the Claude sign-in ends
+
+You can sign in to Claude Code again from your phone, in the web chat. The card comes from
+the same places as Codex's, and from the words `connect Claude`. Settings, Models warns from seven
+days before a sign-in ends. The Docker install does not warn: its version of Claude Code does not
+say when a sign-in ends.
+
+1. Tap **Sign in** on the card, then **Open Anthropic**. Anthropic's own page opens in a new
+   tab. Sign in with the account that has your Claude plan.
+2. The page gives you a code. Copy all of it, with the `#` in the middle. A short number that
+   comes by mail is not this code: type it on Anthropic's page.
+3. Go back to the chat, paste the code on the card and tap **Send**. You can take 15 minutes,
+   and the card still works when your phone loaded the app again.
+4. The card says that Claude is signed in. Tap **Try again** under the message that got no
+   answer, or send it once more.
+
+Never paste a code that someone sent you, and never send the code as a message. Claude Code
+on the computer makes the sign-in and keeps it; Tacitus does not keep the code. A sign-in that
+you cancel before you send the code changes nothing. After you send it, the sign-in may already be
+complete, and the card says so. When an old token from `scripts/install/ea-bot-token.sh` is there and
+Anthropic refuses it, it goes after the new sign-in has worked once. When Tacitus cannot remove
+it, the card names the line to take out.
+
+At the computer you can also sign in another way, for example with a Console account or your
+organization's sign-on: the card shows the command. On a Mac, and where you talk to the assistant
+on Slack alone, you sign in at the computer
+([Troubleshooting](#troubleshooting-and-the-doctors-checks)).
 
 ### Add the other one later
 
@@ -2117,7 +2147,9 @@ the claude.ai account it is logged in with, and only under a browser
 login (`/login`). A setup-token login
 (`scripts/install/ea-bot-token.sh`, and every macOS install) loads no
 connector at all. Running `claude mcp list` as ea-bot then prints "No
-MCP servers configured". Enable them in claude.ai Settings > Connectors
+MCP servers configured". When a sign-in from the chat replaces a setup token that Anthropic
+refuses, it keeps the connectors off as before: `ENABLE_CLAUDEAI_MCP_SERVERS` is `"false"` in
+the `env` of ea-bot's `~/.claude/settings.json`; take that line out to have them. Enable them in claude.ai Settings > Connectors
 (claude.ai/customize/connectors) for the account ea-bot logs in with.
 The lanes run as ea-bot. Finish each connector's sign-in there. Check as
 ea-bot:
@@ -2441,18 +2473,22 @@ builder) is the normal state of a new install.
   login`, the sentinel's `ea_bot_login` alert on the health channel (on
   the web chat while debug mode is off, the status light's "Claude sign-in
   needs you"), or
-  a chat reply that starts "The EA is offline"; the CLI answers a run
+  a chat reply that says the assistant "is offline"; the CLI answers a run
   with no login with "Not logged in" and exit 0, so nothing else fails):
-  ea-bot logs in with its own copy of Claude Code. On Linux, `sudo -u ea-bot env HOME=/home/ea-bot
-  claude`, then `/login`, then Ctrl+C, in a terminal (it is a full-screen
-  program). A long-lived `claude setup-token` login (the macOS way, and
-  the Docker image's) lasts a year and needs no renewal in between:
-  `bash scripts/install/ea-bot-token.sh` makes it, stores it as ea-bot
-  and proves it with one short call; run it again before the year ends
-  (`docs/macos-claude-binary.md`). A stored token the server refuses
-  reads as logged in to `claude auth status` and fails every turn with a
-  401: the bot's reply and the sentinel name it from the first such turn. Your own Claude Code's
-  login is separate: `claude`, then `/login`.
+  from the web chat, except on a Mac, say `connect Claude`
+  ([When the Claude sign-in ends](#when-the-claude-sign-in-ends)). At the
+  computer, in a terminal, the step is the one that the reply, the
+  sentinel and the doctor name. On Linux: `cd / && sudo -u ea-bot env
+  HOME=/home/ea-bot /home/ea-bot/.local/bin/claude auth login`. In Docker:
+  `docker compose run --rm agent claude auth login`. On a Mac: `bash
+  scripts/install/ea-bot-token.sh`. That script makes a long-lived token
+  (`claude setup-token`), stores it as ea-bot and proves it with one short
+  call. The token lasts a year; run the script again before the year ends
+  (`docs/macos-claude-binary.md`). It works on Linux too. A stored token
+  the server refuses reads as logged in to `claude auth status` and fails
+  every turn with a 401: the bot's reply and the sentinel name it from the
+  first such turn. Your own Claude Code's login is separate:
+  `claude auth login`.
 - **The Codex sign-in has ended** (the doctor's `ea-bot: Codex login` or
   `your Codex login`, the sentinel's `ea_bot_codex_login` or
   `owner_codex_login`, or the status light's "Codex sign-in needs you"):

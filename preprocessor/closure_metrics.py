@@ -97,7 +97,8 @@ except Exception:
     pass
 
 _SIGNAL_PREFIXES = (
-    "user_replied_outlook", "user_replied_gmail", "inbound_ack",
+    "user_replied_outlook", "user_replied_gmail", "replied_to_new_ask",
+    "replied_several_asked", "replied_with_document", "inbound_ack",
     "confirmation_email", "calendar_event_match",
     "closed_sibling", "sender_reply_match", "project_member_completion",
     "meeting_response_sent", "identifier_siblings_closed",

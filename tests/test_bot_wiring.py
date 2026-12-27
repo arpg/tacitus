@@ -19,6 +19,8 @@ import sys
 import traceback
 from pathlib import Path
 
+import pytest
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
@@ -1483,18 +1485,29 @@ def test_a_lapsed_login_posts_the_fix_not_the_cli_line():
         assert m in markers, m
 
 
-def test_a_lost_claude_login_names_the_step_of_this_install(monkeypatch):
+@pytest.mark.parametrize("web", [True, False], ids=["web chat", "Slack alone"])
+@pytest.mark.parametrize("kind,step", [
+    ("linux", "`cd / && sudo -u ea-bot env HOME=/home/ea-bot /usr/bin/claude auth login`."),
+    ("darwin", f"`bash {ROOT}/scripts/install/ea-bot-token.sh`. Then ask again."),
+    ("docker", "`docker compose run --rm agent claude auth login`.")])
+def test_a_lapsed_login_names_the_step_of_this_kind_of_install(monkeypatch, kind, step, web):
     from preprocessor.chatbot import claude_run
-    monkeypatch.setattr(claude_run, "EA_BOT_HOME", "/home/ea-bot")
+    import codex_harness
+    monkeypatch.setattr(claude_run, "_model_signin_app", lambda: web)
+    monkeypatch.setattr(codex_harness, "BOT_HOME", Path("/home/ea-bot"))
     monkeypatch.setattr(claude_run, "CLAUDE_BIN", "/usr/bin/claude")
+    monkeypatch.setattr(sys, "platform", "darwin" if kind == "darwin" else "linux")
     monkeypatch.delenv("EA_CONTAINER", raising=False)
+    if kind == "docker":
+        monkeypatch.setenv("EA_CONTAINER", "docker")
     said = claude_run._login_lost_message()
-    assert "`cd / && sudo -u ea-bot env HOME=/home/ea-bot /usr/bin/claude`, then /login, then Ctrl+C. " in said
-    assert "ea-bot-token.sh" in said
-    monkeypatch.setenv("EA_CONTAINER", "docker")
-    said = claude_run._login_lost_message()
-    assert "`docker compose run --rm agent claude auth login`. " in said
-    assert "sudo" not in said and "/login" not in said and "ea-bot-token.sh" not in said
+    assert step in said and ", then `" not in said
+    # Each kind of install reads its own step only, and that step once.
+    assert ("sudo" in said) is (kind == "linux") and ("docker" in said) is (kind == "docker")
+    assert said.count("ea-bot-token.sh") == (0 if kind == "docker" else 1)
+    assert ("long-lived token" in said) is (kind == "docker")
+    # The words that ask for the card stand only where there is a card.
+    assert ("connect Claude" in said) is (web and kind != "darwin")
 
 
 # ---------------------------------------------------------------------------

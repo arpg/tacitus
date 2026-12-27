@@ -844,6 +844,10 @@ STAGE TOKEN tok-1
 
 REPLIES THAT WAIT
 --- end
+--- text 2d75a11abe (75 chars)
+Say `connect Claude` in the chat to sign in again, then ask again.
+_footer_
+--- end
 --- text 30c187e866 (95 chars)
 The user posted this NEW message in #assistant:
 
@@ -1222,6 +1226,10 @@ Here is the receipt.
 --- end
 --- text 3a9b4ae8ab (237 chars)
 :double_vertical_bar: Tacitus is paused (`ea_enabled: false` in ea-config.json). Background maintenance continues. Set `ea_enabled: true` to resume, or run `python3 preprocessor/policy_switches.py resume` as yourself in Tacitus's folder.
+--- end
+--- text 3b3ce0e2ef (63 chars)
+Sign in again with the card below, then tap Try again.
+_footer_
 --- end
 --- text 3bb9bf0397 (73 chars)
 :shield: The on-prem draft was withheld. Redoing it on Claude.

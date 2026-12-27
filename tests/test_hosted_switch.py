@@ -296,6 +296,7 @@ ALLOWLIST = {
     "preprocessor/codex_harness.py": "harness: the Codex ghost arm's own config key and its judge's "
                                    "verdict label",
     "preprocessor/codex_login.py": "sign-in: whether the owner's own Codex program does work here",
+    "preprocessor/claude_login.py": "sign-in: whether the owner's own Claude Code does work here",
     "preprocessor/sentinel.py": "sign-in: each program has its own sign-in check, asked where it is set up",
     "scripts/ea-doctor.py": "sign-in: each program has its own rows, printed where it is set up",
     "preprocessor/draft_ab.py": "record: the writer A/B names the draft it showed, claude or qwen",

@@ -786,6 +786,11 @@ CASES.update({
         about="The record of the models set up cannot be read: no run starts, and the line says so.",
         script={"_tiers.resolve": Raise(RoutingRefused("The list cannot be read.")),
                 "_run_claude_streaming": Raise(AssertionError("Claude was called"))}),
+    "claude_signed_out": dict(
+        about="Claude's login is gone: the line names the words, and the card goes under it",
+        up=("claude",), script={"_run_claude_streaming": Result(
+            output="Say `connect Claude` in the chat to sign in again, then ask again.", returncode=1, login_lost=True),
+                "_offer_model_signin": True}),
     "claude_limit": dict(
         about="Claude Code answers with its own limit line: the reply names Claude, the reset and what to do.",
         up=("claude",), script={"_run_claude_streaming": Result(

@@ -4524,6 +4524,12 @@ checks that Codex takes the new login, and writes it to the account that
 needs it. The bot ends a child that is past its time. The bot holds
 the link and the code in memory (`hosted_signin.LIVE`); the web app reads
 them from `/api/settings/signin-live`, and the stored card has neither.
+`connect Claude` has the same card and the same child process
+(`preprocessor/claude_login.py`). There the child runs `claude auth login`
+as the account that needs the login. It writes the code that the owner
+pasted to the program's stdin; the code comes from the web app through
+`signin-live`. Claude Code writes its own login. One short run then proves it
+before a kept token that Anthropic refuses is taken out of the settings.
 The web chat's Cancel button passes the message and run IDs directly to
 `_cancel_thread_runs`. A typed `stop` or `cancel` uses the same registry
 after stripping the room or DM header. The registry tracks the running
@@ -4598,6 +4604,7 @@ or put in front of the user. Every closer names a signal and calls
 | An invite the Create button made for the row (`linked_event`: the item its turn was about, `item_drafts.event_rows`) | a row declared `closes_on: event` | proposal; a row only the staged file's `ledger_ids` names is proposed, unless the Create card showed it on a "Closes:" line |
 | The user's reply to the correspondent (`user_replied_*`, the Send button's reply row) | a reply row: detector, `response_needed`, `follow_up`, `draft_pending`, or `closes_on: reply` | proposal |
 | On a row a new message reopened: the user's answer to the one person who wrote since the close (`replied_to_new_ask`; the scrubber, and the bot at a send, read the thread) | a reply row the user has not kept open | proposal |
+| On such a row, when more than one person has written since the close: the user's reply (`replied_several_asked`, the scrubber), which can leave one of them without an answer | none | proposal |
 | The user's archive of the row's own mail (`ledger_sync`) | a detector row | proposal on intake's other mail rows (`task-`, `deadline-`, `kept-`); nothing on a row the EA wrote |
 | The user's message in the thread and his archive of the mail (`replied_and_archived`, `ledger_sync`); his reply with a file (`replied_with_document`, the scrubber) | a row intake made from that mail, unless its work is a submission or a form | proposal |
 | A submission acknowledgement in the row's thread; the user's answer to the invite | a row declared `closes_on: submission` / `event` | proposal |
@@ -4762,8 +4769,13 @@ message on a closed row's thread reopens it as a `renew` and names its
 sender, so a reply to them is the one that counts. His reply closes a
 reopened reply row (`replied_to_new_ask`) only when one other person has
 written in the thread since the close; when more have, a reply to any of
-them is `user_replied_outlook`, and one to somebody who has not asked is a
-forward. The close stood
+them is `replied_several_asked`, and one to somebody who has not asked is a
+forward. An automatic reply is nobody's message here, and a message from an
+address his Sent Items hold is his own, also when his profile does not name
+it. On a row he kept open, a reply with a file stays
+`replied_with_document`, so it is put to him after he refused a bare reply.
+A thread the scrubber cannot read gives no signal in that run, and
+the next run reads it again. The close stood
 (no false close, no veto on its signal), older evidence is refused, and
 newer evidence proposes, since on the owner's record a reply or an
 archive ends an active thread's work less often. A new message whose
@@ -4778,7 +4790,8 @@ row is one more kind of row for the hill climb (`<key>+renewed`,
 quiet there, on a backtest over one mailbox, until the install's own
 record says otherwise (`closure_policy.SEEDED`, `SEEDED_RENEWED`): the
 owner's reply or archive after the new message, where it closes the row
-without that message; the nightly `no_ask`; `llm:whose-move`, the local
+without that message (but for `replied_several_asked`, which asks until
+the owner's own answers earn it a move); the nightly `no_ask`; `llm:whose-move`, the local
 model's reading of the thread's full text, on this machine, once the
 thread has been quiet two days (`preprocessor/whose_move.py`: what his
 own last message did, what the mail since does, whether anything falls

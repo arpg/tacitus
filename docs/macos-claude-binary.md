@@ -123,7 +123,10 @@ change.
   docs/ea/usage-tracking.md), so they work on this token. The usage endpoint
   (`https://api.anthropic.com/api/oauth/usage`) does not accept this token. It
   answers HTTP 429 or a scope error while model calls on the same token work.
-  `preprocessor/claude_usage.py` keeps it as the last fallback only.
+  `preprocessor/claude_usage.py` keeps it as the last fallback only, with this
+  token alone: it never opens the file that a browser login is in.
+- `connect Claude` in the chat names this step on a Mac: the sign-in card does
+  not work there, since Claude Code keeps a browser login in the Keychain.
 - Set it without printing it: copy the token, then pipe `pbpaste` into a
   `sudo -u ea-bot` writer, and clear the clipboard with `pbcopy < /dev/null`.
 

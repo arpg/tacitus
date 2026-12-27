@@ -550,7 +550,9 @@ local model's summary of kept mail and never its text
 Antigravity can take chat and scheduling turns through Google's `agy` CLI.
 Install an `agy` version that supports `--settings` and JSON streaming on the
 EA service account's PATH. Run `agy` interactively as that account to sign in.
-Then verify it from the owner account. Run
+Settings, Models shows whether it is signed in, from what its last run said
+(`preprocessor/antigravity_login.py`); no run starts for that. Then verify it
+from the owner account. Run
 `python3 -m preprocessor.antigravity_turn` from the EA checkout. This command
 checks that the CLI answers and that its sandbox has no network (below).
 

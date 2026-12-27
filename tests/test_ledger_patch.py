@@ -598,11 +598,17 @@ SENT = "2026-11-20T18:00:00Z"
     ([SAM_ASKED, _msg(ME, "2026-11-19T12:00:00Z", LEE), _msg(LEE, "2026-11-19T13:00:00Z", ME)], [LEE], ""),
 ], ids=["second person", "first person", "both", "first person after", "one asker", "nothing new",
         "a forward and its thread"])
+@pytest.mark.parametrize("record", ["nothing moved", "seeded quiet"])
 def test_a_reply_closes_a_reopened_row_only_when_one_person_asked_since_the_close(
-        led, monkeypatch, thread, to, does):
-    """From the thread to what closure.settle does with the scrubber's signal."""
+        led, monkeypatch, thread, to, does, record):
+    """From the thread to what closure.settle does with the scrubber's
+    signal, also where every signal that starts quiet is quiet."""
+    import closure_policy
     import closure_scrubber
     monkeypatch.setattr(closure_scrubber, "_user_addresses", lambda: {ME})
+    if record == "seeded quiet":
+        monkeypatch.setattr(closure_policy, "state",
+                            lambda key: closure_policy.QUIET if closure_policy.seeded(key) else "")
     _closed_mail_row("response-r3")
     item = {"message_id": "m-new", "received": AT, "from": SAM, "from_name": "Sam Reed"}
     assert preprocess._reopen_mail_row_if_newer("response-r3", item, ASK) is True
@@ -615,6 +621,8 @@ def test_a_reply_closes_a_reopened_row_only_when_one_person_asked_since_the_clos
     if not does:
         return
     assert reason.endswith(f"(sent={SENT})")
+    assert reason.split(" ")[0] == (closure.NEW_ASK_REPLY if does == "closed"
+                                    else closure.SEVERAL_ASKED_REPLY)
     conn = sqlite3.connect(str(ledger.DB_PATH))
     conn.row_factory = sqlite3.Row
     try:

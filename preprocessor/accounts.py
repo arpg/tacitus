@@ -216,7 +216,7 @@ that sign-in.
   too (Gmail: SENT, DRAFT, TRASH). The admissions filter.
 - list_conversation_messages(conversation_id, fields, top=50) -> list[dict].
   Every message of a thread, in any folder (Gmail: each with its labelIds
-  as well). The admissions filter.
+  as well). The admissions filter, the closure scrubber.
 - list_messages_from(address, fields, top=50) -> list[dict]. Every message
   from one address, in any folder. The admissions filter.
 - get_messages(folder) as above, where `folder` may also be the id

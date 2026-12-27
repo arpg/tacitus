@@ -136,7 +136,6 @@ WEEKLY_MAX_AGE_DAYS = 8
 FAILED_ATTEMPT = "failed-attempt file:"
 FAILURE_PATTERNS = ("FATAL", "RETRY ALSO FAILED", "OUTPUT VALIDATION FAILED")
 MONITORED_AGENTS = ("morning-briefing", "afternoon-catchup", "weekly-audit")
-EA_BOT_CREDENTIALS = "/home/ea-bot/.claude/.credentials.json"
 EA_BOT_HOME = "/home/ea-bot"
 # The bot's runner logs this phrase when a turn met a lost login or a
 # refused stored token (ea-chat-bot.py, _LOGIN_LOST_MARKERS).
@@ -285,37 +284,6 @@ def _missing_key_in_grace(agent: str) -> bool:
     return age is not None and age < GRACE_HOURS[agent]
 
 
-def _ea_bot_refresh_token_present() -> bool | None:
-    """Whether the ea-bot Claude credentials carry a refresh token.
-
-    Returns True (present), False (missing/empty), or None (unreadable
-    -> skip). The creds file is mode 600 ea-bot, so the sentinel (the owner)
-    reads only a presence boolean via `sudo -n -u ea-bot` — the token is
-    never read out or logged.
-
-    Presence, not expiry: the OAuth ACCESS token is short-lived (~8h) and
-    the resident auto-refreshes it on demand, so a near or past
-    access-token expiry is normal during idle. The only locally-detectable
-    unrecoverable state is a missing refresh token (creds wiped, or never
-    logged in), which never self-heals. A present-but-server-rejected
-    refresh token needs an API call to detect and is out of scope; it
-    surfaces as dispatches failing, not as a file state."""
-    try:
-        out = subprocess.run(
-            ["sudo", "-n", "-u", "ea-bot", "python3", "-c",
-             "import json;d=json.load(open('" + EA_BOT_CREDENTIALS + "'));"
-             "o=d.get('claudeAiOauth',d);"
-             "print('1' if (o.get('refreshToken') or o.get('refresh_token')) "
-             "else '0')"],
-            capture_output=True, text=True, timeout=10)
-        raw = out.stdout.strip()
-        if raw not in ("0", "1"):
-            return None
-        return raw == "1"
-    except Exception:
-        return None
-
-
 def _ea_bot_claude() -> str | None:
     """The Claude binary ea-bot runs, in the bot's order: its own install,
     then the system-wide ones. Tested as ea-bot, since the owner cannot
@@ -350,11 +318,22 @@ def _ea_bot_logged_in() -> bool | None:
     return state if isinstance(state, bool) else None
 
 
+def _claude_signed_in_at() -> float | None:
+    """When a sign-in from the chat last gave ea-bot's Claude its login
+    (the owner-private record of hosted_signin.py); None without one."""
+    try:
+        import hosted_signin
+        return hosted_signin.signed_in_at(None, "claude", "assistant")
+    except Exception:
+        return None
+
+
 def _login_lost_in_bot_log(window_min: int = LOGIN_LOST_WINDOW_MIN) -> bool:
     """Whether a chat turn met a lost login within the window, by the
     bot's own log line. `claude auth status` reports a stored token as a
     login whatever the server says of it, so a refused token is seen
-    here, on the first turn that hits it, and nowhere else."""
+    here, on the first turn that hits it, and nowhere else. A line from
+    before a sign-in in the chat says nothing of the login since."""
     path = bot_log_path(LOG_DIR)
     try:
         with open(path, "rb") as f:
@@ -363,7 +342,7 @@ def _login_lost_in_bot_log(window_min: int = LOGIN_LOST_WINDOW_MIN) -> bool:
             tail = f.read().decode("utf-8", "replace")
     except OSError:
         return False
-    cutoff = time.time() - window_min * 60
+    cutoff = max(time.time() - window_min * 60, _claude_signed_in_at() or 0)
     for line in tail.splitlines():
         if LOGIN_LOST_MARKER not in line:
             continue
@@ -973,31 +952,27 @@ def _claude_login() -> tuple[bool, str]:
     on. A headless run with no login is not an error to the CLI: it
     answers the prompt with "Not logged in · Please run /login" and exit
     0, so the lanes keep going and post that line. The sentinel asks the
-    CLI itself; when that probe cannot run it reads the credentials file,
-    where a missing refresh token is the same unrecoverable state."""
-    import claude_cli
-    login_fix = claude_cli.sign_in_command()
-    renew = "" if claude_cli.in_docker() else "renew it with scripts/install/ea-bot-token.sh, or "
+    CLI itself, and never opens the file it keeps the login in."""
+    import claude_login as cl
+    step = cl.sign_in_command(cl.ASSISTANT)
+    old = f"remove env.{cl.TOKEN_VAR} from ea-bot's .claude/settings.json and use the browser login: "
+    if cl.TOKEN_SCRIPT.name in step:        # a Mac: the step makes the new token
+        old = "make a new token: "
+    elif not cl.in_docker():
+        old = "renew it with scripts/install/ea-bot-token.sh, or " + old
     if _login_lost_in_bot_log():
         return (False, "a chat turn met a lost ea-bot Claude login within the last "
                        f"{LOGIN_LOST_WINDOW_MIN} min (the bot log) — a stored token the "
                        "server refuses still reads as logged in to `claude auth status`; "
-                       f"fix: {renew}remove env.CLAUDE_CODE_OAUTH_TOKEN from ea-bot's "
-                       ".claude/settings.json and use the browser login: " + login_fix)
+                       "fix: " + old + step)
     logged_in = _ea_bot_logged_in()
     if logged_in is True:
         return (True, "ea-bot Claude login present (claude auth status)")
     if logged_in is False:
         return (False, "ea-bot's Claude login is GONE (claude auth status: not "
                        "logged in): every run on Claude answers "
-                       "'Not logged in'; fix: " + login_fix)
-    present = _ea_bot_refresh_token_present()
-    if present is None:
-        return (True, "ea-bot login check skipped (probe and creds unreadable)")
-    if not present:
-        return (False, "ea-bot has NO refresh token — its Claude login cannot "
-                       "renew; fix: " + login_fix)
-    return (True, "ea-bot creds have a refresh token (auth self-heals)")
+                       "'Not logged in'; fix: " + step)
+    return (True, "ea-bot login check skipped (claude auth status gave no answer)")
 
 
 def _last_line(path: Path, window: int = 64_000) -> str:

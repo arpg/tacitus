@@ -92,7 +92,7 @@ def _is_pair_link_text(text: str) -> bool:
 
 
 def _is_model_signin_text(text: str) -> bool:
-    """`connect Codex` (hosted_signin.py): the bot's own to answer, since
+    """`connect Codex`, `connect Claude` (hosted_signin.py): the bot's own to answer, since
     the model that would read it can be the one that is signed out."""
     try:
         from preprocessor import hosted_signin
