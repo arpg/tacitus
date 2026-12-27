@@ -684,8 +684,8 @@ GATE_FILES = (
     "preprocessor/graph_gate_client.py", "preprocessor/graph_gate_passkey.py",
     "preprocessor/graph_gate_policy.py", "preprocessor/graph_gate_signin.py",
     "preprocessor/house_style.py", "preprocessor/http_answer.py", "preprocessor/mail_links.py",
-    "preprocessor/owner_trust.py", "preprocessor/packs.py", "preprocessor/plugin_manifest.py", "preprocessor/plugin_registry.py",
-    "preprocessor/published_apps.py", "preprocessor/release_packages.py",
+    "preprocessor/owner_trust.py", "preprocessor/packs.py", "preprocessor/plugin_manifest.py",
+    "preprocessor/plugin_registry.py", "preprocessor/published_apps.py", "preprocessor/release_packages.py",
     "preprocessor/resident_io.py", "preprocessor/retry_policy.py", "preprocessor/role_vocabulary.py",
 )
 # What the gate runs beside them on a Mac: its launcher, its sandbox and
