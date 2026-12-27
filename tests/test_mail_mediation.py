@@ -1630,6 +1630,8 @@ def test_an_answer_no_caller_took_is_removed_after_an_hour(monkeypatch):
             (M.QUEUE / name).write_text("{}")
             os.utime(M.QUEUE / name, (at, at))
         put(f"resp-{rid}.json")
+        put("resp-1700000000000-ping-0a1b2c3d4e5f.json")
+        put("resp-1700000000000-audit-0a1b2c3d4e5f.json")
         kept = [f"req-{rid}.json", f"resp-{rid}.json.bak", "resp-notes.json", f"x-resp-{rid}.json"]
         for name in kept:
             put(name)
@@ -1645,7 +1647,7 @@ def test_an_answer_no_caller_took_is_removed_after_an_hour(monkeypatch):
         os.utime(M.QUEUE / folder, (old, old))
         mm._drop_old_answers()
         assert sorted(os.listdir(M.QUEUE)) == sorted([*kept, waited_for, link, folder])
-        assert outside.exists() and "OLD-ANSWERS-REMOVED 1" in mm.AUDIT.read_text()
+        assert outside.exists() and "OLD-ANSWERS-REMOVED 3" in mm.AUDIT.read_text()
 
         # A queue that is a link is not gone into, and the mediator goes on.
         elsewhere = tmp / "elsewhere"

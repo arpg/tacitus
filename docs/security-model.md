@@ -2151,9 +2151,9 @@ then `--update` when the audit says its list differs
     never give a token, a verifier, or a code that can be traded, since such a code works only with
     the verifier the gate kept. Microsoft's words reach the chat cut to plain characters.
   - *Time.* Each request to Microsoft gives up after 15 seconds without an answer, and after 35
-    for the whole answer. A finish keeps nothing that took
-    longer than 40 seconds, and the owner's side waits 60, so when the chat says that nothing
-    changed, nothing will. The gate's `info` answers from a snapshot of its sign-in, made again on a
+    for the whole answer (a host with several addresses, none of which answers, can take up to 15
+    more). A finish keeps nothing that took longer than 40 seconds, and the owner's side waits 60,
+    so when the chat says that nothing changed, nothing will. The gate's `info` answers from a snapshot of its sign-in, made again on a
     thread of its own outside the token lock, so a provider that does not answer slows neither
     `info` nor a request whose token is good.
   - *The save.* Under the token lock, the gate's cache in memory takes the merged entries first,

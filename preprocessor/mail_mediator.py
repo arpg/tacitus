@@ -1249,9 +1249,11 @@ def _cleanup(req_path: str):
 
 # An answer in the queue that no caller took. A caller waits minutes at most
 # (mail_mediation: its TIMEOUT_S, a plugin run's the longest) and takes its
-# answer away itself.
+# answer away itself. Both go by the wall clock: when it is set ahead by an
+# hour, a caller's own wait ends too, so no answer goes that one still wants.
 ANSWER_KEPT_S = 3600
-_ANSWER_NAME = re.compile(r"resp-[0-9]+-[0-9]+-[0-9a-f]{8}\.json")     # mail_mediation's rid
+# The request ids of mail_mediation, mediator_ping and scripts/boundary-audit.py.
+_ANSWER_NAME = re.compile(r"resp-[0-9]+-(?:[0-9]+-[0-9a-f]{8}|(?:ping|audit)-[0-9a-f]{12})\.json")
 
 
 def _drop_old_answers() -> None:
