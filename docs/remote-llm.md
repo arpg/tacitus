@@ -420,7 +420,10 @@ reply ("On ... wrote:"), in the languages of
 `admissions_filter._sender_words`, counts as the sender of a message of
 his own, and the strictest level holds. An address in other words, such as
 the contact on a call for proposals or the organizer on an invitation,
-quotes nobody. So:
+quotes nobody, and neither do the user's own words above that line. The
+score of applicant mail is not a part of this: it reads the text as it is
+(`_lines`), and the search for the people reads its own copy
+(`_people_lines`). So:
 
 - a rule that opens a person opens nothing where he is quoted;
 - the user's own address on a quote closes nothing, but his reply that

@@ -4,6 +4,7 @@ at every level, and never a way to open mail. Made-up people and domains
 only; nothing reaches the network or the real private dir."""
 import json
 import time
+import unicodedata
 
 import pytest
 
@@ -92,6 +93,32 @@ FORMS = [
              "escribió:</div><div>Theirs.</div></blockquote>"),
     ("text", f"Mine.\n\n> 2026/11/02 9:00、Lee Rowan <{LEE}>のメール：\n> \n> Theirs."),
     ("text", f'Mine.\n\nAm 02.11.26, 09:00 schrieb "Lee Rowan" <{LEE}>:\n\nTheirs.'),
+    # A sign that shows nothing before the label, a wide "@", and an accent written as a sign of its own.
+    *[("text", f"Mine.\n\n{sign}From: Lee <{LEE}>\nSent: Monday\nSubject: Hi\n\nTheirs.")
+      for sign in "\u200f\u200b\u2060\u061c\ufeff\u00ad\u034f\u180e\u202a\ufe0f"],
+    ("text", f"Mine.\n\n发件人： Lee ＜{LEE.replace('@', '＠')}＞\n发送时间： 2026年11月2日\n\nTheirs."),
+    ("text", unicodedata.normalize("NFD", f"Mine.\n\nLe 2 nov. 2026 à 09:00, Lee <{LEE}> a écrit :\n> Theirs.")),
+    ("text", unicodedata.normalize("NFD", f"Mine.\n\nExpéditeur : Lee <{LEE}>\nEnvoyé : lundi\n\nTheirs.")),
+    ("text", f"Mine.\n\nMittente: Lee <{LEE}>\nInviato: lunedì\n\nTheirs."),
+    ("text", f"Mine.\n\nAbsender: {LEE}\nGesendet: Montag\n\nTheirs."),
+    ("text", f"Mine.\n\nRemitente: Lee [mailto:{LEE}]\nEnviado: lunes\n\nTheirs."),
+    ("text", f"Mine.\n\nVon: Lee Rowan {LEE}\nGesendet: Montag\nAn: Pat\n\nTheirs."),
+    # "wrote" with the date behind it, and between two rules.
+    ("text", f"Mine.\n\nLee Rowan <{LEE}> wrote on 11/02/2026 09:00:00 AM:\n\nTheirs."),
+    ("text", f"Mine.\n\n---- On Mon, 02 Nov 2026 09:00:00 +0000 Lee <{LEE}> wrote ----\n\nTheirs."),
+    ("text", f"Mine.\n\n---- On Mon, 02 Nov 2026 09:00:00 +0000 Lee\nRowan <{LEE}> wrote ----\n> Theirs."),
+    ("text", f"Mine.\n\n---- El lun, 02 nov 2026 09:00:00 +0000 Lee <{LEE}> escribió ----\n\nTheirs."),
+    ("html", f"<div>Mine.</div><div>From: Lee &lt;{LEE.replace('.', '.<wbr>')}&gt;<br>Sent: Monday</div><p>Theirs.</p>"),
+    # Wrapped: a From line with nothing under it, one over four lines, and lines
+    # that only the source of the HTML breaks.
+    ("text", f"Mine.\n\nFrom: Lee Rowan\n<{LEE}>\n\nTheirs."),
+    ("text", f"Mine.\n\nVon: Lee\nRowan\nof the\nBase <{LEE}>\nGesendet: Montag\n\nTheirs."),
+    ("text", f"Mine.\n\nAm 02.11.2026\nschrieb\nLee Rowan\n<{LEE}>:\n\nTheirs."),
+    ("text", f"Mine.\n\nLee Rowan <{LEE}>\nhat am\n2. November 2026\ngeschrieben:\n\nTheirs."),
+    ("html", f"<p>Mine.</p><div>On Mon, Nov 2, 2026 at 9:00 AM Lee</div><div>&lt;{LEE}&gt; wrote:</div><p>Theirs.</p>"),
+    ("html", f"<p>Mine.</p><div>Am 02.11.2026 um 09:00 schrieb Lee</div><div>Rowan &lt;{LEE}&gt;:</div><p>Theirs.</p>"),
+    ("text", f"Mine.\n\nLee Rowan <{LEE}> wrote:\n> Theirs."),
+    ("html", f"<p>Mine.</p><p>From: Lee\nRowan\nof the\nBase\nin the\nNorth &lt;{LEE}&gt;</p><p>Theirs.</p>"),
 ]
 APPLE = next(n for n, (_k, t) in enumerate(FORMS) if "\n> Am 02" in t)
 WIDE = next(n for n, (_k, t) in enumerate(FORMS) if "发件人：" in t)
@@ -121,6 +148,31 @@ PLAIN = [
     ("text", f"Please see {LEE} at 9:00 with these:\n> the travel form"),
     ("text", f"Ask {LEE} for a badge\n\nAm 02.11.2026 um 09:00 schrieb Pat Doe:\n> Theirs."),
     ("text", f"Ask {LEE} for a badge.\nThese came on 2 Nov 2026 at 9:00:\n> Theirs."),
+    # The user's own words stand over a line that quotes someone else.
+    ("text", f"Please write to {LEE}\n\nPat Doe wrote:\n> Theirs."),
+    ("text", f"Please write to {LEE}\nPat Doe wrote:\n> Theirs."),
+    ("text", f"Please write to Lee <{LEE}>\n\nPat Doe wrote:\n> Theirs."),
+    ("text", f"Please write to {LEE} by 2 Nov 2026\n\nPat Doe wrote:\n> Theirs."),
+    ("html", f"<p>Please write to Lee &lt;{LEE}&gt;</p><p>Pat Doe wrote:</p><blockquote>Theirs.</blockquote>"),
+    ("text", f"On Monday please write to {LEE}\n\nPat Doe wrote:\n> Theirs."),
+    ("text", f"Je mets {LEE} en copie\nLe lun. 2 nov. à 09:00, Pat Doe a écrit :\n> Theirs."),
+    ("text", f"Please register with {LEE} by 2 Nov 2026, 9:00:\n> the travel form"),
+    ("text", f"Please register with Lee <{LEE}> by 2 Nov 2026, 9:00:\n> the travel form"),
+    ("text", f"This is what {LEE} wrote:\n\nThe plan is late."),
+    ("text", f"The 2 forms for {LEE}:\n\nThe plan is late."),
+    ("text", f"Please ask {LEE} by 2 Nov 2026.\nPat Doe wrote:\n> Theirs."),
+    ("text", f"Please ask {LEE} by 2 Nov 2026\nLe 3 nov. 2026 à 09:00, Pat Doe a écrit :\n> Theirs."),
+    ("text", f"Please ask {LEE} by 2/11\nAm 03.11.26, 09:00 schrieb Pat Doe:\n> Theirs."),
+    ("text", f"> Please ask Lee <{LEE}>\nPat Doe wrote:\n> Theirs."),
+    ("text", f"Please send the 2 forms to Lee <{LEE}>:\n> the travel form"),
+    ("text", f"Please send the forms of 2026 to Lee <{LEE}>:\n> the travel form"),
+    # Words that are the name of a From line in another language.
+    ("text", f"Van: 9:00 from the gate, ask {LEE}\nTrain: 10:00\nBus: 11:00"),
+    ("text", f"Van: ask {LEE}\nThe gate opens at nine."),
+    ("text", f"The gate opens at nine.\nVan: ask {LEE}"),
+    ("text", f"Van: ask {LEE}\nTrain: ask Pat"),
+    ("text", f"Van: the north gate\n<{LEE}>\nThe gate opens at nine."),
+    ("text", f"From: Denver\n{LEE}\nThe gate opens at nine."),
 ]
 
 
@@ -141,6 +193,26 @@ def test_a_call_or_an_invitation_with_a_kept_contact_reads_as_ordinary_mail(mode
     for verb, ident in READS:
         assert "kept_level" not in json.dumps(lane.read(verb, ident))
     assert _extract(_mail(body=body, kind=kind), body)["keep_level"] == "full"
+
+
+# An applicant's words over a quote with wide signs, whose words count with them.
+WIDE_QUOTE = ("{}I am a student and my CV is attached.\n\nFrom： Pat Doe ＜%s＞\nSent： Monday\nTo： Lee\n"
+              "Subject： Plan\n\nYou can apply to the PhD program." % COLLEAGUE)
+
+
+@pytest.mark.parametrize("sign", ["", "\u200f", "\u200b"])
+def test_the_score_of_applicant_mail_is_of_its_own_lines(mode, lane, sign):  # noqa: F811
+    text = WIDE_QUOTE.format(sign)
+    msg = W._mail(body=text, frm=W.MORGAN)
+    whole = af.whole_text(msg)
+    assert whole.quoted_from == [COLLEAGUE]
+    assert whole.splitlines() == [ln for ln in text.splitlines() if ln] and [a for a, _t in whole.blocks] == [None]
+    assert af.match("Monday", whole)["alone"] is True
+    lane.use(msg)
+    for verb, ident in READS:
+        got = json.dumps(lane.read(verb, ident))
+        assert "CV is attached" not in got and pr.plain("local") in got
+    assert _extract(msg, text)["keep_level"] == "local"
 
 
 def test_the_record_holds_the_addresses_and_no_text(env):  # noqa: F811
@@ -214,9 +286,12 @@ def test_a_rule_by_name_covers_a_quote_with_the_name_alone(env):  # noqa: F811
     schrieb = f"Mine.\n\nAm 02.11.26 um 09:00 schrieb Kim Rowan:\n> {WORDS}"
     assert _extract(_mail(body=body), body)["keep_level"] == "full"      # no rule names the person
     _rules({"text": "Kim Rowan's mail stays here.", "match": "name:Kim Rowan", "level": "local"})
-    for i, text in enumerate((body, wrote, german, schrieb)):
+    first = f"Mine.\n\n> Am 02.11.26 um 09:00 schrieb Kim Rowan:\n> {WORDS}"
+    for i, text in enumerate((body, wrote, german, schrieb, first)):
         rec = _extract(_mail(mid=f"n{i}", conv=f"c{i}", body=text), text)
         assert rec["keep_level"] == "local" and "Rowan" not in json.dumps(rec["keep_facts"])
+    signed = f"Mine.\nKim Rowan\n\nPat Doe wrote:\n> {WORDS}"
+    assert _extract(_mail(mid="n7", conv="c7", body=signed), signed)["keep_level"] == "full"
     other = body.replace("Rowan, Kim", "Rowan, Alex")
     assert _extract(_mail(mid="n9", conv="c9", body=other), other)["keep_level"] == "full"
     # The rule withdrawn, the mail is ordinary mail again.
@@ -447,10 +522,23 @@ def test_a_thread_with_too_many_people_says_so(env, monkeypatch):  # noqa: F811
     assert (state["can"], state["why"]) == (False, tk.WHY["many"])
 
 
-def test_the_people_are_read_in_time_with_the_length_of_the_text():
-    big = [f"From: a{i}@list.example.net\n" for i in range(20_000)]
-    for body, kind in (("".join(big), "text"), ("<a " * 200_000 + ">", "html"), ("On " * 200_000, "text"),
-                       ("a@b.c:\n" * 50_000, "text"), ("1 schrieb " * 100_000 + ":\n> a", "text"), ("From:\n" * 100_000, "html"), ("> on\n" * 100_000, "text")):
-        start = time.process_time()
-        af.whole_text(_mail(body=body, kind=kind))
-        assert time.process_time() - start < 5
+DATED = "".join("1 " * 60 + ":\n" for _ in range(4_000))         # many short lines of numbers
+LONG = "".join("1 " * 250 + ":\n" for _ in range(1_000))
+HOSTILE = {
+    "from lines": ("text", "".join(f"From: a{i}@list.example.net\n" for i in range(20_000))),
+    "open links": ("html", "<a " * 200_000 + ">"), "on": ("text", "On " * 200_000),
+    "addresses": ("text", "a@b.c:\n" * 50_000), "wrote": ("text", "1 schrieb " * 100_000 + ":\n> a"),
+    "from in html": ("html", "From:\n" * 100_000), "quoted on": ("text", "> on\n" * 100_000),
+    "numbers": ("text", DATED), "numbers in html": ("html", DATED), "long numbers": ("text", LONG),
+    "long numbers in html": ("html", LONG), "accents": ("text", "a" + "\u0301\u0316" * 200_000),
+    "rules": ("text", "-" * 500_000), "brackets": ("text", "Von: " + "(a" * 250_000),
+    "angles": ("text", ("<@" * 249 + ":\n") * 1_000), "breaks": ("html", "<wbr" * 100_000 + ">")}
+
+
+@pytest.mark.parametrize("shape", HOSTILE)
+def test_the_people_are_read_in_time_with_the_length_of_the_text(shape):
+    kind, body = HOSTILE[shape]
+    start = time.process_time()
+    af.whole_text(_mail(body=body, kind=kind))
+    took = time.process_time() - start
+    assert took < 4, took

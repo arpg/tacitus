@@ -55,6 +55,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote
@@ -314,48 +315,61 @@ def _blocks(lines: list) -> list:
 # speaks another language.
 FROM_NAMES = "von,de,da,van,från,fra"
 _MORE_FROM_NAMES = ("de la,od,от,від,από,dari,frá,kimden,gönderen,lähettäjä,feladó,отправитель,từ,จาก,من,מאת,"
-                    "差出人,送信者,发件人,發件人,寄件人,寄件者,보낸 사람,보낸사람")
+                    "差出人,送信者,发件人,發件人,寄件人,寄件者,보낸 사람,보낸사람,"
+                    "expéditeur,mittente,absender,remitente,remetente,afzender,avsändare,afsender,avsender,nadawca")
 _SENDER_RE = re.compile(rf"^[*_\s]*(from|sender|{f'{FROM_NAMES},{_MORE_FROM_NAMES}'.replace(',', '|')})[*_\s]*:(.*)$", re.I)
 _ANY_LABEL_RE = re.compile(r"^[*_]{0,2}[^\s:@][^:@]{0,24}:")
 _WROTE_START_RE = re.compile(r"^on\b.{2,400}?\bwrote\s*:", re.I)
 _ADDRESS_ALONE_RE = re.compile(rf"[\s<\[(]*(?:mailto:)?{_ADDRESS_RE.pattern}[\s>\])]*")
+# What a From line has after its label: an address, or a name and an address in brackets.
+_FROM_WHOM_RE = re.compile(rf"(?:[^:@]*[<\[(])?\s*(?:mailto:)?{_ADDRESS_RE.pattern}")
 # "wrote", where it ends the line over a quote and where words follow it.
-_WROTE_END_RE = re.compile(
-    r"(?:\b(?:wrote|writes|schrieb|schreibt|geschrieben|a écrit|escribió|ha scritto|escreveu|schreef|skrev|kirjoitti|"
-    r"napsal|napisał|napísal|írta|έγραψε|пише|написа|yazdı|a scris|menulis|đã viết|כתב|كتب)|เขียน|写道|寫道|書きまし|작성)"
-    r"[\w()/\u0e00-\u0e7f]{0,12}\s*:$", re.I)
-_WROTE_WITHIN_RE = re.compile(r"\b(?:schrieb|schreef|skrev)\b.*\d|\d.*\b(?:schrieb|schreef|skrev)\b", re.I)
+_WROTE = (r"(?:\b(?:wrote|writes|schrieb|schreibt|geschrieben|a écrit|escribió|ha scritto|escreveu|schreef|skrev|kirjoitti|"
+          r"napsal|napisał|napísal|írta|έγραψε|пише|написа|yazdı|a scris|menulis|đã viết|כתב|كتب)|เขียน|写道|寫道|書きまし|작성)"
+          r"[\w()/\u0e00-\u0e7f]{0,12}")
+_WROTE_END_RE = re.compile(rf"(?:{_WROTE}|\bwrote on\b[^@]{{0,40}})\s*:$", re.I)
+_WROTE_WITHIN_RE = re.compile(r"\b(?:schrieb|schreef|skrev)\b", re.I)
 _QUOTING_RE = re.compile(r"(?:quoting|zitat von|citando)\b", re.I)
-_YEAR_RE, _TIME_RE = re.compile(r"(?<!\d)(?:19|20|25)\d\d(?!\d)"), re.compile(r"\d:\d\d")
+_DIGIT_RE, _YEAR_RE, _TIME_RE = re.compile(r"\d"), re.compile(r"(?<!\d)(?:19|20|25)\d\d(?!\d)"), re.compile(r"\d:\d\d")
+_DATE_RE, _WHEN_RE = (re.compile(rf"{_YEAR_RE.pattern}|\d[{signs}]\d") for signs in ("./", ":./"))
+_ADDRESS_LAST_RE = re.compile(r"<[^<>@]*@[^<>]*>[^<>@]{0,12}:$")
+_WRAP_ENDS = ("<", ">", ")", "]")
 _WRAP_CHARS = 500           # an attribution line, wrapped or not
 
 
 def _attribution(lines: list, i: int) -> str:
     """The words that end in a colon at line `i` where they say who wrote the
     words a reply quotes, or ''. They say "wrote", or hold a year, a time and
-    an address. With no address or no date beside "wrote" they must stand at
-    a quote: right over it, or first in it."""
-    depth, line = lines[i]
+    then an address in angle brackets. With no address or no date beside
+    "wrote" they must stand at a quote: right over it, or first in it."""
+    depth, line, _apart = lines[i]
     if not line.endswith(":"):
         return ""
-    over = i + 1 < len(lines) and lines[i + 1][0] > depth
-    said = found = ""
+    placed = i + 1 < len(lines) and lines[i + 1][0] > depth
+    if not placed and not depth and not any("@" in t for _d, t, _a in lines[max(0, i - 3):i + 1]):
+        return ""               # what most lines with a colon at the end are
+    said, found, gap = "", "", False
     for k in range(i, max(-1, i - 4), -1):
-        d, t = lines[k]
-        if d != depth or (said and re.search(r"\w{2}[.!?:;]$", t[-3:])):
-            break
-        # A line that says when is whole, unless the one above ends in an address.
-        if (_YEAR_RE.search(found) or _WROTE_WITHIN_RE.search(found)) and not t.endswith(("<", ">", ")")):
+        d, t, apart = lines[k]
+        ends = t.endswith(_WRAP_ENDS)
+        if said and (d != depth or re.search(r"\w{2}[.!?:;]$", t[-3:])
+                     # Words with an address are a part of the line only where it wraps in them.
+                     or ("@" in t and not ends and not _WHEN_RE.search(t))
+                     # Over an empty line it goes on only with the date.
+                     or (gap and ("@" in t or not _DATE_RE.search(t)))
+                     # A line with its date is whole, unless the one above ends in an address.
+                     or (_DATE_RE.search(found) and not ends)):
             break
         said = f"{t} {said}".strip()[-_WRAP_CHARS:]
-        placed = over or (depth and (not k or lines[k - 1][0] < depth))
-        wrote = _WROTE_END_RE.search(said) or _WROTE_WITHIN_RE.search(said)
-        if (wrote and "@" in said and re.search(r"\d", said)) or (placed and (
+        at_quote = placed or (depth and (not k or lines[k - 1][0] < depth))
+        wrote = _WROTE_END_RE.search(said[-80:]) or (_WROTE_WITHIN_RE.search(said) and _DIGIT_RE.search(said))
+        if (wrote and "@" in said and _DIGIT_RE.search(said)) or (at_quote and (
                 wrote or _QUOTING_RE.match(said) or (
-                    "@" in said and _YEAR_RE.search(said) and _TIME_RE.search(said)))):
+                    _ADDRESS_LAST_RE.search(said) and _YEAR_RE.search(said) and _TIME_RE.search(said)))):
             found = said
         if found and "@" in found:
             break
+        gap = apart
     return found
 
 
@@ -365,27 +379,31 @@ def _sender_words(lines: list, i: int) -> str:
     _SENDER_RE, and the line that a reply puts over the words it answers
     (_attribution). A mail program may wrap each of them. An address in
     other words, on a contact's or an event's lines too, quotes nobody."""
-    depth, line = lines[i]
-    after = []
-    for d, t in lines[i + 1:i + 5]:
+    depth, line, _apart = lines[i]
+    after, gap = [], 4          # the lines below, and how many of them an empty one leaves
+    for d, t, apart in lines[i + 1:i + 5]:
         if d != depth:
             break
+        if apart:
+            gap = min(gap, len(after))
         after.append(t)
     m = _SENDER_RE.match(line)
     if m:
         said = m.group(2).strip()
         label = next((n for n, t in enumerate(after) if _ANY_LABEL_RE.match(t)), None)
-        if m.group(1).lower() != "from" and "@" not in said and label is None:
+        # The other names of the line are words of ordinary lines too.
+        if m.group(1).lower() != "from" and not (label is not None if "@" not in said else _FROM_WHOM_RE.match(said) or (
+                not _TIME_RE.search(said) and len(after) > 1 and all(_ANY_LABEL_RE.match(t) for t in after[:2]))):
             return ""
         if "@" not in said:
             if label is not None:
                 said = " ".join([said, *after[:label]])
-            elif after and (not said or _ADDRESS_ALONE_RE.fullmatch(after[0])):
+            elif after and (not said or (after[0][0] in "<[(" and _ADDRESS_ALONE_RE.fullmatch(after[0]))):
                 said = f"{said} {after[0]}"
         return said
     if line[:3].lower() == "on ":
         said = ""
-        for t in [line, *after]:
+        for t in [line, *after[:gap]]:
             said = f"{said} {t}".strip()[:_WRAP_CHARS]
             hit = _WROTE_START_RE.match(said)
             if hit:
@@ -394,10 +412,10 @@ def _sender_words(lines: list, i: int) -> str:
 
 
 def _quote_senders(*texts) -> tuple[list, list]:
-    """(addresses, names) of WholeText for the lines of one message, read in
-    each of the ways `texts` has them."""
+    """(addresses, names) of WholeText for one message, whose text is read in
+    each of the ways `texts` has it."""
     people, names = {}, {}
-    for lines in texts:
+    for lines in map(_people_lines, texts):
         for i in range(len(lines)):
             said = _sender_words(lines, i)
             if said:
@@ -408,6 +426,7 @@ def _quote_senders(*texts) -> tuple[list, list]:
 
 _BLOCK_TAG_RE = re.compile(r"(?i)<(?=(?:div|p|table|tr|hr|h[1-6]|ul|ol|li|pre|section|article)\b)")
 _LINK_RE = re.compile(r"(?i)<a\b[^>]*>")
+_WBR_RE = re.compile(r"(?i)<wbr\b[^<>]*>")        # a place where a long word may break
 
 
 def _linked_address(m) -> str:
@@ -425,10 +444,9 @@ def _html_senders(marked: str) -> tuple[list, list]:
     break in its source is a space, except where the text is laid out by
     hand, so it is read both ways."""
     last = marked.rfind(">") + 1
-    marked = _LINK_RE.sub(_linked_address, marked[:last]) + marked[last:]
+    marked = _WBR_RE.sub("", _LINK_RE.sub(_linked_address, marked[:last])) + marked[last:]
     flat = re.sub(r"\s+", " ", marked).replace(_OPEN, f"\n{_OPEN}\n").replace(_CLOSE, f"\n{_CLOSE}\n")
-    return _quote_senders(*(_lines(_html.unescape(html_to_text(_BLOCK_TAG_RE.sub("\n<", t))))
-                            for t in (flat, marked)))
+    return _quote_senders(*(_html.unescape(html_to_text(_BLOCK_TAG_RE.sub("\n<", t))) for t in (flat, marked)))
 
 
 def whole_text(full: dict) -> WholeText:
@@ -446,32 +464,53 @@ def whole_text(full: dict) -> WholeText:
         senders = _html_senders(content)
     else:
         lines = _lines(content)
-        senders = _quote_senders(lines)
+        senders = _quote_senders(content)
     out = WholeText("\n".join(t for _d, t in lines))
     out.blocks = _blocks(lines)
     out.quoted_from, out.quoted_names = senders
     return out
 
 
-# The wide forms of the signs a quote's lines are known by, and the marks of a
-# text's direction, which a mail program puts around an address.
-_PLAIN = {**dict(zip(map(ord, "\uff1a\uff1c\uff1e\uff20"), ":<>@")),
-          **dict.fromkeys([0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)])}
-
-
-def _lines(content: str) -> list:
-    """The lines of a text as (quote depth, text), empty ones left out."""
-    lines, within = [], 0
-    for ln in content.translate(_PLAIN).splitlines():
+def _all_lines(content: str):
+    """Each line of a text as (quote depth, text)."""
+    within = 0
+    for ln in content.splitlines():
         mark = ln.strip()
         if mark in (_OPEN, _CLOSE):
             within = max(0, within + (1 if mark == _OPEN else -1))
             continue
         quoted = _QUOTE_MARK_RE.match(ln)
         text = _WS_RE.sub(" ", ln[quoted.end():] if quoted else ln).strip()
+        yield within + (quoted.group(0).count(">") if quoted else 0), text
+
+
+def _lines(content: str) -> list:
+    """The lines of a text as (quote depth, text), empty ones left out."""
+    return [(depth, text) for depth, text in _all_lines(content) if text]
+
+
+# The wide forms of the signs a quote's lines are known by, and the signs that
+# show nothing, which a mail program puts around a name or an address.
+_PLAIN = {**dict(zip(map(ord, "\uff1a\uff1c\uff1e\uff20"), ":<>@")),
+          **dict.fromkeys([0xAD, 0x34F, 0x61C, 0x180E, *range(0x200B, 0x2010), *range(0x202A, 0x202F),
+                           *range(0x2060, 0x2070), *range(0xFE00, 0xFE10), 0xFEFF])}
+# "---- On ... wrote ----", the rule that a mail program draws around the line.
+_RULED_END_RE = re.compile(rf"({_WROTE})\s*-{{2,}}$", re.I)
+
+
+def _people_lines(content: str) -> list:
+    """The lines of a text for _sender_words alone, as (quote depth, text,
+    whether an empty line stands above): one form for each sign and accent.
+    The score of a text is of its own lines (_lines)."""
+    out, apart = [], False
+    for depth, text in _all_lines(content.translate(_PLAIN)):
         if text:
-            lines.append((within + (quoted.group(0).count(">") if quoted else 0), text))
-    return lines
+            text = unicodedata.normalize("NFC", text[:_WRAP_CHARS]) + text[_WRAP_CHARS:]
+            if text.endswith("--"):
+                text = _RULED_END_RE.sub(r"\1:", text)
+            out.append((depth, text, apart))
+        apart = not text
+    return out
 
 
 def _norm(text: str) -> str:
