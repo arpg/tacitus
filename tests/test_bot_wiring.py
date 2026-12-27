@@ -1502,7 +1502,7 @@ def test_a_lapsed_login_names_the_step_of_this_kind_of_install(monkeypatch, kind
     said = claude_run._login_lost_message()
     assert step in said and ", then `" not in said
     # Each kind of install reads its own step only, and that step once.
-    assert ("sudo" in said) is (kind == "linux") and ("docker" in said) is (kind == "docker")
+    assert ("sudo" in said) is (kind == "linux") and ("docker compose" in said) is (kind == "docker")
     assert said.count("ea-bot-token.sh") == (0 if kind == "docker" else 1)
     assert ("long-lived token" in said) is (kind == "docker")
     # The words that ask for the card stand only where there is a card.

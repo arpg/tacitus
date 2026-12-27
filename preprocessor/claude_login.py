@@ -7,7 +7,9 @@ Two accounts can run Claude Code, each with a sign-in of its own:
 
   assistant  ea-bot, whose Claude answers chat turns and scheduled runs;
   owner      this user, whose Claude sorts the mail (mail_tagger.py), and
-             only while the routing table gives that task to Claude.
+             only while the routing table gives that task to Claude. In the
+             Docker install a person may leave this one out (docs/docker.md,
+             Mail sorting).
 
 Claude Code signs itself in, as it does in a terminal. This module starts
 `claude auth login` as the account that needs it, with that account's own
@@ -24,6 +26,14 @@ made in a browser, and `status` reports it as a login whatever Anthropic
 says of it. So `settle` proves a new login with one short run that leaves
 the kept token out, and takes the token away only when that run answered
 and the token is one that Anthropic refuses.
+
+`status` does not ask Anthropic, so the mail tagger hands the result of each
+of its Claude runs to `note_owner`, which keeps in `claude-runs.json` (the
+owner's own log folder, the form of codex_login's record) when one was last
+turned away for the sign-in. A run that answers removes it.
+
+    claude_login.py status        print the states
+    claude_login.py sorts-mail    exit 0 when Claude sorts the mail
 """
 from __future__ import annotations
 
@@ -38,7 +48,10 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import codex_login  # noqa: E402
 from codex_login import ASSISTANT, OWNER, SIGNED_IN, SIGNED_OUT, bounded, in_docker  # noqa: E402
+
+RECORD = "claude-runs.json"
 
 # How long one proving run may take.
 TURN_S = 60
@@ -225,19 +238,55 @@ def state(account: str) -> tuple[bool | None, float | None]:
     return ok, ends
 
 
+def note_owner(error: str) -> None:
+    """Keep what one run of the owner's own Claude says of its sign-in:
+    `error` as the run gave it, '' when it answered."""
+    import hosted_failure as hf
+    codex_login.keep(OWNER, lambda: "" if not error else "refused" if hf.kind(error) == hf.SIGN_IN else None,
+                     RECORD)
+
+
+def _owner_folder() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def owner_refused() -> bool:
+    """The last run that sorts the mail was turned away for the owner's
+    sign-in. A new sign-in does not end this, the next answer does."""
+    return codex_login.recorded_at(OWNER, "refused", RECORD) is not None
+
+
+def sorts_mail() -> bool:
+    """The mail tagger is on, no local model tags, and the routing table
+    gives the task to Claude."""
+    return codex_login.sorts_mail("claude")
+
+
 def owner_used() -> bool:
-    """The owner's own Claude has work: the mail tagger is on, no local
-    model tags, and the routing table gives the task to Claude. The Docker
-    install keeps no sign-in of that account (docs/docker.md, One sign-in
-    for each AI), so there none is asked for."""
-    try:
-        import codex_confined
-        import mail_tagger
-        import model_routing
-        return bool(not codex_confined.in_image() and mail_tagger.enabled() and not mail_tagger._remote_mode()
-                    and model_routing.harness_of(model_routing.hosted_model("tagging")) == "claude")
-    except Exception:
-        return False
+    """The owner's own Claude has work: it sorts the mail (sorts_mail). In
+    the Docker install it counts only in a container with the owner-claude
+    volume: no other one sees that sign-in, nor can make it."""
+    import codex_confined
+    return sorts_mail() and (not codex_confined.in_image() or os.path.ismount(_owner_folder()))
+
+
+def owner_left_out() -> bool:
+    """This is the Docker install, and the person made no Claude sign-in of
+    their own. False too in a container without the owner-claude volume (the
+    bot's): it cannot tell a sign-in that is not made from one it does not
+    see."""
+    import codex_confined
+    return codex_confined.in_image() and os.path.ismount(_owner_folder()) \
+        and status(OWNER).get("loggedIn") is False
+
+
+def owner_turned_away() -> bool:
+    """In a container without the owner-claude volume (the bot's): Claude is
+    to sort the mail, and its last run was turned away for the owner's
+    sign-in. `state` cannot tell there, since the sign-in is not to be seen."""
+    import codex_confined
+    return bool(codex_confined.in_image() and not os.path.ismount(_owner_folder()) and sorts_mail()
+                and owner_refused())
 
 
 def sign_in_command(account: str, exe: str = "") -> str:
@@ -247,10 +296,10 @@ def sign_in_command(account: str, exe: str = "") -> str:
     that lasts about a year (docs/macos-claude-binary.md). `exe`: the
     assistant's Claude Code, where the caller knows it."""
     import codex_harness
+    if in_docker():
+        return f"docker compose run --rm {'owner' if account == OWNER else 'agent'} claude auth login"
     if account == OWNER:
         return "claude auth login"
-    if in_docker():
-        return "docker compose run --rm agent claude auth login"
     if sys.platform == "darwin":
         return shlex.join(["bash", str(TOKEN_SCRIPT)])
     home = codex_harness.BOT_HOME
@@ -341,6 +390,8 @@ def settle(account: str) -> tuple[str, str]:
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv == ["sorts-mail"]:
+        return 0 if sorts_mail() else 1
     if argv != ["status"]:
         print(__doc__)
         return 2

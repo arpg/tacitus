@@ -192,7 +192,8 @@ grades it against Claude.
   `codex login status` reads a file, so a sign-in that was ended elsewhere
   still reads as good. Each run in an owner process therefore records a
   refusal (`preprocessor/codex_login.py`, `codex-runs.json` in the owner's
-  logs), and a run that answers clears it. The doctor (`ea-bot: Codex
+  logs), and a run that answers clears it. In Docker the bot's container does
+  not have your sign-in, and Settings, Models goes by that record. The doctor (`ea-bot: Codex
   login`, `your Codex login`) and the sentinel read both, and name the
   account and the command. The owner signs in again from the chat with
   `connect Codex` (`preprocessor/hosted_signin.py`; docs/security-model.md,

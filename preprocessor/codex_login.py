@@ -8,7 +8,7 @@ Two accounts can run Codex, each with a sign-in of its own:
   owner      this user, whose Codex sorts the mail (hosted_text.codex,
              `as_owner`), and only while the routing table gives that task
              to Codex (owner_used). In the Docker install a person may leave
-             this one out (docs/docker.md, Codex).
+             this one out (docs/docker.md, Mail sorting).
 
 `codex login status` reads the sign-in file and asks nobody, so a sign-in
 that the provider ended still reads as signed in there. The runs
@@ -52,9 +52,9 @@ _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 # ── the record of the runs ───────────────────────────────────────────
 
-def _path() -> Path:
+def _path(record: str = RECORD) -> Path:
     import log_paths
-    return log_paths.owner_log(RECORD)
+    return log_paths.owner_log(record)
 
 
 def _parsed(text: str) -> dict:
@@ -65,21 +65,22 @@ def _parsed(text: str) -> dict:
     return doc if isinstance(doc, dict) else {}
 
 
-def _records() -> dict:
+def _records(record: str = RECORD) -> dict:
     """{account: {"refused": stamp, "not_started": stamp}}; {} with none
-    and in any process but the owner's."""
+    and in any process but the owner's. `record`: the file, since Claude's
+    runs have one of the same form (claude_login.py)."""
     import owner_trust
     if not owner_trust.is_owner_process():
         return {}
     try:
-        return _parsed(owner_trust.read_owner_file(_path()).decode("utf-8", errors="replace"))
+        return _parsed(owner_trust.read_owner_file(_path(record)).decode("utf-8", errors="replace"))
     except (OSError, owner_trust.OwnerTrustError):
         return {}
 
 
-def _when(account: str, what: str) -> float | None:
+def recorded_at(account: str, what: str, record: str = RECORD) -> float | None:
     """When `what` was last recorded for `account`, in epoch seconds."""
-    entry = _records().get(account)
+    entry = _records(record).get(account)
     stamp = entry.get(what) if isinstance(entry, dict) else None
     try:
         return datetime.strptime(str(stamp), _STAMP).replace(tzinfo=timezone.utc).timestamp()
@@ -90,7 +91,7 @@ def _when(account: str, what: str) -> float | None:
 def not_started_at() -> float | None:
     """When the assistant's Codex last ended before it said anything, for a
     reason that is the program's own; None when a run started since."""
-    return _when(ASSISTANT, "not_started")
+    return recorded_at(ASSISTANT, "not_started")
 
 
 def _verdict(result: dict) -> str | None:
@@ -113,15 +114,20 @@ def _verdict(result: dict) -> str | None:
 
 
 def note(account: str, result: dict) -> None:
-    """Keep what one run's result says about its account. In an owner
-    process alone; never raises, since a record is no reason to lose an
-    answer."""
+    """Keep what one run's result says about its account."""
+    keep(account, lambda: _verdict(result))
+
+
+def keep(account: str, verdict, record: str = RECORD) -> None:
+    """Keep what `verdict` says of one run of `account`: a word as _verdict
+    gives it. In an owner process alone; never raises, since a record is no
+    reason to lose an answer."""
     try:
         import owner_trust
         if account not in ACCOUNTS or not owner_trust.is_owner_process():
             return
-        says = _verdict(result)
-        if says is None or (not says and account not in _records()):
+        says = verdict()
+        if says is None or (not says and account not in _records(record)):
             return      # nothing to say, or nothing to clear
 
         def change(old: str) -> str:
@@ -134,9 +140,9 @@ def note(account: str, result: dict) -> None:
                 kept = was if says == "not_started" and isinstance(was, dict) else {}
                 doc[account] = {**kept, says: stamp}
             return json.dumps(doc, indent=1, sort_keys=True) + "\n"
-        owner_trust.update_owner_file(_path(), change)
+        owner_trust.update_owner_file(_path(record), change)
     except Exception as e:
-        print(f"[codex_login] the run's result was not kept: {type(e).__name__}", file=sys.stderr)
+        print(f"[{record}] the run's result was not kept: {type(e).__name__}", file=sys.stderr)
 
 
 # ── the programs ─────────────────────────────────────────────────────
@@ -239,7 +245,7 @@ def state(account: str) -> str:
     says = says_signed_in(account)
     if says is False:
         return SIGNED_OUT
-    refused = _when(account, "refused")
+    refused = recorded_at(account, "refused")
     if refused is not None:
         at = _signed_in_at(account)
         if at is None or at <= refused:
@@ -283,14 +289,23 @@ def owner_left_out() -> bool:
     return codex_confined.in_image() and os.path.ismount(_owner_folder()) and _signed_in_at(OWNER) is None
 
 
-def sorts_mail() -> bool:
+def owner_turned_away() -> bool:
+    """In a container without the owner-codex volume (the bot's): Codex is to
+    sort the mail, and its last run was turned away for the owner's sign-in.
+    `state` cannot tell there, since the sign-in is not to be seen."""
+    import codex_confined
+    return bool(codex_confined.in_image() and not os.path.ismount(_owner_folder()) and sorts_mail()
+                and recorded_at(OWNER, "refused") is not None)
+
+
+def sorts_mail(harness: str = "codex") -> bool:
     """The mail tagger is on, no local model tags, and the routing table
-    gives the task to Codex."""
+    gives the task to Codex (or to `harness`)."""
     try:
         import mail_tagger
         import model_routing
         return bool(mail_tagger.enabled() and not mail_tagger._remote_mode()
-                    and model_routing.harness_of(model_routing.hosted_model("tagging")) == "codex")
+                    and model_routing.harness_of(model_routing.hosted_model("tagging")) == harness)
     except Exception:
         return False
 

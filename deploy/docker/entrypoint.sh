@@ -24,10 +24,10 @@
 #                    the first configuration, in order: which AI does the
 #                    work, the config phases as ea-bot, ~/.ea/.env and the
 #                    owner's secrets, the sign-in of Claude or Codex (or
-#                    both) as ea-bot, with Codex alone the owner's own
-#                    Codex sign-in if they want one, the mail sign-in and
-#                    the style baseline (tone) as the owner, the overlay,
-#                    then the doctor (its exit status).
+#                    both) as ea-bot, the owner's own sign-in to the one
+#                    that does the work if they want it, the mail sign-in
+#                    and the style baseline (tone) as the owner, the
+#                    overlay, then the doctor (its exit status).
 #                    --answers takes every answer from a file, asks
 #                    nothing and skips the logins.
 #   bot              the chat bot (assistant and collaborator modes)
@@ -109,15 +109,20 @@ prepare_private_volume() {
         -exec chown -h "$OWNER_USER:$OWNER_USER" {} + -exec chmod 0600 {} +
 }
 
-# The owner's own Codex sign-in (the owner-codex volume), which ea-bot
-# cannot enter: the directory 0700 and the sign-in 0600, both the owner's,
-# whatever made the volume. As above, nothing here follows a link. A
-# container without the volume has nothing to fix.
-prepare_owner_codex() {
-    mountpoint -q "$OWNER_HOME/.codex" || return 0
-    find "$OWNER_HOME/.codex" -maxdepth 0 -type d \
+# The owner's own Claude and Codex sign-ins (the owner-claude and owner-codex
+# volumes), which ea-bot cannot enter: each directory 0700 and the sign-in in
+# it 0600, both the owner's, whatever made the volume. As above, nothing here
+# follows a link. A container without the volume has nothing to fix.
+prepare_owner_ai() {
+    prepare_owner_login "$OWNER_HOME/.claude" .credentials.json
+    prepare_owner_login "$OWNER_HOME/.codex" auth.json
+}
+
+prepare_owner_login() {
+    mountpoint -q "$1" || return 0
+    find "$1" -maxdepth 0 -type d \
         -exec chown -h "$OWNER_USER:$OWNER_USER" {} + -exec chmod 0700 {} +
-    find "$OWNER_HOME/.codex" -mindepth 1 -maxdepth 1 -type f -name auth.json \
+    find "$1" -mindepth 1 -maxdepth 1 -type f -name "$2" \
         -exec chown -h "$OWNER_USER:$OWNER_USER" {} + -exec chmod 0600 {} +
 }
 
@@ -674,39 +679,51 @@ setup_codex_login() {
     fi
 }
 
-owner_codex_logged_in() {
-    run_as_owner test -s "$OWNER_HOME/.codex/auth.json"
-}
-
-# The owner's own Codex sign-in, which sorts the mail (mail_tagger.py runs
-# as the owner). Asked for with Codex alone. The person may leave it out; the
-# doctor then names the same command (preprocessor/codex_login.py,
-# sign_in_command). It never becomes ea-bot's sign-in, nor ea-bot's this one.
-setup_owner_codex_login() {
-    local usual=y
-    [ "$(ai_picked)" = codex ] && mountpoint -q "$OWNER_HOME/.codex" || return 0
-    say "A second Codex sign-in, to sort your mail (kept in the owner-codex volume)"
-    if owner_codex_logged_in; then
+# The owner's own sign-in to the AI that sorts the mail (mail_tagger.py runs
+# as the owner), or to the one that does the work where neither sorts it now.
+# The program makes it itself, in this terminal. The person may leave it out;
+# the doctor then names the same command (sign_in_command of preprocessor/claude_login.py and
+# codex_login.py). It never becomes ea-bot's sign-in, nor ea-bot's this one.
+setup_owner_login() {
+    local ai="" one name open file cmd usual=y
+    for one in $(ai_picked); do
+        if run_as_owner_with_env python3 "$CODE_DIR/preprocessor/${one}_login.py" sorts-mail; then
+            ai="$one"
+        fi
+    done
+    if [ -z "$ai" ]; then
+        usual=n
+        ai="$(run_as_owner bash -c '. "$1"; models_worker "$HOME"' _ "$CODE_DIR/deploy/models.sh")"
+    fi
+    case "$ai" in
+        codex)
+            name=Codex file=auth.json cmd="codex login --device-auth"
+            open="Open the link below on any device and type the code there. It can be the same ChatGPT account." ;;
+        *)
+            ai=claude name=Claude file=.credentials.json cmd="claude auth login"
+            open="Open the link below, sign in, and paste the code back. It can be the same Claude account." ;;
+    esac
+    mountpoint -q "$OWNER_HOME/.$ai" || return 0
+    say "A second $name sign-in, to sort your mail (kept in the owner-$ai volume)"
+    if run_as_owner test -s "$OWNER_HOME/.$ai/$file"; then
         echo "  You made this sign-in already. If it has ended, make it again:"
-        echo "    docker compose run --rm owner codex login --device-auth"
+        echo "    docker compose run --rm owner $cmd"
         return 0
     fi
-    echo "  Your mail is sorted apart from the assistant, so Codex needs a sign-in of your own for it."
-    echo "  Without it Codex cannot sort your mail. Everything else works."
-    if ! run_as_owner_with_env python3 "$CODE_DIR/preprocessor/codex_login.py" sorts-mail; then
-        echo "  Codex sorts no mail here now, so you can leave this for later."
-        usual=n
-    fi
-    if [ -z "$SETUP_ANSWERS" ] && ask_yn owner-codex-login "Sign in now?" "$usual"; then
-        echo "  Open the link below on any device and type the code there. It can be the same ChatGPT account."
-        run_as_owner codex login --device-auth || log "the Codex sign-in did not finish"
-        if owner_codex_logged_in; then
+    echo "  Your mail is sorted apart from the assistant, so $name needs a sign-in of your own for it."
+    echo "  Without it $name cannot sort your mail. Everything else works."
+    [ "$usual" = y ] || echo "  $name sorts no mail here now, so you can leave this for later."
+    if [ -z "$SETUP_ANSWERS" ] && ask_yn "owner-$ai-login" "Sign in now?" "$usual"; then
+        echo "  $open"
+        # shellcheck disable=SC2086 # the words of a command
+        run_as_owner $cmd || log "the $name sign-in did not finish"
+        if run_as_owner test -s "$OWNER_HOME/.$ai/$file"; then
             echo "  You are signed in."
             return 0
         fi
     fi
     echo "  Not signed in. To do it later:"
-    echo "    docker compose run --rm owner codex login --device-auth"
+    echo "    docker compose run --rm owner $cmd"
 }
 
 # The records of what is set up, and the switch that says which AI does the
@@ -859,7 +876,7 @@ setup_role() {
         exit 2
     fi
     prepare_volumes
-    prepare_owner_codex
+    prepare_owner_ai
     setup_answers_copy
     SETUP_PROFILE="$(install_mode)"
     say "EA setup in the container: mode $SETUP_PROFILE (EA_PROFILE in compose's .env)"
@@ -872,7 +889,7 @@ setup_role() {
     setup_claude_login
     setup_codex_login
     setup_ai_routing
-    setup_owner_codex_login
+    setup_owner_login
     setup_graph_signin
     setup_tone_phase
     setup_google_signin
@@ -911,7 +928,7 @@ case "$role" in
         as_owner "$0" __with_env python3 "$CODE_DIR/preprocessor/mail_mediator.py"
         ;;
     scheduler)
-        prepare_owner_codex
+        prepare_owner_ai
         codex_gate loud
         cd /
         as_owner bash -euc '
@@ -932,7 +949,7 @@ case "$role" in
         ;;
     owner)
         install_overlay
-        prepare_owner_codex
+        prepare_owner_ai
         codex_gate
         cd "$OWNER_HOME"
         as_owner "$0" __with_env "${@:-bash}"
