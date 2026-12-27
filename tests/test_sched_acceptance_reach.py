@@ -215,6 +215,21 @@ def test_a_yes_to_an_offer_on_their_clock_opens_a_thread(monkeypatch):
     assert not any(f.get("handoff", "").startswith("You named") for f in late)
 
 
+@pytest.mark.parametrize("offer", ["Would Tue Dec 1 at 2 PM your time work?", "Would Tue Dec 1 at 2 PM in Boston work?",
+                                   "Would Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM your time work?"])
+@pytest.mark.parametrize("reply, starts", [
+    ("Could we do Wed Dec 2 at 3 PM instead?", ["2026-12-02T15:00:00-07:00"]),
+    ("Tuesday doesn't work, sorry. Wed Dec 2 at 3 PM?", ["2026-12-02T15:00:00-07:00"]),
+    ("Tue Dec 1 at 2 PM is hard, can we do 4 PM?", ["2026-12-01T16:00:00-07:00"]), ("Tue Dec 1 at 2 PM?", []), ("Tue Dec 1 at 2 PM is a maybe.", []),
+    ("Tue Dec 1 at 2 PM does not work.", [])])
+def test_an_answer_that_is_no_yes_to_an_offer_on_their_clock_opens_a_thread(monkeypatch, offer, reply, starts):
+    for record in (None, ("proposes-times", TUE)):
+        found = _detect(monkeypatch, reply, offer, record=record)
+        assert [f["offered_times"] for f in found] == [starts]
+        assert found[0]["kind"] == "proposes-times" and found[0]["acceptance"]["event"] is None
+        assert found[0]["handoff"].startswith("You named your times on their clock")
+
+
 @pytest.mark.parametrize("reply", [
     "Tuesday works great. Looking forward to your talk on Thursday at 3 PM.", "Tuesday works. Can you send me the slides by Friday at 5 PM?",
     "That works, thanks! Thursday at 3 PM works for the lab tour too.", "Tuesday after 2 PM works.",

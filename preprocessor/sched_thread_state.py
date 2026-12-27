@@ -360,7 +360,9 @@ def offers_from_sent(sent: list[dict], *, today=None, tz: ZoneInfo | None = None
         if ts:
             out[conv] = offer_of(m, ts)
         elif ts is None:
-            out[conv] = offer_of(m, [])  # an offer nobody can place: it stands for none, and a yes to it needs a thread
+            # An offer nobody can place stands for none, and an answer to it needs
+            # a thread. `unplaced` is what it says, to tell an answer from other mail.
+            out[conv] = dict(offer_of(m, []), unplaced=times_in(_text(m), today=today or day_of(m, tz), tz=tz))
     return out
 
 

@@ -307,6 +307,18 @@ def _near(reply):
     return kind, picks[0]["start"] if picks else None
 
 
+@pytest.mark.parametrize("reply", ["Tuesday at 4 PM works. Wednesday might work too.", "Tuesday at 4 PM works. Is Wednesday free too?"])
+def test_a_yes_to_another_clock_stands_when_a_later_sentence_names_a_day(reply):
+    assert _near(reply) == ("counter", None)
+
+
+@pytest.mark.parametrize("reply", ["Tue Dec 1 at 2:15 PM is hard, sorry. Tuesday at 4 works.",
+                                   "Tue Dec 1 at 2:15 PM? I have a class. Tuesday at 4 works."])
+def test_a_yes_to_another_clock_keeps_the_doubt_about_the_offered_time(reply):
+    """The thread is told which offered time the answer names."""
+    assert _near(reply) == ("unsure", NEAR_TUE)
+
+
 @pytest.mark.parametrize("reply", [
     "Tue Dec 1 at 2:15 PM works for me.", "Tue Dec 1 at 2:15 PM, thanks!", "Tue Dec 1 at 2:15 PM",
     "Tuesday, December 1 at 2:15 PM is great.", "Let's do Dec 1 at 2:15 PM.", "December 1st at 2:15 PM works.",

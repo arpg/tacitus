@@ -1363,16 +1363,18 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             if any(skip in from_addr.lower() for skip in ["noreply", "no-reply", "notifications"]):
                 continue
             try:
-                state, picks, others = _sts.classify_reply(m.get("bodyPreview", "") or "", offer["times"],
+                state, picks, others = _sts.classify_reply(m.get("bodyPreview", "") or "", offer["times"] or offer["unplaced"],
                                                            today=_sts.day_of(m), at=_sts._dt(m.get("receivedDateTime")))
             except Exception as e:  # one message's reading never stops the others
                 print(f"  message {mid[-8:]} not read for a time: {type(e).__name__}", file=sys.stderr)
                 continue
             handoff = ""
             if not offer["times"]:
-                if not _io.says_yes_to_a_day(_sts.new_text(m.get("bodyPreview", "") or "")):
+                # Another time they name may be on either clock: a thread reads it.
+                if state == "none" and not _io.says_yes_to_a_day(_sts.new_text(m.get("bodyPreview", "") or "")):
                     continue
-                kind, times, note, handoff = "proposes-times", [], "Answered times that the user named on their clock.", UNPLACED_OFFER
+                kind, times, handoff = "proposes-times", [t["start"] for t in others], UNPLACED_OFFER
+                note = "Answered times that the user named on their clock."
             elif state == "accepted":
                 kind, times, note = "confirmation", [picks[0]["start"]], f"Accepted {picks[0]['start']}, one of the times the user offered."
                 slots[mid] = picks[0]

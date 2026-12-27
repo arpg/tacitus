@@ -405,12 +405,19 @@ invite for them. The same holds for "Times are in my time zone" from them.
 "2 PM ET" is placed. An offer on both clocks counts on yours, for each of
 its times: "2 PM (4 PM your time) or 10 AM (12 PM your time)" from you is
 2 PM and 10 AM. A place that Tacitus does not know, beside a time you
-write, is your own clock. When you offer times on their clock alone, a yes
-to them opens a scheduling thread.
+write, is your own clock. When you offer times on their clock alone, a
+scheduling thread opens for a yes to a day or a clock, and for any answer
+with a date and a clock: a question, a "maybe" or another time. The thread
+says that you must check the hour.
 
 When they write "2 PM ET" and your reply says "see you Tuesday at 2 PM",
 you may repeat their words or mean 2 PM here, so Tacitus offers no invite.
 "See you Tuesday at 2 PM MT" is clear.
+
+A weekday alone in your reply is the next day of that name, but not when
+the mail names a later date. After "Tue Dec 1 at 2 PM my time" on
+November 20, "see you Tuesday at 12 PM" gets no invite. "See you Tuesday,
+Dec 1 at 12 PM" does.
 
 No answer is lost. A scheduling thread opens and reads the answer when it
 names a date and clock you offered and leaves a doubt, says yes to a day

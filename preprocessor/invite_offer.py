@@ -93,7 +93,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -188,6 +188,8 @@ _CLAUSE = re.compile(r"\n+|(?<=[.!?;])(?!(?<=[ap]\.m\.)\s+(?-i:[a-z]))\s+(?=[A-Z
 _MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?"
           r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?")
 _NTH = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\b", re.I)
+# "Tuesday the 1st", and not the "3rd floor" of the same sentence.
+_WEEKDAY_NTH = re.compile(_DAY_WORD.pattern + r"[,\s]+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b", re.I)
 _DAY_MONTH = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH})(?![a-z])", re.I)
 _MONTH_DAY_NTH = re.compile(rf"\b({_MONTH})\s+(\d{{1,2}})(?:st|nd|rd|th)?\b", re.I)
 _ISO_DATE = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
@@ -1207,18 +1209,53 @@ def taken(text: str, offered: list[dict], now: datetime, tz) -> tuple[str, dict 
     return _took(text, offered, now, tz, own=False)
 
 
-def _set(text: str, now: datetime, tz, offered: list[dict] = ()) -> dict | None:
+def _named_days(msgs: list[dict], tz, now: datetime) -> dict[date, bool]:
+    """The dates from today on that the thread's messages name, each with
+    whether a clock stands in its sentence."""
+    from sched_agent import _resolve_year
+    out: dict[date, bool] = {}
+    for m in msgs:
+        sent = _aware(_dt(_sts()._when(m)) or now, timezone.utc).astimezone(tz).date()
+        for c in _clauses(_sts()._text(m)):
+            nths = set() if _dates(c) else {int(m[2]) for m in _WEEKDAY_NTH.finditer(c)}
+            ahead = [d for d in (sent + timedelta(days=n) for n in range(31)) if d.day in nths]
+            for d in [_resolve_year(*md, None, sent) for md in _dates(c)] + ahead:
+                if d and d >= now.astimezone(tz).date():
+                    out[d] = out.get(d, False) or bool(_ANY_CLOCK.search(c))
+    return out
+
+
+def _another_day(c: str, dated: list[dict], days: dict[date, bool], tz) -> bool:
+    """Whether the date a weekday alone gives this sentence may be the wrong
+    one: the sentence says another day of the month ("Tuesday the 1st"), or
+    the thread names (`days`) another date on that weekday, or gives a clock
+    to another date and does not name this one."""
+    on = {_dt(t["start"]).astimezone(tz).date() for t in dated}
+    if {int(m[2]) for m in _WEEKDAY_NTH.finditer(c)} - {d.day for d in on}:
+        return True
+    weekdays = {d.weekday() for d in on}
+    return any(d not in on and (d.weekday() in weekdays or (timed and not on & set(days)))
+               for d, timed in days.items())
+
+
+def _set(text: str, now: datetime, tz, offered: list[dict] = (), days: dict[date, bool] | None = None) -> dict | None:
     """The one time the reply itself sets, or None: its own words name
     exactly one dated time, in a sentence that is no question, and that
     sentence sets it ("let's", "see you", "is confirmed"), or the reply says
     the owner sends the invite. A plain "works" or "great" beside a time
     the reply only mentions is not enough. "Tuesday at 2" means the time
-    the owner offered on a Tuesday (`offered`), however far ahead."""
+    the owner offered on a Tuesday (`offered`), however far ahead. With no
+    such time, a weekday alone is no date when the thread (`days`,
+    _named_days) points at another (_another_day)."""
     he_sends = bool(_HE_SENDS.search(text))
     found: list[dict] = []
     setting = False
     for c in _clauses(text):
-        dated = (_on_one_day(c, list(offered), now, tz) if offered and _ANY_CLOCK.search(c) else None) or _dated(c, now, tz)
+        dated = _on_one_day(c, list(offered), now, tz) if offered and _ANY_CLOCK.search(c) else None
+        if not dated:
+            dated = _dated(c, now, tz)
+            if dated and not _dates(c) and _another_day(c, dated, days or {}, tz):
+                return None
         if not dated:
             continue
         c = _our_clock(c, True, tz, now)
@@ -1344,7 +1381,7 @@ def plan(draft: dict, thread: dict, ctx: dict, *, record: dict | None = None,
     slot, case, offer_text = None, "", ""
     unsure = a.get("unsure") or {}
     if not m:
-        slot = _set(own, now, tz)
+        slot = _set(own, now, tz, days=_named_days(msgs, tz, now))
         if slot is None:
             return {"why": "No message from them, and the reply sets no one time."}
         case = "set"
@@ -1378,7 +1415,7 @@ def plan(draft: dict, thread: dict, ctx: dict, *, record: dict | None = None,
         offered = a["counter"] if a.get("state") == "several" and a.get("inbound_index") == i \
             else their_slots(m, tz, rec, a.get("offered") or ())
         if not offered:
-            slot = _set(own, now, tz, a.get("offered") or ())
+            slot = _set(own, now, tz, a.get("offered") or (), _named_days(msgs, tz, now))
             if slot is None:
                 return {"why": "Their latest message offers no time, and the reply sets no one time."}
             case = "set"

@@ -341,6 +341,40 @@ def test_his_yes_to_their_hour_on_another_clock_offers_no_invite(theirs):
         assert _plan(his, asked)["event"]["start"] == "2026-12-08T14:00:00-07:00"
 
 
+def _set_on(own, *thread):
+    """The day of the invite, on Fri Nov 20, for a thread of (who, text)."""
+    msgs = [_msg(who, text, f"2026-11-19T{18 + i}:00:00Z") for i, (who, text) in enumerate(thread)]
+    got = io.plan({"to": f"Sam Okafor <{SAM}>", "subject": "RE: Coffee chat", "text": own}, _thread(*msgs), CTX, now=ANSWERED_AT)
+    return got["event"]["start"][5:16] if got.get("event") else None
+
+
+@pytest.mark.parametrize("own", ["Great, see you Tuesday at 12 PM MT!", "Let's do Tuesday at 11 AM.", "Let's do Wednesday at 11 AM."])
+@pytest.mark.parametrize("thread", [
+    [(SAM, "Could we meet Tue Dec 1 at 2 PM my time?")], [(SAM, "Could we meet Tuesday the 1st at 2 PM my time?")],
+    [(OWNER, "Would Tue Dec 1 at 2 PM your time work?")],
+    [(OWNER, "Would Tue Dec 1 at 2 PM your time work?"), (SAM, "Yes, that is good.")]])
+def test_a_weekday_alone_is_not_the_next_one_when_the_thread_names_a_later_date(own, thread):
+    """The offer is eleven days ahead, so "Tuesday" is not Nov 24."""
+    assert _set_on(own, *thread) is None
+
+
+def test_a_later_date_on_that_weekday_with_no_clock_counts_too():
+    assert _set_on("See you Tuesday at 11 AM.", (SAM, "Would Tue Dec 1 work for you?")) is None
+    assert _set_on("See you Thursday at 11 AM.", (SAM, "My grant is due Tue Dec 1. Could we meet next week?")) == "11-26T11:00"
+
+
+@pytest.mark.parametrize("own, thread, start", [
+    ("See you Tuesday, Dec 1 at 12 PM MT.", [(SAM, "Could we meet Tue Dec 1 at 2 PM my time?")], "12-01T12:00"),
+    ("See you Tuesday, Dec 1 at 12 PM MT.", [(SAM, "Could we meet Tue Dec 1 or Tue Dec 8 at 2 PM my time?")], "12-01T12:00"),
+    ("See you Tuesday at 12 PM MT.", [(SAM, "Could we meet Tue Nov 24 or Thu Nov 26 at 2 PM my time?")], "11-24T12:00"),
+    ("See you Tuesday at 12 PM MT.", [(SAM, "Could we meet Tuesday the 24th at 2 PM my time?")], "11-24T12:00"),
+    ("See you Tuesday at 11 AM.", [(OWNER, "The talk was on Tue Nov 17 at 3 PM."), (SAM, "Could we meet next week?")], "11-24T11:00"),
+    ("See you Tuesday at 11 AM, 3rd floor.", [(SAM, "Could we meet next week?")], "11-24T11:00"),
+    ("See you Tuesday the 1st at 11 AM.", [(SAM, "Could we meet some time?")], None)])
+def test_a_weekday_that_agrees_with_the_thread_keeps_the_invite(own, thread, start):
+    assert _set_on(own, *thread) == start
+
+
 def test_a_weekday_with_his_own_zone_beside_the_clock_is_read():
     got = _plan("See you Tuesday at 2 PM MT!", _msg(SAM, "Could we meet next week?", "2026-12-04T17:00:00Z"))
     assert got["event"]["start"] == "2026-12-08T14:00:00-07:00"
