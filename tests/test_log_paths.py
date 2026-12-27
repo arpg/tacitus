@@ -1,6 +1,7 @@
 """Owner-only logs resolve to the owner-private dir, out of ea-bot's reach."""
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -22,11 +23,20 @@ def test_owner_log_dir_is_under_the_private_dir(tmp_path, monkeypatch):
 
 
 def test_the_sentinels_state_is_the_owners_and_in_docker_on_a_kept_volume(tmp_path, monkeypatch):
-    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / ".ea-private"))
     monkeypatch.delenv("EA_CONTAINER", raising=False)
+    monkeypatch.delenv("EA_PRIVATE_DIR")
     assert log_paths.sentinel_dir() == Path.home() / ".local" / "state" / "ea-sentinel"
+    # a process that names its private dir, as a test run does, never gets the install's
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / ".ea-private"))
+    assert log_paths.sentinel_dir() == tmp_path / ".ea-private" / "sentinel"
     monkeypatch.setenv("EA_CONTAINER", "docker")
     assert log_paths.sentinel_dir() == tmp_path / ".ea-private" / "sentinel"
+
+
+def test_a_test_run_never_uses_the_installs_own_sentinel_files():
+    import sentinel
+    for f in (sentinel.STATE_FILE, sentinel.BOOTSTRAP_FILE):
+        assert Path(os.environ["EA_PRIVATE_DIR"]) in f.parents
 
 
 def test_owner_writers_use_the_private_dir():

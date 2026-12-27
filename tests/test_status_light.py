@@ -1693,6 +1693,7 @@ def test_a_failed_run_in_a_log_is_not_a_second_condition_but_a_failed_attempt_fi
     logs = tmp_path / "joblogs"
     logs.mkdir()
     monkeypatch.setattr(S, "LOG_DIR", logs)
+    monkeypatch.setattr(S, "_bootstrap", lambda *a, **k: 0.0)   # no new install, whose first day is quiet
     (logs / "morning-briefing-20260610-040001.log").write_text("OUTPUT VALIDATION FAILED\nretried\nPosted.\n")
     ok, detail = S.check_recent_failures()
     assert not ok and "OUTPUT VALIDATION FAILED" in detail   # the sentinel's own alert keeps it

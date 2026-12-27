@@ -50,8 +50,10 @@ def sentinel_dir() -> Path:
     """Where the sentinel keeps its own state and results.json, which the
     status light reads: in the owner's home, outside every space ea-bot can
     write. In Docker the home belongs to one container and is not kept, so
-    it is the owner-private volume, which the bot's container shares."""
-    if os.environ.get("EA_CONTAINER") == "docker":
+    it is the owner-private volume, which the bot's container shares. A
+    process that names its private directory (EA_PRIVATE_DIR, as every test
+    does) keeps it there too, and never touches the install's own."""
+    if os.environ.get("EA_CONTAINER") == "docker" or os.environ.get("EA_PRIVATE_DIR"):
         return owner_trust.private_dir() / "sentinel"
     return Path.home() / ".local" / "state" / "ea-sentinel"
 
