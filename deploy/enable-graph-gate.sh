@@ -173,7 +173,7 @@ status(){
     say "  tree:       $GATE_TREE at $(cat "$GATE_TREE/COMMIT" 2>/dev/null || echo '?')"
     say "  signed in:  $(info_field "$got" signed_in) $(info_field "$got" account)"
     if [ -n "$(info_field "$got" passkeys_unusable)" ]; then
-        say "  passkeys:   $PASSKEYS cannot be used, so nothing is sent. Put a sound copy of it back, or move it away and add each passkey again."
+        say "  passkeys:   $PASSKEYS cannot be used, so in enforce mode nothing is sent. Put a sound copy of it back, or move it away and add each passkey again."
     else
         say "  passkeys:   $(info_field "$got" passkeys) (with one or more, a send needs your device to confirm it)"
     fi

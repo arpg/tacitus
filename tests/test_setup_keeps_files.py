@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +20,19 @@ GATE = ROOT / "deploy" / "enable-graph-gate.sh"
 SETUP = ROOT / "scripts" / "install" / "setup.sh"
 DAMAGED = {"half a file": b'{"ea_enabled": false, "env": {"KEPT"', "empty": b"", "a list": b"[1]\n",
            "not text": b'{"a": "\xff"}', "nested too deep": b"[" * 200000}
+
+
+@pytest.fixture(autouse=True)
+def no_wait():
+    """A read that waits fails its test after 20 seconds."""
+    def late(*_):
+        raise RuntimeError("the read waits")
+
+    held = signal.signal(signal.SIGALRM, late)
+    signal.alarm(20)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, held)
 
 
 def _function(script: Path, name: str) -> str:

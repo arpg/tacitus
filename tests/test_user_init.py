@@ -839,18 +839,27 @@ def test_after_the_root_step_settings_are_read_as_the_resident(monkeypatch, tmp_
         assert str(path) in str(stop.value) and wrote == [] and path.is_symlink()
 
 
+@pytest.fixture
+def no_wait():
+    """A read that waits fails its test after 20 seconds."""
+    def late(*_):
+        raise RuntimeError("the read waits")
+
+    held = signal.signal(signal.SIGALRM, late)
+    signal.alarm(20)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, held)
+
+
 @pytest.mark.parametrize("name", READERS)
-def test_a_setting_that_is_no_plain_file_stops_the_phase(monkeypatch, tmp_path, name):
+def test_a_setting_that_is_no_plain_file_stops_the_phase(monkeypatch, tmp_path, no_wait, name):
     """The open does not wait: a phase stops at once and names the file."""
     cfg = _tree(monkeypatch, tmp_path)
     path = cfg.parent / name if name == ".env" else cfg / name
     os.mkfifo(path)
-    signal.alarm(20)   # a wait ends the run, it does not hold it
-    try:
-        with pytest.raises(SystemExit, match="is not a plain file.*left it as it is") as stop:
-            READERS[name]()
-    finally:
-        signal.alarm(0)
+    with pytest.raises(SystemExit, match="is not a plain file.*left it as it is") as stop:
+        READERS[name]()
     assert str(path) in str(stop.value) and path.is_fifo()
 
 
