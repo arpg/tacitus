@@ -27,6 +27,11 @@ gives it (get-conversation, run by the bot) and the reply's own words:
           says a time does not work. When they took a window, the reply
           can name the start inside it, and must when they limited it
           ("after 2:30 PM") (_agreed).
+  settled their latest message names a time the owner offered with a
+          doubt ("works if we can use Zoom"), and the reply names it with
+          a yes, or says a plain yes to a condition, a maybe or a part of
+          the day; never a plain yes to a no, a question or a time on
+          their clock (_settles).
   set     their latest message offers no time (or none came from them),
           and the reply sets one: its own words name exactly one dated
           time, in a sentence that is no question and sets it ("let's",
@@ -123,10 +128,10 @@ GONE_LINE = ":information_source: This invite has its answer. Nothing was done."
 _ADDR = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
 # A sentence of the reply that says yes to a time.
 _YES = re.compile(
-    r"\b(?:works?|working|good|great|perfect|fine|ok(?:ay)?|sounds|see you|talk (?:to you )?then|"
+    r"\b(?:works?|working|good|great|excellent|perfect|fine|ok(?:ay)?|sounds|see you|talk (?:to you )?then|"
     r"confirm(?:s|ed|ing)?|book(?:ed)?|let'?s (?:do|go|plan|meet|say|aim|lock)|let us|"
-    r"(?:is|are|be) best|suits|happy to|glad to|look(?:ing)? forward|i'?ll be there|"
-    r"would be (?:great|good|perfect|ideal|best)|i can (?:do|make|meet|join)|"
+    r"(?:is|are|be) best|suits|so does|happy to|glad to|look(?:ing)? forward|i'?ll be there|"
+    r"would be (?:great|good|perfect|ideal|best)|it is(?=\s*(?:[.!,]|$))|(?:i|we) can (?:do|make|meet|join)|"
     r"count me in|lock(?:ed)? (?:it )?in|take (?:it|that|the)|grab)\b", re.I)
 # A sentence that says the owner is away: its time is not taken.
 _AWAY = re.compile(r"\b(?:i'?m|i am|i will be|i'?ll be)\s+(?:away|out|traveling|travelling|on leave)\b",
@@ -164,7 +169,7 @@ _REL_DAY = re.compile(r"\b(today|tomorrow)\b", re.I)
 _ANY_CLOCK = re.compile(r"(?<![\d:])\d{1,2}(?::\d{2})?\s*[ap]\.?\s*m\b|(?<![\d:])\d{1,2}:\d{2}\b"
                         r"|\bat\s+\d{1,2}\b|\bnoon\b", re.I)
 # "2:15 p.m. works" is one clause: the full stop there ends no sentence.
-_CLAUSE = re.compile(r"\n+|(?<=[.!?;])(?!(?<=[ap]\.m\.)\s+(?-i:[a-z]))\s+(?=[A-Z])|,?\s+but\s+"
+_CLAUSE = re.compile(r"\n+|(?<=[.!?;])(?!(?<=[ap]\.m\.)\s+(?-i:[a-z]))\s+(?=[A-Z])|,?(?<!anything)(?<!any time)\s+but\s+"
                      r"|,\s+so\s+(?!(?:long|do|does|is|are|will|would|can)\b)", re.I)
 
 # What an answer that names a day or a clock can say (_takes).
@@ -197,41 +202,79 @@ _COMPARED = re.compile(r"(?<!later )(?<!earlier )(?<!sooner )\b(?:than|except(?:
                        rf"|aside from|besides)\b(?:[^,;.?!\n]|,(?=\s*{_MONTH}))*", re.I)
 _NOT_A_NO = re.compile(r"\b(?:not?\s+(?:an?\s+)?(?:problem|worries|issue|conflict)s?"
                        r"|can(?:['’]?t|\s?not)\s+wait(?!\s+(?:until|till|for|that)))\b", re.I)
-_SAYS_NO = re.compile(r"\b(?:not?|never|none|nor|neither|hardly|too\s+(?:early|late|soon|tight)|hard(?!\s+stop)"
+_SAYS_NO = re.compile(r"\b(?:not?|never|none|nor|neither|hardly|any(?:thing| time) but|(?:earlier|later|sooner)\s+than\s+(?:i|we)\b|too\s+(?:early|late|soon|tight)|hard(?!\s+stop)"
                       r"|difficult|tough|tricky"
                       r"|(?:would|could|might)(?:\s+|['’]ve\s+)(?:have\s+)?(?:been|worked)|used\s+to\s+(?:be|work)"
                       r"|was\s+(?:good|fine|great|perfect|free|open|ok(?:ay)?)(?!\s+(?:to|\w+ing)\b))\b|n['’]t\b", re.I)
-# The yes waits for something, or is not sure.
-_UNSURE = re.compile(r"\b(?:if|might|maybe|perhaps|possibly|potentially|whether|wish|pending|subject to|"
-                     r"in general|generally|usually|normally|typically|once(?!\s+(?:again|more))|back-?up|fall-?back|"
-                     r"in (?:principle|theory)|could(?!\s+(?:you|we|i|do|make)\b)|"
+# The words beside the time make it a maybe.
+_UNSURE = re.compile(r"\b(?:if|might|maybe|perhaps|possibly|potentially|probably|whether|wish|for now|"
+                     r"in general|tentative(?:ly)?|works?\s+for\s+(?-i:[A-Z][a-z]+)\b(?!\s+(?:and|as well|too)\b)|generally|usually|normally|typically|back-?up|fall-?back|in (?:principle|theory)|"
+                     r"could(?!\s+(?:(?:you|we|i|do|make)\b|work\s+(?:great|well|perfectly|nicely)))|"
                      r"may\s+(?:be|work|fit|suit|do|still|well))\b", re.I)
-_UNSURE_ANYWHERE = re.compile(
-    r"\b(?:only if|that(?:['’]s| is) if|(?:as|so) long as|assuming|providing|unless|depend(?:s|ing)"
-    r"|on (?:the )?condition|conditional|contingent|let me (?:double[- ]?)?(?:check|see|confirm|get back)|get back to you"
-    r"|(?:need|have) to (?:check|confirm)|double[- ]check|(?:will|['’]ll) confirm"
-    r"|(?:day|days|week|hour|minute|moment|time) to (?:check|confirm)"
-    # "provided the room is free", not "the times you provided in ..."
-    r"|(?<!you )(?<!we )(?<!i )(?<!they )(?<!ve )(?<!has )(?<!had )(?<!been )(?<!is )(?<!are )(?<!was )(?<!were )"
-    r"provided(?=\s+(?!(?:by|in|on|at|to|for|with|below|above|here)\b)\w)"
-    # "later would be better", in this sentence or another
-    r"|(?:later|earlier|sooner|another|different)\b[^.?!\n]*\b(?:better|best|ideal|easier|prefer\w*)"
-    r"|(?:(?:better|easier)(?!\s+than)|prefer\w*|rather|ideal(?:ly)?)\b[^.?!\n]*\b(?:later|earlier|sooner|another|different))\b",
-    re.I)
-# "Would be great, but ...": what follows takes the yes back.
+_DAY_OR_CLOCK = r"(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\d{1,2}(?::\d{2})?\s*[ap]\.?m\b|\d{1,2}:\d{2}|noon\b"
+# A sentence is read in pieces: the one with the time, and what stands
+# beside it ("Tue Dec 1 at 2 PM works | no need to send an agenda").
+_CONDITION = (r"(?:if|unless|(?:as|so) long as|assuming|provid(?:ed|ing)(?!\s+(?:by|in|on|at|to|for|with|below|above|here)\b)"
+              r"|pending|subject to|contingent|conditional|depend(?:s|ing)|on (?:the )?condition"
+              r"|once(?!\s+(?:again|more))|when\s+(?:my|the|our|i|it)\b)")
+_PIECE = re.compile(rf"[,;:]\s+|\s+[-–—]+\s*(?=\D)|\s*[()]\s*|(?<!see)(?<!ask)(?<!know)(?<!check)(?<!only)\s+(?=(?:only\s+)?{_CONDITION}\b)|\s+(?:though|although|because)\s+"
+                    rf"|\s+so\s+(?=(?:i|we|it|{_DAY_OR_CLOCK})\b)|\s+and\s+(?=(?:i|we|no|not|(?-i:[A-Z])[a-z]+\s+(?:is|will|can|won))\b)",
+                    re.I)
+# A piece that goes on with the time before it ("Tue Dec 1 at 2 PM, which is fine").
+_GOES_ON = re.compile(r"(?:(?:which|that)\b|(?:my|our|your|their)\s+(?:local\s+)?time\b|(?:is|are|was|works?|sounds?|looks?|suits?|does|"
+                      r"would|could|might|may|should|will)\b(?!\s+(?:you|we|i|there)\b)|(?:is|does|wo|ca|would)n['’]t\b)", re.I)
+# "If that still works for you", "if you need me", "once you have a room": no condition on the time.
+_POLITE_IF = re.compile(r"(?:and\s+)?if\s+(?:(?:it|that|this|the (?:time|slot))(?:['’]s|\s+is|\s+\w+s)?\s+"
+                        r"(?:(?:still|also)\s+)?(?:works?|ok(?:ay)?|fine|good|open|available|free|suits?|convenient)\b(?!\s+\w+er\b)"
+                        r"|you(?:['’]d)?\s+(?:like|prefer|want|wish|need)|(?:needed|easier|helpful|possible|necessary)\b)", re.I)
+# They look first, and answer later: the object is the time, their calendar or nothing.
+_CHECKS = re.compile(
+    r"(?:\b(?:let (?:me|us)|i['’]ll|(?:i|we)?\s*(?:will|need to|have to|must)|(?:days?|weeks?|hours?|minutes?|moment|time) to)"
+    r"\s+(?:have to\s+)?(?:double[- ]?)?(?:check|confirm|see|ask|verify|get back)|^(?:still\s+)?(?:double[- ]?)?checking)\b"
+    r"(?:\s+back)?(?:\s+to\s+you)?(?![^.?!\n]*\babout\b)"
+    r"\s*(?:$|[.!]|with\b|(?:on\s+)?(?:(?:my|our|the|that|this)\s+)?(?:calendars?|schedules?|time|dates?|availability|travel|flights?)\b"
+    r"|(?:it|that|this|whether)\b(?!\s+the\b)|if\s+(?:it|that|this|i(?:['’]m|\s+am)\s+free|i\s+can\s+(?:make|do))\b"
+    rf"|today|tomorrow|tonight|later|soon|shortly|asap|first|though|and\b|by\b|on\s+(?:{_DAY_OR_CLOCK}))", re.I)
+# Another sentence takes the time back or fills it.
+_TAKES_BACK = re.compile(
+    r"^(?:(?:actually|oh|sorry|wait|unfortunately|sadly)\s+)*no$|^not\s+(?:for\s+)?(?:me|us)\b|\b(?:scratch that|never ?mind|on second thought)\b"
+    r"|^(?:teaching|travell?ing|flying|(?:in\s+)?class|busy|booked|away|taken|gone)$"
+    r"|^(?:sorry\s+)?(?:none|neither|nothing)\b(?!\s+of\s+us\s+(?:needs?|minds?)\b)"
+    r"|\b(?:those|these|they|that|it|this|which|both)\s+(?:\w+\s+)?(?:(?:do|does|did|wo|is|are|ca|would)n['’]?t|(?:\w+\s+)?not|no longer)"
+    r"\s+(?:\w+\s+){0,2}?(?:work|good|possible|fit|free|suit|feasible|doable|ideal|great|ok(?:ay)?)\b"
+    r"|\b(?:i|we)(?:['’](?:m|re|ll))?\s+(?:\w+\s+)?(?:can['’]?t|cannot|can not|won['’]?t|not|unable)\b(?:\s+be)?(?:\s+(?:able|free|available))?"
+    r"(?:\s+to)?(?:\s+(?:make|do|meet|come|attend|join))?(?:\s+(?:it|that|this|them|those|either|any|then|after all|anymore|now))*\s*$"
+    r"|\b(?:i|we)(?:['’](?:m|re|ve)|\s+(?:am|are|have|teach|fly|will be))\b[^.?!\n]*(?<!by )(?<!you )(?<!free )(?<!available )(?<!open )"
+    r"\b(?:then|at that time)$", re.I)
+_MAYBE_ALONE = re.compile(r"(?:i (?:think|guess|believe|hope)|maybe|probably|possibly|perhaps|tentatively|hopefully)$", re.I)
+# Asked after a time that no word says yes to ("Tue Dec 1 at 2 PM. Does that work?").
+_ASKS_BACK = re.compile(r"(?:right|correct|yes|ok(?:ay)?|good|fine|possible|free|available)\b[^?]*\?"
+                        r"|(?:does|would|will|is|are|could)\s+(?:that|this|it|you)\b[^?]*"
+                        r"\b(?:work|ok(?:ay)?|good|fine|suit|possible|free|available)\b[^?]*\?", re.I)
+_ASKING = re.compile(r"(?:and\s+|or\s+)?(?:does|do|is|are|can|could|would|will|should|shall|may|how|what|which)\b", re.I)
+# The words that can stand beside a time that no word says yes to
+# ("I prefer Tuesday at 2, please"); any other may refuse it or fill it.
+_BESIDE_A_TIME = frozenset("""
+    a absolutely again all am and at available be best better day definitely do does easiest exactly first fine for free go going happy
+    have hello hey hi i i'd i'll i'm ideal in is it it's just let let's like local me meet my of ok on one open option please prefer
+    preference second see slight slot still sure take talk that the then this those time to today tomorrow two us we we'd we'll we're well
+    will window with yeah yep yes you you're your mt mst mdt mountain et est edt eastern ct cst cdt central pt pst pdt pacific
+""".split())
+_FILLS = re.compile(r"\bthank(?:s|\s+you)?\s+for\b|\boffer|\bhave\b(?!.*\b(?:preference|open|free|available|time|slot)\b)", re.I)
 _WOULD_BUT = re.compile(r"\bwould\b[^\n]*\b(?:but|however|unfortunately|sadly|alas)\b", re.I)
-_LET_ME_KNOW = re.compile(r"(?<=[,;])\s*(?:(?:and\s+|so\s+)?(?:please\s+)?let (?:me|us) know if\b"
-                          r"|[^,;]*\bif (?:you(?:['’]d)? (?:like|prefer|want|wish|need)|needed|easier|helpful)\b).*", re.I)
-# A question after the yes that is not about the time ("..., can you send an invite?").
-_ASKS_BESIDE = re.compile(r"[,;:]\s*(?:and\s+|so\s+)?(?:can|could|would|will|shall|should|may|what|where|who|which|how)\b"
-                          r"(?![^?]*(?:\d|\b(?:works?|sounds?|ok(?:ay)?|move|push|shift|later|earlier|sooner|another"
-                          r"|different|other|instead|rather|day|time)\b))[^?]*\?", re.I)
-# Their time is named with something else that fills it ("I have a class on Tue Dec 1 at 2 PM").
-_ENGAGED = re.compile(r"\b(?:i|we)(?:['’](?:m|re|ve)|\s+(?:am|are|have|will be))\s+(?:teaching|giving"
-                      r"|in\s+(?!for\b|on\b|town\b)"
-                      r"|(?:got\s+)?(?:an?|another|my|our)\s+(?![^.;\n]*\b(?:slot|preference|opening|free|window)\b))"
-                      r"|\b(?:cancel|skip|miss|took|clash\w*|conflicts?)\b", re.I)
 _PREFERS = re.compile(r"\?|\b(?:better|best|prefer\w*|rather|instead|ideal(?:ly)?|how about|what about|easier)\b", re.I)
+# Another time with no day and no full clock ("a bit later would be better", "can we do 3 instead").
+_NOT_CLOCK = r"(?!\s*(?:[:/.-]\s?\d|min|hour|people|students?|slides?|pages?|of\b))"
+_SHIFT = re.compile(rf"(?=.*\b(?:better|best|prefer\w*|rather|instead|ideal(?:ly)?|easier)\b).*(?:\b(?:later|earlier|another|different)\b"
+                    rf"|(?<!the )\bsooner\b|(?<![\w:./-])\d{{1,2}}\b{_NOT_CLOCK})"
+                    rf"|\b(?:do|make it|move (?:it|this) to|push (?:it|this) to)\s+\d{{1,2}}\b{_NOT_CLOCK}", re.I)
+# A day or a clock that names a thing and no time to meet ("the Tuesday draft", "the 4 PM seminar").
+_NAMES_A_THING = re.compile(
+    rf"\b((?i:the|my|our|your|a|his|her|their|last|this)\s+)(?i:{_DAY_OR_CLOCK})(?:\s+(?i:morning|afternoon|evening))?\s+"
+    r"(?!(?i:slots?|times?|options?|one|windows?|dates?|choice|openings?|appointments?|meetings?|calls?|at|on|in|or|and|for|to|then|please|if|it"
+    r"|i|we|works?|is|was|has|would|should|could|can|might|may|will|won|sounds?|looks?|suits?|fits?|does\w*|do|seems?|conflicts?|clash\w*"
+    r"|overlaps?|morning|afternoon|evening|night|my|our|your|their|local|mountain|eastern|central|pacific|but|so|as|instead"
+    rf"|with|than|{_MONTH})\b)(?=[a-z]{{3,}})")
 # A clock that limits the start and does not name it.
 _CLOCK_WORD = r"(?:\d{1,2}(?::\d{2})?(?:\s*[ap]\.?\s?m\b\.?)?|noon\b)"
 _BOUND = re.compile(
@@ -248,19 +291,33 @@ _PART_HOURS = {"morning": (0, 12), "afternoon": (12, 18), "evening": (17, 24), "
 
 
 def _zone_words(whose: str) -> re.Pattern:
-    """A clock, or a range, on a zone that no code here knows: "2 PM my
-    time" (`whose` time it is not ours), "London time"."""
+    """A clock, or a range, and the zone or the place whose time it is:
+    "2 PM my time" (`whose` time is not ours), "London time", "in Boston"."""
     return re.compile(
         rf"(?<![\d:])(?i:(?:{_CLOCK_WORD}\s*(?:-|–|to\b|until\b)\s*)?{_CLOCK_WORD})"
-        rf"[\s,]*(?i:works?[\s,]+(?:for me[\s,]+)?)?\(?(?:in\s+)?(?:(?i:(?:{whose})\s+(?:local\s+)?time)|(?:UK|EU"
-        r"|(?!(?:Eastern|Central|Mountain|Pacific|Alaska|Hawaii)(?:\s(?:Standard|Daylight))?\s[Tt]ime\b)"
-        r"[A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s[Tt]ime)\b")
+        rf"[\s,]*(?i:works?[\s,]+(?:for me[\s,]+)?)?\(?(?:(?i:(?P<whose>(?:{whose})\s+(?:local\s+)?time|{whose.split('|')[0]}(?<=my)ne"
+        rf"|(?<!\w){'mine' if whose.startswith('my') else 'yours'}))\b"
+        r"|(?i:in\s+)?(?P<place>[A-Za-z]+(?:\s[A-Za-z]+){0,2}?)\s(?i:time)\b|(?i:in)\s+(?P<city>[A-Z][a-z]+(?:\s[A-Z][a-z]+)?))")
 
 
 # By who writes: in their answer "your time" is the owner's, in his own reply "my time" is.
 _FAR_CLOCK = {False: _zone_words("my|our|their"), True: _zone_words("your|their")}
 _NEAR_CLOCK = {False: re.compile(r"\byour\s+(?:local\s+)?time\b", re.I),
                True: re.compile(r"\bmy\s+(?:local\s+)?time\b", re.I)}
+# The same said beside the time, with no clock of its own ("Tuesday at 2 works - my time").
+_FAR_ASIDE = {own: re.compile(rf"(?:(?:that|it)(?:['’]s|\s+is)\s+)?(?:in\s+)?(?:{whose})\s+(?:local\s+)?time(?:\s?zone)?$", re.I)
+              for own, whose in ((False, "my|our"), (True, "your"))}
+# Places people name for their clock that the zone database does not, by region.
+_PLACES = {
+    "eastern": "boston|massachusetts|connecticut|maine|vermont|new hampshire|new jersey|new york state|philadelphia|pittsburgh"
+               "|pennsylvania|washington dc|dc|maryland|baltimore|virginia|north carolina|south carolina|georgia|atlanta|florida"
+               "|miami|ohio|michigan|ann arbor|east coast",
+    "central": "texas|austin|houston|dallas|illinois|wisconsin|madison|minnesota|minneapolis|iowa|missouri|st louis|louisiana"
+               "|new orleans|oklahoma|kansas|arkansas|alabama|mississippi|tennessee|nashville",
+    "mountain": "colorado|boulder|utah|salt lake|wyoming|montana|new mexico|albuquerque",
+    "pacific": "california|san francisco|bay area|san diego|seattle|oregon|portland|nevada|las vegas|la|west coast"}
+# "Tue" or "December 1" with a comma after it: the rest of the date follows.
+_MONTH_ALONE = re.compile(rf"{_WEEKDAY}\.?|(?:next|this)\s+week", re.I)
 _LONE_HOUR = re.compile(r"\b(at|after|before|between|from|until|till|past|since|by|than|or)\s+(\d{1,2})\b"
                         r"(?!\s*(?:[:/-]|\.?\d|–|to\b|and\b|[ap]\.?\s?m\b|min|hour|people|of\b))", re.I)
 
@@ -432,16 +489,59 @@ def _day_meant(clause: str, dt: datetime, now: datetime) -> bool:
     return all(weeks == (w.lower() == "next") for w in _WEEK.findall(clause))
 
 
-def _our_clock(clause: str, own: bool) -> str | None:
+def _far(m: re.Match, tz, now: datetime) -> bool:
+    """The zone or the place a _FAR_CLOCK match names has another clock than
+    `tz`. A capital word before "time" that no list knows is a place."""
+    if m.group("whose"):
+        return True
+    name = m.group("place") or m.group("city")
+    low = re.sub(r"\s+city$", "", " ".join(name.lower().split()))
+    import sched_agent
+    from sched_render import REGION_ZONES, ZONE_LABELS
+    if re.sub(r"\s+(?:standard|daylight)$", "", low) in REGION_ZONES or name in ZONE_LABELS:
+        return False  # sched_agent reads it on its own zone
+    region = next((r for r, names in _PLACES.items() if low in names.split("|")), "")
+    zone = ZoneInfo(REGION_ZONES[region][0]) if region else sched_agent._city_zone({"uk": "london"}.get(low, low))
+    if zone is not None:
+        return now.astimezone(zone).utcoffset() != now.astimezone(tz).utcoffset()
+    return bool(m.group("place") and re.fullmatch(r"(?:[A-Z][A-Za-z]+\s?)+", name))
+
+
+def _far_clocks(text: str, own: bool, tz, now: datetime) -> list[re.Match]:
+    return [m for m in _FAR_CLOCK[own].finditer(text) if _far(m, tz, now)]
+
+
+def _our_clock(clause: str, own: bool, tz, now: datetime) -> str | None:
     """The clause without a clock on another zone that it adds to one of
-    ours ("2 PM your time (4 PM my time)"); None when it names its time on
-    such a clock alone. `own`: the owner writes, so "my time" is his."""
-    m = _FAR_CLOCK[own].search(clause)
-    if not m:
+    ours ("2 PM your time (4 PM my time)", "2 PM MT / 4 PM my time"); None
+    when it names its time on such a clock alone. `own`: the owner writes,
+    so "my time" is his."""
+    far = _far_clocks(clause, own, tz, now)
+    if not far:
         return clause
-    rest = clause[:m.start()] + " " + clause[m.end():]
-    aside = clause[:m.start()].rstrip().endswith("(") or _NEAR_CLOCK[own].search(rest)
-    return rest if aside and _ANY_CLOCK.search(rest) and not _FAR_CLOCK[own].search(rest) else None
+    m, rest = far[0], clause[:far[0].start()] + " " + clause[far[0].end():]
+    aside = clause[:m.start()].rstrip().endswith("(") or _NEAR_CLOCK[own].search(rest) or _on_a_zone(rest, tz)
+    return rest if aside and len(far) == 1 and _ANY_CLOCK.search(rest) else None
+
+
+def _on_a_zone(text: str, tz) -> bool:
+    """A clock here has a zone beside it that sched_agent can place ("2 PM MT")."""
+    import sched_agent
+    marks = (sched_agent._ZONE_AFTER.match(text, c.end()) for c in re.finditer(_CLOCK_WORD, text, re.I))
+    return any(z is not None and not z.group("city") and sched_agent._zone_named(z, tz) is not None for z in marks)
+
+
+def on_our_clock(text: str, tz, now: datetime) -> str:
+    """Their answer's words without the clocks on another zone: what is left
+    names the times they can mean by the owner's clock."""
+    for m in reversed(_far_clocks(text, False, tz, now)):
+        text = text[:m.start()] + " " + text[m.end():]
+    return text
+
+
+def as_ranges(text: str) -> str:
+    """"Between 2 and 4 PM" as the range the time reader knows ("2 - 4 PM")."""
+    return _BETWEEN.sub(r"\1 - \2", text)
 
 
 def _on_one_day(clause: str, offered: list[dict], now: datetime, tz) -> list[dict] | None:
@@ -475,7 +575,7 @@ def _on_one_day(clause: str, offered: list[dict], now: datetime, tz) -> list[dic
     if bound and _ANY_CLOCK.search(free):
         rest, bound = free, None
     upto = bound and _UPTO.search(rest[max(0, bound.start() - 8):bound.end()])
-    rest = _BETWEEN.sub(r"\1 - \2", rest)
+    rest = as_ranges(rest)
     rest = _LONE_HOUR.sub(r"\1 \2:00", re.sub(r"\bnoon\b", "12:00 PM", rest, flags=re.I))
     if not bound and not _ANY_CLOCK.search(rest) and not _acc()._RANGE.search(rest):
         part = _PART.search(rest)
@@ -496,6 +596,8 @@ def _on_one_day(clause: str, offered: list[dict], now: datetime, tz) -> list[dic
             last = _dt(o.get("end") or "")
             if last and (dt <= start and end <= last if end else dt < start < last):
                 hits.append(_limited(o, *((start, end) if end else (dt, start) if upto else (start, last))))
+            elif end and start == dt and end - start <= timedelta(hours=1):
+                hits.append(_sts()._taken(read[0], [o]))  # "between 2:15 and 2:45" is that meeting
             continue
         slot = _sts()._taken(read[0], [o])
         if slot is None and not end and not re.search(r"\d\s*[ap]\.?\s?m\b", rest, re.I) \
@@ -532,85 +634,226 @@ def _by_day(o: dict) -> dict:
             "window": {"start": o["start"], "end": o.get("end")}}
 
 
-def _firm(text: str, clause: str) -> bool:
-    """The clause's yes stands: it says no "not", waits for nothing ("if we
-    can use Zoom") and is not a maybe."""
+def said(text: str) -> str:
+    """The words of a message that can answer an offer: a day or a clock
+    that names a thing goes ("the Tuesday draft"), and so does what stands
+    under the sign-off of a message that named a time above it (a
+    signature, a disclaimer), unless it names a clock or is a P.S."""
+    text = _NAMES_A_THING.sub(r"\1", text or "")
+    end = _acc()._SIGNED.search(text)
+    if end and (_DAY_WORD.search(text[:end.start()]) or _ANY_CLOCK.search(text[:end.start()])) \
+            and not re.search(r"\bp\.?\s?s\b", text[end.end():], re.I) and not _ANY_CLOCK.search(text[end.end():]):
+        text = text[:end.start()]
+    return text
+
+
+def _settled(core: str) -> bool:
+    """The words beside a time say yes, no, maybe or ask: the reading of it ends there."""
+    return bool("?" in core or _YES.search(core) or _not_free(core) or _SAYS_NO.search(_NOT_A_NO.sub(" ", core))
+                or _UNSURE.search(core))
+
+
+def _cores(clause: str) -> tuple[list[str], list[str]]:
+    """(the parts of a clause that name a day or a clock, each with the
+    words that say what they do with it, and the pieces beside them)."""
+    marks = [(0, 0)] + [m.span() for m in _PIECE.finditer(clause)] + [(len(clause), len(clause))]
+    spans = [(a[1], b[0]) for a, b in zip(marks, marks[1:]) if clause[a[1]:b[0]].strip()]
+
+    def timed(piece: str) -> bool:
+        return bool(_DAY_WORD.search(piece) or _dates(piece) or _REL_DAY.search(piece) or _ANY_CLOCK.search(piece)
+                    or _NTH.search(piece))
+
+    cores, beside, i = [], [], 0
+    while i < len(spans):
+        a, b = spans[i]
+        if not timed(clause[a:b]):
+            beside.append(clause[a:b].strip())
+            i += 1
+            continue
+        while i + 1 < len(spans) and not _settled(clause[a:b]):
+            c, d = spans[i + 1]
+            refused = _DAY_WORD.search(clause[c:d]) and _DAY_WORD.search(clause[a:b]) and (
+                _not_free(clause[c:d]) or _SAYS_NO.search(clause[c:d]))
+            if refused or not (timed(clause[c:d]) or _GOES_ON.match(clause[c:d]) or _MONTH_ALONE.fullmatch(clause[a:b].strip())):
+                break
+            b, i = d, i + 1
+        cores.append(clause[a:b].strip())
+        i += 1
+    return cores, beside
+
+
+def _bare(core: str) -> bool:
+    """Little else than the time stands there, with no word that says yes
+    to it ("Tue Dec 1 at 2 PM please"): that takes it as well."""
+    if _FILLS.search(core):
+        return False
+    rest = re.sub(rf"\bout of\b|{_CLOCK_WORD}", " ", _no_day(core), flags=re.I)
+    words = re.findall(r"[a-z][a-z'’]*", _PART.sub(" ", rest).lower().replace("’", "'"))
+    return all(w in _BESIDE_A_TIME for w in words)
+
+
+def _undone(text: str, clause: str, core: str, own: bool, *, day: datetime | None = None) -> str:
+    """What beside `core` (a yes to a time, or to the one time offered)
+    takes it back: "no", "clock" (their zone), "asks", "if" (a condition, a
+    maybe, a look at the calendar first) or "". A word about anything else
+    does not count: a question about the room, a day they cannot do, an
+    apology."""
     sentence = next((s for s in re.split(r"\n+|(?<=[.!?;])\s+(?=[A-Z])", text) if clause in s), clause)
-    return not (_SAYS_NO.search(_NOT_A_NO.sub(" ", clause)) or _UNSURE.search(_LET_ME_KNOW.sub("", sentence))
-                or _UNSURE_ANYWHERE.search(text) or _WOULD_BUT.search(text[text.find(clause):]))
+    bare, found = not _YES.search(core), ""
+    for c in _clauses(text):
+        cores, beside = _cores(c)
+        for p in cores + beside:
+            if p == core:
+                continue
+            word = p.rstrip(" .!?")
+            timed = p in cores
+            if _FAR_ASIDE[own].fullmatch(word):
+                return "clock"
+            if timed and day is not None and _says_day(p, day) and not _ANY_CLOCK.search(p) and _not_free(p):
+                return "no"
+            if not timed and _TAKES_BACK.search(_NOT_A_NO.sub(" ", word)):
+                return "no"
+            if bare and _ASKS_BACK.match(p):
+                return "asks"
+            condition = re.match(rf"(?:(?:and|but)\s+)?(only\s+|that(?:['’]s|\s+is)\s+)?({_CONDITION})\b", p, re.I)
+            if condition and not _POLITE_IF.match(p) and (p in sentence or condition.group(1) or not re.match(
+                    r"if|when|once", condition.group(2), re.I)):
+                found = "if"
+            if _CHECKS.search(p) or _MAYBE_ALONE.fullmatch(word):
+                found = "if"
+    return found or ("if" if _WOULD_BUT.search(text[max(0, text.find(clause)):]) else "")
 
 
-def _asks(clause: str) -> bool:
-    """The clause asks about its time; a question beside the yes is none
-    ("Tuesday at 2 works, can you send an invite?")."""
-    return "?" in _ASKS_BESIDE.sub(" ", clause)
+def _doubt(text: str, clause: str, core: str, own: bool, *, day: datetime | None = None) -> str:
+    """Why `core`, the words with the time, is no plain yes ("no", "asks",
+    "clock", "if"), or "". Its own words count first, then the rest of the
+    message (_undone)."""
+    if _not_free(core) or _SAYS_NO.search(_NOT_A_NO.sub(" ", core)):
+        return "no"
+    if "?" in core or (_ASKING.match(core) and "?" in clause):
+        return "asks"
+    why = _undone(text, clause, core, own, day=day)
+    if not why and not _YES.search(core) and not _bare(core):
+        return "no"  # what else stands beside the time may fill it
+    return why or ("if" if _UNSURE.search(core) else "")
 
 
 def _takes(text: str, clause: str, offered: list[dict], now: datetime, tz, *,
-           own: bool = False) -> tuple[list[dict], bool]:
+           own: bool = False) -> tuple[list[dict], bool, str]:
     """The one rule for a clause that names a day or a clock: (the offered
     times it takes, whether it or another sentence names another time
-    instead). It takes none when it says no, asks, sets a condition, is a
-    maybe, only limits the start of a single time, or names its time on a
-    zone that is not the owner's (`own`: the owner writes it)."""
-    if _not_free(clause) or _asks(clause) or not _firm(text, clause):
-        return [], False
-    plain = _our_clock(_COMPARED.sub(" ", clause), own)
-    if plain is None:
-        return [], False
-    hits = _on_one_day(plain, offered, now, tz)
-    if hits is not None:
-        other = not hits and bool(_ANY_CLOCK.search(plain)) and _says_day(plain, now) is not None
-    elif _PREFERS.search(plain) or _BOUND.search(plain):
-        return [], False
-    else:
-        dated = _dated(plain, now, tz)
-        slots = [_sts()._taken(t, offered) for t in dated] if dated else \
-            [_by_day(o) for o in offered for dt in (_dt(o["start"]).astimezone(tz),)
-             if _says_day(plain, dt) and _says_clock(plain, dt) is not False]
-        hits, other = [h for h in slots if h], None in slots
+    instead, why it takes none). Each part that names a time is read with
+    its own words, so a word about something else beside it undoes no yes.
+    A part takes none when it says no, asks, sets a condition, is a maybe,
+    only limits the start of a single time, or names its time on a zone
+    that is not the owner's (`own`: the owner writes it); several days it
+    leaves open ("Tuesday or Wednesday") say "several"."""
+    clause = _COMPARED.sub(" ", clause)
+    cores, beside = _cores(clause)
     out: list[dict] = []
-    for h in hits:
-        if _counters(text, clause, h, tz) and not (h.get("end") and not _ANY_CLOCK.search(plain)):
-            other = True
-        elif not any(_same(h["start"], p["start"]) for p in out):
-            out.append(h)
-    return out, other
+    other, why = False, ""
+    for core in cores:
+        day = next((dt for o in offered for dt in (_dt(o["start"]).astimezone(tz),) if _says_day(core, dt)), None)
+        doubt = _doubt(text, clause, core, own, day=day)
+        plain = _our_clock(core, own, tz, now)
+        if doubt or plain is None:
+            why = why or doubt or "clock"
+            continue
+        if not _ANY_CLOCK.search(plain):
+            # "Tuesday works, after 2 is best": the hours stand beside the day.
+            for p in [c for c in cores if c != core and not _DAY_WORD.search(c) and not _dates(c)] + beside:
+                if _ANY_CLOCK.search(p) or _BOUND.search(p) or _PART.search(p) or \
+                        (not _dates(plain) and (_WEEK.search(p) or _WHICH_DAY.search(p) or _LONE_MONTH.search(p))):
+                    if _not_free(p) or _SAYS_NO.search(p):
+                        why = why or "if"
+                    plain += ", " + p
+            if why:
+                continue
+        hits = _on_one_day(plain, offered, now, tz)
+        if hits is not None:
+            other = other or (not hits and bool(_ANY_CLOCK.search(plain)) and _says_day(plain, now) is not None)
+        elif re.search(r"\b(?:or|both|either)\b", plain, re.I):
+            why = why or "several"
+            continue
+        else:
+            dated = _dated(plain, now, tz)
+            slots = [_sts()._taken(t, offered) for t in dated] if dated else \
+                [_by_day(o) for o in offered for dt in (_dt(o["start"]).astimezone(tz),)
+                 if _says_day(plain, dt) and _says_clock(plain, dt) is not False]
+            hits, other = [h for h in slots if h], other or None in slots
+        for h in hits:
+            if _counters(text, core, h, tz) and not (h.get("end") and not _ANY_CLOCK.search(plain)):
+                other = True
+            elif not any(_same(h["start"], p["start"]) for p in out):
+                out.append(h)
+    return out, other, "" if out else why
+
+
+def _named_in(core: str, slot: dict, now: datetime, tz) -> bool:
+    """`core` names the slot's time, with its date or by the clock alone."""
+    start, day = _dt(slot["start"]).astimezone(tz), now.astimezone(tz).date()
+    read = _sts().times_in(core, today=day, tz=tz)
+    if _says_day(core, start) is not False:
+        read += _sts().times_in(f"{start:%B} {start.day}, {start.year} {_no_day(core)}", today=day, tz=tz)
+    return any(_same(t["start"], slot["start"]) for t in read)
 
 
 def stands(text: str, slot: dict, offered: list[dict], now: datetime, tz) -> bool:
-    """Every clause of their answer that names the offered time `slot` takes
-    it (_takes). The time needs no word that says yes ("Tue Dec 1 at 2 PM,
-    thanks!"), but then nothing else may fill it and no sentence may say
-    no to the offer ("None of those work")."""
-    start = _dt(slot["start"]).astimezone(tz)
-    day = now.astimezone(tz).date()
-    clauses = _clauses(text)
-    for c in clauses:
-        read = _sts().times_in(c, today=day, tz=tz)
-        if _says_day(c, start) is not False:
-            read += _sts().times_in(f"{start:%B} {start.day}, {start.year} {_no_day(c)}", today=day, tz=tz)
-        if not any(_same(t["start"], slot["start"]) for t in read):
+    """Every part of their answer that names the offered time `slot` takes
+    it (_takes), and one does. The time needs no word that says yes ("Tue
+    Dec 1 at 2 PM, thanks!"), but then nothing else may stand beside it
+    that fills it (_bare)."""
+    text, took = said(text), False
+    for c in _clauses(text):
+        c = _COMPARED.sub(" ", c)
+        named = [core for core in _cores(c)[0] if _named_in(core, slot, now, tz)]
+        if not named:
             continue
-        if not any(_same(h["start"], slot["start"]) for h in _takes(text, c, offered, now, tz)[0]):
+        if not any(_same(h["start"], slot["start"]) for h in _takes(text, c, offered, now, tz)[0]) or any(
+                _doubt(text, c, core, False) for core in named):
             return False
-        if not _YES.search(c) and (_ENGAGED.search(c) or any(
-                _says_day(x, start) is None and not _ANY_CLOCK.search(x) and
-                (_not_free(x) or re.match(r"(?:sorry,?\s+)?(?:none|neither)\b", x, re.I)) for x in clauses)):
-            return False
+        took = True
+    return took
+
+
+def yields(text: str, slot: dict, now: datetime, tz) -> bool:
+    """Their answer names the offered time `slot` and doubts it only by a
+    condition, a maybe or a part of the day, so the owner's plain yes
+    settles it. A no, a question, another clock or another time does not
+    yield."""
+    text, start = said(text), _dt(slot["start"]).astimezone(tz)
+    for c in _clauses(text):
+        c = _COMPARED.sub(" ", c)
+        for core in _cores(c)[0]:
+            if _says_day(core, start) is False:
+                continue
+            if _doubt(text, c, core, False) not in ("", "if") or _our_clock(core, False, tz, now) is None \
+                    or _counters(text, core, slot, tz):
+                return False
     return True
 
 
-def _counters(text: str, clause: str, slot: dict, tz) -> bool:
-    """Another sentence prefers a clock or a day that is not the one taken
-    ("3 PM would be better"). A yes to another day is read on its own."""
+def refuses(text: str, slot: dict, tz) -> bool:
+    """Their answer says no to the offered time `slot` by its day or its
+    clock ("Tuesday does not work"): no record of it makes that a yes."""
+    return any(_named_of(core, [slot], tz) and _not_free(core)
+               for c in _clauses(said(text)) for core in _cores(_COMPARED.sub(" ", c))[0])
+
+
+def _counters(text: str, core: str, slot: dict, tz) -> bool:
+    """Another part of the message prefers a clock or a day that is not the
+    one taken ("3 PM would be better", "a bit later is easier"). A yes to
+    another day is read on its own."""
     start = _dt(slot["start"]).astimezone(tz)
     for c in _clauses(text):
-        if c == clause or _not_free(c):
-            continue
-        day, clock = _says_day(c, start), _says_clock(c, start)
-        if (_PREFERS.search(c) and False in (day, clock)) or (_YES.search(c) and clock is False and day is not False):
-            return True
+        cores, beside = _cores(_COMPARED.sub(" ", c))
+        for p in cores + beside:
+            if p == core or _not_free(p) or (slot.get("end") and _BOUND.search(p) and not _ANY_CLOCK.search(_BOUND.sub(" ", p))):
+                continue  # a limit on the start in a window is no other time
+            day, clock = _says_day(p, start), _says_clock(p, start)
+            if (day is None and clock is None and _SHIFT.search(p)) or (_PREFERS.search(p) and False in (day, clock)) or (
+                    _YES.search(p) and day is not False and _says_clock(_BOUND.sub(" ", p), start) is False):
+                return True
     return False
 
 
@@ -656,13 +899,17 @@ def _theirs(msgs: list[dict], user: set) -> int | None:
     return None
 
 
-def their_slots(m: dict, tz, record: dict | None = None) -> list[dict]:
+def their_slots(m: dict, tz, record: dict | None = None, offered: list[dict] = ()) -> list[dict]:
     """The times their message offers: the code readings of its own words,
-    else the remote record's (proposes-times) for that message."""
+    else the remote record's (proposes-times) for that message. A weekday
+    alone means the date the owner `offered` on it ("Tuesday at 3 PM would
+    be better"), however far ahead."""
     sts = _sts()
     sent = _dt(sts._when(m))
     sent = _aware(sent, timezone.utc) if sent else datetime.now(timezone.utc)
     out = _dated(sts._text(m), sent, tz)
+    if not (_dates(sts._text(m)) or _REL_DAY.search(sts._text(m)) or _WEEK.search(sts._text(m))):
+        out = [_moved(s, offered, tz) for s in out]
     rec = record or {}
     if not out and str(rec.get("scheduling") or "") == "proposes-times" and _record_is(rec, m):
         for t in rec.get("offered_times") or []:
@@ -672,10 +919,53 @@ def their_slots(m: dict, tz, record: dict | None = None) -> list[dict]:
     return _dedupe(out)
 
 
+def _moved(slot: dict, offered: list[dict], tz) -> dict:
+    """The slot on the one offered date that has its weekday, if any."""
+    start, end = _dt(slot["start"]).astimezone(tz), _dt(slot.get("end") or "")
+    days = {d.date() for o in offered for d in (_dt(o["start"]).astimezone(tz),) if d.weekday() == start.weekday()}
+    if len(days) != 1:
+        return slot
+    by = days.pop() - start.date()
+    return dict(slot, start=(start + by).isoformat(), end=(end.astimezone(tz) + by).isoformat() if end else None)
+
+
 def _record_is(rec: dict, m: dict) -> bool:
     """The record's latest message from them is this one (same minute)."""
     a, b = str(rec.get("last_inbound") or "")[:16], str(_sts()._when(m) or "")[:16]
     return bool(a and a == b)
+
+
+def _named_of(clause: str, offered: list[dict], tz) -> list[dict]:
+    """The offered times whose day and clock a clause can mean."""
+    return [o for o in offered for dt in (_dt(o["start"]).astimezone(tz),)
+            if _says_day(clause, dt) is not False and (o.get("end") or _says_clock(clause, dt) is not False)]
+
+
+def _answers(text: str, offered: list[dict], now: datetime, tz, own: bool) -> dict:
+    """What each sentence of an answer does with the offered times: the
+    `picks` it takes, the `doubts` it names and does not take, how many
+    `others` it names, whether it leaves `several` days open, whether a yes
+    names no time (`alone`), and whether any dated time is `named`."""
+    out: dict = {"picks": [], "doubts": [], "others": 0, "several": False, "alone": False, "named": False}
+    for c in _clauses(text):
+        cores, beside = _cores(_COMPARED.sub(" ", c))
+        dated = [t for core in cores for t in (_dated(core, now, tz) if not _not_free(core) else [])]
+        out["named"] = out["named"] or bool(dated)
+        if not cores:
+            yes = next((p for p in beside if _YES.search(p)), None)
+            out["alone"] = out["alone"] or bool(yes and not _PART.search(c) and not _doubt(text, c, yes, own))
+            continue
+        if not any(_YES.search(core) and not _not_free(core) for core in cores):
+            # a time it names elsewhere that they did not offer is a counter
+            out["others"] += sum(1 for t in dated if _sts()._taken(t, offered) is None)
+            continue
+        hits, other, why = _takes(text, c, offered, now, tz, own=own)
+        out["others"] += other
+        out["several"] = out["several"] or why == "several"
+        if not hits and why not in ("asks", "several"):
+            out["doubts"] += _named_of(c, offered, tz)
+        out["picks"] += [h for h in hits if not any(_same(h["start"], p["start"]) for p in out["picks"])]
+    return out
 
 
 def _took(text: str, offered: list[dict], now: datetime, tz, *, own: bool = True) -> tuple[str, dict | None]:
@@ -684,38 +974,22 @@ def _took(text: str, offered: list[dict], now: datetime, tz, *, own: bool = True
     not let it stand), or ("several" | "other" | "none", None). `own`: the
     owner writes it, to their offer; his yes that names no day and no time
     takes the one time offered."""
-    picks: list[dict] = []
-    doubts: list[dict] = []
-    others = 0
-    yes_no_time = False
-    named = False
-    for c in _clauses(text):
-        if _not_free(c):
-            continue
-        dated = _dated(c, now, tz)
-        named = named or bool(dated)
-        if not _YES.search(c) or _asks(c):
-            # a time it names elsewhere that they did not offer is a counter
-            others += sum(1 for t in dated if _sts()._taken(t, offered) is None)
-            continue
-        if _says_day(c, now) is None and not _ANY_CLOCK.search(c):
-            yes_no_time = yes_no_time or (_firm(text, c) and not _PART.search(c))
-            continue
-        hits, other = _takes(text, c, offered, now, tz, own=own)
-        others += other
-        if not hits:
-            doubts += [o for o in offered for dt in (_dt(o["start"]).astimezone(tz),)
-                       if _says_day(c, dt) is not False and (o.get("end") or _says_clock(c, dt) is not False)]
-        picks += [h for h in hits if not any(_same(h["start"], p["start"]) for p in picks)]
-    if others:
+    a = _answers(said(text), offered, now, tz, own)
+    if a["others"]:
         return "other", None
-    if len(picks) > 1:
+    if len(a["picks"]) > 1 or (a["several"] and not a["picks"]):
         return "several", None
-    if picks:
-        return "took", picks[0]
-    if own and yes_no_time and not named and len(offered) == 1:
+    if a["picks"]:
+        return "took", a["picks"][0]
+    if own and a["alone"] and not a["named"] and len(offered) == 1:
         return "took", _by_day(offered[0])
-    return ("unsure", _by_day(doubts[0])) if len(_dedupe(doubts)) == 1 else ("none", None)
+    return ("unsure", _by_day(a["doubts"][0])) if len(_dedupe(a["doubts"])) == 1 else ("none", None)
+
+
+def takes_another(text: str, slot: dict, offered: list[dict], now: datetime, tz) -> list[dict]:
+    """The other offered times their answer says yes to as well ("Tue Dec 1
+    at 2 PM works. So does Wednesday.")."""
+    return [p for p in _answers(said(text), offered, now, tz, False)["picks"] if not _same(p["start"], slot["start"])]
 
 
 def taken(text: str, offered: list[dict], now: datetime, tz) -> tuple[str, dict | None]:
@@ -730,20 +1004,21 @@ def taken(text: str, offered: list[dict], now: datetime, tz) -> tuple[str, dict 
     return _took(text, offered, now, tz, own=False)
 
 
-def _set(text: str, now: datetime, tz) -> dict | None:
+def _set(text: str, now: datetime, tz, offered: list[dict] = ()) -> dict | None:
     """The one time the reply itself sets, or None: its own words name
     exactly one dated time, in a sentence that is no question, and that
     sentence sets it ("let's", "see you", "is confirmed"), or the reply says
     the owner sends the invite. A plain "works" or "great" beside a time
-    the reply only mentions is not enough."""
+    the reply only mentions is not enough. "Tuesday at 2" means the time
+    the owner offered on a Tuesday (`offered`), however far ahead."""
     he_sends = bool(_HE_SENDS.search(text))
     found: list[dict] = []
     setting = False
     for c in _clauses(text):
-        dated = _dated(c, now, tz)
+        dated = (_on_one_day(c, list(offered), now, tz) if offered and _ANY_CLOCK.search(c) else None) or _dated(c, now, tz)
         if not dated:
             continue
-        c = _our_clock(c, True)
+        c = _our_clock(c, True, tz, now)
         if c is None or "?" in c or _not_free(c):
             return None
         found += dated
@@ -772,7 +1047,7 @@ def _agreed(own: str, slot: dict, their_text: str, stated: int | None, now: date
         limited = any(_BOUND.search(c) and _says_day(c, start) is not False for c in _clauses(their_text))
     named: list[dict] = []
     for c in _clauses(own):
-        c = _our_clock(c, True)
+        c = _our_clock(c, True, tz, now)
         if c is None:
             return None, "The reply names a time on another clock."
         no_day = _says_day(c, start) is None
@@ -802,6 +1077,23 @@ def _agreed(own: str, slot: dict, their_text: str, stated: int | None, now: date
         return None, "The reply names another time."
     return {"start": named[0]["start"], "end": last.isoformat() if last else None, "named_end": bool(last),
             "window": {"start": left[0].isoformat(), "end": left[1].isoformat()}}, ""
+
+
+def _settles(own: str, their_text: str, doubted: list[dict], offered: list[dict], now: datetime,
+             tz) -> tuple[dict | None, str]:
+    """(the slot, "") when the owner's reply settles an answer that left a
+    doubt on his offered time, or (None, why). He names one of his offered
+    times and says yes to it; or his yes names none, and their only doubt
+    was a condition, a maybe or a part of the day (yields). A plain yes
+    under a no, a question or a time on their clock settles nothing."""
+    what, slot = _took(own, offered, now, tz)
+    if what == "none" and len(doubted) == 1 and yields(their_text, doubted[0], now, tz):
+        what, slot = _took(own, doubted, now, tz)
+    if what != "took":
+        return None, "Their answer was not a plain yes, and the reply does not settle the time."
+    if (slot.get("window") or {}).get("limited"):
+        return None, "The reply limits the start and does not name it."
+    return slot, ""
 
 
 def _length(slot: dict, start: datetime, texts: list[str], default: int, tz) -> int:
@@ -847,6 +1139,7 @@ def plan(draft: dict, thread: dict, ctx: dict, *, record: dict | None = None,
     rec = record or {}
     a = sts.analyze(msgs[:i + 1], user, tz=tz) if m else {}
     slot, case, offer_text = None, "", ""
+    unsure = a.get("unsure") or {}
     if not m:
         slot = _set(own, now, tz)
         if slot is None:
@@ -854,10 +1147,19 @@ def plan(draft: dict, thread: dict, ctx: dict, *, record: dict | None = None,
         case = "set"
     elif a.get("state") == "accepted" and a.get("inbound_index") == i:
         slot, case = a["accepted"], "agreed"
+    elif unsure.get("index") == i:
+        # Their answer to his offer left a doubt: his own words settle it.
+        offer_text = sts._text(msgs[unsure["offer_index"]])
+        slot, why = _settles(own, their_text, unsure["slots"], a["offered"], now, tz)
+        if slot is None:
+            return {"why": why}
+        case = "settled"
     elif (str(rec.get("scheduling") or "") == "confirmation" and _record_is(rec, m)
           and a.get("offered")):
         slot = sts.match_offered([t for t in rec.get("offered_times") or [] if "T" in str(t)],
                                  a["offered"], tz=tz)
+        if slot and refuses(their_text, slot, tz):
+            return {"why": "Their answer says no to that time."}
         case = "agreed" if slot else ""
     if case == "agreed":
         if any(_not_free(c) for c in _clauses(own)):
@@ -867,14 +1169,15 @@ def plan(draft: dict, thread: dict, ctx: dict, *, record: dict | None = None,
         slot, why = _agreed(own, slot, their_text, stated, now, tz)
         if slot is None:
             return {"why": why}
-    elif case != "set":
-        offered = their_slots(m, tz, rec)
+    elif case not in ("set", "settled"):
+        offered = a["counter"] if a.get("state") == "several" and a.get("inbound_index") == i \
+            else their_slots(m, tz, rec, a.get("offered") or ())
         if not offered:
-            slot = _set(own, now, tz)
+            slot = _set(own, now, tz, a.get("offered") or ())
             if slot is None:
                 return {"why": "Their latest message offers no time, and the reply sets no one time."}
             case = "set"
-    if case not in ("agreed", "set"):
+    if case not in ("agreed", "set", "settled"):
         what, slot = _took(own, offered, now, tz)
         if what != "took":
             return {"why": {"several": "The reply names several of their times.",

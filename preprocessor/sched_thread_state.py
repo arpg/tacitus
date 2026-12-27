@@ -199,28 +199,38 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
                    at: datetime | None = None) -> tuple[str, list[dict], list[dict]]:
     """What a reply does with the offered times: ("accepted", [the slot],
     others), ("several", [slots], others), ("counter", [], [others]),
-    ("unsure", [slots named and not simply taken], []) or ("none", [], []). Only the reply's own words are read. An offered time
-    they name in a clause that says no, asks, sets a condition or likes
-    another time better is no pick (invite_offer.stands): with nothing
-    else taken or named, the reply is "unsure", and a thread reads it. With no dated
-    time that stands, a sentence that says yes to a day or a clock only
-    one offered time has takes it ("Wednesday works"): invite_offer.taken.
-    A yes with neither takes nothing. `at` is when the reply was written
+    ("unsure", [slots named and not simply taken], []) or ("none", [], []).
+    Only the reply's own words are read. An offered time they name in a
+    clause that says no, asks, sets a condition or likes another time
+    better is no pick (invite_offer.stands): with nothing else taken or
+    named, the reply is "unsure", and a thread reads it. A time on their
+    own clock ("4 PM my time") is never another time: it leaves the
+    offered ones on that day in doubt. With no dated time that stands, a
+    sentence that says yes to a day or a clock only one offered time has
+    takes it ("Wednesday works"): invite_offer.taken; never a time another
+    sentence doubts. A yes with neither takes nothing. `at` is when the reply was written
     (its "today" and "tomorrow"); else noon of `today`."""
     import invite_offer
-    own, zone = new_text(text), tz or _tz()
+    own, zone = invite_offer.said(new_text(text)), tz or _tz()
     if at is None:
         at = datetime.combine(today or datetime.now(zone).date(), time(12, 0), tzinfo=zone)
     elif at.tzinfo is None:
         at = at.replace(tzinfo=timezone.utc)
-    named = times_in(own, today=today, tz=tz)
+    named, ours = (times_in(invite_offer.as_ranges(words), today=today, tz=tz)
+                   for words in (own, invite_offer.on_our_clock(own, zone, at)))
     picks, others, doubts = [], [], []
     for t in named:
         slot = _taken(t, offered)
-        if slot is None:
+        if slot is None and any(_same_instant(t["start"], o["start"]) for o in ours):
             others.append(t)
-        elif not any(_same_instant(slot["start"], p["start"]) for p in picks + doubts):
+        elif slot is None:
+            day = _dt(t["start"]).date()
+            doubts += [_taken(o, offered) for o in offered if _dt(o["start"]).astimezone(zone).date() == day]
+        else:
             (picks if invite_offer.stands(own, slot, offered, at, zone) else doubts).append(slot)
+    picks, doubts = invite_offer._dedupe(picks), invite_offer._dedupe(doubts)
+    if len(picks) == 1:
+        picks += invite_offer.takes_another(own, picks[0], offered, at, zone)
     if len(picks) == 1:
         return "accepted", picks, others
     if len(picks) > 1 or (len(doubts) > 1 and not picks):
@@ -228,12 +238,13 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
     if others:
         return "counter", [], others
     what, slot = invite_offer.taken(own, offered, at, zone) if offered and own.strip() else ("none", None)
-    if what != "took" and doubts:
+    if doubts and (what != "took" or any(_same_instant(slot["start"], d["start"]) for d in doubts)):
         return "unsure", doubts, []
     if slot is None:
         return "none", [], []
-    return "accepted" if what == "took" else "unsure", [{"start": slot["start"], "end": slot.get("end"), "named_end": bool(slot.get("named_end")),
-                         "window": slot.get("window") or {"start": slot["start"], "end": slot.get("end")}}], []
+    return "accepted" if what == "took" else "unsure", [
+        {"start": slot["start"], "end": slot.get("end"), "named_end": bool(slot.get("named_end")),
+         "window": slot.get("window") or {"start": slot["start"], "end": slot.get("end")}}], []
 
 
 # ── the thread ────────────────────────────────────────────────────────
@@ -247,10 +258,13 @@ def analyze(messages: list[dict], user_addrs: set | list, *, today=None, tz: Zon
     """The thread's state from its times, oldest message first, each
     message's read against the day it was written. With an acceptance,
     `offer_index` and `inbound_index` name the offer and the reply in
-    thread_order(messages)."""
+    thread_order(messages). An answer that names an offered time with a
+    doubt takes none, and the thread still waits for their pick; `unsure`
+    is the last such answer: {"index", "offer_index", "slots"}."""
     user = {a.lower() for a in (user_addrs or [])}
     msgs = thread_order(messages)
-    out = {"state": "none", "offered": [], "offered_at": "", "accepted": None, "counter": [], "inbound_at": ""}
+    out = {"state": "none", "offered": [], "offered_at": "", "accepted": None, "counter": [], "inbound_at": "",
+           "unsure": None}
     offer_i = None
     for i, m in enumerate(msgs):
         if _own(m, user):
@@ -268,12 +282,14 @@ def analyze(messages: list[dict], user_addrs: set | list, *, today=None, tz: Zon
         kind, picks, others = classify_reply(_text(m), out["offered"], today=today or day_of(m, tz), tz=tz,
                                              at=_dt(_when(m)))
         out["inbound_at"] = _when(m)
+        if kind == "unsure":
+            out["unsure"] = {"index": j, "offer_index": offer_i, "slots": picks}
         if kind == "accepted":
             out.update(state="accepted", accepted=picks[0], counter=others,
                        offer_index=offer_i, inbound_index=j)
             return out
         if kind == "several":
-            out.update(state="several", counter=picks + others)
+            out.update(state="several", counter=picks + others, inbound_index=j)
             return out
         if kind == "counter":
             out.update(state="counter", counter=others)
@@ -311,7 +327,11 @@ def offers_from_sent(sent: list[dict], *, today=None, tz: ZoneInfo | None = None
         conv = m.get("conversationId") or m.get("conversation_id") or ""
         if not conv:
             continue
-        ts = times_in(_text(m), today=today or day_of(m, tz), tz=tz)
+        try:
+            ts = times_in(_text(m), today=today or day_of(m, tz), tz=tz)
+        except Exception as e:  # one message's reading never stops the others
+            print(f"  a sent message was not read for times: {type(e).__name__}", file=sys.stderr)
+            continue
         if ts:
             out[conv] = offer_of(m, ts)
     return out

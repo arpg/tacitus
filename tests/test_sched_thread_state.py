@@ -3,6 +3,7 @@ The user offers clock times; the next inbound that names one of them is
 an acceptance, other times are a counter, none is nothing. Both message
 shapes read; the Sent-folder offers index; the CLI."""
 import json
+import re
 import subprocess
 import sys
 from datetime import date
@@ -420,6 +421,127 @@ def test_a_doubted_time_is_unsure_so_that_a_thread_reads_it():
     assert st.analyze(msgs, {ME}, tz=TZ)["state"] == "awaiting-pick"
     msgs += _conv((THEM, "2026-11-20T20:00:00Z", "Tue Dec 1 at 2:15 PM works."))
     assert st.analyze(msgs, {ME}, tz=TZ)["accepted"]["start"] == NEAR_TUE
+
+
+# ── what stands beside the time ("T" is "Tue Dec 1 at 2:15 PM") ────────
+
+def _t(reply):
+    return _near(re.sub(r"(?<![A-Za-z])T(?![A-Za-z])", "Tue Dec 1 at 2:15 PM", reply))
+
+
+@pytest.mark.parametrize("reply", [
+    "T works for me. Sorry it took so long to get back to you!", "Sorry I didn't get back to you sooner. T works.",
+    "T works. Let me check on the room and get back to you.", "T works for me! Let me see if Riley can come too.",
+    "T works. I need to check with Riley about the slides.", "T is good for me. The sooner the better!",
+    "T works for me. A different topic: my draft is better now.", "T works great, no need to send an agenda",
+    "T is perfect, I don't have anything else that day", "T works, no rush on the draft",
+    "T works, sorry for not replying sooner", "T works, don't need a parking pass",
+    "T works for me - no Zoom needed, I'll come by", "T works for me, unfortunately Riley can't join",
+    "T works for me, I'm busy after 3", "T works, can't do Wed", "T works for me, not Wed",
+    "T please, Wed is not good", "Wed Dec 2 is booked so T works", "T works for me, is Zoom ok?",
+    "T works - where should we meet?", "T works for me, do you want to do Zoom or in person?",
+    "T works, how does your office sound?", "T works, right?", "T works for me if it still works for you.",
+    "T works if that's still open", "If it's still available, T works.", "T works, let me know once you have a room",
+    "T works, maybe we can grab coffee", "T works, though I may be a few minutes late.", "T could work great for us",
+    "T Denver time works", "T Colorado time works",
+    "T.\n\nThanks,\nMorgan\n\nIf you are not the intended recipient, you cannot use this message.",
+    "T.\n\nThanks,\nMorgan\nI work part time and I am not available on Fridays.",
+    "T - thank you! I'm unable to open the attachment btw.", "Tue Dec 1 between 2:15 and 2:45 PM works",
+    "T works, I land at 1 PM", "T works. Is the 4:15 PM seminar still on?", "T MT / 4:15 PM my time works.",
+    "T MT, which is 4:15 PM my time, works.", "T MT is 4:15 PM my time, which works.",
+    "T your time / 4:15 PM mine works.", "Let's do T. I will confirm the room.",
+    "T works great. Let me check who else should join.", "T works, I can't do Wednesday.",
+    "2:15 PM (4:15 PM London time) works.", "2:15 PM your time, 4:15 PM my time, works.",
+    "T works, let me know if you need slides", "T works for me and Riley can't join", "T, can you send an invite?",
+    "T works so well for me", "T is excellent.", "T is better for me.", "Yes, T is still free.",
+    "We can do T. Neither of us needs parking.", "T works for me. My cell is 555-0100 in case you can't find me.",
+    "T works. I will not be able to bring the printouts.", "Tuesday it is! See you then.",
+    "T works. Let me know if you can.",
+    "T works.\n\nBest,\nMorgan\n\nI can't answer mail on Tuesday.", "T works for my student and me.", "T works. Would it be possible to park nearby?",
+])
+def test_a_word_about_something_else_undoes_no_yes(reply):
+    assert _t(reply) == ("accepted", NEAR_TUE)
+
+
+@pytest.mark.parametrize("reply", [
+    "T works - my time", "T works. That's my time.", "T boston time works", "T New York City time works",
+    "T in Boston works", "T works. Actually no, sorry", "T works. Wait, I have class then.",
+    "Thanks for T. Those don't work for me.", "T works for Riley but not me", "T is bad for me", "T is a bad time",
+    "T is out for me", "I have class T", "I teach T", "I'm flying T", "I have office hours T", "T is during my class",
+    "Something came up T, sorry", "T works, but 3 would be better", "Can we push T to 3", "Need to move T",
+    "T or Wednesday both work", "T works. So does Wednesday.", "T works I think, will check with Riley",
+    "T works when my flight is on time", "Hold T for now", "Got it, T. Checking with my team.", "T is out.",
+    "Sadly T is bad for us.", "My flight leaves T.", "T overlaps with my class.", "T is a stretch.",
+    "T works. Let me check my calendar.", "T works. I will confirm the time.", "Does T work, or is Wednesday better?",
+    "T works, if we can use Zoom", "T works, can we do 3 instead?", "T works. Could we do 3 PM?",
+    "T works. I can't make it after all, sorry.", "2:15 PM or 4:15 PM my time works.", "T is tentatively fine.",
+    "Anything but T.", "T works for Riley.", "T is earlier than I can do.", "T: teaching.",
+    "T is when our group meets.", "T works only if Riley can come.", "T works, pending approval from my chair.",
+    "I'd need to double check T.", "No to T.", "Tuesday does not work, sorry about T.",
+    # a second word about the same time
+    "T works. Not T though.", "T works, but T is hard.", "T works, T may be tricky.", "Does T work? Could T work?",
+    "T works. I am out Tuesday.", "T works, Tuesday is not good.", "T works, I think.", "T, maybe.", "T works. Probably.",
+    # a question whose mark stands behind a comma, or that asks about the bare time
+    "Does T, the first one, work?", "Will T, on Zoom, work?", "T. Does that work?", "T, right?",
+    # words that fill the time, and a week or a month beside the day
+    "I have T.", "Yes, I have T.", "Thanks for T.", "Tuesday works, next week.", "Tuesday works, in January.",
+    "Tuesday works, the week after.",
+])
+def test_a_word_about_the_time_takes_the_yes_back(reply):
+    assert _t(reply)[0] != "accepted"
+
+
+@pytest.mark.parametrize("reply", [
+    "The Tuesday draft looks good, no changes needed.", "My Tuesday class went great, not sure about grades yet",
+    "The Tuesday draft looks good.",
+])
+def test_mail_that_names_the_day_of_a_thing_answers_no_offer(reply):
+    assert _near(reply) == ("none", None)
+
+
+def test_a_yes_that_gives_both_clocks_names_no_other_time():
+    offered = st.times_in(NEAR, today=NEAR_DAY, tz=TZ)
+    for reply in ("Tue Dec 1 at 2:15 PM MT / 4:15 PM my time works.", "Tue Dec 1 at 2:15 PM works (4:15 PM my time).",
+                  "Tue Dec 1 at 4:15 PM my time works."):
+        kind, picks, others = st.classify_reply(reply, offered, today=NEAR_DAY, tz=TZ)
+        assert others == [] and [p["start"] for p in picks] == [NEAR_TUE], reply
+        assert kind == ("unsure" if reply.startswith("Tue Dec 1 at 4:15") else "accepted"), reply
+
+
+@pytest.mark.parametrize("zone, ours, theirs", [
+    ("America/Denver", ("Denver", "Colorado", "Boulder", "Mountain", "Utah"), ("Boston", "London", "New York City", "Texas")),
+    ("America/New_York", ("Boston", "New York", "New York City", "Eastern", "Atlanta"), ("Denver", "Colorado", "London", "Seattle"))])
+def test_the_owners_own_place_is_his_clock(zone, ours, theirs):
+    tz = ZoneInfo(zone)
+    offered = st.times_in("Would Tue Dec 1 at 2:15 PM or Wed Dec 2 at 10:15 AM work?", today=NEAR_DAY, tz=tz)
+    for place, want in [(p, "accepted") for p in ours] + [(p, "unsure") for p in theirs]:
+        reply = f"Tue Dec 1 at 2:15 PM {place} time works."
+        assert st.classify_reply(reply, offered, today=NEAR_DAY, tz=tz)[0] == want, place
+
+
+@pytest.mark.parametrize("reply, kind, times", [
+    ("Tue Dec 1 between 2:15 and 2:45 PM works", "accepted", ["2026-12-01T14:15"]),
+    ("Tue Dec 1 between 2:15 and 5:15 PM works", "unsure", ["2026-12-01T14:15"]),
+    ("Tue Dec 1 between 3 and 5 PM works", "counter", ["2026-12-01T15:00"])])
+def test_a_range_is_read_from_its_start(reply, kind, times):
+    """Its end is no time they propose."""
+    got = st.classify_reply(reply, st.times_in(NEAR, today=NEAR_DAY, tz=TZ), today=NEAR_DAY, tz=TZ)
+    assert got[0] == kind and [t["start"][:16] for t in got[1] + got[2]] == times
+
+
+def test_a_time_named_twice_is_one_time():
+    assert _near("Tue Dec 1 at 2:15 PM works. See you Tue Dec 1 at 2:15 PM.") == ("accepted", NEAR_TUE)
+    offered = st.times_in(NEAR, today=NEAR_DAY, tz=TZ)
+    for reply in ("Does Tue Dec 1 at 2:15 PM work? Could Tue Dec 1 at 2:15 PM work?",
+                  "Tue Dec 1 at 4:15 PM my time or Tue Dec 1 at 4:20 PM my time?"):
+        kind, picks, _ = st.classify_reply(reply, offered, today=NEAR_DAY, tz=TZ)
+        assert kind == "unsure" and len(picks) == 1, reply
+
+
+def test_several_days_with_a_limit_on_the_start_take_nothing():
+    kind, picks, _ = st.classify_reply("Tuesday and Wednesday after 3 PM work.", st.times_in(NEAR, today=NEAR_DAY, tz=TZ),
+                                       today=NEAR_DAY, tz=TZ)
+    assert kind != "accepted" and picks == []
 
 
 @pytest.mark.parametrize("reply, left", [
