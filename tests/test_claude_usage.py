@@ -43,10 +43,23 @@ import rate_limits as rl  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def no_call_goes_out(monkeypatch):
-    """No test here opens a connection or starts a program, unless it
-    stands in for it: footer_usage and report_usage need neither."""
-    monkeypatch.setattr(socket.socket, "connect", _no_call)
-    monkeypatch.setattr(subprocess, "run", _no_call)
+    """No test here looks up a host, opens a connection or starts a
+    program, unless it stands in for it: footer_usage and report_usage need
+    none of these. Each try is written down and checked after the test,
+    because the code under test swallows what a call raises."""
+    tried = []
+
+    def refuse(name):
+        def call(*a, **k):
+            tried.append(name)
+            raise AssertionError(f"{name}: no call is expected here")
+        return call
+    monkeypatch.setattr(socket, "getaddrinfo", refuse("getaddrinfo"))
+    monkeypatch.setattr(socket.socket, "connect", refuse("connect"))
+    # subprocess.run and its kin all start their program through Popen.
+    monkeypatch.setattr(subprocess, "Popen", refuse("Popen"))
+    yield
+    assert tried == []
 
 
 # The shape Claude Code 2.1 prints, with made-up numbers and one extra window.
@@ -81,10 +94,6 @@ def _snapshot_file(d: Path, *, age_s=0, **kw) -> Path:
     taken = datetime.now(timezone.utc) - timedelta(seconds=age_s)
     assert rl.save(rl.parse_event(_event(**kw)), source="chat:mono", path=path, now=taken)
     return path
-
-
-def _no_call(*a, **k):
-    raise AssertionError("no call is expected here")
 
 
 def test_should_delegate_only_from_another_user_with_a_resident_present():
@@ -220,11 +229,26 @@ def test_with_no_reading_there_is_none_yet():
 
     def failing():
         raise RuntimeError("the run did not start")
+    looked = []
     for refresh in (None, lambda: None, failing):
-        u = cu.report_usage(refresh=refresh, account_lookup=_no_call, path=none, memo={})
+        u = cu.report_usage(refresh=refresh, account_lookup=lambda: looked.append(1), path=none, memo={})
         assert u == {"error": cu.NO_READING} and cu.format_usage_report(u) == words
+    assert looked == []
     # A fault of the reader itself is named as one.
     assert cu.format_usage_report({"error": "disk"}) == ":warning: I could not read the Claude usage: disk"
+
+
+def test_with_no_reading_the_report_starts_the_run_that_gives_the_first():
+    path = Path(tempfile.mkdtemp()) / rl.FILE_NAME
+    runs = []
+
+    def refresh():
+        runs.append(1)
+        rl.note_stream_event(_event(), source="chat:usage", path=path)
+    u = cu.report_usage(refresh=refresh, account_lookup=lambda: {}, path=path, memo={})
+    assert runs == [1]
+    report = cu.format_usage_report(u)
+    assert "*Session (5h rolling):* 12% used" in report and "*Weekly (7d rolling):* 37% used" in report
 
 
 def test_a_window_that_reset_since_the_reading_is_not_shown_as_current():
@@ -239,9 +263,11 @@ def test_a_window_that_reset_since_the_reading_is_not_shown_as_current():
 
 def test_the_report_order_is_reading_then_refresh_then_the_older_reading():
     lookup = lambda: {"account": "kit.lowell@example.com", "plan": "max"}  # noqa: E731
+    runs = []
     # 1. A fresh reading: no refresh run.
     path = _snapshot_file(Path(tempfile.mkdtemp()), age_s=12 * 60)
-    u = cu.report_usage(refresh=_no_call, account_lookup=lookup, path=path, memo={})
+    u = cu.report_usage(refresh=lambda: runs.append(0), account_lookup=lookup, path=path, memo={})
+    assert runs == []
     report = cu.format_usage_report(u)
     assert "*Account:* kit.lowell@example.com (max)" in report
     assert "*Session (5h rolling):* 12% used" in report and "*Weekly (7d rolling):* 37% used" in report
@@ -250,7 +276,6 @@ def test_the_report_order_is_reading_then_refresh_then_the_older_reading():
 
     # 2. A stale reading: the refresh run saves a new one.
     path = _snapshot_file(Path(tempfile.mkdtemp()), age_s=3 * 3600)
-    runs = []
 
     def refresh():
         runs.append(1)
@@ -277,7 +302,9 @@ def test_the_report_order_is_reading_then_refresh_then_the_older_reading():
     assert 3 not in runs
 
     # 4. An account lookup that fails leaves the numbers as they are.
-    u = cu.report_usage(account_lookup=_no_call, path=path, memo={})
+    def failing():
+        raise RuntimeError("no login")
+    u = cu.report_usage(account_lookup=failing, path=path, memo={})
     assert u["daily_percent_used"] == 37.0 and "account" not in u
 
 
@@ -286,6 +313,16 @@ def test_a_reading_at_the_limit_says_so():
     u = cu.report_usage(account_lookup=lambda: {}, path=path, memo={})
     assert u["limited"] is True
     assert ":warning: The plan's limit is reached." in cu.format_usage_report(u)
+
+
+def test_a_limit_that_only_the_reading_names_says_so():
+    """The event can say "rejected" for the plan with no status on its windows."""
+    path = Path(tempfile.mkdtemp()) / rl.FILE_NAME
+    event = _event(status="rejected")
+    for w in event["rate_limit_info"]["unifiedWindows"].values():
+        del w["status"]
+    assert rl.note_stream_event(event, path=path)
+    assert cu.footer_usage(path=path)["limited"] is True
 
 
 def test_format_age():
@@ -317,6 +354,26 @@ def test_resident_account_runs_as_the_resident_with_no_api_call():
     cmd = seen[0]
     assert cmd[:4] == ["sudo", "-n", "-u", cu.RESIDENT_USER]
     assert cmd[-3:] == ["--self", "--account", "--json"]
+
+
+def test_the_command_line_names_the_login_it_was_asked_for(monkeypatch, capsys):
+    """--self names the login of the user that runs it: resident_account
+    runs `--self --account --json` as the resident."""
+    path = _snapshot_file(Path(tempfile.mkdtemp()))
+    monkeypatch.setattr(rl, "snapshot_path", lambda: path)
+    monkeypatch.setattr(cu, "account_info", lambda: {"account": "own", "plan": "max"})
+    monkeypatch.setattr(cu, "resident_account", lambda: {"account": "resident", "plan": "team"})
+
+    def main(*args):
+        monkeypatch.setattr(sys, "argv", ["claude_usage.py", *args])
+        return cu.main(), json.loads(capsys.readouterr().out)
+    assert main("--self", "--account", "--json") == (0, {"account": "own", "plan": "max"})
+    assert main("--account") == (0, {"account": "resident", "plan": "team"})
+    for args, who in ((("--self", "--json"), "own"), (("--json",), "resident")):
+        rc, u = main(*args)
+        assert rc == 0 and u["account"] == who and u["session_percent_used"] == 12.0
+    path.unlink()
+    assert main("--json") == (1, {"error": cu.NO_READING})
 
 
 def test_the_cron_pipe_saves_the_reading_and_passes_the_reply_through():
