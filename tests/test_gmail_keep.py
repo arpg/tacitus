@@ -989,10 +989,6 @@ def test_a_gmail_install_read_through_the_outlook_verbs_is_logged_as_gmail(env, 
     assert rows[-1]["provider"] == "gmail"
 
 
-if __name__ == "__main__":
-    sys.exit(pytest.main([__file__, "-q"]))
-
-
 # ── the level comes from every text part a read shows ─────────────────
 
 ASK = "Dear Professor, I am seeking PhD positions in your lab. SECRET-LINE is my number."
@@ -1027,3 +1023,7 @@ def test_a_gmail_message_is_decided_from_every_text_the_read_shows(env, shape, t
     if mode == "enforce":
         assert out == plain
     assert pr.plain("local") not in json.dumps(out)
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-q"]))
