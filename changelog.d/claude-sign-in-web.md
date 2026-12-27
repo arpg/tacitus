@@ -15,6 +15,3 @@
 - **Settings, Models shows whether Antigravity is signed in.** The row has
   what its last answer said, with the step at the computer when it is
   signed out. Nothing runs to find out.
-- **The deny list names more connector actions.** It holds the write
-  actions of more claude.ai connectors, and Claude Code's own tools that
-  publish, share or notify, for the scheduled work and the chat.

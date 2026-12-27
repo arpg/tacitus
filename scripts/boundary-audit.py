@@ -688,19 +688,26 @@ GATE_FILES = (
     "preprocessor/published_apps.py", "preprocessor/release_packages.py",
     "preprocessor/resident_io.py", "preprocessor/retry_policy.py", "preprocessor/role_vocabulary.py",
 )
+# What the gate runs beside them on a Mac: its launcher, its sandbox and
+# the list of its packages (deploy/macos/graph-gate.sh).
+GATE_FILES_DARWIN = ("deploy/macos/graph-gate-run.py", "deploy/macos/graph-gate.sb",
+                     "deploy/macos/graph-gate-packages.txt")
 GATE_FIX = "sudo bash deploy/enable-graph-gate.sh"
+GATE_JOB = {"Darwin": "sudo launchctl print system/org.ea-system.ea-graph-gate"}
 MICROSOFT_TOKENS = ("msal_token_cache.json", "msal_tokens.json")
 
 
 def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TREE,
                      home: Path = GATE_HOME, env_file: Path = GATE_ENV, info=None,
-                     log: Path | None = None, now: float | None = None) -> list[dict]:
+                     log: Path | None = None, now: float | None = None,
+                     system: str | None = None) -> list[dict]:
     """The Graph gate (docs/security-model.md, The Graph gate), on an install that
     has it: the Microsoft sign-in is out of the owner's reach, the gate's
     tree is root's alone and holds the committed list, the gate enforces,
     and it answers. An install without the gate gets no line."""
     if not marker.exists():
         return []
+    sysname = system or platform.system()
     out = []
     name = "graph gate: the Microsoft sign-in is the gate's alone"
     problems = []
@@ -728,7 +735,7 @@ def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TRE
 
     name = "graph gate: its list is the committed one"
     stale = []
-    for rel in GATE_FILES:
+    for rel in GATE_FILES + (GATE_FILES_DARWIN if sysname == "Darwin" else ()):
         want = _git(ctx, "show", f"HEAD:{rel}")
         have = _read_owner_tree(tree / rel)
         if want is None or want.returncode != 0 or have is None or want.stdout != have:
@@ -749,7 +756,7 @@ def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TRE
             info = {}
     if not info.get("ok"):
         out.append(res("FAIL", name, "the gate does not answer; no process has mail",
-                       "systemctl status ea-graph-gate; " + GATE_FIX))
+                       GATE_JOB.get(sysname, "systemctl status ea-graph-gate") + "; " + GATE_FIX))
     elif not info.get("signed_in"):
         # A gate with its sign-in from the chat (`info`'s "signin") is
         # signed in again from there too.

@@ -94,9 +94,9 @@ check_project() {
     local id="$1" out
     if out=$(as_bot "GIT_TERMINAL_PROMPT=0 git ls-remote 'https://git.overleaf.com/$id'" 2>&1); then
         echo "project $id: reachable ($(echo "$out" | head -1 | cut -c1-7))"
-    elif echo "$out" | grep -q "Enter your Git authentication token"; then
+    elif grep -q "Enter your Git authentication token" <<< "$out"; then
         echo "project $id: token not accepted by Overleaf (revoked, expired or mistyped)"; return 1
-    elif echo "$out" | grep -q "Authentication failed"; then
+    elif grep -q "Authentication failed" <<< "$out"; then
         echo "project $id: token accepted, but the EA account is not a member of this project"; return 1
     else
         echo "project $id: $(echo "$out" | tail -1)"; return 1

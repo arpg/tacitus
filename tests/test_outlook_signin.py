@@ -1112,9 +1112,9 @@ CARD_ID = "made-up-card-nonce-0001"
 @pytest.fixture
 def sock_path():
     """A short socket path (macOS allows 104 bytes); the gate reads its
-    caller's uid with SO_PEERCRED, which Linux alone has."""
-    if not hasattr(socket, "SO_PEERCRED"):
-        pytest.skip("the gate reads its caller's uid with SO_PEERCRED (Linux)")
+    caller's uid on Linux and on macOS."""
+    if sys.platform not in ("linux", "darwin"):
+        pytest.skip("the gate reads its caller's uid on Linux and macOS only")
     d = tempfile.mkdtemp(prefix="gate-", dir="/tmp")
     path = os.path.join(d, "g.sock")
     yield path

@@ -106,7 +106,7 @@ perm_line(){ if [ "$DARWIN" = 1 ]; then stat -f '%N %Su %Sg %Lp' "$1"; else stat
 svc_state(){   # active | inactive | not installed
   if [ "$DARWIN" = 1 ]; then
     [ -f "/Library/LaunchDaemons/$MED_LABEL.plist" ] || { echo "not installed"; return; }
-    launchctl print "system/$MED_LABEL" 2>/dev/null | grep -q '^[[:space:]]*pid = ' && echo active || echo inactive
+    grep -q '^[[:space:]]*pid = ' <<< "$(launchctl print "system/$MED_LABEL" 2>/dev/null)" && echo active || echo inactive
   else
     systemctl is-active ea-mail-mediator 2>/dev/null || echo "not installed"
   fi
@@ -175,7 +175,7 @@ selftest(){  # $1 = tag; verify the forward path via the mediator's audit log (n
   before=$(wc -l < "$log" 2>/dev/null || echo 0)
   out=$(ea_run "$TIMEOUT 45 python3 preprocessor/graph_actions.py search-mail --query 'mediation-selftest-$1' --top 1" 2>&1)
   after=$(wc -l < "$log" 2>/dev/null || echo 0)
-  if echo "$out" | grep -q "mail mediator did not respond"; then red "  selftest: mediator not draining the queue"; return 1; fi
+  if grep -q "mail mediator did not respond" <<< "$out"; then red "  selftest: mediator not draining the queue"; return 1; fi
   if [ "${after:-0}" -le "${before:-0}" ]; then red "  selftest: request did NOT reach the mediator (ran direct?) out=${out:0:120}"; return 1; fi
   grn "  selftest: search-mail forwarded through the mediator (audit +$((after-before)))"
   return 0
@@ -185,7 +185,7 @@ send_refused(){  # capture first: a correct refusal exits 2, and `set -o pipefai
                  # would otherwise make `ea_run | grep` return that 2 even on a match
   local out
   out=$(ea_run "python3 preprocessor/graph_actions.py send-draft --message-id selftest" 2>&1)
-  printf '%s' "$out" | grep -q BLOCKED
+  grep -q BLOCKED <<< "$out"
 }
 
 # lock_tokens_here: in the checked auth directory, hand the directory to the

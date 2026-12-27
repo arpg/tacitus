@@ -263,9 +263,8 @@ sudo bash deploy/enable-graph-gate.sh --chat-sign-in on   # says what it trades 
 ```
 
 `--chat-sign-in off` turns it off again. `--update` and a repair keep
-what is set. `--status` shows it. The gate is Linux only. On a Mac there
-is no gate (docs/dev/macos-parity.md). The chat signs in on the owner
-side as above.
+what is set. `--status` shows it. On a Mac, `--sign-in` prints a link to
+open in a browser on that Mac.
 
 It does not apply in these cases. The chat says what does:
 
