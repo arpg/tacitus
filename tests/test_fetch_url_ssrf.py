@@ -984,6 +984,7 @@ def _restore(real_get, real_dns):
 
 def test_save_image_writes_a_real_image_to_a_new_file(d):
     real = _with_image(d, PNG)
+    umask = os.umask(0o022)      # the mode read below is the one this umask gives
     try:
         dest = fu.DECKS_ROOT / "talk" / "public" / "img" / "dome.jpg"
         out = fu.save_image("https://img.example/dome", str(dest))
@@ -998,6 +999,7 @@ def test_save_image_writes_a_real_image_to_a_new_file(d):
         assert any(r["event"] == "saved" and r["dest"] == str(saved) and r["sha256"] == out["sha256"]
                    and r["ip"] == "93.184.216.34" for r in rows), rows
     finally:
+        os.umask(umask)
         _restore(*real)
 
 

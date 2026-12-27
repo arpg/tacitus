@@ -2453,6 +2453,23 @@ that is not the owner-private `profile.json` name, and web tools in a cron
 lane. It lists the hosts first seen that day and counts the writer's
 briefs. With no `profile.json` it lists the poll names, marked unchecked.
 
+A request of the assistant's browser counts under the host in its URL. The
+page is one request to its host. The parts that it loads (scripts, styles,
+data) come from many hosts, so they have limits of their own, for one host and
+for new hosts under one domain. The limit for one host grows with the pages
+opened in the same minutes, and is lower for a new host. A request that got no
+answer counts like one that did. New hosts that only parts of pages reached have
+a line of their own in the post, which is no flag. The first request that goes
+to such a host by itself makes it a new host.
+
+The post shows text from a log as plain text, in a code span, with a length
+limit. A line break, another control character, a direction mark and the
+characters that have a meaning in a post are shown by their number, such as
+`[U+000A]`. A long list of one kind is cut, and the post says how many more
+there are. The refused requests to one site share one line. What the post
+leaves out is whole in the review's own log,
+`~/.ea-private/logs/outbound-review.log`, and the post says so.
+
 Each log has its own cursor, a byte offset with the file's inode and a
 hash of the bytes before it, in the owner-private directory, so no time in
 a record moves any cursor. With no cursor file there (a first run, or a
@@ -2496,7 +2513,8 @@ The post gives one CHECK line to the flagged redirects of one link on such a
 host. The fetcher and the list digest write one random id on every hop of one
 call, and only hops with the same id share a line. They must also be inside a
 minute, be flagged for the same kind of reason about a query value, and add
-to the first URL no more than the few short values that a redirect adds. The
+to the first URL no more than the few short values that a redirect adds, with
+every byte and every separator counted. The
 line gives the number of different URLs and the first of them.
 The review's own log, `~/.ea-private/logs/outbound-review.log`, has each one
 whole. No check changes, and the number at the end of a long list counts

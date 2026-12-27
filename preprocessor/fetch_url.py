@@ -510,7 +510,7 @@ def browser_broker(method: str, on_fail, *, check=None, skip=()):
                     "body": base64.b64encode(content).decode()}
             except Exception as e:
                 _log_event("blocked" if isinstance(e, (BlockedURL, ValueError)) else "error",
-                           url=url, method=method, reason=str(e)[:400])
+                           url=url, method=method, reason=str(e)[:400], page=page or None)
                 on_fail(url, e, page)
         return "Fetch.failRequest", {"errorReason": "Failed"}
     return answer

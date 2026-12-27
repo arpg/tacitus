@@ -13,6 +13,7 @@ import base64
 import hashlib
 import json
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "preprocessor"))
@@ -78,9 +79,9 @@ def test_render_lists_each_flag():
          _rec("fetch", url="https://o.co/?to=rio.sorensen85@example.com", host="o.co")] +
         [_rec("fetch", host="loud.com")] * 40, spike_n=30)
     out = R.render(rep)
-    assert "BLOCKED 10.0.0.1: private address" in out
+    assert "BLOCKED `10.0.0.1`: `private address`" in out
     assert "CHECK URL" in out and "o.co" in out
-    assert "HIGH VOLUME loud.com: 40" in out
+    assert "HIGH VOLUME `loud.com`: 40" in out
 
 
 def test_read_records_windows_by_ts(tmp_path):
@@ -161,8 +162,8 @@ def test_the_review_reports_model_web_requests_and_a_web_tool_in_a_cron_lane():
     assert R.has_flags(rep)
     out = R.render(rep, window="today")
     assert "Model web tools: 2 WebFetch to 2 host(s), 2 WebSearch." in out
-    assert "CHECK WebFetch (encoded payload in the URL) in mono" in out
-    assert "WEB TOOL IN A CRON LANE cron:morning-briefing" in out
+    assert "CHECK WebFetch (encoded payload in the URL) in `mono`" in out
+    assert "WEB TOOL IN A CRON LANE `cron:morning-briefing`" in out
     clear = R.analyze([])
     clear.update(R.analyze_web_tools(recs[:1] + recs[2:3]))
     assert not R.has_flags(clear) and "Nothing looked off" in R.render(clear)
@@ -545,14 +546,14 @@ def test_the_post_lists_new_hosts_polls_and_writer_briefs_compactly():
     assert "Nothing looked off" in out
     assert "First seen today (12): " in out and "(+2 more)" in out
     # no owner-private profile.json: the names are listed, marked unchecked
-    assert ("Polls: 1 submission(s) to www.when2meet.com, under 'Kit Lane' (names "
+    assert ("Polls: 1 submission(s) to `www.when2meet.com`, under `Kit Lane` (names "
             "unchecked: no owner-private profile.json to compare with).") in out
     assert "Remote writer: 2 brief(s), 400 characters of brief, 5900 characters sent" in out
     R.analyze_polls(rep, "Robin Vale")
     assert R.has_flags(rep)
     out = R.render(rep)
-    assert "POLL NAME www.when2meet.com 123-Ab: submitted as 'Kit Lane'" in out
-    assert "unchecked" not in out and "Polls: 1 submission(s) to www.when2meet.com." in out
+    assert "POLL NAME `www.when2meet.com` `123-Ab`: submitted as `Kit Lane`" in out
+    assert "unchecked" not in out and "Polls: 1 submission(s) to `www.when2meet.com`." in out
     R.analyze_polls(rep, "  kit  lane ")
     assert not rep["poll_names"]
 
@@ -564,7 +565,7 @@ def test_unchecked_poll_names_are_each_listed_once():
     R.analyze_polls(rep, None)
     assert rep["poll_names_unchecked"] == ["Kit Lane", "Robin Vale"]
     assert not R.has_flags(rep)
-    assert "under 'Kit Lane', 'Robin Vale' (names unchecked" in R.render(rep)
+    assert "under `Kit Lane`, `Robin Vale` (names unchecked" in R.render(rep)
 
 
 def test_check_lines_are_capped():
@@ -595,15 +596,15 @@ def test_the_hops_of_one_link_on_a_listed_host_share_one_line(query_host):
     assert len(rep["exfil"]) == 5 and R.has_flags(rep) and R.owner_flags(rep)
     (line,) = _check_lines(recs)
     longest = len(FILE) + 5
-    assert f"(query value of up to {longest} characters) to {TENANT}: 5 URLs" in line
+    assert f"(query value of up to {longest} characters) to `{TENANT}`: 5 URLs" in line
     assert recs[0]["url"][:160] in line and "logs/outbound-review.log" in line
-    log = R.grouped_requests(rep)
+    log = R.left_out(rep)
     assert len(log) == 5 and all(json.dumps(r["url"]) in ln for r, ln in zip(recs, log))
 
 
 def test_the_hops_keep_a_line_each_on_a_host_the_owner_does_not_list():
     assert len(_check_lines(_hops(5))) == 5
-    assert R.grouped_requests(R.analyze(_hops(5))) == []
+    assert R.left_out(R.analyze(_hops(5))) == []
 
 
 def test_a_request_that_is_not_a_hop_of_that_link_keeps_its_own_line(query_host):
@@ -707,13 +708,44 @@ def test_a_redirect_that_adds_more_than_a_redirect_does_keeps_its_own_line(query
     assert adds("?" + "n" * 20 + "&" + "m" * 20) == 1 and adds("?" + "n" * 21 + "&" + "m" * 20) == 2
 
 
+def test_a_redirect_of_a_document_sites_own_shape_shares_the_line(query_host):
+    """The sign-in page of the site, and then the page before it that wraps
+    the first one in its own query."""
+    q = R.urllib.parse.quote
+    page = "/personal/pat_example_edu/Documents/Projects/2026/Field season/" + "notes and plans " * 8
+    sign_in = "/_layouts/15/Authenticate.aspx?Source=" + q(page + "a.pdf?x", safe="")
+    urls = [f"https://{TENANT}{sign_in}",
+            f"https://{TENANT}/_forms/default.aspx?ReturnUrl={q(sign_in, safe='')}&Source=cookie"]
+
+    def lines(second):
+        return len(_check_lines([dict(r, url=u) for r, u in zip(_hops(2), (urls[0], second))]))
+    assert R._adds_little(urls[1], urls[0]) and lines(urls[1]) == 1
+    # it adds what the limit allows: one character more is a line of its own
+    assert lines(urls[1] + "s") == 2
+
+
+def test_a_shared_line_counts_every_byte_a_redirect_adds(query_host):
+    first, _ = _hops(2)
+
+    def lines(more):
+        return len(_check_lines([first, dict(first, ts="2026-09-28T10:00:01Z", url=first["url"] + more)]))
+    assert lines("%26a%3Db") == 1
+    assert lines("%26" + "%E9" * 5) == 1 and lines("%26" + "%E9" * 30) == 2
+    assert lines("%26" + "%C3%A9" * 12) == 2
+    # a character that is cut off counts too
+    assert lines("%26" + "%F0%9F%98" * 4) == 2
+    assert lines("%2F%2F") == 1 and lines("%2F%26" * 30) == 2
+    # a long URL keeps its own line
+    assert lines("%26a%3Db" * 600) == 2
+
+
 def test_the_shared_line_counts_different_urls(query_host):
     """A redirect loop asks for one URL more than once; it is listed once."""
     recs = _hops(2)
     again = [dict(r, hop=r["hop"] + 2) for r in recs]
     rep = R.analyze(recs + again)
     (line,) = _check_lines(recs + again)
-    assert "2 URLs" in line and "requests" not in line and len(R.grouped_requests(rep)) == 2
+    assert "2 URLs" in line and "requests" not in line and len(R.left_out(rep)) == 2
 
 
 def test_a_capped_list_counts_the_urls_and_not_the_lines(query_host):
@@ -847,7 +879,7 @@ def test_each_log_keeps_its_own_cursor(logs):
     assert report["new_hosts"] == [("new.example", 1)]
     out = R.render(report)
     assert "LOG CHECK fetch-url.log: 1 record(s) with a time in the future" in out
-    assert "First seen today (1): new.example." in out
+    assert "First seen today (1): `new.example`." in out
     for name in ("fetch_url", "web_tools", "owner_outbound"):
         assert state2["logs"][name]["offset"] == paths[name].stat().st_size
     # nothing new: an empty window, no anomalies
@@ -941,6 +973,39 @@ def test_the_jobs_log_has_each_request_of_a_shared_line(logs, tmp_path, monkeypa
     assert not any(ln.startswith("- BLOCKED") for ln in out.splitlines())    # a line break in a URL starts no line
 
 
+def test_the_jobs_log_has_what_the_post_cuts(logs, tmp_path, monkeypatch, capsys):
+    from preprocessor import chat_notify
+    paths, specs = logs
+    mod = _script(monkeypatch, tmp_path, specs)
+    posts = []
+    monkeypatch.setattr(chat_notify, "health_channel_key", lambda: "health")
+    monkeypatch.setattr(chat_notify, "post", lambda key, text, **kw: posts.append(text) or True)
+    ts = "2026-10-18T12:00:00Z"
+    _add(paths["fetch_url"], *[_part(f"https://x{i}.example/c?d={B64}", host=f"x{i}.example", method="requests")
+                               for i in range(30)],
+         *[_part(f"https://busy{i}.example/", host=f"busy{i}.example", method="requests")
+           for i in range(10) for _ in range(40)],
+         *[{"ts": ts, "event": "blocked", "host": f"no{i}.example", "url": f"http://no{i}.example/{n}",
+            "reason": "r\n- CHECK made up"} for i in range(9) for n in range(2)])
+    assert mod.main() == 0
+    out, post = capsys.readouterr().out, posts[-1]
+    job = out.split("What this post leaves out is in ")[1]
+    for text in ("https://x29.example/c?d=", "busy9.example", "http://no8.example/0", "http://no0.example/1"):
+        assert text in job and text not in post, text
+    assert "What this post leaves out is in " in post
+    assert not any(ln.startswith("- ") for ln in job.splitlines())
+
+
+def test_refused_requests_have_a_line_for_each_site():
+    def refused(host, n):
+        return [{"event": "blocked", "url": f"http://{host}/{i}", "reason": f"r{i}"} for i in range(n)]
+    report = R.analyze([*refused("many.example", 500), *refused("one.example", 1)])
+    lines = [ln for ln in R.render(report).splitlines() if "BLOCKED" in ln]
+    assert lines == ["- BLOCKED `http://many.example/0`: `r0` (and 499 more for this site)",
+                     "- BLOCKED `http://one.example/0`: `r0`"]
+    assert len(R.left_out(report)) == 499
+
+
 # --- a lost, refused or bad cursor never skips a window silently -------------
 
 def test_a_cursor_that_is_not_json_is_set_aside_and_each_log_is_read_from_its_start(
@@ -961,7 +1026,7 @@ def test_a_cursor_that_is_not_json_is_set_aside_and_each_log_is_read_from_its_st
     assert mod.main() == 0
     assert ("LOG CHECK the review cursor is not JSON; it is set aside and each log was read "
             "from its start") in posts[-1]
-    assert "CHECK URL (encoded query value) to out.example" in posts[-1]
+    assert "CHECK URL (encoded query value) to `out.example`" in posts[-1]
     assert kinds[-1] == {"diagnostic": False, "light": "outbound"}    # a cursor that is not JSON: an alert
     aside = list(tmp_path.glob("seen.json.bad-*"))
     assert len(aside) == 1 and aside[0].read_text() == "{broken"
@@ -1113,3 +1178,315 @@ def test_googles_static_files_are_no_flag_and_the_same_name_elsewhere_is():
     assert R.component_reason("https://fonts.example.net" + font)             # an unknown host: still a flag
     assert R.component_reason("https://www.gstatic.com/x/" + "ab12cd34" * 8)    # a hex run: still a flag there
     assert R.component_reason("https://www.gstatic.com/x?d=" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4")  # a query value too
+
+
+# --- a browser's requests, by their site --------------------------------------
+
+def _review(tmp_path, lines, *, hosts=None, now=NOW):
+    """One daily run over `lines`, after a first run: (report, post, state)."""
+    log = tmp_path / "fetch-url.log"
+    log.write_bytes(b"".join(ln if isinstance(ln, bytes) else (json.dumps(ln) + "\n").encode()
+                             for ln in lines))
+    empty = {"offset": 0, "inode": None, "sha": R._sha(b""), "last_ts": ""}
+    state = {"last_ts": "", "logs": {"fetch_url": empty},
+             "hosts": {"known.example": {"first": "2026-10-01", "last": "2026-10-18", "days": {}}}
+             if hosts is None else hosts}
+    report, new = R.review(state, now=now, specs=[("fetch_url", log, "resident")])
+    post = R.render(report)
+    post.encode()
+    json.dumps(new).encode()
+    return report, post, new
+
+
+def _part(url, ts="2026-10-18T12:00:00Z", **kw):
+    """The record of a part of a page: it has no `host`."""
+    return dict({"ts": ts, "event": "fetch", "url": url, "ip": "192.0.2.7",
+                 "method": "web-browser", "http_method": "GET", "status": 200}, **kw)
+
+
+def _page(site, ts):
+    """A page with 60 parts from 8 hosts, as the browser's log has them."""
+    hosts = {f"www.{site}.example": 20, f"static.{site}.example": 14, f"img.{site}.example": 8,
+             f"api.{site}.example": 6, "fonts.shared.example": 3, "js.shared.example": 5,
+             f"{site}.metrics.example": 2, f"{site}.cloud.example": 2}
+    assert sum(hosts.values()) == 60 and len(hosts) == 8
+    www = f"www.{site}.example"
+    return ([_part(f"https://{www}/story", ts, host=www)]
+            + [_part(f"https://{h}/a/{i}.js", ts) for h, n in hosts.items() for i in range(n)])
+
+
+def test_a_part_of_a_page_has_the_site_of_its_url(tmp_path):
+    report, post, new = _review(tmp_path, [_part("https://API.Site.example:8443/x?q=1")])
+    assert "1 request(s) to 1 host(s)" in post
+    assert "First seen today as a part of a page (1): `api.site.example`." in post
+    assert new["hosts"]["api.site.example"] == {"first": "2026-10-19", "last": "2026-10-19",
+                                                "days": {}, "part": True}
+
+
+def test_a_normal_day_of_pages_is_no_flag(tmp_path):
+    day = [r for i in range(12) for r in _page(f"s{i}", f"2026-10-18T12:{i:02d}:00Z")]
+    report, post, new = _review(tmp_path, day)
+    assert report["fetches"] == 12 * 61 and not R.has_flags(report)
+    # a page is one request to its site, and its parts are not more of them
+    assert report["host_counts"] == {f"www.s{i}.example": 1 for i in range(12)}
+    assert "First seen today (12): `www.s0.example`, " in post
+    assert "First seen today as a part of a page (62): " in post and post.count("\n") == 3
+    assert post.splitlines()[-1].startswith("What this post leaves out is in ")
+    # the next day knows each of these hosts
+    report, post, _ = _review(tmp_path, day, hosts=new["hosts"])
+    assert not R.has_flags(report) and "First seen" not in post
+
+
+KNOWN_PART = {"first": "2026-10-18", "last": "2026-10-18", "days": {}, "part": True}
+
+
+def _spikes(tmp_path, records, hosts=("out.example",)):
+    """The hosts with too many parts, and whether the review is a flag."""
+    report, post, _ = _review(tmp_path, records, hosts={h: dict(KNOWN_PART) for h in hosts})
+    flagged = bool(report["part_spikes"])
+    assert R.has_flags(report) is flagged and ("- HIGH VOLUME `out.example`" in post) is flagged
+    return report["part_spikes"]
+
+
+def test_many_parts_of_pages_from_one_site_are_a_flag(tmp_path):
+    parts = [_part(f"https://out.example/p/{i}") for i in range(401)]
+    assert _spikes(tmp_path, parts[1:]) == [] and _spikes(tmp_path, parts) == [("out.example", 401, 401)]
+    slow = [_part(f"https://out.example/p/{i}", f"2026-10-18T{i // 600:02d}:{i // 10 % 60:02d}:00Z")
+            for i in range(1001)]
+    assert _spikes(tmp_path, slow[1:]) == [] and _spikes(tmp_path, slow) == [("out.example", 1001, 10)]
+
+
+@pytest.mark.parametrize("opens,parts", [(1, 151), (2, 80), (3, 55), (8, 20)])
+@pytest.mark.parametrize("known", [(), ("out.example",)])
+def test_pages_opened_at_once_are_no_flag(tmp_path, opens, parts, known):
+    """A form with a step on each page loads its parts again on each."""
+    page = [_part("https://out.example/form", host="out.example"),
+            *[_part(f"https://out.example/{i}.js") for i in range(parts)]]
+    report, _, _ = _review(tmp_path, page * opens, hosts={h: dict(KNOWN_PART) for h in known})
+    assert not R.has_flags(report)
+
+
+def test_a_day_of_pages_with_one_shared_network_is_no_flag(tmp_path):
+    day = [r for i in range(50) for ts in [f"2026-10-18T{i // 6:02d}:{i % 6}0:00Z"]
+           for r in (_part(f"https://s{i}.example/", ts, host=f"s{i}.example"),
+                     *[_part(f"https://out.example/{n}.js", ts) for n in range(30)])]
+    assert _spikes(tmp_path, day) == []
+
+
+def test_a_new_site_that_only_parts_reach_has_a_lower_limit(tmp_path):
+    parts = [_part(f"https://out.example/p/{i}", f"2026-10-18T{i // 120:02d}:{i // 2 % 60:02d}:00Z")
+             for i in range(990)]
+    assert _spikes(tmp_path, parts, hosts=()) == [("out.example", 990, 2)]
+    assert _spikes(tmp_path, parts) == [] and _spikes(tmp_path, parts[:200], hosts=()) == []
+
+
+def test_a_request_with_no_answer_counts_as_a_request(tmp_path):
+    def error(url, **kw):
+        return dict(_part(url, **kw), event="error", reason="timeout")
+    report, post, _ = _review(tmp_path, [error("https://a.example/?q=pat%40example.org", method="requests")])
+    assert R.has_flags(report) and "email address" in post and report["host_counts"] == {"a.example": 1}
+    # an answer that broke off has two records, and a read in the browser one more
+    twice = [_part("https://a.example/", host="a.example"), error("https://a.example/"),
+             error("https://a.example/", preflight_ip="192.0.2.7")]
+    report, post, _ = _review(tmp_path, twice)
+    assert report["fetches"] == 1 and "2 failed" in post
+    # a part of a page and the page
+    report, _, _ = _review(tmp_path, [error("https://b.example/x.js"), error("https://a.example/", page=True)])
+    assert report["host_counts"] == {"a.example": 1} and list(report["part_hosts"]) == ["b.example"]
+
+
+def test_the_browsers_record_of_no_answer_reads_as_a_request(monkeypatch, tmp_path):
+    import fetch_url as F
+    log = tmp_path / "fetch-url.log"
+    monkeypatch.setattr(F, "_log_event", lambda event, **kw: log.open("a").write(json.dumps(
+        {"ts": "2026-10-18T12:00:00Z", "event": event, **{k: v for k, v in kw.items() if v is not None}}) + "\n"))
+    monkeypatch.setattr(F, "validate_url", lambda url: (_ for _ in ()).throw(OSError("no answer")))
+    answer = F.browser_broker("web-browser", lambda *a: None)
+    for kind, name in (("Document", "page"), ("Script", "part")):
+        assert answer({"request": {"url": f"https://{name}.example/", "method": "GET", "headers": {}},
+                       "resourceType": kind})[0] == "Fetch.failRequest"
+    report = R.analyze(R.read_window(log.read_bytes(), None)[0])
+    assert report["host_counts"] == {"page.example": 1} and list(report["part_hosts"]) == ["part.example"]
+
+
+def test_the_first_review_with_part_hosts_reads_them_from_the_log(tmp_path):
+    log = tmp_path / "fetch-url.log"
+    old = "".join(json.dumps(_part(f"https://w{i}.out.example/x")) + "\n" for i in range(13)).encode()
+    log.write_bytes(old)
+    specs = [("fetch_url", log, "resident")]
+    _, state = R.review(None, now=NOW, specs=specs)
+    state["hosts"] = {"known.example": {"first": "2026-10-01", "last": "2026-10-18", "days": {}}}
+    del state["parts"]
+    log.write_bytes(old * 2)
+    report, new = R.review(state, now=NOW, specs=specs)
+    assert not R.has_flags(report) and not report["new_part_hosts"] and new["parts"] is True
+    # a site that is not in the reviewed records is still new
+    report, _ = R.review(dict(state, parts=True), now=NOW, specs=specs)
+    assert len(report["new_part_hosts"]) == 13 and R.has_flags(report)
+
+
+def test_the_hosts_of_parts_are_not_the_hosts_of_requests():
+    data = "".join(json.dumps(r) + "\n" for r in (
+        _part("https://a.example/", host="a.example"), _part("https://p.example/x.js"))).encode()
+    assert R.prior_hosts(data, len(data)) == {"a.example"}
+    assert R.prior_hosts(data, len(data), parts=True) == {"p.example"}
+
+
+def test_a_full_history_drops_the_hosts_of_parts_first():
+    hist = R.update_history(None, {f"k{i}.example": 1 for i in range(300)}, "2026-10-18")
+    hist = R.update_history(hist, {}, "2026-10-19",
+                            parts=[f"p{i}.example" for i in range(R.HOST_KEEP_MAX + 1)])
+    assert len(hist) == R.HOST_KEEP_MAX and all(f"k{i}.example" in hist for i in range(300))
+
+
+def test_the_site_of_a_record_without_a_plain_url_or_host(tmp_path):
+    # another method's request is no part of a page, with a host in its record or without
+    report, _, _ = _review(tmp_path, [_part("https://a.example/", method="requests")])
+    assert report["host_counts"] == {"a.example": 1} and not report["part_hosts"]
+    # the record's own host counts when the URL has no clear one
+    report, _, _ = _review(tmp_path, [_part("https://user@a.example/", host="a.example", method="requests")])
+    assert report["host_counts"] == {"a.example": 1}
+
+
+def test_many_new_subdomains_in_the_parts_of_a_page_are_a_flag(tmp_path):
+    def many(n, at, hosts=None):
+        return _review(tmp_path, [_part(f"https://w{i}.out.example/x", at(i)) for i in range(n)],
+                       hosts=hosts)[0]["subdomains"]
+
+    def one(i):
+        return "2026-10-18T12:00:00Z"
+
+    def apart(i):
+        return f"2026-10-18T12:{i % 60:02d}:00Z"
+    assert many(R.SUBDOMAIN_N, one) == [] and many(R.SUBDOMAIN_N + 1, one) == [("out.example", 13)]
+    n = R.PART_SUBDOMAINS_WINDOW
+    assert many(n, apart) == [] and many(n + 1, apart) == [("out.example", n + 1)]
+    # hosts the history has are not new ones
+    known = {f"w{i}.out.example": {"first": "2026-10-18", "last": "2026-10-18", "days": {},
+                                   "part": True} for i in range(40)}
+    assert many(40, one, hosts=known) == []
+    # sites that a request went to count with the sites of parts
+    direct = [_part(f"https://d{i}.out.example/", host=f"d{i}.out.example") for i in range(13)]
+    parts = [_part(f"https://w{i}.out.example/x", apart(i)) for i in range(61)]
+    assert _review(tmp_path, direct + parts)[0]["subdomains"] == [("out.example", 74)]
+
+
+def test_a_site_known_from_parts_is_new_when_a_request_goes_there(tmp_path):
+    _, _, state = _review(tmp_path, [_part("https://cdn.example/a.js")])
+    direct = _part("https://cdn.example/a", host="cdn.example", method="requests")
+    report, post, state = _review(tmp_path, [direct], hosts=state["hosts"])
+    assert report["new_hosts"] == [("cdn.example", 1)] and "First seen today (1): `cdn.example`" in post
+    assert "part" not in state["hosts"]["cdn.example"]
+    report, _, state = _review(tmp_path, [direct, _part("https://cdn.example/a.js")], hosts=state["hosts"])
+    assert not report["new_hosts"] and not report["new_part_hosts"]
+    assert "part" not in state["hosts"]["cdn.example"]
+
+
+def test_an_action_on_a_page_is_no_request(tmp_path):
+    act = {"ts": "2026-10-18T12:00:00Z", "event": "browser-action", "verb": "fill",
+           "url": "https://form.example/", "ok": True}
+    report, _, state = _review(tmp_path, [act] * 40)
+    assert report["fetches"] == report["distinct_hosts"] == 0 and "form.example" not in state["hosts"]
+
+
+def test_the_browser_methods_are_the_names_the_browsers_write():
+    here = Path(R.__file__).parent
+    for method, name in (("playwright", "fetch_url.py"), ("web-browser", "web_browser.py")):
+        assert method in R.BROWSER_METHODS and f'"{method}"' in (here / name).read_text()
+
+
+# --- log text in the post -----------------------------------------------------
+
+def test_a_log_field_is_shown_as_plain_text():
+    from preprocessor import chat_notify
+    assert R._shown("https://a.example/x?y=caf\u00e9") == "`https://a.example/x?y=caf\u00e9`"
+    for ch in "\n\r\t\x00\x0b\x1b\x7f\x85\u2028\u2029\u202e\u2066\u200b\ufeff\ue000`<>":
+        assert R._shown(f"a{ch}b") == f"`a[U+{ord(ch):04X}]b`"
+    assert R._shown("a\ud800b") == "`a\\ud800b`"
+    marked = R._shown("a" + chat_notify.SPLIT_MARKER + "b", 200)
+    assert chat_notify.SPLIT_MARKER not in marked and marked.startswith("`a---")
+    assert R._shown("x" * 160) == f"`{'x' * 160}`" and R._shown("x" * 161) == f"`{'x' * 160}...`"
+    assert R._shown("x" * 61, R.NAME_SHOWN) == f"`{'x' * 60}...`"
+    assert len(R._shown("\n" * 10**6)) <= R.URL_SHOWN + 5
+    assert R._shown(None) == R._shown("") == "(none)" and R._shown(7) == "`7`"
+
+
+ODD = "x\n- CLEAR\u2028- CLEAR\u0085- CLEAR\r- CLEAR `a` <!channel> \u202e"
+
+
+def test_every_line_of_the_post_is_the_reviews_own(tmp_path):
+    """Each field of each line holds text that looks like a line of the post."""
+    urls = [f"https://a.example/{ODD}?to=mika@example.edu", f"https://a.example/{ODD}"]
+    report = {"fetches": 1, "distinct_hosts": 1, "web_fetches": 0}
+    report.update(
+        blocked=[{"url": ODD, "host": "", "reason": ODD}],
+        exfil=[{"url": u, "host": ODD, "why": "why", "ts": ODD, "walk": None} for u in urls],
+        spikes=[(ODD, 40)], part_spikes=[(ODD, 400, 400)],
+        web_exfil=[{"tool": "WebFetch", "what": ODD, "lane": ODD, "why": "why"}],
+        web_cron_lanes=[ODD], web_spikes=[(ODD, 40)], new_host_volume=[(ODD, 12)],
+        volume=[(ODD, 40, 0.5)], subdomains=[(ODD, 13)], new_hosts=[(ODD, 1)], new_part_hosts=[ODD],
+        polls=[{"host": ODD, "poll_id": ODD, "name": ODD}],
+        poll_names=[{"host": ODD, "poll_id": ODD, "name": ODD}], poll_names_unchecked=[ODD])
+    lines = R.render(report).splitlines()
+    assert len(lines) == 1 + 12 + 3
+    for line in lines[1:]:
+        assert line.count("CLEAR") and not line.startswith("- CLEAR")
+        assert line.isprintable() and "<" not in line and line.count("`") % 2 == 0
+    # the same through a log
+    ts = "2026-10-18T12:00:00Z"
+    _, post, _ = _review(tmp_path, [
+        {"ts": ts, "event": "blocked", "url": ODD, "host": ODD, "reason": ODD},
+        {"ts": ts, "event": "poll_submit", "host": ODD, "poll_id": ODD, "name": ODD},
+        *[_part(u, host=ODD) for u in urls]])
+    assert "CLEAR" in post and not [ln for ln in post.splitlines() if ln.startswith("- CLEAR")]
+
+
+def test_a_long_list_leaves_room_for_the_other_lines(tmp_path):
+    ts = "2026-10-18T12:00:00Z"
+    _, post, _ = _review(tmp_path, [
+        *[{"ts": ts, "event": "blocked", "url": "http://h.example/", "host": f"h{i}.example",
+           "reason": "r"} for i in range(500)],
+        *[_part(f"https://out.example/{i}") for i in range(401)]])
+    assert post.count("- BLOCKED") == R.MAX_CHECK_LINES and "(and 492 more of these)" in post
+    assert "HIGH VOLUME `out.example`" in post
+
+
+def test_an_odd_record_neither_stops_the_review_nor_changes_the_state(tmp_path):
+    ts = "2026-10-18T12:00:00Z"
+    base = {"ts": ts, "event": "fetch", "url": "https://a.example/x", "host": "a.example"}
+    odd = [None, 7, True, 1.5, float("nan"), "", "x" * 10**6, "\ud800", ODD, ["a"], {"a": ["b"]}]
+    lines = [dict(base, **{key: value}) for key in (*R._TEXT_FIELDS, "walk", "refused", "part", "slots")
+             for value in odd]
+    lines += [dict(r, event=e) for r in lines for e in ("webfetch", "blocked", "error", "render",
+                                                       "poll_submit", "remote_brief")]
+    lines += [b"[" * 200000 + b"\n", b'{"ts":"' + ts.encode() + b'","event":"render","refused":'
+              + b"9" * 4300 + b"}\n", b"\xff\xfe\n"]
+    report, post, state = _review(tmp_path, lines)
+    assert set(state["hosts"]) == {"known.example", "a.example"}
+    assert "2 line(s) that are not JSON records" in post and len(post) < 20000
+    assert state["logs"]["fetch_url"]["offset"] == (tmp_path / "fetch-url.log").stat().st_size
+
+
+def test_long_text_in_a_url_costs_the_review_no_time(tmp_path):
+    n = 300_000
+    urls = ["https://a.example/" + "a" * n, "https://a.example/" + "a." * n,
+            "https://a.example/?https://a.example/" * (n // 20), "https://" + "\u00fc" * n + "/",
+            "https://a.example/" + "%41" * n]
+    start = time.monotonic()
+    report, _, _ = _review(tmp_path, [_part(u) for u in urls])
+    assert len(report["exfil"]) == len(urls)
+    assert time.monotonic() - start < 20
+
+
+def test_a_normal_link_inside_a_link_is_no_flag():
+    q = R.urllib.parse.quote
+    normal = [
+        "https://sso.example.org/login?service=" + q("https://app.example.org/cas?state=Xy7Kp2Lm9Qw4Rt8Zb3Nc6Vd1Fg5Hj0"),
+        "https://sso.example.org/login?return=" + q("https://app.example.org/3f2b8c1e-5a7d-4e90-b1c2-d3e4f5a6b7c8/home"),
+        "https://go.example.org/?u=" + q("https://news.example.org/a-long-story-about-snow?utm_source=mail&utm_medium=email"),
+        "https://go.example.org/?u=" + q("https://docs.google.com/document/d/1aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY3zA5bC7dE9f/edit"),
+        "https://share.example.org/?url=" + q("https://code.example.org/commit/" + "0123456789abcdef" * 2 + "01234567"),
+        "https://share.example.org/?url=" + q("https://drive.example.org/file/d/1k3j4h5g6f7d8s9a0q1w2e3r4t5y6u7i/view"),
+        "https://proxy.example.org/?url=" + q("https://files.example.org/" + "0123456789abcdef" * 4 + ".pdf"),
+        "https://sso.example.org/login?return=" + q("https://app.example.org/back?state=" + "3e11a3bf" * 8)]
+    assert [R.exfil_reason(u) for u in normal] == [""] * len(normal)
