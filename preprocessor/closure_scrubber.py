@@ -96,6 +96,7 @@ if str(_HERE) not in sys.path:
 import acknowledgment_patterns  # noqa: E402
 import ledger as ledger_mod  # noqa: E402
 import closure  # noqa: E402
+import own_mail  # noqa: E402
 import role_vocabulary as _vocab  # noqa: E402
 
 
@@ -962,20 +963,29 @@ def _msg_time(m: dict) -> str:
 
 def _since_close(entry: dict, msgs: list | None) -> list[dict]:
     """The thread's messages since the close a new message reopened, oldest
-    first. The close can be days before that message (the row's `closed_by`
-    says when), and another person may have asked in between. A row that
-    does not say when it closed starts at the reopening message."""
+    first, without the automatic replies, which ask and answer nothing. The
+    close can be days before that message (the row's `closed_by` says
+    when), and another person may have asked in between. A row that does
+    not say when it closed starts at the reopening message."""
     start = closure.renewed_at(entry)
     by = entry.get("closed_by")
     closed = closure._parse(by.get("at")) if isinstance(by, dict) else None
     renewed = closure._parse(start)
     if closed is not None and closed.tzinfo and renewed is not None and closed < renewed:
         start = closed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return sorted((m for m in msgs or [] if not m.get("isDraft") and _msg_time(m) > start), key=_msg_time)
+    return sorted((m for m in msgs or [] if not m.get("isDraft") and _msg_time(m) > start
+                   and not own_mail.automatic(m)), key=_msg_time)
+
+
+def _own_writers(sent: list | None) -> set[str]:
+    """The user's addresses: his profile's, and each one a message in his
+    Sent Items (`sent`) left from, which the profile may not name."""
+    return (_user_addresses() | {_writer(m) for m in sent or []}) - {""}
 
 
 def _writers_since_close(entry: dict, msgs: list | None, mine: set[str]) -> set[str]:
-    """Everyone but the user who has written in the thread since the close."""
+    """Everyone but the user who has written in the thread since the close,
+    also after his reply: that message can be a question he has not read."""
     return {_writer(m) for m in _since_close(entry, msgs)} - mine - {""}
 
 
@@ -1021,8 +1031,11 @@ def _user_replied_outlook(entry: dict, sent_conv_times: dict[str, str],
     close is no forward (_wrote_to_another_asker). A thread that cannot be
     read does not say who is waiting, so nothing fires until a run reads
     it. A reply that carries a file, on any row but a detector row, fires
-    as `replied_with_document`. Without `thread_fetch` (the missed-closure
-    autopsy) the time index alone decides.
+    as `replied_with_document`; where more than one person has written, only
+    on a row the user kept open, where every signal asks and the file is
+    news that a refused reply does not cover (closure.vetoed). Without
+    `thread_fetch` (the missed-closure autopsy) the time index alone
+    decides.
     """
     cid = entry.get("conversation_id") or ""
     if not cid or cid not in sent_conv_times:
@@ -1035,7 +1048,7 @@ def _user_replied_outlook(entry: dict, sent_conv_times: dict[str, str],
         return (False, "")
     renewed = thread_fetch is not None and bool(closure.renewed_at(entry))
     msgs = thread_fetch(cid) if renewed else None
-    mine = _user_addresses() if renewed else set()
+    mine = _own_writers((sent_by_conv or {}).get(cid)) if renewed else set()
     several = len(_writers_since_close(entry, msgs, mine)) > 1
     if sent_by_conv is not None:
         why = _forward_only_reason(entry, sent_by_conv.get(cid) or [], entry_date)
@@ -1056,9 +1069,10 @@ def _user_replied_outlook(entry: dict, sent_conv_times: dict[str, str],
             return (False, "")
     if renewed and not msgs:
         return (False, "")
-    if several:
+    with_file = sent_by_conv is not None and _replied_with_file(entry, sent_by_conv.get(cid) or [], entry_date)
+    if several and not (with_file and closure.kept_open_at(entry)):
         return (True, f"{closure.SEVERAL_ASKED_REPLY} (sent={last_sent})")
-    if sent_by_conv is not None and _replied_with_file(entry, sent_by_conv.get(cid) or [], entry_date):
+    if with_file:
         return (True, f"replied_with_document (sent={last_sent})")
     if renewed:
         answered = answers_new_ask(entry, msgs, mine)
@@ -3051,7 +3065,7 @@ def read_mail(client, open_entries: list[dict], calendar=None) -> dict:
 
 # ── CLI ────────────────────────────────────────────────────────────────
 
-THREAD_FIELDS = "from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,isDraft"
+THREAD_FIELDS = "subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,isDraft,parentFolderId"
 
 
 def thread_reader(graph):
@@ -3112,11 +3126,22 @@ def _load_user_gmail_accounts() -> list[str]:
         return []
 
 
+def _sent_copies(graph, msgs: list | None) -> list[dict]:
+    """The messages of a thread that the mailbox keeps as sent."""
+    try:
+        folder = own_mail.sent_folder(graph)
+    except Exception:
+        folder = ""
+    return [m for m in msgs or []
+            if m.get(own_mail.SENT_COPY, bool(folder) and m.get("parentFolderId") == folder)]
+
+
 def cmd_new_ask_reply(args) -> int:
-    """Print {"signal": ...} for a send in one row's thread: the signal
-    `replied_to_new_ask` when the row was reopened by a new message and
-    the send answers the one person who wrote since its close, else "". The
-    bot asks before it settles a send on the thread's reply row."""
+    """Print {"signal": ...} for a send in one row's thread. On a row a new
+    message reopened: `replied_to_new_ask` when the send answers the one
+    person who wrote since its close, and `replied_several_asked` when more
+    than one has. Else "". The bot asks before it settles a send on the
+    thread's reply row."""
     out = {"signal": ""}
     entry = ledger_mod.get_entry(args.id) or {}
     conv = (entry.get("conversation_id") or "").strip()
@@ -3128,8 +3153,11 @@ def cmd_new_ask_reply(args) -> int:
             graph = None
         fetch = thread_reader(graph)
         msgs = fetch(conv) if fetch else None
-        at = answers_new_ask(entry, msgs, _user_addresses(), sent_now=args.sent_now)
-        if at:
+        mine = _own_writers(_sent_copies(graph, msgs))
+        at = answers_new_ask(entry, msgs, mine, sent_now=args.sent_now)
+        if len(_writers_since_close(entry, msgs, mine)) > 1:
+            out = {"signal": closure.SEVERAL_ASKED_REPLY}
+        elif at:
             out = {"signal": closure.NEW_ASK_REPLY, "sent": at}
     print(json.dumps(out))
     return 0

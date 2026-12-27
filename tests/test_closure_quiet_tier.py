@@ -20,6 +20,7 @@ Pinned here:
 """
 from __future__ import annotations
 
+import argparse
 import json
 import sqlite3
 import sys
@@ -539,10 +540,10 @@ def _mail(who, at, to, **kw):
 
 def _mail_row(conn, rid, **kw):
     """A row closed on Sep 1 that Sam's message reopened on Sep 2."""
-    _add(conn, rid, meta=_renewed(), **kw)
+    _add(conn, rid, meta={**_renewed("2026-09-02T09:59:59Z"), "closed_by": {"at": "2026-09-01T12:00:00Z"}}, **kw)
     conn.execute("UPDATE ledger SET from_email = ? WHERE id = ?", (SAM, rid))
     conn.commit()
-    return dict(ledger_mod.get_entry(rid), closed_by={"at": "2026-09-01T12:00:00Z"})
+    return ledger_mod.get_entry(rid)
 
 
 class _Mailbox:
@@ -618,12 +619,115 @@ def test_the_several_people_reply_starts_asking_and_learns_from_the_owner(ea):
     assert _settle(conn, "response-s2", sig, evidence_ts=SENT_AT)["tier"] == closure.QUIET
 
 
-def test_the_briefing_reads_the_thread_too(ea):
-    """The briefing's closure pass gets the thread reader the hourly one has."""
-    import inspect
+def test_a_reply_from_an_address_the_profile_does_not_name_is_still_the_owners(ea, monkeypatch):
+    monkeypatch.setattr(ledger_mod, "DB_PATH", ea / "state" / "obligations-ledger.db")
+    row = _mail_row(_db(ea), "response-s1")
+    for known in ({ME}, set()):
+        monkeypatch.setattr(scrubber, "_user_addresses", lambda known=known: known)
+        for asked, signal in (([SAM_ASKS], "replied_to_new_ask"),
+                              ([PAT_ASKS, SAM_ASKS], "replied_several_asked")):
+            mine = _mail("me.too@example.edu", SENT_AT, [SAM])
+            cid = row["conversation_id"]
+            fired, reason = scrubber._user_replied_outlook(
+                row, {cid: SENT_AT}, sent_by_conv={cid: [mine]}, near_misses=[],
+                thread_fetch=scrubber.thread_reader(_Mailbox([*asked, mine])))
+            assert fired and reason.startswith(signal + " ")
 
-    import preprocess
-    assert "outlook_thread_fetch=closure_scrubber.thread_reader(graph)" in inspect.getsource(preprocess)
+
+def test_an_automatic_reply_is_nobody_who_waits(ea, monkeypatch):
+    monkeypatch.setattr(ledger_mod, "DB_PATH", ea / "state" / "obligations-ledger.db")
+    row = _mail_row(_db(ea), "response-s1")
+    away = _mail(PAT, "2026-09-02T11:00:05Z", [ME], subject="Automatic reply: the field plan")
+    assert "subject" in scrubber.THREAD_FIELDS.split(",")
+    msgs = [SAM_ASKS, _mail(ME, SENT_AT, [SAM, PAT])]
+    assert _fires(monkeypatch, row, [*msgs, away])[1].startswith("replied_to_new_ask ")
+    assert _fires(monkeypatch, row, [*msgs, dict(away, subject="Re: the field plan")])[1].startswith(
+        "replied_several_asked ")
+
+
+def _check(monkeypatch, msgs):
+    """One hourly check over a mail account that holds `msgs` in one thread."""
+    import accounts
+
+    class Client(_Mailbox):
+        def get_sent(self, days_back=14):
+            return [m for m in self.msgs if scrubber._writer(m) == ME]
+
+        def get_messages(self, folder, days_back=14):
+            return []
+
+    monkeypatch.setattr(accounts, "mail", lambda: Client(msgs))
+    monkeypatch.setattr(scrubber, "_backend_calendar", lambda client: None)
+    monkeypatch.setattr(scrubber, "_user_addresses", lambda: {ME})
+    monkeypatch.setattr(scrubber, "LOG_PATH", Path(ledger_mod.DB_PATH).parent / "scrubber.log")
+    scrubber.cmd_check(argparse.Namespace(no_gmail=True, dry_run=False, json=False))
+
+
+def _proposed(rid):
+    row = ledger_mod.get_entry(rid)
+    return row["status"], (row.get("close_proposal") or {}).get("signal", "")
+
+
+def test_the_hourly_check_reads_the_thread(ea, monkeypatch):
+    monkeypatch.setattr(ledger_mod, "DB_PATH", ea / "state" / "obligations-ledger.db")
+    conn = _db(ea)
+    _policy(ea, {})
+    _mail_row(conn, "response-s1")
+    here = {"conversationId": "conv-response-s1"}
+    _check(monkeypatch, [dict(m, **here) for m in (PAT_ASKS, SAM_ASKS, _mail(ME, SENT_AT, [SAM]))])
+    assert _proposed("response-s1") == ("open", "replied_several_asked")
+
+
+def test_the_file_after_a_refused_reply_is_heard_when_two_have_written(ea, monkeypatch):
+    """Still open on his bare reply refuses the next bare one. A file is
+    the work itself, so it is put to him."""
+    monkeypatch.setattr(ledger_mod, "DB_PATH", ea / "state" / "obligations-ledger.db")
+    conn = _db(ea)
+    _policy(ea, {})
+    _mail_row(conn, "task-s1", type_="task")
+    here = {"conversationId": "conv-task-s1"}
+    msgs = [dict(m, **here) for m in (PAT_ASKS, SAM_ASKS, _mail(ME, SENT_AT, [SAM]))]
+    _check(monkeypatch, msgs)
+    assert _proposed("task-s1") == ("open", "replied_several_asked")
+    monkeypatch.setattr(closure, "_now", lambda: "2026-09-02T12:00:00Z")
+    closure.reject(conn, "task-s1")
+    conn.commit()
+    msgs.append(_mail(ME, "2026-09-02T13:00:00Z", [SAM], **here))
+    _check(monkeypatch, msgs)
+    assert _proposed("task-s1") == ("open", "")
+    msgs.append(_mail(ME, "2026-09-02T14:00:00Z", [SAM], hasAttachments=True, **here))
+    _check(monkeypatch, msgs)
+    assert _proposed("task-s1") == ("open", "replied_with_document")
+
+
+@pytest.mark.parametrize("asked, signal, does", [
+    ([PAT_ASKS, SAM_ASKS], "replied_several_asked", "proposed"),
+    ([SAM_ASKS], "replied_to_new_ask", "closed")])
+def test_the_send_button_names_a_reply_where_two_have_written(ea, monkeypatch, capsys, asked, signal, does):
+    """The bot asks before it settles a send. The owner's earlier mail left
+    from an address his profile does not name."""
+    import accounts
+    monkeypatch.setattr(ledger_mod, "DB_PATH", ea / "state" / "obligations-ledger.db")
+    conn = _db(ea)
+    _policy(ea, {})
+    _mail_row(conn, "response-s1")
+    early = _mail("me.too@example.edu", "2026-09-02T10:30:00Z", [SAM], parentFolderId="f-sent")
+    box = _Mailbox([*asked, early])
+    box.get_folder = lambda name: {"id": "f-" + name.removesuffix("items")}
+    monkeypatch.setattr(accounts, "mail", lambda: box)
+    monkeypatch.setattr(scrubber, "_user_addresses", lambda: {ME})
+    scrubber.cmd_new_ask_reply(argparse.Namespace(id="response-s1", sent_now=True))
+    assert json.loads(capsys.readouterr().out)["signal"] == signal
+    assert _settle(conn, "response-s1", signal)["action"] == does
+
+
+def test_every_list_of_the_owners_replies_knows_each_signal():
+    import closure_metrics
+    import home_screen
+    assert closure.REPLY_SIGNALS <= home_screen.OWNER_SIGNALS
+    # the Send button's reply is the bot's, not the scrubber's
+    for sig in (closure.REPLY_SIGNALS | {"replied_with_document"}) - {"send_reply_row"}:
+        assert closure_metrics.signal_of(f"{sig} (sent={SENT_AT})") == sig
 
 
 if __name__ == "__main__":

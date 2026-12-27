@@ -133,9 +133,9 @@ _AUTO_SUBJECT = re.compile(
 
 
 def automatic(m: dict) -> bool:
-    """Whether a message the user's mailbox sent is an automatic reply
-    (RFC 3834: Auto-Submitted with a value other than `no`), which is not
-    the user writing to anyone. X-Auto-Response-Suppress only asks the
+    """Whether a message is an automatic reply (RFC 3834: Auto-Submitted
+    with a value other than `no`), which is nobody writing to anyone: no
+    word of the user's own, and no ask of another person's. X-Auto-Response-Suppress only asks the
     other side for no automatic answer, so it does not count."""
     for h in m.get("internetMessageHeaders") or []:
         name = str((h or {}).get("name") or "").lower()
