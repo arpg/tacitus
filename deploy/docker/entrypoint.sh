@@ -351,7 +351,7 @@ ask_yn() {
         read -r -p "  $2 [y/N]: " value
     fi
     value="${value:-$3}"
-    case "${value,,}" in y*) return 0 ;; *) return 1 ;; esac
+    case "$value" in [yY]*) return 0 ;; *) return 1 ;; esac
 }
 
 # A JSON object of KEY=VALUE pairs into ~/.ea/.env, written as ea-bot at
