@@ -38,6 +38,7 @@ import copy
 import json
 import os
 import re
+import stat
 import sys
 import textwrap
 import time
@@ -209,13 +210,31 @@ def present(path: Path) -> bool:
     there. Any other answer stops the run, so settings this login cannot
     read never count as absent and are never written over. (Path.exists
     says False for both on Python 3.14.)"""
+    return _open_plain(path, lambda fd: True) is not None
+
+
+def _open_plain(path: Path, use):
+    """`use(fd)` of the plain file at `path`, None when it is not there. The
+    open does not wait for a writer, and anything but a plain file stops
+    the run, as a file this login cannot read does (cannot_read)."""
     try:
-        with open(path, "rb"):
-            return True
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     except (FileNotFoundError, NotADirectoryError):
-        return False
+        return None
     except OSError as e:
         raise cannot_read(path, e) from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise SystemExit(f"  {path} is not a plain file, so setup stopped and left it as it is. "
+                             f"Move it away, then run this again.")
+        return use(fd)
+    finally:
+        os.close(fd)
+
+
+def _all_bytes(fd: int) -> bytes:
+    with os.fdopen(os.dup(fd), "rb") as f:
+        return f.read()
 
 
 def read_settings(path: Path) -> bytes | None:
@@ -227,13 +246,23 @@ def read_settings(path: Path) -> bytes | None:
         return None
     rio = resident_tree() if path.is_relative_to(EA_DIR) else None
     if rio is None:
-        return path.read_bytes()
+        return _open_plain(path, _all_bytes)
     data = rio.read_bytes(path)
     if data is None:
         raise SystemExit(f"  {path} was not read as the assistant's account, so setup stopped and left it as it "
                          f"is. It must be a plain file that account can read. Move it away or replace it, then "
                          f"run this again.")
     return data
+
+
+def read_lines(path: Path) -> list[str]:
+    """The lines of a text file a phase reads (read_settings), [] when it is
+    not there. One that is not UTF-8 stops the run."""
+    try:
+        return (read_settings(path) or b"").decode("utf-8").splitlines()
+    except UnicodeDecodeError as e:
+        raise SystemExit(f"  {path} holds a character that is not UTF-8 text (byte {e.start + 1}), so setup "
+                         f"stopped and left it as it is. Correct that character, then run this again.") from None
 
 
 def check_settings_readable() -> None:
@@ -264,10 +293,10 @@ CLOSED_WHEN_DAMAGED = {
 
 def _settings_in(data: bytes) -> dict | None:
     """The settings in a config file's bytes, None when it is damaged: not
-    UTF-8, not JSON, or not a JSON object."""
+    UTF-8, not JSON (or nested too deep to read), or not a JSON object."""
     try:
         doc = json.loads(data.decode("utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return doc if isinstance(doc, dict) else None
 
@@ -419,7 +448,7 @@ def merge_env_file(path: Path, data: dict, mode: int = 0o600):
     """Merge key=value pairs into an env file, preserving existing keys/order."""
     existing: dict = {}
     order: list = []
-    for line in (read_settings(path) or b"").decode().splitlines():
+    for line in read_lines(path):
         if "=" in line and not line.strip().startswith("#"):
             k, v = line.split("=", 1)
             k = k.strip()
@@ -554,12 +583,8 @@ def _recorded_chat(block: dict, chosen: str | None = None) -> str | None:
     if frontend == "web":
         return frontend
     if frontend == "slack":
-        try:
-            lines = (EA_DIR / ".env").read_text().splitlines()
-        except OSError:
-            return None
         if any(ln.split("=", 1)[0].strip() == "EA_SLACK_CHANNEL_ID" and ln.split("=", 1)[1].strip()
-               for ln in lines if "=" in ln):
+               for ln in read_lines(EA_DIR / ".env") if "=" in ln):
             return "slack"
     return None
 
@@ -652,9 +677,7 @@ def make_tree() -> None:
 
 def read_vips() -> list[str]:
     """The addresses in vip_senders.txt, comments left out."""
-    vip_path = CONFIG_DIR / "vip_senders.txt"
-    data = read_settings(vip_path)
-    return [line.strip() for line in (data or b"").decode().splitlines()
+    return [line.strip() for line in read_lines(CONFIG_DIR / "vip_senders.txt")
             if line.strip() and not line.startswith("#")]
 
 
@@ -841,13 +864,10 @@ def recorded_graph_method() -> str:
     project's published app on offer, it keeps an existing registration's
     method as the auth phase's default."""
     env = {}
-    try:
-        for line in (EA_DIR / ".env").read_text().splitlines():
-            if "=" in line and not line.strip().startswith("#"):
-                k, v = line.split("=", 1)
-                env[k.strip()] = v.strip()
-    except OSError:
-        return ""
+    for line in read_lines(EA_DIR / ".env"):
+        if "=" in line and not line.strip().startswith("#"):
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip()
     method = env.get("GRAPH_AUTH_METHOD", "")
     if env.get("GRAPH_CLIENT_ID") and method in ("confidential", "device_code", "interactive"):
         return method

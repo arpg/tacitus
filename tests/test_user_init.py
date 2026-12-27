@@ -4,6 +4,7 @@ offered."""
 import builtins
 import json
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -798,6 +799,7 @@ READERS = {
     "user-profile.json": lambda: user_init.save_config("user-profile.json", {}),
     "vip_senders.txt": lambda: user_init.write_vip({"vip-addresses": ["b@example.org"]}),
     ".env": lambda: user_init.merge_env_file(user_init.EA_DIR / ".env", {"NEW": "1"}),
+    "autonomy-tiers.json": lambda: user_init.archive_default(),
 }
 
 
@@ -837,6 +839,32 @@ def test_after_the_root_step_settings_are_read_as_the_resident(monkeypatch, tmp_
         assert str(path) in str(stop.value) and wrote == [] and path.is_symlink()
 
 
+@pytest.mark.parametrize("name", READERS)
+def test_a_setting_that_is_no_plain_file_stops_the_phase(monkeypatch, tmp_path, name):
+    """The open does not wait: a phase stops at once and names the file."""
+    cfg = _tree(monkeypatch, tmp_path)
+    path = cfg.parent / name if name == ".env" else cfg / name
+    os.mkfifo(path)
+    signal.alarm(20)   # a wait ends the run, it does not hold it
+    try:
+        with pytest.raises(SystemExit, match="is not a plain file.*left it as it is") as stop:
+            READERS[name]()
+    finally:
+        signal.alarm(0)
+    assert str(path) in str(stop.value) and path.is_fifo()
+
+
+@pytest.mark.parametrize("read", [lambda: user_init.merge_env_file(user_init.EA_DIR / ".env", {"NEW": "1"}),
+                                  lambda: user_init.recorded_graph_method(), lambda: user_init.read_vips()])
+def test_a_text_file_that_is_not_utf8_stops_the_phase(monkeypatch, tmp_path, read):
+    cfg = _tree(monkeypatch, tmp_path)
+    for path in (cfg.parent / ".env", cfg / "vip_senders.txt"):
+        path.write_bytes(b"A=caf\xe9\n")
+    with pytest.raises(SystemExit, match=r"not UTF-8 text \(byte 6\).*Correct that character"):
+        read()
+    assert (cfg.parent / ".env").read_bytes() == b"A=caf\xe9\n"
+
+
 # ── a damaged settings file ──────────────────────────────────────────
 
 def _tree(monkeypatch, tmp_path) -> Path:
@@ -855,7 +883,7 @@ def _kept(cfg: Path, name: str) -> list[Path]:
 
 
 @pytest.mark.parametrize("held", [b'{"ea_managed_calendar": {"calendar_id": "made-up"}, "timezone": "UTC"',
-                                  b'{"timezone": "caf\xe9"}', b'["a list"]'])
+                                  b'{"timezone": "caf\xe9"}', b'["a list"]', b"[" * 200000])
 def test_a_damaged_file_is_kept_beside_the_new_one(monkeypatch, tmp_path, capsys, held):
     """A phase that saves a settings file it cannot parse leaves the old
     text on disk, at no wider a mode, and says so once."""
@@ -898,8 +926,12 @@ def test_a_damaged_file_that_cannot_be_copied_is_not_replaced(monkeypatch, tmp_p
     path = cfg / "group-senders.json"
     path.write_text("{damaged")
 
-    def full(*a, **k):
-        raise OSError(28, "No space left on device")
+    real = os.open
+
+    def full(p, flags, *a, **k):
+        if flags & os.O_CREAT:
+            raise OSError(28, "No space left on device")
+        return real(p, flags, *a, **k)
 
     with monkeypatch.context() as m:
         m.setattr(user_init.os, "open", full)

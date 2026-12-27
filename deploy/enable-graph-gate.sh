@@ -172,7 +172,11 @@ status(){
     say "  mode:       $(info_field "$got" mode)"
     say "  tree:       $GATE_TREE at $(cat "$GATE_TREE/COMMIT" 2>/dev/null || echo '?')"
     say "  signed in:  $(info_field "$got" signed_in) $(info_field "$got" account)"
-    say "  passkeys:   $(info_field "$got" passkeys) (with one or more, a send needs your device to confirm it)"
+    if [ -n "$(info_field "$got" passkeys_unusable)" ]; then
+        say "  passkeys:   $PASSKEYS cannot be used, so nothing is sent. Put a sound copy of it back, or move it away and add each passkey again."
+    else
+        say "  passkeys:   $(info_field "$got" passkeys) (with one or more, a send needs your device to confirm it)"
+    fi
     if [ -n "$(info_field "$got" signin)" ]; then say "  chat sign-in: on (connect Outlook signs the gate in again)"
     else say "  chat sign-in: off (the gate is signed in again here: --sign-in)"; fi
     say "  day pass:   $(info_field "$got" pass_hours) hour(s) (after one confirmed send, the same device sends without a prompt for this long; 0: never)"
@@ -429,10 +433,7 @@ chat_sign_in(){
         read -r -p "Turn on the sign-in from the chat? [y/N] " ans </dev/tty || ans=""
         case "$ans" in y|Y|yes|Yes) ;; *) die "Nothing was changed." ;; esac
     fi
-    local tmp
-    tmp="$(mktemp "$GATE_ETC/.gate.env.XXXXXX")"
-    { grep -v '^EA_GATE_CHAT_SIGNIN=' "$GATE_ENV"; printf 'EA_GATE_CHAT_SIGNIN=%s\n' "$1"; } > "$tmp"
-    chown root:"$GATE_USER" "$tmp"; chmod 640 "$tmp"; mv "$tmp" "$GATE_ENV"
+    gate_setting EA_GATE_CHAT_SIGNIN "$1"
     restart_gate && answers || die "The gate did not come back. See: $GATE_WHY"
     grn "The sign-in from the chat is $1."
 }
@@ -458,6 +459,18 @@ print("The gate is signed in.")' "$GATE_TREE/preprocessor" "$GATE_ENV" || die "T
     grn "The gate has the new sign-in."
 }
 
+gate_setting(){
+    # $1=$2 in the gate's settings file, every other line kept. grep gives 1
+    # when no other line is there; more than 1 is a file it did not read, or
+    # a copy it did not finish, and the settings stay as they are.
+    local tmp rc=0
+    tmp="$(mktemp "$GATE_ETC/.gate.env.XXXXXX")" || die "Nothing was changed: no new file could be made in $GATE_ETC."
+    grep -v "^$1=" "$GATE_ENV" > "$tmp" || rc=$?
+    { [ "$rc" -le 1 ] && printf '%s=%s\n' "$1" "$2" >> "$tmp" && chown root:"$GATE_USER" "$tmp" \
+        && chmod 640 "$tmp" && mv "$tmp" "$GATE_ENV"; } \
+        || { rm -f "$tmp"; die "$GATE_ENV could not be read or copied, so it was left as it is."; }
+}
+
 passkey_edit(){
     # $1: add | remove; stdin (add): the request the web app kept; $2
     # (remove): a code or "all". Root reads and writes the key file; the
@@ -473,10 +486,10 @@ try:
     doc = json.loads(open(path, "rb").read().decode("utf-8"))
 except FileNotFoundError:
     doc = {"keys": []}
-except (OSError, ValueError):
+except (OSError, ValueError, RecursionError):
     doc = None
 held = doc.get("keys") if isinstance(doc, dict) else None
-if not isinstance(held, list):
+if not isinstance(held, list) or not all(pk.clean_key(e) for e in held):
     sys.exit(path + " cannot be read or is damaged, so it was left as it is. Put a sound copy of it back, or "
              "move it away and add each passkey again.")
 keys = pk.load_keys(json.dumps(doc))
@@ -545,10 +558,7 @@ pass_hours(){
     need_root
     [ -e "$MARKER" ] || die "The Graph gate is not installed."
     case "${1:-}" in ''|*[!0-9.]*) die "Give the hours as a number, for example 12, or 0 for a prompt at every send." ;; esac
-    local tmp
-    tmp="$(mktemp "$GATE_ETC/.gate.env.XXXXXX")"
-    { grep -v '^EA_GATE_PASS_HOURS=' "$GATE_ENV"; printf 'EA_GATE_PASS_HOURS=%s\n' "$1"; } > "$tmp"
-    chown root:"$GATE_USER" "$tmp"; chmod 640 "$tmp"; mv "$tmp" "$GATE_ENV"
+    gate_setting EA_GATE_PASS_HOURS "$1"
     restart_gate && signed_in || die "The gate did not come back. See: $GATE_WHY"
     grn "The day pass is $1 hour(s). Every pass given before now has ended."
 }

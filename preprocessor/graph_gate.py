@@ -100,6 +100,8 @@ SEND_PER_HOUR = 60
 SEND_PER_DAY = 200
 OBSERVE, ENFORCE = "observe", "enforce"
 PASSKEYS_PATH = "/etc/ea-gate/passkeys.json"   # root writes it, the gate reads it
+PASSKEYS_UNUSABLE = ("the Graph gate sends nothing, because its passkey file cannot be used: on the computer, run "
+                     "sudo bash deploy/enable-graph-gate.sh --status")
 TICKETS_PATH = "/var/lib/ea-keys/tickets.json"
 CHALLENGE_FOR_S = 300          # the owner's device answers within this
 TICKET_FOR_S = 900             # a send follows its tap within this
@@ -296,11 +298,16 @@ class Gate:
             self._sends.append(now)
 
     # -- the owner's passkey -------------------------------------------------
-    def _keys(self) -> list:
+    def _installed_keys(self) -> Optional[list]:
+        """The installed passkeys, [] with none, None when the passkey file
+        is there and cannot be used."""
         try:
             return list(self._passkeys() or [])
         except Exception:
-            return []
+            return None
+
+    def _keys(self) -> list:
+        return self._installed_keys() or []
 
     def _load_tickets(self) -> dict:
         if not self._tickets_path:
@@ -344,7 +351,9 @@ class Gate:
         """A new challenge for the owner's device, bound here to the drafts
         it stands for. `send_after` (epoch seconds) makes the tickets those
         of a scheduled send."""
-        keys = self._keys()
+        keys = self._installed_keys()
+        if keys is None:
+            raise Refused(PASSKEYS_UNUSABLE)
         if not keys:
             raise Refused("no passkey is installed for the gate")
         items = self._items(req.get("items"))
@@ -666,6 +675,8 @@ class Gate:
     def _info(self) -> dict:
         out = {"ok": True, "version": VERSION, "mode": self.mode, "passkeys": len(self._keys()),
                "pass_hours": round(self._pass_s / 3600, 2)}
+        if self._installed_keys() is None:
+            out["passkeys_unusable"] = True
         if self._signin is not None:
             # The capability, and the account a sign-in renews: read from
             # the cache, so it is named while the sign-in is gone too.
@@ -717,7 +728,17 @@ class Gate:
                                for k in ("action", "id", "fingerprint")} if isinstance(confirm, dict) else None
             if decision.action == policy.SEND:
                 fingerprint = str((confirm or {}).get("fingerprint") or "") if isinstance(confirm, dict) else ""
-                if self._keys():
+                keys = self._installed_keys()
+                if keys is None:
+                    # Whether a passkey is installed is not known, so the
+                    # caller's word is not enough.
+                    line["proof"] = "unknown"
+                    if self.mode == ENFORCE:
+                        self._write({**line, "verdict": "refused",
+                                     "why": "a send, the passkey file cannot be used"}, must=False)
+                        raise Refused(PASSKEYS_UNUSABLE)
+                    observed = True
+                elif keys:
                     # A passkey is installed: the caller's word is not
                     # enough. The owner's device signed for this draft and
                     # this content, or the send does not leave.
@@ -894,6 +915,16 @@ def chat_signin(env, graph_client) -> dict:
             "save_signin": signin_mod.save_into(graph_client)}
 
 
+def read_passkeys(path: str) -> list:
+    """The installed passkeys, [] with no file. A file that is there and
+    cannot be used raises."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return passkey.load_keys(f.read())
+    except FileNotFoundError:
+        return []
+
+
 def main() -> int:
     # The marker that tells graph_client it is the gate: it signs in itself
     # and never asks a gate.
@@ -929,15 +960,9 @@ def main() -> int:
 
     passkeys_path = os.environ.get("EA_GATE_PASSKEYS", PASSKEYS_PATH)
 
-    def passkeys() -> list:
-        try:
-            with open(passkeys_path, encoding="utf-8") as f:
-                return passkey.load_keys(f.read())
-        except OSError:
-            return []
-
     gate = Gate(token_for=token_for, send=_http_send, api_base=graph_client._api_base,
-                passkeys=passkeys, tickets_path=os.environ.get("EA_GATE_TICKETS", TICKETS_PATH),
+                passkeys=lambda: read_passkeys(passkeys_path),
+                tickets_path=os.environ.get("EA_GATE_TICKETS", TICKETS_PATH),
                 pass_s=3600 * float(os.environ.get("EA_GATE_PASS_HOURS", PASS_HOURS) or 0),
                 log=_file_log(os.environ.get("EA_GATE_LOG", LOG_PATH)), mode=mode,
                 account=account,

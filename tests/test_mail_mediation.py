@@ -200,6 +200,27 @@ def test_unreadable_config_fails_closed_on_a_mediated_host():
         assert M.mediation_active_for_resident() is False
 
 
+def test_in_docker_the_containers_setting_decides_not_the_config(monkeypatch):
+    """A container has no unit. EA_MAIL_MEDIATION, which compose.yaml gives
+    each one, is the evidence: a config that is damaged, gone or says no
+    leaves mediation on."""
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    with tempfile.TemporaryDirectory() as td:
+        _setup(td)
+        for setting in ("1", None):
+            if setting:
+                monkeypatch.setenv("EA_MAIL_MEDIATION", setting)
+            else:
+                monkeypatch.delenv("EA_MAIL_MEDIATION", raising=False)
+            for content in ("{", "", "[]", "{}"):
+                M.CONFIG.write_text(content)
+                assert M.mediation_active_for_resident() is True, content
+            M.CONFIG.unlink()
+            assert M.mediation_active_for_resident() is True
+        monkeypatch.setenv("EA_MAIL_MEDIATION", "0")
+        assert M.mediation_active_for_resident() is False
+
+
 def test_resident_writable_off_switch_is_ignored():
     """The config is ea-bot:ea by design (enable-mail-mediation.sh writes it AS
     ea-bot), so `enabled: false` in it is not an authority over ea-bot."""

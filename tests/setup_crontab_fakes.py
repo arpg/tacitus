@@ -29,10 +29,13 @@ _spec.loader.exec_module(audit)
 STUBS = {
     "pip": "#!/bin/sh\nexit 0\n",
     "systemctl": "#!/bin/sh\nexit 0\n",
-    # `crontab -l` prints the current table (exit 1 when there is none);
+    # `crontab -l` prints the current table (exit 1 and one line for none);
     # `crontab -` replaces it once its input ends, as the real one does
     "crontab": ('#!/bin/sh\n'
-                'if [ "$1" = "-l" ]; then cat "$CRONTAB_FILE" 2>/dev/null; exit $?; fi\n'
+                'if [ "$1" = "-l" ]; then\n'
+                '    [ -f "$CRONTAB_FILE" ] || { echo "no crontab for you" >&2; exit 1; }\n'
+                '    cat "$CRONTAB_FILE"; exit $?\n'
+                'fi\n'
                 'if [ "$1" = "-" ]; then\n'
                 '    cat > "$CRONTAB_FILE.new" && mv "$CRONTAB_FILE.new" "$CRONTAB_FILE"; exit $?\n'
                 'fi\n'

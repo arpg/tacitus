@@ -58,7 +58,12 @@ fi
 TMP="$(mktemp "$PRIV/.secrets.env.XXXXXX")"
 trap 'rm -f "$TMP"' EXIT
 if [[ -f "$FILE" ]]; then
-    grep -v -E "^[[:space:]]*(export[[:space:]]+)?${NAME}=" "$FILE" > "$TMP" || true
+    grep -v -E "^[[:space:]]*(export[[:space:]]+)?${NAME}=" "$FILE" > "$TMP" || GREP_RC=$?
+    # 1: no other line to keep. More: the file was not read, or not copied whole.
+    if (( ${GREP_RC:-0} > 1 )); then
+        echo "set-secret: $FILE could not be read or copied; unchanged" >&2
+        exit 1
+    fi
 fi
 printf '%s=%s\n' "$NAME" "$VALUE" >> "$TMP"
 chmod 600 "$TMP"

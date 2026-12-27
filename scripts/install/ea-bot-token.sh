@@ -100,10 +100,10 @@ import json, os, sys
 path = sys.argv[1]
 token = sys.stdin.read().strip()
 try:
-    d = json.loads(open(path, "rb").read().decode("utf-8"))
+    d = json.loads(open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb").read().decode("utf-8"))
 except FileNotFoundError:
     d = {}
-except (OSError, ValueError):
+except (OSError, ValueError, RecursionError):
     d = None
 if not isinstance(d, dict) or not isinstance(d.get("env", {}), dict):
     sys.exit("ea-bot-token: " + path + " cannot be read or is damaged, so it was left as it is and the token was not stored. "

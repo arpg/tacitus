@@ -147,7 +147,7 @@ WantedBy=multi-user.target
 UNIT
 }
 
-set_flag(){  # $1 = true|false ; written as ea-bot so the config stays ea-bot:ea
+set_flag(){  # $1 = true|false, or check to read it and write nothing; written as ea-bot so the config stays ea-bot:ea
   # From /: on macOS a process ea-bot starts in the owner's checkout cannot
   # read its working directory, and python3 then stops at its first import.
   # A config that is there and cannot be used stays as it is: the pause, the
@@ -156,18 +156,21 @@ set_flag(){  # $1 = true|false ; written as ea-bot so the config stays ea-bot:ea
 import json, os, sys
 path, val = sys.argv[1], sys.argv[2] == "true"
 try:
-    cfg = json.loads(open(path, "rb").read().decode("utf-8"))
+    cfg = json.loads(open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb").read().decode("utf-8"))
 except FileNotFoundError:
     cfg = {}
 except OSError as e:
-    sys.exit("  %s was left as it is: ea-bot cannot read it (%s). Give ea-bot read access to it, "
-             "then run this again." % (path, e.strerror))
-except ValueError:
+    sys.exit("  %s was left as it is: ea-bot cannot read it (%s). To start a new one, as yourself "
+             "run: sudo -u ea-bot mv %s %s.old. Then run python3 scripts/install/user_init.py --phase profile, "
+             "then this again." % (path, e.strerror, path, path))
+except (ValueError, RecursionError):
     cfg = None
 if not isinstance(cfg, dict):
     sys.exit("  %s is damaged, so it was left as it is. As yourself, run python3 scripts/install/user_init.py "
              "--phase profile (it keeps your file under another name and starts a new one), then run this "
              "again." % path)
+if sys.argv[2] == "check":
+    sys.exit(0)
 mm = cfg.get("mail_mediation")
 mm = mm if isinstance(mm, dict) else {}
 mm["enabled"] = val
@@ -260,6 +263,9 @@ rollback(){
 enable(){
   need_root
   [ -f "$MEDIATOR_PY" ] || fail "deployed mail_mediator.py missing at $MEDIATOR_PY -- deploy the source first (scripts/install/setup-ea-user.sh Step 3)"
+
+  # Before the first change: a config the flag cannot go into stops here.
+  set_flag check || fail "$CONFIG cannot take the setting (see above); nothing was changed"
 
   ylw "[0/3] the auth directory and every token in it to ${REAL_USER} (the old modes recorded once)"
   lock_tokens || fail "the tokens could not be locked; nothing else changed"

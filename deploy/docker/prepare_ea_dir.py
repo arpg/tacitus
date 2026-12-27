@@ -21,6 +21,7 @@ planted in that space then reaches only what ea-bot can reach already.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import pwd
@@ -86,24 +87,41 @@ def adopt_file(path: Path, mode: int) -> None:
     os.replace(tmp, path)
 
 
+def read_config(path: Path) -> dict | None:
+    """The settings in the config at `path`: {} when it is not there, None
+    when it is damaged. OSError for one that cannot be read or is no plain
+    file."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return {}
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a plain file")
+        data = f.read()
+    try:
+        cfg = json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+    return cfg if isinstance(cfg, dict) else None
+
+
 def update_config(path: Path, change) -> bool:
     """Change the config at `path`; a missing one starts empty. False, with
     the file as it is and one line that says so, for one that is there and
     cannot be read or is damaged. The start goes on, so that the chat can
     say that the assistant is paused."""
-    why, cfg = "damaged", None
+    again = "Then start the containers again: docker compose up -d"
     try:
-        cfg = json.loads(path.read_bytes().decode("utf-8"))
-    except FileNotFoundError:
-        cfg = {}
+        cfg = read_config(path)
     except OSError as e:
-        why = f"not readable for {RESIDENT_USER} ({e.strerror})"
-    except ValueError:
-        pass
-    if not isinstance(cfg, dict):
-        log(f"{path} is {why}, so it was left as it is. To start a new one, with yours kept under another "
+        log(f"{path} is not readable for {RESIDENT_USER} ({e.strerror}), so it was left as it is. To start "
+            f"a new one, move yours away: docker compose run --rm agent mv {path} {path}.old. {again}")
+        return False
+    if cfg is None:
+        log(f"{path} is damaged, so it was left as it is. To start a new one, with yours kept under another "
             "name, run: docker compose run --rm agent python3 "
-            "/home/ea-bot/ea-system/scripts/install/user_init.py --phase profile")
+            f"/home/ea-bot/ea-system/scripts/install/user_init.py --phase profile. {again}")
         return False
     change(cfg)
     tmp = path.with_name(f".{path.name}.tmp")
@@ -137,13 +155,18 @@ def prepare(ea_dir: Path, claude_dir: Path, code_dir: Path, profile: str | None,
         except FileNotFoundError:
             continue
         if stat.S_ISREG(st.st_mode) and st.st_uid != os.geteuid():
-            adopt_file(entry, 0o640)
+            try:
+                adopt_file(entry, 0o640)
+            except OSError as e:
+                log(f"{entry} belongs to uid {st.st_uid} and was not taken over ({e.strerror})")
+                continue
             log(f"took over {entry.name} (it belonged to uid {st.st_uid})")
 
-    try:
-        profile_now = json.loads((config / "ea-config.json").read_text()).get("profile")
-    except (OSError, ValueError, AttributeError):
-        profile_now = None
+    def setting(key: str):
+        try:
+            return (read_config(config / "ea-config.json") or {}).get(key)
+        except OSError:
+            return None
 
     if fresh and profile:
         mode, implied = ea_config.profile_name(profile)
@@ -157,7 +180,7 @@ def prepare(ea_dir: Path, claude_dir: Path, code_dir: Path, profile: str | None,
             log(f"profile {mode} written to the new ea-config.json"
                 + (f" ({profile!r} is an old name)" if profile != mode else ""))
     else:
-        log(f"profile: {profile_now or '?'} (ea-config.json)")
+        log(f"profile: {setting('profile') or '?'} (ea-config.json)")
 
     if mediation and not (ea_dir / "auth" / "mediation-disabled").exists():
         def turn_on(cfg: dict) -> None:
@@ -165,10 +188,7 @@ def prepare(ea_dir: Path, claude_dir: Path, code_dir: Path, profile: str | None,
             mm = mm if isinstance(mm, dict) else {}
             mm["enabled"] = True
             cfg["mail_mediation"] = mm
-        try:
-            current = json.loads((config / "ea-config.json").read_text()).get("mail_mediation")
-        except (OSError, ValueError, AttributeError):
-            current = None
+        current = setting("mail_mediation")
         if not (isinstance(current, dict) and current.get("enabled")):
             if update_config(config / "ea-config.json", turn_on):
                 log("mail mediation turned on")

@@ -762,6 +762,9 @@ def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TRE
         # signed in again from there too.
         chat = "say connect Outlook in the chat, or " if isinstance(info.get("signin"), dict) else ""
         out.append(res("FAIL", name, "the gate has no Microsoft sign-in", chat + GATE_FIX + " --sign-in"))
+    elif info.get("passkeys_unusable"):
+        out.append(res("FAIL", name, "the gate's passkey file cannot be used, so it sends nothing",
+                       GATE_FIX + " --status"))
     elif info.get("mode") != "enforce" or (text and mode != "enforce"):
         out.append(res("WARN", name, "observe mode: the gate sends what its list would refuse and "
                        "marks the log line", GATE_FIX + " --enforce"))

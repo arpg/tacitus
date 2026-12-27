@@ -73,13 +73,18 @@ def clean_key(entry) -> Optional[dict]:
 
 
 def load_keys(text: str) -> list[dict]:
-    """The installed keys in the text of the gate's passkey file."""
+    """The installed keys in the text of the gate's passkey file. An entry
+    that is not a key is left out. ProofError for a text that is damaged, or
+    that has entries and no key: it does not say that none is installed."""
     try:
         doc = json.loads(text)
-    except ValueError:
-        return []
-    keys = doc.get("keys") if isinstance(doc, dict) else None
-    return [k for k in (clean_key(e) for e in keys or []) if k]
+    except (ValueError, RecursionError):
+        doc = None
+    held = doc.get("keys") if isinstance(doc, dict) else None
+    keys = [k for k in (clean_key(e) for e in held) if k] if isinstance(held, list) else []
+    if not isinstance(held, list) or (held and not keys):
+        raise ProofError("the passkey file is damaged")
+    return keys
 
 
 def _verify_es256(public_key_b64: str, signature: bytes, signed: bytes) -> bool:
