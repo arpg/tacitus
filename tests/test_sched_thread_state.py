@@ -497,7 +497,10 @@ def _t(reply):
     "T works. Could you review the form by Friday at 5 PM?", "T works. Could you review the form by 5 PM on Friday?",
     "Tuesday works. Could you review the form by Friday 5pm?", "T works; I only need 15 minutes.",
     "T works, only 30 minutes though.", "T works, only for 30 minutes.", "T works, only on that day.",
-    "I can meet only on T.", "T works. I check mail only on weekdays.",
+    "I can meet only on T.", "T works. I check mail only on weekdays.", "T works, only at that hour.",
+    "T works. Riley can join, only by phone though.", "T works. In fact I need 15 minutes only.",
+    "T works. In total we need 30 minutes only.", "T works. Only in case of snow would I cancel.",
+    "T works. We cut the budget by 5 percent.", "T works. I only met Riley at the workshop.",
 ])
 def test_a_word_about_something_else_undoes_no_yes(reply):
     assert _t(reply) == ("accepted", NEAR_TUE)
@@ -508,7 +511,17 @@ def test_a_word_about_something_else_undoes_no_yes(reply):
     ("T is hard. Could you review the form by Friday at 5 PM?", "unsure", ["2026-12-01T14:15"]),
     ("T works. Would Friday at 3 PM be better?", "counter", ["2026-12-01T15:00"]),
     ("T works. Please send the draft by Friday. 5 PM works better for me.", "counter", ["2026-12-01T17:00"]),
-    ("Please confirm Wed Dec 2 at 3 PM by Friday at 5 PM.", "counter", ["2026-12-02T15:00"])])
+    ("Please confirm Wed Dec 2 at 3 PM by Friday at 5 PM.", "counter", ["2026-12-02T15:00"]),
+    # a time to come, to be there or to end the meeting is no deadline, and a new sentence is not part of the ask
+    ("T works. Could you let me know if I can stop by Tuesday at 4 PM?", "counter", ["2026-12-01T16:00"]),
+    ("Tuesday works. Please confirm I can come by Tuesday at 4 PM.", "none", []),
+    ("T works. Could you please let me know if you can be there by Tuesday at 3 PM?", "counter", ["2026-12-01T15:00"]),
+    ("T works. Can you share the slides and be here by Tuesday at 1 PM?", "counter", ["2026-12-01T13:00"]),
+    ("T is hard. Please send an invite, I can be there by Tuesday at 4 PM.", "counter", ["2026-12-01T16:00"]),
+    ("T works. Please send an invite, I finish my class by Tuesday at 1 PM.", "accepted", ["2026-12-01T14:15", "2026-12-01T13:00"]),
+    ("T works. Can you finish by Tuesday at 2:30 PM?", "counter", ["2026-12-01T14:30"]),
+    ("T works. Can you complete your class by Tuesday at 3 PM?", "counter", ["2026-12-01T15:00"]),
+    ("T works. Can you get us there by Tuesday at 1 PM?", "counter", ["2026-12-01T13:00"])])
 def test_the_clock_of_a_deadline_is_no_time_they_propose(reply, kind, times):
     reply = reply.replace("T ", "Tue Dec 1 at 2:15 PM ", 1) if reply.startswith("T ") else reply
     got = st.classify_reply(reply, st.times_in(NEAR, today=NEAR_DAY, tz=TZ), today=NEAR_DAY, tz=TZ)
@@ -556,9 +569,44 @@ def test_a_word_about_the_time_takes_the_yes_back(reply):
 @pytest.mark.parametrize("reply", [
     "T works for me, only on Zoom.", "T works for me only on Zoom.", "T works, but only in person.", "T works for me, by phone only.",
     "Tuesday after 2 PM works.", "Tuesday before 3 PM works.", "Tuesday between 2 and 4 PM works.",
-    "Tuesday after 2 PM works, if we can use Zoom."])
+    "Tuesday after 2 PM works, if we can use Zoom.", "Tuesday after 2 works.", "Tuesday after 2:15 PM works.",
+    "T works for me, only at my office.", "T works for me, but only remotely.", "T works for me, though only by phone.",
+    "T works for me, on Zoom only please.", "I can do T only on Zoom.", "T works. Only on Zoom."])
 def test_a_yes_with_a_limit_opens_a_thread_on_the_offered_time(reply):
     assert _t(reply) == ("unsure", NEAR_TUE)
+
+
+@pytest.mark.parametrize("reply, kind", [
+    # the offered time is not inside the limit; a bare hour is one of the afternoon
+    ("Tuesday between 1 and 2 PM works.", "counter"), ("Tuesday after 4 works.", "counter"), ("Tuesday after 3 works.", "counter"),
+    ("Tuesday after 5 works for me.", "counter"), ("Tuesday from 4 works.", "counter"), ("Tuesday until 2:15 PM works.", "none"),
+    # a yes to another hour is that, with a condition or without
+    *((f"Tuesday at 4 PM works{how}", "counter") for how in (
+        ", only on Zoom.", ", by phone only.", " for me only on Zoom.", ". Only on Zoom.", " if we can use Zoom.")),
+    ("Tuesday at 4 PM works, only on Zoom. Wednesday works too.", "none")])
+def test_an_answer_that_leaves_the_offered_time_out_names_none(reply, kind):
+    assert _t(reply) == (kind, None)
+
+
+@pytest.mark.parametrize("reply", [
+    "Tuesday after 2 PM works. Wednesday works too.", "Tuesday works. Wednesday after 10 AM works too.",
+    "Tuesday after 2 PM works. So does Wednesday.", "Any time after 2 PM on Tuesday is fine. Wednesday is also good.",
+    "T works. Wednesday after 10 AM works too.", "Tuesday works, only on Zoom. Wednesday works too.",
+    "T works, only on Zoom. Wednesday works too.", "Tuesday works. Wednesday works, by phone only."])
+def test_a_yes_to_both_offered_times_leaves_both_open(reply):
+    kind, slots, _ = st.classify_reply(reply.replace("T ", "Tue Dec 1 at 2:15 PM ", 1) if reply.startswith("T ") else reply,
+                                       st.times_in(NEAR, today=NEAR_DAY, tz=TZ), today=NEAR_DAY, tz=TZ)
+    assert kind == "several" and {s["start"] for s in slots} == {NEAR_TUE, NEAR_WED}
+
+
+@pytest.mark.parametrize("reply, kind, start", [
+    ("2:15 PM works for me, only on Zoom.", "unsure", NEAR_TUE), ("Tuesday at 3 works, only on Zoom.", "unsure", "2026-12-01T15:00:00-07:00"),
+    ("Tuesday at 3 works if we can use Zoom.", "unsure", "2026-12-01T15:00:00-07:00"),
+    ("Tuesday works, only on Zoom.", "unsure", "2026-12-01T14:00:00-07:00"), ("Tuesday at 5 PM works, only on Zoom.", "counter", None)])
+def test_a_yes_for_one_way_to_meet_carries_the_start_it_names_in_a_window(reply, kind, start):
+    offer = "Hi Morgan, would Tue Dec 1, 2-4 PM or Wed Dec 2, 10-11 AM MT work? Kit"
+    got, slots, _ = st.classify_reply(reply, st.times_in(offer, today=NEAR_DAY, tz=TZ), today=NEAR_DAY, tz=TZ)
+    assert (got, slots[0]["start"] if slots else None) == (kind, start)
 
 
 @pytest.mark.parametrize("reply", [

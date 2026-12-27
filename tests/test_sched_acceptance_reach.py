@@ -248,6 +248,30 @@ def test_a_limit_around_the_offered_time_opens_a_thread_with_no_record(monkeypat
     assert found[0]["acceptance"]["event"] is None
 
 
+@pytest.mark.parametrize("offer, at, card", [
+    ("would Tue Dec 1 at 2:15 pm MT work?", TUE, True),
+    ("would Tue Dec 1 at 2:15 pm or Wed Dec 2 at 10:15 am MT work?", TUE, False),  # two offered: he looks at it
+    ("would Tue Dec 1 at 2:15 pm MT work?", "2026-12-01T15:30:00-07:00", False)])  # the record gives another time
+def test_a_record_settles_a_limit_only_for_the_one_time_offered(monkeypatch, offer, at, card):
+    found = _detect(monkeypatch, "Tuesday after 2 PM works.", f"Hi Morgan, {offer} Kit", record=("confirmation", at))
+    assert bool(found[0]["acceptance"]["event"]) is card
+
+
+@pytest.mark.parametrize("record", [None, ("confirmation", TUE)])
+@pytest.mark.parametrize("reply", ["Tuesday at 4 PM works, only on Zoom.", "Tuesday at 4 PM works. Only on Zoom.",
+                                   "Tuesday at 4 PM works if we can use Zoom."])
+def test_another_hour_for_one_way_to_meet_opens_a_thread(monkeypatch, reply, record):
+    found = _detect(monkeypatch, reply, "Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit", record=record)
+    assert found and not found[0]["acceptance"]["event"]
+
+
+@pytest.mark.parametrize("reply", ["Tuesday after 2 PM works. Wednesday works too.", "Tuesday works. Wednesday after 10 AM works too.",
+                                   "Tuesday works, only on Zoom. Wednesday works too."])
+def test_a_yes_to_both_with_a_limit_on_one_gets_no_card(monkeypatch, reply):
+    found = _detect(monkeypatch, reply, "Hi Morgan, would Tue Dec 1 at 2:15 pm or Wed Dec 2 at 10:15 am MT work? Kit")
+    assert found and not found[0]["acceptance"]["event"]
+
+
 @pytest.mark.parametrize("reply", ["Tuesday works, but could we do 3 PM?", "Tuesday after 3 PM works.", "Yes, 3 PM on Tuesday",
                                    "Tuesday at 3 works.", "Tuesday and Wednesday after 3 PM work"])
 def test_a_yes_to_another_hour_keeps_the_times_of_the_record(monkeypatch, reply):

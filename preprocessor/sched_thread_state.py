@@ -230,7 +230,8 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
     sentence that says yes to a day or a clock only one offered time has
     takes it ("Wednesday works"): invite_offer.taken; never a time another
     sentence doubts. A limit with an offered time inside it ("Tuesday after
-    2 PM works") leaves that time in doubt. A yes to a clock he did not offer
+    2 PM works") leaves that time in doubt; beside a yes to another
+    offered time the two are "several". A yes to a clock he did not offer
     ("Tuesday after 3 PM works") is a "counter" with no times. A yes with neither takes nothing.
     `at` is when the reply was written (its "today" and "tomorrow"); else
     noon of `today`."""
@@ -254,7 +255,7 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
             (picks if invite_offer.stands(own, slot, offered, at, zone) else doubts).append(slot)
     picks, doubts = invite_offer._dedupe(picks), invite_offer._dedupe(doubts)
     if len(picks) == 1:
-        picks += invite_offer.takes_another(own, picks[0], offered, at, zone)
+        picks = invite_offer._dedupe(picks + invite_offer.open_times(own, offered, at, zone))
     if len(picks) == 1:
         return "accepted", picks, others
     if len(picks) > 1 or (len(doubts) > 1 and not picks):
@@ -264,6 +265,9 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
     what, slot = invite_offer.taken(own, offered, at, zone) if offered and own.strip() else ("none", None)
     if what == "instead" and not doubts:
         return "counter", [], []
+    both = invite_offer.open_times(own, offered, at, zone) if what == "several" else []
+    if any(t.get("limit") or t.get("how") for t in both):
+        return "several", both, []
     if doubts and (what != "took" or any(_same_instant(slot["start"], d["start"]) for d in doubts)):
         return "unsure", doubts, []
     if slot is None:
