@@ -268,6 +268,22 @@ def test_a_persons_mail_and_each_portals_request_join_one_case(conn):
     assert line == "Letter for Sam Ortiz: 0 of 3 submitted, next due Dec 1 (3 destinations)."
 
 
+@pytest.mark.parametrize("sender, shown, people, name", [
+    ("riley.chen@uni.example", "Riley Chen", ["Morgan Vale"], "Riley Chen"),
+    ("riley.chen@uni.example", "", ["Morgan Vale", "Jo Chen"], "Riley Chen"),
+    ("rc1234@uni.example", "rc1234@uni.example", ["Morgan Vale"], ""),
+    ("rc1234@uni.example", "Chen, Riley", ["Morgan Vale", "Riley Chen"], "Riley Chen"),
+])
+def test_a_case_takes_its_senders_name_never_a_person_the_mail_mentions(conn, sender, shown, people, name):
+    _add(conn, "task-n1", conv="conv-n1", sender=sender)
+    rec = _own_ask("m-n1", sender, shown, conv="conv-n1")
+    rec["result"].update(ask="Decide whether to write a recommendation letter.",
+                         people=[{"name": n, "role": "student"} for n in people])
+    got = _ingest(conn, rec, ledger_id="task-n1")
+    row = conn.execute("SELECT counterpart_name, counterpart_email FROM cases WHERE id = ?", (got["case"],)).fetchone()
+    assert tuple(row) == (name, sender)
+
+
 def test_a_confirmation_submits_its_destination_and_the_last_one_closes_the_case(conn):
     _add(conn, "task-own", conv="conv-own", sender="sam.ortiz@uni.example")
     cid = _ingest(conn, _own_ask("m-own", "sam.ortiz@uni.example", "Sam Ortiz", conv="conv-own"),

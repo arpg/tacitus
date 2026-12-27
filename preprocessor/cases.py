@@ -2504,11 +2504,16 @@ def _is_senders_name(person: str, sender: str, rec: dict) -> bool:
 
 
 def _sender_name(rec: dict) -> str:
+    """The sender's name as the mail shows it, in the record's spelling of
+    the same name where it has one ("Vale, Lee" is Lee Vale); "" when the
+    mail shows none. Never a person the mail only names."""
+    shown = str(rec.get("from_name") or "")
+    if "@" in shown:
+        return ""
     for p in (rec.get("result") or {}).get("people") or []:
-        if isinstance(p, dict) and p.get("name") and str(p.get("role") or "").lower() in (
-                "student", "colleague", "staff", "external", "employee", "applicant", ""):
+        if isinstance(p, dict) and name_match(str(p.get("name") or ""), shown) == "same":
             return str(p["name"])
-    return str(rec.get("from_name") or "")
+    return shown
 
 
 def name_from_address(addr: str) -> str:
