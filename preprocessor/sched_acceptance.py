@@ -879,7 +879,7 @@ def _stage_one(it: dict, acc: dict, *, log, runner, set_last_action, now: dateti
     if record:
         _store_append(dict(base, status="handoff", why=why))
     if it.get("kept"):
-        if acc.get("window") and it.get("row_id"):  # no thread opens for it: the row says what is open
+        if (acc.get("window") or acc.get("answer")) and it.get("row_id"):  # no thread opens for it: the row says what is open
             set_last_action(it["row_id"], f"{now.date().isoformat()}: {why}")
         return None
     it["handoff"] = why

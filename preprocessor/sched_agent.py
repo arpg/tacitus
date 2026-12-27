@@ -694,11 +694,15 @@ _DATE_WORDS = re.compile(
     rf"|\b(?P<nmon>\d{{1,2}})/(?P<nday>\d{{1,2}})(?:/(?P<nyear>\d{{2,4}}))?\b)",
     re.I)
 _CLOCK = re.compile(
-    r"(?<![\d/:-])(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>[ap]\.?m\.?)?"
-    r"(?:\s*(?:-|to|until)\s*(?:(?P<h2>\d{1,2})(?::(?P<m2>\d{2}))?\s*(?P<ap2>[ap]\.?m\.?)?"
+    r"(?<![\d/:-])(?<!\d–)(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>[ap]\.?m\.?)?"
+    r"(?:\s*(?:-|–|to|until)\s*(?:(?P<h2>\d{1,2})(?::(?P<m2>\d{2}))?\s*(?P<ap2>[ap]\.?m\.?)?"
     r"|(?P<noon2>noon|midnight)))?"
     r"(?![\d/])",
     re.I)
+
+# "9:30 AM MT - 10 AM MT": the zone after the end counts for both clocks.
+_ZONE_TWICE = re.compile(r"(\d\s*(?:[APap]\.?[Mm]\b\.?)?)\s*\b([A-Z]{2,4})\b"
+                         r"(?=\s*(?:-|–|to|until)\s*\d{1,2}(?::\d{2})?\s*(?:[APap]\.?[Mm]\b\.?)?\s*\2\b)")
 
 # A zone named right after a clock: "3:30-4:00 PM MT", "(1:30-2:00 PM AKT)",
 # "2 pm Eastern", "5:30-6:00 PM in London", "7:00-7:30 AM Wed in Tokyo"
@@ -802,7 +806,7 @@ def extract_times(text: str, today: date | None = None,
     is one time, not two."""
     tz = tz or ZoneInfo(DEFAULT_TZ)
     today = today or datetime.now(tz).date()
-    text = text or ""
+    text = _ZONE_TWICE.sub(r"\1", text or "")
     found: list[dict] = []
     mismatches: list[str] = []
     seen: set = set()
@@ -845,8 +849,8 @@ def extract_times(text: str, today: date | None = None,
             if not (c.group("m") or c.group("ap") or c.group("h2") or c.group("noon2")):
                 continue
             h = _hour24(int(c.group("h")), c.group("ap"), c.group("ap2"))
-            if h is None:
-                continue
+            if h is None or int(c.group("m") or 0) > 59:
+                continue  # no clock shows it
             day, zone = d, tz
             z = _ZONE_AFTER.match(window, c.end())
             named = _zone_named(z, tz) if z else None
@@ -863,7 +867,7 @@ def extract_times(text: str, today: date | None = None,
                     h2, m2 = (12, 0) if c.group("noon2").lower() == "noon" else (0, 0)
                 else:
                     h2, m2 = _hour24(int(c.group("h2")), c.group("ap2"), c.group("ap")), int(c.group("m2") or 0)
-                if h2 is not None:
+                if h2 is not None and m2 <= 59:
                     end = datetime(day.year, day.month, day.day, h2, m2, tzinfo=zone)
                     if end <= start:
                         end = end + timedelta(days=1) if c.group("noon2") else None

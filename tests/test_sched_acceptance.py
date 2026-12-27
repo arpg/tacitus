@@ -184,8 +184,8 @@ def test_the_invitees_are_who_accepted_and_who_the_offer_went_to():
     ({"to": (CC1,), "cc": (THEM,)}, {}, "They were not among the people the offer went to."),
     ({}, {"text": "Monday, November 30, 2026, 2:15 to 2:45 pm MT works. I will send a Zoom link."},
      "Their reply says they send the invite."),
-    ({}, {"text": "Monday, November 30, 2026, 2:15 to 2:45 pm MT probably works best."},
-     'Their reply is not a plain yes ("probably").'),
+    ({}, {"text": "Monday, November 30, 2026, 2:15 to 2:45 pm MT works. I will pencil it in."},
+     'Their reply is not a plain yes ("pencil").'),
 ])
 def test_what_is_not_one_plain_yes_from_the_one_asked_goes_to_a_thread(offer_kw, reply_kw, why):
     plan = _plan(_reply(**reply_kw), offer=_offer(**offer_kw))
@@ -397,4 +397,88 @@ def test_detect_plans_the_regression_thread_end_to_end(monkeypatch):
     two = dict(inbox[0], id="m-two", bodyPreview="Monday, November 30, 2026 at 9:00 am or 2:15 pm MT both work.")
     found = pp.detect_scheduling_requests([two], [], gate=None, sent_full=[_sent()])
     assert found[0]["kind"] == "proposes-times" and found[0]["handoff"] == "They named 2 of the times you offered."
-    assert "acceptance" not in found[0]
+    assert found[0]["acceptance"]["event"] is None and found[0]["acceptance"]["answer"] is True
+
+
+DOUBTED = "Monday, November 30, 2026 at 2:15 pm MT works if we can use Zoom."
+DOUBT = "They named a time you offered, but not with a plain yes."
+
+
+@pytest.mark.parametrize("cls, held_by, kept", [("fyi", set(), False), ("kept", set(), True), ("action", {"m-doubt"}, False),
+                                                ("fyi", {"m-doubt"}, False), ("kept", {"m-doubt"}, True)])
+def test_an_answer_with_a_doubt_reaches_a_thread_or_its_row(monkeypatch, store, cls, held_by, kept):
+    """Whatever the record says of it, and whichever row holds the message
+    already, the answer opens a thread. Kept mail opens none, so its row
+    says what is open, and no text of it leaves."""
+    import mail_gate
+    from preprocessor import preprocess as pp
+    monkeypatch.setattr(sa, "context", lambda *a, **k: CTX)
+    monkeypatch.setattr(sa, "_now", lambda: NOW)
+    monkeypatch.setattr(sa, "run_engine", _engine())
+    monkeypatch.setattr(pp, "sched_channel_configured", lambda *a: True)
+    monkeypatch.setattr(pp._ledger_mod, "get_all_source_message_ids", lambda: set(held_by))
+    monkeypatch.setattr(pp._ledger_mod, "entry_ids_for_message", lambda mid, **k: ["response-conv1"])
+    monkeypatch.setattr(pp._ledger_mod, "add_entry", lambda **kw: True)
+    noted: list = []
+    monkeypatch.setattr("ledger.set_last_action", lambda rid, text, **k: noted.append((rid, text)) or True)
+    queued: list = []
+    monkeypatch.setattr(pp, "write_proactive_queue", lambda reqs: queued.extend(reqs) or len(reqs))
+    inbox = [{"id": "m-doubt", "conversationId": "conv-1", "subject": "Re: [External] Lab visit",
+              "receivedDateTime": "2026-11-03T17:00:24Z", "bodyPreview": DOUBTED,
+              "from": {"emailAddress": {"address": THEM, "name": "Morgan Vasquez"}},
+              "toRecipients": [{"emailAddress": {"address": ME}}]}]
+    [found] = pp.detect_scheduling_requests(inbox, [], gate=None, sent_full=[_sent()])
+    gate = mail_gate.Gate.__new__(mail_gate.Gate)
+    gate.on, gate.counts, gate.held = True, Counter(), set()
+    gate.classify = lambda it: (cls, {"status": "ok", "result": {"summary": "Morgan answered the offer.", "state": "fyi"}})
+    pp.queue_scheduling([found], gate)
+    row = "response-conv1" if held_by else "sched-m-doubt"
+    if kept:
+        assert queued == [] and noted == [(row, f"2026-11-03: {DOUBT}")]
+        assert "Zoom" not in json.dumps(noted)
+    else:
+        [q] = queued
+        assert q["handoff"] == DOUBT and q["row_id"] == row and "staged_event" not in q
+        assert "Zoom" not in q["body_preview"] or cls == "action"
+    # the next run finds the answer read
+    queued.clear(), noted.clear()
+    monkeypatch.setattr(pp._ledger_mod, "get_all_source_message_ids", lambda: {"m-doubt"})
+    [again] = pp.detect_scheduling_requests(inbox, [], gate=None, sent_full=[_sent()])
+    pp.queue_scheduling([again], gate)
+    assert queued == [] and noted == []
+
+
+def test_no_scheduling_channel_keeps_a_doubted_answer_as_mail(monkeypatch, store):
+    import mail_gate
+    from preprocessor import preprocess as pp
+    monkeypatch.setattr(pp, "sched_channel_configured", lambda *a: False)
+    monkeypatch.setattr(pp, "register_new_scheduling_requests", lambda items: list(items))
+    monkeypatch.setattr(pp, "write_proactive_queue", lambda reqs: len(reqs))
+    gate = mail_gate.Gate.__new__(mail_gate.Gate)
+    gate.on, gate.counts, gate.held = True, Counter(), set()
+    gate.classify = lambda it: ("kept", {})
+    item = {"message_id": "m-doubt", "conversation_id": "conv-1", "kind": "proposes-times", "handoff": DOUBT,
+            "acceptance": {"event": None, "why": DOUBT, "notes": [], "answer": True}}
+    assert pp.queue_scheduling([item], gate) == ([], 0)
+
+
+def test_one_message_that_cannot_be_read_leaves_the_others(monkeypatch, capsys):
+    from preprocessor import preprocess as pp
+    monkeypatch.setattr(sa, "context", lambda *a, **k: CTX)
+    monkeypatch.setattr(sa, "_now", lambda: NOW)
+    real = st.classify_reply
+
+    def read(text, *a, **k):
+        if "unreadable" in text:
+            raise ValueError("no such time")
+        return real(text, *a, **k)
+    monkeypatch.setattr(st, "classify_reply", read)
+
+    def mail(mid, conv, text):
+        return {"id": mid, "conversationId": conv, "subject": "Re: Lab visit", "receivedDateTime": "2026-11-03T17:00:24Z",
+                "bodyPreview": text, "from": {"emailAddress": {"address": THEM, "name": "Morgan Vasquez"}},
+                "toRecipients": [{"emailAddress": {"address": ME}}]}
+    found = pp.detect_scheduling_requests([mail("m-odd", "conv-1", "unreadable"), mail("m-accept", "conv-2", REPLY)], [],
+                                          gate=None, sent_full=[_sent(), dict(_sent(conv="conv-2"), id="m-offer2")])
+    assert [r["message_id"] for r in found if r.get("offered_match")] == ["m-accept"]
+    assert "ValueError" in capsys.readouterr().err
