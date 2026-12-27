@@ -17,6 +17,8 @@ ARG OWNER_UID=1000
 ARG OWNER_GID=1000
 ARG EA_GID=1001
 ARG EA_BOT_UID=999
+# scripts/dev/bump_image_pins.py moves the versions and sums below to newer
+# ones (docs/docker.md, Upgrade).
 # Claude Code: the release manifest at
 # https://downloads.claude.ai/claude-code-releases/<version>/manifest.json
 # publishes the SHA-256 of each platform's binary.
@@ -25,15 +27,15 @@ ARG CLAUDE_CODE_SHA256_X64=a186b99e4a9c88366cd49df2f7dad56c61fc306ef0140b19ee64b
 ARG CLAUDE_CODE_SHA256_ARM64=d100d5e41dcbee220c80d3a3099292e4b5a508b57cafd181856efedf29f84f28
 # Codex: the vendor's Linux builds, from the npm registry
 # (https://www.npmjs.com/package/@openai/codex, versions <version>-linux-x64
-# and <version>-linux-arm64). The sums are of the downloaded packages;
-# docs/docker.md, Upgrade, says how to make them.
+# and <version>-linux-arm64). The vendor's GitHub release, rust-v<version>,
+# publishes the SHA-256 of the same packages (codex-npm-linux-*.tgz).
 ARG CODEX_VERSION=0.179.0
 ARG CODEX_SHA256_X64=d30846a4ec4cf6176887936b204af7cf2125c06869958194856a4cc5d08e4810
 ARG CODEX_SHA256_ARM64=8a712f8d26f108851f47c6c0ae84d6992b2e885bf5ef7754327824226307c233
-# supercronic: the release notes publish the SHA-1 of each binary.
+# supercronic: the vendor's GitHub release publishes the SHA-256 of each binary.
 ARG SUPERCRONIC_VERSION=v0.2.49
-ARG SUPERCRONIC_SHA1_AMD64=e63c11a9726b775a6a11801e81af4f3fb926aa68
-ARG SUPERCRONIC_SHA1_ARM64=0b6c5bb743e0b0dafed1132198c81807927ac413
+ARG SUPERCRONIC_SHA256_X64=a53ae236602c7338aba3fbaff40bda6300eae3b9fedb8261eb06cfe3724430c1
+ARG SUPERCRONIC_SHA256_ARM64=02aa0cb229ba09050cba6638059dadb9eedc2276632ea43d6a57a2f8c1629dd5
 # 1 installs Playwright's Chromium (When2Meet polls, JavaScript pages, email
 # to PDF, reimbursement portals). 0 builds a smaller image without it.
 ARG WITH_BROWSER=1
@@ -63,13 +65,13 @@ RUN apt-get update \
 RUN set -eu; \
     arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
     case "$arch" in \
-        amd64) sum="$SUPERCRONIC_SHA1_AMD64" ;; \
-        arm64) sum="$SUPERCRONIC_SHA1_ARM64" ;; \
+        amd64) sum="$SUPERCRONIC_SHA256_X64" ;; \
+        arm64) sum="$SUPERCRONIC_SHA256_ARM64" ;; \
         *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
     esac; \
     curl -fsSLo /usr/local/bin/supercronic \
         "https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-${arch}"; \
-    echo "${sum}  /usr/local/bin/supercronic" | sha1sum -c -; \
+    echo "${sum}  /usr/local/bin/supercronic" | sha256sum -c -; \
     chmod 0755 /usr/local/bin/supercronic
 
 # The users and the one sudo rule: the owner may run any command as ea-bot
