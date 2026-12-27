@@ -148,6 +148,10 @@ def test_the_confirmation_of_the_time_they_took_from_his_offer_is_one():
     assert "event" not in _plan("Sorry, that no longer works.", mine, took)
     assert "another time" in _plan("Could we do Wed Dec 9 at 2pm instead?", mine, took).get("why", "") \
         or "plain yes" in _plan("Could we do Wed Dec 9 at 2pm instead?", mine, took).get("why", "")
+    # A weekday names the time they took, also when it is weeks ahead.
+    mine["text"], took["text"] = "I could do Tue Dec 29 at 2:15 PM.", "Tue Dec 29 at 2:15 PM is perfect."
+    assert _plan("Great, see you Tuesday at 2:15 PM!", mine, took)["event"]["start"] == "2026-12-29T14:15:00-07:00"
+    assert _plan("Great, see you Tuesday at 3 PM!", mine, took)["why"] == "The reply names another time."
     # A record's "confirmation" with no offer of his is no acceptance.
     alone = _msg(SAM, "Confirmed, thanks!", "2026-12-04T17:00:00Z")
     rec = {"scheduling": "confirmation", "offered_times": ["2026-12-07T10:00:00"],

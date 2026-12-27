@@ -332,7 +332,8 @@ relaxation (movable 1:1s). Conditional options appear with labels like
 No model stages this invite. The ten-minute intake and the hourly
 check find the reply that takes a time from the user's last offer in
 the thread, by its clock or by a day only that time has ("Tuesday works
-for me"), also when an Outlook rule filed the reply in a folder, and
+for me", "Tuesday at 2:15 PM works", also when the offered Tuesday is
+weeks away), also when an Outlook rule filed the reply in a folder, and
 `sched_acceptance.py` builds the event: the thread's subject, the
 accepted slot on the user's clock, the length from the reply, the offer
 ("a 30-minute Zoom") or the preference `preferred_duration_minutes`, the
@@ -376,6 +377,12 @@ time. With anything more in it ("Tuesday works, could we do it after
 start is left to find. "Tuesday at 1:00 works" names the start: the card
 carries no such line. "Tuesday after 1:00" and "the 1:00 PM window" name
 none.
+
+An answer that names a weekday takes no time, and waits for you, when it
+leaves a doubt: two offered dates fit it, it says "next Tuesday", it says
+"this Tuesday" and the offered one is later, it puts a condition ("if we
+can use Zoom"), it says no or maybe, or it likes another day or time
+better ("3 PM would be better").
 
 ```bash
 python3 preprocessor/sched_thread_state.py analyze --thread-file thread.json   # what the thread says

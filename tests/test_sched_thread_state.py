@@ -9,6 +9,8 @@ from datetime import date
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import sched_thread_state as st  # noqa: E402
@@ -148,3 +150,91 @@ def test_the_cli_reads_a_thread_file(tmp_path):
                             "EA_DIR": str(tmp_path / "ea")})
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["state"] == "accepted"
+
+
+# ── a weekday and a clock, for an offer weeks ahead ───────────────────
+
+FAR = "Hi Morgan, would Tue Nov 10 at 2:15 PM or Wed Nov 11 at 10:15 AM MT work? Kit"
+FAR_WINDOW = ("Hi Morgan, a 30-minute call? I have Tue Nov 10, 2026, 1:00-4:00 PM MT or "
+              "Wed Nov 11, 2026, 9:00-11:00 AM MT. Kit")
+FAR_TUE = "2026-11-10T14:15:00-07:00"
+
+
+def _answer(reply, offer=FAR, today=TODAY):
+    kind, picks, _ = st.classify_reply(reply, st.times_in(offer, today=TODAY, tz=TZ), today=today, tz=TZ)
+    return kind, picks[0]["start"] if picks else None
+
+
+@pytest.mark.parametrize("reply", [
+    "Tuesday at 2:15 PM works.", "Tuesday at 2:15 works.", "2:15 PM on Tuesday is great, thanks!",
+    "Tuesday at 4:15 PM ET works.", "Tuesday 2:15-2:45 PM works.", "Tuesday the 10th at 2:15 PM works.",
+    "Tuesday 10 November at 2:15 PM works.", "Tuesday at 2:15 PM works better than Wednesday.",
+    "Tuesday at 2:15 PM works, let me know if you need anything.",
+    "Tuesday at 2:15 PM works. I have to leave by 3 PM."])
+def test_a_weekday_and_a_clock_take_the_offered_time_weeks_ahead(reply):
+    """19 days pass between the offer and its Tuesday; the next Tuesday is
+    not the one they mean."""
+    assert _answer(reply) == ("accepted", FAR_TUE)
+
+
+@pytest.mark.parametrize("reply, start", [
+    ("Tuesday at 1:00 PM works.", "13:00"), ("Tuesday at 2 PM works.", "14:00"), ("Tuesday at 2 works.", "14:00"),
+    ("Tuesday 2-2:30 PM works.", "14:00"),
+    # a limit on the start takes the window and leaves the start open
+    ("Tuesday works, preferably after 3 pm.", "13:00"), ("Tuesday between 2 and 3 PM works.", "13:00"),
+    ("Tuesday at 2 PM or later works.", "13:00")])
+def test_a_weekday_and_a_clock_inside_a_window_weeks_ahead(reply, start):
+    assert _answer(reply, FAR_WINDOW) == ("accepted", f"2026-11-10T{start}:00-07:00")
+
+
+@pytest.mark.parametrize("reply", [
+    # a clock that no offered time on that day has
+    "Tuesday at 3 PM works.", "Tuesday at 2:15 AM works.", "Tuesday at 2:15 ET works.", "Wednesday at 2:15 PM works.",
+    "Tuesday at 2 or 2:15 PM works.", "Tuesday after 2 PM works.",
+    # another date, or a word that can mean one
+    "Next Tuesday at 2:15 PM works.", "Next Tuesday works.", "This Tuesday at 2:15 PM works.", "This Tuesday works.",
+    "Tuesday the 17th at 2:15 PM works.", "Tue Nov 17 works.", "Tuesday next week at 2:15 PM works.",
+    "The following Tuesday at 2:15 PM works.", "Any Tuesday at 2:15 PM works.", "Tuesdays at 2:15 PM work.",
+    # a time or a day they like better
+    "Tuesday at 3 PM works better.", "Tuesday at 3 works better than 2:15.",
+    "Tuesday at 2:15 PM works. 3 PM would be better.", "Tuesday at 2:15 PM works but Wednesday would be better.",
+    "Tuesday at 2:15 PM works, though I would prefer Friday.", "Thursday works better than Tuesday.",
+    # a condition or a maybe
+    "Tuesday at 2:15 PM works if we can use Zoom.", "Tuesday at 2:15 PM works, but only if it is on Zoom.",
+    "If my flight lands, Tuesday at 2:15 PM works.", "Tuesday at 2:15 PM works unless my flight moves.",
+    "Tuesday at 2:15 PM might work.", "Tuesday at 2:15 PM would work, let me check with Lee.",
+    # a no or a question
+    "Tuesday at 2:15 PM won't work.", "Tuesday at 2:15 PM won\u2019t work.", "Tuesday at 2:15 PM never works for me.",
+    "Any day except Tuesday at 2:15 PM works.", "Does Tuesday at 2:15 PM work?"])
+def test_a_weekday_and_a_clock_that_leave_a_doubt_take_nothing(reply):
+    assert _answer(reply)[0] != "accepted"
+
+
+@pytest.mark.parametrize("offer, today", [
+    ("Would Tue Nov 10 at 2:15 PM or Tue Nov 17 at 2:15 PM MT work?", TODAY),
+    ("Would Tue Nov 10 at 2:15 PM or Tue Nov 17 at 2:15 PM MT work?", date(2026, 11, 9)),
+    ("I have Tue Nov 10, 2026, 1:00-4:00 PM MT or Tue Nov 17, 2026, 1:00-4:00 PM MT.", TODAY)])
+def test_two_offered_dates_on_one_weekday_and_clock_take_nothing(offer, today):
+    assert _answer("Tuesday at 2:15 PM works.", offer, today)[0] != "accepted"
+    assert _answer("Tuesday the 17th at 2:15 PM works.", offer, today) == ("accepted", "2026-11-17T14:15:00-07:00")
+
+
+def test_two_offered_dates_on_one_weekday_are_told_apart_by_their_clocks():
+    offer = "Would Tue Nov 10 at 2:15 PM or Tue Nov 17 at 3:15 PM MT work?"
+    assert _answer("Tuesday at 3:15 PM works.", offer) == ("accepted", "2026-11-17T15:15:00-07:00")
+    assert _answer("Tuesday works.", offer)[0] != "accepted"
+
+
+def test_this_week_and_next_week_mean_their_own_days():
+    offer = "Would Thu Nov 5 at 2:15 PM or Thu Nov 12 at 2:15 PM MT work?"
+    monday = date(2026, 11, 2)
+    assert _answer("This Thursday at 2:15 PM works.", offer, monday) == ("accepted", "2026-11-05T14:15:00-07:00")
+    assert _answer("Thursday next week works.", offer, monday) == ("accepted", "2026-11-12T14:15:00-07:00")
+    assert _answer("Next Thursday at 2:15 PM works.", offer, monday)[0] != "accepted"
+
+
+def test_a_curly_apostrophe_says_no_as_a_straight_one_does():
+    import offer_check
+    for word in ("won't", "won’t", "doesn’t", "can’t"):
+        assert offer_check.dated_slots(f"Tue Nov 10 at 2 PM {word} work.") == [], word
+    assert offer_check.dated_slots("Tue Nov 10 at 2 PM works.") != []

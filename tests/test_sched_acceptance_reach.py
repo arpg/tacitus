@@ -377,7 +377,8 @@ def test_a_plain_yes_to_the_day_gets_the_card_and_a_note_that_no_start_was_named
     assert out[0]["stage_notes"] == [NO_START] and len(NO_START) <= 160, "the thread line shows 160 characters"
 
 
-@pytest.mark.parametrize("reply", ["Tuesday works, preferably after 3", "Tuesday afternoon works",
+@pytest.mark.parametrize("reply", ["Tuesday works, preferably after 3", "Tuesday works, preferably after 3 pm",
+                                   "Tuesday afternoon works",
                                    "Tuesday works. Should I bring the draft budget?"])
 def test_a_day_with_more_than_the_yes_leaves_the_start_open(store, reply):
     item = _window_item(reply)
@@ -385,6 +386,13 @@ def test_a_day_with_more_than_the_yes_leaves_the_start_open(store, reply):
     out = _staged(item)
     assert "staged_event" not in out[0] and out[0]["window"] == "Tue Dec 1, 1:00-4:00 PM MT"
     assert out[0]["handoff"].endswith("The start is open.")
+
+
+@pytest.mark.parametrize("reply, start", [("Tuesday at 1:00 PM works.", "13:00"), ("Tuesday at 2:30 PM works.", "14:30")])
+def test_a_day_and_a_full_clock_in_a_window_weeks_ahead_name_the_start(store, reply, start):
+    out = _staged(_window_item(reply))
+    assert out[0]["staged_event"]["start"] == f"2026-12-01T{start}:00-07:00"
+    assert NO_START not in (out[0].get("stage_notes") or [])
 
 
 SIGNED = "Tuesday works.\n\nMorgan Vasquez\nProfessor of Geology\nUniversity of Example\n+1 303 555 0100"
