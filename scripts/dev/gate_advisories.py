@@ -20,8 +20,8 @@ also knows an old version that has some. Everything else is "could not ask".
 .github/workflows/gate-advisories.yml runs it each day. Standard library only;
 `--issue` calls `gh`.
 
-Exit 0: nothing to say, or the issue is up to date. 1: advisories printed.
-2: could not ask, or could not write the issue.
+Exit 0: nothing to say, or the issue is up to date (closed when nothing is
+left). 1: advisories printed. 2: could not ask, or could not write the issue.
 """
 from __future__ import annotations
 
@@ -96,6 +96,8 @@ def advisories(name: str, version: str, ask=fetch) -> list[dict]:
     records, token = [], None
     while True:
         doc = ask(OSV, {**query, "page_token": token} if token else query)
+        if set(doc) - {"vulns", "next_page_token"}:  # "none" is an empty object, not an error's text
+            raise CannotAsk(f"{OSV}: the answer about {name} is not a list of advisories")
         records += doc.get("vulns") or []
         token = doc.get("next_page_token")
         if not token:
@@ -128,8 +130,10 @@ def supports(name: str, version: str, python: str, ask=fetch) -> bool | None:
         info = ask(f"https://pypi.org/pypi/{pins.normalize(name)}/{version}/json").get("info") or {}
     except CannotAsk:
         return None
+    if "requires_python" not in info:  # PyPI writes null for a version that names none
+        return None
     # Some packages leave out the first patch versions of a Python.
-    return any(pins.spec_ok(f"{python}.{n}", info.get("requires_python") or "") for n in range(30))
+    return any(pins.spec_ok(f"{python}.{n}", info["requires_python"] or "") for n in range(30))
 
 
 def check(packages: str, judged_text: str, python: str, today: date, ask=fetch) -> list[dict]:
@@ -153,7 +157,7 @@ def check(packages: str, judged_text: str, python: str, today: date, ask=fetch) 
 
 def line(f: dict, python: str) -> str:
     if not f["fixed"]:
-        fix = "No version fixes it yet."
+        fix = "The check found no version that fixes it."
     else:
         fix = f"Fixed in {f['fixed']}, " + {
             True: f"which supports Python {python}.",
@@ -176,7 +180,7 @@ An advisory is about the package. This check does not know whether the gate uses
 - It does not affect the gate: add one line to `{JUDGED}` with the id, a date to look again and the reason.
 - It does affect the gate, and no fixed version supports Python {python}: do not write here how. Use a private advisory (`SECURITY.md`).
 
-A daily check keeps this list (`.github/workflows/gate-advisories.yml`). Close the issue when each line is done.
+A daily check writes over this text, and closes the issue when nothing is left (`.github/workflows/gate-advisories.yml`). Put notes in a comment, and keep the title.
 """
 
 
@@ -190,10 +194,16 @@ def gh_api(path: str, method: str = "GET", payload: dict | None = None):
 
 
 def keep_issue(repo: str, text: str, api=gh_api) -> str:
-    """Open the issue, or bring the open one up to date. A comment, which
-    GitHub sends to people, only for an advisory the issue does not name."""
+    """Open the issue, or bring the open one up to date; with no text, close
+    it, so an advisory that comes back gets a new one. A comment, which GitHub
+    sends to people, only for an advisory the issue does not name."""
     mine = api(f"repos/{repo}/issues?state=open&creator={BOT.replace('[', '%5B').replace(']', '%5D')}&per_page=100")
     issue = next((i for i in mine if i["title"] == TITLE and i["user"]["login"] == BOT), None)
+    if not text:
+        if issue is None:
+            return "no issue is open"
+        api(f"repos/{repo}/issues/{issue['number']}", "PATCH", {"state": "closed"})
+        return f"closed #{issue['number']}"
     if issue is None:
         made = api(f"repos/{repo}/issues", "POST",
                    {"title": TITLE, "body": text, "labels": ["security", "platform:macos"]})
@@ -220,12 +230,12 @@ def main(argv: list[str] | None = None) -> int:
                          python, datetime.now(timezone.utc).date())
         if not findings:
             print("No advisory to look at.")
-            return 0
         if a.issue:
-            print(keep_issue(a.issue, body(findings, python)))
+            print(keep_issue(a.issue, body(findings, python) if findings else ""))
             return 0
-        print("\n".join(line(f, python) for f in findings))
-        return 1
+        if findings:
+            print("\n".join(line(f, python) for f in findings))
+        return 1 if findings else 0
     except Exception as e:  # noqa: BLE001 - whatever went wrong, the run is not a clean one
         print(f"::error::Could not check the Graph gate's packages for advisories: {type(e).__name__}: {e}")
         return 2

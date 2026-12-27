@@ -1,7 +1,8 @@
 # Asks each day whether a package of the Graph gate on a Mac has a known
 # advisory at its pinned version (scripts/dev/gate_advisories.py), and keeps
-# one issue on the ones nobody has judged. Nothing to say: a green run and no
-# issue. A run that could not ask is red, so it never reads as a clean one.
+# one issue on the ones nobody has judged, closed when none is left. Nothing to
+# say: a green run and no issue. A run that could not ask is red, so it never
+# reads as a clean one.
 name: Graph gate advisories
 
 on:
