@@ -152,7 +152,7 @@ def test_a_gmail_message_in_the_name_of_another_is_not_the_users():
     assert own_mail.sent_by_user(gmail_backend.to_message(raw), {ME}) is False
 
 
-def test_a_gmail_search_asks_for_the_delivery_headers(monkeypatch):
+def test_every_gmail_read_answers_by_the_delivery_headers(monkeypatch):
     import gmail_client
     asked = []
 
@@ -171,13 +171,25 @@ def test_a_gmail_search_asks_for_the_delivery_headers(monkeypatch):
         def list(self, **kw):
             return Call({"messages": [{"id": "g1"}]})
 
+        def threads(self):
+            return Thread()
+
         def get(self, **kw):
-            asked.extend(kw["metadataHeaders"])
-            return Call({"id": "g1", "threadId": "t1", "labelIds": ["SENT"], "payload": {"headers": [
-                {"name": "From", "value": ME}, {"name": "Delivered-To", "value": ME}]}})
+            asked.extend(kw.get("metadataHeaders") or [])
+            return Call(message)
+
+    class Thread:
+        def get(self, **kw):
+            return Call({"messages": [message]})
+    heads = [{"name": "From", "value": ME}]
+    message = {"id": "g1", "threadId": "t1", "labelIds": ["SENT"], "payload": {"headers": heads}}
     monkeypatch.setattr(gmail_client, "_get_service", lambda *a, **kw: Service())
-    [row] = gmail_client.search_messages(ME, "x")
-    assert set(own_mail.DELIVERY_HEADERS) <= set(asked) and row["sent_copy"] is False
+    for answer in (True, False):
+        [row] = gmail_client.search_messages(ME, "x")
+        [in_thread] = gmail_client.get_thread(ME, "t1")["messages"]
+        assert [r["sent_copy"] for r in (row, in_thread, gmail_client.get_message(ME, "g1"))] == [answer] * 3
+        heads.append({"name": "Delivered-To", "value": ME})
+    assert set(own_mail.DELIVERY_HEADERS) <= set(asked)
 
 
 def _heads(*pairs):
