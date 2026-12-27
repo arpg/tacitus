@@ -1491,9 +1491,9 @@ def test_a_lapsed_login_posts_the_fix_not_the_cli_line():
     ("darwin", f"`bash {ROOT}/scripts/install/ea-bot-token.sh`. Then ask again."),
     ("docker", "`docker compose run --rm agent claude auth login`.")])
 def test_a_lapsed_login_names_the_step_of_this_kind_of_install(monkeypatch, kind, step, web):
-    from preprocessor.chatbot import claude_run, model_signin
+    from preprocessor.chatbot import claude_run
     import codex_harness
-    monkeypatch.setattr(model_signin, "_model_signin_app", lambda: web)
+    monkeypatch.setattr(claude_run, "_model_signin_app", lambda: web)
     monkeypatch.setattr(codex_harness, "BOT_HOME", Path("/home/ea-bot"))
     monkeypatch.setattr(claude_run, "CLAUDE_BIN", "/usr/bin/claude")
     monkeypatch.setattr(sys, "platform", "darwin" if kind == "darwin" else "linux")

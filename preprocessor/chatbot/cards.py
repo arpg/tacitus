@@ -31,6 +31,13 @@ _CARD_LQUOTE, _CARD_RQUOTE = "\u201c", "\u201d"
 _CARD_BULLET = "\u2022"
 
 
+def _model_signin_app() -> bool:
+    """The web app is here, alone or beside Slack: the one place where a
+    card takes a pasted code."""
+    return any(isinstance(getattr(fe, "settings_pages", None), dict)
+               for fe in (FRONTEND, getattr(FRONTEND, "shadow", None)))
+
+
 def _draft_fallback(title: str, head: list, draft: dict) -> str:
     """The notification text of a draft card: title, head lines, the
     recipients, the subject and the first 500 characters of the body, each

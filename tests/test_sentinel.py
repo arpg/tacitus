@@ -640,9 +640,11 @@ def _restore(orig):
     (sentinel._ea_bot_logged_in, sentinel._login_lost_in_bot_log, sentinel._models_watched) = orig
 
 
-def test_ea_bot_login_gone_fails_with_the_fix():
+def test_ea_bot_login_gone_fails_with_the_fix(monkeypatch):
     """The CLI's own word decides. The detail carries the one restoring
     command."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("EA_CONTAINER", raising=False)
     orig = _login_probe(False)
     try:
         ok, detail = sentinel.check_ea_bot_login()
@@ -771,10 +773,12 @@ def test_a_lost_claude_stops_nothing_only_where_no_work_needs_it(codex_sign_in):
         codex_sign_in.update(was)
 
 
-def test_a_turn_that_met_a_refused_token_alerts_though_the_cli_says_logged_in():
+def test_a_turn_that_met_a_refused_token_alerts_though_the_cli_says_logged_in(monkeypatch):
     """`claude auth status` reports a stored token as a login whatever the
     server says of it (2026-10-25: a three-character paste, every turn a
     401). The bot's log line is the signal, within the window."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("EA_CONTAINER", raising=False)
     orig = _login_probe(True, lost_in_log=True)
     try:
         ok, detail = sentinel.check_ea_bot_login()

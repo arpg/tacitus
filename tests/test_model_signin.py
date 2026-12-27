@@ -42,7 +42,7 @@ from test_web_frontend import call, make, owner  # noqa: E402
 from preprocessor import chat as _chat  # noqa: E402
 from preprocessor import hosted_failure as F  # noqa: E402
 from preprocessor.chatbot import model_signin as M  # noqa: E402
-from preprocessor.chatbot import room_scope, send  # noqa: E402
+from preprocessor.chatbot import cards, room_scope, send  # noqa: E402
 
 SIGNED_OUT = ("unexpected status 401 Unauthorized: Your access token could not be refreshed because your refresh "
               "token was revoked. Please log out and sign in again.")
@@ -138,7 +138,7 @@ def _bot(place, monkeypatch):  # noqa: F811
     monkeypatch.setattr(M, "_deliver_confirmation",
                         lambda ch, ts, card, what, kind: b.posted.append((ch, ts, card)) or b.where)
     monkeypatch.setattr(M, "_swap_reaction", lambda ch, ts, old, new: b.reactions.append(new))
-    for part in (M, send):
+    for part in (M, send, cards):
         monkeypatch.setattr(part, "FRONTEND", front)
         monkeypatch.setattr(part, "_CARDS", registry)
     monkeypatch.setattr(send, "OWNER_USER_ID", OWNER)
@@ -400,8 +400,9 @@ def test_a_failed_reply_names_the_words_that_work(monkeypatch):
     src = bot_source.text()
     assert "if st.failed_ref and hosted_failed:" in src
     assert "elif st.failed_ref and claude_lost:" in src
-    from preprocessor.chatbot import claude_run, model_signin
-    monkeypatch.setattr(model_signin, "_model_signin_app", lambda: True)
+    from preprocessor.chatbot import claude_run
+    monkeypatch.setattr(claude_run, "_model_signin_app", lambda: True)
+    monkeypatch.setattr(sys, "platform", "linux")        # a Mac has no card
     said = claude_run._login_lost_message()
     assert "Say `connect Claude`" in said and "with the card below, then tap Try again." in F.with_card(said)
 

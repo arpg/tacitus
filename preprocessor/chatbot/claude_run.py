@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import rate_limits as _rate_limits
 from preprocessor import brand as _brand, claude_cli as _claude_cli, draft_events as _draft_events
+from preprocessor.chatbot.cards import _model_signin_app
 from preprocessor.chatbot.sched_trace import _identify_scheduler_call, _summarize_scheduler_result
 from preprocessor.chatbot.turns import (
     STALL_SECONDS, _active_dispatches, _dispatch_lock, _persist_inflight_locked,
@@ -54,7 +55,6 @@ def _login_lost_message() -> str:
     second sentence. Slack alone and a Mac have no card, so there the step
     comes first; the step on a Mac makes the new token."""
     from preprocessor import claude_login as _login
-    from preprocessor.chatbot.model_signin import _model_signin_app
     step = _login.sign_in_command(_login.ASSISTANT, CLAUDE_BIN)
     makes_token = _login.TOKEN_SCRIPT.name in step
     token = "" if makes_token else (

@@ -24,7 +24,7 @@ from pathlib import Path
 from preprocessor import chat as _chat
 from preprocessor.chatbot import app
 from preprocessor.chatbot.turns import _active_lock, _active_threads
-from preprocessor.chatbot.cards import _card_ref
+from preprocessor.chatbot.cards import _card_ref, _model_signin_app
 from preprocessor.chatbot.send import _card_value, _reject_if_stale_confirmation, _verify_button_user
 from preprocessor.chatbot.send_cards import _deliver_confirmation
 from preprocessor.chatbot.drafts import _replace_buttons_with_status
@@ -88,13 +88,6 @@ def _model_signin_card(nonce: str, title: str, lines: list, *, thread_ts: str, e
         kind="signin", title=f":lock: *{title}*", lines=lines, actions=actions,
         block_id=f"model_signin_{nonce}", fallback_text=title, thread_ts=thread_ts,
         ea_channel=ea_channel, no_default=True, live=live, passing=passing or [], failed=failed)
-
-
-def _model_signin_app() -> bool:
-    """The web app is here, alone or beside Slack: the one place where a
-    card takes a pasted code."""
-    return any(isinstance(getattr(fe, "settings_pages", None), dict)
-               for fe in (FRONTEND, getattr(FRONTEND, "shadow", None)))
 
 
 def _draw_model_signin(channel: str, msg_id: str, card: "_chat.ConfirmationCard") -> None:
