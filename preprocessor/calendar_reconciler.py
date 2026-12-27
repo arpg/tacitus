@@ -366,10 +366,31 @@ def qualifies_as_protected(item: dict) -> bool:
         return False
     if "dateTime" not in item.get("start", {}):
         return False  # all-day events have their own judgment path
+    if _google_response(item) == "declined" and _lasts_a_day(item):
+        # Google keeps a declined event in the list. The solver gives the
+        # time of a long one back (_build_busy_intervals), so no mirror may
+        # close it. A shorter one stays busy there, and its mirror is where
+        # the user frees it.
+        return False
     if item.get("transparency") == "transparent" and not _accepted_google_invite(item):
         return False  # shown as Free; blocks nothing, needs no reflection
     # A p0/p1/p2 or [note] title is the user's label, read by source_label.
     return not _is_rule_title(item.get("summary", ""))
+
+
+def _lasts_a_day(item: dict) -> bool:
+    """A raw timed Google event of a day or more on the user's clock."""
+    try:
+        return _user_tz.lasts_a_day(*(datetime.fromisoformat(_to_local(item[k]["dateTime"]))
+                                      for k in ("start", "end")))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _google_response(item: dict) -> str:
+    """The user's own answer to a raw Google event, or ""."""
+    return next((a.get("responseStatus") or "" for a in item.get("attendees") or []
+                 if isinstance(a, dict) and a.get("self")), "")
 
 
 def _accepted_google_invite(item: dict) -> bool:
@@ -378,8 +399,7 @@ def _accepted_google_invite(item: dict) -> bool:
     calendar; the user's acceptance commits the user's time."""
     if (item.get("organizer") or {}).get("self"):
         return False
-    me = [a for a in item.get("attendees") or [] if isinstance(a, dict) and a.get("self")]
-    return bool(me) and me[0].get("responseStatus") == "accepted"
+    return _google_response(item) == "accepted"
 
 
 def qualifies_outlook(view_item: dict) -> bool:

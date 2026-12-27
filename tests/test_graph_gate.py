@@ -311,20 +311,20 @@ def test_no_sign_in_is_said_plainly():
 
 
 # -- the wire, and graph_client with the gate installed -------------------------
-# The gate knows its caller by SO_PEERCRED, which Linux alone has: the gate
-# is a Linux feature (docs/security-model.md), and so are the tests of its socket.
-needs_peer_cred = pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"),
-                                     reason="the gate reads its caller's uid with SO_PEERCRED (Linux)")
+# The gate knows its caller by what the system says of the socket's other
+# end (graph_gate._peer), which it can read on Linux and on macOS.
+needs_peer_cred = pytest.mark.skipif(sys.platform not in ("linux", "darwin"),
+                                     reason="the gate reads its caller's uid on Linux and macOS only")
 
 
 @pytest.fixture
 def sock_path():
     """A socket path every platform accepts: macOS allows 104 bytes for one,
     and a test's own temporary directory there is longer than that."""
-    if not hasattr(socket, "SO_PEERCRED"):
+    if sys.platform not in ("linux", "darwin"):
         # every test that opens a gate socket takes its path from here, so a
         # new one needs no mark of its own to stay off the other platforms
-        pytest.skip("the gate reads its caller's uid with SO_PEERCRED (Linux)")
+        pytest.skip("the gate reads its caller's uid on Linux and macOS only")
     d = tempfile.mkdtemp(prefix="gate-", dir="/tmp")
     path = os.path.join(d, "g.sock")
     assert len(path.encode()) < 100, path
@@ -384,6 +384,30 @@ def test_another_user_is_not_served(monkeypatch, sock_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+@needs_peer_cred
+def test_many_requests_at_the_same_moment_are_all_answered(served):
+    """The services ask at once after a start. A caller that finds the
+    socket's queue full is refused by the system, before the gate sees it."""
+    _g, up, _ = served
+    up.answers[("GET", f"{G}/me/messages")] = (200, {"value": []})
+    n, got = 20, []
+    gate_opens = threading.Barrier(n)
+
+    def ask_one():
+        gate_opens.wait(10)
+        try:
+            got.append(client.request("GET", f"{G}/me/messages").status_code)
+        except requests.exceptions.RequestException as e:
+            got.append(str(e))
+    for _round in range(5):
+        callers = [threading.Thread(target=ask_one) for _ in range(n)]
+        for t in callers:
+            t.start()
+        for t in callers:
+            t.join(30)
+    assert got == [200] * (5 * n)
 
 
 def test_no_gate_is_a_connection_error(tmp_path, monkeypatch):
@@ -473,8 +497,6 @@ print(json.dumps(sorted({os.path.relpath(os.path.realpath(m.__file__), root)
     assert got.returncode == 0, got.stderr[-800:]
     loaded = json.loads(got.stdout.strip().splitlines()[-1])
     assert "preprocessor/graph_client.py" in loaded
-    if not sys.platform.startswith("linux"):
-        return      # the gate is installed on Linux alone; its imports are Linux's
     # The boundary audit compares each of these with the repo's HEAD, so an
     # installed gate older than the code it runs is named until --update.
     import importlib.util

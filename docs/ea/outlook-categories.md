@@ -71,6 +71,12 @@ batch failed so 180 times (about two days) gets `auto-tagged` alone.
 Each such failure halves the next batch of waiting mail, and each answer
 doubles it again, so one message that makes the model fail does not keep
 the mail beside it from its tags.
+A message whose tags the mailbox does not take waits in the same list. The
+next try asks the model again, two minutes later at first and every 15
+minutes at most, also when the message is out of the tick's listing. While
+the mailbox takes no tag at all, waiting mail costs one model call at a
+time. A message whose tags cannot be written about 180 times keeps no tag,
+and `backfill` still takes it.
 Mail kept from hosted models waits for the local model in the same way
 and never goes to a hosted one. The same
 tick lists Sent Items since the last tick and, for every conversation

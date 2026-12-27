@@ -564,6 +564,21 @@ def owner_signed_in() -> bool | None:
     return state if isinstance(state, bool) else None
 
 
+def in_docker() -> bool:
+    """This is the Docker install (compose.yaml sets the name)."""
+    return os.environ.get("EA_CONTAINER") == "docker"
+
+
+def sign_in_command(home="", claude_bin: str = "") -> str:
+    """The step that signs ea-bot in to Claude again, for a terminal on the
+    computer: one command, and after a comma what to type in it."""
+    if in_docker():
+        return "docker compose run --rm agent claude auth login"
+    home = home or _owner_trust.resident_home(ISOLATION_USER)
+    return (f"cd / && sudo -u {ISOLATION_USER} env HOME={home} {claude_bin or f'{home}/.local/bin/claude'}, "
+            "then /login, then Ctrl+C")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)

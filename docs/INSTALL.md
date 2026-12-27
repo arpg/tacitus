@@ -340,7 +340,8 @@ or by editing the file:
 **Docker.** The EA runs as containers on one host. No account, unit or crontab is needed on
 the host. On `assistant` and `collaborator`, the bot container serves the web chat behind a
 TLS proxy that you run. A Caddy example ships beside `compose.yaml`. No chat server is
-needed. [docs/docker.md](docker.md) covers the first run, the volumes, the web chat and the
+needed. Claude, Codex or both do the work, as you choose.
+[docs/docker.md](docker.md) covers the first run, the volumes, Codex, the web chat and the
 differences from a host install.
 
 **Without Claude Code.** The `scripts/install/user_init.py` wizard writes your

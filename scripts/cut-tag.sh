@@ -50,7 +50,7 @@ done
 fail() { echo "cut-tag: $*" >&2; exit 1; }
 
 # run_release_tests TAG: the suite on HEAD as TAG; sets VERDICT_LINE, and
-# stops on red or harness unless --force.
+# stops on red, on harness or with no report unless --force.
 run_release_tests() {
     VERDICT_LINE="Release tests: not run (--skip-tests)"
     $SKIP_TESTS && return 0
@@ -64,11 +64,16 @@ run_release_tests() {
     RC=$?
     set -e
     printf '%s\n' "$OUT"
-    RUN_LINE=$(printf '%s\n' "$OUT" | grep -E "^Release tests " | head -1)
+    RUN_LINE=$(grep -m 1 "^Release tests " <<< "$OUT" || true)
     VERDICT_LINE="${RUN_LINE:-Release tests: exited $RC with no report}"
+    # A crash of run_release.py also exits 1, the code of an amber run.
+    if [[ -z "$RUN_LINE" && $RC -le 1 ]]; then
+        $FORCE || fail "the release tests ended with no report (exit $RC); fix them or --force"
+        return 0
+    fi
     case $RC in
         0) ;;
-        1) if printf '%s' "$RUN_LINE" | grep -q "RED"; then
+        1) if grep -q "RED" <<< "$RUN_LINE"; then
                $FORCE || fail "a regression case failed; fix it or --force"
            else
                echo "cut-tag: amber (a lane's mean fell); going on, the verdict is in the tag message"

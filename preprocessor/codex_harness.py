@@ -435,7 +435,12 @@ def system_path() -> list[str]:
 
 
 def resident_path() -> list[str]:
-    """The PATH of a command run as the resident."""
+    """The PATH of a command run as the resident. In a container it holds
+    the image's own folders and none that the resident can change: Codex
+    takes the program that makes its sandbox from the PATH."""
+    import codex_confined
+    if codex_confined.in_image():
+        return system_path()
     return [f"{BOT_TREE}/.venv/bin", f"{BOT_HOME}/.local/bin", *system_path()]
 
 

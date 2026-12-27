@@ -146,7 +146,7 @@ if ! $FORCE; then
 
     PROMPT_CHANGED=false
     for pattern in $PROMPT_PATTERNS; do
-        if echo "$CHANGED" | grep -q "^$pattern"; then
+        if grep -q "^$pattern" <<< "$CHANGED"; then
             PROMPT_CHANGED=true
             break
         fi
@@ -269,7 +269,7 @@ for r in d['results']:
 # (A usage limit the CLI names now stops the suite at once: the path above.)
 if [[ "$TOTAL" != "0" ]] && (( ERRORS * 2 >= TOTAL )); then
     log "❌ EVAL HARNESS FAILURE: $ERRORS/$TOTAL fixtures errored before reaching the model."
-    printf '%s\n' "$ERROR_LINES" | head -5 | tee -a "$LOG_FILE"
+    head -5 <<< "$ERROR_LINES" | tee -a "$LOG_FILE"
     unclaim_state
     alert ":rotating_light: *Full-mode evals could not run* (commit ${HEAD_COMMIT:0:8}, model $MODEL).
 $ERRORS of $TOTAL fixtures errored before reaching the model — quota, auth or CLI failure, not a regression.

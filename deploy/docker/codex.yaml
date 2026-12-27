@@ -1,0 +1,44 @@
+# What Codex needs on top of compose.yaml; compose.codex.yaml puts the two
+# together. Paths are relative to compose.yaml's directory.
+#
+# Codex runs each command of a turn in a sandbox of its own, which it makes
+# with a user namespace. Docker's default settings do not let a program make
+# one. The services below, the ones that run AI turns, may; init, mediator
+# and signin run none and keep the default. No service gets a capability, and
+# none is privileged (docs/security-model.md, Codex in a container).
+#
+#   seccomp    Docker's default list plus the few calls that make the
+#              sandbox (deploy/docker/codex-seccomp.md says which)
+#   apparmor   Docker's own profile forbids every mount, so another one takes
+#              its place. EA_CODEX_APPARMOR names it: unconfined, or runc on
+#              Ubuntu 23.10 and later, where only a named profile may make a
+#              user namespace.
+#
+# At each start the entrypoint tries the sandbox and notes the result. With
+# no pass, no Codex turn runs in that container.
+x-codex: &codex
+  security_opt:
+    - seccomp=deploy/docker/codex-seccomp.json
+    - apparmor=${EA_CODEX_APPARMOR:-unconfined}
+  volumes:
+    # ea-bot's Codex sign-in, settings and session records.
+    - ea-bot-codex:/home/ea-bot/.codex
+
+services:
+  scheduler:
+    <<: *codex
+
+  bot:
+    <<: *codex
+
+  setup:
+    <<: *codex
+
+  agent:
+    <<: *codex
+
+  owner:
+    <<: *codex
+
+volumes:
+  ea-bot-codex:
