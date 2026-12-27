@@ -1470,7 +1470,7 @@ side in 1.9 seconds.
   "seal_s": 1.9,
   "seal_error": "",
   "raw_bytes": 1008,
-  "sealed_bytes": 1754
+  "sealed_bytes": 1655
 }
 ```
 
