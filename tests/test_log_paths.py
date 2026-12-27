@@ -21,6 +21,14 @@ def test_owner_log_dir_is_under_the_private_dir(tmp_path, monkeypatch):
     assert log_paths.owner_log("x.log") == d / "x.log"
 
 
+def test_the_sentinels_state_is_the_owners_and_in_docker_on_a_kept_volume(tmp_path, monkeypatch):
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / ".ea-private"))
+    monkeypatch.delenv("EA_CONTAINER", raising=False)
+    assert log_paths.sentinel_dir() == Path.home() / ".local" / "state" / "ea-sentinel"
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    assert log_paths.sentinel_dir() == tmp_path / ".ea-private" / "sentinel"
+
+
 def test_owner_writers_use_the_private_dir():
     # the three owner-only writers must resolve their logs through owner_log,
     # not the shared EA_DIR/logs an ea-bot symlink could redirect

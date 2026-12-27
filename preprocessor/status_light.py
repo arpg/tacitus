@@ -114,6 +114,9 @@ def _notices():
 RANK = {"ok": 0, "warn": 1, "problem": 2}
 # The sentinel runs every 10 minutes; results older than this mean it stopped.
 SENTINEL_STALE_S = 40 * 60
+# A computer that woke or was started again, or a pause that ended, gives the
+# sentinel this long to run again before old results count as stopped.
+SENTINEL_GRACE_S = 15 * 60
 GRAPH_BREAKERS = ("graph", "graph-background")
 # Readings and outages that must last this long before the light shows them.
 # The owner's own model: as long as a load on its server lasts on this
@@ -216,12 +219,12 @@ class Ctx:
     @classmethod
     def live_ctx(cls, store=None, relay=None) -> Ctx:
         try:
-            from log_paths import owner_log_dir
+            from log_paths import owner_log_dir, sentinel_dir
         except ModuleNotFoundError:
-            from preprocessor.log_paths import owner_log_dir
+            from preprocessor.log_paths import owner_log_dir, sentinel_dir
         home = Path.home()
         return cls(now=time.time(), private=owner_trust.private_dir(), logs=owner_log_dir(),
-                   sentinel_dir=home / ".local" / "state" / "ea-sentinel",
+                   sentinel_dir=sentinel_dir(),
                    boundary_file=home / ".local" / "state" / "ea-boundary-audit" / "state.json",
                    ea=owner_trust.ea_dir(),
                    live=Path(os.environ.get("EA_LIVE_DIR") or "/opt/ea-system"),
@@ -442,19 +445,29 @@ def sentinel_results(ctx: Ctx) -> dict | None:
     return _owner_json(ctx.sentinel_dir / "results.json")
 
 
+def _paused() -> bool:
+    """The owner's pause is on, which the sentinel keeps too: it runs no
+    check, so its results get old."""
+    try:
+        import ea_config
+    except ModuleNotFoundError:
+        from preprocessor import ea_config
+    return ea_config.scheduled_pause()[0] in ("paused", "owner-paused")
+
+
 def src_sentinel(ctx: Ctx) -> list[Condition]:
     doc = sentinel_results(ctx)
     if doc is None:
         return []
     checked = _ts(doc.get("checked"))
     out = []
-    if checked is None or ctx.now - checked > SENTINEL_STALE_S:
+    if (checked is None or ctx.now - checked > SENTINEL_STALE_S) and not _paused():
         out.append(Condition("sentinel", "warn", "Checks stopped",
                              f"{_brand.product()}'s own checks stopped running, so this light may be out of date.",
                              f"{_brand.product()}'s schedule needs to be started again on its computer. " + ASK,
                              "sentinel",
                              f"The sentinel's last run: {_iso(checked)} (it runs every 10 minutes).",
-                             since=checked))
+                             since=checked, grace_s=SENTINEL_GRACE_S))
     since = doc.get("since") if isinstance(doc.get("since"), dict) else {}
     for r in doc.get("results") or []:
         if not isinstance(r, dict) or r.get("ok") is not False:

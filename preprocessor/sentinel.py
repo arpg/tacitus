@@ -64,6 +64,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import re
@@ -83,21 +84,21 @@ EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 # Anti-spam state lives OUTSIDE ~/.ea/state on purpose: that directory is
 # group-writable by ea-bot (the LLM-driven user), and whoever can write
 # this file can suppress sentinel alerts by forging the fingerprint +
-# last_alert_ts. ~/.local/state is inside the owner's private home, which
-# ea-bot cannot traverse.
-STATE_FILE = (Path.home() / ".local" / "state" / "ea-sentinel"
-              / "sentinel-state.json")
-# Bootstrap anchor — separate from STATE_FILE because the anti-spam state
-# is wiped on recovery, and this must persist: it records when the
-# post-success marker file was FIRST seen, so per-agent grace windows
-# (below) survive across alert/recover cycles.
-BOOTSTRAP_FILE = (Path.home() / ".local" / "state" / "ea-sentinel"
-                  / "bootstrap.json")
+# last_alert_ts. log_paths.sentinel_dir is in the owner's private space,
+# which ea-bot cannot traverse. The two files are assigned below, after the
+# import.
 POST_SUCCESS_FILE = EA_DIR / "state" / "agent-post-success.json"
 LAST_RUN_FILE = EA_DIR / "state" / "agent-last-run.json"
 DEFERRED_FILE = EA_DIR / "state" / "deferred-posts.json"
-from log_paths import owner_log, owner_log_dir, bot_log_path  # noqa: E402
+from log_paths import owner_log, owner_log_dir, bot_log_path, sentinel_dir  # noqa: E402
 import owner_trust  # noqa: E402
+import sentinel_host  # noqa: E402
+STATE_FILE = sentinel_dir() / "sentinel-state.json"
+# Bootstrap anchor, apart from STATE_FILE because the anti-spam state is
+# wiped on recovery and this must persist: when the sentinel first ran here,
+# which every grace of a new install counts from, and when the bot's
+# container first answered (check_service_active).
+BOOTSTRAP_FILE = sentinel_dir() / "bootstrap.json"
 # ledger-sync.log and sentinel.log are written only by owner processes (the
 # cron redirect and sentinel itself), so they live in the owner-private log
 # dir, out of ea-bot's reach. LOG_DIR still scans the shared dir, where
@@ -136,7 +137,19 @@ WEEKLY_MAX_AGE_DAYS = 8
 FAILED_ATTEMPT = "failed-attempt file:"
 FAILURE_PATTERNS = ("FATAL", "RETRY ALSO FAILED", "OUTPUT VALIDATION FAILED")
 MONITORED_AGENTS = ("morning-briefing", "afternoon-catchup", "weekly-audit")
-EA_BOT_HOME = "/home/ea-bot"
+# A service that restarts (an update, a deploy) is down for a few seconds:
+# it is looked at again before it counts as stopped.
+LOOKS, LOOK_WAIT_S = 3, 20
+# A computer that slept or was off ran no job meanwhile: a job's log is old
+# until the job has had this long, with no break in the sentinel's own runs.
+RUN_GAP_S = 25 * 60
+# An install's first day gives no alert for a sign-in, nor for a run that
+# failed for want of one: the person may still be at the setup.
+FIRST_DAY_H = 26
+_SETUP_CHECK = re.compile(r"(_login|sign_in)$|^recent_failures$")
+# An alert that no channel took is tried again on the next runs, then once
+# an hour.
+QUICK_TRIES, SLOW_TRY_S = 6, 3600
 # The bot's runner logs this phrase when a turn met a lost login or a
 # refused stored token (ea-chat-bot.py, _LOGIN_LOST_MARKERS).
 BOT_LOG = "slack-bot.log"  # the older name; log_paths.bot_log_path picks the one in use
@@ -151,6 +164,7 @@ CLAUDE_SPARE = "no work is set to Claude now"
 # graph_client.authenticate's words when a background run finds no token it
 # can renew; the ledger sync prints them in its one JSON line per run.
 GRAPH_SIGN_IN_MARKER = "Graph token expired and no refresh token available"
+GRAPH_NO_SIGN_IN_MARKER = "No Outlook sign-in yet"
 GRAPH_SIGN_IN_FIX = ("sign in again from the chat (say connect Outlook, then tap Sign in on its card; "
                      "preprocessor/outlook_signin.py), or as the owner in a terminal: python3 "
                      "preprocessor/graph_client.py (docs/AUTHENTICATION.md), or refresh the token an "
@@ -249,73 +263,95 @@ def _ea_enabled() -> bool:
         return True  # fail toward monitoring; check_pause_readable reports it
 
 
-def _marker_system_age_hours() -> float | None:
-    """Hours since the sentinel FIRST saw the post-success marker file.
-
-    None while the file doesn't exist. Grace is per-AGENT, not per-FILE:
-    the first agent to write the marker file must not end the grace for
-    the others, whose keys are legitimately missing until they next run.
-    A missing key is excusable until one full cycle of that agent has
-    elapsed since the marker system appeared."""
-    if not POST_SUCCESS_FILE.exists():
-        return None
+def _bootstrap(key: str, stamp: bool = True) -> float | None:
+    """The time `key` of the bootstrap file holds; stamped now when it holds
+    none, unless `stamp` is off (then None)."""
     boot = _load_json(BOOTSTRAP_FILE)
-    first_seen = boot.get("marker_first_seen_ts")
-    if not first_seen:
-        first_seen = time.time()
+    if not isinstance(boot.get(key), (int, float)):
+        if not stamp:
+            return None
+        boot[key] = time.time()
         try:
             BOOTSTRAP_FILE.parent.mkdir(parents=True, exist_ok=True)
-            BOOTSTRAP_FILE.write_text(json.dumps(
-                {"marker_first_seen_ts": first_seen}))
+            BOOTSTRAP_FILE.write_text(json.dumps(boot))
         except Exception:
             pass
-    return (time.time() - first_seen) / 3600.0
+    return boot[key]
 
 
-# One full cycle per agent: a daily agent whose key is still missing
-# 26h after the marker system appeared has genuinely failed to post;
-# before that, the key's absence just means "posted before deployment".
+def _marker_system_age_hours() -> float:
+    """Hours since the sentinel first ran on this install.
+
+    Grace is per-AGENT, not per-FILE: the first agent to write the marker
+    file must not end the grace for the others, whose keys are legitimately
+    missing until they next run. A missing key is excusable until one full
+    cycle of that agent has elapsed since the first run."""
+    return (time.time() - _bootstrap("marker_first_seen_ts")) / 3600.0
+
+
+def _running_file() -> Path:
+    return STATE_FILE.parent / "running.json"
+
+
+def _note_run() -> None:
+    """Record this run, and since when the runs come with no long break."""
+    now, was = time.time(), _load_json(_running_file())
+    last, since = was.get("last"), was.get("since")
+    going = (isinstance(last, (int, float)) and isinstance(since, (int, float))
+             and 0 <= now - last <= RUN_GAP_S)
+    try:
+        _running_file().parent.mkdir(parents=True, exist_ok=True)
+        _running_file().write_text(json.dumps({"last": now, "since": since if going else now}))
+    except Exception:
+        pass
+
+
+def _just_started() -> str:
+    """The words for a job whose log says nothing yet: this computer started,
+    woke or got its schedule less than HEARTBEAT_MAX_AGE_MIN ago. "" after
+    that, or with no record of the runs."""
+    since = _load_json(_running_file()).get("since")
+    if isinstance(since, (int, float)) and 0 <= time.time() - since < HEARTBEAT_MAX_AGE_MIN * 60:
+        return "the schedule started a short time ago here; the jobs get time to run"
+    return ""
+
+
+# One full cycle per agent: a daily agent whose key is still missing 26h
+# after the sentinel's first run has genuinely failed to post; before that,
+# the key's absence just means that its first run is still to come.
 GRACE_HOURS = {"morning-briefing": 26, "afternoon-catchup": 26,
                "weekly-audit": 8 * 24}
 
 
 def _missing_key_in_grace(agent: str) -> bool:
-    age = _marker_system_age_hours()
-    return age is not None and age < GRACE_HOURS[agent]
+    return _marker_system_age_hours() < GRACE_HOURS[agent]
 
 
-def _ea_bot_claude() -> str | None:
-    """The Claude binary ea-bot runs, in the bot's order: its own install,
-    then the system-wide ones. Tested as ea-bot, since the owner cannot
-    always look into ea-bot's home."""
-    for c in (EA_BOT_HOME + "/.local/bin/claude", "/usr/local/bin/claude", "/usr/bin/claude"):
-        try:
-            r = subprocess.run(["sudo", "-n", "-u", "ea-bot", "test", "-x", c],
-                               capture_output=True, timeout=10, cwd="/")
-        except Exception:
-            return None
-        if r.returncode == 0:
-            return c
-    return None
+def _expected(agent: str) -> bool:
+    """Whether this computer's schedule runs `agent`. One that posted before
+    is still expected while reports have a schedule (another scheduler may
+    run it), and so is every agent when the schedule cannot be read."""
+    text = sentinel_host.schedule()
+    if text is None or any(f"run-agent.sh {agent}" in line for line in _cron_lines(text)):
+        return True
+    if not _marker(agent):
+        return False
+    try:
+        import ea_config
+        return ea_config.get_report_schedule() != "none"
+    except Exception:
+        return True
 
 
 def _ea_bot_logged_in() -> bool | None:
     """Whether ea-bot's Claude Code has a login, by the CLI's own word
-    (`claude auth status`, run as ea-bot). None when the probe cannot run:
-    no sudo grant, no binary, or output that is not the CLI's JSON. The
-    token itself is never read."""
-    claude = _ea_bot_claude()
-    if claude is None:
-        return None
+    (claude_login.status). None when it gives no answer. The token itself
+    is never read."""
     try:
-        out = subprocess.run(
-            ["sudo", "-n", "-u", "ea-bot", "env", f"HOME={EA_BOT_HOME}", claude, "auth", "status"],
-            capture_output=True, text=True, timeout=30, cwd="/")
-        data = json.loads(out.stdout.strip() or "{}")
+        import claude_login
+        return claude_login.status(claude_login.ASSISTANT).get("loggedIn")
     except Exception:
         return None
-    state = data.get("loggedIn") if isinstance(data, dict) else None
-    return state if isinstance(state, bool) else None
 
 
 def _claude_signed_in_at() -> float | None:
@@ -359,21 +395,75 @@ def _login_lost_in_bot_log(window_min: int = LOGIN_LOST_WINDOW_MIN) -> bool:
 # Checks — each returns (ok: bool, detail: str)
 # ---------------------------------------------------------------------------
 
+def _unit_state(unit: str) -> tuple[bool | None, str]:
+    """A systemd unit's state, as sentinel_host answers for the other kinds
+    of install."""
+    if _systemctl("show", "-p", "LoadState", "--value", unit) == "not-found":
+        return None, f"no {unit} on this computer; {sentinel_host.NOT_HERE}"
+    state = _systemctl("is-active", unit)
+    if not state:
+        return None, "check skipped (systemctl gave no answer)"
+    return state == "active", f"{unit} is {state}"
+
+
+def _settled(look) -> tuple[bool | None, str]:
+    """`look`'s answer, asked again while it says stopped: a restart lasts
+    some seconds and is no fault."""
+    for n in range(LOOKS):
+        if n:
+            time.sleep(LOOK_WAIT_S)
+        state, detail = look()
+        if state is not False:
+            break
+    return state, detail
+
+
+def _bot_state() -> tuple[bool | None, str]:
+    kind = sentinel_host.kind()
+    if kind == "docker":
+        state, detail = sentinel_host.container_bot()
+        if state is False and _bootstrap("bot_seen_ts", stamp=False) is None:
+            return None, "the bot's container has not answered yet on this install"
+        return state, detail
+    state, detail = sentinel_host.job_state("ea-chat-bot") if kind == "mac" else _unit_state(SERVICE)
+    if state is False and not sentinel_host.mode_has_chat():
+        return None, f"this mode has no chat; {sentinel_host.NOT_HERE}"
+    return state, detail
+
+
 def check_service_active() -> tuple[bool, str]:
-    state = _systemctl("is-active", SERVICE) or "unknown"
-    return (state == "active",
-            f"{SERVICE} is {state}" + ("" if state == "active"
-                                       else " — bot is NOT listening"))
+    """The bot runs, by this computer's own word: systemd, launchd, or in
+    Docker the bot's container on the containers' network."""
+    state, detail = _settled(_bot_state)
+    if state and sentinel_host.kind() == "docker":
+        _bootstrap("bot_seen_ts")
+    if state is not False:
+        return (True, detail)
+    return (False, f"{detail} — bot is NOT listening; fix: {sentinel_host.restart_step('ea-chat-bot')}")
 
 
 def check_service_enabled() -> tuple[bool, str]:
-    state = _systemctl("is-enabled", SERVICE) or "unknown"
+    kind = sentinel_host.kind()
+    if kind == "docker":
+        return (True, f"Docker starts the bot again itself; {sentinel_host.NOT_HERE}")
+    if kind == "mac":
+        ok, detail = sentinel_host.job_at_boot("ea-chat-bot")
+        return (ok is not False, detail + (" — will NOT survive a reboot" if ok is False else ""))
+    if _systemctl("show", "-p", "LoadState", "--value", SERVICE) == "not-found":
+        return (True, f"no {SERVICE} on this computer; {sentinel_host.NOT_HERE}")
+    state = _systemctl("is-enabled", SERVICE)
+    if not state:
+        return (True, "check skipped (systemctl gave no answer)")
+    if state != "enabled" and not sentinel_host.mode_has_chat():
+        return (True, f"this mode has no chat; {sentinel_host.NOT_HERE}")
     return (state == "enabled",
             f"{SERVICE} is {state}" + ("" if state == "enabled"
                                        else " — will NOT survive a reboot"))
 
 
 def check_no_user_unit() -> tuple[bool, str]:
+    if sentinel_host.kind() != "linux":
+        return (True, f"no systemd here; {sentinel_host.NOT_HERE}")
     state = next((s for s in (_systemctl("--user", "is-active", u) for u in ("ea-chat-bot", "ea-slack-bot"))
                   if s == "active"), "")
     if state == "active":
@@ -383,10 +473,8 @@ def check_no_user_unit() -> tuple[bool, str]:
 
 
 def check_briefing_posted() -> tuple[bool, str]:
-    if not POST_SUCCESS_FILE.exists():
-        # Marker system not deployed / first run — stay quiet until
-        # run-agent.sh has written its first post-success entry.
-        return (True, "no post-success marker file yet (new install)")
+    if not _expected("morning-briefing"):
+        return (True, f"no briefing on this computer's schedule; {sentinel_host.NOT_HERE}")
     now = _local_now()
     if now.weekday() >= 5:
         return (True, "weekend — briefing not expected")
@@ -397,8 +485,7 @@ def check_briefing_posted() -> tuple[bool, str]:
         return (True, "morning briefing posted today")
     if not _marker("morning-briefing") and _missing_key_in_grace(
             "morning-briefing"):
-        return (True, "no morning-briefing marker yet — marker system "
-                      "deployed < 26h ago (bootstrap grace)")
+        return (True, "no morning briefing yet (new install, first 26h: grace)")
     # Distinguish "ran but post failed" from "never ran" via the 4AM gate
     # marker that quiet_hours.due_local writes when the run starts.
     if _load_shared_json(LAST_RUN_FILE).get("morning-briefing") == today:
@@ -409,8 +496,8 @@ def check_briefing_posted() -> tuple[bool, str]:
 
 
 def check_afternoon_posted() -> tuple[bool, str]:
-    if not POST_SUCCESS_FILE.exists():
-        return (True, "no post-success marker file yet (new install)")
+    if not _expected("afternoon-catchup"):
+        return (True, f"no afternoon update on this computer's schedule; {sentinel_host.NOT_HERE}")
     # Mirror check_briefing_posted: use the ACTIVE timezone and compare by
     # DATE ("did it post today?"), not a fixed marker-age window. A window
     # false-alarms whenever local != server time (travel) or the sentinel
@@ -428,8 +515,7 @@ def check_afternoon_posted() -> tuple[bool, str]:
         return (True, "afternoon catch-up posted today")
     if not _marker("afternoon-catchup") and _missing_key_in_grace(
             "afternoon-catchup"):
-        return (True, "no afternoon-catchup marker yet — marker system "
-                      "deployed < 26h ago (bootstrap grace)")
+        return (True, "no afternoon update yet (new install, first 26h: grace)")
     # A post still held in the quiet-hours deferral queue is the
     # deferred-queue check's concern, not a missed-catch-up alarm.
     try:
@@ -443,16 +529,13 @@ def check_afternoon_posted() -> tuple[bool, str]:
 
 
 def check_weekly_audit() -> tuple[bool, str]:
+    if not _expected("weekly-audit"):
+        return (True, f"no weekly review on this computer's schedule; {sentinel_host.NOT_HERE}")
     age = _marker_age_hours("weekly-audit")
     if age is not None and age <= WEEKLY_MAX_AGE_DAYS * 24:
         return (True, f"weekly audit posted {age / 24:.1f}d ago")
-    if age is None and not POST_SUCCESS_FILE.exists():
-        # Marker file doesn't exist at all yet (fresh deploy of the marker
-        # system) — don't alarm until one full week has passed with it.
-        return (True, "no post-success marker file yet (new install)")
     if age is None and _missing_key_in_grace("weekly-audit"):
-        return (True, "no weekly-audit marker yet — marker system deployed "
-                      "< 8d ago (bootstrap grace; next audit will record)")
+        return (True, "no weekly review yet (new install, first 8d: grace)")
     return (False, "weekly audit not posted in the last "
                    f"{WEEKLY_MAX_AGE_DAYS} days "
                    f"({'no marker' if age is None else f'{age / 24:.0f}d old'})")
@@ -460,10 +543,14 @@ def check_weekly_audit() -> tuple[bool, str]:
 
 def check_cron_heartbeat() -> tuple[bool, str]:
     if not LEDGER_SYNC_LOG.exists():
+        if _just_started():
+            return (True, _just_started())
         return (False, "ledger-sync.log missing — cron canary has never run")
     age_min = (time.time() - LEDGER_SYNC_LOG.stat().st_mtime) / 60.0
     if age_min <= HEARTBEAT_MAX_AGE_MIN:
         return (True, f"cron heartbeat ok (ledger-sync {age_min:.0f}m ago)")
+    if _just_started():
+        return (True, _just_started())
     return (False, f"cron heartbeat STALE — ledger-sync.log untouched for "
                    f"{age_min:.0f}m (15-min job; is cron running / crontab "
                    f"installed?)")
@@ -545,8 +632,8 @@ def _cron_lines(text: str) -> set[str]:
 
 # The owner's git checkout (EA_REPO_DIR), default: the tree this file is in.
 REPO_DIR = Path(os.environ.get("EA_REPO_DIR") or str(Path(__file__).resolve().parents[1]))
-DEPLOY_DIR = Path("/home/ea-bot/ea-system")
-BOT_INSTANCE_FILE = Path("/home/ea-bot/.ea/state/bot-instance.json")
+DEPLOY_DIR = owner_trust.resident_home() / "ea-system"
+BOT_INSTANCE_FILE = owner_trust.resident_home() / ".ea" / "state" / "bot-instance.json"
 # The deploy hook's stamp while it waits for in-flight dispatches before
 # the restart; the instance is behind the deployed tree on purpose then.
 DEPLOY_PENDING_FILE = owner_trust.private_dir() / "deploy-pending.json"
@@ -638,6 +725,10 @@ def check_deploy_integrity() -> tuple[bool, str]:
     A running process can be many commits behind what everyone believes
     is live: a fix lands in the repo, and either the deploy or the restart
     never happens. Any of the three legs drifting is a page."""
+    if sentinel_host.kind() == "docker":
+        return (True, f"the code is the container's image; {sentinel_host.NOT_HERE}")
+    if not os.path.lexists(DEPLOY_DIR) and _marker_system_age_hours() < FIRST_DAY_H:
+        return (True, f"no {DEPLOY_DIR} yet (new install)")
     try:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         repo_head = subprocess.run(["git", "-C", str(REPO_DIR), "rev-parse", "--short", "HEAD"],
@@ -690,7 +781,7 @@ def check_deploy_integrity() -> tuple[bool, str]:
         return (False, f"STALE BOT INSTANCE: running {inst_commit} but "
                        f"deployed is {deployed_head} — restart failed or "
                        f"orphan process survived. "
-                       f"`sudo systemctl restart ea-chat-bot`")
+                       f"`{sentinel_host.restart_step('ea-chat-bot')}`")
     return (True, f"deploy integrity OK: repo==deployed==instance "
                   f"@ {repo_head}")
 
@@ -840,6 +931,8 @@ def check_resident_pane() -> tuple[bool, str]:
         import resident_bridge
         if not resident_bridge.enabled():
             return (True, "resident mode disabled")
+        if not resident_bridge.session_id():
+            return (True, f"no resident pane was started here; {sentinel_host.NOT_HERE}")
         if resident_bridge.pane_alive():
             return (True, "resident pane alive")
         return (False, "resident pane DOWN — dispatches falling back to "
@@ -1006,6 +1099,16 @@ def check_mail_sign_in() -> tuple[bool, str]:
         return (False, "Outlook sign-in is GONE: the ledger sync's last run could not get a mail "
                        "token (graph_client: no refresh token it can use); mail reads, drafts and "
                        "sends fail until it is renewed; fix: " + GRAPH_SIGN_IN_FIX)
+    try:
+        import accounts
+        if accounts.configured("mail") != "graph":
+            return (True, f"mail is not read through Outlook on this install; {sentinel_host.NOT_HERE}")
+    except Exception as e:
+        return (True, f"Outlook sign-in check skipped ({type(e).__name__})")
+    if not last:
+        return (True, "Outlook sign-in not checked yet (the ledger sync has not run)")
+    if GRAPH_NO_SIGN_IN_MARKER in last:
+        return (True, "no Outlook sign-in on this install yet")
     return (True, "Outlook sign-in renews (the ledger sync's last run)")
 
 
@@ -1038,13 +1141,10 @@ def check_gmail_sign_in() -> tuple[bool, str]:
 
 
 def _runs_tagger() -> bool | None:
-    """Whether the owner's crontab runs `mail_tagger.py tick`; None when
-    the crontab cannot be read."""
-    try:
-        out = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=10).stdout
-    except Exception:
-        return None
-    return any("mail_tagger.py tick" in line for line in _cron_lines(out or ""))
+    """Whether the owner's schedule runs `mail_tagger.py tick`; None when
+    it cannot be read."""
+    text = sentinel_host.schedule()
+    return None if text is None else any("mail_tagger.py tick" in line for line in _cron_lines(text))
 
 
 def check_tagger_heartbeat() -> tuple[bool, str]:
@@ -1060,9 +1160,13 @@ def check_tagger_heartbeat() -> tuple[bool, str]:
     try:
         age_min = (time.time() - TAGGER_LOG.stat().st_mtime) / 60.0
     except OSError:
+        if _just_started():
+            return (True, _just_started())
         return (False, "mail tagger log missing: the tagger has never run (is its crontab line "
                        "installed?)")
     if age_min > TAGGER_MAX_AGE_MIN:
+        if _just_started():
+            return (True, _just_started())
         return (False, f"mail tagger STALE: its log untouched for {age_min:.0f}m (2-minute job; "
                        "is cron running / the crontab line installed?)")
     try:
@@ -1078,10 +1182,17 @@ def check_tagger_heartbeat() -> tuple[bool, str]:
     return (True, f"mail tagger ran {age_min:.0f}m ago")
 
 
+def _mediator_state() -> tuple[bool | None, str]:
+    kind = sentinel_host.kind()
+    if kind == "mac":
+        return sentinel_host.job_state(MEDIATOR_UNIT)
+    return sentinel_host.container_mediator() if kind == "docker" else _unit_state(MEDIATOR_UNIT)
+
+
 def check_mail_mediator() -> tuple[bool, str]:
-    """The owner's mail mediator, where mail mediation is on and the host
-    has its systemd unit: the resident's mail reads and drafts wait for it."""
-    if not shutil.which("systemctl"):
+    """The owner's mail mediator, where mail mediation is on and this
+    computer runs one: the resident's mail reads and drafts wait for it."""
+    if sentinel_host.kind() == "linux" and not shutil.which("systemctl"):
         return (True, "mediator check skipped (no systemctl)")
     try:
         import mail_mediation
@@ -1090,17 +1201,11 @@ def check_mail_mediator() -> tuple[bool, str]:
         return (True, f"mediator check skipped ({type(e).__name__})")
     if not on:
         return (True, "mail mediation is off")
-    try:
-        unit = subprocess.run(["systemctl", "cat", MEDIATOR_UNIT], capture_output=True, timeout=10)
-    except Exception:
-        return (True, "mediator check skipped (systemctl did not answer)")
-    if unit.returncode != 0:
-        return (True, f"no {MEDIATOR_UNIT} unit on this host")
-    state = _systemctl("is-active", MEDIATOR_UNIT) or "unknown"
-    if state == "active":
-        return (True, f"{MEDIATOR_UNIT} is active")
-    return (False, f"{MEDIATOR_UNIT} is {state}: mail reads and drafts from chat turns and "
-                   f"cron lanes fail; fix: sudo systemctl restart {MEDIATOR_UNIT}")
+    state, detail = _settled(_mediator_state)
+    if state is not False:
+        return (True, detail)
+    return (False, f"{detail}: mail reads and drafts from chat turns and cron lanes fail; "
+                   f"fix: {sentinel_host.restart_step(MEDIATOR_UNIT)}")
 
 
 def check_pause_readable() -> tuple[bool, str]:
@@ -1208,6 +1313,20 @@ def _post_alert(text: str) -> bool:
     return False
 
 
+def _push_alert(text: str, note: str = "found a problem with itself. Look at the computer that runs it.") -> bool:
+    """The alert to the phone by the push the owner set up (push_notify), for
+    when no chat took it or the chat's own bot is what stopped. Without the
+    owner's leave to send text (include_text) it says `note` alone. True when it was sent."""
+    try:
+        import brand
+        import push_notify
+        return push_notify.push("health-check", text, note=f"{brand.product()} {note}") == "sent"
+    except Exception as e:
+        _log_local({"ts": datetime.now(timezone.utc).isoformat(), "event": "push_failed",
+                    "error": type(e).__name__})
+        return False
+
+
 def _load_state() -> dict:
     return _load_json(STATE_FILE)
 
@@ -1267,14 +1386,22 @@ def write_results(results: list[dict], now: float | None = None) -> None:
 _BREAKER_SERVICE = re.compile(r"(?:^|\), )([\w.-]+) \(")
 
 
+# An age or a duration in a detail: "47m", "13h", "9d old".
+_AGE = re.compile(r"\b\d{1,5}(?:\.\d+)?[smhd]\b")
+
+
 def _fingerprint_detail(check: str, detail: str) -> str:
     """The part of a failure's detail its fingerprint keeps: an open
     breaker's services alone (one outage changes its kind of error from
-    probe to probe), the whole detail for any other check."""
+    probe to probe), a stopped service whatever word its manager has for it,
+    and the detail of any other check without its ages, which grow on every
+    run."""
+    if check in ("service_active", "mail_mediator"):
+        return "down"
     if check == "circuit_breakers" and detail.startswith("circuit breaker OPEN:"):
         head = detail.split(" \u2014 ", 1)[0][len("circuit breaker OPEN: "):]
         return "open: " + ",".join(sorted(set(_BREAKER_SERVICE.findall(head))))
-    return detail
+    return _AGE.sub("#", detail)
 
 
 def run_checks() -> list[dict]:
@@ -1284,8 +1411,38 @@ def run_checks() -> list[dict]:
             ok, detail = fn()
         except Exception as e:
             ok, detail = True, f"check crashed ({type(e).__name__}: {e}) — skipped"
+        if not ok and _SETUP_CHECK.search(name) and _marker_system_age_hours() < FIRST_DAY_H:
+            ok, detail = True, f"new install, no alert in its first {FIRST_DAY_H}h: {detail}"
         results.append({"check": name, "ok": ok, "detail": detail})
     return results
+
+
+def _only_run() -> object:
+    """The lock one run holds to its end (keep the answer); None while
+    another run has it, so two schedules never give one alert twice. With no
+    place for the lock, the run goes on."""
+    try:
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        lock = open(STATE_FILE.parent / "check.lock", "w")
+    except OSError:
+        return True
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        return None
+    return lock
+
+
+def _alert_due(state: dict, fingerprint: str, now: float) -> bool:
+    """A new problem, an alert that reached nobody (at once for a few runs,
+    then once an hour), or REALERT_HOURS since the last one."""
+    if fingerprint != state.get("fingerprint", ""):
+        return True
+    tries = state.get("tries", 0)
+    if tries:
+        return tries < QUICK_TRIES or now - state.get("last_try_ts", 0) >= SLOW_TRY_S
+    return now - state.get("last_alert_ts", 0) >= REALERT_HOURS * 3600
 
 
 def cmd_check(as_json: bool, force_alert: bool) -> int:
@@ -1294,6 +1451,12 @@ def cmd_check(as_json: bool, force_alert: bool) -> int:
             print(json.dumps({"skipped": "ea_enabled is false"}))
         return 0
 
+    lock = _only_run()
+    if lock is None:
+        print("another run of the sentinel is on; this one ends")
+        return 0
+    _note_run()
+    _marker_system_age_hours()      # the first run starts a new install's grace
     results = run_checks()
     write_results(results)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1314,20 +1477,20 @@ def cmd_check(as_json: bool, force_alert: bool) -> int:
                          indent=2))
 
     if failing:
-        should_alert = (
-            force_alert
-            or fingerprint != prev_fp
-            or (now_ts - last_alert) >= REALERT_HOURS * 3600
-        )
-        if should_alert:
+        if force_alert or _alert_due(state, fingerprint, now_ts):
             lines = [f":rotating_light: *EA SENTINEL* — "
                      f"{len(failing)} problem(s) detected"]
             lines += [f"• {r['detail']}" for r in failing]
             lines.append(f"_re-alerts every {REALERT_HOURS}h while unchanged; "
                          f"recovery posts automatically_")
-            delivered = _post_alert("\n".join(lines))
+            text = "\n".join(lines)
+            delivered = _post_alert(text)
+            if not delivered or any(r["check"] == "service_active" for r in failing):
+                delivered = _push_alert(text) or delivered
+            tries = 0 if delivered else 1 + (state.get("tries", 0) if fingerprint == prev_fp else 0)
             _save_state({"fingerprint": fingerprint,
                          "last_alert_ts": now_ts if delivered else last_alert,
+                         "tries": tries, "last_try_ts": now_ts,
                          "failing_since": state.get("failing_since")
                          or datetime.now(timezone.utc).isoformat()})
             _log_local({"ts": datetime.now(timezone.utc).isoformat(),
@@ -1343,8 +1506,10 @@ def cmd_check(as_json: bool, force_alert: bool) -> int:
 
     # All clear — post recovery exactly once if we were failing.
     if prev_fp:
-        _post_alert(":white_check_mark: *EA SENTINEL* — all checks "
-                    f"recovered (was: {prev_fp})")
+        if last_alert:      # an alert that reached nobody has no recovery to tell
+            text = f":white_check_mark: *EA SENTINEL* — all checks recovered (was: {prev_fp})"
+            if not _post_alert(text):
+                _push_alert(text, "is well again.")
         _log_local({"ts": datetime.now(timezone.utc).isoformat(),
                     "event": "recovered", "was": prev_fp})
     _save_state({})

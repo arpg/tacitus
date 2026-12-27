@@ -119,6 +119,15 @@ def test_the_sentinel_ok_problem_noise_and_an_unknown_check(ctx):
     assert L.src_sentinel(ctx) == []
 
 
+def test_old_results_wait_for_the_next_run_and_a_pause_explains_them(ctx, monkeypatch):
+    """A computer that woke gives the sentinel some minutes to run, and a
+    paused install runs no check."""
+    sentinel(ctx, [], checked=NOW - 3600)
+    assert [c.grace_s for c in L.src_sentinel(ctx)] == [L.SENTINEL_GRACE_S]
+    monkeypatch.setattr(ea_config, "scheduled_pause", lambda *a, **k: ("paused", "paused"))
+    assert L.src_sentinel(ctx) == []
+
+
 def test_stale_sentinel_results_say_the_checks_stopped(ctx):
     sentinel(ctx, [], checked=NOW - 3 * 3600)
     [c] = L.src_sentinel(ctx)
@@ -1311,6 +1320,7 @@ def test_the_sentinel_sees_a_lost_outlook_sign_in_in_the_ledger_syncs_last_line(
 
 def test_the_sentinel_skips_the_mediator_where_there_is_no_systemctl(monkeypatch):
     import sentinel as S
+    monkeypatch.setattr(S.sentinel_host, "kind", lambda: "linux")
     monkeypatch.setattr(S.shutil, "which", lambda name: None)
     assert S.check_mail_mediator() == (True, "mediator check skipped (no systemctl)")
 
