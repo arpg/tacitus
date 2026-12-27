@@ -297,7 +297,7 @@ def test_half_a_code_and_a_code_not_taken_leave_the_field(app):
     stub.on_page_post = lambda _name, _body: _paste(card, ask="")
     stub.serve_page("signin-live", _paste(card, ask="ask-2", again=True))
     send("half")
-    expect(part.locator(".error")).to_contain_text("with the # in the middle")
+    expect(part.locator(".error")).to_contain_text("not the code from Anthropic's page. Copy the long one, with the # in the middle")
     expect(field).to_have_value("")
     stub.on_page_post = lambda _name, _body: (400, "Made-up reason.")
     send(claude.CODE)

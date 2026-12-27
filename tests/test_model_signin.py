@@ -407,7 +407,16 @@ def test_a_failed_reply_names_the_words_that_work(monkeypatch):
     assert "Say `connect Claude`" in said and "with the card below, then tap Try again." in F.with_card(said)
 
 
-def test_a_failed_reply_with_the_card_under_it_points_to_the_card():
+def test_on_a_mac_a_failed_reply_sends_claude_to_the_computer(monkeypatch):
+    """Claude has no card there. Codex has one."""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert F.todo(SIGNED_OUT, "Claude") == "Sign in to Claude again on the computer that runs it, then ask again."
+    assert F.fell_back(SIGNED_OUT, "Claude", "Codex").endswith(" Sign in to Claude again on the computer that runs it.")
+    assert "Say `connect Codex`" in F.todo(SIGNED_OUT, "Codex") and "`connect Codex`" in F.fell_back(SIGNED_OUT, "Codex")
+
+
+def test_a_failed_reply_with_the_card_under_it_points_to_the_card(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
     for name in ("Codex", "Claude"):
         said = F.with_card(F.ended(SIGNED_OUT, name))
         assert said.endswith("Sign in again with the card below, then tap Try again.") and "connect" not in said
@@ -501,6 +510,8 @@ def test_without_the_web_app_the_words_give_the_step_and_ask_for_no_code(claude)
     assert claude.say("connect Claude")
     assert claude.posted == [] and "is done at the computer" in claude.front.posts[-1]
     assert not M._offer_model_signin("C-main", "t1", "claude", SIGNED_OUT)
+    (claude.place.homes[O] / ".claude" / "login.json").unlink()      # the one that sorts the mail
+    assert claude.say("connect Claude") and "`claude auth login`" in claude.front.posts[-1]
     claude.front.shadow = type("Web", (), {"settings_pages": {}, "light": None})()   # Slack with the web app beside it
     assert M._offer_model_signin("C-main", "t1", "claude", SIGNED_OUT)
 

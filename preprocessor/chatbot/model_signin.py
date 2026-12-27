@@ -106,10 +106,7 @@ def _post_model_signin_card(key: str, channel: str, thread_ts: str | None) -> bo
     (_deliver_confirmation), or the line that says what to do instead. True
     when the card went out."""
     hs = _model_signin_mod()
-    if hs.PROVIDERS[key].paste and not _model_signin_app():
-        plan = {"status": "error", "text": f":information_source: {hs.at_the_computer(key)}"}
-    else:
-        plan = hs.plan(key)
+    plan = hs.plan(key, can_paste=_model_signin_app())
     if plan.get("status") != "ok":
         FRONTEND.post(channel=channel, thread_ts=thread_ts or None,
                       text=plan.get("text") or MODEL_SIGNIN_FAILED)

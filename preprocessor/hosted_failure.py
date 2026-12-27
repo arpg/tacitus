@@ -103,6 +103,12 @@ def detail(error: str, provider: str) -> str:
 CHAT_SIGN_IN = {"Codex": "connect Codex", "Claude": "connect Claude"}
 
 
+def _chat_words(provider: str) -> str:
+    """The words that bring this service's card, '' where it has none. On a
+    Mac Claude signs in at the computer (hosted_signin._claude_here)."""
+    return "" if provider == "Claude" and sys.platform == "darwin" else CHAT_SIGN_IN.get(provider, "")
+
+
 def todo(error: str, provider: str, again: str = "ask again") -> str:
     """What the person can do about it, in one plain sentence. `again` is
     how this work is started once more."""
@@ -110,8 +116,8 @@ def todo(error: str, provider: str, again: str = "ask again") -> str:
     if k == SANDBOX and _not_checked(error):
         import codex_confined
         return f"On the computer that runs the bot, type `{codex_confined.start_again()}`. Then {again}."
-    if k == SIGN_IN and provider in CHAT_SIGN_IN:
-        return f"Say `{CHAT_SIGN_IN[provider]}` in the chat to sign in again, then {again}."
+    if k == SIGN_IN and _chat_words(provider):
+        return f"Say `{_chat_words(provider)}` in the chat to sign in again, then {again}."
     return {
         LIMIT: f"Wait until the limit resets, then {again}.",
         BUSY: f"Wait a few minutes, then {again}.",
@@ -134,7 +140,9 @@ def fell_back(error: str, provider: str, other: str = "Claude") -> str:
     """The line for a run whose work `other` takes over."""
     line = f":warning: {detail(error, provider)} The bot tried {other} as a fallback."
     if kind(error) == SIGN_IN and provider in CHAT_SIGN_IN:
-        line += f" Say `{CHAT_SIGN_IN[provider]}` in the chat to sign in again."
+        words = _chat_words(provider)
+        line += (f" Say `{words}` in the chat to sign in again." if words
+                 else f" Sign in to {provider} again on the computer that runs it.")
     return line
 
 

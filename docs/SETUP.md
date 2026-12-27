@@ -1107,10 +1107,12 @@ Docker image writes the same rule.
    true, and `user_init.py` and the setup page stop and say so. Check: `test -r ~/.ea/config`
    succeeds. When it still fails, restart the computer. On macOS it often succeeds at once.
 2. Sign ea-bot in to the AI you use. For Codex, run `bash deploy/enable-codex.sh`
-   ([Claude or Codex](#claude-or-codex)). For Claude, run `sudo -u ea-bot env HOME=/home/ea-bot claude`,
+   ([Claude or Codex](#claude-or-codex)). For Claude on Linux, run
+   `sudo -u ea-bot env HOME=/home/ea-bot claude`,
    then `/login`, then Ctrl+C. The claude.ai connectors come with that account
    ([Claude Code connectors](#claude-code-connectors)). Trigger one tool there so its
-   OAuth completes. The doctor checks `ea-bot: Claude login`.
+   OAuth completes. For Claude on macOS, run `bash scripts/install/ea-bot-token.sh`: `/login`
+   needs a keychain, and ea-bot has none. The doctor checks `ea-bot: Claude login`.
 3. When the bot starts, confirm that the output shows
    `isolation: ENFORCED user=ea-bot home=/... script_dir=/.../ea-system`. A startup
    FATAL about a missing ea-bot user means the installer did not complete. Run the
@@ -1215,7 +1217,8 @@ say when a sign-in ends.
 
 1. Tap **Sign in** on the card, then **Open Anthropic**. Anthropic's own page opens in a new
    tab. Sign in with the account that has your Claude plan.
-2. The page gives you a code. Copy all of it, with the `#` in the middle.
+2. The page gives you a code. Copy all of it, with the `#` in the middle. A short number that
+   comes by mail is not this code: type it on Anthropic's page.
 3. Go back to the chat, paste the code on the card and tap **Send**. You can take 15 minutes,
    and the card still works when your phone loaded the app again.
 4. The card says that Claude is signed in. Tap **Try again** under the message that got no

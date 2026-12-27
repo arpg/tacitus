@@ -35,6 +35,7 @@ sys.path.insert(0, str(HERE))
 import pytest  # noqa: E402
 
 import claude_login as C  # noqa: E402
+import codex_confined  # noqa: E402
 import codex_harness  # noqa: E402
 import fake_claude_signin as fake  # noqa: E402
 import graph_actions as ga  # noqa: E402
@@ -43,6 +44,7 @@ import owner_trust  # noqa: E402
 import sentinel  # noqa: E402
 
 A, O = C.ASSISTANT, C.OWNER
+OWNER_USED = C.owner_used       # the real one; `place` puts its own answer there
 TOKEN = "made-up-kept-token"
 OLD = {"email": "pat@example.test", "n": 1, "ends": None}
 
@@ -225,6 +227,17 @@ def test_the_step_at_the_computer_is_one_command_to_paste(place, monkeypatch, ki
 
 def test_the_step_on_a_mac_names_a_script_that_is_there():
     assert C.TOKEN_SCRIPT == REPO / "scripts" / "install" / "ea-bot-token.sh" and C.TOKEN_SCRIPT.is_file()
+    setup = (REPO / "scripts" / "install" / "setup-ea-user-macos.sh").read_text()
+    assert 'echo "   bash $SCRIPT_DIR/scripts/install/ea-bot-token.sh"' in setup and "/login" not in setup
+
+
+@pytest.mark.parametrize("out", [(O,), (A, O)])
+def test_with_no_place_to_paste_the_words_give_the_step_of_each_account_that_is_out(place, out):
+    for a in out:
+        (place.homes[a] / ".claude" / "login.json").unlink()
+    plan = H.plan("claude", can_paste=False)
+    assert plan["status"] == "error" and plan["text"].startswith(":information_source: ")
+    assert (f"`{C.sign_in_command(A)}`" in plan["text"]) is (A in out) and f"`{C.sign_in_command(O)}`" in plan["text"]
 
 
 def test_an_account_that_cannot_sign_in_from_here_keeps_its_own_step(place, monkeypatch):
@@ -276,6 +289,31 @@ def test_in_a_container_the_card_is_the_same_and_the_step_is_the_containers(plac
     assert plan["status"] == "ok" and "docker compose run --rm agent claude auth login" in " ".join(plan["lines"])
 
 
+def test_in_the_image_claude_needs_nothing_that_codex_needs(place, monkeypatch, tmp_path):
+    """Codex waits there for its own check, and Claude's card does not."""
+    (tmp_path / "container-check").write_text("")
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    monkeypatch.setattr(codex_confined, "CONTAINER_MARK", tmp_path / "container-check")
+    monkeypatch.setattr(codex_confined, "CONTAINER_RECORD", tmp_path / "no-record")
+    assert H.available("codex")[0] is False
+    assert H.available("claude", A) == (True, "")
+    plan = H.plan("claude")
+    assert plan["status"] == "ok" and plan["accounts"] == [A]
+    assert _run()[0]["status"] == "ok"
+
+
+def test_the_image_keeps_no_sign_in_of_the_owners_claude(monkeypatch, tmp_path):
+    import mail_tagger
+    import model_routing
+    monkeypatch.setattr(mail_tagger, "enabled", lambda: True)
+    monkeypatch.setattr(mail_tagger, "_remote_mode", lambda: False)
+    monkeypatch.setattr(model_routing, "hosted_model", lambda task: "claude")
+    monkeypatch.setattr(codex_confined, "CONTAINER_MARK", tmp_path / "container-check")
+    assert OWNER_USED() is True
+    (tmp_path / "container-check").write_text("")
+    assert OWNER_USED() is False
+
+
 # ── the sign-in, start to end ────────────────────────────────────────
 
 def test_claude_code_runs_its_own_sign_in_as_the_account_that_needs_it(place):
@@ -298,6 +336,18 @@ def test_two_accounts_sign_in_one_after_the_other_and_no_login_is_copied(place):
     assert (place.login(A)["n"], place.login(O)["n"]) == (2, 3)
     out, _ = _run((A, O), codes=(fake.CODE, None))
     assert out["status"] == "ended" and out["saved"] == 1 and "first of the two" in out["text"]
+
+
+@pytest.mark.parametrize("after", ["the second question", "the first code"])
+def test_a_cancel_between_two_accounts_names_the_one_that_is_meant(place, after):
+    place.keep_token(A)
+    closed = after == "the first code"
+    if closed:
+        place.how(ends=ENDS, linger=1)
+    out, _ = _run((A, O), codes=(fake.CODE, None), then_close=closed)
+    assert out["status"] == "ended" and out["saved"] == 1 and "only the second is left" in out["text"]
+    assert "the sign-in is complete" not in out["text"] and place.login(O) == OLD
+    assert "For the one that answers you: I removed an old sign-in token" in out["text"]
 
 
 def test_with_two_accounts_the_words_of_each_are_said_once(place):
@@ -336,10 +386,15 @@ def test_an_account_that_cannot_be_compared_is_not_called_the_same(place, before
     assert said in out["text"] if said else "compare" not in out["text"] and "could not" not in out["text"]
 
 
-def test_half_a_code_is_asked_for_again(place):
-    out, lines = _run(codes=("made-up-half", fake.CODE))
+@pytest.mark.parametrize("paste", ["made-up-half", *fake.NOT_A_CODE],
+                         ids=["half", "own address", "web address", "digits", "another sign-in"])
+def test_a_paste_that_is_no_code_is_asked_for_again(place, paste):
+    """Whatever sentence Claude Code has for it, and however often."""
+    assert H.PROVIDERS["claude"].code.fullmatch(paste)
+    out, lines = _run(codes=(paste, "made-up-half", paste, fake.CODE))
     asks = [x for x in lines if x["status"] == "ask"]
-    assert [x["again"] for x in asks] == [False, True] and out["status"] == "ok" and len(place.notes()) == 1
+    assert [x["again"] for x in asks] == [False, True, True, True]
+    assert out["status"] == "ok" and len(place.notes()) == 1
 
 
 @pytest.mark.parametrize("link", ["https://claude.ai.example.test/oauth/authorize?x=1", "http://claude.ai/oauth/authorize?x=1",
@@ -373,8 +428,9 @@ def test_without_the_taps_token_no_program_starts(place):
     assert len(place.notes()) == 1
 
 
-def _spawn(place, monkeypatch):
-    """The bot's child as it runs, on the scratch install of `place`."""
+def _spawn(place, monkeypatch, **sets):
+    """The bot's child as it runs, on the scratch install of `place`.
+    `sets`: numbers of hosted_signin that this child has in place of its own."""
     start = ("import os, sys; sys.path.insert(0, %r); import hosted_signin as H, claude_login as C, codex_harness, "
              "owner_trust, graph_actions as ga; from pathlib import Path; "
              "bot, priv = %r, Path(os.environ['EA_PRIVATE_DIR']); sys.platform = 'linux'; "
@@ -382,14 +438,15 @@ def _spawn(place, monkeypatch):
              "codex_harness._bot_env = lambda e=None: ['env', '-i', 'HOME=' + bot, 'PATH=/usr/bin:/bin']; "
              "ga.PENDING_CONFIRMS_FILE = priv / 'pending-confirmations.json'; "
              "ga.PENDING_CONFIRMS_LOCK = priv / 'pending-confirmations.lock'; "
-             "raise SystemExit(H.main(['run']))") % (str(REPO / "preprocessor"), str(place.homes[A]))
+             "vars(H).update(%r); "
+             "raise SystemExit(H.main(['run']))") % (str(REPO / "preprocessor"), str(place.homes[A]), sets)
     return lambda: subprocess.Popen([sys.executable, "-c", start], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True)
 
 
-def _bot(place, monkeypatch, on_ask):
+def _bot(place, monkeypatch, on_ask, **sets):
     """The bot's side of a tapped card: (the sign-in's end, the Live)."""
-    live = H.Live(_spawn(place, monkeypatch))
+    live = H.Live(_spawn(place, monkeypatch, **sets))
     nonce, token = _card()
     assert live.take("claude", nonce, "C1", "m1")
     return live.run(token, lambda line: on_ask(live, nonce, line)), live
@@ -581,8 +638,33 @@ def test_an_end_after_the_code_was_sent_says_what_is_there(place, monkeypatch, h
     assert _gone(place.notes()[0]["pid"]) and _gone(int((place.folder / "child").read_text()))
 
 
+def test_a_login_that_landed_counts_when_the_program_is_slow_to_go(place, monkeypatch):
+    """Its last words are out, and it does not end: that is no failure."""
+    assert "child.wait(10)" in C._RUNNER
+    monkeypatch.setattr(C, "_RUNNER", C._RUNNER.replace("child.wait(10)", "child.wait(1)"))
+    place.how(slow_exit=60, ends=ENDS)
+    out, _ = _run()
+    assert out["status"] == "ok" and place.login(A)["n"] == 2 and _gone(place.notes()[0]["pid"])
+
+
+def test_the_clock_of_the_link_is_over_once_the_code_is_there(place, monkeypatch):
+    """A code that comes in the link's last moment gets the time to be
+    checked, and the login the time to be proved."""
+    monkeypatch.setattr(H.Live, "LOOK_S", 0.1)
+    monkeypatch.setattr(H, "GRACE_S", 0)
+    monkeypatch.setattr(H, "AROUND_S", 0)
+    place.keep_token()
+    place.how(turn_wait=2)
+    out, _live = _bot(place, monkeypatch, lambda live, nonce, line: live.give(
+        "C1", "m1", live.shown()["ask"], fake.CODE), CODE_TTL_S=1.5)
+    assert out["status"] == "ok" and "removed an old sign-in token" in out["text"]
+
+
 def test_cancel_after_the_code_waits_for_the_answer(place, monkeypatch):
-    place.how(linger=1)
+    """Longer than a Cancel before the code would."""
+    monkeypatch.setattr(H.Live, "LOOK_S", 0.1)
+    monkeypatch.setattr(H, "CANCEL_S", 0.2)
+    place.how(linger=2)
 
     def on_ask(live, nonce, line):
         live.give("C1", "m1", live.shown()["ask"], fake.CODE)
@@ -611,6 +693,29 @@ def test_a_bot_that_is_killed_after_the_code_says_so_on_its_card(place, monkeypa
     [card] = H.cut_off_cards()
     assert card["sent"] is True and "may be signed in now" in H.cut_off_text(card["provider"], card["sent"])
     assert _gone(place.notes()[0]["pid"])
+
+
+def test_after_a_paste_that_was_no_code_nothing_was_sent(place, monkeypatch):
+    """A bot that is killed then, or a Cancel, has no code to tell of."""
+    nonce, token = _card()
+    H._cards_update(lambda cards, now: cards[nonce].update(channel="C1", id="m1"))
+    proc = _spawn(place, monkeypatch)()
+    try:
+        for line, again in ((json.dumps({"token": token, "nonce": nonce}), False), ("made-up-half", True)):
+            proc.stdin.write(line + "\n")
+            proc.stdin.flush()
+            got = json.loads(proc.stdout.readline())
+            assert got["status"] == "ask" and got["again"] is again
+    finally:
+        proc.kill()
+        proc.wait(20)
+        proc.stdout.close()
+        proc.stdin.close()
+    [card] = H.cut_off_cards()
+    assert card["sent"] is False and "may be signed in" not in H.cut_off_text(card["provider"], card["sent"])
+    for codes, then_close in ((("made-up-half", None), False), (("made-up-half",), True)):
+        out, _ = _run(codes=codes, then_close=then_close)
+        assert out["status"] == "ended" and out["why"] == "cancelled" and "already sent" not in out["text"]
 
 
 def test_the_card_stays_while_a_code_is_checked(place):
@@ -719,6 +824,29 @@ def test_a_token_that_only_did_not_answer_stays(place):
     assert "older sign-in token on the computer that Claude Code uses first" in out["text"] and C.TOKEN_VAR in out["text"]
 
 
+@pytest.mark.parametrize("status,words", [
+    (None, "Unable to connect to API: SSL certificate has expired"),
+    (None, "Unable to connect to API: SSL certificate has been revoked"),
+    (None, "You are already on the highest individual plan. For additional usage, run /login to switch to an API "
+           "usage-billed account."),
+    (403, "API Error: 403 Made-up words: not in this region."), (429, "Made-up words."), (500, "Made-up words.")])
+def test_an_error_that_is_not_about_the_login_takes_no_token(place, status, words):
+    place.keep_token()
+    place.how(token_says=[status, words])
+    assert C.settle(A) == ("ok", "kept") and place.settings()["env"][C.TOKEN_VAR] == TOKEN
+
+
+@pytest.mark.parametrize("status,words", [
+    (401, "Made-up words."), (None, "Failed to authenticate. API Error: 401 Made-up words."),
+    (None, "OAuth token revoked \u00b7 Please run /login"), (403, "OAuth token has been revoked."),
+    (None, "OAuth token has expired."), (None, "Login expired \u00b7 Please run /login"),
+    (None, "Invalid bearer token"), (None, "Not logged in \u00b7 Please run /login")])
+def test_a_refusal_of_the_token_takes_it(place, status, words):
+    place.keep_token()
+    place.how(token_says=[status, words])
+    assert C.settle(A) == ("ok", "gone") and C.TOKEN_VAR not in place.settings()["env"]
+
+
 def test_a_refused_token_that_cannot_be_taken_out_is_no_success(place, tmp_path):
     """The next turn would use it and be refused, so the way out is named
     and Settings goes on to say signed out."""
@@ -804,6 +932,8 @@ def test_the_row_warns_some_days_before_the_login_ends(row, place, monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     got = row(ends=soon.isoformat())
     assert "action" not in got and got["step"] == f"bash {C.TOKEN_SCRIPT}"
+    got = row(out=(O,))
+    assert got["words"].startswith("Signed out for sorting your mail.") and got["step"] == "claude auth login"
 
 
 def test_the_switch_to_codex_is_named_only_where_codex_is_set_up(row):

@@ -5,11 +5,14 @@ network, no account, made-up logins.
 login` and one short run (`-p`) as Claude Code does. A login is the file
 `login.json` in the .claude folder of its HOME; a kept token is
 env.CLAUDE_CODE_OAUTH_TOKEN of the settings.json there, and goes before the
-login unless `--settings` leaves it out. `auth login` prints a link, reads a
-code from its stdin, says so and waits when the code has no "#", and refuses
-any code but `how["code"]`. With a good code it waits `linger` seconds before
-it keeps the login, and `linger_after` before it says that it is done. It
-notes what it was started with, never a code.
+login unless `--settings` leaves it out. `auth login` prints a link and reads a
+code from its stdin. A paste that is no whole code of this sign-in gets one of
+the real program's sentences (NOT_A_CODE) and a new question; any other code
+but `how["code"]` is refused. With a good code it waits `linger` seconds before
+it keeps the login, and `linger_after` before it says that it is done; with
+`slow_exit` it stays for a while after it closed its output. A short run takes
+`turn_wait` seconds, and one on a kept token gives `token_says` (a status and
+its words) as an error. It notes what it was started with, never a code.
 """
 from __future__ import annotations
 
@@ -18,6 +21,21 @@ from pathlib import Path
 
 LINK = "https://claude.ai/oauth/authorize?made-up=1&state=made-up"
 CODE = "made-up-code-7Q4#made-up-state-9Z"
+# A paste of each kind, and what Claude Code 2.1.349 says to it.
+NOT_A_CODE = {
+    "http://localhost:4321/callback?code=made-up": (
+        "That address only works in a browser on this machine. Open the sign-in address shown above instead, "
+        "and paste the code its last page shows."),
+    "https://claude.ai/made-up": (
+        "That's a web address, not the code. If it's a sign-in link, open it in your browser. If the last page "
+        "shows a code, paste it here."),
+    "482913": (
+        "That looks like a verification code. Enter it in your browser, on the page that asks for it. If a page "
+        "then shows a longer code, paste it here."),
+    "made-up-other-5R1#another-sign-in": (
+        "That code is not from this sign-in. Paste the code shown after opening the address above."),
+}
+HALF = "That doesn't look like the full code. Copy all of it, including the # in the middle."
 
 SCRIPT = r'''#!/usr/bin/python3 -I
 import json, os, pathlib, signal, subprocess, sys, time
@@ -45,6 +63,10 @@ if args[:1] == ["-p"]:
         good = token() == how.get("good_token")
     else:
         good = login.exists() and not how.get("login_refused")
+    time.sleep(how.get("turn_wait", 0))
+    if token() and how.get("token_says"):
+        status, words = how["token_says"]
+        print(json.dumps({"is_error": True, "api_error_status": status, "result": words})); raise SystemExit(1)
     if how.get("limit") or how.get("token_limit") and token():
         print(json.dumps({"is_error": True, "result": "You've hit your session limit"})); raise SystemExit(1)
     print(json.dumps({"is_error": False, "result": "OK"} if good else {"is_error": True, "api_error_status": 401,
@@ -65,9 +87,10 @@ while True:
     said = sys.stdin.readline()
     if not said:
         time.sleep(300)     # the end of its input alone does not end the real one
-    if "#" in said:
+    why = json.loads(r"""@NOT_A_CODE@""").get(said.strip()) or ("" if "#" in said else "@HALF@")
+    if not why:
         break
-    print("That doesn't look like the full code. Copy all of it, including the # in the middle.")
+    print(why)
     print("Paste code here if prompted > ", end="", flush=True)
 if how.get("hang"):
     time.sleep(300)
@@ -77,7 +100,11 @@ if said.strip() != how["code"]:
 time.sleep(how.get("linger", 0))
 login.write_text(json.dumps({"email": how.get("email", "pat@example.test"), "n": n + 1, "ends": how.get("ends")}))
 time.sleep(how.get("linger_after", 0))
-print("\nLogin successful.")
+print("\nLogin successful.", flush=True)
+if how.get("slow_exit"):
+    os.close(1)
+    os.close(2)
+    time.sleep(how["slow_exit"])
 '''
 
 
@@ -86,6 +113,7 @@ def install(folder: Path, **how) -> Path:
     folder.chmod(0o755)
     (folder / "how.json").write_text(json.dumps({"code": CODE, **how}))
     exe = folder / "claude"
-    exe.write_text(SCRIPT.replace("@HERE@", str(folder)).replace("@LINK@", LINK))
+    exe.write_text(SCRIPT.replace("@HERE@", str(folder)).replace("@LINK@", LINK).replace("@HALF@", HALF)
+                   .replace("@NOT_A_CODE@", json.dumps(NOT_A_CODE)))
     exe.chmod(0o755)
     return exe

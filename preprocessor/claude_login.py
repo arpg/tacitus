@@ -50,9 +50,11 @@ CONNECTORS_VAR = "ENABLE_CLAUDEAI_MCP_SERVERS"
 TOKEN_SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "install" / "ea-bot-token.sh"
 _KEEP_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR",
              "NODE_EXTRA_CA_CERTS")
-# Claude Code's words for a login or a token that Anthropic turns away.
-_TURNED_AWAY = re.compile(r"failed to authenticate|invalid (?:bearer|api|authentication)|not logged in|/login"
-                          r"|(?:expired|revoked)|\b401\b", re.I)
+# Claude Code's words for a login or a token that Anthropic turns away. Other
+# errors speak of a certificate that expired or of /login too.
+_TURNED_AWAY = re.compile(r"\boauth (?:access )?token (?:has |has been |is )?(?:expired|revoked|invalid)\b"
+                          r"|\binvalid (?:bearer|auth) token\b|\blogin (?:expired|reached its time limit)\b"
+                          r"|\bnot logged in\b|\bapi error: 401\b", re.I)
 
 # Runs `claude auth login` as the account: its output comes out, the lines
 # that come in go to it. The end of the input, a signal or the time limit
@@ -86,7 +88,10 @@ try:
                 got = os.read(key.fd, 4096)
                 if key.fd:
                     if not got:
-                        raise SystemExit(child.wait(10))
+                        try:
+                            raise SystemExit(child.wait(10))
+                        except subprocess.TimeoutExpired:
+                            raise SystemExit(124)   # not its own word: 1 would be
                     os.write(1, got)
                 elif not got:
                     raise SystemExit(130)
@@ -283,7 +288,8 @@ def turn_command(exe: str, *, kept_token: bool) -> list[str]:
 
 def _turn(account: str, exe: str, *, kept_token: bool) -> str:
     """What one short run says of the login: "ok", "refused", or '' when it
-    says nothing either way (a spent limit, no network, no answer)."""
+    says nothing either way (a spent limit, no network, a certificate, an
+    account that may not do this, no answer)."""
     start, env = _as(account)
     r = bounded(start + turn_command(exe, kept_token=kept_token), env=env, text=True, timeout=TURN_S)
     try:
@@ -295,7 +301,8 @@ def _turn(account: str, exe: str, *, kept_token: bool) -> str:
     if not doc["is_error"]:
         # Without a login Claude Code answers with this line and no error.
         return "refused" if "not logged in" in str(doc.get("result")).lower() else "ok"
-    turned = doc.get("api_error_status") in (401, 403) or _TURNED_AWAY.search(str(doc.get("result") or ""))
+    # A 403 alone is about the account, the network or the place, not the login.
+    turned = doc.get("api_error_status") == 401 or _TURNED_AWAY.search(str(doc.get("result") or ""))
     return "refused" if turned else ""
 
 

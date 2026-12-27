@@ -4,7 +4,8 @@
   button for the same card, and `connect Claude` in the chat asks for it
   too. Tap Sign in, open Anthropic's own page, sign in there, and paste
   the code it gives you on the card. The card still takes the code when
-  the phone loaded the app again in between. Claude Code itself makes the
+  the phone loaded the app again in between, and it asks again when you paste
+  something else by mistake. Claude Code itself makes the
   sign-in and keeps it, and Tacitus keeps no code. The card works in the
   web chat. On a Mac, on Slack alone, and for another way to sign in, the
   step at the computer stays, and the card or the reply names it.

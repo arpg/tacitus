@@ -64,6 +64,7 @@ the step and whether the account changed.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import platform
@@ -159,6 +160,10 @@ PROVIDERS = {
 # The sign-in page that Claude Code links to, in the forms its releases print.
 CLAUDE_LINK_RE = re.compile(
     r"https://(?:claude\.ai/oauth|claude\.com/cai/oauth)/authorize\?[A-Za-z0-9._~%+=&:/-]{1,2000}")
+
+# What Claude Code prints each time it waits for the code. It prints this
+# once more after a paste that it does not take, below its reason.
+PASTE_PROMPT = "Paste code here"
 
 # What a person calls each provider's sign-in.
 NAMES = {"codex": "codex", "chatgpt": "codex", "claude code": "claude", "claude": "claude"}
@@ -597,16 +602,18 @@ def _store(mode: str, account: str, raw: bytes = b"") -> str:
 
 # ── what the card offers ─────────────────────────────────────────────
 
-def plan(key: str) -> dict:
+def plan(key: str, can_paste: bool = True) -> dict:
     """What `connect Codex` offers now: {"status": "ok", "accounts": [...],
     "title", "lines"} or {"status": "error", "text"}. The accounts are the
     ones whose sign-in is gone; with none, the assistant's own. Asks each
-    account's program, so it takes a second or two."""
+    account's program, so it takes a second or two. `can_paste`: the chat
+    has a place to paste a code; without one a sign-in that needs it has
+    only its step at the computer."""
     import codex_confined as cc
     import codex_login as cl
     p = PROVIDERS[key]
     if p.paste:
-        return _paste_plan(p)
+        return _paste_plan(p, can_paste)
     states = {cl.ASSISTANT: cl.state(cl.ASSISTANT)}
     if cl.owner_used():
         states[cl.OWNER] = cl.state(cl.OWNER)
@@ -650,7 +657,7 @@ def _card_lines(p: Provider, accounts: list[str], broken: bool, with_key: bool =
     return lines
 
 
-def _paste_plan(p: Provider) -> dict:
+def _paste_plan(p: Provider, can_paste: bool) -> dict:
     """The plan of a Claude sign-in: the accounts that are signed out, or
     whose login ends soon; with none, the assistant's own. An account that
     cannot sign in from here gets its step."""
@@ -658,13 +665,14 @@ def _paste_plan(p: Provider) -> dict:
     states = {a: cl.state(a) for a in (cl.ASSISTANT, *([cl.OWNER] if cl.owner_used() else []))}
     broken = [a for a, (ok, _ends) in states.items() if ok is False]
     accounts = broken or [a for a, (_ok, ends) in states.items() if ends_soon(ends)] or [cl.ASSISTANT]
-    here = [a for a in accounts if available(p.key, a)[0]]
+    here = [a for a in accounts if can_paste and available(p.key, a)[0]]
     sorts = {cl.ASSISTANT: "answers you", cl.OWNER: "sorts your mail"}
     # An account with no sign-in from here keeps its own step.
     left = [f"The Claude that {sorts[a]} needs a sign-in too, and that one is done at the computer: "
             f"`{cl.sign_in_command(a)}`" for a in accounts if a not in (here or accounts[:1])]
     if not here:
-        return {"status": "error", "text": " ".join([available(p.key, accounts[0])[1], *left])}
+        return {"status": "error", "text": " ".join(
+            [":information_source: " + at_the_computer(p.key, accounts[0]), *left])}
     lines = []
     if len(here) > 1:
         lines.append("Two sign-ins are needed: for the Claude that answers you, and for the one that sorts your "
@@ -827,8 +835,9 @@ def _turned_down(said: str, sent: bool) -> bool:
 
 def _paste_sign_in(account: str, on_ask, on_sent, control: int) -> bool:
     """Run Claude Code's own sign-in as `account` until it says that it is
-    done. `on_ask(link, until, again)` gets the link once, and again when the
-    program wants the whole code; `on_sent()` is called before a code goes to
+    done. `on_ask(link, until, again)` gets the link once, and again each time
+    the program asks once more, whatever it found wrong with what was pasted;
+    `on_sent()` is called before a code goes to
     it. `control` is the descriptor whose lines are the code, and whose end
     cancels: what comes in is written to the program and to nothing else. A
     program that has the code gets FINISH_S to end by itself. Returns whether
@@ -842,6 +851,7 @@ def _paste_sign_in(account: str, on_ask, on_sent, control: int) -> bool:
                             cwd="/", start_new_session=True, env=env)
     said, link, asked, last = "", "", False, time.time() + CODE_WAIT_S
     sent = closed = False
+    whole, codes = "", 0
     try:
         with selectors.DefaultSelector() as sel:
             sel.register(proc.stdout, selectors.EVENT_READ, "out")
@@ -861,6 +871,7 @@ def _paste_sign_in(account: str, on_ask, on_sent, control: int) -> bool:
                             sel.unregister(control)
                         elif asked:
                             on_sent()
+                            codes += 1
                             said, asked, sent, until = "", False, True, time.time() + CODE_WAIT_S
                             try:
                                 proc.stdin.write(code)
@@ -871,14 +882,16 @@ def _paste_sign_in(account: str, on_ask, on_sent, control: int) -> bool:
                         continue
                     chunk = os.read(proc.stdout.fileno(), 4096)
                     over = not chunk
-                    said += chunk.decode("utf-8", "replace")
-                    if len(said) > OUTPUT_MAX:
+                    text = chunk.decode("utf-8", "replace")
+                    said, whole = said + text, whole + text
+                    if len(whole) > OUTPUT_MAX:
                         raise _Ended("failed", sent)
                 if not link and (link := read_link(said)):
                     said, asked, last = "", True, time.time() + CODE_TTL_S
                     until = last
                     on_ask(link, last, False)
-                elif link and not asked and not over and "the full code" in said:
+                elif link and not asked and not over and whole.count(PASTE_PROMPT) > codes:
+                    # It asked more often than it got a code: it took none.
                     if closed:
                         raise _Ended("cancelled")
                     said, asked, sent, until = "", True, False, last
@@ -1115,11 +1128,11 @@ def _account_line(p: Provider, before: list[str]) -> str:
     return ""
 
 
-def _joined(notes: list[tuple[str, str]]) -> str:
+def _joined(notes: list[tuple[str, str]], of: int) -> str:
     """What to say of each account besides, each thing once: `notes` has
-    (account, words). With two accounts it says which one is meant."""
+    (account, words). On a card for two (`of`) it says which one is meant."""
     said = [(a, text) for a, text in notes if text]
-    if len(notes) < 2:
+    if of < 2:
         return "".join(text for _a, text in said)
     if len(said) == 2 and said[0][1] == said[1][1]:
         return " For both:" + said[0][1]
@@ -1152,18 +1165,23 @@ def run(request: dict, control: int, emit) -> dict:
     audit("started", provider=p.key, accounts=accounts)
     before: list[str] = []
     notes: list[tuple[str, str]] = []
+    late = ""
+
+    def ask(n: int, link: str, until: float, again: bool) -> None:
+        if again:       # the program took no code, so a cut-off has none to tell of
+            _move(nonce, "begun", "begun", sent=False)
+        emit({"status": "ask", "n": n, "of": len(accounts), "link": link, "until": until, "again": again})
     for n, account in enumerate(accounts, 1):
         home = None if p.paste else _new_folder()
         try:
             if p.paste:
                 import claude_login
                 was = claude_login.status(account)
-                late = _paste_run(account, was, lambda link, until, again, n=n: emit(
-                    {"status": "ask", "n": n, "of": len(accounts), "link": link, "until": until, "again": again}),
-                    lambda: _move(nonce, "begun", "begun", sent=True), control)
+                late = _paste_run(account, was, functools.partial(ask, n),
+                                  lambda: _move(nonce, "begun", "begun", sent=True), control) or late
                 word, said = _settle(p, account, was)
                 before.append(word)
-                notes.append((account, late + said))
+                notes.append((account, said))
             else:
                 raw = _sign_in(p, exe, home, lambda code, until, n=n: emit(
                     {"status": "code", "n": n, "of": len(accounts), "link": p.link, "code": code, "until": until}),
@@ -1175,7 +1193,7 @@ def run(request: dict, control: int, emit) -> dict:
             text = e.text if isinstance(e, Refused) else _ended_text(p, why)
             if n > 1:
                 text += " The first of the two sign-ins worked, so only the second is left."
-                text += _joined(notes) + _account_line(p, before)
+                text += _joined(notes, len(accounts)) + _account_line(p, before)
             return {"status": "ended", "why": why, "text": text, "saved": n - 1}
         finally:
             if home:
@@ -1184,7 +1202,7 @@ def run(request: dict, control: int, emit) -> dict:
               account_changed={"saved": False, "same": False, "changed": True}.get(before[-1], before[-1]))
         emit({"status": "saved", "n": n, "of": len(accounts)})
     _unmark(p.key)
-    return {"status": "ok", "text": done_text(p, before, _joined(notes)), "saved": len(accounts)}
+    return {"status": "ok", "text": done_text(p, before, late + _joined(notes, len(accounts))), "saved": len(accounts)}
 
 
 def main(argv=None) -> int:

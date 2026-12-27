@@ -1091,7 +1091,7 @@ function signinPart(msg) {
     field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
     return [h('p', {}, 'Sign in there. The page then gives you a code. Copy it, come back and paste it here:'),
       h('div', { class: 'signin-code' }, field, go),
-      said || s.again ? h('p', { class: 'error' }, said || 'That was not the whole code. Copy all of it, with the # in the middle.') : ''];
+      said || s.again ? h('p', { class: 'error' }, said || `That was not the code from ${s.company}'s page. Copy the long one, with the # in the middle.`) : ''];
   };
   load();
   return part;
