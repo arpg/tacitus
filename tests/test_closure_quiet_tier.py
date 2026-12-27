@@ -701,9 +701,9 @@ def test_the_file_after_a_refused_reply_is_heard_when_two_have_written(ea, monke
 
 
 @pytest.mark.parametrize("asked, signal, does", [
-    ([PAT_ASKS, SAM_ASKS], "replied_several_asked", "proposed"),
+    ([PAT_ASKS, SAM_ASKS], "", "proposed"),
     ([SAM_ASKS], "replied_to_new_ask", "closed")])
-def test_the_send_button_names_a_reply_where_two_have_written(ea, monkeypatch, capsys, asked, signal, does):
+def test_a_send_closes_only_where_one_person_has_written(ea, monkeypatch, capsys, asked, signal, does):
     """The bot asks before it settles a send. The owner's earlier mail left
     from an address his profile does not name."""
     import accounts
@@ -718,7 +718,7 @@ def test_the_send_button_names_a_reply_where_two_have_written(ea, monkeypatch, c
     monkeypatch.setattr(scrubber, "_user_addresses", lambda: {ME})
     scrubber.cmd_new_ask_reply(argparse.Namespace(id="response-s1", sent_now=True))
     assert json.loads(capsys.readouterr().out)["signal"] == signal
-    assert _settle(conn, "response-s1", signal)["action"] == does
+    assert _settle(conn, "response-s1", signal or "send_reply_row")["action"] == does
 
 
 def test_every_list_of_the_owners_replies_knows_each_signal():

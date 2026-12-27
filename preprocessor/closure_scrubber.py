@@ -3137,11 +3137,11 @@ def _sent_copies(graph, msgs: list | None) -> list[dict]:
 
 
 def cmd_new_ask_reply(args) -> int:
-    """Print {"signal": ...} for a send in one row's thread. On a row a new
-    message reopened: `replied_to_new_ask` when the send answers the one
-    person who wrote since its close, and `replied_several_asked` when more
-    than one has. Else "". The bot asks before it settles a send on the
-    thread's reply row."""
+    """Print {"signal": ...} for a send in one row's thread: the signal
+    `replied_to_new_ask` when the row was reopened by a new message and
+    the send answers the one person who wrote since its close, else "", and
+    then the send's own signal proposes in every policy state. The bot
+    asks before it settles a send on the thread's reply row."""
     out = {"signal": ""}
     entry = ledger_mod.get_entry(args.id) or {}
     conv = (entry.get("conversation_id") or "").strip()
@@ -3155,9 +3155,7 @@ def cmd_new_ask_reply(args) -> int:
         msgs = fetch(conv) if fetch else None
         mine = _own_writers(_sent_copies(graph, msgs))
         at = answers_new_ask(entry, msgs, mine, sent_now=args.sent_now)
-        if len(_writers_since_close(entry, msgs, mine)) > 1:
-            out = {"signal": closure.SEVERAL_ASKED_REPLY}
-        elif at:
+        if at:
             out = {"signal": closure.NEW_ASK_REPLY, "sent": at}
     print(json.dumps(out))
     return 0
