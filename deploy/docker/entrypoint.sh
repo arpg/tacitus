@@ -679,10 +679,9 @@ owner_codex_logged_in() {
 }
 
 # The owner's own Codex sign-in, which sorts the mail (mail_tagger.py runs
-# as the owner). With Codex alone only: with both, Claude can sort it. The
-# person may leave it out; the doctor then names the same command
-# (preprocessor/codex_login.py, sign_in_command). It never becomes ea-bot's
-# sign-in, nor ea-bot's this one.
+# as the owner). Asked for with Codex alone. The person may leave it out; the
+# doctor then names the same command (preprocessor/codex_login.py,
+# sign_in_command). It never becomes ea-bot's sign-in, nor ea-bot's this one.
 setup_owner_codex_login() {
     local usual=y
     [ "$(ai_picked)" = codex ] && mountpoint -q "$OWNER_HOME/.codex" || return 0

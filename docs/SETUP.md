@@ -1176,6 +1176,9 @@ that Codex's own sandbox keeps a command in its folder and off the network. When
 does not, the step installs nothing and stops before the sign-in
 ([docs/codex-harness.md](codex-harness.md), "On a Mac").
 
+In Docker, setup asks for ea-bot's sign-in first. With Codex alone it then offers yours,
+which you can leave out ([docker.md](docker.md#codex), The second sign-in).
+
 ### When a Codex sign-in ends
 
 You can sign in again from your phone. A reply that failed for this has a card under it.
