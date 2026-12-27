@@ -1925,7 +1925,9 @@ then `--update` when the audit says its list differs
   (`graph_gate_client.py`). It has no token. Its `authenticate()` raises. The gate serves only the
   owner's uid, which it checks from the socket's peer credentials. So the resident still goes
   through the mediator. The gate reads the request against a fixed list (`graph_gate_policy.py`),
-  adds the token, and sends it.
+  adds the token, and sends it. It reads each answer once, up to 71 MB (`MAX_ANSWER`, what one
+  message on the socket can carry), and at most twice that in all from the connection. A larger
+  answer is an error (status 413, which no caller tries again), and the connection is closed.
 - **The list.** Reads are allowed. Drafts, reply and forward drafts, moves, marks, files on a draft,
   folders, task lists, free-busy lookups, and events with no guests are allowed. A delete of a
   message is allowed when the gate itself reads that the message is a draft. A change or a delete of
