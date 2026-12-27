@@ -2971,6 +2971,9 @@ def run_full_daily(force_full: bool = False) -> dict:
             calendar_events=calendar,
             gmail_accounts=_gmail_accts,
             dry_run=False,
+            # A reply on a row a new message reopened is judged by who has
+            # written in the thread since.
+            outlook_thread_fetch=closure_scrubber.thread_reader(graph),
         )
         if _scrub["closed"]:
             print(f"  Closure scrubber: closed {_scrub['closed']} ledger items "

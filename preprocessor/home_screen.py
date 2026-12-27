@@ -149,7 +149,7 @@ OWNER_SIGNALS = frozenset({
     "user_stated", "user_confirmed", "user_dashboard", "user_handled", "user_sent_myself",
     "user_feedback", "user_archived", "user_replied_outlook", "user_replied", "linked_send",
     "send_reply_row", "meeting_response_sent", "replied_and_archived", "replied_with_document",
-    "replied_to_new_ask"})
+    "replied_to_new_ask", "replied_several_asked"})
 # A request card kind that is a draft Tacitus made.
 DRAFT_KINDS = frozenset({"send", "bulk", "schedule"})
 _SHORTCODE_RE = re.compile(r":[a-z0-9_+-]+:")
