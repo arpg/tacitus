@@ -1231,6 +1231,9 @@ def _sent_with_bodies(days: int = 14) -> list:
         return []
 
 
+UNPLACED_OFFER = "You named your times on their clock, so check which hour they mean."
+
+
 def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: list | None = None) -> list:
     """Find emails that contain scheduling requests we haven't responded to.
 
@@ -1345,6 +1348,7 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
                 "from_record": True,
             })
 
+    import invite_offer as _io
     slots: dict = {}
     if offers:
         have = {r["message_id"]: r for r in requests_found}
@@ -1359,13 +1363,19 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             if any(skip in from_addr.lower() for skip in ["noreply", "no-reply", "notifications"]):
                 continue
             try:
-                state, picks, others = _sts.classify_reply(m.get("bodyPreview", "") or "", offer["times"],
+                state, picks, others = _sts.classify_reply(m.get("bodyPreview", "") or "", offer["times"] or offer["unplaced"],
                                                            today=_sts.day_of(m), at=_sts._dt(m.get("receivedDateTime")))
             except Exception as e:  # one message's reading never stops the others
                 print(f"  message {mid[-8:]} not read for a time: {type(e).__name__}", file=sys.stderr)
                 continue
             handoff = ""
-            if state == "accepted":
+            if not offer["times"]:
+                # Another time they name may be on either clock: a thread reads it.
+                if state == "none" and not _io.says_yes_to_a_day(_sts.new_text(m.get("bodyPreview", "") or "")):
+                    continue
+                kind, times, handoff = "proposes-times", [t["start"] for t in others], UNPLACED_OFFER
+                note = "Answered times that the user named on their clock."
+            elif state == "accepted":
                 kind, times, note = "confirmation", [picks[0]["start"]], f"Accepted {picks[0]['start']}, one of the times the user offered."
                 slots[mid] = picks[0]
             elif state in ("counter", "several", "unsure"):
@@ -1382,7 +1392,10 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             if prior is not None:
                 # The record pass found it too: the thread's own times win,
                 # and the two agree or the item says they do not.
-                prior["offered_times"] = times
+                # A yes to another hour that the text gives no full time for
+                # ("Tuesday after 3 PM works") leaves the record's own times.
+                prior["offered_times"] = times or [t for t in prior.get("offered_times") or []
+                                                   if offer["times"] and _sts.match_offered([t], offer["times"]) is None]
                 prior["kind"] = kind
                 prior["offered_match"] = (state == "accepted")
                 if handoff:
@@ -1396,12 +1409,13 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
                 "offered_match": state == "accepted", **({"handoff": handoff} if handoff else {}),
             })
 
-    import invite_offer as _io
     words = {m.get("id"): _sts.new_text(m.get("bodyPreview", "") or "") for m in inbox if m.get("id")}
     grounded = []
     for r in requests_found:
+        offer = offers.get(r.get("conversation_id") or "")
+        if r.get("kind") == "confirmation" and offer and not offer["times"] and offer["at"] < (r.get("received") or ""):
+            r.update(kind="proposes-times", offered_times=[], handoff=UNPLACED_OFFER)
         if r.get("kind") == "confirmation" and r.get("from_record") and not r.get("offered_match"):
-            offer = offers.get(r.get("conversation_id") or "")
             pick = (_sts.match_offered(r.get("offered_times"), offer["times"])
                     if offer and offer["at"] < (r.get("received") or "") else None)
             if pick is None:
@@ -1409,7 +1423,10 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             r.update(offered_times=[pick["start"]], offered_match=True)
             if _io.refuses(words.get(r["message_id"], ""), pick, _sts._tz()):
                 continue  # their own words say no to it: no acceptance
-            if len(offer["times"]) > 1:
+            if _io.off_our_clock(words.get(r["message_id"], ""), False, _sts._tz(),
+                                 _sts._dt(r.get("received")) or datetime.now(timezone.utc)):
+                r["handoff"] = "They named the time on another clock."
+            elif len(offer["times"]) > 1:
                 # Their words name none of the times; the record alone chose
                 # one of several. A thread reads it; code stages nothing.
                 r["handoff"] = "Their reply names no day or time, and you offered several."
