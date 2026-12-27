@@ -9,8 +9,9 @@
   words. With Codex alone it asks for no Claude sign-in; with a sandbox that
   does not hold it stops and records nothing; with no record it is Claude.
   Its functions run here with the accounts stubbed.
-- With Codex alone it offers the owner a second sign-in, for the mail. That
-  one is in a volume of its own, 0700, which no service of ea-bot's has.
+- It offers the owner a second sign-in to the AI that does the work, Claude
+  or Codex, for the mail. That one is in a volume of its own, 0700, which no
+  service of ea-bot's has.
 - At each start the sandbox check's answer is kept for codex_cli.run, which
   starts nothing in a container without one that passed.
 No Codex runs, and no container starts: tests/install/docker-smoke.sh codex
@@ -33,6 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DOCKER = ROOT / "deploy" / "docker"
 sys.path.insert(0, str(ROOT / "preprocessor"))
 
+import claude_login  # noqa: E402
 import codex_cli  # noqa: E402
 import codex_confined as cc  # noqa: E402
 import codex_harness  # noqa: E402
@@ -42,8 +44,7 @@ import model_routing as mr  # noqa: E402
 
 ENTRY = (DOCKER / "entrypoint.sh").read_text()
 TURN_SERVICES = {"scheduler", "bot", "setup", "agent", "owner"}
-MAIL_SERVICES = {"scheduler", "setup", "owner"}     # with the owner's own Codex sign-in
-OWNER_LOGIN = "docker compose run --rm owner codex login --device-auth"
+MAIL_SERVICES = {"scheduler", "setup", "owner"}     # with the owner's own sign-ins
 NO_NAMESPACE = "Codex did not run a command in its sandbox: bwrap: No permissions to create a new namespace"
 
 
@@ -99,6 +100,12 @@ def test_the_allowance_is_on_the_services_that_run_a_turn_and_in_one_file():
     assert extra["volumes"] == {"ea-bot-codex": None, "owner-codex": None}
     assert "codex:" not in (ROOT / "compose.yaml").read_text(), "Claude alone has neither volume"
     assert "security_opt" not in (ROOT / "compose.yaml").read_text()
+    own = {n for n, s in base["services"].items() if "owner-claude" in json.dumps(s.get("volumes") or [])}
+    assert own == MAIL_SERVICES, "the owner's Claude sign-in is with no service of ea-bot's either"
+    for name in own:
+        assert base["services"][name]["volumes"] == [
+            *base["x-ea"]["volumes"], "owner-claude:/home/${OWNER_USER:-owner}/.claude"], name
+    assert "owner-claude" in base["volumes"] and base["volumes"]["owner-claude"] is None
     whole = _yaml(ROOT / "compose.codex.yaml")
     assert whole == {"name": base["name"],
                      "include": [{"path": ["compose.yaml", "deploy/docker/codex.yaml"]}]}
@@ -181,12 +188,13 @@ say() { printf '== %s\n' "$*"; }
 run_as_owner() {
     case "$1" in
         codex) echo "owner: $*" >> "$CALLS"; [ "${SIGNS_IN:-1}" = 1 ] && echo '{"made_up": true}' > "$OWNER_HOME/.codex/auth.json" ;;
+        claude) echo "owner: $*" >> "$CALLS"; [ "${SIGNS_IN:-1}" = 1 ] && echo '{"made_up": true}' > "$OWNER_HOME/.claude/.credentials.json" ;;
         *) env HOME="$OWNER_HOME" "$@" ;;
     esac
 }
 run_as_owner_with_env() {
     case "$*" in *"model_routing.py show --json") printf '%s\n' "${SWITCH:-}"; return ;; esac
-    case "$*" in *"codex_login.py sorts-mail") [ "${SORTS:-0}" = 1 ]; return ;; esac
+    case "$*" in *"${SORTER:-codex}_login.py sorts-mail") [ "${SORTS:-0}" = 1 ]; return ;; esac
     echo "owner: ${*##*/}" >> "$CALLS"
 }
 run_as_ea_bot() { case "$1" in claude|codex) echo "ea-bot: $*" >> "$CALLS" ;; *) "$@" ;; esac; }
@@ -200,7 +208,7 @@ SETUP_PROFILE="${MODE:-reviewer}"; SETUP_AI_ANSWERED=0
 """
 ASKS = ("answer", "ask", "ask_secret", "ask_yn", "ai_picked", "codex_check_words", "codex_gate", "setup_ai_question",
         "setup_claude_login", "setup_codex_login", "setup_ai_routing", "routing_table", "live_worker",
-        "owner_codex_logged_in", "setup_owner_codex_login", "prepare_owner_codex",
+        "setup_owner_login", "prepare_owner_ai", "prepare_owner_login",
         "setup_has_chat", "install_mode", "start_command", "setup_doctor")
 
 
@@ -209,7 +217,7 @@ def box(tmp_path):
     """The setup role's AI steps with a made-up owner and ea-bot."""
     if not shutil.which("jq"):
         pytest.skip("jq is not on this computer")
-    for folder in ("owner/.ea-private", "owner/.codex", "bot/.codex"):
+    for folder in ("owner/.ea-private", "owner/.codex", "owner/.claude", "bot/.codex"):
         (tmp_path / folder).mkdir(parents=True)
 
     class Box:
@@ -218,14 +226,14 @@ def box(tmp_path):
         own = tmp_path / "owner/.codex"
 
         def run(self, steps="setup_ai_question; setup_claude_login; setup_codex_login; setup_ai_routing; "
-                            "setup_owner_codex_login; setup_doctor", *, typed="", answers=None, holds=True, detail="made-up reason", **env):
+                            "setup_owner_login; setup_doctor", *, typed="", answers=None, holds=True, detail="made-up reason", **env):
             self.calls.write_text("")
             file = tmp_path / "answers.json"
             file.write_text(json.dumps(answers or {}))
             script = STUBS + "".join(_shell_fn(f) for f in ASKS)
             script += f'CODEX_CHECK=""\nCODEX_RECORD="{self.record}"\n{steps}\n'
             r = subprocess.run(
-                ["bash", "-c", script], input=typed, capture_output=True, text=True, cwd=tmp_path,
+                ["bash", "-c", script], input=typed + "\n", capture_output=True, text=True, cwd=tmp_path,
                 env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "CALLS": str(self.calls),
                      "CHECK_SAYS": json.dumps({"ok": holds, "detail": detail, "got_out": False}),
                      "ANSWERS_FILE": "" if answers is None else str(file), "CODE_DIR": str(ROOT),
@@ -331,90 +339,125 @@ def test_setup_run_again_offers_the_answer_and_keeps_the_model(box):
 
 # ── the owner's own sign-in, which sorts the mail ────────────────────
 
-OFFER = "A second Codex sign-in, to sort your mail"
-WHY = "Your mail is sorted apart from the assistant, so Codex needs a sign-in of your own for it."
+LOGIN = {"codex": "codex login --device-auth", "claude": "claude auth login"}
+FILE = {"codex": ".codex/auth.json", "claude": ".claude/.credentials.json"}
 
 
-@pytest.mark.parametrize("sorts,typed,asked,signs", [
-    ("1", "2\n\n", "[Y/n]", True), ("1", "2\nn\n", "[Y/n]", False),
-    ("0", "2\n\n", "[y/N]", False), ("0", "2\ny\n", "[y/N]", True)])
-def test_codex_alone_offers_the_owner_a_sign_in_that_may_be_left_out(box, sorts, typed, asked, signs):
-    r = box.run(typed=typed, SORTS=sorts)
+def _later(ai):
+    """The one command, as setup, the doctor and Settings give it."""
+    return f"docker compose run --rm owner {LOGIN[ai]}"
+
+
+def _offered(r, ai):
+    name = ai.capitalize()
+    return (f"A second {name} sign-in, to sort your mail" in r.stdout
+            and f"Your mail is sorted apart from the assistant, so {name} needs a sign-in of your own for it." in r.stdout
+            and f"Without it {name} cannot sort your mail. Everything else works." in r.stdout)
+
+
+# What a person types up to the offer: the AI, and how Claude signs in.
+WORKS = [("codex", "2\n"), ("claude", "1\n1\n"), ("claude", "3\n1\n"), ("codex", "4\n1\n")]
+
+
+@pytest.mark.parametrize("ai,typed", WORKS)
+@pytest.mark.parametrize("sorts,answer,signs", [
+    ("1", "\n", True), ("1", "n\n", False), ("0", "\n", False), ("0", "y\n", True)])
+def test_the_owner_is_offered_a_sign_in_to_the_ai_that_works(box, tmp_path, ai, typed, sorts, answer, signs):
+    """With both set up, the one that does the work: it sorts the mail."""
+    r = box.run(typed=typed + answer, SORTS=sorts, SORTER=ai)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert OFFER in r.stdout and WHY in r.stdout
-    assert "Without it Codex cannot sort your mail. Everything else works." in r.stdout
+    assert _offered(r, ai) and r.stdout.count("sign-in, to sort your mail") == 1
     assert ("you can leave this for later" in r.stdout) == (sorts == "0")
-    assert ("owner: codex login --device-auth" in box.did) == signs
-    assert (OWNER_LOGIN in r.stdout) != signs, "left out, it names the one command"
-    assert box.did.count("ea-bot: codex login --device-auth") == 1
+    assert [ln for ln in box.did if ln.startswith(("owner: claude", "owner: codex"))] == \
+        ([f"owner: {LOGIN[ai]}"] if signs else [])
+    assert (_later(ai) in r.stdout) != signs, "left out, it names the one command"
+    assert box.did.count(f"ea-bot: {LOGIN[ai]}") == 1
     assert not (box.conf.parent / "auth.json").exists(), "neither account gets the other's"
+    assert (tmp_path / "owner" / FILE[ai]).exists() == signs
 
 
 def test_setup_makes_the_offer_once_the_choice_of_ai_is_written():
-    """The offer asks the routing table whether Codex sorts the mail."""
+    """The offer asks the routing table which AI sorts the mail."""
     steps = _shell_fn("setup_role").split()
-    assert steps.index("setup_codex_login") < steps.index("setup_ai_routing") < steps.index("setup_owner_codex_login")
+    assert steps.index("setup_claude_login") < steps.index("setup_codex_login") < steps.index("setup_ai_routing") \
+        < steps.index("setup_owner_login")
 
 
-def test_the_owners_sign_in_that_did_not_finish_names_the_command(box):
-    r = box.run(typed="2\ny\n", SIGNS_IN="0")
-    assert r.returncode == 0 and "did not finish" in r.stdout and OWNER_LOGIN in r.stdout
+@pytest.mark.parametrize("ai,typed", WORKS[:2])
+def test_the_owners_sign_in_that_did_not_finish_names_the_command(box, ai, typed):
+    r = box.run(typed=typed + "y\n", SIGNS_IN="0")
+    assert r.returncode == 0 and "did not finish" in r.stdout and _later(ai) in r.stdout
 
 
-def test_the_owners_sign_in_that_is_there_is_kept(box):
-    (box.own / "auth.json").write_text("made up")
-    r = box.run(typed="2\n")
-    assert OFFER in r.stdout and "You made this sign-in already." in r.stdout
-    assert OWNER_LOGIN in r.stdout, "the file alone does not say that the sign-in still works"
-    assert not any(ln.startswith("owner: codex") for ln in box.did)
-    assert (box.own / "auth.json").read_text() == "made up"
+@pytest.mark.parametrize("ai,typed", WORKS[:2])
+def test_the_owners_sign_in_that_is_there_is_kept(box, tmp_path, ai, typed):
+    login = tmp_path / "owner" / FILE[ai]
+    login.write_text("made up")
+    r = box.run(typed=typed)
+    assert f"A second {ai.capitalize()} sign-in" in r.stdout and "You made this sign-in already." in r.stdout
+    assert _later(ai) in r.stdout, "the file alone does not say that the sign-in still works"
+    assert not any(ln == f"owner: {LOGIN[ai]}" for ln in box.did)
+    assert login.read_text() == "made up"
 
 
-def test_an_answers_file_names_the_command_and_asks_nothing(box):
-    r = box.run(answers={"ai": "codex"}, SORTS="1")
-    assert r.returncode == 0 and WHY in r.stdout and OWNER_LOGIN in r.stdout
-    assert not any("codex login" in ln for ln in box.did)
+@pytest.mark.parametrize("ai", ["codex", "claude"])
+def test_an_answers_file_names_the_command_and_asks_nothing(box, ai):
+    r = box.run(answers={"ai": ai}, SORTS="1", SORTER=ai)
+    assert r.returncode == 0 and _offered(r, ai) and _later(ai) in r.stdout
+    assert not any(LOGIN[ai] in ln for ln in box.did)
 
 
-@pytest.mark.parametrize("typed,env", [
-    ("1\n1\n", {}), ("3\n1\n", {}), ("4\n1\n", {}), ("2\n", {"NO_VOLUME": "owner"})])
-def test_no_other_install_hears_of_a_second_sign_in(box, typed, env):
-    r = box.run(typed=typed, SORTS="1", **env)
+@pytest.mark.parametrize("ai,typed", WORKS)
+def test_setup_without_the_volume_says_nothing_of_a_second_sign_in(box, ai, typed):
+    """compose files of before the volume, with the image of now."""
+    r = box.run(typed=typed, SORTS="1", SORTER=ai, NO_VOLUME="owner")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "second Codex" not in r.stdout and OWNER_LOGIN not in r.stdout
-    assert not any(ln.startswith("owner: codex") for ln in box.did)
+    assert "A second" not in r.stdout and _later(ai) not in r.stdout
+    assert not any(ln.startswith(("owner: claude", "owner: codex")) for ln in box.did)
 
 
-def test_the_owners_folder_is_closed_whatever_made_it(box, tmp_path):
+@pytest.mark.parametrize("ai", ["claude", "codex"])
+def test_the_owners_folder_is_closed_whatever_made_it(box, tmp_path, ai):
     """In the image, and again at each start for a volume with other modes."""
-    assert 'install -d -o "$OWNER_USER" -g "$OWNER_GID" -m 0700 "/home/$OWNER_USER/.codex"' in \
+    assert f'install -d -o "$OWNER_USER" -g "$OWNER_GID" -m 0700 "/home/$OWNER_USER/.{ai}"' in \
         (ROOT / "Dockerfile").read_text()
     for role in ("scheduler", "owner"):
         body = re.search(rf"^    {role}\)\n(.*?)^        ;;$", ENTRY, re.M | re.S).group(1)
-        assert "prepare_owner_codex\n" in body, role
-    assert "prepare_owner_codex\n" in _shell_fn("setup_role")
+        assert "prepare_owner_ai\n" in body, role
+    assert "prepare_owner_ai\n" in _shell_fn("setup_role")
     me = subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
-    login, elsewhere = box.own / "auth.json", tmp_path / "elsewhere"
+    login, elsewhere = tmp_path / "owner" / FILE[ai], tmp_path / "elsewhere"
+    own, other = login.parent, next(tmp_path / "owner" / f for a, f in FILE.items() if a != ai).parent
     login.write_text("made up")
     login.chmod(0o666)
-    box.own.chmod(0o777)
+    own.chmod(0o777)
     # chown takes root; that it never follows a link is what counts here.
-    steps = 'PATH="$PWD/stub:$PATH"; prepare_owner_codex'
+    steps = 'PATH="$PWD/stub:$PATH"; prepare_owner_ai'
     (tmp_path / "stub").mkdir()
     (tmp_path / "stub/chown").write_text('#!/bin/sh\necho "owner: chown $*" >> "$CALLS"\n')
     (tmp_path / "stub/chown").chmod(0o755)
-    r = box.run(steps, OWNER_USER=me)
-    assert r.returncode == 0, r.stderr
-    assert (box.own.stat().st_mode & 0o777, login.stat().st_mode & 0o777) == (0o700, 0o600)
-    assert box.did == [f"owner: chown -h {me}:{me} {p}" for p in (box.own, login)]
+
+    def closed(**env):
+        r = box.run(steps, OWNER_USER=me, **env)
+        assert r.returncode == 0, r.stderr
+        return [ln for ln in box.did if not ln.endswith(f" {other}")]
+    assert closed() == [f"owner: chown -h {me}:{me} {p}" for p in (own, login)]
+    assert (own.stat().st_mode & 0o777, login.stat().st_mode & 0o777) == (0o700, 0o600)
     login.rename(elsewhere)
     elsewhere.chmod(0o644)
     login.symlink_to(elsewhere)
-    box.run(steps, OWNER_USER=me)
-    assert elsewhere.stat().st_mode & 0o777 == 0o644 and box.did == [f"owner: chown -h {me}:{me} {box.own}"]
-    box.own.chmod(0o755)
-    box.run(steps, OWNER_USER=me, NO_VOLUME="owner")
-    assert box.did == [] and box.own.stat().st_mode & 0o777 == 0o755, "no volume, nothing to fix"
+    assert closed() == [f"owner: chown -h {me}:{me} {own}"] and elsewhere.stat().st_mode & 0o777 == 0o644
+    own.chmod(0o755)
+    assert closed(NO_VOLUME="owner") == [] and own.stat().st_mode & 0o777 == 0o755, "no volume, nothing to fix"
+
+
+def test_the_image_has_one_claude_that_no_account_can_change():
+    """The owner's processes run it too, so it is not in ea-bot's home."""
+    text = (ROOT / "Dockerfile").read_text()
+    step = next(s for s in text.split("\nRUN ") if "$CLAUDE_CODE_SHA256_X64" in s)
+    assert 'install -D -o root -g root -m 0755 /tmp/claude "/opt/claude-code/${CLAUDE_CODE_VERSION}/claude"' in step
+    assert "exec /opt/claude-code/%s/claude" in step and "> /usr/local/bin/claude" in step
+    assert "DISABLE_AUTOUPDATER=1" in step and "ln -s /usr/local/bin/claude /home/ea-bot/.local/bin/claude" in step
 
 
 CLAUDE_REC, CODEX_REC = ["set-up --look claude", "set-up --remove codex"], ["set-up --look codex", "set-up --remove claude"]
@@ -675,7 +718,8 @@ def test_what_to_do_goes_by_the_cause(tmp_path, monkeypatch, capsys, detail, lim
 def test_the_sign_in_command_in_a_container_is_docker_s(monkeypatch):
     assert codex_login.sign_in_command(codex_login.OWNER) == "codex login --device-auth"
     monkeypatch.setenv("EA_CONTAINER", "docker")
-    assert codex_login.sign_in_command(codex_login.OWNER) == OWNER_LOGIN
+    assert codex_login.sign_in_command(codex_login.OWNER) == _later("codex")
+    assert claude_login.sign_in_command(claude_login.OWNER) == _later("claude")
     assert codex_login.sign_in_command(codex_login.ASSISTANT) == \
         "docker compose run --rm agent codex login --device-auth"
 

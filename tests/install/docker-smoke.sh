@@ -215,27 +215,35 @@ assert hs._store("look", cl.ASSISTANT) == "there"' || fail "the next container d
         || fail "the saved sign-in is not the one in ea-bot's volume"
 }
 
-# The owner's own sign-in, for the mail: with loose modes at the start of a
-# container it is closed again, and ea-bot reads it in no container.
-smoke_codex_owner() {
-    local cmd="docker compose run --rm owner codex login --device-auth" owner dir
-    owner="$(image_owner)"; dir="/home/$owner/.codex"
-    log "codex: the owner's own sign-in"
+# The owner's own sign-ins, for the mail: with loose modes at the start of a
+# container each is closed again, and ea-bot reads it in no container.
+smoke_owner_logins() {
+    local cmd="docker compose run --rm owner codex login --device-auth"
+    log "the owner's own sign-ins"
     grep -qF "    $cmd" "$WORK/setup" || fail "setup does not name the command of the second sign-in"
     grep -E '^\[.*codex: sorting mail' "$WORK/setup" | grep -qF "$cmd" \
         || fail "the doctor does not name the command of the second sign-in"
+    owner_login_is_closed .codex auth.json
+    owner_login_is_closed .claude .credentials.json
+    codex_compose run --rm -T owner sh -c 'claude --version && ! test -w "$(readlink -f "$(command -v claude)")"' \
+        || fail "the owner has no Claude Code, or can change it"
+}
+
+owner_login_is_closed() {
+    local dir file="$2"
+    dir="/home/$(image_owner)/$1"
     codex_compose run --rm -T owner sh -c '
-        [ "$(stat -c "%U %a" "$HOME/.codex")" = "$USER 700" ] || exit 1
-        echo "{\"made_up\": true}" > "$HOME/.codex/auth.json"
-        chmod 666 "$HOME/.codex/auth.json"; chmod 777 "$HOME/.codex"' \
-        || fail "the owner's Codex folder is not the owner's alone"
+        [ "$(stat -c "%U %a" "$1")" = "$USER 700" ] || exit 1
+        echo "{\"made_up\": true}" > "$1/$2"
+        chmod 666 "$1/$2"; chmod 777 "$1"' _ "$dir" "$file" \
+        || fail "the owner's folder $dir is not the owner's alone"
     codex_compose run --rm -T owner sh -c '
-        [ "$(stat -c %a "$HOME/.codex" "$HOME/.codex/auth.json" | xargs)" = "700 600" ] \
-            && grep -q made_up "$HOME/.codex/auth.json" \
-            && ! sudo -n -u ea-bot cat "$HOME/.codex/auth.json"' \
-        || fail "the next container lost the owner's sign-in, or ea-bot can read it"
-    codex_compose run --rm -T agent sh -c "! cat $dir/auth.json && ! ls $dir && ! grep -q ' $dir ' /proc/mounts" \
-        || fail "ea-bot's container has the owner's sign-in"
+        [ "$(stat -c %a "$1" "$1/$2" | xargs)" = "700 600" ] \
+            && grep -q made_up "$1/$2" \
+            && ! sudo -n -u ea-bot cat "$1/$2"' _ "$dir" "$file" \
+        || fail "the next container lost the owner's sign-in in $dir, or ea-bot can read it"
+    codex_compose run --rm -T agent sh -c "! cat $dir/$file && ! ls $dir && ! grep -q ' $dir ' /proc/mounts" \
+        || fail "ea-bot's container has the owner's sign-in in $dir"
 }
 
 smoke_codex() {
@@ -268,7 +276,7 @@ smoke_codex() {
     grep -q '^\[  ok  \] codex: sandbox' "$WORK/setup" || fail "the doctor has no row for the sandbox"
     ! grep -E '^\[ *[a-z]+ *\].*[Cc]laude (login|program)' "$WORK/setup" \
         || fail "the doctor names Claude with Codex alone"
-    smoke_codex_owner
+    smoke_owner_logins
 
     # The program is one that ends at once: whether a turn starts is all this asks.
     run='import sys; sys.path.insert(0, "/opt/ea-system/preprocessor"); import codex_cli
