@@ -20,21 +20,19 @@ An event with no `unifiedWindows` but a top-level `rateLimitType` and
 The owner processes that read a run's stream (the chat bot for the chat
 lanes, log_claude_cost.py for the cron and plugin pipes) save the latest
 reading here with `note_stream_event`. claude_usage.py builds the reply
-footer and the `usage` report from it, so a reply makes no call to the
-usage endpoint, and the long-lived CLAUDE_CODE_OAUTH_TOKEN, which that
-endpoint refuses, still gets the percentages.
+footer and the `usage` report from it, so a reply makes no API
+call, and each kind of Claude sign-in gets the percentages.
 
 The file is `claude-rate-limits.json` in the owner-private dir, which the
 resident cannot reach, written only by an owner process:
 
   {"version": 1,
    "accounts": {"resident": {"ts": "<when the reading was taken, UTC ISO>",
-                             "source": "chat:mono" | "cron:<agent>" | "endpoint" | ...,
+                             "source": "chat:mono" | "cron:<agent>" | ...,
                              "status": "allowed",
                              "windows": {"five_hour": {"percent_used": 12.0,
                                                        "resets_at": "<UTC ISO>",
-                                                       "status": "allowed"}, ...},
-                             "login": "<email>", "plan": "<plan>"}}}
+                                                       "status": "allowed"}, ...}}}}
 
 `resident` is the Claude login the EA runs on (ea-bot). Every run the EA
 starts uses it; `owner` is kept for a reading of the owner's own login.
@@ -149,26 +147,6 @@ def parse_event(event) -> dict | None:
         return None
 
 
-def from_usage(usage) -> dict | None:
-    """The same reading from claude_usage.get_usage()'s answer (the usage
-    endpoint, which states percentages), or None when it has none."""
-    if not isinstance(usage, dict) or usage.get("error"):
-        return None
-    windows = {}
-    for name, pct_key, reset_key in (("five_hour", "session_percent_used", "session_reset"),
-                                     ("seven_day", "daily_percent_used", "daily_reset")):
-        pct = _num(usage.get(pct_key))
-        if pct is None or pct < 0 or pct > MAX_PERCENT:
-            continue
-        windows[name] = {"percent_used": round(pct, 2),
-                         "resets_at": _iso(usage.get(reset_key)), "status": ""}
-    if not windows:
-        return None
-    return {"windows": windows, "status": "",
-            "login": str(usage.get("account") or "")[:200],
-            "plan": str(usage.get("plan") or "")[:60]}
-
-
 def _read(path: Path) -> dict:
     try:
         data = json.loads(owner_trust.read_owner_file(path))
@@ -178,12 +156,8 @@ def _read(path: Path) -> dict:
 
 
 def _entry(parsed: dict, source: str, now: datetime) -> dict:
-    entry = {"ts": now.astimezone(timezone.utc).isoformat(), "source": str(source)[:64],
-             "status": parsed.get("status") or "", "windows": parsed["windows"]}
-    for key in ("login", "plan"):
-        if parsed.get(key):
-            entry[key] = str(parsed[key])[:200]
-    return entry
+    return {"ts": now.astimezone(timezone.utc).isoformat(), "source": str(source)[:64],
+            "status": parsed.get("status") or "", "windows": parsed["windows"]}
 
 
 def save(parsed, *, source: str = "", account: str = "resident", path=None,
@@ -235,7 +209,7 @@ def _clean_window(w) -> dict | None:
 
 def load(account: str = "resident", path=None) -> dict | None:
     """The account's latest saved reading, checked again on the way in:
-    {"ts": aware datetime, "source", "status", "windows", "login", "plan"}.
+    {"ts": aware datetime, "source", "status", "windows"}.
     None when there is none or it does not have that shape. Never raises."""
     try:
         data = _read(Path(path) if path is not None else snapshot_path())
@@ -256,8 +230,7 @@ def load(account: str = "resident", path=None) -> dict | None:
         if not windows:
             return None
         return {"ts": ts, "source": str(raw.get("source") or "")[:64],
-                "status": _status(raw.get("status")), "windows": windows,
-                "login": str(raw.get("login") or "")[:200], "plan": str(raw.get("plan") or "")[:60]}
+                "status": _status(raw.get("status")), "windows": windows}
     except Exception:
         return None
 

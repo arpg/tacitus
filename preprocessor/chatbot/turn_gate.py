@@ -144,9 +144,9 @@ def _turn_gate(*, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_reply
     # Handle "usage" / "quota" command without invoking Claude
     if user_msg.strip().lower() in ("usage", "quota", "limits"):
         try:
-            # The saved reading, else a one-word refresh run, else the
-            # usage endpoint (claude_usage.report_usage); under it, the
-            # plan of each other harness some task runs on (Codex's).
+            # The saved reading, or a one-word refresh run when it is old
+            # (claude_usage.report_usage); under it, the plan of each other
+            # harness some task runs on (Codex's).
             # Claude has a part only where it is set up.
             parts = [format_usage_report(report_usage(refresh=_usage_refresh_run))] \
                 if _turn_usage.claude_in_use() else []

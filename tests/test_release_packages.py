@@ -394,14 +394,11 @@ def test_the_check_names_a_module_without_the_hook_or_with_it_too_late(tmp_path)
 
 
 def test_the_bot_takes_the_release_s_packages_before_it_imports_chat_or_botcore():
-    """ea-chat-bot.py imports no package itself; its first module of
-    preprocessor/ that imports the hook comes before the chat package and
+    """ea-chat-bot.py imports the hook itself, before the chat package and
     botcore's chat modules, which import requests and the Slack client."""
     tree = ast.parse((REPO / "ea-chat-bot.py").read_text(encoding="utf-8"))
-    hooked = {f.stem for f in (REPO / "preprocessor").glob("*.py")
-              if "release_packages" in f.read_text(encoding="utf-8")}
     order = [(s.lineno, m) for s in _module_level(tree) for m in _imports(s)]
-    first_hooked = min(ln for ln, m in order if m in hooked)
+    first_hooked = min(ln for ln, m in order if m == "release_packages")
     first_chat = min((ln for ln, m in order if m in ("botcore", "chat")), default=10 ** 9)
     assert first_hooked < first_chat
 

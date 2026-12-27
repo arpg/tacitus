@@ -29,12 +29,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-# Usage tracking: the plan's windows each Claude run reports (rate_limits),
-# the usage endpoint last (claude_usage); a reply's footer shows the plan of
-# the provider that ran its turn (turn_usage)
 sys_path_entry = str(Path(__file__).parent / "preprocessor")
 if sys_path_entry not in sys.path:
     sys.path.insert(0, sys_path_entry)
+import release_packages  # noqa: E402,F401  (this release's pinned packages first, docs/updates.md)
+# Usage tracking: the plan's windows each Claude run reports (rate_limits,
+# claude_usage); a reply's footer shows the plan of the provider that ran its
+# turn (turn_usage)
 from claude_usage import report_usage, format_usage_report
 import turn_usage as _turn_usage
 import rate_limits as _rate_limits

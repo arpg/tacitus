@@ -537,14 +537,13 @@ def test_resident_replies_carry_the_usage_footer():
 def test_usage_comes_from_the_runs_with_no_api_call_per_reply():
     """Each Claude run's rate_limit_event is saved (rate_limits.py); the
     reply footers read it (turn_usage.turn_footer, which for a Claude turn
-    is footer_usage, asking the endpoint at most once per gap), and only
-    the `usage` command may start a refresh run."""
+    is footer_usage), and only the `usage` command may start a refresh
+    run."""
     runner = _fn_body("_run_claude_streaming")
     assert 'elif etype == "rate_limit_event" and not extra_env:' in runner
     assert "_note_rate_limits(event, label)" in runner
     assert "_turn_usage.turn_footer(provider, elapsed_sec, label=label)" in _fn_body("_record_invocation")
     assert "footer_usage(" not in BOT_SRC
-    assert "get_usage(" not in BOT_SRC
     # defined once and handed to the usage report once; nothing else calls it
     # (the turn's gate, in its part, is bound it)
     assert BOT_SRC.count("_usage_refresh_run(") == 1 and "def _usage_refresh_run(" in BOT_SRC
