@@ -596,8 +596,9 @@ with one button and no rule for each person. The opened item of a kept
 thread in the web chat (docs/webchat.md, "Kept mail") has **Show this
 thread to Tacitus**. A line asks first: the hosted models in use can then
 read this thread like the user's other mail, new messages in it too, and
-no other private thread opens. The item then has **Keep it private
-again**, which puts the thread back.
+no other private thread opens. **Keep it private again** puts the thread
+back. It is on each Home item of an opened thread, one in Done today too.
+Once the thread has no item on Home, no page has that button.
 
 - *The act.* The bot, an owner process, writes the conversation id into
   `opened_threads` in `privacy-rules.json`
@@ -605,15 +606,26 @@ again**, which puts the thread back.
   alone). The assistant's account can neither read nor write that file,
   and the copy for display does not hold the list. No mail text, model or
   scheduled lane makes the act.
+  The act carries the version of the item the user saw, and the thread is
+  part of it: an item that stands for another thread by then is refused,
+  with a line that says it changed.
 - *What it lifts.* Applicant mail in that thread reads `full`, whoever
-  wrote or quotes it. The files on it stay local.
-- *What stays.* The keep list, a rule that keeps a person or a domain, and
-  a message the user's own model held back. The item then has no button,
-  and one line says which of them keeps the thread, with no name.
+  wrote or quotes it, also from `summary` once the user has answered. The
+  files on it stay local.
+- *What stays.* The keep list and a rule that keeps a person or a domain,
+  for a person whose words a message quotes too, a message the user's own
+  model held back, and a row written from mail held back. The item then
+  has no button, and one line says which of them keeps the thread, with no
+  name.
+- *Private again.* The thread gets the level its rules give it now, and
+  the line after the tap says it: private, the headers alone, a summary,
+  or still open when no rule keeps it.
 - *When.* At once: levels are decided on each read, so the old messages
   need no new pass, and a long-running process reads the file again when
-  it changes. The thread's open rows get their new brief with the tap, or
-  with the next mail tick when that fails.
+  it changes. The thread's open rows get their new brief with the tap, its
+  closed rows too when it is private again. When a row still reads closer
+  than its thread, the line after the tap says the item changes later, and
+  a later mail tick writes it.
 - *When there is no button.* No hosted model is set up on this computer,
   mail is not kept from hosted models (the `mail` switch), or the thread
   has no record yet.

@@ -3,6 +3,6 @@
   thread private. Open the item on Home in the web chat and tap "Show this
   thread to Tacitus". Claude or Codex can then read that thread, new
   messages in it too. Your other private threads stay private. "Keep it
-  private again" at the same place takes it back. A thread that your keep
-  list or one of your privacy rules keeps private has no button, and the
-  item says why.
+  private again" takes it back while the thread has an item on Home. A
+  thread that your keep list or one of your privacy rules keeps private has
+  no button, and the item says why.

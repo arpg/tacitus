@@ -52,7 +52,8 @@ The level comes from matchers checked in this order:
   opened       a thread the user opened himself, with the button on its
                item in the web chat (opened_threads in the owner store,
                open_thread): its topic mail is full, new messages too. The
-               keep list and a rule that keeps a person stay as they are.
+               keep list and a rule that keeps a person stay as they are,
+               for a person whose words are quoted too.
   attachments  the files on topic mail stay local at every level; a
                file is read only at full.
 
@@ -983,7 +984,8 @@ def decide(facts: dict, *, sender: str = "", name: str = "", conv: str = "", own
     if topic and quoted and own:
         # The user's own message with an applicant's words below his: as
         # closed as a message from each of them.
-        each = [decide({**facts, "quoted": [], "exempt": "", "name": ""}, sender=a, conv=conv, ctx=ctx)
+        each = [decide({**facts, "quoted": [], "exempt": "", "name": "",
+                        "participants": [*people, *([a] if a else [])]}, sender=a, conv=conv, ctx=ctx)
                 for a in quoted]
         return min(each, key=lambda d: rank(d["level"]))
     if topic and quoted and all(a in ctx.get("user", ()) or _internal(a) for a in quoted) and \
@@ -1008,6 +1010,12 @@ def decide(facts: dict, *, sender: str = "", name: str = "", conv: str = "", own
     if not topic:
         return out("full", "", "")
     if conv and conv in ctx.get("opened", ()):
+        # The click lifts the topic alone: a person whose words are quoted
+        # counts as one who wrote, for the keep list and the rules.
+        each = [decide({"participants": [*people, a]}, sender=a, conv=conv, ctx=ctx) for a in quoted if a]
+        shut = min(each, key=lambda d: rank(d["level"]), default=None)
+        if shut and shut["level"] != "full":
+            return out(shut["level"], shut["reason"], shut["rule"])
         return out("full", "", "", files=files)
     trule = _first(rules, "topic")
     level, rule_id = (trule["level"], trule.get("id") or "") if trule else ("full", "")

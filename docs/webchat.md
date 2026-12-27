@@ -1511,7 +1511,8 @@ quoted thread, and its note goes with code's fixed words alone (Home
 items, The item unfolded); a request keeps its block in Action requests, and So far
 today names a kept row "A kept message". An opened item whose mail is kept
 only because an applicant wrote or is quoted in it has Show this thread to
-Tacitus, with a line that asks first, and then Keep it private again
+Tacitus, with a line that asks first; each item of a thread the owner
+opened, a closed one too, has Keep it private again
 (`home_items.keep_choice`, `Hooks.keep` and `Hooks.show`,
 `preprocessor/thread_keep.py`; docs/remote-llm.md, "Open one kept
 thread"). The bot decides again at the tap whether the thread may open,
@@ -3860,10 +3861,12 @@ header, is one of six verbs, or Edit for a draft that exists, or Tell
 Tacitus for the note on a Home item, or one of a meeting thread's two
 fixed notes (Reply with times, Send an invite), or Not mine, For my
 commute, Same matter, Not the same, Show this thread to Tacitus or Keep it
-private again on an opened Home item, and the line after the press says what happened in the same verb, then the one
-fact he needs ("Done. It is off your list.", "Not done. Tacitus holds it
-until you want it.", "Later. It comes back on Friday."). A line after a failure says what did not happen and the one
-thing to do next ("Nothing was done. Try again in a minute.").
+private again on an opened Home item, and the line after the press says
+what happened in the same verb, then the one fact he needs ("Done. It is
+off your list.", "Not done. Tacitus holds it until you want it.", "Later.
+It comes back on Friday."). A line after a failure says what did not
+happen and the one thing to do next ("Nothing was done. Try again in a
+minute.").
 
 | Verb | Its forms | Instead of |
 |---|---|---|

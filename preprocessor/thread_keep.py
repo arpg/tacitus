@@ -20,7 +20,8 @@ held back stay private, and then `why` names which one it is, with no text
 of the mail. Levels are decided on each read, so the old messages and the
 new ones follow at once; the briefs of the open rows are written again here,
 from the records at hand (no mail read, no model), else by the next mail
-tick.
+tick. Keep it private again writes the briefs of the thread's closed rows
+too.
 """
 from __future__ import annotations
 
@@ -32,7 +33,13 @@ import privacy_rules  # noqa: E402
 
 WHY = {"list": "Your keep list keeps this thread private.",
        "rule": "One of your privacy rules keeps this thread private.",
-       "model": "Your own model held back part of this thread, so it stays private."}
+       "model": "Your own model held back part of this thread, so it stays private.",
+       "row": "This item was written from private mail, so it stays private."}
+# What the hosted models may read of the thread once it is kept again, by its level then.
+AGAIN = {"local": "Done. This thread is private again.",
+         "facts": "Done. {names} can see only who wrote, when and the subject again.",
+         "summary": "Done. {names} can read only a summary of this thread again.",
+         "full": "Done. {names} can still read this thread: none of your rules keeps it private now."}
 UNKNOWN = "This thread cannot be opened from here."
 FAILED = "Nothing was changed. Try again in a minute."
 LATER = " This item changes in a few minutes."
@@ -90,7 +97,7 @@ def state(conv: str, row: dict | None = None) -> dict:
         if any(remote_llm.keep_reason(a, cfg) for a in keep_gate._addresses(row or {})):
             kept.append("list")
         if mail_privacy.kept_label(row) or mail_privacy.kept_label(keep_gate._meta(row or {})):
-            kept.append("")  # the row itself was written from mail held back: it would stay kept
+            kept.append("row")  # it would stay kept
         out["files"] = any(d["files_kept"] for d in after)
         out["why"] = next((WHY[k] for k in WHY if k in kept), "")
         out["can"] = not out["open"] and not kept
@@ -106,7 +113,7 @@ def show(conv: str, on: bool, row: dict | None = None) -> dict:
     changes nothing. Whether the thread may open is decided again here."""
     conv = str(conv or "").strip()
     now = state(conv, row)
-    names = now.get("names") or "a hosted model"
+    names = now.get("names") or "A hosted model"
     if on and not now.get("open") and not now.get("can"):
         return {"ok": False, "said": now.get("why") or UNKNOWN}
     try:
@@ -114,20 +121,49 @@ def show(conv: str, on: bool, row: dict | None = None) -> dict:
     except Exception as e:
         print(f"thread_keep: the owner's choice was not written: {str(e)[:120]}", file=sys.stderr)
         return {"ok": False, "said": FAILED}
-    said = f"Done. {names} can read this thread now." if on else \
-        "Done. This thread is private again. Answers already given from it stay in your chats."
-    return {"ok": True, "said": said + ("" if _briefs(conv) else LATER)}
+    said = f"Done. {names} can read this thread now." if on else _again(conv, names)
+    return {"ok": True, "said": said + ("" if _briefs(conv, on) else LATER)}
 
 
-def _briefs(conv: str) -> bool:
-    """Write the briefs of the thread's open rows again from the records at
-    hand, so the item and the lanes read the new level now. False when that
-    did not work: the next mail tick does it."""
+def _again(conv: str, names: str) -> str:
+    """The line after Keep it private again, from the level the thread has now."""
     try:
+        import keep_gate
+        import mail_privacy
+        _cfg, index, ctx = keep_gate._records()
+        level = mail_privacy.conversation_level(conv, index, ctx)
+    except Exception as e:
+        print(f"thread_keep: the thread's level could not be read: {str(e)[:120]}", file=sys.stderr)
+        return "Done. Your privacy rules apply to this thread again."
+    return AGAIN[level].format(names=names) + (
+        "" if level == "full" else " Answers already given from it stay in your chats.")
+
+
+def _briefs(conv: str, on: bool) -> bool:
+    """Write the briefs of the thread's open rows again from the records at
+    hand, so the item and the lanes read the new level now; once it is kept
+    again, those of its closed rows too. False when that did not work, or a
+    row still reads closer than its thread: a later mail tick does it."""
+    try:
+        import keep_gate
         import ledger
         import mail_privacy
-        rows = [r for r in ledger.get_open_entries() if (r.get("conversation_id") or "").strip() == conv]
-        return not rows or not mail_privacy.sync_briefs(rows=rows, cap=0).get("errors")
+
+        def here():
+            return [r for r in ledger.get_open_entries() if (r.get("conversation_id") or "").strip() == conv]
+        rows, shut = here(), []
+        if not on:
+            ids = {r.get("id") for r in rows}
+            every = ledger.records((), (conv,), naming=False)["by_conv"].get(conv) or []
+            shut = [e for e in (ledger.get_entry(r["id"]) for r in every if r["id"] not in ids)
+                    if e and e.get("thread_brief")]
+        if not rows and not shut:
+            return True
+        if mail_privacy.sync_briefs(rows=rows + shut, cap=0).get("errors"):
+            return False
+        recs = keep_gate._records()
+        level = mail_privacy.conversation_level(conv, recs[1], recs[2])
+        return all(v == level for v in keep_gate.levels(here(), records=recs).values())
     except Exception as e:
         print(f"thread_keep: the briefs wait for the next mail tick: {str(e)[:120]}", file=sys.stderr)
         return False
