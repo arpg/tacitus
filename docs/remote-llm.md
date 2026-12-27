@@ -597,8 +597,9 @@ thread in the web chat (docs/webchat.md, "Kept mail") has **Show this
 thread to Tacitus**. A line asks first: the hosted models in use can then
 read this thread like the user's other mail, new messages in it too, and
 no other private thread opens. **Keep it private again** puts the thread
-back. It is on each Home item of an opened thread, one in Done today too.
-Once the thread has no item on Home, no page has that button.
+back. It is on each Home item of an opened thread, one in Done today too,
+and Settings, Models lists every opened thread with the same button, also
+one with no item on Home or no mail left.
 
 - *The act.* The bot, an owner process, writes the conversation id into
   `opened_threads` in `privacy-rules.json`

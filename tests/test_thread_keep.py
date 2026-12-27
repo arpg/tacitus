@@ -334,7 +334,7 @@ def test_the_item_of_a_kept_thread_has_the_button_and_says_what_it_does(card):
     assert show["label"] == "Show this thread to Tacitus"
     assert show["confirm"] == ("Claude can then read this thread like your other mail, new messages in it too. "
                                "Your other private threads stay private. Files from applicants stay private too. "
-                               "You can undo this here while the item is on Home.")
+                               "You can undo this here, or later in Settings, Models.")
     out, after = card.h.act(REF, "show", "", it["version"])
     assert after is None and out["ok"] and out["said"] == "Done. Claude can read this thread now."
     assert out["item"]["kept"] == "" and ids(out["item"])[-1] == "unshow" and "show" not in ids(out["item"])
