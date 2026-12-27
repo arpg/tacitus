@@ -42,7 +42,7 @@ def test_chat_and_message_pages_are_read_until_the_window_ends(monkeypatch):
 def test_chat_pagination_never_sends_the_token_to_another_host(monkeypatch):
     def unexpected(*a, **kw):
         pytest.fail("request sent to an untrusted host")
-    monkeypatch.setattr(graph_client.requests, "get", unexpected)
+    monkeypatch.setattr(graph_client, "_direct", unexpected)
     with pytest.raises(ValueError, match="Graph API host"):
         graph_client._chat_get("https://example.org/v1.0/chats", "secret", {})
 

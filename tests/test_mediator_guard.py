@@ -568,7 +568,9 @@ def test_the_mediator_handles_sigterm_itself(tmp_path):
             p.kill()
     text = (ROOT / "preprocessor" / "mail_mediator.py").read_text()
     assert "signal.signal(signal.SIGTERM" in text
-    assert text.index("    _stop_on_sigterm()\n") < text.index("    while True:\n        try:\n            for req in sorted(glob.glob(str(M.QUEUE")
+    main = text[text.index("\ndef main():"):]
+    loop = main.index("    while True:\n        try:\n")
+    assert main.index("    _stop_on_sigterm()\n") < loop < main.index("for req in sorted(glob.glob(str(M.QUEUE")
 
 
 def test_the_units_list_is_read_by_name_under_the_private_directory():

@@ -45,6 +45,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -59,6 +60,8 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -212,8 +215,8 @@ def outlook(fake=None):
                         conversation_latest_sender=fake.conversation_latest_sender,
                         _api_base=lambda: "https://graph.microsoft.com/v1.0",
                         _headers=lambda: {}), \
-         patch("requests.post", fake.requests_post), \
-         patch("requests.delete", fake.requests_delete), \
+         patch.object(gc, "_direct", lambda verb, url, **kw: {
+             "POST": fake.requests_post, "DELETE": fake.requests_delete}[verb](url, **kw)), \
          patch.object(ga, "_draft_events", _journal_stub()), \
          patch.object(ga, "_draft_capture", _capture_stub()):
         yield fake
@@ -677,10 +680,13 @@ def _click_ns(current_fp: str, send_status: str = "sent", body: str = "b"):
         "_file_admissions_after_send": lambda *a, **k: None,
         "_hold_offered_times": lambda *a, **k: None,
         "_offer_invite": lambda *a, **k: None,
-        "_send_error_is_missing": lambda e: False,
+        "re": re, "subprocess": subprocess,
+        "_mail_client_name": lambda system: system,
         "_cards_in_thread": lambda: False,
     }
     _exec_cards(ns)
+    for first, last in (("_ERROR_URL_RE", "_send_error_is_missing"), ("_ERROR_LIMITED", "_plain_error")):
+        exec(compile(bot_source.defs(first, last), "ea-chat-bot.py[errors]", "exec"), ns)
     exec(compile(_bot_block("def _quietly(", "\ndef _propose_ledger_row("),
                  "ea-chat-bot.py[result]", "exec"), ns)
     exec(compile(_bot_block("_CHANGED_DRAFT_NOTE = (", "\n# Deferred sends"),
@@ -725,6 +731,85 @@ def test_a_change_between_the_click_and_the_send_recards():
     assert rec.cards and "consumed" not in rec.marks
 
 
+def test_a_send_with_no_answer_is_not_called_not_sent():
+    """Once the send began, no answer is no proof that nothing went out."""
+    for system in ("outlook", "gmail"):
+        kw = {"email_system": system, "gmail_email": GMAIL if system == "gmail" else ""}
+        for stops_at in ("the send", "the answer", "before it"):
+            ns, rec, _calls, run = _click_ns("sha256:aa", send_status="unsure")
+
+            def slow(cmd, **k):
+                if cmd[2] == {"the send": "send-draft", "before it": "request-confirm"}.get(stops_at):
+                    # The words of a time-out are the command, a made-up 404 and 429 in it.
+                    raise subprocess.TimeoutExpired([*cmd, "404 not found 429"], 30)
+                return run(cmd, **k)
+            assert _click(ns, slow, "sha256:aa", **kw) is False
+            said = rec.statuses[-1][1]
+            assert rec.marks[-1] == "live" and "consumed" not in rec.marks
+            if stops_at == "before it":
+                assert said == f":x: Not sent: {system.title()} did not answer. Ask me to try again."
+            else:
+                assert "may have gone out" in said and "Not sent" not in said, (system, stops_at, said)
+
+
+def test_only_a_draft_that_is_missing_is_already_sent():
+    """An id or an address can hold "404" by chance."""
+    at = f"for url: https://graph.microsoft.com/v1.0/me/messages/AAMk404{DRAFT}/send"
+    for status, error, says in (
+            ("unsure", f"The send began and no answer says that it went: 503 Server Error {at}", "may have gone out"),
+            ("unsure", "The send began and no answer says that it went: 404 not found", "may have gone out"),
+            ("error", f"403 Client Error: Forbidden {at}", "Not sent"),
+            ("error", f"404 Client Error: Not Found {at}", "Already sent")):
+        ns, rec, _calls, run = _click_ns("sha256:aa")
+
+        def answers(cmd, **k):
+            got = run(cmd, **k)
+            if cmd[2] == "send-draft":
+                got.stdout = json.dumps({"status": status, "error": error})
+            return got
+        _click(ns, answers, "sha256:aa")
+        assert says in rec.statuses[-1][1], (status, error, rec.statuses[-1])
+        assert (rec.marks[-1] == "consumed") is (says == "Already sent")
+
+
+def test_a_send_that_stops_before_it_began_says_so():
+    ns, rec, _calls, run = _click_ns("sha256:aa")
+
+    def empty(cmd, **k):
+        got = run(cmd, **k)
+        if cmd[2] == "request-confirm":
+            got.stdout = "{}"
+        return got
+    assert _click(ns, empty, "sha256:aa") is False
+    assert rec.statuses[-1][1].startswith(":x: Not sent: ") and rec.marks[-1] == "live"
+
+
+def test_a_send_that_began_and_has_no_answer_is_unsure():
+    requests = gc.requests
+
+    def answered(code):
+        resp = requests.Response()
+        resp.status_code = code
+        return requests.exceptions.HTTPError(str(code), response=resp)
+
+    def send(error, at="graph_post"):
+        def fail(*_a, **_k):
+            raise error
+        with outlook():
+            fp = gc.draft_fingerprint(DRAFT)
+            with patch.object(gc, at, fail):
+                return gc._checked_send(DRAFT, fp)
+    slow = requests.exceptions.ReadTimeout("no answer")
+    for error in (slow, answered(502), answered(504), requests.exceptions.ConnectionError("cut")):
+        assert send(error)["status"] == "unsure", error
+    # Microsoft or the gate said no, or nothing left: an ordinary failure.
+    for error in (answered(403), answered(404), answered(429), requests.exceptions.ConnectTimeout("x")):
+        with pytest.raises(type(error)):
+            send(error)
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        send(slow, at="draft_fingerprint")
+
+
 def test_the_card_and_the_registry_carry_the_fingerprint():
     assert 'content_fingerprint=draft.get("fingerprint", "")' in _fn_src("_send_card")
     assert 'content_fingerprint=draft.get("fingerprint", "")' in _fn_src("_schedule_card")
@@ -750,7 +835,7 @@ def test_the_registry_stores_and_updates_the_fingerprint():
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         (tmp / "state").mkdir()
-        ns = {"json": json, "os": os, "time": time, "_atomic": _atomic,
+        ns = {"json": json, "os": os, "re": re, "time": time, "_atomic": _atomic,
               "threading": threading, "EA_DIR": tmp, "MAX_CONFIRM_AGE_HOURS": 48,
               "_private_state": lambda name: tmp / "state" / name,
               "log": types.SimpleNamespace(info=lambda *a, **k: None,
