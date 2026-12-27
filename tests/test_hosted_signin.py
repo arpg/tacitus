@@ -43,6 +43,7 @@ import hosted_text  # noqa: E402
 import owner_trust  # noqa: E402
 
 A, O = cl.ASSISTANT, cl.OWNER
+OWNER_USED = cl.owner_used      # the real one; `place` puts its own answer there
 
 
 @pytest.fixture
@@ -236,7 +237,7 @@ def _no_card_in_docker(place) -> str:
     import status_light
     text = H.plan("codex")["text"]
     assert H.plan("codex")["status"] == "error" and H.available("codex") == (False, text)
-    assert not status_light._ai_from_chat("codex")
+    assert not status_light._ai_from_chat("codex", A)
     row = H._codex_row()
     assert "action" not in row and "step" not in row and row["words"].startswith("Signed out. ")
     assert row["words"].endswith(text.split(": ", 1)[1])
@@ -250,10 +251,24 @@ def _no_card_in_docker(place) -> str:
 
 def test_the_card_works_in_docker(docker):
     import status_light
-    assert H.plan("codex")["accounts"] == [A] and status_light._ai_from_chat("codex")
+    assert H.plan("codex")["accounts"] == [A] and status_light._ai_from_chat("codex", A)
     assert H._codex_row()["action"]["say"] == "connect Codex"
     out, _ = _run(docker)
     assert out["status"] == "ok" and docker.login(A) == fake.login("pat", 2)
+
+
+def test_the_light_offers_the_card_for_the_owners_codex_only_where_it_is_seen(place, monkeypatch, tmp_path):
+    """The bot's container in Docker has no volume for that sign-in."""
+    import codex_confined
+    import status_light
+    monkeypatch.setattr(cl, "owner_used", OWNER_USED)
+    monkeypatch.setattr(cl, "sorts_mail", lambda: True)
+    assert status_light._ai_from_chat("codex", O)
+    monkeypatch.setattr(codex_confined, "in_image", lambda: True)
+    monkeypatch.setattr(H, "available", lambda key, account="": (True, ""))
+    assert status_light._ai_from_chat("codex", O), "a container that has it"
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "no-volume"))
+    assert not status_light._ai_from_chat("codex", O) and status_light._ai_from_chat("codex", A)
 
 
 def test_docker_without_codex_is_told_the_setup_command(docker):

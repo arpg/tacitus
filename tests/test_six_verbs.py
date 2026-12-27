@@ -85,6 +85,8 @@ HOME = {
     "not_mine": "not_mine", "commute": "commute", "uncommute": "commute",
     # the owner's answer on an item that may belong with another open one
     "same_matter": "same_matter", "not_same": "same_matter",
+    # the owner's answer on a kept thread: open it to the hosted models, or not
+    "show": "privacy", "unshow": "privacy",
 }
 # A work case's choices and buttons, by the answer after the kind's prefix.
 CASE = {
@@ -117,6 +119,7 @@ ALLOWED = {
     "not_mine": r"Not mine",
     "same_matter": r"Same matter|Not the same",
     "commute": r"For my commute|Not for my commute",
+    "privacy": r"Show this thread to (Tacitus|\{\})|Keep it private again",
     "cancel": r"Cancel|\{\}",
     "send": r"Send|Schedule|Create|Reschedule|Delete|Publish|Push|Sign in|\{\}",
 }

@@ -1872,6 +1872,20 @@ def _home_outlook(conversation_id: str) -> str:
     return _proposal_mail_links([{"id": "home", "conversation_id": conversation_id}]).get("home", "")
 
 
+def _home_keep(conversation_id: str, row: dict | None = None) -> dict:
+    """What an opened item offers about its thread's privacy (thread_keep)."""
+    from preprocessor import thread_keep as _tk
+    return _tk.state(conversation_id, row)
+
+
+def _home_show(conversation_id: str, on: bool, row: dict | None = None) -> dict:
+    """The owner's click on Show this thread or Keep it private again: his
+    act for this one thread, written here in the owner's process
+    (thread_keep.show)."""
+    from preprocessor import thread_keep as _tk
+    return _tk.show(conversation_id, on, row)
+
+
 # One list: a Home item opens in place with its mail and one note box
 # (docs/webchat.md, Home items). The owner's note is posted as his own
 # message in the item's one conversation (item_threads; a conversation

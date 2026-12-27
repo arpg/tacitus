@@ -30,7 +30,8 @@ and the token is one that Anthropic refuses.
 `status` does not ask Anthropic, so the mail tagger hands the result of each
 of its Claude runs to `note_owner`, which keeps in `claude-runs.json` (the
 owner's own log folder, the form of codex_login's record) when one was last
-turned away for the sign-in. A run that answers removes it.
+turned away for the sign-in. A run that answers removes it, and so do one
+that met a spent limit and a new sign-in from the chat that is taken.
 
     claude_login.py status        print the states
     claude_login.py sorts-mail    exit 0 when Claude sorts the mail
@@ -240,9 +241,10 @@ def state(account: str) -> tuple[bool | None, float | None]:
 
 def note_owner(error: str) -> None:
     """Keep what one run of the owner's own Claude says of its sign-in:
-    `error` as the run gave it, '' when it answered."""
+    `error` as the run gave it, '' when it answered. Anthropic tells a spent
+    limit only to an account that is signed in."""
     import hosted_failure as hf
-    codex_login.keep(OWNER, lambda: "" if not error else "refused" if hf.kind(error) == hf.SIGN_IN else None,
+    codex_login.keep(OWNER, lambda: {"": "", hf.LIMIT: "", hf.SIGN_IN: "refused"}.get(error and hf.kind(error)),
                      RECORD)
 
 
@@ -252,7 +254,8 @@ def _owner_folder() -> Path:
 
 def owner_refused() -> bool:
     """The last run that sorts the mail was turned away for the owner's
-    sign-in. A new sign-in does not end this, the next answer does."""
+    sign-in. A new sign-in at the computer does not end this, the next
+    answer does."""
     return codex_login.recorded_at(OWNER, "refused", RECORD) is not None
 
 
