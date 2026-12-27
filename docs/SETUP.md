@@ -1187,8 +1187,8 @@ that Codex's own sandbox keeps a command in its folder and off the network. When
 does not, the step installs nothing and stops before the sign-in
 ([docs/codex-harness.md](codex-harness.md), "On a Mac").
 
-In Docker, setup asks for ea-bot's sign-in first. With Codex alone it then offers yours,
-which you can leave out ([docker.md](docker.md#codex), The second sign-in).
+In Docker, setup asks for ea-bot's sign-in first. When Codex does the work it then offers
+yours, which you can leave out ([docker.md](docker.md#mail-sorting), Mail sorting).
 
 ### When a Codex sign-in ends
 
@@ -2488,7 +2488,8 @@ builder) is the normal state of a new install.
   the server refuses reads as logged in to `claude auth status` and fails
   every turn with a 401: the bot's reply and the sentinel name it from the
   first such turn. Your own Claude Code's login is separate:
-  `claude auth login`.
+  `claude auth login`, or in Docker `docker compose run --rm owner claude
+  auth login`.
 - **The Codex sign-in has ended** (the doctor's `ea-bot: Codex login` or
   `your Codex login`, the sentinel's `ea_bot_codex_login` or
   `owner_codex_login`, or the status light's "Codex sign-in needs you"):
