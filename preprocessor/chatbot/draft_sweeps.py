@@ -280,6 +280,10 @@ def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) ->
             continue        # a click took it since the read
         client = _mail_client_name(system)
         text = (f":incoming_envelope: Sent from {client}." if outcome == "sent"
+                # The Send button got no clear answer: the draft may be gone
+                # because the mail went.
+                else f":warning: This draft is no longer in {client}, so the mail may have gone "
+                     "out. Look in Sent before you send it again." if entry.get("unsure")
                 else f":wastebasket: Deleted in {client}; not sent.")
         log.info(f"Draft ...{draft_id[-12:]} left Drafts outside its block ({outcome}); "
                  f"retiring the block")

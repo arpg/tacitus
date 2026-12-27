@@ -208,7 +208,11 @@ def _set_draft_fingerprint(draft_id: str, message_ts: str, fingerprint: str,
         _save_draft_confirms(data)
 
 
-def _mark_draft_confirmation(draft_id: str, status: str) -> None:
+def _mark_draft_confirmation(draft_id: str, status: str, *, unsure: bool = False) -> None:
+    """Set a registry row's status. `unsure` marks that a send of the draft
+    had no clear answer, so nothing says "not sent" when the draft is gone
+    later; the mark stays until the draft has a new card or is known to
+    have gone out (_note_draft_sent)."""
     if not draft_id:
         return
     with _draft_confirm_lock:
@@ -217,6 +221,8 @@ def _mark_draft_confirmation(draft_id: str, status: str) -> None:
         if not entry:
             entry = {"posted_at": time.time()}
             data[draft_id] = entry
+        if unsure:
+            entry["unsure"] = True
         entry["status"] = status
         entry["status_at"] = time.time()
         _save_draft_confirms(data)
@@ -277,7 +283,8 @@ def _note_draft_sent(draft_id: str, path: str, sent_text: str | None = None,
             data = _load_draft_confirms()
             entry = data.get(draft_id) or {}
             held = entry.pop("drafted", None)
-            if held is not None:
+            unsure = entry.pop("unsure", None)      # it did go out
+            if held is not None or unsure:
                 _save_draft_confirms(data)
         _send_record.note(draft_id, provider=entry.get("email_system") or "outlook", path=path,
                           posted_at=entry.get("posted_at"), sent_at=sent_at or None,

@@ -721,7 +721,9 @@ def _side_drafts_note(thread_ts: str) -> str:
         subject = _chat.card_text.one_line(str(summary.get("Subject") or ""), 120)
         card = "up" if row["status"] == "live" else "closed"
         lines.append(f"- draft id {draft_id}: to {to or '(unknown)'}, subject "
-                     f"{subject or '(unknown)'}; its Send card is {card}")
+                     f"{subject or '(unknown)'}; its Send card is {card}"
+                     + ("; a send of it had no clear answer, so it may have gone out: the user "
+                        "looks in Sent before a second try" if row.get("unsure") else ""))
     if not lines:
         return ""
     return ("Drafts made in this thread, some by turns this conversation has not seen. "

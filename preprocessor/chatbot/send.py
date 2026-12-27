@@ -179,6 +179,15 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
         return _recard_changed_draft(channel, thread_ts, confirm_channel, confirm_msg_ts,
                                      draft_id, email_system=email_system,
                                      gmail_email=gmail_email)
+
+    def _unclear() -> bool:
+        """No answer says whether the mail went: the card and the
+        conversation say so, no row closes and nothing sends again."""
+        _mark_draft_confirmation(draft_id, "live", unsure=True)  # not stuck at 'sending'
+        if confirm_msg_ts:
+            _replace_buttons_with_status(confirm_channel, confirm_msg_ts, _SEND_UNSURE)
+        _post_result(channel, thread_ts, confirm_channel, confirm_msg_ts, _SEND_UNSURE)
+        return False
     try:
         current = _fetch_draft_body(draft_id, email_system=email_system,
                                     gmail_email=gmail_email)
@@ -354,9 +363,10 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
                                                  ":white_check_mark: Already sent.")
                 return True
             log.error(f"Send failed: {error_msg}")
+            if send_data.get("status") == "unsure":
+                return _unclear()
             _mark_draft_confirmation(draft_id, "live")  # retryable; retire below
-            msg = (_SEND_UNSURE if send_data.get("status") == "unsure" else
-                   f":x: Not sent: {_plain_error(error_msg, _mail_client_name(email_system))}. "
+            msg = (f":x: Not sent: {_plain_error(error_msg, _mail_client_name(email_system))}. "
                    "Ask me to try again.")
             if confirm_msg_ts:
                 _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
@@ -366,9 +376,10 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
 
     except Exception as e:
         log.exception("Send execution failed")
+        if began:
+            return _unclear()
         _mark_draft_confirmation(draft_id, "live")  # not stuck at 'sending'
-        msg = (_SEND_UNSURE if began else
-               f":x: Not sent: {_plain_error(e, _mail_client_name(email_system))}. Ask me to try again.")
+        msg = f":x: Not sent: {_plain_error(e, _mail_client_name(email_system))}. Ask me to try again."
         if confirm_msg_ts:
             _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
         else:

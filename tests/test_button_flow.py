@@ -599,6 +599,29 @@ def test_a_gmail_draft_sent_or_deleted_there_settles_its_card():
     assert rec["lines"][-1] == ("2", ":wastebasket: Deleted in Gmail; not sent.")
 
 
+def test_a_draft_that_left_after_a_send_with_no_answer_is_not_called_unsent():
+    """The mail may have gone out: the card never says "Deleted; not sent",
+    no row closes on it, and Home does not say that it was sent. His own
+    mail in the thread is the evidence that closes the rows."""
+    import home_items
+    row = {"rows": ["task-a1"], "unsure": True, "status_at": POSTED}
+    confirms = {"dA": _live("1", "cA", **row),
+                "r1": _live("2", "tB", email_system="gmail", gmail_email=GMAIL_OWNER, **row),
+                "dC": _live("3", "cC", **row)}
+    convs = {"cC": [{"from": {"address": OWNER}, "sent": LATER, "text": "Yes.", "to": [], "cc": []}]}
+    ns, rec = _vanished_ns(confirms, states=dict.fromkeys(confirms, "gone"), convs=convs)
+    t0 = POSTED + 600
+    assert ns["_reconcile_vanished_drafts"](force=True, now=t0) == 1
+    assert rec["lines"][0][1].startswith(":incoming_envelope: Sent from Outlook.")
+    rec["closed"].clear()
+    assert ns["_reconcile_vanished_drafts"](force=True, now=t0 + ns["VANISHED_DELETE_GRACE_S"] + 1) == 2
+    assert rec["lines"][1:] == [
+        (ts, f":warning: This draft is no longer in {client}, so the mail may have gone out. "
+             "Look in Sent before you send it again.") for ts, client in (("1", "Outlook"), ("2", "Gmail"))]
+    assert rec["closed"] == [] and [d for d, *_ in rec["sent"]] == ["dC"]
+    assert home_items.sent_of({d: confirms[d] for d in ("dA", "r1")}, now=POSTED) == []
+
+
 def test_a_send_click_in_the_same_moment_keeps_its_card():
     """The pass claims the row before it acts: a row a Send click moved to
     sending since the read is left to that click."""

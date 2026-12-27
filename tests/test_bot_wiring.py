@@ -829,6 +829,7 @@ def test_the_thread_session_knows_the_drafts_side_sessions_made():
         "AAMk-2": {"status": "retired", "thread_ts": "t9", "summary": {}},
         "AAMk-3": {"status": "consumed", "thread_ts": "t9", "summary": {}},
         "AAMk-4": {"status": "live", "thread_ts": "t8", "summary": {}},
+        "AAMk-5": {"status": "live", "thread_ts": "t6", "summary": {}, "unsure": True},
     }
     ns = {"_load_draft_confirms": lambda: confirms, "_chat": _chat}
     exec(compile(_fn_body("_side_drafts_note"), "bot", "exec"), ns)
@@ -838,6 +839,9 @@ def test_the_thread_session_knows_the_drafts_side_sessions_made():
     assert "- draft id AAMk-2: to (unknown), subject (unknown); its Send card is closed" in note
     assert "AAMk-3" not in note and "AAMk-4" not in note
     assert ns["_side_drafts_note"]("t7") == ""
+    # A send with no clear answer: no second try before the user looked.
+    assert "may have gone out" not in note
+    assert "it may have gone out: the user looks in Sent" in ns["_side_drafts_note"]("t6")
 
 def test_a_turn_stages_and_claims_under_its_sessions_token():
     """A per-thread turn's prompt names its session's staging token, in

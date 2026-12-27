@@ -1764,6 +1764,9 @@ def send_draft(email: str, draft_id: str, fingerprint: str = "") -> dict:
     id: the discovery document's Draft schema says only that `message` is
     "the message content of the draft", not that a send with it sends that
     content, so the send does not rely on it.
+
+    A send that began and has no answer is "unsure": the mail may have
+    gone out.
     """
     if not fingerprint:
         return {"status": "blocked",
@@ -1843,9 +1846,12 @@ def _checked_send(service, draft_id: str, fingerprint: str) -> dict:
             "threadId": result.get("threadId", ""),
         }
     except HttpError as e:
-        return {"status": "error", "error": f"Gmail API error: {e}"}
+        if e.resp.status < 500:         # Google said no
+            return {"status": "error", "error": f"Gmail API error: {e}"}
+        unclear = e
     except Exception as e:
-        return {"status": "error", "error": f"Send failed: {e}"}
+        unclear = e
+    return {"status": "unsure", "error": f"The send began and no answer says that it went: {unclear}"}
 
 
 # -------------------------------------------------------------------

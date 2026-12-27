@@ -629,6 +629,38 @@ def test_an_edit_or_a_send_with_no_time_to_clean_up_stands_and_says_so(slow, fak
     assert len(fake.sent) == 1 and mail.drafts.get(d["id"]) is None
 
 
+def test_a_send_the_helper_does_not_answer_is_unsure(mail, fake, tokens, monkeypatch):
+    """The helper was asked, so the mail may have gone out; a request that
+    was never asked, or that it refused, is an ordinary failure."""
+    d = mail.create_draft(["pi@example.org"], "Site visit", "Text.")
+    fp = mail.draft_fingerprint(d["id"])
+    call = mail.helper.call
+
+    def send(error):
+        def answers(verb, args=None, **k):
+            if verb == "send-message":
+                raise error
+            return call(verb, args, **k)
+        monkeypatch.setattr(mail.helper, "call", answers)
+        tokens.grant("t", "send", d["id"], fp)
+        return mail.send_draft(d["id"], "t", fp)
+
+    def died(*_a, **_k):
+        return subprocess.CompletedProcess([], 1, b"", b"")
+
+    def slow(*_a, **k):
+        raise subprocess.TimeoutExpired("call", k["timeout"])
+    for run in (died, slow):
+        with pytest.raises(na.NativeError) as e:
+            na.SubprocessTransport(runner=run)(na.make_request("mail-status"))
+        assert send(e.value)["status"] == "unsure"
+        assert mail.drafts.get(d["id"]) is not None
+    for error in (na.NativeError("timeout", "no time was left to ask"),
+                  na.NativeError("permission-denied", "this version of the helper only reads")):
+        with pytest.raises(na.NativeError):
+            send(error)
+
+
 def test_the_calendar_commands_that_ask_twice_share_one_time_limit(slow, fake):
     mail, helper = slow(1)
     cal = na.NativeCalendarClient(mail.helper, mail.scope, now=lambda: NOW)

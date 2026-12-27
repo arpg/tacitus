@@ -2690,7 +2690,8 @@ Gmail) when the user's own mail went out in the conversation after the
 block was posted (then the same ledger close, filing and offer holds as
 Send); "Deleted in Outlook" once the draft has
 been gone three minutes with no such mail, since Sent Items can trail a
-send. The row moves from live to consumed in one claim, so a Send click
+send. When a press of Send had no clear answer (`unsure` on the row), the
+line says that the mail may have gone out, never that it was deleted. The row moves from live to consumed in one claim, so a Send click
 in the same moment and the check never both act. A send from the mail
 program settles its card about a minute after it leaves Drafts.
 

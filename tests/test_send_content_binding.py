@@ -672,7 +672,8 @@ def _click_ns(current_fp: str, send_status: str = "sent", body: str = "b"):
         "_replace_buttons_with_status": lambda ch, ts, text: rec.statuses.append((ts, text)),
         "_fetch_draft_body": lambda did, **kw: {"to": "pat@example.org", "subject": "Re: x",
                                                 "body": body, "fingerprint": current_fp},
-        "_mark_draft_confirmation": lambda did, status: rec.marks.append(status),
+        "_mark_draft_confirmation": lambda did, status, unsure=False: rec.marks.append(
+            "unsure" if unsure else status),
         "_post_send_confirmation": lambda *a, **k: rec.cards.append(("send", a, k)),
         "_post_schedule_send_confirmation": lambda *a, **k: rec.cards.append(("schedule", a)),
         "_close_ledger_for_draft": lambda *a, **k: None,
@@ -745,7 +746,9 @@ def test_a_send_with_no_answer_is_not_called_not_sent():
                 return run(cmd, **k)
             assert _click(ns, slow, "sha256:aa", **kw) is False
             said = rec.statuses[-1][1]
-            assert rec.marks[-1] == "live" and "consumed" not in rec.marks
+            assert rec.marks == ["live" if stops_at == "before it" else "unsure"]
+            in_thread = [(p["channel"], p["text"]) for p in rec.posts]
+            assert in_thread == ([] if stops_at == "before it" else [("C1", said)])
             if stops_at == "before it":
                 assert said == f":x: Not sent: {system.title()} did not answer. Ask me to try again."
             else:
@@ -810,6 +813,35 @@ def test_a_send_that_began_and_has_no_answer_is_unsure():
         send(slow, at="draft_fingerprint")
 
 
+def test_a_gmail_send_that_began_and_has_no_answer_is_unsure():
+    import httplib2
+
+    def answered(code):
+        return gm.HttpError(httplib2.Response({"status": code}), b"{}")
+
+    def send(error, at="send"):
+        def fail():
+            raise error
+        fake = FakeGmail()
+        drafts = fake.drafts
+
+        def broken():
+            d = drafts()
+            setattr(d, at, lambda **_k: _Exec(fail))
+            return d
+
+        with gmail(fake):
+            fp = gm.send_draft(GMAIL, GDRAFT, fingerprint="sha256:none")["fingerprint"]
+            fake.drafts = broken
+            return gm.send_draft(GMAIL, GDRAFT, fingerprint=fp)
+    for error in (TimeoutError("timed out"), ConnectionResetError("cut"), answered(500), answered(503)):
+        assert send(error)["status"] == "unsure", error
+    for error in (answered(400), answered(403), answered(404), answered(429)):    # Google said no
+        assert send(error)["status"] == "error", error
+    for error in (TimeoutError("timed out"), answered(503)):                      # nothing began
+        assert send(error, at="get")["status"] == "error", error
+
+
 def test_the_card_and_the_registry_carry_the_fingerprint():
     assert 'content_fingerprint=draft.get("fingerprint", "")' in _fn_src("_send_card")
     assert 'content_fingerprint=draft.get("fingerprint", "")' in _fn_src("_schedule_card")
@@ -826,29 +858,51 @@ def test_the_card_and_the_registry_carry_the_fingerprint():
     assert "--fingerprint={fingerprint}" in sched
 
 
-def test_the_registry_stores_and_updates_the_fingerprint():
+def _registry_ns(tmp: Path) -> dict:
+    """The bot's record of its Send cards, kept in `tmp`."""
     import threading
     try:
         import atomic_io as _atomic
     except ModuleNotFoundError:
         from preprocessor import atomic_io as _atomic
-    with tempfile.TemporaryDirectory() as td:
-        tmp = Path(td)
-        (tmp / "state").mkdir()
-        ns = {"json": json, "os": os, "re": re, "time": time, "_atomic": _atomic,
-              "threading": threading, "EA_DIR": tmp, "MAX_CONFIRM_AGE_HOURS": 48,
-              "_private_state": lambda name: tmp / "state" / name,
-              "log": types.SimpleNamespace(info=lambda *a, **k: None,
-                                           debug=lambda *a, **k: None,
-                                           warning=lambda *a, **k: None)}
-        exec(compile(_bot_block("_DRAFT_CONFIRMS = _private_state(", "\ndef _send_error_is_missing"),
-                     "ea-chat-bot.py[registry]", "exec"), ns)
-        ns["_note_draft_confirmation"](DRAFT, "DM1", "111.1", "C1", "T1", fingerprint="sha256:aa")
-        ns["_set_draft_fingerprint"](DRAFT, "999.9", "sha256:zz")     # another card: no change
-        assert ns["_load_draft_confirms"]()[DRAFT]["fingerprint"] == "sha256:aa"
-        ns["_set_draft_fingerprint"](DRAFT, "111.1", "sha256:bb")     # this card re-rendered
-        claimed = ns["_claim_draft_for_send"](DRAFT)
-        assert claimed["fingerprint"] == "sha256:bb" and claimed["message_ts"] == "111.1"
+    (tmp / "state").mkdir()
+    ns = {"json": json, "os": os, "re": re, "time": time, "_atomic": _atomic,
+          "threading": threading, "EA_DIR": tmp, "MAX_CONFIRM_AGE_HOURS": 48,
+          "_private_state": lambda name: tmp / "state" / name,
+          "log": types.SimpleNamespace(info=lambda *a, **k: None,
+                                       debug=lambda *a, **k: None,
+                                       warning=lambda *a, **k: None)}
+    exec(compile(_bot_block("_DRAFT_CONFIRMS = _private_state(", "\ndef _send_error_is_missing"),
+                 "ea-chat-bot.py[registry]", "exec"), ns)
+    return ns
+
+
+def test_the_registry_stores_and_updates_the_fingerprint(tmp_path):
+    ns = _registry_ns(tmp_path)
+    ns["_note_draft_confirmation"](DRAFT, "DM1", "111.1", "C1", "T1", fingerprint="sha256:aa")
+    ns["_set_draft_fingerprint"](DRAFT, "999.9", "sha256:zz")     # another card: no change
+    assert ns["_load_draft_confirms"]()[DRAFT]["fingerprint"] == "sha256:aa"
+    ns["_set_draft_fingerprint"](DRAFT, "111.1", "sha256:bb")     # this card re-rendered
+    claimed = ns["_claim_draft_for_send"](DRAFT)
+    assert claimed["fingerprint"] == "sha256:bb" and claimed["message_ts"] == "111.1"
+
+
+def test_an_unclear_send_stays_marked_until_a_new_card_or_a_known_send(tmp_path):
+    from preprocessor import send_record
+    ns = _registry_ns(tmp_path)
+
+    def row():
+        return ns["_load_draft_confirms"]()[DRAFT]
+    ns["_note_draft_confirmation"](DRAFT, "DM1", "111.1", "C1", "T1")
+    ns["_mark_draft_confirmation"](DRAFT, "live", unsure=True)
+    ns["_mark_draft_confirmation"](DRAFT, "live")
+    assert row()["unsure"] is True and row()["status"] == "live"
+    ns["_note_draft_confirmation"](DRAFT, "DM1", "222.2", "C1", "T1")
+    assert "unsure" not in row()
+    ns["_mark_draft_confirmation"](DRAFT, "live", unsure=True)
+    with patch.object(send_record, "note", lambda *a, **k: None):
+        ns["_note_draft_sent"](DRAFT, "mail_program")
+    assert "unsure" not in row()
 
 
 # ---------------------------------------------------------------------------
