@@ -138,9 +138,8 @@ def _read_staged_file(path_str: str, newer_than: float = 0.0,
 
 
 def _resident_python() -> str:
-    """The interpreter for the resident child: the system python3, which the
-    resident can execute (the owner's venv lives under the owner's home)."""
-    return "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else "python3"
+    """The interpreter for the resident child (resident_io picks it)."""
+    return _rio._resident_python()
 
 
 def _helper_argv(path_str: str, newer_than: float = 0.0,
