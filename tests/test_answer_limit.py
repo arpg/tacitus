@@ -2,6 +2,7 @@
 it. A small server on this computer answers piece by piece; every page and
 address is made up."""
 import contextlib
+import io
 import socket
 import sys
 import threading
@@ -292,6 +293,31 @@ def test_a_request_with_no_gate_has_the_limit_too(server, monkeypatch, ask):
     assert server.asked == [("GET" if ask == "chat" else ask, "/")]
 
 
+@pytest.mark.parametrize("method", ["GET", "POST"])
+@pytest.mark.parametrize("page", NEVER_ENDS)
+def test_a_time_out_with_no_gate_has_its_plain_line(server, monkeypatch, page, method):
+    """What a command says and how it ends, so that the EA runs it again."""
+    import argparse
+
+    import calendar_reads
+    import graph_client as gc
+    import scheduling_engine
+    monkeypatch.setattr(gc, "DIRECT_EXTRA_S", LIMIT - WAIT)
+    monkeypatch.setattr(gc, "GRAPH_URL", server.base)
+    monkeypatch.setattr(gc._gate, "on", lambda: False)
+    monkeypatch.setattr(gc, "_check_endpoint", lambda url: url)
+    server.pages["/page"] = page
+    said = io.StringIO()
+    with in_time(), contextlib.redirect_stderr(said), pytest.raises(SystemExit) as end:
+        scheduling_engine.run_verb(argparse.Namespace(
+            func=lambda _args: gc._http(method, server.base + "/page", timeout=WAIT)))
+    assert end.value.code == 75
+    assert said.getvalue() == ("Outlook did not answer (the request timed out). "
+                               "Run the same command again in a minute.\n")
+    # An error keeps only its words once it goes from one program to the next.
+    assert calendar_reads.reason(str(end.value.__context__)) == "service"
+
+
 def test_each_owner_side_limit_ends_before_its_caller_leaves():
     import inspect
 
@@ -315,6 +341,33 @@ def test_a_sign_in_has_one_limit_and_posts_once(server, monkeypatch, page):
     with in_time(), pytest.raises(requests.exceptions.RequestException):
         web.post(server.base + "/page", data={"made": "up"})
     assert server.asked == [("POST", "/page")]
+
+
+@pytest.mark.parametrize("status", [b"503 Service Unavailable", b"429 Too Many Requests", b"200 OK"])
+def test_a_sign_in_ends_in_its_limit_whatever_the_answer(server, monkeypatch, status):
+    import graph_client
+    monkeypatch.setattr(graph_client, "IDENTITY_ANSWER_S", LIMIT)
+    server.pages["/page"] = lambda: iter([
+        b"HTTP/1.1 " + status + b"\r\nRetry-After: 4\r\nContent-Length: 4\r\nConnection: close\r\n\r\nmade"])
+    with in_time():
+        got = graph_client._identity_client(WAIT).get(server.base + "/page")
+    assert str(got.status_code).encode() == status[:3] and server.asked == [("GET", "/page")]
+
+
+def test_one_more_try_is_for_a_connection_that_fails(server, monkeypatch):
+    server.pages["/page"] = lambda: iter([OK + b"Content-Length: 4\r\n\r\nmade"])
+    connect, tried = socket.socket.connect, []
+
+    def first_fails(self, address):
+        if address[1] == server.port:
+            tried.append(address)
+            if len(tried) == 1:
+                raise ConnectionRefusedError("made up")
+        connect(self, address)
+    monkeypatch.setattr(socket.socket, "connect", first_fails)
+    with http_answer.within(20, retries=1) as web:
+        assert web.post(server.base + "/page", timeout=WAIT).content == b"made"
+    assert len(tried) == 2 and server.asked == [("POST", "/page")]
 
 
 @pytest.fixture

@@ -23,6 +23,7 @@ except ModuleNotFoundError:  # imported as preprocessor.<module>
     from preprocessor import release_packages  # noqa: F401
 import requests
 from urllib3 import exceptions as wire
+from urllib3.util import Retry
 
 # The two encodings body() undoes: what a request that uses reader() asks
 # for, whatever else the installed packages know.
@@ -159,6 +160,7 @@ class _Clock:
         self._lock = threading.Lock()
         self._sockets: list[socket.socket] = []
         self.up = False
+        self.request: requests.PreparedRequest | None = None    # the last one sent, for the error
         self._timer = threading.Timer(seconds, self._stop)
         self._timer.daemon = True
         self._timer.start()
@@ -171,7 +173,8 @@ class _Clock:
     def check(self, cause: Exception | None = None) -> None:
         if self.up:
             raise requests.exceptions.ReadTimeout(
-                f"the whole answer did not come in {self._seconds:g} seconds") from cause
+                f"timed out: the whole answer did not come in {self._seconds:g} seconds",
+                request=self.request) from cause
 
     def watch(self, sock) -> None:
         """Shut `sock` down when the time is up. The clock holds a second
@@ -225,9 +228,10 @@ class _Adapter(requests.adapters.HTTPAdapter):
         self._clock = clock
         super().__init__(**kw)
 
-    def send(self, *args, **kw) -> requests.Response:
+    def send(self, request, *args, **kw) -> requests.Response:
         self.close()
-        got = super().send(*args, **kw)
+        self._clock.request = request
+        got = super().send(request, *args, **kw)
         self._clock.check()     # headers that end where the connection does look whole
         return got
 
@@ -267,15 +271,17 @@ def within(seconds: float, *, retries: int = 0) -> Iterator[requests.Session]:
     slowly but in time meets no limit. Each request still names its own
     `timeout`; a host with several addresses, none of which answers, can
     take that much longer, and the system bounds the look-up of its name.
-    `retries` is requests' max_retries: more tries of a connection that
-    fails, and never of a write that was sent. No cookie goes from one
-    request to the next."""
+    `retries` is the number of more tries of a connection that fails, and
+    never of a write that was sent; any answer is an answer, whatever its
+    status. No cookie goes from one request to the next."""
+    # At 0 requests makes its own Retry, which gives a read's time-out as it is.
+    tries = retries and Retry(retries, respect_retry_after_header=False)
     clock = _Clock(seconds)
     try:
         with requests.Session() as session:
             session.cookies.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
             for scheme in ("http://", "https://"):
-                session.mount(scheme, _Adapter(clock, max_retries=retries))
+                session.mount(scheme, _Adapter(clock, max_retries=tries))
             failed = None
             try:
                 yield session

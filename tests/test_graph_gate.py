@@ -2,6 +2,8 @@
 own checks, the wire, and graph_client with the gate installed. Every name,
 address and id here is made up."""
 import base64
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -448,6 +450,32 @@ def test_a_time_out_is_a_time_out_for_the_caller(served, method):
     with pytest.raises(requests.exceptions.ReadTimeout, match="did not come in 70 seconds"):
         client.request(method, f"{G}/me/messages")
     assert len(up.calls) == 1
+
+
+@needs_peer_cred
+@pytest.mark.parametrize("silent", ["Microsoft", "the gate"])
+def test_a_time_out_has_its_plain_line(served, monkeypatch, silent):
+    """What a command says and how it ends, so that the EA runs it again."""
+    import argparse
+    import scheduling_engine
+    _g, up, _ = served
+
+    def late(_method):
+        raise requests.exceptions.ReadTimeout("the whole answer did not come in 70 seconds")
+
+    def mute(*_a, **_kw):
+        raise socket.timeout("timed out")
+    if silent == "Microsoft":
+        up.takes = late
+    else:
+        monkeypatch.setattr(gate_mod, "read_message", mute)
+    said = io.StringIO()
+    with contextlib.redirect_stderr(said), pytest.raises(SystemExit) as end:
+        scheduling_engine.run_verb(argparse.Namespace(
+            func=lambda _args: client.request("GET", f"{G}/me/calendarView")))
+    assert end.value.code == 75
+    assert said.getvalue() == ("Outlook did not answer (the request timed out). "
+                               "Run the same command again in a minute.\n")
 
 
 @needs_peer_cred
