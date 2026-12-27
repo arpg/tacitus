@@ -860,8 +860,11 @@ def collect(*, days: int = 7, graph=None, state_path: Path | None = None,
     by_sender: dict[str, dict] = {}
     for m in sorted(msgs, key=lambda x: x.get("receivedDateTime") or ""):
         frm = _addr(m.get("from"))
+        scored: dict = {}
         try:
-            text = body_text(graph.get_message_full(m["id"]))[:DIGEST_BODY_CHARS]
+            full = graph.get_message_full(m["id"])
+            text = body_text(full)[:DIGEST_BODY_CHARS]
+            scored = whole_score({"subject": m.get("subject"), **full}, text)
         except Exception as e:
             text = (m.get("bodyPreview") or "")[:DIGEST_BODY_CHARS]
             out["errors"].append(f"{m.get('subject')!r}: body fetch failed: {e}")
@@ -873,6 +876,7 @@ def collect(*, days: int = 7, graph=None, state_path: Path | None = None,
             "has_attachments": bool(m.get("hasAttachments")),
             "kinds": rec.get("kinds", []), "text": text,
             "message_id": m.get("id") or "", "conversation_id": m.get("conversationId") or "",
+            **scored,
         })
     for g in by_sender.values():
         g["count"] = len(g["messages"])

@@ -248,6 +248,21 @@ def test_a_plugin_and_the_tagger_take_the_closest_of_the_two(env, monkeypatch): 
     assert mt.kept_ids([{**msg, "bodyPreview": OLD}], rl.config()) == {"m1"}
 
 
+def test_the_admissions_digest_takes_the_level_of_the_whole_text(env, monkeypatch, tmp_path):  # noqa: F811
+    import model_routing
+    import preprocess as pp
+    monkeypatch.setattr(model_routing, "local_ready", lambda cfg=None: True)
+    monkeypatch.setattr(af, "ensure_folder", lambda graph, state: "f1")
+    monkeypatch.setattr(af, "_profile", dict)
+    for body, kept in ((WHOLE, True), (NEW, False)):
+        box = Mailbox(_mail(body=body))
+        box.get_messages = lambda fid, days_back, box=box: list(box.msgs.values())
+        data = af.collect(graph=box, state_path=tmp_path / "state.json")
+        shown = pp.keep_admissions_digest(data, rl.config())["digests"][0]["messages"][0]
+        assert (shown["text"], "kept_level" in shown) == (("", True) if kept else (NEW, False))
+        assert af.WHOLE_SCORE not in shown and box.reads == ["m1"]
+
+
 def test_the_model_reads_the_new_text_alone(env, monkeypatch):  # noqa: F811
     seen = []
     monkeypatch.setattr(mp, "extract", lambda msg, text, cfg, chat=None: seen.append(text) or (dict(RECORD), {}))
