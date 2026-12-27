@@ -32,6 +32,7 @@ The bot (`ea-chat-bot.py`) already runs as the owner, holds the token, and perfo
 so add a watcher **thread** (like `resident_router_loop`): no new service to run or monitor.
 - Request: ea-bot writes `~/.ea/state/mail-queue/req-<id>.json = {verb, args, ts}` (state/ is group-writable).
 - Executor: validate → run the real client as the owner → write `resp-<id>.json = {stdout, stderr, rc}` (g+r).
+  The caller removes the answer it reads; the mediator removes one older than an hour, at its start and hourly.
 - Only **SAFE** verbs are executed; everything else is default-denied.
 
 ### C. Transparent forwarding (the resident keeps its current calls)
