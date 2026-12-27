@@ -782,15 +782,18 @@ inside a container, because the code is already in the image. Running
 `update.py check` inside a container still reports which signed release
 is the newest on the channel.
 
-The volumes keep the state, the config and the logins. To move Claude Code to
-a new version, set `CLAUDE_CODE_VERSION` in the Dockerfile and set the two
-`CLAUDE_CODE_SHA256_*` values from that version's release manifest
-(`https://downloads.claude.ai/claude-code-releases/<version>/manifest.json`).
-To move Codex, set `CODEX_VERSION` and the two `CODEX_SHA256_*` values. Each
-value is the SHA-256 of one file in the npm registry (`x64` and `arm64`):
+The volumes keep the state, the config and the logins. The new code brings the
+versions of Claude Code, Codex and supercronic that the image holds. Once a
+month a workflow (`.github/workflows/image-pins.yml`) looks for newer ones that
+have been out for two weeks, checks them against each vendor's checksums and
+opens a pull request with the full CI. A person merges it.
+
+To move them yourself, run this and build again. It changes only the version
+and checksum lines in the Dockerfile. Without `--write` it only says what is
+newer:
 
 ```bash
-curl -fsSL https://registry.npmjs.org/@openai/codex/-/codex-<version>-linux-x64.tgz | sha256sum
+python3 scripts/dev/bump_image_pins.py --write
 ```
 
 To move a Python package, edit `deploy/docker/requirements.top`, run

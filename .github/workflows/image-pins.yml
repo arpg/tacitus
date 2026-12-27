@@ -1,0 +1,90 @@
+# Newer Claude Code, Codex and supercronic for the Docker image. Once a month
+# scripts/dev/bump_image_pins.py looks for versions that have been out for two
+# weeks and checks each download against its vendor's checksum. When there are
+# some, this opens one pull request that changes the version and checksum lines
+# of the Dockerfile. A person merges it, or closes it. With nothing newer, or
+# with that pull request still open, it does nothing.
+#
+# A pull request that the workflow's own token opens starts no CI. So the run
+# starts the full CI on the branch by hand first (as full-ci-label.yml does):
+# it builds the image, runs the wall and Codex's check in it, and its checks
+# land on the pull request's head commit, where branch protection reads them.
+# The pull request opens only after that start, so none is there without it.
+#
+# No secret is in this file. Only this repository's script runs here, from
+# main; the downloads are hashed, never run.
+name: Image pins
+
+on:
+  schedule:
+    - cron: "23 7 3 * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: image-pins
+  cancel-in-progress: false
+
+jobs:
+  propose:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write        # push the branch image-pins
+      pull-requests: write   # open the pull request
+      actions: write         # start CI on the branch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Is the last pull request still open
+        id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A fork's branch may have the same name; it does not count.
+          open=$(gh pr list --head image-pins --state open --json isCrossRepository --jq 'map(select(.isCrossRepository | not)) | length')
+          echo "open=$open" >> "$GITHUB_OUTPUT"
+
+      - name: Look for newer versions
+        id: look
+        if: steps.last.outputs.open == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}   # GitHub's limit for calls with no token is shared
+        run: |
+          set -euo pipefail
+          python3 scripts/dev/bump_image_pins.py --write > "$RUNNER_TEMP/pins.md"
+          cat "$RUNNER_TEMP/pins.md"
+          if [ -s "$RUNNER_TEMP/pins.md" ]; then echo "newer=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Start CI on the change and open the pull request
+        if: steps.look.outputs.newer == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: The Docker image gets newer versions of the programs it holds
+        run: |
+          set -euo pipefail
+          git switch -c image-pins
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "$TITLE" -- Dockerfile
+          gh auth setup-git
+          # The branch of a pull request that was closed may still be there.
+          git push --force origin image-pins
+          gh workflow run ci.yml --ref image-pins
+          {
+            echo "The Docker image moves to these versions:"
+            echo
+            cat "$RUNNER_TEMP/pins.md"
+            echo
+            echo "Each has been out for two weeks or more. Each download, for both processors, has the checksum that its vendor publishes."
+            echo
+            echo "[The full CI runs on this branch]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/ci.yml?query=branch%3Aimage-pins). It builds the image and tests it on amd64. The image for arm64 is not built there. To run it again, add the label \`full-ci\`."
+            echo
+            echo "Nothing merges this by itself. While it is open, the monthly run opens no other."
+          } > "$RUNNER_TEMP/body.md"
+          gh pr create --base main --head image-pins --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"

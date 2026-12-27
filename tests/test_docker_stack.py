@@ -310,13 +310,12 @@ def test_dockerfile_pins_its_downloads():
     text = (ROOT / "Dockerfile").read_text()
     base = re.search(r"^ARG PYTHON_IMAGE=(\S+)$", text, re.M)
     assert base and re.search(r"@sha256:[0-9a-f]{64}$", base.group(1)), "base image digest"
-    for arg in ("CLAUDE_CODE_SHA256_X64", "CLAUDE_CODE_SHA256_ARM64"):
+    for arg in ("CLAUDE_CODE_SHA256_X64", "CLAUDE_CODE_SHA256_ARM64",
+                "SUPERCRONIC_SHA256_X64", "SUPERCRONIC_SHA256_ARM64"):
         assert re.search(rf"^ARG {arg}=[0-9a-f]{{64}}$", text, re.M), arg
-    for arg in ("SUPERCRONIC_SHA1_AMD64", "SUPERCRONIC_SHA1_ARM64"):
-        assert re.search(rf"^ARG {arg}=[0-9a-f]{{40}}$", text, re.M), arg
     assert re.search(r"^ARG CLAUDE_CODE_VERSION=\d+\.\d+\.\d+$", text, re.M)
     assert re.search(r"^ARG SUPERCRONIC_VERSION=v\d+\.\d+\.\d+$", text, re.M)
-    assert "sha256sum -c" in text and "sha1sum -c" in text
+    assert text.count("sha256sum -c") == 3 and "sha1sum" not in text
     assert "syntax=" not in text, "a syntax directive pulls a floating frontend image"
     assert not re.search(r"curl[^\n]*\|\s*(ba)?sh", text), "no piped installers"
     assert "pip install --no-deps -r /tmp/requirements.lock" in text
