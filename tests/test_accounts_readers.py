@@ -7,9 +7,8 @@ This extends the recorded replay of intake and ledger_sync
 (and the plugin mail fetch its tick makes), the list digests, the
 admissions filter, the writing-style refresh, the sent index and the
 scheduler's reschedule brief. Each runs over made-up Graph answers served
-at the one place every Graph request leaves the process (`requests` under
-graph_client._http, with the Graph gate off and the token stubbed). For
-each run the test records the requests (method, path, parameters, body)
+at the one place every Graph request leaves the process (graph_client._direct,
+with the Graph gate off and the token stubbed). For each run the test records the requests (method, path, parameters, body)
 and what the run returned, with clock values masked, and compares them
 with `tests/fixtures/accounts_readers_no_change.json`.
 
@@ -250,8 +249,7 @@ def _mask(value):
 @pytest.fixture()
 def graph(tmp_path, monkeypatch):
     fake = FakeGraph()
-    for verb in ("GET", "POST", "PATCH", "DELETE", "PUT"):
-        monkeypatch.setattr(requests, verb.lower(), fake.handler(verb))
+    monkeypatch.setattr(gc, "_direct", lambda verb, url, **kw: fake.handler(verb)(url, **kw))
     monkeypatch.setattr(gc, "authenticate", lambda: "made-up-token")
     monkeypatch.setattr(gc._gate, "on", lambda: False)
     return fake

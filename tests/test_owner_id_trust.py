@@ -48,8 +48,7 @@ def test_the_id_pattern_is_the_mediators():
 @pytest.mark.parametrize("bad", BAD)
 def test_graph_client_refuses_a_non_plain_id_before_any_request(bad, monkeypatch):
     calls = []
-    for name in ("get", "post", "patch", "delete"):
-        monkeypatch.setattr(gc.requests, name, lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(gc, "_direct", lambda *a, **k: calls.append(a))
     monkeypatch.setattr(gc, "_headers", lambda: {})
     monkeypatch.setattr(gc, "_validate_library_token", lambda *a: True)
     for fn, args in ((gc.get_message_full, (bad,)), (gc.get_attachments, (bad,)),

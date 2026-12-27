@@ -185,10 +185,10 @@ def test_each_redirect_hop_is_logged(tree, monkeypatch):
             "https://news.example/item": (200, ""),
             "https://t.example/c/2": (302, "http://10.0.0.1/admin")}
 
-    def head(url, **kw):
+    def head(_web, url, **kw):
         status, loc = hops[url]
         return types.SimpleNamespace(status_code=status, headers={"Location": loc} if loc else {})
-    monkeypatch.setattr(requests, "head", head)
+    monkeypatch.setattr(requests.Session, "head", head)
     assert L.resolve_redirect("https://t.example/c/1") == "https://news.example/item"
     assert L.resolve_redirect("https://t.example/c/2") == "https://t.example/c/2"
     recs = _records(tree / "logs" / "fetch-url.log")

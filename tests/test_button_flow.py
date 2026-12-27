@@ -324,7 +324,7 @@ def test_send_claim_is_atomic_and_one_shot():
     import types
     with tempfile.TemporaryDirectory() as td:
         ns = {
-            "json": json, "os": os, "time": __import__("time"), "_atomic": _atomic,
+            "json": json, "os": os, "re": re, "time": __import__("time"), "_atomic": _atomic,
             "threading": __import__("threading"),
             "EA_DIR": Path(td), "MAX_CONFIRM_AGE_HOURS": 48,
             "_private_state": lambda name, _d=Path(td): _d / "state" / name,
@@ -668,7 +668,7 @@ def test_a_deleted_draft_retires_its_live_block():
     with tempfile.TemporaryDirectory() as td:
         updates = []
         ns = {
-            "json": json, "os": os, "time": __import__("time"), "_atomic": _atomic,
+            "json": json, "os": os, "re": re, "time": __import__("time"), "_atomic": _atomic,
             "threading": __import__("threading"),
             "EA_DIR": Path(td), "MAX_CONFIRM_AGE_HOURS": 48,
             "_private_state": lambda name, _d=Path(td): _d / "state" / name,

@@ -9,6 +9,7 @@ Moved from ea-chat-bot.py with every body unchanged (docs/dev/bot-split.md).
 """
 import json
 import logging
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -286,11 +287,19 @@ def _note_draft_sent(draft_id: str, path: str, sent_text: str | None = None,
         log.warning(f"send record for ...{str(draft_id)[-12:]} not written: {e}")
 
 
+# An error from Microsoft Graph or Gmail, as their clients word it, carries
+# the request's address and the item's id ("404 Client Error: Not Found for
+# url: https://graph.microsoft.com/..."). No check of an error's words reads
+# them there: an id can hold "404" by chance.
+_ERROR_URL_RE = re.compile(r"\b(?:https?|file)://\S+")
+_ERROR_ID_RE = re.compile(r"[A-Za-z0-9_\-=+/.]{32,}")
+
+
 def _send_error_is_missing(error) -> bool:
     """True when a send failure means the draft is already gone (it was
     sent a moment ago). Then the click is a no-op success, not a failure."""
     blob = json.dumps(error) if not isinstance(error, str) else error
-    low = blob.lower()
+    low = _ERROR_ID_RE.sub("", _ERROR_URL_RE.sub("", blob)).lower()
     return any(s in low for s in ("404", "not found", "notfound",
                                   "erroritemnotfound", "does not exist",
                                   "requested entity was not found"))

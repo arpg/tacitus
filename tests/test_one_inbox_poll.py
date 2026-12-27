@@ -2,7 +2,7 @@
 scheduled reader (preprocessor/mail_snapshot.py, accounts.share_tick_reads).
 
 The replay: one made-up mailbox, served at the one place every Graph
-request leaves the process (`requests` under graph_client._http, the Graph
+request leaves the process (graph_client._direct, the Graph
 gate off and the token stubbed), or as made-up Gmail API answers
 (tests/gmail_stub.py). A tick runs the scheduled readers of one minute: the
 mail tagger, the admissions sweep, then the urgent-mail, meeting-request
@@ -352,8 +352,7 @@ def quiet(monkeypatch):
 
 def use_graph(monkeypatch) -> FakeGraph:
     fake = FakeGraph()
-    for verb in ("GET", "POST", "PATCH", "DELETE", "PUT"):
-        monkeypatch.setattr(requests, verb.lower(), fake.handler(verb))
+    monkeypatch.setattr(gc, "_direct", lambda verb, url, **kw: fake.handler(verb)(url, **kw))
     return fake
 
 
