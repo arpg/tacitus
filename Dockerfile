@@ -140,11 +140,11 @@ RUN set -eu; \
 
 # Claude Code, at the pinned version, for ea-bot and for the owner. Root owns
 # it and no other user can write it, since the owner's processes run it (the
-# mail tagger). The launcher in /usr/local/bin points it at ~/.claude of the
-# account that runs it, for its config file as well as its login: the
-# ea-bot-claude volume for ea-bot, and the owner-claude volume, which no one
-# else enters, for the owner. ea-bot's ~/.local/bin/claude, where a host
-# install has it, is a link to that launcher.
+# mail tagger). The launcher in its folder, which /usr/local/bin/claude links
+# to, points it at ~/.claude of the account that runs it, for its config file
+# as well as its login: the ea-bot-claude volume for ea-bot, and the
+# owner-claude volume, which no one else enters, for the owner. ea-bot's
+# ~/.local/bin/claude, where a host install has it, leads there too.
 RUN set -eu; \
     arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
     case "$arch" in \
@@ -158,8 +158,9 @@ RUN set -eu; \
     install -D -o root -g root -m 0755 /tmp/claude "/opt/claude-code/${CLAUDE_CODE_VERSION}/claude"; \
     rm -f /tmp/claude; \
     printf '#!/bin/sh\n# The Claude Code launcher of the container image.\nexport CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" DISABLE_AUTOUPDATER=1\nexec /opt/claude-code/%s/claude "$@"\n' \
-        "$CLAUDE_CODE_VERSION" > /usr/local/bin/claude; \
-    chmod 0755 /usr/local/bin/claude; \
+        "$CLAUDE_CODE_VERSION" > /opt/claude-code/launch; \
+    chmod 0755 /opt/claude-code/launch; \
+    ln -s /opt/claude-code/launch /usr/local/bin/claude; \
     install -d -o ea-bot -g ea -m 0755 /home/ea-bot/.local /home/ea-bot/.local/bin; \
     ln -s /usr/local/bin/claude /home/ea-bot/.local/bin/claude; \
     install -d -o "$OWNER_USER" -g "$OWNER_GID" -m 0700 "/home/$OWNER_USER/.claude"; \

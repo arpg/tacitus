@@ -469,8 +469,20 @@ def test_the_image_has_one_claude_that_no_account_can_change():
     text = (ROOT / "Dockerfile").read_text()
     step = next(s for s in text.split("\nRUN ") if "$CLAUDE_CODE_SHA256_X64" in s)
     assert 'install -D -o root -g root -m 0755 /tmp/claude "/opt/claude-code/${CLAUDE_CODE_VERSION}/claude"' in step
-    assert "exec /opt/claude-code/%s/claude" in step and "> /usr/local/bin/claude" in step
+    assert "exec /opt/claude-code/%s/claude" in step and "> /opt/claude-code/launch" in step
     assert "DISABLE_AUTOUPDATER=1" in step and "ln -s /usr/local/bin/claude /home/ea-bot/.local/bin/claude" in step
+
+
+def test_the_tests_in_the_image_see_neither_of_its_programs():
+    """A test makes the programs it needs. With one of the image's own in sight
+    and the other hidden, every test reads the computer as set up with one AI."""
+    text = (ROOT / "Dockerfile").read_text()
+    links = dict(re.findall(r"ln -s (/opt/[\w-]+)/\S+ /usr/local/bin/(\w+);", text))
+    assert sorted(links.values()) == ["claude", "codex"], "each is a link into a folder of its own"
+    assert not re.search(r"> /usr/local/bin/|/tmp/\w+ /usr/local/bin/", text), "and no program is a file there"
+    run = next(ln for ln in (ROOT / ".github" / "workflows" / "ci.yml").read_text().splitlines()
+               if "docker run" in ln and "--user owner" in ln)
+    assert set(re.findall(r"--tmpfs (\S+)", run)) == set(links)
 
 
 CLAUDE_REC, CODEX_REC = ["set-up --look claude", "set-up --remove codex"], ["set-up --look codex", "set-up --remove claude"]
