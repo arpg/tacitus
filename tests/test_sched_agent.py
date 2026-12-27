@@ -309,6 +309,18 @@ def test_time_parsing_handles_the_common_shapes():
     assert sa.extract_times("Jan 5 at 10am", TODAY, TZ)[0][0]["start"].year == 2027
 
 
+def test_a_clock_that_no_clock_shows_is_no_time():
+    assert sa.extract_times("Tue Oct 13 at 2:75 PM works.", TODAY, TZ)[0] == []
+    # the end is unread, the start is read
+    assert _fmt(sa.extract_times("Tue Oct 13 2:00-2:75 PM", TODAY, TZ)[0]) == [("10-13 14:00", None)]
+    # every clock two numbers can spell is read or left, and none raises
+    for h in (0, 2, 12, 13, 23, 24, 25, 99):
+        for m in (0, 30, 59, 60, 75, 99):
+            for tail in ("", " PM", " am", " to 3:61 PM"):
+                for t in sa.extract_times(f"Tue Oct 13 at {h}:{m:02d}{tail} works.", TODAY, TZ)[0]:
+                    assert t["start"].minute == m
+
+
 def test_a_month_and_day_take_the_first_year_from_sixty_days_before_the_text():
     """A date with no year is the first one on or after 60 days before the
     day the text was written, across a year's turn both ways."""

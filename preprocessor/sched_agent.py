@@ -845,8 +845,8 @@ def extract_times(text: str, today: date | None = None,
             if not (c.group("m") or c.group("ap") or c.group("h2") or c.group("noon2")):
                 continue
             h = _hour24(int(c.group("h")), c.group("ap"), c.group("ap2"))
-            if h is None:
-                continue
+            if h is None or int(c.group("m") or 0) > 59:
+                continue  # no clock shows it
             day, zone = d, tz
             z = _ZONE_AFTER.match(window, c.end())
             named = _zone_named(z, tz) if z else None
@@ -863,7 +863,7 @@ def extract_times(text: str, today: date | None = None,
                     h2, m2 = (12, 0) if c.group("noon2").lower() == "noon" else (0, 0)
                 else:
                     h2, m2 = _hour24(int(c.group("h2")), c.group("ap2"), c.group("ap")), int(c.group("m2") or 0)
-                if h2 is not None:
+                if h2 is not None and m2 <= 59:
                     end = datetime(day.year, day.month, day.day, h2, m2, tzinfo=zone)
                     if end <= start:
                         end = end + timedelta(days=1) if c.group("noon2") else None
