@@ -5,11 +5,13 @@
 # of the Dockerfile. A person merges it, or closes it. With nothing newer, or
 # with that pull request still open, it does nothing.
 #
-# A pull request that the workflow's own token opens starts no CI. So the run
-# starts the full CI on the branch by hand first (as full-ci-label.yml does):
-# it builds the image, runs the wall and Codex's check in it, and its checks
-# land on the pull request's head commit, where branch protection reads them.
-# The pull request opens only after that start, so none is there without it.
+# GitHub holds the CI run of a pull request that the workflow's own token
+# opens, until a person presses "Approve workflows to run" there. Until then
+# branch protection refuses the merge, also when `ci` has passed on the same
+# commit. Nothing here approves it: the text of the pull request asks for it.
+# Before that, this run starts the full CI on the branch (as full-ci-label.yml
+# does), which waits for nobody. So the person who approves can see whether the
+# image builds, and whether the install checks pass, which the held run leaves out.
 #
 # No secret is in this file. Only this repository's script runs here, from
 # main; the downloads are hashed, never run.
@@ -85,6 +87,12 @@ jobs:
             echo
             echo "[The full CI runs on this branch]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/ci.yml?query=branch%3Aimage-pins). It builds the image and tests it on amd64. The image for arm64 is not built there. To run it again, add the label \`full-ci\`."
             echo
-            echo "Nothing merges this by itself. While it is open, the monthly run opens no other."
+            echo "To merge this:"
+            echo
+            echo "1. Read the versions above, and see that the full CI has passed."
+            echo "2. Press **Approve workflows to run**, near the end of this page. GitHub holds this pull request's own checks until then, and refuses the merge."
+            echo "3. Wait about half an hour, until the checks that this starts have finished. An older green \`ci\` from the full CI may show before that. When \`ci\` is green again, merge."
+            echo
+            echo "Nothing merges this by itself. While it is open, the monthly run opens no other. GitHub drops the held checks after 30 days: then close this, and the next monthly run opens a new one."
           } > "$RUNNER_TEMP/body.md"
           gh pr create --base main --head image-pins --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"

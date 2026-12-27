@@ -61,6 +61,8 @@ def _ascii_host(host: str) -> str:
     if host.isascii():
         name = host.lower()
     else:
+        if len(host) > MAX_HOST:    # before the encoder, which is slow on a long text
+            raise UnclearURL("the host is not a plain name or address")
         if _TWO_NAMES & set(host):
             raise UnclearURL("the host has a letter that two standards read as two names; "
                              "give the host in its xn-- form")
