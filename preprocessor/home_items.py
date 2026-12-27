@@ -719,12 +719,13 @@ def _since_words(ts: float | None, src) -> str:
 
 
 def _who(f: Found) -> str:
-    reply, row, thread = f.reply or {}, f.row or {}, _thread(f)
-    name = reply.get("from_name") or row.get("from_name")
-    if not name:
-        people = reply.get("people") or thread.get("people") or []
-        first = people[0] if people and isinstance(people[0], dict) else {}
-        name = first.get("name")
+    """Who wrote: the sender's name, else the address, else "". Never one of
+    the thread brief's `people`, since the mail may only name them. A reply
+    owed to another writer than the row's takes no name from the row."""
+    reply, row = f.reply or {}, f.row or {}
+    a, b = (str(x.get(k) or "").lower() for x, k in ((reply, "from"), (row, "from_email")))
+    other = f.item.get("kind") in ("reply", "question") and a and b and a != b
+    name = reply.get("from_name") or ("" if other else row.get("from_name"))
     return _plain(name or reply.get("from") or row.get("from_email"), 60)
 
 
