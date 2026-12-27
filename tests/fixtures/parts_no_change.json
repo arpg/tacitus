@@ -1266,7 +1266,7 @@
    "ref": "case:case-form-a143997b80",
    "row_version": "",
    "title": "Will you fill it in? Form: Travel approval.",
-   "version": "4bc850c32f4231d9",
+   "version": "6242288e2f442d83",
    "why": "Due Wednesday",
    "why_kind": "due"
   },
@@ -1312,7 +1312,7 @@
    "ref": "case:case-review-a70bab8ecd",
    "row_version": "",
    "title": "Review: Manuscript 1234",
-   "version": "2d50ca4fbbc0d74c",
+   "version": "65604c13d38250a5",
    "why": "Due November 30",
    "why_kind": "due"
   },
@@ -1379,7 +1379,7 @@
    "ref": "item:task-h1",
    "row_version": "a73a2138cd1f3cb1",
    "title": "Send the slides",
-   "version": "b22d9928fe2c7019"
+   "version": "97da2c14a01ed8c9"
   },
   "item:task-rv1": {
    "brief": {
@@ -1446,7 +1446,7 @@
    "ref": "item:task-rv1",
    "row_version": "1cd6924fb11203e7",
    "title": "Review invitation: manuscript 1234",
-   "version": "7699f22a2f14f3fb"
+   "version": "65d3525d7f7fef37"
   },
   "reply:response-s1": {
    "brief": {
@@ -1517,7 +1517,7 @@
    "ref": "reply:response-s1",
    "row_version": "83035a44fea60df4",
    "title": "Needs response: Seminar date",
-   "version": "053dc1df76819e89",
+   "version": "317c5d149b8f5acd",
    "why": "Waiting 6 days",
    "why_kind": "waiting"
   },
@@ -1590,7 +1590,7 @@
    "ref": "reply:response-x1",
    "row_version": "982e8e0867882729",
    "title": "Needs response: Data form",
-   "version": "1a9996481bdc6cc1",
+   "version": "3866fdd22d732c0b",
    "why": "Waiting 8 days",
    "why_kind": "waiting"
   }
