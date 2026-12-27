@@ -7,7 +7,8 @@ Two accounts can run Codex, each with a sign-in of its own:
   assistant  ea-bot, whose Codex answers chat turns and scheduled runs;
   owner      this user, whose Codex sorts the mail (hosted_text.codex,
              `as_owner`), and only while the routing table gives that task
-             to Codex (owner_used).
+             to Codex (owner_used). In the Docker install a person may leave
+             this one out (docs/docker.md, Codex).
 
 `codex login status` reads the sign-in file and asks nobody, so a sign-in
 that the provider ended still reads as signed in there. The runs
@@ -26,6 +27,7 @@ and change nothing.
   unknown      the program did not answer (no sudo right, no program).
 
     codex_login.py status [assistant|owner]    print the states
+    codex_login.py sorts-mail                  exit 0 when Codex sorts the mail
 """
 from __future__ import annotations
 
@@ -245,21 +247,28 @@ def state(account: str) -> str:
 def sign_in_command(account: str) -> str:
     """The one command that signs `account` in again. It prints a link and
     a code to type there."""
+    if os.environ.get("EA_CONTAINER") == "docker":      # compose.yaml sets it
+        service = "owner" if account == OWNER else "agent"
+        return f"docker compose run --rm {service} codex login --device-auth"
     if account == OWNER:
         return "codex login --device-auth"
-    if os.environ.get("EA_CONTAINER") == "docker":      # compose.yaml sets it
-        return "docker compose run --rm agent codex login --device-auth"
     cmd, _ = command(ASSISTANT)
     # Without sudo's -n: the person is there to give the password.
     return "cd / && " + shlex.join([a for a in cmd if a != "-n"] + ["login", "--device-auth"])
 
 
 def owner_used() -> bool:
-    """The owner's own Codex has work: it sorts the mail (sorts_mail), and
-    this is not the Docker install, which keeps no sign-in of that account
-    (docs/docker.md, One Codex sign-in), so there none is asked for."""
+    """The owner's own Codex has work: it sorts the mail (sorts_mail). In
+    the Docker install that sign-in is the person's choice, so there it
+    counts only once it is made (owner_left_out)."""
+    return sorts_mail() and not owner_left_out()
+
+
+def owner_left_out() -> bool:
+    """This is the Docker install, and it has no Codex sign-in of the
+    owner's that this container can see (the owner-codex volume)."""
     import codex_confined
-    return not codex_confined.in_image() and sorts_mail()
+    return codex_confined.in_image() and _signed_in_at(OWNER) is None
 
 
 def sorts_mail() -> bool:
@@ -283,6 +292,8 @@ def words(account: str, found: str) -> str:
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv == ["sorts-mail"]:
+        return 0 if sorts_mail() else 1
     if argv[:1] != ["status"] or any(a not in ACCOUNTS for a in argv[1:]):
         print(__doc__)
         return 2

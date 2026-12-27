@@ -174,7 +174,7 @@ def test_every_run_hands_its_result_over(tmp_path, monkeypatch):
     assert noted == [(cl.OWNER, 1), (cl.ASSISTANT, 1)]
 
 
-def test_the_owners_codex_has_work_only_while_it_sorts_mail(monkeypatch):
+def test_the_owners_codex_has_work_only_while_it_sorts_mail(monkeypatch, tmp_path):
     import codex_confined
     import mail_tagger
     import model_routing
@@ -183,10 +183,15 @@ def test_the_owners_codex_has_work_only_while_it_sorts_mail(monkeypatch):
     monkeypatch.setattr(mail_tagger, "_remote_mode", lambda: on["remote"])
     monkeypatch.setattr(model_routing, "hosted_model", lambda task, **kw: on["model"])
     assert cl.owner_used()
-    with monkeypatch.context() as m:    # the Docker install keeps no sign-in of that account
+    assert cl.main(["sorts-mail"]) == 0
+    with monkeypatch.context() as m:    # in the Docker install the person may leave it out
         m.setattr(codex_confined, "in_image", lambda: True)
-        assert cl.sorts_mail() and not cl.owner_used()
+        m.setenv("CODEX_HOME", str(tmp_path))
+        assert cl.sorts_mail() and cl.owner_left_out() and not cl.owner_used()
+        (tmp_path / "auth.json").write_text("{}")
+        assert cl.owner_used() and not cl.owner_left_out()
+    assert not cl.owner_left_out(), "a computer that is no container"
     for k, v in (("enabled", False), ("remote", True), ("model", "claude")):
         was, on[k] = on[k], v
-        assert not cl.owner_used(), k
+        assert not cl.owner_used() and cl.main(["sorts-mail"]) == 1, k
         on[k] = was
