@@ -14,7 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    SIDEWAYS, app, browser, settled, stub_factory, wait_for,
+    SIDEWAYS, app, browser, open_today, settled, stub_factory, wait_for,
 )
 
 TOUCH = {"has_touch": True, "is_mobile": True, "device_scale_factor": 2, "timezone_id": "UTC"}
@@ -79,6 +79,36 @@ def test_a_refused_change_says_why_and_keeps_the_button(app):
     page.locator("#op-list button").first.click()
     expect(page.locator("#op-note")).to_have_text("Not changed: Nothing was changed. Try again in a minute.")
     expect(page.locator("#op-list button:enabled")).to_have_count(2)
+
+
+def test_two_taps_at_once_send_one_request_and_home_is_read_again(app):
+    import home_fixtures as F
+    import webui_stub_server as stubs
+    page, stub, errors = _open(app, home={**F.payload("normal", dm=stubs.DM, main=stubs.MAIN), "stale_after": 9e12},
+                               viewport={"width": 390, "height": 844}, context=TOUCH)
+    stub.on_page_post = lambda *_a: {**LIST, "threads": LIST["threads"][1:], "said": SAID}
+    page.evaluate("document.querySelectorAll('#op-list button').forEach((el) => { el.click(); el.click(); })")
+    wait_for(lambda: page.locator("#op-note").text_content(), equals=SAID)
+    page.evaluate("S.homeAt = Date.now()")             # Home was open a moment ago: no read for the visit alone
+    seen = len(stub.home_gets)
+    page.click("#settings-close")
+    open_today(page)
+    wait_for(lambda: len(stub.home_gets) > seen)
+    wait_for(lambda: stub.page_posts, equals=[("opened", {"unshow": "conv/b"})])
+    assert not errors, errors
+
+
+def test_a_list_that_cannot_be_read_says_so(app):
+    from playwright.sync_api import expect
+    page, stub, _errors = _open(app, (400, "Your privacy rules could not be read. Try again in a minute."))
+    expect(page.locator("#op-note")).to_be_visible()
+    expect(page.locator("#op-note")).to_have_text(
+        "Could not read the list: Your privacy rules could not be read. Try again in a minute.")
+    expect(page.locator("#op-list li")).to_have_count(0)
+    stub.serve_page("opened", LIST)
+    page.evaluate("settingsPage('routing', true)")     # the redraw that a change of the status light asks for
+    expect(page.locator("#op-list li")).to_have_count(2)
+    expect(page.locator("#op-note")).to_have_text("")
 
 
 @pytest.mark.parametrize("answer", [{"label": AGAIN, "threads": []}, (403, "this device does not press card buttons")])

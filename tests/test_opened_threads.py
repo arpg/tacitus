@@ -19,7 +19,7 @@ import pytest
 
 from test_keep_levels import COLLEAGUE, _write_cfg, env  # noqa: F401
 from test_keep_whole_text import WHOLE
-from test_thread_keep import KIM, REF, _levels, _store, card, two  # noqa: F401
+from test_thread_keep import KIM, LEE, REF, _levels, _store, card, two  # noqa: F401
 from test_web_frontend import call, make, owner
 
 import home_items as I
@@ -84,6 +84,58 @@ def test_with_no_item_left_the_person_is_the_one_who_wrote_last(page):
     assert _named(page.get())[0][1] == KIM
 
 
+def _row(rid="r1", **kw):
+    return {"id": rid, "conversation_id": "c1", "status": "open", "from_name": "Kim Example", "from_email": KIM, **kw}
+
+
+def test_an_older_closed_item_does_not_hide_the_name(page, monkeypatch):
+    """Its brief still states the level from before the thread was opened."""
+    before = json.dumps({"thread_brief": mp.thread_brief("c1"), "kept_from_frontier": "applicant"})
+    tk.show("c1", True)
+    now = json.dumps({"thread_brief": mp.thread_brief("c1")})
+    closed = _row(status="completed", from_name="Pat Doe", from_email=COLLEAGUE, metadata=before)
+    _rows(monkeypatch, closed, _row("r2", metadata=now))
+    assert _named(page.get()) == [("Monday", "Kim Example")]
+    _rows(monkeypatch, closed)                        # the only one, and it names the thread
+    assert _named(page.get()) == [("Monday", "Pat Doe")]
+    _rows(monkeypatch, _row(metadata=before))         # Home still reads this one as kept
+    assert _named(page.get()) == [("A kept message", "")]
+
+
+@pytest.mark.parametrize("person", [{"from_email": LEE}, {"metadata": json.dumps({"earlier_senders": [LEE]})}])
+def test_a_closed_item_of_a_person_on_the_keep_list_hides_the_name(page, two, monkeypatch, person):  # noqa: F811
+    tk.show("c1", True)
+    _write_cfg(two, keep_from_frontier={"domains": [], "addresses": [LEE]})
+    _rows(monkeypatch, _row(status="completed", **person), _row("r2"))
+    assert _named(page.get()) == [("A kept message", "")]
+
+
+def test_with_no_records_left_the_items_own_level_counts(page, monkeypatch):
+    before = json.dumps({"thread_brief": mp.thread_brief("c1")})
+    tk.show("c1", True)
+    now = json.dumps({"thread_brief": mp.thread_brief("c1")})
+    mp.purge()
+    _rows(monkeypatch, _row(status="completed", metadata=before))
+    assert _named(page.get()) == [("A kept message", "")]
+    _rows(monkeypatch, _row(status="completed", metadata=now))
+    assert _named(page.get()) == [("Monday", "Kim Example")]
+
+
+def test_a_person_the_mail_only_names_is_not_shown(page, monkeypatch):
+    tk.show("c1", True)
+    index = mp.load_index()
+    for r in index["by_conv"]["c1"]:
+        r["result"] = {**r["result"], "people": [{"name": "Morgan", "role": "applicant"}]}
+    assert mp.thread_brief("c1")["people"]
+    _rows(monkeypatch, _row(from_name="", from_email=COLLEAGUE))
+    assert _named(page.get()) == [("Monday", COLLEAGUE)]
+    _rows(monkeypatch)
+    assert _named(page.get()) == [("Monday", KIM)]
+    for r in index["by_conv"]["c1"]:
+        r["own"] = True                               # the owner's own mail alone
+    assert _named(page.get()) == [("Monday", "")]
+
+
 def test_the_list_holds_no_text_of_the_mail(page, monkeypatch):
     tk.show("c1", True)
     brief = mp.thread_brief("c1")
@@ -106,12 +158,12 @@ def test_the_newest_one_is_first(page):
     assert [t["id"] for t in page.get()["threads"]] == ["c2", "c1"]
 
 
-def test_a_thread_whose_mail_is_gone_has_a_row_and_can_be_taken_back(page, monkeypatch):
+def test_a_thread_whose_mail_is_gone_has_a_row_and_can_be_taken_back(page):
     tk.show("c1", True)
-    monkeypatch.setattr(mp, "load_index", lambda: {"by_id": {}, "by_conv": {}, "by_key": {}, "old_own": set()})
+    mp.purge()
     assert _named(page.get()) == [("A mail conversation", "")]
     got = page.save({"unshow": "c1"})
-    assert got["threads"] == [] and got["said"].startswith("Done.")
+    assert got["threads"] == [] and got["said"] == "Done. Your privacy rules apply to this thread again."
     assert _store(pr.store_path().parent)[pr.OPENED] == []
 
 

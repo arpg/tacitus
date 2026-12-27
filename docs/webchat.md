@@ -4385,12 +4385,15 @@ is ("The models set up on this computer" in docs/model-routing.md).
 Under it, "Private mail you opened" shows while the owner has opened a
 kept mail thread to the hosted models (`opened_threads.WebSettings`,
 `/api/settings/opened`, registered beside Home's page). Each row has the
-subject and the other person as Home shows them, the day he opened it and
-Keep it private again, which calls the hook of Home's own button
-(`Hooks.show`). A thread that a rule keeps on the machine all the same
-reads "A kept message", and one with no records left "A mail conversation"; both
-have the button. The page asks no mail service and no model, cannot open a
-thread, and answers only a request that may press a card's buttons. While
+subject and the other person as Home shows them (never one that the mail
+only names), the day he opened it and Keep it private again, which calls the
+hook of Home's own button (`Hooks.show`). A thread that a rule keeps on the
+machine all the same reads "A kept message", and one with no records and no
+item left "A mail conversation"; both have the button. A list that cannot be
+read says why in its place. The page asks no mail service and no model,
+cannot open a thread, and answers only a request that may press a card's
+buttons. Models shows on the owner's own network alone, so away from home
+the button is on the Home item only. While
 custom settings are on (`simple.custom`: a task on the owner's own model
 now, a task set apart, or with no switch set a task the tiers block puts
 on the other model), `simple.custom_line` says so in one line with Open

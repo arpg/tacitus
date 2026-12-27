@@ -5214,9 +5214,9 @@ async function keepAgain(id) {
   try {
     const got = await call('POST', '/settings/opened', { unshow: id });
     S.homeStale = true;
-    drawOpened(got, got.said);
+    drawOpened(got, keepAgain.said = got.said);
   } catch (e) {
-    $('op-note').textContent = `Not changed: ${e.message}`;
+    $('op-note').textContent = keepAgain.said = `Not changed: ${e.message}`;
     $('op-list').querySelectorAll('button').forEach((el) => { el.disabled = false; });
   }
   $('settings-back').focus({ preventScroll: true }); // the button is gone, or was off for a moment
@@ -5357,8 +5357,13 @@ async function settingsPage(page, again = false) {
   if (((S.me && S.me.settings) || []).includes('signin')) {
     reads.push(call('GET', '/settings/signin').then(draw(drawSignins), () => { if (settingsPage.run === run) $('signins').hidden = true; }));
   }
-  if (!again) $('opened').hidden = true;
-  if (((S.me && S.me.settings) || []).includes('opened')) reads.push(call('GET', '/settings/opened').then(draw((d) => drawOpened(d, again ? $('op-note').textContent : '')), () => {}));
+  if (!again) { $('opened').hidden = true; $('op-list').replaceChildren(); keepAgain.said = ''; }
+  if (((S.me && S.me.settings) || []).includes('opened')) {
+    reads.push(call('GET', '/settings/opened').then(draw((d) => drawOpened(d, keepAgain.said)), (e) => {
+      if (settingsPage.run === run) $('opened').hidden = e.status === 403; // a device that may not press the button
+      failed('op-note', 'the list')(e);
+    }));
+  }
   await Promise.all(reads);
 }
 

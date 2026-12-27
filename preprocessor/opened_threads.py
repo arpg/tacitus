@@ -27,6 +27,7 @@ except ModuleNotFoundError:  # imported as preprocessor.opened_threads
 
 log = logging.getLogger("chat.web")
 
+CLOSED = ("completed", "closed")  # as ledger.get_open_entries has it
 NO_SUBJECT = "A mail conversation"
 GONE = "It is off the list already."
 UNREADABLE = "Your privacy rules could not be read. Try again in a minute."
@@ -69,16 +70,23 @@ def _named(conv: str, rows: list[dict], recs) -> tuple[str, str]:
     import keep_gate
     import mail_privacy
     home = _home()
-    thread = {"id": conv, "conversation_id": conv}
-    level = keep_gate.stricter(*keep_gate.levels(
-        [thread, *rows], key=lambda i: str(i.get("id") or ""), records=recs).values())
-    if level == "local":
+    newest = rows[-1] if rows else {}
+    read = mail_privacy.thread_brief(conv, recs[1]) if recs else None
+    # Opening a thread writes the briefs of its open rows only, so a closed
+    # row still states the level from before. Its message and its people
+    # count, and what it says itself only where it names the thread.
+    said = [{"id": conv, "conversation_id": conv}] + [
+        r if r.get("status") not in CLOSED or (read is None and r is newest) else
+        {**{k: r.get(k) for k in ("id", "conversation_id", "source_message_id")},
+         "earlier_senders": keep_gate._addresses(r)} for r in rows]
+    if keep_gate.stricter(*keep_gate.levels(said, records=recs).values()) == "local":
         return keep_gate.KEPT_NAME, ""
-    row = dict(rows[-1]) if rows else {}
-    brief = (mail_privacy.thread_brief(conv, recs[1]) if recs else None) or keep_gate._brief(row)
-    if not row:  # no item: the last person who wrote, never one that the mail only names
-        row["from_name"] = next((m.get("from") for m in reversed(brief.get("messages") or []) if not m["own"]), "")
-    found = home.Found(item={}, conv=conv, row={**row, "thread_brief": brief})
+    # With no name on the row: its address, else the last person who wrote.
+    # `people` stays out, since the mail may only name them.
+    brief = {k: v for k, v in (read or keep_gate._brief(newest)).items() if k != "people"}
+    wrote = next((m.get("from") for m in reversed(brief.get("messages") or []) if not m["own"]), "")
+    row = {**newest, "from_email": newest.get("from_email") or wrote, "thread_brief": brief}
+    found = home.Found(item={}, conv=conv, row=row)
     return home._subject(found) or NO_SUBJECT, home._who(found)
 
 
