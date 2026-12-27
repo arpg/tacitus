@@ -2,15 +2,16 @@
 """Claude Code's own sign-in from the chat (hosted_signin.py,
 claude_login.py; docs/security-model.md, "AI sign-in from the chat").
 
+The scratch install is claude_signin_world.py. An attempt that ends early is
+in test_claude_signin_ends.py and test_claude_signin_sent.py.
+
 A made-up Claude Code (fake_claude_signin.py) prints a link and reads a
 code; no real program, account or network is used. The tests hold: it runs
 `claude auth login` as the account that needs it and shows that program's
 own link; the code goes to its stdin once, from the card that asked, and
-is in no command line, variable, file, log, answer or error; an attempt
-that ends before the code leaves the login and the settings as they were,
-one that ends after it says what is there, and neither leaves a program
-behind; a kept token goes only after the new login answered and the token
-was refused; no code opens the file a login is in.
+is in no command line, variable, file, log, answer or error; a kept token
+goes only after the new login answered and the token was refused; no code
+opens the file a login is in.
 """
 from __future__ import annotations
 
@@ -19,150 +20,24 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-claude-signin-")
-
-HERE = Path(__file__).resolve().parent
-REPO = HERE.parent
-sys.path.insert(0, str(REPO / "preprocessor"))
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pytest  # noqa: E402
 
+# The world first: it sets a scratch EA_DIR and the path to preprocessor/.
+from claude_signin_world import (  # noqa: E402, F401  (place is a fixture)
+    A, ENDS, O, OLD, OWNER_USED, REPO, TOKEN, _bot, _card, _gone, _lost, _run, place)
 import claude_login as C  # noqa: E402
 import codex_confined  # noqa: E402
 import codex_harness  # noqa: E402
 import fake_claude_signin as fake  # noqa: E402
-import graph_actions as ga  # noqa: E402
 import hosted_signin as H  # noqa: E402
-import owner_trust  # noqa: E402
 import sentinel  # noqa: E402
-
-A, O = C.ASSISTANT, C.OWNER
-OWNER_USED = C.owner_used       # the real one; `place` puts its own answer there
-TOKEN = "made-up-kept-token"
-OLD = {"email": "pat@example.test", "n": 1, "ends": None}
-
-
-@pytest.fixture
-def place(tmp_path, monkeypatch):
-    """An owner process on a scratch install on Linux: the assistant's home
-    and the owner's, each with a login and settings of its own, and one
-    made-up Claude Code."""
-    priv, bot, own, prog = (tmp_path / n for n in ("private", "bot", "own", "prog"))
-    for d in (priv, bot, own):
-        d.mkdir(mode=0o700)
-    exe = fake.install(prog)
-    for home in (bot, own):
-        (home / ".claude").mkdir(mode=0o700)
-        (home / ".claude" / "login.json").write_text(json.dumps(OLD))
-        (home / ".local" / "bin").mkdir(parents=True)
-        (home / ".local" / "bin" / "claude").symlink_to(exe)
-    monkeypatch.setenv("EA_PRIVATE_DIR", str(priv))
-    monkeypatch.setenv("HOME", str(own))
-    monkeypatch.setenv("EA_CLAUDE_BIN", str(exe))
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.delenv("EA_CONTAINER", raising=False)
-    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: True)
-    monkeypatch.setattr(ga, "PENDING_CONFIRMS_FILE", priv / "pending-confirmations.json")
-    monkeypatch.setattr(ga, "PENDING_CONFIRMS_LOCK", priv / "pending-confirmations.lock")
-    monkeypatch.setattr(codex_harness, "BOT_HOME", bot)
-    monkeypatch.setattr(codex_harness, "_bot_env", lambda extra=None: ["env", "-i", f"HOME={bot}", "PATH=/usr/bin:/bin"])
-    monkeypatch.setattr(H, "trusted_program", lambda key: str(exe))
-    monkeypatch.setattr(C, "owner_used", lambda: True)
-    monkeypatch.setattr(sentinel, "LOG_DIR", priv / "logs")
-
-    class Place:
-        private, homes = priv, {A: bot, O: own}
-        folder = prog
-
-        def how(self, **how):
-            fake.install(prog, **how)
-
-        def login(self, account=A):
-            f = self.homes[account] / ".claude" / "login.json"
-            return json.loads(f.read_text()) if f.exists() else None
-
-        def keep_token(self, account=A, **more):
-            f = self.homes[account] / ".claude" / "settings.json"
-            f.write_text(json.dumps({"model": "made-up", "env": {C.TOKEN_VAR: TOKEN, "OTHER": "1"}, **more}))
-
-        def settings(self, account=A):
-            return json.loads((self.homes[account] / ".claude" / "settings.json").read_text())
-
-        def notes(self, what="run"):
-            return [json.loads(p.read_text()) for p in sorted(prog.glob(what + "-*"))]
-
-        def everything(self):
-            """Every name and byte under the scratch install but the made-up
-            program's own answers, and what is in the pages."""
-            out = []
-            for p in sorted(tmp_path.rglob("*")):
-                out.append(p.name)
-                if p.is_file() and p not in (prog / "how.json", exe) and not p.is_symlink():
-                    out.append(p.read_text(errors="replace"))
-            return "\n".join(out)
-    return Place()
-
-
-def _card(accounts=(A,)) -> tuple[str, str]:
-    nonce = H.new_card("claude", list(accounts))
-    assert H.claim_card(nonce) == "ok"
-    return nonce, ga._mint_confirmation(H.TOKEN_ACTION, nonce, "made-up tap")
-
-
-def _run(accounts=(A,), codes=(fake.CODE,), request=None, then_close=False):
-    """A tapped card's sign-in in this process, with a person who pastes
-    `codes` one for each question; None closes the card, and `then_close`
-    closes it right after the first code."""
-    nonce, token = _card(accounts)
-    lines, left, (r, w) = [], list(codes), os.pipe()
-    opened = [True]
-
-    def emit(line):
-        lines.append(line)
-        if line["status"] == "ask" and left:
-            code = left.pop(0)
-            if code is None:
-                os.close(w)
-                opened[0] = False
-            else:
-                os.write(w, (code + "\n").encode())
-                if then_close:
-                    os.close(w)
-                    opened[0] = False
-    try:
-        return H.run(request or {"token": token, "nonce": nonce}, r, emit), lines
-    finally:
-        os.close(r)
-        if opened[0]:
-            os.close(w)
-
-
-def _alive(pid: int) -> bool:
-    """Asked of `ps`, which a Mac has too."""
-    said = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-    return bool(said) and not said.startswith("Z")
-
-
-def _gone(pid: int) -> bool:
-    end = time.time() + 8
-    while _alive(pid) and time.time() < end:
-        time.sleep(0.02)
-    return not _alive(pid)
-
-
-def _lost(place, ago=0):
-    """The bot's log says that a turn met a login that is refused."""
-    (place.private / "logs").mkdir(exist_ok=True)
-    at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - ago))
-    (place.private / "logs" / sentinel.BOT_LOG).write_text(f"{at},000 ERROR [mono] ea-bot's {sentinel.LOGIN_LOST_MARKER}\n")
 
 
 # ── the words, and what a card offers ────────────────────────────────
@@ -536,30 +411,6 @@ def test_without_the_taps_token_no_program_starts(place):
     assert len(place.notes()) == 1
 
 
-def _spawn(place, monkeypatch, **sets):
-    """The bot's child as it runs, on the scratch install of `place`.
-    `sets`: numbers of hosted_signin that this child has in place of its own."""
-    start = ("import os, sys; sys.path.insert(0, %r); import hosted_signin as H, claude_login as C, codex_harness, "
-             "owner_trust, graph_actions as ga; from pathlib import Path; "
-             "bot, priv = %r, Path(os.environ['EA_PRIVATE_DIR']); sys.platform = 'linux'; "
-             "owner_trust.is_owner_process = lambda: True; codex_harness.BOT_HOME = Path(bot); "
-             "codex_harness._bot_env = lambda e=None: ['env', '-i', 'HOME=' + bot, 'PATH=/usr/bin:/bin']; "
-             "ga.PENDING_CONFIRMS_FILE = priv / 'pending-confirmations.json'; "
-             "ga.PENDING_CONFIRMS_LOCK = priv / 'pending-confirmations.lock'; "
-             "vars(H).update(%r); "
-             "raise SystemExit(H.main(['run']))") % (str(REPO / "preprocessor"), str(place.homes[A]), sets)
-    return lambda: subprocess.Popen([sys.executable, "-c", start], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True)
-
-
-def _bot(place, monkeypatch, on_ask, **sets):
-    """The bot's side of a tapped card: (the sign-in's end, the Live)."""
-    live = H.Live(_spawn(place, monkeypatch, **sets))
-    nonce, token = _card()
-    assert live.take("claude", nonce, "C1", "m1")
-    return live.run(token, lambda line: on_ask(live, nonce, line)), live
-
-
 def test_the_page_takes_the_code_once_from_the_card_that_asked(place, monkeypatch):
     """Also after the app was loaded again: the answer to GET is all it needs."""
     tried = []
@@ -686,215 +537,6 @@ def test_no_code_opens_the_file_that_a_login_is_in():
     for f in ("claude_login.py", "hosted_signin.py", "sentinel.py", "claude_usage.py"):
         assert not named.search((REPO / "preprocessor" / f).read_text()), f
     assert "setup-token" not in (REPO / "preprocessor" / "claude_login.py").read_text()
-
-
-# ── an attempt that ends early ───────────────────────────────────────
-
-@pytest.mark.parametrize("codes,how,why", [
-    ((None,), {}, "cancelled"), (("made-up-wrong#code",), {}, "turned down"),
-    (("made-up-wrong#code",), {"wrong": "Login failed: Request failed with status code 400"}, "turned down"),
-    ((fake.CODE + "x",), {"wrong": "Login failed: Request failed with status code 503"}, "unreached"),
-    ((), {"fail": "connect: network error for pat@example.test"}, "unreached"), ((), {"fail": "made-up trouble"}, "failed")])
-def test_it_leaves_the_login_the_settings_and_the_token_as_they_were(place, codes, how, why):
-    place.keep_token()
-    place.how(child=True, ignore_term=True, **how)
-    before = {p: p.read_bytes() for p in (place.homes[A] / ".claude").iterdir()}
-    out, _ = _run(codes=codes)
-    assert out["status"] == "ended" and out["why"] == why and "example.test" not in json.dumps(out)
-    assert {p: p.read_bytes() for p in (place.homes[A] / ".claude").iterdir()} == before
-    assert _gone(place.notes()[0]["pid"]) and _gone(int((place.folder / "child").read_text()))
-    assert H.signed_in_at(None, "claude", A) is None
-
-
-@pytest.mark.parametrize("line,why", [
-    ("Couldn't log in: connect ECONNREFUSED 127.0.0.1:9", "unreached"),
-    ("Login failed: connect ECONNREFUSED 127.0.0.1:9", "unreached"),
-    ("Login failed: read ECONNRESET", "unreached"), ("Login failed: connect ETIMEDOUT 192.0.2.1:443", "unreached"),
-    ("Login failed: getaddrinfo ENOTFOUND example.test", "unreached"),
-    ("Login failed: getaddrinfo EAI_AGAIN example.test", "unreached"),
-    ("Login failed: Request failed with status code 502", "unreached"),
-    ("Login failed: Request failed with status code 418", "failed")])
-def test_no_network_is_told_from_a_refusal(line, why):
-    """The lines as releases of Claude Code print them."""
-    assert H._why_failed(line, False) == why and not H._turned_down(line, True)
-
-
-def test_a_status_of_a_refusal_is_about_the_code_only_once_it_was_sent():
-    line = "Login failed: Request failed with status code 400"
-    assert H._turned_down(line, True) and not H._turned_down(line, False)
-
-
-ENDS = "2099-01-02T03:04:05Z"
-
-
-@pytest.mark.parametrize("how,status,why,said", [
-    ({"linger": 1}, "ok", None, "the sign-in is complete"),
-    ({"linger_after": 60, "ends": ENDS}, "ok", None, "the sign-in is complete"),
-    ({"linger_after": 60}, "ended", "sent", "may be signed in now"),
-    ({"linger": 60}, "ended", "cancelled", "")])
-def test_an_end_after_the_code_was_sent_says_what_is_there(place, monkeypatch, how, status, why, said):
-    """Cancel, or a bot that stops, while Claude Code works with the code:
-    it gets a moment to finish, and a login that it kept is no "cancelled"."""
-    monkeypatch.setattr(H, "FINISH_S", 3)
-    if why == "cancelled":
-        (place.homes[A] / ".claude" / "login.json").write_text(json.dumps({**OLD, "ends": ENDS}))
-    place.how(child=True, **how)
-    out, _ = _run(then_close=True)
-    assert out["status"] == status and out.get("why") == why and said in out["text"]
-    assert (place.login(A)["n"] == 1) is (why == "cancelled")
-    assert bool(H.signed_in_at(None, "claude", A)) is (status == "ok")
-    assert _gone(place.notes()[0]["pid"]) and _gone(int((place.folder / "child").read_text()))
-
-
-def test_a_login_that_landed_counts_when_the_program_is_slow_to_go(place, monkeypatch):
-    """Its last words are out, and it does not end: that is no failure."""
-    assert "child.wait(10)" in C._RUNNER
-    monkeypatch.setattr(C, "_RUNNER", C._RUNNER.replace("child.wait(10)", "child.wait(1)"))
-    place.how(slow_exit=60, ends=ENDS)
-    out, _ = _run()
-    assert out["status"] == "ok" and place.login(A)["n"] == 2 and _gone(place.notes()[0]["pid"])
-
-
-def test_the_clock_of_the_link_is_over_once_the_code_is_there(place, monkeypatch):
-    """A code that comes in the link's last moment gets the time to be
-    checked, and the login the time to be proved."""
-    monkeypatch.setattr(H.Live, "LOOK_S", 0.1)
-    monkeypatch.setattr(H, "GRACE_S", 0)
-    monkeypatch.setattr(H, "AROUND_S", 0)
-    place.keep_token()
-    place.how(turn_wait=2)
-    out, _live = _bot(place, monkeypatch, lambda live, nonce, line: live.give(
-        "C1", "m1", live.shown()["ask"], fake.CODE), CODE_TTL_S=1.5)
-    assert out["status"] == "ok" and "removed an old sign-in token" in out["text"]
-
-
-def test_cancel_after_the_code_waits_for_the_answer(place, monkeypatch):
-    """Longer than a Cancel before the code would."""
-    monkeypatch.setattr(H.Live, "LOOK_S", 0.1)
-    monkeypatch.setattr(H, "CANCEL_S", 0.2)
-    place.how(linger=2)
-
-    def on_ask(live, nonce, line):
-        live.give("C1", "m1", live.shown()["ask"], fake.CODE)
-        assert live.cancel(nonce)
-    out, _live = _bot(place, monkeypatch, on_ask)
-    assert out["status"] == "ok" and "the sign-in is complete" in out["text"] and place.login(A)["n"] == 2
-
-
-def test_a_bot_that_is_killed_after_the_code_says_so_on_its_card(place, monkeypatch):
-    place.how(linger=60)
-    nonce, token = _card()
-    H._cards_update(lambda cards, now: cards[nonce].update(channel="C1", id="m1"))
-    proc = _spawn(place, monkeypatch)()
-    proc.stdin.write(json.dumps({"token": token, "nonce": nonce}) + "\n")
-    proc.stdin.flush()
-    assert json.loads(proc.stdout.readline())["status"] == "ask"
-    proc.stdin.write(fake.CODE + "\n")
-    proc.stdin.flush()
-    end = time.time() + 8
-    while not H._read_json(H._base() / H.CARDS_FILE)[nonce].get("sent") and time.time() < end:
-        time.sleep(0.02)
-    proc.kill()
-    proc.wait(20)
-    proc.stdout.close()
-    proc.stdin.close()
-    [card] = H.cut_off_cards()
-    assert card["sent"] is True and "may be signed in now" in H.cut_off_text(card["provider"], card["sent"])
-    assert _gone(place.notes()[0]["pid"])
-
-
-def test_after_a_paste_that_was_no_code_nothing_was_sent(place, monkeypatch):
-    """A bot that is killed then, or a Cancel, has no code to tell of."""
-    nonce, token = _card()
-    H._cards_update(lambda cards, now: cards[nonce].update(channel="C1", id="m1"))
-    proc = _spawn(place, monkeypatch)()
-    try:
-        for line, again in ((json.dumps({"token": token, "nonce": nonce}), False), ("made-up-half", True)):
-            proc.stdin.write(line + "\n")
-            proc.stdin.flush()
-            got = json.loads(proc.stdout.readline())
-            assert got["status"] == "ask" and got["again"] is again
-    finally:
-        proc.kill()
-        proc.wait(20)
-        proc.stdout.close()
-        proc.stdin.close()
-    [card] = H.cut_off_cards()
-    assert card["sent"] is False and "may be signed in" not in H.cut_off_text(card["provider"], card["sent"])
-    for codes, then_close in ((("made-up-half", None), False), (("made-up-half",), True)):
-        monkeypatch.setattr(H, "CODE_TTL_S", 5)
-        out, lines = _run(codes=codes, then_close=then_close)
-        assert out["status"] == "ended" and out["why"] == "cancelled" and "already sent" not in out["text"]
-        assert len(lines) == (1 if then_close else 2)       # a card that is closed asks for nothing more
-
-
-def test_the_card_stays_while_a_code_is_checked(place):
-    """The link's time is over by then, and the code is still at work."""
-    live = H.Live(lambda: None)
-    live._now = {"provider": "claude", "channel": "C1", "id": "m1", "nonce": "n", "n": 1, "of": 1, "link": fake.LINK,
-                 "ask": "", "again": False, "until": time.time() - 1, "sent": True}
-    assert live.shown()["paste"]
-    live._now["sent"] = False
-    assert live.shown() == {}
-
-
-def test_the_clock_ends_it(place, monkeypatch):
-    monkeypatch.setattr(H, "CODE_TTL_S", 0.5)
-    out, lines = _run(codes=())
-    assert len(lines) == 1 and out["why"] == "expired" and "time for this sign-in is up" in out["text"]
-    assert _gone(place.notes()[0]["pid"])
-
-
-def test_a_program_that_hangs_on_the_code_is_ended(place, monkeypatch):
-    monkeypatch.setattr(H, "CODE_WAIT_S", 1.5)
-    place.how(hang=True)
-    out, _ = _run()
-    assert out["why"] == "sent" and _gone(place.notes()[0]["pid"])      # nothing here tells whether it finished
-    (place.homes[A] / ".claude" / "login.json").write_text(json.dumps({**OLD, "ends": ENDS}))
-    out, _ = _run()
-    assert out["status"] == "ended" and out["why"] == "unreached" and place.login(A)["n"] == 1
-
-
-def test_the_runner_ends_the_program_by_itself_when_its_time_is_up(place):
-    """Also where nothing else is left to end it."""
-    cmd, env = C.runner(A, C.program(A), 1)
-    r, w = os.pipe()
-    try:
-        assert subprocess.run(cmd, stdin=r, stdout=subprocess.DEVNULL, env=env, timeout=30).returncode == 124
-    finally:
-        os.close(r)
-        os.close(w)
-    assert _gone(place.notes()[0]["pid"])
-
-
-def test_cancel_ends_the_bots_sign_in(place, monkeypatch):
-    place.how(child=True)
-
-    def on_ask(live, nonce, line):
-        ask = live.shown()["ask"]
-        assert live.cancel(nonce) and live.shown() == {}
-        with pytest.raises(ValueError):
-            live.give("C1", "m1", ask, fake.CODE)
-    out, live = _bot(place, monkeypatch, on_ask)
-    assert out["why"] == "cancelled" and live.running() is None and place.login(A) == OLD
-    assert _gone(place.notes()[0]["pid"]) and _gone(int((place.folder / "child").read_text()))
-
-
-@pytest.mark.parametrize("how", ["stopped", "killed"])
-def test_a_bot_that_goes_away_leaves_no_program_behind(place, monkeypatch, how):
-    place.how(child=True, ignore_term=True)
-    nonce, token = _card()
-    proc = _spawn(place, monkeypatch)()
-    proc.stdin.write(json.dumps({"token": token, "nonce": nonce}) + "\n")
-    proc.stdin.flush()
-    assert json.loads(proc.stdout.readline())["status"] == "ask"
-    proc.stdin.close() if how == "stopped" else proc.kill()
-    assert _gone(place.notes()[0]["pid"]) and _gone(int((place.folder / "child").read_text()))
-    proc.wait(20)
-    proc.stdout.close()
-    if how == "killed":
-        proc.stdin.close()
-    assert place.login(A) == OLD
 
 
 # ── a token that is kept in the settings ─────────────────────────────
