@@ -309,9 +309,14 @@ reply, none once the acceptance log has it). The times are read zone by zone
 clocks ("3:30-4:00 PM MT (5:30-6:00 PM ET)") names one time, not two.
 One rule reads the words around a time, in their answer and in the
 owner's own reply: `invite_offer._takes` takes nothing from a clause that
-says no, asks, sets a condition or names a clock on another zone. An
-offered time with such a doubt is `unsure` and opens a thread with that
-reason.
+says no, asks, sets a condition or names a clock on another zone; a word
+about something else beside the time does not count. An offered time with
+such a doubt is `unsure`: its item carries an `acceptance` with that
+reason and no event, so it passes `mail_gate.Gate.acceptances` and
+`register_new_scheduling_requests` as an accepted time does and opens a
+thread, or, for mail kept from hosted models, puts the reason on its row.
+In the owner's reply, `invite_offer._settles` takes the doubted time when
+his yes answers the doubt.
 `sched_acceptance.build_event` then writes the event in the
 `pending-event.json` shape (subject from the thread, the accepted slot
 on the user's clock, its length from the reply, the offer or
