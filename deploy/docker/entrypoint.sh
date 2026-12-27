@@ -6,14 +6,14 @@
 # the owner for the chat bot, the mail mediator, the scheduler and owner
 # commands; ea-bot for the agent shell. The split is the host
 # install's split: the owner holds the tokens and the secrets, ea-bot runs
-# Claude and the agent tools, and the code reaches ea-bot through
+# Claude or Codex and the agent tools, and the code reaches ea-bot through
 # `sudo -u ea-bot`. The image's sudoers lets the owner run any command as
 # ea-bot without a password, because that is how the bot, run-agent.sh
-# and owner-io.sh start Claude and the agent tools as ea-bot; it grants
+# and owner-io.sh start the AI and the agent tools as ea-bot; it grants
 # nothing else, and ea-bot has no sudo at all.
 #
 # Owner services run from /opt/ea-system, the copy whose parent root
-# owns. The deployed copy in ea-bot's home is where Claude sessions run;
+# owns. The deployed copy in ea-bot's home is where the AI's sessions run;
 # its parent is ea-bot's, so an owner process never runs code from it
 # (docs/security-model.md, owner services off the ea-bot tree).
 #
@@ -21,9 +21,10 @@
 #   init             prepare the volumes, render the install overlay and
 #                    exit (the one-shot service)
 #   setup [--answers FILE]
-#                    the first configuration, in order: the config phases
-#                    as ea-bot, ~/.ea/.env and the owner's secrets, the
-#                    Claude login as ea-bot, the mail sign-in and the
+#                    the first configuration, in order: which AI does the
+#                    work, the config phases as ea-bot, ~/.ea/.env and the
+#                    owner's secrets, the sign-in of Claude or Codex (or
+#                    both) as ea-bot, the mail sign-in and the
 #                    style baseline (tone) as the owner, the overlay, then
 #                    the doctor (its exit status).
 #                    --answers takes every answer from a file, asks
@@ -47,6 +48,11 @@ EA_DIR="$EA_BOT_HOME/.ea"
 PRIV_DIR="$OWNER_HOME/.ea-private"
 CODE_DIR=/opt/ea-system
 DEPLOY_DIR="$EA_BOT_HOME/ea-system"
+# Which AI the person picked and which one does the work (deploy/models.sh).
+# On a host they sit in the owner's ~/.local/share; here in the volume.
+export EA_MODELS_FILE="$PRIV_DIR/models" EA_HARNESS_FILE="$PRIV_DIR/harness"
+# shellcheck source=deploy/models.sh
+. "$CODE_DIR/deploy/models.sh"
 
 log() { printf '[entrypoint] %s\n' "$*" >&2; }
 
@@ -66,6 +72,7 @@ prepare_volumes() {
     local ok=1
     check_volume "$EA_DIR" ea-bot || ok=0
     check_volume "$EA_BOT_HOME/.claude" ea-bot || ok=0
+    check_volume "$EA_BOT_HOME/.codex" ea-bot || ok=0
     check_volume "$PRIV_DIR" "$OWNER_USER" || ok=0
     [ "$ok" = 1 ] || exit 1
 
@@ -156,12 +163,91 @@ run_as_owner_with_env() {
 
 # A command as ea-bot in its deployed tree, as the agent role runs one, with
 # umask 027: a config file scripts/install/user_init.py writes lands at 0640, readable by
-# the owner through group ea and by no one else.
+# the owner through group ea and by no one else. The image's own folders come
+# first in its PATH: a program that is in them is the one that runs.
 run_as_ea_bot() {
     setpriv --reuid=ea-bot --regid=ea --init-groups \
         env HOME="$EA_BOT_HOME" USER=ea-bot LOGNAME=ea-bot SHELL=/bin/bash \
-            EA_DIR="$EA_DIR" PATH="$EA_BOT_HOME/.local/bin:$PATH" \
+            EA_DIR="$EA_DIR" PATH="$PATH:$EA_BOT_HOME/.local/bin" \
             bash -c 'umask 027; cd "$1"; shift; exec "$@"' _ "$DEPLOY_DIR" "$@"
+}
+
+# The recorded answer to "which AI does the work", read as the owner, whose
+# file it is; empty with none, which every step takes as Claude.
+ai_picked() {
+    run_as_owner bash -c '. "$1"; models_picked "$HOME"' _ "$CODE_DIR/deploy/models.sh"
+}
+
+# Whether Codex's own sandbox holds in this container, asked as ea-bot in
+# its home (preprocessor/codex_confined.py check; no sign-in, no model
+# call, under a second). The JSON answer in CODEX_CHECK; its status.
+CODEX_CHECK=""
+codex_check() {
+    local rc=0
+    CODEX_CHECK="$(setpriv --reuid=ea-bot --regid=ea --init-groups \
+        env HOME="$EA_BOT_HOME" USER=ea-bot LOGNAME=ea-bot PATH="$PATH" \
+        timeout 120 python3 "$CODE_DIR/preprocessor/codex_confined.py" check 2>/dev/null)" || rc=$?
+    [ -n "$CODEX_CHECK" ] || CODEX_CHECK='{}'
+    return "$rc"
+}
+
+# The mode of this install as preprocessor/ea_config.py reads it: an old
+# name counts as its mode.
+install_mode() {
+    run_as_ea_bot python3 -c '
+import json, sys
+sys.path.insert(0, sys.argv[2])
+import ea_config
+try:
+    stored = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    stored = {}
+stored = stored if isinstance(stored, dict) else {}
+print(ea_config.resolve_profile(stored)[0] if stored.get("profile") else "reviewer")
+' "$EA_DIR/config/ea-config.json" "$DEPLOY_DIR/preprocessor"
+}
+
+# start_command [--force-recreate]: the one command that starts every
+# container of this install. Compose leaves the bot out when the command
+# does not name its profile (preprocessor/codex_confined.py, start_again).
+start_command() {
+    local chat=""
+    [ -n "$SETUP_PROFILE" ] || SETUP_PROFILE="$(install_mode)" || SETUP_PROFILE=""
+    ! setup_has_chat || chat="--profile assistant "
+    printf 'docker compose %sup -d%s\n' "$chat" "${1:+ $1}"
+}
+
+# What the person changes, in plain words, and then to do $1; then the
+# check's own reason.
+codex_check_words() {
+    python3 -I "$CODE_DIR/preprocessor/codex_confined.py" what-to-do <<<"$CODEX_CHECK"
+    printf '%s\n' "$1"
+    jq -r '"(What the check said: " + (.detail // "nothing") + ")"' <<<"$CODEX_CHECK" 2>/dev/null || true
+}
+
+# At the start of each role that can run a turn: with Codex picked, check
+# its sandbox and keep the answer where only root can write.
+# codex_cli.run starts no Codex turn in this container without a record that
+# passed, so the settings are asked again at every start, not only in setup.
+# Without Codex nothing runs and the start takes no longer. `loud` logs a
+# check that did not pass (the services' own log).
+CODEX_RECORD=/run/ea-codex/sandbox.json
+codex_gate() {
+    local rc=0
+    rm -rf "${CODEX_RECORD%/*}"
+    case "$(ai_picked)" in *codex) ;; *) return 0 ;; esac
+    codex_check || rc=$?
+    install -d -m 0755 "${CODEX_RECORD%/*}"
+    # The word is the status; the text is the reason and no more.
+    jq -c --argjson ok "$([ "$rc" = 0 ] && echo true || echo false)" \
+        '{ok: $ok, detail: (.detail // "" | tostring)}' <<<"$CODEX_CHECK" > "$CODEX_RECORD" \
+        || rm -f "$CODEX_RECORD"
+    chmod -f 0644 "$CODEX_RECORD" || true
+    if [ "$rc" != 0 ] && [ "${1:-}" = loud ]; then
+        log "Codex is off in this container: its safety check did not pass."
+        codex_check_words "Then run: $(start_command --force-recreate)" | while IFS= read -r line; do log "$line"; done
+    fi
+    return 0
 }
 
 # ---------------------------------------------------------------------
@@ -194,6 +280,10 @@ setup_has_chat() {
 SETUP_GRAPH_METHOD=skip
 SETUP_GRAPH_SIGNED_IN=0
 SETUP_CLAUDE_LOGIN=0
+SETUP_CODEX_LOGIN=0
+SETUP_AI_BEFORE=""
+SETUP_WORKER_BEFORE=""
+SETUP_AI_ANSWERED=0
 SETUP_CHAT_ARGS=()
 SETUP_PHASE_ARGS=()
 
@@ -285,6 +375,66 @@ setup_answers_copy() {
         > "$SETUP_SHARED_ANSWERS"
     chmod 0644 "$SETUP_SHARED_ANSWERS"
     SETUP_PHASE_ARGS=(--answers "$SETUP_SHARED_ANSWERS")
+}
+
+# Which AI does the work: the question and the answers install.sh has
+# (deploy/models.sh). With Codex its sandbox is checked first: when that
+# does not pass, setup says what to change and stops with nothing recorded,
+# so an install that runs on Claude goes on as it was. The choice that Enter
+# alone takes names the AI that does the work now: the switch, which the
+# Models page changes too, and the last answer where nobody set the switch.
+setup_ai_question() {
+    local product now pick worker
+    SETUP_AI_BEFORE="$(ai_picked)"
+    SETUP_WORKER_BEFORE="$(run_as_owner bash -c '. "$1"; models_worker "$HOME"' _ "$CODE_DIR/deploy/models.sh")"
+    now="$(live_worker)"
+    SETUP_WORKER_BEFORE="${now:-$SETUP_WORKER_BEFORE}"
+    case "$SETUP_AI_BEFORE:$SETUP_WORKER_BEFORE" in
+        codex:*) now=2 ;;
+        "claude codex:codex") now=4 ;;
+        "claude codex:"*) now=3 ;;
+        *) now=1 ;;
+    esac
+    say "Which AI does the work?"
+    while :; do
+        if [ -n "$SETUP_ANSWERS" ]; then
+            REPLY="$(answer ai)"
+        else
+            product="$(run_as_owner python3 "$CODE_DIR/preprocessor/brand.py" show --json | jq -r .product)"
+            models_question "$product" "$now"
+            read -r REPLY || { log "no answer"; exit 2; }
+        fi
+        [ -z "$REPLY" ] || SETUP_AI_ANSWERED=1
+        case "${REPLY:-$now}" in
+            1|claude) pick=claude worker=claude; break ;;
+            2|codex) pick=codex worker=codex; break ;;
+            3|both-claude) pick="claude codex" worker=claude; break ;;
+            4|both-codex) pick="claude codex" worker=codex; break ;;
+        esac
+        if [ -n "$SETUP_ANSWERS" ]; then
+            log "ai '$REPLY' is not one of claude, codex, both-claude, both-codex"
+            exit 2
+        fi
+        echo "  Please type one of the numbers above."
+    done
+    case "$pick" in *codex)
+        echo "  Checking that Codex keeps its own safety limits here..."
+        if ! codex_check; then
+            echo
+            echo "  Codex cannot run on this computer yet. Its safety check did not pass."
+            codex_check_words "Then run setup again. Nothing was changed." | sed 's/^/  /'
+            exit 1
+        fi
+        if ! mountpoint -q "$EA_BOT_HOME/.codex"; then
+            echo "  Codex has no place here to keep its sign-in: the file .env must have the line"
+            echo "  COMPOSE_FILE=compose.codex.yaml. Then run setup again. Nothing was changed."
+            exit 1
+        fi
+        echo "  It does." ;;
+    esac
+    run_as_owner bash -c '. "$1"; models_set "$HOME" "$2" && models_set_worker "$HOME" "$3"' _ \
+        "$CODE_DIR/deploy/models.sh" "$pick" "$worker"
+    codex_gate
 }
 
 setup_config_phases() {
@@ -438,6 +588,7 @@ os.chmod(path, 0o600)
 }
 
 setup_claude_login() {
+    case "$(ai_picked)" in codex) return 0 ;; esac
     say "Claude login for ea-bot (kept in the ea-bot-claude volume)"
     if claude_logged_in; then
         echo "  ea-bot is signed in already."
@@ -473,6 +624,85 @@ setup_claude_login() {
     else
         log "no Claude login found for ea-bot; the doctor reports it"
     fi
+}
+
+codex_logged_in() {
+    run_as_ea_bot test -s "$EA_BOT_HOME/.codex/auth.json"
+}
+
+# ea-bot's Codex: the settings file a normal install has
+# (deploy/models.sh, codex_config), then the sign-in with a link and a code.
+setup_codex_login() {
+    local has model effort conf="$EA_BOT_HOME/.codex/config.toml"
+    case "$(ai_picked)" in *codex) ;; *) return 0 ;; esac
+    say "Codex sign-in for ea-bot (kept in the ea-bot-codex volume)"
+    has="$(run_as_ea_bot cat "$conf" 2>/dev/null || true)"
+    model="$(codex_setting model <<<"$has")"
+    effort="$(codex_setting model_reasoning_effort <<<"$has")"
+    codex_config "$EA_BOT_HOME" "${model:-$CODEX_MODEL}" "${effort:-medium}" \
+        | run_as_ea_bot sh -c 'umask 077; cat > "$1.new" && mv "$1.new" "$1"' _ "$conf"
+    if codex_logged_in; then
+        echo "  ea-bot is signed in already."
+        SETUP_CODEX_LOGIN=1
+        return 0
+    fi
+    if [ -n "$SETUP_ANSWERS" ]; then
+        echo "  Skipped with --answers: a sign-in needs a terminal. Later:"
+        echo "    docker compose run --rm agent codex login --device-auth"
+        return 0
+    fi
+    echo "  Open the link below on any device and type the code there. Use your ChatGPT account."
+    run_as_ea_bot codex login --device-auth || log "the Codex sign-in did not finish"
+    if codex_logged_in; then
+        echo "  ea-bot is signed in."
+        SETUP_CODEX_LOGIN=1
+    else
+        log "no Codex sign-in found for ea-bot; the doctor reports it"
+    fi
+}
+
+# The records of what is set up, and the switch that says which AI does the
+# work (preprocessor/model_routing.py), as the owner. Claude's program is in
+# every image, so with Codex alone the record says that Claude is not in use.
+# A first setup with Claude alone writes nothing: that is what a missing
+# record means. Codex with the work and no sign-in yet is recorded as set up,
+# so its later sign-in needs no second setup. An answer the person gave sets
+# the switch where it says something else. Enter alone, or an answers file
+# with no "ai", leaves the switch as it is.
+setup_ai_routing() {
+    local pick worker how=--look
+    pick="$(ai_picked)"
+    worker="$(run_as_owner bash -c '. "$1"; models_worker "$HOME"' _ "$CODE_DIR/deploy/models.sh")"
+    [ "$worker:$SETUP_CODEX_LOGIN" != codex:0 ] || how=--add
+    case "$pick:${SETUP_AI_BEFORE:-claude}" in
+        claude:claude) ;;
+        codex:*)
+            routing_table set-up "$how" codex
+            routing_table set-up --remove claude ;;
+        claude:*)
+            routing_table set-up --look claude
+            routing_table set-up --remove codex ;;
+        *)
+            routing_table set-up --look claude
+            routing_table set-up "$how" codex ;;
+    esac
+    if [ "$SETUP_AI_ANSWERED" = 1 ] && [ "$worker" != "${SETUP_WORKER_BEFORE:-claude}" ]; then
+        routing_table set-hosted "$worker"
+    elif [ "$worker" = codex ]; then
+        routing_table set-hosted codex --if-not-chosen
+    fi
+}
+
+# Which AI the switch gives the work to: claude, codex, or nothing when
+# nobody set it.
+live_worker() {
+    run_as_owner_with_env python3 "$CODE_DIR/preprocessor/model_routing.py" show --json 2>/dev/null \
+        | jq -r 'if .hosted_default_set then .hosted_default else empty end' 2>/dev/null || true
+}
+
+routing_table() {
+    run_as_owner_with_env python3 "$CODE_DIR/preprocessor/model_routing.py" "$@" >/dev/null \
+        || log "the choice of AI was not written ($*); run setup again"
 }
 
 setup_graph_signin() {
@@ -540,14 +770,23 @@ setup_google_signin() {
 setup_doctor() {
     # The misses a container has at this point: the EA-Managed calendar
     # (docs/SETUP.md, Google OAuth app, in Google Calendar) and whichever login was skipped.
-    local expect="EA-Managed calendar" rc=0
-    [ "$SETUP_CLAUDE_LOGIN" = 1 ] || expect="$expect,ea-bot: Claude login"
+    local expect="EA-Managed calendar" rc=0 again=""
+    case "$(ai_picked)" in
+        codex) ;;
+        *) [ "$SETUP_CLAUDE_LOGIN" = 1 ] || expect="$expect,ea-bot: Claude login" ;;
+    esac
+    case "$(ai_picked)" in
+        *codex) [ "$SETUP_CODEX_LOGIN" = 1 ] || expect="$expect,ea-bot: Codex login" ;;
+    esac
     [ "$SETUP_GRAPH_SIGNED_IN" = 1 ] || expect="$expect,auth: msal_token_cache.json"
     say "ea-doctor.py --profile $SETUP_PROFILE --expect-missing \"$expect\""
     run_as_owner_with_env python3 "$CODE_DIR/scripts/ea-doctor.py" \
         --profile "$SETUP_PROFILE" --expect-missing "$expect" || rc=$?
     if [ "$rc" = 0 ]; then
-        say "setup done: docker compose up -d starts the stack (docs/docker.md)"
+        # A container that runs already keeps the answer, and the sandbox
+        # check, of its own start.
+        case "$(ai_picked):${SETUP_AI_BEFORE:-claude}" in claude:claude) ;; *) again=--force-recreate ;; esac
+        say "setup done. To start everything, run: $(start_command $again)"
     else
         say "setup: the doctor exited $rc; fix what it names, then run setup again"
     fi
@@ -573,26 +812,17 @@ setup_role() {
     fi
     prepare_volumes
     setup_answers_copy
-    # The mode as the install reads it (preprocessor/ea_config.py): an old
-    # name counts as its mode.
-    SETUP_PROFILE="$(run_as_ea_bot python3 -c '
-import json, sys
-sys.path.insert(0, sys.argv[2])
-import ea_config
-try:
-    stored = json.load(open(sys.argv[1]))
-except (OSError, ValueError):
-    stored = {}
-stored = stored if isinstance(stored, dict) else {}
-print(ea_config.resolve_profile(stored)[0] if stored.get("profile") else "reviewer")
-' "$EA_DIR/config/ea-config.json" "$DEPLOY_DIR/preprocessor")"
+    SETUP_PROFILE="$(install_mode)"
     say "EA setup in the container: mode $SETUP_PROFILE (EA_PROFILE in compose's .env)"
+    setup_ai_question
     setup_config_phases
     setup_graph_env
     setup_chat_env
     setup_state_phase
     setup_push_phase
     setup_claude_login
+    setup_codex_login
+    setup_ai_routing
     setup_graph_signin
     setup_tone_phase
     setup_google_signin
@@ -617,6 +847,7 @@ case "$role" in
         # The bot runs from the owner's copy; the Claude sessions it starts
         # run in ea-bot's deployed tree, which is why the overlay goes there.
         install_overlay
+        codex_gate loud
         cd "$CODE_DIR"
         as_owner "$0" __with_env python3 "$CODE_DIR/ea-chat-bot.py"
         ;;
@@ -630,6 +861,7 @@ case "$role" in
         as_owner "$0" __with_env python3 "$CODE_DIR/preprocessor/mail_mediator.py"
         ;;
     scheduler)
+        codex_gate loud
         cd /
         as_owner bash -euc '
             umask 077
@@ -640,14 +872,16 @@ case "$role" in
         ;;
     agent)
         install_overlay
+        codex_gate
         cd "$DEPLOY_DIR"
         exec setpriv --reuid=ea-bot --regid=ea --init-groups \
             env HOME="$EA_BOT_HOME" USER=ea-bot LOGNAME=ea-bot SHELL=/bin/bash \
-                EA_DIR="$EA_DIR" PATH="$EA_BOT_HOME/.local/bin:$PATH" \
+                EA_DIR="$EA_DIR" PATH="$PATH:$EA_BOT_HOME/.local/bin" \
                 bash -c 'umask 002; exec "$@"' _ "${@:-bash}"
         ;;
     owner)
         install_overlay
+        codex_gate
         cd "$OWNER_HOME"
         as_owner "$0" __with_env "${@:-bash}"
         ;;

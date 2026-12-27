@@ -14,8 +14,10 @@ from a program that the assistant's account cannot change:
     path that no other account can lead elsewhere (owner_trust.held_path).
     Behind npm's launcher it is the program that the launcher would start.
     On a Mac it is the one that the setup step checked
-    (hosted_text.owner_checked). An install with no such program signs in
-    at the computer, and the reply names that step;
+    (hosted_text.owner_checked). In the Docker install it is the image's
+    own Codex, which root owns (codex_confined.image_program). An install
+    with no such program signs in at the computer, and the reply names that
+    step;
   - it runs with a settings folder of its own, made new for this one
     sign-in in the owner-private directory. `codex login` ends the login of
     the folder it runs in before it asks for a new one, so the working
@@ -107,6 +109,7 @@ class Provider:
     settings: str       # the settings file of the new folder
     login_file: str     # where the program leaves the login
     help: str           # what to do when the page turns the code down
+    needs_check: bool = False   # in a container, only after the check of codex_confined.py
 
 
 PROVIDERS = {
@@ -121,7 +124,8 @@ PROVIDERS = {
         settings='cli_auth_credentials_store = "file"\n',
         login_file="auth.json",
         help="If the page does not take codes, turn on device code sign-in in ChatGPT, under "
-             "Settings, Security, and start again."),
+             "Settings, Security, and start again.",
+        needs_check=True),
 }
 
 # What a person calls each provider's sign-in.
@@ -387,12 +391,39 @@ def at_the_computer(key: str, account: str = "") -> str:
             f"set {_brand.product()} up for you, ask them.")
 
 
+def _container_first(p: Provider) -> str:
+    """In the Docker install, what a person does before a sign-in there is
+    any use, '' when nothing is and on a computer that is no container.
+    Codex runs there only with the settings that let it make its sandbox,
+    after a check that passed, and only those settings give ea-bot a volume
+    that keeps its login (docs/docker.md, Codex)."""
+    import codex_confined as cc
+    if not p.needs_check or not cc.in_image():
+        return ""
+    import codex_harness
+    import hosted_failure
+    trouble = cc.image_program_trouble()
+    why = f"{cc.REFUSED}: {trouble}" if trouble else cc.container_refusal()
+    if why and (why != cc.REFUSED or cc.picked(p.key)):
+        return hosted_failure.ended(why, p.name, again=f"say `{words(p.key)}`")
+    kept = os.path.ismount(codex_harness.BOT_HOME / ".codex")
+    if not why and kept:
+        return ""
+    line = "" if kept else "put the line `COMPOSE_FILE=compose.codex.yaml` in the file `.env`. Then "
+    return (f":information_source: {p.name} is not turned on here yet. On {_brand.product()}'s computer, {line}run "
+            f"`docker compose run --rm setup` and pick {p.name}. It says what to do next. If someone set "
+            f"{_brand.product()} up for you, ask them.")
+
+
 def available(key: str, account: str = "") -> tuple[bool, str]:
     """Whether the sign-in works from the chat here, and what to do when it
     does not, for `account`. Asks no program anything."""
     if key not in PROVIDERS:
         return False, ":x: I have no sign-in for that."
     try:
+        first = _container_first(PROVIDERS[key])
+        if first:
+            return False, first
         if _owner_trust.is_owner_process() and trusted_program(key):
             return True, ""
     except Exception as e:  # noqa: BLE001 - what cannot be checked is not used
@@ -517,18 +548,16 @@ def plan(key: str) -> dict:
     "title", "lines"} or {"status": "error", "text"}. The accounts are the
     ones whose sign-in is gone; with none, the assistant's own. Asks each
     account's program, so it takes a second or two."""
+    import codex_confined as cc
     import codex_login as cl
     p = PROVIDERS[key]
     states = {cl.ASSISTANT: cl.state(cl.ASSISTANT)}
     if cl.owner_used():
         states[cl.OWNER] = cl.state(cl.OWNER)
     broken = [a for a, s in states.items() if s in (cl.SIGNED_OUT, cl.REFUSED)]
-    if not broken and states[cl.ASSISTANT] == cl.UNKNOWN and not cl.program_version(cl.ASSISTANT):
-        import update_status
-        if update_status.in_container():
-            return {"status": "error", "text":
-                    f":information_source: {_brand.product()} runs in Docker here, and there it works with Claude "
-                    f"only. So there is no {p.name} to sign in to."}
+    # A container has its image's Codex; available() says what is missing there.
+    if (not broken and states[cl.ASSISTANT] == cl.UNKNOWN and not cc.in_image()
+            and not cl.program_version(cl.ASSISTANT)):
         return {"status": "error", "text":
                 f":information_source: {p.name} is not set up on {_brand.product()}'s computer yet. The "
                 "step for it is done there: `bash deploy/enable-codex.sh`. If someone set "
@@ -821,6 +850,9 @@ def run(request: dict, control: int, emit) -> dict:
     accounts = [a for a in row.get("accounts") or [] if a in ("assistant", "owner")]
     if got != "ok" or p is None or not accounts:
         raise Refused(":x: I have no record of this card, so no sign-in started.", "no card")
+    first = _container_first(p)
+    if first:
+        raise Refused(first, "the container is not ready")
     exe = trusted_program(p.key)
     if not exe:
         raise Refused(":information_source: " + at_the_computer(p.key), "no trusted program")
@@ -1099,16 +1131,20 @@ def _codex_row() -> dict:
     said = "Signed out." if bad[0] else "Signed out for sorting your mail."
     if ok:
         return {"ok": False, "words": said, "action": {"label": "Sign in again", "say": words("codex")}}
+    first = _container_first(PROVIDERS["codex"])
+    if first:
+        return {"ok": False, "words": f"{said} {first.split(': ', 1)[1]}"}
     account = cl.ASSISTANT if bad[0] else cl.OWNER
     return {"ok": False, "words": said + " Sign in again at the computer:", "step": cl.sign_in_command(account)}
 
 
 def _claude_row() -> dict:
+    import claude_cli
     import sentinel
     ok, _detail = sentinel._claude_login()
     if ok:
         return {"ok": True, "words": "Signed in."}
-    return {"ok": False, "words": "Signed out. Sign in again at the computer:", "step": sentinel.LOGIN_FIX}
+    return {"ok": False, "words": "Signed out. Sign in again at the computer:", "step": claude_cli.sign_in_command()}
 
 
 def _unknown_row() -> dict:

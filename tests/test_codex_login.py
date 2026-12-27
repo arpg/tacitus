@@ -175,6 +175,7 @@ def test_every_run_hands_its_result_over(tmp_path, monkeypatch):
 
 
 def test_the_owners_codex_has_work_only_while_it_sorts_mail(monkeypatch):
+    import codex_confined
     import mail_tagger
     import model_routing
     on = {"enabled": True, "remote": False, "model": "codex"}
@@ -182,6 +183,9 @@ def test_the_owners_codex_has_work_only_while_it_sorts_mail(monkeypatch):
     monkeypatch.setattr(mail_tagger, "_remote_mode", lambda: on["remote"])
     monkeypatch.setattr(model_routing, "hosted_model", lambda task, **kw: on["model"])
     assert cl.owner_used()
+    with monkeypatch.context() as m:    # the Docker install keeps no sign-in of that account
+        m.setattr(codex_confined, "in_image", lambda: True)
+        assert cl.sorts_mail() and not cl.owner_used()
     for k, v in (("enabled", False), ("remote", True), ("model", "claude")):
         was, on[k] = on[k], v
         assert not cl.owner_used(), k

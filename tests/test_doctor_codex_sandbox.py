@@ -1,6 +1,7 @@
 """The doctor's `codex: sandbox` row: on a Mac where the assistant's account
 has Codex, a command in Codex's own sandbox writes only in its folder and
-has no network (preprocessor/codex_confined.py). The answers of that
+has no network (preprocessor/codex_confined.py). In a container the row also
+wants the check that the entrypoint made at the start. The answers of that
 account are fakes; no Codex runs."""
 from __future__ import annotations
 
@@ -14,9 +15,16 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import codex_harness  # noqa: E402,F401 -- before a test says the platform is another one
+import ea_config  # noqa: E402
 import model_routing  # noqa: E402
 
 HOME = Path("/Users/ea-bot")
+
+
+@pytest.fixture(autouse=True)
+def no_container(monkeypatch):
+    monkeypatch.delenv("EA_CONTAINER", raising=False)
+    monkeypatch.delenv("EA_PROFILE", raising=False)
 
 
 def _row(monkeypatch, *, platform="darwin", has=0, answer=("", 0), sudo=True, codex_for=(), up=("claude", "codex")):
@@ -111,6 +119,38 @@ def test_the_owners_codex_that_did_not_pass_is_a_warning_when_it_sorts_mail(monk
     passed.append(exe)
     _row(monkeypatch, answer=holds, codex_for=("tagging",))
     assert said() == []
+
+
+def _in_a_container(monkeypatch, tmp_path, *, picked, start, **kw):
+    import codex_confined
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    models = tmp_path / "models"
+    models.write_text(picked + "\n")
+    monkeypatch.setenv("EA_MODELS_FILE", str(models))
+    monkeypatch.setattr(codex_confined, "container_refusal", lambda: start)
+    monkeypatch.setattr(ea_config, "CONFIG_FILE", tmp_path / "ea-config.json")
+    return _row(monkeypatch, platform="linux", **kw)
+
+
+def test_in_a_container_codex_needs_the_check_now_and_at_the_start(monkeypatch, tmp_path):
+    holds = ('{"ok": true, "detail": "it holds"}', 0)
+    row, ran = _in_a_container(monkeypatch, tmp_path, picked="codex", start="", answer=holds, up=("codex",))
+    assert row["status"] == "PASS" and ran[-1][-1] == "check"
+    row, _ran = _in_a_container(monkeypatch, tmp_path, picked="codex", start="not shown", answer=holds)
+    assert row["status"] == "FAIL" and row["fix"] == "docker compose up -d --force-recreate"
+    monkeypatch.setenv("EA_PROFILE", "reviewer")
+    (tmp_path / "ea-config.json").write_text('{"profile": "assistant", "profile_version": 2}')
+    refused = ('{"ok": false, "detail": "bwrap: No permissions to create a new namespace"}', 1)
+    row, _ran = _in_a_container(monkeypatch, tmp_path, picked="claude codex", start="not shown", answer=refused)
+    assert row["status"] == "FAIL" and "No work runs on Codex until this passes" in row["detail"]
+    assert "COMPOSE_FILE=compose.codex.yaml" in row["fix"]
+    assert row["fix"].endswith("docker compose --profile assistant up -d --force-recreate")
+    row, _ran = _in_a_container(monkeypatch, tmp_path, picked="codex", start="", answer=None)
+    assert row["status"] == "FAIL" and row["fix"] == "docker compose run --rm setup"
+
+
+def test_a_container_with_claude_alone_has_no_row(monkeypatch, tmp_path):
+    assert _in_a_container(monkeypatch, tmp_path, picked="claude", start="not shown") == (None, [])
 
 
 def test_no_row_on_linux_or_without_codex_and_a_warning_without_sudo(monkeypatch):
