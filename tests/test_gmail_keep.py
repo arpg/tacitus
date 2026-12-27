@@ -749,6 +749,7 @@ def test_each_row_of_a_kept_thread_gets_its_own_record_and_a_draft_gets_none(sum
                                                          "--draft-id", "d1"], CHAT, draft)
     assert refusal == "" and out["kept_level"] == "Summary" and out["remote_unread"] is True
     assert MODEL["calls"] == [] and "RAW" not in json.dumps(out)
+    assert "read_again" not in out, "no later read has the model read a draft"
     assert _store() == []
 
 
@@ -892,7 +893,7 @@ def test_a_read_ends_with_its_budget_and_no_call_starts_after_it(summary_rule, m
     assert not reader.is_alive(), "the read waited on the local model past its budget"
     assert time.monotonic() - t0 < 5
     out, refusal = got["out"]
-    assert refusal == "" and all(m["remote_unread"] is True for m in out["messages"])
+    assert refusal == "" and all(m["remote_unread"] is True and m["read_again"] is True for m in out["messages"])
     assert "RAW" not in json.dumps(out)
     assert sorted(_asked()) == [5, 6]
     # A second read while the model still holds those two starts no call.
@@ -930,6 +931,7 @@ def test_a_draft_inside_a_gmail_thread_is_never_shown_to_the_local_model(summary
     assert refusal == "" and sorted(_asked()) == [1, 2]
     assert not any("Unsent words" in c["text"] for c in MODEL["calls"])
     draft = out["messages"][2]
+    assert "read_again" not in draft
     assert draft["remote_unread"] is True and draft["text"] == "" and "Unsent" not in json.dumps(out)
     assert mp._gmail_row({"id": "g3", "label_ids": ["INBOX"]}).get("is_draft") is None
 

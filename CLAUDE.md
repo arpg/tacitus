@@ -426,8 +426,9 @@ asks: `create-draft --no-body`, then `attach-file`.
 9b. SEALED AND KEPT MAIL. A read with `"sealed": true` or `kept_level`
    gives a record or a fixed line, not the text: `text`/`body` is a
    summary; `remote_record` has the ask, deadline, offered times and
-   people; `own: true` marks the user's mail; `remote_unread: true`: try
-   again in a minute. The row's `thread_brief` (`ledger.py get`) has the
+   people; `own: true` marks the user's mail; `remote_unread: true`: not
+   read yet; read it once more in a minute only with `read_again: true`,
+   else ask the user. The row's `thread_brief` (`ledger.py get`) has the
    same facts. A fact it omits (a forward's content): `mail_actions.py
    ask --provider outlook --conversation-id <id> --question "<fact>"`.
    Ids work for `create-reply`. Never ask for raw text.

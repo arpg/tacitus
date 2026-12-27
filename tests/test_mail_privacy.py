@@ -758,7 +758,8 @@ def test_sealed_list_rows_lose_previews_and_mark_unread(priv):
     rows = json.loads(out)
     assert rows[0]["preview"].startswith("Pat asks") and "remote_unread" not in rows[0]
     assert rows[1]["remote_unread"] is True and rows[1]["preview"] == ""
-    assert rows[-1]["_note"] == mp.SEALED_NOTE
+    assert rows[1]["read_again"] is True
+    assert rows[-1]["_note"] == f"{mp.SEALED_NOTE} {mp.UNREAD_NOTE}"
 
 
 def test_enforce_leaves_a_room_read_alone_and_sealed_keeps_the_cron_rules(priv):
@@ -1250,3 +1251,150 @@ def test_validate_keeps_code_side_fields_when_present():
     assert rec["links"] == ["https://a.example"] and rec["quotes"] == ["q1"]
     assert rec["attachments"] == [{"name": "f.pdf"}]
     assert "links" not in mp.validate(dict(GOOD))
+
+
+# ── a sealed read of mail the model gave no answer for ───────────────
+
+def _failed(msg, fault, body="Could we meet?", **extra):
+    """Store the error record a try at `msg` left."""
+    own = msg["parentFolderId"] == "f-sent"
+    rl.append(mp.EXTRACTIONS, {
+        **mp._base_record(msg, own), **({"own": True} if own else {}),
+        **mp._keep_fields(msg, body, rl.config(), own=own)[1],
+        "status": "error", "error": "request failed", "fault": fault, **extra})
+    return mp.load_index()["by_id"][msg["id"]]
+
+
+def _reads(msg, chat, graph=None, **more):
+    row = {"id": msg["id"], "subject": msg["subject"], "from": msg["from"]["emailAddress"],
+           "to": [], "cc": [a["emailAddress"]["address"] for a in msg["ccRecipients"]],
+           "received": msg["receivedDateTime"], "conversation_id": msg["conversationId"],
+           "sent_copy": msg["parentFolderId"] == "f-sent", "body": "Could we", "body_type": "text", **more}
+    return mp.seal_output("get-message", row, graph=graph or FakeGraph([]), chat=chat, budget_s=10)
+
+
+def _reads_thread(msgs, chat, **more):
+    data = {"conversation_id": "convR", "messages": [
+        {"id": m["id"], "subject": m["subject"], "from": m["from"]["emailAddress"], "to": [], "cc": [],
+         "sent": m["receivedDateTime"], "is_draft": False, "text": f"Message {m['id'][-1]}"} for m in msgs]}
+    return mp.seal_output("get-conversation", data, graph=FakeGraph([]), chat=chat, **{"budget_s": 10, **more})
+
+
+@pytest.fixture
+def sealed(priv, monkeypatch):
+    _sealed(priv)
+    monkeypatch.setattr(mp, "_now", lambda: NOW)
+    return priv
+
+
+@pytest.mark.parametrize("frm", ["pat@example.edu", "owner@example.edu"])
+@pytest.mark.parametrize("fault, tries", [(rl.TEXT, {"tries": 1}), (rl.SERVER, {})])
+def test_a_read_asks_again_for_a_message_the_model_gave_no_answer_for(sealed, fault, tries, frm):
+    msg, calls, graph = _msg(1, frm=frm), [], FakeGraph([])
+    _failed(msg, fault, **tries)
+    got = _reads(msg, _fails(TIMED_OUT, asked=calls))
+    assert len(calls) == 1 and got["remote_unread"] is True and got["read_again"] is True
+    assert mp.UNREAD_NOTE in got["_note"]
+    got = _reads(msg, _chat(calls=calls), graph)
+    assert len(calls) == 2 and got["body"].startswith("Pat asks")
+    assert "remote_unread" not in got and "read_again" not in got and got["_note"] == mp.SEALED_NOTE
+    # A row can be cut, or without its quotes: the record is of the whole message.
+    assert graph.fetched == [msg["id"]] and graph.body in calls[-1][-1]["content"]
+
+
+@pytest.mark.parametrize("case", ["given up", "given up long ago", "given up, then moved", "an answer of no use",
+                                  "his own, no tries left", "his own, too old", "a draft"])
+def test_a_read_that_cannot_help_asks_nothing_and_says_so(sealed, case):
+    msg, more = _msg(1, frm="owner@example.edu" if "his own" in case else "pat@example.edu"), {}
+    if case.startswith("given up"):
+        ts = NOW - (mp.SEEN_TTL if "long" in case else timedelta(hours=1))
+        _failed(msg, rl.TEXT, ts=mp._iso(ts))
+        if "long" not in case:
+            mp.save_state({**mp.load_state(), "seen": {mp.message_key(msg): mp._iso(ts)}})
+        if "moved" in case:
+            msg = dict(msg, id="its-new-id")
+    elif case == "a draft":
+        more = {"is_draft": True}
+    elif "too old" in case:
+        msg = dict(msg, receivedDateTime=mp._iso(NOW - mp.OWN_WAIT))
+        _failed(msg, rl.TEXT, tries=1)
+    else:
+        _failed(msg, rl.TEXT if "his own" in case else rl.ANSWER, tries=mp.OWN_TRIES)
+    calls = []
+    got = _reads(msg, _chat(calls=calls), **more)
+    assert calls == [] and got["remote_unread"] is True and "read_again" not in got
+    assert mp.UNREAD_NOTE in got["_note"]
+
+
+@pytest.mark.parametrize("held", ["the breaker is open", "the model loads"])
+def test_a_read_in_an_outage_answers_at_once_and_does_not_say_in_a_minute(sealed, monkeypatch, held):
+    msg, calls, graph = _msg(1), [], FakeGraph([])
+    _failed(msg, rl.SERVER)
+    if held == "the model loads":
+        t = rl._clock()
+        rl._edit_reload(lambda st: st.update(episode={"since": t, "until": t + 200, "seen": t}))
+    else:
+        monkeypatch.setattr(rl, "_breaker", lambda *a: type("Open", (), {"is_open": lambda self: True})())
+    got = _reads(msg, _chat(calls=calls), graph)
+    assert calls == [] and graph.fetched == []
+    assert got["remote_unread"] is True and "read_again" not in got
+
+
+def test_reads_do_not_use_up_the_tries_of_the_users_own_reply(sealed):
+    msg, calls = _msg(1, frm="owner@example.edu"), []
+    _reads(msg, _fails(TIMED_OUT, asked=calls))
+    first = mp.load_index()["by_id"][msg["id"]]
+    assert first["tries"] == 1 and first["own"] is True
+    for _ in range(mp.OWN_TRIES + 2):
+        assert _reads(msg, _fails(TIMED_OUT, asked=calls))["read_again"] is True
+    assert len(calls) == mp.OWN_TRIES + 3
+    assert mp.load_index()["by_id"][msg["id"]] == first, "the tick's next try is where it was"
+
+
+def test_a_second_read_changes_no_keep_decision(sealed):
+    """The earlier decision was made of text that this fetch does not show."""
+    msg = _msg(1)
+    before = _failed(msg, rl.TEXT, body="From: Sam Lund <sam@navy.mil>\nTo: pat@example.edu\nThe plan.",
+                     keep_level="local", keep_facts={"listed": "listed domain mil"},
+                     **{mp.KEEP_FIELD: "listed domain mil"})
+    assert mp.level_of(before) == "local"
+    got = _reads(msg, _chat())
+    after = mp.load_index()["by_id"][msg["id"]]
+    assert after["status"] == "ok" and mp.level_of(after) == "local" and got["kept_level"]
+    assert {k: after.get(k) for k in ("keep_level", "keep_rule", "keep_facts", mp.KEEP_FIELD)} == \
+        {k: before.get(k) for k in ("keep_level", "keep_rule", "keep_facts", mp.KEEP_FIELD)}
+
+
+def test_never_read_mail_goes_first_and_one_call_with_no_answer_ends_the_second_tries(sealed, monkeypatch):
+    monkeypatch.setattr(rl, "max_parallel", lambda cfg=None: 1)
+    msgs, calls = [_msg(i, cid="convR") for i in range(1, 5)], []
+    for m in msgs[:3]:
+        _failed(m, rl.SERVER)
+    got = _reads_thread(msgs, _fails(TIMED_OUT, asked=calls))
+    assert len(calls) == 1 and "Message 4" in calls[0]
+    assert all(m["read_again"] is True for m in got["messages"])
+    got = _reads_thread(msgs, _chat(calls=calls))
+    assert len(calls) == 5 and not any(m.get("remote_unread") for m in got["messages"])
+
+
+def test_no_second_try_starts_once_the_reads_time_is_over(sealed, monkeypatch):
+    monkeypatch.setattr(rl, "max_parallel", lambda cfg=None: 1)
+    new, waiting = _msg(1, cid="convR"), _msg(2, cid="convR")
+    _failed(waiting, rl.SERVER)
+    go, calls, before = threading.Event(), [], set(threading.enumerate())
+
+    def slow(messages, **kw):
+        calls.append(messages)
+        go.wait(30)
+        return dict(GOOD), {"latency_ms": 1}
+    got = _reads_thread([waiting, new], slow, budget_s=0.2)
+    go.set()
+    for t in set(threading.enumerate()) - before:
+        t.join(30)
+    assert len(calls) == 1 and all(m["read_again"] is True for m in got["messages"])
+    assert mp.load_index()["by_id"][waiting["id"]]["status"] == "error"
+
+
+def test_a_row_at_facts_keeps_the_mark_that_a_read_helps():
+    assert mp.facts_view({"id": "m1", "remote_unread": True, "read_again": True, "text": "x"}) == {
+        "id": "m1", "remote_unread": True, "read_again": True}

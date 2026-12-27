@@ -1151,7 +1151,8 @@ thread when a lane acts on it or the user asks in a room or thread.
   place asks nothing and comes back at once. A thread with more kept rows
   than one read takes gets its newest rows first. A row the model was not
   asked for or does not answer for in time, a draft (alone or inside a thread) and a
-  search row come back with no summary (`remote_unread`). A cron lane
+  search row come back with no summary (`remote_unread`; with
+  `read_again` when one more read has the model read it). A cron lane
   loses a row kept on the machine and is refused such a message or a
   thread that holds one. The release log counts a Gmail read as it does
   an Outlook one, with `provider` on each row.

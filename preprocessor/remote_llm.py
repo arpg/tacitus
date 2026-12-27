@@ -1199,6 +1199,17 @@ def _breaker(purpose: str = ""):
         return None
 
 
+def answers_now() -> bool:
+    """Whether a mail call made now is sent to the server: the breaker is
+    closed and no load is on. Looks only; asks and records nothing."""
+    breaker = _breaker()
+    if breaker is not None and breaker.is_open():
+        return False
+    now = _clock()
+    ep = live_episode(reload_state(), now)
+    return ep is None or _down(ep, now)
+
+
 def _log_call(rec: dict) -> None:
     try:
         append("calls.jsonl", rec)
