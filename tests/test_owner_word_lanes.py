@@ -555,7 +555,8 @@ def test_the_scheduling_seed_asks_once_on_a_no_reply_thread_and_carries_any_othe
     from preprocessor import draft_gate as pdg
     ns = {"json": json, "re": re, "log": types.SimpleNamespace(warning=lambda *a: None),
           "_USER_FIRST_NAME": "Robin"}
-    for name in ("_untrusted_field", "_sched_owner_word", "_sched_word_note", "_proactive_scheduling_prompt"):
+    for name in ("_untrusted_field", "_sched_owner_word", "_sched_word_note", "_booked_look",
+                 "_proactive_scheduling_prompt"):
         _fn(name, ns)
     word = ns["_sched_owner_word"]("conv-panel")
     assert pdg.quiet_line(pdg.no_reply_said(word)) == "They asked again. On Mar 4 you said no reply. Still no reply?"

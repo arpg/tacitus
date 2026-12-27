@@ -110,6 +110,8 @@ MAX_MINUTES = 240
 GRACE = timedelta(minutes=15)
 THREAD_CHARS = 4000
 MAX_EVENT_READS = 3
+# A calendar's own short meeting is 5 or 10 minutes under the length said.
+LENGTH_SLACK = 10
 
 BUSY_LINE = ":hourglass_flowing_sand: Staging the invite..."
 GONE_LINE = ":information_source: This invite has its answer. Nothing was done."
@@ -193,6 +195,27 @@ def _aware(d: datetime, tz) -> datetime:
 def _same(a, b) -> bool:
     da, db = _dt(a), _dt(b)
     return bool(da and db and da.tzinfo and db.tzinfo and da == db)
+
+
+def _in_window(start, end, window: dict) -> bool:
+    """A meeting from `start` to `end` lies inside the window they took and
+    is about as long as the meeting the offer states; False when a time is
+    missing."""
+    s, e, first, last = _dt(start), _dt(end), _dt(window.get("start")), _dt(window.get("end"))
+    if not all(d and d.tzinfo for d in (s, e, first, last)):
+        return False
+    minutes = (e - s).total_seconds() / 60
+    return first <= s < e <= last and abs(minutes - int(window.get("minutes") or 0)) <= LENGTH_SLACK
+
+
+def _is_time(e: dict, event: dict) -> bool:
+    """A card's event `e` is at the time looked for. For a window
+    (`"window": true`) it lies in it, belongs to no other thread and has
+    nobody on it whom the offer did not go to."""
+    if not event.get("window"):
+        return _same(e.get("start"), event.get("start"))
+    return (_in_window(e.get("start"), e.get("end"), event) and _event_people(e) <= set(event.get("asked") or ())
+            and (e.get("conversation_id") or "") in ("", event.get("conversation_id") or ""))
 
 
 def addresses(text) -> list[str]:
@@ -555,19 +578,52 @@ def graph_read(argv: list[str]) -> dict:
         return {}
 
 
+def _made_before(created, since) -> bool:
+    made, offered = _dt(created), _dt(since)
+    return bool(made and offered and made.tzinfo and offered.tzinfo and made < offered)
+
+
+def _booked_in(window: dict, events: list, read) -> str:
+    """Why the meeting is in the window they took, or ''. A window can hold
+    other meetings, so a title says nothing there: the event is no part of
+    a series, lies inside the window, is about as long as the offer says,
+    has the one who answered on it and nobody the offer did not go to, was
+    declined by neither side, is not cancelled, and was not made before
+    their answer (`since`, where the calendar says when)."""
+    them, asked = str(window.get("attendees") or "").lower(), set(window.get("asked") or ())
+    fits = [e for e in events if e.get("id") and e.get("event_type") not in ("occurrence", "exception")
+            and e.get("my_response") != "declined" and 0 < int(e.get("others") or 0) <= len(asked)
+            and _in_window(e.get("start_local"), e.get("end_local"), window)]
+    for e in fits[:MAX_EVENT_READS]:
+        full = read(["get-event", "--event-id", str(e["id"])]) or {}
+        if full.get("isCancelled") or _made_before(full.get("createdDateTime"), window.get("since")):
+            continue
+        on = {str((a.get("emailAddress") or {}).get("address") or "").lower(): (a.get("status") or {}).get("response")
+              for a in full.get("attendees") or [] if isinstance(a, dict)}
+        who = set(on) | {str(((full.get("organizer") or {}).get("emailAddress") or {}).get("address") or "").lower()}
+        if them in who and on.get(them) != "declined" and len(who & asked) == e["others"]:
+            return f"it is on your calendar already ({_inert(e.get('subject') or 'a meeting')})."
+    return ""
+
+
 def on_calendar(event: dict, names=(), read=None) -> str:
     """Why the meeting is on the calendar already, or '': an event over its
     time (shown busy, tentative or free alike, never an EA hold or an
     all-day entry) whose title is the subject or names one of them, or
     that one of the invitees is on (its attendees and organizer, read for
     at most MAX_EVENT_READS events). A calendar that cannot be read says
-    nothing."""
+    nothing.
+
+    A window they took (`"window": true`, sched_acceptance's probe) needs
+    more than that: _booked_in."""
     read = read or graph_read
     view = read(["calendar-view", "--start", str(event.get("start")), "--end", str(event.get("end"))])
     events = view.get("events") if isinstance(view, dict) else None
     if not isinstance(events, list):
         return ""
     timed = [e for e in events if isinstance(e, dict) and not e.get("ea_hold") and not e.get("all_day")]
+    if event.get("window"):
+        return _booked_in(event, timed, read)
     for e in timed:
         subj = str(e.get("subject") or "")
         if _acc().same_meeting(subj, event, list(names or ())):
@@ -590,23 +646,24 @@ def exists(event: dict, *, names=(), staged=(), acceptances=None, offers=None, d
     events), the acceptance step's staged record for that thread and time
     (`acceptances`, sched_acceptance LOG, read when None), another live
     offer on a Send card (`offers`, the store's, all but `draft_id`), or the
-    meeting on the calendar (on_calendar, `read`)."""
-    start, conv = event.get("start"), str(event.get("conversation_id") or "")
+    meeting on the calendar (on_calendar, `read`). For a window they took
+    (`"window": true`), a card's event inside it is that time (_is_time)."""
+    conv = str(event.get("conversation_id") or "")
     people = _event_people(event)
     for e in staged or ():
-        if isinstance(e, dict) and _same(e.get("start"), start) and _event_people(e) & people:
+        if isinstance(e, dict) and _is_time(e, event) and _event_people(e) & people:
             return "an invite for that time waits for your Create already."
     if acceptances is None:
         acceptances = _acc()._store_read()
     for r in acceptances or ():
         ev = r.get("event") if isinstance(r, dict) else None
         if r.get("status") == "staged" and isinstance(ev, dict) and conv \
-                and r.get("conversation_id") == conv and _same(ev.get("start"), start):
+                and r.get("conversation_id") == conv and _same(ev.get("start"), event.get("start")):
             return "the invite for that time was staged when they took it."
     for d, o in (offers or {}).items():
         ev = o.get("event") or {}
         if d != draft_id and o.get("state") in ("offered", "staging", "staged") \
-                and ev.get("conversation_id") == conv and _same(ev.get("start"), start):
+                and ev.get("conversation_id") == conv and _is_time(ev, event):
             return "another card offers this invite already."
     return on_calendar(event, names, read)
 
