@@ -234,9 +234,11 @@ def test_the_report_shows_a_name_as_plain_text_and_stays_short():
 def test_a_path_over_200_characters_is_shown_by_its_end():
     fits = "/" + "d" * 189 + "/AGENTS.md"
     assert len(fits) == 200 and inf.shown(fits) == fits
-    long = "/start" + fits
+    long = "/" + fits
     assert inf.shown(long) == "…" + long[-199:]
-    assert f"• new `…{long[-199:]}`" in inf.render([long], [])
+    text = inf.render([long], [long], [long])
+    for row in ("new", "changed", "not read to the end"):
+        assert f"• {row} `…{long[-199:]}`" in text
 
 
 def test_the_look_runs_as_the_resident_on_the_deployed_file():
