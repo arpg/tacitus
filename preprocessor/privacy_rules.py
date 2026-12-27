@@ -1221,14 +1221,26 @@ def name_openers(data: dict | None = None) -> list[str]:
     return [r["id"] for r in effective(data) if r.get("match") == "name" and r.get("level") in OPEN_LEVELS]
 
 
+def _holding(cfg: dict) -> str:
+    """What holds mail back while the rules cannot be read: `gate`, the mail
+    gate on every read; `lanes`, with the gate off, the places that apply
+    the rules on their own (model_routing.keeps_mail); '' when nothing does."""
+    import model_routing
+    return "gate" if remote_llm.enforcing("mail", cfg) else "lanes" if model_routing.keeps_mail(cfg) else ""
+
+
 def repairs(cfg: dict | None = None) -> list[str]:
     """What of the owner's rules, keep list and mail gate settings cannot be
     read, each with what it does until then and the step that repairs it;
-    [] when all is read. An entry is named by its number, never by its
-    text."""
+    [] when all is read, and when no mail is held back for it (no model of
+    the owner's own and the gate off). An entry is named by its number,
+    never by its text."""
     cfg = cfg if cfg is not None else remote_llm.config()
-    held = ("mail is held to its facts and every Teams chat is kept" if remote_llm.enforcing("mail", cfg)
-            else "nothing says whose mail to keep")
+    holding = _holding(cfg)
+    if not holding:
+        return []
+    held = ("mail is held to its facts and every Teams chat is kept" if holding == "gate" else
+            "mail is held to its facts where it is sorted, summed up, listed or handed to a plugin")
     out = []
     try:
         data = rules_data()
@@ -1245,14 +1257,35 @@ def repairs(cfg: dict | None = None) -> list[str]:
                    f"{store_path()}, or take {'it' if one else 'them'} out")
     gate = cfg.get("gate_unread") or []
     if gate:
+        import model_routing
+        # The steps that turn the gate off, less the one already taken.
+        off = ["set mail to off there"] if cfg.get("mail") != "off" else []
+        if remote_llm.UNUSABLE in gate and model_routing.value("mail") == "local":
+            off.append("run `python3 preprocessor/model_routing.py set mail auto`")
         out.append(f"the settings of your mail gate cannot be read ({'; '.join(gate)}), so {held}: correct them in "
-                   f"{remote_llm.CONFIG_FILE}, or set mail to off there if you have no model of your own "
+                   f"{remote_llm.CONFIG_FILE}, or {' and '.join(off)} if you have no model of your own "
                    "(docs/remote-llm.md)")
     keep = [k for k in cfg.get("keep_unread") or [] if k not in gate]
     if keep:
         out.append(f"your keep list cannot be read ({'; '.join(keep[:5])}), so {held}: correct "
                    f"{remote_llm.KEEP_KEY} in {remote_llm.CONFIG_FILE} (docs/remote-llm.md)")
     return out
+
+
+def notice(cfg: dict | None = None) -> tuple[str, str]:
+    """(the plain line for a person, the repairs) while mail is held back
+    because the rules cannot be read; ("", "") otherwise. The web chat's
+    status light and the sentinel's alert on Slack both say it."""
+    cfg = cfg if cfg is not None else remote_llm.config()
+    todo = repairs(cfg)
+    if not todo:
+        return "", ""
+    import brand
+    so = ("keeps all your mail and Teams chats private for now. Its answers about them say less."
+          if _holding(cfg) == "gate" else
+          "treats all your mail as private when it sorts it, sums it up, lists it or gives it to a plugin. "
+          "Those parts say less for now.")
+    return f"{brand.product()} cannot tell whose mail you want kept private, so it {so}", "; ".join(todo)
 
 
 def doctor_row(cfg: dict | None = None) -> tuple[str, str, str]:

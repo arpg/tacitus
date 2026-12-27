@@ -3202,7 +3202,8 @@ def check_privacy_rules():
     row: how much of the keep list's mail, applicant mail and the mail of
     the user's own rules a hosted model may see. WARN when remote-llm.json
     still names the keep list keep_from_anthropic or has a keep_ key no
-    code reads, when a keep list has no local model to go with, and when
+    code reads, when a keep list has no local model to go with, when an
+    endpoint is named that cannot be used with the mail gate off, and when
     the rules, an entry of them, the keep list or the mail gate's settings
     cannot be read, with the step that repairs it (privacy_rules.repairs)."""
     sys.path.insert(0, str(REPO / "preprocessor"))
@@ -3213,9 +3214,15 @@ def check_privacy_rules():
         cfg = remote_llm.config()
         if not model_routing.keeps_mail(cfg):
             detail = "no local model set up: every lane reads mail as it is"
+            fixes = []
+            if cfg.get("endpoint_unused"):
+                fixes.append("remote-llm.json names a model of your own that cannot be used: correct its endpoint "
+                             "(https) and model (docs/remote-llm.md), or take them out")
             if cfg.get("keep_unused"):
-                warn("privacy rules", detail, "your keep list keeps nothing back: set up a model of your own "
-                     "(docs/remote-llm.md), or take the list out")
+                fixes.append("your keep list keeps nothing back: set up a model of your own "
+                             "(docs/remote-llm.md), or take the list out")
+            if fixes:
+                warn("privacy rules", detail, "; ".join(fixes))
             else:
                 ok("privacy rules", detail)
             return

@@ -609,13 +609,20 @@ cannot be read. A new rule that can match nobody is refused.
   every other switch reads off. With `mail` alone not a value it knows, or
   on with no `endpoint` and `model` it can use, the gate reads `enforce`
   too. No pass over the mail runs while there is no model to read it.
-  To run with no model of your own, set `mail` to `off`: a gate that is
-  `off` stays off.
-- The status light shows "Your privacy rules cannot be read" and pushes
-  it, and `ea-doctor.py` names the file, or the entry, and the step. The
-  doctor alone warns of a setting that starts with `keep_` and that no
-  code reads, and of a keep list with no model of your own, which keeps
-  nothing back.
+  To run with no model of your own, set `mail` to `off`: mail then reads
+  as it does with no model set up, and a model that cannot be used is a
+  line in the doctor alone. Only a routing table that says `mail` runs on
+  `local` still holds the gate then, until it says `auto`. Capital letters
+  and spaces around the word do not matter.
+- With the gate `off` and a model that works, the places that apply the
+  rules on their own (sorting, digests, plugins, open items) still hold
+  mail to its facts. Teams chats are read as they are.
+- While mail is held back, the status light shows "Your privacy rules
+  cannot be read" and pushes it. The sentinel's `privacy_readable` check
+  says the same line on Slack, where there is no light. `ea-doctor.py`
+  names the file, or the entry, and the step. The doctor alone warns of a
+  setting that starts with `keep_` and that no code reads, and of a keep
+  list with no model of your own, which keeps nothing back.
 - Nothing is stored: levels are decided on each read, so mail reads as
   before once the file is repaired.
 

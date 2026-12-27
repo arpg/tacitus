@@ -1,7 +1,7 @@
 """When Tacitus cannot read the owner's privacy rules or keep list, it keeps
 mail private and says so: every reader of a level, every lane that holds
-mail back, the doctor's line and the status light, and each of them as
-before once the file is repaired. Made-up people and domains only; nothing
+mail back, the doctor's line, the status light and the sentinel, and each of
+them as before once the file is repaired. Made-up people and domains only; nothing
 reaches the network or the real private dir."""
 import json
 import sys
@@ -19,6 +19,7 @@ import owner_trust  # noqa: E402
 import preferences as prefs  # noqa: E402
 import privacy_rules as pr  # noqa: E402
 import remote_llm as rl  # noqa: E402
+import sentinel  # noqa: E402
 import status_light as L  # noqa: E402
 from plain_words import JARGON  # noqa: E402
 
@@ -60,7 +61,7 @@ BAD_KEEP = [None, 3, True, "mil", ["mil"], {**KEEP, "domains": None}, {**KEEP, "
             {**KEEP, "people": [SAM]}]
 # Private settings that are JSON and whose mail gate cannot be read: a key
 # with None as its value is not in the file at all.
-BAD_GATE = [*[{"mail": json.dumps(v)} for v in (None, True, 1, [], ["enforce"], {}, "", "Enforce", "enforced")],
+BAD_GATE = [*[{"mail": json.dumps(v)} for v in (None, True, 1, [], ["enforce"], {}, "", "enforced", "on")],
             *[{"endpoint": v} for v in ("null", "[]", '["https://llm.example.edu/v1"]', "3", '""',
                                         '"http://llm.example.edu/v1"', None)],
             *[{"model": v} for v in ("null", '""', "false", None)],
@@ -130,17 +131,30 @@ def _applicant():
 
 
 def _light():
-    ctx = L.Ctx.__new__(L.Ctx)
-    return L.src_privacy(ctx)
+    """What the light says of the rules, from the sources it really reads.
+    The sentinel fails on the same condition and with the same line, and
+    adds no second condition to the light."""
+    got = L.conditions(L.Ctx.__new__(L.Ctx), [s for s in L.SOURCES if s[0] == "privacy"])
+    [check] = [fn for name, fn in sentinel.CHECKS if name == "privacy_readable"]
+    ok, detail = check()
+    assert ok is not bool(got) and "privacy_readable" in L.SENTINEL_NOISE
+    for c in got:
+        assert c.id == "privacy" and detail == f"{c.line} Repair: {c.detail}"
+    return got
 
 
-def _said(where):
+GATE_HOLDS = "mail is held to its facts and every Teams chat is kept"
+LANES_HOLD = "mail is held to its facts where it is sorted, summed up, listed or handed to a plugin"
+
+
+def _said(where, held=GATE_HOLDS):
     """The doctor's line and the status light name it, in one place each,
     with the step, and quote nothing of the rules."""
     status, _detail, fix = pr.doctor_row()
     assert status == "WARN" and where in fix, fix
-    assert "mail is held to its facts and every Teams chat is kept" in fix
+    assert held in fix
     [c] = _light()
+    assert ("Teams" in c.line) == (held == GATE_HOLDS)
     assert (c.id, c.level, c.push) == ("privacy", "problem", True) and where in c.detail
     for words in (c.title, c.line, c.todo):
         assert not JARGON.search(words) and "—" not in words, words
@@ -305,12 +319,65 @@ def test_a_mail_gate_that_is_off_stays_off(env, off):
     for bad in ({}, {"endpoint": None, "model": None}, {"endpoint": '""', "model": '""'}, {"endpoint": "null"}):
         _gate(env, {"mail": off, **bad})
         assert rl.mode("mail") == "off" and "keep_unread" not in rl.config(), bad
-    # an endpoint that cannot be used is said, and the switch still stands
-    _gate(env, {"mail": off, "endpoint": '"http://llm.example.edu/v1"'})
-    assert rl.mode("mail") == "off" and _light() == [] and pr.doctor_row()[0] == "WARN"
-    # the owner's table asks for the gate, so the gate holds
-    assert mr.mail_mode("off", rl.config(), {"tasks": {"mail": "local"}}) == "enforce"
-    assert mr.mail_mode("off", rl.config(), {"tasks": {"mail": "auto"}}) == "off"
+    # an endpoint or a model that cannot be used changes nothing either
+    for bad in ({"endpoint": '"http://llm.example.edu/v1"'}, {"model": "null"}):
+        _gate(env, {"mail": off, **bad})
+        assert rl.mode("mail") == "off" and "keep_unread" not in rl.config(), bad
+        assert rl.config()["endpoint_unused"] and _light() == [] and pr.repairs() == [], bad
+        assert _level(PAT) == "full"
+
+
+@pytest.mark.parametrize("word", [" off", "Off", "OFF ", "Shadow"])
+def test_a_mail_switch_that_is_off_in_another_writing_is_off(env, word):
+    _gate(env, {"mail": json.dumps(word)})
+    assert rl.config()["mail"] == word.strip().lower() and not rl.enforcing("mail")
+    assert "keep_unread" not in rl.config() and _light() == []
+    _gate(env, {"mail": json.dumps(word), "endpoint": None, "model": None})
+    assert rl.config()["mail"] == "off" and "keep_unread" not in rl.config()
+
+
+@pytest.mark.parametrize("word", ["ENFORCE", " enforce ", "Sealed"])
+def test_a_mail_switch_that_is_on_in_another_writing_is_on(env, word):
+    _gate(env, {"mail": json.dumps(word)})
+    assert rl.mode("mail") == word.strip().lower() and rl.enforcing("mail")
+    _good(env)
+    _gate(env, {"mail": json.dumps(word), "endpoint": None})
+    _said("the settings of your mail gate cannot be read")
+
+
+@pytest.mark.parametrize("bad", [{"endpoint": '"http://llm.example.edu/v1"'}, {"model": '""'}, {"endpoint": None}])
+def test_the_doctors_step_for_no_model_ends_the_fault(env, monkeypatch, bad):
+    _gate(env, bad)
+    assert (_tagger(), _plugin(), _digest(), _row()) == ({"m1"}, pr.UNREAD, "", "facts")
+    assert "or set mail to off there if you have no model of your own" in _doctor(monkeypatch)[3]
+    rl.set_switch("mail", "off")
+    _fresh()
+    assert (_tagger(), _plugin(), _digest(), _row()) == (set(), "", "Lunch tomorrow?", "full")
+    assert pr.repairs() == [] and _light() == []
+    # the doctor alone still names the model that cannot be used
+    row = _doctor(monkeypatch)
+    assert row[0] == "warn" and "your keep list keeps nothing back" in row[3]
+    assert ("a model of your own that cannot be used" in row[3]) == (bad != {"endpoint": None})
+    assert "cannot be read" not in row[3] and "set mail to off" not in row[3]
+
+
+def test_mail_the_owners_table_puts_on_his_own_model_stays_kept(env, monkeypatch):
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: True)
+    bad = {"endpoint": '"http://llm.example.edu/v1"'}
+    _gate(env, {**bad, "mail": '"off"'})
+    assert mr.main(["set", "mail", "local"]) == 0
+    _fresh()
+    assert rl.mode("mail") == "enforce" and _level(PAT) == "facts"
+    _said("the settings of your mail gate cannot be read")
+    fix = pr.doctor_row()[2]
+    assert "set mail to off" not in fix and "model_routing.py set mail auto` if you have no model" in fix
+    # with the switch on, both steps are named, and both together end it
+    _gate(env, bad)
+    assert "set mail to off there and run `python3 preprocessor/model_routing.py set mail auto`" in pr.doctor_row()[2]
+    rl.set_switch("mail", "off")
+    assert mr.main(["set", "mail", "auto"]) == 0
+    _fresh()
+    assert rl.mode("mail") == "off" and pr.repairs() == [] and _light() == [] and _tagger() == set()
 
 
 def test_a_setting_that_no_code_reads_is_named(env):
@@ -323,12 +390,40 @@ def test_a_setting_that_no_code_reads_is_named(env):
     _good(env)
 
 
-def test_with_the_mail_gate_off_the_doctor_alone_says_it(env):
+def test_with_the_mail_gate_off_the_light_says_what_is_still_held(env):
     _config(env, mail="off")
     _store(env, raw="{")
-    assert _light() == []
-    status, _detail, fix = pr.doctor_row()
-    assert status == "WARN" and "nothing says whose mail to keep" in fix and "Teams" not in fix
+    assert (_tagger(), _plugin(), _digest(), _row()) == ({"m1"}, pr.UNREAD, "", "facts")
+    _said("your privacy rules cannot be read", LANES_HOLD)
+    assert "Teams" not in pr.doctor_row()[2]
+    _store(env)
+    _config(env, mail="off", keep_from_frontier=None)
+    _said("your keep list cannot be read", LANES_HOLD)
+    # with no model of the owner's own, nothing is held and nothing is said
+    _config(env, raw='{"mail": "off"}')
+    _store(env, raw="{")
+    assert (_tagger(), _plugin(), _digest(), _row()) == (set(), "", "Lunch tomorrow?", "full")
+    assert _light() == [] and pr.repairs() == []
+
+
+def test_the_sentinel_says_it_where_there_is_no_light(env, monkeypatch, tmp_path):
+    """On Slack the sentinel's alert is the only word of it."""
+    posts = []
+    monkeypatch.setattr(sentinel, "STATE_FILE", tmp_path / "sentinel" / "sentinel-state.json")
+    monkeypatch.setattr(sentinel, "SENTINEL_LOG", tmp_path / "sentinel.log")
+    monkeypatch.setattr(sentinel, "_ea_enabled", lambda: True)
+    monkeypatch.setattr(sentinel, "_post_alert", lambda text: posts.append(text) or True)
+    monkeypatch.setattr(sentinel, "CHECKS", [c for c in sentinel.CHECKS if c[0] == "privacy_readable"])
+    sentinel.cmd_check(False, False)
+    assert posts == []
+    _store(env, _with(value=[PAT]))
+    sentinel.cmd_check(False, False)
+    sentinel.cmd_check(False, False)
+    [post] = posts
+    assert "cannot tell whose mail you want kept private" in post and PAT not in post and "Pat " not in post
+    _store(env)
+    sentinel.cmd_check(False, False)
+    assert len(posts) == 2 and "cannot tell" not in posts[1]
 
 
 # ── the other places that hold mail back ──────────────────────────────

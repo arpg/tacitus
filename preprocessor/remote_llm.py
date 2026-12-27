@@ -334,17 +334,37 @@ def _absent(path) -> bool:
     return False
 
 
+# What cannot be read of an endpoint and a model (privacy_rules.repairs).
+UNUSABLE = "the endpoint and the model cannot be used"
+
+
+def _mail_switch(raw: dict):
+    """The mail switch as the file has it: not written, or false, is off,
+    and a word counts in any case and with spaces around it."""
+    switch = raw.get("mail", "off")
+    return "off" if switch is False else switch.strip().lower() if isinstance(switch, str) else switch
+
+
+def _table_asks_local() -> bool:
+    """The owner's routing table puts his mail on his own model."""
+    try:
+        import model_routing
+    except ModuleNotFoundError:
+        from preprocessor import model_routing
+    return model_routing.value("mail") == "local"
+
+
 def _gate_unread(raw: dict, endpoint: str, model: str) -> list[str]:
     """What of the mail gate's own settings cannot be read, in words that
-    quote nothing. A switch that is not written, or false, is off. An
-    endpoint and a model that cannot be used count when the endpoint is
-    written or the switch asks for them; with neither, no model is set up."""
-    switch = raw.get("mail", "off")
-    known = switch is False or switch in MODES
-    out = [] if known else ["the mail switch is not one of its values"]
+    quote nothing. An endpoint and a model that cannot be used count when
+    the gate is asked for: by the switch, by a switch that cannot be read,
+    or by the owner's table once an endpoint is written. With the gate off
+    they are a setting nothing uses (`endpoint_unused`)."""
+    switch = _mail_switch(raw)
+    out = [] if switch in MODES else ["the mail switch is not one of its values"]
     if not (endpoint.startswith("https://") and model) and \
-            (endpoint or not known or switch in ("enforce", "ghost", "sealed")):
-        out.append("the endpoint and the model cannot be used")
+            (switch not in ("off", "shadow") or endpoint and _table_asks_local()):
+        out.append(UNUSABLE)
     return out
 
 
@@ -429,12 +449,14 @@ def config() -> dict:
         if gate_unread:
             # The gate stays as the owner set it, and on when his word for
             # it cannot be read; the keep list still names its people.
-            cfg["mail"] = "enforce" if raw.get("mail", False) not in (False, "off", "shadow") else "off"
+            cfg["mail"] = "off" if _mail_switch(raw) in ("off", "shadow") else "enforce"
             _read_keep_list(cfg, raw)
         else:
             ks = raw.get(KEEP_KEY) or raw.get(LEGACY_KEEP_KEY)
             if ks and (not isinstance(ks, dict) or ks.get("domains") or ks.get("addresses")):
                 cfg["keep_unused"] = True
+            if endpoint:
+                cfg["endpoint_unused"] = True
         return cfg
     cfg["endpoint"], cfg["model"] = endpoint, model
     # The model that reads images: a name, "" when the file says false or
@@ -530,8 +552,7 @@ def config() -> dict:
     for part in PARTS:
         val = raw.get(part)
         cfg[part] = val if val in MODES else "off"
-    if gate_unread:
-        cfg["mail"] = "enforce"
+    cfg["mail"] = "enforce" if gate_unread else _mail_switch(raw)
     # The ghost windows (ghost_week.py): {"mail": {"from", "until"},
     # "scheduling": {"from", "until"}}, dates as YYYY-MM-DD.
     ghost = raw.get("ghost") if isinstance(raw.get("ghost"), dict) else {}
