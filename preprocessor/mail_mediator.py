@@ -346,9 +346,8 @@ _RESIDENT_OK: bool | None = None   # preflight result, cached per process
 
 
 def _resident_python() -> str:
-    """The interpreter for the resident child: the system python3, which the
-    resident can execute (the owner's venv lives under the owner's home)."""
-    return "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else "python3"
+    """The interpreter for the resident child (resident_io picks it)."""
+    return resident_io._resident_python()
 
 
 def _helper_argv(mode: str, path_str: str) -> list[str]:
