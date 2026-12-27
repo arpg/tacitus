@@ -78,3 +78,7 @@ def test_another_scheme_is_refused_and_is_not_called_unclear():
 
 def test_a_reason_never_repeats_what_the_user_info_said():
     assert "word" not in U.unclear("https://name:word@site.example/")
+
+
+def test_a_host_that_is_too_long_is_refused_before_it_is_read():
+    assert U.unclear("https://" + "\u00fc" * 300 + "/") == "the host is not a plain name or address"
