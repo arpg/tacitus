@@ -348,7 +348,7 @@ _PLACES = {
                "|miami|ohio|michigan|ann arbor|east coast",
     "central": "texas|austin|houston|dallas|illinois|wisconsin|madison|minnesota|minneapolis|iowa|missouri|st louis|louisiana"
                "|new orleans|oklahoma|kansas|arkansas|alabama|mississippi|tennessee|nashville",
-    "mountain": "colorado|boulder|utah|salt lake|wyoming|montana|new mexico|albuquerque",
+    "mountain": "boulder|utah|salt lake|wyoming|montana|new mexico|albuquerque",
     "pacific": "california|san francisco|bay area|san diego|seattle|oregon|portland|nevada|las vegas|la|west coast"}
 # "Tue" or "December 1" with a comma after it: the rest of the date follows.
 _MONTH_ALONE = re.compile(rf"{_WEEKDAY}\.?|(?:next|this)\s+week", re.I)
@@ -582,7 +582,7 @@ def _our_clock(clause: str, own: bool, tz, now: datetime) -> str | None:
     two ("2 PM (4 PM my time)", "2 PM MT / 4 PM my time"), for each such
     pair; None when a time in it stands on another clock alone. `own`: the
     owner writes, so "my time" is his, and so is the time of a place that
-    no list knows, when it stands beside no clock of his ("2 PM Colorado
+    no list knows, when it stands beside no clock of his ("2 PM Arizona
     time")."""
     far = _far_clocks(clause, own, tz, now)
     if not far and not _NEAR_CLOCK[own].search(clause):
@@ -600,7 +600,7 @@ def _our_clock(clause: str, own: bool, tz, now: datetime) -> str | None:
         end = label.end() if label else zoned.get(m.end())
         clocks.append([m.start(), end or m.end(), "near" if end else "bare"])
     clocks.sort()
-    if all(kind == "far" for _, _, kind in clocks):  # "2 PM Colorado time (4 PM your time)"
+    if all(kind == "far" for _, _, kind in clocks):  # "2 PM Arizona time (4 PM your time)"
         clocks = [[a, b, "near" if a in unknown else kind] for a, b, kind in clocks]
     gone: list[tuple[int, int]] = []
     gaps = [clause[a[1]:b[0]] for a, b in zip(clocks, clocks[1:])]

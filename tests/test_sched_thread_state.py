@@ -640,6 +640,7 @@ def test_a_yes_to_another_hour_leaves_the_thread_open_for_the_next_answer():
     ("Could you do Tue Dec 1 at 2 PM my time (4 PM your time)?", ["2026-12-01T14:00:00-07:00"]),
     ("Could you do Tue Dec 1 at 2 PM ET?", ["2026-12-01T12:00:00-07:00"]),
     ("Could you do Tue Dec 1 at 2 pm est?", []), ("Could you do Tue Dec 1 at 2 PM Colorado time?", ["2026-12-01T14:00:00-07:00"]),
+    ("Could you do Tue Dec 1 at 2 PM Utah time (4 PM your time)?", ["2026-12-01T14:00:00-07:00"]),
     ("Could you do Tue Dec 1 at 2 PM Colorado time (4 PM your time)?", ["2026-12-01T14:00:00-07:00"]),
     ("Could you do Tue Dec 1 at 2 PM, your time permitting?", ["2026-12-01T14:00:00-07:00"])])
 def test_an_offer_on_their_clock_offers_no_time(offer, starts):
