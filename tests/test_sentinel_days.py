@@ -262,6 +262,19 @@ def test_a_computer_that_slept_gives_its_jobs_time(world, every):
     assert w.run(MONDAY + timedelta(hours=13, minutes=10), every) == []
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_owners_claude_turned_away_waits_for_the_first_day_then_is_one_alert_a_day(world, monkeypatch, kind):
+    import claude_login
+    monkeypatch.setattr(claude_login, "owner_used", lambda: True)
+    monkeypatch.setattr(claude_login, "owner_refused", lambda: True)
+    w = world(kind, new=True)
+    w.inst.log_in = dict.fromkeys(w.inst.log_in, True)
+    day_one = MONDAY + timedelta(hours=sentinel.FIRST_DAY_H)
+    assert w.run(day_one) == []
+    said = w.run(day_one + timedelta(hours=30))
+    assert len(said) == 2 and all("your own Claude" in text for _, text in said)
+
+
 # ── a container that never answered ───────────────────────────────────
 
 def test_a_container_that_never_answers_alerts_after_the_first_day(world):
