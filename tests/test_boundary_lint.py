@@ -230,13 +230,22 @@ def test_terminal_tools_are_checked_only_for_what_they_hand_on(tmp_path):
 
 # ── the CLI and the hook ────────────────────────────────────────────────
 
-def test_the_staged_check_blocks_a_new_hit_and_passes_a_clean_file(monkeypatch, capsys):
+def test_the_staged_check_blocks_a_new_hit_and_passes_a_clean_file(tmp_path, monkeypatch, capsys):
+    """On a small tree of its own: the scan of the repository is repo_lint's."""
     bad = HEAD + "(EA_DIR / 'state' / 'new.json').write_text('x')\n"
-    monkeypatch.setattr(bl, "staged", lambda: {"preprocessor/new_owner_mod.py": bad})
-    assert bl.main(["--staged"]) == 1
-    assert "preprocessor/new_owner_mod.py:4: py-write" in capsys.readouterr().out
-    monkeypatch.setattr(bl, "staged", lambda: {"preprocessor/new_owner_mod.py": HEAD})
-    assert bl.main(["--staged"]) == 0
+    through = "from ea_paths import STATE_DIR\n(STATE_DIR / 'new.json').write_text('x')\n"
+    (tmp_path / "preprocessor").mkdir()
+    (tmp_path / "preprocessor/ea_paths.py").write_text(HEAD + "STATE_DIR = EA_DIR / 'state'\n")
+    (tmp_path / "preprocessor/not_staged.py").write_text(bad)
+    new = tmp_path / "preprocessor/new_owner_mod.py"
+    monkeypatch.setattr(bl, "REPO", tmp_path)
+    for staged, on_disk, line in ((bad, HEAD, 4), (through, HEAD, 2), (HEAD, bad, 0)):
+        new.write_text(on_disk)     # the staged content counts, not the file's
+        monkeypatch.setattr(bl, "staged", lambda text=staged: {"preprocessor/new_owner_mod.py": text})
+        assert bl.main(["--staged"]) == (1 if line else 0), staged
+        out = capsys.readouterr().out
+        assert "not_staged" not in out
+        assert (f"preprocessor/new_owner_mod.py:{line}: py-write" in out) if line else out == "", out
 
 
 def test_the_pre_commit_hook_runs_the_staged_check():
