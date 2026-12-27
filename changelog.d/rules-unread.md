@@ -1,0 +1,7 @@
+- **When Tacitus cannot read your privacy rules, it keeps mail private and
+  says so.** If the file with your rules or your keep list is damaged, or one
+  entry in it is not a rule Tacitus knows, no hosted model gets more than the
+  facts of your mail and no Teams chat, until the file is repaired. The status
+  light tells you at once, and the doctor names the file or the entry's number
+  and what to do. A scheduled run gets no Teams chats when their check fails.
+  With rules that can be read, nothing changes.

@@ -291,10 +291,43 @@ def _clean_list(values) -> list[str]:
     return out
 
 
+# What one entry of the keep list must be to match any mail, as
+# _clean_list leaves it: a domain (or its last label alone, such as mil),
+# and an address.
+_KEEP_ENTRY = {"domains": re.compile(r"[\w-]+(?:\.[\w-]+)*"),
+               "addresses": re.compile(r"[^\s@,;:<>()\"]+@[\w-]+(?:\.[\w-]+)*")}
+
+
+def _keep_entries(ks: dict, part: str) -> tuple[list[str], list[str]]:
+    """(the entries of one part of the keep list, what of it cannot be
+    read). One string that is one domain (or one address) reads as a list
+    of one; a blank entry names nobody. An entry that is no text, or that
+    can match no mail, is named by its number."""
+    raw = ks.get(part, [])
+    if isinstance(raw, str):
+        only = _clean_list([raw])
+        good = all(_KEEP_ENTRY[part].fullmatch(v) for v in only)
+        return (only, []) if good else ([], [f"{part} is not a list"])
+    if not isinstance(raw, list):
+        return [], [f"{part} is not a list"]
+    bad = [n for n, v in enumerate(raw, 1)
+           if not isinstance(v, str) or not all(_KEEP_ENTRY[part].fullmatch(c) for c in _clean_list([v]))]
+    return _clean_list(raw), [f"entry {n} of {part} cannot be read" for n in bad]
+
+
+def _damaged(cfg: dict) -> dict:
+    """The config of a file that is there and cannot be read: every switch
+    off, and the mail gate on, as nothing says any more whose mail stays
+    off the hosted models (privacy_rules.decide, `unread`)."""
+    return {**cfg, "mail": "enforce", "keep_unread": ["the file cannot be read"]}
+
+
 def config() -> dict:
     """The validated config. All switches off outside an owner process,
-    when the file is absent or malformed, or when it names no https
-    endpoint and model."""
+    when the file is absent, or when it names no https endpoint and model.
+    `keep_unread` is there only when the keep list, or the whole file
+    (_damaged), cannot be read as it is written: what is wrong, in words
+    that quote nothing of it. Mail is then kept (privacy_rules.decide)."""
     cfg = _off()
     if not _owner():
         return cfg
@@ -304,10 +337,10 @@ def config() -> dict:
     except FileNotFoundError:
         return cfg
     except Exception as e:
-        print(f"remote_llm: config unreadable, every switch off: {e}", file=sys.stderr)
-        return cfg
+        print(f"remote_llm: config unreadable, every switch off and mail kept: {e}", file=sys.stderr)
+        return _damaged(cfg)
     if not isinstance(raw, dict):
-        return cfg
+        return _damaged(cfg)
     # Housekeeping (row_housekeeping.py): `nightly` reads a few old rows a
     # night and rewrites notes that went out of date. It runs on the
     # hosted model, so it needs no endpoint here.
@@ -426,6 +459,8 @@ def config() -> dict:
         cfg["ghost"][part] = {"from": str(w.get("from") or "").strip(),
                               "until": str(w.get("until") or "").strip()}
     ns = raw.get(KEEP_KEY)
+    named_as = next((k for k in (KEEP_KEY, LEGACY_KEEP_KEY) if k in raw), "")
+    unread = [f"{named_as} is not an object"] if named_as and not isinstance(raw[named_as], dict) else []
     if not isinstance(ns, dict) and isinstance(raw.get(LEGACY_KEEP_KEY), dict):
         # The key's old name reads as the new one; the doctor asks the
         # owner to rename it.
@@ -433,11 +468,13 @@ def config() -> dict:
         cfg["keep_legacy_key"] = True
         _note_legacy_key()
     ns = ns if isinstance(ns, dict) else {}
-    cfg[KEEP_KEY] = {
-        "domains": _clean_list(ns.get("domains")),
-        "addresses": _clean_list(ns.get("addresses")),
-        "admissions": ns.get("admissions") is not False,
-    }
+    domains, bad_domains = _keep_entries(ns, "domains")
+    addresses, bad_addresses = _keep_entries(ns, "addresses")
+    unread += bad_domains + bad_addresses
+    cfg[KEEP_KEY] = {"domains": domains, "addresses": addresses,
+                     "admissions": ns.get("admissions") is not False}
+    if unread:
+        cfg["keep_unread"] = unread
     # Enabled plugins add domains (docs/plugins.md, mail rules); they never
     # remove one the owner listed.
     try:
@@ -1814,7 +1851,7 @@ def _status() -> dict:
         "mail": mode("mail", cfg), "scheduling": mode("scheduling", cfg),
         "drafting": cfg["drafting"], "digests": cfg["digests"], "briefings": cfg["briefings"],
         "audits": cfg["audits"], "reconcile": cfg["reconcile"], "housekeeping": cfg["housekeeping"],
-        KEEP_KEY: cfg[KEEP_KEY],
+        KEEP_KEY: cfg[KEEP_KEY], "keep_unread": cfg.get("keep_unread") or [],
         "key_present": bool(_owner() and api_key()),
         "store": files,
         "calls": len(calls),

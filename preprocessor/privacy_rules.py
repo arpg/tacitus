@@ -152,6 +152,8 @@ ENGAGED_CAP = 5000
 ENGAGED_VERSION = 2
 CTX_TTL_S = 120.0
 PARTICIPANT_CAP = 20
+# Why mail or a chat is kept while the rules cannot be read.
+UNREAD = "the rules cannot be read"
 
 _ADDR = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 _DOMAIN = re.compile(r"(?<![\w@.])@?((?:[a-z0-9-]+\.)+[a-z]{2,})\b", re.I)
@@ -333,7 +335,14 @@ def _prefs():
 
 
 def _is_privacy(rule: dict) -> bool:
-    return SCOPE in [str(s).strip().lower() for s in rule.get("scopes") or []]
+    scopes = rule.get("scopes")
+    return isinstance(scopes, list) and SCOPE in [str(s).strip().lower() for s in scopes]
+
+
+# The entries of a store read from a file that are no rule at all, with
+# their places: every reader of `rules` gets objects alone, and a write
+# puts these back (_entries), so a repair still finds them.
+_ASIDE = "_aside"
 
 
 def _shape(raw) -> dict | None:
@@ -341,7 +350,18 @@ def _shape(raw) -> dict | None:
     when it is not one."""
     if not isinstance(raw, dict) or not isinstance(raw.get("rules"), list):
         return None
-    return {**raw, "rules": [r for r in raw["rules"] if isinstance(r, dict)]}
+    aside = [(i, r) for i, r in enumerate(raw["rules"]) if not isinstance(r, dict)]
+    return {**{k: v for k, v in raw.items() if k != _ASIDE},
+            "rules": [r for r in raw["rules"] if isinstance(r, dict)], **({_ASIDE: aside} if aside else {})}
+
+
+def _entries(data: dict) -> list:
+    """The store's entries as its file holds them, the ones _shape set
+    aside at their places."""
+    out = list(data.get("rules") or [])
+    for i, r in data.get(_ASIDE) or []:
+        out.insert(i, r)
+    return out
 
 
 class StoreError(RuntimeError):
@@ -371,7 +391,7 @@ def _write_store(data: dict) -> None:
     doc = {"_doc": "The keep rules in force (privacy_rules.py). Change them in chat, or as the owner with "
                    "preferences.py add|retire --scope privacy; a privacy rule in the preferences store does "
                    "nothing.",
-           **{k: v for k, v in data.items() if not str(k).startswith("_")}}
+           **{k: v for k, v in data.items() if not str(k).startswith("_")}, "rules": _entries(data)}
     doc.setdefault("version", 1)
     owner_trust.write_owner_file(store_path(), (json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode(),
                                  mode=0o600)
@@ -421,8 +441,8 @@ def adopt() -> dict:
 
 def _owner_data() -> dict:
     """The owner store, adopted on the first read. A store that cannot be
-    read gives the built-in rules alone, marked `unread`: the strictest
-    the code holds for mail, and chat_decision keeps every chat."""
+    read gives the built-in rules alone, marked `unread`: decide then gives
+    no mail above facts, and chat_decision keeps every chat."""
     try:
         data = read_store()
         if data is not None:
@@ -586,8 +606,9 @@ def is_rule_id(rule_id: str, data: dict | None = None) -> bool:
 def effective(data: dict | None = None) -> list[dict]:
     """The rules in force, in the order they are checked: the user's own
     (newest first), then the built-in ones that are not retired. A
-    built-in rule missing from the store applies as code holds it. Each
-    row: {"id", "match", "level", "value"?, "text", "source", "builtin"}."""
+    built-in rule missing from the store applies as code holds it, and so
+    does one whose status is no known one. Each row: {"id", "match",
+    "level", "value"?, "text", "source", "builtin"}."""
     data = data if data is not None else rules_data()
     rules = [r for r in data.get("rules") or [] if isinstance(r, dict)]
     by_id = {r.get("id"): r for r in rules}
@@ -603,19 +624,28 @@ def effective(data: dict | None = None) -> list[dict]:
     out = [row for _d, _i, row in own]
     for d in DEFAULTS:
         row = by_id.get(d["id"])
-        if row is not None and row.get("status", "active") != "active" and d["id"] not in FIXED_IDS:
+        if row is not None and row.get("status") == "retired" and d["id"] not in FIXED_IDS:
             continue
         out.append({**d["privacy"], "id": d["id"], "text": d["text"],
                     "source": "default", "builtin": True})
     return out
 
 
-def unreadable(data: dict | None = None) -> list[str]:
-    """Ids of active privacy rules whose matcher the code cannot read."""
+def _readable(entry) -> bool:
+    """The code can say what this entry of the store does: a retired rule,
+    a built-in one, or an active privacy rule with a matcher and a level."""
+    if not isinstance(entry, dict) or entry.get("status", "active") not in ("active", "retired"):
+        return False
+    return entry.get("status") == "retired" or entry.get("id") in DEFAULT_IDS or \
+        (_is_privacy(entry) and rule_privacy(entry) is not None)
+
+
+def unreadable(data: dict | None = None) -> list[int]:
+    """The numbers (from 1, in the store's order) of the entries the code
+    cannot read as a rule. With one of them the whole store counts as
+    unread (build_context): nobody can say whom the entry names."""
     data = data if data is not None else rules_data()
-    return [r.get("id") or "?" for r in data.get("rules") or []
-            if isinstance(r, dict) and _is_privacy(r) and r.get("status", "active") == "active"
-            and r.get("id") not in DEFAULT_IDS and rule_privacy(r) is None]
+    return [n for n, r in enumerate(_entries(data), 1) if not _readable(r)]
 
 
 def seed(data: dict) -> list[str]:
@@ -794,8 +824,8 @@ def build_context(cfg: dict | None = None, *, data: dict | None = None, rules: l
     """Everything a decision reads besides the message. Each part can be
     given (a test); the rest is read: the rules in force, the user's
     threads from the tick state, the engaged store and the admissions
-    filter's owner-private context. `unread` is True when the rules, or
-    the matcher of an active one, could not be read."""
+    filter's owner-private context. `unread` is True when the rules, an
+    entry of them or the keep list (`keep_unread`) could not be read."""
     cfg = cfg if cfg is not None else remote_llm.config()
     unread = False
     if rules is None:
@@ -816,7 +846,8 @@ def build_context(cfg: dict | None = None, *, data: dict | None = None, rules: l
     if af_ctx is None:
         af_ctx = _admissions_context(user, engaged, own_convs)
     return {"cfg": cfg, "keep": remote_llm.keep_list(cfg), "rules": rules, "own_convs": own_convs,
-            "engaged": engaged, "user": user, "af": af_ctx, "unread": unread, "opened": opened}
+            "engaged": engaged, "user": user, "af": af_ctx,
+            "unread": unread or bool(cfg.get("keep_unread")), "opened": opened}
 
 
 def context(*, refresh: bool = False) -> dict:
@@ -960,8 +991,17 @@ def decide(facts: dict, *, sender: str = "", name: str = "", conv: str = "", own
     """{"level", "reason", "rule", "files_kept", "engaged"} for one
     message: `reason` says why it is kept ('' at full), `rule` the rule
     that set the level, `files_kept` whether its files stay on the
-    machine (always below full, and for applicant mail at every level)."""
+    machine (always below full, and for applicant mail at every level).
+    While the rules or the keep list cannot be read (`unread`), nobody can
+    say whom they name: no mail is above facts, and mail that what can be
+    read keeps closer stays closer. The records hold the facts, not this
+    answer, so mail reads as before once the file is repaired."""
     ctx = ctx if ctx is not None else context()
+    if ctx.get("unread"):
+        got = decide(facts, sender=sender, name=name, conv=conv, own=own, ctx={**ctx, "unread": False})
+        if rank(got["level"]) <= rank("facts"):
+            return got
+        return {"level": "facts", "reason": UNREAD, "rule": "", "files_kept": True, "engaged": ""}
     rules = ctx.get("rules") if ctx.get("rules") is not None else effective({"rules": []})
     sender = (sender or "").strip().lower()
     people = [str(a).lower() for a in facts.get("participants") or ([sender] if sender else [])]
@@ -1102,7 +1142,7 @@ def chat_decision(chat: dict, ctx: dict, known=None) -> dict:
     the one the chat shows: each address and each name is held to the
     rules, and the strictest answer stands."""
     if ctx.get("unread"):
-        return {"level": "local", "reason": "the rules cannot be read", "rule": "", "files_kept": True,
+        return {"level": "local", "reason": UNREAD, "rule": "", "files_kept": True,
                 "engaged": ""}
     by_name, by_address = "name" in _closer(ctx), chat_needs_address(ctx)
     best = {"level": "full", "reason": "", "rule": "", "files_kept": False, "engaged": ""}
@@ -1157,6 +1197,34 @@ def name_openers(data: dict | None = None) -> list[str]:
     return [r["id"] for r in effective(data) if r.get("match") == "name" and r.get("level") in OPEN_LEVELS]
 
 
+def repairs(cfg: dict | None = None) -> list[str]:
+    """What of the owner's rules and keep list cannot be read, each with
+    what it does until then and the step that repairs it; [] when all is
+    read. An entry is named by its number, never by its text."""
+    cfg = cfg if cfg is not None else remote_llm.config()
+    held = ("mail is held to its facts and every Teams chat is kept" if remote_llm.enforcing("mail", cfg)
+            else "nothing says whose mail to keep")
+    out = []
+    try:
+        data = rules_data()
+        lost, bad = bool(data.get("unread")), unreadable(data)
+    except Exception:
+        lost, bad = True, []
+    if lost:
+        out.append(f"your privacy rules cannot be read, so {held}: repair {store_path()}, "
+                   "or put back a copy of it from your backup")
+    elif bad:
+        one = len(bad) == 1
+        out.append(f"{'entry' if one else 'entries'} {', '.join(map(str, bad[:5]))}{' and more' if bad[5:] else ''} "
+                   f"of your privacy rules cannot be read, so {held}: correct {'it' if one else 'them'} in "
+                   f"{store_path()}, or take {'it' if one else 'them'} out")
+    keep = cfg.get("keep_unread") or []
+    if keep:
+        out.append(f"your keep list cannot be read ({'; '.join(keep[:5])}), so {held}: correct "
+                   f"{remote_llm.KEEP_KEY} in {remote_llm.CONFIG_FILE} (docs/remote-llm.md)")
+    return out
+
+
 def doctor_row(cfg: dict | None = None) -> tuple[str, str, str]:
     """(PASS | WARN, the rules in force in one line, the fix)."""
     cfg = cfg if cfg is not None else remote_llm.config()
@@ -1169,12 +1237,7 @@ def doctor_row(cfg: dict | None = None) -> tuple[str, str, str]:
     if cfg.get("keep_legacy_key"):
         fixes.append(f"rename {remote_llm.LEGACY_KEEP_KEY} to {remote_llm.KEEP_KEY} in "
                      f"{remote_llm.CONFIG_FILE}")
-    bad = unreadable()
-    if bad:
-        fixes.append(f"rules the code cannot read: {', '.join(bad[:5])} (add --match and --level, "
-                     "or retire them); every Teams chat is kept until then")
-    elif ctx["unread"]:
-        fixes.append(f"your privacy rules cannot be read, so every Teams chat is kept: repair {store_path()}")
+    fixes += repairs(cfg)
     by_name = name_openers()
     if by_name:
         fixes.append(f"rules by name that would open mail now only keep it closer: {', '.join(by_name[:5])} "

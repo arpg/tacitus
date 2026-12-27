@@ -1204,20 +1204,23 @@ FILE_READS = {(t, v) for t, verbs in {
     "graph_actions": ("download-attachment", "scan-attachments"),
     "gmail_client": ("download-attachment",),
     "mail_actions": ("describe-attachment",)}.items() for v in verbs}
+# The verbs that read Teams chats, for the same case (mail_privacy.teams_read).
+TEAMS_READS = ("get-teams-chats", "get-teams-dms")
 
 
 def _gate_error(tool, verb, run_id, e, argv=()) -> str:
     files = (tool, verb) in FILE_READS
     cron = str(run_id or "").startswith("cron-")
-    gmail = False
+    gmail, chats = False, verb in TEAMS_READS
     try:
         import mail_privacy
+        chats = bool(mail_privacy.teams_read(tool, verb))
         # A Gmail read is gated as its Outlook twin is (mail_privacy.gmail_read).
         gmail = bool(mail_privacy.gmail_read(tool, verb, list(argv)))
         tool, verb = mail_privacy.as_graph_read(tool, verb, list(argv))
     except Exception:
         pass
-    if not files and (not cron or not (gmail or tool == "graph_actions")):
+    if not files and (not cron or not (gmail or chats or tool == "graph_actions")):
         return ""
     try:
         import remote_llm

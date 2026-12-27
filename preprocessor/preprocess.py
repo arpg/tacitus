@@ -3798,7 +3798,7 @@ def keep_admissions_digest(data: dict, cfg: dict | None = None, *, index: dict |
     import remote_llm
     import model_routing
     cfg = cfg if cfg is not None else remote_llm.config()
-    if not model_routing.local_ready(cfg):
+    if not model_routing.keeps_mail(cfg):
         return data
     import admissions_filter as af
     import mail_gate

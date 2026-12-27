@@ -3201,15 +3201,16 @@ def check_privacy_rules():
     """The keep rules in force (preprocessor/privacy_rules.py), in one
     row: how much of the keep list's mail, applicant mail and the mail of
     the user's own rules a hosted model may see. WARN when remote-llm.json
-    still names the keep list keep_from_anthropic, or a privacy rule in
-    the preferences store names nothing the code can apply."""
+    still names the keep list keep_from_anthropic, and when the rules, an
+    entry of them or the keep list cannot be read, with the step that
+    repairs it (privacy_rules.repairs)."""
     sys.path.insert(0, str(REPO / "preprocessor"))
     try:
         import remote_llm
         import model_routing
         import privacy_rules
         cfg = remote_llm.config()
-        if not model_routing.local_ready(cfg):
+        if not model_routing.keeps_mail(cfg):
             ok("privacy rules", "no local model set up: every lane reads mail as it is")
             return
         status, detail, fix = privacy_rules.doctor_row(cfg)

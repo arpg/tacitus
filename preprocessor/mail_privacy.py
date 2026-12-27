@@ -829,7 +829,8 @@ def keep_context(cfg: dict | None = None) -> dict:
     """privacy_rules.context(), with `cfg`'s keep list when one is given."""
     ctx = privacy_rules.context()
     if cfg is not None:
-        ctx = {**ctx, "cfg": cfg, "keep": remote_llm.keep_list(cfg)}
+        ctx = {**ctx, "cfg": cfg, "keep": remote_llm.keep_list(cfg),
+               "unread": bool(ctx.get("unread") or cfg.get("keep_unread"))}
     return ctx
 
 
@@ -1478,10 +1479,21 @@ def _keep_own_records(sent_ids: set) -> int:
     return len(old)
 
 
+def _no_reader(cfg: dict) -> str:
+    """Why no pass over the mail runs now, or ''. The gate can be on with no
+    model to read for it: the file that names the model cannot be read."""
+    if not remote_llm.reading("mail", cfg):
+        return "mail switch is off"
+    if cfg.get("keep_unread") and not cfg.get("endpoint"):
+        return f"{remote_llm.CONFIG_FILE} cannot be read"
+    return ""
+
+
 def tick(*, graph=None, chat=None, now: datetime | None = None) -> dict:
     cfg = remote_llm.config()
-    if not remote_llm.reading("mail", cfg):
-        return {"skipped": "mail switch is off"}
+    why = _no_reader(cfg)
+    if why:
+        return {"skipped": why}
     graph = graph or _default_graph()
     now = now or _now()
     try:
@@ -1563,8 +1575,9 @@ def tick(*, graph=None, chat=None, now: datetime | None = None) -> dict:
 
 def backfill(days: int, *, graph=None, chat=None) -> dict:
     cfg = remote_llm.config()
-    if not remote_llm.reading("mail", cfg):
-        return {"skipped": "mail switch is off"}
+    why = _no_reader(cfg)
+    if why:
+        return {"skipped": why}
     graph = graph or _default_graph()
     start = _now()
     try:
@@ -1593,8 +1606,9 @@ def redo_withheld(days: int = 8, *, graph=None, chat=None) -> dict:
     """Re-extract every message an earlier version held back from the
     remote model: their keys leave the seen set, then a backfill over
     `days` picks them up. The new record supersedes the old one."""
-    if not remote_llm.reading("mail"):
-        return {"skipped": "mail switch is off"}
+    why = _no_reader(remote_llm.config())
+    if why:
+        return {"skipped": why}
     keys = {k for k, r in load_index()["by_key"].items() if r.get("status") == "withheld"}
     try:
         with _tick_lock():

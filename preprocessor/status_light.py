@@ -48,6 +48,9 @@ The sources:
   accounts    the owner's record of which mail and calendar are read
               (accounts.owner_choice): red while it is there and cannot be
               read, as neither is read then
+  privacy     the owner's privacy rules and keep list
+              (privacy_rules.repairs): red while they, or an entry of them,
+              cannot be read, as mail and Teams chats are then kept
   signin      the web chat's Tailscale sign-in (tailnet_source.posture): a
               warning while it runs over loopback TCP, the weaker mode, or
               is off for this Tailscale
@@ -1501,6 +1504,29 @@ def src_accounts(ctx: Ctx) -> list[Condition]:
         "", _plain(err, DETAIL_CHARS), push=True)]
 
 
+def src_privacy(ctx: Ctx) -> list[Condition]:
+    """The owner's privacy rules or keep list, there and not readable
+    (privacy_rules.repairs, which quotes nothing of them): mail is then
+    kept to its facts and every Teams chat is kept, so answers get short
+    with no other word of why. Nothing with the mail gate off, which keeps
+    nothing back. The light asks for itself, as src_pause does."""
+    try:
+        import privacy_rules
+        import remote_llm
+    except ModuleNotFoundError:
+        from preprocessor import privacy_rules, remote_llm
+    cfg = remote_llm.config()
+    todo = privacy_rules.repairs(cfg) if remote_llm.enforcing("mail", cfg) else []
+    if not todo:
+        return []
+    return [Condition(
+        "privacy", "problem", "Your privacy rules cannot be read",
+        f"{_brand.product()} cannot tell whose mail you want kept private, so it keeps all your mail and "
+        "Teams chats private for now. Its answers about them say less.",
+        f"One of {_brand.product()}'s settings files needs a repair on its computer. " + ASK,
+        "", _plain("; ".join(todo), DETAIL_CHARS), push=True)]
+
+
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("sentinel", src_sentinel), ("breakers", src_breakers), ("boundary", src_boundary),
     ("plugins", src_plugins), ("notices", src_notices), ("usage", src_usage),
@@ -1508,7 +1534,7 @@ SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("drive", src_drive),
     ("review", src_review), ("scheduled", src_scheduled), ("calendars", src_calendars),
     ("pdf", src_pdf), ("netpolicy", src_netpolicy), ("signin", src_signin),
-    ("pause", src_pause), ("accounts", src_accounts),
+    ("pause", src_pause), ("accounts", src_accounts), ("privacy", src_privacy),
 ]
 
 
