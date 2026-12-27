@@ -184,6 +184,57 @@ def test_a_record_that_chose_one_of_several_offered_times_opens_a_thread(monkeyp
     assert found[0]["handoff"] == "They named the time on another clock." and found[0]["acceptance"]["event"] is None
 
 
+def _detect(monkeypatch, reply, *offers, record=None):
+    from preprocessor import preprocess as pp
+    monkeypatch.setattr(sa, "context", lambda *a, **k: CTX)
+    monkeypatch.setattr(sa, "_now", lambda: AT)
+    rec = record and {"state": "scheduling", "needs_reply": True, "scheduling": record[0], "offered_times": [record[1]]}
+    sent = [_sent(o, at=f"2026-11-03T{i * 2:02}:30:00Z") for i, o in enumerate(offers or (OFFER,), 1)]
+    return pp.detect_scheduling_requests([_inbound(reply)], [], gate=_Gate(fields={"m-pick": rec} if rec else {}), sent_full=sent)
+
+
+@pytest.mark.parametrize("offers", [
+    ("Would Tue Dec 1 at 2:15 PM (4:15 PM your time) or Wed Dec 2 at 10 AM (12 PM your time) work?",),
+    ("Would Tue Dec 1 at 2:15 PM MT / 4:15 PM your time work?",), ("How is Tue Dec 1 at 2:15 PM (that's 4:15 PM your time)?",),
+    (OFFER, "To be clear, Tue Dec 1 at 2:15 PM here is 4:15 PM your time.")])
+def test_an_offer_on_two_clocks_still_makes_the_invite(monkeypatch, offers):
+    found = _detect(monkeypatch, "Tue Dec 1 at 2:15 PM MT works for me.", *offers)
+    assert [f["acceptance"]["event"]["start"] for f in found] == [TUE]
+
+
+def test_a_yes_to_an_offer_on_their_clock_opens_a_thread(monkeypatch):
+    offers = (OFFER, "I meant Tue Dec 1 at 2:15 PM your time.")
+    for reply, record in (("Tue Dec 1 at 2:15 PM works.", None), ("Tuesday works for me.", None),
+                          ("Thanks, that works!", ("confirmation", TUE)), ("Tue Dec 1 at 2:15 PM works.", ("proposes-times", TUE))):
+        found = _detect(monkeypatch, reply, *offers, record=record)
+        assert len(found) == 1 and found[0]["acceptance"]["event"] is None and found[0]["offered_times"] == []
+        assert found[0]["handoff"].startswith("You named your times on their clock")
+    assert _detect(monkeypatch, "Tuesday does not work.", *offers) == _detect(monkeypatch, "Here is the paper.", *offers) == []
+    # an offer written after the answer does not change what the answer meant
+    late = _detect(monkeypatch, "Thanks, that works!", *(["No times here."] * 8), offers[1], record=("confirmation", TUE))
+    assert not any(f.get("handoff", "").startswith("You named") for f in late)
+
+
+@pytest.mark.parametrize("reply", [
+    "Tuesday works great. Looking forward to your talk on Thursday at 3 PM.", "Tuesday works. Can you send me the slides by Friday at 5 PM?",
+    "That works, thanks! Thursday at 3 PM works for the lab tour too.", "Tuesday after 2 PM works.",
+    "That works, thanks! Looking forward to your seminar on Thursday at 3 PM.", "Tuesday at 2:15 works! Is the building open at 2 PM?"])
+def test_another_time_in_the_message_leaves_a_right_record_alone(monkeypatch, reply):
+    found = _detect(monkeypatch, reply, "Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit", record=("confirmation", TUE))
+    assert found[0]["kind"] == "confirmation" and found[0]["acceptance"]["event"]["start"] == TUE
+
+
+@pytest.mark.parametrize("reply", ["Tuesday works, but could we do 3 PM?", "Tuesday after 3 PM works.", "Yes, 3 PM on Tuesday",
+                                   "Tuesday at 3 works.", "Tuesday and Wednesday after 3 PM work"])
+def test_a_yes_to_another_hour_keeps_the_times_of_the_record(monkeypatch, reply):
+    three = "2026-12-01T15:00:00-07:00"
+    found = _detect(monkeypatch, reply, record=("proposes-times", three))
+    assert found[0]["kind"] == "proposes-times" and found[0]["offered_times"] == [three]
+    if "but" not in reply:  # the text and a record of a yes to the offered hour differ: a thread, with neither
+        found = _detect(monkeypatch, reply, record=("confirmation", TUE))
+        assert found[0]["acceptance"]["event"] is None and found[0]["offered_times"] == []
+
+
 # ── an invite that exists or waits ────────────────────────────────────
 
 def _item(start=TUE, mid="m-pick", conv="conv-1", received="2026-11-03T17:00:00Z", to=THEM):

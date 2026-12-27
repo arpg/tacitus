@@ -6,7 +6,8 @@ import json
 import re
 import subprocess
 import sys
-from datetime import date
+import time
+from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -313,6 +314,9 @@ def _near(reply):
     "Tuesday at 2:15 PM your time works.", "Tue Dec 1 at 2:15 PM your time works.", "Tue Dec 1 at 2:15 PM MT works.",
     "Tue Dec 1 at 2:15 PM Mountain Time works.", "Tue Dec 1 at 2:15 PM your time (4:15 PM my time) works.",
     "Yes, 2:15 PM on Tuesday", "Yes 2:15 PM Tuesday please", "Yes. Tuesday at 2:15 PM.", "Yep, Tuesday at 2:15",
+    "Yes, thanks, Tuesday at 2:15 PM please.", "Yes: Tuesday at 2:15 PM", "Yes, Tuesday at 2:15 PM MT", "Tuesday at 2:15, yes",
+    "Hi Kit,\nYes. Tuesday at 2:15 PM.\nBest,\nMorgan", "Yes, Tuesday 2:15 PM, thanks!", "Tue Dec 1 at 2:15 PM works here.",
+    "Yes, Tuesday at 2:15 PM, great, thanks",
     "Dec 1 works.", "Tuesday the 1st works.", "Next Tuesday, Dec 1 at 2:15 PM works.",
     "Hi Kit, thank you for the options. Tue Dec 1 at 2:15 PM would be great.",
     "Tue Dec 1 at 2:15 PM works. Can we use Zoom?", "Tue Dec 1 at 2:15 PM works. If you prefer the phone, call me.",
@@ -475,7 +479,8 @@ def _t(reply):
     "T works.\n\nBest,\nMorgan\n\nI can't answer mail on Tuesday.", "T works for my student and me.", "T works. Would it be possible to park nearby?",
     "T works. Unrelated: could you review the form by Friday?", "T works. Please send the draft by Friday.",
     "T works. Wednesday is out, sorry.", "T works. It's out of the way, but fine.", "T works. Zoom doesn't.",
-    "T works for me; I only need 15 minutes.", "T is the only time that works.",
+    "T works for me; I only need 15 minutes.", "T is the only time that works.", "T works. Could you share the slides by Monday?",
+    "T works. My Tuesday is full otherwise.", "T works. The rest of Tuesday is full.", "T works. Tuesday is off campus day so Zoom please.",
 ])
 def test_a_word_about_something_else_undoes_no_yes(reply):
     assert _t(reply) == ("accepted", NEAR_TUE)
@@ -509,6 +514,11 @@ def test_a_word_about_something_else_undoes_no_yes(reply):
     "T works only on Zoom.", "T only works on Zoom.", "T works by phone only.",
     # a request that is about the meeting, not about something else
     "T works. Can we meet by Friday?", "T works. Could we do Friday?", "T works. Could you do Friday?",
+    "T works. Could you squeeze it in by Monday? That would be better.", "T works. Would you prefer to be done by Friday?",
+    "T works. Could you fit me in by Friday instead?", "T works. Would you be free by Wednesday instead?",
+    "T works. Could you see me by Friday instead?", "T works. Could you confirm by Monday? Wednesday would be better.",
+    # what the time after the colon stands for, and a zone in small letters
+    "T works, no wait.", "Yes, I'd love to meet. Conflict: T", "Yes, T est", "T est works",
 ])
 def test_a_word_about_the_time_takes_the_yes_back(reply):
     assert _t(reply)[0] != "accepted"
@@ -576,9 +586,50 @@ def test_a_yes_to_a_time_he_did_not_offer_is_a_counter_with_no_pick(reply):
 
 @pytest.mark.parametrize("reply", [
     "Tuesday or Wednesday before noon works", "Yes, 2:15 PM on Tuesday is my class", "2:15 PM on Tuesday", "Yes",
-    "Yes, 2:15 PM on Tuesday or Wednesday", "Is 2:15 PM on Tuesday ok? Yes"])
+    "Yes, 2:15 PM on Tuesday or Wednesday", "Is 2:15 PM on Tuesday ok? Yes", "Yes, I'd love to meet. Conflict: Tuesday 2:15.",
+    "Yes, I'd love to meet. Busy times: Tuesday 2:15 PM", "Yes, I sent the form. The seminar moved: Tuesday at 2:15 PM.",
+    "Yes, Sam is coming. His talk: Tuesday, 2:15 PM.", "Yes, thanks for the files! Reminder: Tuesday 2:15 PM, faculty meeting.",
+    "Yes, I got the form.\nTuesday 2:15 PM", "Did you send the form? Yes. Tuesday 2:15 PM.", "Yes.\nThe seminar: Tuesday 2:15 PM",
+    "Yes, Tuesday 2:15 PM, faculty meeting.", "Did you send the form? Yes. When? Tuesday 2:15 PM."])
 def test_a_yes_that_could_mean_something_else_takes_nothing(reply):
     assert _near(reply) == ("none", None)
+
+
+@pytest.mark.parametrize("reply", [
+    "Yes, I got the paper. The deadline: Tuesday.", "Yes, will do, Tuesday", "Did you send the form? Yes. When? Tuesday.",
+    "Definitely. Tuesday is the day of my talk", "Yes, on Tuesday I do my first talk", "Yes, please take me off the list. Tuesday",
+    "Sure, will send the form.\nTuesday"])
+def test_a_yes_to_something_else_takes_no_day_of_one_offered_time(reply):
+    one = st.times_in("Hi Morgan, would Tue Dec 1 at 2:15 PM work? Kit", today=NEAR_DAY, tz=TZ)
+    assert st.classify_reply(reply, one, today=NEAR_DAY, tz=TZ)[0] != "accepted"
+    assert st.classify_reply("Yes, Tuesday", one, today=NEAR_DAY, tz=TZ)[0] == "accepted"
+
+
+@pytest.mark.parametrize("reply", [
+    "Tuesday works great. Looking forward to your talk on Thursday at 3 PM.", "Tuesday at 2:15 works! Is the building open at 2 PM?",
+    "Tuesday works. Can you send me the slides by Friday at 5 PM?", "Tuesday at 2:15 works for me! Could you send the slides on Monday?",
+    "It was great to see you Tuesday at 9 AM. Thanks again!", "Thanks, the talk on Friday at 3 PM was excellent.",
+    "Tuesday works, my flight lands at 9 AM.", "Looking forward to Tuesday at 9 AM."])
+def test_a_time_that_is_no_answer_is_no_counter(reply):
+    assert _near(reply)[0] != "counter"
+
+
+def test_a_very_long_message_is_read_in_a_moment():
+    """The pieces of one sentence are joined up to a length, not one by one to the end."""
+    began = time.monotonic()
+    for text in ("Tue Dec 1 at " + "2 PM ET, " * 3000, "Tue Dec 1 at 2 PM" + " " * 3000 + "works", "Tue Dec 1 at " + "2 PM my time, " * 2000):
+        st.offer_times({"sent": "2026-11-20T10:00:00Z", "text": text}, tz=TZ)
+        _near(text)
+    assert time.monotonic() - began < 8
+    assert st.new_text("one" + " " * 90_000 + "\n \n\n" * 900 + "two") == "one\n\ntwo" and len(st.new_text("word " * 9000)) == st.TEXT_CHARS
+
+
+def test_a_yes_to_another_hour_leaves_the_thread_open_for_the_next_answer():
+    first = _conv((ME, "2026-11-20T10:00:00Z", NEAR), (THEM, "2026-11-20T15:00:00Z", "Tuesday after 3 PM works."))
+    assert st.analyze(first, [ME], tz=TZ)["state"] == "awaiting-pick"
+    both = _conv((ME, "2026-11-20T10:00:00Z", NEAR), (THEM, "2026-11-20T15:00:00Z", "Tuesday after 3 PM works."),
+                 (THEM, "2026-11-20T16:00:00Z", "Tue Dec 1 at 2:15 PM works too."))
+    assert st.analyze(both, [ME], tz=TZ)["state"] == "accepted"
 
 
 @pytest.mark.parametrize("offer, starts", [
@@ -587,7 +638,10 @@ def test_a_yes_that_could_mean_something_else_takes_nothing(reply):
     ("Could you do Tue Dec 1 at 2 PM London time?", []),
     ("Could you do Tue Dec 1 at 2 PM my time?", ["2026-12-01T14:00:00-07:00"]),
     ("Could you do Tue Dec 1 at 2 PM my time (4 PM your time)?", ["2026-12-01T14:00:00-07:00"]),
-    ("Could you do Tue Dec 1 at 2 PM ET?", ["2026-12-01T12:00:00-07:00"])])
+    ("Could you do Tue Dec 1 at 2 PM ET?", ["2026-12-01T12:00:00-07:00"]),
+    ("Could you do Tue Dec 1 at 2 pm est?", []), ("Could you do Tue Dec 1 at 2 PM Colorado time?", ["2026-12-01T14:00:00-07:00"]),
+    ("Could you do Tue Dec 1 at 2 PM Colorado time (4 PM your time)?", ["2026-12-01T14:00:00-07:00"]),
+    ("Could you do Tue Dec 1 at 2 PM, your time permitting?", ["2026-12-01T14:00:00-07:00"])])
 def test_an_offer_on_their_clock_offers_no_time(offer, starts):
     msgs = _conv((ME, "2026-11-20T10:00:00Z", offer), (THEM, "2026-11-20T15:00:00Z", "Tuesday at 2 PM works for me."))
     got = st.analyze(msgs, [ME], tz=TZ)
@@ -603,7 +657,75 @@ def test_an_offer_on_their_clock_ends_the_older_one():
     got = st.analyze(msgs, [ME], tz=TZ)
     assert got["state"] == "none" and got["offered"] == []
     sent = [{**m, "conversation_id": "c"} for m in msgs[:2]]
-    assert st.offers_from_sent(sent, tz=TZ) == {}
+    assert st.offers_from_sent(sent, tz=TZ)["c"]["times"] == [], "a later yes finds an offer nobody can place, not the older one"
+
+
+BOTH = ["2026-12-01T14:00:00-07:00", "2026-12-02T10:00:00-07:00"]
+
+
+@pytest.mark.parametrize("own", [True, False])
+@pytest.mark.parametrize("text, starts", [
+    ("Would Tue Dec 1 at 2 PM (4 PM X) or Wed Dec 2 at 10 AM (12 PM X) work?", BOTH),
+    ("Would Tue Dec 1 at 2 PM MT (4 PM X) or Wed Dec 2 at 10 AM MT (12 PM X) work?", BOTH),
+    ("Would Tue Dec 1 at 2 PM (4 PM London time) or Wed Dec 2 at 10 AM (12 PM London time) work?", BOTH),
+    ("Would Tue Dec 1 at 2 PM or 3 PM (4 PM or 5 PM X) work?", [BOTH[0], "2026-12-01T15:00:00-07:00"]),
+    ("Would Tue Dec 1 at 4 PM or 5 PM X (2 PM or 3 PM MT) work?", [BOTH[0], "2026-12-01T15:00:00-07:00"]),
+    ("Would Tue Dec 1 at 2 PM NEAR / 3 PM work?", [BOTH[0], "2026-12-01T15:00:00-07:00"]),
+    ("Would Tue Dec 1 at 2 PM, 3 PM, 5 PM X work?", []), ("Would Tue Dec 1 at 2 PM or 3 PM X work?", []), ("Would Tue Dec 1 at 4 PM Y (2 PM X) work?", []),
+    *((f"Would Tue Dec 1 at {pair} work?", BOTH[:1]) for pair in (
+        "2 PM (that's 4 PM X)", "2 PM (which is 4 PM X)", "2 PM (so 4 PM X)", "2 PM (i.e., 4 PM X)", "2 PM, which is 4 PM X,",
+        "2 PM, 4 PM X,", "2 PM / 4 PM X", "2 PM = 4 PM X", "4 PM X (2 PM)", "2 PM NEAR, 4 PM X,", "4 PM (2 PM NEAR)",
+        "2 PM MT / 4 PM X", "2 pm mt (4 pm X)")),
+    ("To be clear, Tue Dec 1 at 2 PM NEAR is 4 PM X.", BOTH[:1])])
+def test_a_time_on_two_clocks_is_the_owners_one(text, starts, own):
+    """X is the other side's time in the words of who writes, NEAR the owner's."""
+    import invite_offer
+    far, near = ("your time", "my time") if own else ("my time", "your time")
+    text = text.replace("X", far).replace("NEAR", near).replace("Y", "Paris time")
+    at = datetime(2026, 11, 20, 12, tzinfo=TZ)
+    assert [t["start"] for t in st.times_in(invite_offer.offer_words(text, own, TZ, at), today=at.date(), tz=TZ)] == starts
+
+
+@pytest.mark.parametrize("place, zone", [
+    ("Colorado time", "America/Denver"), ("Indian Standard Time", "Asia/Kolkata"), ("India time", "Asia/Kolkata"),
+    ("Arizona time", "America/Phoenix"), ("German time", "Europe/Berlin"), ("Japan time", "Asia/Tokyo")])
+def test_a_place_that_no_list_knows_is_the_owners_clock_in_his_own_words_only(place, zone):
+    import invite_offer
+    at, tz = datetime(2026, 11, 20, 12, tzinfo=timezone.utc), ZoneInfo(zone)
+    text = f"Would Tue Dec 1 at 2 PM {place} work?"
+    assert invite_offer.offer_words(text, True, tz, at) == text
+    for more, hours in ((f"{place} (4 PM your time)", [14]), (f"{place} or 3 PM", [14, 15])):
+        words = invite_offer.offer_words(f"Would Tue Dec 1 at 2 PM {more} work?", True, tz, at)
+        assert [int(t["start"][11:13]) for t in st.times_in(words, today=at.date(), tz=tz)] == hours
+    assert zone == "America/Denver" or invite_offer.off_our_clock(text, False, tz, at)
+
+
+@pytest.mark.parametrize("aside", [
+    "OFFER? Times are in X time zone.", "OFFER? Times in X timezone.", "OFFER? These are X local time.", "(times are X time)\nOFFER?",
+    "Times below are in X time zone:\nOFFER", "OFFER? (Times are in X time zone.)", "OFFER? All times are X time.", "X time:\nOFFER"])
+def test_a_clock_said_once_counts_for_every_time(aside):
+    import invite_offer
+    at = datetime(2026, 11, 20, 12, tzinfo=TZ)
+    offer = "Could we meet Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM"
+    for own, far, near in ((True, "your", "my"), (False, "my", "your")):
+        read = {who: st.times_in(invite_offer.offer_words(aside.replace("X", who).replace("OFFER", offer), own, TZ, at),
+                                 today=at.date(), tz=TZ) for who in (far, near)}
+        assert read[far] == [] and [t["start"] for t in read[near]] == BOTH
+    # a sentence that names the owner's clock, or a zone, keeps its own
+    said = "Tue Dec 1 at 2 PM. Wed Dec 2 at 10 AM your time. Thu Dec 3 at 2 PM ET. All times are my time."
+    assert [t["start"][5:16] for t in st.times_in(invite_offer.offer_words(said, False, TZ, at), today=at.date(), tz=TZ)] == [
+        "12-02T10:00", "12-03T12:00"]
+
+
+@pytest.mark.parametrize("text, sent, zone, hour", [
+    ("Tue Nov 24 at 2 PM Phoenix time", "2026-07-20", "America/Denver", 14), ("Tue Mar 24 at 2 PM Phoenix time", "2026-02-20", "America/Denver", None),
+    ("Tue Apr 14 at 2 PM Dakar time", "2026-02-20", "Europe/London", None), ("Tue Feb 24 at 2 PM Dakar time", "2026-02-20", "Europe/London", 14),
+    ("Tue Mar 10 at 2 PM Phoenix time", "2026-02-20", "America/Denver", None),
+    ("Tue Apr 14 at 2 PM UTC", "2026-02-20", "Europe/London", 15)])
+def test_a_place_is_read_on_the_day_the_time_names(text, sent, zone, hour):
+    """Written in July, "Phoenix time" on a day in November is Denver's hour."""
+    got = st.offer_times({"sent": f"{sent}T17:00:00Z", "text": text}, tz=ZoneInfo(zone))
+    assert [int(t["start"][11:13]) for t in got or []] == ([hour] if hour else [])
 
 
 @pytest.mark.parametrize("reply, left", [

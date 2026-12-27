@@ -304,7 +304,10 @@ def test_their_other_time_on_a_weekday_is_on_the_date_he_offered(their, start):
     ("Tue Dec 8 at 2 PM my time. Wed Dec 9 at 3 PM your time works too.", ["12-09T15:00"]),
     ("Could we meet Tue Dec 8 at 2 PM your time?", ["12-08T14:00"]),
     ("Could we meet Tue Dec 8 at 4 PM my time (2 PM your time)?", ["12-08T14:00"]),
-    ("Could we meet Tue Dec 8 at 2 PM ET?", ["12-08T12:00"]),
+    ("Could we meet Tue Dec 8 at 2 PM ET?", ["12-08T12:00"]), ("Could we meet Tue Dec 8, 2 PM - 3 PM ET?", ["12-08T12:00"]),
+    ("I can make Tue Dec 8 at 2 PM, my time is flexible.", ["12-08T14:00"]),
+    ("Could we meet Tue Dec 8 at 2 PM here on campus?", ["12-08T14:00"]),
+    ("Tue Dec 8 at 2 PM - Same Time as last week?", ["12-08T14:00"]), ("Tue Dec 8 at 2 PM - Narnia time?", []),
     ("Could we meet Tue Dec 8 at 2 PM in London time?", ["12-08T07:00"])])
 def test_an_offer_on_their_own_clock_offers_no_time(offer, starts):
     """2 PM with no zone Tacitus can place is not 2 PM here, and no invite starts then."""
@@ -321,6 +324,41 @@ def test_an_offer_on_their_own_clock_offers_no_time(offer, starts):
 def test_a_records_confirmation_on_their_clock_offers_no_invite(their):
     assert _answered("Great, talk then!", their, record=True) is None
     assert _answered("Great, talk then!", "The first one, thanks.", record=True) == DEC_1
+
+
+@pytest.mark.parametrize("theirs", ["Could we do Tuesday at 2 PM my time?", "Could we meet Tue Dec 8 at 2 PM London time?",
+                                    "Could we meet Tuesday at 2 PM ET?"])
+def test_his_yes_to_their_hour_on_another_clock_offers_no_invite(theirs):
+    """He may repeat their words, so 2 PM here is a guess."""
+    asked = _msg(SAM, theirs, "2026-12-04T17:00:00Z")
+    for own in ("Great, see you Tuesday at 2 PM!", "Let's do Tue Dec 8 at 2 PM."):
+        got = _plan(own, asked)
+        assert "event" not in got, (own, got)
+    assert got["why"] == "The thread names that time on another clock."
+    # another hour, and an hour he puts on his own clock, are no guess
+    assert _plan("Let's do Tue Dec 8 at 11 AM.", asked)["event"]["start"] == "2026-12-08T11:00:00-07:00"
+    for his in ("Let's do Tue Dec 8 at 2 PM MT.", "Let's do Tue Dec 8 at 2 PM my time.") if "ET" in theirs else ():
+        assert _plan(his, asked)["event"]["start"] == "2026-12-08T14:00:00-07:00"
+
+
+def test_a_weekday_with_his_own_zone_beside_the_clock_is_read():
+    got = _plan("See you Tuesday at 2 PM MT!", _msg(SAM, "Could we meet next week?", "2026-12-04T17:00:00Z"))
+    assert got["event"]["start"] == "2026-12-08T14:00:00-07:00"
+
+
+def test_his_own_earlier_words_on_their_clock_count_too():
+    mine = _msg(OWNER, "Could you do Tuesday at 2 PM your time?", "2026-12-04T17:00:00Z", to=(SAM,))
+    yes = _msg(SAM, "Yes, that is good.", "2026-12-04T18:00:00Z")
+    assert _plan("Let's do Tue Dec 8 at 2 PM.", mine, yes)["why"] == "The thread names that time on another clock."
+    mine = dict(mine, text="Could you do Tuesday at 2 PM my time?")
+    assert _plan("Let's do Tue Dec 8 at 2 PM.", mine, yes)["event"]["start"] == "2026-12-08T14:00:00-07:00"
+
+
+@pytest.mark.parametrize("offer", ["Would Tue Dec 8 at 2 PM (4 PM my time) or Wed Dec 9 at 10 AM (12 PM my time) work?",
+                                   "Would Tue Dec 8 at 2 PM MT / 4 PM my time work?", "Is Tue Dec 8 at 2 PM your time, which is 4 PM here, good?"])
+def test_an_offer_on_both_clocks_gives_the_invite_on_the_owners(offer):
+    got = _plan("Great, see you Tuesday at 2 PM MT!", _msg(SAM, offer, "2026-12-04T17:00:00Z"))
+    assert got["event"]["start"] == "2026-12-08T14:00:00-07:00"
 
 
 def test_who_is_invited_and_how_long():
