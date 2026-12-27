@@ -227,21 +227,15 @@ def test_an_antigravity_turn_and_the_clis_help_probe(built):
 
 
 def test_no_owner_code_reads_the_token_to_pass_it_on():
-    """Only claude_usage reads the name from its environment, for its own
-    account's usage request (an HTTPS header in this process, never an
-    argument)."""
-    allowed = {"preprocessor/claude_usage.py"}
+    """No code reads the name from its environment: Claude Code alone does."""
     read = re.compile(r"""(?:environ(?:\.get)?\s*[\[(]|getenv\s*\()\s*["']""" + NAME)
     files = [ROOT / "ea-chat-bot.py", *sorted((ROOT / "preprocessor").rglob("*.py")),
              *sorted((ROOT / "botcore").rglob("*.py")), *sorted((ROOT / "scripts").glob("*.py"))]
     bad = []
     for path in files:
-        rel = str(path.relative_to(ROOT))
-        if rel in allowed:
-            continue
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if read.search(line):
-                bad.append(f"{rel}:{n}")
+                bad.append(f"{path.relative_to(ROOT)}:{n}")
     assert not bad, bad
 
 

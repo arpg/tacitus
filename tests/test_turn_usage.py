@@ -169,7 +169,7 @@ def test_a_claude_turn_is_unchanged():
     path = _claude_snapshot(Path(tempfile.mkdtemp()), age_s=60)
 
     def claude():
-        return cu.footer_usage(fetch=_no_call, path=path, now=NOW, memo={})
+        return cu.footer_usage(path=path, now=NOW)
     footer = tu.turn_footer("claude", 45.2, label="EA · opus", now=NOW, claude_reader=claude,
                             codex_reader=_no_call)
     assert footer == cu.format_usage_footer(claude(), 45.2, label="EA · opus", now=NOW)
@@ -177,8 +177,7 @@ def test_a_claude_turn_is_unchanged():
     # A stale Claude reading keeps its age note, as before.
     old = _claude_snapshot(Path(tempfile.mkdtemp()), age_s=2 * 86400)
     stale = tu.turn_footer("claude", 3.0, label="EA resident", now=NOW, codex_reader=_no_call,
-                           claude_reader=lambda: cu.footer_usage(fetch=lambda: {"error": "refused"},
-                                                                 path=old, now=NOW, memo={}))
+                           claude_reader=lambda: cu.footer_usage(path=old, now=NOW))
     assert stale.endswith("· checked 2d ago_")
     # A Claude reader that fails gives the time alone, as before.
     assert tu.turn_footer("claude", 3.0, label="EA resident", now=NOW, claude_reader=_no_call) == \
