@@ -4,6 +4,8 @@ the owner's own workspace, the local model and the plain record have it
 whole. Made-up people and domains only; nothing reaches the network or the
 real private dir."""
 import base64
+import contextlib
+import io
 import json
 import logging
 import subprocess
@@ -43,15 +45,19 @@ def _kept_mail(**kw):
 
 
 class Export:
-    """go() runs one export of a thread that names every message of `mail`.
+    """go() runs one export of a thread that names every message of `mail`,
+    and those of `gone`, which the mailbox does not have.
     `local` is what the local model writes ('' for none), `hosted` which
-    hosted model answers: "codex", "claude" or None. Kept after a run:
+    hosted model answers: "codex", "claude" or None; `view_fails` that the
+    hosted manifest cannot be made, `hand_over` whether the resident's
+    folder takes it. Kept after a run:
     `whole` (the local model's prompt), `prompt` (Codex's), `shared` (the
     resident's folder, {name: text}), `text` (the uploaded briefing), and
     `own` (the owner's manifest)."""
 
     def __init__(self, tmp_path):
         self.mail, self.rows, self.local, self.hosted = {}, [], "", "codex"
+        self.gone, self.view_fails, self.hand_over = [], False, True
         self.private, self.shared, self.posts = tmp_path / "private", {}, []
         self.whole = self.prompt = self.text = self.own = ""
 
@@ -87,9 +93,15 @@ def export(env, tmp_path, monkeypatch):  # noqa: F811
         if "collect" in cmd:
             cx.cmd_collect(types.SimpleNamespace(thread_json=cmd[cmd.index("--thread-json") + 1],
                                                  output_dir=cmd[cmd.index("--output-dir") + 1]))
+        elif "hosted" in cmd:
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                cx.cmd_hosted(types.SimpleNamespace(export_dir=cmd[cmd.index("--export-dir") + 1]))
+            return types.SimpleNamespace(returncode=int(x.view_fails), stdout=said.getvalue(), stderr="")
         elif "package" in cmd:
             out = cx.Path(cmd[cmd.index("--export-dir") + 1])
-            x.text, x.own = (out / "briefing.md").read_text(), (out / "manifest.json").read_text()
+            own = out / "manifest.json"
+            x.text, x.own = (out / "briefing.md").read_text(), own.read_text() if own.exists() else ""
         else:   # Claude reads the shared manifest and writes the briefing
             x.shared["briefing.md"] = "# By Claude"
         return types.SimpleNamespace(returncode=0, stdout="{}", stderr="")
@@ -107,11 +119,11 @@ def export(env, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(ce, "_hosted_text", types.SimpleNamespace(run=hosted))
     monkeypatch.setattr(ce, "_remote_text", local)
     monkeypatch.setattr(ce, "_resident_io", types.SimpleNamespace(
-        make_dir=lambda *a: True, read_text=lambda p: x.shared.get(p.name),
+        make_dir=lambda *a: x.hand_over, read_text=lambda p: x.shared.get(p.name),
         replace_text=lambda p, text, mode: x.shared.update({p.name: text}) or True))
     monkeypatch.setattr(ce, "_chat", types.SimpleNamespace(private_dir=lambda: x.private))
     thread = lambda *a, **k: [types.SimpleNamespace(is_self=False, is_bot=False, text=f"see {mid}")  # noqa: E731
-                              for mid in x.mail]
+                              for mid in [*x.mail, *x.gone]]
     for name, value in {
             "FRONTEND": types.SimpleNamespace(post=lambda **k: x.posts.append(k["text"]), upload=lambda **k: None,
                                               thread_replies=thread),
@@ -164,20 +176,24 @@ def test_the_gate_off_keeps_nothing_back(export, env):  # noqa: F811
     assert SECRET in export.go().prompt and "ORDINARY-LINE" in export.prompt and export.text == "# By Codex"
 
 
-@pytest.mark.parametrize("how", ["no sender", "no thread", "no config", "no rules"])
-def test_mail_whose_level_cannot_be_decided_is_kept(export, monkeypatch, how):
+@pytest.mark.parametrize("how", ["no sender", "no thread", "no check", "damaged config", "damaged rules"])
+def test_mail_whose_level_cannot_be_decided_is_kept(export, env, monkeypatch, how):  # noqa: F811
+    export.rows = [{"id": "r1", "description": "ANY-ROW"}] if "damaged" in how else []
     msg = _open_mail()
     if how == "no sender":
         msg["from"] = {}
     elif how == "no thread":
         msg["conversationId"] = ""
-    else:
-        def broken(*a, **k):
-            raise RuntimeError("damaged")
-        monkeypatch.setattr(*((mp.remote_llm, "enforcing") if how == "no config" else (mp, "keep_context")), broken)
+    elif how == "no check":
+        monkeypatch.setattr(mp, "keep_context", lambda *a, **k: 1 / 0)
+    elif how == "damaged config":
+        (env / "remote-llm.json").write_text('{"switches": {"mail"')
+    else:   # the rule that keeps this sender is in the file, which is cut short
+        _rules({"text": "Colleague", "match": f"person:{COLLEAGUE}", "level": "local"})
+        pr.store_path().write_text(pr.store_path().read_text()[:-20])
     export.use(msg)
     out = export.go().out()
-    assert "ORDINARY-LINE" not in out and '"subject": "Room"' not in out
+    assert "ORDINARY-LINE" not in out and "ANY-ROW" not in out and '"subject": "Room"' not in out
     assert export.text.startswith("1 email is") and "ORDINARY-LINE" in export.own
 
 
@@ -231,8 +247,107 @@ def test_the_plain_record_is_whole_and_shares_kept_mail_at_its_level(export):
     assert SECRET not in "".join(export.shared.values())
 
 
-def test_with_no_hosted_manifest_nothing_is_handed_over(export, monkeypatch):
-    monkeypatch.setattr(cx, "HOSTED_MANIFEST", "elsewhere.json")
+def test_with_no_hosted_manifest_the_owner_gets_the_plain_record_and_no_model_runs(export):
+    export.view_fails = True
+    export.use(_open_mail(), _kept_mail())
+    export.go()
+    assert export.out() == "" and SECRET in export.text and "ORDINARY-LINE" in export.text
+    assert export.posts[1] == f"The mail could not be checked against your privacy rules. {ce.NO_SUMMARY}"
+
+
+def test_with_no_mail_gathered_the_export_has_the_conversation(export, monkeypatch):
+    monkeypatch.setattr(cx, "cmd_collect", lambda args: None)
+    export.view_fails = True
+    export.use(_open_mail())
+    monkeypatch.setattr(cx, "cmd_hosted", lambda args: None)
+    export.go()
+    assert f"see {OPEN}" in export.text and "could not gather the mail" in export.posts[1]
+    assert not any("privacy rules" in p for p in export.posts)
+
+
+def test_claude_does_not_run_without_the_manifest_it_reads(export):
+    export.hosted, export.hand_over = "claude", False
     export.use(_open_mail())
     export.go()
-    assert "ORDINARY-LINE" not in export.out() and export.shared["manifest.json"] == "{}"
+    assert "briefing.md" not in export.shared and "ORDINARY-LINE" in export.text
+
+
+def test_a_rule_set_while_the_local_model_tries_counts(export, monkeypatch):
+    def slow(prompt, **kw):
+        _rules({"text": "Colleague", "match": f"person:{COLLEAGUE}", "level": "local"})
+        return ""
+    monkeypatch.setattr(ce, "_remote_text", slow)
+    export.use(_open_mail())
+    assert "ORDINARY-LINE" not in export.go().out() and export.text.startswith("1 email is not here in full")
+
+
+@pytest.mark.parametrize("by", ["source_message_id", "conversation_id", "draft_id"])
+def test_a_row_is_as_close_as_every_email_it_names(export, by):
+    """The other ids of the row name an open email."""
+    ids = {"source_message_id": OPEN, "conversation_id": "c-open", "draft_id": OPEN,
+           by: "c-kept" if by == "conversation_id" else KEPT}
+    export.rows = [{"id": "r1", "description": SECRET, **ids}]
+    export.use(_open_mail(), _kept_mail())
+    out = export.go().out()
+    assert SECRET not in out and '"r1"' in out
+
+
+def test_a_row_with_the_thread_of_a_kept_email_alone_is_kept(export):
+    """The thread has no record: the kept email of this export is all that
+    says so."""
+    export.rows = [{"id": "r1", "description": SECRET, "conversation_id": "c-x"}]
+    export.use({**_full(SAME, "c-x", "Hello.", frm=COLLEAGUE), "from": {}})
+    out = export.go().out()
+    assert SECRET not in out and '"r1"' in out
+
+
+def test_an_email_that_could_not_be_read_is_counted_and_its_rows_are_kept(export):
+    export.rows = [{"id": "r1", "description": SECRET, "source_message_id": KEPT, "conversation_id": "c-gone"},
+                   {"id": "r2", "description": SECRET, "conversation_id": "c-gone"},
+                   {"id": "r3", "description": "ORDINARY-ROW", "conversation_id": "c-open"}]
+    export.gone = [KEPT]
+    export.use(_open_mail())
+    out = export.go().out()
+    assert SECRET not in out and "ORDINARY-ROW" in out and "ORDINARY-LINE" in out
+    line = "1 email named in this conversation could not be read, so it is not in this export.\n\n"
+    assert export.text == line + "# By Codex"
+    export.gone, export.local = [KEPT, SAME], "# Local"
+    assert export.go().text.startswith("2 emails named in this conversation could not be read, so they are not")
+    export.local, export.hosted = "", None
+    assert export.go().text.startswith("2 emails named") and SECRET in export.text
+
+
+def test_an_open_message_of_a_kept_thread_is_kept(export):
+    """The open message comes first: asked for alone, it would go out."""
+    export.use(_full(OPEN, "c1", "ORDINARY-LINE", frm=COLLEAGUE, subject="Fwd"),
+               _full(KEPT, "c1", f"{APPLY_BODY} {SECRET}", frm=APPLICANT))
+    out = export.go().out()
+    assert "ORDINARY-LINE" not in out and "2 emails are not here in full" in export.text
+
+
+@pytest.mark.parametrize("level", ["local", "facts", "summary"])
+def test_the_hosted_manifest_has_the_keys_of_the_export_alone(export, level):
+    person = "kim@vendor.example.com"
+    _rules({"text": "Kim", "match": f"person:{person}", "level": level})
+    msg = {**_kept_mail(frm=person), "parentFolderId": "folder-1",
+           "bccRecipients": [{"emailAddress": {"address": "hidden@vendor.example.com"}}]}
+    _extract(msg, msg["body"]["content"])
+    export.use(_open_mail(), msg)
+    assert "hidden@vendor.example.com" not in export.go().out()
+    shared = json.loads(export.prompt.split("Manifest:\n", 1)[1])
+    own = json.loads(export.own)
+    assert set(shared) == set(own) - {"export_dir"} | {"emails_kept"}
+    whole = next(e for e in shared["emails"] if "ORDINARY-LINE" in str(e))
+    assert set(whole) == set(own["emails"][0])
+    assert not {"participants", "parentFolderId", "conversationId"} & set().union(*shared["emails"])
+
+
+def test_two_files_of_one_name_are_both_in_the_export(export, monkeypatch):
+    import accounts
+    monkeypatch.setattr(accounts.mail(), "get_attachments", lambda mid: [
+        {"name": "cv.pdf", "size": 3, "contentBytes": base64.b64encode(mid.encode()).decode()}])
+    export.use(_open_mail(), _kept_mail())
+    export.go()
+    emails = json.loads(export.own)["emails"]
+    assert [e["attachments"][0]["name"] for e in emails] == ["cv.pdf", "cv-2.pdf"]
+    assert all(cx.Path(e["attachments"][0]["path"]).read_text() == e["id"] for e in emails)

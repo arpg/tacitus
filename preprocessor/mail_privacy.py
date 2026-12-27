@@ -3984,6 +3984,14 @@ def read_view(verb: str, data, *, turn=None):
     return seal_output(verb, data, index=index, cfg=cfg, ctx=ctx, only=kept, fixed_local=fixed, inline=False)
 
 
+def rules_unread() -> bool:
+    """True when the owner's keep rules cannot be read, so no level decided
+    here is sure: the config is there and damaged or, with the mail gate on,
+    the rules in force are (privacy_rules.build_context)."""
+    cfg = remote_llm.config()
+    return bool(cfg.get("unread")) or (remote_llm.enforcing("mail", cfg) and bool(keep_context(cfg).get("unread")))
+
+
 def messages_view(messages: list, *, turn=None) -> list:
     """What a hosted turn may have in place of each Graph message an owner
     process holds, in their order: None where it may have the message as it
@@ -3991,9 +3999,12 @@ def messages_view(messages: list, *, turn=None) -> list:
     mail). The messages of one thread are asked for together. When the
     check cannot run, or a message does not say who sent it (_check_row),
     the messages of that thread come back as kept on the machine
-    (fixed_view)."""
+    (fixed_view); so does every message while the rules cannot be read
+    (rules_unread)."""
     out: list = [None] * len(messages)
     try:
+        if rules_unread():
+            raise RuntimeError("the keep rules cannot be read")
         if not remote_llm.enforcing("mail") or reads_full(turn):
             return out
     except Exception as e:

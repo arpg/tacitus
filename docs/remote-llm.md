@@ -471,8 +471,10 @@ and mail they are handed the same way; the backstop reads a draft on a
 kept thread, or to a kept address, as where it goes and code's checks of
 its times, never its text. The export of a chat thread hands a hosted model
 and the assistant's account its emails and rows the same way
-(`mail_privacy.messages_view`), and its first line says how many emails are
-not there in full; the owner's own copy, his local model's prompt and the
+(`mail_privacy.messages_view`), by the rules in force when it hands them
+over, and its first line says how many emails are not there in full. While
+the rules cannot be read it hands over no email and no row, and when the
+check itself does not run no hosted model writes the summary; the owner's own copy, his local model's prompt and the
 plain record that code writes with no model have them whole. A modal window of the app (the
 Ask window, a draft's Edit window, a project note) is acted on only when
 the owner submitted it; a question he types in the Ask window is a turn

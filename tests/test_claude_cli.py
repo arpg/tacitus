@@ -207,7 +207,7 @@ def test_context_export_asks_the_remote_model_first():
     remote = fn.index('purpose="chat-context-export"')
     claude = fn.index("_sudo_claude_cmd(manifest_claude_args)")
     assert remote < claude
-    assert "if not briefing_text:" in fn[remote:fn.index("hosted = _hosted_text.run(\"chat\", _in_thread_prompt(shared_text), MODEL")]
+    assert "if gathered and not briefing_text" in fn[remote:fn.index("hosted = _hosted_text.run(\"chat\", _in_thread_prompt(shared_text), MODEL")]
     # What it writes from the whole text goes to no folder of the resident's.
     assert "_resident_io.replace_text(briefing_path" not in fn
     # It runs in ea-bot's home, where no CLAUDE.md is discovered, so the

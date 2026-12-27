@@ -5,7 +5,7 @@ the bundle is uploaded. A basic briefing stands in when none is
 written.
 
 The owner's workspace holds the whole text. A hosted model and the
-resident's account get hosted-manifest.json alone, where kept mail is no
+resident's account get the hosted manifest alone, where kept mail is no
 more than its keep level gives a lane on its own
 (preprocessor/context_export.py, hosted_manifest).
 """
@@ -46,6 +46,7 @@ CONTEXT_EXPORT_MANIFEST_CHARS = 200_000
 CONTEXT_EXPORT_SLOT_WAIT_S = 45.0
 # How long the hosted model has for the briefing.
 CONTEXT_EXPORT_HOSTED_S = 300
+NO_SUMMARY = "The export has the conversation and the mail as they are, with no summary."
 
 
 def _kept_line(kept: int) -> str:
@@ -55,6 +56,34 @@ def _kept_line(kept: int) -> str:
         return ""
     return (f"{kept} email{' is' if kept == 1 else 's are'} not here in full: your privacy rules keep "
             f"{'its' if kept == 1 else 'their'} text from hosted models.\n\n")
+
+
+def _unread_line(unread: int) -> str:
+    """The export's line for emails the thread names that could not be
+    read; '' for none."""
+    if not unread:
+        return ""
+    return (f"{unread} email{'' if unread == 1 else 's'} named in this conversation could not be read, so "
+            f"{'it is' if unread == 1 else 'they are'} not in this export.\n\n")
+
+
+def _hosted_view(export_dir: Path) -> tuple[str, int]:
+    """(the manifest as a hosted model and the resident may have it, how
+    many emails it holds back), by the rules in force now; ("", 0) when it
+    could not be made: they get nothing then."""
+    import subprocess as sp
+    try:
+        r = sp.run(
+            ["python3", str(SCRIPT_DIR / "preprocessor" / "context_export.py"),
+             "hosted", "--export-dir", str(export_dir)],
+            capture_output=True, text=True, timeout=120, cwd=str(SCRIPT_DIR),
+        )
+        if r.returncode == 0:
+            return r.stdout, int(json.loads(r.stdout)["emails_kept"])
+        log.error(f"context_export hosted failed: {str(r.stderr or r.stdout)[-300:]}")
+    except (OSError, sp.SubprocessError, ValueError, TypeError, KeyError) as e:
+        log.error(f"context_export hosted failed: {type(e).__name__}")
+    return "", 0
 
 
 def _handle_context_export(channel: str, thread_ts: str | None, msg_ts: str):
@@ -67,7 +96,8 @@ def _handle_context_export(channel: str, thread_ts: str | None, msg_ts: str):
        manifest when one is configured; otherwise the hosted model that chats
        run on does (hosted_text.run), from the hosted manifest: Claude (as
        ea-bot) from a copy placed in the resident's exports dir, another one
-       from its prompt. No model that is not set up here is started
+       from its prompt. No model that is not set up here is started, and
+       none when the hosted manifest cannot be made
     3. Package + upload: bundle the private workspace and upload it
 
     The resident sees only the hosted manifest and writes only briefing.md;
@@ -147,15 +177,14 @@ def _handle_context_export(channel: str, thread_ts: str | None, msg_ts: str):
         briefing_path = share_dir / "briefing.md"
         try:
             manifest_text = own_manifest.read_text()
-        except OSError:
-            manifest_text = "{}"
-        # What a hosted model and the resident may have. With no such file,
-        # they get nothing.
-        try:
-            shared_text = (export_dir / "hosted-manifest.json").read_text()
-            emails_kept = int(json.loads(shared_text).get("emails_kept") or 0)
-        except (OSError, ValueError, TypeError, AttributeError):
-            shared_text, emails_kept = "{}", 0
+            manifest = json.loads(manifest_text)
+            gathered = True
+        except (OSError, ValueError):
+            gathered = False
+            manifest = {"exported_at": timestamp, "thread_messages": thread_msgs}
+            manifest_text = json.dumps(manifest)
+            FRONTEND.post(channel=channel, thread_ts=thread_ts,
+                          text=":warning: I could not gather the mail. The export has the conversation alone.")
 
         skill_text = _read_file_safe(SCRIPT_DIR / "skills" / "context-export.md")
 
@@ -179,6 +208,8 @@ Manifest:
         def _claude_briefing(_prompt, model, *, timeout):
             """Claude's own run: it reads the manifest file and writes the
             briefing file, so the result carries no text."""
+            if not handed:
+                return {"text": "", "rc": 1, "stderr": "the manifest was not handed over", "usage": {}}
             # The export reads the manifest and writes one file: no MCP
             # server and no connector.
             export_flags = ["--model", model, "--allowedTools",
@@ -207,9 +238,13 @@ Read the manifest now and produce the briefing."""
             )
             return {"text": "", "rc": r.returncode, "stderr": str(r.stderr or "")[-300:], "usage": {}}
 
-        if not briefing_text:
-            if not (_resident_io.make_dir(share_dir, 0o2775)
-                    and _resident_io.replace_text(manifest_path, shared_text, 0o664)):
+        # Asked for only now, so a rule the owner set while the local model
+        # tried counts.
+        shared_text, emails_kept = _hosted_view(export_dir) if gathered and not briefing_text else ("", 0)
+        if shared_text:
+            handed = (_resident_io.make_dir(share_dir, 0o2775)
+                      and _resident_io.replace_text(manifest_path, shared_text, 0o664))
+            if not handed:
                 log.warning("context export: could not hand the manifest to the resident")
             hosted = _hosted_text.run("chat", _in_thread_prompt(shared_text), MODEL,
                                       timeout=CONTEXT_EXPORT_HOSTED_S, claude=_claude_briefing)
@@ -220,20 +255,17 @@ Read the manifest now and produce the briefing."""
             if briefing_text:
                 briefing_text = _kept_line(emails_kept) + briefing_text
             if hosted.get("failed"):
-                FRONTEND.post(channel=channel, thread_ts=thread_ts,
-                              text=f"{hosted['failed']} The export has the conversation and the mail as they are, "
-                                   "with no summary.")
+                FRONTEND.post(channel=channel, thread_ts=thread_ts, text=f"{hosted['failed']} {NO_SUMMARY}")
+        elif gathered and not briefing_text:
+            FRONTEND.post(channel=channel, thread_ts=thread_ts,
+                          text=f"The mail could not be checked against your privacy rules. {NO_SUMMARY}")
         if not briefing_text:
             log.warning("no model wrote the briefing, creating it from the manifest")
             # Fallback: write a basic briefing from the manifest
-            try:
-                manifest = json.loads(manifest_text)
-            except ValueError:
-                manifest = {}
-            _write_fallback_briefing(manifest if isinstance(manifest, dict) else {},
-                                     export_dir / "briefing.md")
-        else:
-            (export_dir / "briefing.md").write_text(briefing_text)
+            _write_fallback_briefing(manifest, export_dir / "briefing.md")
+            briefing_text = (export_dir / "briefing.md").read_text()
+        (export_dir / "briefing.md").write_text(_unread_line(len(manifest.get("emails_unread") or []))
+                                                + briefing_text)
 
         # --- Phase 3: Package and upload ---
         package_result = sp.run(

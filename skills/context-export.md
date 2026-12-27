@@ -49,6 +49,8 @@ The manifest path is provided in the prompt. Read it. It contains:
 - `has_attachments`: whether attachment files were downloaded
 - `exported_at`: timestamp
 - `emails_kept`: how many emails the user's privacy rules hold back
+- `emails_unread`: the ids of emails that could not be read; code tells the
+  user how many
 
 An email or an entry with `kept_level` has only what those rules give out:
 its text can be a summary, or one line with a date. Write what is there.
