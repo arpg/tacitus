@@ -817,9 +817,10 @@ versions of Claude Code, Codex and supercronic that the image holds. Once a
 month a workflow (`.github/workflows/image-pins.yml`) looks for newer ones that
 have been out for two weeks, checks them against each vendor's checksums and
 opens a pull request with the full CI. To merge it, a person reads the versions,
-presses **Approve workflows to run** on the pull request and waits for `ci`:
-GitHub holds the pull request's own checks until then. Claude Code moves only to
-a version in its vendor's stable channel.
+sees that the full CI has passed, presses **Approve workflows to run** on the
+pull request and waits until the checks that this starts have finished: GitHub
+holds the pull request's own checks until then. Claude Code moves only to a
+version in its vendor's stable channel.
 
 To move them yourself, run this and build again. It changes only the version
 and checksum lines in the Dockerfile. Without `--write` it only says what is

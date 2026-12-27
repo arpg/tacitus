@@ -89,10 +89,10 @@ jobs:
             echo
             echo "To merge this:"
             echo
-            echo "1. Read the versions above, and look at the full CI."
+            echo "1. Read the versions above, and see that the full CI has passed."
             echo "2. Press **Approve workflows to run**, near the end of this page. GitHub holds this pull request's own checks until then, and refuses the merge."
-            echo "3. Wait until \`ci\` is green, then merge."
+            echo "3. Wait about half an hour, until the checks that this starts have finished. An older green \`ci\` from the full CI may show before that. When \`ci\` is green again, merge."
             echo
-            echo "Nothing merges this by itself. While it is open, the monthly run opens no other."
+            echo "Nothing merges this by itself. While it is open, the monthly run opens no other. GitHub drops the held checks after 30 days: then close this, and the next monthly run opens a new one."
           } > "$RUNNER_TEMP/body.md"
           gh pr create --base main --head image-pins --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
