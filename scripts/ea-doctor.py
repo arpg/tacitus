@@ -1407,11 +1407,19 @@ def check_backends(ea_dir: Path, owner: bool | None = None) -> None:
     values are the ones this process reads: the owner's copy
     (<private dir>/accounts.json) in an owner process, ea-config.json in
     any other. In an owner process a WARN row names each way ea-config.json
-    and the owner's copy disagree; the owner's copy is what intake reads."""
+    and the owner's copy disagree; the owner's copy is what intake reads. An
+    owner's copy that cannot be read is a FAIL row under that name, alone:
+    nothing is read by any backend then."""
     try:
         import accounts
         cfg = ea_dir / "config" / "ea-config.json"
         owner = accounts.is_owner() if owner is None else owner
+        stopped = accounts.unreadable_line(owner=owner)
+        if stopped:
+            rec("FAIL", "backend choice", f"{stopped} ({'; '.join(accounts.disagreements(cfg))})",
+                "run setup again, or python3 preprocessor/accounts.py set --mail <graph|gmail> "
+                "[--mail-account <address>] --calendar <graph|google|macos>")
+            return
         b = dict(_backends(ea_dir))
         for kind in ("mail", "calendar"):
             b[kind] = accounts.configured(kind, owner=owner, config_path=cfg)
@@ -1621,13 +1629,19 @@ def check_auth(ea_dir: Path, env: dict | None = None):
     # graph (or an unwired value, which reads graph), the calendar on
     # graph, or other people's free/busy on graph. A Gmail install with a
     # Google calendar and no Graph free/busy checks its Google sign-ins
-    # instead (check_google_backends).
+    # instead (check_google_backends). With a record of the choice that
+    # cannot be read neither is checked: check_backends has the row.
     b = _read_backends(ea_dir)
     check_google_backends(ea_dir, auth, b)
     if not _needs_graph(b):
-        ok("auth: graph sign-in",
-           f"not needed (mail {b['mail']}, calendar {b['calendar']}, "
-           f"availability {b['availability']})")
+        if b:
+            ok("auth: graph sign-in",
+               f"not needed (mail {b['mail']}, calendar {b['calendar']}, "
+               f"availability {b['availability']})")
+        else:
+            info("auth: mail and calendar sign-ins",
+                 "not checked: the file that says which ones are yours cannot be read "
+                 "(the backend choice row)")
         gclient = google_client_path(auth)
         if gclient:
             ok("auth: google client", gclient)
@@ -1696,12 +1710,15 @@ def check_auth(ea_dir: Path, env: dict | None = None):
 
 def _read_backends(ea_dir: Path, owner: bool | None = None) -> dict:
     """mail, calendar (as accounts.configured reads them in this process,
-    with their accounts) and availability."""
+    with their accounts) and availability; {} when the owner's record of
+    the choice is there and cannot be read."""
     b = dict(_backends(ea_dir))
     try:
         import accounts
         cfg = ea_dir / "config" / "ea-config.json"
         owner = accounts.is_owner() if owner is None else owner
+        if accounts.unreadable_line(owner=owner):
+            return {}
         for kind in ("mail", "calendar"):
             value = accounts.configured(kind, owner=owner, config_path=cfg)
             b[kind] = value if accounts.is_wired(kind, value) else accounts.DEFAULT

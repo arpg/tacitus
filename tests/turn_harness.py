@@ -683,10 +683,11 @@ _BOT = None
 _SCRATCH = None
 
 
-def import_bot():
+def import_bot(prepare=None):
     """ea-chat-bot.py with a scratch home and a fake `ea-bot` account
     entry, so it imports on a host without the account (a CI runner) and
-    reads nothing of a real one."""
+    reads nothing of a real one. `prepare` is called with the scratch
+    owner-private directory before the import."""
     global _BOT, _SCRATCH
     if _BOT is not None:
         return _BOT
@@ -699,6 +700,8 @@ def import_bot():
     resident = _SCRATCH / "resident"
     for d in (home / ".ea" / "state", home / ".ea-private", resident):
         d.mkdir(parents=True, exist_ok=True)
+    if prepare:
+        prepare(home / ".ea-private")
     env = {"HOME": str(home), "SLACK_BOT_TOKEN": "xoxb-test", "SLACK_APP_TOKEN": "xapp-test",
            "EA_SLACK_CHANNEL_NAME": "assistant-test", "EA_SLACK_CHANNEL_ID": "C00000TEST",
            "EA_PRIVATE_DIR": str(home / ".ea-private"), "CLAUDE_BIN": "/bin/false"}

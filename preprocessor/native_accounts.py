@@ -608,8 +608,10 @@ def backends(config_path=None, scope: NativeScope | None = None) -> dict:
     resident and the doctor read; in an owner process the owner-private
     scope file's `backend` block outranks it, since the resident can write
     ea-config.json, and accounts.json outranks both for mail and calendar,
-    as accounts.configured reads them. Neither value widens what the resident may do: the
-    verb gate is the same on every backend."""
+    as accounts.configured reads them (one that cannot be read names nothing
+    here: every read of mail or the calendar says so itself). Neither value
+    widens what the resident may do: the verb gate is the same on every
+    backend."""
     import accounts
     import ea_config
     out = dict(ea_config.get_backends(config_path))
@@ -622,7 +624,10 @@ def backends(config_path=None, scope: NativeScope | None = None) -> dict:
     if scope is not None:
         out.update(scope.backend)
     if owner and accounts.owner_file().exists():
-        out.update({kind: accounts.configured(kind, owner=True) for kind in accounts.KNOWN})
+        try:
+            out.update({kind: accounts.configured(kind, owner=True) for kind in accounts.KNOWN})
+        except accounts.AccountsUnreadable:
+            pass
     return out
 
 

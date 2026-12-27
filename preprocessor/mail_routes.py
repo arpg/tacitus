@@ -84,11 +84,14 @@ ON_GMAIL = ("archive-message", "archive-conversation")
 
 
 def mail_backend() -> str:
-    """The mail backend this process reads (accounts.configured); "graph"
-    when it cannot be read."""
+    """The mail backend this process reads (accounts.configured). A record
+    of it that cannot be read is accounts.AccountsUnreadable, and the verb
+    ends with that sentence: Outlook never answers for another mailbox."""
+    import accounts
     try:
-        import accounts
         return accounts.configured("mail")
+    except accounts.AccountsUnreadable:
+        raise
     except Exception:
         return "graph"
 

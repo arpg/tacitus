@@ -26,9 +26,12 @@ import importlib.abc
 import inspect
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import warnings
 from pathlib import Path
 
@@ -587,20 +590,289 @@ def test_an_owner_with_no_copy_reads_graph_whatever_ea_config_says(private, monk
     assert accounts.mail() is graph_client
 
 
-@pytest.mark.parametrize("raw", ["{torn", "[1, 2]"])
-def test_a_bad_owner_copy_reads_graph_and_is_named(private, raw):
-    _owner_copy(private, raw)
+def _age(path: Path, seconds: float = 3600) -> None:
+    then = time.time() - seconds
+    os.utime(path, (then, then))
+
+
+def _damage(priv: Path, how: str) -> None:
+    """An owner's copy that is there and cannot be read, written an hour ago."""
+    p = priv / accounts.OWNER_FILE
+    _owner_copy(priv, {"torn": '{"mail": {"backend": "gm', "empty": "", "a list": "[1, 2]",
+                       "nested too deep": "[" * 200_000}.get(
+        how, {"calendar": {"backend": "google", "account": "rook.talbot@example.com"}}))
+    if how == "others may write it":
+        os.chmod(p, 0o666)
+    elif how == "the mac's copy":
+        p.unlink()
+        p = priv / "native-accounts.json"
+        p.write_text('{"backend": {"cal')
+        os.chmod(p, 0o600)
+    _age(p)
+
+
+DAMAGED = ["torn", "empty", "a list", "nested too deep", "others may write it", "the mac's copy"]
+UNREADABLE = ("Tacitus cannot read the file that says which mail and calendar are yours, so it reads neither. "
+              "Run Tacitus's setup again on its computer to write that file new.")
+
+
+@pytest.mark.parametrize("how", DAMAGED)
+def test_a_damaged_owner_copy_is_an_error_and_never_the_default(private, monkeypatch, how):
+    _damage(private, how)
     _write_config({"mail": {"backend": "gmail"}})
-    assert accounts.configured("mail", owner=True) == "graph"
-    diffs = accounts.disagreements()
-    assert any("accounts.json" in d for d in diffs), diffs
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    for ask in (accounts.mail, accounts.calendar, lambda: accounts.configured("mail"),
+                lambda: accounts.account("calendar"), lambda: accounts.choice("calendar")):
+        with pytest.raises(accounts.AccountsUnreadable) as e:
+            ask()
+        assert str(e.value) == UNREADABLE
+    assert accounts.unreadable_line() == UNREADABLE
+    [diff] = accounts.disagreements()
+    assert "accounts.json" in diff and "read no mail and no main calendar" in diff
+    # The resident reads its own copy, and is not touched by the owner's.
+    assert accounts.configured("mail", owner=False) == "gmail"
+    assert accounts.unreadable_line(owner=False) == ""
 
 
-def test_a_group_writable_owner_copy_is_refused(private):
-    _owner_copy(private, {"mail": {"backend": "gmail", "account": "rook.talbot@example.com"}})
-    os.chmod(private / accounts.OWNER_FILE, 0o666)
-    assert accounts.configured("mail", owner=True) == "graph"
+@pytest.mark.parametrize("raw", [None, "{}", '{"mail": {}}', '{"mail": 3, "calendar": {"backend": "abacus"}}'])
+def test_no_owner_copy_and_one_that_names_nothing_read_the_default(private, monkeypatch, raw):
+    if raw is not None:
+        _owner_copy(private, raw)
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    assert accounts.mail() is graph_client and accounts.calendar() is graph_client
+    assert accounts.unreadable_line() == "" == accounts.owner_choice()[1]
+
+
+@pytest.mark.parametrize("doc", [{"calendar": {"calendars": "all"}},
+                                 {"backend": {"calendar": "abacus"}}, {"backend": None}])
+def test_the_macs_file_with_no_choice_in_it_is_no_record_of_one(private, doc):
+    p = private / "native-accounts.json"
+    p.write_text(json.dumps(doc))
+    os.chmod(p, 0o600)
+    assert accounts.owner_choice() == (None, "")
+    assert accounts.configured("calendar", owner=True) == "graph"
+
+
+def test_a_directory_others_may_write_with_no_record_in_it_reads_the_default(private):
+    os.chmod(private, 0o777)
+    assert accounts.owner_choice() == (None, "")
+
+
+def test_a_record_seen_half_written_is_read_again(private, monkeypatch):
+    """A save by hand writes the file in place: a reader may see it empty or
+    half written for a moment."""
+    _owner_copy(private, "")
+    waits = []
+
+    def wait(s):
+        waits.append(s)
+        if len(waits) == 3:
+            _owner_copy(private, {"calendar": {"backend": "google"}})
+    monkeypatch.setattr(accounts.time, "sleep", wait)
+    assert accounts.configured("calendar", owner=True) == "google"
+    assert waits == list(accounts.SETTLE_WAITS[:3])
+    # One damaged for longer is told at once.
+    waits[:] = []
+    _damage(private, "torn")
+    assert accounts.unreadable_line(owner=True) and waits == [0]
+
+
+def test_a_record_replaced_all_the_time_is_never_an_error(private, monkeypatch):
+    docs = [{"calendar": {"backend": b}} for b in ("google", "macos")]
+    accounts.write_owner_choice(docs[0])
+    stop = threading.Event()
+
+    def write():
+        n = 0
+        while not stop.is_set():
+            n += 1
+            accounts.write_owner_choice(docs[n % 2])
+    t = threading.Thread(target=write)
+    t.start()
+    try:
+        seen = {accounts.configured("calendar", owner=True) for _ in range(300)}
+    finally:
+        stop.set()
+        t.join()
+    assert seen <= {"google", "macos"}
+
+
+def _script(tmp_path, private, *argv):
+    """One script as the owner starts it: a scratch tree with no sign-in, and
+    a network that answers nothing."""
+    ea = tmp_path / "ea"
+    (ea / "config").mkdir(parents=True, exist_ok=True)
+    (ea / "state").mkdir(exist_ok=True)
+    env = {**os.environ, "EA_DIR": str(ea), "EA_PRIVATE_DIR": str(private),
+           "HTTPS_PROXY": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9"}
+    start = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); import owner_trust; "
+             "owner_trust.is_owner_process = lambda: True; sys.argv = sys.argv[2:]; "
+             "runpy.run_path(sys.argv[0], run_name='__main__')")
+    return subprocess.run([sys.executable, "-c", start, str(REPO / "preprocessor"),
+                           str(REPO / "preprocessor" / argv[0]), *argv[1:]],
+                          env=env, capture_output=True, text=True, timeout=60)
+
+
+@pytest.mark.parametrize("argv", [
+    ("scheduling_engine.py", "propose-meeting", "--duration", "30", "--attendees", "[]"),
+    ("scheduling_engine.py", "free-slots"),
+    ("preprocess.py", "--help"),
+    ("graph_actions.py", "search-mail", "--query", "x"),
+], ids=lambda a: " ".join(a[:2]))
+def test_a_script_ends_with_the_sentence_and_offers_no_time(tmp_path, private, argv):
+    _damage(private, "torn")
+    r = _script(tmp_path, private, *argv)
+    assert "Traceback" not in r.stderr, r.stderr
+    said = r.stderr + r.stdout
+    assert r.returncode and UNREADABLE in said, (r.returncode, said)
+    assert "options" not in r.stdout and '"start"' not in r.stdout
+
+
+def test_the_mediators_calendar_and_archive_verbs_never_fall_to_outlook(private, monkeypatch):
+    import argparse
+    import graph_actions
+    _damage(private, "torn")
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+
+    def no_graph(*a, **k):
+        raise AssertionError("a request went to Graph")
+    for name in ("get_calendar_view", "get_event", "graph_get", "move_message"):
+        monkeypatch.setattr(graph_actions.graph, name, no_graph)
+    ask = argparse.Namespace(days=3, start=None, end=None, event_id="made-up", message_id="made-up",
+                             conversation_id="made-up")
+    for verb in (graph_actions.cmd_calendar_view, graph_actions.cmd_get_event,
+                 graph_actions.cmd_archive_message, graph_actions.cmd_archive_conversation):
+        with pytest.raises(accounts.AccountsUnreadable):
+            verb(ask)
+
+
+def test_nothing_that_stays_up_reads_the_record_as_it_starts():
+    """The bot, the web app and the mediator start with a damaged record.
+    The two scripts that take their client at import are runs of their own."""
+    reads = re.compile(r"\baccounts\.(mail|calendar|configured|account|choice)\(")
+    takes = re.compile(r"^\s*(?:import|from) (?:preprocess|scheduling_engine)\b", re.M)
+
+    def at_import(path, pattern):
+        """The module's own statements, without its functions, its classes
+        and its strings."""
+        body = [n for n in ast.parse(path.read_text()).body
+                if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Expr))]
+        return any(pattern.search(ast.unparse(n)) for n in body)
+    files = [REPO / "ea-chat-bot.py", *(REPO / "preprocessor").rglob("*.py"),
+             *(p for p in (REPO / "botcore").rglob("*.py") if "tests" not in p.parts)]
+    files = [p for p in files if "accounts" in (text := p.read_text()) or "preprocess" in text
+             or "scheduling_engine" in text]
+    assert {p.stem for p in files if at_import(p, reads)} == {"preprocess", "scheduling_engine"}
+    assert {p.stem for p in files if at_import(p, takes)} == {"preprocess"}
+
+
+@pytest.mark.parametrize("how", ["torn", "a directory"])
+def test_the_bot_the_web_app_and_the_mediator_start_with_a_damaged_record(tmp_path, how):
+    """Each is imported whole in a process of its own, with a scratch home."""
+    code = '''
+import os, sys
+repo, how = sys.argv[1:]
+sys.path[:0] = [repo + "/tests", repo + "/preprocessor", repo]
+import accounts
+from preprocessor import accounts as as_part
+accounts.is_owner = as_part.is_owner = lambda: True
+import turn_harness
+
+def damage(private):
+    private.chmod(0o700)
+    p = private / "accounts.json"
+    p.mkdir() if how == "a directory" else p.write_text('{"mail": {"back')
+bot = turn_harness.import_bot(prepare=damage)
+os.environ["EA_PRIVATE_DIR"] = str(turn_harness._SCRATCH / "home" / ".ea-private")
+import mail_mediator, home_screen, status_light
+from preprocessor.chat import web_frontend
+assert bot.handle_message_async and mail_mediator.main and web_frontend
+assert accounts.unreadable_line() and as_part.unreadable_line()
+print("started")
+'''
+    env = {**os.environ, "HOME": str(tmp_path), "TMPDIR": str(tmp_path), "EA_DIR": str(tmp_path / "ea"),
+           "HTTPS_PROXY": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9"}
+    r = subprocess.run([sys.executable, "-c", code, str(REPO), how], env=env, capture_output=True, text=True,
+                       timeout=120)
+    assert r.returncode == 0 and r.stdout.endswith("started\n"), r.stderr[-3000:]
+
+
+def test_a_change_to_the_main_calendar_is_refused_with_the_sentence(private):
+    _damage(private, "torn")
+    assert accounts.calendar_write_refusal(owner=True) == UNREADABLE
+    note = accounts.calendar_write_note(owner=True)
+    assert UNREADABLE in note and "Offer no time" in note and "ONLY READ" not in note
+    assert accounts.calendar_write_refusal(owner=False) == ""
+
+
+def test_show_and_the_other_status_reads_do_not_fail_on_a_damaged_record(private, monkeypatch, capsys):
+    import native_accounts
+    _damage(private, "torn")
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    assert accounts.main(["show"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["this_process_reads"] is None and "accounts.json" in shown["owner_copy_error"]
+    assert set(native_accounts.backends()) >= {"mail", "calendar"}
+
+
+def test_set_over_a_damaged_record_asks_for_the_calendar_it_cannot_know(private, monkeypatch, capsys):
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    _damage(private, "torn")
+    assert accounts.main(["set", "--mail", "graph"]) == 2
+    assert "give --calendar too" in capsys.readouterr().err
     assert accounts.owner_choice()[1]
+    assert accounts.main(["set", "--mail", "graph", "--calendar", "google"]) == 0
+    assert accounts.configured("calendar") == "google"
+    # A file others may write is not replaced: the line says what to do.
+    os.chmod(private / accounts.OWNER_FILE, 0o666)
+    capsys.readouterr()
+    assert accounts.main(["set", "--mail", "graph", "--calendar", "graph"]) == 1
+    assert "Not written: " in capsys.readouterr().err
+
+
+def test_the_doctor_has_one_row_for_a_damaged_record(private, tmp_path, monkeypatch):
+    doc = _doctor()
+    _damage(private, "torn")
+    monkeypatch.setattr(doc, "RESULTS", [])
+    doc.check_backends(tmp_path, owner=True)
+    [row] = doc.RESULTS
+    assert (row["status"], row["name"]) == ("FAIL", "backend choice")
+    assert UNREADABLE in row["detail"] and "accounts.json" in row["detail"]
+
+
+def test_the_doctor_asks_for_no_sign_in_while_the_record_is_damaged(private, tmp_path, monkeypatch):
+    """A person with Google alone is never sent to register a Microsoft app."""
+    doc = _doctor()
+    ea = _gmail_install(tmp_path)
+    _damage(private, "torn")
+    monkeypatch.setattr(doc, "RESULTS", [])
+    monkeypatch.setattr(doc, "_graph_auth_sources", lambda: [])
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    doc.check_backends(ea)
+    doc.check_auth(ea, env={})
+    rows = {r["name"]: r for r in doc.RESULTS}
+    assert [n for n, r in rows.items() if r["status"] == "FAIL"] == ["backend choice"]
+    assert rows["auth: mail and calendar sign-ins"]["detail"].startswith("not checked")
+    assert not [r for r in doc.RESULTS if "msal" in str(r) or "Microsoft" in str(r)]
+    assert {"auth: google drive", "auth: scheduled-send-hmac.key"} <= set(rows)
+
+
+def test_the_plain_line_hook_is_set_once_and_keeps_the_exit_status(monkeypatch, capsys):
+    import plain_errors
+    monkeypatch.setattr(sys, "excepthook", sys.__excepthook__)
+    plain_errors.install()
+    hook = sys.excepthook
+    plain_errors.install()
+    assert sys.excepthook is hook
+    with pytest.raises(SystemExit) as e:
+        hook(accounts.AccountsUnreadable, accounts.AccountsUnreadable(), None)
+    assert e.value.code == 75 and capsys.readouterr().err.strip() == UNREADABLE
+
+    class Plain(RuntimeError):
+        plain_line = True
+    with pytest.raises(SystemExit) as e:
+        hook(Plain, Plain("x"), None)
+    assert e.value.code == 1
 
 
 def test_the_macs_native_accounts_block_is_the_owner_copy_when_there_is_no_accounts_json(private):

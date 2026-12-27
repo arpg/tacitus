@@ -63,7 +63,16 @@ Two copies hold the choice, each a `mail` and a `calendar` block with a
   block of the owner-private native-accounts.json counts (the Mac's
   copy, native_accounts.backends); with neither, an owner process reads
   `graph`, which is what every install read before a second backend
-  existed. An unreadable or malformed owner copy also reads as `graph`.
+  existed. A copy that is there and cannot be read (torn, not a JSON
+  object, or refused by the owner checks) is never taken for the default:
+  `mail()`, `calendar()` and the questions about the choice raise
+  AccountsUnreadable, whose text is one plain sentence, so nothing is read
+  from an account the owner did not pick. A script ends on it with that one
+  line and EX_TEMPFAIL (plain_errors.py), and the status light has a
+  condition for it (status_light.src_accounts). An empty JSON object,
+  a missing block or an unknown value is no such error: each reads as the
+  default. A copy written in the last seconds is read again for a moment
+  first, since it may be seen half written.
 
 When the two copies disagree, the owner's copy wins for owner processes and
 the doctor names the difference (`disagreements`). Setup writes both.
@@ -240,6 +249,8 @@ client itself, as above.
 from __future__ import annotations
 
 import json
+import os
+import time
 from pathlib import Path
 
 # Each contract entry: name -> (parameters a caller passes, what it returns).
@@ -339,9 +350,14 @@ _CLIENTS = {"mail": {"graph": _graph, "gmail": _gmail},
 def calendar_write_refusal(*, owner: bool | None = None) -> str:
     """Why this install cannot add, move or delete an event on the main
     calendar, in one plain sentence, or "" when it can. The Google calendars
-    a staged event names with its `calendar` key are not the main calendar."""
-    if configured("calendar", owner=owner) != "macos":
-        return ""
+    a staged event names with its `calendar` key are not the main calendar.
+    With an owner's copy that cannot be read, that sentence: no event goes
+    on a calendar the owner may not have picked."""
+    try:
+        if configured("calendar", owner=owner) != "macos":
+            return ""
+    except AccountsUnreadable as e:
+        return str(e)
     return _mod("native_accounts").no_writes_line()
 
 
@@ -349,6 +365,10 @@ def calendar_write_note(*, owner: bool | None = None) -> str:
     """What a lane's prompt says where calendar_write_refusal refuses, ""
     where the main calendar takes changes."""
     line = calendar_write_refusal(owner=owner)
+    if line and line == unreadable_line(owner=owner):
+        return (f"THE USER'S MAIL AND MAIN CALENDAR ARE NOT READ NOW. {line} Say so in those words when mail, "
+                "the calendar or a meeting time is asked for. Offer no time, and never stage an event, a hold, a "
+                "move or a delete on the main calendar (a pending-event*.json with no \"calendar\" key).")
     return (f"THE USER'S MAIN CALENDAR IS ONLY READ ON THIS INSTALL. {line} Never stage an event, a hold, "
             "a move or a delete on it (a pending-event*.json with no \"calendar\" key), and never say one is "
             "coming: give the time and say to change it in the Calendar app. Offered times are not held. A "
@@ -358,6 +378,28 @@ def calendar_write_note(*, owner: bool | None = None) -> str:
 
 # The owner's copy of the choice, in the owner-private directory.
 OWNER_FILE = "accounts.json"
+
+# A copy that fails to read is read once more at once (it may be the file
+# another was just moved over) and, when it was written less than
+# SETTLE_AGE_S ago, after these waits (seconds): a file saved by hand can be
+# seen half written.
+SETTLE_WAITS = (0, 0.05, 0.1, 0.2, 0.4)
+SETTLE_AGE_S = 2.0
+
+
+class AccountsUnreadable(RuntimeError):
+    """The owner's copy of the choice is there and cannot be read. The
+    message is one plain sentence for a person, printed with no traceback
+    (plain_errors.py); the technical reason is owner_choice's."""
+    plain_line = True
+    exit_code = 75      # EX_TEMPFAIL, as scheduling_engine.GRAPH_TEMPFAIL_EXIT
+    code = "accounts-unreadable"
+
+    def __init__(self):
+        product = _mod("brand").product()
+        super().__init__(
+            f"{product} cannot read the file that says which mail and calendar are yours, so it reads "
+            f"neither. Run {product}'s setup again on its computer to write that file new.")
 
 
 def _mod(name: str):
@@ -415,49 +457,85 @@ def owner_choice() -> tuple[dict | None, str]:
     """(the owner's copy as {kind: {"backend", "account"}}, or None when the
     owner keeps none; a sentence when it could not be read, else ""). Read
     through the owner checks. With no accounts.json, the backend block of
-    native-accounts.json is the owner's copy when it has one."""
-    ot = _mod("owner_trust")
+    native-accounts.json is the owner's copy when it has one (the rest of
+    that file is the Mac backend's to judge)."""
     path = owner_file()
     try:
-        doc = json.loads(ot.read_owner_file(path))
-    except FileNotFoundError:
-        doc = None
-    except (OSError, ValueError, ot.OwnerTrustError) as e:
+        doc = _read_copy(path)
+        if doc is not None:
+            return {kind: _block(kind, doc.get(kind)) for kind in KNOWN}, ""
+        path = _mod("native_accounts").scope_path()
+        backend = (_read_copy(path) or {}).get("backend")
+    except (OSError, ValueError, RecursionError, _mod("owner_trust").OwnerTrustError) as e:
         return None, f"{path} is unreadable ({str(e)[:160]})"
-    if doc is not None:
-        if not isinstance(doc, dict):
-            return None, f"{path} does not hold a JSON object"
-        return {kind: _block(kind, doc.get(kind)) for kind in KNOWN}, ""
-    try:
-        na = _mod("native_accounts")
-        if na.scope_path().exists():
-            backend = na.load_scope().backend
-            if backend:
-                return {kind: _block(kind, {"backend": backend.get(kind)}) for kind in KNOWN}, ""
-    except Exception as e:
-        return None, f"native-accounts.json is unreadable ({str(e)[:160]})"
+    if isinstance(backend, dict) and any(backend.get(kind) in KNOWN[kind] for kind in KNOWN):
+        return {kind: _block(kind, {"backend": backend.get(kind)}) for kind in KNOWN}, ""
     return None, ""
+
+
+def _read_copy(path: Path) -> dict | None:
+    """The JSON object `path` holds, read through the owner checks; None when
+    there is no such file. Raises OSError, ValueError, RecursionError (nested
+    too deep) or OwnerTrustError for one that is there and cannot be read
+    (SETTLE_WAITS)."""
+    ot = _mod("owner_trust")
+    for wait in (*SETTLE_WAITS, None):
+        try:
+            doc = json.loads(ot.read_owner_file(path))
+            if not isinstance(doc, dict):
+                raise ValueError("it does not hold a JSON object")
+            return doc
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, RecursionError, ot.OwnerTrustError):
+            try:
+                age = time.time() - os.lstat(path).st_mtime
+            except FileNotFoundError:
+                return None     # only its directory fails the checks
+            except OSError:
+                age = SETTLE_AGE_S
+            if wait is None or (wait and abs(age) >= SETTLE_AGE_S):
+                raise
+            time.sleep(wait)
+
+
+def _owner_doc() -> dict:
+    """The owner's copy, or the defaults when the owner keeps none. Raises
+    AccountsUnreadable when it is there and cannot be read; left uncaught,
+    that ends a script with its one line."""
+    doc, err = owner_choice()
+    if err:
+        _mod("plain_errors").install()
+        raise AccountsUnreadable()
+    return doc or _default_choice()
+
+
+def unreadable_line(*, owner: bool | None = None) -> str:
+    """The plain sentence when this process reads the owner's copy and it
+    cannot be read, else "". Never raises."""
+    try:
+        choice("mail", owner=owner)
+    except AccountsUnreadable as e:
+        return str(e)
+    except Exception:
+        pass
+    return ""
 
 
 def choice(kind: str, *, owner: bool | None = None, config_path=None) -> dict:
     """{"backend", "account"} this process reads for `kind`: the owner's
-    copy in an owner process (`graph` and no account when it keeps none or
-    it cannot be read), ea-config.json in any other. Never raises."""
+    copy in an owner process (`graph` and no account when it keeps none),
+    ea-config.json in any other. Raises AccountsUnreadable when the owner's
+    copy is there and cannot be read."""
     owner = is_owner() if owner is None else owner
-    try:
-        if owner:
-            doc, _err = owner_choice()
-            return dict((doc or _default_choice())[kind])
-        return resident_choice(config_path)[kind]
-    except Exception:
-        return {"backend": DEFAULT, "account": ""}
+    return dict((_owner_doc() if owner else resident_choice(config_path))[kind])
 
 
 def configured(kind: str, *, owner: bool | None = None, config_path=None) -> str:
     """The backend this process reads for `kind` ("mail" or "calendar"):
     the owner's copy in an owner process, ea-config.json in any other, or
     the default when the copy, the block or the value is missing or not one
-    of KNOWN. Never raises."""
+    of KNOWN. Raises AccountsUnreadable as choice does."""
     return choice(kind, owner=owner, config_path=config_path)["backend"]
 
 
@@ -465,7 +543,8 @@ def account(kind: str, *, owner: bool | None = None, config_path=None) -> str:
     """The Google account a gmail or google backend reads, as this process
     reads the choice (for the calendar, the Gmail account when none is named
     for it); for a resident process with none named, the address
-    in user-profile.json. "" when none is known."""
+    in user-profile.json. "" when none is known. Raises AccountsUnreadable
+    as choice does."""
     owner = is_owner() if owner is None else owner
     acct = choice(kind, owner=owner, config_path=config_path)["account"]
     if not acct and kind == "calendar":
@@ -488,9 +567,9 @@ def disagreements(config_path=None) -> list[str]:
     owner keeps no copy and ea-config.json names only the defaults."""
     resident = resident_choice(config_path)
     doc, err = owner_choice()
-    out = []
     if err:
-        out.append(f"{err}; owner processes read {DEFAULT} until it is fixed")
+        return [f"{err}; owner processes read no mail and no main calendar until it is fixed"]
+    out = []
     owner = doc or _default_choice()
     for kind in KNOWN:
         r, o = resident[kind], owner[kind]
@@ -594,6 +673,14 @@ def doctor_rows(backends: dict) -> list[dict]:
     return rows
 
 
+def _reads() -> dict | None:
+    """What this process reads for each kind, None when it reads nothing."""
+    try:
+        return {k: choice(k) for k in KNOWN}
+    except AccountsUnreadable:
+        return None
+
+
 def write_owner_choice(doc: dict) -> Path:
     """Write the owner's copy of the choice ({kind: {"backend", "account"}},
     unknown values as the default) to <private dir>/accounts.json, 0600,
@@ -624,19 +711,26 @@ def main(argv=None) -> int:
         doc, err = owner_choice()
         print(json.dumps({"resident_copy": resident_choice(), "owner_copy": doc,
                           "owner_copy_error": err, "owner_process": is_owner(),
-                          "this_process_reads": {k: choice(k) for k in KNOWN},
+                          "this_process_reads": _reads(),
                           "disagreements": disagreements() if is_owner() else []}, indent=1))
         return 0
     if not is_owner():
         print("accounts.py set writes the owner's copy: run it as the owner, not as the "
               "assistant's user.", file=sys.stderr)
         return 2
-    current, _err = owner_choice()
+    current, err = owner_choice()
+    if err and not a.calendar:
+        print(f"{err}, so the calendar it names is not known: give --calendar too.", file=sys.stderr)
+        return 2
     current = current or _default_choice()
     cal = {"backend": a.calendar or current["calendar"]["backend"],
            "account": a.calendar_account or current["calendar"]["account"]}
-    path = write_owner_choice({"mail": {"backend": a.mail, "account": a.mail_account},
-                               "calendar": cal})
+    try:
+        path = write_owner_choice({"mail": {"backend": a.mail, "account": a.mail_account},
+                                   "calendar": cal})
+    except _mod("owner_trust").OwnerTrustError as e:
+        print(f"Not written: {e}", file=sys.stderr)
+        return 1
     print(f"Wrote {path}. Set the same values in ea-config.json (mail.backend, mail.account, "
           f"calendar.backend, calendar.account) so the assistant's own view matches.")
     return 0

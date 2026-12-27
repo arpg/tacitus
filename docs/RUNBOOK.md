@@ -428,6 +428,23 @@ mode with no chat) name the file, the reason and the repair.
 **Detection:** the status light says the work is held, with or without the
 sentinel; sentinel check `pause_readable` where it is scheduled.
 
+## The record of which mail and calendar to read cannot be read
+
+**Symptom:** no new mail in the ledger, no briefing, no meeting times. Each
+job's log ends in one line: "Tacitus cannot read the file that says which mail
+and calendar are yours, so it reads neither." The job exits with code 75.
+
+**Cause:** `~/.ea-private/accounts.json` (without it, the `backend` block of
+`native-accounts.json`) is there and is damaged or fails the owner checks. No
+job takes the default then, since the default may be another account.
+
+**Fix:** `python3 scripts/ea-doctor.py`. Its `backend choice` row names the file
+and the reason. Run setup again, or `python3 preprocessor/accounts.py set
+--mail <graph|gmail> [--mail-account <address>] --calendar <graph|google|macos>`.
+
+**Detection:** the status light, with or without the sentinel; Home says it
+where today's calendar is.
+
 ## Incident-note template (`docs/_local/incidents/YYYY-MM-DD-slug.md`)
 
 ```markdown
