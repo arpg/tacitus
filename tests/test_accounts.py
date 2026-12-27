@@ -689,23 +689,23 @@ def private_here(private, monkeypatch):
 def test_a_record_replaced_all_the_time_is_never_an_error(private_here):
     docs = [{"calendar": {"backend": b}} for b in ("google", "macos")]
     accounts.write_owner_choice(docs[0])
-    stop = threading.Event()
+    written = []
 
     def write():
-        n = 0
-        while not stop.wait(0.001):
-            n += 1
+        for n in range(100):
             accounts.write_owner_choice(docs[n % 2])
+            written.append(n)
+            time.sleep(0.001)
     t = threading.Thread(target=write)
     t.start()
     try:
-        for _ in range(300):
+        while t.is_alive():
             doc, why = accounts.owner_choice()
             assert doc, why or "the record was read as missing"
             assert doc["calendar"]["backend"] in ("google", "macos")
     finally:
-        stop.set()
         t.join()
+    assert len(written) == 100, "the writer stopped early"
 
 
 def test_a_record_replaced_between_its_open_and_its_check_is_read_again(private_here, monkeypatch):
