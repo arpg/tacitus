@@ -2493,7 +2493,9 @@ builder) is the normal state of a new install.
   every turn with a 401: the bot's reply and the sentinel name it from the
   first such turn. Your own Claude Code's login is separate:
   `claude auth login`, or in Docker `docker compose run --rm owner claude
-  auth login`.
+  auth login`. Where that Claude sorts your mail, the sentinel's
+  `owner_claude_login` and the status light say when Anthropic turned its
+  last run away.
 - **The Codex sign-in has ended** (the doctor's `ea-bot: Codex login` or
   `your Codex login`, the sentinel's `ea_bot_codex_login` or
   `owner_codex_login`, or the status light's "Codex sign-in needs you"):

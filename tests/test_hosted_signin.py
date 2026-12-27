@@ -236,7 +236,7 @@ def _no_card_in_docker(place) -> str:
     import status_light
     text = H.plan("codex")["text"]
     assert H.plan("codex")["status"] == "error" and H.available("codex") == (False, text)
-    assert not status_light._ai_from_chat("codex")
+    assert not status_light._ai_from_chat("codex", A)
     row = H._codex_row()
     assert "action" not in row and "step" not in row and row["words"].startswith("Signed out. ")
     assert row["words"].endswith(text.split(": ", 1)[1])
@@ -250,7 +250,7 @@ def _no_card_in_docker(place) -> str:
 
 def test_the_card_works_in_docker(docker):
     import status_light
-    assert H.plan("codex")["accounts"] == [A] and status_light._ai_from_chat("codex")
+    assert H.plan("codex")["accounts"] == [A] and status_light._ai_from_chat("codex", A)
     assert H._codex_row()["action"]["say"] == "connect Codex"
     out, _ = _run(docker)
     assert out["status"] == "ok" and docker.login(A) == fake.login("pat", 2)

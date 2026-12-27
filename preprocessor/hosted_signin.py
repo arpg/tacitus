@@ -478,6 +478,16 @@ def available(key: str, account: str = "") -> tuple[bool, str]:
     return False, ":information_source: " + at_the_computer(key, account)
 
 
+def repairs(key: str, account: str) -> bool:
+    """Whether the card of `connect <service>` can sign `account` in here. The
+    owner's is offered only where this process sees that it has work: in the
+    Docker install the bot's container has no volume for it."""
+    import claude_login
+    import codex_login
+    login = claude_login if key == "claude" else codex_login
+    return available(key, account)[0] and (account != codex_login.OWNER or login.owner_used())
+
+
 def _claude_here(account: str) -> bool:
     """Claude Code can sign `account` in from the chat. On a Mac it keeps a
     login in the keychain, which a program in the background may not open, so
@@ -657,12 +667,24 @@ def _card_lines(p: Provider, accounts: list[str], broken: bool, with_key: bool =
     return lines
 
 
+def _claude_states() -> dict:
+    """claude_login.state of each Claude account that has work here. The
+    owner's counts as signed out while its last run was turned away, which
+    `claude auth status` cannot tell."""
+    import claude_login as cl
+    states = {cl.ASSISTANT: cl.state(cl.ASSISTANT)}
+    if cl.owner_used():
+        ok, ends = cl.state(cl.OWNER)
+        states[cl.OWNER] = (False if cl.owner_refused() else ok, ends)
+    return states
+
+
 def _paste_plan(p: Provider, can_paste: bool) -> dict:
     """The plan of a Claude sign-in: the accounts that are signed out, or
     whose login ends soon; with none, the assistant's own. An account that
     cannot sign in from here gets its step."""
     import claude_login as cl
-    states = {a: cl.state(a) for a in (cl.ASSISTANT, *([cl.OWNER] if cl.owner_used() else []))}
+    states = _claude_states()
     broken = [a for a, (ok, _ends) in states.items() if ok is False]
     accounts = broken or [a for a, (_ok, ends) in states.items() if ends_soon(ends)] or [cl.ASSISTANT]
     here = [a for a in accounts if can_paste and available(p.key, a)[0]]
@@ -971,6 +993,8 @@ def _settle(p: Provider, account: str, was: dict) -> tuple[str, str]:
                       f"and {p.company} refuses that one. I could not remove it. At the computer, {out}. If someone "
                       f"set {_brand.product()} up for you, ask them.", "old token stays")
     _record(p.key, account)
+    if account == claude_login.OWNER and proof == "ok" and token != "kept":
+        claude_login.note_owner("")     # it answered, as the next run that sorts mail would
     more = {"gone": f" I removed an old sign-in token that {p.company} refuses.",
             "works": " An older token on the computer still works, and Claude Code uses it first."}.get(token, "")
     if not proof:
@@ -1517,7 +1541,7 @@ def _claude_row() -> dict:
     """Claude's row. The end of a sign-in comes from the program's own word
     for it (`claude auth status`), and no model runs for it."""
     import claude_login as cl
-    states = {a: cl.state(a) for a in (cl.ASSISTANT, *([cl.OWNER] if cl.owner_used() else []))}
+    states = _claude_states()
     bad = [a for a, (ok, _ends) in states.items() if ok is False]
     soon = [a for a, (_ok, ends) in states.items() if ends_soon(ends)]
     if not bad and cl.owner_turned_away():

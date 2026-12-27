@@ -240,6 +240,27 @@ def test_with_no_place_to_paste_the_words_give_the_step_of_each_account_that_is_
     assert (f"`{C.sign_in_command(A)}`" in plan["text"]) is (A in out) and f"`{C.sign_in_command(O)}`" in plan["text"]
 
 
+def test_the_card_repairs_the_owners_sign_in_that_only_a_run_found_lost(place):
+    """`auth status` still counts it as a login."""
+    C.note_owner("Not logged in. Please run /login")
+    assert H.plan("claude")["accounts"] == [O]
+    row = H._claude_row()
+    assert row["words"].startswith("Signed out for sorting your mail.") and row["action"]["say"] == "connect Claude"
+    assert _run((O,))[0]["status"] == "ok"
+    assert not C.owner_refused() and H.plan("claude")["accounts"] == [A] and H._claude_row()["ok"]
+
+
+@pytest.mark.parametrize("proof, token, ended", [("ok", "none", True), ("ok", "works", True), ("ok", "gone", True),
+                                                 ("ok", "kept", False), ("", "none", False)])
+def test_only_a_run_that_answered_ends_the_owners_lost_sign_in(place, monkeypatch, proof, token, ended):
+    C.note_owner("Not logged in. Please run /login")
+    monkeypatch.setattr(C, "settle", lambda account: (proof, token))
+    H._settle(H.PROVIDERS["claude"], A, {})
+    assert C.owner_refused(), "the assistant's sign-in is another one"
+    H._settle(H.PROVIDERS["claude"], O, {})
+    assert C.owner_refused() is not ended
+
+
 def test_an_account_that_cannot_sign_in_from_here_keeps_its_own_step(place, monkeypatch):
     """Two are signed out: the card repairs the one it can and names the other."""
     monkeypatch.setattr(H, "trusted_program", lambda key: "")
