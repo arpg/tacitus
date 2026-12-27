@@ -165,7 +165,7 @@ def test_shadow_mode_keeps_the_primary_scheduling_channel(tmp_path):
 
 BOT_FNS = (
     "_sched_seen", "_sched_mark_seen", "_sched_save_seen", "_untrusted_field",
-    "_sched_owner_word", "_sched_word_note", "_proactive_scheduling_prompt", "_proactive_followup_prompt", "_scheduling_proactive_tick",
+    "_sched_owner_word", "_sched_word_note", "_booked_look", "_proactive_scheduling_prompt", "_proactive_followup_prompt", "_scheduling_proactive_tick",
     "_turn_lane", "_core_room_names", "_core_channel", "_owner_dm_channels",
     "_owner_destination", "_thread_channel", "_web_thread_channel", "_delivery_channel",
     "_staged_route", "_owner_card_channel", "_cards_in_thread", "_card_home", "_post_dm_breadcrumb",
@@ -417,3 +417,11 @@ def test_a_window_longer_than_the_meeting_reaches_the_turn_as_a_window(acc_bot, 
     assert EVENT["start"] not in prompt, "its start is not the accepted time"
     assert "earliest free start in that window" in prompt
     assert "If no start in the window is free: stage nothing and never confirm it." in prompt
+    # the same in a conversation this thread handles already
+    again = _acc_req(staged_event=None, window=window, handoff="The start is open.",
+                     message_id="m-acc-2", source_message_id="m-acc-2")
+    assert _queue(monkeypatch, queue, again) == 1
+    ns["_scheduling_proactive_tick"]()
+    prompt = _Thread.started[1][3]
+    assert "follow-up" in prompt and json.dumps(window) in prompt
+    assert "events-with --person" in prompt and "stage nothing and draft nothing" in prompt

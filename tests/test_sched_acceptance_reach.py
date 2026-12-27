@@ -286,62 +286,134 @@ def test_queue_scheduling_leaves_an_existing_invite_out_before_the_register(monk
 
 # ── a window longer than the meeting ──────────────────────────────────
 
-WINDOW_OFFER = "Hi Morgan, a 30-minute call? I have Tue Dec 1, 2026, 1:00-4:00 PM MT or Wed Dec 2, 2026, 9:00-11:00 AM MT. Kit"
-TOOK = "Hi Kit, Tue Dec 1, 2026, 1:00-4:00 PM MT works for me."
+WINDOW = "Tue Dec 1, 2026, 1:00-4:00 PM MT"
+WINDOW_OFFER = f"Hi Morgan, a 30-minute call? I have {WINDOW} or Wed Dec 2, 2026, 9:00-11:00 AM MT. Kit"
+TOOK = f"Hi Kit, {WINDOW} works for me."
+NEXT_DAY = "2026-11-04T10:00:00Z"   # when the meeting was made: after the reply
 
 
-def _window_item(reply=TOOK, mid="m-pick", to=(THEM,)):
+def _window_item(reply=TOOK, mid="m-pick", conv="conv-1", to=(THEM,)):
+    """One reply as the detector plans it (its preview is 255 characters)."""
     offer = st.offers_from_sent([_sent(WINDOW_OFFER, to=to)], tz=TZ)["conv-1"]
-    kind, picks, _others = st.classify_reply(reply, offer["times"], today=AT.date(), tz=TZ, at=AT)
+    text = st.new_text(reply[:255])
+    kind, picks, _others = st.classify_reply(text, offer["times"], today=AT.date(), tz=TZ, at=AT)
     assert kind == "accepted"
-    plan = sa.build_event(picks[0], offer=offer, conversation_id="conv-1", ctx=CTX, now=AT,
+    plan = sa.build_event(picks[0], offer=offer, conversation_id=conv, ctx=CTX, now=AT,
                           reply={"from": THEM, "from_name": "Morgan Vasquez", "subject": "Re: Seminar visit",
-                                 "text": reply})
-    assert plan["event"] is None and "The start is open." in plan["why"]
-    return dict(_item(mid=mid), acceptance=plan)
+                                 "text": text})
+    return dict(_item(mid=mid, conv=conv), acceptance=plan, received="2026-11-03T17:00:00Z", words=reply)
 
 
 def _event(start="14:15", end="14:45", **kw):
     return {"id": "e1", "subject": "Catch-up", "attendees": 2, "others": 1, "event_type": "singleInstance",
-            "start_local": f"2026-12-01T{start}:00-07:00", "end_local": f"2026-12-01T{end}:00-07:00", **kw}
+            "my_response": "organizer", "start_local": f"2026-12-01T{start}:00-07:00",
+            "end_local": f"2026-12-01T{end}:00-07:00", **kw}
 
 
-def _quiet(item, events=(), attendees=(THEM,), staged=(), offers=None, created="2026-11-03T16:55:00Z"):
-    base = _calendar(list(events), attendees=list(attendees))
+def _quiet(item, events=(), who=(THEM,), staged=(), offers=None, created=NEXT_DAY, said="accepted", **full):
+    """quiet_existing over a calendar that, like the real one, returns only
+    what overlaps the span it is asked for. (the items left, the reads)"""
+    reads = []
 
     def read(argv):
-        got = base(argv)
-        return dict(got, createdDateTime=created) if argv[0] == "get-event" and created else got
-    left = sa.quiet_existing([item], staged=list(staged), offers=offers or {}, read=read, now=AT)
-    return left, base.reads
+        reads.append(argv[0])
+        if argv[0] == "calendar-view":
+            a, b = (datetime.fromisoformat(argv[argv.index(f) + 1]) for f in ("--start", "--end"))
+            return {"events": [e for e in events if not e["start_local"] or
+                               datetime.fromisoformat(e["start_local"]) < b and datetime.fromisoformat(e["end_local"]) > a]}
+        got = {"attendees": [{"emailAddress": {"address": x}, "status": {"response": said}} for x in who],
+               "organizer": {"emailAddress": {"address": ME}}, **full}
+        return dict(got, createdDateTime=created) if created else got
+    left = sa.quiet_existing([item], staged=list(staged), offers=offers or {}, read=read, now=AT,
+                             whole=lambda mid: st.new_text(item["words"]))
+    return left, reads
 
 
 def test_a_window_whose_meeting_is_booked_opens_no_thread(store):
-    left, reads = _quiet(_window_item(), [_event()])
+    item = _window_item()
+    assert item["acceptance"]["event"] is None and "The start is open." in item["acceptance"]["why"]
+    left, reads = _quiet(item, [_event()])
     assert left == [] and reads == ["calendar-view", "get-event"]
     log = sa._store_read()
     assert [r["status"] for r in log] == ["exists"] and log[0]["why"].startswith("It is on your calendar already")
     again, reads = _quiet(_window_item(), [])
     assert again == [] and reads == [], "logged once: a later run reads no calendar"
-    # a calendar that does not say when an event was made
-    assert _quiet(_window_item(mid="m-2") | {"conversation_id": "conv-2"}, [_event()], created="")[0] == []
-
-
-def test_a_card_that_waits_for_a_time_in_the_window_opens_no_thread(store):
-    card = {"action": "event_create", "start": TUE, "attendees": THEM}
-    assert _quiet(_window_item(), staged=[card])[0] == []
-    assert _quiet(_window_item(mid="m-2") | {"conversation_id": "conv-2"},
-                  staged=[dict(card, start="2026-12-01T16:00:00-07:00"), dict(card, attendees=OTHER)])[0], \
-        "a card after the window, or for someone else, is another meeting's"
 
 
 @pytest.mark.parametrize("events,kw", [
-    ([_event(subject="Morgan and Sam: budget")], {"attendees": (OTHER,)}),   # their first name in a title
+    ([_event()], {"created": ""}),                                           # a calendar that does not say when
+    ([_event(end="14:40")], {}),                                             # a calendar's own short meeting
+    ([_event(others=2)], {"who": (THEM, OTHER)}),                            # the offer went to both
+])
+def test_the_meeting_in_the_window_is_known_by_its_people_and_length(store, events, kw):
+    assert _quiet(_window_item(to=(THEM, OTHER)), events, **kw)[0] == []
+
+
+@pytest.mark.parametrize("reply", [
+    "Tuesday works for me.",
+    "Tuesday, any time from 1 to 4 works.",
+    "Dear Dr. Calloway,\n\nThank you so much! Tuesday, December 1st from 1:00 to 4:00 pm works great for me. "
+    "Looking forward to it.\n\nBest regards,\nMorgan Vasquez",
+    f"Hi Kit,\n\n{WINDOW} works, thanks!\n\nMorgan\n\nGet Outlook for iOS",
+    f"{WINDOW} works.\n\nOn Mon, Nov 2, 2026 at 8:00 PM Kit Calloway wrote:\n> Could you send the draft budget?",
+])
+def test_a_reply_that_is_only_the_yes_opens_no_thread(store, reply):
+    assert _quiet(_window_item(reply), [_event()])[0] == []
+
+
+def test_a_window_named_by_its_day_is_staged_as_before_when_nothing_is_booked(store):
+    item = _window_item("Tuesday works for me.")
+    assert item["acceptance"]["event"]["start"] == "2026-12-01T13:00:00-07:00"
+    assert _quiet(item, [])[0] == [item]
+
+
+@pytest.mark.parametrize("reply", [
+    "I can't make 2:15 after all. {w} works otherwise.",
+    "Something came up at 2:15. {w} still works, just later than that.",
+    "{w} works, preferably after 3.",
+    "{w} works, but I need an hour.",
+    "{w} works. Please add my student to the invite.",
+    "{w} works for me. Please send me the agenda and the draft budget first.",
+    "{w} might work, I need to check with my team.",
+    "{w} should work, will confirm tomorrow.",
+    "{w} probably works.",
+    "{w} works. I will send a Zoom link.",
+    "{w} works. Should I bring the draft budget?",
+    "{w} works. So does Wednesday.",
+    "{w} works. " + "It was good to see the group at the workshop last week. " * 5 + "Can we meet in your office?",
+])
+def test_a_window_reply_that_says_more_than_yes_keeps_the_thread(store, reply):
+    item = _window_item(reply.format(w=WINDOW))
+    assert _quiet(item, [_event()]) == ([item], []), "the calendar is not even asked"
+
+
+@pytest.mark.parametrize("text", ["1:00-3:00 PM works.", "Any time from 2 to 4 works.", "Wednesday, 1:00-4:00 PM works.",
+                                  "Tuesday, December 8, 1:00-4:00 PM works.", "Tuesday, 1:00-4:00 PM ET works.",
+                                  "Tuesday at 1:00 works.", "Tuesday or Wednesday works.",
+                                  "Thanks, Morgan", ""])
+def test_a_yes_to_another_time_is_no_yes_to_the_window(text):
+    assert not sa.only_yes(text, _window_item()["acceptance"]["probe"], ["Morgan"])
+
+
+def test_a_reply_that_cannot_be_read_whole_keeps_the_thread(store):
+    item = dict(_window_item(), words="")
+    assert _quiet(item, [_event()]) == ([item], [])
+
+
+@pytest.mark.parametrize("events,kw", [
+    ([_event(subject="Morgan and Sam: budget")], {"who": (OTHER,)}),         # their first name in a title
     ([_event(subject="Seminar visit", others=0, attendees=0)], {}),          # the thread's subject, no one on it
-    ([_event(start="12:30", end="13:30")], {}),                              # not inside the window
+    ([_event(start="12:30", end="13:05")], {}),                              # not inside the window
     ([_event(start_local="", end_local="")], {}),                            # its time cannot be told
     ([_event(event_type="occurrence")], {}),                                 # a standing meeting they share
-    ([_event()], {"created": "2026-11-01T10:00:00Z"}),                       # made before the offer
+    ([_event(event_type="exception")], {}),                                  # one moved time of it
+    ([_event()], {"created": "2026-11-03T16:00:00Z"}),                       # made after the offer, before the reply
+    ([_event()], {"isCancelled": True}),
+    ([_event()], {"said": "declined"}),                                      # they declined it
+    ([_event(my_response="declined")], {}),                                  # he declined it
+    ([_event(subject="All-hands", others=41)], {"who": (THEM, OTHER)}),
+    ([_event(others=2)], {"who": (THEM, OTHER)}),                            # the offer went to one of the two
+    ([_event(subject="Workshop", start="13:00", end="16:00")], {}),          # much longer than the meeting
     ([_event(ea_hold=True)], {}),
     ([], {}),
 ])
@@ -351,19 +423,68 @@ def test_another_meeting_in_the_window_keeps_the_thread(store, events, kw):
     assert left == [item] and sa._store_read() == []
 
 
+def test_someone_the_offer_did_not_go_to_makes_it_another_meeting(store):
+    item = _window_item(to=(THEM, OTHER))
+    assert _quiet(item, [_event(others=2)], who=(THEM, "lee.park7@example.org"))[0] == [item]
+
+
 def test_a_calendar_that_cannot_be_read_keeps_the_thread(store):
     item = _window_item()
-    assert sa.quiet_existing([item], staged=[], offers={}, read=lambda argv: {"error": "no answer"}, now=AT) == [item]
+    assert sa.quiet_existing([item], staged=[], offers={}, read=lambda argv: {"error": "no answer"}, now=AT,
+                             whole=lambda mid: TOOK) == [item]
 
 
-@pytest.mark.parametrize("reply", [
-    "Tue Dec 1, 2026, 1:00-4:00 PM MT probably works.",
-    "Tue Dec 1, 2026, 1:00-4:00 PM MT works. I will send a Zoom link.",
-    "Tue Dec 1, 2026, 1:00-4:00 PM MT works. Should I bring the draft budget?",
+CARD = {"action": "event_create", "start": TUE, "end": "2026-12-01T14:45:00-07:00", "attendees": THEM}
+
+
+@pytest.mark.parametrize("card,left", [
+    (CARD, 0),
+    (dict(CARD, conversation_id="conv-1"), 0),
+    (dict(CARD, conversation_id="conv-7"), 1),                               # another thread's invite
+    (dict(CARD, start="2026-12-01T16:00:00-07:00", end="2026-12-01T16:30:00-07:00"), 1),
+    (dict(CARD, end="2026-12-01T16:00:00-07:00"), 1),
+    (dict(CARD, attendees=OTHER), 1),
+    (dict(CARD, attendees=f"{THEM},{OTHER}"), 1),
 ])
-def test_a_window_reply_that_is_not_a_plain_yes_keeps_the_thread(store, reply):
-    item = _window_item(reply)
-    assert _quiet(item, [_event()]) == ([item], []), "the calendar is not even asked"
+def test_a_card_in_the_window_counts_when_it_is_this_meeting(store, card, left):
+    assert len(_quiet(_window_item(), staged=[card])[0]) == left
+
+
+def test_a_live_offer_in_the_window_opens_no_thread(store):
+    offers = {"d-1": {"state": "offered", "event": dict(CARD, conversation_id="conv-1")}}
+    assert _quiet(_window_item(), offers=offers)[0] == []
+    other = {"d-1": {"state": "offered", "event": dict(CARD, conversation_id="conv-7")}}
+    item = _window_item(mid="m-2", conv="conv-2")
+    assert _quiet(item, offers=other)[0] == [item]
+
+
+def test_an_invite_staged_before_does_not_silence_a_later_wider_answer(store):
+    sa._store_append({"key": "k0", "message_id": "m-0", "conversation_id": "conv-1", "status": "staged",
+                      "event": dict(CARD, conversation_id="conv-1")})
+    item = _window_item()
+    assert _quiet(item)[0] == [item]
+
+
+@pytest.mark.parametrize("tail,kept", [("", False), ("Could we meet in your office instead?", True)])
+def test_a_long_reply_is_read_whole_before_its_thread_is_dropped(store, monkeypatch, tail, kept):
+    """The question comes after the preview's end; the event is booked."""
+    from preprocessor import preprocess as pp
+    monkeypatch.setattr(sa, "context", lambda *a, **k: CTX)
+    monkeypatch.setattr(sa, "_now", lambda: AT)
+    reply = f"{TOOK}\n\n" + "Thank you so much. Looking forward to it.\n" * 7 + tail
+    assert "office" not in reply[:255]
+    monkeypatch.setattr(pp, "sched_channel_configured", lambda *a: True)
+    monkeypatch.setattr(pp.graph, "get_message_full", lambda mid: {"body": {"contentType": "text", "content": reply}})
+    monkeypatch.setattr(sa, "waiting_invites", lambda: [CARD])
+    monkeypatch.setattr(sa, "_live_offers", lambda: {})
+    monkeypatch.setattr(pp, "lane_scheduling", lambda reqs, *a, **k: reqs)
+    monkeypatch.setattr(pp, "register_new_scheduling_requests", lambda reqs: reqs)
+    queued = []
+    monkeypatch.setattr(pp, "write_proactive_queue", lambda reqs: queued.extend(reqs) or len(reqs))
+    found = pp.detect_scheduling_requests([_inbound(reply[:255])], [], gate=None, sent_full=[_sent(WINDOW_OFFER)])
+    assert found[0]["acceptance"]["probe"]["window"]
+    pp.queue_scheduling(found, gate=None)
+    assert [r["message_id"] for r in queued] == (["m-pick"] if kept else [])
 
 
 def test_the_window_they_took_goes_to_the_thread(store):
