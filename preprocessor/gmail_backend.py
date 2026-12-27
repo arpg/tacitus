@@ -48,6 +48,9 @@ Each message is a dict in Graph's shape, built from one users.messages.get
                           in that order, else ARCHIVE (All Mail). A message
                           with both INBOX and SENT (mail to oneself) is in
                           INBOX.
+    sent_copy             Gmail's own field, beside `from`: whether the
+                          message is a copy of one sent from the account
+                          (own_mail.gmail_sent, from its labels and headers)
     body                  on request: the text/html part as {"contentType":
                           "html"}, else the plain text as "text"
 
@@ -147,6 +150,13 @@ try:
 except ModuleNotFoundError:  # imported as preprocessor.<module>
     from preprocessor import release_packages  # noqa: F401
 import requests
+
+try:
+    import own_mail
+except ModuleNotFoundError as e:
+    if e.name != "own_mail":
+        raise
+    from preprocessor import own_mail
 
 INBOX, SENT, DRAFT, TRASH, SPAM, ARCHIVE = "INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "ARCHIVE"
 FOLDER_LABELS = {"inbox": INBOX, "sentitems": SENT, "drafts": DRAFT}
@@ -325,6 +335,7 @@ def to_message(msg: dict, user_labels: dict | None = None, full_body: bool = Fal
         "isDraft": DRAFT in labels,
         "hasAttachments": any(not meta["is_inline"] for _p, meta in _files(payload)),
         "parentFolderId": folder_of(labels),
+        own_mail.SENT_COPY: own_mail.gmail_sent(labels, h),
         "flag": {"flagStatus": "flagged" if "STARRED" in labels else "notFlagged"},
         "categories": [user_labels[x] for x in labels if user_labels and x in user_labels],
     }
@@ -373,7 +384,10 @@ def _field_list(fields) -> list:
 
 
 def _pick(m: dict, fields) -> dict:
-    return {f: m[f] for f in _field_list(fields) if f in m}
+    fields = _field_list(fields)
+    # Who sent a message is its sender line and whether Gmail holds it as
+    # sent (own_mail.py), so the two go together.
+    return {f: m[f] for f in (*fields, *([own_mail.SENT_COPY] if "from" in fields else [])) if f in m}
 
 
 def list_address(h: dict) -> str:

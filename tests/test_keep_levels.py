@@ -90,7 +90,7 @@ def _chat(result=RECORD):
 
 def _msg(mid, conv, frm=APPLICANT, subject=APPLY_SUBJECT, cc=(), received=None, name="Morgan Applicant"):
     return {"id": mid, "conversationId": conv, "receivedDateTime": received or _iso(NOW - timedelta(hours=2)),
-            "subject": subject, "hasAttachments": False, "isDraft": False,
+            "subject": subject, "hasAttachments": False, "isDraft": False, "parentFolderId": "f-inbox",
             "from": {"emailAddress": {"name": name, "address": frm}},
             "toRecipients": [{"emailAddress": {"address": ME}}],
             "ccRecipients": [{"emailAddress": {"address": a}} for a in cc]}
@@ -374,7 +374,10 @@ def test_a_stored_record_lifts_only_on_an_act_of_the_user(env):
                 "no sender", "internal sender", "from the user", "anything else"):
         assert _decide(dict(applicant, exempt=why))["level"] == "local", why
     for why in pr.OWNER_ACTS:
-        assert _decide(dict(applicant, exempt=why))["level"] == "summary", why
+        assert _decide(dict(applicant, exempt=why, exempt_rule=pr.SENT_RULE))["level"] == "summary", why
+    # what a record says of his sent mail counts when it was read from Sent Items
+    for why in pr.SENT_ACTS:
+        assert _decide(dict(applicant, exempt=why))["level"] == "local", why
 
 
 def test_the_owner_acts_are_the_words_the_admissions_filter_says(env):
@@ -446,11 +449,23 @@ def test_the_engaged_store_starts_a_new_thread_at_summary(env):
 
 
 def test_the_tick_records_whom_the_user_wrote_to(env):
-    st = {"engaged_seeded": "2026-11-01T00:00:00Z", "engaged_days": mp.ENGAGED_BOOTSTRAP.days}
+    """From Sent Items, never from the sender line of listed mail."""
     own = dict(_msg("s1", "c1", frm=ME, subject="Re: " + APPLY_SUBJECT), sentDateTime="2026-11-03T15:00:00Z")
     own["toRecipients"] = [{"emailAddress": {"address": APPLICANT}}]
-    assert mp._note_engaged(st, [own], {ME}, graph=None, now=NOW) == 1
-    assert APPLICANT in pr.load_engaged()
+
+    class G(FakeGraph):
+        sent: list = []
+
+        def graph_get_all(self, path, params=None):
+            assert "sentitems" in path
+            return list(self.sent)
+    st = {"sent_rule": pr.SENT_RULE, "sent_read": "2026-11-03T12:00:00Z"}
+    pr.note_engaged({}, fresh=True)
+    assert mp._note_sends(st, [own], {ME}, graph=G({}), now=NOW) == 0
+    assert pr.load_engaged() == {} and st["sent_threads"] == {}
+    G.sent = [own]
+    assert mp._note_sends(st, [own], {ME}, graph=G({}), now=NOW) == 1
+    assert APPLICANT in pr.load_engaged() and st["sent_threads"] == {"c1": "2026-11-03T15:00:00Z"}
 
 
 # ── FACT_FIELDS ───────────────────────────────────────────────────────
@@ -520,7 +535,7 @@ def test_the_regression_thread_reaches_the_scheduling_sweep_at_summary(env):
     _extract(own, "Happy to talk. Would Tuesday at 2:15 pm or Wednesday at 10 am work?",
              result=dict(RECORD, ask="Pick one of the times.", offered_times=["2026-11-10T14:15:00"]), own=True)
     st = mp.load_state()
-    st["own_sent"] = {"conv-1": _iso(NOW - timedelta(days=2))}
+    st.update(sent_threads={"conv-1": _iso(NOW - timedelta(days=2))}, sent_rule=pr.SENT_RULE)
     mp.save_state(st)
     pr.reset()
     accept = _msg("m-accept", "conv-1", subject="Re: " + APPLY_SUBJECT, received=_iso(NOW - timedelta(hours=1)))

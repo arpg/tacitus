@@ -86,6 +86,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import owner_trust as _owner_trust  # noqa: E402
 import packs as _packs  # noqa: E402
 import model_routing as _routing  # noqa: E402
+import own_mail  # noqa: E402
 import remote_llm  # noqa: E402
 import role_vocabulary as _vocab  # noqa: E402
 import claude_cli  # noqa: E402
@@ -281,9 +282,15 @@ def _addrs(recs) -> list[str]:
     return [a for a in (_addr(r) for r in recs or []) if a]
 
 
-def message_key(msg: dict) -> str:
-    """Stable across folder moves (Outlook mints a new id on every move)."""
-    return f"{msg.get('conversationId') or ''}|{msg.get('receivedDateTime') or ''}"
+SENT_KEY = "|sent"
+
+
+def message_key(msg: dict, own: bool = False) -> str:
+    """Stable across folder moves (Outlook mints a new id on every move).
+    A message the mailbox shows as sent by the user (own_mail.py) has a key
+    of its own, so its record is never the record of a received one."""
+    key = f"{msg.get('conversationId') or ''}|{msg.get('receivedDateTime') or ''}"
+    return key + SENT_KEY if own and key != "|" else key
 
 
 def _pct(n: int, d: int) -> float | None:
@@ -493,14 +500,17 @@ def _tells_more(rec: dict, prev: dict | None) -> bool:
 
 
 def read_once(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
-              own: bool = False, wait_s: float = CLAIM_WAIT_S) -> tuple[dict | None, bool]:
+              own: bool = False, count: bool = False,
+              wait_s: float = CLAIM_WAIT_S) -> tuple[dict | None, bool]:
     """The message's one record: (record, asked). A stored record that
     read cleanly serves as it is (asked False). Else the caller takes the
     message's claim, looks again, since another reader may have finished
     meanwhile, and only then asks the model; the record is stored before
     the claim is let go. Record None: another reader still holds the
-    claim after `wait_s`, so the caller tries again on its next pass."""
-    key = message_key(msg)
+    claim after `wait_s`, so the caller tries again on its next pass.
+    `own`: the mailbox shows the message as sent by the user. `count` counts
+    the tries of one that only names him as its sender too (_own_try)."""
+    key = message_key(msg, own)
     if key == "|":
         key = "id:" + str(msg.get("id") or "")
     else:
@@ -519,7 +529,7 @@ def read_once(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = Non
                 return _under_id(rec, msg), False
             prev = load_index()["by_key"].get(key)
             rec = process(msg, graph=graph, cfg=cfg, chat=chat, **extra)
-            if own:
+            if own or count:
                 rec = _own_try(rec, prev)
             if not rec.get("loading") and _tells_more(rec, load_index()["by_key"].get(key)):
                 # A message met while the server loads the model has no
@@ -1033,11 +1043,11 @@ def extract(msg: dict, body: str, cfg: dict, *, chat=None) -> tuple[dict, dict]:
     return validate(obj), meta
 
 
-def _base_record(msg: dict) -> dict:
+def _base_record(msg: dict, own: bool = False) -> dict:
     frm = _addr(msg.get("from"))
     return {
         "ts": _iso(_now()),
-        "key": message_key(msg),
+        "key": message_key(msg, own),
         "id": msg.get("id") or "",
         "conversation_id": msg.get("conversationId") or "",
         "received": msg.get("receivedDateTime") or "",
@@ -1075,7 +1085,7 @@ def process(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
     to store. `full` is the message with its body when the caller already
     holds it; `own` marks the user's own message (the sealed reads and the
     thread briefs extract those too, the tick does not)."""
-    rec = _base_record(msg)
+    rec = _base_record(msg, own)
     if own:
         rec["own"] = True
     try:
@@ -1190,7 +1200,16 @@ def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None
         if cap is not None and done >= cap:
             break
         key = message_key(msg)
-        if key in state["seen"] or _addr(msg.get("from")) in user:
+        try:
+            # The user's own mail is left to the sealed reads and the thread
+            # briefs. A received message with his address in the sender line
+            # is read as anyone else's.
+            sent = own_mail.sent_by_user(msg, user, graph, strict=True)
+        except Exception as e:
+            print(f"mail_privacy: Sent Items not found: {str(e)[:120]}", file=sys.stderr)
+            counts["held"] += 1
+            continue
+        if sent or key in state["seen"]:
             counts["skipped"] += 1
             continue
         # A message that has failed often beside others that were answered is
@@ -1256,72 +1275,79 @@ def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None
 
 
 OWN_SENT_KEEP = timedelta(days=30)
-OWN_SENT_BOOTSTRAP = timedelta(days=7)
+SENT_BOOTSTRAP = timedelta(days=365)
+SENT_OVERLAP = timedelta(days=1)
 
 
-def _note_own_sends(st: dict, msgs: list[dict], user: set[str], *, graph,
-                    now: datetime) -> None:
-    """Keep {conversation id: the user's latest send} in the tick state, so
-    sync_briefs refetches a thread he wrote in. The listing spans every
-    folder, Sent Items included; the first tick after an upgrade reads a
-    week of Sent Items to start the map."""
-    sent = st.get("own_sent")
-    if not isinstance(sent, dict):
-        sent = {}
-        try:
-            for m in _sent_since(graph, now - OWN_SENT_BOOTSTRAP):
-                conv, at = m.get("conversationId") or "", m.get("sentDateTime") or ""
-                if conv and at > str(sent.get(conv) or ""):
-                    sent[conv] = at
-        except Exception as e:
-            print(f"mail_privacy: sent items unreadable: {str(e)[:120]}", file=sys.stderr)
-    for m in msgs:
-        if m.get("isDraft") or _addr(m.get("from")) not in user:
-            continue
-        conv = m.get("conversationId") or ""
-        at = m.get("sentDateTime") or m.get("receivedDateTime") or ""
-        if conv and at > str(sent.get(conv) or ""):
-            sent[conv] = at
-    cutoff = _iso(now - OWN_SENT_KEEP)
-    st["own_sent"] = {c: t for c, t in sent.items() if str(t) >= cutoff}
+def _note_sends(st: dict, msgs: list[dict], user: set[str], *, graph, now: datetime) -> int:
+    """Record what the user sent, from Sent Items alone: the threads he
+    wrote in (`sent_threads` in the tick state, {conversation id: his latest
+    send}, OWN_SENT_KEEP), and the people he wrote to (the engaged store,
+    privacy_rules.note_engaged). Both lift a keep level, so a sender line in
+    another folder only says that it is time to look (`sent_due`), and an
+    automatic reply counts for neither. Returns the number of new people.
 
-
-ENGAGED_BOOTSTRAP = timedelta(days=365)
-
-
-def _note_engaged(st: dict, msgs: list[dict], user: set[str], *, graph, now: datetime) -> int:
-    """The people the user writes to, into the engaged-person store
-    (privacy_rules.note_engaged): a new thread from an applicant the user
-    has answered starts at the engaged level. The store is the one record
-    of whom the user wrote to that counts for a keep level (the style
-    profiles are resident space), so the first tick after an upgrade reads
-    a year of Sent Items to start it, once; a store started from a shorter
-    read is read back to the year once too (`engaged_days`)."""
-    sent: dict[str, str] = {}
-
-    def take(m):
-        at = m.get("sentDateTime") or m.get("receivedDateTime") or ""
-        for a in _addrs(m.get("toRecipients")) + _addrs(m.get("ccRecipients")):
-            if a not in user and at > sent.get(a, ""):
-                sent[a] = at
-
-    if not st.get("engaged_seeded") or int(st.get("engaged_days") or 0) < ENGAGED_BOOTSTRAP.days:
-        try:
-            for m in _sent_since(graph, now - ENGAGED_BOOTSTRAP):
-                take(m)
-            st["engaged_seeded"] = st.get("engaged_seeded") or _iso(now)
-            st["engaged_days"] = ENGAGED_BOOTSTRAP.days
-        except Exception as e:
-            print(f"mail_privacy: sent items unreadable for the engaged store: {str(e)[:120]}",
-                  file=sys.stderr)
-    for m in msgs:
-        if not m.get("isDraft") and _addr(m.get("from")) in user:
-            take(m)
-    try:
-        return privacy_rules.note_engaged(sent)
-    except Exception as e:
-        print(f"mail_privacy: the engaged store was not written: {str(e)[:120]}", file=sys.stderr)
+    The store is the one record of whom the user wrote to that counts for a
+    keep level (the style profiles are resident space), so it starts from a
+    year of Sent Items. That is read once: when there is no store yet, and
+    when the stored state was made by another rule (`sent_rule`), whose
+    entries count for nothing. A failure leaves the state as it was, lifts
+    nothing new, and the next tick tries again."""
+    fresh = st.get("sent_rule") != privacy_rules.SENT_RULE or not privacy_rules.engaged_current()
+    if any(own_mail.from_line_names(m, user) and not m.get("isDraft") for m in msgs):
+        st["sent_due"] = True
+    if not fresh and not st.get("sent_due"):
         return 0
+    since = now - SENT_BOOTSTRAP
+    if not fresh:
+        since = max(since, (_parse(st.get("sent_read") or "") or since) - SENT_OVERLAP)
+    threads = {} if fresh else dict(st.get("sent_threads") or {})
+    people: dict[str, str] = {}
+    ids = set()
+    try:
+        for m in _sent_since(graph, since):
+            if not own_mail.from_line_names(m, user) or m.get("isDraft") or own_mail.delivered(m):
+                continue
+            ids.add(m.get("id"))
+            if own_mail.automatic(m):
+                continue
+            conv, at = m.get("conversationId") or "", m.get("sentDateTime") or ""
+            if conv and at > str(threads.get(conv) or ""):
+                threads[conv] = at
+            for a in _addrs(m.get("toRecipients")) + _addrs(m.get("ccRecipients")):
+                if a not in user and at > people.get(a, ""):
+                    people[a] = at
+        new = privacy_rules.note_engaged(people, fresh=fresh)
+        if fresh:
+            _keep_own_records(ids)
+    except Exception as e:
+        print(f"mail_privacy: the sent mail was not recorded: {str(e)[:120]}", file=sys.stderr)
+        return 0
+    cutoff = _iso(now - OWN_SENT_KEEP)
+    st["sent_threads"] = {c: t for c, t in threads.items() if str(t) >= cutoff}
+    st.update(sent_rule=privacy_rules.SENT_RULE, sent_read=_iso(now), sent_due=False)
+    for old in ("own_sent", "engaged_seeded", "engaged_days"):
+        st.pop(old, None)
+    return new
+
+
+def _keep_own_records(sent_ids: set) -> int:
+    """Store the user's own records whose key does not say that the message
+    was sent (load_index leaves those out) once more under the key that
+    does, for the messages in Sent Items. No model call."""
+    have, old = set(), {}
+    for rec in remote_llm.read(EXTRACTIONS):
+        key = str(rec.get("key") or "")
+        if key.endswith(SENT_KEY):
+            have.add(key)
+        elif rec.get("own") and rec.get("id") in sent_ids and not rec.get("alias_of") \
+                and rec.get("conversation_id") and rec.get("received"):
+            if (old.get(key) or {}).get("status") != "ok" or rec.get("status") == "ok":
+                old[key] = rec
+    old = {k: r for k, r in old.items() if k + SENT_KEY not in have}
+    for key, rec in old.items():
+        remote_llm.append(EXTRACTIONS, dict(rec, key=key + SENT_KEY))
+    return len(old)
 
 
 def tick(*, graph=None, chat=None, now: datetime | None = None) -> dict:
@@ -1337,8 +1363,12 @@ def tick(*, graph=None, chat=None, now: datetime | None = None) -> dict:
             since = (last - TICK_OVERLAP) if last else (now - FIRST_LOOKBACK)
             msgs = _received_since(graph, since)
             user = _user_addresses()
-            _note_own_sends(st, msgs, user, graph=graph, now=now)
-            engaged = _note_engaged(st, msgs, user, graph=graph, now=now)
+            read = st.get("sent_read")
+            engaged = _note_sends(st, msgs, user, graph=graph, now=now)
+            if st.get("sent_read") != read:
+                # The keep levels read the threads from the stored state.
+                save_state(st)
+                privacy_rules.reset()
             if not st.get("privacy_seeded") and privacy_rules.ensure_seeded() is not None:
                 # The built-in keep rules, seeded once into the owner's
                 # privacy store, where `preferences.py list --scope privacy`
@@ -1373,7 +1403,7 @@ def tick(*, graph=None, chat=None, now: datetime | None = None) -> dict:
             out["kept_rows"] = {"error": str(e)[:200]}
         try:
             out["briefs"] = sync_briefs(graph=graph, chat=chat, now=now,
-                                        own_sent=st.get("own_sent") or {})
+                                        own_sent=st.get("sent_threads") or {})
         except Exception as e:
             out["briefs"] = {"error": str(e)[:200]}
     if chat is None:
@@ -1462,21 +1492,28 @@ def load_index() -> dict:
     to that one record: Outlook mints a new id when a message moves, and
     a copy in a second folder shares the key, so a reader that looks up
     either id finds the record instead of asking the model again. Cached
-    by file mtime for the long-running mediator."""
+    by file mtime for the long-running mediator.
+
+    A record marked `own` counts only under a key that says the mailbox
+    showed the message as sent (SENT_KEY). `old_own` names the threads that
+    hold one that does not, for sync_briefs to read again."""
     path = remote_llm.store_dir() / EXTRACTIONS
     try:
         st = path.stat()
     except FileNotFoundError:
-        return {"by_id": {}, "by_conv": {}, "by_key": {}}
+        return {"by_id": {}, "by_conv": {}, "by_key": {}, "old_own": set()}
     # The key is the modification time and the size: two appends inside
     # one timestamp tick (a filesystem with coarse stamps, a fast run)
     # would otherwise serve the earlier index for the later file.
     mtime = (st.st_mtime_ns, st.st_size)
     if _INDEX_CACHE["mtime"] == mtime and _INDEX_CACHE["index"] is not None:
         return _INDEX_CACHE["index"]
-    by_key, ids = {}, {}
+    by_key, ids, old = {}, {}, {}
     for rec in remote_llm.read(EXTRACTIONS):
         k = rec.get("key")
+        if k and rec.get("own") and not str(k).endswith(SENT_KEY):
+            old[k] = rec.get("conversation_id")
+            continue
         if k:
             prev = by_key.get(k)
             if prev is None or prev.get("status") != "ok" or rec.get("status") == "ok":
@@ -1491,7 +1528,8 @@ def load_index() -> dict:
             by_id[rec["id"]] = rec
         if rec.get("conversation_id"):
             by_conv.setdefault(rec["conversation_id"], []).append(rec)
-    index = {"by_id": by_id, "by_conv": by_conv, "by_key": by_key}
+    index = {"by_id": by_id, "by_conv": by_conv, "by_key": by_key,
+             "old_own": {c for k, c in old.items() if c and k + SENT_KEY not in by_key}}
     _INDEX_CACHE.update(mtime=mtime, index=index)
     return index
 
@@ -1568,9 +1606,11 @@ def _kept_row_id(rec: dict) -> str:
     return f"{KEPT_PREFIX}{key[-12:]}"
 
 
-def _latest_in_thread(recs: list[dict]) -> tuple[dict | None, dict | None]:
-    """(latest inbound record, latest own record) of one conversation."""
-    inbound = [r for r in recs if not r.get("own") and r.get("status") == "ok"]
+def _latest_in_thread(recs: list[dict], user: set[str]) -> tuple[dict | None, dict | None]:
+    """(latest inbound record, latest own record) of one conversation. A
+    received message that names the user as its sender is neither."""
+    inbound = [r for r in recs if not r.get("own") and r.get("status") == "ok"
+               and (r.get("from") or "") not in user]
     own = [r for r in recs if r.get("own")]
     key = lambda r: r.get("received") or ""  # noqa: E731
     return (max(inbound, key=key) if inbound else None, max(own, key=key) if own else None)
@@ -1649,7 +1689,7 @@ def kept_row_plan(index: dict, rows: list[dict], *, user: set[str], now: datetim
         if r.get("id") in {c["id"] for c in plan["create"]}:
             continue
         recs = by_conv.get(r.get("conversation_id") or "") or []
-        inbound, own = _latest_in_thread(recs)
+        inbound, own = _latest_in_thread(recs, user)
         since = str((r.get("metadata") or {}).get("kept_received") or "")
         # Each is a signal for the closure policy, which proposes: a record
         # names no recipients, so the user's message may be a forward, and
@@ -1891,6 +1931,7 @@ def _gmail_row(m: dict) -> dict:
         out["participants"] = list(out["bcc"])
     out["id"] = str(m.get("id") or m.get("message_id") or "")
     out["conversation_id"] = str(m.get("conversation_id") or m.get("thread_id") or "")
+    out[own_mail.SENT_COPY] = m.get(own_mail.SENT_COPY) is True
     if "DRAFT" in (m.get("label_ids") or m.get("labelIds") or ()):
         # Gmail marks a draft by its label alone: the owner's unsent text
         # is a draft to every check that reads `is_draft`.
@@ -2135,7 +2176,8 @@ def _check_row(m: dict) -> tuple[dict, list[str]]:
            "from": {"address": frm, "name": str(((who or {}).get("emailAddress") or {}).get("name") or "")},
            "to": to, "cc": cc, "participants": bcc + ([sender] if sender and sender != frm else []),
            "received": m.get("receivedDateTime") or m.get("sentDateTime") or "",
-           "conversation_id": m.get("conversationId") or "", "text": text}
+           "conversation_id": m.get("conversationId") or "", "text": text,
+           "is_draft": bool(m.get("isDraft")), "parentFolderId": m.get("parentFolderId") or ""}
     m["_checked"] = (row, row["participants"] + _quoted_people(*_whole_texts(body, text)))
     return m["_checked"]
 
@@ -2722,6 +2764,20 @@ def _as_graph(row: dict) -> dict:
     return _graph_message(row)
 
 
+def _row_own(row: dict, user: set[str]) -> bool:
+    """Whether a row of a read is the user's own writing: a draft of his, or
+    a message the mailbox shows as sent by him (own_mail.sent_by_user)."""
+    if not own_mail.from_line_names(row, user):
+        return False
+    if row.get("is_draft") or row.get("isDraft"):
+        return True
+    try:
+        asks = own_mail.SENT_COPY not in row and row.get("parentFolderId")
+        return own_mail.sent_by_user(row, user, _default_graph() if asks else None)
+    except Exception:
+        return False
+
+
 def row_decision(row: dict, index: dict, cfg: dict, ctx: dict | None = None,
                  *, conv: str = "") -> tuple[dict | None, dict]:
     """(record, keep decision) for one row of a read: from its record when
@@ -2739,7 +2795,7 @@ def row_decision(row: dict, index: dict, cfg: dict, ctx: dict | None = None,
         msg = _as_graph(row)
         if conv and not msg.get("conversationId"):
             msg = {**msg, "conversationId": conv}
-        own = _addr(msg.get("from")) in (ctx.get("user") or set())
+        own = _row_own({**row, "from": msg.get("from")}, ctx.get("user") or set())
         _facts, here = keep_decision(msg, _row_text(row), cfg, own=own, ctx=ctx)
         if dec is None or privacy_rules.rank(here["level"]) < privacy_rules.rank(dec["level"]):
             dec = here
@@ -3758,7 +3814,8 @@ def _inline_records(msgs: list[dict], *, graph, cfg: dict, chat=None,
                 reading[threading.get_ident()] = m
             try:
                 read_once(m, graph=graph, cfg=cfg, chat=chat, full=m,
-                          own=_addr(m.get("from")) in user)
+                          own=own_mail.sent_by_user(m, user, graph),
+                          count=own_mail.from_line_names(m, user))
             except Exception as e:
                 print(f"mail_privacy: inline read failed: {str(e)[:120]}", file=sys.stderr)
             with lock:
@@ -3783,7 +3840,8 @@ def _graph_message(m: dict) -> dict:
     elif isinstance(frm, str):
         frm = {"emailAddress": {"address": frm}}
     text = m.get("text") if m.get("text") is not None else m.get("body") or ""
-    return {"id": m.get("id") or "", "conversationId": m.get("conversation_id") or "",
+    kept = {k: m[k] for k in (own_mail.SENT_COPY, "parentFolderId") if k in m}
+    return {**kept, "id": m.get("id") or "", "conversationId": m.get("conversation_id") or "",
             "receivedDateTime": m.get("received") or m.get("sent") or "",
             "subject": m.get("subject") or "", "from": frm,
             "toRecipients": [{"emailAddress": (a if isinstance(a, dict) else {"address": a})}
@@ -3905,7 +3963,7 @@ def _ask_transient(todo: list, *, cfg: dict, chat, budget_s: float, user: set[st
                     # no read of its own for the thread or the files.
                     msg = {**_graph_message(m), "conversationId": "", "hasAttachments": False}
                     rec = process(msg, graph=_NoMailClient(), cfg=cfg, chat=chat, full=msg,
-                                  own=_addr(msg.get("from")) in user)
+                                  own=own_mail.sent_by_user(msg, user))
                     if rec.get("status") == "ok":
                         with _TRANSIENT_LOCK:
                             _TRANSIENT[key] = rec
@@ -4024,6 +4082,7 @@ def thread_brief(conv_id: str, index: dict | None = None, *, user: set[str] | No
     recs = sorted((index["by_conv"].get(conv_id) or []), key=lambda r: r.get("received") or "")
     if not recs:
         return None
+    sent = {(r.get("received"), r.get("from")) for r in recs if r.get("own")}
     msgs, people, kept = [], [], ""
     latest_in = None
     strictest, reason = "full", ""
@@ -4033,6 +4092,12 @@ def thread_brief(conv_id: str, index: dict | None = None, *, user: set[str] | No
         own = bool(r.get("own")) or (r.get("from") or "") in user
         dec = decision_of(r, index=index, ctx=ctx)
         level = dec["level"]
+        if not r.get("own") and (r.get("received"), r.get("from")) in sent:
+            # The copy he got of a message he sent: shown once, and its
+            # level counts.
+            if privacy_rules.rank(level) < privacy_rules.rank(strictest):
+                strictest, reason = level, dec.get("reason") or reason
+            continue
         m = {"id": r.get("id") or "", "from": r.get("from") or "", "received": r.get("received") or "",
              "own": own}
         if level != "full":
@@ -4127,15 +4192,24 @@ def thread_brief(conv_id: str, index: dict | None = None, *, user: set[str] | No
     return brief
 
 
+def _own_record(by_key: dict, m: dict, sent: bool) -> dict | None:
+    """The record of a message that names the user as its sender. A sent
+    message he moved since then keeps the record it got as his own."""
+    return by_key.get(message_key(m, sent)) or by_key.get(message_key(m, True))
+
+
 def _read_own(msgs: list[dict], *, graph, cfg: dict, chat, user: set[str],
-              now: datetime) -> tuple[list[dict], int]:
-    """Read the user's own messages among a thread's `msgs` that have no
-    good record. Returns (his messages, how many were asked for). One the
-    server broke on waits for its next try. After the last one it is left
-    alone, but for one more try each time newer mail is in the thread."""
+              now: datetime) -> tuple[list[tuple[dict, bool]], int]:
+    """Read the messages among a thread's `msgs` that name the user as their
+    sender and have no good record. Returns ([(message, whether the mailbox
+    shows it as sent by him)], how many were asked for); one it does not is
+    read and scored as anyone else's. One the server broke on waits for its
+    next try. After the last one it is left alone, but for one more try each
+    time newer mail is in the thread."""
     import admissions_filter as af
     by_key = load_index()["by_key"]
-    own = [m for m in msgs if not m.get("isDraft") and _addr(m.get("from")) in user]
+    own = [(m, own_mail.sent_by_user(m, user, graph, strict=True)) for m in msgs
+           if not m.get("isDraft") and own_mail.from_line_names(m, user)]
     newest = max((m.get("receivedDateTime") or "" for m in msgs if not m.get("isDraft")), default="")
 
     def ask(rec: dict) -> bool:
@@ -4144,22 +4218,37 @@ def _read_own(msgs: list[dict], *, graph, cfg: dict, chat, user: set[str],
         if rec.get("fault") != remote_llm.TEXT:
             return True
         return _own_due(rec, now) if _own_waits(rec, now) else newest > str(rec.get("ts") or "")
-    todo = [m for m in own if ask(by_key.get(message_key(m)) or {})]
+    todo = [m for m, sent in own if ask(_own_record(by_key, m, sent) or {})]
+    proof = {id(m): sent for m, sent in own}
     for m in _inline_records(todo, graph=graph, cfg=cfg, chat=chat, user=user, budget_s=SEAL_BUDGET_S):
         # The call outlives the tick's time, and the tick's end can end it
         # with no record. The try is noted here; a late answer still counts.
-        _dec, kept = _keep_fields(m, af.body_text(m), cfg, own=True)
+        sent = proof[id(m)]
+        _dec, kept = _keep_fields(m, af.body_text(m), cfg, own=sent)
         remote_llm.append(EXTRACTIONS, _own_try(
-            {**_base_record(m), "own": True, **kept, "status": "error",
+            {**_base_record(m, sent), **({"own": True} if sent else {}), **kept, "status": "error",
              "error": "request failed: no answer in the tick's time", "fault": remote_llm.TEXT},
-            by_key.get(message_key(m))))
+            by_key.get(message_key(m, sent))))
     return own, len(todo)
+
+
+def _keep_waiting(prev: dict | None, brief: dict) -> None:
+    """Carry over that the thread waits for the other side while no newer
+    message is in it. A message the user filed out of Sent Items is read as
+    anyone's, so its new record does not say it. Only the mark is kept, not
+    the words."""
+    since = str(((prev or {}).get("waiting_on_reply") or {}).get("since") or "")
+    if (since > str(brief.get("last_inbound") or "") and since >= str(brief.get("last_from_user") or "")
+            and "waiting_on_reply" not in brief):
+        brief["waiting_on_reply"] = {"since": since, "asked": ""}
 
 
 def _brief_stale(prev: dict | None, brief: dict) -> bool:
     if not prev:
         return True
     return (prev.get("latest") != brief.get("latest")
+            or prev.get("keep_level") != brief.get("keep_level")
+            or prev.get("own_rule") != brief.get("own_rule")
             or prev.get("response_mode") != brief.get("response_mode")
             or prev.get("needs_reply") != brief.get("needs_reply")
             or bool(prev.get("own_checked")) != bool(brief.get("own_checked"))
@@ -4175,8 +4264,12 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
     extracted here (at most `cap` threads fetched per call), since the tick
     skips them. `own_sent` is {conversation id: the user's latest send}
     (the tick's state): a thread he wrote in after its brief is fetched
-    again even when nothing came in. Owner process; a no-op unless mail is
-    enforced."""
+    again even when nothing came in. A thread with a record of the user's
+    that says nothing of the mailbox (load_index, `old_own`) is fetched once
+    more, when the sent mail is read (_note_sends). Its stored brief stays
+    until then, unless the new one is kept closer. A thread with no record
+    left gets a brief with no messages. Owner process; a no-op unless mail
+    is enforced."""
     cfg = remote_llm.config()
     if not remote_llm.enforcing("mail", cfg):
         return {"skipped": "mail switch is not enforce or sealed"}
@@ -4187,7 +4280,10 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
     user = _user_addresses()
     index = load_index()
     if own_sent is None:
-        own_sent = load_state().get("own_sent") or {}
+        own_sent = load_state().get("sent_threads") or {}
+    # Until the sent mail is read, a record of his own may come back with no
+    # model call (_keep_own_records), so those threads are not fetched yet.
+    unread = bool(index.get("old_own")) and load_state().get("sent_rule") != privacy_rules.SENT_RULE
     out = {"rows": 0, "written": 0, "fetched": 0, "own_extracted": 0, "errors": 0}
     for row in rows:
         conv = (row.get("conversation_id") or "").strip()
@@ -4204,11 +4300,13 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
         # the newest message, and no inbound mail will come to show it.
         # A reply of his the server broke on keeps the thread unchecked;
         # `own_next` is when it is asked for again.
-        same = bool(prev and prev.get("latest") == latest
+        old = conv in index.get("old_own", ())
+        refresh = old and (prev or {}).get("own_rule") != privacy_rules.SENT_RULE
+        same = bool(prev and not refresh and prev.get("latest") == latest
                     and str(own_sent.get(conv) or "") <= str(prev.get("updated") or ""))
         own_checked = same and bool(prev.get("own_checked"))
         own_next = str(prev.get("own_next") or "") if same else ""
-        if not own_checked and own_next <= _iso(now) and out["fetched"] < cap:
+        if not own_checked and own_next <= _iso(now) and out["fetched"] < cap and not (old and unread):
             try:
                 graph = graph or _default_graph()
                 msgs, _trunc = graph.get_conversation_messages(conv, top=50)
@@ -4216,9 +4314,10 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
                 own, asked = _read_own(msgs, graph=graph, cfg=cfg, chat=chat, user=user, now=now)
                 out["own_extracted"] += asked
                 index = load_index()
+                refresh = False
                 # Not while a reply of his waits for the server: it is read
                 # on a later tick.
-                waiting = [r for r in (index["by_key"].get(message_key(m)) for m in own)
+                waiting = [r for r in (_own_record(index["by_key"], m, sent) for m, sent in own)
                            if _own_waits(r, now)]
                 own_checked = not waiting
                 own_next = min(map(_own_next, waiting), default="")
@@ -4226,8 +4325,18 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
                 out["errors"] += 1
                 print(f"mail_privacy.sync_briefs: {conv[-12:]}: {str(e)[:120]}", file=sys.stderr)
         brief = thread_brief(conv, index, user=user, now=now)
-        if brief is None:
+        empty = brief is None and old and (own_checked or bool(unread and prev))
+        if empty:
+            # The record it was made from counts for nothing, and there is
+            # no other: the message left the mailbox, or is not read yet.
+            brief = {"updated": _iso(now), "conversation_id": conv, "messages": [], "message_count": 0,
+                     "latest": "", "written_by": "remote model"}
+        if brief is None or (refresh and prev and not empty and privacy_rules.rank(brief.get("keep_level") or "full")
+                             >= privacy_rules.rank(prev.get("keep_level") or "full")):
             continue
+        if old and not refresh:
+            brief["own_rule"] = privacy_rules.SENT_RULE
+        _keep_waiting(prev, brief)
         brief["own_checked"] = own_checked
         if own_next:
             brief["own_next"] = own_next
@@ -4248,7 +4357,8 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
             continue
         if out["fetched"] >= cap:
             break
-        recs = [r for r in index["by_conv"].get(conv) or [] if r.get("own")]
+        recs = [r for r in index["by_conv"].get(conv) or []
+                if r.get("own") or (r.get("from") or "") in user]
         have = max((str(r.get("received") or "") for r in recs), default="")
         if have and have >= at and not any(_own_due(r, now) for r in recs):
             continue    # his newest message there has its record, and none there is due
@@ -4594,8 +4704,13 @@ def claude_sample() -> dict:
 # ── measurement ───────────────────────────────────────────────────────
 
 def _sent_since(graph, since: datetime) -> list[dict]:
+    """The messages in Sent Items sent since `since`, newest first, with the
+    header fields own_mail reads. A listing that fails is raised and never
+    asked again without those fields: the caller tries again later, while an
+    automatic reply taken for the user's own words would count for good."""
     return graph.graph_get_all("/me/mailFolders/sentitems/messages", {
-        "$select": "id,conversationId,sentDateTime,toRecipients,ccRecipients",
+        "$select": "id,conversationId,sentDateTime,receivedDateTime,from,isDraft,subject,"
+                   "toRecipients,ccRecipients,internetMessageHeaders",
         "$filter": f"sentDateTime ge {_iso(since)}",
         "$orderby": "sentDateTime desc",
         "$top": 200,

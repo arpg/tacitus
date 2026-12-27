@@ -293,7 +293,7 @@ def build() -> dict[str, str]:
 OWN_REPLY = {"id": "msg-slides-reply", "conversation_id": "conv-slides",
              "subject": "RE: Slides for Thursday's review", "from": {"address": USER},
              "to": ["pat.rivera@example.edu"], "cc": [], "sent": _iso(NOW - timedelta(hours=1)),
-             "is_draft": False, "has_attachments": False,
+             "is_draft": False, "sent_copy": True, "has_attachments": False,
              "text": "Yes, I will send them Tuesday evening. The budget slide is still waiting on the sponsor's numbers."}
 
 

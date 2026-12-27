@@ -731,7 +731,7 @@ def test_each_row_of_a_kept_thread_gets_its_own_record_and_a_draft_gets_none(sum
     MODEL["answer"] = ANSWER
     thread = {"thread_id": "t7", "messages": [gmail("g1", "t7", frm=SUMMARY, name="Sam Lund"),
                                               gmail("g2", "t7", frm=ME, name="Owner", to=SUMMARY,
-                                                    body="I will confirm. " + RAW)]}
+                                                    body="I will confirm. " + RAW, sent_copy=True)]}
     out, refusal = served("gmail_client", "get-thread", ["get-thread", "--email", OWN_ACCOUNT,
                                                          "--thread-id", "t7"], CHAT, thread)
     assert refusal == "" and [m["kept_level"] for m in out["messages"]] == ["Summary"] * 2
@@ -750,6 +750,20 @@ def test_each_row_of_a_kept_thread_gets_its_own_record_and_a_draft_gets_none(sum
     assert refusal == "" and out["kept_level"] == "Summary" and out["remote_unread"] is True
     assert MODEL["calls"] == [] and "RAW" not in json.dumps(out)
     assert _store() == []
+
+
+def test_a_message_gmail_does_not_show_as_sent_is_read_as_a_senders(summary_rule):
+    """Gmail does not show it as sent by him: the local model reads it
+    without the note that says so, and its record is not his."""
+    MODEL["answer"] = ANSWER
+    thread = {"thread_id": "t8", "messages": [
+        gmail("g1", "t8", frm=SUMMARY, name="Sam Lund"),
+        gmail("g2", "t8", frm=ME, name="Owner", to=SUMMARY, sent_copy=False)]}
+    out, refusal = served("gmail_client", "get-thread", ["get-thread", "--email", OWN_ACCOUNT,
+                                                         "--thread-id", "t8"], CHAT, thread)
+    assert refusal == "" and "own" not in out["messages"][1] and "RAW" not in json.dumps(out)
+    assert len(MODEL["calls"]) == 2
+    assert not any("sent by the user himself" in c["text"] for c in MODEL["calls"])
 
 
 def test_a_transient_record_reads_no_more_mail(summary_rule, monkeypatch):

@@ -499,7 +499,7 @@ def _mail_calls(fake) -> list:
 def _same_but_ids(value):
     if isinstance(value, dict):
         return {k: _same_but_ids(v) for k, v in value.items()
-                if k not in ("new_id", "parentFolderId")}
+                if k not in ("new_id", "parentFolderId", "sent_copy")}
     if isinstance(value, list):
         return [_same_but_ids(v) for v in value]
     if isinstance(value, str):
