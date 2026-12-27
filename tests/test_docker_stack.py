@@ -315,7 +315,9 @@ def test_dockerfile_pins_its_downloads():
         assert re.search(rf"^ARG {arg}=[0-9a-f]{{64}}$", text, re.M), arg
     assert re.search(r"^ARG CLAUDE_CODE_VERSION=\d+\.\d+\.\d+$", text, re.M)
     assert re.search(r"^ARG SUPERCRONIC_VERSION=v\d+\.\d+\.\d+$", text, re.M)
-    assert text.count("sha256sum -c") == 3 and "sha1sum" not in text
+    for path in ("/usr/local/bin/supercronic", "/tmp/claude", "/tmp/codex.tgz"):
+        assert f'\n    echo "${{sum}}  {path}" | sha256sum -c -; \\\n' in text, path
+    assert text.count("sha256sum") == 3 and "sha1sum" not in text
     assert "syntax=" not in text, "a syntax directive pulls a floating frontend image"
     assert not re.search(r"curl[^\n]*\|\s*(ba)?sh", text), "no piped installers"
     assert "pip install --no-deps -r /tmp/requirements.lock" in text
