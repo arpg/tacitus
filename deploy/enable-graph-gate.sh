@@ -461,17 +461,25 @@ print("The gate is signed in.")' "$GATE_TREE/preprocessor" "$GATE_ENV" || die "T
 passkey_edit(){
     # $1: add | remove; stdin (add): the request the web app kept; $2
     # (remove): a code or "all". Root reads and writes the key file; the
-    # request is data only. Prints the codes now installed.
+    # request is data only. Prints the codes now installed. A key file that
+    # is there and cannot be used stays as it is: the keys in it are the
+    # devices a send asks for.
     "$PY" -I -c '
 import json, os, sys, time
 sys.path.insert(0, sys.argv[1])
 import graph_gate_passkey as pk
 path, verb = sys.argv[2], sys.argv[3]
 try:
-    doc = json.load(open(path))
-    keys = pk.load_keys(json.dumps(doc))
+    doc = json.loads(open(path, "rb").read().decode("utf-8"))
+except FileNotFoundError:
+    doc = {"keys": []}
 except (OSError, ValueError):
-    keys = []
+    doc = None
+held = doc.get("keys") if isinstance(doc, dict) else None
+if not isinstance(held, list):
+    sys.exit(path + " cannot be read or is damaged, so it was left as it is. Put a sound copy of it back, or "
+             "move it away and add each passkey again.")
+keys = pk.load_keys(json.dumps(doc))
 if verb == "add":
     new = pk.clean_key(json.loads(sys.stdin.read()))
     if new is None:
@@ -507,7 +515,7 @@ passkey_add(){
     local req shown ans
     req="$(sudo -u "$REAL_USER" cat "$PENDING" 2>/dev/null)" \
         || die "No passkey waits to be installed. Make one first: the web app, Settings, Passkey for Send."
-    shown="$(printf '%s' "$req" | passkey_edit add show)" || die "The request is not a passkey; nothing was installed."
+    shown="$(printf '%s' "$req" | passkey_edit add show)" || die "Nothing was installed: the request is not a passkey, or the installed passkeys cannot be read."
     say "A passkey waits to be installed:"
     say "  code:    $(printf '%s' "$shown" | cut -f1)"
     say "  address: $(printf '%s' "$shown" | cut -f2)"

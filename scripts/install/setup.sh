@@ -240,11 +240,11 @@ import datetime, json, sys
 profile, action, drafting, reports = sys.argv[1:5]
 acknowledged = sys.argv[5] == "1"
 try:
-    d = json.loads(sys.stdin.read() or "{}")
-    if not isinstance(d, dict):
-        d = {}
-except Exception:
-    d = {}
+    d = json.loads(sys.stdin.read())
+except ValueError:
+    d = None
+if not isinstance(d, dict):
+    sys.exit(1)
 before = json.dumps(d, sort_keys=True)
 if action == "record":
     d["profile"] = profile
@@ -270,7 +270,7 @@ if [[ "$PROFILE_RC" == 0 ]]; then
 elif [[ "$PROFILE_RC" == 3 ]]; then
     echo "  Profile already recorded: $PROFILE"
 else
-    echo "scripts/install/setup.sh: could not read $EA_DIR/config/ea-config.json to record the profile" >&2
+    echo "scripts/install/setup.sh: could not read $EA_DIR/config/ea-config.json to record the profile, so it was left as it is. Run this again." >&2
     exit 1
 fi
 

@@ -593,9 +593,14 @@ import json, os, sys
 path = sys.argv[1]
 token = sys.stdin.read().strip()
 try:
-    d = json.load(open(path))
-except (OSError, ValueError):
+    d = json.loads(open(path, "rb").read().decode("utf-8"))
+except FileNotFoundError:
     d = {}
+except (OSError, ValueError):
+    d = None
+if not isinstance(d, dict) or not isinstance(d.get("env", {}), dict):
+    sys.exit(path + " cannot be read or is damaged, so it was left as it is and the token was not stored. "
+             "Correct the file or move it away, then run setup again.")
 d.setdefault("env", {})["CLAUDE_CODE_OAUTH_TOKEN"] = token
 fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
 with os.fdopen(fd, "w") as f:
@@ -630,7 +635,7 @@ setup_claude_login() {
         2|token)
             run_as_ea_bot claude setup-token || log "claude setup-token did not finish"
             ask_secret claude-token "Paste the token it printed (Enter to skip; not echoed)"
-            [ -z "$REPLY" ] || printf '%s' "$REPLY" | write_claude_token
+            [ -z "$REPLY" ] || printf '%s' "$REPLY" | write_claude_token || log "the token was not stored"
             ;;
         *)
             echo "  Skipped."
