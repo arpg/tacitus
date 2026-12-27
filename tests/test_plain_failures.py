@@ -17,6 +17,9 @@ import re
 import subprocess
 import types
 from pathlib import Path
+from unittest.mock import patch
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 import bot_source  # noqa: E402  (the bot's source, its parts included)
@@ -43,13 +46,14 @@ def _fn(name: str) -> str:
 
 def _ns(**extra) -> dict:
     sleeps: list = []
-    ns = {"json": json, "re": re, "log": types.SimpleNamespace(
+    ns = {"json": json, "re": re, "subprocess": subprocess, "log": types.SimpleNamespace(
         info=lambda *a, **k: None, warning=lambda *a, **k: None, debug=lambda *a, **k: None),
         "time": types.SimpleNamespace(sleep=sleeps.append), "sleeps": sleeps}
     ns.update(extra)
-    exec(compile(_fn("_send_error_is_missing"), "bot[missing]", "exec"), ns)
-    exec(compile(_fn("_mail_client_name"), "bot[client]", "exec"), ns)
     exec(compile(_block("# An error from Microsoft Graph or Gmail",
+                        "\ndef _retire_deleted_drafts("), "bot[missing]", "exec"), ns)
+    exec(compile(_fn("_mail_client_name"), "bot[client]", "exec"), ns)
+    exec(compile(_block("# The owner reads a plain reason",
                         "\ndef _build_send_confirmation("), "bot[errors]", "exec"), ns)
     return ns
 
@@ -71,6 +75,76 @@ def test_an_error_becomes_a_plain_reason():
     kept = plain(f"Mailbox is over quota (see https://example.org/help {DRAFT})")
     assert kept == "Mailbox is over quota (see )" and _plain(kept)
     assert plain("") == "Outlook gave an error"
+
+
+def test_an_exception_becomes_a_plain_reason():
+    plain = _ns()["_plain_error"]
+    # what a time-out says of itself is its command, which can hold any word
+    slow = subprocess.TimeoutExpired(["python3", "verb", "--subject", "The 404 page was not found", DRAFT], 30)
+    assert plain(slow, "Gmail") == "Gmail did not answer"
+    assert plain(RuntimeError("the file is locked")) == "the file is locked"
+    assert plain(RuntimeError(f"503 Server Error for url: https://graph.microsoft.com/404/{DRAFT}")) \
+        == "Outlook did not answer"
+
+
+EVENT_CHANGES = [("create", "created"), ("update", "rescheduled"), ("delete", "deleted")]
+
+
+def _press(verb: str, answer, calendar: str = "", token=None) -> tuple:
+    """Press an event card's button; `token` and `answer` run in place of
+    the press's two steps, the confirmation and the calendar."""
+    said = []
+    ns = _ns(SCRIPT_DIR=ROOT, REPEAT_KEYS=(), _remote_llm_note=lambda *a: None,
+             _release_holds_under=lambda *a: None,
+             _event_unchanged_since_card=lambda *a: (True, ""),
+             _replace_buttons_with_status=lambda _ch, _ts, text: said.append(text))
+    ns["log"].exception = lambda *a, **k: None
+    for name in ("_csv", "_quietly", "_post_result", "_card_short", "_with_closed", f"_execute_event_{verb}"):
+        exec(compile(bot_source.defs(name, name), "bot[event]", "exec"), ns)
+
+    def run(cmd, **_kw):
+        if "request-confirm" in cmd:
+            return (token or _says('{"token": "made-up"}'))(cmd)
+        return answer(cmd)
+    with patch("subprocess.run", run):
+        ok = ns[f"_execute_event_{verb}"]("C1", "T1", "1.1", {
+            "event_id": "E1", "subject": "Planning call", "start": "2027-02-11T09:30:00",
+            "end": "2027-02-11T10:00:00", "attendees": "", "calendar": calendar}, dm_channel="D1")
+    return ok, said
+
+
+def _says(stdout: str = "", stderr: str = ""):
+    return lambda _cmd: types.SimpleNamespace(stdout=stdout, stderr=stderr, returncode=75)
+
+
+def _too_slow(cmd):
+    raise subprocess.TimeoutExpired([*cmd, "404 not found"], 30)
+
+
+@pytest.mark.parametrize("calendar", ["", "kit@example.com"], ids=["Outlook", "Google"])
+@pytest.mark.parametrize("verb,done", EVENT_CHANGES)
+def test_an_event_change_with_no_answer_may_have_been_made(verb, done, calendar):
+    line = "Outlook did not answer (the request timed out). Run the same command again in a minute."
+    for answer in (_too_slow, _says(stderr=line),
+                   _says(json.dumps({"status": "failed", "error": "timed out: the whole answer did not come in 45 seconds"})),
+                   _says(json.dumps({"status": "failed", "error": "504 Server Error for url: https://example.org/404"}))):
+        assert _press(verb, answer, calendar) == (False, [
+            f":warning: I got no clear answer, so the event may have been {done}. "
+            "Look in your calendar before you try again."])
+
+
+@pytest.mark.parametrize("verb,done", EVENT_CHANGES)
+def test_an_event_change_that_was_refused_was_not_made(verb, done):
+    refused = json.dumps({"status": "failed", "error": "403 Client Error: Forbidden for url: https://example.org/x"})
+    ok, said = _press(verb, _says(refused))
+    assert ok is False and len(said) == 1
+    assert said[0].startswith(f":x: Not {done}: 403") and said[0].endswith("Ask me to try again.")
+
+
+@pytest.mark.parametrize("verb,done", EVENT_CHANGES)
+def test_an_event_change_that_stopped_before_the_calendar_was_not_made(verb, done):
+    assert _press(verb, _says(), token=_too_slow) == (False, [
+        f":x: Not {done}: Outlook did not answer. Ask me to try again."])
 
 
 def test_a_new_draft_is_read_again_before_its_card_gives_up():
@@ -169,13 +243,14 @@ def test_the_post_draft_check_reads_again_and_never_posts_a_raw_read_error(monke
 
 
 def test_send_schedule_event_and_edit_failures_carry_a_plain_reason():
-    for name, verb in (("_execute_send", "Not sent"), ("_execute_schedule_send", "Not scheduled"),
-                       ("_execute_event_create", "Not created"),
-                       ("_execute_event_update", "Not rescheduled"),
-                       ("_execute_event_delete", "Not deleted")):
+    for name, line in (("_execute_send", ":x: Not sent: {_plain_error("),
+                       ("_execute_schedule_send", ":x: Not scheduled: {_plain_error("),
+                       ("_execute_event_create", '_event_failed_line("created", '),
+                       ("_execute_event_update", '_event_failed_line("rescheduled", '),
+                       ("_execute_event_delete", '_event_failed_line("deleted", ')):
         body = _fn(name)
         assert ':x: Error: {e}' not in body, name
-        assert f":x: {verb}: {{_plain_error(" in body, name
+        assert body.count(line) == 2, name
     edit = _fn("_apply_draft_edit")
     assert "was not redrawn: {err}" not in edit
     assert "_plain_error(err, _mail_client_name(system))" in edit

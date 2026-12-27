@@ -20,7 +20,9 @@ day it is due. A cron then sends it at the scheduled time; the rows the
 draft names (`--ledger-id` on the draft verb, rule 4a) close, and the
 send is noted silently in the next briefing. A row only the staged
 file's `ledger_id` names does not close: the user is asked to confirm
-it. To cancel a queued send:
+it. When Outlook gives no answer to a send, the draft is read again before
+another try, and the user is told that the mail may have gone out. Do not
+say then that it was not sent: look in Sent Items. To cancel a queued send:
 ```bash
 python3 /home/ea-bot/ea-system/preprocessor/scheduled_sends.py cancel --draft-id <id>
 ```

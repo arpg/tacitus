@@ -23,6 +23,7 @@ import stat
 import sys
 import tempfile
 import traceback
+import types
 from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 
@@ -210,6 +211,44 @@ def test_check_refuses_a_forged_legacy_entry():
         assert out["sent"] == 0 and out["refused"] == 1 and out["remaining"] == 0
         assert S._load_sends() == []            # dropped, not left to retry
         assert any("REFUSED" in p for p in posts), posts
+
+
+class _Gone(RuntimeError):
+    response = types.SimpleNamespace(status_code=404)
+
+
+def test_a_send_with_no_answer_is_never_called_not_sent():
+    """The draft is read before another try: one that is gone went out, and
+    is not sent again."""
+    with _sandbox() as (_tmp, posts):
+        S._save_sends([_entry(S.make_send_token(DRAFT, WHEN, FP))])
+        with _fake_graph_client({"status": "unsure", "error": "no answer"}) as fake:
+            assert _run_check()["remaining"] == 1
+
+            def gone(_id):
+                raise _Gone("404")
+            fake.draft_fingerprint = gone
+            assert _run_check() == {"checked": 1, "sent": 0, "refused": 1, "remaining": 0}
+            assert len(fake.calls) == 1
+        assert "may have gone out" in posts[0] and "probably went out" in posts[1]
+        assert not any("nothing was sent" in p or "failed" in p for p in posts), posts
+
+
+def test_a_send_given_up_says_what_is_known():
+    for result, words in (({"status": "unsure"}, "look in Sent before you send it again"),
+                          (_Gone("404"), "it was sent or deleted"),
+                          (RuntimeError("no network"), "nothing was sent")):
+        with _sandbox() as (_tmp, posts):
+            S._save_sends([_entry(S.make_send_token(DRAFT, WHEN, FP))])
+            with _fake_graph_client(result) as fake:
+                if isinstance(result, Exception):
+                    def fail(_id):
+                        raise result
+                    fake.draft_fingerprint = fail
+                for _ in range(S.MAX_SEND_ATTEMPTS):
+                    _run_check()
+            assert S._load_sends() == [] and "GIVEN UP" in posts[-1] and words in posts[-1], posts
+            assert ("nothing was sent" in posts[-1]) == (words == "nothing was sent")
 
 
 def test_check_refuses_a_forged_entry_even_before_the_key_exists():

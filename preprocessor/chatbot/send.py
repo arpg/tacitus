@@ -35,8 +35,9 @@ log = logging.getLogger("ea-chat-bot")
 # replaced after that.
 BOUND = (
     "FRONTEND", "OWNER_USER_ID", "REPEAT_KEYS", "SCRIPT_DIR", "_CARDS",
-    "_build_send_confirmation", "_calendar_name", "_cards_in_thread", "_draft_account",
-    "_draft_still_unsent", "_fetch_draft_body", "_hold_offered_times", "_offer_invite",
+    "_build_send_confirmation", "_cards_in_thread", "_draft_account",
+    "_draft_still_unsent", "_event_failed_line", "_fetch_draft_body",
+    "_hold_offered_times", "_offer_invite",
     "_owner_sent_in_thread", "_plain_error", "_post_schedule_send_confirmation",
     "_post_send_confirmation", "_preflight_error_lines", "_release_holds_under",
     "_remote_llm_note",
@@ -47,10 +48,10 @@ REPEAT_KEYS = None
 SCRIPT_DIR = None
 _CARDS = None
 _build_send_confirmation = None
-_calendar_name = None
 _cards_in_thread = None
 _draft_account = None
 _draft_still_unsent = None
+_event_failed_line = None
 _fetch_draft_body = None
 _hold_offered_times = None
 _offer_invite = None
@@ -145,6 +146,10 @@ def _recard_changed_draft(channel: str, thread_ts: str, confirm_channel: str,
     return False
 
 
+_SEND_UNSURE = (":warning: I got no clear answer, so this mail may have gone out. "
+                "Look in Sent before you send it again.")
+
+
 def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
                   draft_id: str, *, conversation_id: str = "",
                   dm_channel: str | None = None,
@@ -168,6 +173,7 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
     # Channel for updating the confirmation message (DM or EA channel)
     confirm_channel = dm_channel or channel
     log.info(f"Executing send for {email_system} draft ...{draft_id[-20:]}")
+    began = False          # the send step ran: from here an error does not say that nothing went out
 
     def _changed() -> bool:
         return _recard_changed_draft(channel, thread_ts, confirm_channel, confirm_msg_ts,
@@ -212,6 +218,7 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
             token_data = json.loads(token_result.stdout)
             token = token_data["token"]
 
+            began = True
             send_result = sp.run(
                 ["python3", str(SCRIPT_DIR / "preprocessor" / "mail_actions.py"),
                  "send-draft", "--provider", "gmail", "--account", gmail_email,
@@ -264,6 +271,7 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
             token = token_data["token"]
 
             # Send with token
+            began = True
             send_result = sp.run(
                 ["python3", str(SCRIPT_DIR / "preprocessor" / "mail_actions.py"),
                  "send-draft", "--provider", "outlook", "--draft-id", draft_id,
@@ -336,7 +344,7 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
             return True
         else:
             error_msg = send_data.get("errors", send_data.get("error", "Unknown error"))
-            if _send_error_is_missing(error_msg):
+            if send_data.get("status") != "unsure" and _send_error_is_missing(error_msg):
                 # The draft is gone because a click a moment ago already sent
                 # it. Treat this as the terminal success it is, not a failure.
                 _mark_draft_confirmation(draft_id, "consumed")
@@ -347,7 +355,8 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
                 return True
             log.error(f"Send failed: {error_msg}")
             _mark_draft_confirmation(draft_id, "live")  # retryable; retire below
-            msg = (f":x: Not sent: {_plain_error(error_msg, _mail_client_name(email_system))}. "
+            msg = (_SEND_UNSURE if send_data.get("status") == "unsure" else
+                   f":x: Not sent: {_plain_error(error_msg, _mail_client_name(email_system))}. "
                    "Ask me to try again.")
             if confirm_msg_ts:
                 _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
@@ -358,7 +367,8 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
     except Exception as e:
         log.exception("Send execution failed")
         _mark_draft_confirmation(draft_id, "live")  # not stuck at 'sending'
-        msg = f":x: Not sent: {_plain_error(e, _mail_client_name(email_system))}. Ask me to try again."
+        msg = (_SEND_UNSURE if began else
+               f":x: Not sent: {_plain_error(e, _mail_client_name(email_system))}. Ask me to try again.")
         if confirm_msg_ts:
             _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
         else:
@@ -555,6 +565,7 @@ def _execute_event_create(channel: str, thread_ts: str, confirm_msg_ts: str | No
     confirm_channel = dm_channel or channel
     rows = event_data.get("item_rows") or {}
     event_data = {k: v for k, v in event_data.items() if k != "item_rows"}
+    began = False          # the create step ran
     try:
         subject = str(event_data.get("subject", ""))
         # A Google account in the payload means one of the user's Google
@@ -611,7 +622,11 @@ def _execute_event_create(channel: str, thread_ts: str, confirm_msg_ts: str | No
             if event_data.get(key):
                 cmd.extend([f"--{key.replace('_', '-')}", str(event_data[key])])
 
+        began = True
         result = sp.run(cmd, capture_output=True, text=True, timeout=30, cwd=str(SCRIPT_DIR))
+        if not result.stdout.strip():
+            stderr_hint = result.stderr.strip()[-200:] if result.stderr else "no output"
+            raise RuntimeError(f"create-event returned empty output ({stderr_hint})")
         data = json.loads(result.stdout)
 
         if data.get("status") in ("event_created", "created"):
@@ -634,8 +649,7 @@ def _execute_event_create(channel: str, thread_ts: str, confirm_msg_ts: str | No
             # renamed.
             return True
         else:
-            msg = (f":x: Not created: {_plain_error(data.get('error', ''), _calendar_name(event_data))}. "
-                   "Ask me to try again.")
+            msg = _event_failed_line("created", data.get("error", ""), event_data, began)
             if confirm_msg_ts:
                 _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
             else:
@@ -644,7 +658,7 @@ def _execute_event_create(channel: str, thread_ts: str, confirm_msg_ts: str | No
 
     except Exception as e:
         log.exception("Event creation failed")
-        msg = f":x: Not created: {_plain_error(e, _calendar_name(event_data))}. Ask me to try again."
+        msg = _event_failed_line("created", e, event_data, began)
         if confirm_msg_ts:
             _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
         else:

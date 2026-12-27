@@ -400,7 +400,7 @@ def _get(gc, responses, lane):
         r = responses[state["calls"]]
         state["calls"] += 1
         return r
-    with patch("requests.get", side_effect=fake_get), \
+    with patch.object(gc, "_direct", side_effect=fake_get), \
             patch.object(gc, "_headers", return_value={}), \
             patch.object(gc, "_api_base", return_value="https://graph"), \
             patch("time.sleep", side_effect=state["waits"].append):
