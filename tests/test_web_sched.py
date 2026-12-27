@@ -399,3 +399,21 @@ def test_an_acceptance_code_could_not_stage_says_why_first(acc_bot, monkeypatch)
     assert posted == [] and len(_Thread.started) == 1
     prompt = _Thread.started[0][3]
     assert f"Its reason: {json.dumps(why)}" in prompt and "pending-event.json" in prompt
+    # a meeting that is booked already gets no draft, and a question in their mail still reaches the owner
+    booked = prompt.index("events-with --person")
+    assert booked < prompt.index("stage nothing and draft nothing") < prompt.index("pending-event.json")
+    assert "any question the email still asks" in prompt
+    assert EVENT["start"] in prompt and "is not one" in prompt and "window" not in prompt
+
+
+def test_a_window_longer_than_the_meeting_reaches_the_turn_as_a_window(acc_bot, monkeypatch):
+    ns, _fe, queue, posted = acc_bot
+    window = "Mon Nov 30, 1:00-4:00 PM MT"
+    assert _queue(monkeypatch, queue, _acc_req(staged_event=None, window=window,
+                                               handoff="The start is open.")) == 1
+    ns["_scheduling_proactive_tick"]()
+    prompt = _Thread.started[0][3]
+    assert posted == [] and json.dumps(window) in prompt
+    assert EVENT["start"] not in prompt, "its start is not the accepted time"
+    assert "earliest free start in that window" in prompt
+    assert "If no start in the window is free: stage nothing and never confirm it." in prompt

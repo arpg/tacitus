@@ -347,7 +347,12 @@ says they send the invite, the record alone chose one of several offered
 times, the reply took a window longer than the meeting, no length is
 known, or the time has passed. When the invite exists already (a Create
 card for it waits, it was staged before, or the meeting is on the
-calendar, even shown free), nothing is staged and no thread opens.
+calendar, even shown free), nothing is staged and no thread opens. For a
+window longer than the meeting, that is a card for a start inside the
+window, or an event inside it with the other person on it, made after the
+offer and not part of a series; the name in a title does not count, and a
+reply with a question in it opens the thread. The thread's turn also looks
+for the meeting first, and drafts nothing when it is booked.
 
 ```bash
 python3 preprocessor/sched_thread_state.py analyze --thread-file thread.json   # what the thread says

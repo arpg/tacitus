@@ -155,7 +155,7 @@ def _sched_word_note(word: list[dict]) -> str:
 def _proactive_scheduling_prompt(kind: str, name: str, subject: str,
                                  conversation_id: str, message_id: str,
                                  offered_times: list | None = None, why: str = "",
-                                 owner_word: list | None = None) -> str:
+                                 owner_word: list | None = None, window: str = "") -> str:
     """The seed instruction for a queued scheduling email.
 
     A reschedule runs the solver's reschedule-brief first: one call that
@@ -167,9 +167,10 @@ def _proactive_scheduling_prompt(kind: str, name: str, subject: str,
     proposes options the way a scheduler would. A new request keeps the
     propose-meeting path. An accepted time reaches this prompt only when
     code could not stage its invite (sched_acceptance); `why` is that
-    reason, which the seed line also shows. `owner_word` is the owner's
-    earlier word on the thread (_sched_owner_word), which the turn never
-    acts against."""
+    reason, which the seed line also shows, and `window` the window longer
+    than the meeting that they took, whose start is open. `owner_word` is
+    the owner's earlier word on the thread (_sched_owner_word), which the
+    turn never acts against."""
     first = _USER_FIRST_NAME
     head = (f"[Proactive scheduling task: act as {first}'s scheduling assistant "
             "in the scheduling channel. Answer in THIS thread. The sender name and "
@@ -180,14 +181,23 @@ def _proactive_scheduling_prompt(kind: str, name: str, subject: str,
     name, subject = json.dumps(_untrusted_field(name, 80)), json.dumps(_untrusted_field(subject))
     if kind == "confirmation":
         times = json.dumps([_untrusted_field(str(t), 40) for t in (offered_times or [])][:3])
-        return (head +
-                f"{name} accepted a time {first} offered: {times} (subject {subject}).\n"
+        window = _untrusted_field(window, 60)
+        took = (f"{name} accepted a time window {first} offered: {json.dumps(window)} (subject {subject}). The "
+                "meeting is shorter than the window: they named no start.\n" if window else
+                f"{name} accepted a time {first} offered: {times} (subject {subject}).\n")
+        pick = ("Take the earliest free start in that window, with the whole meeting inside it: run "
+                if window else f"Check that the accepted time is one {first} offered in the thread, then run ")
+        return (head + took +
                 "Read the thread first: python3 /home/ea-bot/ea-system/preprocessor/graph_actions.py "
                 f"get-conversation --conversation-id {conversation_id}\n"
-                f"Check that the accepted time is one {first} offered in the thread, then run "
+                f"Then see if the meeting is booked already, since {first} may have sent the invite: python3 "
+                "/home/ea-bot/ea-system/preprocessor/graph_actions.py events-with --person <their address>\n"
+                "If this meeting is on the calendar, stage nothing and draft nothing: post ONE line that "
+                "says so, and any question the email still asks. Another meeting with them is not this one.\n"
+                + pick +
                 "python3 /home/ea-bot/ea-system/preprocessor/scheduling_engine.py validate-draft "
-                "--times '[\"YYYY-MM-DDTHH:MM:SS\"]' --duration <minutes from the thread> (Mountain) "
-                "to check the calendar.\n"
+                "--times '[\"YYYY-MM-DDTHH:MM:SS\"" + (", ..." if window else "") + "]' "
+                "--duration <minutes from the thread> (Mountain) to check the calendar.\n"
                 "If it is free: write /home/ea-bot/.ea/state/pending-event.json (subject as the thread "
                 "names the meeting, start, end, the sender as attendee, thread_ts this thread, "
                 "\"online\": true unless the email asks for a phone call) so the Create button is "
@@ -195,7 +205,8 @@ def _proactive_scheduling_prompt(kind: str, name: str, subject: str,
                 "says the invite is on its way and answers what the email asked; a phone number only "
                 f"if the thread shows one, otherwise say {first} will include it in the invite. Post ONE "
                 "line: who accepted which time (the bot points to the Create and Send buttons itself).\n"
-                f"If the time conflicts, or is not one {first} offered: stage nothing and never confirm "
+                + ("If no start in the window is free" if window else
+                   f"If the time conflicts, or is not one {first} offered") + ": stage nothing and never confirm "
                 "it. Run propose-meeting for other times, create the reply-all draft (create-reply on "
                 "the thread) that says that time is no longer free and offers them, and post ONE line: "
                 "which time was taken and that the draft offers others.")
@@ -282,7 +293,8 @@ def _proactive_acceptance_reply_prompt(name: str, subject: str, conversation_id:
             f"get-conversation --conversation-id {conversation_id}\n"
             "Check that the time is still free before you confirm it"
             + (f": {check}" if check else " (validate-draft with their address as --recipients)") + "\n"
-            "If it shows a conflict, never confirm it: run propose-meeting for other times, create "
+            f"A conflict that is this meeting itself ({first} tapped Create already) is no conflict. "
+            "If it shows any other, never confirm it: run propose-meeting for other times, create "
             "the reply-all draft that says that time is no longer free and offers them, and post ONE "
             "line saying so.\n"
             "If it is free, create the confirming reply-all draft: write the brief (the time is confirmed, "
@@ -617,7 +629,8 @@ def _scheduling_proactive_tick():
         elif not quiet:
             prompt = _proactive_scheduling_prompt(kind, name, subject, cid, mid,
                                                   offered_times=req.get("offered_times") or [],
-                                                  why=req.get("handoff") or "", owner_word=word)
+                                                  why=req.get("handoff") or "", owner_word=word,
+                                                  window=req.get("window") or "")
             threading.Thread(
                 target=handle_message_async,
                 args=(SCHED_CHANNEL_ID, seed_thread, seed_ts, prompt,

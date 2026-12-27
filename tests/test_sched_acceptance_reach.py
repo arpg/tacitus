@@ -9,7 +9,8 @@ time; his own Create card waiting when the next run came (the step posted
 a second one); an event over the slot that is the meeting itself, shown
 free or with the invitee on it; the record alone choosing one of several
 offered times (the wrong one); two runs in the same minute each staging
-the same reply. Every address and text is made up."""
+the same reply; a thread and a draft for a window longer than the meeting
+when the owner had sent the invite for a time in it. Every address and text is made up."""
 from __future__ import annotations
 
 import json
@@ -281,3 +282,92 @@ def test_queue_scheduling_leaves_an_existing_invite_out_before_the_register(monk
     plain = {"message_id": "m-new", "conversation_id": "conv-5", "kind": "new", "subject": "Coffee"}
     pp.queue_scheduling([_item(), plain], gate=None)
     assert [r["message_id"] for r in registered] == ["m-new"], "no row and no thread for an invite that waits"
+
+
+# ── a window longer than the meeting ──────────────────────────────────
+
+WINDOW_OFFER = "Hi Morgan, a 30-minute call? I have Tue Dec 1, 2026, 1:00-4:00 PM MT or Wed Dec 2, 2026, 9:00-11:00 AM MT. Kit"
+TOOK = "Hi Kit, Tue Dec 1, 2026, 1:00-4:00 PM MT works for me."
+
+
+def _window_item(reply=TOOK, mid="m-pick", to=(THEM,)):
+    offer = st.offers_from_sent([_sent(WINDOW_OFFER, to=to)], tz=TZ)["conv-1"]
+    kind, picks, _others = st.classify_reply(reply, offer["times"], today=AT.date(), tz=TZ, at=AT)
+    assert kind == "accepted"
+    plan = sa.build_event(picks[0], offer=offer, conversation_id="conv-1", ctx=CTX, now=AT,
+                          reply={"from": THEM, "from_name": "Morgan Vasquez", "subject": "Re: Seminar visit",
+                                 "text": reply})
+    assert plan["event"] is None and "The start is open." in plan["why"]
+    return dict(_item(mid=mid), acceptance=plan)
+
+
+def _event(start="14:15", end="14:45", **kw):
+    return {"id": "e1", "subject": "Catch-up", "attendees": 2, "others": 1, "event_type": "singleInstance",
+            "start_local": f"2026-12-01T{start}:00-07:00", "end_local": f"2026-12-01T{end}:00-07:00", **kw}
+
+
+def _quiet(item, events=(), attendees=(THEM,), staged=(), offers=None, created="2026-11-03T16:55:00Z"):
+    base = _calendar(list(events), attendees=list(attendees))
+
+    def read(argv):
+        got = base(argv)
+        return dict(got, createdDateTime=created) if argv[0] == "get-event" and created else got
+    left = sa.quiet_existing([item], staged=list(staged), offers=offers or {}, read=read, now=AT)
+    return left, base.reads
+
+
+def test_a_window_whose_meeting_is_booked_opens_no_thread(store):
+    left, reads = _quiet(_window_item(), [_event()])
+    assert left == [] and reads == ["calendar-view", "get-event"]
+    log = sa._store_read()
+    assert [r["status"] for r in log] == ["exists"] and log[0]["why"].startswith("It is on your calendar already")
+    again, reads = _quiet(_window_item(), [])
+    assert again == [] and reads == [], "logged once: a later run reads no calendar"
+    # a calendar that does not say when an event was made
+    assert _quiet(_window_item(mid="m-2") | {"conversation_id": "conv-2"}, [_event()], created="")[0] == []
+
+
+def test_a_card_that_waits_for_a_time_in_the_window_opens_no_thread(store):
+    card = {"action": "event_create", "start": TUE, "attendees": THEM}
+    assert _quiet(_window_item(), staged=[card])[0] == []
+    assert _quiet(_window_item(mid="m-2") | {"conversation_id": "conv-2"},
+                  staged=[dict(card, start="2026-12-01T16:00:00-07:00"), dict(card, attendees=OTHER)])[0], \
+        "a card after the window, or for someone else, is another meeting's"
+
+
+@pytest.mark.parametrize("events,kw", [
+    ([_event(subject="Morgan and Sam: budget")], {"attendees": (OTHER,)}),   # their first name in a title
+    ([_event(subject="Seminar visit", others=0, attendees=0)], {}),          # the thread's subject, no one on it
+    ([_event(start="12:30", end="13:30")], {}),                              # not inside the window
+    ([_event(start_local="", end_local="")], {}),                            # its time cannot be told
+    ([_event(event_type="occurrence")], {}),                                 # a standing meeting they share
+    ([_event()], {"created": "2026-11-01T10:00:00Z"}),                       # made before the offer
+    ([_event(ea_hold=True)], {}),
+    ([], {}),
+])
+def test_another_meeting_in_the_window_keeps_the_thread(store, events, kw):
+    item = _window_item()
+    left, _reads = _quiet(item, events, **kw)
+    assert left == [item] and sa._store_read() == []
+
+
+def test_a_calendar_that_cannot_be_read_keeps_the_thread(store):
+    item = _window_item()
+    assert sa.quiet_existing([item], staged=[], offers={}, read=lambda argv: {"error": "no answer"}, now=AT) == [item]
+
+
+@pytest.mark.parametrize("reply", [
+    "Tue Dec 1, 2026, 1:00-4:00 PM MT probably works.",
+    "Tue Dec 1, 2026, 1:00-4:00 PM MT works. I will send a Zoom link.",
+    "Tue Dec 1, 2026, 1:00-4:00 PM MT works. Should I bring the draft budget?",
+])
+def test_a_window_reply_that_is_not_a_plain_yes_keeps_the_thread(store, reply):
+    item = _window_item(reply)
+    assert _quiet(item, [_event()]) == ([item], []), "the calendar is not even asked"
+
+
+def test_the_window_they_took_goes_to_the_thread(store):
+    out = sa.stage([_window_item()], runner=_engine(), set_last_action=lambda *a: None, now=AT,
+                   staged=[], offers={}, read=_calendar([]))
+    assert out[0]["window"] == "Tue Dec 1, 1:00-4:00 PM MT" and "acceptance" not in out[0]
+    assert out[0]["handoff"].startswith("They took the Tue Dec 1, 1:00-4:00 PM MT window")

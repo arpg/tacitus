@@ -42,6 +42,12 @@ reply's card offers it (invite_offer), or the meeting is on the calendar
 (its title, the other person's name in it, or an invitee on it; shown
 busy, tentative or free; never an EA hold). quiet_existing drops such an
 acceptance before the scheduling register, with no row and no thread.
+A plain yes to a window longer than the meeting has no one start, so
+build_event gives the window to look in (`probe`): a card for a start
+inside it, or an event inside it that the one who answered is on, set
+after the offer and no part of a series, is the meeting
+(invite_offer.on_calendar). A title is no proof there. With any doubt the
+thread opens.
 
 stage() checks again, then the slot on the user's calendars as they are
 now (scheduling_engine validate-draft, run as this process, with the
@@ -221,9 +227,28 @@ def _label(start: datetime, end: datetime, zone: str) -> str:
         return start.strftime("%a %b %-d, %-I:%M %p")
 
 
+def _not_plain(offer: dict, reply: dict, user: set) -> str:
+    """Why the reply is not one plain yes from someone the offer asked, or ''."""
+    text = reply.get("text") or ""
+    asked = [a for a in (offer.get("to") or []) if a not in user]
+    if asked and str(reply.get("from") or "").lower() not in asked:
+        return "They were not among the people the offer went to."
+    if len(asked) > MAX_ASKED:
+        return f"The offer went to {len(asked)} people, and one has answered."
+    hedge = _HEDGE.search(text)
+    if hedge:
+        return f'Their reply is not a plain yes ("{hedge.group(1).lower()}").'
+    if _they_send(text):
+        return "Their reply says they send the invite."
+    return ""
+
+
 def build_event(slot: dict, *, offer: dict, reply: dict, ctx: dict, conversation_id: str = "",
                 now: datetime | None = None) -> dict:
     """{"event": {...} | None, "why": "", "notes": [...], "when": "", "minutes": n}.
+    With a window longer than the meeting taken, also `window` (its label,
+    for the thread) and, when the reply is a plain yes that asks nothing,
+    `probe`: what existing() looks for in that window.
 
     `slot` is the accepted slot (sched_thread_state: start, end, named_end,
     window). `offer` is the user's offer (offer_of: subject, to, cc,
@@ -240,12 +265,17 @@ def build_event(slot: dict, *, offer: dict, reply: dict, ctx: dict, conversation
     named_end = _dt(slot.get("end")) if slot.get("named_end") else None
     offered_end = _dt(window.get("end")) if window.get("end") else None
     stated = stated_minutes(offer.get("text") or "")
+    user = set(ctx.get("addrs") or set()) | ({offer["from"]} if offer.get("from") else set())
+    sender = str(reply.get("from") or "").lower()
     if named_end is not None:
         named_end = named_end.astimezone(tz)
         length = int((named_end - start).total_seconds() // 60)
         if stated and length > stated:
-            out["why"] = (f"They took the {_label(start, named_end, ctx.get('tz') or 'UTC')} window,"
-                          f" and the meeting is {stated} minutes. The start is open.")
+            out["window"] = _label(start, named_end, ctx.get("tz") or "UTC")
+            out["why"] = f"They took the {out['window']} window, and the meeting is {stated} minutes. The start is open."
+            if "?" not in (reply.get("text") or "") and not _not_plain(offer, reply, user):
+                out["probe"] = {"start": start.isoformat(), "end": named_end.isoformat(), "attendees": sender,
+                                "conversation_id": conversation_id, "window": True, "since": offer.get("at") or ""}
             return out
         end = named_end
     elif offered_end is not None:
@@ -268,21 +298,8 @@ def build_event(slot: dict, *, offer: dict, reply: dict, ctx: dict, conversation
     if start < now + GRACE:
         out["why"] = f"The accepted time, {when}, has passed."
         return out
-    user = set(ctx.get("addrs") or set()) | ({offer["from"]} if offer.get("from") else set())
-    sender = str(reply.get("from") or "").lower()
-    asked = [a for a in (offer.get("to") or []) if a not in user]
-    if asked and sender not in asked:
-        out["why"] = "They were not among the people the offer went to."
-        return out
-    if len(asked) > MAX_ASKED:
-        out["why"] = f"The offer went to {len(asked)} people, and one has answered."
-        return out
-    hedge = _HEDGE.search(reply.get("text") or "")
-    if hedge:
-        out["why"] = f'Their reply is not a plain yes ("{hedge.group(1).lower()}").'
-        return out
-    if _they_send(reply.get("text") or ""):
-        out["why"] = "Their reply says they send the invite."
+    out["why"] = _not_plain(offer, reply, user)
+    if out["why"]:
         return out
     required = invitees(sender=sender, offer_to=offer.get("to") or [], user=user)
     if not required:
@@ -505,15 +522,15 @@ def _names(it: dict) -> list[str]:
 def quiet_existing(items: list[dict], *, staged=None, read=None, offers=None,
                    now: datetime | None = None) -> list[dict]:
     """The items less the acceptances whose invite exists or waits already
-    (existing()): code has nothing to stage, the meeting is set, and no
-    thread opens for it. Each one is logged once with status "exists", so
+    (existing(), over the event or the window they took): code has nothing
+    to stage, the meeting is set, and no thread opens for it. Each one is logged once with status "exists", so
     a later run drops it with no calendar read. It runs before the
     scheduling register, so such a reply gets no row of its own."""
     now = now or _now()
     out = []
     for it in items or []:
         acc = it.get("acceptance")
-        event = acc.get("event") if isinstance(acc, dict) else None
+        event = (acc.get("event") or acc.get("probe")) if isinstance(acc, dict) else None
         if not event:
             out.append(it)
             continue
@@ -652,6 +669,8 @@ def _stage_one(it: dict, acc: dict, *, log, runner, set_last_action, now: dateti
     if it.get("kept"):
         return None
     it["handoff"] = why
+    if acc.get("window"):
+        it["window"] = acc["window"]
     return it
 
 

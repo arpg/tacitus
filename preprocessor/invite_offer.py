@@ -195,6 +195,15 @@ def _same(a, b) -> bool:
     return bool(da and db and da.tzinfo and db.tzinfo and da == db)
 
 
+def _at(start, event: dict) -> bool:
+    """`start` is the event's; for a window (`"window": true`), it falls
+    inside it."""
+    if not event.get("window"):
+        return _same(start, event.get("start"))
+    at, first, last = _dt(start), _dt(event.get("start")), _dt(event.get("end"))
+    return bool(at and first and last and at.tzinfo and first.tzinfo and last.tzinfo and first <= at < last)
+
+
 def addresses(text) -> list[str]:
     """The addresses in a header line (a list or a string), lower case, in order."""
     blob = ",".join(str(x) for x in text) if isinstance(text, (list, tuple)) else str(text or "")
@@ -555,26 +564,49 @@ def graph_read(argv: list[str]) -> dict:
         return {}
 
 
+def _inside(e: dict, window: dict) -> bool:
+    """A calendar-view event that starts and ends inside the window (its
+    local times carry their offset); False when a time is missing."""
+    start, end = _dt(e.get("start_local")), _dt(e.get("end_local"))
+    first, last = _dt(window.get("start")), _dt(window.get("end"))
+    return bool(start and end and first and last and first <= start and end <= last)
+
+
+def _made_before(created, since) -> bool:
+    made, offered = _dt(created), _dt(since)
+    return bool(made and offered and made.tzinfo and offered.tzinfo and made < offered)
+
+
 def on_calendar(event: dict, names=(), read=None) -> str:
     """Why the meeting is on the calendar already, or '': an event over its
     time (shown busy, tentative or free alike, never an EA hold or an
     all-day entry) whose title is the subject or names one of them, or
     that one of the invitees is on (its attendees and organizer, read for
     at most MAX_EVENT_READS events). A calendar that cannot be read says
-    nothing."""
+    nothing.
+
+    A window they took (`"window": true`, sched_acceptance's probe) may hold
+    other meetings, so there a title says nothing: the event starts and
+    ends inside it, is no part of a series, has one of the invitees on it
+    and was not made before the offer (`since`, where the calendar says)."""
     read = read or graph_read
     view = read(["calendar-view", "--start", str(event.get("start")), "--end", str(event.get("end"))])
     events = view.get("events") if isinstance(view, dict) else None
     if not isinstance(events, list):
         return ""
     timed = [e for e in events if isinstance(e, dict) and not e.get("ea_hold") and not e.get("all_day")]
-    for e in timed:
+    window = bool(event.get("window"))
+    if window:
+        timed = [e for e in timed if e.get("event_type") not in ("occurrence", "exception") and _inside(e, event)]
+    for e in timed if not window else ():
         subj = str(e.get("subject") or "")
         if _acc().same_meeting(subj, event, list(names or ())):
             return f"it is on your calendar already ({_inert(subj)})."
     people = _event_people(event)
     for e in [e for e in timed if e.get("id") and (e.get("attendees") or e.get("others"))][:MAX_EVENT_READS]:
         full = read(["get-event", "--event-id", str(e["id"])])
+        if window and _made_before((full or {}).get("createdDateTime"), event.get("since")):
+            continue
         who = {str(((a.get("emailAddress") or {}).get("address")) or "").lower()
                for a in (full or {}).get("attendees") or [] if isinstance(a, dict)}
         who.add(str((((full or {}).get("organizer") or {}).get("emailAddress") or {}).get("address") or "").lower())
@@ -590,23 +622,24 @@ def exists(event: dict, *, names=(), staged=(), acceptances=None, offers=None, d
     events), the acceptance step's staged record for that thread and time
     (`acceptances`, sched_acceptance LOG, read when None), another live
     offer on a Send card (`offers`, the store's, all but `draft_id`), or the
-    meeting on the calendar (on_calendar, `read`)."""
-    start, conv = event.get("start"), str(event.get("conversation_id") or "")
+    meeting on the calendar (on_calendar, `read`). For a window they took
+    (`"window": true`), a start inside it is that time."""
+    conv = str(event.get("conversation_id") or "")
     people = _event_people(event)
     for e in staged or ():
-        if isinstance(e, dict) and _same(e.get("start"), start) and _event_people(e) & people:
+        if isinstance(e, dict) and _at(e.get("start"), event) and _event_people(e) & people:
             return "an invite for that time waits for your Create already."
     if acceptances is None:
         acceptances = _acc()._store_read()
     for r in acceptances or ():
         ev = r.get("event") if isinstance(r, dict) else None
         if r.get("status") == "staged" and isinstance(ev, dict) and conv \
-                and r.get("conversation_id") == conv and _same(ev.get("start"), start):
+                and r.get("conversation_id") == conv and _at(ev.get("start"), event):
             return "the invite for that time was staged when they took it."
     for d, o in (offers or {}).items():
         ev = o.get("event") or {}
         if d != draft_id and o.get("state") in ("offered", "staging", "staged") \
-                and ev.get("conversation_id") == conv and _same(ev.get("start"), start):
+                and ev.get("conversation_id") == conv and _at(ev.get("start"), event):
             return "another card offers this invite already."
     return on_calendar(event, names, read)
 
