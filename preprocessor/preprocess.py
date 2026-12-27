@@ -3793,7 +3793,7 @@ def keep_admissions_digest(data: dict, cfg: dict | None = None, *, index: dict |
             msg = {"id": m.get("message_id") or "", "conversationId": m.get("conversation_id") or "",
                    "subject": m.get("subject") or "",
                    "from": {"emailAddress": {"address": g.get("from") or "", "name": g.get("name") or ""}},
-                   af.WHOLE_SCORE: m.pop(af.WHOLE_SCORE, 0)}
+                   af.WHOLE_SCORE: m.pop(af.WHOLE_SCORE, None)}
             dec = mail_privacy.text_decision(rec, msg, m.get("text") or "", cfg, index=index, ctx=ctx)
             if dec["level"] == "full":
                 continue

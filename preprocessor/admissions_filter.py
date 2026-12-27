@@ -234,19 +234,102 @@ def body_text(full: dict) -> str:
 
 
 _QUOTE_MARK_RE = re.compile(r"^(?:\s*>)+\s*")
+# An HTML quote's start and end, as lines of their own.
+_OPEN, _CLOSE = "\x01", "\x02"
+_BLOCKQUOTE_RE = re.compile(r"(?i)<(/?)blockquote\b[^>]*>")
+_ADDRESS_RE = re.compile(r"[\w.+'-]{1,64}@[\w-]+(?:\.[\w-]+)+")
+_FROM_RE = re.compile(r"^[*_\s]*from[*_\s]*:(.*)$", re.I)
+_WROTE_RE = re.compile(r"^on\b.{2,400}\bwrote\s*:$", re.I)
+_LABEL_RE = re.compile(r"^[*_]{0,2}[^\s:@][^:@]{0,24}:[*_]{0,2}\s*\S")
+# More people than this in one quoted history are read as people it does not
+# name.
+QUOTED_AUTHORS_CAP = 20
 
 
-def whole_text(full: dict) -> str:
+class WholeText(str):
+    """The text of a message with its quoted history. `blocks` says who wrote
+    each part: (None, text) for the message's own words, (address, text) for
+    words quoted from someone, and an empty address where the text does not
+    say from whom. A sender writes all of it, so an address here is a claim."""
+    blocks: list = []
+
+
+def _quote_head(lines: list, i: int) -> tuple[str, int] | None:
+    """(the address, how many lines) when line `i` starts a quoted message:
+    its From line, or a reply's "On ... wrote:" line, which a mail program
+    may wrap. The address is empty when the line gives none or several, and
+    for a block of header lines in another language."""
+    depth, line = lines[i]
+    after = [t for d, t in lines[i + 1:i + 3] if d == depth]
+    m = _FROM_RE.match(line)
+    if m:
+        said, n = (m.group(1), 1) if m.group(1).strip() or not after else (after[0], 2)
+    elif _WROTE_RE.match(line):
+        said, n = line, 1
+    elif line[:3].lower() == "on " and after and _WROTE_RE.match(f"{line} {after[0]}"):
+        said, n = f"{line} {after[0]}", 2
+    elif "@" in line and re.match(r"[^:@]{1,20}:", line) and len(after) == 2 and all(
+            _LABEL_RE.match(t) for t in after):
+        said, n = "", 1
+    else:
+        return None
+    named = {a.lower() for a in _ADDRESS_RE.findall(said)}
+    return (named.pop() if len(named) == 1 else ""), n
+
+
+def _blocks(lines: list) -> list:
+    """WholeText.blocks for (quote depth, text) lines. A block that its head
+    introduces by depth ends where the depth does; one with no marks ends at
+    the next head."""
+    stack, out, i = [(0, None, True)], [], 0     # (depth, author, marked)
+    while i < len(lines):
+        depth, line = lines[i]
+        while len(stack) > 1 and depth < stack[-1][0]:
+            stack.pop()
+        if depth > stack[-1][0]:
+            stack.append((depth, "", True))
+        head = _quote_head(lines, i)
+        n = 1
+        if head:
+            author, n = head
+            if not stack[-1][2]:
+                stack.pop()
+            within = lines[i + n][0] if i + n < len(lines) else depth
+            stack.append((max(depth, within), author, within > depth))
+        author = stack[-1][1]
+        said = [t for _d, t in lines[i:i + n]]
+        if out and out[-1][0] == author:
+            out[-1][1].extend(said)
+        else:
+            out.append((author, said))
+        i += n
+    return [(author, "\n".join(said)) for author, said in out]
+
+
+def whole_text(full: dict) -> WholeText:
     """The text of a message with its quoted history, the marks of a quoted
     line left out: what the keep level of a message is decided from
     (privacy_rules.message_facts). No model reads it. It is not cut: a
     score of it takes about a tenth of a millisecond for 1000 characters."""
     body = (full or {}).get("body") or {}
-    content = str(body.get("content") or "")
+    content = str(body.get("content") or "").replace(_OPEN, " ").replace(_CLOSE, " ")
     if str(body.get("contentType") or "").lower() == "html":
-        content = html_to_text(content)
-    lines = [_WS_RE.sub(" ", _QUOTE_MARK_RE.sub("", ln)).strip() for ln in content.splitlines()]
-    return "\n".join(ln for ln in lines if ln)
+        last = content.rfind(">") + 1
+        content = html_to_text(_BLOCKQUOTE_RE.sub(
+            lambda m: f"\n{_CLOSE if m.group(1) else _OPEN}\n", content[:last]) + content[last:])
+    lines, within = [], 0
+    for ln in content.splitlines():
+        mark = ln.strip()
+        if mark in (_OPEN, _CLOSE):
+            within = max(0, within + (1 if mark == _OPEN else -1))
+            continue
+        quoted = _QUOTE_MARK_RE.match(ln)
+        text = _WS_RE.sub(" ", ln[quoted.end():] if quoted else ln).strip()
+        if text:
+            lines.append((within + (quoted.group(0).count(">") if quoted else 0), text))
+    out = WholeText("\n".join(t for _d, t in lines))
+    out.blocks = _blocks(lines)
+    return out
 
 
 def _norm(text: str) -> str:
@@ -326,20 +409,55 @@ def score_text(subject: str, body: str) -> tuple[int, list[str]]:
     return score, kinds
 
 
-# On a row a reader made: the score of the whole text, where the row shows
-# less of it and what it shows does not say that the message is applicant
-# mail. The keep level of the row counts it (privacy_rules.message_facts).
+def match(subject: str, *texts) -> dict:
+    """What the texts of one message (its parts, each a whole_text or a
+    plain string) say about applicant mail. `score`; `quoted`, the authors
+    of the words that score when the message's own words do not, empty when
+    they do; and `theirs`, the quoted people whose words match by themselves,
+    which is what counts on a message of the user's own."""
+    out = {"score": 0, "quoted": [], "theirs": []}
+    hits = []
+    for text in texts:
+        score, _ = score_text(subject, text)
+        out["score"] = max(out["score"], score)
+        if score < MATCH_SCORE:
+            continue
+        said: dict = {}
+        for author, words in getattr(text, "blocks", None) or [(None, text)]:
+            said.setdefault(author, []).append(words)
+        if len(said) > QUOTED_AUTHORS_CAP:
+            own = said.pop(None, [])
+            said = {None: own, "": [w for words in said.values() for w in words]}
+        said = {a: "\n".join(words) for a, words in said.items()}
+        people = [a for a in said if a is not None]
+        alone = score_text(subject, said.get(None, ""))[0] >= MATCH_SCORE
+        hits.append(([] if alone else [a for a in people if score_text("", said[a])[0]],
+                     [a for a in people if score_text(subject, said[a])[0] >= MATCH_SCORE]))
+    if not hits and len(texts) > 1:
+        out["score"] = max(out["score"], score_text(subject, "\n".join(texts))[0])
+    if hits and all(quoted for quoted, _t in hits):
+        out["quoted"] = sorted({a for quoted, _t in hits for a in quoted})
+    out["theirs"] = sorted({a for _q, theirs in hits for a in theirs})
+    return out
+
+
+# On a row a reader made: what the whole text says (match), where the row
+# shows less of it and what it shows does not say the same. The keep level of
+# the row is decided from it (privacy_rules.message_facts).
 WHOLE_SCORE = "whole_score"
 
 
 def whole_score(full: dict, shown: str) -> dict:
-    """{WHOLE_SCORE: score} for a row that shows the text `shown` of a
+    """{WHOLE_SCORE: match} for a row that shows the text `shown` of a
     message held here in full, or {} when the row says it by itself."""
     subject = (full or {}).get("subject") or ""
-    score, _ = score_text(subject, whole_text(full))
-    if score < MATCH_SCORE or score_text(subject, whole_text({"body": {"content": shown}}))[0] >= MATCH_SCORE:
+    whole = match(subject, whole_text(full))
+    if whole["score"] < MATCH_SCORE:
         return {}
-    return {WHOLE_SCORE: score}
+    row = match(subject, whole_text({"body": {"content": shown}}))
+    if row["score"] >= MATCH_SCORE and all(row[k] == whole[k] for k in ("quoted", "theirs")):
+        return {}
+    return {WHOLE_SCORE: whole}
 
 
 # ── who is this? ──────────────────────────────────────────────────────

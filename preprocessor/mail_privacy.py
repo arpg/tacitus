@@ -115,6 +115,7 @@ TICK_CAP = 40
 # message ends after WAIT_TRIES of those over at least WAIT_TIME. While the
 # server answers nobody, nothing counts.
 RETRY_LIMIT = 3
+UNREAD = "unread"    # the status of a record that holds a keep decision and no answer
 WAIT_TRIES = 10
 WAIT_TIME = timedelta(days=2)
 # How long the user's own message is asked for again after an outage.
@@ -480,7 +481,7 @@ def _read_asks(rec: dict | None, state: dict, user: set[str], now: datetime) -> 
     gave it up (`seen` in its `state`, which forgets after SEEN_TTL), and
     not when the tries of the user's own message are used up. An answer that
     could not be used is the tick's to try again."""
-    if rec is None or waits_for_server(rec):
+    if rec is None or rec.get("status") == UNREAD or waits_for_server(rec):
         return True
     if rec.get("status") != "error" or rec.get("fault") != remote_llm.TEXT or rec.get("key") in state["seen"]:
         return False
@@ -528,6 +529,10 @@ def _keep_closest(rec: dict, prev: dict | None, cfg: dict) -> dict:
     if not prev:
         return rec
     old, facts = facts_of(prev), dict(rec["keep_facts"])
+    if old.get("topic"):
+        # Quoted words alone count as that only when both texts say so.
+        both = facts.get("quoted") if facts.get("topic") else old.get("quoted")
+        facts["quoted"] = sorted({*both, *old["quoted"]}) if both and old.get("quoted") else []
     facts["listed"] = facts.get("listed") or old.get("listed") or ""
     facts["participants"] = list(dict.fromkeys([*(facts.get("participants") or []), *(old.get("participants") or [])]))
     if old.get("topic") and (not facts.get("topic") or not old.get("exempt")):
@@ -821,11 +826,18 @@ def keep_context(cfg: dict | None = None) -> dict:
 
 
 def keep_decision(msg: dict, body: str, cfg: dict, *, own: bool = False,
-                  ctx: dict | None = None) -> tuple[dict, dict]:
+                  ctx: dict | None = None, index: dict | None = None) -> tuple[dict, dict]:
     """(facts, decision) for one Graph-shaped message and its text: the
     facts the record stores (privacy_rules.message_facts) and the level
-    they give now (privacy_rules.decide)."""
+    they give now (privacy_rules.decide, _as_quoted)."""
     ctx = ctx if ctx is not None else keep_context(cfg)
+    facts, dec = _own_words_decision(msg, body, cfg, own=own, ctx=ctx)
+    return facts, _as_quoted(dec, facts, _addr(msg.get("from")), msg.get("conversationId") or "", own=own,
+                             index=index, ctx=ctx)
+
+
+def _own_words_decision(msg: dict, body: str, cfg: dict, *, own: bool, ctx: dict) -> tuple[dict, dict]:
+    """keep_decision() for the message alone, the ones it quotes left out."""
     facts = privacy_rules.message_facts(msg, body, cfg, own=own, ctx=ctx)
     dec = privacy_rules.decide(facts, sender=_addr(msg.get("from")), name=facts.get("name") or "",
                                conv=msg.get("conversationId") or "", own=own, ctx=ctx)
@@ -874,8 +886,51 @@ def decision_of(rec: dict | None, *, index: dict | None = None, ctx: dict | None
         idx = index if index is not None else load_index()
         if any(facts_of(r).get("topic") for r in idx["by_conv"].get(conv) or [] if not r.get("own")):
             facts = {**facts, "topic": True}
-    return privacy_rules.decide(facts, sender=str(rec.get("from") or ""), name=facts.get("name") or "",
-                                conv=conv, own=own, ctx=ctx)
+    dec = privacy_rules.decide(facts, sender=str(rec.get("from") or ""), name=facts.get("name") or "",
+                               conv=conv, own=own, ctx=ctx)
+    return _as_quoted(dec, facts, str(rec.get("from") or ""), conv, own=own, index=index, ctx=ctx)
+
+
+def _says_topic(facts: dict) -> bool:
+    """Whether a message is applicant mail by its own words."""
+    return bool(facts.get("topic")) and not facts.get("quoted")
+
+
+def _as_quoted(dec: dict, facts: dict, sender: str, conv: str, *, own: bool, index: dict | None,
+               ctx: dict | None) -> dict:
+    """`dec`, the decision of a message that is applicant mail only by the
+    words it quotes, no closer than the quoted messages themselves: the user
+    opened one of them, and a reply that quotes it follows it. Each quoted
+    person outside must have such a message in the same thread, among its
+    records or the rows of this read (`read_rows`); an address on a quote
+    alone opens nothing."""
+    quoted = [] if dec["reason"] != "admissions" else facts.get("quoted") or []
+    if not quoted or not conv:
+        return dec
+    ctx = ctx if ctx is not None else privacy_rules.context()
+    index = index if index is not None else load_index()
+    user, cfg = ctx.get("user") or set(), ctx.get("cfg") or {}
+    level = privacy_rules.decide({**facts, "topic": False}, sender=sender, name=facts.get("name") or "",
+                                 conv=conv, own=own, ctx=ctx)["level"]
+    recs = [r for r in index["by_conv"].get(conv) or [] if not r.get("own") and _says_topic(facts_of(r))]
+    known = {r.get("id") for r in recs}
+    others = [a for a in quoted if a not in user and not (a and admissions_filter.is_internal(a))]
+    for a in others:
+        said = [decision_of(r, index=index, ctx=ctx)["level"] for r in recs if a and r.get("from") == a]
+        for row in (ctx.get("read_rows") or {}).get(conv) or [] if a else ():
+            msg = _as_graph(row)
+            if _addr(msg.get("from")) != a or row.get("id") in known or _row_own(row, user):
+                continue
+            theirs, own_dec = _own_words_decision({**msg, "conversationId": conv}, _keep_text(row), cfg,
+                                                  own=False, ctx=ctx)
+            if _says_topic(theirs):
+                said.append(own_dec["level"])
+        if not said:
+            return dec
+        level = min([level, *said], key=privacy_rules.rank)
+    if not others or privacy_rules.rank(level) <= privacy_rules.rank(dec["level"]):
+        return dec
+    return {**dec, "level": level, "reason": dec["reason"] if level != "full" else "", "files_kept": True}
 
 
 def files_reach_resident(dec: dict | None, cfg: dict | None = None) -> bool:
@@ -1249,7 +1304,7 @@ def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None
     counts = dict.fromkeys(PASS_COUNTS, 0)
     waits = state.setdefault("waits", {})
     order = {key: i for i, key in enumerate(waits)}
-    recorded = load_index()["by_key"]
+    recorded = {k for k, r in load_index()["by_key"].items() if r.get("status") != UNREAD}
     unanswered: dict[str, dict] = {}
     done, down, answered = 0, False, False
     for msg in sorted(msgs, key=lambda m: order.get(message_key(m), -1)):
@@ -1328,6 +1383,61 @@ def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None
                                         "fault": remote_llm.TEXT})
         state["seen"][key] = rec["ts"]
     return counts
+
+
+RECHECK_CAP = 10                      # threads one tick reads again for their keep level
+RECHECK_AGE = timedelta(days=90)
+RECHECK_DONE = "done"
+
+
+def _level_from_part(rec: dict) -> bool:
+    """Whether a record's keep facts do not say whose words were scored:
+    its level is not from the whole text."""
+    facts = rec.get("keep_facts")
+    return (isinstance(facts, dict) and "quoted" not in facts and not facts.get("topic") and not rec.get("own")
+            and not admissions_filter.is_internal(str(rec.get("from") or "")))
+
+
+def recheck_levels(st: dict, *, graph, cfg: dict, now: datetime) -> int:
+    """Decide the level of the records of _level_from_part again from the
+    whole text, newest thread first, RECHECK_CAP threads a tick, each once
+    (`rechecked` in the tick state is how far it came). What is closer is
+    stored (_store_closer); no model is asked. A thread that cannot be read
+    is tried on RETRY_LIMIT ticks. Returns how many threads were read."""
+    if st.get("rechecked") == RECHECK_DONE or not remote_llm.enforcing("mail", cfg) \
+            or remote_llm.keep_list(cfg).get("admissions", True) is False:
+        return 0
+    index, floor, threads = load_index(), _iso(now - RECHECK_AGE), {}
+    for rec in index["by_key"].values():
+        conv, at = rec.get("conversation_id") or "", str(rec.get("received") or "")
+        if conv and at >= floor and _level_from_part(rec):
+            threads[conv] = max(threads.get(conv, ""), at)
+    mark = st.get("rechecked") or []
+    todo = sorted(([at, conv] for conv, at in threads.items() if not mark or [at, conv] < mark), reverse=True)
+    ctx, closer, done = keep_context(cfg), {}, 0
+    ctx["closer"] = closer
+    try:
+        for thread in todo[:RECHECK_CAP]:
+            try:
+                msgs = _thread_to_check(thread[1], graph)
+            except Exception as e:
+                print(f"mail_privacy: a thread was not read for its keep level: {type(e).__name__}", file=sys.stderr)
+                st["recheck_tries"] = int(st.get("recheck_tries") or 0) + 1
+                if st["recheck_tries"] < RETRY_LIMIT:
+                    return done
+                msgs = []
+            for m in msgs:
+                rec = index["by_key"].get(message_key(m))
+                if rec is not None and _level_from_part(rec):
+                    text_decision(rec, m, admissions_filter.whole_text(m), cfg, index=index, ctx=ctx)
+            st.update(rechecked=thread, recheck_tries=0)
+            done += 1
+    finally:
+        _store_closer(closer, cfg)
+    if len(todo) <= RECHECK_CAP:
+        st["rechecked"] = RECHECK_DONE
+        st.pop("recheck_tries", None)
+    return done
 
 
 OWN_SENT_KEEP = timedelta(days=30)
@@ -1434,6 +1544,12 @@ def tick(*, graph=None, chat=None, now: datetime | None = None) -> dict:
                               user=user, chat=chat, now=now)
             if engaged:
                 counts["engaged_new"] = engaged
+            try:
+                checked = recheck_levels(st, graph=graph, cfg=cfg, now=now)
+                if checked:
+                    counts["levels_checked"] = checked
+            except Exception as e:
+                print(f"mail_privacy: the keep levels were not checked: {type(e).__name__}", file=sys.stderr)
             # Mail that left the mailbox waits no more.
             listed = {message_key(m) for m in msgs}
             st["waits"] = {k: n for k, n in st["waits"].items() if k in listed}
@@ -1967,6 +2083,19 @@ def gated_read(tool: str, verb: str, argv: list) -> bool:
     return tool == "graph_actions" and verb in RELEASE_VERBS
 
 
+def _gmail_whole(m: dict) -> dict:
+    """The WHOLE_SCORE of a Gmail row: what all its text parts say, the HTML
+    form included, since the read shows each of them."""
+    parts = m.get("text_parts")
+    texts = [t for t in (m.get("body"), *(parts if isinstance(parts, (list, tuple)) else [parts]))
+             if isinstance(t, str) and t]
+    whole = [admissions_filter.whole_text({"body": {"contentType": kind, "content": t}})
+             for kind, t in [*(("text", t) for t in texts),
+                             *(("html", t) for t in [*texts, m.get("html")] if isinstance(t, str) and "<" in t)]]
+    said = admissions_filter.match(str(m.get("subject") or ""), *whole)
+    return {admissions_filter.WHOLE_SCORE: said} if said["score"] >= admissions_filter.MATCH_SCORE else {}
+
+
 def _gmail_row(m: dict) -> dict:
     """One Gmail row (as gmail_client prints it, or mail_actions) in the
     shape the keep checks read: `from` as an address and a name, `to` and
@@ -1987,6 +2116,7 @@ def _gmail_row(m: dict) -> dict:
         out["participants"] = list(out["bcc"])
     out["id"] = str(m.get("id") or m.get("message_id") or "")
     out["conversation_id"] = str(m.get("conversation_id") or m.get("thread_id") or "")
+    out.update(_gmail_whole(m))
     out[own_mail.SENT_COPY] = m.get(own_mail.SENT_COPY) is True
     if "DRAFT" in (m.get("label_ids") or m.get("labelIds") or ()):
         # Gmail marks a draft by its label alone: the owner's unsent text
@@ -2228,7 +2358,7 @@ def _check_row(m: dict) -> tuple[dict, list[str]]:
         raise RuntimeError("a person on the thread has no mail address")
     body = m.get("body") if isinstance(m.get("body"), dict) else {}
     text = af.whole_text(m) if body.get("content") else str(m.get("bodyPreview") or "")
-    row = {"id": str(m.get("id") or ""), "subject": m.get("subject") or "",
+    row = {**af.whole_score(m, ""), "id": str(m.get("id") or ""), "subject": m.get("subject") or "",
            "from": {"address": frm, "name": str(((who or {}).get("emailAddress") or {}).get("name") or "")},
            "to": to, "cc": cc, "participants": bcc + ([sender] if sender and sender != frm else []),
            "received": m.get("receivedDateTime") or m.get("sentDateTime") or "",
@@ -2267,7 +2397,7 @@ def file_decision(mid: str, *, conv: str = "", index: dict, cfg: dict, ctx: dict
     deadline = time.monotonic() + FILE_CHECK_S
     message, thread = _message_in_thread(mid, conv, graph, lane=lane, deadline=deadline)
     conv = str(message.get("conversationId") or "")
-    level, files, plain = "full", False, {**ctx, "thread_levels": {}}
+    level, files, plain = "full", False, {**ctx, "thread_levels": {}, "read_rows": {conv: [_check_row(m)[0] for m in thread]}}
     people: dict[str, None] = {}
     for m in thread:
         if time.monotonic() > deadline:
@@ -2318,11 +2448,10 @@ def _gmail_thread_level(thread: dict, thread_id: str, index: dict, cfg: dict, ct
     """The strictest keep level among the rows of a thread read owner-side
     and the people their text quotes."""
     level = "full"
-    plain = {**ctx, "thread_levels": {}}
-    for m in thread.get("messages") or []:
-        if not isinstance(m, dict):
-            continue
-        level = privacy_rules.stricter(level, row_decision(_gmail_row(m), index, cfg, plain,
+    rows = [(m, _gmail_row(m)) for m in thread.get("messages") or [] if isinstance(m, dict)]
+    plain = {**ctx, "thread_levels": {}, "read_rows": {thread_id: [row for _m, row in rows]}}
+    for m, row in rows:
+        level = privacy_rules.stricter(level, row_decision(row, index, cfg, plain,
                                                            conv=thread_id)[1]["level"])
         level = privacy_rules.stricter(level, _people_level(_gmail_quoted(m), index, cfg, ctx))
         if level == "local":
@@ -2848,19 +2977,23 @@ def _row_own(row: dict, user: set[str]) -> bool:
         return False
 
 
-def _text_counts(rec: dict | None, dec: dict | None, text: str) -> bool:
+def _text_counts(rec: dict | None, dec: dict | None, msg: dict, text: str) -> bool:
     """Whether the text a message shows here can keep it closer than its
-    record's decision `dec`. The user's own message is his own by its record,
-    and a record of applicant mail says all that a text can say, with the
-    act of the user that opens it (privacy_rules.OWNER_ACTS)."""
+    record's decision `dec`: its text, or what its reader said of the rest
+    (WHOLE_SCORE). A record of applicant mail says all that a text can say,
+    with the act of the user that opens it (privacy_rules.OWNER_ACTS), and so
+    does one of the user's own message made with the words it quotes."""
     if rec is None or dec is None:
         return True
     if dec["level"] == "local":
         return False
-    if not isinstance(rec.get("keep_facts"), dict):
+    facts = rec.get("keep_facts")
+    if not isinstance(facts, dict):
         # Its message could not be read, or it dates from before the facts.
         return True
-    return bool(text.strip()) and not rec.get("own") and not rec["keep_facts"].get("topic")
+    if facts.get("topic") or (rec.get("own") and "quoted" in facts):
+        return False
+    return bool(text.strip() or msg.get(admissions_filter.WHOLE_SCORE))
 
 
 def text_decision(rec: dict | None, msg: dict, text: str, cfg: dict, *, index: dict,
@@ -2868,9 +3001,11 @@ def text_decision(rec: dict | None, msg: dict, text: str, cfg: dict, *, index: d
     """The keep decision for a Graph-shaped message whose text the caller
     holds: the closest of its record's (made from the text its reader had)
     and the one `text` gives, in code. `own()` says whether the message is
-    the user's own; it is asked only where the text counts."""
+    the user's own; it is asked only where the text counts. A decision that
+    is closer than the record's is noted in `ctx["closer"]`, where the caller
+    has one (_store_closer)."""
     dec = decision_of(rec, index=index, ctx=ctx) if rec is not None else None
-    if not _text_counts(rec, dec, text):
+    if not _text_counts(rec, dec, msg, text):
         return dec
     if rec is not None:
         # What the user opened, he opened by its sender or its thread, and a
@@ -2880,7 +3015,11 @@ def text_decision(rec: dict | None, msg: dict, text: str, cfg: dict, *, index: d
                                                     "name": str(facts_of(rec).get("name") or "")}}}
         if not msg.get("conversationId"):
             msg = {**msg, "conversationId": rec.get("conversation_id") or ""}
-    _facts, here = keep_decision(msg, text, cfg, own=own(), ctx=ctx)
+    mine = bool((rec or {}).get("own")) or own()
+    facts, here = keep_decision(msg, text, cfg, own=mine, ctx=ctx, index=index)
+    if privacy_rules.rank(here["level"]) < privacy_rules.rank((dec or _FULL)["level"]) and "closer" in ctx \
+            and msg.get("id") and (rec is not None or not (mine or msg.get("is_draft"))):
+        ctx["closer"][msg["id"]] = (rec, msg, facts)
     if dec is None or privacy_rules.rank(here["level"]) < privacy_rules.rank(dec["level"]):
         return here
     return {**dec, "files_kept": True} if here["files_kept"] else dec
@@ -2914,6 +3053,27 @@ def row_decision(row: dict, index: dict, cfg: dict, ctx: dict | None = None,
         if privacy_rules.rank(thread) < privacy_rules.rank(dec["level"]):
             dec = {**dec, "level": thread, "reason": dec.get("reason") or "kept thread", "files_kept": True}
     return rec, dec
+
+
+def _store_closer(closer: dict, cfg: dict) -> int:
+    """Store what a read showed closer than the store has it ({message id:
+    (record, message, facts)}), so the next reader, who may hold less of the
+    text or the record alone, decides the same. A message with no record gets
+    one that says UNREAD: the local model still reads it as new mail. Returns
+    how many were stored. No mail and no model is read."""
+    if not closer or not remote_llm._owner():
+        return 0
+    index, stored = load_index(), 0
+    for rec, msg, facts in list(closer.values()):
+        base = rec if rec is not None else {**_base_record(msg), "status": UNREAD}
+        now = index["by_key"].get(base.get("key")) or rec
+        if rec is None and (now is not None or not (base["conversation_id"] and base["received"])):
+            continue
+        new = _keep_closest({**(now or base), "keep_facts": facts}, now or base, cfg)
+        if new["keep_level"] != "full":
+            remote_llm.append(EXTRACTIONS, new)
+            stored += 1
+    return stored
 
 
 def _row_kept(row: dict, index: dict, cfg: dict, ctx: dict | None = None) -> bool:
@@ -3712,15 +3872,37 @@ def _read_thread_levels(verb: str, data, index: dict, cfg: dict, ctx: dict) -> d
     rows of that thread}. Where no record holds a thread's level, or one
     holds less than the texts of this read say (conversation_level),
     row_decision reads it here, so a reply that quotes a kept message is no
-    more open than the message."""
+    more open than the message. `ctx` gets the rows of each thread
+    (`read_rows`), which a reply that quotes one of them is decided with."""
     conv = str(data.get("conversation_id") or "") if isinstance(data, dict) else ""
     out: dict = {}
+    rows = ctx["read_rows"] = {}
+    for m in _row_ids(verb, data):
+        rows.setdefault(conv or str(m.get("conversation_id") or ""), []).append(m)
     for m in _row_ids(verb, data):
         c = conv or str(m.get("conversation_id") or "")
         if c and m.get("id"):
             out[c] = privacy_rules.stricter(out.get(c, "full"),
                                             row_decision(m, index, cfg, ctx, conv=c)[1]["level"])
     return out
+
+
+def _read_levels(verb: str, data, index: dict, cfg: dict, ctx: dict, *, store: bool = True) -> dict:
+    """_read_thread_levels, and what this read shows closer than the store
+    has it is stored (_store_closer): a message or a thread, whose rows say
+    what the whole text does. A search shows a part of it."""
+    if not store or verb not in ("get-message", "get-conversation"):
+        return _read_thread_levels(verb, data, index, cfg, ctx)
+    closer: dict = {}
+    ctx["closer"] = closer
+    try:
+        return _read_thread_levels(verb, data, index, cfg, ctx)
+    finally:
+        ctx.pop("closer", None)
+        try:
+            _store_closer(closer, cfg)
+        except Exception as e:
+            print(f"mail_privacy: a closer keep level was not stored: {str(e)[:120]}", file=sys.stderr)
 
 
 def _release(verb: str, argv: list, run_id: str, stdout: str, *, records: bool = True,
@@ -3757,7 +3939,7 @@ def _release(verb: str, argv: list, run_id: str, stdout: str, *, records: bool =
             return stdout, ""
         index, cfg = load_index(), remote_llm.config()
         ctx = keep_context(cfg)
-        ctx["thread_levels"] = _read_thread_levels(verb, data, index, cfg, ctx)
+        ctx["thread_levels"] = _read_levels(verb, data, index, cfg, ctx, store=records)
         if not records:
             if gmail is not None and not reads_full(turn):
                 ctx["thread_levels"] = _gmail_checked_levels(verb, data, ctx["thread_levels"], gmail, index,
@@ -3835,7 +4017,7 @@ def read_view(verb: str, data, *, turn=None):
         return data
     index, cfg = load_index(), remote_llm.config()
     ctx = keep_context(cfg)
-    ctx["thread_levels"] = _read_thread_levels(verb, data, index, cfg, ctx)
+    ctx["thread_levels"] = _read_levels(verb, data, index, cfg, ctx)
     fixed = _read("local", turn) == "local"
     if m == "sealed":
         return seal_output(verb, data, index=index, cfg=cfg, ctx=ctx, fixed_local=fixed, inline=False)
@@ -3990,7 +4172,8 @@ def _graph_message(m: dict) -> dict:
             # The read's attachment list holds inline images, which
             # has_attachments (Graph's flag) leaves out.
             "hasAttachments": bool(m.get("has_attachments") or m.get("attachments")),
-            "body": {"contentType": "text", "content": str(text)}}
+            "body": {"contentType": "html" if m.get("text") is None and str(m.get("body_type")).lower() == "html"
+                     else "text", "content": str(text)}}
 
 
 _TRANSIENT: "dict[str, dict]" = {}      # key -> record, oldest first
@@ -4194,7 +4377,7 @@ def seal_output(verb: str, data, *, index: dict | None = None, cfg: dict | None 
                 rec = _moved_record(msg, index, own_mail.sent_by_user(msg, user, graph))
             if rec is None:
                 new.append(msg)
-            elif rec.get("status") == "error":
+            elif rec.get("status") in ("error", UNREAD):
                 state = state or load_state()
                 if _read_asks(rec, state, user, _now()):
                     again.append((msg, rec))
