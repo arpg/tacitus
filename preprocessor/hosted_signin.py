@@ -1488,6 +1488,8 @@ def _codex_row() -> dict:
     states = [cl.state(cl.ASSISTANT)] + ([cl.state(cl.OWNER)] if cl.owner_used() else [])
     bad = [s in (cl.SIGNED_OUT, cl.REFUSED) for s in states]
     if not any(bad):
+        if cl.owner_turned_away():
+            return _owner_row(cl)
         known = cl.UNKNOWN not in states
         return {"ok": True if known else None, "words": "Signed in." if known else "I could not check the sign-in."}
     ok, _why = available("codex")
@@ -1501,6 +1503,16 @@ def _codex_row() -> dict:
     return {"ok": False, "words": said + " Sign in again at the computer:", "step": cl.sign_in_command(account)}
 
 
+def _owner_row(login) -> dict:
+    """The row in a container that does not have the owner's own sign-in
+    (`login`: codex_login or claude_login), once a run that sorts the mail
+    was turned away. No card can make that sign-in, so the row has the
+    command and no button."""
+    return {"ok": False, "words": "Signed out for sorting your mail. After you sign in, this changes once "
+                                  "mail is sorted again. Sign in at the computer:",
+            "step": login.sign_in_command(login.OWNER)}
+
+
 def _claude_row() -> dict:
     """Claude's row. The end of a sign-in comes from the program's own word
     for it (`claude auth status`), and no model runs for it."""
@@ -1508,6 +1520,8 @@ def _claude_row() -> dict:
     states = {a: cl.state(a) for a in (cl.ASSISTANT, *([cl.OWNER] if cl.owner_used() else []))}
     bad = [a for a, (ok, _ends) in states.items() if ok is False]
     soon = [a for a, (_ok, ends) in states.items() if ends_soon(ends)]
+    if not bad and cl.owner_turned_away():
+        return _owner_row(cl)
     if not (bad or soon):
         known = all(ok for ok, _ends in states.values())
         return {"ok": True if known else None, "words": "Signed in." if known else "I could not check the sign-in."}

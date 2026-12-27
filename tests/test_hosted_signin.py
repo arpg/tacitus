@@ -969,6 +969,34 @@ def test_where_the_chat_has_no_sign_in_settings_names_the_step(place, monkeypatc
     assert "action" not in row and row["step"].endswith("login --device-auth")
 
 
+@pytest.mark.parametrize("ai", ["codex", "claude"])
+def test_settings_tells_of_a_mail_sorting_sign_in_that_this_container_does_not_see(place, monkeypatch, ai):
+    """No card can make that one, so the row has the command and no button,
+    and the card for the assistant stays as it is."""
+    import claude_login
+    page = _models(monkeypatch, [ai], ai)
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    login = {"codex": cl, "claude": claude_login}[ai]
+    monkeypatch.setattr(cl, "owner_used", lambda: False)
+    place.said[A] = cl.SIGNED_IN
+
+    def assistant(ok):
+        place.said[A] = {True: cl.SIGNED_IN, False: cl.SIGNED_OUT, None: cl.UNKNOWN}[ok]
+        monkeypatch.setattr(claude_login, "state", lambda account: (ok, None))
+        page.forget()
+        return page.get()["models"][0]
+    assert assistant(True)["ok"] is True, "no refused run"
+    before = H.plan(ai)
+    monkeypatch.setattr(login, "owner_turned_away", lambda: True)
+    for state in (True, None):
+        row = assistant(state)
+        assert row["ok"] is False and row["words"].startswith("Signed out for sorting your mail.")
+        assert row["step"].startswith("docker compose run --rm owner ") and "action" not in row
+    assert "owner" not in assistant(False).get("step", ""), "the assistant's own sign-in comes first"
+    assistant(True)
+    assert H.plan(ai) == before
+
+
 def test_no_settings_page_starts_a_sign_in(place):
     for page in (H.LiveSettings(H.Live()), H.SignInSettings()):
         with pytest.raises(ValueError):
