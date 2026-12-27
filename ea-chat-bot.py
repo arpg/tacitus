@@ -1346,7 +1346,7 @@ _chatbot.bind(
 )
 from preprocessor.chatbot.context_export import (  # noqa: E402,F401
     CONTEXT_EXPORT_HOSTED_S, CONTEXT_EXPORT_MANIFEST_CHARS, CONTEXT_EXPORT_SLOT_WAIT_S,
-    _handle_context_export, _write_fallback_briefing,
+    _handle_context_export, _kept_line, _write_fallback_briefing,
 )
 
 

@@ -380,15 +380,15 @@ def cmd_package(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Context Export")
+    parser = argparse.ArgumentParser(description="Context Export", allow_abbrev=False)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_collect = sub.add_parser("collect")
+    p_collect = sub.add_parser("collect", allow_abbrev=False)
     p_collect.add_argument("--thread-json", required=True, help="Path to thread messages JSON")
     p_collect.add_argument("--output-dir", required=True, help="Export output directory")
     p_collect.set_defaults(func=cmd_collect)
 
-    p_package = sub.add_parser("package")
+    p_package = sub.add_parser("package", allow_abbrev=False)
     p_package.add_argument("--export-dir", required=True, help="Export directory with manifest")
     p_package.add_argument("--briefing", required=True, help="Briefing markdown filename (relative to export-dir)")
     p_package.set_defaults(func=cmd_package)
