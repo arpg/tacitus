@@ -26,7 +26,9 @@
 #          the answer codex refuses there too and records nothing; with the
 #          settings and a made-up sign-in it ends with a doctor that says
 #          nothing about Claude; and a Codex turn starts only in a container
-#          that has the settings. In a second project, an install with a
+#          that has the settings. Setup and the doctor name the owner's own
+#          sign-in, for the mail; a made-up one stays when the containers
+#          are made again, and ea-bot cannot read it. In a second project, an install with a
 #          chat: Codex is picked while the bot runs, and the command that
 #          setup prints last gives the bot a check of its own that passed.
 #          There the web app's sign-in card is ready, with the image's own
@@ -213,6 +215,29 @@ assert hs._store("look", cl.ASSISTANT) == "there"' || fail "the next container d
         || fail "the saved sign-in is not the one in ea-bot's volume"
 }
 
+# The owner's own sign-in, for the mail: with loose modes at the start of a
+# container it is closed again, and ea-bot reads it in no container.
+smoke_codex_owner() {
+    local cmd="docker compose run --rm owner codex login --device-auth" owner dir
+    owner="$(image_owner)"; dir="/home/$owner/.codex"
+    log "codex: the owner's own sign-in"
+    grep -qF "    $cmd" "$WORK/setup" || fail "setup does not name the command of the second sign-in"
+    grep -E '^\[.*codex: sorting mail' "$WORK/setup" | grep -qF "$cmd" \
+        || fail "the doctor does not name the command of the second sign-in"
+    codex_compose run --rm -T owner sh -c '
+        [ "$(stat -c "%U %a" "$HOME/.codex")" = "$USER 700" ] || exit 1
+        echo "{\"made_up\": true}" > "$HOME/.codex/auth.json"
+        chmod 666 "$HOME/.codex/auth.json"; chmod 777 "$HOME/.codex"' \
+        || fail "the owner's Codex folder is not the owner's alone"
+    codex_compose run --rm -T owner sh -c '
+        [ "$(stat -c %a "$HOME/.codex" "$HOME/.codex/auth.json" | xargs)" = "700 600" ] \
+            && grep -q made_up "$HOME/.codex/auth.json" \
+            && ! sudo -n -u ea-bot cat "$HOME/.codex/auth.json"' \
+        || fail "the next container lost the owner's sign-in, or ea-bot can read it"
+    codex_compose run --rm -T agent sh -c "! cat $dir/auth.json && ! ls $dir && ! grep -q ' $dir ' /proc/mounts" \
+        || fail "ea-bot's container has the owner's sign-in"
+}
+
 smoke_codex() {
     local check=/home/ea-bot/ea-system/preprocessor/codex_confined.py rc run
     log "codex: the sandbox check with the shipped settings (must pass)"
@@ -243,6 +268,7 @@ smoke_codex() {
     grep -q '^\[  ok  \] codex: sandbox' "$WORK/setup" || fail "the doctor has no row for the sandbox"
     ! grep -E '^\[ *[a-z]+ *\].*[Cc]laude (login|program)' "$WORK/setup" \
         || fail "the doctor names Claude with Codex alone"
+    smoke_codex_owner
 
     # The program is one that ends at once: whether a turn starts is all this asks.
     run='import sys; sys.path.insert(0, "/opt/ea-system/preprocessor"); import codex_cli

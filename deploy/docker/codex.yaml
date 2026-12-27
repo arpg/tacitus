@@ -24,21 +24,31 @@ x-codex: &codex
     # ea-bot's Codex sign-in, settings and session records.
     - ea-bot-codex:/home/ea-bot/.codex
 
+# The same with the owner's own Codex sign-in, which sorts the mail
+# (docs/docker.md, Codex). Only the scheduler, which runs the mail tagger, and
+# the two services that make the sign-in have it.
+x-codex-owner: &codex-owner
+  <<: *codex
+  volumes:
+    - ea-bot-codex:/home/ea-bot/.codex
+    - owner-codex:/home/${OWNER_USER:-owner}/.codex
+
 services:
   scheduler:
-    <<: *codex
+    <<: *codex-owner
 
   bot:
     <<: *codex
 
   setup:
-    <<: *codex
+    <<: *codex-owner
 
   agent:
     <<: *codex
 
   owner:
-    <<: *codex
+    <<: *codex-owner
 
 volumes:
   ea-bot-codex:
+  owner-codex:
