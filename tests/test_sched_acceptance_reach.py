@@ -174,7 +174,7 @@ def test_a_record_that_chose_one_of_several_offered_times_opens_a_thread(monkeyp
     pick = _inbound("Thanks Kit, that works for me.")
     rec = {"state": "scheduling", "needs_reply": True, "scheduling": "confirmation", "offered_times": [TUE]}
     found = pp.detect_scheduling_requests([pick], [], gate=_Gate(fields={"m-pick": rec}), sent_full=[_sent()])
-    assert len(found) == 1 and found[0]["kind"] == "confirmation" and "acceptance" not in found[0]
+    assert len(found) == 1 and found[0]["kind"] == "confirmation" and found[0]["acceptance"]["event"] is None
     assert found[0]["handoff"] == "Their reply names no day or time, and you offered several."
     one = _sent("Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit")
     found = pp.detect_scheduling_requests([pick], [], gate=_Gate(fields={"m-pick": rec}), sent_full=[one])
@@ -508,8 +508,28 @@ def test_a_doubted_time_goes_to_a_thread_and_stages_nothing(monkeypatch, reply, 
     fields = {"state": "scheduling", "scheduling": "confirmation", "offered_times": ["2026-12-01T13:00"]}
     [found] = pp.detect_scheduling_requests([_inbound(reply)], [], gate=_Gate(fields={"m-pick": fields}) if record else None,
                                             sent_full=[_sent(f"Hi Morgan, a 30-minute call? I have {WINDOW}. Kit")])
-    assert found["kind"] == "proposes-times" and "acceptance" not in found
-    assert found["handoff"] == "They named a time you offered, but not with a plain yes."
+    assert found["kind"] == "proposes-times" and found["acceptance"]["event"] is None
+    assert found["handoff"] == found["acceptance"]["why"] == "They named a time you offered, but not with a plain yes."
+
+
+@pytest.mark.parametrize("reply, kind", [(f"{WINDOW} probably works.", "unsure"),
+                                         (f"{WINDOW} works. So does Wednesday.", "several")])
+def test_a_maybe_or_a_second_day_is_no_yes_to_the_window(reply, kind):
+    offer = st.offers_from_sent([_sent(WINDOW_OFFER)], tz=TZ)["conv-1"]
+    assert st.classify_reply(reply, offer["times"], today=AT.date(), tz=TZ, at=AT)[0] == kind
+
+
+@pytest.mark.parametrize("reply", ["1 PM does not work for me.", "Tuesday does not work.", "I'm away Tuesday."])
+def test_a_record_does_not_turn_their_no_into_a_yes(monkeypatch, reply):
+    """One time offered, and a record that calls the answer a confirmation:
+    their own words say no to that day or clock."""
+    from preprocessor import preprocess as pp
+    monkeypatch.setattr(sa, "context", lambda *a, **k: CTX)
+    monkeypatch.setattr(sa, "_now", lambda: AT)
+    gate = _Gate(fields={"m-pick": {"state": "scheduling", "scheduling": "confirmation",
+                                    "offered_times": ["2026-12-01T13:00"]}})
+    assert not [r for r in pp.detect_scheduling_requests([_inbound(reply)], [], gate=gate, sent_full=[
+        _sent("Hi Morgan, would Tue Dec 1 at 1 PM MT work? Kit")]) if (r.get("acceptance") or {}).get("event")]
 
 
 def test_the_records_later_time_is_a_named_start(monkeypatch):
@@ -530,10 +550,8 @@ def test_a_clock_that_limits_the_start_names_none(monkeypatch, reply):
     "{w} works, but I need an hour.",
     "{w} works. Please add my student to the invite.",
     "{w} works for me. Please send me the agenda and the draft budget first.",
-    "{w} probably works.",
     "{w} works. I will send a Zoom link.",
     "{w} works. Should I bring the draft budget?",
-    "{w} works. So does Wednesday.",
     "{w} works. " + "It was good to see the group at the workshop last week. " * 5 + "Can we meet in your office?",
 ])
 def test_a_window_reply_that_says_more_than_yes_keeps_the_thread(store, reply):

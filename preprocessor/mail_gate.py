@@ -356,8 +356,9 @@ class Gate:
         `items` left out of `passed`: one whose record asks nothing ("see
         you then" reads as FYI to the model), as its keep level's view
         (level_view: the record's text, or the facts alone); and one kept
-        on the machine whose invite code can stage, with no text at all
-        and `kept` set, so no model turn ever reads it."""
+        on the machine whose invite code can stage, or whose answer leaves
+        a doubt its row must state (`answer`), with no text at all and
+        `kept` set, so no model turn ever reads it."""
         if not self.on:
             return []
         have = {i.get("message_id") for i in passed or []}
@@ -369,7 +370,7 @@ class Gate:
             cls, rec = self.classify(it)
             if cls == "fyi":
                 o = level_view(it, rec, self.decision(rec))
-            elif cls == "kept" and acc.get("event"):
+            elif cls == "kept" and (acc.get("event") or acc.get("answer")):
                 o = _swap_previews(it, "")
                 o.update(ask="", kept=True)
             else:

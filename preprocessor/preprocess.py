@@ -1259,13 +1259,15 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
     the user offered in that thread. Otherwise it is dropped here, and the
     message stays an ordinary mail item. When the record alone chose one
     of several offered times, the item keeps its kind with a `handoff`
-    reason and no `acceptance`: a thread reads it, code stages nothing.
+    reason: a thread reads it, code stages nothing.
 
     A grounded acceptance leaves with `acceptance`: the event code stages
     for it, or the reason a thread must decide (sched_acceptance); a reply
     that names several offered times or other times, or an offered time
     with a doubt ("works if we can use Zoom"), leaves with its `handoff`
-    reason. queue_scheduling acts on both."""
+    reason and an `acceptance` that carries that reason and no event, so
+    neither filter of queue_scheduling loses it (mail_gate.acceptances,
+    register_new_scheduling_requests)."""
     sent_convs = {m.get("conversationId") for m in sent if m.get("conversationId")}
     requests_found = []
     import mail_privacy as _mp
@@ -1356,8 +1358,12 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             from_addr = m.get("from", {}).get("emailAddress", {}).get("address", "")
             if any(skip in from_addr.lower() for skip in ["noreply", "no-reply", "notifications"]):
                 continue
-            state, picks, others = _sts.classify_reply(m.get("bodyPreview", "") or "", offer["times"],
-                                                       today=_sts.day_of(m), at=_sts._dt(m.get("receivedDateTime")))
+            try:
+                state, picks, others = _sts.classify_reply(m.get("bodyPreview", "") or "", offer["times"],
+                                                           today=_sts.day_of(m), at=_sts._dt(m.get("receivedDateTime")))
+            except Exception as e:  # one message's reading never stops the others
+                print(f"  message {mid[-8:]} not read for a time: {type(e).__name__}", file=sys.stderr)
+                continue
             handoff = ""
             if state == "accepted":
                 kind, times, note = "confirmation", [picks[0]["start"]], f"Accepted {picks[0]['start']}, one of the times the user offered."
@@ -1390,6 +1396,8 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
                 "offered_match": state == "accepted", **({"handoff": handoff} if handoff else {}),
             })
 
+    import invite_offer as _io
+    words = {m.get("id"): _sts.new_text(m.get("bodyPreview", "") or "") for m in inbox if m.get("id")}
     grounded = []
     for r in requests_found:
         if r.get("kind") == "confirmation" and r.get("from_record") and not r.get("offered_match"):
@@ -1399,6 +1407,8 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             if pick is None:
                 continue  # no time the user offered: not an acceptance
             r.update(offered_times=[pick["start"]], offered_match=True)
+            if _io.refuses(words.get(r["message_id"], ""), pick, _sts._tz()):
+                continue  # their own words say no to it: no acceptance
             if len(offer["times"]) > 1:
                 # Their words name none of the times; the record alone chose
                 # one of several. A thread reads it; code stages nothing.
@@ -1406,6 +1416,10 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             else:
                 slots[r["message_id"]] = pick
         grounded.append(r)
+        if r.get("handoff"):
+            # An answer to the user's offer that code cannot settle passes
+            # every filter an acceptance passes, so a thread or a row says it.
+            r["acceptance"] = {"event": None, "why": r["handoff"], "notes": [], "answer": True}
     _plan_acceptances(grounded, slots, offers, {m.get("id"): m for m in inbox if m.get("id")})
     return grounded
 
@@ -1540,11 +1554,11 @@ def register_new_scheduling_requests(scheduling: list) -> list:
     scheduling check and the ten-minute intake, so a request is opened
     once whichever sees it first.
 
-    A grounded acceptance (an `acceptance` key) is the exception: the
+    An answer to the user's offer (an `acceptance` key) is the exception: the
     intake's needs-response pass runs first and may already hold the
-    message on the thread's response row. The acceptance still goes on,
-    once (sched_acceptance.seen), with that row as its `row_id`, so the
-    invite is staged and the row records it."""
+    message on the thread's response row. The answer still goes on, once
+    (sched_acceptance.seen), with that row as its `row_id`, so the invite
+    is staged, or the thread opens, and the row records it."""
     known_ids = _ledger_mod.get_all_source_message_ids()
     new = []
     staged_before = None
@@ -1585,9 +1599,10 @@ def register_new_scheduling_requests(scheduling: list) -> list:
 
 def lane_scheduling(found: list, gate) -> list:
     """The scheduling detector's items as the scheduling lane takes them:
-    what the gate passes, and the grounded acceptances it leaves out
-    (mail_gate.Gate.acceptances: a reply the record calls FYI, and kept
-    mail whose invite code stages, with no text)."""
+    what the gate passes, and the answers to the user's offer it leaves
+    out (mail_gate.Gate.acceptances: a reply the record calls FYI, and kept
+    mail whose invite code stages or whose row says what is open, with no
+    text)."""
     passed = gate.items(found)
     extra = getattr(gate, "acceptances", None)
     if callable(extra):
