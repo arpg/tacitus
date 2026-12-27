@@ -60,7 +60,9 @@ def _checkout(base: Path) -> Path:
     for name in ("install_plan.py", "user_init.py", "setup_questions.py", "owner_steps.py", "product_name.py"):
         shutil.copy2(ROOT / "scripts/install" / name, repo / "scripts/install" / name)
     shutil.copy2(ROOT / "scripts" / "owner-io.sh", repo / "scripts" / "owner-io.sh")
-    for name in ("ea_config.py", "policy_switches.py", "owner_trust.py", "brand.py", "published_apps.py"):
+    # resident_io.py and atomic_io.py: how user_init.py reads the resident's tree
+    for name in ("ea_config.py", "policy_switches.py", "owner_trust.py", "brand.py", "published_apps.py",
+                 "resident_io.py", "atomic_io.py"):
         shutil.copy2(ROOT / "preprocessor" / name, repo / "preprocessor" / name)
     (repo / "requirements.txt").write_text("")
     (repo / "CLAUDE.md").write_text("# EA\n")
