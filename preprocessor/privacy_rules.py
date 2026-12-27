@@ -983,10 +983,13 @@ def decide(facts: dict, *, sender: str = "", name: str = "", conv: str = "", own
     quoted = facts.get("quoted") or []
     if topic and quoted and own:
         # The user's own message with an applicant's words below his: as
-        # closed as a message from each of them.
-        each = [decide({**facts, "quoted": [], "exempt": "", "name": "",
-                        "participants": [*people, *([a] if a else [])]}, sender=a, conv=conv, ctx=ctx)
+        # closed as a message from each of them, and as his message to all
+        # these people without the words, so a rule for one of them lifts
+        # no rule for another.
+        each = [decide({**facts, "quoted": [], "exempt": "", "name": ""}, sender=a, conv=conv, ctx=ctx)
                 for a in quoted]
+        each.append(decide({**facts, "topic": False, "quoted": [], "participants": [*people, *filter(None, quoted)]},
+                           sender=sender, name=name, conv=conv, own=own, ctx=ctx))
         return min(each, key=lambda d: rank(d["level"]))
     if topic and quoted and all(a in ctx.get("user", ()) or _internal(a) for a in quoted) and \
             engaged_reason(facts, sender=sender, name=name, conv=conv, own=own, ctx=ctx):

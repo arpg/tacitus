@@ -409,7 +409,7 @@ A quote counts by who wrote it (`admissions_filter.match`,
   restored sender, a person he writes with) and that message is in the
   thread, the reply is no closer than it is;
 - the user's own message or draft is as close as the message it quotes or
-  answers.
+  answers, and as the rules for the people it goes to.
 
 One phrase of the applicant kind counts at the start of a text. Further
 down (`BODY_CHARS`) a newsletter or a proposal has one by the way, so more

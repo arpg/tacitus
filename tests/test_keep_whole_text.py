@@ -726,6 +726,29 @@ def test_words_below_a_quote_are_the_senders_in_every_reader(mode, lane):
     assert view["kept_level"] == pr.plain("summary") and af.WHOLE_SCORE not in view
 
 
+@pytest.mark.parametrize("level", ["facts", "summary", "full"])
+@pytest.mark.parametrize("kept_by", ["domain:other.example.org", "person:kim@other.example.org"])
+def test_the_rules_for_whom_the_user_writes_to_count_beside_the_quoted_words(env, kept_by, level):  # noqa: F811
+    """The user's own message is as close as his rule for the one he writes
+    to, whatever words are below his and in whichever order the rules came."""
+    keeps = {"text": "This mail stays private.", "match": kept_by, "level": "local"}
+    lifts = {"text": "This applicant is known.", "match": f"person:{MORGAN}", "level": level}
+    for first, then in ((keeps, lifts), (lifts, keeps)):
+        _rules(first, then)
+        ctx = pr.build_context()
+        for quoted in ([], [MORGAN]):
+            facts = {"listed": "", "topic": bool(quoted), "participants": [ME, "kim@other.example.org"],
+                     "quoted": quoted}
+            got = pr.decide(facts, sender=ME, conv="c9", own=True, ctx=ctx)
+            assert (got["level"], got["files_kept"]) == ("local", True), (first, quoted, got)
+
+
+def test_a_rule_for_the_quoted_person_that_keeps_mail_opens_no_message_of_the_user(env):  # noqa: F811
+    _rules({"text": "Only the facts of this mail.", "match": f"person:{MORGAN}", "level": "facts"})
+    facts = {"listed": "", "topic": True, "participants": [ME, COLLEAGUE], "quoted": [MORGAN]}
+    assert pr.decide(facts, sender=ME, conv="c9", own=True, ctx=pr.build_context())["level"] == "local"
+
+
 def test_two_records_of_one_message_keep_who_is_quoted(env):  # noqa: F811
     pr.note_engaged({COLLEAGUE: "2026-11-01T00:00:00Z"})
     pr.reset()

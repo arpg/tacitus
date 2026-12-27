@@ -6,3 +6,5 @@
   private again" takes it back while the thread has an item on Home. A
   thread that your keep list or one of your privacy rules keeps private has
   no button, and the item says why.
+  Your privacy rules for the people you write to also count for each reply
+  of yours, whatever text it quotes.
