@@ -43,6 +43,9 @@ class Mailbox:
     def get_attachments(self, mid, **kw):
         return []
 
+    def get_folder(self, name):
+        return {"id": f"f-{name}"}
+
 
 def _mail(mid="m1", body=WHOLE, frm=COLLEAGUE, kind="text", conv="c1", **kw):
     return {**_msg(mid, conv, frm=frm, subject="Monday", name="Pat Doe", **kw),
@@ -129,7 +132,7 @@ def test_the_words_of_a_message_are_told_from_the_words_it_quotes():
 
 def test_a_row_says_what_its_message_scores_only_where_its_text_does_not():
     said = af.whole_score(_mail(), NEW)[af.WHOLE_SCORE]
-    assert said["score"] >= af.MATCH_SCORE and said["quoted"] == said["theirs"] == [MORGAN]
+    assert said["score"] >= af.MATCH_SCORE and said["quoted"] == [MORGAN] and not said["alone"]
     assert af.whole_score(_mail(), WHOLE) == {} == af.whole_score(_mail(body=NEW), NEW)
 
 
@@ -378,42 +381,63 @@ def test_a_read_that_shows_less_stores_nothing(env, lane):  # noqa: F811
     assert len(rl.read(mp.EXTRACTIONS)) == n
 
 
-def test_the_tick_decides_the_older_records_again_once(env, monkeypatch, capsys):  # noqa: F811
-    from test_keep_levels import NOW
-    monkeypatch.setattr(mp, "RECHECK_CAP", 2)
-    msgs = [_mail(f"m{i}", body=WHOLE if i % 2 else NEW, conv=f"c{i}",
-                  received=f"2026-10-0{i}T09:00:00Z") for i in range(1, 6)]
-    for m in msgs:
-        _old(_extract(m, NEW))
-    box, st = Mailbox(*msgs), {}
-    assert mp.recheck_levels(st, graph=box, cfg=rl.config(), now=NOW) == 2
-    _fresh()
-    assert box.reads == ["c5", "c4"] and [_level(f"m{i}") for i in (5, 4, 3)] == ["local", "full", "full"]
-    # A mailbox that does not answer holds the place, for a few ticks.
-    real = box.get_conversation_messages
-    box.get_conversation_messages = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no answer"))
-    assert [mp.recheck_levels(st, graph=box, cfg=rl.config(), now=NOW) for _ in range(2)] == [0, 0]
-    box.get_conversation_messages = real
-    while st["rechecked"] != mp.RECHECK_DONE:
-        mp.recheck_levels(st, graph=box, cfg=rl.config(), now=NOW)
+@pytest.mark.parametrize("stored", [True, False])
+def test_a_thread_kept_by_its_first_read_asks_the_model_once(env, lane, stored):  # noqa: F811
+    """An answer that cannot be used is stored, and the tick alone asks for
+    the message again."""
+    lane.model = rl.ModelOutputError("not the JSON asked for")
+    _write_cfg(env, mail="sealed")
+    msgs = [_mail(f"m{i}", received=f"2026-11-0{i}T09:00:00Z") for i in range(1, 5)]
+    lane.use(*msgs)
+    if stored:
+        mp._store_closer({m["id"]: (None, m, mp.keep_decision(m, af.whole_text(m), rl.config())[0])
+                          for m in msgs}, rl.config())
+        assert mp.load_index()["by_id"]["m1"]["status"] == mp.UNREAD
         _fresh()
-    assert box.reads == ["c5", "c4", "c3", "c2", "c1"]
-    assert [_level(f"m{i}") for i in range(1, 6)] == ["local", "full", "local", "full", "local"]
-    assert mp.recheck_levels(st, graph=box, cfg=rl.config(), now=NOW) == 0 and len(box.reads) == 5
+    for n in range(1, 4):
+        assert _closed(lane.read("get-conversation", "c1"))
+        assert (lane.asked, len(lane.mail.reads)) == (4, n)
+    rec = mp.load_index()["by_id"]["m1"]
+    assert rec["status"] == "error" and rec["keep_level"] == "local"
 
 
-def test_the_tick_leaves_alone_what_needs_no_second_look(env):  # noqa: F811
-    from test_keep_levels import NOW
-    _old(_extract(_mail("m1", received="2026-01-02T09:00:00Z"), NEW))          # too old
-    _extract(_mail("m2", conv="c2"), NEW)                                      # scored whole already
-    _extract(_mail("m3", conv="c3", frm=ME), NEW, own=True)                    # the user's own
-    _extract(_mail("m4", conv="c4", frm="staff@example.edu"), NEW)             # a colleague inside
-    box = Mailbox()
-    assert mp.recheck_levels({}, graph=box, cfg=rl.config(), now=NOW) == 0 and box.reads == []
-    _write_cfg(env, mail="shadow")
-    _old(_extract(_mail("m5", conv="c5"), NEW))
-    st: dict = {}
-    assert mp.recheck_levels(st, graph=box, cfg=rl.config(), now=NOW) == 0 and st == {}
+def test_the_record_of_the_model_keeps_what_the_first_read_found(env, lane):  # noqa: F811
+    """The read had more of the text than the one the model's record is of."""
+    msg = _mail(body=NEW)
+    facts = mp.keep_decision(msg, af.whole_text(_mail()), rl.config())[0]
+    assert mp._store_closer({"m1": (None, msg, facts)}, rl.config()) == 1
+    # Without its date a message has no key of its own to store under.
+    assert mp._store_closer({"m2": (None, {**msg, "id": "m2", "receivedDateTime": ""}, facts)}, rl.config()) == 0
+    _fresh()
+    lane.use(msg)
+    rec, asked = mp.read_once(msg, graph=lane.mail, cfg=rl.config())
+    _fresh()
+    assert asked and rec["status"] == "ok" and _level() == "local"
+
+
+def test_the_briefing_reads_a_message_that_has_its_level_alone(env, lane):  # noqa: F811
+    import mail_gate
+    pr.note_engaged({COLLEAGUE: "2026-11-01T00:00:00Z"})
+    pr.reset()
+    msg = _mail(received=mp._iso(mp._now()))
+    lane.use(msg)
+    facts = mp.keep_decision(msg, af.whole_text(msg), rl.config())[0]
+    mp._store_closer({"m1": (None, msg, facts)}, rl.config())
+    _fresh()
+    assert mp.load_index()["by_id"]["m1"]["status"] == mp.UNREAD
+    gate = mail_gate.Gate([msg], label="briefing", cfg=rl.config(), graph=lane.mail)
+    assert lane.asked == 1 and gate.classify({"id": "m1"})[1]["result"]["ask"] == RECORD["ask"]
+    assert _level() == "summary"
+
+
+def test_a_message_that_moved_keeps_the_level_of_its_first_whole_read(mode, lane):
+    """The mailbox gives it a new id when it moves."""
+    _old(_record())
+    lane.use(_mail("m1-moved"))
+    assert _closed(lane.read("get-message", "m1-moved"))
+    assert _level("m1") == _level("m1-moved") == "local"
+    assert not _shows(_listed("search-mail", _row("m1-moved")))
+    assert mp.conversation_level("c1", mp.load_index(), mp.keep_context(rl.config())) == "local"
 
 
 # ── whose words match ─────────────────────────────────────────────────
@@ -510,6 +534,80 @@ def test_the_users_draft_is_as_close_as_the_message_it_quotes(env, lane, engaged
         assert "kept_level" not in lane.read("get-message", "d1")
 
 
+@pytest.mark.parametrize("engaged", [True, False])
+def test_the_users_own_question_is_no_closer_than_the_answer_that_quotes_it(mode, lane, engaged):
+    """What is kept of his thread is what the answers in it are kept for."""
+    import keep_gate
+    if engaged:
+        pr.note_engaged({COLLEAGUE: "2026-11-01T00:00:00Z"})
+        pr.reset()
+    asked = _mail("q1", body=MINE, frm=ME, received="2026-11-02T16:00:00Z")
+    answer = _mail("a1", body=_quoting(MINE, ME), received="2026-11-02T18:00:00Z")
+    _extract(asked, MINE, own=True)
+    _extract(answer, answer["body"]["content"])
+    _fresh()
+    lane.use(asked, answer)
+    got = [lane.read("get-message", "q1"), lane.read("get-conversation", "c1")]
+    assert ("kept_level" in json.dumps(got)) != engaged
+    item = {"id": "i1", "message_id": "q1", "conversation_id": "c1"}
+    assert (keep_gate.levels([item])["i1"] == "full") == engaged
+
+
+@pytest.mark.parametrize("stored", [True, False])
+def test_the_users_answer_is_no_closer_than_the_message_it_answers(mode, lane, stored):
+    """He opened Pat's mail, which quotes Morgan; his answer quotes both."""
+    asks = _mail("a1", body=_quoting(OLD, MORGAN), received="2026-11-02T16:00:00Z")
+    mine = _mail("b1", body=_quoting(asks["body"]["content"], COLLEAGUE), frm=ME,
+                 received="2026-11-02T18:00:00Z")
+    other = _mail("b2", body=_quoting(OLD, "kim.applicant@mail.example.net"), frm=ME,
+                  received="2026-11-02T19:00:00Z")
+    rule = {"text": "Pat's mail is open.", "match": f"person:{COLLEAGUE}", "level": "full"}
+    _rules(rule)
+    lane.use(asks, {**mine, "parentFolderId": "f-sentitems"})
+    if stored:
+        _extract(asks, asks["body"]["content"])
+        _extract(mine, mine["body"]["content"], own=True)
+        _fresh()
+        got = lane.read("get-conversation", "c1", full=True)
+        assert "kept_level" not in json.dumps(got) and _level("b1") == "full"
+        assert mp.conversation_level("c1", mp.load_index(), mp.keep_context(rl.config())) == "full"
+        # Someone that message does not quote is not opened with it.
+        assert _extract(other, other["body"]["content"], own=True)["keep_level"] != "full"
+        _rules()
+        assert _level("b1") != "full"
+        return
+    rows = [_row(m["id"], frm=m["from"]["emailAddress"]["address"], preview="", text=m["body"]["content"],
+                 is_draft=m["id"] == "b1") for m in (asks, mine)]
+    levels = {m["id"]: mp.row_decision(m, mp.load_index(), rl.config(),
+                                       {**mp.keep_context(rl.config()), "read_rows": {"c1": rows}})[1]["level"]
+              for m in rows}
+    assert levels == {"a1": "full", "b1": "full"}
+
+
+def test_each_quoted_person_counts_by_his_own_words(env):  # noqa: F811
+    """One weak phrase each from two people is not applicant mail, and two
+    from one person are."""
+    weak = ["We are looking for PhD students.", "The CV is attached."]
+    assert [af.score_text("", w)[0] for w in weak] == [1, 1]
+    two = _quoting(weak[0], MORGAN) + "\n\n" + _quoting(weak[1], "kim@b.example.org", own="")
+    assert af.match("", af.whole_text(_mail(body=two))) == {"score": 0, "alone": False, "quoted": []}
+    assert mp.row_decision(_row(preview="", text=two), mp.load_index(), rl.config())[1]["level"] == "full"
+    one = af.match("", af.whole_text(_mail(body=_quoting("\n".join(weak), MORGAN))))
+    assert one == {"score": 2, "alone": False, "quoted": [MORGAN]}
+    # The parts of one message are its sender's words together.
+    parts = af.match("", *map(af.whole_text, (_mail(body=w) for w in weak)))
+    assert parts == {"score": 2, "alone": True, "quoted": []}
+
+
+@pytest.mark.parametrize("to,is_open", [("staff@example.edu", True), (COLLEAGUE, False)])
+def test_a_quote_that_names_nobody_is_a_colleagues_among_colleagues(env, to, is_open):  # noqa: F811
+    body = "I agree.\n" + "\n".join("> " + ln for ln in MINE.splitlines())
+    row = _row(frm=ME, preview="", text=body, is_draft=True, to=[to])
+    pr.note_engaged({COLLEAGUE: "2026-11-01T00:00:00Z"})
+    pr.reset()
+    assert (mp.row_decision(row, mp.load_index(), rl.config())[1]["level"] == "full") == is_open
+
+
 # ── the texts a reader shows a part of ────────────────────────────────
 
 LONG = "<p>" + "The agenda for the board has many points. " * 160 + "</p>"
@@ -522,6 +620,23 @@ def test_a_long_message_is_decided_from_what_is_past_the_cut_too(mode, lane, raw
     assert "SECRET-LINE" not in json.dumps(got) and "agenda" not in json.dumps(got)
     assert af.WHOLE_SCORE in lane.printed and af.WHOLE_SCORE not in json.dumps(got)
     assert lane.read("get-message", "m1", run="cron-morning-1", raw_html=raw) == mp.KEPT_REFUSAL
+
+
+def test_one_phrase_far_down_a_long_text_does_not_close_it(mode, lane):
+    """A digest has a line about open positions by the way. An applicant's
+    letter below a long text says more than one."""
+    digest = "The agenda for the board has many points. " * 210
+    line = "Three PhD positions are open in Ghent. "
+    assert len(digest) > af.BODY_CHARS and af.score_text("", line)[0] == af.MATCH_SCORE
+    lane.use(_mail(body=digest + line + digest))
+    assert "kept_level" not in json.dumps([lane.read(*r) for r in READS])
+    index, cfg = mp.load_index(), rl.config()
+    for body, level in ((digest + line, "full"), (_quoting(digest + line, MORGAN), "full"),
+                        (line + digest, "local"), (digest + OLD, "local"), (_quoting(digest + OLD, MORGAN), "local")):
+        assert mp.row_decision(_row("m9", "c9", preview="", text=body), index, cfg)[1]["level"] == level
+    # The marks of its HTML, read as text, push no line past that point.
+    row = mp._gmail_whole({"subject": "Monday", "body": "<p>" + "<br class='wide-line'>" * 400 + line})
+    assert row[af.WHOLE_SCORE]["alone"]
 
 
 def test_a_first_read_of_the_html_stores_the_level_the_tick_would(mode, lane):

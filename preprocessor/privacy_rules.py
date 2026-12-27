@@ -841,14 +841,14 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
             inside = bool(others) and all(af.is_internal(a) for a in others)
             # A quote that names nobody is a colleague's when every other
             # person on the message is one.
-            facts["quoted"] = [a for a in said["theirs"] if a not in user
+            facts["quoted"] = [a for a in said["quoted"] if a not in user
                                and not (af.is_internal(a) if a else inside)]
             facts["topic"] = bool(facts["quoted"])
             return facts
     except Exception:
         return facts
-    facts.update(score=said["score"], quoted=list(said["quoted"]))
-    if said["score"] >= af.MATCH_SCORE:
+    facts.update(score=said["score"], quoted=[] if said["alone"] else list(said["quoted"]))
+    if said["score"]:
         facts["topic"] = True
         try:
             ctx = ctx if ctx is not None else context()

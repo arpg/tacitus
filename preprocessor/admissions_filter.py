@@ -241,9 +241,6 @@ _ADDRESS_RE = re.compile(r"[\w.+'-]{1,64}@[\w-]+(?:\.[\w-]+)+")
 _FROM_RE = re.compile(r"^[*_\s]*from[*_\s]*:(.*)$", re.I)
 _WROTE_RE = re.compile(r"^on\b.{2,400}\bwrote\s*:$", re.I)
 _LABEL_RE = re.compile(r"^[*_]{0,2}[^\s:@][^:@]{0,24}:[*_]{0,2}\s*\S")
-# More people than this in one quoted history are read as people it does not
-# name.
-QUOTED_AUTHORS_CAP = 20
 
 
 class WholeText(str):
@@ -409,36 +406,35 @@ def score_text(subject: str, body: str) -> tuple[int, list[str]]:
     return score, kinds
 
 
+def _own_score(subject: str, words: str) -> int:
+    """What one person's words in a message score, 0 when they are no match.
+    One phrase that weighs enough by itself is a match only in the first
+    BODY_CHARS: further down a newsletter or a proposal has one by the way,
+    so the words must score above MATCH_SCORE."""
+    score = score_text(subject, words[:BODY_CHARS])[0]
+    if score < MATCH_SCORE and len(words) > BODY_CHARS:
+        score = score_text(subject, words)[0]
+        score = score if score > MATCH_SCORE else 0
+    return score if score >= MATCH_SCORE else 0
+
+
 def match(subject: str, *texts) -> dict:
     """What the texts of one message (its parts, each a whole_text or a
-    plain string) say about applicant mail. `score`; `quoted`, the authors
-    of the words that score when the message's own words do not, empty when
-    they do; and `theirs`, the quoted people whose words match by themselves,
-    which is what counts on a message of the user's own."""
-    out = {"score": 0, "quoted": [], "theirs": []}
-    hits = []
+    plain string) say about applicant mail. Each person's words count by
+    themselves: `score`, the highest of them, 0 when nobody's are a match;
+    `alone`, whether the message's own words are one; and `quoted`, the
+    authors of the quoted words that are."""
+    own, said = [], {}
     for text in texts:
-        score, _ = score_text(subject, text)
-        out["score"] = max(out["score"], score)
-        if score < MATCH_SCORE:
-            continue
-        said: dict = {}
         for author, words in getattr(text, "blocks", None) or [(None, text)]:
             said.setdefault(author, []).append(words)
-        if len(said) > QUOTED_AUTHORS_CAP:
-            own = said.pop(None, [])
-            said = {None: own, "": [w for words in said.values() for w in words]}
-        said = {a: "\n".join(words) for a, words in said.items()}
-        people = [a for a in said if a is not None]
-        alone = score_text(subject, said.get(None, ""))[0] >= MATCH_SCORE
-        hits.append(([] if alone else [a for a in people if score_text("", said[a])[0]],
-                     [a for a in people if score_text(subject, said[a])[0] >= MATCH_SCORE]))
-    if not hits and len(texts) > 1:
-        out["score"] = max(out["score"], score_text(subject, "\n".join(texts))[0])
-    if hits and all(quoted for quoted, _t in hits):
-        out["quoted"] = sorted({a for quoted, _t in hits for a in quoted})
-    out["theirs"] = sorted({a for _q, theirs in hits for a in theirs})
-    return out
+        own.append("\n".join(said.pop(None, [])))
+    if len(own) > 1:
+        own.append("\n".join(own))
+    mine = max((_own_score(subject, t) for t in own), default=0)
+    theirs = {a: _own_score(subject, "\n".join(words)) for a, words in said.items()}
+    return {"score": max([mine, *theirs.values()]), "alone": mine > 0,
+            "quoted": sorted(a for a, score in theirs.items() if score)}
 
 
 # On a row a reader made: what the whole text says (match), where the row
@@ -452,10 +448,7 @@ def whole_score(full: dict, shown: str) -> dict:
     message held here in full, or {} when the row says it by itself."""
     subject = (full or {}).get("subject") or ""
     whole = match(subject, whole_text(full))
-    if whole["score"] < MATCH_SCORE:
-        return {}
-    row = match(subject, whole_text({"body": {"content": shown}}))
-    if row["score"] >= MATCH_SCORE and all(row[k] == whole[k] for k in ("quoted", "theirs")):
+    if not whole["score"] or whole == match(subject, whole_text({"body": {"content": shown}})):
         return {}
     return {WHOLE_SCORE: whole}
 
