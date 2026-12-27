@@ -60,7 +60,6 @@ CODEX_ALONE = (
     "Talking to the assistant in a terminal window, in place of the chat, needs Claude. The "
     "reviewer mode has no chat, so there you cannot ask it anything: pick the assistant mode if "
     "you want to.",
-    "The Docker install works with Claude only. The normal install works with Codex.",
 )
 MAIL_SOURCES = ("outlook", "gmail")
 FLAGS = ("password", "browser", "device", "it_wait")

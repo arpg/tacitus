@@ -1481,9 +1481,20 @@ def test_a_lapsed_login_posts_the_fix_not_the_cli_line():
     assert '_NOT_LOGGED_IN = "Not logged in"' in BOT_SRC
     for m in ("_NOT_LOGGED_IN", "Failed to authenticate", "OAuth access token is invalid", "API Error: 401"):
         assert m in markers, m
-    msg = _fn_body("_login_lost_message")
-    assert "/login" in msg and "sudo -u" in msg and "Ctrl+C" in msg
-    assert "ea-bot-token.sh" in msg
+
+
+def test_a_lost_claude_login_names_the_step_of_this_install(monkeypatch):
+    from preprocessor.chatbot import claude_run
+    monkeypatch.setattr(claude_run, "EA_BOT_HOME", "/home/ea-bot")
+    monkeypatch.setattr(claude_run, "CLAUDE_BIN", "/usr/bin/claude")
+    monkeypatch.delenv("EA_CONTAINER", raising=False)
+    said = claude_run._login_lost_message()
+    assert "`cd / && sudo -u ea-bot env HOME=/home/ea-bot /usr/bin/claude`, then /login, then Ctrl+C. " in said
+    assert "ea-bot-token.sh" in said
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    said = claude_run._login_lost_message()
+    assert "`docker compose run --rm agent claude auth login`. " in said
+    assert "sudo" not in said and "/login" not in said and "ea-bot-token.sh" not in said
 
 
 # ---------------------------------------------------------------------------

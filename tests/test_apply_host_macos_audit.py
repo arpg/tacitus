@@ -92,3 +92,36 @@ def test_plan_on_a_done_mac_lists_each_step_as_done(tmp_path):
     assert re.findall(r"^  done   (.+)$", section, re.M) == TITLES, section
     assert "to do" not in section and "  Every step is done." in section
     assert "(--plan: nothing changed)" in r.stdout and len(_logged(log)) == 8
+
+
+@pytest.mark.parametrize("commit", [True, False])
+def test_a_mac_with_the_graph_gate_repairs_it_from_a_git_checkout(tmp_path, commit):
+    """The Graph gate has a Mac form, so its line is a step here as on
+    Linux. Its code comes from a git commit: from a tree with none the line
+    is one to do by hand, with the command for the checkout."""
+    script, env, log, state, owner = _installed_mac(tmp_path)
+    code = script.parent.parent
+    drop = ("import json, sys; p = sys.argv[1]; d = json.load(open(p)); "
+            "d['results'] = [r for r in d['results'] if not r['name'].startswith('graph gate')]; "
+            "json.dump(d, open(p, 'w'))")
+    _sh(code / "deploy" / "enable-graph-gate.sh",
+        f'echo "gate $*" >> {log}\npython3 -c "{drop}" {state}/audit.json\n')
+    (code / "preprocessor" / "graph_gate.py").write_text("")
+    if commit:
+        git = ["git", "-C", str(code), "-c", "user.name=Robin Vale", "-c", "user.email=robin@example.test",
+               "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+        for args in (["init", "-q"], ["add", "preprocessor/graph_gate.py"], ["commit", "-qm", "gate"]):
+            subprocess.run(git + args, check=True, capture_output=True)
+    line = {"status": "WARN", "name": "graph gate: its code is root's alone", "detail": "another can write it",
+            "fix": "sudo bash deploy/enable-graph-gate.sh"}
+    (state / "audit.json").write_text(json.dumps({"results": _every_mac(tmp_path) + [line]}))
+    r = subprocess.run(["bash", str(script)], capture_output=True, text=True,
+                       env=dict(env, GIT_CEILING_DIRECTORIES=str(tmp_path)), stdin=subprocess.DEVNULL)
+    unavailable = r.stdout.split("Not available on macOS yet", 1)[1].split("\n  Every Mac", 1)[0]
+    assert "another can write it" not in unavailable
+    if commit:
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "enable-graph-gate: done" in r.stdout and _logged(log)[8:] == ["gate "]
+    else:
+        assert r.returncode == 1 and len(_logged(log)) == 8
+        assert "fix: sudo bash <your git checkout>/deploy/enable-graph-gate.sh\n" in r.stdout

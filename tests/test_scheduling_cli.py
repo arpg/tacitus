@@ -793,6 +793,50 @@ def test_all_day_conference_blocks_every_day_and_is_reported():
     assert ad["end_date"] == "2026-07-22", "end_date is the INCLUSIVE last day"
 
 
+def test_a_timed_event_of_two_days_leaves_no_option_on_its_days():
+    """Tuesday 08:00 to Wednesday 18:00, on Outlook and on Google: no option
+    inside it, a conflict for a time on either day, and the evening after it
+    is free."""
+    def long_days(first, last):
+        return {"has_wh": True, "instances": [
+            {"token": "wh", "label": "wh Long days", "date": date(2026, 7, d),
+             "start_min": 540, "end_min": 1200, "all_day": False} for d in range(20, 24)]}
+
+    for make, where in ((outlook_event, "outlook_events"), (google_event, "google_events")):
+        ev = make("Project workshop", _mt(2026, 7, 21, 8), _mt(2026, 7, 22, 18))
+        with _patched_engine(**{where: [ev]}, token_constraints_fn=long_days):
+            result = _run_propose_meeting({
+                "attendees": [], "duration": 30, "num_options": 200,
+                "earliest_date": "2026-07-20", "latest_date": "2026-07-23"})
+            starts = [o["start"][:16] for o in result["options"]]
+            inside = [s for s in starts if "2026-07-21T08:00" <= s < "2026-07-22T18:00"]
+            assert not inside, (where, inside)
+            assert "2026-07-22T18:00" in starts, "the evening after it is free"
+            assert {"2026-07-20", "2026-07-23"} <= {s[:10] for s in starts}
+            for when, free in (("2026-07-21T10:00:00-06:00", False), ("2026-07-22T10:00:00-06:00", False),
+                               ("2026-07-22T18:30:00-06:00", True)):
+                conflicts = [i for i in _run_validate_draft([when])["issues"] if i["type"] == "conflict"]
+                assert bool(conflicts) is not free, (where, when, conflicts)
+
+
+def test_a_week_under_one_long_event_is_named():
+    """'On call' from Monday to Monday, with no mirror: the no_options answer
+    and the briefing's closed days say which event it is. A day that it only
+    touches is not closed by it."""
+    ev = outlook_event("On call", _mt(2026, 7, 21, 8), _mt(2026, 7, 28, 8))
+    for extra in ([], [outlook_event("On call", _mt(2026, 7, 28, 8), _mt(2026, 8, 4, 8))]):
+        with _patched_engine(outlook_events=[ev, *extra]):
+            result = _run_propose_meeting({"attendees": [], "duration": 30, "num_options": 3,
+                                           "earliest_date": "2026-07-21", "latest_date": "2026-07-23"})
+            free = se.compute_free_slots([ev, *extra], [], start=_mt(2026, 7, 20, 0), end=_mt(2026, 7, 29, 0))
+        assert result["status"] == "no_options"
+        reason = "On call (Tue Jul 21 8:00 AM to Tue Jul 28 8:00 AM)"
+        assert result["infeasible_days"] == {f"2026-07-{d}": reason for d in (21, 22, 23)}
+        assert free["unavailable_days"]["2026-07-24"] == reason
+        assert "2026-07-20" not in free["unavailable_days"]
+        assert ("2026-07-28" in free["unavailable_days"]) is bool(extra)
+
+
 def test_all_day_event_ends_on_its_exclusive_end_date():
     """A one-day all-day event must not swallow the next morning: Graph's
     end is midnight of the FOLLOWING day."""

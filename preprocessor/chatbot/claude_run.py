@@ -50,12 +50,13 @@ def _login_lost_message() -> str:
     """What a turn posts in place of the CLI's 'Not logged in' line: the
     one command that restores ea-bot's login (docs/SETUP.md 'Common
     failures')."""
+    command, comma, then = _claude_cli.sign_in_command(EA_BOT_HOME, CLAUDE_BIN).partition(", ")
+    token = ("If you gave it a long-lived token, replace or remove that token too (docs/docker.md, Claude login)."
+             if _claude_cli.in_docker() else
+             "A token kept by scripts/install/ea-bot-token.sh is renewed by running that script again.")
     return (f"{_brand.assistant()} is offline: ea-bot's Claude login has lapsed or its stored token is "
-            "refused, so no turn can run. Restore the login in a terminal on the host: "
-            f"`cd / && sudo -u {EA_BOT_USER} env HOME={EA_BOT_HOME} {CLAUDE_BIN}`, then "
-            "`/login`, then Ctrl+C. A token kept by scripts/install/ea-bot-token.sh is "
-            "renewed by running that script again. The sentinel reports the same on the "
-            "health channel until it is fixed.")
+            f"refused, so no turn can run. Restore the login in a terminal on the host: `{command}`{comma}{then}. "
+            f"{token} The sentinel reports the same on the health channel until it is fixed.")
 
 
 def _plain_mail_id(value) -> bool:

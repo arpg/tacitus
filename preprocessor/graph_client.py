@@ -5,6 +5,7 @@ Authenticates once interactively, then silently via refresh token.
 Uses Microsoft first-party well-known client IDs that are pre-consented
 in virtually all M365 tenants. See docs/AUTHENTICATION.md for why this is necessary.
 """
+from __future__ import annotations
 
 import base64
 import contextlib

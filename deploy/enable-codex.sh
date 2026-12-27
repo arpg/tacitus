@@ -378,7 +378,10 @@ newer() {
         for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0)
         exit b != "" }'
 }
-says_signed_in() { as_bot env CODEX_HOME="$SETTINGS" "$1" login status 2>&1 | grep -q "^Logged in"; }
+says_signed_in() {
+    local said
+    said="$(as_bot env CODEX_HOME="$SETTINGS" "$1" login status 2>&1)" && grep -q "^Logged in" <<< "$said"
+}
 knows_the_options() {
     as_bot sh -c 'cd "$1" && EA_CODEX_BIN="$2" exec python3 "$3" accepts' \
         sh "$EA_BOT_HOME" "$1" "$BOT_TREE/preprocessor/codex_cli.py" >/dev/null 2>&1
@@ -483,31 +486,18 @@ copy_package
 as_bot "$VENDOR_NEW/bin/codex" --version
 [ "$ON_MAC" = 1 ] || place_new_copy
 
-# setting <name>: its value in the config.toml on standard input.
-setting() { grep -E "^$1[[:space:]]*=" | head -1 | sed -nE 's|^[^"]*"([A-Za-z0-9._:/-]+)".*|\1|p' || true; }
 HAS="$(as_bot cat "$SETTINGS/config.toml" 2>/dev/null || true)"
-MODEL="${EA_CODEX_MODEL:-$(printf '%s\n' "$HAS" | setting model)}"
+MODEL="${EA_CODEX_MODEL:-$(printf '%s\n' "$HAS" | codex_setting model)}"
 # A first `codex login` leaves no config.toml: that is no failure.
-MODEL="${MODEL:-$({ cat "$HOME/.codex/config.toml" 2>/dev/null || true; } | setting model)}"
-MODEL="${MODEL:-gpt-5.6-sol}"
-EFFORT="$(printf '%s\n' "$HAS" | setting model_reasoning_effort)"
+MODEL="${MODEL:-$({ cat "$HOME/.codex/config.toml" 2>/dev/null || true; } | codex_setting model)}"
+MODEL="${MODEL:-$CODEX_MODEL}"
+EFFORT="$(printf '%s\n' "$HAS" | codex_setting model_reasoning_effort)"
 EFFORT="${EFFORT:-medium}"
 echo "[codex] 2/4 config (model $MODEL, no network in the sandbox)"
 CONF_DIR="$EA_BOT_HOME/.codex"
 [ "$ON_MAC" = 0 ] || { CONF_DIR="$SETTINGS_NEW"; as_bot rm -rf "$CONF_DIR"; }
 as_bot mkdir -p "$CONF_DIR"
-as_bot sh -c "cat > '$CONF_DIR/config.toml'" <<CFG
-# Written by deploy/enable-codex.sh. The Codex harness runs codex exec
-# with its own sandbox flags; this file holds the model and the policy.
-model = "$MODEL"
-model_reasoning_effort = "$EFFORT"
-
-[sandbox_workspace_write]
-network_access = false
-
-[projects."$EA_BOT_HOME/.local/state/ea-lanes"]
-trust_level = "trusted"
-CFG
+codex_config "$EA_BOT_HOME" "$MODEL" "$EFFORT" | as_bot sh -c "cat > '$CONF_DIR/config.toml'"
 as_bot chmod 600 "$CONF_DIR/config.toml"
 
 if [ "$ON_MAC" = 1 ]; then

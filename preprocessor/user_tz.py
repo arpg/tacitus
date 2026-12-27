@@ -22,11 +22,19 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 FALLBACK = "UTC"
 CONFIG_FILES = ("user-profile.json", "scheduling-preferences.json")
+
+
+def lasts_a_day(start, end) -> bool:
+    """True when an event lasts a day or more on the user's clock. Both ends
+    are datetimes in the user's zone, so noon to noon across a
+    daylight-saving change is a day."""
+    return end.replace(tzinfo=None) - start.replace(tzinfo=None) >= timedelta(days=1)
 
 
 def _ea_dir() -> Path:
