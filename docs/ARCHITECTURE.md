@@ -297,7 +297,8 @@ invite. `detect_scheduling_requests` grounds the acceptance first: the
 reply's own words (`sched_thread_state.new_text`: HTML made text, quoted
 history cut) name one of the times in the user's last offer in the
 thread, by its clock or, in a sentence that says yes and asks nothing,
-by a day only that time has (`invite_offer.taken`), or the remote
+by a day only that time has (`invite_offer.taken`; a weekday's clock is
+read on the offered dates of that weekday, `_by_weekday`), or the remote
 record's `confirmation` names the one time offered (`match_offered`; a
 record that chose one of several opens a thread with that reason). A
 reply an Outlook rule filed outside the Inbox counts when the record

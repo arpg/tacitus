@@ -96,9 +96,9 @@ PROPOSAL_CUE_RE = re.compile(
     r"(could|can|would) you (do|make|meet|join|manage))\b", re.I)
 # A line that says its time does not work is not an offer of that time.
 NOT_OFFERED_RE = re.compile(
-    r"\b(can'?t|cannot|can not|won'?t|wouldn'?t|doesn'?t|does not|isn'?t|is not|no longer|"
+    r"\b(can['’]?t|cannot|can not|won['’]?t|wouldn['’]?t|doesn['’]?t|does not|isn['’]?t|is not|no longer|"
     r"not (?:free|available|able|work)|unavailable|unable|busy|booked|taken|conflicts?|"
-    r"already have|instead of|unfortunately)\b|\bcan['’]t\b", re.I)
+    r"already have|instead of|unfortunately)\b", re.I)
 
 
 def _zone():
