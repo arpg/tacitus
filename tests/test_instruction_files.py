@@ -40,7 +40,7 @@ def test_a_new_instruction_file_in_a_writable_folder_is_reported(tmp_path, name)
     watch = _watch([tmp_path / "docs"], posts)
     path = _put(tmp_path / "docs" / name)
     assert watch.report() == [path]
-    assert len(posts) == 1 and f"• new `{path}`" in posts[0] and "1 file(s)" in posts[0]
+    assert len(posts) == 1 and f"• new `{inf.shown(path)}`" in posts[0] and "1 file(s)" in posts[0]
 
 
 def test_what_was_there_before_the_run_is_not_reported_until_it_changes(tmp_path):
@@ -53,7 +53,7 @@ def test_what_was_there_before_the_run_is_not_reported_until_it_changes(tmp_path
     os.utime(edited, ns=(st.st_atime_ns, st.st_mtime_ns))
     os.utime(kept)
     assert watch.report() == [edited], "by what it holds, not by its times"
-    assert f"• changed `{edited}`" in posts[0] and kept not in posts[0]
+    assert f"• changed `{inf.shown(edited)}`" in posts[0] and f"`{inf.shown(kept)}`" not in posts[0]
 
 
 def test_the_ordinary_files_of_a_run_are_not_reported(tmp_path):
@@ -120,8 +120,8 @@ def test_a_run_that_fills_a_folder_past_the_limit_is_reported_with_the_file_it_l
     found = watch.report()
     assert {path, other} <= set(found)
     assert len(posts) == 1 and "file(s) that a later session" in posts[0]
-    assert f"• not read to the end `{tmp_path / 'docs'}`" in posts[0]
-    assert f"`{tmp_path / 'state'}`" not in posts[0], "the folder that was read whole is not named"
+    assert f"• not read to the end `{inf.shown(str(tmp_path / 'docs'))}`" in posts[0]
+    assert f"`{inf.shown(str(tmp_path / 'state'))}`" not in posts[0], "the folder that was read whole is not named"
 
 
 def test_a_folder_past_the_limit_is_reported_once_and_a_later_new_file_there_still_is(tmp_path, monkeypatch):
@@ -229,6 +229,14 @@ def test_the_report_shows_a_name_as_plain_text_and_stays_short():
     text = inf.render(["/d/`x`\n<b>/AGENTS.md"] + [f"/d/{i}/AGENTS.md" for i in range(30)], [])
     assert "• new `/d/?x???b?/AGENTS.md`" in text
     assert text.count("• new") == inf.SHOWN and f"and {31 - inf.SHOWN} more" in text
+
+
+def test_a_path_over_200_characters_is_shown_by_its_end():
+    fits = "/" + "d" * 189 + "/AGENTS.md"
+    assert len(fits) == 200 and inf.shown(fits) == fits
+    long = "/start" + fits
+    assert inf.shown(long) == "…" + long[-199:]
+    assert f"• new `…{long[-199:]}`" in inf.render([long], [])
 
 
 def test_the_look_runs_as_the_resident_on_the_deployed_file():
