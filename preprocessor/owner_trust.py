@@ -141,28 +141,34 @@ def owner_home() -> Path:
     return Path(pwd.getpwuid(os.geteuid()).pw_dir)
 
 
-# Where the private dir is for a test file run by hand: a path that can
-# never exist, so nothing is read from it and nothing is written to it.
+# Where the private dir, the EA tree and the resident's home are for a test
+# file run by hand: paths that can never exist, so nothing is read from them
+# and nothing is written to them.
 NO_PRIVATE_DIR = os.path.join(os.devnull, "ea-private")
+NO_EA_DIR = os.path.join(os.devnull, "ea")
+NO_RESIDENT_HOME = os.path.join(os.devnull, "resident-home")
 
 
 def hand_run_test() -> bool:
-    """True when this process is one of this checkout's test files run by
-    hand (`python3 tests/test_x.py`) with neither EA_DIR nor EA_PRIVATE_DIR
-    set. The wall and pytest give each test a scratch tree
-    (tests/run_wall.py, tests/conftest.py); a file run by hand as the owner
-    would be an owner process against the live tree."""
-    if os.environ.get("EA_DIR") or os.environ.get("EA_PRIVATE_DIR"):
+    """True when this process runs one of this checkout's test files outside
+    pytest and the wall: as a script (`python3 tests/test_x.py`), or
+    imported by its bare name in another program. Those two give each test
+    folders of its own (tests/_own_folders.py, tests/run_wall.py); a file
+    run by hand as the owner would be an owner process against the live
+    folders. Each default below asks it when the environment does not name
+    that folder."""
+    named = "tests" in sys.modules      # tests/__init__.py ran: what is unset now, a test unset
+    if named and (os.environ.get("EA_DIR") or os.environ.get("EA_PRIVATE_DIR")):
         return False
-    main = getattr(sys.modules.get("__main__"), "__file__", None)
-    if not main:
-        return False
+    files = [getattr(sys.modules.get("__main__"), "__file__", None)]
+    if not named:
+        files += [getattr(m, "__file__", None) for n, m in list(sys.modules.items()) if n.startswith("test_")]
     try:
-        script = Path(os.path.realpath(main))
         tests = Path(os.path.realpath(__file__)).parent.parent / "tests"
+        found = [Path(os.path.realpath(f)) for f in files if f]
     except (OSError, ValueError):
         return False
-    return script.parent == tests and script.name.startswith("test_")
+    return any(f.parent == tests and f.name.startswith("test_") for f in found)
 
 
 def default_private_dir() -> str:
@@ -186,6 +192,8 @@ def private_dir() -> Path:
 def ea_dir() -> Path:
     """The EA tree this process uses (EA_DIR, default ~/.ea), read at call
     time so it follows the environment."""
+    if "EA_DIR" not in os.environ and hand_run_test():
+        return Path(NO_EA_DIR)
     return Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 
 
@@ -211,6 +219,8 @@ def resident_home(user: str | None = None) -> Path:
     Not checked or created here."""
     if os.environ.get("EA_BOT_HOME"):
         return Path(os.environ["EA_BOT_HOME"])
+    if hand_run_test():
+        return Path(NO_RESIDENT_HOME)
     user = user or resident_user()
     try:
         return Path(pwd.getpwnam(user).pw_dir)

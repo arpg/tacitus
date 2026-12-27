@@ -789,7 +789,8 @@ def test_the_drafts_a_tap_stands_for():
     assert f("approve_event", {"e": 1}) == ([], None)
 
 
-def test_a_tap_asks_the_gate_and_hands_the_answer_on(served):
+def test_a_tap_asks_the_gate_and_hands_the_answer_on(served, tmp_path, monkeypatch):
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path))    # tap keeps where the passkeys work there
     g, up, _lines = served
     phone = Device()
     confirms = lambda: {"AAA=": {"status": "live", "fingerprint": "f1", "message_ts": "w1"}}  # noqa: E731
