@@ -158,11 +158,46 @@ def test_the_confirmation_of_the_time_they_took_from_his_offer_is_one():
     mine["text"], took["text"] = "I could do Tue Dec 29 at 2:15 PM.", "Tue Dec 29 at 2:15 PM is perfect."
     assert _plan("Great, see you Tuesday at 2:15 PM!", mine, took)["event"]["start"] == "2026-12-29T14:15:00-07:00"
     assert _plan("Great, see you Tuesday at 3 PM!", mine, took)["why"] == "The reply names another time."
+    assert _plan("Great, see you at 3:15 PM!", mine, took)["why"] == "The reply names another time."
     # A record's "confirmation" with no offer of his is no acceptance.
     alone = _msg(SAM, "Confirmed, thanks!", "2026-12-04T17:00:00Z")
     rec = {"scheduling": "confirmation", "offered_times": ["2026-12-07T10:00:00"],
            "last_inbound": "2026-12-04T17:00:00Z"}
     assert "event" not in _plan("Great, talk then!", alone, record=rec)
+
+
+@pytest.mark.parametrize("day", ["Dec 8", "Dec 29"])
+@pytest.mark.parametrize("took, reply, start", [
+    ("Tuesday after 2 PM works.", "Great, see you Tuesday!", "They limited the start, and the reply does not name it."),
+    ("Tuesday after 2 PM works.", "Great, see you Tuesday at 2:30 PM!", "14:30"),
+    ("Tuesday works after 2:30.", "Great, see you at 3.", "15:00"),
+    ("Tuesday after 2 PM works.", "Great, Tuesday after 2 PM works.", "The reply limits the start and does not name it."),
+    ("Tuesday after 2 PM works.", "Perfect, 1 PM on Tuesday then.", "The reply names another time."),
+    ("Tuesday between 2 and 3 PM works.", "See you Tuesday at 2:45 PM.", "The reply names another time."),
+    ("Tuesday before 3 PM works.", "See you Tuesday at 1:30 PM.", "13:30"),
+    ("Tuesday before 3 PM works.", "See you Tuesday at 3:15 PM.", "The reply names another time."),
+    ("Tuesday works. After 2 PM would be ideal.", "Great, see you Tuesday!",
+     "They limited the start, and the reply does not name it."),
+    ("Tuesday works. After 2 PM would be ideal.", "Great, see you Tuesday at 2:30 PM!", "14:30"),
+    ("Tuesday works.", "Great, see you Tuesday!", "13:00"),
+    ("Tuesday works.", "Great, see you Tuesday at 2:30 PM!", "14:30"),
+    ("Tuesday works.", "Great, see you {day} at 2:30 PM!", "14:30"),
+    ("Tuesday works.", "Great, see you Tuesday at 2 PM or Tuesday at 3 PM!", "The reply names another time."),
+    ("Tuesday works.", "Great, see you Tuesday at 5 PM!", "The reply names another time."),
+    ("Tuesday at 2:30 PM works.", "Great, see you Tuesday!", "14:30"),
+    ("Tuesday at 2:30 PM works.", "Great, see you then, I must leave by 4 PM!", "14:30"),
+    ("Tuesday at 2:30 PM works.", "Great, see you Tuesday! My office opens at 9 AM.", "14:30"),
+    ("Tuesday at 2:30 PM works.", "Great, see you Tuesday at 3 PM!", "The reply names another time.")])
+def test_the_reply_names_the_start_in_the_window_they_took(day, took, reply, start):
+    """They took a window, with or without a limit: the invite starts when
+    the owner's reply says, never outside the limit."""
+    mine = _msg(OWNER, f"A 30-minute call? I have Tue {day}, 1:00-4:00 PM or Wed Dec 30, 9:00-11:00 AM.",
+                "2026-12-03T16:00:00Z", to=(SAM,))
+    got = _plan(reply.format(day=day), mine, _msg(SAM, took, "2026-12-04T17:00:00Z"))
+    if ":" in start:
+        assert got["event"]["start"][11:16] == start and got["event"]["start"][:10] == f"2026-12-{int(day[4:]):02d}"
+    else:
+        assert got["why"] == start
 
 
 def test_the_record_adds_their_times_or_their_acceptance():

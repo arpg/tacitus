@@ -23,7 +23,9 @@ gives it (get-conversation, run by the bot) and the reply's own words:
   agreed  their latest message takes a time the owner offered
           (sched_thread_state.analyze: an acceptance needs his own offer),
           and the reply names that time or no time, and no sentence of it
-          says a time does not work.
+          says a time does not work. When they took a window, the reply
+          can name the start inside it, and must when they limited it
+          ("after 2:30 PM") (_agreed).
   set     their latest message offers no time (or none came from them),
           and the reply sets one: its own words name exactly one dated
           time, in a sentence that is no question and sets it ("let's",
@@ -161,35 +163,61 @@ _NUM_DATE = re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])")
 _REL_DAY = re.compile(r"\b(today|tomorrow)\b", re.I)
 _ANY_CLOCK = re.compile(r"(?<![\d:])\d{1,2}(?::\d{2})?\s*[ap]\.?\s*m\b|(?<![\d:])\d{1,2}:\d{2}\b"
                         r"|\bat\s+\d{1,2}\b|\bnoon\b", re.I)
-_CLAUSE = re.compile(r"\n+|(?<=[.!?;])\s+(?=[A-Z])|,?\s+but\s+", re.I)
+# "2:15 p.m. works" is one clause: the full stop there ends no sentence.
+_CLAUSE = re.compile(r"\n+|(?<=[.!?;])(?!(?<=[ap]\.m\.)\s+(?-i:[a-z]))\s+(?=[A-Z])|,?\s+but\s+", re.I)
 
 # What an answer that names its day by a weekday word can say (_by_weekday).
-_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?"
+          r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?")
 _NTH = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\b", re.I)
 _DAY_MONTH = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH})(?![a-z])", re.I)
 _MONTH_DAY_NTH = re.compile(rf"\b({_MONTH})\s+(\d{{1,2}})(?:st|nd|rd|th)?\b", re.I)
+_ISO_DATE = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
+# A month with no day of it ("in January"); "may" and "march" are words too.
+_LONE_MONTH = re.compile(rf"\b(?:in|of|this|early|mid|late)[\s-]+({_MONTH})(?!\s+\d)|\b(january|february|april|june|july"
+                         r"|august|september|october|november|december)\b(?!\s+\d)", re.I)
 _WEEKDAY = r"(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b"
+# A bare number right after the weekday ("Tuesday 8 at 2:15 PM").
+_BARE_DAY = re.compile(rf"\b{_WEEKDAY}\.?,?\s+(?:the\s+)?(\d{{1,2}})\b"
+                       r"(?!\s*(?:[:/-]|\.?\d|–|to\b|until\b|[ap]\.?\s?m\b|o['’]?clock|min|hour|people))", re.I)
 # The word beside the weekday can mean more than one date.
 _WHICH_DAY = re.compile(
-    rf"\b(?:next|following|last|past|other|any|every|each)\s+{_WEEKDAY}"
-    rf"|\b{_WEEKDAY}\s+(?:after|following)\b(?!\s+\d)|\bweeks\b|\bweek\s+(?:from|after|of|later)\b"
-    r"|\b(?:any|every|each|following|other)\s+week\b", re.I)
+    rf"\b(?:next|following|last|past|other|any|every|each|first|second|third|fourth|the\s+(?:1st|2nd|3rd|4th))\s+{_WEEKDAY}"
+    rf"|\b{_WEEKDAY}\s+(?:after|following|next(?!\s+week)|week)\b(?!\s+\d)|\bweeks\b|\bfortnight\b"
+    rf"|\bweek\s+(?:from|after|of|later)\b|\ba\s+week\s+(?:on\s+)?{_WEEKDAY}"
+    r"|\b(?:any|every|each|following|other)\s+week\b|\b(?:next|following|new)\s+(?:month|year)\b"
+    rf"|(?:\bon|\b{_WEEKDAY},?)\s+the\s+[a-z]*(?:-?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|tenth"
+    r"|eleventh|twelfth|teenth|tieth)\b(?!\s+(?:one|option|choice|slot|time|window))", re.I)
 _DAYS = re.compile(r"\b(?:mon|tues|wednes|thurs|fri|satur|sun)days\b", re.I)  # a habit, not a date
 _THIS_DAY = re.compile(rf"\b(?:this|coming)\s+(?:coming\s+)?{_WEEKDAY}", re.I)
 _WEEK = re.compile(r"\b(this|next)\s+week\b", re.I)
 # What the day is compared with is not the day they take.
 _COMPARED = re.compile(r"\b(?:than|except(?:ing)?(?:\s+for)?|excluding|apart from|aside from|besides)\b"
                        r"[^,;.?!\n]*", re.I)
-_SAYS_NO = re.compile(r"\b(?:not|never|nor|neither|hardly|no(?!\s+(?:problem|worries|issue)))\b|n['’]t\b", re.I)
+_SAYS_NO = re.compile(r"\b(?:not?(?!\s+(?:an?\s+)?(?:problem|worries|issue))|never|nor|neither|hardly"
+                      r"|(?:would|could|might)(?:\s+|['’]ve\s+)(?:have\s+)?been|used\s+to\s+(?:be|work)"
+                      r"|was\s+(?:good|fine|great|perfect|free|open|ok(?:ay)?)(?!\s+(?:to|\w+ing)\b))\b|n['’]t\b", re.I)
 # The yes waits for something, or is not sure.
 _UNSURE = re.compile(r"\b(?:if|might|maybe|perhaps|possibly|potentially|whether|wish|pending|subject to|"
-                     r"in general|generally|usually|normally|typically)\b", re.I)
+                     r"in general|generally|usually|normally|typically|once(?!\s+(?:again|more))|back-?up|fall-?back|"
+                     r"in (?:principle|theory)|could(?!\s+(?:you|we|i|do|make)\b)|"
+                     r"may\s+(?:be|work|fit|suit|do|still|well))\b", re.I)
 _UNSURE_ANYWHERE = re.compile(
     r"\b(?:only if|that(?:['’]s| is) if|(?:as|so) long as|assuming|providing|unless|depend(?:s|ing)"
-    r"|provided\s+(?:that|we|you|i|it)|let me (?:check|see|confirm|get back)|get back to you"
-    r"|(?:need|have) to (?:check|confirm))\b", re.I)
+    r"|on (?:the )?condition|conditional|contingent|let me (?:double[- ]?)?(?:check|see|confirm|get back)|get back to you"
+    r"|(?:need|have) to (?:check|confirm)|double[- ]check|(?:will|['’]ll) confirm"
+    r"|(?:day|days|week|hour|minute|moment|time) to (?:check|confirm)"
+    # "provided the room is free", not "the times you provided in ..."
+    r"|(?<!you )(?<!we )(?<!i )(?<!they )(?<!ve )(?<!has )(?<!had )(?<!been )(?<!is )(?<!are )(?<!was )(?<!were )"
+    r"provided(?=\s+(?!(?:by|in|on|at|to|for|with|below|above|here)\b)\w)"
+    # "later would be better", in this sentence or another
+    r"|(?:later|earlier|sooner|another|different)\b[^.?!\n]*\b(?:better|best|ideal|easier|prefer\w*)"
+    r"|(?:(?:better|easier)(?!\s+than)|prefer\w*|rather|ideal(?:ly)?)\b[^.?!\n]*\b(?:later|earlier|sooner|another|different))\b",
+    re.I)
+# "Would be great, but ...": what follows takes the yes back.
+_WOULD_BUT = re.compile(r"\bwould\b[^\n]*\b(?:but|however|unfortunately|sadly|alas)\b", re.I)
 _LET_ME_KNOW = re.compile(r"(?<=[,;])\s*(?:and\s+|so\s+)?(?:please\s+)?let (?:me|us) know if\b.*", re.I)
-_PREFERS = re.compile(r"\?|\b(?:better|prefer\w*|rather|instead|ideal(?:ly)?|how about|what about|easier)\b", re.I)
+_PREFERS = re.compile(r"\?|\b(?:better|best|prefer\w*|rather|instead|ideal(?:ly)?|how about|what about|easier)\b", re.I)
 # A clock that limits the start and does not name it.
 _CLOCK_WORD = r"(?:\d{1,2}(?::\d{2})?(?:\s*[ap]\.?\s?m\b\.?)?|noon\b)"
 _BOUND = re.compile(
@@ -199,8 +227,12 @@ _BOUND = re.compile(
 _BETWEEN = re.compile(rf"\bbetween\s+({_CLOCK_WORD})\s*and\s+({_CLOCK_WORD})", re.I)
 _TWO_CLOCKS = re.compile(r"(?<![\d:])\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?\s*)?(?:or|and|/|,)\s*(?:at\s+)?"
                          r"\d{1,2}(?::\d{2}|\s*[ap]\.?m|\b(?!\s*(?:min|hour|of|people)))|\d\.\d", re.I)
-_LONE_HOUR = re.compile(r"\b(at|after|before|between|from|until|till|past|since|by|than|and|or)\s+(\d{1,2})\b"
-                        r"(?!\s*(?:[:.\d/-]|–|to\b|and\b|[ap]\.?\s?m\b|min|hour|people|of\b))", re.I)
+_UPTO = re.compile(r"\b(?:before|until|till|by|earlier|sooner)\b", re.I)
+# A clock on their own zone, which no code here knows ("2 PM my time", "London time").
+_THEIR_CLOCK = re.compile(rf"(?<![\d:])(?i:{_CLOCK_WORD})\s*\(?(?:in\s+)?(?:(?i:(?:my|our|their)\s+(?:local\s+)?time)"
+                          r"|(?!(?:Eastern|Central|Mountain|Pacific|Alaska|Hawaii)(?:\s(?:Standard|Daylight))?\s[Tt]ime\b)[A-Z][a-z]+(?:\s[A-Z][a-z]+)?\s[Tt]ime)\b")
+_LONE_HOUR = re.compile(r"\b(at|after|before|between|from|until|till|past|since|by|than|or)\s+(\d{1,2})\b"
+                        r"(?!\s*(?:[:/-]|\.?\d|–|to\b|and\b|[ap]\.?\s?m\b|min|hour|people|of\b))", re.I)
 
 
 # ── small helpers ─────────────────────────────────────────────────────
@@ -328,7 +360,8 @@ def _day_meant(clause: str, dt: datetime, now: datetime) -> bool:
     """The clause's one weekday word can mean the date of `dt`, an offered
     time on that weekday. A date beside it decides ("Tuesday the 8th"), as
     does "this week"; "this Tuesday" is the next one; "next Tuesday" can
-    be two dates, so it means none."""
+    be two dates, so it means none. A month with no day of it must be the
+    offered month; a bare number after the weekday is its day or the hour."""
     day, today = dt.date(), now.astimezone(dt.tzinfo).date()
     if _WHICH_DAY.search(clause):
         return False
@@ -336,8 +369,14 @@ def _day_meant(clause: str, dt: datetime, now: datetime) -> bool:
     dates = {(months.index(m[:3].lower()) + 1, int(d)) for m, d in _MONTH_DAY_NTH.findall(clause)}
     dates |= {(months.index(m[:3].lower()) + 1, int(d)) for d, m in _DAY_MONTH.findall(clause)}
     dates |= {(int(m), int(d)) for m, d in _NUM_DATE.findall(clause)}
+    dates |= {(int(m), int(d)) for _, m, d in _ISO_DATE.findall(clause)}
     nths = {int(d) for d in _NTH.findall(clause)}
     if (dates and dates != {(day.month, day.day)}) or (nths and nths != {day.day}):
+        return False
+    if any((a or b)[:3].lower() != months[day.month - 1] for a, b in _LONE_MONTH.findall(clause)):
+        return False
+    hours = set() if _ANY_CLOCK.search(clause) else {dt.hour % 12 or 12}
+    if any(int(n) not in hours | {day.day} for n in _BARE_DAY.findall(clause)):
         return False
     if any((day - today).days != (w.lower() == "tomorrow") for w in _REL_DAY.findall(clause)):
         return False
@@ -356,9 +395,10 @@ def _by_weekday(clause: str, offered: list[dict], now: datetime, tz) -> list[dic
     The clock is read on each offered date of that weekday, so an offer
     weeks away is found and a zone, a range or a window counts. A clock
     that only limits the start ("after 3 PM") takes a window by its day,
-    marked "limited" in the slot's `window`, and never a single time."""
+    with the part of it they left in `window["limited"]`, and never a single
+    time. A time that has passed counts only when no other is ahead."""
     clause = _COMPARED.sub(" ", clause) if not _BOUND.search(clause) else clause
-    if _DAYS.search(clause):
+    if _DAYS.search(clause) or _THEIR_CLOCK.search(clause):
         return []
     words = {m.group(1).lower() for m in _DAY_WORD.finditer(clause)}
     if not words or _sts().times_in(clause, today=now.astimezone(tz).date(), tz=tz):
@@ -371,10 +411,12 @@ def _by_weekday(clause: str, offered: list[dict], now: datetime, tz) -> list[dic
         dt = dt.astimezone(tz) if dt else None
         if dt and dt.strftime("%a").lower() in words and _day_meant(clause, dt, now):
             on_day.append((dt, o))
+    on_day = [(dt, o) for dt, o in on_day if (_dt(o.get("end") or "") or dt) >= now] or on_day
     rest = clause
     for rx in (_DAY_WORD, _MONTH_DAY_NTH, _DAY_MONTH, _NUM_DATE, _NTH, _REL_DAY):
         rest = rx.sub(" ", rest)
-    bound = bool(_BOUND.search(rest))
+    bound = _BOUND.search(rest)
+    upto = bound and _UPTO.search(rest[max(0, bound.start() - 8):bound.end()])
     rest = _BETWEEN.sub(r"\1 - \2", rest)
     rest = _LONE_HOUR.sub(r"\1 \2:00", re.sub(r"\bnoon\b", "12:00 PM", rest, flags=re.I))
     if not bound and not _ANY_CLOCK.search(rest) and not _acc()._RANGE.search(rest):
@@ -382,7 +424,6 @@ def _by_weekday(clause: str, offered: list[dict], now: datetime, tz) -> list[dic
     if _TWO_CLOCKS.search(rest):
         return []
     hits: list[dict] = []
-    several_dates = len({dt.date() for dt, _ in on_day}) > 1
     for dt, o in on_day:
         read = _sts().times_in(f"{dt.strftime('%B')} {dt.day}, {dt.year} {rest}",
                                today=now.astimezone(tz).date(), tz=tz)
@@ -393,14 +434,16 @@ def _by_weekday(clause: str, offered: list[dict], now: datetime, tz) -> list[dic
             last = _dt(o.get("end") or "")
             if last and (dt <= start and end <= last if end else dt < start < last):
                 hit = _by_day(o)
-                hit["window"]["limited"] = not (end and dt == start and end == last)
+                left = (start, end) if end else (dt, start) if upto else (start, last)
+                if left != (dt, last):
+                    hit["window"]["limited"] = [t.isoformat() for t in left]
                 hits.append(hit)
             continue
         slot = _sts()._taken(read[0], [o])
         if slot is None and not end and not re.search(r"\d\s*[ap]\.?\s?m\b", rest, re.I) \
                 and abs(start - dt) == timedelta(hours=12):
             slot = _by_day(o)  # "at 7" for an offered 7 PM
-        if slot is not None and not (several_dates and not _same(slot["start"], o["start"])):
+        if slot is not None:
             hits.append(slot)
     return hits
 
@@ -416,7 +459,7 @@ def _firm(text: str, clause: str) -> bool:
     can use Zoom") and is not a maybe."""
     sentence = next((s for s in re.split(r"\n+|(?<=[.!?;])\s+(?=[A-Z])", text) if clause in s), clause)
     return not (_SAYS_NO.search(clause) or _UNSURE.search(_LET_ME_KNOW.sub("", sentence))
-                or _UNSURE_ANYWHERE.search(text))
+                or _UNSURE_ANYWHERE.search(text) or _WOULD_BUT.search(text[text.find(clause):]))
 
 
 def _counters(text: str, clause: str, slot: dict, tz) -> bool:
@@ -602,6 +645,52 @@ def _set(text: str, now: datetime, tz) -> dict | None:
     return {"start": t["start"], "end": t.get("end"), "named_end": bool(t.get("end")), "window": {}}
 
 
+def _agreed(own: str, slot: dict, their_text: str, stated: int | None, now: datetime, tz) -> tuple[dict | None, str]:
+    """(the slot, "") as the owner's own reply leaves the time they took, or
+    (None, why). They named a start: the reply may name that one and no
+    other. They took a window (longer than the `stated` meeting, or with a
+    limit on the start): a start the reply names in what they left is the
+    start; a limit with no start named leaves it open."""
+    sts, acc = _sts(), _acc()
+    start, end = _dt(slot["start"]).astimezone(tz), _dt(slot.get("end") or "")
+    limited = (slot.get("window") or {}).get("limited")
+    left = [_dt(t) for t in limited] if limited else None
+    if not left and end and stated and end - start > timedelta(minutes=stated) and not acc.names_start(
+            their_text, {"start": slot["start"], "end": slot["end"], "minutes": stated, "timezone": str(tz)}):
+        left = [start, end]
+        # "Tuesday works. After 2 PM would be ideal.": a limit in another sentence
+        limited = any(_BOUND.search(c) and _says_day(c, start) is not False for c in _clauses(their_text))
+    named: list[dict] = []
+    for c in _clauses(own):
+        no_day = _says_day(c, start) is None
+        if no_day and not (_ANY_CLOCK.search(c) and (left or _YES.search(c))):
+            continue
+        hits = _by_weekday(f"{start:%A} {c}" if no_day else c, [slot], now, tz)
+        if hits and (hits[0].get("window") or {}).get("limited"):
+            if left and _YES.search(c):
+                return None, "The reply limits the start and does not name it."
+        elif hits:
+            named += hits if _ANY_CLOCK.search(c) or acc._RANGE.search(c) else []
+        elif no_day:
+            if not _BOUND.search(c):
+                return None, "The reply names another time."
+        else:
+            for t in _dated(c, now, tz):
+                hit = {"start": slot["start"]} if _same(t["start"], slot["start"]) else sts._taken(t, [slot])
+                if hit is None:
+                    return None, "The reply names another time."
+                named.append(hit)
+    named = _dedupe(named)
+    if not named or (len(named) == 1 and not limited and _same(named[0]["start"], slot["start"])):
+        return (None, "They limited the start, and the reply does not name it.") if limited else (slot, "")
+    first, last = _dt(named[0]["start"]), _dt(named[0].get("end") or "") if named[0].get("named_end") else None
+    if len(named) > 1 or not left or not left[0] <= first < left[1] or \
+            (last or first + timedelta(minutes=stated or 0)) > left[1]:
+        return None, "The reply names another time."
+    return {"start": named[0]["start"], "end": last.isoformat() if last else None, "named_end": bool(last),
+            "window": {"start": left[0].isoformat(), "end": left[1].isoformat()}}, ""
+
+
 def _length(slot: dict, start: datetime, texts: list[str], default: int, tz) -> int:
     """The meeting's minutes: the end named with the time taken; else the
     offered window, cut to a length the texts state; else that length;
@@ -644,7 +733,7 @@ def plan(draft: dict, thread: dict, ctx: dict, *, record: dict | None = None,
     their_text = sts._text(m) if m else ""
     rec = record or {}
     a = sts.analyze(msgs[:i + 1], user, tz=tz) if m else {}
-    slot, case = None, ""
+    slot, case, offer_text = None, "", ""
     if not m:
         slot = _set(own, now, tz)
         if slot is None:
@@ -660,9 +749,11 @@ def plan(draft: dict, thread: dict, ctx: dict, *, record: dict | None = None,
     if case == "agreed":
         if any(_not_free(c) for c in _clauses(own)):
             return {"why": "The reply says a time does not work."}
-        named = [t for c in _clauses(own) if not _by_weekday(c, [slot], now, tz) for t in _dated(c, now, tz)]
-        if any(not _same(t["start"], slot["start"]) and sts._taken(t, [slot]) is None for t in named):
-            return {"why": "The reply names another time."}
+        offer_text = sts._text(msgs[a["offer_index"]]) if "offer_index" in a else ""
+        stated = next((n for n in map(acc.stated_minutes, (own, their_text, offer_text)) if n), None)
+        slot, why = _agreed(own, slot, their_text, stated, now, tz)
+        if slot is None:
+            return {"why": why}
     elif case != "set":
         offered = their_slots(m, tz, rec)
         if not offered:
@@ -688,7 +779,6 @@ def plan(draft: dict, thread: dict, ctx: dict, *, record: dict | None = None,
     start = _aware(start, tz).astimezone(tz)
     if start < now + GRACE:
         return {"why": "The time has passed."}
-    offer_text = sts._text(msgs[a["offer_index"]]) if case == "agreed" and "offer_index" in a else ""
     minutes = _length(slot, start, [own, their_text, offer_text],
                       int(ctx.get("default_minutes") or DEFAULT_MINUTES), tz)
     if minutes <= 0 or minutes > MAX_MINUTES:

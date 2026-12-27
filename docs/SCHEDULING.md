@@ -380,9 +380,16 @@ none.
 
 An answer that names a weekday takes no time, and waits for you, when it
 leaves a doubt: two offered dates fit it, it says "next Tuesday", it says
-"this Tuesday" and the offered one is later, it puts a condition ("if we
-can use Zoom"), it says no or maybe, or it likes another day or time
-better ("3 PM would be better").
+"this Tuesday" and the offered one is later, it names another date or
+month beside the weekday, its clock is on their own zone ("2 PM my time"),
+it puts a condition ("if we can use Zoom"), it says no or maybe, or it
+likes another day or time better ("3 PM would be better"). An offered date
+that has passed does not count when a later one fits.
+
+An answer that takes an offered window leaves the start to your
+confirming reply: "see you Tuesday at 2:30 PM" puts the invite at 2:30 PM.
+When they limited the start ("Tuesday after 2 PM works") and your reply
+does not name it, Tacitus offers no invite.
 
 ```bash
 python3 preprocessor/sched_thread_state.py analyze --thread-file thread.json   # what the thread says
