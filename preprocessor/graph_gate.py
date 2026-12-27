@@ -41,8 +41,6 @@ from __future__ import annotations
 import base64
 import collections
 import hashlib
-import http.client
-import io
 import json
 import os
 import secrets
@@ -52,7 +50,6 @@ import struct
 import sys
 import threading
 import time
-import zlib
 from typing import Callable, Optional
 
 # The gate runs with python3 -I, which leaves the script's directory off the
@@ -68,10 +65,12 @@ try:
     import graph_gate_policy as policy
     import graph_gate_passkey as passkey
     import graph_gate_signin as signin_mod
+    import http_answer
 except ModuleNotFoundError:  # imported as preprocessor.graph_gate
     from preprocessor import graph_gate_policy as policy
     from preprocessor import graph_gate_passkey as passkey
     from preprocessor import graph_gate_signin as signin_mod
+    from preprocessor import http_answer
 
 VERSION = 1
 # The gate's sign-in from the chat, as `info` names it ("signin"): off
@@ -129,16 +128,6 @@ class Refused(Exception):
         self.status = status
 
 
-class TooLarge(Exception):
-    """An answer from Microsoft above MAX_ANSWER. The request was sent, so
-    this is no refusal; the same request gives the same answer, so its
-    status is one that no caller tries again."""
-    status = 413
-
-    def __init__(self):
-        super().__init__(f"the answer is larger than the gate's limit of {MAX_ANSWER // 2 ** 20} MB")
-
-
 def read_message(sock) -> Optional[dict]:
     head = _read_exact(sock, 4)
     if head is None:
@@ -191,6 +180,7 @@ class Gate:
                  log: Callable[[dict], None],
                  mode: str = ENFORCE,
                  account: Callable[[], dict] = lambda: {},
+                 held: Callable[[], dict] = lambda: {},
                  clock: Callable[[], float] = time.time,
                  per_hour: int = SEND_PER_HOUR, per_day: int = SEND_PER_DAY,
                  passkeys: Callable[[], list] = lambda: [],
@@ -202,6 +192,7 @@ class Gate:
         self._api_base = api_base
         self._log = log
         self._account = account
+        self._held = held                  # the account in the token cache, read with no request
         self._clock = clock
         self.mode = mode if mode in (OBSERVE, ENFORCE) else ENFORCE
         self._per_hour, self._per_day = per_hour, per_day
@@ -237,11 +228,19 @@ class Gate:
         self._facts_ready = threading.Event()
 
     # -- the parts ---------------------------------------------------------
+    def _still_there(self, e: Exception) -> bool:
+        """Whether the sign-in is there after `e` stopped a token: the
+        answer was over the size limit, so it was not read, and the cache
+        holds an account to renew."""
+        return isinstance(e, http_answer.TooLarge) and bool(self._held())
+
     def _token(self, kind: str) -> str:
         with self._lock:
             try:
                 token = self._token_for(kind)
             except Exception as e:
+                if self._still_there(e):
+                    raise
                 raise Refused(f"the gate has no Microsoft sign-in: {str(e)[:200]}", 401) from None
         if not token:
             raise Refused("the gate has no Microsoft sign-in for this", 401)
@@ -262,7 +261,7 @@ class Gate:
             status, _h, body = self._call("mail", "GET", base + decision.probe,
                                           params={"$select": field}, timeout=30)
             return json.loads(body) if status == 200 else None
-        except Refused:
+        except (Refused, http_answer.TooLarge):
             raise
         except Exception:
             return None
@@ -277,7 +276,7 @@ class Gate:
             status, _h, body = self._call("mail", "GET", f"{base}/me/messages/{target}",
                                           params={"$select": select}, timeout=30)
             msg = json.loads(body) if status == 200 else {}
-        except Refused:
+        except (Refused, http_answer.TooLarge):
             raise
         except Exception:
             msg = {}
@@ -613,7 +612,7 @@ class Gate:
             raise Refused("unknown request")
         except Refused as e:
             return {"ok": False, "refused": True, "status": e.status, "why": str(e)}
-        except TooLarge as e:
+        except http_answer.TooLarge as e:
             return {"ok": False, "status": e.status, "why": str(e)}
 
     # -- what `info` says of the sign-in ---------------------------------------
@@ -628,7 +627,7 @@ class Gate:
             value = dict(self._account() or {})
             value["signed_in"] = True
         except Exception as e:  # noqa: BLE001 - said as the gate's own words
-            value = {"signed_in": False, "why": str(e)[:200]}
+            value = {"signed_in": self._still_there(e), "why": str(e)[:200]}
         with self._facts_lock:
             self._facts = {"at": self._clock(), "value": value}
             self._facts_busy = False
@@ -770,121 +769,14 @@ class Gate:
 
 
 # -- the process ---------------------------------------------------------------
-_GZIP = 16 + zlib.MAX_WBITS          # zlib's word for the gzip form
-
-
-def _inflate(raw: bytes, wbits: int) -> bytes:
-    """`raw` decompressed, up to MAX_ANSWER bytes. A gzip body can hold
-    several parts one after the other; bytes after the end that are no
-    such part are left out."""
-    view, at, out = memoryview(raw), 0, bytearray()
-    parts, inflater = 0, zlib.decompressobj(wbits)
-    while at < len(raw):
-        piece = view[at:at + 16384]
-        try:
-            out += inflater.decompress(piece, MAX_ANSWER + 1 - len(out))
-        except zlib.error:
-            if parts:
-                break
-            raise
-        _check_size(len(out))
-        at += len(piece) - len(inflater.unused_data)
-        if inflater.eof:
-            if wbits != _GZIP:
-                break
-            parts, inflater = parts + 1, zlib.decompressobj(wbits)
-    return bytes(out)
-
-
-def _check_size(size: int) -> None:
-    if size > MAX_ANSWER:
-        raise TooLarge()
-
-
-class _Wire(io.RawIOBase):
-    """What the connection gives for one answer: the body, and the sizes and
-    lines round it. More than `most` bytes is an error, and so is a read
-    that names no size."""
-
-    def __init__(self, fp, most: int):
-        super().__init__()
-        self._fp, self._left = fp, most
-
-    def readable(self) -> bool:
-        return True
-
-    def readinto(self, buffer) -> int:
-        got = self._fp.readinto1(buffer)
-        self._left -= got
-        if self._left < 0:
-            raise TooLarge()
-        return got
-
-    def readall(self) -> bytes:
-        raise http.client.IncompleteRead(b"")
-
-    def close(self) -> None:
-        self._fp.close()
-        super().close()
-
-
-def _body(raw_answer, encoding: str) -> bytes:
-    """The body of one answer (a urllib3 response), decompressed. Both the
-    bytes of the body as sent and the bytes they stand for have MAX_ANSWER
-    as their limit; with all that comes round the body, twice that."""
-    answer = raw_answer._fp              # http.client's own reader, and under it the connection
-    if answer.fp is not None:
-        answer.fp = io.BufferedReader(_Wire(answer.fp, 2 * MAX_ANSWER))
-    got = bytearray()
-    while True:
-        piece = raw_answer.read(65536, decode_content=False)
-        if not piece:
-            break
-        got += piece
-        _check_size(len(got))
-    raw, encoding = bytes(got), encoding.strip().lower()
-    if encoding in ("gzip", "x-gzip"):
-        return _inflate(raw, _GZIP)
-    if encoding == "deflate":
-        try:
-            return _inflate(raw, zlib.MAX_WBITS)
-        except zlib.error:                      # some servers leave the zlib header out
-            return _inflate(raw, -zlib.MAX_WBITS)
-    return raw
-
-
-def _read_answer(resp, **_kw) -> None:
-    """requests' hook for each answer it gets, a redirect it follows
-    included: the body is read here, once and up to a limit, and `content`
-    then gives it. An error is of the kind `content` itself raises, or
-    TooLarge."""
-    import requests
-    from urllib3 import exceptions as wire
-    failed = requests.exceptions
-    try:
-        resp._content = _body(resp.raw, resp.headers.get("Content-Encoding") or "")
-        resp._content_consumed = True
-    except wire.ProtocolError as e:
-        raise failed.ChunkedEncodingError(e) from e
-    except zlib.error as e:
-        raise failed.ContentDecodingError(e) from e
-    except wire.ReadTimeoutError as e:
-        raise failed.ConnectionError(e) from e
-    except wire.SSLError as e:
-        raise failed.SSLError(e) from e
-    finally:
-        resp.raw.close()
-
-
 def _http_send(method: str, url: str, *, headers=None, params=None, json=None,
                data=None, timeout=30) -> tuple:
     import requests
-    # The two encodings _body undoes, whatever else the installed packages know.
-    headers = {**(headers or {}), "Accept-Encoding": "gzip, deflate"}
+    headers = {**(headers or {}), "Accept-Encoding": http_answer.ACCEPT_ENCODING}
     resp = requests.request(method, url, headers=headers, params=params, json=json,
                             data=data, timeout=timeout,
                             allow_redirects=(method == "GET"),
-                            hooks={"response": _read_answer})
+                            hooks={"response": http_answer.reader(MAX_ANSWER)})
     return resp.status_code, dict(resp.headers), resp.content
 
 
@@ -1049,6 +941,7 @@ def main() -> int:
                 pass_s=3600 * float(os.environ.get("EA_GATE_PASS_HOURS", PASS_HOURS) or 0),
                 log=_file_log(os.environ.get("EA_GATE_LOG", LOG_PATH)), mode=mode,
                 account=account,
+                held=signin_mod.SignIn(gc=graph_client, cache=lambda: graph_client._cache).held,
                 per_hour=int(os.environ.get("EA_GATE_SEND_PER_HOUR", SEND_PER_HOUR)),
                 per_day=int(os.environ.get("EA_GATE_SEND_PER_DAY", SEND_PER_DAY)),
                 **chat_signin(os.environ, graph_client))

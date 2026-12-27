@@ -285,8 +285,8 @@ def test_the_first_info_waits_a_little_never_long(monkeypatch):
 
 def test_every_msal_app_the_gate_builds_has_a_timeout():
     """graph_client builds the gate's MSAL apps (its own at import, and the
-    sign-in's): each gets IDENTITY_TIMEOUT_S, which MSAL puts on the HTTP
-    session it makes, so no call to the provider waits for ever."""
+    sign-in's): each gets a client that puts IDENTITY_TIMEOUT_S on every
+    request, so no call to the provider waits for ever."""
     import msal
 
     import graph_client as gc
@@ -298,7 +298,7 @@ def test_every_msal_app_the_gate_builds_has_a_timeout():
         gc._build_app("made-up-client-id", timeout=3)
     finally:
         msal.PublicClientApplication = real
-    assert [kw["timeout"] for kw in seen] == [gc.IDENTITY_TIMEOUT_S, 3]
+    assert [kw["http_client"].request.keywords for kw in seen] == [{"timeout": gc.IDENTITY_TIMEOUT_S}, {"timeout": 3}]
     assert 0 < gc.IDENTITY_TIMEOUT_S * 2 < __import__("graph_gate_signin").FINISH_DEADLINE_S
 
 

@@ -2018,7 +2018,10 @@ then `--update` when the audit says its list differs
   through the mediator. The gate reads the request against a fixed list (`graph_gate_policy.py`),
   adds the token, and sends it. It reads each answer once, up to 71 MB (`MAX_ANSWER`, what one
   message on the socket can carry), and at most twice that in all from the connection. A larger
-  answer is an error (status 413, which no caller tries again), and the connection is closed.
+  answer is an error (status 413, which no caller tries again), and the connection is closed. The
+  sign-in's own requests, in the gate and on a computer without one, read an answer the same way, up
+  to 1 MB (`IDENTITY_MAX_ANSWER` in `graph_client.py`, many times the largest token). A larger one
+  gives the same error. It does not count as a missing sign-in, so nobody has to sign in again.
 - **The list.** Reads are allowed. Drafts, reply and forward drafts, moves, marks, files on a draft,
   folders, task lists, free-busy lookups, and events with no guests are allowed. A delete of a
   message is allowed when the gate itself reads that the message is a draft. A change or a delete of

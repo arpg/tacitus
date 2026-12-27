@@ -67,6 +67,13 @@ def test_a_step_that_asks_for_claude_fails(tmp_path, step, pattern, line):
     assert rows[step]["note"].startswith("with Codex alone, it asks for Claude: ")
 
 
+def test_a_commit_title_that_names_claude_is_no_request_for_it(tmp_path):
+    title = "0abc123 You can sign in to Claude again from the web app\n"
+    assert vic.ASKS_FOR_CLAUDE.search(title)
+    rc, rows, rep, _ = _codex(tmp_path, overrides=[("git log --oneline", lambda: vic.Result(0, title))])
+    assert rc == 0 and rows["fetch"]["result"] == "pass", rep["verdict"]
+
+
 def test_what_the_service_account_script_prints_for_claude_is_found():
     """The lines that script has for an install with Claude, as they stand."""
     text = (ROOT / "scripts" / "install" / "setup-ea-user.sh").read_text()

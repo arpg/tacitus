@@ -26,7 +26,8 @@ CODE = ("deploy/enable-graph-gate.sh", "deploy/tree-custody.sh", "deploy/audit-r
         "deploy/macos/graph-gate.sh", "deploy/macos/launchd-reload.sh", "deploy/macos/graph-gate-run.py",
         "deploy/macos/graph-gate.sb", "deploy/macos/graph-gate-packages.txt",
         "preprocessor/graph_gate.py", "preprocessor/graph_gate_client.py", "preprocessor/graph_gate_signin.py",
-        "preprocessor/graph_gate_passkey.py", "preprocessor/release_packages.py", "botcore/botcore/__init__.py")
+        "preprocessor/graph_gate_passkey.py", "preprocessor/http_answer.py", "preprocessor/release_packages.py",
+        "botcore/botcore/__init__.py")
 TOKEN = '{"made": "up"}'
 SIGNED_IN = {"ok": True, "signed_in": True, "mode": "observe", "account": "robin@example.test",
              "passkeys": 0, "pass_hours": 12.0}
