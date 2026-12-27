@@ -322,6 +322,18 @@ def _damaged(cfg: dict) -> dict:
     return {**cfg, "mail": "enforce", "keep_unread": ["the file cannot be read"]}
 
 
+def _absent(path) -> bool:
+    """No such file. A folder that fails the owner checks says nothing
+    about a file in it, and one with no settings file is a new install."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
 def config() -> dict:
     """The validated config. All switches off outside an owner process,
     when the file is absent, or when it names no https endpoint and model.
@@ -331,12 +343,14 @@ def config() -> dict:
     cfg = _off()
     if not _owner():
         return cfg
+    path = _owner_trust.private_dir() / CONFIG_FILE
     try:
-        raw = json.loads(_owner_trust.read_owner_file(
-            _owner_trust.private_dir() / CONFIG_FILE))
+        raw = json.loads(_owner_trust.read_owner_file(path))
     except FileNotFoundError:
         return cfg
     except Exception as e:
+        if _absent(path):
+            return cfg
         print(f"remote_llm: config unreadable, every switch off and mail kept: {e}", file=sys.stderr)
         return _damaged(cfg)
     if not isinstance(raw, dict):

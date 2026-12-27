@@ -136,6 +136,10 @@ def test_good_rules_say_nothing_and_change_nothing(env):
     (env / rl.CONFIG_FILE).unlink()
     _fresh()
     assert _level(SAM) == "full" and rl.mode("mail") == "off" and pr.repairs() == [] and _light() == []
+    # nor is a folder with no settings file in it, whatever else is wrong with it
+    env.chmod(0o775)
+    assert rl.mode("mail") == "off" and "keep_unread" not in rl.config()
+    env.chmod(0o700)
     # a keep list that is not written is an empty one
     for keep in ({}, {"admissions": False}, {"domains": [], "addresses": []}, {"domains": ["", "  "]}):
         _config(env, keep_from_frontier=keep)
