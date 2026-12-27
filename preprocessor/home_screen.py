@@ -2235,7 +2235,8 @@ class Home:
         briefing and the choices), or None when Home does not list it."""
         key = device_zone if _valid_zone(device_zone) else ""
         src = self.sources(key)
-        return _items().item(src, ref, fe=self.fe, pending=self.acts.pending().get(ref), mail=self.mail)
+        return _items().item(src, ref, fe=self.fe, pending=self.acts.pending().get(ref), mail=self.mail,
+                             keep=getattr(self.hooks, "keep", None))
 
     def findables(self, device_zone: str = "") -> list[dict]:
         """Find or ask's rows (findables), one reading kept FIND_FRESH_S."""
