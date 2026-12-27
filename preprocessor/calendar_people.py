@@ -30,6 +30,10 @@ read goes on and fills the cache. The bot reads both parts at its start
 and every WARM_S after (start_warm), so a turn after a restart or a
 quiet spell finds them read.
 
+A check on one time (between: whether a meeting is booked, for
+invite_offer.on_calendar) reads that time alone, now, and keeps nothing:
+the event it looks for may be a minute old.
+
 What is logged (the logger `calendar_people`: the bot's log and its
 journal): a read slower than a turn waits, with its seconds; a turn that
 stopped waiting, and what it got; a calendar not read, by kind (Outlook,
@@ -94,6 +98,7 @@ CACHE_S = 300           # a read of the days ahead serves every lookup this long
 BACK_S = 6 * 3600       # a read of the days back serves this long; an older one serves while the next is read
 STALE_S = 3 * 3600      # a slow or failed read: a turn gets the last good read up to this old, with its age
 READ_TIMEOUT_S = 8.0    # a turn waits this long for the days ahead
+BETWEEN_S = 60.0        # one read of a short span (between), all calendars together
 READ_MAX_S = 300.0      # a read still going after this long no longer holds back the next one
 WARM_S = 900            # the bot reads the calendars this often (start_warm)
 FAIL_REPEAT = 2         # a calendar not read on this many reads in a row goes to the status light
@@ -119,7 +124,7 @@ WHY = ("slow", "failed")
 EA_HOLD_CATEGORY = "ea hold"
 _PID = re.compile(r"p_[0-9a-f]{16}")
 OUTLOOK_SELECT = ("id,subject,start,end,attendees,organizer,isAllDay,isCancelled,isOrganizer,"
-                  "categories,showAs,type")
+                  "categories,showAs,type,responseStatus,createdDateTime")
 # Who the follow pass writes as, and the words its events carry.
 FOLLOW_ACTOR = "code:calendar"
 MOVED = "the meeting it is tied to moved"
@@ -182,20 +187,28 @@ def _iso(d: datetime) -> str:
 # ── the events, as one shape ─────────────────────────────────────────
 
 def event(*, id: str, calendar: str, start, end, title: str = "", all_day: bool = False,
-          others=(), cancelled: bool = False, hold: bool = False) -> dict:
+          others=(), cancelled: bool = False, hold: bool = False, declined: bool = False,
+          declined_by=(), series: bool = False, created="") -> dict:
     """One event in the shape every reader here uses: times in UTC
     (`start`/`end`, a date alone for an all-day event), `others` the
     addresses on it besides the owner (attendees and organizer, rooms left
-    out), lowercased."""
+    out), lowercased. `declined` is the owner's own no and `declined_by`
+    the others who said no; `series` marks one meeting of a repeating one;
+    `created` is when it was made, "" when the calendar does not say."""
+    def mails(v) -> list[str]:
+        return sorted({str(a).strip().lower() for a in v or () if a and "@" in str(a)})
+
     def stamp(v):
         if all_day:
             return str(v or "")[:10]
         d = _utc(v)
         return _iso(d) if d else ""
+    made = _utc(created)
     return {"id": str(id or ""), "calendar": str(calendar or ""), "start": stamp(start), "end": stamp(end),
             "all_day": bool(all_day), "title": " ".join(str(title or "").split())[:TITLE_CHARS],
-            "others": sorted({str(a).strip().lower() for a in others or () if a and "@" in str(a)}),
-            "cancelled": bool(cancelled), "hold": bool(hold)}
+            "others": mails(others), "cancelled": bool(cancelled), "hold": bool(hold),
+            "declined": bool(declined), "declined_by": mails(declined_by), "series": bool(series),
+            "created": _iso(made) if made else ""}
 
 
 def from_graph(e: dict, me: set[str], calendar: str = OUTLOOK) -> dict:
@@ -207,11 +220,14 @@ def from_graph(e: dict, me: set[str], calendar: str = OUTLOOK) -> dict:
     if e.get("isOrganizer") is not True:
         others.add(addr(e.get("organizer")))
     others = {a for a in others if a and a not in me}
+    no = {addr(a) for a in e.get("attendees") or [] if (a.get("status") or {}).get("response") == "declined"}
     cats = {str(c).strip().lower() for c in e.get("categories") or []}
     all_day = bool(e.get("isAllDay"))
     return event(id=e.get("id", ""), calendar=calendar, start=(e.get("start") or {}).get("dateTime"),
                  end=(e.get("end") or {}).get("dateTime"), title=e.get("subject") or "", all_day=all_day,
-                 others=others, cancelled=bool(e.get("isCancelled")), hold=EA_HOLD_CATEGORY in cats)
+                 others=others, cancelled=bool(e.get("isCancelled")), hold=EA_HOLD_CATEGORY in cats,
+                 declined=(e.get("responseStatus") or {}).get("response") == "declined", declined_by=no & others,
+                 series=e.get("type") in ("occurrence", "exception"), created=e.get("createdDateTime"))
 
 
 def from_google(item: dict, account: str, me: set[str]) -> dict:
@@ -224,9 +240,13 @@ def from_google(item: dict, account: str, me: set[str]) -> dict:
     if not org.get("self"):
         others.add(str(org.get("email") or "").strip().lower())
     others = {a for a in others if a and a not in me and a != account.lower()}
+    no = [a for a in item.get("attendees") or [] if a.get("responseStatus") == "declined"]
     return event(id=item.get("id", ""), calendar=account, start=s.get("dateTime") or s.get("date"),
                  end=t.get("dateTime") or t.get("date"), title=item.get("summary") or "", all_day=all_day,
-                 others=others, cancelled=item.get("status") == "cancelled")
+                 others=others, cancelled=item.get("status") == "cancelled",
+                 declined=any(a.get("self") for a in no),
+                 declined_by=others & {str(a.get("email") or "").strip().lower() for a in no},
+                 series=bool(item.get("recurringEventId")), created=item.get("created"))
 
 
 class LiveCalendars:
@@ -328,6 +348,32 @@ class LiveCalendars:
 
 def _source():
     return SOURCE if SOURCE is not None else LiveCalendars()
+
+
+def between(start: datetime, end: datetime, timeout: float = BETWEEN_S) -> list[dict]:
+    """The events from `start` to `end` on every calendar that answers,
+    read now and not kept: for a check that must see an event made a minute
+    ago (invite_offer.on_calendar). A calendar that cannot be read gives no
+    events, and a read not done in `timeout` gives none at all; both are
+    logged by kind. The caller takes an empty answer as "not found", never
+    as "free"."""
+    src, got = _source(), []
+
+    def run():
+        try:
+            got.append(src.read(start, end))
+        except Exception as e:
+            log.warning("calendar_people: the read of one time failed (%s)", type(e).__name__)
+    t = threading.Thread(target=run, daemon=True, name="calendar-people-between")
+    t.start()
+    t.join(timeout)
+    if not got:
+        if t.is_alive():
+            log.warning("calendar_people: the read of one time had no answer in %.0fs", timeout)
+        return []
+    for cal in got[0][2]:
+        log.warning("calendar_people: %s was not read for one time", _LABEL[_kind(cal)])
+    return list(got[0][0])
 
 
 # ── the reads, kept for every lookup ─────────────────────────────────

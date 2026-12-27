@@ -599,7 +599,8 @@ def existing(event: dict, *, names=(), staged=None, log=None, offers=None, read=
     calendar, shown busy, tentative or free (never an EA hold, which gives
     way to the invite): invite_offer.exists. `staged` defaults to the
     waiting cards (waiting_invites), `offers` to the Send cards' offers,
-    `read` to the owner's own calendar read."""
+    `read` to one read of every calendar of the owner's
+    (calendar_people.between)."""
     try:
         import invite_offer
     except Exception:
@@ -714,11 +715,12 @@ def _stage_one(it: dict, acc: dict, *, log, runner, set_last_action, now: dateti
         there = existing(event, names=names, staged=staged, log=log, offers=offers, read=read)
         if there:
             # It came to exist since quiet_existing looked: nothing to
-            # stage and no thread; the row says why.
+            # stage and no thread; the row says why, less the event's title:
+            # a model reads the row, and no calendar's words go to one.
             row_id = it.get("row_id") or ""
             if row_id:
                 set_last_action(row_id, f"{now.date().isoformat()}: they took {acc.get('when') or 'a time'}; "
-                                        f"no invite staged: {there}")
+                                        f"no invite staged: {there.partition(' (')[0].rstrip('.')}.")
             if record:
                 _store_append(dict(base, status="exists", why=there, start=event.get("start") or ""))
             return None

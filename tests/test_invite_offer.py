@@ -29,10 +29,8 @@ _TMP = tempfile.mkdtemp(prefix="ea-test-invite-offer-")
 os.environ.setdefault("EA_DIR", str(Path(_TMP) / "ea"))
 (Path(os.environ["EA_DIR"]) / "config").mkdir(parents=True, exist_ok=True)
 
+import calendar_people as cp  # noqa: E402
 import invite_offer as io  # noqa: E402
-
-# No test reads a real calendar: the calendar read answers an empty view.
-io.graph_read = lambda argv: {"events": []}
 
 import bot_source  # noqa: E402  (the bot's source, its parts included)
 BOT_SRC = bot_source.text()
@@ -247,34 +245,40 @@ def test_an_invite_that_exists_or_waits_stops_the_offer():
     assert _check(offers=other, draft_id="d-other")["exists"] == ""
 
 
-def test_an_invite_on_the_calendar_counts_even_when_shown_free():
-    """The meeting itself is found on the calendar by its title or by an
-    invitee on it, busy, tentative or free alike; never an EA hold or an
-    all-day entry. At most MAX_EVENT_READS events are read in full."""
-    view = {"events": [
-        {"id": "h", "subject": "Hold: offered to sam", "ea_hold": True, "attendees": 0, "others": 0},
-        {"id": "d", "subject": "Conference", "all_day": True, "attendees": 3, "others": 3},
-        {"id": "e1", "subject": "Planning", "show_as": "free", "attendees": 1, "others": 1}]}
+def _booked(title="Planning", *, others=(), calendar=cp.OUTLOOK, **kw):
+    return cp.event(id="e1", calendar=calendar, title=title, others=others,
+                    **{"start": EVENT["start"], "end": EVENT["end"], **kw})
+
+
+def test_an_invite_on_the_calendar_counts():
+    """The meeting itself is found on the calendar by an invitee on it or,
+    on the main calendar, by its title; in one read of its own time."""
     reads = []
 
-    def read(argv):
-        reads.append(argv[0])
-        if argv[0] == "calendar-view":
-            assert argv[argv.index("--start") + 1] == EVENT["start"]
-            return view
-        return {"attendees": [{"emailAddress": {"address": SAM.upper()}}],
-                "organizer": {"emailAddress": {"address": OWNER}}}
+    def read(start, end):
+        reads.append((start, end))
+        return [_booked("Hold: offered to sam", hold=True), _booked("Conference", others=[SAM], all_day=True),
+                _booked(others=[SAM.upper()])]
     assert "Planning" in io.on_calendar(EVENT, ["Sam"], read)
-    assert reads == ["calendar-view", "get-event"], "only the timed, non-hold event is read"
+    assert reads == [(datetime.fromisoformat(EVENT["start"]), datetime.fromisoformat(EVENT["end"]))]
     assert "calendar already" in io.check(EVENT, runner=_runner([]), acceptances=[], read=read,
                                           holds=types.SimpleNamespace(hold_ids=lambda c: []))["exists"]
-    named = {"events": [{"id": "x", "subject": "Coffee with Sam", "attendees": 0, "others": 0}]}
-    assert "Coffee with Sam" in io.on_calendar(EVENT, ["Sam"], lambda a: named)
-    many = {"events": [{"id": f"e{i}", "subject": "Other", "attendees": 2, "others": 2} for i in range(6)]}
-    reads.clear()
-    assert io.on_calendar(EVENT, [], lambda a: reads.append(a[0]) or (many if a[0] == "calendar-view" else {})) == ""
-    assert reads.count("get-event") == io.MAX_EVENT_READS
-    assert io.on_calendar(EVENT, [], lambda a: {}) == "", "a calendar that cannot be read says nothing"
+    assert "Coffee with Sam" in io.on_calendar(EVENT, ["Sam"], lambda *a: [_booked("Coffee with Sam")])
+    assert "Coffee with Sam" in io.on_calendar(EVENT, ["Sam"], lambda *a: [_booked("Coffee with Sam", calendar=cp.MAC)])
+    assert "Planning" in io.on_calendar(EVENT, [], lambda *a: [_booked(others=[SAM], calendar="robin@example.net")])
+
+
+@pytest.mark.parametrize("event", [
+    _booked(others=[LEE]),
+    _booked("Hold: offered to sam", hold=True),
+    _booked("Coffee with Sam", others=[SAM], cancelled=True),
+    _booked("Coffee with Sam", others=[SAM], declined=True),                 # the owner declined it
+    _booked(others=[SAM], declined_by=[SAM]),                                # the invitee declined it
+    _booked("Coffee with Sam", calendar="robin@example.net"),                # a name in a title, on a family's calendar
+    _booked("Coffee with Sam", others=[LEE], calendar="robin@example.net"),
+])
+def test_another_event_at_that_time_is_not_the_meeting(event):
+    assert io.on_calendar(EVENT, ["Sam"], lambda *a: [event]) == ""
 
 
 def test_the_calendar_check_leaves_out_the_threads_holds():

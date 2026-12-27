@@ -236,14 +236,6 @@ def store(tmp_path, monkeypatch):
     return tmp_path
 
 
-@pytest.fixture(autouse=True)
-def no_calendar_read(monkeypatch):
-    """The existence check reads the owner's calendar through graph_actions;
-    here it reads an empty one."""
-    import invite_offer
-    monkeypatch.setattr(invite_offer, "graph_read", lambda argv: {"events": []})
-
-
 def test_stage_checks_the_calendar_notes_the_row_and_logs(store):
     notes = []
     runner = _engine()

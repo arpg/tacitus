@@ -297,7 +297,8 @@ invite. `detect_scheduling_requests` grounds the acceptance first: the
 reply's own words (`sched_thread_state.new_text`: HTML made text, quoted
 history cut) name one of the times in the user's last offer in the
 thread, by its clock or, in a sentence that says yes and asks nothing,
-by a day only that time has (`invite_offer.taken`), or the remote
+by a day only that time has (`invite_offer.taken`; the slot's
+`named_start` says whether they named its start), or the remote
 record's `confirmation` names the one time offered (`match_offered`; a
 record that chose one of several opens a thread with that reason). A
 reply an Outlook rule filed outside the Inbox counts when the record
@@ -315,10 +316,13 @@ says phone or in person, `source: "sched-acceptance"`), or the reason it
 cannot: the offer went to more than three people or not to the one who
 answered, the reply hedges or says they send the invite, the reply took
 a window longer than the meeting, no length is known, the time has
-passed. `sched_acceptance.quiet_existing` then drops an acceptance whose
+passed. A window taken by its day alone stages at the window's start with
+a note that they named no start; when the message says more than the yes,
+the thread opens with the start left open (`open_start`). `sched_acceptance.quiet_existing` then drops an acceptance whose
 invite exists already (a waiting Create card for that time and person,
 this thread's earlier staged invite, a Send card's offer, or the meeting
-on the calendar by title or invitee, shown free too), logged once with
+on a calendar of the owner's by invitee, or by title on the main one,
+shown free too), logged once with
 status `exists`, so it gets no row and no thread. `queue_scheduling` registers the request
 (an acceptance whose message a needs-response row already holds still
 goes on, once, with that row), runs `validate-draft` on the slot with
@@ -356,9 +360,11 @@ thread is read only when the reply names a dated time or a day and a
 clock, or the thread's record says their message offers or takes a time.
 No offer when the reply hedges, names several or other times, or asks
 them for the invite; when their message says they send it; when the
-meeting is on the calendar already (`on_calendar`: an event over the slot
-whose title names it or that an invitee is on, shown free too, never an EA
-hold); or when an invite for that time waits already (the acceptance
+meeting is on a calendar already (`on_calendar`: an event over the slot
+that an invitee is on, or on Outlook or the Mac's calendar one whose title
+names it, shown free too, never an EA hold; one read of every calendar,
+`calendar_people.between`, at most a minute, a calendar not read taken as
+"not found"); or when an invite for that time waits already (the acceptance
 step's log, a Create card's stored payload, another offer). The event
 invites the reply's To line, never the owner or anyone only CC'd.
 
@@ -4347,8 +4353,8 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/reply_anchor.py` | Which message an Outlook create-reply goes under: a newer message of the same exchange (in the Inbox, a folder under it or Archive; written by a person; from someone the reply reaches; after the owner's last message) when the reply then reaches everyone it reached, the same person with `--sender-only`; else the message asked for. Pure; `graph_client.reply_anchor` reads the thread, and the `anchor` line of create-reply's answer says where the reply went or why it stayed (dates and counts, never names) |
 | `preprocessor/draft_gate.py` | Whether a scheduled lane may draft a reply without the owner's word in that turn: never against his earlier decision on the thread (`item_context.owner_word`, read live; a no-reply thread gets one quiet question; the proactive scheduler's turns are held by this rule alone), never for a choice only he makes, a yes or no to taking part in a program, committee, panel or board, a reply-all to 10 or more, or a thread kept on the machine, or a `facts` thread whose body is not the local writer's (`keep_gate`), or a letter request (`letters.is_letter_request`, or a conversation with an open letter row); a meeting request is the scheduling lane's and is never read as a choice or an invitation; `check` for the remote briefing, `cron_refusal` for `graph_actions` create-reply and create-draft and `mail_actions` on Gmail (status `needs_owner`) |
 | `preprocessor/offer_check.py` | The times a draft names: `proposed_times` (the Send card preflight), `offered_times` and `offered_slots` (the lines that offer or confirm a time, one per date, a "between" window kept whole); `refusal`, the draft gate on times that `graph_actions` create-reply, create-draft and update-draft and `mail_actions` on Gmail run where the draft is made: a draft naming a time not free now is refused for any recipient (status `refused`, with the time, the meeting and what to do), with the outside rule named for someone outside the institution, unless `--owner-allows` carries the owner's words; `event_check` for a staged invite's Create card; `dated_slots`, a reply's dated times without the proposal cue (invite_offer); fails open |
-| `preprocessor/calendar_people.py` | Meetings with people, read by person: every calendar (Outlook or the ones on a Mac, each Google account) read in two kept parts, the days ahead (five minutes) and the days back (six hours), one read of a part at a time, a slow or failed read served by the last good one with its age, warmed by the bot every 15 minutes (`start_warm`), slow and failed reads logged apart and a calendar not read twice in a row sent to the status light; matched by attendee and organizer against every address of a person (people store, merges followed), a title alone only `possible`; `events_with` (the mediated `graph_actions.py events-with`), `check_tie` (`check-tie`, for `ledger.py --before-event`), `follow` (tied rows follow their meetings, from the calendar reconciler's tick); the `calendar.days_ahead` setting |
-| `preprocessor/invite_offer.py` | The invite a confirming reply leaves, offered on its settled Send card: `plan` (code only: the reply takes one of their times, confirms the one they took from the owner's offer, or sets one time itself; the event for the reply's To line), `check` and `on_calendar` (no offer when the meeting is on the calendar, shown free too, or an invite for that time waits), `offer` (the card: the send's line and one button, Send an invite), `claim` and `tap` (one tap stages the Create card, never creates), `sweep` (the button goes when the time passes, the click window ends or the meeting appears); `after_send`, `on_tap` and `sweep_cards`, the bot's three runs over the card verbs it lends (`Hooks`); owner-private `invite-offers.json`, `report` counts by state |
+| `preprocessor/calendar_people.py` | Meetings with people, read by person: every calendar (Outlook or the ones on a Mac, each Google account) read in two kept parts, the days ahead (five minutes) and the days back (six hours), one read of a part at a time, a slow or failed read served by the last good one with its age, warmed by the bot every 15 minutes (`start_warm`), slow and failed reads logged apart and a calendar not read twice in a row sent to the status light; matched by attendee and organizer against every address of a person (people store, merges followed), a title alone only `possible`; `between` (the events of one short span, read now, for `invite_offer.on_calendar`), `events_with` (the mediated `graph_actions.py events-with`), `check_tie` (`check-tie`, for `ledger.py --before-event`), `follow` (tied rows follow their meetings, from the calendar reconciler's tick); the `calendar.days_ahead` setting |
+| `preprocessor/invite_offer.py` | The invite a confirming reply leaves, offered on its settled Send card: `plan` (code only: the reply takes one of their times, confirms the one they took from the owner's offer, or sets one time itself; the event for the reply's To line), `check` and `on_calendar` (no offer when the meeting is on one of the owner's calendars, shown free too, or an invite for that time waits), `offer` (the card: the send's line and one button, Send an invite), `claim` and `tap` (one tap stages the Create card, never creates), `sweep` (the button goes when the time passes, the click window ends or the meeting appears); `after_send`, `on_tap` and `sweep_cards`, the bot's three runs over the card verbs it lends (`Hooks`); owner-private `invite-offers.json`, `report` counts by state |
 | `preprocessor/offer_holds.py` | Holds on the times a sent offer promised: `place` after a send (Outlook EA holds titled "Hold: offered to <address>", at most four, only on free times), `release` when the other side picks one, `release_overlapping` when an event is created there, `sweep` for the stale (`offer_holds.days`) and the past; `--no-hold` marks; owner-private `offer-holds.json` |
 | `preprocessor/keep_gate.py` | The one keep check before a hosted model works an item with no owner asking (docs/llm-lanes.md 2.3): the strictest of what a row, its metadata and its thread brief say, the level of the thread's records and of the message's own, and the keep list; `summary` and `full` may be handed off or drafted by a scheduled lane, `local` and `facts` stay on the owner's own model (the remote briefing's local writer may still draft `facts`); `kept_line`, the fixed words a channel hosted turns read shows for a kept item; fails closed (every item from mail reads `local`). The remote briefing's candidates and reply queue, the weekly audit, the hand-off queue and the bot's tick, `draft_gate`, the inbox scan block, the pre-send review's packet, the nightly reconcile and the briefing JSON's rows read it |
 | `preprocessor/reply_scan.py` | The replies that wait, for a chat turn that scans the inbox (the `scan` module): the reply queue as a prompt block with the rule to account for every row, a project room's part of it, and after the turn the footer that names each row the reply left out |
