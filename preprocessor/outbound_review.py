@@ -40,7 +40,8 @@ review reads them, look like records it never wrote (docs/security-model.md).
 
 What it flags:
   * blocked: the address policy refused the fetch (SSRF guard fired).
-  * errored: the fetch failed (timeout, DNS); counted.
+  * errored: the fetch failed (timeout, DNS); counted. A request that got no
+    answer has the checks of one that did (_unanswered).
   * exfil-shaped URLs (fetch_url and WebFetch): an email address, on every
     host; user info or an unclear host in the host part, on every host; a
     long or encoded (high-entropy) path segment, query name or value; a
@@ -59,16 +60,27 @@ What it flags:
   * exfil-shaped model requests: a WebFetch URL or a WebSearch query with
     an email address, a long query string or an encoded payload.
   * many subdomains: more than SUBDOMAIN_N distinct hosts under one
-    registrable domain in the window.
+    registrable domain in the window. New hosts that only parts of pages
+    reached count per minute (PART_SUBDOMAINS_WINDOW in the window).
   * volume: more than `spike_n` requests to one host, or a count well
     above the host's own recent days (host history, owner-private).
   * new hosts: hosts first seen today are listed on one line; a new host
-    with NEW_HOST_VOLUME requests or more is a flag.
+    with NEW_HOST_VOLUME requests or more is a flag. New hosts that only
+    parts of pages reached have a line of their own.
+  * parts of pages: a browser asks for a page and then for its parts, from
+    many hosts. The page is one request to its host. The parts have limits
+    of their own (PARTS_MINUTE, PARTS_WINDOW, PARTS_NEW), so that a page is
+    no spike.
   * poll submissions: counted; a name that is not the owner's own
     (owner_trust.owner_profile_name) is a flag. With no owner-private
     profile.json the names are listed, marked unchecked.
   * log anomalies: as above, for the ea-bot log.
 The remote writer's briefs get one count and size line.
+
+Every reader takes its records from `_record`, which gives each request the
+host it went to. Every log field in the post goes through `_shown`: plain
+text of a limited length, in a code span. What the post leaves out of a
+list is whole in the job's own log (left_out).
 
 The pure functions (`analyze`, `analyze_web_tools`, `analyze_hosts`,
 `read_window`, `render`) take records and a config; `review()` reads the
@@ -233,9 +245,10 @@ def read_cursor(path: Path | None = None) -> str | None:
 
 
 def read_state(path: Path | None = None) -> dict | None:
-    """The review state: {"last_ts", "logs": {name: cursor}, "hosts": {...}},
-    or None when there is no cursor file. A file that is refused or is not
-    a JSON object comes back as an empty state with `cursor_problem` set:
+    """The review state: {"last_ts", "logs": {name: cursor}, "hosts": {...},
+    "parts": the hosts include those that only parts of pages reached}, or
+    None when there is no cursor file. A file that is refused or is not a
+    JSON object comes back as an empty state with `cursor_problem` set:
     the review reads each log from its start and says so, and the daily
     script sets the file aside before it writes a new one. A time-only
     cursor (the older format) comes back with no per-log cursors and
@@ -248,7 +261,8 @@ def read_state(path: Path | None = None) -> dict | None:
     logs = doc.get("logs") if isinstance(doc.get("logs"), dict) else None
     state = {"last_ts": doc.get("last_ts") if isinstance(doc.get("last_ts"), str) else "",
              "logs": logs or {},
-             "hosts": doc.get("hosts") if isinstance(doc.get("hosts"), dict) else None}
+             "hosts": doc.get("hosts") if isinstance(doc.get("hosts"), dict) else None,
+             "parts": bool(doc.get("parts"))}
     if logs is None:
         state["legacy"] = True
     return state
@@ -293,7 +307,7 @@ def write_cursor(last_ts: str, path: Path | None = None) -> None:
 
 def write_state(state: dict, path: Path | None = None) -> None:
     """Persist the review state (per-log cursors and the host history)."""
-    doc = {"version": 2, "last_ts": state.get("last_ts") or "",
+    doc = {"version": 2, "last_ts": state.get("last_ts") or "", "parts": True,
            "logs": state.get("logs") or {}, "hosts": state.get("hosts") or {}}
     _write_doc(doc, path)
 
@@ -333,6 +347,60 @@ def _fresh_start(data: bytes, max_bytes: int, label: str) -> tuple[int, list[str
     start = size if nl < 0 else nl + 1
     return start, [f"{label}: only its last {size - start} of {size} bytes were read; "
                    f"the {start} bytes before them were not reviewed"]
+
+
+# The fields the review compares, sorts or shows as text.
+_TEXT_FIELDS = ("ts", "event", "url", "host", "method", "source", "reason", "query", "lane",
+                "run_id", "name", "poll_id")
+_HOST_FIELD_RE = re.compile(r"[a-z0-9._:-]{1,253}")
+# How fetch_url and web_browser name a request of a browser. The browser asks
+# for a page and then for its parts (scripts, styles, data); the `fetch` record
+# of a part has no `host`, and an `error` record says `page` for a page.
+BROWSER_METHODS = ("playwright", "web-browser")
+
+
+def _plain(value) -> str:
+    """A log field as text that can be stored and printed anywhere."""
+    try:
+        text = value if isinstance(value, str) else str(value)
+    except (RecursionError, ValueError):
+        return "(unreadable)"
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def _site(named, url: str | None) -> str:
+    """The host a request was for: the one its record names, or the one in
+    its URL when that is no plain host. '' when the URL has none either."""
+    host = named.lower() if isinstance(named, str) else ""
+    if _HOST_FIELD_RE.fullmatch(host):
+        return host
+    try:
+        return url_host.read(url or "").host
+    except ValueError:
+        return ""
+
+
+def _record(line: str) -> dict | None:
+    """One log line as a record, or None when it is not a JSON object. Every
+    reader takes its records from here, so what a log holds has one form:
+    the _TEXT_FIELDS are text, and a request (`fetch`, `webfetch`, `error`)
+    has the `host` it went to (_site), and `part`: it was for a part of a page
+    the browser opened, not for the page."""
+    try:
+        rec = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(rec, dict):
+        return None
+    named = rec.get("host")
+    for key in _TEXT_FIELDS:
+        if rec.get(key) is not None:
+            rec[key] = _plain(rec[key])
+    if rec.get("event") in ("fetch", "webfetch", "error"):
+        rec["part"] = (named in (None, "") and not rec.get("page")
+                       and rec.get("method") in BROWSER_METHODS)
+        rec["host"] = _site(named, rec.get("url"))
+    return rec
 
 
 def read_window(data: bytes | None, prior: dict | None, *, inode: int | None = None,
@@ -400,12 +468,8 @@ def read_window(data: bytes | None, prior: dict | None, *, inode: int | None = N
     for line in chunk.decode("utf-8", "replace").splitlines():
         if not line.strip():
             continue
-        try:
-            d = json.loads(line)
-        except ValueError:
-            bad_json += 1
-            continue
-        if not isinstance(d, dict):
+        d = _record(line)
+        if d is None:
             bad_json += 1
             continue
         when = _parse_ts(d.get("ts"))
@@ -437,17 +501,15 @@ def read_window(data: bytes | None, prior: dict | None, *, inode: int | None = N
                                 "last_ts": last}
 
 
-def prior_hosts(data: bytes | None, upto: int) -> set[str]:
+def prior_hosts(data: bytes | None, upto: int, *, parts: bool = False) -> set[str]:
     """The hosts of the records before byte `upto`: what a fresh host
-    history starts from, so the first day does not list every host."""
+    history starts from, so the first day does not list every host. The
+    hosts of page parts are not among them; `parts` gives those alone."""
     out = set()
     for line in (data or b"")[:upto].decode("utf-8", "replace").splitlines():
-        try:
-            d = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(d, dict) and d.get("host"):
-            out.add(str(d["host"]).lower())
+        d = _record(line)
+        if d and d.get("host") and bool(d.get("part")) == parts and _HOST_FIELD_RE.fullmatch(d["host"].lower()):
+            out.add(d["host"].lower())
     return out
 
 
@@ -456,7 +518,8 @@ def prior_hosts(data: bytes | None, upto: int) -> set[str]:
 DEFAULT_SPIKE_N = 30
 _URL_LEN_FLAG = 300
 _QUERY_LEN_FLAG = 200
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# The part before the at sign is bounded, so a long text costs no more time.
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
 # A path segment or query value this long reads as data.
 LONG_COMPONENT = 160
@@ -473,6 +536,9 @@ LONG_LABEL = 40
 LABEL_ENTROPY_MIN = 3.5
 LABEL_SWITCH_RATIO = 1 / 5
 SUBDOMAIN_N = 12
+
+# A URL in a query name is checked as a URL, this many deep.
+MAX_WRAPS = 5
 
 # Hex: a run (or a segment of hex and separators) this long reads as data.
 # A UUID holds 32 hex digits and a git commit id 40.
@@ -730,7 +796,7 @@ def _plain_path(value: str) -> list[str]:
     return names if all(n.strip(" .") for n in names) else []
 
 
-def component_reason(url: str, *, id_query: bool = False, wrapped: bool = False) -> str:
+def component_reason(url: str, *, id_query: bool = False, wrapped: int = 0) -> str:
     """A host part that does not name one plain host (user info, or what
     url_host.read refuses), a long or encoded path segment, query name or
     query value, or a DNS label that reads as data; '' when none. The host
@@ -744,8 +810,10 @@ def component_reason(url: str, *, id_query: bool = False, wrapped: bool = False)
     alone, with no user info and no port. Every other check runs there as
     on any host, the check of the query names too.
 
-    `wrapped`: the URL is text inside another URL. The request goes to the
-    outer host, so the host it names has no exemption."""
+    `wrapped`: the URL is text inside another URL, this many deep. The
+    request goes to the outer host, so the host it names has no exemption."""
+    if wrapped > MAX_WRAPS:
+        return f"URL inside a URL more than {MAX_WRAPS} deep"
     why = url_host.unclear(url)
     if why:
         return why
@@ -773,7 +841,7 @@ def component_reason(url: str, *, id_query: bool = False, wrapped: bool = False)
         text = name
         if name.startswith(("http://", "https://")):   # a wrapped URL has the checks of a URL
             wrapped_url, text = urllib.parse.urldefrag(name)
-            why = component_reason(wrapped_url, wrapped=True)
+            why = component_reason(wrapped_url, wrapped=wrapped + 1)
             if why:
                 return f"{why} in a query name"
         why = encoded_run(text)
@@ -843,6 +911,12 @@ def long_url(url: str) -> bool:
     return bool(url) and (len(url) > _URL_LEN_FLAG or len(_query(url)) > _QUERY_LEN_FLAG)
 
 
+def _number(rec: dict, key: str) -> int:
+    """A count in a record, or 0 for what cannot be one."""
+    v = rec.get(key)
+    return v if isinstance(v, int) and 0 <= v < 10**12 else 0
+
+
 def _walk(rec: dict) -> tuple | None:
     """The redirect walk a fetch record is a hop of, else None. The fetcher
     and list_digest write one random id (`walk`) on every hop of one call.
@@ -853,12 +927,38 @@ def _walk(rec: dict) -> tuple | None:
     return str(rec.get("source") or ""), str(rec.get("method") or ""), walk
 
 
+def _unanswered(errored: list[dict], fetches: list[dict]) -> list[dict]:
+    """The `error` records that are the one record of a request: it was made
+    and no answer came. An answer has a `fetch` record, also when an error
+    follows it, and fetch_url's own record of a failed read in the browser
+    (it has a `preflight_ip`) is about requests that the browser recorded."""
+    answered = Counter(r.get("url") for r in fetches)
+    out = []
+    for r in errored:
+        if r.get("preflight_ip") and r.get("method") in BROWSER_METHODS:
+            continue
+        if answered[r.get("url")] > 0:
+            answered[r.get("url")] -= 1
+            continue
+        out.append(r)
+    return out
+
+
 def analyze(records: list[dict], *, spike_n: int = DEFAULT_SPIKE_N) -> dict:
     """A report over already-windowed records (each a parsed log line)."""
     fetches = [r for r in records if r.get("event") == "fetch"]
     blocked = [r for r in records if r.get("event") == "blocked"]
     errored = [r for r in records if r.get("event") == "error"]
-    hosts = Counter(r.get("host") for r in fetches if r.get("host"))
+    fetches += _unanswered(errored, fetches)
+    hosts = Counter(r.get("host") for r in fetches if r.get("host") and not r.get("part"))
+    parts: dict[str, Counter] = {}
+    pages: Counter = Counter()
+    for r in fetches:
+        minute = (r.get("ts") or "")[:16]
+        if r.get("part") and r.get("host"):
+            parts.setdefault(r["host"], Counter())[minute] += 1
+        elif r.get("method") in BROWSER_METHODS:
+            pages[minute] += 1
     spikes = [(h, n) for h, n in hosts.most_common() if n > spike_n and not _expected_volume(h, n)]
     seen_exfil, exfil, long_urls = set(), [], 0
     for r in fetches:
@@ -871,12 +971,13 @@ def analyze(records: list[dict], *, spike_n: int = DEFAULT_SPIKE_N) -> dict:
             exfil.append({"url": url, "host": r.get("host"), "why": why,
                           "ts": r.get("ts"), "walk": _walk(r)})
     polls = [r for r in records if r.get("event") == "poll_submit"]
-    refused = sum(int(r.get("refused") or 0) for r in records
-                  if r.get("event") == "render" and isinstance(r.get("refused"), int))
+    refused = sum(_number(r, "refused") for r in records if r.get("event") == "render")
     return {
         "fetches": len(fetches),
-        "distinct_hosts": len(hosts),
+        "distinct_hosts": len(hosts.keys() | parts.keys()),
         "host_counts": dict(hosts),
+        "part_hosts": parts,
+        "pages": pages,
         "blocked": [{"url": r.get("url"), "host": r.get("host"),
                      "reason": r.get("reason")} for r in blocked],
         "errored": len(errored),
@@ -911,14 +1012,10 @@ def analyze_polls(report: dict, owner_name: str | None) -> None:
 def analyze_briefs(records: list[dict]) -> dict:
     """The remote writer's briefs in the window: count and sizes."""
     briefs = [r for r in records if r.get("event") == "remote_brief"]
-
-    def n(r, k):
-        v = r.get(k)
-        return v if isinstance(v, int) else 0
     return {"briefs": len(briefs),
-            "brief_chars": sum(n(r, "brief_chars") for r in briefs),
-            "brief_sent_chars": sum(n(r, "sent_chars") for r in briefs),
-            "brief_max_sent": max((n(r, "sent_chars") for r in briefs), default=0),
+            "brief_chars": sum(_number(r, "brief_chars") for r in briefs),
+            "brief_sent_chars": sum(_number(r, "sent_chars") for r in briefs),
+            "brief_max_sent": max((_number(r, "sent_chars") for r in briefs), default=0),
             "brief_hosts": sorted({str(r.get("host")) for r in briefs if r.get("host")})}
 
 
@@ -1023,16 +1120,37 @@ def registrable(host: str) -> str:
     return ".".join(labels[-2:])
 
 
-def analyze_hosts(counts: Counter | dict, history: dict | None, today: str) -> dict:
+# New hosts under one domain that only page parts reached: a flag above
+# SUBDOMAIN_N in one minute, or above this many in the window. Many sites
+# load a part from their own name under one shared network.
+PART_SUBDOMAINS_WINDOW = 60
+# Limits for the parts of pages, for one host. A page asks for tens of them at
+# once, some pages for 150 from one host, and each step on a form loads the
+# page again. So the limits for the window grow with the pages opened in the
+# minutes when the host was asked. PARTS_NEW is for a host that is new and that
+# only parts reached.
+PARTS_MINUTE = 400
+PARTS_WINDOW = 1000
+PARTS_NEW = 200
+PARTS_PER_PAGE = 100
+
+
+def analyze_hosts(counts: Counter | dict, history: dict | None, today: str,
+                  parts: dict | None = None, pages: dict | None = None) -> dict:
     """New hosts, unusual volume and many subdomains over the window's
     request counts per host (fetch_url, the other modules and WebFetch
     together). `history` is {host: {"first", "last", "days": {date: n}}}
-    from earlier reviews; None means there is none yet, and nothing is new."""
+    from earlier reviews; None means there is none yet, and nothing is new.
+
+    `parts` is {host: {minute: n}} for the parts of pages, and `pages` is
+    {minute: n} for the pages. A host that only parts reached is in
+    `new_part_hosts` when it is new, and has "part" in the history until a
+    request of its own goes there: that one is new."""
     counts = Counter({h: n for h, n in dict(counts).items() if h})
     new, volume = [], []
     for host, n in counts.most_common():
         past = (history or {}).get(host)
-        if history is not None and not past:
+        if history is not None and (not past or past.get("part")):
             new.append((host, n))
             continue
         days = {d: c for d, c in ((past or {}).get("days") or {}).items() if d != today}
@@ -1043,18 +1161,39 @@ def analyze_hosts(counts: Counter | dict, history: dict | None, today: str) -> d
     by_domain: dict[str, set] = {}
     for host in counts:
         by_domain.setdefault(registrable(host), set()).add(host)
-    subdomains = sorted(((d, len(hs)) for d, hs in by_domain.items() if len(hs) > SUBDOMAIN_N),
-                        key=lambda x: -x[1])
-    return {"new_hosts": new,
+    many = {d: len(hs) for d, hs in by_domain.items() if len(hs) > SUBDOMAIN_N}
+    new_parts = [] if history is None else [h for h in parts or {}
+                                            if h not in counts and not history.get(h)]
+    by_domain, by_minute = {}, {}
+    for host in new_parts:
+        dom = registrable(host)
+        by_domain.setdefault(dom, set()).add(host)
+        for minute in parts[host]:
+            by_minute.setdefault((dom, minute), set()).add(host)
+    for dom in ({d for (d, _), hs in by_minute.items() if len(hs) > SUBDOMAIN_N}
+                | {d for d, hs in by_domain.items() if len(hs) > PART_SUBDOMAINS_WINDOW}):
+        many[dom] = many.get(dom, 0) + len(by_domain[dom])
+    subdomains = sorted(many.items(), key=lambda x: (-x[1], x[0]))
+    part_spikes, first_seen = [], set(new_parts)
+    for host, minutes in (parts or {}).items():
+        n, most = sum(minutes.values()), max(minutes.values())
+        limit = max(PARTS_NEW if host in first_seen else PARTS_WINDOW,
+                    PARTS_PER_PAGE * sum((pages or {}).get(m, 0) for m in minutes))
+        if n > limit or most > PARTS_MINUTE:
+            part_spikes.append((host, n, most))
+    return {"new_hosts": new, "new_part_hosts": new_parts,
             "new_host_volume": [(h, n) for h, n in new
                                 if n >= NEW_HOST_VOLUME and not _expected_volume(h, n)],
+            "part_spikes": sorted(part_spikes, key=lambda x: -x[1]),
             "volume": volume, "subdomains": subdomains}
 
 
 def update_history(history: dict | None, counts: Counter | dict, today: str,
-                   seen: set[str] = frozenset()) -> dict:
+                   seen: set[str] = frozenset(), parts=()) -> dict:
     """The host history after today's window (a new dict). `seen` adds hosts
-    from before the window when the history starts."""
+    from before the window when the history starts, and `parts` the hosts
+    that parts of pages reached. Over HOST_KEEP_MAX, the hosts that only
+    parts reached go first, and then the ones seen longest ago."""
     hist = {h: dict(v) for h, v in (history or {}).items() if isinstance(v, dict)}
     for host in seen:
         hist.setdefault(host, {"first": today, "last": today, "days": {}})
@@ -1066,6 +1205,9 @@ def update_history(history: dict | None, counts: Counter | dict, today: str,
         days[today] = days.get(today, 0) + int(n)
         rec["days"] = days
         rec["last"] = today
+        rec.pop("part", None)
+    for host in parts:
+        hist.setdefault(host, {"first": today, "days": {}, "part": True})["last"] = today
     try:
         cut_days = (datetime.fromisoformat(today) - timedelta(days=HISTORY_DAYS)).date().isoformat()
         cut_keep = (datetime.fromisoformat(today) - timedelta(days=HOST_KEEP_DAYS)).date().isoformat()
@@ -1077,7 +1219,8 @@ def update_history(history: dict | None, counts: Counter | dict, today: str,
         if str(rec.get("last") or "") < cut_keep:
             del hist[host]
     if len(hist) > HOST_KEEP_MAX:
-        keep = sorted(hist, key=lambda h: str(hist[h].get("last") or ""), reverse=True)
+        keep = sorted(hist, reverse=True,
+                      key=lambda h: (not hist[h].get("part"), str(hist[h].get("last") or "")))
         hist = {h: hist[h] for h in keep[:HOST_KEEP_MAX]}
     return hist
 
@@ -1097,7 +1240,40 @@ def has_flags(report: dict) -> bool:
                 or report.get("web_exfil") or report.get("web_cron_lanes")
                 or report.get("web_spikes") or report.get("log_anomalies")
                 or report.get("new_host_volume") or report.get("volume")
-                or report.get("subdomains") or report.get("poll_names"))
+                or report.get("subdomains") or report.get("poll_names")
+                or report.get("part_spikes"))
+
+
+URL_SHOWN = 160
+NAME_SHOWN = 60
+_POST_SPLIT = "---==="   # how chat_notify.SPLIT_MARKER starts
+
+
+def _shown(value, limit: int = URL_SHOWN) -> str:
+    """A log field for the post: every field goes through here. It is a
+    code span of about `limit` characters at most, so it is plain text
+    there and no link. A character that does not print (a control
+    character, a line separator, a direction mark), and one that means
+    something to the post, is shown by its number."""
+    text = _plain("" if value is None else value)
+    out, size = [], 0
+    for ch in text[:limit].replace(_POST_SPLIT, "---\x00=="):
+        if ch == "\x00":
+            ch = "[U+0000]"
+        elif not ch.isprintable() or ch in "`<>":
+            ch = f"[U+{ord(ch):04X}]"
+        size += len(ch)
+        if size > limit:
+            break
+        out.append(ch)
+    shown = "".join(out)
+    return f"`{shown}{'...' if len(text) > limit or size > limit else ''}`" if text else "(none)"
+
+
+def _shown_list(values: list) -> str:
+    """The first MAX_NEW_HOSTS of `values`, and how many more there are."""
+    more = f" (+{len(values) - MAX_NEW_HOSTS} more)" if len(values) > MAX_NEW_HOSTS else ""
+    return ", ".join(_shown(v, NAME_SHOWN) for v in values[:MAX_NEW_HOSTS]) + more
 
 
 MAX_CHECK_LINES = 8
@@ -1106,7 +1282,7 @@ MAX_NEW_HOSTS = 10
 
 def _capped(lines: list[str], cap: int = MAX_CHECK_LINES,
             counts: list[int] | None = None) -> list[str]:
-    """The first `cap` lines and how many more there are: flagged URLs, when
+    """The first `cap` lines and how many more there are: requests, when
     `counts` says how many each line stands for."""
     if len(lines) <= cap:
         return lines
@@ -1115,9 +1291,12 @@ def _capped(lines: list[str], cap: int = MAX_CHECK_LINES,
 
 
 HOP_GROUP_S = 60
-HOP_NEW_CHARS = 40   # a document host's own redirect adds about 33 (`a=b` counts as two parts)
+# A document host's own redirect adds 40: 39 bytes of names and values and
+# one separator (`a=b` counts as two parts).
+HOP_NEW_CHARS = 40
+HOP_URL_MAX = 4000   # a longer URL keeps its own line
 MAX_DECODE = 5
-_URL_SEP_RE = re.compile(r"[/?&=#]+")
+_URL_SEP_RE = re.compile(r"[/?&=#]")
 REVIEW_LOG = "outbound-review.log"   # what the daily job prints (install_plan.py)
 _NUM_RE = re.compile(r"\d+")
 
@@ -1128,7 +1307,7 @@ def _hop_key(e: dict) -> tuple | None:
     (one in `id_query_hosts`, named alone) and the kind of reason. Only a
     reason about a query value groups."""
     why, url = e.get("why") or "", e.get("url") or ""
-    if e.get("walk") is None or "query value" not in why or _parse_ts(e.get("ts")) is None:
+    if e.get("walk") is None or "query value" not in why or len(url) > HOP_URL_MAX or _parse_ts(e.get("ts")) is None:
         return None
     try:
         host = urllib.parse.urlsplit(url).netloc.lower()
@@ -1140,9 +1319,11 @@ def _hop_key(e: dict) -> tuple | None:
 
 
 def _url_parts(url: str) -> Counter:
-    """The names and values in a URL and in any URL it wraps."""
+    """The names and values in a URL and in any URL it wraps, an empty one
+    between two separators too. A byte that is not UTF-8 stays that byte
+    (it counts as three in _adds_little)."""
     for _ in range(MAX_DECODE):
-        plain = urllib.parse.unquote(url)
+        plain = urllib.parse.unquote(url, errors="surrogateescape")
         if plain == url:
             break
         url = plain
@@ -1151,9 +1332,10 @@ def _url_parts(url: str) -> Counter:
 
 def _adds_little(url: str, first: str) -> bool:
     """`url` says no more than a redirect does that the line's `first` URL
-    does not: new parts of HOP_NEW_CHARS characters together, none of them
-    long enough to read as encoded (OPAQUE_MIN)."""
-    new = [len(p) for p in (_url_parts(url) - _url_parts(first)).elements()]
+    does not: new parts of HOP_NEW_CHARS bytes together, none of them long
+    enough to read as encoded (OPAQUE_MIN). An empty part counts as one."""
+    new = [len(p.encode("utf-8", "surrogatepass")) or 1
+           for p in (_url_parts(url) - _url_parts(first)).elements()]
     return sum(new) <= HOP_NEW_CHARS and max(new, default=0) < OPAQUE_MIN
 
 
@@ -1176,45 +1358,84 @@ def hop_groups(exfil: list[dict]) -> list[list[dict]]:
     return groups
 
 
+def _review_log() -> str:
+    return str(owner_log(REVIEW_LOG)).replace(str(Path.home()), "~", 1)
+
+
 def _check_line(group: list[dict]) -> str:
     first = group[0]
     if len(group) == 1:
-        return f"- CHECK URL ({first['why']}) to {first.get('host')}: {first['url'][:160]}"
+        return f"- CHECK URL ({first['why']}) to {_shown(first.get('host'))}: {_shown(first['url'])}"
     # The reasons differ in their number only; the line gives the largest.
     whys = {e["why"] for e in group}
     why = max(whys, key=lambda w: [int(n) for n in _NUM_RE.findall(w)])
     if len(whys) > 1:
         why = why.replace(" of ", " of up to ", 1)
-    log = str(owner_log(REVIEW_LOG)).replace(str(Path.home()), "~", 1)
-    return (f"- CHECK URL ({why}) to {first.get('host')}: {len(group)} URLs that one link "
-            f"led to within a minute (each one is in {log}). The first: {first['url'][:160]}")
+    return (f"- CHECK URL ({why}) to {_shown(first.get('host'))}: {len(group)} URLs that one link "
+            f"led to within a minute (each one is in {_review_log()}). The first: {_shown(first['url'])}")
 
 
-def grouped_requests(report: dict) -> list[str]:
-    """Every URL that a CHECK line for more than one stands for, whole, for
-    the daily job's own log (REVIEW_LOG). It is quoted, so nothing in it can
-    start a line of its own."""
-    return [f"CHECK URL {e.get('ts')} ({e['why']}) {json.dumps(e['url'])}"
-            for g in hop_groups(report.get("exfil") or []) if len(g) > 1 for e in g]
+def _blocked_groups(report: dict) -> list[list[dict]]:
+    """The refused requests, one list per site, in the order of the first."""
+    groups: dict[str, list] = {}
+    for b in report.get("blocked") or []:
+        groups.setdefault(_site(b.get("host"), b.get("url")) or str(b.get("url") or ""), []).append(b)
+    return list(groups.values())
+
+
+def _blocked_line(group: list[dict]) -> str:
+    first = group[0]
+    more = f" (and {len(group) - 1} more for this site)" if len(group) > 1 else ""
+    return f"- BLOCKED {_shown(first.get('host') or first.get('url'))}: {_shown(first.get('reason'))}{more}"
+
+
+# The report's lists that the post cuts at MAX_CHECK_LINES lines, and at
+# MAX_NEW_HOSTS names on one line, with the words for them in the job's log.
+_CUT_ROWS = {"spikes": "HIGH VOLUME", "part_spikes": "HIGH VOLUME parts of pages",
+             "web_exfil": "CHECK", "web_cron_lanes": "WEB TOOL IN A CRON LANE",
+             "web_spikes": "HIGH VOLUME WebFetch", "new_host_volume": "NEW HOST",
+             "volume": "UNUSUAL VOLUME", "subdomains": "MANY SUBDOMAINS", "poll_names": "POLL NAME"}
+_CUT_NAMES = {"new_hosts": "First seen", "new_part_hosts": "First seen as a part of a page",
+              "poll_names_unchecked": "Poll name, unchecked"}
+
+
+def left_out(report: dict) -> list[str]:
+    """What the post counts and does not show, whole, for the daily job's own
+    log (REVIEW_LOG): the rows and names past a limit, the refused requests
+    after a site's first, and every URL that a CHECK line for more than one
+    stands for. Each is quoted, so nothing in it can start a line of its own."""
+    out = [f"BLOCKED {json.dumps(b)}" for i, g in enumerate(_blocked_groups(report))
+           for b in g[1 if i < MAX_CHECK_LINES else 0:]]
+    out += [f"CHECK URL {json.dumps(e.get('ts'))} ({e['why']}) {json.dumps(e['url'])}"
+            for i, g in enumerate(hop_groups(report.get("exfil") or []))
+            if len(g) > 1 or i >= MAX_CHECK_LINES for e in g]
+    for cut, cap in ((_CUT_ROWS, MAX_CHECK_LINES), (_CUT_NAMES, MAX_NEW_HOSTS)):
+        out += [f"{words} {json.dumps(row)}" for key, words in cut.items()
+                for row in (report.get(key) or [])[cap:]]
+    out += [f"Poll site {json.dumps(h)}" for h in _poll_hosts(report)[MAX_NEW_HOSTS:]]
+    return out
+
+
+def _poll_hosts(report: dict) -> list[str]:
+    return sorted({p["host"] for p in report.get("polls") or [] if p.get("host")})
 
 
 def _notes(report: dict) -> list[str]:
     """The informational lines: new hosts, polls, the remote writer."""
     out = []
-    new = report.get("new_hosts") or []
+    new = [h for h, _ in report.get("new_hosts") or []]
     if new:
-        shown = ", ".join(h for h, _ in new[:MAX_NEW_HOSTS])
-        more = f" (+{len(new) - MAX_NEW_HOSTS} more)" if len(new) > MAX_NEW_HOSTS else ""
-        out.append(f"First seen today ({len(new)}): {shown}{more}.")
+        out.append(f"First seen today ({len(new)}): {_shown_list(new)}.")
+    parts = report.get("new_part_hosts") or []
+    if parts:
+        out.append(f"First seen today as a part of a page ({len(parts)}): {_shown_list(parts)}.")
     polls = report.get("polls") or []
     if polls:
-        hosts = ", ".join(sorted({p["host"] for p in polls if p.get("host")}))
-        line = f"Polls: {len(polls)} submission(s)" + (f" to {hosts}" if hosts else "")
+        hosts = _poll_hosts(report)
+        line = f"Polls: {len(polls)} submission(s)" + (f" to {_shown_list(hosts)}" if hosts else "")
         names = report.get("poll_names_unchecked") or []
         if names:
-            shown = ", ".join(repr(n[:60]) for n in names[:MAX_NEW_HOSTS])
-            more = f" (+{len(names) - MAX_NEW_HOSTS} more)" if len(names) > MAX_NEW_HOSTS else ""
-            line += (f", under {shown}{more} (names unchecked: no owner-private "
+            line += (f", under {_shown_list(names)} (names unchecked: no owner-private "
                      f"profile.json to compare with)")
         out.append(line + ".")
     if report.get("briefs"):
@@ -1222,6 +1443,8 @@ def _notes(report: dict) -> list[str]:
                    f"{report.get('brief_chars', 0)} characters of brief, "
                    f"{report.get('brief_sent_chars', 0)} characters sent in all "
                    f"(largest {report.get('brief_max_sent', 0)}).")
+    if left_out(report):
+        out.append(f"What this post leaves out is in {_review_log()}.")
     return out
 
 
@@ -1248,29 +1471,32 @@ def render(report: dict, *, window: str = "since the last review") -> str:
     lines = [head + " Review these:"]
     for a in report.get("log_anomalies") or []:
         lines.append(f"- LOG CHECK {a}")
-    for b in report.get("blocked") or []:
-        lines.append(f"- BLOCKED {b.get('host') or b.get('url')}: {b.get('reason')}")
+
+    def listed(key, line):
+        return _capped([line(x) for x in report.get(key) or []])
+
+    blocked = _blocked_groups(report)
+    lines += _capped([_blocked_line(g) for g in blocked], counts=[len(g) for g in blocked])
     groups = hop_groups(report.get("exfil") or [])
     lines += _capped([_check_line(g) for g in groups], counts=[len(g) for g in groups])
-    for host, cnt in report.get("spikes") or []:
-        lines.append(f"- HIGH VOLUME {host}: {cnt} requests")
-    lines += _capped([f"- CHECK {e['tool']} ({e['why']})"
-                      f"{' in ' + e['lane'] if e.get('lane') else ''}: {e['what'][:160]}"
-                      for e in report.get("web_exfil") or []])
-    for lane in report.get("web_cron_lanes") or []:
-        lines.append(f"- WEB TOOL IN A CRON LANE {lane}: the cron lanes deny WebFetch and "
-                     f"WebSearch, so the deny list did not hold")
-    for host, cnt in report.get("web_spikes") or []:
-        lines.append(f"- HIGH VOLUME WebFetch {host}: {cnt} requests")
-    for host, cnt in report.get("new_host_volume") or []:
-        lines.append(f"- NEW HOST {host}: {cnt} requests on its first day")
-    for host, cnt, mean in report.get("volume") or []:
-        lines.append(f"- UNUSUAL VOLUME {host}: {cnt} requests (about {mean} a day before)")
-    for dom, cnt in report.get("subdomains") or []:
-        lines.append(f"- MANY SUBDOMAINS {dom}: {cnt} hosts")
-    for p in report.get("poll_names") or []:
-        lines.append(f"- POLL NAME {p['host']} {p['poll_id']}: submitted as "
-                     f"{p['name'][:60]!r}, not the configured name")
+    lines += listed("spikes", lambda x: f"- HIGH VOLUME {_shown(x[0])}: {x[1]} requests")
+    lines += listed("part_spikes", lambda x: f"- HIGH VOLUME {_shown(x[0])}: {x[1]} requests for "
+                                             f"parts of pages, up to {x[2]} in one minute")
+    lines += listed("web_exfil", lambda e: f"- CHECK {e['tool']} ({e['why']})"
+                    f"{' in ' + _shown(e['lane'], NAME_SHOWN) if e.get('lane') else ''}: "
+                    f"{_shown(e['what'])}")
+    lines += listed("web_cron_lanes", lambda lane: f"- WEB TOOL IN A CRON LANE "
+                    f"{_shown(lane, NAME_SHOWN)}: the cron lanes deny WebFetch and "
+                    f"WebSearch, so the deny list did not hold")
+    lines += listed("web_spikes", lambda x: f"- HIGH VOLUME WebFetch {_shown(x[0])}: {x[1]} requests")
+    lines += listed("new_host_volume", lambda x: f"- NEW HOST {_shown(x[0])}: {x[1]} requests on "
+                                                 f"its first day")
+    lines += listed("volume", lambda x: f"- UNUSUAL VOLUME {_shown(x[0])}: {x[1]} requests "
+                                        f"(about {x[2]} a day before)")
+    lines += listed("subdomains", lambda x: f"- MANY SUBDOMAINS {_shown(x[0])}: {x[1]} hosts")
+    lines += listed("poll_names", lambda p: f"- POLL NAME {_shown(p['host'])} "
+                    f"{_shown(p['poll_id'], NAME_SHOWN)}: submitted as "
+                    f"{_shown(p['name'], NAME_SHOWN)}, not the configured name")
     lines += notes
     if tail:
         lines.append("(" + tail.strip() + ")")
@@ -1317,6 +1543,7 @@ def review(state: dict | None, *, now: datetime | None = None,
     cursors = {} if fresh else dict(state.get("logs") or {})
     history = None if fresh else state.get("hosts")
     windows, seen = {}, set()
+    seed_parts = history is not None and not state.get("parts")
     for name, path, kind in (specs or _log_specs()):
         data = (_read_shared_bytes(path) if kind == "resident"
                 else _read_owner_log(path, f"{name} log"))
@@ -1333,9 +1560,13 @@ def review(state: dict | None, *, now: datetime | None = None,
             # The host history starts now: every host the log holds is
             # known, so the first day lists nothing as new.
             seen |= prior_hosts(data, len(data or b""))
+        elif seed_parts and isinstance((prior or {}).get("offset"), int):
+            # A history with no hosts of parts yet: the reviewed records have them.
+            history = update_history(history, {}, today, parts=prior_hosts(
+                data, max(prior["offset"], 0), parts=True))
         windows[name], cursors[name] = (recs, kind), cur
         anomalies += anom
-    new_state = {"logs": cursors, "last_ts": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    new_state = {"parts": True, "logs": cursors, "last_ts": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
 
     fetch_recs = windows.get("fetch_url", ([], ""))[0]
     owner_recs = windows.get("owner_outbound", ([], ""))[0]
@@ -1350,9 +1581,10 @@ def review(state: dict | None, *, now: datetime | None = None,
     analyze_polls(report, _owner_trust.owner_profile_name())
     counts = Counter(report.get("host_counts") or {})
     counts.update(report.get("web_host_counts") or {})
-    report.update(analyze_hosts(counts, history, today))
+    parts = report["part_hosts"]
+    report.update(analyze_hosts(counts, history, today, parts, report["pages"]))
     report["log_anomalies"] = anomalies
-    new_state["hosts"] = update_history(history, counts, today, seen)
+    new_state["hosts"] = update_history(history, counts, today, seen, parts)
     return report, new_state
 
 
@@ -1361,11 +1593,8 @@ def review(state: dict | None, *, now: datetime | None = None,
 def _records_after(text: str | None, since_ts: str | None) -> list[dict]:
     out = []
     for line in (text or "").splitlines():
-        try:
-            d = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(d, dict) and (since_ts is None or (d.get("ts") or "") > since_ts):
+        d = _record(line)
+        if d is not None and (since_ts is None or (d.get("ts") or "") > since_ts):
             out.append(d)
     return out
 
