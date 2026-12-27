@@ -9,6 +9,7 @@ Moved from ea-chat-bot.py with every body unchanged (docs/dev/bot-split.md).
 import contextvars
 import json
 import logging
+import re
 import subprocess
 import sys
 import time
