@@ -1002,15 +1002,17 @@ def _internal(addr: str) -> bool:
 def _quoted_level(facts: dict, ctx: dict) -> dict | None:
     """The strictest decision that the people a message quotes give it: each
     address as the sender of a message, the user's own left out, and each
-    rule by name that a quote matches, while it is in force. None where
-    nobody is quoted, or no rule can keep a person."""
-    if not chat_checks_people(ctx):
-        return None
+    rule by name that a quote matches, while it is in force. None where they
+    keep nothing. The messages of a thread quote the same people, so one read
+    decides each address once (`quoted_levels`, mail_privacy.keep_context)."""
     people = facts.get("quoted_from") or []
     if len(people) > QUOTED_FROM_CAP and chat_needs_address(ctx):
         return {"level": "local", "reason": MANY_QUOTED, "rule": "", "files_kept": True, "engaged": ""}
-    each = [decide({"participants": [a]}, sender=a, ctx=ctx)
-            for a in people if a not in ctx.get("user", ())]
+    held, user = ctx.get("quoted_levels", {}), ctx.get("user", ())
+    for a in people:
+        if a not in held:
+            held[a] = decide({"participants": [a]}, sender=a, ctx=ctx)
+    each = [held[a] for a in people if held[a]["level"] != "full" and a not in user]
     each += [{"level": r["level"], "reason": "your rule", "rule": r["id"], "files_kept": True, "engaged": ""}
              for r in ctx.get("rules") or [] if r.get("id") in (facts.get("quoted_rules") or ())
              and r.get("match") == "name" and r.get("level") != "full"]

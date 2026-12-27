@@ -827,10 +827,12 @@ def facts_view(obj: dict) -> dict:
 
 
 def keep_context(cfg: dict | None = None) -> dict:
-    """privacy_rules.context(), with `cfg`'s keep list when one is given."""
-    ctx = privacy_rules.context()
+    """privacy_rules.context(), with `cfg`'s keep list when one is given, and
+    room for the decisions on the people this one read's messages quote
+    (privacy_rules._quoted_level)."""
+    ctx = {**privacy_rules.context(), "quoted_levels": {}}
     if cfg is not None:
-        ctx = {**ctx, "cfg": cfg, "keep": remote_llm.keep_list(cfg)}
+        ctx |= {"cfg": cfg, "keep": remote_llm.keep_list(cfg)}
     return ctx
 
 
@@ -3191,7 +3193,7 @@ _MAIL_MARKS = {"message-id", "received", "mime-version", "return-path"}
 _FROM_LINES, _TO_LINES, _DATE_LINES = {"from", "sender"}, {"to", "cc"}, {"date", "sent"}
 # The names of these lines where the mail program speaks another language.
 _LINE_NAMES = {name: line for line, names in {
-    "from": admissions_filter.FROM_NAMES, "to": admissions_filter.TO_NAMES,
+    "from": admissions_filter.FROM_NAMES, "to": "an,à,a,para,pour,aan,till,til",
     "date": "datum,fecha,data",
     "sent": "gesendet,envoyé,enviado,enviado el,enviada,enviada em,inviato,verzonden,skickat,sendt",
     "subject": "betreff,objet,asunto,assunto,oggetto,onderwerp,ämne,emne"}.items() for name in names.split(",")}

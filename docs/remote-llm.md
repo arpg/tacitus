@@ -415,9 +415,12 @@ A quote counts by who wrote it (`admissions_filter.match`,
 The keep list and the rules for a person, a name or a domain count for the
 people a message quotes too, whoever sent the message and whatever it is
 about (`privacy_rules.quoted_people`, `_quoted_level`). Each address on the
-From line of a quoted message or on the line over a reply ("On ... wrote:",
-in the languages mail programs use) counts as the sender of a message of
-his own, and the strictest level holds. So:
+From line of a quoted message or on the line that introduces the words of a
+reply ("On ... wrote:"), in the languages of
+`admissions_filter._sender_words`, counts as the sender of a message of
+his own, and the strictest level holds. An address in other words, such as
+the contact on a call for proposals or the organizer on an invitation,
+quotes nobody. So:
 
 - a rule that opens a person opens nothing where he is quoted;
 - the user's own address on a quote closes nothing, but his reply that
@@ -429,7 +432,9 @@ his own, and the strictest level holds. So:
 
 The record holds the addresses and the ids of the matching rules by name, no
 quoted words and no name. A record without them decides from what it has,
-and the next read of the message or its thread adds what the text shows.
+and the next read of the message or its thread adds what the text shows. In
+the same way a new rule by name counts for a name in a quote from the next
+read of the message on; a rule for an address or a domain counts at once.
 
 One phrase of the applicant kind counts at the start of a text. Further
 down (`BODY_CHARS`) a newsletter or a proposal has one by the way, so more

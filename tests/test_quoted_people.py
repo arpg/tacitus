@@ -62,7 +62,39 @@ FORMS = [
     ("html", f"<p>Mine.</p><div>On Mon, Nov 2, 2026\nat 9:00 AM Lee\nRowan &lt;<a\nhref='mailto:{LEE}'>{LEE}</a>&gt;"
              "\nwrote:<br></div><blockquote>Theirs.</blockquote>"),
     ("html", f"<div style='white-space:pre'>Mine.\n\nFrom: Lee &lt;{LEE}&gt;\nSent: Monday\nSubject: Hi\n\nTheirs.</div>"),
+    # The wide colon and angle signs, and the marks of a text's direction.
+    ("text", f"Mine.\n\nLee Rowan <{LEE}> 于2026年11月2日周一 09:00写道：\n\n> Theirs."),
+    ("html", f"<p>Mine.</p><div>Lee Rowan &lt;<a href='mailto:{LEE}'>{LEE}</a>&gt; 于2026年11月2日周一 09:00写道：<br></div>"
+             "<blockquote>Theirs.</blockquote>"),
+    ("text", f"Mine.\n\n发件人： Lee Rowan ＜{LEE}＞\n发送时间： 2026年11月2日 9:00\n收件人： Pat\n主题： Plan\n\nTheirs."),
+    ("html", f"<div><b>发件人：</b> Lee &lt;{LEE}&gt;<br><b>发送时间：</b> 2026年11月2日<br><b>收件人：</b> Pat</div>Theirs."),
+    ("text", f"Mine.\n\nOn Mon, Nov 2, 2026 at 9:00 AM \u202aLee\u202c <\u202a{LEE}\u202c\u200f> wrote:\n> Theirs."),
+    # A header block in other languages.
+    ("text", f"Mine.\n\n差出人: Lee <{LEE}>\n送信日時: 2026年11月2日 9:00\n宛先: Pat\n件名: Plan\n\nTheirs."),
+    ("text", f"Mine.\n\n보낸 사람: Lee <{LEE}>\n보낸 날짜: 2026년 11월 2일\n받는 사람: Pat\n\nTheirs."),
+    ("text", f"Mine.\n\nОт: Lee <{LEE}>\nОтправлено: 2 ноября 2026 г.\nКому: Pat\n\nTheirs."),
+    ("text", f"Mine.\n\nOd: Lee <{LEE}>\nWysłano: poniedziałek\nDo: Pat\nTemat: Plan\n\nTheirs."),
+    # The line over a reply that has no word for "wrote", or wraps.
+    ("text", f"Mine.\n\n2026年11月2日(月) 9:00 Lee Rowan <{LEE}>:\n\n> Theirs."),
+    ("text", f"Mine.\n\nпн, 2 нояб. 2026 г. в 09:00, Lee Rowan <{LEE}>:\n\n> Theirs."),
+    ("text", f"Mine.\n\n2026年11月2日(月) 9:00 Lee Rowan\n<{LEE}>:\n\n> Theirs."),
+    ("text", f"Mine.\n\nLee Rowan <{LEE}> 于2026年11月2日周一\n09:00写道：\n\n> Theirs."),
+    ("text", f"Mine.\n\nLee Rowan <{LEE}>\n于2026年11月2日周一 09:00写道：\n\n> Theirs."),
+    ("text", f"Mine.\n\nQuoting Lee Rowan <{LEE}>:\n\n> Theirs."),
+    # The line stands in the quote, as its first one, and over words with no mark of a quote.
+    ("text", f"Mine.\n\n> Am 02.11.2026 um 09:00 schrieb Lee Rowan <{LEE}>:\n> \n> Theirs."),
+    ("text", f"Mine.\n\n> Am 02.11.2026 um 09:00 schrieb Lee\n> Rowan <{LEE}>:\n> \n> Theirs."),
+    ("html", f"<div>Mine.</div><blockquote type='cite'><div>Am 02.11.2026 um 09:00 schrieb Lee Rowan &lt;<a "
+             f"href='mailto:{LEE}'>{LEE}</a>&gt;:</div><br><div>Theirs.</div></blockquote>"),
+    ("text", f"Mine.\n\n> Le 2 nov. 2026 à 09:00, Lee Rowan <{LEE}> a écrit :\n> \n> Theirs."),
+    ("text", f"Mine.\n\n> El 2 nov 2026, a las 9:00, Lee Rowan <{LEE}> escribió:\n> \n> Theirs."),
+    ("html", f"<div>Mine.</div><blockquote type='cite'><div>El 2 nov 2026, a las 9:00, Lee &lt;{LEE}&gt; "
+             "escribió:</div><div>Theirs.</div></blockquote>"),
+    ("text", f"Mine.\n\n> 2026/11/02 9:00、Lee Rowan <{LEE}>のメール：\n> \n> Theirs."),
+    ("text", f'Mine.\n\nAm 02.11.26, 09:00 schrieb "Lee Rowan" <{LEE}>:\n\nTheirs.'),
 ]
+APPLE = next(n for n, (_k, t) in enumerate(FORMS) if "\n> Am 02" in t)
+WIDE = next(n for n, (_k, t) in enumerate(FORMS) if "发件人：" in t)
 
 
 @pytest.mark.parametrize("n", range(len(FORMS)))
@@ -71,11 +103,44 @@ def test_each_form_of_a_quote_names_who_wrote_it(n):
     assert af.whole_text(_mail(body=body, kind=kind)).quoted_from == [LEE]
 
 
-def test_an_address_in_the_words_themselves_names_nobody():
-    for body in (f"Please ask {LEE} on Monday.\nThank you.", f"Mine.\n\n> Please ask {LEE}.\n> Thank you.",
-                 f"Mine.\n\nOn Mon, Pat <{COLLEAGUE}> wrote:\n> To: {LEE}\n> Cc: {LEE}\n> Theirs."):
-        assert LEE not in af.whole_text(_mail(body=body)).quoted_from
+# Ordinary mail that gives an address and quotes nobody.
+PLAIN = [
+    ("text", f"Please ask {LEE} on Monday.\nThank you."),
+    ("text", f"Mine.\n\n> Please ask {LEE}.\n> Thank you."),
+    ("text", f"Mine.\n\nOn Mon, Pat <{COLLEAGUE}> wrote:\n> To: {LEE}\n> Cc: {LEE}\n> Theirs."),
+    ("text", f"The call is open.\n\nContact: {LEE}\nDeadline: May 5\nAmount: 100k"),
+    ("html", f"<p>Join us.</p><p>Organizer: <a href='mailto:{LEE}'>Lee Rowan</a><br>When: Monday<br>Where: Room 4</p>"),
+    ("text", f"Lee Rowan\nEmail: {LEE}\nPhone: 555 0100\nFax: 555 0101"),
+    ("text", f"Contact: {LEE}\nPhone: 555 0100\nOffice: 4"),
+    ("text", f"Contact: {LEE}\nDate: May 5, 2026 9:00\nSubject: Open day"),
+    ("text", f"To: {LEE}\nSent: Monday\nSubject: Plan"),
+    ("text", f"Please send the forms to {LEE} by May 5:\n> the travel form\n> the receipt"),
+    ("text", f"Please send these to {LEE}:\n> the travel form\n> the receipt"),
+    ("text", f"Mine.\n\n> Please send the 2 forms to {LEE}:\n> the travel form"),
+    ("text", f"Please register with {LEE} before 2 Nov 2026:\n> the travel form"),
+    ("text", f"Please see {LEE} at 9:00 with these:\n> the travel form"),
+    ("text", f"Ask {LEE} for a badge\n\nAm 02.11.2026 um 09:00 schrieb Pat Doe:\n> Theirs."),
+    ("text", f"Ask {LEE} for a badge.\nThese came on 2 Nov 2026 at 9:00:\n> Theirs."),
+]
+
+
+@pytest.mark.parametrize("n", range(len(PLAIN)))
+def test_an_address_in_the_words_themselves_names_nobody(n):
+    kind, body = PLAIN[n]
+    assert LEE not in af.whole_text(_mail(body=body, kind=kind)).quoted_from
+
+
+def test_mail_with_no_quote_names_nobody():
     assert af.whole_text({}).quoted_from == [] and af.whole_text(_mail(body=NEW)).quoted_from == []
+
+
+@pytest.mark.parametrize("n", range(3, 7))
+def test_a_call_or_an_invitation_with_a_kept_contact_reads_as_ordinary_mail(mode, lane, n):  # noqa: F811
+    kind, body = PLAIN[n]
+    lane.use(_mail(body=body.replace("The call is open.", NEW), kind=kind))
+    for verb, ident in READS:
+        assert "kept_level" not in json.dumps(lane.read(verb, ident))
+    assert _extract(_mail(body=body, kind=kind), body)["keep_level"] == "full"
 
 
 def test_the_record_holds_the_addresses_and_no_text(env):  # noqa: F811
@@ -146,9 +211,10 @@ def test_a_rule_by_name_covers_a_quote_with_the_name_alone(env):  # noqa: F811
     body = "Mine.\n\nFrom: Rowan, Kim\nSent: Monday\nTo: Pat Doe\n\n" + WORDS
     wrote = f"Mine.\n\nOn Mon, Nov 2, 2026 at 9:00 AM Kim Rowan wrote:\n> {WORDS}"
     german = "Mine.\n\nVon: Kim Rowan\nGesendet: Montag\nAn: Pat Doe\n\n" + WORDS
+    schrieb = f"Mine.\n\nAm 02.11.26 um 09:00 schrieb Kim Rowan:\n> {WORDS}"
     assert _extract(_mail(body=body), body)["keep_level"] == "full"      # no rule names the person
     _rules({"text": "Kim Rowan's mail stays here.", "match": "name:Kim Rowan", "level": "local"})
-    for i, text in enumerate((body, wrote, german)):
+    for i, text in enumerate((body, wrote, german, schrieb)):
         rec = _extract(_mail(mid=f"n{i}", conv=f"c{i}", body=text), text)
         assert rec["keep_level"] == "local" and "Rowan" not in json.dumps(rec["keep_facts"])
     other = body.replace("Rowan, Kim", "Rowan, Alex")
@@ -156,6 +222,39 @@ def test_a_rule_by_name_covers_a_quote_with_the_name_alone(env):  # noqa: F811
     # The rule withdrawn, the mail is ordinary mail again.
     _rules()
     assert _level("n0") == "full"
+
+
+def test_a_rule_by_name_counts_in_a_read_that_shows_a_part_of_the_text(mode, lane):  # noqa: F811
+    lane.use(_mail(body=f"{NEW}\n\nOn Mon, Nov 2, 2026 at 9:00 AM Kim Rowan wrote:\n> {WORDS}"))
+    assert _shows(lane.read("get-conversation", "c1")) or mode == "sealed"
+    _rules({"text": "Kim Rowan's mail stays here.", "match": "name:Kim Rowan", "level": "local"})
+    assert _closed(lane.read("get-conversation", "c1"))
+    # The rule made after the record counts from the read above on.
+    assert _level() == "local"
+
+
+def test_a_mark_with_the_people_alone_leaves_the_text_to_its_own_score(env):  # noqa: F811
+    msg = W._mail(body="", frm=KIM)
+    facts = pr.message_facts({**msg, af.WHOLE_SCORE: {"score": 0, "from": [LEE]}}, OLD, ctx=pr.context())
+    assert facts["topic"] and facts["quoted_from"] == [LEE]
+
+
+def test_one_read_decides_each_person_once(env, monkeypatch):  # noqa: F811
+    people = [f"a{i}@list.example.net" for i in range(300)]
+    text = "\n".join(f"From: {a}\nSent: Monday\nWords." for a in people)
+    for i in range(50):
+        _extract(_mail(mid=f"m{i}", body=text), text)
+    asked, real = [], pr.decide
+    monkeypatch.setattr(pr, "decide", lambda facts, **kw: asked.append(kw.get("sender")) or real(facts, **kw))
+    rows = [_row(mid=f"m{i}") for i in range(50)]
+    index, ctx = mp.load_index(), mp.keep_context(rl.config())
+    for row in rows:
+        mp.row_decision(row, index, rl.config(), ctx)
+        assert mp.conversation_level("c1", index, ctx) == "full"
+    assert max(asked.count(a) for a in people) == 1
+    # A rule made since counts in the next read.
+    _rules({"text": "Its mail stays here.", "match": "person:a7@list.example.net", "level": "local"})
+    assert mp.conversation_level("c1", index, mp.keep_context(rl.config())) == "local"
 
 
 # ── every reader ──────────────────────────────────────────────────────
@@ -219,7 +318,7 @@ def test_a_plugin_the_tagger_and_the_thread_keys_follow(kept, monkeypatch):
     assert mt.kept_ids([{**head, "bodyPreview": NEW}], rl.config()) == {"m1"}
 
 
-@pytest.mark.parametrize("form", [0, 3, 5, 7])
+@pytest.mark.parametrize("form", [0, 3, 5, 7, APPLE, WIDE])
 def test_a_gmail_read_follows_in_every_form(env, monkeypatch, form):  # noqa: F811
     monkeypatch.setattr(mp, "_gmail_thread", lambda *a, **k: {"thread_id": "t1", "messages": []})
     monkeypatch.setattr(mp, "_gmail_default_account", lambda: "owner.home@mail.example.com")
@@ -231,6 +330,28 @@ def test_a_gmail_read_follows_in_every_form(env, monkeypatch, form):  # noqa: F8
     assert refusal or not _shows(json.loads(out))
     out, refusal = mp.release_filter("gmail_client", "get-message", argv, CHAT, json.dumps({**msg, "body": NEW}))
     assert not refusal and json.loads(out)["body"] == NEW
+    # The quote only in another part of the message, or in its HTML form.
+    for more in ({"text_parts": [NEW, FORMS[form][1]]}, {"html": HTML.format(f"Lee &lt;{LEE}&gt;")}):
+        row = mp._gmail_row({**msg, "body": NEW, **more})
+        assert LEE in row[af.WHOLE_SCORE]["from"]
+
+
+@pytest.mark.parametrize("form", [APPLE, WIDE])
+def test_a_read_is_closed_in_the_other_layouts_too(mode, lane, form):  # noqa: F811
+    lane.use(_mail(body=FORMS[form][1].replace("Mine.", NEW)))
+    for verb, ident in READS:
+        assert _closed(lane.read(verb, ident))
+    assert not _shows(_listed("search-mail", _row()))
+
+
+def test_the_admissions_digest_shows_no_mark_where_no_local_model_is_set_up(monkeypatch):
+    import model_routing
+    import preprocess
+    monkeypatch.setattr(model_routing, "local_ready", lambda cfg=None: False)
+    row = {"id": "m1", "body": NEW, **af.whole_score(_mail(), NEW)}
+    assert af.WHOLE_SCORE in row
+    got = preprocess.keep_admissions_digest({"digests": [{"messages": [row]}]}, {})
+    assert got["digests"][0]["messages"] == [{"id": "m1", "body": NEW}]
 
 
 # ── the records that do not say it ────────────────────────────────────
@@ -329,7 +450,7 @@ def test_a_thread_with_too_many_people_says_so(env, monkeypatch):  # noqa: F811
 def test_the_people_are_read_in_time_with_the_length_of_the_text():
     big = [f"From: a{i}@list.example.net\n" for i in range(20_000)]
     for body, kind in (("".join(big), "text"), ("<a " * 200_000 + ">", "html"), ("On " * 200_000, "text"),
-                       ("a@b.c:\n" * 50_000, "text"), ("From:\n" * 100_000, "html"), ("> on\n" * 100_000, "text")):
+                       ("a@b.c:\n" * 50_000, "text"), ("1 schrieb " * 100_000 + ":\n> a", "text"), ("From:\n" * 100_000, "html"), ("> on\n" * 100_000, "text")):
         start = time.process_time()
         af.whole_text(_mail(body=body, kind=kind))
         assert time.process_time() - start < 5
