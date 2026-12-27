@@ -354,10 +354,28 @@ a second time opens the thread. Second, the meeting is in the window: a
 card or an event inside it, about as long as the offer says, with the
 other person on it and nobody the offer did not go to. The event is not
 cancelled, not declined, not part of a series and not made before their
-answer; the name in a title does not count. This check reads the Outlook
-calendar or the Mac's own, not a Google one. The thread's turn also looks
-for the meeting first (`events-with`, which reads Google calendars too),
-and drafts nothing when it is booked.
+answer; the name in a title does not count.
+
+This check reads every calendar of yours: Outlook or the Mac's own, and
+each Google account. At an exact time, a title that names the person
+counts too, on your main calendar only: Outlook, the Mac's own, or the
+Google account you chose for your calendar. On any other Google calendar
+only a person on the event counts, since it may be a family's. An event
+that everyone else on it declined never counts. A calendar that cannot be
+read, or has no answer in a minute, proves nothing and takes nothing from
+the others, so the thread opens or the card is posted as usual. The
+thread's turn also looks for the meeting first (`events-with`), and
+drafts nothing when it is booked.
+
+A window is taken by its day too: you offer "Tuesday, 1:00-4:00 PM" and
+they answer "Tuesday works". They named no start. With nothing more in
+the message than a greeting, thanks and a signature, the Create card is
+for the start of the window, and a line says that they named no start
+time. With anything more in it ("Tuesday works, could we do it after
+2?"), or with the meeting in the window already, the thread opens and the
+start is left to find. "Tuesday at 1:00 works" names the start: the card
+carries no such line. "Tuesday after 1:00" and "the 1:00 PM window" name
+none.
 
 ```bash
 python3 preprocessor/sched_thread_state.py analyze --thread-file thread.json   # what the thread says

@@ -21,12 +21,8 @@
  },
  {
   "file": "preprocessor/calendar_people.py",
-  "scope": "LiveCalendars.read",
-  "handlers": [
-   [
-    "Exception"
-   ]
-  ]
+  "scope": "LiveCalendars.parts.outlook",
+  "handlers": []
  },
  {
   "file": "preprocessor/closure_scrubber.py",

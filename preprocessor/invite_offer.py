@@ -41,9 +41,10 @@ they did not offer, or hedges ("probably", "instead"); a reply that asks
 them for the invite ("send me an invite"); a thread whose latest message
 from them says they send it ("I'll send a calendar invite"); a time that
 has passed; nobody left to invite; an event at that time that is this
-meeting (one of the invitees is on it, or its title is the subject or
-names one of them; never an EA hold, which is the slot kept for the
-meeting and gives way to the invite on Create, offer_holds); an invite for
+meeting, on any calendar of the owner's (one of the invitees is on it,
+or, on the main calendar, its title is the subject or names one of them;
+never an EA hold, which is the slot kept for the meeting and gives way to
+the invite on Create, offer_holds); an invite for
 that thread and time already staged (the acceptance step, sched_acceptance,
 a Create card that waits, or another offer).
 
@@ -78,7 +79,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -109,7 +109,6 @@ DEFAULT_MINUTES = 30
 MAX_MINUTES = 240
 GRACE = timedelta(minutes=15)
 THREAD_CHARS = 4000
-MAX_EVENT_READS = 3
 # A calendar's own short meeting is 5 or 10 minutes under the length said.
 LENGTH_SLACK = 10
 
@@ -566,16 +565,9 @@ def _event_people(e: dict) -> set[str]:
     return set(addresses([e.get("attendees") or "", e.get("optional_attendees") or ""]))
 
 
-def graph_read(argv: list[str]) -> dict:
-    """One graph_actions read as this process (the owner's own calendar);
-    {} when it printed no JSON. Tests replace it."""
-    try:
-        p = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "graph_actions.py")] + argv,
-                           capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-        out = p.stdout or ""
-        return json.loads(out[out.index("{"):]) if "{" in out else {}
-    except (subprocess.TimeoutExpired, OSError, ValueError):
-        return {}
+def _calendars():
+    import calendar_people
+    return calendar_people
 
 
 def _made_before(created, since) -> bool:
@@ -583,59 +575,59 @@ def _made_before(created, since) -> bool:
     return bool(made and offered and made.tzinfo and offered.tzinfo and made < offered)
 
 
-def _booked_in(window: dict, events: list, read) -> str:
+def _on_it(e: dict) -> set[str]:
+    """The people on a calendar's event besides the owner, less those who
+    declined it."""
+    return set(e.get("others") or ()) - set(e.get("declined_by") or ())
+
+
+def _booked_in(window: dict, events: list) -> str:
     """Why the meeting is in the window they took, or ''. A window can hold
     other meetings, so a title says nothing there: the event is no part of
     a series, lies inside the window, is about as long as the offer says,
-    has the one who answered on it and nobody the offer did not go to, was
-    declined by neither side, is not cancelled, and was not made before
-    their answer (`since`, where the calendar says when)."""
+    has the one who answered on it (who did not decline it) and nobody the
+    offer did not go to, and was not made before their answer (`since`,
+    where the calendar says when)."""
     them, asked = str(window.get("attendees") or "").lower(), set(window.get("asked") or ())
-    fits = [e for e in events if e.get("id") and e.get("event_type") not in ("occurrence", "exception")
-            and e.get("my_response") != "declined" and 0 < int(e.get("others") or 0) <= len(asked)
-            and _in_window(e.get("start_local"), e.get("end_local"), window)]
-    for e in fits[:MAX_EVENT_READS]:
-        full = read(["get-event", "--event-id", str(e["id"])]) or {}
-        if full.get("isCancelled") or _made_before(full.get("createdDateTime"), window.get("since")):
-            continue
-        on = {str((a.get("emailAddress") or {}).get("address") or "").lower(): (a.get("status") or {}).get("response")
-              for a in full.get("attendees") or [] if isinstance(a, dict)}
-        who = set(on) | {str(((full.get("organizer") or {}).get("emailAddress") or {}).get("address") or "").lower()}
-        if them in who and on.get(them) != "declined" and len(who & asked) == e["others"]:
-            return f"it is on your calendar already ({_inert(e.get('subject') or 'a meeting')})."
+    for e in events:
+        if (not e.get("series") and _in_window(e.get("start"), e.get("end"), window)
+                and them in _on_it(e) and set(e.get("others") or ()) <= asked
+                and not _made_before(e.get("created"), window.get("since"))):
+            return f"it is on your calendar already ({_inert(e.get('title') or 'a meeting')})."
     return ""
 
 
 def on_calendar(event: dict, names=(), read=None) -> str:
     """Why the meeting is on the calendar already, or '': an event over its
-    time (shown busy, tentative or free alike, never an EA hold or an
-    all-day entry) whose title is the subject or names one of them, or
-    that one of the invitees is on (its attendees and organizer, read for
-    at most MAX_EVENT_READS events). A calendar that cannot be read says
-    nothing.
+    time (shown busy, tentative or free alike, never an EA hold, an all-day
+    entry, a cancelled event or one the owner declined) that one of the
+    invitees is on and has not declined, or whose title is the subject or
+    names one of them. An event that everyone else on it declined is not
+    the meeting, whatever its title. A title counts on the main calendar
+    only (calendar_people.is_main): another one may be a family's. A
+    calendar that cannot be read says nothing.
 
     A window they took (`"window": true`, sched_acceptance's probe) needs
-    more than that: _booked_in."""
-    read = read or graph_read
-    view = read(["calendar-view", "--start", str(event.get("start")), "--end", str(event.get("end"))])
-    events = view.get("events") if isinstance(view, dict) else None
-    if not isinstance(events, list):
+    more than that: _booked_in.
+
+    `read(start, end)` gives the events, each as calendar_people.event;
+    calendar_people.between when None: one read of every calendar."""
+    first, last = _dt(event.get("start")), _dt(event.get("end"))
+    if first is None or last is None:
         return ""
-    timed = [e for e in events if isinstance(e, dict) and not e.get("ea_hold") and not e.get("all_day")]
+    zone, cal = _oc()._zone(), _calendars()
+    events = [e for e in (read or cal.between)(_aware(first, zone).astimezone(timezone.utc),
+                                               _aware(last, zone).astimezone(timezone.utc))
+              if not (e.get("hold") or e.get("all_day") or e.get("cancelled") or e.get("declined")
+                      or (e.get("others") and not _on_it(e)))]
     if event.get("window"):
-        return _booked_in(event, timed, read)
-    for e in timed:
-        subj = str(e.get("subject") or "")
-        if _acc().same_meeting(subj, event, list(names or ())):
-            return f"it is on your calendar already ({_inert(subj)})."
+        return _booked_in(event, events)
     people = _event_people(event)
-    for e in [e for e in timed if e.get("id") and (e.get("attendees") or e.get("others"))][:MAX_EVENT_READS]:
-        full = read(["get-event", "--event-id", str(e["id"])])
-        who = {str(((a.get("emailAddress") or {}).get("address")) or "").lower()
-               for a in (full or {}).get("attendees") or [] if isinstance(a, dict)}
-        who.add(str((((full or {}).get("organizer") or {}).get("emailAddress") or {}).get("address") or "").lower())
-        if who & people:
-            return f"it is on your calendar already ({_inert(str(e.get('subject') or 'a meeting'))})."
+    for e in events:
+        title = str(e.get("title") or "")
+        if _on_it(e) & people or (_acc().same_meeting(title, event, list(names or ()))
+                                  and cal.is_main(e.get("calendar") or "")):
+            return f"it is on your calendar already ({_inert(title or 'a meeting')})."
     return ""
 
 
