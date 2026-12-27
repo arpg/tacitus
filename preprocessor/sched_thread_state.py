@@ -59,6 +59,9 @@ def _tz(name: str | None = None) -> ZoneInfo:
         return ZoneInfo(DEFAULT_TZ)
 
 
+TEXT_CHARS = 20_000  # the words of one message that are read for times
+
+
 # ── one message, whatever its shape ───────────────────────────────────
 
 def _addr(m: dict) -> str:
@@ -121,7 +124,9 @@ def new_text(text: str) -> str:
         text = html.unescape(_TAG.sub(" ", _BLOCK_END.sub("\n", text)))
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     m = _QUOTE_START.search(text)
-    return text[:m.start()] if m else text
+    # Long runs of spaces and very long mail cost the time readers minutes.
+    text = re.sub(r"[^\S\n]+", " ", text[:m.start()] if m else text)
+    return re.sub(r"(?: ?\n){3,} ?", "\n\n", text)[:TEXT_CHARS]
 
 
 def _text(m: dict) -> str:
@@ -145,6 +150,20 @@ def times_in(text: str, *, today=None, tz: ZoneInfo | None = None) -> list[dict]
     for t in found:
         out.append({"start": t["start"].isoformat(), "end": t["end"].isoformat() if t.get("end") else None})
     return out
+
+
+def offer_times(m: dict, *, today=None, tz: ZoneInfo | None = None) -> list[dict] | None:
+    """The times an owner's message offers, read against the day it was
+    written. None when it names times only on the other person's clock
+    ("2 PM your time"): no time is offered, and an older one no longer
+    stands."""
+    import invite_offer
+    text, zone = _text(m), tz or _tz()
+    at = _dt(_when(m)) or datetime.now(timezone.utc)
+    words = invite_offer.offer_words(text, True, zone, at if at.tzinfo else at.replace(tzinfo=timezone.utc))
+    today = today or day_of(m, tz)
+    found = times_in(words, today=today, tz=tz)
+    return None if not found and words != text and times_in(text, today=today, tz=tz) else found
 
 
 def _dt(s: str) -> datetime | None:
@@ -208,8 +227,10 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
     offered ones on that day in doubt. With no dated time that stands, a
     sentence that says yes to a day or a clock only one offered time has
     takes it ("Wednesday works"): invite_offer.taken; never a time another
-    sentence doubts. A yes with neither takes nothing. `at` is when the reply was written
-    (its "today" and "tomorrow"); else noon of `today`."""
+    sentence doubts. A yes to a clock he did not offer ("Tuesday after 3 PM
+    works") is a "counter" with no times. A yes with neither takes nothing.
+    `at` is when the reply was written (its "today" and "tomorrow"); else
+    noon of `today`."""
     import invite_offer
     own, zone = invite_offer.said(new_text(text)), tz or _tz()
     if at is None:
@@ -238,6 +259,8 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
     if others:
         return "counter", [], others
     what, slot = invite_offer.taken(own, offered, at, zone) if offered and own.strip() else ("none", None)
+    if what == "instead" and not doubts:
+        return "counter", [], []
     if doubts and (what != "took" or any(_same_instant(slot["start"], d["start"]) for d in doubts)):
         return "unsure", doubts, []
     if slot is None:
@@ -268,9 +291,11 @@ def analyze(messages: list[dict], user_addrs: set | list, *, today=None, tz: Zon
     offer_i = None
     for i, m in enumerate(msgs):
         if _own(m, user):
-            ts = times_in(_text(m), today=today or day_of(m, tz), tz=tz)
+            ts = offer_times(m, today=today, tz=tz)
             if ts:
                 offer_i, out["offered"], out["offered_at"] = i, ts, _when(m)
+            elif ts is None:
+                offer_i, out["offered"], out["offered_at"] = None, [], ""
     if offer_i is None:
         return out
     out["state"] = "awaiting-pick"
@@ -291,7 +316,7 @@ def analyze(messages: list[dict], user_addrs: set | list, *, today=None, tz: Zon
         if kind == "several":
             out.update(state="several", counter=picks + others, inbound_index=j)
             return out
-        if kind == "counter":
+        if kind == "counter" and others:
             out.update(state="counter", counter=others)
             return out
     return out
@@ -328,12 +353,16 @@ def offers_from_sent(sent: list[dict], *, today=None, tz: ZoneInfo | None = None
         if not conv:
             continue
         try:
-            ts = times_in(_text(m), today=today or day_of(m, tz), tz=tz)
+            ts = offer_times(m, today=today, tz=tz)
         except Exception as e:  # one message's reading never stops the others
             print(f"  a sent message was not read for times: {type(e).__name__}", file=sys.stderr)
             continue
         if ts:
             out[conv] = offer_of(m, ts)
+        elif ts is None:
+            # An offer nobody can place stands for none, and an answer to it needs
+            # a thread. `unplaced` is what it says, to tell an answer from other mail.
+            out[conv] = dict(offer_of(m, []), unplaced=times_in(_text(m), today=today or day_of(m, tz), tz=tz))
     return out
 
 
