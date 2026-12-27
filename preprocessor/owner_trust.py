@@ -156,7 +156,8 @@ def hand_run_test() -> bool:
     folders of its own (tests/_own_folders.py, tests/run_wall.py); a file
     run by hand as the owner would be an owner process against the live
     folders. Each default below asks it when the environment does not name
-    that folder."""
+    that folder. A file loaded from its path under another module name is
+    not known as a test."""
     named = "tests" in sys.modules      # tests/__init__.py ran: what is unset now, a test unset
     if named and (os.environ.get("EA_DIR") or os.environ.get("EA_PRIVATE_DIR")):
         return False

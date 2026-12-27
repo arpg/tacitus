@@ -468,7 +468,7 @@ subset and escapes everything else; it never injects HTML from text.
 
 | Verb | Path | Body / result |
 |---|---|---|
-| GET | `/api/me` | `{"owner": "...", "bot": "...", "public_url": ..., "push": bool, "relay": bool, "card_actions": bool, "owner_routes": "all" \| "handoff" \| "none", "handoff": bool, "bundle": "<hash>", "rooms": bool, "claude": bool, "settings": ["notify", "routing"]}`; `owner_routes` is which device routes this request reaches (`"all"` in the owner's own web chat, `"handoff"` through the relay from an approved phone paired on the bot's own origin, `"none"` from any other device; `docs/webchat-relay.md`, the relayed owner routes), `handoff` whether "A computer" works from here now; `bundle` is the bundle hash the bot signs now, "" when it signs none (Code integrity); `rooms` whether the install's mode opens project rooms (the collaborator mode; the app shows its New room button only then); `claude` whether Claude is set up on the computer (the app shows a conversation's Claude button only then); `settings` names the settings pages the host registered; `light` whether the bot runs the status light (Status light); `home` whether it runs Home (Home); `brand` the names the app shows, `{"product", "assistant", "engine", "powered_by", "manifest"}`, with `manifest` the branded web manifest's name or null (docs/brand.md) |
+| GET | `/api/me` | `{"owner": "...", "bot": "...", "public_url": ..., "push": bool, "relay": bool, "card_actions": bool, "owner_routes": "all" \| "handoff" \| "none", "handoff": bool, "bundle": "<hash>", "rooms": bool, "claude": bool, "settings": ["notify", "routing"]}`; `owner_routes` is which device routes this request reaches (`"all"` in the owner's own web chat, `"handoff"` through the relay from an approved phone paired on the bot's own origin, `"none"` from any other device; `docs/webchat-relay.md`, the relayed owner routes), `handoff` whether "A computer" works from here now; `bundle` is the bundle hash the bot signs now, "" when it signs none (Code integrity); `rooms` whether the install's mode opens project rooms (the collaborator mode; the app shows its New room button only then); `claude` whether Claude is set up on the computer (the app shows a conversation's Claude button only then); `settings` names the settings pages the host registered; `light` whether the bot runs the status light (Status light); `home` whether it runs Home (Home); `apps` the app's address at each origin it runs at, and `passkeys` where the passkeys for Send were made (A passkey for Send); `brand` the names the app shows, `{"product", "assistant", "engine", "powered_by", "manifest"}`, with `manifest` the branded web manifest's name or null (docs/brand.md) |
 | GET | `/manifest.sig.json` | the signed manifest of the app's files, without auth (Code integrity); 404 when the bot signs none |
 | GET | `/api/bundle` | the same document, for the owner: the route the relay reaches |
 | GET | `/api/app/{file}` | a file that the signed manifest names, its bytes as on disk (`headers.json` as the bot writes it), as an attachment with the sandbox policy and the type of its name; 404 for any other name. A phone off the tailnet, or on the relay's origin, takes a new release here, through the relay (Code integrity) |
@@ -3507,7 +3507,9 @@ Schedule and Send all card and can be tapped on every address of the app.
 When the request names no passkey of this address, nothing is signed or
 sent. That card says "Your passkey works at <host>. This window is at
 <host>. Your draft is safe; nothing was sent." with Open this there, which
-opens the same card at that address (`#/<place>/<thread>/<card>` there),
+opens the same card at that address (`#/<place>/<thread>/<card>` there,
+under the app's own path: `/api/me`'s `apps` has the app's address at each
+origin it runs at, from public_url, the relay's copy and the hosted copy),
 and, smaller, Use a passkey on this address too (Settings at its passkey
 row: a tap there, then the one command on the computer). Send stays there
 too: a second tap asks the gate again. A day pass is its address's own.
@@ -3515,15 +3517,13 @@ too: a second tap asks the gate again. A day pass is its address's own.
 Before a tap the app has only what the bot remembers: the addresses of the
 gate's last request to sign (origins only: the owner-private
 `gate-passkey-origins.json`, `gate_passkey_page.origins`), which `/api/me`
-carries as `passkeys`: `[{"origin", "app"}]`, with the app's address at
-each one (public_url on the bot's own origin, the relay's copy or the
-hosted copy on theirs; an address where this app is not known to run is
-left out). The record can be old: a passkey installed or removed since the
-last request, or an address that changed. It is empty when the file is
-damaged. So it only adds a hint beside Send on another address, with no
-link: "Your passkey was made at <host>. Send may ask you to go there." When
-a request to sign names this address, the hint leaves every card at once.
-Settings' passkey row names the remembered addresses.
+carries as `passkeys`: `[{"origin"}]` (an address where this app is not
+known to run is left out). The record can be old: a passkey installed or
+removed since the last request, or an address that changed. A damaged file
+reads as empty. So it only adds a hint beside Send on another address,
+with no link: "Your passkey was made at <host>. Send may ask you to go
+there." When a request to sign names this address, the hint leaves every
+card at once. Settings' passkey row names the remembered addresses.
 
 **One address per install.** A passkey, a day pass, the service worker and
 the installed app are each their origin's, so the bot answers a browser's

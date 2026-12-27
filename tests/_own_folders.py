@@ -1,4 +1,5 @@
-"""A test run reaches none of the owner's folders, however it is started.
+"""The process of a test run reaches none of the owner's folders, however it
+is started.
 
 The owner-private folder (owner_trust.private_dir), the EA tree (EA_DIR)
 and the resident's home (owner_trust.resident_home) default to the real
@@ -12,6 +13,9 @@ named. `conftest.py` loads it too, for a program that imports conftest
 alone. The wall names the three for each file (run_wall.file_env). A test
 file imported by its bare name in another program runs none of these:
 owner_trust.hand_run_test answers for it.
+
+A child process inherits them. A test that builds a child's environment
+from nothing names the three there itself.
 
 It sets these three and nothing else: the live lanes of CI run with
 `--noconftest` to keep the real host tools and HOME.

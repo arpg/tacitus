@@ -5583,20 +5583,10 @@ class WebFrontend(ChatFrontend):
         page = "/" if rest in ("", "/") else rest
         return f"{self.public_url}{page}" + (f"?{query}" if query else "")
 
-    def passkey_apps(self) -> list[dict]:
-        """[{"origin", "app"}] for each address the owner's passkeys are for
-        (the host's passkey_origins hook), with the app's address there:
-        public_url on this server's own origin, the relay's copy or the
-        hosted copy on theirs. The hook's word is a record that can be old
-        or damaged, so an origin where this app does not run is left out.
-        [] with no hook."""
-        if not callable(self.passkey_origins):
-            return []
-        try:
-            got = [str(o) for o in self.passkey_origins() or [] if o]
-        except Exception as e:
-            log.warning("web chat: the passkeys' addresses were not read: %s", e)
-            return []
+    def app_addresses(self) -> dict:
+        """{origin key: the app's address there} for each origin this app is
+        known to run at: public_url on this server's own, the relay's copy
+        and the hosted copy on theirs."""
         apps = {}
         if self.public_url:
             apps[_origin_key(self.public_url)] = self.public_url.rstrip("/") + "/"
@@ -5607,7 +5597,22 @@ class WebFrontend(ChatFrontend):
                 apps.setdefault(_origin_key(ru), relay_app_url(ru))
             if ha:
                 apps.setdefault(_origin_key(ha), ha)
-        return [{"origin": o, "app": apps[_origin_key(o)]} for o in got if _origin_key(o) in apps]
+        apps.pop(None, None)    # an address that does not parse
+        return apps
+
+    def passkey_addresses(self, apps: dict) -> list[dict]:
+        """[{"origin"}] for each address the owner's passkeys are for (the
+        host's passkey_origins hook). The hook's word is a record that can
+        be old or damaged, so an origin that is not in `apps`
+        (app_addresses) is left out. [] with no hook."""
+        if not callable(self.passkey_origins):
+            return []
+        try:
+            got = [str(o) for o in self.passkey_origins() or [] if o]
+        except Exception as e:
+            log.warning("web chat: the passkeys' addresses were not read: %s", e)
+            return []
+        return [{"origin": o} for o in got if _origin_key(o) in apps]
 
     def public_origin(self) -> tuple[str, str, int] | None:
         """(scheme, host, port) of public_url; None when there is none."""
@@ -7368,6 +7373,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             segs[1] = store.canonical(segs[1])
         if method == "GET":
             if segs == ["me"]:
+                apps = fe.app_addresses()
                 self._json(200, {"owner": fe.owner_id, "bot": fe.bot_user_id,
                                  "public_url": fe.public_url or None,
                                  "base_path": fe.base_path, "push": web_push.AVAILABLE,
@@ -7381,7 +7387,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                                  "light": fe.light is not None,
                                  "home": fe.home is not None,
                                  "one_list": fe.one_list,
-                                 **({"passkeys": keys} if (keys := fe.passkey_apps()) else {}),
+                                 "apps": list(apps.values()),
+                                 **({"passkeys": keys} if (keys := fe.passkey_addresses(apps)) else {}),
                                  "brand": fe.brand()})
                 return None
             if n == 2 and segs[0] == "modals":

@@ -822,7 +822,7 @@ const PROOF_ACTS = new Set(['approve_send', 'approve_schedule_send', 'approve_bu
 Object.assign(S, { keyOrigins: null });
 const hostOf = (o) => { try { return new URL(o).host; } catch { return String(o || ''); } };
 const keysAway = () => (S.keyOrigins && S.keyOrigins.length && !S.keyOrigins.includes(location.origin) ? S.keyOrigins : null);
-const appAt = (origin) => (((S.me && S.me.passkeys) || []).find((p) => p.origin === origin) || {}).app || `${origin}/`;
+const appAt = (origin) => ((S.me && S.me.apps) || []).find((a) => new URL(a).origin === origin) || `${origin}/`; // the app's address there, its path included
 const cardHash = (msg) => `#/${enc(msg.channel)}/${enc(msg.thread_key || msg.id)}/${enc(msg.id)}`;
 const thereLink = (msg, origin, label = 'Open this there') => h('a', { class: 'btn primary card-there', href: `${appAt(origin)}${cardHash(msg)}`,
   target: '_blank', rel: 'noopener' }, label);
@@ -892,7 +892,6 @@ async function act(msg, body, box) {
       return true;
     };
     try {
-      if (box.proofAsk && away(box.proofAsk)) return;
       r = await post(box.proofAsk ? { ...body, proof: await passkeySign(box.proofAsk) } : body);
     } catch (e) {
       if (e.status !== 428 || !e.proof) throw e;
