@@ -309,6 +309,19 @@ def test_time_parsing_handles_the_common_shapes():
     assert sa.extract_times("Jan 5 at 10am", TODAY, TZ)[0][0]["start"].year == 2027
 
 
+def test_a_range_is_one_time_with_any_dash_and_a_zone_said_twice():
+    """Outlook writes "8:00 - 9:00 PM" with an en dash."""
+    def spans(text):
+        return [(t["start"].strftime("%m-%d %H:%M"), t["end"] and t["end"].strftime("%H:%M"))
+                for t in sa.extract_times(text, today=date(2026, 11, 20), tz=ZoneInfo("America/Denver"))[0]]
+    for text in ("Dec 1, 8:00–9:00 PM", "Dec 1, 8:00 PM – 9:00 PM", "Dec 1, 8:00 PM MT – 9:00 PM MT",
+                 "Dec 1, 10:00 PM ET - 11:00 PM ET", "Dec 1 – 8:00 to 9:00 PM", "Dec 1–2, 8:00–9:00 PM"):
+        assert spans(text) == [("12-01 20:00", "21:00")], text
+    # two clocks on two zones are the same hour, not a range
+    assert spans("Dec 1, 8:00 PM MT – 10:00 PM ET")[0][0] == "12-01 20:00"
+    assert spans("Dec 1 – 8 PM") == [("12-01 20:00", None)]
+
+
 def test_a_clock_that_no_clock_shows_is_no_time():
     assert sa.extract_times("Tue Oct 13 at 2:75 PM works.", TODAY, TZ)[0] == []
     # the end is unread, the start is read

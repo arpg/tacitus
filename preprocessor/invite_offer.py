@@ -279,7 +279,7 @@ _NAMES_A_THING = re.compile(
 _CLOCK_WORD = r"(?:\d{1,2}(?::\d{2})?(?:\s*[ap]\.?\s?m\b\.?)?|noon\b)"
 _BOUND = re.compile(
     rf"\b(?:after|before|between|from|until|till|past|since|by|than|starting|(?:stop|leave|done|finish)\s+(?=at\b))\s*\b"
-    rf"(?:(?:at|about|around)\s+)*{_CLOCK_WORD}(?!\s*(?:-|–|to\b|until\b)\s*\d)(?!:?\d)"
+    rf"(?:(?:at|about|around)\s+)*{_CLOCK_WORD}(?!\.?\s*(?:[ap]\.?\s?m\b\.?)?\s*(?:[a-z]{{2,4}}\s*)?(?:-|–|to\b|until\b)\s*\d)(?!:?\d)"
     rf"|(?<![\d:]){_CLOCK_WORD}\s*(?:onwards?|(?:or|and)\s+(?:later|after|earlier|before|any\s?time))\b", re.I)
 _BETWEEN = re.compile(rf"\bbetween\s+({_CLOCK_WORD})\s*and\s+({_CLOCK_WORD})", re.I)
 _TWO_CLOCKS = re.compile(r"(?<![\d:])\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?\s*)?(?:or|and|/|,)\s*(?:at\s+)?"

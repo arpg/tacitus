@@ -5,3 +5,6 @@
   yes still makes the invite card, with other words beside it too ("..., I
   can't do Wednesday"). When you answer their "if", the invite is on the date
   you offered.
+- **A time range written with a long dash is read as one range.** "Tuesday from
+  9:30 AM – 10 AM works" (Outlook writes that dash by itself) puts the invite at
+  9:30 AM, with its end.

@@ -366,6 +366,20 @@ def test_a_plain_yes_that_names_the_date_or_the_clock_takes_the_time(reply):
 
 
 @pytest.mark.parametrize("reply", [
+    f"{lead} {a}{dash}{b} works best for us!"
+    for lead in ("Tuesday, Dec 1 from", "Tuesday, Dec 1,", "Tuesday from")
+    for dash in (" - ", " – ", "–", " to ")
+    for a, b in (("2:30 PM", "3 PM MT"), ("2:30 PM MT", "3 PM MT"), ("2:30", "3:00 PM"), ("2:30 p.m.", "3 p.m."))
+])
+def test_a_range_with_any_dash_starts_at_its_first_clock(reply):
+    offer = st.times_in("Would Tuesday, Dec 1, 2:00 to 4:00 pm MT work, or Wednesday, Dec 2, 9:00 to 10:30 am?",
+                         today=NEAR_DAY, tz=TZ)
+    state, picks, others = st.classify_reply(reply, offer, today=NEAR_DAY, tz=TZ)
+    assert (state, others) == ("accepted", [])
+    assert (picks[0]["start"][:16], picks[0]["end"][:16]) == ("2026-12-01T14:30", "2026-12-01T15:00")
+
+
+@pytest.mark.parametrize("reply", [
     "Tue Dec 1 at 2:15 PM does not work.", "Tue Dec 1 at 2:15 PM doesn't work for me, sorry.",
     "I can't make Tue Dec 1 at 2:15 PM.", "I am not free Tue Dec 1 at 2:15 PM.",
     "Unfortunately I have a class on Tue Dec 1 at 2:15 PM.", "I'm teaching Tue Dec 1 at 2:15 PM.",

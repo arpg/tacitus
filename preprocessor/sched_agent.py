@@ -694,11 +694,15 @@ _DATE_WORDS = re.compile(
     rf"|\b(?P<nmon>\d{{1,2}})/(?P<nday>\d{{1,2}})(?:/(?P<nyear>\d{{2,4}}))?\b)",
     re.I)
 _CLOCK = re.compile(
-    r"(?<![\d/:-])(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>[ap]\.?m\.?)?"
-    r"(?:\s*(?:-|to|until)\s*(?:(?P<h2>\d{1,2})(?::(?P<m2>\d{2}))?\s*(?P<ap2>[ap]\.?m\.?)?"
+    r"(?<![\d/:-])(?<!\d–)(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>[ap]\.?m\.?)?"
+    r"(?:\s*(?:-|–|to|until)\s*(?:(?P<h2>\d{1,2})(?::(?P<m2>\d{2}))?\s*(?P<ap2>[ap]\.?m\.?)?"
     r"|(?P<noon2>noon|midnight)))?"
     r"(?![\d/])",
     re.I)
+
+# "9:30 AM MT - 10 AM MT": the zone after the end counts for both clocks.
+_ZONE_TWICE = re.compile(r"(\d\s*(?:[APap]\.?[Mm]\b\.?)?)\s*\b([A-Z]{2,4})\b"
+                         r"(?=\s*(?:-|–|to|until)\s*\d{1,2}(?::\d{2})?\s*(?:[APap]\.?[Mm]\b\.?)?\s*\2\b)")
 
 # A zone named right after a clock: "3:30-4:00 PM MT", "(1:30-2:00 PM AKT)",
 # "2 pm Eastern", "5:30-6:00 PM in London", "7:00-7:30 AM Wed in Tokyo"
@@ -802,7 +806,7 @@ def extract_times(text: str, today: date | None = None,
     is one time, not two."""
     tz = tz or ZoneInfo(DEFAULT_TZ)
     today = today or datetime.now(tz).date()
-    text = text or ""
+    text = _ZONE_TWICE.sub(r"\1", text or "")
     found: list[dict] = []
     mismatches: list[str] = []
     seen: set = set()
