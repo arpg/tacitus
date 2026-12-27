@@ -752,9 +752,8 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
 #signin-rows .s-step { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #signin-rows .s-step code { overflow-wrap: anywhere; }
 #opened { margin: 16px 0; } #opened h3 { margin: 0; font-size: 14px; } #op-list { list-style: none; margin: 0; padding: 0; }
-#op-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
-#op-list .s-name { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
-#op-list p { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; } #op-note:empty { display: none; }
+#op-list li { display: grid; gap: 4px; justify-items: start; padding: 10px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+#op-list li > * { min-width: 0; max-width: 100%; } #op-list p { margin: 0 0 4px; font-size: 13px; color: var(--muted); } #op-note:empty { display: none; }
 #settings-advanced > summary { padding-block: 8px; font-weight: 600; cursor: pointer; }
 .s-adv { display: grid; gap: 12px; margin-top: 4px; }
 @media (max-width: 599px) { #settings-default { grid-template-columns: minmax(0, 1fr); } } /* the pick under its name */

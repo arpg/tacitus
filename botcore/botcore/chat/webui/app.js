@@ -5205,8 +5205,8 @@ function drawOpened(d, said = '') {
   const list = d.threads || [];
   $('opened').hidden = !list.length && !said;
   $('op-list').replaceChildren(...list.map((t) => h('li', {}, h('span', { class: 's-name' }, t.title),
-    h('button', { type: 'button', class: 'btn small plain', 'aria-label': `${d.label}: ${t.title}`, onclick: () => keepAgain(t.id) }, d.label),
-    h('p', {}, `${t.who ? `${t.who}. ` : ''}${t.at ? `Opened ${new Date(t.at * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })}.` : ''}`))));
+    h('p', {}, `${t.who ? `${t.who}. ` : ''}${t.at ? `Opened ${new Date(t.at * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })}.` : ''}`),
+    h('button', { type: 'button', class: 'btn small', 'aria-label': `${d.label}: ${t.title}`, onclick: () => keepAgain(t.id) }, d.label))));
   $('op-note').textContent = said;
 }
 async function keepAgain(id) {
