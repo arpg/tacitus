@@ -527,10 +527,6 @@ def test_one_run_reads_a_few_threads_and_leaves_the_rest(monkeypatch):
     assert [bool(read(c)) for c in ("a", "b", "c")] == [True, True, False] and calls == ["a", "b"]
 
 
-if __name__ == "__main__":
-    sys.exit(pytest.main([__file__, "-q"]))
-
-
 # ── 6. a reply where more than one person has written ────────────────
 
 ME, PAT, SAM = "me@example.edu", "pat@example.org", "sam@example.org"
@@ -628,3 +624,7 @@ def test_the_briefing_reads_the_thread_too(ea):
 
     import preprocess
     assert "outlook_thread_fetch=closure_scrubber.thread_reader(graph)" in inspect.getsource(preprocess)
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-q"]))
