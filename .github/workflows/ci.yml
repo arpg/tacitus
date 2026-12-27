@@ -459,11 +459,12 @@ jobs:
       - name: Build the image
         run: docker build -t ea-system:ci .
 
-      # The tests make their own Codex. The empty folder over the image's own
-      # hides it and the mark that makes a Codex turn wait for the sandbox check.
+      # The tests make their own Claude and Codex. An empty folder over each of
+      # the image's own hides it, and with Codex's the mark that makes a Codex
+      # turn wait for the sandbox check.
       - name: Test wall in the image
         run: |
-          docker run --rm --tmpfs /opt/codex --user owner -e HOME=/home/owner -e WALL_VERBOSE=1 \
+          docker run --rm --tmpfs /opt/claude-code --tmpfs /opt/codex --user owner -e HOME=/home/owner -e WALL_VERBOSE=1 \
             -e PIP_DISABLE_PIP_VERSION_CHECK=1 ea-system:ci \
             sh -c 'python3 -m pip install -q --user pytest pyyaml && cd /opt/ea-system && python3 tests/run_wall.py'
 

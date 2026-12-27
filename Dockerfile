@@ -138,9 +138,13 @@ RUN set -eu; \
     chown -R "$OWNER_USER:$OWNER_GID" "/home/$OWNER_USER/.cache"; \
     chown -R ea-bot:ea /home/ea-bot/.cache
 
-# Claude Code for ea-bot, at the pinned version. The launcher in
-# ~/.local/bin points Claude Code at ~/.claude for its config file as well
-# as its login, so both live in the ea-bot-claude volume.
+# Claude Code, at the pinned version, for ea-bot and for the owner. Root owns
+# it and no other user can write it, since the owner's processes run it (the
+# mail tagger). The launcher in its folder, which /usr/local/bin/claude links
+# to, points it at ~/.claude of the account that runs it, for its config file
+# as well as its login: the ea-bot-claude volume for ea-bot, and the
+# owner-claude volume, which no one else enters, for the owner. ea-bot's
+# ~/.local/bin/claude, where a host install has it, leads there too.
 RUN set -eu; \
     arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
     case "$arch" in \
@@ -151,13 +155,15 @@ RUN set -eu; \
     curl -fsSLo /tmp/claude \
         "https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}/${platform}/claude"; \
     echo "${sum}  /tmp/claude" | sha256sum -c -; \
-    install -d -o ea-bot -g ea -m 0755 /home/ea-bot/.local/bin /home/ea-bot/.local/share/claude/versions; \
-    install -o ea-bot -g ea -m 0755 /tmp/claude "/home/ea-bot/.local/share/claude/versions/${CLAUDE_CODE_VERSION}"; \
+    install -D -o root -g root -m 0755 /tmp/claude "/opt/claude-code/${CLAUDE_CODE_VERSION}/claude"; \
     rm -f /tmp/claude; \
-    printf '#!/bin/sh\n# ea-bot'"'"'s Claude Code launcher in the container image.\nexport CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"\nexec /home/ea-bot/.local/share/claude/versions/%s "$@"\n' \
-        "$CLAUDE_CODE_VERSION" > /home/ea-bot/.local/bin/claude; \
-    chmod 0755 /home/ea-bot/.local/bin/claude; \
-    chown -R ea-bot:ea /home/ea-bot/.local; \
+    printf '#!/bin/sh\n# The Claude Code launcher of the container image.\nexport CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" DISABLE_AUTOUPDATER=1\nexec /opt/claude-code/%s/claude "$@"\n' \
+        "$CLAUDE_CODE_VERSION" > /opt/claude-code/launch; \
+    chmod 0755 /opt/claude-code/launch; \
+    ln -s /opt/claude-code/launch /usr/local/bin/claude; \
+    install -d -o ea-bot -g ea -m 0755 /home/ea-bot/.local /home/ea-bot/.local/bin; \
+    ln -s /usr/local/bin/claude /home/ea-bot/.local/bin/claude; \
+    install -d -o "$OWNER_USER" -g "$OWNER_GID" -m 0700 "/home/$OWNER_USER/.claude"; \
     su -s /bin/sh ea-bot -c '/home/ea-bot/.local/bin/claude --version'
 
 # Codex, at the pinned version, for the person who picks it in setup. Root
@@ -214,8 +220,8 @@ RUN set -eu; \
     chown -h "$OWNER_USER:$OWNER_GID" "/home/$OWNER_USER/.ea"; \
     install -m 0755 /opt/ea-system/deploy/docker/entrypoint.sh /usr/local/bin/ea-entrypoint
 
-# compose.yaml mounts named volumes on ~ea-bot/.ea, ~owner/.ea-private and
-# ~ea-bot/.claude; the image declares none, so a bare `docker run` leaves
-# no anonymous volumes behind.
+# compose.yaml mounts named volumes on ~ea-bot/.ea, ~owner/.ea-private,
+# ~ea-bot/.claude and ~owner/.claude; the image declares none, so a bare
+# `docker run` leaves no anonymous volumes behind.
 ENTRYPOINT ["/usr/local/bin/ea-entrypoint"]
 CMD ["init"]

@@ -22,7 +22,7 @@ which one does the work. Codex needs one line in the settings file first
 | `scheduler` | owner | supercronic with the cron jobs of your mode. | `up` |
 | `bot` | owner | The chat bot, and the web chat on port 8470 of its container (published on the host's loopback). | `--profile assistant` (or `collaborator`) |
 | `webchat-tls` | (its own) | Caddy, TLS in front of the web chat, from the example in `deploy/docker/webchat-tls/` ([Web chat](#web-chat)). | `--profile assistant`, once copied in |
-| `setup` | root, then ea-bot and the owner in turn | The first configuration, once: which AI does the work, the config questions as `ea-bot`, `~/.ea/.env` and the owner's secrets, the Claude or Codex sign-in as `ea-bot`, with Codex alone a second Codex sign-in as the owner, the mail sign-in as the owner, the overlay, the doctor. | `run` only |
+| `setup` | root, then ea-bot and the owner in turn | The first configuration, once: which AI does the work, the config questions as `ea-bot`, `~/.ea/.env` and the owner's secrets, the Claude or Codex sign-in as `ea-bot`, a second one as the owner if you want your mail sorted, the mail sign-in as the owner, the overlay, the doctor. | `run` only |
 | `agent` | ea-bot | A shell or a command as `ea-bot`, in its deployed tree. | `run` only |
 | `owner` | owner | A shell or a command as the owner, with the EA environment loaded. | `run` only |
 | `signin` | owner | The owner role on the host's network, for sign-ins that redirect to `localhost`. | `run` only |
@@ -166,10 +166,10 @@ Then, in order:
    settings, the same ones a host install has, and keeps a model you chose
    earlier. Both live in the `ea-bot-codex` volume.
 
-   **Your own Codex sign-in**, when your answer is Codex alone. Your mail is
-   sorted apart from the assistant, so Codex needs a second sign-in for it.
-   You can leave it out ([Codex](#codex), The second sign-in). It lives in
-   the `owner-codex` volume.
+   **Your own sign-in**, to Claude or Codex. Your mail is sorted apart from
+   the assistant, so the AI that sorts it needs a second sign-in. You can
+   leave it out ([Mail sorting](#mail-sorting)). It lives in the
+   `owner-claude` or the `owner-codex` volume.
 
 6. **The Microsoft sign-in**, as the owner, interactive:
    `preprocessor/graph_client.py` uses the settings from step 2. The
@@ -236,6 +236,7 @@ this way (`tests/install/docker-smoke.sh setup`, with
 | `ea-data` | `/home/ea-bot/.ea` | `~/.ea` of a host install: config, state, the ledger, the auth directory, plugins. |
 | `ea-private` | `/home/<OWNER_USER>/.ea-private` | The owner's secrets (`secrets.env`), the chat settings (`chat.json`), the web chat's store and pairing token, the plugin lock, logs and the generated crontab. Mode 0700. |
 | `ea-bot-claude` | `/home/ea-bot/.claude` | ea-bot's Claude Code login, config file and session transcripts. |
+| `owner-claude` | `/home/<OWNER_USER>/.claude` | Your own Claude sign-in, which sorts your mail. Mode 0700. Only in the `scheduler`, `setup` and `owner` containers. |
 | `ea-bot-codex` | `/home/ea-bot/.codex` | ea-bot's Codex sign-in, settings and sessions. Only with `compose.codex.yaml`. |
 | `owner-codex` | `/home/<OWNER_USER>/.codex` | Your own Codex sign-in, which sorts your mail. Mode 0700. Only with `compose.codex.yaml`, and only in the `scheduler`, `setup` and `owner` containers. |
 
@@ -273,9 +274,10 @@ docker compose run --rm agent claude auth login
 
 Follow the link it prints and paste the code back. The login is kept in
 the `ea-bot-claude` volume. From the web chat, `connect Claude` does the
-same ([SETUP.md](SETUP.md#when-the-claude-sign-in-ends)). Settings, Models
-does not warn before the login ends here: the pinned Claude Code does not
-say when that is.
+same ([SETUP.md](SETUP.md#when-the-claude-sign-in-ends)).
+
+Your own Claude, which sorts your mail, has a sign-in of its own
+([Mail sorting](#mail-sorting)).
 
 To log in without a browser on this machine, create a long-lived token
 instead:
@@ -373,26 +375,7 @@ or without a chat, this command does the same:
 docker compose run --rm agent codex login --device-auth
 ```
 
-**The second sign-in.** Your mail is sorted apart from the assistant, so
-Codex needs a sign-in of your own for it. With Codex alone, setup offers it
-after the first one. It can be the same ChatGPT account. You can leave it
-out: Codex then cannot sort your mail, and everything else works. The doctor
-says so in its row `codex: sorting mail`. One command makes this sign-in
-later, or again when it ends (the card in the chat does not):
-
-```bash
-docker compose run --rm owner codex login --device-auth
-```
-
-The assistant's account cannot read it, and neither sign-in is copied to the
-other. Mail sorting is off until you turn it on:
-
-1. In `~/.ea/config/ea-config.json`, set `"mail_tagger": {"enabled": true}`.
-2. Add this line to `crontab.extra` ([Modes and cron jobs](#modes-and-cron-jobs)):
-
-   ```
-   */2 * * * *  python3 /opt/ea-system/preprocessor/mail_tagger.py tick >> $HOME/.ea-private/logs/mail-tagger.log 2>&1
-   ```
+**The second sign-in** sorts your mail ([Mail sorting](#mail-sorting)).
 
 **With an override file.** `COMPOSE_FILE` names every file that Compose
 reads. With a `compose.override.yaml` (the Caddy example, say), name both:
@@ -405,6 +388,38 @@ On Windows, put a `;` between the two names.
 
 **To go back to Claude**, run setup and pick Claude. Then put the `# ` back
 and run the command that setup prints last.
+
+## Mail sorting
+
+**The second sign-in.** Your mail is sorted apart from the assistant, so the
+AI that sorts it needs a sign-in of your own. Setup offers it after the first
+one. With both Claude and Codex, it offers the one that sorts your mail, or the
+one that does the work while mail sorting is off. It can be the same account.
+You can leave it out: that AI then cannot sort your mail, and everything else
+works. The doctor says so in its row `claude: sorting mail` or `codex: sorting
+mail`. A local model that sorts your mail needs no sign-in.
+
+One command makes this sign-in later, or again when it ends (the card in the
+chat does not):
+
+```bash
+docker compose run --rm owner claude auth login            # Claude
+docker compose run --rm owner codex login --device-auth    # Codex
+```
+
+The assistant's account cannot read it, and neither sign-in is copied to the
+other. When it ends, Settings, Models says that you are signed out for sorting
+your mail and gives the command. The mail that came in the meantime waits.
+Settings changes back once that mail is sorted.
+
+**Turn it on.** Mail sorting is off until you do this:
+
+1. In `~/.ea/config/ea-config.json`, set `"mail_tagger": {"enabled": true}`.
+2. Add this line to `crontab.extra` ([Modes and cron jobs](#modes-and-cron-jobs)):
+
+   ```
+   */2 * * * *  python3 /opt/ea-system/preprocessor/mail_tagger.py tick >> $HOME/.ea-private/logs/mail-tagger.log 2>&1
+   ```
 
 ## Config
 
@@ -843,12 +858,10 @@ To move a Python package, edit `deploy/docker/requirements.top`, run
   ([Web chat](#web-chat)).
 - **Debian packages** come from the trixie archive at build time. The base
   image, the Python packages, supercronic, Claude Code and Codex are pinned.
-- **You choose the second Codex sign-in.** Without it Codex sorts no mail,
-  and the doctor gives a warning or a note, not a failure. The Codex card
-  renews ea-bot's sign-in alone; a command renews yours
-  ([Codex](#codex), The second sign-in).
-- **Claude has one sign-in here, ea-bot's.** With Claude alone no mail is
-  sorted, unless a local model does that work.
+- **You choose the second sign-in**, of Claude or of Codex. Without it no
+  mail is sorted, unless a local model does that work, and the doctor gives a
+  warning or a note, not a failure. The card in the chat renews ea-bot's
+  sign-in alone; a command renews yours ([Mail sorting](#mail-sorting)).
 
 ## Stage 2 (not built)
 

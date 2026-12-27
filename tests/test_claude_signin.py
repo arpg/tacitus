@@ -210,7 +210,7 @@ def test_the_step_at_the_computer_is_one_command_to_paste(place, monkeypatch, ki
     monkeypatch.setattr(sys, "platform", "darwin" if kind == "darwin" else "linux")
     if kind == "docker":
         monkeypatch.setenv("EA_CONTAINER", "docker")
-    assert C.sign_in_command(O) == "claude auth login"
+    assert C.sign_in_command(O) == ("docker compose run --rm owner " if kind == "docker" else "") + "claude auth login"
     for account in (A, O):
         step = C.sign_in_command(account)
         assert "`" not in step and ", then" not in step and step.endswith(("claude auth login", "ea-bot-token.sh"))
@@ -302,16 +302,84 @@ def test_in_the_image_claude_needs_nothing_that_codex_needs(place, monkeypatch, 
     assert _run()[0]["status"] == "ok"
 
 
-def test_the_image_keeps_no_sign_in_of_the_owners_claude(monkeypatch, tmp_path):
+@pytest.fixture
+def sorted_by_claude(monkeypatch):
+    """Mail sorting on, as the real settings would say it: {"enabled",
+    "remote", "model"}, to change in a test."""
     import mail_tagger
     import model_routing
-    monkeypatch.setattr(mail_tagger, "enabled", lambda: True)
-    monkeypatch.setattr(mail_tagger, "_remote_mode", lambda: False)
-    monkeypatch.setattr(model_routing, "hosted_model", lambda task: "claude")
-    monkeypatch.setattr(codex_confined, "CONTAINER_MARK", tmp_path / "container-check")
-    assert OWNER_USED() is True
+    on = {"enabled": True, "remote": False, "model": "claude"}
+    monkeypatch.setattr(mail_tagger, "enabled", lambda: on["enabled"])
+    monkeypatch.setattr(mail_tagger, "_remote_mode", lambda: on["remote"])
+    monkeypatch.setattr(model_routing, "hosted_model", lambda task, **kw: on["model"])
+    return on
+
+
+def _image(monkeypatch, tmp_path, *mounted):
+    """This process is in a container of the image, with these volumes."""
     (tmp_path / "container-check").write_text("")
-    assert OWNER_USED() is False
+    monkeypatch.setattr(codex_confined, "CONTAINER_MARK", tmp_path / "container-check")
+    monkeypatch.setattr(C.os.path, "ismount", lambda p: Path(p) in mounted)
+
+
+def test_the_owners_claude_has_work_only_while_it_sorts_mail(place, monkeypatch, tmp_path, sorted_by_claude):
+    folder = place.homes[O] / ".claude"
+    assert OWNER_USED() and not C.owner_left_out(), "a computer that is no container"
+    assert C.main(["sorts-mail"]) == 0
+    with monkeypatch.context() as m:    # in the Docker install the person may leave it out
+        _image(m, tmp_path)
+        assert not OWNER_USED() and not C.owner_left_out(), "a container without the volume cannot tell"
+        _image(m, tmp_path, folder)
+        assert OWNER_USED() and not C.owner_left_out()
+        login = folder / "login.json"
+        said = login.read_text()
+        login.unlink()
+        assert C.owner_left_out() and C.sorts_mail()
+        login.write_text(said)
+    for k, v in (("enabled", False), ("remote", True), ("model", "codex")):
+        was, sorted_by_claude[k] = sorted_by_claude[k], v
+        assert not OWNER_USED() and C.main(["sorts-mail"]) == 1, k
+        sorted_by_claude[k] = was
+
+
+def test_a_run_that_was_turned_away_is_kept_until_one_answers(place):
+    """`claude auth status` asks nobody, so it says nothing of this."""
+    record = C.codex_login._path(C.RECORD)
+    C.note_owner("API Error: 500 made up")
+    assert not record.exists() and not C.owner_refused(), "nothing about the sign-in"
+    C.note_owner("Not logged in. Please run /login, pat@example.test")
+    assert set(json.loads(record.read_text())) == {O} and "example.test" not in record.read_text()
+    C.note_owner("You've hit your limit")
+    assert C.owner_refused() and C.state(O)[0] and C.state(A)[0]
+    C.note_owner("")
+    assert not C.owner_refused() and json.loads(record.read_text()) == {}
+
+
+def test_the_runs_of_claude_and_codex_are_kept_apart(place):
+    codex = C.codex_login
+    C.note_owner("Not logged in. Please run /login")
+    assert C.owner_refused() and codex.recorded_at(O, "refused") is None
+    C.note_owner("")
+    codex.keep(O, lambda: "refused")
+    assert codex.recorded_at(O, "refused") and not C.owner_refused()
+
+
+def test_the_chats_container_knows_of_the_owners_sign_in_from_its_last_run(place, monkeypatch, tmp_path,
+                                                                           sorted_by_claude):
+    C.note_owner("Not logged in. Please run /login")
+    assert not C.owner_turned_away(), "a computer that is no container looks for itself"
+    _image(monkeypatch, tmp_path)
+    assert C.owner_turned_away()
+    sorted_by_claude["enabled"] = False
+    assert not C.owner_turned_away(), "nothing sorts the mail now"
+    sorted_by_claude.update(enabled=True, model="codex")
+    assert not C.owner_turned_away(), "Codex sorts it"
+    sorted_by_claude["model"] = "claude"
+    _image(monkeypatch, tmp_path, place.homes[O] / ".claude")
+    assert not C.owner_turned_away(), "with the volume, `state` looks for itself"
+    _image(monkeypatch, tmp_path)
+    C.note_owner("")
+    assert not C.owner_turned_away()
 
 
 # ── the sign-in, start to end ────────────────────────────────────────

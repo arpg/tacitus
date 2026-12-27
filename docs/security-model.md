@@ -942,7 +942,10 @@ them, and only where a person turned Codex on.
   owner's own, which sorts the mail, is in `owner-codex`: the folder is
   0700 and the sign-in 0600, both the owner's, and root sets that again at
   each start. Only `scheduler`, `setup` and `owner` have the volume. The
-  containers of the bot and of the agent shell do not.
+  containers of the bot and of the agent shell do not. The owner's own Claude
+  sign-in is kept the same way in `owner-claude`. The bot's container learns
+  that one of these sign-ins ended from the record of the last run in the
+  private volume, which has a time and no word of the sign-in.
 
 **Connectors load only where a lane grants one.** The account's claude.ai
 connectors (task trackers, docs, design, CRM, as well as Gmail, Calendar and

@@ -1516,7 +1516,8 @@ def test_a_backfill_with_no_answer_leaves_nothing_behind(tmp_path):
 @pytest.mark.parametrize("rc,is_error,result,kind", [
     (1, True, "You've hit your limit. It resets 5pm", "limit"), (0, True, "Not logged in. Please run /login", "sign-in"),
     (1, True, "You've hit your 5-hour limit", "limit"), (1, True, "You've reached your Opus limit", "limit"),
-    (1, False, "Not logged in. Please run /login", "sign-in"), (3, False, '{"tags": {"0": {"state": ["fyi"]}}}', "error")])
+    (1, False, "Not logged in. Please run /login", "sign-in"), (0, False, "Not logged in · Please run /login", "sign-in"),
+    (3, False, '{"tags": {"0": {"state": ["fyi"]}}}', "error")])
 def test_the_error_claude_writes_as_its_result_is_no_answer(monkeypatch, tmp_path, rc, is_error, result, kind):
     import subprocess
     import hosted_text
@@ -1529,7 +1530,31 @@ def test_the_error_claude_writes_as_its_result_is_no_answer(monkeypatch, tmp_pat
     monkeypatch.setattr(item_work, "hosted_call", lambda *a, **k: None)
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
         a, rc, json.dumps({"is_error": is_error, "result": result}), ""))
+    noted = []
+    monkeypatch.setattr(mt.claude_login, "note_owner", noted.append)
     assert mt.ask_model("p", "haiku") == ({}, {"failed": kind})
+    assert noted == [result], "Settings and the doctor learn of a sign-in that ended"
+
+
+def test_an_answer_ends_the_record_of_a_refused_run(monkeypatch, tmp_path):
+    """Also one whose text is the words of a sign-in that ended: only a run
+    without a cost gave no answer."""
+    import subprocess
+    import hosted_text
+    import item_work
+    import model_routing
+    monkeypatch.setattr(mt, "_remote_mode", lambda: False)
+    monkeypatch.setattr(mt, "_owner_state_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosted_text, "model_for", lambda task: model_routing.BASE)
+    monkeypatch.setattr(model_routing, "need_set_up", lambda *a: None)
+    monkeypatch.setattr(item_work, "hosted_call", lambda *a, **k: None)
+    noted = []
+    monkeypatch.setattr(mt.claude_login, "note_owner", noted.append)
+    for result in ('{"tags": {"0": {"state": ["fyi"]}}}', "Not logged in, says the mail"):
+        monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+            a, 0, json.dumps({"is_error": False, "result": result, "total_cost_usd": 0.01}), ""))
+        assert "failed" not in mt.ask_model("p", "haiku")[1]
+    assert noted == ["", ""]
 
 
 def test_a_missing_program_is_no_answer(monkeypatch, tmp_path):

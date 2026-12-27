@@ -46,6 +46,17 @@ x-ea: &ea
     # ea-bot's Claude Code login, config and session transcripts.
     - ea-bot-claude:/home/ea-bot/.claude
 
+# The same with the owner's own Claude sign-in, which sorts the mail
+# (docs/docker.md, Mail sorting). Only the scheduler, which runs the mail
+# tagger, and the two services that make the sign-in have it.
+x-ea-owner: &ea-owner
+  <<: *ea
+  volumes:
+    - ea-data:/home/ea-bot/.ea
+    - ea-private:/home/${OWNER_USER:-owner}/.ea-private
+    - ea-bot-claude:/home/ea-bot/.claude
+    - owner-claude:/home/${OWNER_USER:-owner}/.claude
+
 x-after-init: &after-init
   init:
     condition: service_completed_successfully
@@ -70,7 +81,7 @@ services:
 
   # The cron jobs of the install profile, run by supercronic as the owner.
   scheduler:
-    <<: *ea
+    <<: *ea-owner
     command: ["scheduler"]
     restart: unless-stopped
     depends_on: *after-init
@@ -105,13 +116,14 @@ services:
 
   # The first configuration, one interactive run (docs/docker.md, First
   # run): the config questions as ea-bot, ~/.ea/.env and the owner's
-  # secrets, the sign-in of Claude or Codex as ea-bot, the mail sign-in as
-  # the owner, the overlay, then the doctor. On the host's network, so a
-  # confidential-client redirect to localhost:8400 reaches it.
+  # secrets, the sign-in of Claude or Codex as ea-bot, the owner's own one if
+  # they want it, the mail sign-in as the owner, the overlay, then the
+  # doctor. On the host's network, so a confidential-client redirect to
+  # localhost:8400 reaches it.
   # `docker compose run --rm -v ./answers.json:/answers.json:ro setup
   # --answers /answers.json` runs it with no prompts (the install tests).
   setup:
-    <<: *ea
+    <<: *ea-owner
     entrypoint: ["/usr/local/bin/ea-entrypoint", "setup"]
     command: []
     profiles: ["setup"]
@@ -133,7 +145,7 @@ services:
     depends_on: *after-init
 
   owner:
-    <<: *ea
+    <<: *ea-owner
     entrypoint: ["/usr/local/bin/ea-entrypoint", "owner"]
     command: ["bash"]
     profiles: ["tools"]
@@ -157,3 +169,4 @@ volumes:
   ea-data:
   ea-private:
   ea-bot-claude:
+  owner-claude:

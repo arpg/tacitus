@@ -123,6 +123,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import owner_trust as _owner_trust  # noqa: E402
 import atomic_io as _atomic  # noqa: E402
 import claude_cli  # noqa: E402
+import claude_login  # noqa: E402
 import hosted_failure as _hf  # noqa: E402
 import role_vocabulary as _vocab  # noqa: E402
 
@@ -561,6 +562,13 @@ def ask_remote(prompt: str) -> tuple[dict, dict]:
                                               "model": r.get("model"), "cost_usd": 0.0}
 
 
+def _claude_gave_none(error: str) -> tuple[dict, dict]:
+    """_no_answer of a run of the owner's own Claude, kept for Settings and
+    the doctor when it was turned away for its sign-in (claude_login.py)."""
+    claude_login.note_owner(error or "no answer")
+    return _no_answer(error)
+
+
 def _no_answer(error: str) -> tuple[dict, dict]:
     """A hosted call that gave no answer, with what happened
     (hosted_failure.kind): hold() reads it."""
@@ -618,7 +626,7 @@ def ask_model(prompt: str, model: str | None = None) -> tuple[dict, dict]:
                              timeout=MODEL_TIMEOUT_S, cwd=cwd, env=env)
     except (OSError, subprocess.SubprocessError) as e:
         print(f"mail_tagger: model call failed: {e}", file=sys.stderr)
-        return _no_answer("command not found" if isinstance(e, FileNotFoundError) else str(e))
+        return _claude_gave_none("command not found" if isinstance(e, FileNotFoundError) else str(e))
     out = res.stdout or ""
     try:
         env = json.loads(out[out.find("{"):out.rfind("}") + 1])
@@ -634,12 +642,17 @@ def ask_model(prompt: str, model: str | None = None) -> tuple[dict, dict]:
     if not isinstance(env, dict):
         print(f"mail_tagger: model returned no JSON (rc={res.returncode}): "
               f"{(res.stderr or out)[:300]}", file=sys.stderr)
-        return _no_answer(res.stderr or out)
-    if res.returncode or env.get("is_error"):
+        return _claude_gave_none(res.stderr or out)
+    said = str(env.get("result") or "")
+    # Without a sign-in the CLI can give this line with no error. A model that
+    # answered has a cost.
+    no_login = said.startswith("Not logged in") and not env.get("total_cost_usd")
+    if res.returncode or env.get("is_error") or no_login:
         # The CLI writes its own error (a limit, a sign-in) as the result.
-        error = f"{env.get('result') or ''} {res.stderr or ''}".strip()
+        error = f"{said} {res.stderr or ''}".strip()
         print(f"mail_tagger: model did not answer (rc={res.returncode}): {error[:300]}", file=sys.stderr)
-        return _no_answer(error)
+        return _claude_gave_none(error)
+    claude_login.note_owner("")
     usage = {"cost_usd": env.get("total_cost_usd"), "duration_ms": env.get("duration_ms"),
              "model": model}
     return parse_verdicts(env.get("result")), usage
