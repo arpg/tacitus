@@ -1509,7 +1509,15 @@ carries no other words: no name, no project, no line of the post, and no
 Ask; opened with one list, it shows its mail as a Send card shows its
 quoted thread, and its note goes with code's fixed words alone (Home
 items, The item unfolded); a request keeps its block in Action requests, and So far
-today names a kept row "A kept message". When the keep check cannot run,
+today names a kept row "A kept message". An opened item whose mail is kept
+only because an applicant wrote or is quoted in it has Show this thread to
+Tacitus, with a line that asks first, and then Keep it private again
+(`home_items.keep_choice`, `Hooks.keep` and `Hooks.show`,
+`preprocessor/thread_keep.py`; docs/remote-llm.md, "Open one kept
+thread"). The bot decides again at the tap whether the thread may open,
+the answer carries the item at its new level, and a step of the deeper
+briefing never runs either choice. Where the keep list or a rule keeps the
+thread, one line says so in place of the button. When the keep check cannot run,
 every item from mail reads `local`. The folded briefing is the post's own
 text, whose kept lines are already fixed.
 

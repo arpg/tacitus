@@ -28,7 +28,8 @@ The choices, by kind:
   request    Open it in Action requests (Send and Create stay there)
   closed     Not done (a row closed today)
   answered   Open it in Action requests
-  kept       Open in Outlook (a kept request: Open it in Action requests)
+  kept       Open in Outlook (a kept request: Open it in Action requests),
+             Show this thread to Tacitus (keep_choice)
   room       Open a room, Not now (a new project with no room, room_offers)
 
 What each choice runs is the machinery that already does it:
@@ -74,6 +75,13 @@ What each choice runs is the machinery that already does it:
       the room the chat's `open a channel for <project>` opens (the bot's
       _open_project_channel, through Hooks.room), at once: no mail, no
       post in any chat; the item leaves Home
+  Show this thread to Tacitus
+      on a kept item whose whole thread one click can open to the hosted
+      models (Hooks.keep, thread_keep.py), with a line that says what
+      happens before it does. The bot writes the owner's act for this one
+      thread (Hooks.show). Where the keep list or a rule keeps the thread
+      all the same, the item says which, and has no button. An item of a
+      thread he opened has Keep it private again
   Not now
       waits for its Undo like Done, then Home's own store keeps it for good
       (Home.room_not_now) and Home asks about that project no more
@@ -273,6 +281,14 @@ SAME_WHY = {"sender": "the same sender wrote it {when}, in another thread",
             "both": "the same sender wrote it {when}, in the same project"}
 UNCOMMUTE_SAID = "Off your next commute."
 NOT_NOW_SAID = f"Not now. {_brand.assistant()} will not ask about this project again."
+# One kept thread, opened to the hosted models by the owner (thread_keep.py):
+# on the opened item alone, with the line the app asks before it acts.
+SHOW = {"id": "show", "label": f"Show this thread to {_brand.assistant()}"}
+SHOW_CONFIRM = ("{names} can then read this thread like your other mail, new messages in it too. "
+                "Your other private threads stay private.{files} You can undo this here.")
+SHOW_FILES = " Files from applicants stay private too."
+UNSHOW = {"id": "unshow", "label": "Keep it private again", "style": "plain"}
+SHOW_KINDS = ("reply", "question", "item", "proposal", "conversation")
 ROOM_FAILED = f"{_brand.assistant()} could not open the room. Try again in a minute."
 
 # One list: the choices that act on an item with no model, on its folded
@@ -405,6 +421,12 @@ class Hooks:
     room(project id) -> {"ok", "said"}
         a new project's Open a room (room_offers): the room `open a channel
         for <project>` opens, by the project's own id, one at a time.
+    keep(conversation id, row) -> {} or {"can", "open", "why", "names", "files"}
+        what the item of a mail thread offers about its privacy
+        (thread_keep.state): a click opens it, it is open, or why not.
+    show(conversation id, on, row) -> {"ok", "said"}
+        the owner's click on that offer (thread_keep.show): this thread
+        opens to the hosted models, or (`on` False) is private again.
     sent() -> [{"rows", "at"}]
         one list: the drafts sent lately, each with the rows its card named
         (the draft's own and its item's, item_drafts) and when (sent_of).
@@ -423,6 +445,8 @@ class Hooks:
     notes: Callable[[], list] | None = None
     mail: Callable[[str], list] | None = None
     room: Callable[[str], dict] | None = None
+    keep: Callable[[str, dict | None], dict] | None = None
+    show: Callable[[str, bool, dict | None], dict] | None = None
     sent: Callable[[], list] | None = None
 
 
@@ -1406,6 +1430,29 @@ def choices(f: Found, src) -> list[dict]:
     return got + commute_choice(f, src)
 
 
+def keep_choice(f: Found, keep) -> tuple[list[dict], str]:
+    """(the choice about the thread's privacy, the line that says why there
+    is none) for the opened item: Show this thread on a kept one that a
+    click can open whole, Keep it private again on one the owner opened.
+    `keep` is Hooks.keep; ([], "") without it."""
+    if keep is None or not f.conv or f.item.get("kind") not in SHOW_KINDS:
+        return [], ""
+    try:
+        got = keep(f.conv, f.row) or {}
+    except Exception as e:
+        log.warning("home: the thread's privacy could not be read: %s", e)
+        return [], ""
+    why = str(got.get("why") or "") if f.keep else ""
+    if got.get("open"):
+        return [dict(UNSHOW)], why
+    if not f.keep:
+        return [], ""
+    if got.get("can"):
+        ask = SHOW_CONFIRM.format(names=got.get("names") or "A hosted model", files=SHOW_FILES if got.get("files") else "")
+        return [dict(SHOW, confirm=ask)], ""
+    return [], why
+
+
 def _same_matter():
     if __package__:
         from . import same_matter as mod
@@ -1545,16 +1592,17 @@ def _goto(f: Found) -> str:
 
 
 def item(src, ref: str, *, fe=None, pending: dict | None = None,
-         mail: Callable[[str], list] | None = None) -> dict | None:
+         mail: Callable[[str], list] | None = None, keep: Callable | None = None) -> dict | None:
     """The item as GET /api/home/item answers it, or None when Home does not
     list it now. `pending`: a choice that waits for its undo window (the item
     is shown with what it said, and no choices). `mail` reads a thread's
     messages (Home.mail): with one list, the item carries its mail
-    (mail_part), read here, when it opens, and nowhere else."""
+    (mail_part), read here, when it opens, and nowhere else. `keep` is
+    Hooks.keep (keep_choice)."""
     f = find(src, ref)
     if f is None:
         return None
-    out = shape(f, src, fe=fe, pending=pending)
+    out = shape(f, src, fe=fe, pending=pending, keep=keep)
     if mail is not None and not pending and getattr(src, "one_list", False):
         got = mail_part(f, mail, src)
         if got:
@@ -1562,7 +1610,7 @@ def item(src, ref: str, *, fe=None, pending: dict | None = None,
     return out
 
 
-def shape(f: Found, src, *, fe=None, pending: dict | None = None) -> dict:
+def shape(f: Found, src, *, fe=None, pending: dict | None = None, keep: Callable | None = None) -> dict:
     """The item as the app draws it; `deeper` is the hook's block, read at
     once (it never waits on a model, and never starts one)."""
     v = version(f)
@@ -1604,6 +1652,10 @@ def shape(f: Found, src, *, fe=None, pending: dict | None = None) -> dict:
                           "until": pending.get("due")}
         out["deeper"] = {"state": "none"}
         return out
+    mine, why = keep_choice(f, keep)
+    out["choices"] += mine
+    if why:
+        out["brief"]["next"] = why
     note = noting(f, src)
     # The deeper briefing reads every choice; with a note, also Draft with
     # my words, so a step that would draft stays, to fill the note box.
@@ -2147,7 +2199,7 @@ class Acts:
         f = find(src, ref)
         if f is None:
             return {"ok": False, "said": GONE}, None
-        now_item = shape(f, src, fe=home.fe)
+        now_item = shape(f, src, fe=home.fe, keep=getattr(getattr(home, "hooks", None), "keep", None))
         if seen and seen != now_item["version"]:
             return {"ok": False, "said": CHANGED, "item": now_item}, None
         move, stepped = False, choice.startswith("step:")
@@ -2170,6 +2222,8 @@ class Acts:
         offered = {c["id"] for c in list(now_item["choices"]) + list(now_item.get("acts") or [])}
         if (now_item.get("note") or {}).get("open"):
             offered.add(NOTE["id"])
+        if stepped:  # a step's words can be a model's: only the button's own words open a thread
+            offered -= {SHOW["id"], UNSHOW["id"]}
         if choice not in offered and not (choice == "say" and "draft" in offered) and not move:
             return {"ok": False, "said": NO_CHOICE, "item": now_item}, None
         if choice in ("say", "answer", NOTE["id"]) and not stepped and "not_needed" in offered \
@@ -2263,6 +2317,15 @@ class Acts:
             out = {"ok": bool(got.get("ok")), "said": _plain(got.get("said"), 200) or ROOM_FAILED}
             # `gone`: the item left Home; the app shows the line alone, as a Done's
             return ({**out, "gone": True} if out["ok"] else out), None
+        if choice in (SHOW["id"], UNSHOW["id"]):
+            if hooks.show is None:
+                return {"ok": False, "said": f"{_brand.assistant()} cannot do that from here."}, None
+            got = hooks.show(f.conv, choice == SHOW["id"], f.row) or {}
+            home.changed()
+            log.info("home: %s on %s: %s", choice, f.lid or f.item.get("id"), "done" if got.get("ok") else "refused")
+            out = {"ok": bool(got.get("ok")), "said": _plain(got.get("said"), 200) or "Nothing was done."}
+            after = home.item(str(f.item.get("id") or ""))
+            return ({**out, "item": after} if after else out), None  # the item at its new level
         words = one_line(arg)
         if choice.startswith(("letter:", "case:")):
             cs, case = _case(f)

@@ -49,6 +49,10 @@ The level comes from matchers checked in this order:
                the list settings are resident space and never count. (Which addresses are the user's and
                which domains are internal still comes from the profile,
                user-profile.json, as everywhere else.)
+  opened       a thread the user opened himself, with the button on its
+               item in the web chat (opened_threads in the owner store,
+               open_thread): its topic mail is full, new messages too. The
+               keep list and a rule that keeps a person stay as they are.
   attachments  the files on topic mail stay local at every level; a
                file is read only at full.
 
@@ -136,6 +140,8 @@ FIXED_IDS = ("privacy-keep-list",)
 # The rules in force: owner-private, beside remote-llm.json.
 STORE_FILE = "privacy-rules.json"
 STORE_LOCK = ".privacy-rules.lock"
+# The threads the user opened himself, in that store: [{"conversation_id", "at"}].
+OPENED = "opened_threads"
 # The owner's copy for display in resident space (state/); never a source.
 VIEW_FILE = "privacy-rules-view.json"
 ENGAGED_FILE = "engaged.json"
@@ -501,6 +507,31 @@ def change(mutator):
     return result
 
 
+def _opened(data: dict | None) -> set[str]:
+    """The conversation ids of the threads the user opened himself."""
+    rows = (data or {}).get(OPENED)
+    return {str(r["conversation_id"]) for r in (rows if isinstance(rows, list) else ())
+            if isinstance(r, dict) and r.get("conversation_id")}
+
+
+def open_thread(conv: str, on: bool = True) -> bool:
+    """Open one thread to the hosted models, or (`on` False) keep it as the
+    rules say again. True when that changed the store. The user's own click
+    alone calls it (thread_keep.show). Owner process only (change)."""
+    conv = str(conv or "").strip()
+    if not conv:
+        return False
+
+    def edit(data):
+        if (conv in _opened(data)) == on:
+            return False
+        rows = [r for r in data.get(OPENED) or [] if isinstance(r, dict) and r.get("conversation_id") != conv] \
+            if isinstance(data.get(OPENED), list) else []
+        data[OPENED] = rows + ([{"conversation_id": conv, "at": _now_iso()}] if on else [])
+        return True
+    return change(edit)
+
+
 def _view_text(data: dict) -> str:
     doc = {"_doc": "A copy of your privacy rules, for display. The rules in force are in the owner's "
                    "private settings; a change to this file does nothing and is overwritten.",
@@ -686,7 +717,17 @@ def note_engaged(sent: dict[str, str], *, fresh: bool = False) -> int:
 
 # ── the context of a decision ─────────────────────────────────────────
 
-_CTX: dict = {"at": 0.0, "ctx": None}
+_CTX: dict = {"at": 0.0, "ctx": None, "store": None}
+
+
+def _store_mark():
+    """What changes when the owner store is written; None where it cannot
+    be seen."""
+    try:
+        st = os.stat(store_path())
+        return st.st_mtime_ns, st.st_ino
+    except Exception:
+        return None
 
 
 def reset() -> None:
@@ -766,24 +807,27 @@ def build_context(cfg: dict | None = None, *, data: dict | None = None, rules: l
                   file=sys.stderr)
             rules, unread = effective({"rules": []}), True
     is_owner = remote_llm._owner()
+    # Only the owner's own store opens a thread, never the copy for display.
+    opened = _opened(data) if is_owner else set()
     own_convs = set(own_convs) if own_convs is not None else (_own_convs() if is_owner else set())
     engaged = {str(a).lower() for a in (engaged if engaged is not None else (load_engaged() if is_owner else {}))}
     user = set(user) if user is not None else _user_addresses()
     if af_ctx is None:
         af_ctx = _admissions_context(user, engaged, own_convs)
     return {"cfg": cfg, "keep": remote_llm.keep_list(cfg), "rules": rules, "own_convs": own_convs,
-            "engaged": engaged, "user": user, "af": af_ctx, "unread": unread}
+            "engaged": engaged, "user": user, "af": af_ctx, "unread": unread, "opened": opened}
 
 
 def context(*, refresh: bool = False) -> dict:
     """The decision context, cached for CTX_TTL_S per process (the
-    mediator and the mail tick are long-running)."""
-    now = time.monotonic()
+    mediator and the mail tick are long-running), and read again at once
+    when the owner store was written."""
+    now, mark = time.monotonic(), _store_mark()
     held = _CTX["ctx"]   # read once: reset() may clear it in another thread
-    if not refresh and held is not None and now - _CTX["at"] < CTX_TTL_S:
+    if not refresh and held is not None and now - _CTX["at"] < CTX_TTL_S and _CTX.get("store") == mark:
         return held
     ctx = build_context()
-    _CTX.update(at=now, ctx=ctx)
+    _CTX.update(at=now, ctx=ctx, store=mark)
     return ctx
 
 
@@ -963,6 +1007,8 @@ def decide(facts: dict, *, sender: str = "", name: str = "", conv: str = "", own
             return out(r["level"], "your rule", r.get("id") or "", files=files)
     if not topic:
         return out("full", "", "")
+    if conv and conv in ctx.get("opened", ()):
+        return out("full", "", "", files=files)
     trule = _first(rules, "topic")
     level, rule_id = (trule["level"], trule.get("id") or "") if trule else ("full", "")
     erule = _first(rules, "engaged")

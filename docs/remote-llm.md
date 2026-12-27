@@ -590,6 +590,34 @@ the sent mail of the mailbox the owner's mail tick reads: one sent from a
 second account, such as Gmail beside Outlook, does not lift the level. A
 record that still holds an older exemption of that kind reads `local` too.
 
+**Open one kept thread.** One quoted applicant can keep a whole thread,
+and the people in it can be many, so the user can open that one thread
+with one button and no rule for each person. The opened item of a kept
+thread in the web chat (docs/webchat.md, "Kept mail") has **Show this
+thread to Tacitus**. A line asks first: the hosted models in use can then
+read this thread like the user's other mail, new messages in it too, and
+no other private thread opens. The item then has **Keep it private
+again**, which puts the thread back.
+
+- *The act.* The bot, an owner process, writes the conversation id into
+  `opened_threads` in `privacy-rules.json`
+  (`privacy_rules.open_thread`, called by `preprocessor/thread_keep.py`
+  alone). The assistant's account can neither read nor write that file,
+  and the copy for display does not hold the list. No mail text, model or
+  scheduled lane makes the act.
+- *What it lifts.* Applicant mail in that thread reads `full`, whoever
+  wrote or quotes it. The files on it stay local.
+- *What stays.* The keep list, a rule that keeps a person or a domain, and
+  a message the user's own model held back. The item then has no button,
+  and one line says which of them keeps the thread, with no name.
+- *When.* At once: levels are decided on each read, so the old messages
+  need no new pass, and a long-running process reads the file again when
+  it changes. The thread's open rows get their new brief with the tap, or
+  with the next mail tick when that fails.
+- *When there is no button.* No hosted model is set up on this computer,
+  mail is not kept from hosted models (the `mail` switch), or the thread
+  has no record yet.
+
 **Mail the user sent.** A message is the user's own when his mailbox shows
 that he sent it, and never by its sender line alone (`own_mail.py`):
 
