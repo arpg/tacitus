@@ -343,6 +343,8 @@ def test_newer_versions_open_one_pull_request_with_ci_on_its_branch(monthly_run,
     assert ci["args"][2:] == ["ci.yml", "--ref", "image-pins"]
     assert ci["pushed"] == [git("rev-parse", "origin/image-pins")], "CI starts on the commit that is proposed"
     assert opened["args"][2:6] == ["--base", "main", "--head", "image-pins"] and "- made-up 1 to 2" in opened["body"]
+    assert "**Approve workflows to run**" in opened["body"], "GitHub refuses the merge until a person presses it"
+    assert "Wait until `ci` is green" in opened["body"]
     assert git("log", "--format=%an", "origin/main..origin/image-pins") == "github-actions[bot]"
     assert git("diff", "--name-only", "origin/main", "origin/image-pins") == "Dockerfile"
     assert git("show", "origin/image-pins:Dockerfile") == "new pins"
