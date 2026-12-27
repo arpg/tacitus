@@ -1442,6 +1442,17 @@ def _headers() -> dict:
     }
 
 
+# How much longer than its `timeout`, the longest wait for one piece of an
+# answer, a whole request with no gate may take: as the gate's ANSWER_EXTRA_S.
+DIRECT_EXTRA_S = 40
+
+
+def _direct(method: str, url: str, *, timeout: float = 30, **kw):
+    """One request straight to Microsoft, with a limit for the whole answer."""
+    with _http_answer.within(timeout + DIRECT_EXTRA_S) as web:
+        return getattr(web, method.lower())(url, timeout=timeout, **kw)
+
+
 def _http(method: str, url: str, **kw):
     """One request to the Graph or Outlook API: through the Graph gate when
     it is installed (the gate holds the token and checks the request
@@ -1449,7 +1460,7 @@ def _http(method: str, url: str, **kw):
     token."""
     if _gate.on():
         return _gate.request(method, url, **kw)
-    return getattr(requests, method.lower())(url, **kw)
+    return _direct(method, url, **kw)
 
 
 # -------------------------------------------------------------------
@@ -3331,7 +3342,8 @@ def send_draft(message_id: str, confirm_token: str = None,
     `fingerprint` is the content fingerprint of what the owner approved.
     The draft is read again right before the send; when its content no
     longer has that fingerprint, nothing is sent and the status is
-    "changed". A send with no fingerprint is blocked.
+    "changed". A send with no fingerprint is blocked. A send that began and
+    has no answer is "unsure": the mail may have gone out.
 
     Returns a dict with status, errors, and warnings. If errors are found,
     the draft is NOT sent — fix the issues first.
@@ -3393,8 +3405,17 @@ def _checked_send(message_id: str, fingerprint: str) -> dict:
             "fingerprint": current,
         }
 
-    with _gate.confirming("send", message_id, fingerprint):
-        graph_post(f"/me/messages/{_id(message_id)}/send", {})
+    try:
+        with _gate.confirming("send", message_id, fingerprint):
+            graph_post(f"/me/messages/{_id(message_id)}/send", {})
+    except requests.exceptions.RequestException as e:
+        status = getattr(e.response, "status_code", None)
+        if isinstance(e, requests.exceptions.ConnectTimeout) or (status and status < 500):
+            raise                       # it did not leave, or Microsoft said no
+        return {
+            "status": "unsure",
+            "error": f"The send began and no answer says that it went: {e}",
+        }
     return {
         "status": "sent",
         "warnings": check["warnings"],
@@ -3455,8 +3476,8 @@ def _chat_get(path: str, token: str, params: dict) -> dict:
     if _gate.on():
         resp = _gate.request("GET", _check_endpoint(url), params=params, timeout=30, kind="chat")
     else:
-        resp = requests.get(_check_endpoint(url), params=params, timeout=30,
-                            headers={"Authorization": f"Bearer {token}"})
+        resp = _direct("GET", _check_endpoint(url), params=params, timeout=30,
+                       headers={"Authorization": f"Bearer {token}"})
     resp.raise_for_status()
     return resp.json() or {}
 

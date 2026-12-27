@@ -145,6 +145,10 @@ def _recard_changed_draft(channel: str, thread_ts: str, confirm_channel: str,
     return False
 
 
+_SEND_UNSURE = (":warning: I got no clear answer, so this mail may have gone out. "
+                "Look in Sent before you send it again.")
+
+
 def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
                   draft_id: str, *, conversation_id: str = "",
                   dm_channel: str | None = None,
@@ -168,6 +172,7 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
     # Channel for updating the confirmation message (DM or EA channel)
     confirm_channel = dm_channel or channel
     log.info(f"Executing send for {email_system} draft ...{draft_id[-20:]}")
+    began = False          # the send step ran: from here an error does not say that nothing went out
 
     def _changed() -> bool:
         return _recard_changed_draft(channel, thread_ts, confirm_channel, confirm_msg_ts,
@@ -212,6 +217,7 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
             token_data = json.loads(token_result.stdout)
             token = token_data["token"]
 
+            began = True
             send_result = sp.run(
                 ["python3", str(SCRIPT_DIR / "preprocessor" / "mail_actions.py"),
                  "send-draft", "--provider", "gmail", "--account", gmail_email,
@@ -264,6 +270,7 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
             token = token_data["token"]
 
             # Send with token
+            began = True
             send_result = sp.run(
                 ["python3", str(SCRIPT_DIR / "preprocessor" / "mail_actions.py"),
                  "send-draft", "--provider", "outlook", "--draft-id", draft_id,
@@ -347,7 +354,8 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
                 return True
             log.error(f"Send failed: {error_msg}")
             _mark_draft_confirmation(draft_id, "live")  # retryable; retire below
-            msg = (f":x: Not sent: {_plain_error(error_msg, _mail_client_name(email_system))}. "
+            msg = (_SEND_UNSURE if send_data.get("status") == "unsure" else
+                   f":x: Not sent: {_plain_error(error_msg, _mail_client_name(email_system))}. "
                    "Ask me to try again.")
             if confirm_msg_ts:
                 _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
@@ -358,7 +366,8 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
     except Exception as e:
         log.exception("Send execution failed")
         _mark_draft_confirmation(draft_id, "live")  # not stuck at 'sending'
-        msg = f":x: Not sent: {_plain_error(e, _mail_client_name(email_system))}. Ask me to try again."
+        msg = (_SEND_UNSURE if began else
+               f":x: Not sent: {_plain_error(e, _mail_client_name(email_system))}. Ask me to try again.")
         if confirm_msg_ts:
             _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
         else:

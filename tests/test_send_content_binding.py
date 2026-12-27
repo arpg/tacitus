@@ -45,6 +45,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -59,6 +60,8 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -212,8 +215,8 @@ def outlook(fake=None):
                         conversation_latest_sender=fake.conversation_latest_sender,
                         _api_base=lambda: "https://graph.microsoft.com/v1.0",
                         _headers=lambda: {}), \
-         patch("requests.post", fake.requests_post), \
-         patch("requests.delete", fake.requests_delete), \
+         patch.object(gc, "_direct", lambda verb, url, **kw: {
+             "POST": fake.requests_post, "DELETE": fake.requests_delete}[verb](url, **kw)), \
          patch.object(ga, "_draft_events", _journal_stub()), \
          patch.object(ga, "_draft_capture", _capture_stub()):
         yield fake
@@ -678,6 +681,8 @@ def _click_ns(current_fp: str, send_status: str = "sent", body: str = "b"):
         "_hold_offered_times": lambda *a, **k: None,
         "_offer_invite": lambda *a, **k: None,
         "_send_error_is_missing": lambda e: False,
+        "_plain_error": lambda e, client: "it failed",
+        "_mail_client_name": lambda system: system,
         "_cards_in_thread": lambda: False,
     }
     _exec_cards(ns)
@@ -723,6 +728,52 @@ def test_a_change_between_the_click_and_the_send_recards():
     ns, rec, calls, run = _click_ns("sha256:aa", send_status="changed")
     assert _click(ns, run, "sha256:aa") is False
     assert rec.cards and "consumed" not in rec.marks
+
+
+def test_a_send_with_no_answer_is_not_called_not_sent():
+    """Once the send began, no answer is no proof that nothing went out."""
+    for system in ("outlook", "gmail"):
+        kw = {"email_system": system, "gmail_email": GMAIL if system == "gmail" else ""}
+        for stops_at in ("the send", "the answer", "before it"):
+            ns, rec, _calls, run = _click_ns("sha256:aa", send_status="unsure")
+
+            def slow(cmd, **k):
+                if cmd[2] == {"the send": "send-draft", "before it": "request-confirm"}.get(stops_at):
+                    raise subprocess.TimeoutExpired(cmd[:3], 30)
+                return run(cmd, **k)
+            assert _click(ns, slow, "sha256:aa", **kw) is False
+            said = rec.statuses[-1][1]
+            assert rec.marks[-1] == "live" and "consumed" not in rec.marks
+            if stops_at == "before it":
+                assert "Not sent" in said, (system, stops_at, said)
+            else:
+                assert "may have gone out" in said and "Not sent" not in said, (system, stops_at, said)
+
+
+def test_a_send_that_began_and_has_no_answer_is_unsure():
+    requests = gc.requests
+
+    def answered(code):
+        resp = requests.Response()
+        resp.status_code = code
+        return requests.exceptions.HTTPError(str(code), response=resp)
+
+    def send(error, at="graph_post"):
+        def fail(*_a, **_k):
+            raise error
+        with outlook():
+            fp = gc.draft_fingerprint(DRAFT)
+            with patch.object(gc, at, fail):
+                return gc._checked_send(DRAFT, fp)
+    slow = requests.exceptions.ReadTimeout("no answer")
+    for error in (slow, answered(502), answered(504), requests.exceptions.ConnectionError("cut")):
+        assert send(error)["status"] == "unsure", error
+    # Microsoft or the gate said no, or nothing left: an ordinary failure.
+    for error in (answered(403), answered(404), answered(429), requests.exceptions.ConnectTimeout("x")):
+        with pytest.raises(type(error)):
+            send(error)
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        send(slow, at="draft_fingerprint")
 
 
 def test_the_card_and_the_registry_carry_the_fingerprint():

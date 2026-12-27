@@ -2,9 +2,8 @@
 accounts seam (preprocessor/accounts.py) as they did before it.
 
 The runs here go over a fixed set of made-up Graph answers, served at the
-one place every Graph request leaves the process (`requests` under
-graph_client._http, with the Graph gate off and the token stubbed). For each
-run the test records the requests (method, path, parameters), the run's
+one place every Graph request leaves the process (graph_client._direct, with
+the Graph gate off and the token stubbed). For each run the test records the requests (method, path, parameters), the run's
 output and the ledger rows after it, with clock values masked, and compares
 them with `tests/fixtures/accounts_no_change.json`.
 
@@ -222,8 +221,7 @@ def world(tmp_path, monkeypatch):
     # install chose (priority_alerts.mode; the default is people and flags).
     monkeypatch.setattr(pp._priority_alerts, "mode", lambda *a, **k: "all")
     fake = FakeGraph()
-    for verb in ("GET", "POST", "PATCH", "DELETE", "PUT"):
-        monkeypatch.setattr(requests, verb.lower(), fake.handler(verb))
+    monkeypatch.setattr(gc, "_direct", lambda verb, url, **kw: fake.handler(verb)(url, **kw))
     monkeypatch.setattr(gc, "authenticate", lambda: "made-up-token")
     monkeypatch.setattr(gc, "_chat_token", lambda: None)
     monkeypatch.setattr(gc._gate, "on", lambda: False)

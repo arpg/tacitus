@@ -365,8 +365,7 @@ def test_a_request_through_the_seam_goes_through_the_gate(monkeypatch):
     monkeypatch.setattr(graph_client._gate, "info", lambda **k: {})
     monkeypatch.setattr(graph_client._gate, "request",
                         lambda method, url, **kw: sent.append((method, url)) or _R())
-    import requests
-    monkeypatch.setattr(requests, "get", lambda *a, **k: pytest.fail("went around the gate"))
+    monkeypatch.setattr(graph_client, "_direct", lambda *a, **k: pytest.fail("went around the gate"))
     import ledger_sync
     monkeypatch.setattr(ledger_sync, "_GRAPH", None)
     assert ledger_sync._get_inbox_folder_id() == "FOLDER-INBOX"

@@ -65,9 +65,12 @@ NEVER_ENDS = [slow_headers, slow_line, slow_body, slow_chunks, no_length, go_on,
 
 
 class Server:
-    """Answers each path with the pieces its function gives."""
+    """Answers each path with the pieces its function gives, one request a
+    connection. With `keeps` a connection stays open for the next one, as
+    on an ordinary web server."""
 
     def __init__(self):
+        self.keeps = False
         self.pages, self.asked, self.ended = {}, [], threading.Event()
         self.sock = socket.create_server(("127.0.0.1", 0))
         self.port = self.sock.getsockname()[1]
@@ -83,17 +86,19 @@ class Server:
     def _serve(self, conn):
         with conn, contextlib.suppress(OSError):
             conn.settimeout(60)
-            head = b""
-            while b"\r\n\r\n" not in head:
-                got = conn.recv(65536)
-                if not got:
+            while True:
+                head = b""
+                while b"\r\n\r\n" not in head:
+                    got = conn.recv(65536)
+                    if not got:
+                        return
+                    head += got
+                method, path = head.decode("latin-1").split(" ")[:2]
+                self.asked.append((method, path))
+                for piece in self.pages[path]():
+                    conn.sendall(piece)
+                if not self.keeps:
                     return
-                head += got
-            method, path = head.decode("latin-1").split(" ")[:2]
-            self.asked.append((method, path))
-            for piece in self.pages[path]():
-                conn.sendall(piece)
-            return
         self.ended.set()
 
 
@@ -130,8 +135,10 @@ def test_an_answer_that_does_not_end_is_a_time_out(server, page, stream):
             got = web.get(server.base + "/page", timeout=WAIT, stream=stream)
             list(got.iter_content(65536))
     assert len(server.asked) == 1
-    if page is not silent:
-        assert server.ended.wait(30)            # the connection is closed, and not only left
+    # The connection is closed, and not only left. A server that waits, or
+    # one whose flood fills what the system holds for it, does not see that.
+    if page not in (silent, go_on):
+        assert server.ended.wait(30)
 
 
 def test_the_wait_for_one_piece_is_the_time_out_it_was(server):
@@ -194,6 +201,52 @@ def test_no_further_address_is_called_when_the_time_is_up(server, monkeypatch):
     assert 1 < len(called) < 5
 
 
+def test_a_connection_begun_late_waits_no_longer_than_the_limit(server, monkeypatch):
+    waits = []
+
+    def silent_address(self, address):
+        waits.append(self.gettimeout())
+        time.sleep(self.gettimeout())
+        raise socket.timeout("made up")
+    server.pages["/page"] = lambda: iter([OK + b"Content-Length: 0\r\n\r\n"])
+    with in_time(), pytest.raises(requests.exceptions.ReadTimeout, match="did not come"):
+        with http_answer.within(LIMIT) as web:
+            web.get(server.base + "/page", timeout=WAIT)
+            monkeypatch.setattr(socket.socket, "connect", silent_address)
+            web.get(server.base + "/page", timeout=WAIT)
+    assert len(waits) == 1 and 0 < waits[0] < LIMIT + 0.1
+
+
+def test_a_connection_that_opens_when_the_time_is_up_is_shut(server, monkeypatch):
+    server.pages["/page"] = slow_headers
+    connect, opened = socket.socket.connect, []
+
+    def late(self, address):
+        connect(self, address)
+        if address[1] == server.port:
+            opened.append(self)
+            time.sleep(LIMIT + 0.2)
+    monkeypatch.setattr(socket.socket, "connect", late)
+    with in_time(), pytest.raises(requests.exceptions.ReadTimeout, match="did not come"):
+        with http_answer.within(LIMIT) as web:
+            web.get(server.base + "/page", timeout=WAIT)
+    assert len(opened) == 1 and server.asked == []
+
+
+def test_a_time_out_leaves_no_handle_open(server, monkeypatch):
+    server.pages["/page"] = silent
+    watch, kept = http_answer._Clock.watch, []
+
+    def kept_too(self, sock):
+        watch(self, sock)
+        kept.extend([*self._sockets, sock])
+    monkeypatch.setattr(http_answer._Clock, "watch", kept_too)
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        with http_answer.within(0.2) as web:
+            web.get(server.base + "/page", timeout=WAIT)
+    assert len(kept) == 2 and [s.fileno() for s in kept] == [-1, -1]
+
+
 def test_another_error_stays_what_it_is(server):
     with pytest.raises(KeyError):
         with http_answer.within(LIMIT):
@@ -214,13 +267,29 @@ def test_no_cookie_goes_to_the_next_request(server, monkeypatch):
 # -- the callers
 @pytest.mark.parametrize("method", ["GET", "POST", "PATCH", "DELETE"])
 @pytest.mark.parametrize("page", [slow_headers, slow_body, go_on])
-def test_the_gate_asks_once_and_says_time_out(server, monkeypatch, page, method):
+def test_the_gate_asks_once_and_says_time_out(server, page, method):
     import graph_gate
-    monkeypatch.setattr(graph_gate, "ANSWER_EXTRA_S", LIMIT - WAIT)
     server.pages["/page"] = page
     with in_time(), pytest.raises(requests.exceptions.Timeout):
-        graph_gate._http_send(method, server.base + "/page", json={"made": "up"}, timeout=WAIT)
+        graph_gate._http_send(method, server.base + "/page", json={"made": "up"}, timeout=WAIT, total=LIMIT)
     assert server.asked == [(method, "/page")]
+
+
+@pytest.mark.parametrize("ask", ["GET", "POST", "chat"])
+def test_a_request_with_no_gate_has_the_limit_too(server, monkeypatch, ask):
+    import graph_client as gc
+    monkeypatch.setattr(gc, "DIRECT_EXTRA_S", LIMIT - WAIT)
+    monkeypatch.setattr(gc._gate, "on", lambda: False)
+    monkeypatch.setattr(gc, "_check_endpoint", lambda url: url)
+    server.pages["/"] = slow_body
+    with in_time(), pytest.raises(requests.exceptions.Timeout):
+        if ask == "chat":
+            monkeypatch.setattr(gc, "DIRECT_EXTRA_S", LIMIT - 30)
+            monkeypatch.setattr(gc, "GRAPH_URL", server.base)
+            gc._chat_get(server.base + "/", "made-up", {})
+        else:
+            gc._http(ask, server.base + "/", timeout=WAIT)
+    assert server.asked == [("GET" if ask == "chat" else ask, "/")]
 
 
 def test_each_owner_side_limit_ends_before_its_caller_leaves():
@@ -232,7 +301,9 @@ def test_each_owner_side_limit_ends_before_its_caller_leaves():
     import graph_gate_signin
     assert 2 * graph_client.IDENTITY_TIMEOUT_S < graph_client.IDENTITY_ANSWER_S < graph_gate_signin.FINISH_DEADLINE_S
     assert "float(timeout) + 45" in inspect.getsource(graph_gate_client.request)
-    assert 0 < graph_gate.ANSWER_EXTRA_S < 45
+    assert graph_gate.WRITE_NEEDS_S < graph_gate.ANSWER_EXTRA_S < 45
+    # The largest answer comes in time on a line of 6.5 million bits a second.
+    assert (60 + graph_gate.ANSWER_EXTRA_S) * 6.5e6 > graph_gate.MAX_ANSWER * 8
 
 
 @pytest.mark.parametrize("page", [slow_headers, slow_body, go_on])
@@ -284,6 +355,25 @@ def test_a_web_page_that_ends_is_read(web_page):
     web_page.pages["/page"] = lambda: iter([OK + b"Connection: close\r\n\r\n", LONG])
     assert "made up words" in fetch_url.run(web_page.base + "/page", 500, False)["content"]
     assert "made up words" in remote_digests.fetch_page(web_page.base + "/page")["text"]
+
+
+def test_a_redirect_to_the_same_host_is_followed(web_page):
+    """An ordinary web server keeps the connection open after a redirect."""
+    import fetch_url
+    import list_digest
+    import remote_digests
+    web_page.keeps = True
+    web_page.pages["/first"] = lambda: iter([
+        b"HTTP/1.1 302 Found\r\nLocation: /link\r\nContent-Length: 4\r\n\r\n", b"made"])
+    web_page.pages["/link"] = lambda: iter([
+        b"HTTP/1.1 302 Found\r\nLocation: /page\r\nContent-Length: 0\r\n\r\n"])
+    web_page.pages["/page"] = lambda: iter([OK + b"Content-Length: %d\r\n\r\n" % len(LONG), LONG])
+    assert "made up words" in fetch_url.run(web_page.base + "/first", 500, False)["content"]
+    assert "made up words" in remote_digests.fetch_page(web_page.base + "/first")["text"]
+    # The answer to a HEAD has no body.
+    web_page.pages["/first"] = web_page.pages["/link"]
+    web_page.pages["/page"] = lambda: iter([OK + b"Content-Length: %d\r\n\r\n" % len(LONG)])
+    assert list_digest.resolve_redirect(web_page.base + "/first") == web_page.base + "/page"
 
 
 def test_a_link_keeps_its_last_good_hop_when_the_time_is_up(web_page):

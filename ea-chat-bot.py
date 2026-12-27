@@ -902,7 +902,7 @@ from preprocessor.chatbot.drafts import (  # noqa: E402,F401
 from preprocessor.chatbot import send as _send_part  # noqa: E402
 from preprocessor.chatbot.send import (  # noqa: E402,F401
     _CHANGED_DRAFT_NOTE, _CHANGED_IN_PLACE_NOTE, _recard_in_place, _recard_changed_draft,
-    _execute_send, _format_send_after, _execute_schedule_send, _csv, _execute_event_create,
+    _SEND_UNSURE, _execute_send, _format_send_after, _execute_schedule_send, _csv, _execute_event_create,
     _verify_button_user, _OWNERLESS_NOTICE_S, _ownerless_notice_at, _OWNERLESS_NOTICE,
     _post_ownerless_refusal, _clicked_card, _card_value, _gate_proof, MAX_CONFIRM_AGE_HOURS,
     _reject_if_stale_confirmation, handle_approve_send, handle_cancel_send,
