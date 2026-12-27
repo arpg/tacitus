@@ -1053,9 +1053,9 @@ def run_steps(runner, opts) -> Run:
             row.result, row.note = "fail", note + " (a stop this step does not declare)"
         if r is not None and r.timed_out:
             row.result, row.note = "fail", f"timed out after {step.timeout} s"
-        # The wall's own output names what its tests are about.
+        # The wall names what its tests are about, and fetch prints the title of a commit.
         said = OFFERS_CLAUDE.sub("", _clean(r.out)) if r is not None else ""
-        asked = _codex_alone(run) and step.id != "wall" and ASKS_FOR_CLAUDE.search(said)
+        asked = _codex_alone(run) and step.id not in ("wall", "fetch") and ASKS_FOR_CLAUDE.search(said)
         if asked:
             said = next(ln for ln in said.splitlines() if asked[0] in ln).strip()
             row.result, row.note = "fail", f"with Codex alone, it asks for Claude: {said[:160]}"

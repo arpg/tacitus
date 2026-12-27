@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -39,11 +40,13 @@ try:
     import published_apps as _published
     import graph_gate_client as _gate
     import house_style as _house_style
+    import http_answer as _http_answer
 except ModuleNotFoundError:  # imported as preprocessor.graph_client
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import published_apps as _published
     from preprocessor import graph_gate_client as _gate
     from preprocessor import house_style as _house_style
+    from preprocessor import http_answer as _http_answer
 
 # -------------------------------------------------------------------
 # Configuration – edit these or override via environment variables
@@ -754,6 +757,25 @@ if CLIENT_PATH == "published":
 # gives up after this many seconds: a provider that does not answer never
 # holds a caller, or the Graph gate's token lock, for longer.
 IDENTITY_TIMEOUT_S = 15
+# The largest answer MSAL reads from the identity provider. A sign-in gets a
+# few tokens and the provider's own addresses, some tens of KB in all: a
+# token goes out again in one request header, and servers take far less
+# than this there.
+IDENTITY_MAX_ANSWER = 2 ** 20
+
+
+def _identity_client(timeout=IDENTITY_TIMEOUT_S) -> requests.Session:
+    """The HTTP client MSAL makes every request with: the session it makes
+    itself (one more try of a connection that fails, `timeout` on each
+    request, requests' own certificate check and proxies), with answers read
+    up to IDENTITY_MAX_ANSWER."""
+    client = requests.Session()
+    client.headers["Accept-Encoding"] = _http_answer.ACCEPT_ENCODING
+    client.hooks["response"].append(_http_answer.reader(IDENTITY_MAX_ANSWER))
+    for scheme in ("http://", "https://"):
+        client.mount(scheme, requests.adapters.HTTPAdapter(max_retries=1))
+    client.request = functools.partial(client.request, timeout=timeout)
+    return client
 
 
 def _build_app(client_id: str, cache=None, **extra):
@@ -764,11 +786,13 @@ def _build_app(client_id: str, cache=None, **extra):
     Both share the same on-disk token cache, so silent refresh works
     identically once a refresh token has been seeded. `cache` is another
     cache to hold the tokens (the chat sign-in's, outlook_signin.py, which
-    saves it only for the account it expects); `extra` goes to MSAL as is,
-    with IDENTITY_TIMEOUT_S as the timeout unless it names one (MSAL
-    applies it to the HTTP session it makes, not to a given http_client).
+    saves it only for the account it expects); `extra` goes to MSAL as is.
+    An `http_client` there takes the place of _identity_client, whose
+    timeout is IDENTITY_TIMEOUT_S unless `extra` names one.
     """
     extra.setdefault("timeout", IDENTITY_TIMEOUT_S)
+    if extra.get("http_client") is None:
+        extra["http_client"] = _identity_client(extra["timeout"])
     cache = _cache if cache is None else cache
     if _use_confidential():
         return msal.ConfidentialClientApplication(
@@ -1197,7 +1221,7 @@ def _interactive_seed(seed_scopes=None, clients=None,
     last_error = "no clients tried"
     for name, cid in clients:
         app = msal.PublicClientApplication(
-            cid, authority=authority or AUTHORITY, token_cache=_cache)
+            cid, authority=authority or AUTHORITY, token_cache=_cache, http_client=_identity_client())
 
         result = {}
         if force_device:
