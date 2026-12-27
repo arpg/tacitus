@@ -317,9 +317,14 @@ def test_a_yes_with_no_clock_never_takes_the_time_they_refuse(their, offer):
         "Tuesday after 2 PM works. Wednesday works too.", "Tuesday works. Wednesday after 10 AM works too.",
         "Any time after 2 PM on Tuesday is fine. Wednesday is also good.", "Tuesday works, only on Zoom. Wednesday works too.")
       for day, start in (("Tuesday", DEC_1), ("Wednesday", "2026-12-02T10:15:00-07:00"), ("then", None))),
+    # a condition on one day leaves the plain yes to the other
+    ("Tuesday works if I can move a class, only on Zoom. Wednesday works.", "then", "2026-12-02T10:15:00-07:00"),
     # a limit on one day says nothing about the other
     ("Tuesday after 2 PM works.", "Wednesday", None), ("Tuesday between 2 and 4 PM works.", "Wednesday", None),
     ("Tuesday after 2:15 PM works.", "Wednesday", None), ("Tuesday after 4 works.", "Tuesday", None),
+    # both times refused, or another hour asked for
+    ("Tue Dec 1 at 2:15 PM is hard and Wed Dec 2 at 10:15 AM is hard too. How about Tuesday at 4?", "Tuesday", None),
+    ("Tue Dec 1 at 2:15 PM works if we can use Zoom. Why not Tuesday at 4?", "Tuesday", None),
     # what they refuse, or cannot be at, is no hour they give
     ("Tue Dec 1 at 2:15 PM works if I can move a call. 4 PM does not work.", "then", DEC_1),
     ("Tue Dec 1 at 2:15 PM works if I can move a call. 4 PM is hard.", "then", DEC_1),
@@ -329,9 +334,16 @@ def test_his_short_yes_takes_the_day_he_names_of_the_times_they_leave_open(their
     assert _answered(f"Great, see you {day}!", their) == start
 
 
+def test_the_hour_he_names_stands_though_they_said_it_is_hard():
+    both = "Tue Dec 1 at 2:15 PM is hard and Wed Dec 2 at 10:15 AM is hard too. How about Tuesday at 4?"
+    assert _answered("See you Tuesday at 2:15 PM!", both) == DEC_1
+
+
 @pytest.mark.parametrize("their, start", [
     ("Tuesday after 3 works if we can use Zoom.", None),
-    ("Tue Dec 1 at 2:15 PM works if we can use Zoom. 3 PM works too.", None),
+    ("Tue Dec 1 at 2:15 PM works if we can use Zoom. Tuesday at 3 works too.", None),
+    ("Tue Dec 1 at 2:15 PM works if we can use Zoom. How about Tuesday at 3?", None),
+    ("Tue Dec 1 at 2:15 PM works if we can use Zoom. Tuesday at 5 works too.", None),
     ("Tuesday at 3 works if we can use Zoom.", "2026-12-01T15:00:00-07:00"), ("Tue Dec 1 at 2:15 PM works if we can use Zoom.", DEC_1),
     ("Tue Dec 1 at 14:15 works if we can use Zoom.", DEC_1), ("Tue Dec 1, 2:15-2:45 PM works if we can use Zoom.", DEC_1),
     ("Tue Dec 1 at 2:15 PM works, only on Zoom.", DEC_1),

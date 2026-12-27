@@ -516,7 +516,10 @@ def test_a_word_about_something_else_undoes_no_yes(reply):
     ("T works. Could you let me know if I can stop by Tuesday at 4 PM?", "counter", ["2026-12-01T16:00"]),
     ("Tuesday works. Please confirm I can come by Tuesday at 4 PM.", "none", []),
     ("T works. Could you please let me know if you can be there by Tuesday at 3 PM?", "counter", ["2026-12-01T15:00"]),
-    ("T works. Can you share the slides and be here by Tuesday at 1 PM?", "counter", ["2026-12-01T13:00"]),
+    ("T works. Could you let me know if it is fine to arrive by Tuesday at 4 PM?", "counter", ["2026-12-01T16:00"]),
+    ("Tuesday works. Please confirm we can arrive by Tuesday at 4 PM.", "none", []),
+    *((f"T works. Can you share the slides and {come} by Tuesday at 1 PM?", "counter", ["2026-12-01T13:00"])
+      for come in ("come", "stop", "drop", "swing", "be here", "be there", "start")),
     ("T is hard. Please send an invite, I can be there by Tuesday at 4 PM.", "counter", ["2026-12-01T16:00"]),
     ("T works. Please send an invite, I finish my class by Tuesday at 1 PM.", "accepted", ["2026-12-01T14:15", "2026-12-01T13:00"]),
     ("T works. Can you finish by Tuesday at 2:30 PM?", "counter", ["2026-12-01T14:30"]),
@@ -580,6 +583,7 @@ def test_a_yes_with_a_limit_opens_a_thread_on_the_offered_time(reply):
     # the offered time is not inside the limit; a bare hour is one of the afternoon
     ("Tuesday between 1 and 2 PM works.", "counter"), ("Tuesday after 4 works.", "counter"), ("Tuesday after 3 works.", "counter"),
     ("Tuesday after 5 works for me.", "counter"), ("Tuesday from 4 works.", "counter"), ("Tuesday until 2:15 PM works.", "none"),
+    ("Tuesday between 1 and 2:15 PM works.", "none"),
     # a yes to another hour is that, with a condition or without
     *((f"Tuesday at 4 PM works{how}", "counter") for how in (
         ", only on Zoom.", ", by phone only.", " for me only on Zoom.", ". Only on Zoom.", " if we can use Zoom.")),

@@ -299,8 +299,8 @@ _CLOCK_WORD = r"(?:\d{1,2}(?::\d{2})?(?:\s*[ap]\.?\s?m\b\.?)?|noon\b)"
 _DEADLINE = re.compile(r"\b(?:(?:could|can|would|will)\s+you|please)\s+(?:\w+\s+)?(?:send|share|sign|return|submit|review|read|upload"
                        r"|fill|confirm|get\s+(?:me|us)|let\s+(?:me|us)\s+know)\b"
                        r"(?![^?]*\b(?:meet|talk|call|chat|speak|instead|better|prefer\w*|rather|free|fit|squeeze)\b)"
-                       r"(?:(?!\bif\b|,\s*(?:i|we|you)\b)[^?])*"
-                       r"(?<!come )(?<!stop )(?<!drop )(?<!swing )(?<!pass )(?<!be )(?<!here )(?<!there )(?<!start )"
+                       r"(?:(?!\bif\b|\b(?:i|we|you)\s+(?:can|could|will)\b|,\s*(?:i|we|you)\b)[^?])*"
+                       r"(?<!come )(?<!stop )(?<!drop )(?<!swing )(?<!here )(?<!start )"
                        rf"(?P<by>\bby\s+(?:{_CLOCK_WORD}\s+(?:on\s+)?)?(?:(?:this|next)\s+)?{_WEEKDAY}"
                        rf"(?:\s+at\s+{_CLOCK_WORD}|\s+(?=\d{{1,2}}(?::\d{{2}})?\s*[ap]\.?\s?m\b){_CLOCK_WORD})?)", re.I)
 # Another time with no day and no full clock ("a bit later would be better", "can we do 3 instead").
@@ -1179,7 +1179,7 @@ def _named_of(clause: str, offered: list[dict], now: datetime, tz) -> list[dict]
         if _says_day(clause, dt) is False or (not o.get("end") and _says_clock(clause, dt) is False):
             continue
         if o.get("end") and _ANY_CLOCK.search(_BOUND.sub(" ", clause)):
-            out += [h for h in _on_one_day(clause, [o], now, tz) or () if not (h.get("window") or {}).get("limited")]
+            out += _on_one_day(clause, [o], now, tz) or []
         else:
             out.append(_by_day(o))
     return out
@@ -1257,7 +1257,7 @@ def _took(text: str, offered: list[dict], now: datetime, tz, *, own: bool = True
         return "instead", None
     if len(_dedupe(a["doubts"])) != 1:
         return "none", None
-    slot = {k: v for k, v in a["doubts"][0].items() if k not in ("limit", "how")}
+    slot = {k: v for k, v in a["doubts"][0].items() if k != "limit"}
     return "unsure", dict(slot, **({"limit": True} if all(d.get("limit") for d in a["doubts"]) else {}))
 
 
@@ -1342,7 +1342,7 @@ def _set(text: str, now: datetime, tz, offered: list[dict] = (), days: dict[date
             return None
         found += dated
         weekdays = {m.group(1).lower() for m in _DAY_WORD.finditer(c)}
-        if weekdays and _dates(c) and not all(f"{_dt(t['start']).astimezone(tz):%a}".lower() in weekdays for t in dated):
+        if weekdays and not all(f"{_dt(t['start']).astimezone(tz):%a}".lower() in weekdays for t in dated):
             return None  # "Wed Dec 1" when December 1 is a Tuesday
         setting = setting or bool(_SETS.search(_SEES.sub(" ", c)))
     found = _dedupe(found)

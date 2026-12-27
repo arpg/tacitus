@@ -248,13 +248,14 @@ def test_a_limit_around_the_offered_time_opens_a_thread_with_no_record(monkeypat
     assert found[0]["acceptance"]["event"] is None
 
 
-@pytest.mark.parametrize("offer, at, card", [
-    ("would Tue Dec 1 at 2:15 pm MT work?", TUE, True),
-    ("would Tue Dec 1 at 2:15 pm or Wed Dec 2 at 10:15 am MT work?", TUE, False),  # two offered: he looks at it
-    ("would Tue Dec 1 at 2:15 pm MT work?", "2026-12-01T15:30:00-07:00", False)])  # the record gives another time
-def test_a_record_settles_a_limit_only_for_the_one_time_offered(monkeypatch, offer, at, card):
+@pytest.mark.parametrize("offer, at, why", [
+    ("would Tue Dec 1 at 2:15 pm MT work?", TUE, None),
+    ("would Tue Dec 1 at 2:15 pm or Wed Dec 2 at 10:15 am MT work?", TUE, "They named a time you offered, but not with a plain yes."),
+    ("would Tue Dec 1 at 2:15 pm MT work?", "2026-12-01T15:30:00-07:00",  # the record gives another time
+     "They named a time you offered, but not with a plain yes.")])
+def test_a_record_settles_a_limit_only_for_the_one_time_offered(monkeypatch, offer, at, why):
     found = _detect(monkeypatch, "Tuesday after 2 PM works.", f"Hi Morgan, {offer} Kit", record=("confirmation", at))
-    assert bool(found[0]["acceptance"]["event"]) is card
+    assert found[0].get("handoff") == why and bool(found[0]["acceptance"]["event"]) is (why is None)
 
 
 @pytest.mark.parametrize("record", [None, ("confirmation", TUE)])
