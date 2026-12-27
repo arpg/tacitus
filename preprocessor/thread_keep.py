@@ -41,6 +41,7 @@ AGAIN = {"local": "Done. This thread is private again.",
          "facts": "Done. {names} can see only who wrote, when and the subject again.",
          "summary": "Done. {names} can read only a summary of this thread again.",
          "full": "Done. {names} can still read this thread: none of your rules keeps it private now."}
+RULES_AGAIN = "Done. Your privacy rules apply to this thread again."  # its level is not known
 UNKNOWN = "This thread cannot be opened from here."
 FAILED = "Nothing was changed. Try again in a minute."
 LATER = " This item changes in a few minutes."
@@ -132,10 +133,12 @@ def _again(conv: str, names: str) -> str:
         import keep_gate
         import mail_privacy
         _cfg, index, ctx = keep_gate._records()
+        if not index["by_conv"].get(conv):  # no record is left, so nobody knows its level
+            return RULES_AGAIN
         level = mail_privacy.conversation_level(conv, index, ctx)
     except Exception as e:
         print(f"thread_keep: the thread's level could not be read: {str(e)[:120]}", file=sys.stderr)
-        return "Done. Your privacy rules apply to this thread again."
+        return RULES_AGAIN
     return AGAIN[level].format(names=names) + (
         "" if level == "full" else " Answers already given from it stay in your chats.")
 

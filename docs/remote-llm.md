@@ -494,7 +494,13 @@ line, or its facts; every other entry whole). The open-claims audit's
 hosted verdict and the scheduling agent's hosted backstop read the rows
 and mail they are handed the same way; the backstop reads a draft on a
 kept thread, or to a kept address, as where it goes and code's checks of
-its times, never its text. A modal window of the app (the
+its times, never its text. The export of a chat thread hands a hosted model
+and the assistant's account its emails and rows the same way
+(`mail_privacy.messages_view`), by the rules in force when it hands them
+over, and its first line says how many emails are not there in full. While
+the rules cannot be read it hands over no email and no row, and when the
+check itself does not run no hosted model writes the summary; the owner's own copy, his local model's prompt and the
+plain record that code writes with no model have them whole. A modal window of the app (the
 Ask window, a draft's Edit window, a project note) is acted on only when
 the owner submitted it; a question he types in the Ask window is a turn
 he started.
@@ -622,8 +628,9 @@ thread in the web chat (docs/webchat.md, "Kept mail") has **Show this
 thread to Tacitus**. A line asks first: the hosted models in use can then
 read this thread like the user's other mail, new messages in it too, and
 no other private thread opens. **Keep it private again** puts the thread
-back. It is on each Home item of an opened thread, one in Done today too.
-Once the thread has no item on Home, no page has that button.
+back. It is on each Home item of an opened thread, one in Done today too,
+and Settings, Models lists every opened thread with the same button, also
+one with no item on Home or no mail left.
 
 - *The act.* The bot, an owner process, writes the conversation id into
   `opened_threads` in `privacy-rules.json`

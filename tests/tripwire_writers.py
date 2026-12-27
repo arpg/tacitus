@@ -317,7 +317,7 @@ UNLISTED = {
     "preprocessor/chatbot/close_cards.py": "its atomic writes are the close cards' batches and the Home "
                                            "pushes sent, in the owner-private directory (_private_state)",
     "preprocessor/chatbot/context_export.py": "the context export: its workspace in the owner-private "
-                                              "directory, the manifest and briefing in the resident's "
+                                              "directory, the hosted manifest in the resident's "
                                               "space through resident_io "
                                               "(tests/test_owner_writes_resident_space.py pins them)",
     "botcore/botcore/chat/slack_frontend.py": "downloads, written through chat.files (resident_io in the EA)",

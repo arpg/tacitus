@@ -669,12 +669,12 @@ def test_the_fetcher_writes_one_id_on_the_hops_of_one_call(monkeypatch, tmp_path
                         lambda url: {"url": url, "host": TENANT, "ips": ["192.0.2.7"], "addrinfo": []})
     monkeypatch.setattr(F, "pinned_dns", lambda h, a: contextlib.nullcontext())
 
-    def get(url, **kw):
+    def get(_web, url, **kw):
         status, loc = pages[url]
         return types.SimpleNamespace(status_code=status, headers={"Location": loc},
                                      close=lambda: None, raise_for_status=lambda: None,
                                      iter_content=lambda chunk_size: iter(()))
-    monkeypatch.setattr(F.requests, "get", get)
+    monkeypatch.setattr(F.requests.Session, "get", get)
     for tag in ("a", "b"):
         F.fetch_with_requests(_hops(1, tag=tag)[0]["url"])
     recs = [json.loads(ln) for ln in F.LOG_PATH.read_text().splitlines()]

@@ -10,6 +10,7 @@ import contextvars
 import json
 import logging
 import re
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -21,8 +22,8 @@ from preprocessor.chatbot.cards import (
 from preprocessor.chatbot.replies import _reply_taps_only
 from preprocessor.chatbot.send import _format_send_after
 from preprocessor.chatbot.drafts import (
-    _draft_confirmation_state, _load_draft_confirms, _note_draft_confirmation,
-    _send_error_is_missing, _set_draft_fingerprint,
+    _ERROR_ID_RE, _ERROR_URL_RE, _draft_confirmation_state, _load_draft_confirms,
+    _note_draft_confirmation, _send_error_is_missing, _set_draft_fingerprint,
 )
 from preprocessor.chatbot.sched_preflight import _scheduling_preflight
 from preprocessor.chatbot.draft_reads import _fetch_draft_body
@@ -40,12 +41,8 @@ _GMAIL_ACCOUNT = None
 _PS = None
 
 
-# An error from Microsoft Graph or Gmail, as their clients word it, carries
-# the request's address and the item's id ("404 Client Error: Not Found for
-# url: https://graph.microsoft.com/..."). The owner reads a plain reason
-# (_plain_error); the log keeps the raw text.
-_ERROR_URL_RE = re.compile(r"\b(?:https?|file)://\S+")
-_ERROR_ID_RE = re.compile(r"[A-Za-z0-9_\-=+/.]{32,}")
+# The owner reads a plain reason for an error (_plain_error); the log keeps
+# the raw text.
 _ERROR_LIMITED = ("429", "throttl", "too many requests", "rate limit")
 _ERROR_SIGNED_OUT = ("401", "unauthori", "invalidauthenticationtoken", "sign in again",
                      "invalid_grant")
@@ -57,9 +54,15 @@ def _plain_error(error, client: str = "Outlook") -> str:
     """What failed, in a few plain words, from an error a mail or calendar
     call gave: never an address or an id. A kind it knows (not found,
     limited, signed out, no answer) is named; any other text is kept
-    without its addresses and ids."""
-    blob = json.dumps(error) if not isinstance(error, str) else str(error or "")
-    low = blob.lower()
+    without its addresses and ids. A program that ran past its time is no
+    answer; its command line is not read."""
+    if isinstance(error, subprocess.TimeoutExpired):
+        return f"{client} did not answer"
+    if isinstance(error, BaseException):
+        error = str(error)
+    blob = json.dumps(error) if not isinstance(error, str) else error
+    text = _ERROR_ID_RE.sub("", _ERROR_URL_RE.sub("", blob))
+    low = f" {text.lower()}"
     if _send_error_is_missing(blob):
         return f"{client} did not find it"
     if any(s in low for s in _ERROR_LIMITED):
@@ -68,7 +71,6 @@ def _plain_error(error, client: str = "Outlook") -> str:
         return f"the {client} sign-in needs you"
     if any(s in low for s in _ERROR_NO_ANSWER):
         return f"{client} did not answer"
-    text = _ERROR_ID_RE.sub("", _ERROR_URL_RE.sub("", blob))
     text = " ".join(text.split()).strip(" :;,.")[:160]
     return text or f"{client} gave an error"
 
@@ -76,6 +78,18 @@ def _plain_error(error, client: str = "Outlook") -> str:
 def _calendar_name(event_data: dict) -> str:
     """The calendar a staged event goes to, as a failure line names it."""
     return "Google Calendar" if (event_data or {}).get("calendar") else "Outlook"
+
+
+def _event_failed_line(done: str, error, event_data: dict, began: bool) -> str:
+    """What a card says when an event's create, move or delete failed; `done`
+    is "created", "rescheduled" or "deleted". Once the calendar step ran
+    (`began`), no answer is no proof that nothing changed."""
+    client = _calendar_name(event_data)
+    why = _plain_error(error, client)
+    if began and why == f"{client} did not answer":
+        return (f":warning: I got no clear answer, so the event may have been {done}. "
+                "Look in your calendar before you try again.")
+    return f":x: Not {done}: {why}. Ask me to try again."
 
 
 def _is_draft_read_error(error) -> bool:
