@@ -296,10 +296,10 @@ When the other side takes a time the user offered, no model stages the
 invite. `detect_scheduling_requests` grounds the acceptance first: the
 reply's own words (`sched_thread_state.new_text`: HTML made text, quoted
 history cut) name one of the times in the user's last offer in the
-thread, by its clock or, in a sentence that says yes and asks nothing,
-by a day only that time has (`invite_offer.taken`; a weekday's clock is
-read on the offered dates of that weekday, `_by_weekday`), or the remote
-record's `confirmation` names the one time offered (`match_offered`; a
+thread, by its date and clock (`invite_offer.stands`) or, in a sentence
+that says yes, by a day or a clock only that time has, the clock read on
+each offered date (`invite_offer.taken`), or the remote record's
+`confirmation` names the one time offered (`match_offered`; a
 record that chose one of several opens a thread with that reason). A
 reply an Outlook rule filed outside the Inbox counts when the record
 store names it, calls it a confirmation, and finds it in a conversation
@@ -307,6 +307,11 @@ the user offered times in (`_replies_elsewhere`; one read per such
 reply, none once the acceptance log has it). The times are read zone by zone
 (`sched_agent.extract_times`): an offer that writes each slot on two
 clocks ("3:30-4:00 PM MT (5:30-6:00 PM ET)") names one time, not two.
+One rule reads the words around a time, in their answer and in the
+owner's own reply: `invite_offer._takes` takes nothing from a clause that
+says no, asks, sets a condition or names a clock on another zone. An
+offered time with such a doubt is `unsure` and opens a thread with that
+reason.
 `sched_acceptance.build_event` then writes the event in the
 `pending-event.json` shape (subject from the thread, the accepted slot
 on the user's clock, its length from the reply, the offer or

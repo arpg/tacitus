@@ -102,7 +102,7 @@ def test_the_thread_state_reads_a_pick_by_its_day():
 
 def test_taken_never_takes_a_bare_yes_but_the_send_card_still_does():
     one = st.offers_from_sent([_sent("Would Tue Dec 1 at 2:15 pm MT work? Kit")], tz=TZ)["conv-1"]["times"]
-    assert io.taken("Sounds good, see you then.", one, AT, TZ) is None
+    assert io.taken("Sounds good, see you then.", one, AT, TZ)[1] is None
     assert io._took("Sounds good, see you then.", one, AT, TZ)[0] == "took", "the confirming reply's reading is unchanged"
 
 
@@ -494,13 +494,30 @@ def test_a_start_in_their_own_words_counts_when_the_record_gives_the_time(monkey
     assert plan["when"] == "Tue Dec 1, 1:00-1:30 PM MT" and plan["event"] and plan["notes"] == []
 
 
+@pytest.mark.parametrize("reply", [
+    "Tuesday works, not at 1 PM though", f"{WINDOW} might work, I need to check with my team.",
+    f"{WINDOW} should work, will confirm tomorrow.", "Tuesday at 1 PM works if we can use Zoom.",
+    "1 PM works if we can use Zoom.", "Tue Dec 1 at 1 PM my time works.", "Does Tue Dec 1 at 1 PM work?"])
+@pytest.mark.parametrize("record", [True, False])
+def test_a_doubted_time_goes_to_a_thread_and_stages_nothing(monkeypatch, reply, record):
+    """With one time offered, the record alone could name it: the doubt in
+    their words wins, and with no record the answer still opens a thread."""
+    from preprocessor import preprocess as pp
+    monkeypatch.setattr(sa, "context", lambda *a, **k: CTX)
+    monkeypatch.setattr(sa, "_now", lambda: AT)
+    fields = {"state": "scheduling", "scheduling": "confirmation", "offered_times": ["2026-12-01T13:00"]}
+    [found] = pp.detect_scheduling_requests([_inbound(reply)], [], gate=_Gate(fields={"m-pick": fields}) if record else None,
+                                            sent_full=[_sent(f"Hi Morgan, a 30-minute call? I have {WINDOW}. Kit")])
+    assert found["kind"] == "proposes-times" and "acceptance" not in found
+    assert found["handoff"] == "They named a time you offered, but not with a plain yes."
+
+
 def test_the_records_later_time_is_a_named_start(monkeypatch):
     plan = _by_record(monkeypatch, "Half past two is best.", at="2026-12-01T14:30")
     assert plan["when"] == "Tue Dec 1, 2:30-3:00 PM MT" and plan["notes"] == []
 
 
-@pytest.mark.parametrize("reply", ["Tuesday after 1 PM works", "Tuesday from 1:00 PM works", "Tuesday, 1 PM or later",
-                                   "Tuesday works, not at 1 PM though"])
+@pytest.mark.parametrize("reply", ["Tuesday after 1 PM works", "Tuesday from 1:00 PM works", "Tuesday, 1 PM or later"])
 def test_a_clock_that_limits_the_start_names_none(monkeypatch, reply):
     plan = _by_record(monkeypatch, reply)
     assert plan["event"] is None and plan["why"].endswith("The start is open.")
@@ -513,8 +530,6 @@ def test_a_clock_that_limits_the_start_names_none(monkeypatch, reply):
     "{w} works, but I need an hour.",
     "{w} works. Please add my student to the invite.",
     "{w} works for me. Please send me the agenda and the draft budget first.",
-    "{w} might work, I need to check with my team.",
-    "{w} should work, will confirm tomorrow.",
     "{w} probably works.",
     "{w} works. I will send a Zoom link.",
     "{w} works. Should I bring the draft budget?",

@@ -1263,8 +1263,9 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
 
     A grounded acceptance leaves with `acceptance`: the event code stages
     for it, or the reason a thread must decide (sched_acceptance); a reply
-    that names several offered times or other times leaves with its
-    `handoff` reason. queue_scheduling acts on both."""
+    that names several offered times or other times, or an offered time
+    with a doubt ("works if we can use Zoom"), leaves with its `handoff`
+    reason. queue_scheduling acts on both."""
     sent_convs = {m.get("conversationId") for m in sent if m.get("conversationId")}
     requests_found = []
     import mail_privacy as _mp
@@ -1361,10 +1362,14 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             if state == "accepted":
                 kind, times, note = "confirmation", [picks[0]["start"]], f"Accepted {picks[0]['start']}, one of the times the user offered."
                 slots[mid] = picks[0]
-            elif state in ("counter", "several"):
+            elif state in ("counter", "several", "unsure"):
                 kind, times, note = "proposes-times", [t["start"] for t in (picks + others)], "Named other times than the user offered."
-                handoff = (f"They named {len(picks)} of the times you offered." if state == "several"
-                           else "They named a time you did not offer.")
+                if state == "unsure":
+                    note = "Named a time the user offered, and did not simply say yes to it."
+                    handoff = "They named a time you offered, but not with a plain yes."
+                else:
+                    handoff = (f"They named {len(picks)} of the times you offered." if state == "several"
+                               else "They named a time you did not offer.")
             else:
                 continue
             prior = have.get(mid)

@@ -224,6 +224,28 @@ def test_they_send_the_invite_or_it_exists_already():
     assert "invite exists" in _plan("Tuesday at 2 works.", OFFER, accepted)["why"]
 
 
+@pytest.mark.parametrize("reply", [
+    "Tuesday at 2 PM your time works.", "Tue Dec 8 at 2 PM your time works.", "2 PM your time works.",
+    "Tuesday at 2 PM London time works.", "Tue Dec 8 at 2 PM works if we can use Zoom.", "Does Tue Dec 8 at 2 PM work?",
+    "Tuesday morning works."])
+def test_the_owners_reply_on_their_clock_or_with_a_doubt_takes_nothing(reply):
+    assert "event" not in _plan(reply)
+
+
+@pytest.mark.parametrize("reply", [
+    "Tuesday at 2 PM my time works.", "Tue Dec 8 at 2 PM my time (4 PM your time) works.", "2 PM my time works.",
+    "Tuesday afternoon works."])
+def test_the_owners_own_clock_takes_their_time(reply):
+    assert _plan(reply)["event"]["start"] == "2026-12-08T14:00:00-07:00"
+
+
+def test_a_confirming_reply_on_their_clock_leaves_the_invite_to_the_owner():
+    mine = _msg(OWNER, "Would Tue Dec 29 at 2:15 PM or Wed Dec 30 at 10:15 AM work?", "2026-12-03T17:00:00Z")
+    took = _msg(SAM, "Tuesday at 2:15 PM your time works.", "2026-12-04T17:00:00Z")
+    assert _plan("Great, see you Tuesday at 2:15 PM!", mine, took)["event"]["start"] == "2026-12-29T14:15:00-07:00"
+    assert "another clock" in _plan("Great, see you Tuesday at 4:15 PM your time!", mine, took)["why"]
+
+
 def test_who_is_invited_and_how_long():
     got = _plan("Tuesday at 2 works.", to=f"Sam Okafor <{SAM}>, {OWNER}, Lee <{LEE}>, noreply@example.org")
     assert got["event"]["attendees"] == f"{SAM},{LEE}", "the To line, never the owner or a no-reply"
