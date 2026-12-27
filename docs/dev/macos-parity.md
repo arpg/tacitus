@@ -38,7 +38,7 @@ request that closed the gap.
 | A sender's PDF read in a confined child | Landlock and seccomp; 1 GB address space | sandbox-exec, its reads narrowed to Linux's (Homebrew's `var/` and `etc/` out); macOS refuses the memory limit, so the owner watches the child's process group every 100 ms and ends it past 1 GB; the CPU limit holds | proven: a child that wrote 3 GB was ended at 1.2 GB within a second (without the watch it wrote all 3 GB); a CPU-bound child ended at its limit | PR #905 |
 | The ledger's open check | `/proc/self/fd` | `/dev/fd` and `F_GETPATH`; it was skipped | test | PR #868 |
 | A second name of a file kept out of `auth/` | `fs.protected_hardlinks` and the link count | the link count (`deploy/tree-custody.sh`) | test | |
-| The Graph gate (optional) | its own user and unit (`enable-graph-gate.sh`) | none | missing | #851 |
+| The Graph gate (optional) | its own user and unit (`enable-graph-gate.sh`); the system's Python | the same script with its Mac parts (`deploy/macos/graph-gate.sh`): a hidden `dscl` user, a LaunchDaemon that starts it in a sandbox-exec profile, Apple's Python with a pinned package list, the caller read with `LOCAL_PEERCRED`; Apple silicon only; no form of the unit's address-family limit | proven with a made-up token and a stand-in for the sign-in: the owner was answered, ea-bot and `nobody` refused; a gate that did not start left the owner's file; the options, a restart after a kill, `--rollback`; no Microsoft account, so no real refresh, mail call or passkey | #851 |
 | The boundary audit | every check | the same checks; the auth pin and the process view say "not available on macOS"; the network policy's probes read pf's refusals | proven | |
 
 ## Install, services and the web chat
@@ -79,7 +79,7 @@ request that closed the gap.
 
 ## Counts
 
-Of the 38 rows: 18 proven, 12 test, 2 degraded, 5 missing, 1 not
+Of the 39 rows: 19 proven, 13 test, 2 degraded, 4 missing, 1 not
 applicable.
 
 ## How the test Mac showed it
@@ -88,8 +88,8 @@ Each probe ran over ssh as the test account, with `sudo -u ea-bot` for the
 assistant's side, against an install from `vm_install_check.py`; every
 change for a probe was put back after it. The pull request that closed a
 row names its probe. What stays unproven needs what the test Mac has not:
-a mail or calendar account (the real tokens under mediation, a briefing
-past the Outlook sign-in), a Codex account (the sign-in and a real turn), a
+a mail or calendar account (the real tokens under mediation or in the
+Graph gate, a briefing past the Outlook sign-in), a Codex account (the sign-in and a real turn), a
 click in its window (the EventKit and
 Mail.app prompts, #520) and Chromium (the browser tools). A reboot is
 shown for the network policy, which came back at boot.

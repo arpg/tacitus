@@ -189,7 +189,7 @@ if systemctl --user cat ea-chat-bot >/dev/null 2>&1; then
 fi
 
 # ---- Cron ----
-if crontab -l 2>/dev/null | grep -q "run-agent.sh"; then
+if grep -q "run-agent.sh" <<< "$(crontab -l 2>/dev/null)"; then
     green "cron jobs installed"
 else
     skip "cron jobs not installed"

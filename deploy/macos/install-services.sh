@@ -424,13 +424,13 @@ done
 steady_pid() {
     local pid="" again
     for _ in $(seq 1 30); do
-        pid="$(launchctl print "system/$1" 2>/dev/null | awk -F' = ' '/^\tpid = /{print $2; exit}')"
+        pid="$(launchctl print "system/$1" 2>/dev/null | awk -F' = ' '/^\tpid = / && !n++ {print $2}')"
         [ -n "$pid" ] && break
         sleep 2
     done
     [ -n "$pid" ] || return 1
     sleep 5
-    again="$(launchctl print "system/$1" 2>/dev/null | awk -F' = ' '/^\tpid = /{print $2; exit}')"
+    again="$(launchctl print "system/$1" 2>/dev/null | awk -F' = ' '/^\tpid = / && !n++ {print $2}')"
     [ "$again" = "$pid" ] || { echo "    $1 restarted (pid $pid, then ${again:-none}): it crashes at start" >&2; return 1; }
     echo "$pid"
 }

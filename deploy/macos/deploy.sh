@@ -92,7 +92,7 @@ else
 fi
 
 CHANGED="$(git -C "$REPO_ROOT" diff --name-only "${OLD_HEAD:-$REPO_HEAD}" "$REPO_HEAD" 2>/dev/null)"
-job_up() { launchctl print "system/$1" 2>/dev/null | grep -q '^[[:space:]]*pid = '; }
+job_up() { grep -q '^[[:space:]]*pid = ' <<< "$(launchctl print "system/$1" 2>/dev/null)"; }
 restart() {   # $1 label
     if sudo -n /bin/launchctl kickstart -k "system/$1" 2>/dev/null; then
         for _ in $(seq 1 30); do job_up "$1" && { echo "[deploy] $1 restarted"; return 0; }; sleep 2; done

@@ -735,6 +735,20 @@ def test_the_rollback_removes_it_all_and_releases_the_reference(tmp_path):
     assert not (tmp_path / "run" / "ea-resident-netpolicy.state").exists()
 
 
+@pytest.mark.parametrize("token, held", [("42\n", True), ("7\n", False), ("\n", False), (None, False)])
+def test_the_status_says_whether_the_enable_reference_is_held(tmp_path, token, held):
+    env, *_ = _mac(tmp_path)
+    if token is not None:
+        (tmp_path / "run" / "ea-resident-netpolicy.token").write_text(token)
+    fake = Path(env["PATH"].split(":", 1)[0])
+    _stub(fake / "pfctl", 'case "$*" in "-s References") %s ;; esac; exit 0\n'
+          % ("echo '1 made-up 42'" if token != "\n" else ":"))
+    r = _run(env, "--status")
+    assert "== pf ==" in r.stdout, r.stdout + r.stderr
+    assert ("the policy's enable reference is held" in r.stdout) is held
+    assert ("holds no enable reference" in r.stdout) is not held
+
+
 def test_print_needs_no_root_and_status_and_rollback_do(tmp_path):
     env, log, *_ = _mac(tmp_path)
     fake = Path(env["PATH"].split(":", 1)[0])
