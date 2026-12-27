@@ -18,6 +18,7 @@ import time
 import types
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -294,6 +295,32 @@ def test_the_owners_reply_to_one_time_they_offered(own, start):
     ("2:15 PM works if we can use Zoom, but 3 PM would be better.", None)])
 def test_their_other_time_on_a_weekday_is_on_the_date_he_offered(their, start):
     assert _answered("Great, see you then!", their) == start
+
+
+@pytest.mark.parametrize("offer, starts", [
+    ("Could we meet Tue Dec 8 at 2 PM my time?", []), ("Could we meet Tue Dec 8 at 2 PM London time?", []),
+    ("Tue Dec 8 at 2 PM or Wed Dec 9 at 3 PM my time work.", []), ("Tue Dec 8 at 2 PM works. That's my time.", []),
+    ("Could we meet:\nTue Dec 8 at 2 PM\nWed Dec 9 at 3 PM\n(all times are my local time)", []),
+    ("Tue Dec 8 at 2 PM my time. Wed Dec 9 at 3 PM your time works too.", ["12-09T15:00"]),
+    ("Could we meet Tue Dec 8 at 2 PM your time?", ["12-08T14:00"]),
+    ("Could we meet Tue Dec 8 at 4 PM my time (2 PM your time)?", ["12-08T14:00"]),
+    ("Could we meet Tue Dec 8 at 2 PM ET?", ["12-08T12:00"]),
+    ("Could we meet Tue Dec 8 at 2 PM in London time?", ["12-08T07:00"])])
+def test_an_offer_on_their_own_clock_offers_no_time(offer, starts):
+    """2 PM with no zone Tacitus can place is not 2 PM here, and no invite starts then."""
+    theirs = _msg(SAM, offer, "2026-12-04T17:00:00Z")
+    rec = {"scheduling": "proposes-times", "offered_times": ["2026-12-08T14:00"], "last_inbound": theirs["sent"]}
+    slots = io.their_slots(theirs, ZoneInfo(CTX["tz"]), rec)
+    assert [s["start"][5:16] for s in slots] == starts
+    if not starts:
+        for own in ("Great, see you Tuesday!", "Great, see you Tue Dec 8 at 2 PM!", "Tuesday at 2 works for me."):
+            assert "event" not in _plan(own, theirs, record=rec), own
+
+
+@pytest.mark.parametrize("their", ["2:15 PM my time then.", "4:15 PM my time, thanks!"])
+def test_a_records_confirmation_on_their_clock_offers_no_invite(their):
+    assert _answered("Great, talk then!", their, record=True) is None
+    assert _answered("Great, talk then!", "The first one, thanks.", record=True) == DEC_1
 
 
 def test_who_is_invited_and_how_long():

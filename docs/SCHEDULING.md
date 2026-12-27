@@ -399,10 +399,16 @@ an agenda". Your own place is your clock: with your calendar on Mountain
 Time, "2:15 PM Denver time" is 2:15 PM. An answer that gives both clocks
 ("2:15 PM MT / 4:15 PM my time works") takes your time.
 
+An offer is read by the same clocks. "2 PM my time" from them and "2 PM
+your time" from you name no time that Tacitus can place, so it offers no
+invite for them. "2 PM ET" is placed, and "2 PM my time (4 PM your
+time)" from you is 2 PM.
+
 No answer is lost. A scheduling thread opens and reads the answer when it
 names a date and clock you offered and leaves a doubt, says yes to a day
-or a clock of one offered time with a doubt, or names another date and
-clock. Mail that Tacitus keeps away from hosted models opens no thread:
+or a clock of one offered time with a doubt, names another date and
+clock, or says yes to a clock you did not offer ("Tuesday and Wednesday
+after 3 PM work"). Mail that Tacitus keeps away from hosted models opens no thread:
 the reason goes on its item in your list. Any other answer stays in your
 mail as an ordinary message.
 

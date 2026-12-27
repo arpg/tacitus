@@ -179,6 +179,9 @@ def test_a_record_that_chose_one_of_several_offered_times_opens_a_thread(monkeyp
     one = _sent("Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit")
     found = pp.detect_scheduling_requests([pick], [], gate=_Gate(fields={"m-pick": rec}), sent_full=[one])
     assert found[0]["acceptance"]["event"]["start"] == TUE, "one offered time: the record's time is that one"
+    pick = _inbound("Thanks Kit! Noted, 2:15 PM my time then.")
+    found = pp.detect_scheduling_requests([pick], [], gate=_Gate(fields={"m-pick": rec}), sent_full=[one])
+    assert found[0]["handoff"] == "They named the time on another clock." and found[0]["acceptance"]["event"] is None
 
 
 # ── an invite that exists or waits ────────────────────────────────────

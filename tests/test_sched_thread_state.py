@@ -312,6 +312,7 @@ def _near(reply):
     "Let's go with Tuesday, 12/1 at 2:15 PM.", "2:15 PM works.", "2:15 works for me!",
     "Tuesday at 2:15 PM your time works.", "Tue Dec 1 at 2:15 PM your time works.", "Tue Dec 1 at 2:15 PM MT works.",
     "Tue Dec 1 at 2:15 PM Mountain Time works.", "Tue Dec 1 at 2:15 PM your time (4:15 PM my time) works.",
+    "Yes, 2:15 PM on Tuesday", "Yes 2:15 PM Tuesday please", "Yes. Tuesday at 2:15 PM.", "Yep, Tuesday at 2:15",
     "Dec 1 works.", "Tuesday the 1st works.", "Next Tuesday, Dec 1 at 2:15 PM works.",
     "Hi Kit, thank you for the options. Tue Dec 1 at 2:15 PM would be great.",
     "Tue Dec 1 at 2:15 PM works. Can we use Zoom?", "Tue Dec 1 at 2:15 PM works. If you prefer the phone, call me.",
@@ -472,6 +473,9 @@ def _t(reply):
     "T works. I will not be able to bring the printouts.", "Tuesday it is! See you then.",
     "T works. Let me know if you can.",
     "T works.\n\nBest,\nMorgan\n\nI can't answer mail on Tuesday.", "T works for my student and me.", "T works. Would it be possible to park nearby?",
+    "T works. Unrelated: could you review the form by Friday?", "T works. Please send the draft by Friday.",
+    "T works. Wednesday is out, sorry.", "T works. It's out of the way, but fine.", "T works. Zoom doesn't.",
+    "T works for me; I only need 15 minutes.", "T is the only time that works.",
 ])
 def test_a_word_about_something_else_undoes_no_yes(reply):
     assert _t(reply) == ("accepted", NEAR_TUE)
@@ -500,6 +504,11 @@ def test_a_word_about_something_else_undoes_no_yes(reply):
     # words that fill the time, and a week or a month beside the day
     "I have T.", "Yes, I have T.", "Thanks for T.", "Tuesday works, next week.", "Tuesday works, in January.",
     "Tuesday works, the week after.",
+    # the day is gone, the yes is broken off, or it holds in one form only
+    "T works. Tuesday is out, sorry.", "T works. Tuesday's full.", "T works, no wait, it doesn't.", "T works. It won't.",
+    "T works only on Zoom.", "T only works on Zoom.", "T works by phone only.",
+    # a request that is about the meeting, not about something else
+    "T works. Can we meet by Friday?", "T works. Could we do Friday?", "T works. Could you do Friday?",
 ])
 def test_a_word_about_the_time_takes_the_yes_back(reply):
     assert _t(reply)[0] != "accepted"
@@ -556,6 +565,45 @@ def test_several_days_with_a_limit_on_the_start_take_nothing():
     kind, picks, _ = st.classify_reply("Tuesday and Wednesday after 3 PM work.", st.times_in(NEAR, today=NEAR_DAY, tz=TZ),
                                        today=NEAR_DAY, tz=TZ)
     assert kind != "accepted" and picks == []
+
+
+@pytest.mark.parametrize("reply", [
+    "Tuesday and Wednesday after 3 PM work", "Tuesday after 3 PM works.", "Yes, 3 PM on Tuesday", "Tuesday at 3 works."])
+def test_a_yes_to_a_time_he_did_not_offer_is_a_counter_with_no_pick(reply):
+    offered = st.times_in(NEAR, today=NEAR_DAY, tz=TZ)
+    assert st.classify_reply(reply, offered, today=NEAR_DAY, tz=TZ) == ("counter", [], [])
+
+
+@pytest.mark.parametrize("reply", [
+    "Tuesday or Wednesday before noon works", "Yes, 2:15 PM on Tuesday is my class", "2:15 PM on Tuesday", "Yes",
+    "Yes, 2:15 PM on Tuesday or Wednesday", "Is 2:15 PM on Tuesday ok? Yes"])
+def test_a_yes_that_could_mean_something_else_takes_nothing(reply):
+    assert _near(reply) == ("none", None)
+
+
+@pytest.mark.parametrize("offer, starts", [
+    ("Could you do Tue Dec 1 at 2 PM your time?", []),
+    ("Could you do Tue Dec 1 at 2 PM or Wed Dec 2 at 3 PM? (all times are your local time)", []),
+    ("Could you do Tue Dec 1 at 2 PM London time?", []),
+    ("Could you do Tue Dec 1 at 2 PM my time?", ["2026-12-01T14:00:00-07:00"]),
+    ("Could you do Tue Dec 1 at 2 PM my time (4 PM your time)?", ["2026-12-01T14:00:00-07:00"]),
+    ("Could you do Tue Dec 1 at 2 PM ET?", ["2026-12-01T12:00:00-07:00"])])
+def test_an_offer_on_their_clock_offers_no_time(offer, starts):
+    msgs = _conv((ME, "2026-11-20T10:00:00Z", offer), (THEM, "2026-11-20T15:00:00Z", "Tuesday at 2 PM works for me."))
+    got = st.analyze(msgs, [ME], tz=TZ)
+    assert [t["start"] for t in got["offered"]] == starts and (starts or got["state"] == "none")
+    sent = [{**m, "conversation_id": "c", "toRecipients": [{"emailAddress": {"address": THEM}}]} for m in msgs[:1]]
+    assert [t["start"] for t in st.offers_from_sent(sent, tz=TZ).get("c", {"times": []})["times"]] == starts
+
+
+def test_an_offer_on_their_clock_ends_the_older_one():
+    """A yes to "2:15 PM your time" is no yes to the 2:15 PM offered before."""
+    msgs = _conv((ME, "2026-11-20T10:00:00Z", NEAR), (ME, "2026-11-20T12:00:00Z", "I meant Tue Dec 1 at 2:15 PM your time."),
+                 (THEM, "2026-11-20T15:00:00Z", "Tuesday at 2:15 PM works."))
+    got = st.analyze(msgs, [ME], tz=TZ)
+    assert got["state"] == "none" and got["offered"] == []
+    sent = [{**m, "conversation_id": "c"} for m in msgs[:2]]
+    assert st.offers_from_sent(sent, tz=TZ) == {}
 
 
 @pytest.mark.parametrize("reply, left", [
