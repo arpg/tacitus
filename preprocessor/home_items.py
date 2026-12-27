@@ -455,12 +455,11 @@ class Hooks:
 def sent_of(confirms: dict, now: float | None = None, keep_s: float = 36 * 3600) -> list[dict]:
     """The sent drafts of the bot's record of its Send cards (draft id ->
     its entry): {"rows", "at"} for each one sent (`consumed`) within
-    `keep_s`, its rows as the card recorded them. One whose send had no
-    clear answer (`unsure`) is not said to be sent."""
+    `keep_s`, its rows as the card recorded them."""
     now = time.time() if now is None else now
     out = []
     for entry in (confirms or {}).values():
-        if not isinstance(entry, dict) or entry.get("status") != "consumed" or entry.get("unsure"):
+        if not isinstance(entry, dict) or entry.get("status") != "consumed":
             continue
         at = float(entry.get("status_at") or 0)
         rows = [str(r) for r in entry.get("rows") or [] if r]

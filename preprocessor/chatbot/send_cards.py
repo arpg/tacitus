@@ -151,6 +151,14 @@ def _draft_read_failed_line(error, email_system: str = "outlook") -> str:
             "Ask me to try again in a minute.")
 
 
+def _unsure_warning(draft_id: str) -> str:
+    """The line on a new card for a draft whose last send had no clear
+    answer (`unsure` on its registry row); '' for every other draft."""
+    return ((":warning: The last try to send this got no clear answer, so it may have gone "
+             "out. Look in Sent first.")
+            if (_load_draft_confirms().get(draft_id) or {}).get("unsure") else "")
+
+
 def _build_send_confirmation(channel: str, thread_ts: str, draft_id: str,
                              email_system: str = "outlook",
                              gmail_email: str = "") -> tuple:
@@ -189,7 +197,7 @@ def _build_send_confirmation(channel: str, thread_ts: str, draft_id: str,
     if link_warning:
         log.info(f"redirect links on draft ...{draft_id[-12:]}: "
                  f"{len(draft.get('redirects') or [])}")
-    warning = "\n".join(w for w in (sched_warning, link_warning) if w)
+    warning = "\n".join(w for w in (_unsure_warning(draft_id), sched_warning, link_warning) if w)
     return _send_card(channel, thread_ts, draft_id, draft, warning,
                       email_system, gmail_email), None
 
@@ -352,7 +360,8 @@ def _post_schedule_send_confirmation(channel: str, thread_ts: str | None,
     if not confirm_channel:
         return
 
-    warning = "\n".join(w for w in (sched_warning, draft.get("link_warning", "")) if w)
+    warning = "\n".join(w for w in (_unsure_warning(draft_id), sched_warning,
+                                    draft.get("link_warning", "")) if w)
     card = _schedule_card(channel, thread_ts, draft_id, draft, send_after, when,
                           description, ledger_id, warning)
     confirm_ts = _post_card(confirm_channel, card, thread_ts=card_thread).id

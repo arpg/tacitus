@@ -48,6 +48,7 @@ try:
     import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
 except ModuleNotFoundError:  # imported as preprocessor.<module>
     from preprocessor import release_packages  # noqa: F401
+import httplib2
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -1765,8 +1766,9 @@ def send_draft(email: str, draft_id: str, fingerprint: str = "") -> dict:
     "the message content of the draft", not that a send with it sends that
     content, so the send does not rely on it.
 
-    A send that began and has no answer is "unsure": the mail may have
-    gone out.
+    The send goes out once (_send_once). One that began and has no answer
+    is "unsure": the mail may have gone out. One that never left this
+    computer (no connection, no token) is an error, as one Google refused.
     """
     if not fingerprint:
         return {"status": "blocked",
@@ -1813,6 +1815,37 @@ def _snapshot_sent() -> None:
         pass
 
 
+class _NotAsked(Exception):
+    """The send request never left this computer."""
+
+
+def _send_once(ask) -> dict:
+    """Run a googleapiclient request whose repeat would send a mail twice.
+    httplib2 asks again by itself when a connection closes with no answer,
+    and the second answer says nothing about the first request. Here a
+    second one is refused, so a cut connection is an error, with one
+    request made. _NotAsked when it failed before that request."""
+    asked = []
+
+    class Http(httplib2.Http):
+        def request(self, uri, *args, connection_type=None, **kwargs):
+            class Once(httplib2.SCHEME_TO_CONNECTION[uri.partition(":")[0]]):
+                def request(self, *a, **k):
+                    if asked:
+                        raise ConnectionResetError("the connection closed with no answer")
+                    asked.append(True)
+                    super().request(*a, **k)
+            return super().request(uri, *args, connection_type=Once, **kwargs)
+
+    try:
+        ask.http.credentials.before_request(Request(), ask.method, ask.uri, ask.headers)
+        return ask.execute(http=Http(timeout=ask.http.timeout))
+    except Exception as e:
+        if not asked:
+            raise _NotAsked(str(e)) from e
+        raise
+
+
 def _checked_send(service, draft_id: str, fingerprint: str) -> dict:
     """The content check and the send, run under the draft's lock
     (send_draft). A message with no text and no file is never sent."""
@@ -1836,9 +1869,7 @@ def _checked_send(service, draft_id: str, fingerprint: str) -> dict:
                 "message": "Draft NOT sent. Fix the errors above, then retry."}
 
     try:
-        result = service.users().drafts().send(
-            userId="me", body={"id": draft_id}
-        ).execute()
+        result = _send_once(service.users().drafts().send(userId="me", body={"id": draft_id}))
         _snapshot_sent()
         return {
             "status": "sent",
@@ -1849,6 +1880,8 @@ def _checked_send(service, draft_id: str, fingerprint: str) -> dict:
         if e.resp.status < 500:         # Google said no
             return {"status": "error", "error": f"Gmail API error: {e}"}
         unclear = e
+    except _NotAsked as e:
+        return {"status": "error", "error": f"Send failed: {e}"}
     except Exception as e:
         unclear = e
     return {"status": "unsure", "error": f"The send began and no answer says that it went: {unclear}"}

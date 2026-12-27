@@ -12,6 +12,7 @@ new mediated verb is a read (list-drafts).
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -428,6 +429,8 @@ def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
                                        warning=lambda *a, **k: None)}
     src = BOT_SRC[BOT_SRC.index("VANISHED_DRAFT_CHECK_S = "):BOT_SRC.index("def _sweep_late_resident_drafts")]
     exec(compile(src, "bot[vanished]", "exec"), ns)
+    exec(_fn_src("_send_unsettled"), ns)
+    exec(bot_source.defs("_SEND_UNSURE", "_SEND_UNSURE"), ns)
     rec = {"reads": [], "lines": [], "closed": [], "filed": [], "held": [], "moved": [], "sent": [],
            "offered": []}
 
@@ -446,7 +449,7 @@ def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
         assert argv[:2] == ("get-thread", "--email")
         return {"messages": (threads or {}).get(argv[argv.index("--thread-id") + 1], [])}
 
-    def claim(d):
+    def claim(d, outcome="sent"):
         if confirms.get(d, {}).get("status") != "live":
             return False
         confirms[d]["status"] = "consumed"
@@ -600,26 +603,53 @@ def test_a_gmail_draft_sent_or_deleted_there_settles_its_card():
 
 
 def test_a_draft_that_left_after_a_send_with_no_answer_is_not_called_unsent():
-    """The mail may have gone out: the card never says "Deleted; not sent",
-    no row closes on it, and Home does not say that it was sent. His own
-    mail in the thread is the evidence that closes the rows."""
+    """The press closed the card, through the real record of the cards. The
+    check still looks for the mail: found, the card and the conversation
+    say "Sent." and the rows close. Not found, the card says that it may
+    have gone out, no row closes and Home does not say that it was sent."""
     import home_items
-    row = {"rows": ["task-a1"], "unsure": True, "status_at": POSTED}
-    confirms = {"dA": _live("1", "cA", **row),
-                "r1": _live("2", "tB", email_system="gmail", gmail_email=GMAIL_OWNER, **row),
-                "dC": _live("3", "cC", **row)}
+    confirms = {"dA": _live("1", "cA"), "dC": _live("3", "cC", ea_channel="main", thread_ts="t3"),
+                "r1": _live("2", "tB", email_system="gmail", gmail_email=GMAIL_OWNER),
+                "r2": _live("4", "tD", email_system="gmail", gmail_email=GMAIL_OWNER)}
     convs = {"cC": [{"from": {"address": OWNER}, "sent": LATER, "text": "Yes.", "to": [], "cc": []}]}
-    ns, rec = _vanished_ns(confirms, states=dict.fromkeys(confirms, "gone"), convs=convs)
+    threads = {"tD": [{"label_ids": ["SENT"], "date": LATER_RFC, "to": "", "cc": "", "body": "Yes."}]}
+    ns, rec = _vanished_ns(confirms, states=dict.fromkeys(confirms, "gone"), convs=convs,
+                           threads=threads)
+    said: list = []
+    ns.update({"_save_draft_confirms": lambda data: None, "_draft_confirm_lock": contextlib.nullcontext(),
+               "_post_result": lambda *a: said.append(a)})
+    ns["_CARDS"].retire = lambda ref: None
+    ns["FRONTEND"].replace_card_with_status = lambda ref, text: rec["lines"].append((ref[1], text))
+    unclear = ns["_SEND_UNSURE"]
+    for name in ("_mark_draft_confirmation", "_claim_settled_draft", "_retire_confirmation_message",
+                 "_replace_buttons_with_status"):
+        exec(_fn_src(name), ns)
+    for d, row in confirms.items():
+        ns["_mark_draft_confirmation"](d, "live", unsure=True)
+        ns["_replace_buttons_with_status"]("DM", row["message_ts"], unclear)
+        row["status_at"] = POSTED
+    assert {r["status"] for r in confirms.values()} == {"retired"}
+    rec["lines"].clear()
+
+    def check(at):
+        return ns["_reconcile_vanished_drafts"](force=True, now=at)
+    grace = ns["VANISHED_DELETE_GRACE_S"]
+    assert check(POSTED + grace - 1) == 0, "the press may still run"
     t0 = POSTED + 600
-    assert ns["_reconcile_vanished_drafts"](force=True, now=t0) == 1
-    assert rec["lines"][0][1].startswith(":incoming_envelope: Sent from Outlook.")
-    rec["closed"].clear()
-    assert ns["_reconcile_vanished_drafts"](force=True, now=t0 + ns["VANISHED_DELETE_GRACE_S"] + 1) == 2
-    assert rec["lines"][1:] == [
-        (ts, f":warning: This draft is no longer in {client}, so the mail may have gone out. "
-             "Look in Sent before you send it again.") for ts, client in (("1", "Outlook"), ("2", "Gmail"))]
-    assert rec["closed"] == [] and [d for d, *_ in rec["sent"]] == ["dC"]
+    assert check(t0) == 2
+    assert sorted((ts, text.split("\n")[0]) for ts, text in rec["lines"]) == [
+        ("3", ":white_check_mark: Sent."), ("4", ":white_check_mark: Sent.")]
+    assert [(d, path) for d, path, *_ in rec["sent"]] == [("dC", "button"), ("r2", "button")]
+    assert sorted(c for c, *_ in rec["closed"]) == ["cC", "tD"]
+    assert said[0][:4] == ("main", "t3", "DM", "3") and said[0][4].startswith(":white_check_mark: Sent.")
+    rec["lines"].clear(), rec["closed"].clear(), rec["moved"].clear()
+    assert check(t0 + grace + 1) == 2
+    assert sorted(rec["lines"]) == [("1", unclear), ("2", unclear)]
+    assert rec["closed"] == rec["moved"] == [] and len(rec["sent"]) == len(said) == 2
+    assert {confirms[d]["status"] for d in ("dA", "r1")} == {"retired"}
     assert home_items.sent_of({d: confirms[d] for d in ("dA", "r1")}, now=POSTED) == []
+    rec["reads"].clear()
+    assert check(t0 + 2 * grace) == 0 and rec["reads"] == [], "a settled row is not read again"
 
 
 def test_a_send_click_in_the_same_moment_keeps_its_card():
@@ -646,7 +676,7 @@ def test_the_settle_claim_moves_only_a_live_row():
     saved = []
     ns = {"time": _time, "_draft_confirm_lock": threading.Lock(),
           "_load_draft_confirms": lambda: data, "_save_draft_confirms": lambda d: saved.append(dict(d))}
-    exec(_fn_src("_claim_settled_draft"), ns)
+    exec(_fn_src("_send_unsettled") + "\n" + _fn_src("_claim_settled_draft"), ns)
     assert ns["_claim_settled_draft"]("d1") is True and data["d1"]["status"] == "consumed"
     assert ns["_claim_settled_draft"]("d1") is False
     assert ns["_claim_settled_draft"]("d2") is False and data["d2"]["status"] == "sending"

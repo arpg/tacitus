@@ -341,6 +341,7 @@ class _Exec:
 def gmail(fake=None):
     fake = fake or FakeGmail()
     with patch.object(gm, "_get_service", lambda email, interactive=False: fake), \
+         patch.object(gm, "_send_once", lambda ask: ask.execute()), \
          patch.object(gm, "_journal", lambda *a, **k: None):
         yield fake
 
@@ -626,6 +627,7 @@ def _fn_src(name: str) -> str:
 class _Recorder:
     def __init__(self):
         self.statuses, self.cards, self.posts, self.marks = [], [], [], []
+        self.rows: dict = {}          # the record of the Send cards
 
 
 def _frontend_stub(rec=None, body_chars=2800):
@@ -672,6 +674,7 @@ def _click_ns(current_fp: str, send_status: str = "sent", body: str = "b"):
         "_replace_buttons_with_status": lambda ch, ts, text: rec.statuses.append((ts, text)),
         "_fetch_draft_body": lambda did, **kw: {"to": "pat@example.org", "subject": "Re: x",
                                                 "body": body, "fingerprint": current_fp},
+        "_load_draft_confirms": lambda: rec.rows,
         "_mark_draft_confirmation": lambda did, status, unsure=False: rec.marks.append(
             "unsure" if unsure else status),
         "_post_send_confirmation": lambda *a, **k: rec.cards.append(("send", a, k)),
@@ -755,6 +758,21 @@ def test_a_send_with_no_answer_is_not_called_not_sent():
                 assert "may have gone out" in said and "Not sent" not in said, (system, stops_at, said)
 
 
+def test_a_new_card_after_an_unclear_send_says_to_look_in_sent_first():
+    rows = {DRAFT: {"unsure": True}, "AAMkOther=": {}}
+    ns = {"log": types.SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None),
+          "_load_draft_confirms": lambda: rows,
+          "_fetch_draft_body": lambda did, **k: {"to": "", "body": "b", "link_warning": "a link"},
+          "_scheduling_preflight": lambda *a: "",
+          "_send_card": lambda _ch, _th, _did, _draft, warning, *_a: warning}
+    for name in ("_unsure_warning", "_build_send_confirmation"):
+        exec(_fn_src(name), ns)
+    first, second = ns["_build_send_confirmation"]("C1", "T1", DRAFT)[0].split("\n")
+    assert "Look in Sent first" in first and second == "a link"
+    assert ns["_build_send_confirmation"]("C1", "T1", "AAMkOther=")[0] == "a link"
+    assert "_unsure_warning(draft_id)" in _fn_src("_post_schedule_send_confirmation")
+
+
 def test_only_a_draft_that_is_missing_is_already_sent():
     """An id or an address can hold "404" by chance."""
     at = f"for url: https://graph.microsoft.com/v1.0/me/messages/AAMk404{DRAFT}/send"
@@ -773,6 +791,38 @@ def test_only_a_draft_that_is_missing_is_already_sent():
         _click(ns, answers, "sha256:aa")
         assert says in rec.statuses[-1][1], (status, error, rec.statuses[-1])
         assert (rec.marks[-1] == "consumed") is (says == "Already sent")
+
+
+def test_a_second_press_on_a_draft_that_is_gone_does_not_say_what_the_first_did():
+    """The first press had no clear answer; the draft is gone at the second."""
+    for gone_at in ("the read", "the send"):
+        ns, rec, _calls, run = _click_ns("sha256:aa")
+        rec.rows[DRAFT] = {"unsure": True}
+        if gone_at == "the read":
+            ns["_fetch_draft_body"] = lambda did, **kw: {"error": "404 Client Error: Not Found"}
+
+        def answers(cmd, **k):
+            got = run(cmd, **k)
+            if cmd[2] == "send-draft":
+                got.stdout = json.dumps({"status": "error", "error": "404 Client Error: Not Found"})
+            return got
+        assert _click(ns, answers, "sha256:aa") is False
+        assert "may have gone out" in rec.statuses[-1][1] and rec.marks == ["unsure"], gone_at
+
+
+def test_an_error_after_the_mail_went_does_not_unsay_it():
+    """Each step after "sent" can fail; the card still ends on "Sent."."""
+    for step in ("_close_ledger_for_draft", "_post_result", "_file_admissions_after_send",
+                 "_hold_offered_times", "_offer_invite"):
+        ns, rec, _calls, run = _click_ns("sha256:aa")
+
+        def fails(*_a, **_k):
+            raise RuntimeError("locked")
+        ns[step] = fails
+        assert _click(ns, run, "sha256:aa") is True, step
+        assert rec.marks == ["consumed"], step
+        assert rec.statuses[-1][1].startswith(":white_check_mark: Sent."), step
+        assert not any("may have gone out" in p["text"] for p in rec.posts), step
 
 
 def test_a_send_that_stops_before_it_began_says_so():
@@ -842,6 +892,96 @@ def test_a_gmail_send_that_began_and_has_no_answer_is_unsure():
         assert send(error, at="get")["status"] == "error", error
 
 
+class _GoogleOnce:
+    """A local server for one Gmail send: each connection takes the next of
+    `answers`, None is a connection closed with no answer. `posts` counts
+    the send requests that arrived."""
+
+    def __init__(self, *answers):
+        import socket
+        import threading
+        self.posts, self._answers = 0, list(answers)
+        self._sock = socket.create_server(("127.0.0.1", 0))
+        self.port = self._sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        for code in self._answers:
+            try:
+                conn, _ = self._sock.accept()
+            except OSError:
+                return
+            with conn:
+                conn.settimeout(5)
+                got = b""
+                while b"{}" not in got and (part := conn.recv(65536)):
+                    got += part
+                self.posts += got.startswith(b"POST ")
+                if code:
+                    conn.sendall(b"HTTP/1.1 %d x\r\nContent-Type: application/json\r\n"
+                                 b"Content-Length: 2\r\nConnection: close\r\n\r\n{}" % code)
+
+    def close(self):
+        self._sock.close()
+
+
+def _gmail_send_to(port: int, refresh=None) -> dict:
+    """_checked_send with the real request object, against that port."""
+    import google_auth_httplib2
+    from googleapiclient.http import HttpRequest, build_http
+
+    def before_request(_request, _method, _url, headers):
+        if refresh:
+            raise refresh
+        headers["authorization"] = "Bearer made-up"
+    http = google_auth_httplib2.AuthorizedHttp(
+        types.SimpleNamespace(before_request=before_request), http=build_http())
+    fake, once = FakeGmail(), gm._send_once
+    drafts = fake.drafts
+
+    def real_send():
+        d = drafts()
+        d.send = lambda userId, body: HttpRequest(
+            http, lambda _resp, _content: {"id": "sent1", "threadId": "t1"},
+            f"http://127.0.0.1:{port}/send", method="POST", body="{}", headers={})
+        return d
+    with gmail(fake), patch.object(gm, "_send_once", once):
+        fp = gm.send_draft(GMAIL, GDRAFT, fingerprint="sha256:none")["fingerprint"]
+        fake.drafts = real_send
+        return gm.send_draft(GMAIL, GDRAFT, fingerprint=fp)
+
+
+def test_one_press_asks_gmail_once_when_the_connection_is_cut():
+    """httplib2 asks again by itself after a cut; what a second request is
+    told says nothing about the mail the first one may have sent."""
+    for second in (429, 404, 200):
+        google = _GoogleOnce(None, second)
+        try:
+            assert _gmail_send_to(google.port)["status"] == "unsure", second
+            assert google.posts == 1, second
+        finally:
+            google.close()
+    for code, status in ((200, "sent"), (403, "error"), (503, "unsure")):
+        google = _GoogleOnce(code)
+        try:
+            assert _gmail_send_to(google.port)["status"] == status, code
+            assert google.posts == 1
+        finally:
+            google.close()
+
+
+def test_a_gmail_send_that_never_left_is_not_sent():
+    google = _GoogleOnce()
+    google.close()                                   # nothing listens there
+    assert _gmail_send_to(google.port)["status"] == "error"
+    google = _GoogleOnce(200)
+    try:
+        assert _gmail_send_to(google.port, refresh=OSError("no token"))["status"] == "error"
+        assert google.posts == 0
+    finally:
+        google.close()
+
+
 def test_the_card_and_the_registry_carry_the_fingerprint():
     assert 'content_fingerprint=draft.get("fingerprint", "")' in _fn_src("_send_card")
     assert 'content_fingerprint=draft.get("fingerprint", "")' in _fn_src("_schedule_card")
@@ -887,7 +1027,7 @@ def test_the_registry_stores_and_updates_the_fingerprint(tmp_path):
     assert claimed["fingerprint"] == "sha256:bb" and claimed["message_ts"] == "111.1"
 
 
-def test_an_unclear_send_stays_marked_until_a_new_card_or_a_known_send(tmp_path):
+def test_an_unclear_send_stays_marked_until_a_known_send(tmp_path):
     from preprocessor import send_record
     ns = _registry_ns(tmp_path)
 
@@ -898,8 +1038,7 @@ def test_an_unclear_send_stays_marked_until_a_new_card_or_a_known_send(tmp_path)
     ns["_mark_draft_confirmation"](DRAFT, "live")
     assert row()["unsure"] is True and row()["status"] == "live"
     ns["_note_draft_confirmation"](DRAFT, "DM1", "222.2", "C1", "T1")
-    assert "unsure" not in row()
-    ns["_mark_draft_confirmation"](DRAFT, "live", unsure=True)
+    assert row()["unsure"] is True and row()["message_ts"] == "222.2"    # a new card warns
     with patch.object(send_record, "note", lambda *a, **k: None):
         ns["_note_draft_sent"](DRAFT, "mail_program")
     assert "unsure" not in row()

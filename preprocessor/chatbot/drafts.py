@@ -154,6 +154,8 @@ def _note_draft_confirmation(draft_id: str, confirm_channel: str,
             # has them when the card goes up (_ledger_rows_for_draft).
             "rows": _owner_draft_rows(draft_id),
         }
+        if prior.get("unsure"):
+            data[draft_id]["unsure"] = True
         _hold_drafted(data[draft_id], prior, drafted_body, fingerprint,
                       keep=keep_drafted or edited_in_card, edited_in_card=edited_in_card)
         _save_draft_confirms(data)
@@ -210,9 +212,9 @@ def _set_draft_fingerprint(draft_id: str, message_ts: str, fingerprint: str,
 
 def _mark_draft_confirmation(draft_id: str, status: str, *, unsure: bool = False) -> None:
     """Set a registry row's status. `unsure` marks that a send of the draft
-    had no clear answer, so nothing says "not sent" when the draft is gone
-    later; the mark stays until the draft has a new card or is known to
-    have gone out (_note_draft_sent)."""
+    had no clear answer: the router's check looks for the sent mail
+    (_reconcile_vanished_drafts), and a new Send card says so. The mark
+    stays until the draft is known to have gone out (_note_draft_sent)."""
     if not draft_id:
         return
     with _draft_confirm_lock:
@@ -252,19 +254,31 @@ def _claim_draft_for_send(draft_id: str) -> dict | None:
         return dict(entry)
 
 
-def _claim_settled_draft(draft_id: str) -> bool:
-    """Atomically finish a live draft that left Drafts outside its card
+def _send_unsettled(entry: dict) -> bool:
+    """A closed card's row whose send had no clear answer, and whose sent
+    mail is still looked for."""
+    return entry.get("status") == "retired" and entry.get("unsure") is True
+
+
+def _claim_settled_draft(draft_id: str, outcome: str = "sent") -> bool:
+    """Atomically finish a draft that left Drafts outside its card
     (_reconcile_vanished_drafts): True for the one caller that moves it
     from live to consumed. A Send click that claimed it first (status
-    sending) keeps it, and that click's own result settles the card."""
+    sending) keeps it, and that click's own result settles the card. A row
+    whose send had no clear answer (`unsure`) can be claimed with its card
+    closed too; with no sent mail found it is never `consumed`, which says
+    sent: it stays retired, marked "gone", and is not looked for again."""
     if not draft_id:
         return False
     with _draft_confirm_lock:
         data = _load_draft_confirms()
         entry = data.get(draft_id)
-        if not entry or entry.get("status") != "live":
+        if not entry or not (entry.get("status") == "live" or _send_unsettled(entry)):
             return False
-        entry["status"] = "consumed"
+        if entry.get("unsure") and outcome != "sent":
+            entry["status"], entry["unsure"] = "retired", "gone"
+        else:
+            entry["status"] = "consumed"
         entry["status_at"] = time.time()
         _save_draft_confirms(data)
         return True

@@ -104,7 +104,7 @@ def test_the_send_card_warns_about_redirect_links_in_the_new_text():
     # Both cards carry the line beside the scheduling check.
     build = _fn_body("_build_send_confirmation")
     assert 'link_warning = draft.get("link_warning", "")' in build
-    assert '"\\n".join(w for w in (sched_warning, link_warning) if w)' in build
+    assert '"\\n".join(w for w in (_unsure_warning(draft_id), sched_warning, link_warning) if w)' in build
     sched = _fn_body("_post_schedule_send_confirmation")
     assert 'draft.get("link_warning", "")' in sched
 
