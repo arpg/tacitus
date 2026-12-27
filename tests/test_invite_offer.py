@@ -107,6 +107,12 @@ def test_a_reply_that_takes_no_one_time_is_not():
         assert "event" not in got and why in got["why"], (text, got)
 
 
+def test_a_reply_that_only_limits_the_start_offers_no_invite():
+    theirs = _msg(SAM, "I have Tue Dec 29, 1:00-4:00 PM or Wed Dec 30, 9:00-11:00 AM.", "2026-12-04T17:00:00Z")
+    assert _plan("Tuesday after 2 PM works.", theirs)["why"] == "The reply limits the start and does not name it."
+    assert _plan("Tuesday at 2 PM works.", theirs)["event"]["start"] == "2026-12-29T14:00:00-07:00"
+
+
 def test_one_offered_time_is_taken_by_a_plain_yes():
     one = _msg(SAM, "Would Thu Dec 10 at 9am work for a quick call?", "2026-12-04T17:00:00Z")
     got = _plan("That works for me.", one)

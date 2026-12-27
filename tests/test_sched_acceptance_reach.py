@@ -395,6 +395,15 @@ def test_a_day_and_a_full_clock_in_a_window_weeks_ahead_name_the_start(store, re
     assert NO_START not in (out[0].get("stage_notes") or [])
 
 
+@pytest.mark.parametrize("reply", ["Tuesday after 2:30 PM works.", "Tuesday works after 2:30."])
+def test_a_limit_inside_a_slot_as_long_as_the_meeting_stages_nothing(reply):
+    times = _offered("I have Tue Dec 1, 2:00-3:00 PM MT or Wed Dec 2, 10:00-11:00 AM MT. Kit")
+    kind, picks, _ = st.classify_reply(reply, times, today=date(2026, 11, 3), tz=TZ, at=AT)
+    offer = {"from": ME, "to": [THEM], "text": "", "subject": "Seminar visit"}
+    plan = sa.build_event(picks[0], offer=offer, reply={"from": THEM, "text": reply}, ctx=CTX, now=AT)
+    assert kind == "accepted" and plan["event"] is None and plan["why"].startswith("They limited the start")
+
+
 SIGNED = "Tuesday works.\n\nMorgan Vasquez\nProfessor of Geology\nUniversity of Example\n+1 303 555 0100"
 
 

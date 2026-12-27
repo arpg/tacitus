@@ -355,8 +355,8 @@ def _by_weekday(clause: str, offered: list[dict], now: datetime, tz) -> list[dic
 
     The clock is read on each offered date of that weekday, so an offer
     weeks away is found and a zone, a range or a window counts. A clock
-    that only limits the start ("after 3 PM") takes a window by its day
-    and never a single time."""
+    that only limits the start ("after 3 PM") takes a window by its day,
+    marked "limited" in the slot's `window`, and never a single time."""
     clause = _COMPARED.sub(" ", clause) if not _BOUND.search(clause) else clause
     if _DAYS.search(clause):
         return []
@@ -392,7 +392,9 @@ def _by_weekday(clause: str, offered: list[dict], now: datetime, tz) -> list[dic
         if bound:
             last = _dt(o.get("end") or "")
             if last and (dt <= start and end <= last if end else dt < start < last):
-                hits.append(_by_day(o))
+                hit = _by_day(o)
+                hit["window"]["limited"] = not (end and dt == start and end == last)
+                hits.append(hit)
             continue
         slot = _sts()._taken(read[0], [o])
         if slot is None and not end and not re.search(r"\d\s*[ap]\.?\s?m\b", rest, re.I) \
@@ -674,6 +676,8 @@ def plan(draft: dict, thread: dict, ctx: dict, *, record: dict | None = None,
             return {"why": {"several": "The reply names several of their times.",
                             "other": "The reply names a time they did not offer."}.get(
                                 what, "The reply takes none of their times.")}
+        if (slot.get("window") or {}).get("limited"):
+            return {"why": "The reply limits the start and does not name it."}
         case = "took"
     if _THEY_SEND.search(their_text) and not re.search(
             r"\bi(?:'ll| will)\s+send\b[^.?!\n]{0,30}\binvit", own, re.I):

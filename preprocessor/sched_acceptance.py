@@ -459,6 +459,9 @@ def build_event(slot: dict, *, offer: dict, reply: dict, ctx: dict, conversation
         offered_end = offered_end.astimezone(tz)
         length = int((offered_end - start).total_seconds() // 60)
         end = start + timedelta(minutes=stated) if stated and length > stated else offered_end
+        if window.get("limited") and end == offered_end:
+            out["why"] = "They limited the start, and the time you offered is as long as the meeting."
+            return out
         said, taken = reply.get("text") or "", window_of(offered_end)
         # A day alone gives the window's first minute too, in their words
         # as in a record of them: only their words tell the two apart.
