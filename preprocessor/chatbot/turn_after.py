@@ -301,11 +301,15 @@ def _turn_after(st, *, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_
         _retry_button(channel, thread_ts, msg_ts, posted_ref, chunks[-1])
 
     hosted_failed = live_cr is not None and bool((hosted_turn_rec or {}).get("harness_error"))
-    _swap_reaction(channel, msg_ts, "eyes", "warning" if hosted_failed else "white_check_mark")
+    claude_lost = live_cr is None and cr.login_lost
+    _swap_reaction(channel, msg_ts, "eyes", "warning" if hosted_failed or claude_lost else "white_check_mark")
     if st.failed_ref and hosted_failed:
         # The turn wrote nothing because its AI is signed out: the card that
         # signs in again goes under it.
         if _offer_model_signin(channel, thread_ts, hosted_harness, str(hosted_turn_rec["harness_error"])):
+            _retry_button(channel, thread_ts, msg_ts, posted_ref, _hosted_failure.with_card(chunks[-1]))
+    elif st.failed_ref and claude_lost:
+        if _offer_model_signin(channel, thread_ts, _routing.base().key, "Not logged in"):
             _retry_button(channel, thread_ts, msg_ts, posted_ref, _hosted_failure.with_card(chunks[-1]))
 
     # Per-exchange scheduler dump for postmortems (no-op when no

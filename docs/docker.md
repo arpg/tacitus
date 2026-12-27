@@ -272,7 +272,10 @@ docker compose run --rm agent claude auth login
 ```
 
 Follow the link it prints and paste the code back. The login is kept in
-the `ea-bot-claude` volume.
+the `ea-bot-claude` volume. From the web chat, `connect Claude` does the
+same ([SETUP.md](SETUP.md#when-the-claude-sign-in-ends)). Settings, Models
+does not warn before the login ends here: the pinned Claude Code does not
+say when that is.
 
 To log in without a browser on this machine, create a long-lived token
 instead:
@@ -841,9 +844,11 @@ To move a Python package, edit `deploy/docker/requirements.top`, run
 - **Debian packages** come from the trixie archive at build time. The base
   image, the Python packages, supercronic, Claude Code and Codex are pinned.
 - **You choose the second Codex sign-in.** Without it Codex sorts no mail,
-  and the doctor gives a warning or a note, not a failure. The sign-in card
+  and the doctor gives a warning or a note, not a failure. The Codex card
   renews ea-bot's sign-in alone; a command renews yours
   ([Codex](#codex), The second sign-in).
+- **Claude has one sign-in here, ea-bot's.** With Claude alone no mail is
+  sorted, unless a local model does that work.
 
 ## Stage 2 (not built)
 

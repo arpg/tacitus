@@ -626,38 +626,37 @@ def test_crontab_match_ok():
 # Resident auth check: ea-bot OAuth token lapse
 # ---------------------------------------------------------------------------
 
-def _login_probe(logged_in, refresh, lost_in_log=False):
-    """Fake the three probes: the CLI's answer, the credentials file and
-    the bot log. Claude alone is set up."""
-    orig = (sentinel._ea_bot_logged_in, sentinel._ea_bot_refresh_token_present,
-            sentinel._login_lost_in_bot_log, sentinel._models_watched)
+def _login_probe(logged_in, lost_in_log=False):
+    """Fake the two probes: the CLI's answer and the bot log. Claude alone
+    is set up."""
+    orig = (sentinel._ea_bot_logged_in, sentinel._login_lost_in_bot_log, sentinel._models_watched)
     sentinel._models_watched = lambda: ["claude"]
     sentinel._ea_bot_logged_in = lambda: logged_in
-    sentinel._ea_bot_refresh_token_present = lambda: refresh
     sentinel._login_lost_in_bot_log = lambda: lost_in_log
     return orig
 
 
 def _restore(orig):
-    (sentinel._ea_bot_logged_in, sentinel._ea_bot_refresh_token_present,
-     sentinel._login_lost_in_bot_log, sentinel._models_watched) = orig
+    (sentinel._ea_bot_logged_in, sentinel._login_lost_in_bot_log, sentinel._models_watched) = orig
 
 
-def test_ea_bot_login_gone_fails_with_the_fix():
-    """The CLI's own word wins over the file: a credentials file can exist
-    with its tokens wiped. The detail carries the one restoring command."""
-    orig = _login_probe(False, True)
+def test_ea_bot_login_gone_fails_with_the_fix(monkeypatch):
+    """The CLI's own word decides. The detail carries the one restoring
+    command."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("EA_CONTAINER", raising=False)
+    orig = _login_probe(False)
     try:
         ok, detail = sentinel.check_ea_bot_login()
         assert not ok
         assert "not logged in" in detail.lower()
-        assert "sudo -u ea-bot" in detail and "/login" in detail
+        assert "sudo -u ea-bot" in detail and detail.endswith("claude auth login")
     finally:
         _restore(orig)
 
 
 def test_ea_bot_login_present_ok():
-    orig = _login_probe(True, None)
+    orig = _login_probe(True)
     try:
         ok, detail = sentinel.check_ea_bot_login()
         assert ok, detail
@@ -666,25 +665,9 @@ def test_ea_bot_login_present_ok():
         _restore(orig)
 
 
-def test_ea_bot_login_probe_unavailable_falls_back_to_the_refresh_token():
-    """No sudo grant or no binary: the credentials file decides. A missing
-    refresh token is the same unrecoverable state; a present one is fine
-    even with the access token expired (it renews on demand)."""
-    orig = _login_probe(None, False)
-    try:
-        ok, detail = sentinel.check_ea_bot_login()
-        assert not ok
-        assert "refresh token" in detail.lower() and "/login" in detail
-        sentinel._ea_bot_refresh_token_present = lambda: True
-        ok, detail = sentinel.check_ea_bot_login()
-        assert ok, detail
-    finally:
-        _restore(orig)
-
-
 def test_ea_bot_login_nothing_readable_skips():
-    """Fail-open: a sudo/read hiccup must never page or crash."""
-    orig = _login_probe(None, None)
+    """Fail-open: no sudo grant or no binary must never page or crash."""
+    orig = _login_probe(None)
     try:
         ok, detail = sentinel.check_ea_bot_login()
         assert ok
@@ -694,7 +677,7 @@ def test_ea_bot_login_nothing_readable_skips():
 
 
 def test_a_claude_that_is_not_set_up_is_not_asked_about():
-    orig = _login_probe(False, False, lost_in_log=True)
+    orig = _login_probe(False, lost_in_log=True)
     try:
         for up in (["codex"], []):
             sentinel._models_watched = lambda: up
@@ -790,24 +773,34 @@ def test_a_lost_claude_stops_nothing_only_where_no_work_needs_it(codex_sign_in):
         codex_sign_in.update(was)
 
 
-def test_a_turn_that_met_a_refused_token_alerts_though_the_cli_says_logged_in():
+def test_a_turn_that_met_a_refused_token_alerts_though_the_cli_says_logged_in(monkeypatch):
     """`claude auth status` reports a stored token as a login whatever the
     server says of it (2026-10-25: a three-character paste, every turn a
     401). The bot's log line is the signal, within the window."""
-    orig = _login_probe(True, True, lost_in_log=True)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("EA_CONTAINER", raising=False)
+    orig = _login_probe(True, lost_in_log=True)
     try:
         ok, detail = sentinel.check_ea_bot_login()
         assert not ok
-        assert "ea-bot-token.sh" in detail and "/login" in detail
+        assert "ea-bot-token.sh" in detail and detail.endswith("claude auth login")
     finally:
         _restore(orig)
 
 
-@pytest.mark.parametrize("probe", [(True, True, True), (False, True), (None, False)])
-def test_in_docker_a_lost_claude_login_names_the_compose_command(monkeypatch, probe):
-    monkeypatch.setenv("EA_CONTAINER", "docker")
+@pytest.mark.parametrize("probe", [(True, True), (False,)])
+def test_a_lost_claude_login_names_the_step_of_this_kind_of_install(monkeypatch, probe):
+    """Docker: the compose command, and no script. A Mac: the script that
+    makes the new token, once, by its full path."""
+    script = f"bash {Path(sentinel.__file__).resolve().parent.parent}/scripts/install/ea-bot-token.sh"
     orig = _login_probe(*probe)
     try:
+        monkeypatch.setattr(sys, "platform", "darwin")
+        ok, detail = sentinel.check_ea_bot_login()
+        assert not ok and detail.endswith(script) and detail.count("ea-bot-token.sh") == 1
+        assert "sudo" not in detail and "browser login" not in detail
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setenv("EA_CONTAINER", "docker")
         ok, detail = sentinel.check_ea_bot_login()
         assert not ok and detail.endswith("docker compose run --rm agent claude auth login")
         assert "sudo" not in detail and "ea-bot-token.sh" not in detail
@@ -832,6 +825,12 @@ def test_the_bot_log_signal_has_a_window():
             log.write_text(log.read_text()
                            + f"{now},000 ERROR [mono] ea-bot's Claude login is gone: the CLI answered 'API Error: 401'\n")
             assert sentinel._login_lost_in_bot_log() is True
+            signed_in = sentinel._claude_signed_in_at
+            sentinel._claude_signed_in_at = lambda: _time.time() + 1    # a sign-in from the chat since
+            try:
+                assert sentinel._login_lost_in_bot_log() is False
+            finally:
+                sentinel._claude_signed_in_at = signed_in
         finally:
             sentinel.LOG_DIR = orig_dir
 

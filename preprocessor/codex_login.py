@@ -247,10 +247,16 @@ def state(account: str) -> str:
     return SIGNED_IN if says else UNKNOWN
 
 
+def in_docker() -> bool:
+    """This is the Docker install (compose.yaml sets the name), where a step
+    at the computer is a Compose command."""
+    return os.environ.get("EA_CONTAINER") == "docker"
+
+
 def sign_in_command(account: str) -> str:
     """The one command that signs `account` in again. It prints a link and
     a code to type there."""
-    if os.environ.get("EA_CONTAINER") == "docker":      # compose.yaml sets it
+    if in_docker():
         service = "owner" if account == OWNER else "agent"
         return f"docker compose run --rm {service} codex login --device-auth"
     if account == OWNER:

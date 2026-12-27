@@ -4524,6 +4524,12 @@ checks that Codex takes the new login, and writes it to the account that
 needs it. The bot ends a child that is past its time. The bot holds
 the link and the code in memory (`hosted_signin.LIVE`); the web app reads
 them from `/api/settings/signin-live`, and the stored card has neither.
+`connect Claude` has the same card and the same child process
+(`preprocessor/claude_login.py`). There the child runs `claude auth login`
+as the account that needs the login. It writes the code that the owner
+pasted to the program's stdin; the code comes from the web app through
+`signin-live`. Claude Code writes its own login. One short run then proves it
+before a kept token that Anthropic refuses is taken out of the settings.
 The web chat's Cancel button passes the message and run IDs directly to
 `_cancel_thread_runs`. A typed `stop` or `cancel` uses the same registry
 after stripping the room or DM header. The registry tracks the running

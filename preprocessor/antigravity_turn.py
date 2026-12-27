@@ -22,7 +22,7 @@ import time
 import uuid
 from pathlib import Path
 
-from preprocessor import codex_harness, codex_turn, mail_mediation, resident_io, sandbox_proof
+from preprocessor import antigravity_login, codex_harness, codex_turn, mail_mediation, resident_io, sandbox_proof
 
 
 LIVE_CWD = codex_turn.REAL_EA_DIR / "state" / "antigravity-live"
@@ -88,6 +88,21 @@ def parse_events(stdout: str, summarize=None) -> dict:
             "summary": summarize(command, output) if summarize and command else "",
         })
     return {"result": result, "tool_calls": calls, "started_work": started_work, "events": events}
+
+
+def _outcome(run, result: dict) -> tuple[str, str]:
+    """(the reply, the error) of a run that ended, one of the two ''. Each
+    run also says whether the program is signed in, and that is kept for
+    Settings (antigravity_login.py)."""
+    output = str(result.get("response") or "").strip()
+    error = ""
+    if run.returncode or result.get("status") != "SUCCESS" or result.get("finished_reason") or not output:
+        diagnostics = (run.stderr or "").strip().splitlines()
+        detail = result.get("error") or result.get("finished_reason") or next(iter(diagnostics), "no completed reply")
+        error = str(detail).strip().partition("\n")[0][:300] or "no completed reply"
+        output = ""
+    antigravity_login.note(bool(output), error)
+    return output, error
 
 
 def _remove_workspace(cwd: Path) -> None:
@@ -245,7 +260,9 @@ def net_probe(*, runner=None, prepare=None, cleanup=None) -> tuple[bool, str]:
     run = _run(cmd, prompt, NET_PROBE_TIMEOUT_S, runner=runner, prepare=prepare, cleanup=cleanup)
     if isinstance(run, dict):
         return False, f"the probe turn did not run ({run.get('harness_error')})"
-    calls = [c for c in parse_events(run.stdout)["tool_calls"]
+    parsed = parse_events(run.stdout)
+    _outcome(run, parsed["result"])
+    calls = [c for c in parsed["tool_calls"]
              if nonce in c["input"]["command"] and script in c["input"]["command"]]
     readings = [r for r in (net_reading(c["output"], nonce) for c in calls) if r]
     return net_verdict(control, readings[0] if readings else None, bool(calls))
@@ -339,13 +356,7 @@ def run_turn(prompt: str, *, run_id: str, user_text: str = "", claude_cwd=None,
 
     parsed = parse_events(run.stdout, summarize=summarize)
     result = parsed["result"]
-    output = str(result.get("response") or "").strip()
-    error = ""
-    if run.returncode or result.get("status") != "SUCCESS" or result.get("finished_reason") or not output:
-        diagnostics = (run.stderr or "").strip().splitlines()
-        detail = result.get("error") or result.get("finished_reason") or next(iter(diagnostics), "no completed reply")
-        error = str(detail).strip().partition("\n")[0][:300] or "no completed reply"
-        output = ""
+    output, error = _outcome(run, result)
     if not (probe or check):
         prefs = codex_turn._apply_staged(user_text, run_id=run_id)
         note = codex_turn._doc_review_note(prefs)

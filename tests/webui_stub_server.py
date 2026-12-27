@@ -612,6 +612,8 @@ class Stub:
         if tidy is not None:
             self.settings.append("tidy")
         self.pages: dict[str, dict | tuple] = {}
+        self.page_posts: list[tuple[str, dict]] = []    # what the app sent to such a page
+        self.on_page_post = None                        # called with (name, body); its answer, else the page's own
         # Closed without asking (/api/settings/closed): None, a bot without it.
         self.unasked = json.loads(json.dumps(unasked)) if unasked is not None else None
         self.unasked_posts: list[dict] = []
@@ -2186,6 +2188,11 @@ class Handler(BaseHTTPRequestHandler):
                     s.add(parts[1], "", author="owner", kind="file", thread_key=first["thread_key"], file=ref,
                           event="file")
                 return self._json(200, first)
+        if len(parts) == 2 and parts[0] == "settings" and parts[1] in s.pages:
+            body = json.loads(self._body() or b"{}")
+            s.page_posts.append((parts[1], body))
+            got = (s.on_page_post and s.on_page_post(parts[1], body)) or s.pages[parts[1]]
+            return self._json(got[0], {"error": got[1]}) if isinstance(got, tuple) else self._json(200, got)
         if parts == ["settings", "debug"] and "debug" in s.settings:
             return self._json(*s.set_debug(json.loads(self._body() or b"{}")))
         if parts == ["settings", "details"] and "details" in s.settings:
