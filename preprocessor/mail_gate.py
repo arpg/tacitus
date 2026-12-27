@@ -194,7 +194,7 @@ class Gate:
         import mail_privacy
         rec = self.index["by_id"].get(msg.get("id"))
         return (not msg.get("isDraft") and not self._own(msg)
-                and (rec is None or mail_privacy.waits_for_server(rec)))
+                and (mail_privacy.never_asked(rec) or mail_privacy.waits_for_server(rec)))
 
     def _read(self, msgs: list[dict], graph, chat, budget_s: float) -> None:
         """Extract the unread messages now, four at a time, for at most
