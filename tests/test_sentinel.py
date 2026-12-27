@@ -694,10 +694,12 @@ def codex_sign_in(monkeypatch):
     `claude` that of ea-bot's Claude and `owner_claude` that of the owner's.
     Codex has every task, and no plugin needs Claude."""
     import claude_cli
+    import claude_login
     import codex_login as cl
     import model_routing
     import plugin_registry
-    found = {cl.ASSISTANT: cl.SIGNED_IN, cl.OWNER: cl.SIGNED_IN, "sorts": True, "up": ["codex"],
+    found = {"claude_sorts": False, "claude_refused": False,
+             cl.ASSISTANT: cl.SIGNED_IN, cl.OWNER: cl.SIGNED_IN, "sorts": True, "up": ["codex"],
              "claude": True, "owner_claude": True, "chat": "codex", "plugins": False}
     monkeypatch.setattr(sentinel, "_models_watched", lambda: found["up"])
     monkeypatch.setattr(sentinel, "_claude_login", lambda: (found["claude"], "made up"))
@@ -708,6 +710,8 @@ def codex_sign_in(monkeypatch):
     monkeypatch.setattr(plugin_registry, "claude_writes", lambda: found["plugins"])
     monkeypatch.setattr(cl, "state", lambda account: found[account])
     monkeypatch.setattr(cl, "owner_used", lambda: found["sorts"])
+    monkeypatch.setattr(claude_login, "owner_used", lambda: found["claude_sorts"])
+    monkeypatch.setattr(claude_login, "owner_refused", lambda: found["claude_refused"])
     return found
 
 
@@ -754,10 +758,38 @@ def test_the_other_model_does_the_work_only_while_its_own_sign_in_works(codex_si
     ok, detail = sentinel.check_ea_bot_login()
     assert not ok and sentinel.CLAUDE_SPARE not in detail
     assert sentinel.CODEX_COVERED in sentinel.check_owner_codex_login()[1], "the owner's own Claude sorts the mail"
-    codex_sign_in.update({"claude": True, "owner_claude": False})
-    assert sentinel.CODEX_COVERED in sentinel.check_ea_bot_codex_login()[1]
-    ok, detail = sentinel.check_owner_codex_login()
-    assert not ok and "Claude" not in detail
+    codex_sign_in["claude"] = True
+    for lost in ({"owner_claude": False}, {"owner_claude": True, "claude_refused": True}):
+        codex_sign_in.update(lost)
+        assert sentinel.CODEX_COVERED in sentinel.check_ea_bot_codex_login()[1]
+        ok, detail = sentinel.check_owner_codex_login()
+        assert not ok and "Claude" not in detail
+        assert sentinel.check_owner_claude_login()[0], "Codex is to sort the mail, so one alert"
+
+
+@pytest.mark.parametrize("docker, step", [(False, "claude auth login"),
+                                          (True, "docker compose run --rm owner claude auth login")])
+def test_a_lost_claude_that_sorts_the_mail_alerts_with_the_step(codex_sign_in, monkeypatch, docker, step):
+    import claude_login
+    monkeypatch.setenv("EA_CONTAINER", "docker" if docker else "")
+    monkeypatch.setattr(claude_login, "bounded", lambda *a, **k: pytest.fail("a program started"))
+    codex_sign_in.update({"up": ["claude"], "sorts": False, "claude_sorts": True})
+    assert sentinel.check_owner_claude_login()[0], "nothing says that it is lost"
+    codex_sign_in["claude_refused"] = True
+    ok, detail = sentinel.check_owner_claude_login()
+    assert not ok and "your own Claude" in detail and detail.endswith(f"; fix: {step}")
+    assert "ends once mail is sorted again" in detail
+    assert sentinel.check_owner_claude_login() == (ok, detail), "the same words, so one alert"
+    assert sentinel.check_ea_bot_login()[0] and sentinel.check_owner_codex_login()[0], "one alert, not two"
+
+
+def test_a_claude_that_sorts_no_mail_alerts_nobody(codex_sign_in):
+    """Mail sorting is off, or a local model or Codex does it."""
+    codex_sign_in.update({"up": ["claude", "codex"], "claude_refused": True})
+    assert "does not apply" in sentinel.check_owner_claude_login()[1]
+    for up in (["codex"], [], None):
+        codex_sign_in.update({"up": up, "claude_sorts": True})
+        assert sentinel.check_owner_claude_login() == (True, "Claude is not set up here; check does not apply")
 
 
 def test_a_lost_claude_stops_nothing_only_where_no_work_needs_it(codex_sign_in):
@@ -839,7 +871,7 @@ def test_ea_bot_login_is_checked_on_every_install():
     """The old check ran only in resident mode, which is off, so a lost
     login went unreported for hours. The new one has no such gate."""
     names = [n for n, _ in sentinel.CHECKS]
-    assert {"ea_bot_login", "ea_bot_codex_login", "owner_codex_login"} <= set(names)
+    assert {"ea_bot_login", "ea_bot_codex_login", "owner_codex_login", "owner_claude_login"} <= set(names)
     assert "resident_auth" not in names
 
 
