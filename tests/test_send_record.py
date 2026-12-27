@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -156,7 +157,7 @@ def test_the_report_cli_reads_the_owners_store(tmp_path, monkeypatch, capsys):
 def _registry_ns(td: Path) -> dict:
     """The bot's draft-confirmation registry block, exec'd on a scratch dir."""
     ns = {
-        "json": json, "os": os, "time": __import__("time"), "_atomic": _atomic,
+        "json": json, "re": re, "os": os, "time": __import__("time"), "_atomic": _atomic,
         "threading": threading, "EA_DIR": td, "MAX_CONFIRM_AGE_HOURS": 48,
         "_private_state": lambda name, _d=td: _d / "state" / name,
         "log": types.SimpleNamespace(info=lambda *a, **k: None, debug=lambda *a, **k: None,
