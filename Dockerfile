@@ -22,9 +22,9 @@ ARG EA_BOT_UID=999
 # Claude Code: the release manifest at
 # https://downloads.claude.ai/claude-code-releases/<version>/manifest.json
 # publishes the SHA-256 of each platform's binary.
-ARG CLAUDE_CODE_VERSION=2.1.289
-ARG CLAUDE_CODE_SHA256_X64=a186b99e4a9c88366cd49df2f7dad56c61fc306ef0140b19ee64b7c42a8d1348
-ARG CLAUDE_CODE_SHA256_ARM64=d100d5e41dcbee220c80d3a3099292e4b5a508b57cafd181856efedf29f84f28
+ARG CLAUDE_CODE_VERSION=2.1.345
+ARG CLAUDE_CODE_SHA256_X64=ae700e8ead0ca546017716bb07d708b13647de63e0cb9218eed14f3ec59139d6
+ARG CLAUDE_CODE_SHA256_ARM64=15c947b38f057fae24a172a02f236e5d08dab8377f2c7b152c41905f59975ac1
 # Codex: the vendor's Linux builds, from the npm registry
 # (https://www.npmjs.com/package/@openai/codex, versions <version>-linux-x64
 # and <version>-linux-arm64). The vendor's GitHub release, rust-v<version>,
@@ -33,9 +33,9 @@ ARG CODEX_VERSION=0.179.0
 ARG CODEX_SHA256_X64=d30846a4ec4cf6176887936b204af7cf2125c06869958194856a4cc5d08e4810
 ARG CODEX_SHA256_ARM64=8a712f8d26f108851f47c6c0ae84d6992b2e885bf5ef7754327824226307c233
 # supercronic: the vendor's GitHub release publishes the SHA-256 of each binary.
-ARG SUPERCRONIC_VERSION=v0.2.49
-ARG SUPERCRONIC_SHA256_X64=a53ae236602c7338aba3fbaff40bda6300eae3b9fedb8261eb06cfe3724430c1
-ARG SUPERCRONIC_SHA256_ARM64=02aa0cb229ba09050cba6638059dadb9eedc2276632ea43d6a57a2f8c1629dd5
+ARG SUPERCRONIC_VERSION=v0.2.52
+ARG SUPERCRONIC_SHA256_X64=e618162b8c48b42027460defcfebf68349011c99c65e263a9965623a035be48f
+ARG SUPERCRONIC_SHA256_ARM64=24b5a952bd025cb4d49f900b9c68e3d7c525e155296b08457cb9bc6514be2a1d
 # 1 installs Playwright's Chromium (When2Meet polls, JavaScript pages, email
 # to PDF, reimbursement portals). 0 builds a smaller image without it.
 ARG WITH_BROWSER=1
