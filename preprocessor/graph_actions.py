@@ -1076,6 +1076,16 @@ def _addrs(msg: dict, key: str) -> list:
             if (r.get("emailAddress") or {}).get("address")]
 
 
+def _whole_score(m: dict, shown: str) -> dict:
+    """What a row that shows a part of its message's text says of the rest
+    (admissions_filter.whole_score)."""
+    try:
+        import admissions_filter
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import admissions_filter
+    return admissions_filter.whole_score(m, shown)
+
+
 def cmd_get_conversation(args):
     """Print every message in one Outlook thread, oldest-first.
 
@@ -1111,6 +1121,7 @@ def cmd_get_conversation(args):
                              m.get("body", {}).get("contentType", ""))
         if not args.full:
             text = _own_text(text)
+        text = text[:args.max_chars]
         sender = (m.get("from") or {}).get("emailAddress", {})
         for a in ([sender.get("address", "")]
                   + _addrs(m, "toRecipients") + _addrs(m, "ccRecipients")):
@@ -1126,7 +1137,8 @@ def cmd_get_conversation(args):
             "is_draft": bool(m.get("isDraft")),
             **_sent_copy(m, own_addrs),
             "has_attachments": bool(m.get("hasAttachments")),
-            "text": text[:args.max_chars],
+            "text": text,
+            **_whole_score(m, text),
         }
         # The expanded list holds inline images too (hasAttachments does not).
         atts = [{k: v for k, v in attachment_row(a).items() if k != "content_id"}
@@ -1298,6 +1310,7 @@ def cmd_get_message(args):
     # LLM context for zero benefit. Use --raw-html when you need it.
     if output["body_type"] and output["body_type"].lower() == "html":
         text_body = _body_to_text(output["body"], output["body_type"])
+        output.update(_whole_score(msg, text_body[:5000]))
         if getattr(args, 'raw_html', False):
             output["body_text"] = text_body[:5000]
         else:
