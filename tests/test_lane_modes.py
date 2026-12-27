@@ -403,13 +403,27 @@ def test_no_connector_deny_rule_takes_a_granted_read():
     "mcp__claude_ai_Box__authenticate", "mcp__claude_ai_Figma__complete_authentication",
     "mcp__claude_ai_Gmail__delete_draft", "mcp__claude_ai_Gmail__label_thread",
     "mcp__claude_ai_Gmail__update_message_labels", "mcp__claude_ai_Gmail__untrash_message",
-    "mcp__claude_ai_Google_Drive__share_file",
+    "mcp__claude_ai_Google_Drive__share_file", "mcp__claude_ai_Google_Drive__request_access",
+    "mcp__claude_ai_Claude_Data__certify_query", "mcp__claude_ai_Google_Docs__insert_text",
+    "mcp__claude_ai_Google_Sheets__write_range", "mcp__claude_ai_Google_Slides__any_tool",
+    "mcp__claude_ai_Microsoft_365__any_tool",
     # A connector the account adds later, caught by verb.
     "mcp__claude_ai_Trello__trello_add_comment", "mcp__claude_ai_Jira__create_issue",
     "mcp__claude_ai_Teams__send_chat_message", "mcp__claude_ai_Dropbox__dropbox_upload_file",
+    "mcp__claude_ai_Outlook__accept_event", "mcp__claude_ai_Outlook__outlook_decline_event",
+    "mcp__claude_ai_Sheets__append_rows", "mcp__claude_ai_Git__merge_request",
+    "mcp__claude_ai_Forms__form_submit",
 ])
 def test_the_connector_write_verbs_are_denied(tool):
     assert _denied(tool, _deny_entries()), tool
+
+
+@pytest.mark.parametrize("tool", [
+    "RemoteTrigger", "CronCreate", "Artifact", "ArtifactData", "ArtifactComments", "ShareOnboardingGuide",
+    "DesignSync", "SendUserFile", "PushNotification"])
+def test_the_programs_own_outward_tools_are_denied(tool):
+    """By their plain names, which take the tool away in every lane."""
+    assert tool in _deny_entries()
 
 
 def test_the_steering_files_are_denied_in_every_lane():
