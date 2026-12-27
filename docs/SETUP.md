@@ -2458,19 +2458,22 @@ builder) is the normal state of a new install.
   login`, the sentinel's `ea_bot_login` alert on the health channel (on
   the web chat while debug mode is off, the status light's "Claude sign-in
   needs you"), or
-  a chat reply that starts "The EA is offline"; the CLI answers a run
+  a chat reply that says the assistant "is offline"; the CLI answers a run
   with no login with "Not logged in" and exit 0, so nothing else fails):
-  ea-bot logs in with its own copy of Claude Code. On Linux, `sudo -u ea-bot env HOME=/home/ea-bot
-  claude`, then `/login`, then Ctrl+C, in a terminal (it is a full-screen
-  program). A long-lived `claude setup-token` login (the macOS way, and
-  the Docker image's) lasts a year and needs no renewal in between:
-  `bash scripts/install/ea-bot-token.sh` makes it, stores it as ea-bot
-  and proves it with one short call; run it again before the year ends
-  (`docs/macos-claude-binary.md`). A stored token the server refuses
-  reads as logged in to `claude auth status` and fails every turn with a
-  401: the bot's reply and the sentinel name it from the first such turn. From the web chat, say
-  `connect Claude` ([When the Claude sign-in ends](#when-the-claude-sign-in-ends)). Your own Claude Code's
-  login is separate: `claude`, then `/login`.
+  from the web chat, except on a Mac, say `connect Claude`
+  ([When the Claude sign-in ends](#when-the-claude-sign-in-ends)). At the
+  computer, in a terminal, the step is the one that the reply, the
+  sentinel and the doctor name. On Linux: `cd / && sudo -u ea-bot env
+  HOME=/home/ea-bot /home/ea-bot/.local/bin/claude auth login`. In Docker:
+  `docker compose run --rm agent claude auth login`. On a Mac: `bash
+  scripts/install/ea-bot-token.sh`. That script makes a long-lived token
+  (`claude setup-token`), stores it as ea-bot and proves it with one short
+  call. The token lasts a year; run the script again before the year ends
+  (`docs/macos-claude-binary.md`). It works on Linux too. A stored token
+  the server refuses reads as logged in to `claude auth status` and fails
+  every turn with a 401: the bot's reply and the sentinel name it from the
+  first such turn. Your own Claude Code's login is separate:
+  `claude auth login`.
 - **The Codex sign-in has ended** (the doctor's `ea-bot: Codex login` or
   `your Codex login`, the sentinel's `ea_bot_codex_login` or
   `owner_codex_login`, or the status light's "Codex sign-in needs you"):
