@@ -53,11 +53,13 @@ class Export:
     folder takes it. Kept after a run:
     `whole` (the local model's prompt), `prompt` (Codex's), `shared` (the
     resident's folder, {name: text}), `text` (the uploaded briefing), and
-    `own` (the owner's manifest)."""
+    `own` (the owner's manifest). `said` is what the thread says of each
+    message, with its id."""
 
     def __init__(self, tmp_path):
         self.mail, self.rows, self.local, self.hosted = {}, [], "", "codex"
         self.gone, self.view_fails, self.hand_over = [], False, True
+        self.said = "see {}"
         self.private, self.shared, self.posts = tmp_path / "private", {}, []
         self.whole = self.prompt = self.text = self.own = ""
 
@@ -122,7 +124,7 @@ def export(env, tmp_path, monkeypatch):  # noqa: F811
         make_dir=lambda *a: x.hand_over, read_text=lambda p: x.shared.get(p.name),
         replace_text=lambda p, text, mode: x.shared.update({p.name: text}) or True))
     monkeypatch.setattr(ce, "_chat", types.SimpleNamespace(private_dir=lambda: x.private))
-    thread = lambda *a, **k: [types.SimpleNamespace(is_self=False, is_bot=False, text=f"see {mid}")  # noqa: E731
+    thread = lambda *a, **k: [types.SimpleNamespace(is_self=False, is_bot=False, text=x.said.format(mid))  # noqa: E731
                               for mid in [*x.mail, *x.gone]]
     for name, value in {
             "FRONTEND": types.SimpleNamespace(post=lambda **k: x.posts.append(k["text"]), upload=lambda **k: None,
@@ -176,7 +178,8 @@ def test_the_gate_off_keeps_nothing_back(export, env):  # noqa: F811
     assert SECRET in export.go().prompt and "ORDINARY-LINE" in export.prompt and export.text == "# By Codex"
 
 
-@pytest.mark.parametrize("how", ["no sender", "no thread", "no check", "damaged config", "damaged rules"])
+@pytest.mark.parametrize("how", ["no sender", "no thread", "no check", "damaged config", "damaged config: null",
+                                 "damaged config: []", "damaged rules"])
 def test_mail_whose_level_cannot_be_decided_is_kept(export, env, monkeypatch, how):  # noqa: F811
     export.rows = [{"id": "r1", "description": "ANY-ROW"}] if "damaged" in how else []
     msg = _open_mail()
@@ -186,8 +189,8 @@ def test_mail_whose_level_cannot_be_decided_is_kept(export, env, monkeypatch, ho
         msg["conversationId"] = ""
     elif how == "no check":
         monkeypatch.setattr(mp, "keep_context", lambda *a, **k: 1 / 0)
-    elif how == "damaged config":
-        (env / "remote-llm.json").write_text('{"switches": {"mail"')
+    elif how.startswith("damaged config"):
+        (env / "remote-llm.json").write_text(how.partition(": ")[2] or '{"switches": {"mail"')
     else:   # the rule that keeps this sender is in the file, which is cut short
         _rules({"text": "Colleague", "match": f"person:{COLLEAGUE}", "level": "local"})
         pr.store_path().write_text(pr.store_path().read_text()[:-20])
@@ -315,6 +318,81 @@ def test_an_email_that_could_not_be_read_is_counted_and_its_rows_are_kept(export
     assert export.go().text.startswith("2 emails named in this conversation could not be read, so they are not")
     export.local, export.hosted = "", None
     assert export.go().text.startswith("2 emails named") and SECRET in export.text
+
+
+@pytest.mark.parametrize("own", [
+    {"kept_level": pr.plain("local")}, {"keep_level": "local"}, {"kept_from_frontier": "a rule"},
+    {"thread_brief": {"kept_from_frontier": "a rule"}}])
+def test_a_row_is_as_close_as_its_own_label(export, own):
+    """The email of its thread is at a more open level than the row says."""
+    person = "kim@vendor.example.com"
+    _rules({"text": "Kim", "match": f"person:{person}", "level": "summary"})
+    msg = _kept_mail(frm=person)
+    _extract(msg, "Hello.")
+    export.rows = [{"id": "r1", "description": SECRET, "conversation_id": "c-kept", **own},
+                   {"id": "r2", "description": "ORDINARY-ROW", "conversation_id": "c-kept"}]
+    export.use(msg)
+    out = export.go().out()
+    assert SECRET not in out and '"r1"' in out and "ORDINARY-ROW" in out
+    assert SECRET not in "".join(export.shared.values()) and SECRET in export.own
+
+
+def test_a_rows_own_label_never_opens_it(export):
+    export.rows = [{"id": f"r{n}", "description": SECRET, "conversation_id": "c-x", **own}
+                   for n, own in enumerate(({"keep_level": "summary"}, {"kept_level": pr.plain("summary")}))]
+    export.use({**_full(SAME, "c-x", "Hello.", frm=COLLEAGUE), "from": {}})
+    out = export.go().out()
+    assert SECRET not in out and '"r0"' in out and '"r1"' in out
+
+
+@pytest.mark.parametrize("closest_first", [True, False])
+def test_a_row_takes_the_closest_level_of_its_threads_emails(closest_first, env, monkeypatch):  # noqa: F811
+    views = [{"kept_level": pr.plain("local")}, {"kept_level": pr.plain("summary")}]
+    monkeypatch.setattr(mp, "messages_view", lambda messages: views if closest_first else views[::-1])
+    held = {mid: _full(mid, "c-two", "Hello.", frm=COLLEAGUE) for mid in (OPEN, SAME)}
+    out = cx.hosted_manifest({"emails": [{"id": mid} for mid in held], "ledger_entries": [
+        {"id": "r1", "description": SECRET, "conversation_id": "c-two"}]}, held)
+    assert SECRET not in json.dumps(out) and [r["id"] for r in out["ledger_entries"]] == ["r1"]
+
+
+@pytest.mark.parametrize("mail", ["off", "shadow", None])
+def test_with_no_keep_rules_in_force_an_email_that_cannot_be_read_holds_no_row(export, env, mail):  # noqa: F811
+    if mail:
+        _write_cfg(env, mail=mail)
+    else:
+        (env / "remote-llm.json").unlink()
+    export.rows = [{"id": "r1", "description": "ROW-ONE", "source_message_id": KEPT, "conversation_id": "c-gone"},
+                   {"id": "r2", "description": "ROW-TWO", "conversation_id": "c-gone"}]
+    export.gone = [KEPT]
+    export.use(_open_mail())
+    out = export.go().out()
+    assert "ROW-ONE" in out and "ROW-TWO" in out and export.text.startswith("1 email named")
+
+
+def test_the_id_of_a_sent_draft_holds_no_row_of_an_email_that_was_read(export):
+    """The draft is gone once it is sent. The email it answers decides."""
+    export.rows = [{"id": "r1", "description": "ROW-ONE", "source_message_id": OPEN, "conversation_id": "c-open",
+                    "draft_id": SAME},
+                   {"id": "r2", "description": "ROW-TWO", "conversation_id": "c-open", "draft_id": SAME},
+                   {"id": "r3", "description": SECRET, "conversation_id": "c-gone", "draft_id": SAME},
+                   {"id": "r4", "description": SECRET, "conversation_id": "c-kept", "draft_id": SAME}]
+    export.gone = [SAME]
+    export.use(_open_mail(), _kept_mail())
+    out = export.go().out()
+    assert "ROW-ONE" in out and "ROW-TWO" in out and SECRET not in out
+    assert all(f'"{r}"' in out for r in ("r3", "r4"))
+    # An id the row also has as its email's is no draft's alone.
+    export.rows = [{**export.rows[0], "description": SECRET, "source_message_id": SAME}]
+    assert SECRET not in export.go().out()
+
+
+def test_an_email_and_a_link_to_it_are_one_email(export):
+    mail = {**_open_mail(), "id": OPEN + "A="}
+    export.use(mail)
+    export.said = "see {0} or https://outlook.example.com/mail/?ItemID=" + OPEN + "A%3D&exvsurl=1"
+    export.go()
+    assert json.loads(export.own)["message_ids_found"] == [mail["id"]]
+    assert "ORDINARY-LINE" in export.prompt and export.text == "# By Codex"
 
 
 def test_an_open_message_of_a_kept_thread_is_kept(export):

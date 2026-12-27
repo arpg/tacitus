@@ -35,12 +35,12 @@ import tarfile
 from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 import ledger as ledger_mod
 import owner_trust
-import privacy_rules
 import resident_io
 
 MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024  # 5MB cap per file
@@ -81,9 +81,10 @@ def html_to_text(html: str) -> str:
 
 
 def extract_message_ids(text: str) -> list[str]:
-    """The Outlook message ids (AAMk...) in the text, each once, in its order."""
+    """The Outlook message ids (AAMk...) in the text, each once, in its order.
+    A link writes some characters of an id as %XX: it is the same id."""
     pattern = r"AAMk[A-Za-z0-9_\-+/=]{20,}"
-    return list(dict.fromkeys(re.findall(pattern, text)))
+    return list(dict.fromkeys(re.findall(pattern, unquote(text))))
 
 
 def fetch_email_context(message_id: str, held: dict | None = None) -> dict | None:
@@ -257,40 +258,52 @@ def hosted_manifest(manifest: dict, held: dict) -> dict:
     export leaves this computer. `held` is {id: the message the email was
     made from}. A kept email carries no file list, `emails_kept` counts
     them, and rows that cannot be checked are left out. A row is no more
-    open than any email it names; one the export could not read counts as
-    kept on the machine."""
+    open than its own label and any email it names. While the keep rules
+    are in force, an email the export could not read counts as kept on the
+    machine; a draft's id does so only where no email of the row was read,
+    since a sent draft is gone."""
     import item_context
     import keep_gate
     import mail_privacy
+    import remote_llm
     emails = manifest.get("emails") or []
     views = mail_privacy.messages_view([held.get(e["id"]) or {"id": e["id"], "receivedDateTime": e.get("date")}
                                         for e in emails])
     shown: list = []
     kept: dict = {}
-    unread = set(manifest.get("emails_unread") or [])
+    read: set = set()
 
     def named(row: dict) -> list:
         return [row[k] for k in ("source_message_id", "conversation_id", "draft_id") if row.get(k)]
 
     for email, view in zip(emails, views):
+        refs = [ref for ref in (email["id"], (held.get(email["id"]) or {}).get("conversationId")) if ref]
+        read.update(refs)
         if view is None:
             files = [{k: v for k, v in a.items() if k != "path"} for a in email.get("attachments") or []]
             shown.append({**email, "attachments": files} if files else email)
             continue
         shown.append(view)
-        for ref in (email["id"], (held.get(email["id"]) or {}).get("conversationId")):
-            if ref:
-                kept[ref] = keep_gate.stricter(kept.get(ref, "full"), keep_gate.label_level(view))
+        for ref in refs:
+            kept[ref] = keep_gate.stricter(kept.get(ref, "full"), keep_gate.label_level(view))
     rows = manifest.get("ledger_entries") or []
-    for row in rows:
-        # The row of an email that could not be read knows its thread.
-        if unread.intersection(named(row)):
-            kept.update(dict.fromkeys(named(row), "local"))
     try:
         if mail_privacy.rules_unread():
             raise RuntimeError("the keep rules cannot be read")
-        levels = [keep_gate.stricter(*(kept.get(ref, "full") for ref in named(row))) for row in rows]
-        rows = item_context.rows_for_lane([r if lv == "full" else {**r, "kept_level": privacy_rules.plain(lv)}
+        unread = set(manifest.get("emails_unread") or []) if remote_llm.enforcing("mail") else set()
+        levels = []
+        for row in rows:
+            mail = {row.get("source_message_id"), row.get("conversation_id")} - {None, ""}
+            lost = unread.intersection(named(row))
+            if lost & mail or (lost and not read & mail):
+                # The row of an email that could not be read knows its thread.
+                kept.update(dict.fromkeys(mail, "local"))
+                levels.append("local")
+            else:
+                levels.append(keep_gate.label_level(row))
+        levels = [keep_gate.stricter(lv, *(kept.get(ref, "full") for ref in named(row)))
+                  for row, lv in zip(rows, levels)]
+        rows = item_context.rows_for_lane([r if lv == "full" else {**r, "keep_level": lv}
                                            for r, lv in zip(rows, levels)])
     except Exception as e:
         print(f"context_export: the ledger rows are left out, the keep check failed: {str(e)[:120]}",
