@@ -32,8 +32,10 @@ stood, and no signal is refused for it. Evidence from before the new
 message is refused; evidence after it proposes, since a reply or an
 archive ends an active thread's work less often than a first ask's. One
 reply closes: his answer to the one person who wrote since the close
-(replied_to_new_ask), a two-sided exchange. A
-message that asks nothing new (a thank-you, an acknowledgement) opens
+(replied_to_new_ask), a two-sided exchange. When more than one person has
+written since, a reply (replied_several_asked) can leave one of them
+without an answer, and it proposes until the user's own answers say
+otherwise. A message that asks nothing new (a thank-you, an acknowledgement) opens
 nothing (ledger.record_courtesy_only).
 
 The hill climb (closure_policy.py) moves whole signals between the two
@@ -124,11 +126,16 @@ LINKED_EVENT = "linked_event"
 # thread can be about something else, so it proposes.
 REPLY_SIGNALS = frozenset({
     "user_replied_outlook", "user_replied_gmail", "send_reply_row", "replied_to_new_ask",
+    "replied_several_asked",
 })
 # The reply that answers the one person who wrote after a row's close
 # (closure_scrubber.answers_new_ask). On a row a new message reopened it
 # is the answer to the new ask, where any other reply only proposes.
 NEW_ASK_REPLY = "replied_to_new_ask"
+# The reply in a thread where more than one person has written since the
+# close: it can leave one of them without an answer. A signal of its own,
+# so a record of replies in two-sided threads never closes such a row.
+SEVERAL_ASKED_REPLY = "replied_several_asked"
 # The user moved the row's own mail out of the inbox. Decisive only on a
 # detector row, the one row whose whole content is that mail.
 ARCHIVE_SIGNALS = frozenset({"user_archived"})

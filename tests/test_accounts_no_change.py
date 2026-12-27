@@ -468,6 +468,22 @@ def test_the_gmail_backend_meets_the_message_shape_of_the_graph_fixture():
     assert got["MSG-SENT-1"]["parentFolderId"] == b.get_folder("sentitems")["id"]
 
 
+def test_the_briefings_closure_pass_can_read_a_thread(world, monkeypatch):
+    """A reply on a row a new message reopened is judged by who has written
+    in the thread since (closure_scrubber.thread_reader)."""
+    import closure_scrubber
+    import scheduling_engine
+    got = {}
+    monkeypatch.setattr(closure_scrubber, "scrub_closures", lambda **kw: got.update(kw) or {
+        "closed": 0, "checked": 0, "closures": []})
+    monkeypatch.setattr(pp, "graph", gc)
+    monkeypatch.setattr(scheduling_engine, "graph", gc)
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        pp.run_full_daily(force_full=True)
+    msgs = got["outlook_thread_fetch"]("conv-MSG-GONE-1")
+    assert [m["id"] for m in msgs] == ["MSG-GONE-1-NEW"]
+
+
 def test_full_daily_and_weekly_run_on_gmail_and_a_google_calendar_with_no_microsoft_call(
         world, monkeypatch):
     """A person with no Microsoft account: the daily and weekly runs read
