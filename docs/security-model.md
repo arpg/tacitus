@@ -1126,7 +1126,9 @@ Forgery) policy in code (B8-01):
   own checked host. The address goes out as the browser wrote it. One
   response is at most 8 MiB, and all of one browser run together 128 MiB.
   One time limit covers the whole run (60 seconds for `--js`, 110 for
-  `web_browser.py`): at its end the browser closes;
+  `web_browser.py`): at its end the browser closes. A read without
+  `--js` has one time limit too, all of its hops and the body together
+  (`http_answer.within`: 60 seconds for a page, 100 for a saved image);
 - raw HTML is capped at 2 MB;
 - `--save-image` is the one mode that writes to disk. It applies the same
   policy and log. It saves only a PNG, JPEG, GIF or WebP file, identified
@@ -1395,7 +1397,8 @@ The resident still needs to read mail and create drafts, which require those
 tokens. The SAFE verbs (search, read, draft, reversible inbox ops) are
 transparently forwarded to an owner-side systemd service called
 `ea-mail-mediator`. This service holds the tokens and executes requests on
-ea-bot's behalf via a request queue in `~/.ea/state/mail-queue`. The GATED
+ea-bot's behalf via a request queue in `~/.ea/state/mail-queue`. An answer
+there that no caller takes is removed after an hour. The GATED
 verbs (send, send-gmail-draft, schedule-send, calendar create/update/delete)
 are refused. They are refused **twice**: first at the ea-bot shim
 (`preprocessor/mail_mediation.py`), and again server-side at the mediator
@@ -2147,9 +2150,10 @@ then `--update` when the audit says its list differs
     gate's own links give the owner's processes the link, the account's name, and reason codes. They
     never give a token, a verifier, or a code that can be traded, since such a code works only with
     the verifier the gate kept. Microsoft's words reach the chat cut to plain characters.
-  - *Time.* Each request to Microsoft gives up after 15 seconds. A finish keeps nothing that took
-    longer than 40 seconds, and the owner's side waits 60, so when the chat says that nothing
-    changed, nothing will. The gate's `info` answers from a snapshot of its sign-in, made again on a
+  - *Time.* Each request to Microsoft gives up after 15 seconds without an answer, and after 35
+    for the whole answer (a host with several addresses, none of which answers, can take up to 15
+    more). A finish keeps nothing that took longer than 40 seconds, and the owner's side waits 60,
+    so when the chat says that nothing changed, nothing will. The gate's `info` answers from a snapshot of its sign-in, made again on a
     thread of its own outside the token lock, so a provider that does not answer slows neither
     `info` nor a request whose token is good.
   - *The save.* Under the token lock, the gate's cache in memory takes the merged entries first,

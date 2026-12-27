@@ -124,8 +124,7 @@ def test_plain_graph_paths_pass(endpoint):
 
 def test_every_request_helper_checks_its_path(monkeypatch):
     calls = []
-    for name in ("get", "post", "patch", "delete"):
-        monkeypatch.setattr(gc.requests, name, lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(gc, "_direct", lambda *a, **k: calls.append(a))
     monkeypatch.setattr(gc, "_headers", lambda: {})
     bad = f"/me/messages/{PLAIN}/send?x="
     for fn, args in ((gc.graph_get, (bad,)), (gc.graph_post, (bad, {})),

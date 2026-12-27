@@ -353,12 +353,12 @@
   },
   "snooze": {
    "guides_only": {
-    "chars": 4260,
-    "sha256": "462655c7558bd74801a0a471dac75a7e041bbad7bee85e7d5d3624b5741443c4"
+    "chars": 4456,
+    "sha256": "69cb5c5deb5128ddbe1d5d308d782a68f647ad4f13ec56b4bae2416f75fc36a2"
    },
    "instructions": {
-    "chars": 28859,
-    "sha256": "42073fcfb2a26be7f34baf3e0f05a6da41428002c23a33f40921b933875222b7"
+    "chars": 29055,
+    "sha256": "a35b5756d4343204110ea9eba03c85ede634a8b5922dd47a16e400d405d35bd9"
    },
    "modules": [
     "snooze"

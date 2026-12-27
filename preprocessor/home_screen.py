@@ -2608,8 +2608,9 @@ class HomeSettings:
     transcript folders' page (transcript_watch.WebSettings,
     /api/settings/transcripts) and the scratch-file tidy's switch (state_tidy.WebSettings,
     /api/settings/tidy) and the Closed without asking page
-    (closed_unasked_page.WebSettings, /api/settings/closed) beside it where
-    the front end has none yet."""
+    (closed_unasked_page.WebSettings, /api/settings/closed) and the threads
+    the owner opened (opened_threads.WebSettings, /api/settings/opened)
+    beside it where the front end has none yet."""
 
     def __init__(self, fe) -> None:
         self.fe = fe
@@ -2643,6 +2644,15 @@ class HomeSettings:
                 pages["closed"] = closed_unasked_page.WebSettings(fe)
             except Exception as e:
                 log.warning("home: the Closed without asking page is not served: %s", e)
+        if isinstance(pages, dict) and "opened" not in pages:
+            try:
+                try:
+                    import opened_threads
+                except ModuleNotFoundError:
+                    from preprocessor import opened_threads
+                pages["opened"] = opened_threads.WebSettings(fe)
+            except Exception as e:
+                log.warning("home: the list of opened threads is not served: %s", e)
 
     def _home(self) -> Home | None:
         return getattr(self.fe, "home", None)

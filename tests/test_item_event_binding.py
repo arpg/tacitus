@@ -179,7 +179,7 @@ def _create_ns(settled: list):
           "FRONTEND": MemoryFrontend(), "notes": []}
     ns.update(_remote_llm_note=lambda *a: ns["notes"].append(a), _release_holds_under=lambda *a: None,
               _replace_buttons_with_status=lambda ch, ts, text: ns.setdefault("status", []).append(text),
-              _plain_error=lambda e, *a: str(e), _calendar_name=lambda *a: "Outlook")
+              _event_failed_line=lambda done, e, *a: f"Not {done}: {e}")
     for name in ("_csv", "_quietly", "_post_result", "_card_short", "_with_closed", "_execute_event_create"):
         exec(compile(bot_source.defs(name, name), "ea-chat-bot.py[block]", "exec"), ns)
 

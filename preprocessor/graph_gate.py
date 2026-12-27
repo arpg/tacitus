@@ -96,6 +96,13 @@ MAX_MESSAGE = 96 * 1024 * 1024       # an attachment travels as base64 in JSON
 # The largest body the gate reads from Microsoft: what fits in one message
 # as base64, with 64 KB left for the headers and the JSON round it.
 MAX_ANSWER = (MAX_MESSAGE - 64 * 1024) // 4 * 3
+# How much longer than its `timeout`, the longest wait for one piece of an
+# answer, the gate may take for one request: the wait for a token, the read
+# that a check or a send's log line needs, and the request itself. The caller
+# waits 45 seconds longer (graph_gate_client.request), so it hears that the
+# time was up, and no write begins after it has left.
+ANSWER_EXTRA_S = 40
+WRITE_NEEDS_S = 10             # a write begins with at least this much of that time left
 SEND_PER_HOUR = 60
 SEND_PER_DAY = 200
 OBSERVE, ENFORCE = "observe", "enforce"
@@ -117,6 +124,10 @@ _ANSWER_HEADERS = ("content-type", "retry-after", "location", "request-id",
 
 # The Teams chat reads: the only use of the chat token.
 _CHAT_PATH = ("/me/chats", "/chats/")
+
+# The errors that say nothing about the sign-in: no whole answer came.
+_NO_ANSWER = (http_answer.TooLarge, http_answer.requests.exceptions.Timeout,
+              http_answer.requests.exceptions.ConnectionError)
 
 
 class Refused(Exception):
@@ -230,9 +241,9 @@ class Gate:
     # -- the parts ---------------------------------------------------------
     def _still_there(self, e: Exception) -> bool:
         """Whether the sign-in is there after `e` stopped a token: the
-        answer was over the size limit, so it was not read, and the cache
-        holds an account to renew."""
-        return isinstance(e, http_answer.TooLarge) and bool(self._held())
+        answer did not come, or was over the size limit and was not read,
+        and the cache holds an account to renew."""
+        return isinstance(e, _NO_ANSWER) and bool(self._held())
 
     def _token(self, kind: str) -> str:
         with self._lock:
@@ -246,12 +257,17 @@ class Gate:
             raise Refused("the gate has no Microsoft sign-in for this", 401)
         return token
 
-    def _call(self, kind: str, method: str, url: str, **kw) -> tuple:
+    def _call(self, kind: str, method: str, url: str, *, end: float, timeout: float = 30, **kw) -> tuple:
+        """Ask Microsoft. `end` is when the time of the caller's request is
+        up, on time.monotonic()."""
         headers = dict(kw.pop("headers", None) or {})
         headers["Authorization"] = f"Bearer {self._token(kind)}"
-        return self._send(method, url, headers=headers, **kw)
+        left = end - time.monotonic()
+        if left < (WRITE_NEEDS_S if method != "GET" else 1):
+            raise http_answer.requests.exceptions.ReadTimeout("the time for this request was up before it was sent")
+        return self._send(method, url, headers=headers, timeout=min(timeout, left), total=left, **kw)
 
-    def _fact(self, base: str, decision: policy.Decision) -> Optional[dict]:
+    def _fact(self, base: str, decision: policy.Decision, end: float) -> Optional[dict]:
         """The one fact a CHECK needs, read with the gate's own token."""
         rest = base.endswith("/api/v2.0")
         field = {policy.IS_DRAFT: "isDraft", policy.NO_GUESTS: "attendees"}[decision.check]
@@ -259,14 +275,14 @@ class Gate:
             field = field[0].upper() + field[1:]
         try:
             status, _h, body = self._call("mail", "GET", base + decision.probe,
-                                          params={"$select": field}, timeout=30)
+                                          params={"$select": field}, end=end)
             return json.loads(body) if status == 200 else None
-        except (Refused, http_answer.TooLarge):
+        except (Refused, http_answer.requests.exceptions.RequestException):
             raise
         except Exception:
             return None
 
-    def _send_record(self, base: str, target: str) -> dict:
+    def _send_record(self, base: str, target: str, end: float) -> dict:
         """Who a draft goes to and its subject, for the log line of a send."""
         rest = base.endswith("/api/v2.0")
         select = "subject,toRecipients,ccRecipients,bccRecipients"
@@ -274,9 +290,9 @@ class Gate:
             select = "Subject,ToRecipients,CcRecipients,BccRecipients"
         try:
             status, _h, body = self._call("mail", "GET", f"{base}/me/messages/{target}",
-                                          params={"$select": select}, timeout=30)
+                                          params={"$select": select}, end=end)
             msg = json.loads(body) if status == 200 else {}
-        except (Refused, http_answer.TooLarge):
+        except (Refused, http_answer.requests.exceptions.RequestException):
             raise
         except Exception:
             msg = {}
@@ -614,6 +630,8 @@ class Gate:
             return {"ok": False, "refused": True, "status": e.status, "why": str(e)}
         except http_answer.TooLarge as e:
             return {"ok": False, "status": e.status, "why": str(e)}
+        except http_answer.requests.exceptions.Timeout as e:
+            return {"ok": False, "timeout": True, "status": 504, "why": str(e)}
 
     # -- what `info` says of the sign-in ---------------------------------------
     # account() may ask Microsoft (a token to renew), so `info` never calls
@@ -680,6 +698,8 @@ class Gate:
         return out
 
     def _request(self, req: dict, peer: tuple) -> dict:
+        timeout = min(float(req.get("timeout") or 30), 300.0)
+        end = time.monotonic() + timeout + ANSWER_EXTRA_S
         method = str(req.get("method") or "").upper()
         url = str(req.get("url") or "")
         kind = "chat" if req.get("kind") == "chat" else "mail"
@@ -697,7 +717,7 @@ class Gate:
         if req.get("data_b64") is not None and method == "GET":
             decision = policy.Decision(policy.DENY, "a read carries no body")
         if decision.verdict == policy.CHECK:
-            decision = policy.settle(decision, self._fact(where[0], decision))
+            decision = policy.settle(decision, self._fact(where[0], decision, end))
 
         observed = False
         spend = None
@@ -732,7 +752,7 @@ class Gate:
                         observed = True
                     else:
                         spend = (decision.target, fingerprint)
-                line["send"] = self._send_record(where[0], decision.target)
+                line["send"] = self._send_record(where[0], decision.target, end)
                 self._count_send()
 
         if method != "GET":
@@ -743,7 +763,7 @@ class Gate:
 
         headers = {k: str(v) for k, v in (req.get("headers") or {}).items()
                    if str(k).lower() in _HEADERS}
-        kw = {"headers": headers, "timeout": min(float(req.get("timeout") or 30), 300.0)}
+        kw = {"headers": headers, "timeout": timeout, "end": end}
         if isinstance(req.get("params"), dict):
             kw["params"] = req["params"]
         if body is not None:
@@ -770,13 +790,13 @@ class Gate:
 
 # -- the process ---------------------------------------------------------------
 def _http_send(method: str, url: str, *, headers=None, params=None, json=None,
-               data=None, timeout=30) -> tuple:
-    import requests
+               data=None, timeout=30, total=30 + ANSWER_EXTRA_S) -> tuple:
     headers = {**(headers or {}), "Accept-Encoding": http_answer.ACCEPT_ENCODING}
-    resp = requests.request(method, url, headers=headers, params=params, json=json,
-                            data=data, timeout=timeout,
-                            allow_redirects=(method == "GET"),
-                            hooks={"response": http_answer.reader(MAX_ANSWER)})
+    with http_answer.within(total) as web:
+        resp = web.request(method, url, headers=headers, params=params, json=json,
+                           data=data, timeout=timeout,
+                           allow_redirects=(method == "GET"),
+                           hooks={"response": http_answer.reader(MAX_ANSWER)})
     return resp.status_code, dict(resp.headers), resp.content
 
 

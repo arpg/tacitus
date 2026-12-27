@@ -716,6 +716,10 @@ def export(tmp_path, monkeypatch, computer):
         if "package" in cmd:
             out = Path(cmd[cmd.index("--export-dir") + 1])
             briefings.append((out / "briefing.md").read_text())
+        if "collect" in cmd:
+            (Path(cmd[cmd.index("--output-dir") + 1]) / "manifest.json").write_text("{}")
+        if "hosted" in cmd:
+            return SimpleNamespace(returncode=0, stdout='{"emails_kept": 0}', stderr="")
         return SimpleNamespace(returncode=1, stdout="{}", stderr="")
     monkeypatch.setattr(subprocess, "run", run)
 
