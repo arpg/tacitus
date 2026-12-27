@@ -218,6 +218,24 @@ def present(path: Path) -> bool:
         raise cannot_read(path, e) from None
 
 
+def read_settings(path: Path) -> bytes | None:
+    """The bytes of a file a phase reads, None when it is not there. In the
+    resident's tree the owner reads through resident_io, as it writes
+    (resident_tree), so what a phase puts back there is what the resident
+    can read itself. A read that is refused stops the run."""
+    if not present(path):
+        return None
+    rio = resident_tree() if path.is_relative_to(EA_DIR) else None
+    if rio is None:
+        return path.read_bytes()
+    data = rio.read_bytes(path)
+    if data is None:
+        raise SystemExit(f"  {path} was not read as the assistant's account, so setup stopped and left it as it "
+                         f"is. It must be a plain file that account can read. Move it away or replace it, then "
+                         f"run this again.")
+    return data
+
+
 def check_settings_readable() -> None:
     """Stop when the settings directory is there and this login cannot list it."""
     try:
@@ -260,9 +278,10 @@ def load_existing(filename: str) -> dict:
     closed switches (CLOSED_WHEN_DAMAGED); keep_damaged keeps its text
     when the file is saved."""
     path = CONFIG_DIR / filename
-    if not present(path):
+    data = read_settings(path)
+    if data is None:
         return {}
-    found = _settings_in(path.read_bytes())
+    found = _settings_in(data)
     return copy.deepcopy(CLOSED_WHEN_DAMAGED.get(filename, {})) if found is None else found
 
 
@@ -315,14 +334,10 @@ def keep_damaged(path: Path) -> Path | None:
     original is closed to, and through resident_io on the resident's tree.
     The copy, or None when there is no file or it is sound. A copy that
     cannot be made stops the run, with the file as it was."""
-    if not present(path):
-        return None
-    data = path.read_bytes()
-    if _settings_in(data) is not None:
+    data = read_settings(path)
+    if data is None or _settings_in(data) is not None:
         return None
     rio = resident_tree() if path.is_relative_to(EA_DIR) else None
-    if rio:  # what goes back into the resident's tree is what the resident can read
-        data = rio.read_bytes(path)
     mode = path.stat().st_mode & 0o640
     kept = base = path.with_name(f"{path.name}.damaged-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}")
     listed = rio.list_dir(path.parent) if rio else [("", n) for n in os.listdir(path.parent)]
@@ -334,7 +349,7 @@ def keep_damaged(path: Path) -> Path | None:
     stop = (f"  {path} is damaged and could not be copied, so it was not replaced. "
             f"Move it away, then run this again.")
     if rio:
-        if data is None or listed is None or not rio.replace_bytes(kept, data, mode=mode):
+        if listed is None or not rio.replace_bytes(kept, data, mode=mode):
             raise SystemExit(stop)
         return kept
     try:
@@ -395,7 +410,8 @@ def close_damaged(filename: str, asked: str = "") -> None:
     kept beside it (scripts/install/setup.sh, before it reads the file;
     `asked` is the mode its --profile names)."""
     path = CONFIG_DIR / filename
-    if present(path) and _settings_in(path.read_bytes()) is None:
+    data = read_settings(path)
+    if data is not None and _settings_in(data) is None:
         save_config(filename, load_existing(filename), asked)
 
 
@@ -403,14 +419,13 @@ def merge_env_file(path: Path, data: dict, mode: int = 0o600):
     """Merge key=value pairs into an env file, preserving existing keys/order."""
     existing: dict = {}
     order: list = []
-    if present(path):
-        for line in path.read_text().splitlines():
-            if "=" in line and not line.strip().startswith("#"):
-                k, v = line.split("=", 1)
-                k = k.strip()
-                if k not in existing:
-                    order.append(k)
-                existing[k] = v.strip()
+    for line in (read_settings(path) or b"").decode().splitlines():
+        if "=" in line and not line.strip().startswith("#"):
+            k, v = line.split("=", 1)
+            k = k.strip()
+            if k not in existing:
+                order.append(k)
+            existing[k] = v.strip()
     for k, v in data.items():
         if k not in existing:
             order.append(k)
@@ -638,9 +653,8 @@ def make_tree() -> None:
 def read_vips() -> list[str]:
     """The addresses in vip_senders.txt, comments left out."""
     vip_path = CONFIG_DIR / "vip_senders.txt"
-    if not present(vip_path):
-        return []
-    return [line.strip() for line in vip_path.read_text().splitlines()
+    data = read_settings(vip_path)
+    return [line.strip() for line in (data or b"").decode().splitlines()
             if line.strip() and not line.startswith("#")]
 
 
@@ -1222,9 +1236,10 @@ def archive_default() -> bool:
     file is damaged, and on when no file has a value."""
     tiers = _owner_tiers()
     for path in ([tiers.store_path()] if tiers else []) + [CONFIG_DIR / Q.AUTONOMY_FILE]:
-        if not present(path):
+        data = read_settings(path)
+        if data is None:
             continue
-        found = _settings_in(path.read_bytes())
+        found = _settings_in(data)
         if found is None:
             return False
         block = found.get("inbox_as_completion")
