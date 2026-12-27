@@ -989,5 +989,41 @@ def test_a_gmail_install_read_through_the_outlook_verbs_is_logged_as_gmail(env, 
     assert rows[-1]["provider"] == "gmail"
 
 
+# ── the level comes from every text part a read shows ─────────────────
+
+ASK = "Dear Professor, I am seeking PhD positions in your lab. SECRET-LINE is my number."
+HEAD = "On Mon, Nov 2, 2026 at 9:00 AM Morgan <morgan@mail.example.net> wrote:"
+SHAPES = {
+    "the quote is in the html alone": {"body": "Noon works for me.",
+                                       "html": f"<p>Noon works for me.</p><p>{HEAD}</p><blockquote>"
+                                               f"{ASK.replace('PhD', '<b>PhD</b>')}</blockquote>"},
+    "two html parts around a file": {"body": "<p>Noon works for me.</p>", "html": "<p>Noon works for me.</p>",
+                                     "text_parts": ["<p>Noon works for me.</p>",
+                                                    f"<p>{ASK.replace(' positions', '<br> positions')}</p>"]},
+    "a plain part beside another body": {"body": "Noon works for me.", "html": "",
+                                         "text_parts": ["Noon works for me.", ASK]},
+}
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("tool", ["gmail_client", "mail_actions"])
+@pytest.mark.parametrize("mode", ["enforce", "sealed"])
+def test_a_gmail_message_is_decided_from_every_text_the_read_shows(env, shape, tool, mode):
+    _write_cfg(env, mail=mode)
+    make, get = (gmail, GET) if tool == "gmail_client" else (unified, UNIFIED_GET)
+    msg = {**make(frm=PLAIN, name="Kim Reed"), **SHAPES[shape]}
+    out, refusal = served(*get, CHAT, msg)
+    text = json.dumps(out)
+    assert not refusal and "SECRET-LINE" not in text and "whole_score" not in text
+    assert pr.plain("local") in text
+    assert served(*get, CRON, msg) == (None, mp.KEPT_REFUSAL)
+    # The same shapes with nothing of the kind in them are open.
+    plain = json.loads(json.dumps(msg).replace("PhD", "good").replace("Professor", "Kim"))
+    out, _ = served(*get, CHAT, plain)
+    if mode == "enforce":
+        assert out == plain
+    assert pr.plain("local") not in json.dumps(out)
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

@@ -122,7 +122,7 @@ def _level(msg, **ctx):
     pr.reset()
     c = pr.build_context(rl.config(), own_convs=ctx.pop("own_convs", ()), engaged=ctx.pop("engaged", ()),
                          user={ME}, **ctx)
-    return pr.for_message(msg, BODY, ctx=c)["level"]
+    return mp.keep_decision(msg, BODY, rl.config(), ctx=c)[1]["level"]
 
 
 def _store(env) -> dict:

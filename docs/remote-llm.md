@@ -388,6 +388,39 @@ Each extraction record carries a keep level. The level is decided in code,
 again at every read, from the facts the extraction stored (`keep_facts`:
 the keep-list reason, the applicant score, the act of the user that exempts
 it, the participants), the rules in force and the user's engagement now.
+The facts come from the whole text of the message, the quoted history
+included; the model gets the new text alone. A reader that shows a part of
+a message scores the whole of it too, with no second read of the mailbox,
+and marks the row (`admissions_filter.whole_score`); the mediator takes the
+mark out of a kept row. A read that carries text is decided from that text
+and from the record, and the closer of the two holds
+(`mail_privacy.text_decision`). When a read of a message or a thread finds
+a closer level than the record has, the record gets that level, so every
+other reader (a search, a list, the ledger, the scheduled lanes) follows.
+
+A quote counts by who wrote it (`admissions_filter.match`,
+`mail_privacy._as_quoted`), and each person's words count by themselves:
+
+- the user's own words, or those of someone at the institution, do not
+  close the mail of a person he writes with. From anyone else the address
+  on a quote is only a claim, so the words count;
+- someone else's words count, also when the one who quotes them is no
+  applicant. When the user opened the message they come from (a rule, a
+  restored sender, a person he writes with) and that message is in the
+  thread, the reply is no closer than it is;
+- the user's own message or draft is as close as the message it quotes or
+  answers.
+
+One phrase of the applicant kind counts at the start of a text. Further
+down (`BODY_CHARS`) a newsletter or a proposal has one by the way, so more
+than one must be there. What the user opened (a rule, a restored sender or
+thread, his own mail) stays open.
+
+A rule that opens mail ("mail from this address is normal mail") is for the
+one who wrote the message. A rule for the address of a mailing list does
+not open a post whose sender is the person who posted it: each person who
+posts needs a rule. In the same way two people who quote the same
+applicant need a rule each.
 
 | Level | Plain words | The cron lanes | A chat turn | Ledger, threads, cards | Files |
 |---|---|---|---|---|---|

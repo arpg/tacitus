@@ -809,10 +809,13 @@ def participants(msg: dict) -> list[str]:
 def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = False,
                   ctx: dict | None = None) -> dict:
     """What a decision needs of one Graph-shaped message, from its headers
-    and text, in code: the keep-list reason, whether it is applicant mail
-    (and its score), the act of the user that exempts it (OWNER_ACTS), the
-    participants and the sender's name. Stored on the record as
-    keep_facts; no text is kept."""
+    and text (its whole text, admissions_filter.whole_text, or a row's text
+    with the WHOLE_SCORE its reader gave), in code: the keep-list reason,
+    whether it is applicant mail (its score, and `quoted`, whose words say
+    so when its own do not), the act of the user that exempts it
+    (OWNER_ACTS), the participants and the sender's name. A message of the
+    user's own is applicant mail only by the words it quotes from someone
+    outside. Stored on the record as keep_facts; no text is kept."""
     cfg = cfg if cfg is not None else remote_llm.config()
     people = participants(msg)
     listed = ""
@@ -823,19 +826,29 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
     frm = _addr(msg.get("from"))
     facts = {"listed": listed, "topic": False, "score": 0, "exempt": "",
              "participants": people, "name": _name(msg.get("from"))[:80]}
-    if own or not frm or remote_llm.keep_list(cfg).get("admissions", True) is False:
+    if not (own or frm) or remote_llm.keep_list(cfg).get("admissions", True) is False:
         return facts
     try:
         import admissions_filter as af
+        user = (ctx or {}).get("user") or _user_addresses()
         # The user's own address on a message his mailbox does not show as
         # sent (`own` False) opens nothing: the text is scored.
-        if af.is_internal(frm) and frm not in ((ctx or {}).get("user") or _user_addresses()):
+        if not own and af.is_internal(frm) and frm not in user:
             return facts
-        score, _kinds = af.score_text(msg.get("subject") or "", body or "")
+        said = msg.get(af.WHOLE_SCORE) or af.match(msg.get("subject") or "", body or "")
+        if own:
+            others = [a for a in people if a not in user]
+            inside = bool(others) and all(af.is_internal(a) for a in others)
+            # A quote that names nobody is a colleague's when every other
+            # person on the message is one.
+            facts["quoted"] = [a for a in said["quoted"] if a not in user
+                               and not (af.is_internal(a) if a else inside)]
+            facts["topic"] = bool(facts["quoted"])
+            return facts
     except Exception:
         return facts
-    facts["score"] = score
-    if score >= af.MATCH_SCORE:
+    facts.update(score=said["score"], quoted=[] if said["alone"] else list(said["quoted"]))
+    if said["score"]:
         facts["topic"] = True
         try:
             ctx = ctx if ctx is not None else context()
@@ -889,6 +902,14 @@ def _matches(rule: dict, *, sender: str, name: str, people: list[str]) -> bool:
     return False
 
 
+def _internal(addr: str) -> bool:
+    try:
+        import admissions_filter as af
+        return bool(addr) and af.is_internal(addr)
+    except Exception:
+        return False
+
+
 def decide(facts: dict, *, sender: str = "", name: str = "", conv: str = "", own: bool = False,
            ctx: dict | None = None) -> dict:
     """{"level", "reason", "rule", "files_kept", "engaged"} for one
@@ -914,6 +935,19 @@ def decide(facts: dict, *, sender: str = "", name: str = "", conv: str = "", own
     if listed:
         return out("local", listed, "privacy-keep-list")
     topic = bool(facts.get("topic")) and ctx.get("keep", {}).get("admissions", True) is not False
+    quoted = facts.get("quoted") or []
+    if topic and quoted and own:
+        # The user's own message with an applicant's words below his: as
+        # closed as a message from each of them.
+        each = [decide({**facts, "quoted": [], "exempt": "", "name": ""}, sender=a, conv=conv, ctx=ctx)
+                for a in quoted]
+        return min(each, key=lambda d: rank(d["level"]))
+    if topic and quoted and all(a in ctx.get("user", ()) or _internal(a) for a in quoted) and \
+            engaged_reason(facts, sender=sender, name=name, conv=conv, own=own, ctx=ctx):
+        # Someone the user writes with answers him, and the words that match
+        # are the user's own or a colleague's, quoted below the answer. From
+        # anyone else the address on a quote is only a claim.
+        topic = False
     files = bool(topic and _first(rules, "attachments"))
     for i, r in enumerate(rules):
         if r.get("match") in PERSON_MATCHES and _matches(r, sender=sender, name=name, people=people):
@@ -938,16 +972,6 @@ def decide(facts: dict, *, sender: str = "", name: str = "", conv: str = "", own
         if why:
             level, rule_id = erule["level"], erule.get("id") or ""
     return out(level, "admissions", rule_id, files=files, engaged=why)
-
-
-def for_message(msg: dict, body: str = "", cfg: dict | None = None, *, own: bool = False,
-                ctx: dict | None = None) -> dict:
-    """decide() for a Graph-shaped message read here (the tagger, the
-    plugin triggers, the hosted admissions digest)."""
-    ctx = ctx if ctx is not None else context()
-    facts = message_facts(msg, body, cfg if cfg is not None else ctx.get("cfg"), own=own, ctx=ctx)
-    return decide(facts, sender=_addr(msg.get("from")), name=_name(msg.get("from")),
-                  conv=msg.get("conversationId") or "", own=own, ctx=ctx)
 
 
 # ── Teams chats ───────────────────────────────────────────────────────
