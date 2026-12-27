@@ -7,7 +7,7 @@
 deploy/macos/graph-gate-packages.txt pins each package at one version, for
 the one Python version Apple ships. This asks the OSV database
 (https://osv.dev), which holds PyPI's and GitHub's advisories, about each of
-them. For the version that fixes an advisory it asks PyPI whether that version
+them. Run by hand, it also asks PyPI whether the version that fixes an advisory
 supports the gate's Python.
 
 scripts/dev/gate-advisories-judged.txt names the advisories a person judged
@@ -20,7 +20,8 @@ also knows an old version that has some. Everything else is "could not ask".
 .github/workflows/gate-advisories.yml runs it each day with `--issue`. The
 issue and the workflow's log are public, and an advisory nobody has judged is
 not: there it says only that there is something to look at and how to see it.
-No package, version, id or number of advisories, also not in an error.
+No package, version, id or number of advisories, also not in an error. The log
+shows how long the run took, so it asks nothing that depends on what it found.
 Standard library only; `--issue` calls `gh`.
 
 Exit 0: nothing to say, or the issue is as it must be (closed when nothing is
@@ -50,7 +51,7 @@ OSV = "https://api.osv.dev/v1/query"
 KNOWN_BAD = ("requests", "2.30.0")  # has advisories: a database that says "none" is not answering
 BOT = "github-actions[bot]"
 WAITS = (5, 20)  # seconds before the second and the third try
-QUIET = timedelta(days=30)
+REMIND = timedelta(days=30)
 
 # What the public sees: fixed texts, so nothing the check found can be in them.
 TITLE = "The daily check of the Graph gate's packages has something to look at"
@@ -145,8 +146,8 @@ def supports(name: str, version: str, python: str, ask=fetch) -> bool | None:
     return any(pins.spec_ok(f"{python}.{n}", info["requires_python"] or "") for n in range(30))
 
 
-def check(packages: str, judged_text: str, python: str, today: date, ask=fetch) -> list[dict]:
-    """What a person has to look at: [{name, version, id, fixed, supported, again}]."""
+def check(packages: str, judged_text: str, today: date, ask=fetch) -> list[dict]:
+    """What a person has to look at: [{name, version, id, fixed, again}]."""
     entries, looked_at = pins.parse(packages), judged(judged_text)
     if not entries:
         raise CannotAsk(f"{PACKAGES} names no package")
@@ -159,19 +160,19 @@ def check(packages: str, judged_text: str, python: str, today: date, ask=fetch) 
             if dates and max(dates) > today:
                 continue
             out.append({"name": e.name, "version": e.version, "fixed": adv["fixed"], "again": bool(dates),
-                        "id": min(adv["ids"], key=lambda i: (not i.startswith("GHSA-"), i)),
-                        "supported": supports(e.name, adv["fixed"], python, ask) if adv["fixed"] else None})
+                        "id": min(adv["ids"], key=lambda i: (not i.startswith("GHSA-"), i))})
     return sorted(out, key=lambda f: (f["name"], f["id"]))
 
 
-def line(f: dict, python: str) -> str:
+def line(f: dict, python: str, ask=fetch) -> str:
     if not f["fixed"]:
         fix = "The check found no version that fixes it."
     else:
+        ok = supports(f["name"], f["fixed"], python, ask)
         fix = f"Fixed in {f['fixed']}, " + {
             True: f"which supports Python {python}.",
             False: f"which does not support Python {python}.",
-            None: f"but PyPI did not say whether that version supports Python {python}."}[f["supported"]]
+            None: f"but PyPI did not say whether that version supports Python {python}."}[ok]
     again = " Judged before; its date to look again has come." if f["again"] else ""
     return f"{f['name']} {f['version']}: https://osv.dev/vulnerability/{f['id']} . {fix}{again}"
 
@@ -184,7 +185,8 @@ What to do with each one:
   (python3 scripts/pinned_packages.py line NAME==VERSION prints them).
 - It does not affect the gate: add one line to {JUDGED}. That file is public.
 - It does affect the gate, and no fixed version supports Python {python}: write it only in a private
-  advisory (SECURITY.md), never in an issue, a pull request or the judged file."""
+  advisory (SECURITY.md), never in an issue, a pull request or the judged file. Until {PACKAGES}
+  has its fix, add no line for the others either: the public files then show which one is left."""
 
 
 def gh_api(path: str, method: str = "GET", payload: dict | None = None):
@@ -198,8 +200,9 @@ def gh_api(path: str, method: str = "GET", payload: dict | None = None):
 
 def keep_issue(repo: str, something: bool, now: datetime, api=gh_api) -> str:
     """One open issue while there is something to look at, closed when nothing
-    is left. A comment, which GitHub sends to people, when the issue has been
-    quiet for 30 days: it does not tell the public that the list changed."""
+    is left. A comment, which GitHub sends to people, every 30 days: it does
+    not tell the public that the list changed. Only the check's own comments
+    count, since anyone can write on the issue."""
     mine = api(f"repos/{repo}/issues?state=open&creator={BOT.replace('[', '%5B').replace(']', '%5D')}&per_page=100")
     issue = next((i for i in mine if i["title"] == TITLE and i["user"]["login"] == BOT), None)
     if issue is None:
@@ -212,7 +215,9 @@ def keep_issue(repo: str, something: bool, now: datetime, api=gh_api) -> str:
     if not something:
         api(path, "PATCH", {"state": "closed"})
         return f"Closed #{issue['number']}."
-    if now - datetime.fromisoformat(issue["updated_at"].replace("Z", "+00:00")) >= QUIET:
+    since = f"{now - REMIND:%Y-%m-%dT%H:%M:%SZ}"
+    if issue["created_at"] <= since and not any(
+            (c["user"] or {}).get("login") == BOT for c in api(f"{path}/comments?since={since}&per_page=100")):
         api(f"{path}/comments", "POST", {"body": REMINDER})
     return f"#{issue['number']} is open."
 
@@ -222,7 +227,7 @@ def look(now: datetime) -> tuple[list[dict], str]:
     script = (ROOT / "deploy/macos/graph-gate.sh").read_text(encoding="utf-8")
     python = re.search(r"^PY_FOR=(\d+\.\d+)$", script, re.M).group(1)
     return check((ROOT / PACKAGES).read_text(encoding="utf-8"),
-                 (ROOT / JUDGED).read_text(encoding="utf-8"), python, now.date()), python
+                 (ROOT / JUDGED).read_text(encoding="utf-8"), now.date()), python
 
 
 def main(argv: list[str] | None = None) -> int:

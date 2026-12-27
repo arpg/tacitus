@@ -3,10 +3,13 @@ packages for known advisories. Every package, id and version is made up, and
 nothing here asks the network."""
 from __future__ import annotations
 
+import io
+import json
 import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -28,13 +31,9 @@ def _record(id_, *aliases, name="made-up-client", events=({"introduced": "0"}, {
                 {"type": "ECOSYSTEM", "events": list(events)}]}], **more}
 
 
-def _ask(records=(), requires=">=3.9", known=True):
-    """A stand-in for the two services."""
+def _ask(records=(), known=True):
+    """A stand-in for the database of advisories."""
     def ask(url, body=None):
-        if url != ga.OSV:
-            if requires is None:
-                raise ga.CannotAsk("no answer")
-            return requires if isinstance(requires, dict) else {"info": {"requires_python": requires}}
         name = body["package"]["name"]
         if name == ga.KNOWN_BAD[0]:
             return {"vulns": [_record("GHSA-known", name=name)]} if known else {}
@@ -43,7 +42,17 @@ def _ask(records=(), requires=">=3.9", known=True):
 
 
 def _check(records=(), judged="", **kw):
-    return ga.check(PACKAGES, judged, "3.9", TODAY, _ask(records, **kw))
+    return ga.check(PACKAGES, judged, TODAY, _ask(records, **kw))
+
+
+def _pypi(requires=">=3.9"):
+    """A stand-in for PyPI."""
+    def ask(url):
+        assert url == "https://pypi.org/pypi/made-up-client/1.3.0/json"
+        if requires is None:
+            raise ga.CannotAsk("no answer")
+        return requires if isinstance(requires, dict) else {"info": {"requires_python": requires}}
+    return ask
 
 
 def test_no_advisory_is_a_clean_answer():
@@ -55,8 +64,8 @@ def test_one_advisory_in_two_databases_is_one_line_with_the_later_fix(turn):
     records = [_record("PYSEC-2029-7", "CVE-2029-1"),
                _record("GHSA-aaaa-bbbb-cccc", "CVE-2029-1", events=({"introduced": "0"}, {"fixed": "1.10.0"}))]
     found = _check(records[::turn])
-    assert [(f["name"], f["version"], f["id"], f["fixed"], f["supported"]) for f in found] == [
-        ("Made_Up.client", "1.2.3", "GHSA-aaaa-bbbb-cccc", "1.10.0", True)]
+    assert [(f["name"], f["version"], f["id"], f["fixed"]) for f in found] == [
+        ("Made_Up.client", "1.2.3", "GHSA-aaaa-bbbb-cccc", "1.10.0")]
     assert _check(records[::turn], "PYSEC-2029-7 2030-01-11 the gate has no proxy") == []
 
 
@@ -79,7 +88,7 @@ def test_the_fix_is_the_nearest_one_above_the_pin():
     ({}, "did not say whether that version supports Python 3.9."),
 ])
 def test_the_line_says_whether_the_fix_supports_the_gates_python(requires, says):
-    line = ga.line(_check([_record("GHSA-aaaa")], requires=requires)[0], "3.9")
+    line = ga.line(_check([_record("GHSA-aaaa")])[0], "3.9", _pypi(requires))
     assert "Made_Up.client 1.2.3" in line and "GHSA-aaaa" in line and "1.3.0" in line and line.endswith(says)
 
 
@@ -94,7 +103,7 @@ def test_a_judged_advisory_is_left_out_until_its_date(id_):
     assert [f["id"] for f in _check(records, f"# a note\n{id_} 2030-01-11 the gate has no proxy\n")] == ["GHSA-dddd"]
     back = _check(records, f"{id_} 2030-01-10 the gate has no proxy\n")
     assert [(f["id"], f["again"]) for f in back] == [("GHSA-aaaa", True), ("GHSA-dddd", False)]
-    assert "Judged before" in ga.line(back[0], "3.9")
+    assert "Judged before" in ga.line(back[0], "3.9", _pypi())
 
 
 @pytest.mark.parametrize("line", ["GHSA-aaaa", "GHSA-aaaa 2030-02-01", "GHSA-aaaa soon no proxy"])
@@ -117,7 +126,7 @@ def test_an_answer_that_is_not_a_list_of_advisories_does_not_count():
 
 def test_an_empty_package_list_does_not_count():
     with pytest.raises(ga.CannotAsk):
-        ga.check("# nothing\n", "", "3.9", TODAY, _ask())
+        ga.check("# nothing\n", "", TODAY, _ask())
 
 
 def test_every_page_of_an_answer_is_read():
@@ -143,11 +152,14 @@ def test_a_service_that_does_not_answer_is_tried_again_then_an_error(monkeypatch
 
 
 # -- the exit codes --------------------------------------------------------------
+needs_judged = pytest.mark.skipif(not (ROOT / ga.JUDGED).exists(),
+                                  reason="this copy of the repository has no developer files")
+
+
+@needs_judged
 def test_the_real_files_read_and_the_exit_code_says_what_happened(monkeypatch, capsys):
     """The shipped package list, judged file and Python version parse here, so
     a pull request that breaks one of them fails."""
-    if not (ROOT / ga.JUDGED).exists():
-        pytest.skip("this copy of the repository has no developer files")
     asked = []
 
     def ask(url, body=None):
@@ -163,10 +175,12 @@ def test_the_real_files_read_and_the_exit_code_says_what_happened(monkeypatch, c
 
 
 def test_a_person_who_runs_it_sees_everything(monkeypatch, capsys):
-    monkeypatch.setattr(ga, "look", lambda now: (_check([_record("GHSA-aaaa")]), "3.9"))
+    monkeypatch.setattr(ga, "look", lambda now: (_check([_record("GHSA-aaaa"), _record("GHSA-bbbb")]), "3.9"))
+    monkeypatch.setattr(ga, "supports", lambda *a: True)
     assert ga.main([]) == 1
     out = capsys.readouterr().out
-    assert "Made_Up.client 1.2.3" in out and "GHSA-aaaa" in out and "1.3.0" in out and "SECURITY.md" in out
+    assert out.count("Made_Up.client 1.2.3") == 2 and "GHSA-aaaa" in out and "GHSA-bbbb" in out
+    assert "Fixed in 1.3.0, which supports" in out and "SECURITY.md" in out
 
 
 # -- what the public sees --------------------------------------------------------
@@ -175,19 +189,48 @@ NOW = datetime(2030, 1, 10, 6, 41, tzinfo=timezone.utc)
 
 
 class GitHub:
-    def __init__(self, *issues):
-        self.issues, self.writes = list(issues), []
+    """A stand-in that filters as GitHub does: a query left out or wrong gives other issues."""
+    def __init__(self, *issues, comments=()):
+        self.issues, self.comments, self.writes = list(issues), list(comments), []
 
     def __call__(self, path, method="GET", payload=None):
         if method == "GET":
-            return self.issues
+            url = urlsplit(path)
+            query = {k: v[0] for k, v in parse_qs(url.query).items()}
+            if url.path == "repos/made/up/issues/5/comments":
+                return [c for c in self.comments if c["created_at"] >= query.get("since", "")]
+            assert url.path == "repos/made/up/issues"
+            return [i for i in self.issues if query.get("state", "open") in (i["state"], "all")
+                    and query.get("creator", i["user"]["login"]) == i["user"]["login"]]
         self.writes.append((method, path.removeprefix("repos/made/up/issues"), payload))
         return {"number": 7}
 
 
-def _issue(days=0, login=ga.BOT, title=ga.TITLE):
-    quiet_since = (NOW - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"number": 5, "title": title, "user": {"login": login}, "body": "", "updated_at": quiet_since}
+def _ago(days):
+    return (NOW - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _issue(days=0, login=ga.BOT, title=ga.TITLE, state="open"):
+    return {"number": 5, "title": title, "user": {"login": login}, "state": state, "created_at": _ago(days)}
+
+
+def _comment(days, login=ga.BOT):
+    return {"user": login and {"login": login}, "created_at": _ago(days)}
+
+
+class Web:
+    """A stand-in for the network: the requests made, and an answer for each."""
+    def __init__(self, records=(), down=()):
+        self.records, self.down, self.asked = list(records), down, []
+
+    def __call__(self, request, timeout):
+        body = json.loads(request.data) if request.data else {}
+        name = body["package"]["name"] if body else None
+        self.asked.append((request.full_url, name))
+        if name in self.down:
+            raise OSError(f"no answer about {name}")
+        known = [_record("GHSA-known", name=name)] if body.get("version") == ga.KNOWN_BAD[1] else []
+        return io.BytesIO(json.dumps({"vulns": known or (self.records if name == "msal" else [])}).encode())
 
 
 @pytest.mark.parametrize("issues", [(), (_issue(days=40),)])
@@ -206,15 +249,51 @@ def test_the_log_and_the_issue_are_the_same_whatever_the_check_found(monkeypatch
     assert not re.search(r"made.up.client|1\.2\.3|1\.3\.0|GHSA|CVE", str(seen), re.I)
 
 
-def test_a_check_that_fails_is_red_and_keeps_the_reason_out_of_the_public_log(monkeypatch, capsys):
+@needs_judged
+def test_the_public_run_asks_the_same_whatever_the_check_found(monkeypatch):
+    """The public log shows how long a run took."""
+    monkeypatch.setattr(ga, "keep_issue", lambda repo, something, now: str(something))
+    asked = []
+    for ids in ([], ["GHSA-aaaa", "GHSA-bbbb", "GHSA-cccc"]):
+        web = Web([_record(i, name="msal") for i in ids])
+        monkeypatch.setattr(ga.urllib.request, "urlopen", web)
+        assert bool(ga.look(NOW)[0]) == bool(ids)
+        web.asked.clear()
+        assert ga.main(["--issue", "made/up"]) == 0
+        asked.append(web.asked)
+    assert asked[0] == asked[1] and {url for url, _ in asked[0]} == {ga.OSV}
+
+
+@needs_judged
+def test_a_service_that_fails_names_no_package_in_the_public_log(monkeypatch, capsys):
+    web = Web(down=["msal"])
+    monkeypatch.setattr(ga.urllib.request, "urlopen", web)
+    monkeypatch.setattr(ga.time, "sleep", lambda s: None)
+    assert ga.main(["--issue", "made/up"]) == 2
+    out = capsys.readouterr()
+    assert web.asked[-1] == (ga.OSV, "msal")
+    assert out.err == "" and out.out == f"::error::The check got no answer that counts. To see why, run {ga.SEE}.\n"
+
+
+@pytest.mark.parametrize("error", [ga.CannotAsk, KeyError])
+def test_a_check_that_fails_is_red_and_keeps_the_reason_out_of_the_public_log(monkeypatch, capsys, error):
     def down(now):
-        raise ga.CannotAsk("made-up-client 1.2.3 GHSA-aaaa")
+        raise error("made-up-client 1.2.3 GHSA-aaaa")
     monkeypatch.setattr(ga, "look", down)
     assert ga.main(["--issue", "made/up"]) == 2
     out = "".join(capsys.readouterr())
     assert out.startswith("::error::") and "made-up-client" not in out and "GHSA" not in out
     assert ga.main([]) == 2
     assert "made-up-client" in capsys.readouterr().out
+
+
+def test_a_github_call_that_fails_is_an_error(monkeypatch, tmp_path):
+    gh = tmp_path / "gh"
+    gh.write_text("#!/bin/sh\necho '{}'\necho 'HTTP 403' >&2\nexit 1\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    with pytest.raises(ga.CannotAsk, match="HTTP 403"):
+        ga.gh_api("repos/made/up/issues")
 
 
 def test_an_issue_not_written_is_red_and_says_why(monkeypatch, capsys):
@@ -229,18 +308,20 @@ def test_an_issue_not_written_is_red_and_says_why(monkeypatch, capsys):
 
 # -- the one issue ---------------------------------------------------------------
 def test_something_to_look_at_opens_one_issue():
-    github = GitHub(_issue(login="someone"), _issue(title="Another"))
+    github = GitHub(_issue(login="someone"), _issue(title="Another"), _issue(state="closed"))
     ga.keep_issue("made/up", True, NOW, github)
     [(method, path, payload)] = github.writes
     assert (method, path, payload["title"], payload["body"]) == ("POST", "", ga.TITLE, ga.BODY)
 
 
-@pytest.mark.parametrize("days, writes", [
-    (29, []), (30, [("POST", "/5/comments", {"body": ga.REMINDER})])])
-def test_an_open_issue_gets_a_reminder_only_after_30_quiet_days(days, writes):
-    github = GitHub(_issue(days=days))
+@pytest.mark.parametrize("days, comments, reminds", [
+    (29, [], False), (30, [], True),
+    (70, [_comment(40), _comment(29)], False), (70, [_comment(31)], True),
+    (70, [_comment(31), _comment(1, "someone"), _comment(1, None)], True)])
+def test_an_open_issue_gets_a_reminder_every_30_days_whoever_else_writes_on_it(days, comments, reminds):
+    github = GitHub(_issue(days=days), comments=comments)
     ga.keep_issue("made/up", True, NOW, github)
-    assert github.writes == writes
+    assert github.writes == ([("POST", "/5/comments", {"body": ga.REMINDER})] if reminds else [])
 
 
 def test_with_nothing_left_the_open_issue_closes():
@@ -257,6 +338,7 @@ def test_the_workflow_runs_on_a_schedule_with_the_least_it_needs():
     if not WORKFLOW.exists():
         pytest.skip("this copy of the repository has no workflow files")
     text = WORKFLOW.read_text()
+    assert "continue-on-error" not in text
     assert re.search(r"schedule:\n\s+- cron:", text)
     assert re.search(r"^permissions: \{\}$", text, re.M)
     assert re.findall(r"^    if: (.+)$", text, re.M) == ["github.ref == 'refs/heads/main'"]

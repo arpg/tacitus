@@ -5,4 +5,6 @@
 #   ID YYYY-MM-DD the reason, in one line
 #
 # This file is public. An advisory that does affect the gate does not belong
-# here: report it as SECURITY.md says.
+# here: report it as SECURITY.md says. Until deploy/macos/graph-gate-packages.txt
+# has its fix, add no line for the others either: what this file leaves out
+# would show which one it is.

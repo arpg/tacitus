@@ -2089,11 +2089,14 @@ then `--update` when the audit says its list differs
     list. One issue is open in the repository while there is an advisory nobody has judged. The issue
     and the workflow's log are public, so they say only that there is something to look at. To see it,
     run `python3 scripts/dev/gate_advisories.py` on a computer with the repository: it names each
-    advisory, the version that fixes it, and whether that version supports the gate's Python. An issue
-    that is quiet for 30 days gets a reminder, the same text each time. An advisory that is new while
-    the issue is open can wait that long for a notice. The check closes the issue when nothing is
-    left. An advisory judged not to affect the gate has a line in the public file
-    `scripts/dev/gate-advisories-judged.txt`, with a date to look again. A run that could not ask fails.
+    advisory, the version that fixes it, and whether that version supports the gate's Python. While
+    the issue is open it gets a reminder every 30 days, the same text each time. An advisory that is
+    new in that time can wait that long for a notice. The check closes the issue when nothing is left.
+    An advisory judged not to affect the gate has a line in the public file
+    `scripts/dev/gate-advisories-judged.txt`, with a date to look again. For one that does affect the
+    gate, that file gets no new line until the package list has the fix, because the list of the
+    others shows which one is left. The issue stays open for that time. Anyone can comment on the
+    issue, and a comment does not stop the reminder. A run that could not ask fails.
   - *The service.* A LaunchDaemon (`org.ea-system.ea-graph-gate`) starts a small program of root's.
     It makes the socket's folder, reads the gate's settings, becomes `ea-keys` and starts the gate
     in a sandbox. The sandbox lets the gate write only in its own folders, and it cannot read the
