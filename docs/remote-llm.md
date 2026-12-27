@@ -399,23 +399,28 @@ a closer level than the record has, the record gets that level, so every
 other reader (a search, a list, the ledger, the scheduled lanes) follows.
 
 A quote counts by who wrote it (`admissions_filter.match`,
-`mail_privacy._as_quoted`):
+`mail_privacy._as_quoted`), and each person's words count by themselves:
 
 - the user's own words, or those of someone at the institution, do not
   close the mail of a person he writes with. From anyone else the address
   on a quote is only a claim, so the words count;
-- someone else's words count. When the user opened the message they come
-  from (a rule, a restored sender, a person he writes with) and that
-  message is in the thread, the reply is no closer than it is;
-- the user's own message or draft is as close as the message it quotes.
+- someone else's words count, also when the one who quotes them is no
+  applicant. When the user opened the message they come from (a rule, a
+  restored sender, a person he writes with) and that message is in the
+  thread, the reply is no closer than it is;
+- the user's own message or draft is as close as the message it quotes or
+  answers.
 
-One phrase of the applicant kind anywhere in a message counts, so a long
-newsletter with one line about open positions is kept whole. A privacy rule
-for its sender ("mail from this address is normal mail") opens it. What the
-user opened (a rule, a restored sender or thread, his own mail) stays open.
+One phrase of the applicant kind counts at the start of a text. Further
+down (`BODY_CHARS`) a newsletter or a proposal has one by the way, so more
+than one must be there. What the user opened (a rule, a restored sender or
+thread, his own mail) stays open.
 
-The tick decides older records again, once each, a few threads at a time
-and with no model call (`mail_privacy.recheck_levels`; the last 90 days).
+A rule that opens mail ("mail from this address is normal mail") is for the
+one who wrote the message. A rule for the address of a mailing list does
+not open a post whose sender is the person who posted it: each person who
+posts needs a rule. In the same way two people who quote the same
+applicant need a rule each.
 
 | Level | Plain words | The cron lanes | A chat turn | Ledger, threads, cards | Files |
 |---|---|---|---|---|---|
