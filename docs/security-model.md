@@ -852,6 +852,11 @@ them, and only where a person turned Codex on.
   own Codex by its path, with the image's own folders as the PATH. The check
   does not pass when anyone but root can change that Codex or the program
   that makes its sandbox.
+- *Whose sign-in it uses.* ea-bot's is in the `ea-bot-codex` volume. The
+  owner's own, which sorts the mail, is in `owner-codex`: the folder is
+  0700 and the sign-in 0600, both the owner's, and root sets that again at
+  each start. Only `scheduler`, `setup` and `owner` have the volume. The
+  containers of the bot and of the agent shell do not.
 
 **Connectors load only where a lane grants one.** The account's claude.ai
 connectors (task trackers, docs, design, CRM, as well as Gmail, Calendar and
