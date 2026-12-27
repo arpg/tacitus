@@ -156,6 +156,8 @@ PARTICIPANT_CAP = 20
 UNREAD = "the rules cannot be read"
 
 _ADDR = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+# What no single person's name holds: a list of names, or an address.
+_NOT_ONE_NAME = re.compile(r"[;<>]|\S@\S")
 _DOMAIN = re.compile(r"(?<![\w@.])@?((?:[a-z0-9-]+\.)+[a-z]{2,})\b", re.I)
 
 
@@ -233,35 +235,41 @@ def name_opens_refusal() -> str:
 
 def check(priv: dict, *, new: bool = False) -> dict:
     """A privacy matcher made whole, or RuleError: a known match, a level,
-    a value where the match needs one, and no domain-wide opening. With
-    `new` (a rule being made), no rule by name that opens mail either; a
-    rule already in the store is read as it is, and decide() keeps only
-    the closing effect of one by name."""
+    a value that can match mail where the match needs one and none where it
+    does not, and no domain-wide opening. With `new` (a rule being made),
+    no rule by name that opens mail either; a rule already in the store is
+    read as it is, and decide() keeps only the closing effect of one by
+    name."""
     if not isinstance(priv, dict):
         raise RuleError("a privacy rule needs a match and a level")
     match = str(priv.get("match") or "").strip().lower()
     level = str(priv.get("level") or "").strip().lower()
-    value = str(priv.get("value") or "").strip()
+    value = priv.get("value") or ""
     if match not in MATCHES:
         raise RuleError(f"the match must be one of {', '.join(MATCHES)}")
     if level not in LEVELS:
         raise RuleError(f"the level must be one of {', '.join(LEVELS)}")
     out = {"match": match, "level": level}
-    if match in PERSON_MATCHES:
+    if match not in PERSON_MATCHES:
+        if value:
+            raise RuleError(f"a rule for {match} names nobody; a rule for one sender is a person, name or "
+                            "domain rule")
+    else:
+        value = value.strip() if isinstance(value, str) else ""
         if match == "person":
             value = value.lower().lstrip("<").rstrip(">")
-            if not _ADDR.fullmatch(value):
+            if not (_ADDR.fullmatch(value) and remote_llm._KEEP_ENTRY["addresses"].fullmatch(value)):
                 raise RuleError("a person rule names one email address")
         elif match == "domain":
             value = value.lower().lstrip("@.").rstrip(".")
-            if "@" in value or "." not in value:
-                raise RuleError("a domain rule names a domain, such as example.org")
+            if "." not in value or not remote_llm._KEEP_ENTRY["domains"].fullmatch(value):
+                raise RuleError("a domain rule names one domain, such as example.org")
             if level in OPEN_LEVELS:
                 raise RuleError("a rule that opens mail names one person; a whole domain can only "
                                 "be kept closer (local or facts)")
         else:
-            if not name_key(value):
-                raise RuleError("a name rule needs a first and a last name; or give the address")
+            if not name_key(value) or _NOT_ONE_NAME.search(value):
+                raise RuleError("a name rule needs one person's first and last name; or give the address")
             if new and level in OPEN_LEVELS:
                 raise RuleError(name_opens_refusal())
         out["value"] = value
@@ -337,6 +345,12 @@ def _prefs():
 def _is_privacy(rule: dict) -> bool:
     scopes = rule.get("scopes")
     return isinstance(scopes, list) and SCOPE in [str(s).strip().lower() for s in scopes]
+
+
+def _rid(rule) -> str:
+    """The entry's id, or "" for one that has none or whose id is no text."""
+    rid = rule.get("id") if isinstance(rule, dict) else None
+    return rid if isinstance(rid, str) else ""
 
 
 # The entries of a store read from a file that are no rule at all, with
@@ -505,7 +519,7 @@ def shown(data: dict) -> dict:
     texts = {d["id"]: d["text"] for d in DEFAULTS}
 
     def row(r):
-        text = (texts.get(r.get("id")) or _answer_text(r)) if isinstance(r, dict) else None
+        text = (texts.get(_rid(r)) or _answer_text(r)) if isinstance(r, dict) else None
         return {**r, "text": text} if text else r
     return {**data, "rules": [row(r) for r in data.get("rules") or []]}
 
@@ -611,14 +625,14 @@ def effective(data: dict | None = None) -> list[dict]:
     "level", "value"?, "text", "source", "builtin"}."""
     data = data if data is not None else rules_data()
     rules = [r for r in data.get("rules") or [] if isinstance(r, dict)]
-    by_id = {r.get("id"): r for r in rules}
+    by_id = {_rid(r): r for r in rules}
     own = []
     for i, r in enumerate(rules):
-        if r.get("id") in DEFAULT_IDS or not _is_privacy(r) or r.get("status", "active") != "active":
+        if _rid(r) in DEFAULT_IDS or not _is_privacy(r) or r.get("status", "active") != "active":
             continue
         p = rule_privacy(r)
         if p:
-            own.append((str(r.get("date") or ""), i, {**p, "id": r.get("id") or "", "text": r.get("text") or "",
+            own.append((str(r.get("date") or ""), i, {**p, "id": _rid(r), "text": r.get("text") or "",
                                                      "source": r.get("source") or "", "builtin": False}))
     own.sort(key=lambda x: (x[0], x[1]), reverse=True)
     out = [row for _d, _i, row in own]
@@ -633,11 +647,21 @@ def effective(data: dict | None = None) -> list[dict]:
 
 def _readable(entry) -> bool:
     """The code can say what this entry of the store does: a retired rule,
-    a built-in one, or an active privacy rule with a matcher and a level."""
-    if not isinstance(entry, dict) or entry.get("status", "active") not in ("active", "retired"):
+    a built-in one, or an active privacy rule with a matcher and a level.
+    An entry with a built-in rule's id is that rule as the code holds it
+    (effective), so one that asks for something else, or for a closer
+    level, is not read."""
+    if not isinstance(entry, dict) or entry.get("status", "active") not in ("active", "retired") or \
+            not isinstance(entry.get("id", ""), str):
         return False
-    return entry.get("status") == "retired" or entry.get("id") in DEFAULT_IDS or \
-        (_is_privacy(entry) and rule_privacy(entry) is not None)
+    if entry.get("status") == "retired":
+        return True
+    p = rule_privacy(entry)
+    held = next((d["privacy"] for d in DEFAULTS if d["id"] == entry.get("id")), None)
+    if held is None:
+        return _is_privacy(entry) and p is not None
+    return entry.get("privacy") is None or \
+        bool(p) and p["match"] == held["match"] and rank(p["level"]) >= rank(held["level"])
 
 
 def unreadable(data: dict | None = None) -> list[int]:
@@ -651,7 +675,7 @@ def unreadable(data: dict | None = None) -> list[int]:
 def seed(data: dict) -> list[str]:
     """Add the built-in rules the store lacks (an edit of `change`);
     returns their ids. A retired one is not brought back."""
-    have = {r.get("id") for r in data.get("rules") or [] if isinstance(r, dict)}
+    have = {_rid(r) for r in data.get("rules") or []}
     added = []
     for d in DEFAULTS:
         if d["id"] in have:
@@ -674,7 +698,7 @@ def ensure_seeded(path: Path | None = None) -> list[str] | None:
         return []
     try:
         data = _owner_data()
-        have = {r.get("id") for r in data.get("rules") or [] if isinstance(r, dict)}
+        have = {_rid(r) for r in data.get("rules") or []}
         if all(i in have for i in DEFAULT_IDS):
             return []
         return change(seed) or []
@@ -1198,9 +1222,10 @@ def name_openers(data: dict | None = None) -> list[str]:
 
 
 def repairs(cfg: dict | None = None) -> list[str]:
-    """What of the owner's rules and keep list cannot be read, each with
-    what it does until then and the step that repairs it; [] when all is
-    read. An entry is named by its number, never by its text."""
+    """What of the owner's rules, keep list and mail gate settings cannot be
+    read, each with what it does until then and the step that repairs it;
+    [] when all is read. An entry is named by its number, never by its
+    text."""
     cfg = cfg if cfg is not None else remote_llm.config()
     held = ("mail is held to its facts and every Teams chat is kept" if remote_llm.enforcing("mail", cfg)
             else "nothing says whose mail to keep")
@@ -1218,7 +1243,12 @@ def repairs(cfg: dict | None = None) -> list[str]:
         out.append(f"{'entry' if one else 'entries'} {', '.join(map(str, bad[:5]))}{' and more' if bad[5:] else ''} "
                    f"of your privacy rules cannot be read, so {held}: correct {'it' if one else 'them'} in "
                    f"{store_path()}, or take {'it' if one else 'them'} out")
-    keep = cfg.get("keep_unread") or []
+    gate = cfg.get("gate_unread") or []
+    if gate:
+        out.append(f"the settings of your mail gate cannot be read ({'; '.join(gate)}), so {held}: correct them in "
+                   f"{remote_llm.CONFIG_FILE}, or set mail to off there if you have no model of your own "
+                   "(docs/remote-llm.md)")
+    keep = [k for k in cfg.get("keep_unread") or [] if k not in gate]
     if keep:
         out.append(f"your keep list cannot be read ({'; '.join(keep[:5])}), so {held}: correct "
                    f"{remote_llm.KEEP_KEY} in {remote_llm.CONFIG_FILE} (docs/remote-llm.md)")
@@ -1237,6 +1267,9 @@ def doctor_row(cfg: dict | None = None) -> tuple[str, str, str]:
     if cfg.get("keep_legacy_key"):
         fixes.append(f"rename {remote_llm.LEGACY_KEEP_KEY} to {remote_llm.KEEP_KEY} in "
                      f"{remote_llm.CONFIG_FILE}")
+    if cfg.get("keep_unknown_key"):
+        fixes.append(f"{remote_llm.CONFIG_FILE} has a setting that starts with keep_ and that no code reads, so it "
+                     f"keeps nothing: correct its name (the keep list is {remote_llm.KEEP_KEY})")
     fixes += repairs(cfg)
     by_name = name_openers()
     if by_name:

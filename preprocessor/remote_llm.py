@@ -334,12 +334,66 @@ def _absent(path) -> bool:
     return False
 
 
+def _gate_unread(raw: dict, endpoint: str, model: str) -> list[str]:
+    """What of the mail gate's own settings cannot be read, in words that
+    quote nothing. A switch that is not written, or false, is off. An
+    endpoint and a model that cannot be used count when the endpoint is
+    written or the switch asks for them; with neither, no model is set up."""
+    switch = raw.get("mail", "off")
+    known = switch is False or switch in MODES
+    out = [] if known else ["the mail switch is not one of its values"]
+    if not (endpoint.startswith("https://") and model) and \
+            (endpoint or not known or switch in ("enforce", "ghost", "sealed")):
+        out.append("the endpoint and the model cannot be used")
+    return out
+
+
+def _read_keep_list(cfg: dict, raw: dict) -> None:
+    """The keep list of the file, into `cfg`, with what of it cannot be
+    read (`keep_unread`)."""
+    ns = raw.get(KEEP_KEY)
+    named_as = next((k for k in (KEEP_KEY, LEGACY_KEEP_KEY) if k in raw), "")
+    unread = [f"{named_as} is not an object"] if named_as and not isinstance(raw[named_as], dict) else []
+    if not isinstance(ns, dict) and isinstance(raw.get(LEGACY_KEEP_KEY), dict):
+        # The key's old name reads as the new one; the doctor asks the
+        # owner to rename it.
+        ns = raw[LEGACY_KEEP_KEY]
+        cfg["keep_legacy_key"] = True
+        _note_legacy_key()
+    ns = ns if isinstance(ns, dict) else {}
+    domains, bad_domains = _keep_entries(ns, "domains")
+    addresses, bad_addresses = _keep_entries(ns, "addresses")
+    unread += bad_domains + bad_addresses
+    cfg[KEEP_KEY] = {"domains": domains, "addresses": addresses,
+                     "admissions": ns.get("admissions") is not False}
+    if any(k not in ("domains", "addresses", "admissions") and not k.startswith("_") for k in ns):
+        unread.append("it has a part that is not domains, addresses or admissions")
+    if unread:
+        cfg["keep_unread"] = (cfg.get("keep_unread") or []) + unread
+    if any(k.startswith("keep_") and k not in (KEEP_KEY, LEGACY_KEEP_KEY) for k in raw):
+        cfg["keep_unknown_key"] = True
+    # Enabled plugins add domains (docs/plugins.md, mail rules); they never
+    # remove one the owner listed.
+    try:
+        try:
+            import plugin_registry as _plugins
+        except ModuleNotFoundError:
+            from preprocessor import plugin_registry as _plugins
+        extra = _plugins.mail_rules().get("keep_from_frontier_domains") or []
+    except Exception:
+        extra = []
+    if extra:
+        doms = cfg[KEEP_KEY]["domains"]
+        cfg[KEEP_KEY]["domains"] = doms + [d for d in extra if d not in doms]
+
+
 def config() -> dict:
     """The validated config. All switches off outside an owner process,
     when the file is absent, or when it names no https endpoint and model.
-    `keep_unread` is there only when the keep list, or the whole file
-    (_damaged), cannot be read as it is written: what is wrong, in words
-    that quote nothing of it. Mail is then kept (privacy_rules.decide)."""
+    `keep_unread` is there only when the keep list, the mail gate's own
+    settings (`gate_unread` too), or the whole file (_damaged) cannot be
+    read as it is written: what is wrong, in words that quote nothing of
+    it. Mail is then kept (privacy_rules.decide)."""
     cfg = _off()
     if not _owner():
         return cfg
@@ -368,7 +422,19 @@ def config() -> dict:
     cfg["merge_offer"] = "off" if raw.get("merge_offer") == "off" else "on"
     endpoint = str(raw.get("endpoint") or "").strip().rstrip("/")
     model = str(raw.get("model") or "").strip()
+    gate_unread = _gate_unread(raw, endpoint, model)
+    if gate_unread:
+        cfg["gate_unread"], cfg["keep_unread"] = gate_unread, list(gate_unread)
     if not endpoint.startswith("https://") or not model:
+        if gate_unread:
+            # The gate stays as the owner set it, and on when his word for
+            # it cannot be read; the keep list still names its people.
+            cfg["mail"] = "enforce" if raw.get("mail", False) not in (False, "off", "shadow") else "off"
+            _read_keep_list(cfg, raw)
+        else:
+            ks = raw.get(KEEP_KEY) or raw.get(LEGACY_KEEP_KEY)
+            if ks and (not isinstance(ks, dict) or ks.get("domains") or ks.get("addresses")):
+                cfg["keep_unused"] = True
         return cfg
     cfg["endpoint"], cfg["model"] = endpoint, model
     # The model that reads images: a name, "" when the file says false or
@@ -464,6 +530,8 @@ def config() -> dict:
     for part in PARTS:
         val = raw.get(part)
         cfg[part] = val if val in MODES else "off"
+    if gate_unread:
+        cfg["mail"] = "enforce"
     # The ghost windows (ghost_week.py): {"mail": {"from", "until"},
     # "scheduling": {"from", "until"}}, dates as YYYY-MM-DD.
     ghost = raw.get("ghost") if isinstance(raw.get("ghost"), dict) else {}
@@ -472,36 +540,7 @@ def config() -> dict:
         w = ghost.get(part) if isinstance(ghost.get(part), dict) else {}
         cfg["ghost"][part] = {"from": str(w.get("from") or "").strip(),
                               "until": str(w.get("until") or "").strip()}
-    ns = raw.get(KEEP_KEY)
-    named_as = next((k for k in (KEEP_KEY, LEGACY_KEEP_KEY) if k in raw), "")
-    unread = [f"{named_as} is not an object"] if named_as and not isinstance(raw[named_as], dict) else []
-    if not isinstance(ns, dict) and isinstance(raw.get(LEGACY_KEEP_KEY), dict):
-        # The key's old name reads as the new one; the doctor asks the
-        # owner to rename it.
-        ns = raw[LEGACY_KEEP_KEY]
-        cfg["keep_legacy_key"] = True
-        _note_legacy_key()
-    ns = ns if isinstance(ns, dict) else {}
-    domains, bad_domains = _keep_entries(ns, "domains")
-    addresses, bad_addresses = _keep_entries(ns, "addresses")
-    unread += bad_domains + bad_addresses
-    cfg[KEEP_KEY] = {"domains": domains, "addresses": addresses,
-                     "admissions": ns.get("admissions") is not False}
-    if unread:
-        cfg["keep_unread"] = unread
-    # Enabled plugins add domains (docs/plugins.md, mail rules); they never
-    # remove one the owner listed.
-    try:
-        try:
-            import plugin_registry as _plugins
-        except ModuleNotFoundError:
-            from preprocessor import plugin_registry as _plugins
-        extra = _plugins.mail_rules().get("keep_from_frontier_domains") or []
-    except Exception:
-        extra = []
-    if extra:
-        doms = cfg[KEEP_KEY]["domains"]
-        cfg[KEEP_KEY]["domains"] = doms + [d for d in extra if d not in doms]
+    _read_keep_list(cfg, raw)
     return cfg
 
 

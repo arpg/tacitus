@@ -1036,9 +1036,10 @@ def local(task: str, *, switch_local: bool, cfg: dict | None = None,
 
 def mail_mode(raw: str, cfg: dict | None = None, routing: dict | None = None) -> str:
     """The mail part's mode after the table: `local` lifts off and shadow
-    to enforce (sealed and ghost stay); `hosted` turns the gate off."""
+    to enforce (sealed and ghost stay), with settings that cannot be read
+    too; `hosted` turns the gate off."""
     c = choice("mail", cfg=cfg, routing=routing)
-    if c == "local" and raw in ("off", "shadow"):
+    if raw in ("off", "shadow") and (c == "local" or value("mail", routing) == "local" and c == "auto"):
         return "enforce"
     if c == "hosted":
         return "off"

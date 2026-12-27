@@ -29,18 +29,42 @@ ENTRY = {"id": "p-9", "kind": "instruction", "scopes": ["privacy"], "text": "Kee
          "date": "2026-11-02", "status": "active",
          "privacy": {"match": "person", "value": PAT, "level": "local"}}
 
+
+def _with(**over):
+    return {**ENTRY, "privacy": {**ENTRY["privacy"], **over}}
+
+
 BAD_STORES = ["", "{", "[]", "null", '"rules"', "{}", '{"rules": null}', '{"rules": {}}', '{"rules": "none"}']
 BAD_ENTRIES = [None, 7, "keep Pat close", [ENTRY], {}, {**ENTRY, "privacy": None}, {**ENTRY, "privacy": "local"},
                {**ENTRY, "privacy": {**ENTRY["privacy"], "level": "closed"}},
                {**ENTRY, "privacy": {**ENTRY["privacy"], "match": "team"}},
                {**ENTRY, "privacy": {**ENTRY["privacy"], "value": ""}},
                {**ENTRY, "status": "on"}, {**ENTRY, "status": None},
+               *[_with(match="domain", value=v) for v in (
+                   ["third.example.com"], {"third.example.com": True}, 3.5, "third.example.com, other.example.net",
+                   "third.example.com other.example.net", "*.example.com", "https://third.example.com",
+                   "<third.example.com>", "third..example.com", "example")],
+               *[_with(match="name", value=v) for v in (
+                   {"first": "Pat"}, ["Pat Doe"], "Pat Doe; Sam Roe", "Pat Doe <pat@other.example.net>")],
+               _with(value=[PAT]), _with(value="pat@other..example.net"),
+               *[_with(match=m) for m in ("participant", "topic", "engaged", "attachments")],
+               *[{**_with(level="full"), "id": i} for i in (["p-9"], {"p": 9}, 9, None)],
+               {**ENTRY, "id": "privacy-applicant-mail"},
+               {**ENTRY, "id": "privacy-engaged-applicants", "privacy": {"match": "engaged", "level": "local"}},
                {**ENTRY, "scopes": None}, {**ENTRY, "scopes": "privacy"}, {**ENTRY, "scopes": ["mail"]}]
 BAD_KEEP = [None, 3, True, "mil", ["mil"], {**KEEP, "domains": None}, {**KEEP, "domains": 3},
             {**KEEP, "domains": {"mil": True}}, {**KEEP, "domains": [["mil"]]}, {**KEEP, "domains": ["mil", 3]},
             {**KEEP, "domains": "mil, example.org"}, {**KEEP, "domains": ["mil example.org"]},
             {**KEEP, "addresses": None}, {**KEEP, "addresses": {"a": SAM}},
-            {**KEEP, "addresses": [None]}, {**KEEP, "addresses": ["Sam Example"]}]
+            {**KEEP, "addresses": [None]}, {**KEEP, "addresses": ["Sam Example"]},
+            {**KEEP, "people": [SAM]}]
+# Private settings that are JSON and whose mail gate cannot be read: a key
+# with None as its value is not in the file at all.
+BAD_GATE = [*[{"mail": json.dumps(v)} for v in (None, True, 1, [], ["enforce"], {}, "", "Enforce", "enforced")],
+            *[{"endpoint": v} for v in ("null", "[]", '["https://llm.example.edu/v1"]', "3", '""',
+                                        '"http://llm.example.edu/v1"', None)],
+            *[{"model": v} for v in ("null", '""', "false", None)],
+            {"mail": "null", "endpoint": None}]
 
 
 @pytest.fixture
@@ -71,6 +95,13 @@ def _config(d, raw=None, **over):
     owner_trust.write_owner_file(d / rl.CONFIG_FILE, (raw if raw is not None else json.dumps(cfg)).encode(),
                                  mode=0o600)
     _fresh()
+
+
+def _gate(d, bad, **over):
+    """The good settings with the raw text of some keys replaced."""
+    keys = {k: json.dumps(v) for k, v in {"endpoint": "https://llm.example.edu/v1", "model": "m-1",
+                                          "mail": "enforce", rl.KEEP_KEY: KEEP, **over}.items()}
+    _config(d, raw="{%s}" % ", ".join(f'"{k}": {v}' for k, v in {**keys, **bad}.items() if v is not None))
 
 
 def _store(d, *extra, raw=None):
@@ -164,6 +195,7 @@ def test_an_entry_that_cannot_be_read_counts_for_the_whole_file(env, entry):
     assert (_level(QUINN), _level(PAT), _level(SAM)) == ("local", "facts", "local")
     _said(f"entry {n} of your privacy rules cannot be read")
     # a change to the rules leaves the entry where it is
+    assert pr.change(pr.seed) == []
     pr.change(lambda d: prefs.add_rule(d, kind="instruction", scopes=["privacy"], text="Another.", quote="x",
                                        source="chat", match="domain:third.example.com", level="facts"))
     _fresh()
@@ -176,6 +208,43 @@ def test_an_entry_that_cannot_be_read_counts_for_the_whole_file(env, entry):
 def test_a_retired_entry_and_a_built_in_one_need_no_matcher(env):
     _store(env, {**ENTRY, "status": "retired", "privacy": None})
     assert pr.unreadable() == [] and _level(PAT) == "full"
+    data = {"rules": [{k: v for k, v in r.items() if k != "privacy"} for r in pr.effective({"rules": []})]}
+    assert pr.unreadable(data) == []
+
+
+def test_a_built_in_rule_holds_whatever_its_status_says(env):
+    data = {"rules": []}
+    pr.seed(data)
+    for r in data["rules"]:
+        r["status"] = "paused"
+    assert {r["id"] for r in pr.effective(data)} == set(pr.DEFAULT_IDS)
+    assert pr.unreadable(data) == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("match", ["domain:third.example.com, other.example.net", "domain:*.example.com",
+                                   "domain:https://third.example.com", "name:Pat Doe; Sam Roe",
+                                   "person:pat@other..example.net"])
+def test_a_rule_that_can_match_nobody_is_refused_when_it_is_made(env, match):
+    before = (env / pr.STORE_FILE).read_text()
+    with pytest.raises(ValueError):
+        pr.change(lambda d: prefs.add_rule(d, kind="instruction", scopes=["privacy"], text="Another.", quote="x",
+                                           source="chat", match=match, level="local"))
+    assert (env / pr.STORE_FILE).read_text() == before
+
+
+@pytest.mark.parametrize("match", ["domain:@Third.Example.com.", "name:O'Brien, Pat", "name:Pat Doe (she/her)",
+                                   "person:<Pat@Other.example.net>"])
+def test_a_rule_written_another_way_is_still_a_rule(env, match):
+    pr.change(lambda d: prefs.add_rule(d, kind="instruction", scopes=["privacy"], text="Another.", quote="x",
+                                       source="chat", match=match, level="local"))
+    assert pr.repairs() == []
+
+
+def test_no_rule_opens_mail_above_its_facts_while_another_cannot_be_read(env):
+    _store(env, _with(level="summary"))
+    assert _level(PAT) == "summary"
+    _store(env, _with(level="summary"), None)
+    assert _level(PAT) == "facts"
 
 
 @pytest.mark.parametrize("keep", BAD_KEEP)
@@ -206,12 +275,51 @@ def test_private_settings_that_cannot_be_read_keep_the_mail_gate_on(env, raw, mo
     assert (_level(SAM), _level(PAT), _level(QUINN)) == ("facts", "facts", "local")
     assert mr.keeps_mail(cfg) and mr.keep_listed(cfg)
     for value in ("local", "hosted", "auto"):
-        assert mr.mail_mode(cfg["mail"], cfg, {"routes": {"mail": value}}) == "enforce", value
+        assert mr.mail_mode(cfg["mail"], cfg, {"tasks": {"mail": value}}) == "enforce", value
     _said("your keep list cannot be read (the file cannot be read)")
     # no pass over the mail runs with no model to read for it
+    assert mr.choice("mail", cfg=cfg, routing={"tasks": {"mail": "local"}}) == "auto"
     want = {"skipped": "remote-llm.json cannot be read"}
     assert mp.tick() == want and mp.backfill(3) == want
     _config(env)
+    _good(env)
+
+
+@pytest.mark.parametrize("bad", BAD_GATE)
+def test_mail_gate_settings_that_cannot_be_read_keep_the_gate_on(env, bad):
+    _gate(env, bad)
+    cfg = rl.config()
+    assert rl.mode("mail") == "enforce" and mr.keeps_mail(cfg)
+    # the rest of the file is read, so the people it names stay closer
+    assert (_level(SAM), _level(QUINN), _level(PAT), _applicant()) == ("local", "local", "facts", "local")
+    _said("the settings of your mail gate cannot be read")
+    fix = pr.doctor_row()[2]
+    assert "your keep list" not in fix and "llm.example" not in fix and "m-1" not in fix
+    _gate(env, {})
+    _good(env)
+
+
+@pytest.mark.parametrize("off", ["false", '"off"', None])
+def test_a_mail_gate_that_is_off_stays_off(env, off):
+    # as it is with no model at all, or with one housekeeping line
+    for bad in ({}, {"endpoint": None, "model": None}, {"endpoint": '""', "model": '""'}, {"endpoint": "null"}):
+        _gate(env, {"mail": off, **bad})
+        assert rl.mode("mail") == "off" and "keep_unread" not in rl.config(), bad
+    # an endpoint that cannot be used is said, and the switch still stands
+    _gate(env, {"mail": off, "endpoint": '"http://llm.example.edu/v1"'})
+    assert rl.mode("mail") == "off" and _light() == [] and pr.doctor_row()[0] == "WARN"
+    # the owner's table asks for the gate, so the gate holds
+    assert mr.mail_mode("off", rl.config(), {"tasks": {"mail": "local"}}) == "enforce"
+    assert mr.mail_mode("off", rl.config(), {"tasks": {"mail": "auto"}}) == "off"
+
+
+def test_a_setting_that_no_code_reads_is_named(env):
+    _config(env, keep_from_fronteir=KEEP)
+    status, _detail, fix = pr.doctor_row()
+    assert status == "WARN" and "starts with keep_" in fix and "fronteir" not in fix
+    assert "keep_unread" not in rl.config() and _light() == []
+    # a note of the owner's in the list is no part of it
+    _config(env, keep_from_frontier={**KEEP, "_doc": "why"})
     _good(env)
 
 
@@ -247,6 +355,128 @@ def test_the_people_store_and_the_scheduler_stop_on_a_keep_list_that_cannot_be_r
     assert people._policy_holds([])["unread"] == ["privacy rules"]
 
 
+# Both ways the lanes meet settings that cannot be read: no endpoint in them,
+# and a file that holds everything but the keep list.
+DAMAGED = [dict(raw="{"), dict(raw=json.dumps({"mail": "enforce", "endpoint": None, rl.KEEP_KEY: None}))]
+
+
+def _mail(frm=PAT):
+    return {"id": "m1", "conversationId": "c1", "subject": "Lunch", "bodyPreview": "Lunch tomorrow?",
+            "from": {"emailAddress": {"address": frm, "name": "Pat"}},
+            "toRecipients": [{"emailAddress": {"address": ME}}], "ccRecipients": []}
+
+
+def _digest():
+    import preprocess
+    data = {"digests": [{"from": PAT, "name": "Pat", "messages": [
+        {"subject": "Lunch", "text": "Lunch tomorrow?", "message_id": "m1", "conversation_id": "c1"}]}]}
+    return preprocess.keep_admissions_digest(data)["digests"][0]["messages"][0]["text"]
+
+
+def _tagger():
+    import mail_tagger
+    return mail_tagger.kept_ids([_mail()])
+
+
+def _plugin():
+    import plugin_mail
+    return plugin_mail._kept(_mail(), None)
+
+
+def _row():
+    cfg = rl.config()
+    return keep_gate._record_level({"conversation_id": "c-none", "message_id": "m-none"}, cfg,
+                                   {"by_conv": {}, "by_id": {}}, mp.keep_context(cfg))
+
+
+@pytest.mark.parametrize("lane, read, kept", [(_tagger, set(), {"m1"}), (_plugin, "", pr.UNREAD),
+                                              (_digest, "Lunch tomorrow?", ""), (_row, "full", "facts")])
+@pytest.mark.parametrize("damage", DAMAGED)
+def test_every_lane_keeps_mail_while_the_settings_cannot_be_read(env, damage, lane, read, kept):
+    assert lane() == read
+    _config(env, **damage)
+    assert lane() == kept
+    # with no settings file at all, every lane reads mail as it is
+    (env / rl.CONFIG_FILE).unlink()
+    _fresh()
+    assert lane() == read
+
+
+def test_a_context_says_so_for_the_settings_it_is_given(env):
+    good, bad = pr.context(), {**rl.config(), "keep_unread": ["x"]}
+    assert good["unread"] is False and mr.keep_listed({**bad, rl.KEEP_KEY: {}})
+    assert mp.keep_context(bad)["unread"] is True and pr.build_context(bad)["unread"] is True
+
+
+@pytest.mark.parametrize("damage", DAMAGED)
+def test_a_conversation_that_names_no_item_stays_off_a_hosted_model(env, damage, tmp_path):
+    import context_world
+    import web_thread_state as wts
+    db = context_world.build(tmp_path / "ledger.db")
+    ctx = {"channel": "main", "key": "t1", "ledger": [], "convs": [], "linked": [],
+           "messages": [{"seq": 1, "id": "w1", "author": "owner", "posted_at": 1.0, "kind": "message", "text": "Hi"}]}
+
+    def hosted():
+        return wts.about([ctx], "hosted", db_path=db, records=False)[0]["hosted"]
+    assert hosted() is False
+    _config(env, **damage)
+    assert hosted() is False
+    (env / rl.CONFIG_FILE).unlink()
+    _fresh()
+    assert hosted() is True
+
+
+def _doctor(monkeypatch):
+    import importlib.util
+    path = Path(__file__).resolve().parents[1] / "scripts" / "ea-doctor.py"
+    spec = importlib.util.spec_from_file_location("ea_doctor_rules", path)
+    doc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(doc)
+    said = []
+    for name in ("ok", "warn"):
+        monkeypatch.setattr(doc, name, lambda *a, _n=name: said.append((_n, *a)))
+    doc.check_privacy_rules()
+    [row] = said
+    return row
+
+
+def test_the_doctors_row(env, monkeypatch):
+    assert _doctor(monkeypatch)[0] == "ok"
+    for damage in DAMAGED:
+        _config(env, **damage)
+        row = _doctor(monkeypatch)
+        assert row[0] == "warn" and "cannot be read" in row[3]
+    # no model of the owner's own: a list of people that nothing reads is
+    # said, an empty one is not
+    for keep, want in ((KEEP, "warn"), ({"domains": [], "addresses": [], "admissions": True}, "ok")):
+        _config(env, endpoint="", model="", mail="off", keep_from_frontier=keep)
+        row = _doctor(monkeypatch)
+        assert row[0] == want and "no local model set up" in row[2]
+
+
+def test_no_older_writing_sample_moves_while_the_rules_cannot_be_read(env, monkeypatch, tmp_path):
+    import ea_written
+    import style_profiles as sp
+    monkeypatch.setattr(sp, "DB_PATH", tmp_path / "style.db")
+    text = "Hi Pat,\n\nThe tunnel survey moves to Friday.\n\nBest, Kit"
+    sent = {"id": "s1", "conversationId": "c1", "sentDateTime": "2026-11-02T10:00:00Z",
+            "from": {"emailAddress": {"address": ME}}, "ccRecipients": [],
+            "toRecipients": [{"emailAddress": {"address": PAT, "name": "Pat"}}],
+            "body": {"contentType": "text", "content": text}}
+
+    def samples():
+        return [e["snippet"] for e in sp.get_profile(PAT)["recent_examples"]]
+    sp.update_from_messages([sent], matcher=ea_written.Matcher([]))
+    assert "tunnel survey" in samples()[0]
+    _store(env, raw="{")
+    sp.update_from_messages([], matcher=ea_written.Matcher([]))
+    assert "tunnel survey" in samples()[0]
+    # with a rule that names the person, the pass moves it
+    _store(env, ENTRY)
+    sp.update_from_messages([], matcher=ea_written.Matcher([]))
+    assert samples() == []
+
+
 def test_no_writing_sample_moves_while_the_rules_cannot_be_read(env):
     import style_profiles
     assert style_profiles._Keep().unread is False
@@ -270,3 +500,11 @@ def test_a_scheduled_teams_read_is_refused_when_its_check_fails(env, monkeypatch
     assert mail_mediator._gate_error("plugin:chat-reader", "status", "cron-morning-1", boom, ["status"]) == ""
     _config(env, mail="off")
     assert mail_mediator._gate_error(tool, verb, "cron-morning-1", boom, [verb]) == ""
+
+
+def test_a_teams_read_is_refused_when_nothing_can_say_what_it_reads(env, monkeypatch):
+    def fail(*a):
+        raise RuntimeError("no answer")
+    monkeypatch.setattr(mp, "teams_read", fail)
+    got = mail_mediator._gate_error("plugin:teams-dms", "get-teams-dms", "cron-morning-1", RuntimeError("x"), [])
+    assert got.endswith("refused for a cron lane.")

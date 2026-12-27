@@ -597,17 +597,25 @@ record that still holds an older exemption of that kind reads `local` too.
 **When the rules cannot be read.** Nobody can then say whom they name, so
 Tacitus keeps mail private and says so. It counts as such when
 `privacy-rules.json` is there and cannot be read or is not in its form,
-when one entry of it is not a rule the code knows (its number is named,
-never its text), when the keep list is not in its form, and when
-`remote-llm.json` is there and cannot be read.
+when one entry of it is not a rule the code knows or can match nobody
+(its number is named, never its text), when the keep list is not in its
+form, when the mail gate's own settings (`mail`, `endpoint`, `model`) are
+not values the code can use, and when `remote-llm.json` is there and
+cannot be read. A new rule that can match nobody is refused.
 
 - No mail is above `facts`, and mail that the part still readable keeps
   closer stays closer. Every Teams chat is kept.
 - With `remote-llm.json` unreadable, the mail gate reads `enforce` and
-  every other switch reads off. No pass over the mail runs until the file
-  is repaired.
+  every other switch reads off. With `mail` alone not a value it knows, or
+  on with no `endpoint` and `model` it can use, the gate reads `enforce`
+  too. No pass over the mail runs while there is no model to read it.
+  To run with no model of your own, set `mail` to `off`: a gate that is
+  `off` stays off.
 - The status light shows "Your privacy rules cannot be read" and pushes
-  it, and `ea-doctor.py` names the file, or the entry, and the step.
+  it, and `ea-doctor.py` names the file, or the entry, and the step. The
+  doctor alone warns of a setting that starts with `keep_` and that no
+  code reads, and of a keep list with no model of your own, which keeps
+  nothing back.
 - Nothing is stored: levels are decided on each read, so mail reads as
   before once the file is repaired.
 
