@@ -97,6 +97,22 @@ def test_settings_makes_a_passkey_and_a_send_is_signed_with_it(app):
     assert [e for e in errors if "428" not in e] == []
 
 
+def test_settings_says_when_the_passkey_file_cannot_be_used(app):
+    """The row does not read as off, and a tap makes no passkey that the
+    computer would not take."""
+    from playwright.sync_api import expect
+    page, stub, _errors = _open(app)
+    _device(page)
+    page.click("#open-settings")
+    detail = page.locator("#passkey-detail")
+    expect(detail).to_contain_text("Off. Tap to make one")
+    stub.passkey = {**stub.passkey, "unusable": True, "status_command": "sudo bash gate.sh --status"}
+    page.locator("#passkey-row").click()
+    expect(detail).to_contain_text("Not working: the passkey file on your computer cannot be used")
+    expect(detail).to_contain_text("sudo bash gate.sh --status")
+    assert stub.passkey_posts == []
+
+
 ELSEWHERE = {"id": pk.b64u(b"k" * 16), "rp_id": "chat.example.org", "origin": "https://chat.example.org"}
 
 

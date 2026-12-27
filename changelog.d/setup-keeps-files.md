@@ -3,4 +3,4 @@
   damaged settings file with an almost empty one. Your pause, your mode and your switches stay in the file,
   and one line names the file and says what to do. The same holds for your cron table, and for the files
   that hold one setting a line. In Docker, mail mediation follows the containers' own setting, and the Graph
-  gate sends nothing while its passkey file cannot be used.
+  gate sends nothing while its passkey file cannot be used, and Settings and the setup check say so.

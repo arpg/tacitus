@@ -118,3 +118,12 @@ def test_a_request_to_sign_leaves_where_the_passkeys_work_and_nothing_else(page,
     assert gp.PasskeySettings(types.SimpleNamespace(owner_id="owner")).get()["origins"] == ["https://host.example.test:8444"]
     state["keys"] = 0
     assert gp.origins() == []                                # no passkey installed: nothing to say
+
+
+def test_settings_is_told_when_the_gate_cannot_use_its_passkey_file(page, monkeypatch):
+    gp, _state, _priv = page
+    settings = gp.PasskeySettings(types.SimpleNamespace(owner_id="owner"))
+    assert settings.get()["unusable"] is False
+    monkeypatch.setattr(gp.gate, "info", lambda fresh=False: {"passkeys": 0, "passkeys_unusable": True})
+    got = settings.get()
+    assert got["unusable"] is True and got["status_command"].endswith("--status")

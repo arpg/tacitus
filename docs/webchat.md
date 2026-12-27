@@ -3514,7 +3514,9 @@ safe; nothing was sent." with Open this there and, smaller, Use a passkey
 on this address too (Settings at its passkey row: a tap there, then the
 one command on the computer). Nothing is signed or sent for another
 address, and a day pass is its address's own. Settings' passkey row names
-where each installed passkey works.
+where each installed passkey works. When the gate cannot use its passkey
+file, the row says so with the command that tells what to do, and a tap
+makes no new passkey.
 
 **One address per install.** A passkey, a day pass, the service worker and
 the installed app are each their origin's, so the bot answers a browser's
