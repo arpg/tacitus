@@ -27,6 +27,7 @@ import inspect
 import json
 import os
 import re
+import site
 import subprocess
 import sys
 import tempfile
@@ -790,7 +791,9 @@ assert bot.handle_message_async and mail_mediator.main and web_frontend
 assert accounts.unreadable_line() and as_part.unreadable_line()
 print("started")
 '''
+    # The packages of this Python can sit under the real home (pip install --user).
     env = {**os.environ, "HOME": str(tmp_path), "TMPDIR": str(tmp_path), "EA_DIR": str(tmp_path / "ea"),
+           "PYTHONUSERBASE": site.getuserbase(),
            "HTTPS_PROXY": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9"}
     r = subprocess.run([sys.executable, "-c", code, str(REPO), how], env=env, capture_output=True, text=True,
                        timeout=120)

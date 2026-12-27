@@ -171,7 +171,8 @@ RUN set -eu; \
 # has shown that the sandbox holds (preprocessor/codex_confined.py).
 # ~ea-bot/.codex is the ea-bot-codex volume of compose.codex.yaml. The owner
 # enters it through group ea, to see whether a sign-in is there; the sign-in
-# itself is 0600 (preprocessor/model_routing.py, set_up).
+# itself is 0600 (preprocessor/model_routing.py, set_up). The owner's own
+# ~/.codex is the owner-codex volume, which no one else enters.
 RUN set -eu; \
     arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
     case "$arch" in \
@@ -191,6 +192,7 @@ RUN set -eu; \
     : > /opt/codex/container-check; \
     ln -s /opt/codex/bin/codex /usr/local/bin/codex; \
     install -d -o ea-bot -g ea -m 0750 /home/ea-bot/.codex; \
+    install -d -o "$OWNER_USER" -g "$OWNER_GID" -m 0700 "/home/$OWNER_USER/.codex"; \
     install -d -o ea-bot -g ea -m 0755 /home/ea-bot/.local/state /home/ea-bot/.local/state/ea-lanes; \
     test -x /opt/codex/codex-resources/bwrap; \
     test -x /opt/codex/codex-path/rg; \
