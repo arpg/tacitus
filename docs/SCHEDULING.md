@@ -347,7 +347,17 @@ says they send the invite, the record alone chose one of several offered
 times, the reply took a window longer than the meeting, no length is
 known, or the time has passed. When the invite exists already (a Create
 card for it waits, it was staged before, or the meeting is on the
-calendar, even shown free), nothing is staged and no thread opens.
+calendar, even shown free), nothing is staged and no thread opens. For a
+window longer than the meeting, that needs two things. First, the whole
+message is a yes and nothing more: a condition, a request, a question or
+a second time opens the thread. Second, the meeting is in the window: a
+card or an event inside it, about as long as the offer says, with the
+other person on it and nobody the offer did not go to. The event is not
+cancelled, not declined, not part of a series and not made before their
+answer; the name in a title does not count. This check reads the Outlook
+calendar or the Mac's own, not a Google one. The thread's turn also looks
+for the meeting first (`events-with`, which reads Google calendars too),
+and drafts nothing when it is booked.
 
 ```bash
 python3 preprocessor/sched_thread_state.py analyze --thread-file thread.json   # what the thread says

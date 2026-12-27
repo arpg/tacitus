@@ -169,8 +169,9 @@ _tf.tempdir = os.path.realpath(_tf.gettempdir())
 os.environ["TMPDIR"] = _tf.tempdir
 
 # The owner-private dir defaults to ~/.ea-private in the real passwd home
-# (owner_trust.private_dir), which no test may touch. Any test that does
-# not set its own gets a throwaway one for the whole session.
+# (owner_trust.private_dir), which no test may touch. What runs before a
+# test file is collected gets a throwaway one; each file gets its own
+# (pytest_collectstart).
 import sys as _sys
 _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _tmp_retention as _retention  # noqa: E402  (a sandbox made here is marked in use)
@@ -285,7 +286,8 @@ def pytest_sessionstart(session):
 # each file so): it is collected with none loaded but its own copies of the
 # few this file guards (_load_guarded), and the ones it imported are put back
 # while its tests run. The same holds for the environment, which many files
-# set as they are imported. All files share the run's own modules in tests/
+# set as they are imported, and for the EA tree and the owner-private dir it
+# names (pytest_collectstart). All files share the run's own modules in tests/
 # (_RUNS_OWN: the retention, the wall's runner, the tool guard, the hooks the
 # wall puts on the path, and a test file that runs as a script): they hold the
 # state of the whole run, so what a file sets on one stays there. A stand-in
@@ -338,10 +340,14 @@ def pytest_collectstart(collector):
         return
     _swap_our_modules({})
     _swap_environ(_ENVIRON)
-    _load_guarded()
     os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-file-")
     os.makedirs(os.path.join(os.environ["EA_DIR"], "config"), exist_ok=True)
     _retention.mark_in_use(os.environ["EA_DIR"])
+    # Its own owner-private dir too: what one file's tests record there (the
+    # mail sync's run counts) is no record of the next file's.
+    os.environ["EA_PRIVATE_DIR"] = tempfile.mkdtemp(prefix="ea-private-test-")
+    _retention.mark_in_use(os.environ["EA_PRIVATE_DIR"])
+    _load_guarded()  # last: draft_events fixes its journal's path as it loads
 
 
 def pytest_collectreport(report):

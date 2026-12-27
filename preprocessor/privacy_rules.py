@@ -37,7 +37,9 @@ The level comes from matchers checked in this order:
                sent mail by an owner process), or a sender or thread the
                user moved back from the admissions folder: topic mail
                rises to the engaged rule's level (summary, the ceiling the
-               owner chose). Only the user's own acts count (OWNER_ACTS).
+               owner chose). Only the user's own acts count (OWNER_ACTS),
+               and a message is the user's own act when his mailbox shows
+               that he sent it (own_mail.py), not by its sender line.
                What the sender chose is no evidence: words that say the
                message answers the user, words that introduce a student,
                a colleague copied on it. The admissions filter still
@@ -138,6 +140,9 @@ STORE_LOCK = ".privacy-rules.lock"
 VIEW_FILE = "privacy-rules-view.json"
 ENGAGED_FILE = "engaged.json"
 ENGAGED_CAP = 5000
+# What a store that counts was filled from: mail the mailbox shows as sent
+# (own_mail.py). A store with another version lifts nothing.
+ENGAGED_VERSION = 2
 CTX_TTL_S = 120.0
 PARTICIPANT_CAP = 20
 
@@ -626,9 +631,9 @@ def _store_path() -> Path:
     return remote_llm.store_dir() / ENGAGED_FILE
 
 
-def load_engaged() -> dict[str, str]:
-    """{address: when the user last wrote to it}. Empty outside an owner
-    process."""
+def _engaged_raw() -> dict:
+    """The engaged store as it is on disk, or {} (outside an owner process,
+    none, unreadable, or filled by another rule: ENGAGED_VERSION)."""
     if not remote_llm._owner():
         return {}
     try:
@@ -639,17 +644,29 @@ def load_engaged() -> dict[str, str]:
     except Exception as e:
         print(f"privacy_rules: the engaged store is unreadable: {str(e)[:120]}", file=sys.stderr)
         return {}
-    people = raw.get("people") if isinstance(raw, dict) else None
+    return raw if isinstance(raw, dict) and raw.get("version") == ENGAGED_VERSION else {}
+
+
+def engaged_current() -> bool:
+    """Whether there is an engaged store that counts."""
+    return bool(_engaged_raw())
+
+
+def load_engaged() -> dict[str, str]:
+    """{address: when the user last wrote to it}. Empty outside an owner
+    process."""
+    people = _engaged_raw().get("people")
     return {str(k).lower(): str(v) for k, v in (people or {}).items() if isinstance(k, str) and "@" in k}
 
 
-def note_engaged(sent: dict[str, str]) -> int:
+def note_engaged(sent: dict[str, str], *, fresh: bool = False) -> int:
     """Record {address: when} for mail the user sent; the number of
-    addresses new to the store. Owner process; a no-op elsewhere."""
-    if not sent or not remote_llm._owner():
+    addresses new to the store. `fresh` writes the store from `sent` alone.
+    Owner process; a no-op elsewhere."""
+    if not (sent or fresh) or not remote_llm._owner():
         return 0
     import owner_trust
-    people = load_engaged()
+    people = {} if fresh else load_engaged()
     new = 0
     for addr, at in sent.items():
         a = str(addr or "").strip().lower()
@@ -661,7 +678,7 @@ def note_engaged(sent: dict[str, str]) -> int:
             people[a] = str(at or "")
     if len(people) > ENGAGED_CAP:
         people = dict(sorted(people.items(), key=lambda kv: kv[1], reverse=True)[:ENGAGED_CAP])
-    owner_trust.write_owner_file(_store_path(), (json.dumps({"version": 1, "people": people}) + "\n").encode(),
+    owner_trust.write_owner_file(_store_path(), (json.dumps({"version": ENGAGED_VERSION, "people": people}) + "\n").encode(),
                                  mode=0o600)
     _CTX.update(at=0.0, ctx=None)
     return new
@@ -686,7 +703,7 @@ def _user_addresses() -> set[str]:
 def _own_convs() -> set[str]:
     try:
         import mail_privacy
-        return set((mail_privacy.load_state().get("own_sent") or {}).keys())
+        return set((mail_privacy.load_state().get("sent_threads") or {}).keys())
     except Exception:
         return set()
 
@@ -698,6 +715,11 @@ def _own_convs() -> set[str]:
 # (`keep_facts.exempt`), so engaged_reason checks this list at every read.
 OWNER_ACTS = ("sender restored by the user", "conversation restored by the user",
               "the user sent in this conversation", "the user has written to this sender")
+# The ones a sent message makes. A record that holds one of them says which
+# rule told a sent message (`exempt_rule`); one without it does not count,
+# and the threads and people of today decide.
+SENT_ACTS = OWNER_ACTS[2:]
+SENT_RULE = 2
 
 
 def _admissions_context(user: set[str], known: set[str], convs: set[str]) -> dict:
@@ -805,7 +827,9 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
         return facts
     try:
         import admissions_filter as af
-        if af.is_internal(frm):
+        # The user's own address on a message his mailbox does not show as
+        # sent (`own` False) opens nothing: the text is scored.
+        if af.is_internal(frm) and frm not in ((ctx or {}).get("user") or _user_addresses()):
             return facts
         score, _kinds = af.score_text(msg.get("subject") or "", body or "")
     except Exception:
@@ -819,6 +843,8 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
         except Exception:
             why = ""
         facts["exempt"] = why if why in OWNER_ACTS else ""
+        if why in SENT_ACTS:
+            facts["exempt_rule"] = SENT_RULE
     return facts
 
 
@@ -828,8 +854,9 @@ def engaged_reason(facts: dict, *, sender: str, name: str = "", conv: str = "", 
     reason is evidence the resident cannot write (_admissions_context)."""
     if own:
         return "the user's own message"
-    if facts.get("exempt") in OWNER_ACTS:
-        return str(facts["exempt"])
+    act = facts.get("exempt")
+    if act in OWNER_ACTS and (act not in SENT_ACTS or facts.get("exempt_rule") == SENT_RULE):
+        return str(act)
     s = (sender or "").strip().lower()
     if conv and conv in ctx.get("own_convs", ()):
         return "the user wrote in this thread"

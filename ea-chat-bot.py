@@ -2175,7 +2175,7 @@ _chatbot.bind(
 from preprocessor.chatbot.sched_dialogue import (  # noqa: E402,F401
     SCHED_PROACTIVE_SEEN, SCHED_PROACTIVE_INTERVAL_S, _sched_seen, _sched_mark_seen,
     _sched_save_seen, _sched_thread_ended, _sched_mark_held, _untrusted_field, _sched_owner_word,
-    _sched_word_note, _proactive_scheduling_prompt, _proactive_acceptance_reply_prompt,
+    _sched_word_note, _booked_look, _proactive_scheduling_prompt, _proactive_acceptance_reply_prompt,
     STAGED_ACCEPTANCE_KEYS, _sched_acceptance_line, _sched_post_acceptance,
     _proactive_followup_prompt, _EMAIL_IN_TEXT, _hold_offered_times, _release_holds_under,
     _LAST_OFFER_HOLD_SWEEP, OFFER_HOLD_SWEEP_S, _sweep_offer_holds, _LAST_INVITE_SWEEP,

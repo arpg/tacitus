@@ -145,6 +145,7 @@ def capture(draft_id: str, body: str, *, verb: str = "",
             m = dict(msg) if isinstance(msg, dict) else {}
             m.setdefault("conversationId", conversation_id or "")
             m.setdefault("subject", subject or "")
+            m.setdefault("isDraft", True)
             if not m.get("toRecipients") and to:
                 m["toRecipients"] = _as_message("", "", to)["toRecipients"]
             m.setdefault("body", {"contentType": "text", "content": body})
@@ -295,7 +296,7 @@ def keep_level(msg: dict, keep=None) -> str:
         if not msg.get("from"):
             user = sorted(getattr(keep, "ctx", {}).get("user") or []) if getattr(keep, "ok", False) else []
             if user:
-                msg = {**msg, "from": {"emailAddress": {"address": user[0]}}}
+                msg = {**msg, "from": {"emailAddress": {"address": user[0]}}, "isDraft": True}
         level = keep.message(msg)
         for field in ("toRecipients", "ccRecipients", "bccRecipients"):
             for r in msg.get(field) or []:

@@ -1590,6 +1590,17 @@ def lane_scheduling(found: list, gate) -> list:
     return passed
 
 
+def _whole_words(message_id: str) -> str:
+    """One message's own words from its whole body, since a preview is cut;
+    "" when it cannot be read."""
+    import sched_thread_state as _sts
+    try:
+        return _sts.new_text(((graph.get_message_full(message_id) or {}).get("body") or {}).get("content") or "")
+    except Exception as e:
+        print(f"  message {message_id[-8:]} not read: {e}", file=sys.stderr)
+        return ""
+
+
 def queue_scheduling(found: list, gate) -> tuple[list, int]:
     """Register the new scheduling requests, stage the invite for each
     grounded acceptance (sched_acceptance.stage, no model), and merge
@@ -1605,7 +1616,7 @@ def queue_scheduling(found: list, gate) -> tuple[list, int]:
     else:
         try:
             import sched_acceptance as _acc
-            items = _acc.quiet_existing(items)
+            items = _acc.quiet_existing(items, whole=_whole_words)
         except Exception as e:
             print(f"  existing invites not checked: {e}", file=sys.stderr)
     new = register_new_scheduling_requests(items)
@@ -2710,7 +2721,8 @@ def ingest_letters(gate, inbox: list) -> list:
         recs, levels = [], {}
         for m in inbox or []:
             rec = by_id.get(m.get("id") or "")
-            if not rec or rec.get("status") != "ok" or rec.get("own"):
+            if (not rec or rec.get("status") != "ok" or rec.get("own")
+                    or (rec.get("from") or "") in getattr(gate, "user", ())):
                 continue
             name = ((m.get("from") or {}).get("emailAddress") or {}).get("name") or ""
             recs.append(dict(rec, from_name=name))
