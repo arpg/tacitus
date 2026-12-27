@@ -1,0 +1,8 @@
+# Advisories a person judged not to affect the Graph gate on a Mac. The daily
+# check (scripts/dev/gate_advisories.py) leaves each one out until its date,
+# then names it again. One line each, any of the advisory's ids:
+#
+#   ID YYYY-MM-DD the reason, in one line
+#
+# This file is public. An advisory that does affect the gate does not belong
+# here: report it as SECURITY.md says.

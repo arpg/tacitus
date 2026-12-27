@@ -2085,6 +2085,11 @@ then `--update` when the audit says its list differs
     Python version (3.9). If Apple's tools bring another one, the gate stops and Outlook mail is off.
     `--rollback` then gives the sign-in back to you at once. After an update whose list is for the
     new version, install the gate again. Until then the script says so and changes nothing.
+  - *Known advisories.* Each day a GitHub workflow asks the OSV database about each version in that
+    list (`scripts/dev/gate_advisories.py`). One issue in the repository names the advisories nobody
+    has judged, the version that fixes each, and whether that version supports the gate's Python. An
+    advisory judged not to affect the gate has a line in `scripts/dev/gate-advisories-judged.txt`
+    with a date to look again. A run that could not ask fails.
   - *The service.* A LaunchDaemon (`org.ea-system.ea-graph-gate`) starts a small program of root's.
     It makes the socket's folder, reads the gate's settings, becomes `ea-keys` and starts the gate
     in a sandbox. The sandbox lets the gate write only in its own folders, and it cannot read the
