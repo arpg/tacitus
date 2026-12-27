@@ -267,18 +267,23 @@ def test_a_passkey_file_with_one_damaged_entry_stays(tmp_path):
 
 # ── the files with one KEY=value a line ──────────────────────────────
 
+# Lines that are not all text. The locale makes grep look for them.
+ODD = b"# caf\xe9\nB=\xff\nC=\0\n"
+UTF8 = {"LC_ALL": "C.UTF-8"}
+
+
 def _gate_setting(tmp_path: Path) -> subprocess.CompletedProcess:
     script = "set -uo pipefail\nchown(){ :; }\n" + _function(GATE, "die").replace("red", "echo") \
         + _function(GATE, "gate_setting") + "gate_setting NTFY_TOKEN 2\n"
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
-                          env=dict(os.environ, GATE_ETC=str(tmp_path), GATE_ENV=str(tmp_path / "file"), GATE_USER="g"))
+                          env=dict(os.environ, GATE_ETC=str(tmp_path), GATE_ENV=str(tmp_path / "file"), GATE_USER="g", **UTF8))
 
 
 def _set_secret(tmp_path: Path) -> subprocess.CompletedProcess:
     (tmp_path / "file").rename(tmp_path / "secrets.env")
     try:
         return subprocess.run(["bash", str(ROOT / "scripts" / "set-secret.sh"), "NTFY_TOKEN"], input="2\n", capture_output=True,
-                              text=True, timeout=60, env=dict(os.environ, EA_PRIVATE_DIR=str(tmp_path)))
+                              text=True, timeout=60, env=dict(os.environ, EA_PRIVATE_DIR=str(tmp_path), **UTF8))
     finally:
         (tmp_path / "secrets.env").rename(tmp_path / "file")
 
@@ -291,12 +296,27 @@ def test_one_line_is_written_only_with_the_others_kept(tmp_path, run):
         path.write_text(held)
         r = run(tmp_path)
         assert r.returncode == 0 and path.read_text() == now, r.stderr
+    path.write_bytes(b"NTFY_TOKEN=1\n" + ODD)
+    r = run(tmp_path)
+    assert r.returncode == 0 and path.read_bytes() == ODD + b"NTFY_TOKEN=2\n"
+    assert run is _gate_setting or "(1 characters" in r.stdout
     path.write_text("NTFY_TOKEN=1\nB=1\n")
     path.chmod(0)
     r = run(tmp_path)
     path.chmod(0o600)
     assert r.returncode == 1 and "could not be read" in r.stdout + r.stderr
     assert path.read_text() == "NTFY_TOKEN=1\nB=1\n" and os.listdir(tmp_path) == ["file"]
+
+
+def test_the_gate_keeps_the_owners_settings_at_the_next_enable(tmp_path):
+    path = tmp_path / "gate.env"
+    path.write_bytes(b"EA_GATE_MODE=observe\n" + ODD + b"GRAPH_CLIENT_ID=\xff\nEA_GATE_PASS_HOURS=9\n")
+    script = "set -euo pipefail\nchown(){ :; }\n" + _function(GATE, "write_env") + "write_env enforce\n"
+    r = subprocess.run(["bash", "-c", script], capture_output=True, timeout=60, env=dict(
+        os.environ, GATE_ETC=str(tmp_path), GATE_ENV=str(path), GATE_USER="g", REAL_UID="1", GATE_HOME="/x", **UTF8))
+    assert r.returncode == 0, r.stderr
+    now = path.read_bytes().splitlines()
+    assert now[0] == b"EA_GATE_MODE=enforce" and now[-2:] == [b"GRAPH_CLIENT_ID=\xff", b"EA_GATE_PASS_HOURS=9"]
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
@@ -307,7 +327,9 @@ def test_the_git_credentials_are_replaced_only_when_they_were_read(tmp_path):
     path = tmp_path / ".git-credentials"
 
     def run():
-        return subprocess.run(["bash", "-c", script], capture_output=True, env=dict(os.environ, HOME=str(tmp_path)))
+        return subprocess.run(["bash", "-c", script], capture_output=True, env=dict(os.environ, HOME=str(tmp_path), **UTF8))
+    path.write_bytes(ODD + b"https://x@git.overleaf.com\n")
+    assert run().returncode == 0 and path.read_bytes() == ODD
     other, overleaf = "https://x@other.example\n", "https://x@git.overleaf.com\n"
     for held, now in ((other + overleaf, other), (overleaf, "")):
         path.write_text(held)
@@ -387,7 +409,8 @@ def test_setup_stops_on_a_config_that_is_no_plain_file(tmp_path):
     assert f"could not read {path}" in r.stderr and "it is not a plain file. Fix: move it away" in r.stderr
 
 
-@pytest.mark.parametrize("says,code", [("crontab: a made-up failure", 1), ("no crontab for you", 0)])
+@pytest.mark.parametrize("says,code", [("crontab: a made-up failure", 1), ("no crontab for you", 0),
+                                       ("crontab: no crontab for you", 0)])   # Linux, macOS
 def test_setup_replaces_a_cron_table_only_when_it_was_read(tmp_path, says, code):
     """Only "no crontab" is an empty table. Any other answer stops the run,
     with the entries saved."""
@@ -402,3 +425,14 @@ def test_setup_replaces_a_cron_table_only_when_it_was_read(tmp_path, says, code)
         assert f"could not be read ({says})" in r.stderr and "--install-cron again" in r.stderr
     else:
         assert "the entries" in (tmp_path / "table").read_text() and not saved.exists()
+
+
+def test_setup_keeps_every_line_of_a_cron_table(tmp_path):
+    """The owner's own jobs stay, also one with a name that is not UTF-8."""
+    own = b"0 1 * * * /usr/bin/backup /home/x/caf\xe9\n", b"0 2 * * * /x/run-agent.sh admissions-digest # \xe9\n"
+    (tmp_path / "held").write_bytes(b"".join(own) + b"0 3 * * * /x/run-agent.sh morning-briefing\n")
+    head = """CRON_BEGIN="# begin"; CRON_END="# end"; REPLY=y; CRONTAB_ENTRIES="the entries"; export LC_ALL=C.UTF-8
+        crontab() { if [ "$1" = -l ]; then cat "$OWNER_PRIVATE_DIR/held"; else cat > "$OWNER_PRIVATE_DIR/table"; fi; }"""
+    r = _setup_stretch(tmp_path, "CRONTAB_TEMPLATE=", "\n# 8. The chat bot service", head)
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "table").read_bytes() == b"".join(own) + b"the entries\n"

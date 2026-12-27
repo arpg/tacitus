@@ -73,7 +73,7 @@ EOF
     as_bot "git config --global '$HOST_KEY' '$HELPER'"
     # The stock store must not hold an overleaf line: git would try it first,
     # and a failure there is what erased the token before this helper existed.
-    as_bot "if [ -f ~/.git-credentials ]; then { grep -v git.overleaf.com ~/.git-credentials || [ \$? -eq 1 ]; } > ~/.git-credentials.new && chmod 600 ~/.git-credentials.new && mv ~/.git-credentials.new ~/.git-credentials; fi" \
+    as_bot "if [ -f ~/.git-credentials ]; then { grep -a -v git.overleaf.com ~/.git-credentials || [ \$? -eq 1 ]; } > ~/.git-credentials.new && chmod 600 ~/.git-credentials.new && mv ~/.git-credentials.new ~/.git-credentials; fi" \
         || { echo "$EA_HOME/.git-credentials could not be read or copied, so it was left as it is" >&2; exit 1; }
 }
 

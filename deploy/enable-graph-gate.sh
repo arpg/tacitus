@@ -252,12 +252,12 @@ write_env(){
         if [ -f "$GATE_ENV" ]; then
             # The owner's own settings stay: the sign-in, the day pass's
             # hours, the send limits and the sign-in from the chat.
-            grep -E '^(GRAPH_[A-Z_]+|EA_GATE_PASS_HOURS|EA_GATE_SEND_PER_HOUR|EA_GATE_SEND_PER_DAY|EA_GATE_CHAT_SIGNIN)=' "$GATE_ENV" || true
+            grep -a -E '^(GRAPH_[A-Z_]+|EA_GATE_PASS_HOURS|EA_GATE_SEND_PER_HOUR|EA_GATE_SEND_PER_DAY|EA_GATE_CHAT_SIGNIN)=' "$GATE_ENV" || true
         else
             # Only the owner-private files: the resident can write its own
             # .env, and the gate takes no setting from it.
             cat "$REAL_HOME/.ea-private/secrets.env" "$REAL_HOME/.ea-private/bot.env" 2>/dev/null \
-                | grep -E '^GRAPH_[A-Z_]+=' | awk -F= '!seen[$1]++' || true
+                | grep -a -E '^GRAPH_[A-Z_]+=' | awk -F= '!seen[$1]++' || true
         fi
     } > "$tmp"
     chown root:"$GATE_USER" "$tmp"; chmod 640 "$tmp"
@@ -460,12 +460,13 @@ print("The gate is signed in.")' "$GATE_TREE/preprocessor" "$GATE_ENV" || die "T
 }
 
 gate_setting(){
-    # $1=$2 in the gate's settings file, every other line kept. grep gives 1
-    # when no other line is there; more than 1 is a file it did not read, or
-    # a copy it did not finish, and the settings stay as they are.
+    # $1=$2 in the gate's settings file, every other line kept, whatever its
+    # bytes are (-a). grep gives 1 when no other line is there; more than 1
+    # is a file it did not read, or a copy it did not finish, and the
+    # settings stay as they are.
     local tmp rc=0
     tmp="$(mktemp "$GATE_ETC/.gate.env.XXXXXX")" || die "Nothing was changed: no new file could be made in $GATE_ETC."
-    grep -v "^$1=" "$GATE_ENV" > "$tmp" || rc=$?
+    grep -a -v "^$1=" "$GATE_ENV" > "$tmp" || rc=$?
     { [ "$rc" -le 1 ] && printf '%s=%s\n' "$1" "$2" >> "$tmp" && chown root:"$GATE_USER" "$tmp" \
         && chmod 640 "$tmp" && mv "$tmp" "$GATE_ENV"; } \
         || { rm -f "$tmp"; die "$GATE_ENV could not be read or copied, so it was left as it is."; }

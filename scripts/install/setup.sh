@@ -692,7 +692,8 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
     # stays, a hand-added run-agent.sh line among them. A crontab from before
     # the fence has no markers: the patterns below strip its block once. No
     # crontab yet, or no line left to keep, is not an error. A crontab that
-    # cannot be read is one, and nothing replaces it.
+    # cannot be read is one, and nothing replaces it. -a keeps a line whatever
+    # its bytes are.
     if ! OLD_CRONTAB="$(crontab -l 2>/dev/null)"; then
         CRONTAB_WHY="$(LC_ALL=C crontab -l 2>&1 >/dev/null || true)"
         if [[ "$CRONTAB_WHY" != *"no crontab for"* ]]; then
@@ -708,7 +709,7 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
             skip && $0 == e { skip = 0; next }
             !skip' <<<"$OLD_CRONTAB")"
     else
-        KEPT_ENTRIES="$(grep -v -e "EA System" -e "EA Personal Plugins" -e "EA Plugin:" \
+        KEPT_ENTRIES="$(grep -a -v -e "EA System" -e "EA Personal Plugins" -e "EA Plugin:" \
                   -e "run-agent.sh" -e "run-plugin.sh" -e "preprocess.py" \
                   -e "preprocessor/ledger_sync.py" -e "preprocessor/closure_scrubber.py" \
                   -e "preprocessor/quiet_hours.py" -e "preprocessor/scheduled_sends.py" \
@@ -719,7 +720,7 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
                   <<<"$OLD_CRONTAB" || true)"
         # The admissions digest is a hand-added run-agent.sh line this script
         # never writes, so the one-time strip keeps it too.
-        ADMISSIONS_LINES="$(grep -F -e "run-agent.sh admissions-digest" <<<"$OLD_CRONTAB" || true)"
+        ADMISSIONS_LINES="$(grep -a -F -e "run-agent.sh admissions-digest" <<<"$OLD_CRONTAB" || true)"
         if [[ -n "$ADMISSIONS_LINES" ]]; then
             KEPT_ENTRIES="${KEPT_ENTRIES}"$'\n'"${ADMISSIONS_LINES}"
         fi
