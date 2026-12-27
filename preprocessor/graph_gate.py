@@ -86,7 +86,9 @@ SIGNIN_MINTS = 6
 # background when older than this: `info` itself never waits on Microsoft.
 FACTS_FOR_S = 60
 FACTS_FIRST_WAIT_S = 20               # the first `info` after a start waits this long for one
-SOCKET_PATH = "/run/ea-gate/gate.sock"
+# macOS has no /run; the job makes the folder in /var/run at each start
+# (deploy/macos/graph-gate-run.py), as systemd's RuntimeDirectory does.
+SOCKET_PATH = "/var/run/ea-gate/gate.sock" if sys.platform == "darwin" else "/run/ea-gate/gate.sock"
 LOG_PATH = "/var/log/ea-gate/gate.log"
 MAX_MESSAGE = 96 * 1024 * 1024       # an attachment travels as base64 in JSON
 SEND_PER_HOUR = 60
@@ -457,7 +459,7 @@ class Gate:
     # there is no `signin` here, `info` names none, and each step below is
     # refused.
     # Who may ask: the socket serves root and the owner's uid alone (serve,
-    # by the kernel's SO_PEERCRED), so the assistant's account is answered
+    # by the uid the kernel gives, _peer), so the assistant's account is answered
     # with a refusal before its request is read. An owner process passes
     # that check, and begin then needs a token this gate issued at the
     # owner's tap, for that card and this action, within five minutes,
@@ -792,8 +794,22 @@ def _discard(sock, limit: int = 1 << 20) -> None:
         pass
 
 
+# macOS's socket options for the other end of a unix socket (<sys/un.h>):
+# its credentials at the connect (struct xucred) and its process id.
+_SOL_LOCAL, _LOCAL_PEERCRED, _LOCAL_PEERPID = 0, 0x001, 0x002
+
+
 def _peer(sock) -> tuple:
-    """(uid, pid) of the process on the other end (SO_PEERCRED)."""
+    """(uid, pid) of the process on the other end, from the system:
+    SO_PEERCRED, on macOS LOCAL_PEERCRED and LOCAL_PEERPID. An answer it
+    cannot read is an error, and the caller is not served."""
+    if sys.platform == "darwin":
+        raw = sock.getsockopt(_SOL_LOCAL, _LOCAL_PEERCRED, 76)
+        version, uid = struct.unpack_from("=II", raw)
+        if version != 0:          # XUCRED_VERSION
+            raise OSError("the caller's credentials have a form the gate does not know")
+        (pid,) = struct.unpack("=i", sock.getsockopt(_SOL_LOCAL, _LOCAL_PEERPID, 4))
+        return uid, pid
     raw = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
     pid, uid, _gid = struct.unpack("3i", raw)
     return uid, pid
@@ -831,6 +847,10 @@ def serve(gate: Gate, path: str, allowed_uids: set, *, ready: Optional[threading
     class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         daemon_threads = True
         allow_reuse_address = True
+        # The requests that may wait to be taken. A socket whose queue is
+        # full refuses the next caller at once, and the owner's services ask
+        # many at the same moment. macOS keeps 128 at most.
+        request_queue_size = 128
 
     try:
         os.unlink(path)

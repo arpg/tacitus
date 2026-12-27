@@ -227,13 +227,13 @@ enable(){
 
   echo; ylw "self-tests"
   out="$(ea_run "timeout 60 python3 $DECK_SERVE status" 2>&1)"
-  echo "$out" | grep -q '"verb": "status"' && grn "  deck_serve status answered through the mediator" \
+  grep -q '"verb": "status"' <<< "$out" && grn "  deck_serve status answered through the mediator" \
     || { red "  deck_serve status did not answer: ${out:0:200}"; fail "route verb not reachable"; }
   out="$(ea_run "timeout 60 python3 $DECK_SERVE serve --slug ea-selftest --port 3069" 2>&1)"
-  echo "$out" | grep -q 'nothing listens' && grn "  serve on an empty port refused owner-side (listener rule)" \
+  grep -q 'nothing listens' <<< "$out" && grn "  serve on an empty port refused owner-side (listener rule)" \
     || { red "  unexpected: ${out:0:200}"; fail "listener rule did not fire"; }
   out="$(ea_run "PATH=$DEPLOY/scripts/deck-bin:\$PATH tailscale funnel --https=443 on" 2>&1)"
-  echo "$out" | grep -q refused && grn "  shim refuses funnel" || fail "shim did not refuse funnel: $out"
+  grep -q refused <<< "$out" && grn "  shim refuses funnel" || fail "shim did not refuse funnel: $out"
   out="$(ea_run "PATH=$DEPLOY/scripts/deck-bin:\$PATH tailscale serve status" 2>&1)"
   [ $? -eq 0 ] && grn "  shim passes serve status through" || fail "shim passthrough failed: $out"
 

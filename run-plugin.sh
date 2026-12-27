@@ -254,7 +254,7 @@ if "$PYTHON3" "$SCRIPT_DIR/preprocessor/plugin_registry.py" locked --plugin "$PL
     set -e
     if [[ "$VERIFY_RC" == "3" ]]; then
         echo "[$(date +%H:%M:%S)] REFUSED: plugin $PLUGIN_NAME does not match the owner's lock:" >&2
-        printf '%s\n' "$VERIFY_ERR" | head -10 >&2
+        head -10 <<< "$VERIFY_ERR" >&2
         exit 1
     fi
     if LOCK_MANIFEST=$("$PYTHON3" "$SCRIPT_DIR/preprocessor/plugin_registry.py" manifest --plugin "$PLUGIN_NAME" 2>/dev/null); then

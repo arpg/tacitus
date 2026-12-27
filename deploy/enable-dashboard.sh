@@ -62,7 +62,7 @@ lacks_ea_group(){
   gid="$(getent group ea | cut -d: -f3)"
   [ -n "$pid" ] && [ "$pid" != 0 ] && [ -n "$gid" ] || return 1
   groups="$(grep -E '^Groups:' "/proc/$pid/status" 2>/dev/null)" || return 1
-  ! printf '%s\n' "$groups" | tr -s ' \t' '\n' | grep -qx "$gid"
+  ! grep -qw "$gid" <<< "$groups"
 }
 
 status(){

@@ -3,11 +3,11 @@
 # Two users, as on a host install (scripts/install/setup-ea-user.sh):
 #   owner   runs the chat bot, the mail mediator and the cron jobs; holds the
 #           tokens and the secrets.
-#   ea-bot  runs Claude Code and the agent tools; the owner reaches it only
-#           through `sudo -u ea-bot`.
+#   ea-bot  runs Claude Code or Codex and the agent tools; the owner reaches
+#           it only through `sudo -u ea-bot`.
 # Every download is pinned: the base image by digest, the Python packages by
-# exact version (deploy/docker/requirements.lock), supercronic and Claude Code
-# by version and checksum.
+# exact version (deploy/docker/requirements.lock), supercronic, Claude Code
+# and Codex by version and checksum.
 
 ARG PYTHON_IMAGE=python:3.14.4-slim-trixie@sha256:2ca02f32b4d9d893863367ce07ec1972819f476dd38d8612f2a9cb6a41cbb727
 FROM ${PYTHON_IMAGE}
@@ -23,6 +23,13 @@ ARG EA_BOT_UID=999
 ARG CLAUDE_CODE_VERSION=2.1.289
 ARG CLAUDE_CODE_SHA256_X64=a186b99e4a9c88366cd49df2f7dad56c61fc306ef0140b19ee64b7c42a8d1348
 ARG CLAUDE_CODE_SHA256_ARM64=d100d5e41dcbee220c80d3a3099292e4b5a508b57cafd181856efedf29f84f28
+# Codex: the vendor's Linux builds, from the npm registry
+# (https://www.npmjs.com/package/@openai/codex, versions <version>-linux-x64
+# and <version>-linux-arm64). The sums are of the downloaded packages;
+# docs/docker.md, Upgrade, says how to make them.
+ARG CODEX_VERSION=0.179.0
+ARG CODEX_SHA256_X64=d30846a4ec4cf6176887936b204af7cf2125c06869958194856a4cc5d08e4810
+ARG CODEX_SHA256_ARM64=8a712f8d26f108851f47c6c0ae84d6992b2e885bf5ef7754327824226307c233
 # supercronic: the release notes publish the SHA-1 of each binary.
 ARG SUPERCRONIC_VERSION=v0.2.49
 ARG SUPERCRONIC_SHA1_AMD64=e63c11a9726b775a6a11801e81af4f3fb926aa68
@@ -150,6 +157,42 @@ RUN set -eu; \
     chmod 0755 /home/ea-bot/.local/bin/claude; \
     chown -R ea-bot:ea /home/ea-bot/.local; \
     su -s /bin/sh ea-bot -c '/home/ea-bot/.local/bin/claude --version'
+
+# Codex, at the pinned version, for the person who picks it in setup. Root
+# owns it and no other user can write it. A turn, the check at the start and
+# the doctor run /opt/codex/bin/codex by that path
+# (preprocessor/codex_confined.py, image_program). bwrap (codex-resources)
+# makes the sandbox around each command of a turn and rg (codex-path) is its
+# search, so both stay beside bin/, where Codex looks for them; the voice
+# programs stay out. The file
+# container-check says that no Codex turn runs here before the entrypoint
+# has shown that the sandbox holds (preprocessor/codex_confined.py).
+# ~ea-bot/.codex is the ea-bot-codex volume of compose.codex.yaml. The owner
+# enters it through group ea, to see whether a sign-in is there; the sign-in
+# itself is 0600 (preprocessor/model_routing.py, set_up).
+RUN set -eu; \
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "$arch" in \
+        amd64) platform=linux-x64; sum="$CODEX_SHA256_X64" ;; \
+        arm64) platform=linux-arm64; sum="$CODEX_SHA256_ARM64" ;; \
+        *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSLo /tmp/codex.tgz \
+        "https://registry.npmjs.org/@openai/codex/-/codex-${CODEX_VERSION}-${platform}.tgz"; \
+    echo "${sum}  /tmp/codex.tgz" | sha256sum -c -; \
+    install -d -m 0755 /opt/codex; \
+    tar -xzf /tmp/codex.tgz -C /opt/codex --strip-components=3 --no-same-owner \
+        --exclude='*/codex-resources/voice' --wildcards 'package/vendor/*'; \
+    rm -f /tmp/codex.tgz; \
+    chown -R root:root /opt/codex; \
+    chmod -R u+rwX,go+rX,go-w /opt/codex; \
+    : > /opt/codex/container-check; \
+    ln -s /opt/codex/bin/codex /usr/local/bin/codex; \
+    install -d -o ea-bot -g ea -m 0750 /home/ea-bot/.codex; \
+    install -d -o ea-bot -g ea -m 0755 /home/ea-bot/.local/state /home/ea-bot/.local/state/ea-lanes; \
+    test -x /opt/codex/codex-resources/bwrap; \
+    test -x /opt/codex/codex-path/rg; \
+    su -s /bin/sh ea-bot -c '/usr/local/bin/codex --version'
 
 # The code: /opt/ea-system for the owner's jobs and services, and the
 # deployed copy in ea-bot's home, where the chat lanes run Claude. Both

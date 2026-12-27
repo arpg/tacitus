@@ -21,7 +21,7 @@ def _pattern():
 
 
 @pytest.mark.parametrize("path", [
-    "install.sh", "run-agent.sh", "Dockerfile", "compose.yaml", "requirements.txt",
+    "install.sh", "run-agent.sh", "Dockerfile", "compose.yaml", "compose.codex.yaml", "requirements.txt",
     "deploy/apply-host.sh", "deploy/docker/entrypoint.sh", "scripts/install/setup.sh",
     ".github/workflows/ci.yml", "preprocessor/mail_mediator.py", "preprocessor/sandbox_proof.py",
     "preprocessor/graph_gate.py", "preprocessor/native_accounts.py", "preprocessor/owner_trust.py",

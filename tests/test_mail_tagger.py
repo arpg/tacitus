@@ -509,7 +509,7 @@ def test_mail_with_no_answer_for_the_longest_wait_is_left_to_a_backfill(run, cap
     assert set(run.state()["waiting"]) == {"m0"}
     run(box, model, T0 + mt.WAIT_KEEP + timedelta(hours=1))
     assert run.state()["waiting"] == {} and box.patches == []
-    assert "1 message(s) got no answer" in capsys.readouterr().err
+    assert "1 message(s) got no tag" in capsys.readouterr().err
 
 
 def test_a_backlog_larger_than_a_page_of_the_mailbox_is_all_sorted(run):
@@ -691,16 +691,223 @@ def test_a_pause_from_a_wrong_clock_holds_nothing(run, tmp_path):
     assert box.tags(0) and len(model.calls) == 1
 
 
-def test_mail_whose_tags_cannot_be_written_waits_three_times_at_most(run, tmp_path):
-    _state(tmp_path, [0])
-    box, model = Box([_mail(0, T0)]), Model()
+class NoWrite(Box):
+    """A mailbox that takes no tag for the messages in `refused`, or for any
+    message while `refused` is None."""
+    refused = None
 
-    def refuse(mid, cats):
-        raise RuntimeError("write refused")
-    box.set_categories = refuse
-    for k in range(6):
-        run(box, model, T0 + timedelta(hours=1, minutes=2 * k))
-    assert run.state()["waiting"] == {} and len(model.calls) == mt.RETRY_LIMIT
+    def set_categories(self, mid, cats):
+        if self.refused is None or mid in self.refused:
+            raise NoAnswer(503)
+        super().set_categories(mid, cats)
+
+
+def test_mail_whose_write_failed_past_the_listing_is_tagged_when_writes_work(run):
+    """Writes fail for longer than the listing's overlap; the message left it."""
+    box, model = NoWrite([_mail(0, T0)]), Model()
+    back = _ticks(run, box, model, T0, T0 + timedelta(minutes=16))
+    assert box.tags(0) == [] and set(run.state()["waiting"]) == {"m0"} and len(model.calls) == 4
+    box.refused = ()
+    _ticks(run, box, model, back, back + timedelta(minutes=mt.RETRY_MAX_MIN + 2))
+    assert box.tags(0) == ["auto-tagged", "bs-ai", "fyi"] and len(model.calls) == 5
+    assert run.state()["waiting"] == {} == run.state()["failures"]
+
+
+def test_one_failed_write_is_made_again_at_the_next_tick(run):
+    box, model = NoWrite([_mail(0, T0), _mail(1, T0)]), Model()
+    box.refused = {"m0"}
+    run(box, model, T0)
+    assert box.tags(1) and set(run.state()["waiting"]) == {"m0"}
+    box.refused = ()
+    run(box, model, T0 + timedelta(minutes=2))
+    assert box.tags(0) and run.state()["waiting"] == {}
+
+
+def test_a_message_no_write_works_for_costs_a_bounded_number_of_calls(run, capsys):
+    """And new mail beside it is tagged in the tick that lists it."""
+    box, model = NoWrite([_mail(0, T0, subject="stuck")]), Model()
+    box.refused = {"m0"}
+    for k in range(1, 30 * 24 * 4):                              # four days
+        at = T0 + timedelta(minutes=2 * k)
+        if k % 10 == 0:
+            box.inbox = [box.inbox[0], _mail(k, at - timedelta(seconds=30))]
+        run(box, model, at)
+        assert all(m["categories"] for m in box.inbox[1:])
+    calls = sum("stuck" in c for c in model.calls)
+    assert calls == mt.WAIT_TRIES + mt.RETRY_LIMIT and run.state()["waiting"] == {}
+    assert "keeps no tag; `backfill` tags it" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("stuck", [1, 2])
+def test_new_mail_that_takes_no_tag_does_not_hold_up_the_waiting_mail(run, tmp_path, stuck):
+    """As when a person files the new message while the model is asked."""
+    _state(tmp_path, [0] * 60)
+    at = T0 + timedelta(hours=2)
+    box = NoWrite([_mail(i, T0) for i in range(60)] + [_mail(90 + i, at) for i in range(stuck)])
+    box.refused = {"m90", "m91"}
+    run(box, Model(), at)
+    assert all(m["categories"] for m in box.inbox[:60])
+    assert len(run.state()["waiting"]) == stuck and run.state()["pause"] == {}
+
+
+def test_a_steady_flow_of_mail_that_takes_no_tag_does_not_hold_up_the_rest(run):
+    """One such message every ten minutes for two hours, then a healthy
+    message whose first write fails."""
+    box, model = NoWrite(), Model()
+    box.refused = {f"m{k}" for k in range(1, 100)}
+    for k in range(70):
+        at = T0 + timedelta(minutes=2 * k)
+        if k % 5 == 0:
+            box.inbox.append(_mail(k + 1, at))
+        if k == 61:
+            box.inbox.append(_mail(0, at))
+        box.refused = box.refused | {"m0"} if k == 61 else box.refused - {"m0"}
+        run(box, model, at)
+        assert k != 61 or "m0" in run.state()["waiting"]
+    assert box.tags(0) and "m0" not in run.state()["waiting"]
+
+
+def test_after_an_outage_a_message_that_takes_no_tag_does_not_go_first_for_hours(run):
+    box, model = NoWrite([_mail(i, T0) for i in range(3)]), Model("timeout")
+    back = _ticks(run, box, model, T0, T0 + timedelta(hours=24))
+    assert run.state()["pause"]["hosted"]["size"] == 1
+    model.down, box.refused = "", {"m9"}
+    box.inbox.append(_mail(9, back))
+    _ticks(run, box, model, back, back + timedelta(hours=1))
+    assert box.tags(0) and box.tags(1) and box.tags(2) and set(run.state()["waiting"]) == {"m9"}
+
+
+def test_one_failed_write_in_a_batch_does_not_pause_the_waiting_mail(run, tmp_path):
+    _state(tmp_path, [0] * 26)
+    box, model = NoWrite([_mail(i, T0) for i in range(26)]), Model()
+    box.refused = {"m25"}
+    run(box, model, T0 + timedelta(hours=2))
+    assert run.state()["pause"] == {} and set(run.state()["waiting"]) == {"m25"}
+
+
+def test_a_waiting_batch_that_takes_no_tag_after_written_mail_does_not_stop_the_next(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(mt, "BATCH_CAP", 1)
+    at = T0 + timedelta(hours=2)
+    _state(tmp_path, [0, 0])
+    box, model = NoWrite([_mail(i, T0 + timedelta(minutes=i)) for i in range(2)] + [_mail(9, at)]), Model()
+    box.refused = {"m1"}
+    run(box, model, at)
+    assert box.tags(9) and box.tags(0) and set(run.state()["waiting"]) == {"m1"} and len(model.calls) == 3
+
+
+def test_the_marker_alone_gets_its_tries_when_the_mailbox_refuses_it(run, tmp_path, monkeypatch):
+    _state(tmp_path, [mt.WAIT_TRIES - 1])
+    box, model, tries = NoWrite([_mail(0, T0, subject="poison")]), Model(), []
+    monkeypatch.setattr(mt, "_set", lambda graph, mid, cats: tries.append(cats) or box.set_categories(mid, cats))
+    _ticks(run, box, model, T0 + timedelta(hours=1), T0 + timedelta(hours=3))
+    assert run.state()["waiting"] == {} and tries == [["auto-tagged"]] * (mt.RETRY_LIMIT + 1)
+
+
+def test_a_backfill_goes_on_past_a_new_message_that_takes_no_tag(tmp_path):
+    _state(tmp_path, [0] * 40)
+    box, state = NoWrite([_mail(i, T0) for i in range(41)]), mt.load_state(tmp_path / "st.json")
+    box.refused = {"m40"}
+    s = mt.tag_messages(box.inbox, graph=box, state=state, dry_run=False, now=T0, vocab=VOCAB, kept=set(),
+                        asker=Model(), log_path=tmp_path / "log.jsonl", wait=False)
+    assert s["tagged"] == 40 and s["failed"] == 1 and state["waiting"] == {}
+
+
+def test_a_backfill_with_no_usable_verdict_leaves_nothing_waiting(tmp_path):
+    box, state = Box([_mail(0, T0)]), mt._empty_state()
+    s = mt.tag_messages(box.inbox, graph=box, state=state, dry_run=False, now=T0, vocab=VOCAB, kept=set(),
+                        asker=_nameless, log_path=tmp_path / "log.jsonl", wait=False)
+    assert s["failed"] == 1 and state["waiting"] == {}
+
+
+def test_a_tag_written_by_a_call_that_ended_in_an_error_still_reaches_the_plugin(copies):
+    """The next tick finds the message tagged, out of its listing."""
+    box, model = CopyBox([_mail(0, T0)]), Model("limit", topic="hiring")
+    copies(box, model, T0)
+    model.down, box.down, write, at = "", False, box.set_categories, T0 + timedelta(hours=5)
+
+    def set_categories(mid, cats):
+        write(mid, cats)
+        raise NoAnswer(504)
+    box.set_categories = set_categories
+    copies(box, model, at)
+    assert box.tags(0) and copies.queue() == [] and set(copies.state()["waiting"]) == {"m0"}
+    _ticks(copies, box, model, at + timedelta(minutes=2), at + timedelta(minutes=8))
+    assert copies.queue() == ["m0"] and copies.state()["waiting"] == {} and box.copied == 1
+
+
+def test_a_mailbox_that_takes_no_tag_costs_one_call_at_a_time(run):
+    box, model = NoWrite([_mail(i, T0) for i in range(90)]), Model()
+    run(box, model, T0)
+    assert len(model.calls) == 1 and len(run.state()["waiting"]) == 90
+    back = _ticks(run, box, model, T0 + timedelta(minutes=2), T0 + timedelta(hours=3))
+    assert len(model.calls) <= 15 and max(map(len, model.calls)) == mt.BATCH_CAP
+    gone, moved = box.inbox.pop(0), box.inbox.pop(0)             # one deleted, one moved
+    box.moved, box.refused = [moved], ()
+    _ticks(run, box, model, back, back + timedelta(minutes=mt.RETRY_MAX_MIN + 6))
+    assert all(m["categories"] for m in box.inbox) and run.state()["waiting"] == {}
+    assert not gone["categories"] and not moved["categories"]
+
+
+def test_a_backfill_whose_writes_fail_leaves_nothing_behind(tmp_path):
+    box, state, model = NoWrite([_mail(i, T0) for i in range(60)]), mt._empty_state(), Model()
+    s = mt.tag_messages(box.inbox, graph=box, state=state, dry_run=False, now=T0, vocab=VOCAB, kept=set(),
+                        asker=model, log_path=tmp_path / "log.jsonl", wait=False)
+    assert len(model.calls) == 1 and s["tagged"] == 0 and state == mt._empty_state()
+
+
+def test_kept_mail_whose_write_failed_never_goes_to_the_hosted_model(run, monkeypatch):
+    monkeypatch.setattr(mt, "kept_ids", lambda msgs, cfg=None: {m["id"] for m in msgs if m["id"] == "m0"})
+    local, model = Model(), Model()
+    monkeypatch.setattr(mt, "ask_remote", local)
+    box = NoWrite([_mail(0, T0, subject="kept"), _mail(1, T0, subject="open")])
+    back = _ticks(run, box, model, T0, T0 + timedelta(hours=1))
+    assert {i: r["who"] for i, r in run.state()["waiting"].items()} == {"m0": "local", "m1": "hosted"}
+    box.refused = ()
+    _ticks(run, box, model, back, back + timedelta(minutes=mt.RETRY_MAX_MIN + 2))
+    assert box.tags(0) and box.tags(1)
+    assert {x for c in model.calls for x in c} == {"open"} and {x for c in local.calls for x in c} == {"kept"}
+
+
+def test_a_throttled_write_makes_the_next_ticks_skip_and_the_mail_waits(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(retry_policy, "TICK_BACKOFF_FILE", tmp_path / "tick-backoff.json")
+    box, model = NoWrite([_mail(0, T0)]), Model()
+    box.throttled_calls = lambda: 0 if box.refused == () else len(model.calls)
+
+    def guarded(k):
+        return mt.guarded_tick(graph=box, now=T0 + timedelta(minutes=2 * k), vocab=VOCAB, asker=model,
+                               state_path=run.path, log_path=tmp_path / "log.jsonl", router=lambda *a, **kw: {})
+    skips = retry_policy.TICK_SKIPS
+    assert guarded(0)[0]["tag"]["failed"] == 1 and set(run.state()["waiting"]) == {"m0"}
+    assert [guarded(k) for k in range(1, 1 + skips)] == [(None, 0)] * skips
+    box.refused = ()
+    assert guarded(1 + skips)[0]["tag"]["tagged"] == 1 and len(model.calls) == 2
+
+
+def test_failed_writes_on_gmail_lose_no_mail(run, monkeypatch):
+    """The real Gmail backend: each label write answers 503 for an hour, and
+    meanwhile one message is deleted and one leaves the inbox."""
+    from gmail_backend import GmailBackend
+    from gmail_stub import FakeGmail, from_graph, http_error
+    monkeypatch.setattr("gmail_backend._sleep", lambda s: None)
+    svc = FakeGmail({m["id"]: from_graph({**m, "sentDateTime": m["receivedDateTime"]})
+                     for m in (_mail(i, T0 - timedelta(minutes=1)) for i in range(4))})
+    real, down = svc._call, [True]
+
+    def refuse():
+        raise http_error(503)
+    svc._call = lambda name, kw, fn: real(name, kw, refuse if down and name == "messages.modify" else fn)
+    box, model = GmailBackend("wren.fairbanks84@example.edu", service=svc), Model()
+    at = _ticks(run, box, model, T0, T0 + timedelta(hours=1))
+    assert set(run.state()["waiting"]) == {"m0", "m1", "m2", "m3"} and len(model.calls) <= 8
+    raw = svc.messages_by_id
+    del raw["m2"]
+    raw["m3"]["labelIds"] = ["UNREAD"]
+    down.clear()
+    _ticks(run, box, model, at, at + timedelta(minutes=mt.RETRY_MAX_MIN + 2))
+    assert run.state()["waiting"] == {} and len(model.calls[-1]) == 2
+    names = {lb["id"]: lb["name"] for lb in svc.label_list}
+    tagged = {mid for mid, m in raw.items() if {"auto-tagged", "bs-ai", "fyi"} <= {names.get(x) for x in m["labelIds"]}}
+    assert tagged == {"m0", "m1"}
 
 
 def test_an_outage_on_gmail_loses_no_mail(run):
@@ -1161,6 +1368,15 @@ def _nameless(prompt):
     return {"99": {"project": "bs-ai", "state": ["fyi"]}}, {}
 
 
+def test_a_message_with_no_usable_verdict_waits_past_the_listing(run):
+    """No tick runs between the tries until the listing holds it no more."""
+    box = Box([_mail(0, T0)])
+    run(box, _nameless, T0)
+    assert run.state()["failures"] == {"m0": 1} and set(run.state()["waiting"]) == {"m0"}
+    run(box, Model(), T0 + timedelta(hours=1))
+    assert box.tags(0) == ["auto-tagged", "bs-ai", "fyi"] and run.state()["waiting"] == {}
+
+
 def test_a_message_that_is_gone_is_no_longer_counted_as_failing(run, monkeypatch, capsys):
     """One archived between the listing and the write, and the plain counts an
     older state file holds for mail that is long gone."""
@@ -1178,9 +1394,8 @@ def test_a_message_that_is_gone_is_no_longer_counted_as_failing(run, monkeypatch
 def test_a_message_out_of_one_listing_keeps_its_count(run):
     """A listing that could not be read whole, and a page that could not be
     read at all, give the message no new attempts."""
-    box = Box([_mail(0, T0)])
-    run(box, _nameless, T0)
-    box.inbox += [_mail(i, T0 + timedelta(minutes=1)) for i in range(1, 3)]
+    run.path.write_text(json.dumps({"last_tick": mt._iso(T0), "failures": {"m0": 1}}))
+    box = Box([_mail(0, T0)] + [_mail(i, T0 + timedelta(minutes=1)) for i in range(1, 3)])
     box.page, box.broken = 2, {"inbox": NoAnswer(503)}
     run(box, Model(), T0 + timedelta(minutes=2))        # the page holds m1 and m2 alone
     assert box.tags(1) and not box.tags(0) and run.state()["failures"] == {"m0": 1}

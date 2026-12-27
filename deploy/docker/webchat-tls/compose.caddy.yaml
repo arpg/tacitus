@@ -6,7 +6,9 @@
 #
 # starts Caddy with the bot. Caddy reaches the bot as bot:8470 on the
 # compose network and keeps its certificates in the webchat-tls volume.
-# Paths here are relative to compose.yaml's directory.
+# With Codex, whose .env names a file in COMPOSE_FILE, name this one there
+# too: COMPOSE_FILE=compose.codex.yaml:compose.override.yaml (on Windows a
+# semicolon goes between the two). Paths here are relative to compose.yaml's directory.
 #
 # It publishes the chat's sign-in page on every address of this machine
 # unless WEBCHAT_TLS_BIND names one (the campus or VPN interface's): on a
