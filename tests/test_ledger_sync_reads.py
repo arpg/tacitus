@@ -52,6 +52,7 @@ import ledger as ledger_mod  # noqa: E402
 import ledger_sync  # noqa: E402
 import retry_policy  # noqa: E402
 from gmail_stub import FakeGmail, http_error  # noqa: E402
+from owner_answer import ask_once  # noqa: E402
 
 INBOX_ID, ARCHIVE_ID, SENT_ID, SNOOZE_ID = ("FOLDER-INBOX", "FOLDER-ARCHIVE", "FOLDER-SENT",
                                              "FOLDER-SNOOZED")
@@ -75,12 +76,13 @@ def _iso(dt: datetime) -> str:
 # ── The made-up mailbox ───────────────────────────────────────────────
 
 class Mail:
-    __slots__ = ("key", "conv", "folder", "received", "modified", "ver")
+    __slots__ = ("key", "conv", "folder", "received", "modified", "ver", "raw")
 
     def __init__(self, key, conv, folder, when):
         self.key, self.conv, self.folder = key, conv, folder
         self.received = self.modified = when
         self.ver = 1
+        self.raw = ("", {})     # the folder the Gmail message was built for, and that message
 
 
 class World:
@@ -202,13 +204,17 @@ class World:
 
     # Gmail: raw messages for the Gmail stub
     def gmail_raw(self) -> dict:
+        """Every message by id. The stub asks on each read, so a message is
+        built again only when its folder, the one part that changes, does."""
         out = {}
         for m in self.mail.values():
-            out[self.mid(m)] = {
-                "id": self.mid(m), "threadId": m.conv, "labelIds": list(GMAIL_LABELS[m.folder]),
-                "snippet": "", "internalDate": str(int(m.received.timestamp() * 1000)),
-                "payload": {"mimeType": "text/plain", "body": {"size": 0},
-                            "headers": [{"name": "Date", "value": format_datetime(m.received)}]}}
+            if m.raw[0] != m.folder:
+                m.raw = (m.folder, {
+                    "id": self.mid(m), "threadId": m.conv, "labelIds": list(GMAIL_LABELS[m.folder]),
+                    "snippet": "", "internalDate": str(int(m.received.timestamp() * 1000)),
+                    "payload": {"mimeType": "text/plain", "body": {"size": 0},
+                                "headers": [{"name": "Date", "value": format_datetime(m.received)}]}})
+            out[m.raw[1]["id"]] = m.raw[1]
         return out
 
     def client(self):
@@ -481,6 +487,7 @@ def test_a_whole_listing_is_used():
 # ── One run ───────────────────────────────────────────────────────────
 
 def _quiet_world(env, monkeypatch, flavor="outlook", *modes):
+    ask_once(monkeypatch, ledger_sync._owner_trust)
     world = World(flavor)
     ways = _ways(env, monkeypatch, *(modes or ("per-row",)))
     _wire(world, ways, monkeypatch)
@@ -844,6 +851,7 @@ class Timeline:
 def replay(env, monkeypatch, flavor: str, *, days: int, seed: int) -> dict:
     """Run the timeline through the three ways, comparing after each tick.
     Returns the per-way totals."""
+    ask_once(monkeypatch, ledger_sync._owner_trust)
     world = World(flavor)
     ways = _ways(env, monkeypatch, "per-row", "listing", "shadow")
     old, listing, shadow = ways

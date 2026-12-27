@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import academic_vocabulary  # noqa: E402
 academic_vocabulary.use()  # the cases use the academic topics and domains
 import mail_tagger as mt  # noqa: E402
+from owner_answer import ask_once  # noqa: E402
 
 NOW = datetime(2026, 10, 5, 16, 0, tzinfo=timezone.utc)
 VOCAB = [{"id": "robo-5000", "name": "ROBO 5000", "domain": "teaching", "status": "active"},
@@ -370,6 +371,7 @@ class Model:
 
 @pytest.fixture
 def run(tmp_path, monkeypatch):
+    ask_once(monkeypatch, mt._owner_trust)
     monkeypatch.setattr(mt, "_hosted_tagger", lambda: True)
     monkeypatch.setattr(mt, "kept_ids", lambda msgs, cfg=None: set())
     routed = []

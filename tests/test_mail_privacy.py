@@ -11,9 +11,11 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owner_trust  # noqa: E402
 import remote_llm as rl  # noqa: E402
 import mail_privacy as mp  # noqa: E402
+from owner_answer import ask_once  # noqa: E402
 
 NOW = datetime(2026, 10, 9, 16, 0, tzinfo=timezone.utc)
 GOOD = {"sensitivity": "normal", "confidential_kind": "none", "needs_reply": True,
@@ -989,6 +991,7 @@ def reply_ticks(request, priv, monkeypatch):
     row's people. The function returned runs one tick's end at `now`; its
     `send` puts one more reply of his in the thread, and `thread` is the
     thread's mail."""
+    ask_once(monkeypatch, mp._owner_trust)
     _sealed(priv, mail="enforce")
     inbound = _msg(1, cid="convS", received="2026-10-09T10:00:00Z")
     own = _msg(2, frm="owner@example.edu", cid="convS", received="2026-10-09T15:00:00Z")
