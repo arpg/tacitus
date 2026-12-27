@@ -441,6 +441,8 @@ def test_entrypoint_keeps_the_host_split():
             assert "$EA_DIR" not in code and "$EA_BOT_HOME" not in code, ln
     docker = (ROOT / "Dockerfile").read_text()
     assert "ALL=(ea-bot) NOPASSWD: ALL" in docker and "visudo -cf" in docker
+    # ea-bot's processes see the same mediation setting as the owner's
+    assert 'env_keep += "PYTHONPATH EA_CONTAINER EA_MAIL_MEDIATION"' in docker
     for path in ("$ea/auth", "$ea/state/mail-queue", "/home/ea-bot/.claude",
                  '"/home/$OWNER_USER/.ea-private"'):
         assert path in docker, path

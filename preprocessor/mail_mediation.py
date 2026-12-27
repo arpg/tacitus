@@ -1112,7 +1112,8 @@ def _is_resident() -> bool:
 def _mediator_installed() -> bool:
     """Evidence of mediation that is not the resident's to write: the
     service's unit or, in Docker, which has no unit, the setting compose.yaml
-    gives every container (on, unless EA_MAIL_MEDIATION is 0)."""
+    gives every container (on, unless EA_MAIL_MEDIATION is 0). The image's
+    sudo rule keeps it for a process started as the resident."""
     return MEDIATOR_UNIT.exists() or (os.environ.get("EA_CONTAINER") == "docker"
                                       and os.environ.get("EA_MAIL_MEDIATION") != "0")
 
