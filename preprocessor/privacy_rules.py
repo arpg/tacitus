@@ -809,10 +809,11 @@ def participants(msg: dict) -> list[str]:
 def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = False,
                   ctx: dict | None = None) -> dict:
     """What a decision needs of one Graph-shaped message, from its headers
-    and text, in code: the keep-list reason, whether it is applicant mail
-    (and its score), the act of the user that exempts it (OWNER_ACTS), the
-    participants and the sender's name. Stored on the record as
-    keep_facts; no text is kept."""
+    and text (its whole text, admissions_filter.whole_text, or a row's text
+    with the WHOLE_SCORE its reader gave), in code: the keep-list reason,
+    whether it is applicant mail (and its score), the act of the user that
+    exempts it (OWNER_ACTS), the participants and the sender's name. Stored
+    on the record as keep_facts; no text is kept."""
     cfg = cfg if cfg is not None else remote_llm.config()
     people = participants(msg)
     listed = ""
@@ -832,6 +833,7 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
         if af.is_internal(frm) and frm not in ((ctx or {}).get("user") or _user_addresses()):
             return facts
         score, _kinds = af.score_text(msg.get("subject") or "", body or "")
+        score = max(score, int(msg.get(af.WHOLE_SCORE) or 0))
     except Exception:
         return facts
     facts["score"] = score
@@ -938,16 +940,6 @@ def decide(facts: dict, *, sender: str = "", name: str = "", conv: str = "", own
         if why:
             level, rule_id = erule["level"], erule.get("id") or ""
     return out(level, "admissions", rule_id, files=files, engaged=why)
-
-
-def for_message(msg: dict, body: str = "", cfg: dict | None = None, *, own: bool = False,
-                ctx: dict | None = None) -> dict:
-    """decide() for a Graph-shaped message read here (the tagger, the
-    plugin triggers, the hosted admissions digest)."""
-    ctx = ctx if ctx is not None else context()
-    facts = message_facts(msg, body, cfg if cfg is not None else ctx.get("cfg"), own=own, ctx=ctx)
-    return decide(facts, sender=_addr(msg.get("from")), name=_name(msg.get("from")),
-                  conv=msg.get("conversationId") or "", own=own, ctx=ctx)
 
 
 # ── Teams chats ───────────────────────────────────────────────────────

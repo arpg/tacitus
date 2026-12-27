@@ -233,6 +233,22 @@ def body_text(full: dict) -> str:
     return "\n".join(ln for ln in lines if ln)[:BODY_CHARS]
 
 
+_QUOTE_MARK_RE = re.compile(r"^(?:\s*>)+\s*")
+
+
+def whole_text(full: dict) -> str:
+    """The text of a message with its quoted history, the marks of a quoted
+    line left out: what the keep level of a message is decided from
+    (privacy_rules.message_facts). No model reads it. It is not cut: a
+    score of it takes about a tenth of a millisecond for 1000 characters."""
+    body = (full or {}).get("body") or {}
+    content = str(body.get("content") or "")
+    if str(body.get("contentType") or "").lower() == "html":
+        content = html_to_text(content)
+    lines = [_WS_RE.sub(" ", _QUOTE_MARK_RE.sub("", ln)).strip() for ln in content.splitlines()]
+    return "\n".join(ln for ln in lines if ln)
+
+
 def _norm(text: str) -> str:
     t = (text or "").lower().replace("’", "'")
     t = re.sub(r"\bph\.?\s?d\.?(?=\W|$)", "phd", t)
@@ -308,6 +324,22 @@ def score_text(subject: str, body: str) -> tuple[int, list[str]]:
             kinds.append(kind)
             seen.add(kind)
     return score, kinds
+
+
+# On a row a reader made: the score of the whole text, where the row shows
+# less of it and what it shows does not say that the message is applicant
+# mail. The keep level of the row counts it (privacy_rules.message_facts).
+WHOLE_SCORE = "whole_score"
+
+
+def whole_score(full: dict, shown: str) -> dict:
+    """{WHOLE_SCORE: score} for a row that shows the text `shown` of a
+    message held here in full, or {} when the row says it by itself."""
+    subject = (full or {}).get("subject") or ""
+    score, _ = score_text(subject, whole_text(full))
+    if score < MATCH_SCORE or score_text(subject, whole_text({"body": {"content": shown}}))[0] >= MATCH_SCORE:
+        return {}
+    return {WHOLE_SCORE: score}
 
 
 # ── who is this? ──────────────────────────────────────────────────────

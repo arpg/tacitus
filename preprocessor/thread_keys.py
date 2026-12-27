@@ -282,7 +282,7 @@ def keep_check():
     cfg, index, ctx = keep_gate._records()
 
     def level(entry_id: str, msg: dict) -> str:
-        _facts, dec = mail_privacy.keep_decision(msg, admissions_filter.body_text(msg), cfg, ctx=ctx)
+        _facts, dec = mail_privacy.keep_decision(msg, admissions_filter.whole_text(msg), cfg, ctx=ctx)
         item = {"id": entry_id, "message_id": str(msg.get("id") or ""),
                 "conversation_id": str(msg.get("conversationId") or "")}
         found = keep_gate.levels([item], records=(cfg, index, ctx), strict=True)[entry_id]

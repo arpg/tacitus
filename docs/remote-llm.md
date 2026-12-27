@@ -388,6 +388,15 @@ Each extraction record carries a keep level. The level is decided in code,
 again at every read, from the facts the extraction stored (`keep_facts`:
 the keep-list reason, the applicant score, the act of the user that exempts
 it, the participants), the rules in force and the user's engagement now.
+The facts come from the whole text of the message, the quoted history
+included; the model gets the new text alone. A reader that shows a part of
+a message scores the whole of it too, with no second read of the mailbox,
+and marks the row (`admissions_filter.whole_score`); the mediator takes the
+mark out of a kept row. A read that carries text is decided from that text
+and from the record, and the closer of the two holds
+(`mail_privacy.text_decision`), so a later read can only make a message
+closer. What the user opened (a rule, a restored sender or thread, a person
+he writes with, his own mail) stays open.
 
 | Level | Plain words | The cron lanes | A chat turn | Ledger, threads, cards | Files |
 |---|---|---|---|---|---|

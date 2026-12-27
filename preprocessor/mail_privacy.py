@@ -49,6 +49,9 @@ model's record, never the text) or `full`. The record stores the facts
 the level comes from (keep_facts) and the reason (`keep_from_frontier`,
 read under its old name `keep_from_anthropic` too); every reader asks
 level_of(), which decides again with the rules and the engagement of now.
+The facts come from the whole text, the quoted history included; a reader
+that holds a message's text takes the closer of the record's decision and
+the text's (text_decision()).
 
 The mediator calls `note_release()` after each mail read it serves, so the
 report can say how often a chat turn read a thread the shadow classed
@@ -83,6 +86,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import admissions_filter  # noqa: E402
 import owner_trust as _owner_trust  # noqa: E402
 import packs as _packs  # noqa: E402
 import model_routing as _routing  # noqa: E402
@@ -1127,7 +1131,7 @@ def _keep_fields(msg: dict, body: str, cfg: dict, *, own: bool) -> tuple[dict, d
     out = {KEEP_FIELD: dec["reason"], "keep_level": dec["level"], "keep_facts": facts}
     if dec.get("rule"):
         out["keep_rule"] = dec["rule"]
-    return dec, {**out, "body_chars": len(body)}
+    return dec, out
 
 
 def process(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
@@ -1142,12 +1146,13 @@ def process(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
     try:
         import admissions_filter as af
         fetched = full if full is not None else graph.get_message_full(msg["id"])
-        body = af.body_text(fetched)
+        body, whole = af.body_text(fetched), af.whole_text(fetched)
     except Exception as e:
         rec.update(status="error", error=f"fetch failed: {str(e)[:200]}")
         return rec
-    dec, kept = _keep_fields(msg, body, cfg, own=own)
-    rec.update(kept)
+    # The model reads the new text; the level comes from the whole text.
+    dec, kept = _keep_fields(msg, whole, cfg, own=own)
+    rec.update(kept, body_chars=len(body))
     fb = (fetched or {}).get("body") if isinstance(fetched, dict) else None
     html = (fb.get("content") or "") if isinstance(fb, dict) and \
         str(fb.get("contentType") or "").lower() == "html" else ""
@@ -2222,7 +2227,7 @@ def _check_row(m: dict) -> tuple[dict, list[str]]:
     if any(a.startswith("/") and "@" not in a for a in (sender, *to, *cc, *bcc)):
         raise RuntimeError("a person on the thread has no mail address")
     body = m.get("body") if isinstance(m.get("body"), dict) else {}
-    text = af.body_text(m) if body.get("content") else str(m.get("bodyPreview") or "")
+    text = af.whole_text(m) if body.get("content") else str(m.get("bodyPreview") or "")
     row = {"id": str(m.get("id") or ""), "subject": m.get("subject") or "",
            "from": {"address": frm, "name": str(((who or {}).get("emailAddress") or {}).get("name") or "")},
            "to": to, "cc": cc, "participants": bcc + ([sender] if sender and sender != frm else []),
@@ -2814,6 +2819,13 @@ def _row_text(row: dict) -> str:
     return str(body or "")
 
 
+def _keep_text(row: dict) -> str:
+    """The text a row's keep level is decided from: all it carries."""
+    body = row.get("body") if row.get("text") is None else None
+    kind = body.get("contentType") if isinstance(body, dict) else row.get("body_type") if body else ""
+    return admissions_filter.whole_text({"body": {"contentType": kind, "content": _row_text(row)}})
+
+
 def _as_graph(row: dict) -> dict:
     """A read verb's row, or a Graph message, in the Graph shape the keep
     facts read."""
@@ -2836,29 +2848,58 @@ def _row_own(row: dict, user: set[str]) -> bool:
         return False
 
 
+def _text_counts(rec: dict | None, dec: dict | None, text: str) -> bool:
+    """Whether the text a message shows here can keep it closer than its
+    record's decision `dec`. The user's own message is his own by its record,
+    and a record of applicant mail says all that a text can say, with the
+    act of the user that opens it (privacy_rules.OWNER_ACTS)."""
+    if rec is None or dec is None:
+        return True
+    if dec["level"] == "local":
+        return False
+    if not isinstance(rec.get("keep_facts"), dict):
+        # Its message could not be read, or it dates from before the facts.
+        return True
+    return bool(text.strip()) and not rec.get("own") and not rec["keep_facts"].get("topic")
+
+
+def text_decision(rec: dict | None, msg: dict, text: str, cfg: dict, *, index: dict,
+                  ctx: dict, own=lambda: False) -> dict:
+    """The keep decision for a Graph-shaped message whose text the caller
+    holds: the closest of its record's (made from the text its reader had)
+    and the one `text` gives, in code. `own()` says whether the message is
+    the user's own; it is asked only where the text counts."""
+    dec = decision_of(rec, index=index, ctx=ctx) if rec is not None else None
+    if not _text_counts(rec, dec, text):
+        return dec
+    if rec is not None:
+        # What the user opened, he opened by its sender or its thread, and a
+        # row can leave these out.
+        if not _addr(msg.get("from")):
+            msg = {**msg, "from": {"emailAddress": {"address": str(rec.get("from") or ""),
+                                                    "name": str(facts_of(rec).get("name") or "")}}}
+        if not msg.get("conversationId"):
+            msg = {**msg, "conversationId": rec.get("conversation_id") or ""}
+    _facts, here = keep_decision(msg, text, cfg, own=own(), ctx=ctx)
+    if dec is None or privacy_rules.rank(here["level"]) < privacy_rules.rank(dec["level"]):
+        return here
+    return {**dec, "files_kept": True} if here["files_kept"] else dec
+
+
 def row_decision(row: dict, index: dict, cfg: dict, ctx: dict | None = None,
                  *, conv: str = "") -> tuple[dict | None, dict]:
-    """(record, keep decision) for one row of a read: from its record when
-    the remote model has read it, else from the row itself (its headers
-    and the text it carries) in code. A thread kept on the machine keeps
-    every row of it there."""
+    """(record, keep decision) for one row of a read: the closest of its
+    record's decision and the one of the row itself (its headers and the
+    text it carries), in code. A thread kept on the machine keeps every row
+    of it there."""
     ctx = ctx if ctx is not None else keep_context(cfg)
     mid = row.get("id") or row.get("message_id") or ""
     rec = index["by_id"].get(mid) if mid else None
-    dec = decision_of(rec, index=index, ctx=ctx) if rec is not None else None
-    if dec is None or (dec["level"] != "local" and not isinstance(rec.get("keep_facts"), dict)):
-        # No record, or one that holds no keep facts (its message could not
-        # be read, or it dates from before them): the row itself decides,
-        # and a record can only keep it closer.
-        msg = _as_graph(row)
-        if conv and not msg.get("conversationId"):
-            msg = {**msg, "conversationId": conv}
-        own = _row_own({**row, "from": msg.get("from")}, ctx.get("user") or set())
-        _facts, here = keep_decision(msg, _row_text(row), cfg, own=own, ctx=ctx)
-        if dec is None or privacy_rules.rank(here["level"]) < privacy_rules.rank(dec["level"]):
-            dec = here
-        elif here["files_kept"]:
-            dec = {**dec, "files_kept": True}
+    msg = _as_graph(row)
+    if conv and not msg.get("conversationId"):
+        msg = {**msg, "conversationId": conv}
+    dec = text_decision(rec, msg, _keep_text(row), cfg, index=index, ctx=ctx,
+                        own=lambda: _row_own({**row, "from": msg.get("from")}, ctx.get("user") or set()))
     heads = json.dumps({k: row.get(k) for k in _HEADER_KEYS if k in row}, default=str)
     listed = next((w for w in (remote_llm.keep_reason(a, cfg) for a in _addresses(heads)) if w), "")
     if dec["level"] != "local" and listed:
@@ -2887,7 +2928,7 @@ def level_view(row: dict, rec: dict | None, dec: dict) -> dict:
     level = dec.get("level", "full")
     if level == "full":
         return row
-    out = {k: v for k, v in row.items() if k not in _TEXT_KEYS}
+    out = {k: v for k, v in row.items() if k not in (*_TEXT_KEYS, admissions_filter.WHOLE_SCORE)}
     if level == "facts":
         out = facts_view(out)
     else:
@@ -3668,9 +3709,10 @@ def _release_gmail(verb: str, argv: list, run_id: str, stdout: str,
 
 def _read_thread_levels(verb: str, data, index: dict, cfg: dict, ctx: dict) -> dict:
     """{conversation id: the strictest keep level among this read's own
-    rows of that thread}. Where no record holds a thread's level
-    (conversation_level), row_decision reads it here, so a reply that
-    quotes a kept message is no more open than the message."""
+    rows of that thread}. Where no record holds a thread's level, or one
+    holds less than the texts of this read say (conversation_level),
+    row_decision reads it here, so a reply that quotes a kept message is no
+    more open than the message."""
     conv = str(data.get("conversation_id") or "") if isinstance(data, dict) else ""
     out: dict = {}
     for m in _row_ids(verb, data):
@@ -3715,11 +3757,11 @@ def _release(verb: str, argv: list, run_id: str, stdout: str, *, records: bool =
             return stdout, ""
         index, cfg = load_index(), remote_llm.config()
         ctx = keep_context(cfg)
+        ctx["thread_levels"] = _read_thread_levels(verb, data, index, cfg, ctx)
         if not records:
-            levels = _read_thread_levels(verb, data, index, cfg, ctx)
             if gmail is not None and not reads_full(turn):
-                levels = _gmail_checked_levels(verb, data, levels, gmail, index, cfg, ctx)
-            ctx = {**ctx, "thread_levels": levels}
+                ctx["thread_levels"] = _gmail_checked_levels(verb, data, ctx["thread_levels"], gmail, index,
+                                                             cfg, ctx)
             if gmail is not None:
                 # What this read decided, before a cron lane's rows are
                 # pruned: _release_gmail hands it to the release log when
@@ -3793,6 +3835,7 @@ def read_view(verb: str, data, *, turn=None):
         return data
     index, cfg = load_index(), remote_llm.config()
     ctx = keep_context(cfg)
+    ctx["thread_levels"] = _read_thread_levels(verb, data, index, cfg, ctx)
     fixed = _read("local", turn) == "local"
     if m == "sealed":
         return seal_output(verb, data, index=index, cfg=cfg, ctx=ctx, fixed_local=fixed, inline=False)
@@ -3936,7 +3979,7 @@ def _graph_message(m: dict) -> dict:
     elif isinstance(frm, str):
         frm = {"emailAddress": {"address": frm}}
     text = m.get("text") if m.get("text") is not None else m.get("body") or ""
-    kept = {k: m[k] for k in (own_mail.SENT_COPY, "parentFolderId") if k in m}
+    kept = {k: m[k] for k in (own_mail.SENT_COPY, "parentFolderId", admissions_filter.WHOLE_SCORE) if k in m}
     return {**kept, "id": m.get("id") or "", "conversationId": m.get("conversation_id") or "",
             "receivedDateTime": m.get("received") or m.get("sent") or "",
             "subject": m.get("subject") or "", "from": frm,
@@ -4187,7 +4230,7 @@ def seal_output(verb: str, data, *, index: dict | None = None, cfg: dict | None 
             if not no_ask(m) and ((known or {}).get("status") == "ok"
                                   or (asks_now and _read_asks(known, state, user, _now()))):
                 fields["read_again"] = True
-        for k in _TEXT_KEYS:
+        for k in (*_TEXT_KEYS, admissions_filter.WHOLE_SCORE):
             m.pop(k, None)
         m["text" if verb == "get-conversation" else "body" if verb == "get-message"
           else "preview"] = fields.pop("remote_text")
@@ -4366,9 +4409,10 @@ def _read_own(msgs: list[dict], *, graph, cfg: dict, chat, user: set[str],
         # The call outlives the tick's time, and the tick's end can end it
         # with no record. The try is noted here; a late answer still counts.
         sent = proof[id(m)]
-        _dec, kept = _keep_fields(m, af.body_text(m), cfg, own=sent)
+        _dec, kept = _keep_fields(m, af.whole_text(m), cfg, own=sent)
         remote_llm.append(EXTRACTIONS, _own_try(
             {**_base_record(m, sent), **({"own": True} if sent else {}), **kept, "status": "error",
+             "body_chars": len(af.body_text(m)),
              "error": "request failed: no answer in the tick's time", "fault": remote_llm.TEXT},
             by_key.get(message_key(m, sent))))
     return own, len(todo)

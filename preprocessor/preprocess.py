@@ -3786,13 +3786,10 @@ def keep_admissions_digest(data: dict, cfg: dict | None = None, *, index: dict |
     for g in data.get("digests") or []:
         for m in g.get("messages") or []:
             rec = index["by_id"].get(m.get("message_id") or "")
-            if rec is not None:
-                dec = mail_privacy.decision_of(rec, index=index, ctx=ctx)
-            else:
-                msg = {"id": m.get("message_id") or "", "conversationId": m.get("conversation_id") or "",
-                       "subject": m.get("subject") or "",
-                       "from": {"emailAddress": {"address": g.get("from") or "", "name": g.get("name") or ""}}}
-                dec = privacy_rules.for_message(msg, m.get("text") or "", cfg, ctx=ctx)
+            msg = {"id": m.get("message_id") or "", "conversationId": m.get("conversation_id") or "",
+                   "subject": m.get("subject") or "",
+                   "from": {"emailAddress": {"address": g.get("from") or "", "name": g.get("name") or ""}}}
+            dec = mail_privacy.text_decision(rec, msg, m.get("text") or "", cfg, index=index, ctx=ctx)
             if dec["level"] == "full":
                 continue
             kept += 1

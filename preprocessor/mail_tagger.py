@@ -717,7 +717,7 @@ def _set(graph, mid: str, cats: list[str]) -> None:
 def kept_ids(msgs: list[dict], cfg: dict | None = None) -> set[str]:
     """The ids of the messages kept from hosted models (keep level below
     full, privacy_rules.py: the keep list, applicant mail, a rule of the
-    user's), from each one's record or, unread, its headers and preview.
+    user's), from the closest of each one's record and its headers and preview.
     Empty with no local model set up: the keep list lives in the local
     model's config, and with none every lane reads all mail."""
     try:
@@ -727,17 +727,13 @@ def kept_ids(msgs: list[dict], cfg: dict | None = None) -> set[str]:
         if not model_routing.local_ready(cfg):
             return set()
         import mail_privacy
-        import privacy_rules
         index = mail_privacy.load_index()
         ctx = mail_privacy.keep_context(cfg)
         out = set()
         for m in msgs:
             rec = index["by_id"].get(m.get("id") or "")
-            if rec is not None:
-                level = mail_privacy.decision_of(rec, index=index, ctx=ctx)["level"]
-            else:
-                level = privacy_rules.for_message(m, m.get("bodyPreview") or "", cfg, ctx=ctx)["level"]
-            if level != "full":
+            if mail_privacy.text_decision(rec, m, m.get("bodyPreview") or "", cfg,
+                                          index=index, ctx=ctx)["level"] != "full":
                 out.add(m.get("id"))
         return out
     except Exception as e:
