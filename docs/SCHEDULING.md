@@ -399,12 +399,33 @@ an agenda". Your own place is your clock: with your calendar on Mountain
 Time, "2:15 PM Denver time" is 2:15 PM. An answer that gives both clocks
 ("2:15 PM MT / 4:15 PM my time works") takes your time.
 
+An offer is read by the same clocks. "2 PM my time" from them and "2 PM
+your time" from you name no time that Tacitus can place, so it offers no
+invite for them. The same holds for "Times are in my time zone" from them.
+"2 PM ET" is placed. An offer on both clocks counts on yours, for each of
+its times: "2 PM (4 PM your time) or 10 AM (12 PM your time)" from you is
+2 PM and 10 AM. A place that Tacitus does not know, beside a time you
+write, is your own clock. When you offer times on their clock alone, a
+scheduling thread opens for a yes to a day or a clock, and for any answer
+with a date and a clock: a question, a "maybe" or another time. The thread
+says that you must check the hour.
+
+When they write "2 PM ET" and your reply says "see you Tuesday at 2 PM",
+you may repeat their words or mean 2 PM here, so Tacitus offers no invite.
+"See you Tuesday at 2 PM MT" is clear.
+
+A weekday alone in your reply is the next day of that name, but not when
+the mail names a later date. After "Tue Dec 1 at 2 PM my time" on
+November 20, "see you Tuesday at 12 PM" gets no invite. "See you Tuesday,
+Dec 1 at 12 PM" does.
+
 No answer is lost. A scheduling thread opens and reads the answer when it
 names a date and clock you offered and leaves a doubt, says yes to a day
-or a clock of one offered time with a doubt, or names another date and
-clock. Mail that Tacitus keeps away from hosted models opens no thread:
-the reason goes on its item in your list. Any other answer stays in your
-mail as an ordinary message.
+or a clock of one offered time with a doubt, names another date and
+clock, or says yes to a clock you did not offer ("Tuesday and Wednesday
+after 3 PM work"). Mail that Tacitus keeps away from hosted models opens
+no thread: the reason goes on its item in your list. Any other answer
+stays in your mail as an ordinary message.
 
 An answer that takes an offered window leaves the start to your
 confirming reply: "see you Tuesday at 2:30 PM" puts the invite at 2:30 PM.
