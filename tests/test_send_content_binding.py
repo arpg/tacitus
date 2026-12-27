@@ -680,12 +680,13 @@ def _click_ns(current_fp: str, send_status: str = "sent", body: str = "b"):
         "_file_admissions_after_send": lambda *a, **k: None,
         "_hold_offered_times": lambda *a, **k: None,
         "_offer_invite": lambda *a, **k: None,
-        "_send_error_is_missing": lambda e: False,
-        "_plain_error": lambda e, client: "it failed",
+        "re": re, "subprocess": subprocess,
         "_mail_client_name": lambda system: system,
         "_cards_in_thread": lambda: False,
     }
     _exec_cards(ns)
+    for first, last in (("_ERROR_URL_RE", "_send_error_is_missing"), ("_ERROR_LIMITED", "_plain_error")):
+        exec(compile(bot_source.defs(first, last), "ea-chat-bot.py[errors]", "exec"), ns)
     exec(compile(_bot_block("def _quietly(", "\ndef _propose_ledger_row("),
                  "ea-chat-bot.py[result]", "exec"), ns)
     exec(compile(_bot_block("_CHANGED_DRAFT_NOTE = (", "\n# Deferred sends"),
@@ -739,15 +740,48 @@ def test_a_send_with_no_answer_is_not_called_not_sent():
 
             def slow(cmd, **k):
                 if cmd[2] == {"the send": "send-draft", "before it": "request-confirm"}.get(stops_at):
-                    raise subprocess.TimeoutExpired(cmd[:3], 30)
+                    # The words of a time-out are the command, a made-up 404 and 429 in it.
+                    raise subprocess.TimeoutExpired([*cmd, "404 not found 429"], 30)
                 return run(cmd, **k)
             assert _click(ns, slow, "sha256:aa", **kw) is False
             said = rec.statuses[-1][1]
             assert rec.marks[-1] == "live" and "consumed" not in rec.marks
             if stops_at == "before it":
-                assert "Not sent" in said, (system, stops_at, said)
+                assert said == f":x: Not sent: {system.title()} did not answer. Ask me to try again."
             else:
                 assert "may have gone out" in said and "Not sent" not in said, (system, stops_at, said)
+
+
+def test_only_a_draft_that_is_missing_is_already_sent():
+    """An id or an address can hold "404" by chance."""
+    at = f"for url: https://graph.microsoft.com/v1.0/me/messages/AAMk404{DRAFT}/send"
+    for status, error, says in (
+            ("unsure", f"The send began and no answer says that it went: 503 Server Error {at}", "may have gone out"),
+            ("unsure", "The send began and no answer says that it went: 404 not found", "may have gone out"),
+            ("error", f"403 Client Error: Forbidden {at}", "Not sent"),
+            ("error", f"404 Client Error: Not Found {at}", "Already sent")):
+        ns, rec, _calls, run = _click_ns("sha256:aa")
+
+        def answers(cmd, **k):
+            got = run(cmd, **k)
+            if cmd[2] == "send-draft":
+                got.stdout = json.dumps({"status": status, "error": error})
+            return got
+        _click(ns, answers, "sha256:aa")
+        assert says in rec.statuses[-1][1], (status, error, rec.statuses[-1])
+        assert (rec.marks[-1] == "consumed") is (says == "Already sent")
+
+
+def test_a_send_that_stops_before_it_began_says_so():
+    ns, rec, _calls, run = _click_ns("sha256:aa")
+
+    def empty(cmd, **k):
+        got = run(cmd, **k)
+        if cmd[2] == "request-confirm":
+            got.stdout = "{}"
+        return got
+    assert _click(ns, empty, "sha256:aa") is False
+    assert rec.statuses[-1][1].startswith(":x: Not sent: ") and rec.marks[-1] == "live"
 
 
 def test_a_send_that_began_and_has_no_answer_is_unsure():
@@ -801,7 +835,7 @@ def test_the_registry_stores_and_updates_the_fingerprint():
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         (tmp / "state").mkdir()
-        ns = {"json": json, "os": os, "time": time, "_atomic": _atomic,
+        ns = {"json": json, "os": os, "re": re, "time": time, "_atomic": _atomic,
               "threading": threading, "EA_DIR": tmp, "MAX_CONFIRM_AGE_HOURS": 48,
               "_private_state": lambda name: tmp / "state" / name,
               "log": types.SimpleNamespace(info=lambda *a, **k: None,

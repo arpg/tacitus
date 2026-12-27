@@ -20,16 +20,15 @@ log = logging.getLogger("ea-chat-bot")
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
 BOUND = (
-    "FRONTEND", "SCRIPT_DIR", "_calendar_name", "_drop_button_payload",
-    "_event_unchanged_since_card", "_plain_error", "_recard_event_change", "_remote_llm_note",
+    "FRONTEND", "SCRIPT_DIR", "_drop_button_payload", "_event_failed_line",
+    "_event_unchanged_since_card", "_recard_event_change", "_remote_llm_note",
     "_staged_button_payload",
 )
 FRONTEND = None
 SCRIPT_DIR = None
-_calendar_name = None
 _drop_button_payload = None
+_event_failed_line = None
 _event_unchanged_since_card = None
-_plain_error = None
 _recard_event_change = None
 _remote_llm_note = None
 _staged_button_payload = None
@@ -110,6 +109,7 @@ def _execute_event_update(channel: str, thread_ts: str, confirm_msg_ts: str | No
     token bound to the account and the event id; otherwise it is Outlook."""
     import subprocess as sp
     confirm_channel = dm_channel or channel
+    began = False          # the calendar step ran
     try:
         event_id = event_data.get("event_id", "")
         google = str(event_data.get("calendar") or "")
@@ -169,6 +169,7 @@ def _execute_event_update(channel: str, thread_ts: str, confirm_msg_ts: str | No
         if event_data.get("location"):
             cmd.extend(["--location", event_data["location"]])
 
+        began = True
         result = sp.run(cmd, capture_output=True, text=True, timeout=30, cwd=str(SCRIPT_DIR))
         if not result.stdout.strip():
             stderr_hint = result.stderr.strip()[-200:] if result.stderr else "no output"
@@ -185,8 +186,7 @@ def _execute_event_update(channel: str, thread_ts: str, confirm_msg_ts: str | No
                 FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
             return True
         else:
-            msg = (f":x: Not rescheduled: {_plain_error(data.get('error', ''), _calendar_name(event_data))}. "
-                   "Ask me to try again.")
+            msg = _event_failed_line("rescheduled", data.get("error", ""), event_data, began)
             if confirm_msg_ts:
                 _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
             else:
@@ -195,7 +195,7 @@ def _execute_event_update(channel: str, thread_ts: str, confirm_msg_ts: str | No
 
     except Exception as e:
         log.exception("Event reschedule failed")
-        msg = f":x: Not rescheduled: {_plain_error(e, _calendar_name(event_data))}. Ask me to try again."
+        msg = _event_failed_line("rescheduled", e, event_data, began)
         if confirm_msg_ts:
             _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
         else:
@@ -210,6 +210,7 @@ def _execute_event_delete(channel: str, thread_ts: str, confirm_msg_ts: str | No
     token bound to the account and the event id; otherwise it is Outlook."""
     import subprocess as sp
     confirm_channel = dm_channel or channel
+    began = False          # the calendar step ran
     try:
         event_id = event_data.get("event_id", "")
         google = str(event_data.get("calendar") or "")
@@ -249,6 +250,7 @@ def _execute_event_delete(channel: str, thread_ts: str, confirm_msg_ts: str | No
         else:
             cmd = ["python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"),
                    "delete-event", "--event-id", event_id, f"--confirm-token={token}"]
+        began = True
         result = sp.run(cmd, capture_output=True, text=True, timeout=30, cwd=str(SCRIPT_DIR))
         if not result.stdout.strip():
             stderr_hint = result.stderr.strip()[-200:] if result.stderr else "no output"
@@ -265,8 +267,7 @@ def _execute_event_delete(channel: str, thread_ts: str, confirm_msg_ts: str | No
                 FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
             return True
         else:
-            msg = (f":x: Not deleted: {_plain_error(data.get('error', ''), _calendar_name(event_data))}. "
-                   "Ask me to try again.")
+            msg = _event_failed_line("deleted", data.get("error", ""), event_data, began)
             if confirm_msg_ts:
                 _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
             else:
@@ -275,7 +276,7 @@ def _execute_event_delete(channel: str, thread_ts: str, confirm_msg_ts: str | No
 
     except Exception as e:
         log.exception("Event deletion failed")
-        msg = f":x: Not deleted: {_plain_error(e, _calendar_name(event_data))}. Ask me to try again."
+        msg = _event_failed_line("deleted", e, event_data, began)
         if confirm_msg_ts:
             _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
         else:
