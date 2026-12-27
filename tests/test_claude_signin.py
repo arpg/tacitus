@@ -41,7 +41,6 @@ import graph_actions as ga  # noqa: E402
 import hosted_signin as H  # noqa: E402
 import owner_trust  # noqa: E402
 import sentinel  # noqa: E402
-import update_status  # noqa: E402
 
 A, O = C.ASSISTANT, C.OWNER
 TOKEN = "made-up-kept-token"
@@ -67,7 +66,7 @@ def place(tmp_path, monkeypatch):
     monkeypatch.setenv("EA_CLAUDE_BIN", str(exe))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(update_status, "in_container", lambda: False)
+    monkeypatch.delenv("EA_CONTAINER", raising=False)
     monkeypatch.setattr(owner_trust, "is_owner_process", lambda: True)
     monkeypatch.setattr(ga, "PENDING_CONFIRMS_FILE", priv / "pending-confirmations.json")
     monkeypatch.setattr(ga, "PENDING_CONFIRMS_LOCK", priv / "pending-confirmations.lock")
@@ -145,10 +144,9 @@ def _run(accounts=(A,), codes=(fake.CODE,), request=None, then_close=False):
 
 
 def _alive(pid: int) -> bool:
-    try:
-        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError:
-        return False
+    """Asked of `ps`, which a Mac has too."""
+    said = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(said) and not said.startswith("Z")
 
 
 def _gone(pid: int) -> bool:
@@ -204,11 +202,13 @@ def test_one_card_repairs_what_is_signed_out(place):
     assert none["accounts"] == [A] and "stays as it is until" in none["lines"][0]
 
 
-@pytest.mark.parametrize("kind", ["linux", "darwin", "container"])
+@pytest.mark.parametrize("kind", ["linux", "darwin", "docker"])
 def test_the_step_at_the_computer_is_one_command_to_paste(place, monkeypatch, kind):
-    """No word of a sentence stands in it."""
+    """No word of a sentence stands in it, and it works in any folder."""
     monkeypatch.setattr(sys, "platform", "darwin" if kind == "darwin" else "linux")
-    monkeypatch.setattr(update_status, "in_container", lambda: kind == "container")
+    if kind == "docker":
+        monkeypatch.setenv("EA_CONTAINER", "docker")
+    assert C.sign_in_command(O) == "claude auth login"
     for account in (A, O):
         step = C.sign_in_command(account)
         assert "`" not in step and ", then" not in step and step.endswith(("claude auth login", "ea-bot-token.sh"))
@@ -216,6 +216,15 @@ def test_the_step_at_the_computer_is_one_command_to_paste(place, monkeypatch, ki
     if kind == "linux":
         assert C.sign_in_command(A) == (f"cd / && sudo -u {codex_harness.RESIDENT} env HOME={place.homes[A]} "
                                         f"{place.homes[A]}/.local/bin/claude auth login")
+    elif kind == "docker":
+        assert C.sign_in_command(A) == "docker compose run --rm agent claude auth login"
+    else:
+        monkeypatch.setattr(C, "TOKEN_SCRIPT", Path("/Users/pat/my code/ea-bot-token.sh"))
+        assert C.sign_in_command(A) == "bash '/Users/pat/my code/ea-bot-token.sh'"
+
+
+def test_the_step_on_a_mac_names_a_script_that_is_there():
+    assert C.TOKEN_SCRIPT == REPO / "scripts" / "install" / "ea-bot-token.sh" and C.TOKEN_SCRIPT.is_file()
 
 
 def test_an_account_that_cannot_sign_in_from_here_keeps_its_own_step(place, monkeypatch):
@@ -250,7 +259,7 @@ def test_the_owners_copy_must_be_one_that_no_other_account_can_change(place, mon
     assert place.notes() == []
 
 
-@pytest.mark.parametrize("where,step", [("darwin", "bash scripts/install/ea-bot-token.sh"),
+@pytest.mark.parametrize("where,step", [("darwin", f"`bash {C.TOKEN_SCRIPT}`"),
                                         ("nothing", "/.local/bin/claude auth login`")])
 def test_a_mac_or_a_missing_program_has_a_clear_step_at_the_computer(place, monkeypatch, where, step):
     if where == "darwin":
@@ -262,7 +271,7 @@ def test_a_mac_or_a_missing_program_has_a_clear_step_at_the_computer(place, monk
 
 
 def test_in_a_container_the_card_is_the_same_and_the_step_is_the_containers(place, monkeypatch):
-    monkeypatch.setattr(update_status, "in_container", lambda: True)
+    monkeypatch.setenv("EA_CONTAINER", "docker")
     plan = H.plan("claude")
     assert plan["status"] == "ok" and "docker compose run --rm agent claude auth login" in " ".join(plan["lines"])
 
@@ -367,7 +376,7 @@ def test_without_the_taps_token_no_program_starts(place):
 def _spawn(place, monkeypatch):
     """The bot's child as it runs, on the scratch install of `place`."""
     start = ("import os, sys; sys.path.insert(0, %r); import hosted_signin as H, claude_login as C, codex_harness, "
-             "owner_trust, update_status, graph_actions as ga; from pathlib import Path; "
+             "owner_trust, graph_actions as ga; from pathlib import Path; "
              "bot, priv = %r, Path(os.environ['EA_PRIVATE_DIR']); sys.platform = 'linux'; "
              "owner_trust.is_owner_process = lambda: True; codex_harness.BOT_HOME = Path(bot); "
              "codex_harness._bot_env = lambda e=None: ['env', '-i', 'HOME=' + bot, 'PATH=/usr/bin:/bin']; "
@@ -430,27 +439,39 @@ def test_no_page_starts_a_sign_in(place):
 
 # ── the code is kept nowhere ─────────────────────────────────────────
 
+def _others() -> bytes:
+    """The command line and the environment of each other process, as far as
+    this user may see them."""
+    me = os.getpid()
+    if sys.platform == "darwin" or not Path("/proc/self/environ").exists():
+        rows = subprocess.run(["ps", "-axEww", "-o", "pid=,command="], capture_output=True).stdout.splitlines()
+        return b"\n".join(x for x in rows if x.split()[0] != str(me).encode())
+    out = []
+    for p in Path("/proc").iterdir():
+        if p.name.isdigit() and int(p.name) != me:
+            for what in ("cmdline", "environ"):
+                try:
+                    out.append((p / what).read_bytes())
+                except OSError:
+                    continue
+    return b"\n".join(out)
+
+
 # With ids of their own: pytest puts a test's name in its environment.
 @pytest.mark.parametrize("code", [fake.CODE, "made-up-wrong-8K2#made-up-state-9Z"], ids=["taken", "refused"])
 def test_the_code_is_in_no_file_log_command_line_variable_or_answer(place, monkeypatch, capfd, caplog, code):
     """Searched for in every file the sign-in could write, in the command
     line and the environment of each process while it runs, in what is
     printed and logged, and in every answer."""
-    seen, stop = [], threading.Event()
+    seen, stop, looks = [], threading.Event(), []
     parts = [code.encode(), *(p.encode() for p in code.split("#"))]
     found = []
 
     def look():
-        me = os.getpid()
         while not stop.is_set():
-            for p in Path("/proc").iterdir():
-                if p.name.isdigit() and int(p.name) != me:
-                    for what in ("cmdline", "environ"):
-                        try:
-                            raw = (p / what).read_bytes()
-                        except OSError:
-                            continue
-                        found.extend(what for x in parts if x in raw)
+            raw = _others()
+            looks.append(str(place.folder).encode() in raw)
+            found.extend(x for x in parts if x in raw)
     watcher = threading.Thread(target=look)
     watcher.start()
 
@@ -473,7 +494,7 @@ def test_the_code_is_in_no_file_log_command_line_variable_or_answer(place, monke
     for part in parts:
         for where in (place.everything(), pages, caplog.text, said.out, said.err):
             assert part.decode() not in where
-    assert found == []
+    assert found == [] and any(looks), "the made-up program was looked at while it ran"
 
 
 def test_the_audit_log_has_the_steps_and_no_address_or_link(place):
@@ -782,7 +803,7 @@ def test_the_row_warns_some_days_before_the_login_ends(row, place, monkeypatch):
     assert row(ends=(soon + timedelta(days=30)).isoformat())["words"] == "Signed in."
     monkeypatch.setattr(sys, "platform", "darwin")
     got = row(ends=soon.isoformat())
-    assert "action" not in got and got["step"] == "bash scripts/install/ea-bot-token.sh"
+    assert "action" not in got and got["step"] == f"bash {C.TOKEN_SCRIPT}"
 
 
 def test_the_switch_to_codex_is_named_only_where_codex_is_set_up(row):

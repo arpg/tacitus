@@ -242,19 +242,35 @@ def state(account: str) -> str:
     return SIGNED_IN if says else UNKNOWN
 
 
+def in_docker() -> bool:
+    """This is the Docker install (compose.yaml sets the name), where a step
+    at the computer is a Compose command."""
+    return os.environ.get("EA_CONTAINER") == "docker"
+
+
 def sign_in_command(account: str) -> str:
     """The one command that signs `account` in again. It prints a link and
     a code to type there."""
     if account == OWNER:
         return "codex login --device-auth"
+    if in_docker():
+        return "docker compose run --rm agent codex login --device-auth"
     cmd, _ = command(ASSISTANT)
     # Without sudo's -n: the person is there to give the password.
     return "cd / && " + shlex.join([a for a in cmd if a != "-n"] + ["login", "--device-auth"])
 
 
 def owner_used() -> bool:
-    """The owner's own Codex has work: the mail tagger is on, no local
-    model tags, and the routing table gives the task to Codex."""
+    """The owner's own Codex has work: it sorts the mail (sorts_mail), and
+    this is not the Docker install, which keeps no sign-in of that account
+    (docs/docker.md, One Codex sign-in), so there none is asked for."""
+    import codex_confined
+    return not codex_confined.in_image() and sorts_mail()
+
+
+def sorts_mail() -> bool:
+    """The mail tagger is on, no local model tags, and the routing table
+    gives the task to Codex."""
     try:
         import mail_tagger
         import model_routing

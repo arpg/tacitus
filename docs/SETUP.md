@@ -1150,9 +1150,11 @@ keeps it.
 - Talking to the assistant in a terminal window, in place of the chat, needs Claude. The
   reviewer mode has no chat, so there you cannot ask it anything: pick the assistant
   mode if you want to.
-- The Docker install works with Claude only. The normal install works with Codex.
 
 `install.sh` shows this list before it installs anything.
+
+In Docker, `docker compose run --rm setup` asks the same question. Codex needs one line in
+compose's settings file first ([docker.md, Codex](docker.md#codex)).
 
 ### The two Codex sign-ins
 
@@ -1199,8 +1201,10 @@ The card also makes the first sign-in for ea-bot, when `deploy/enable-codex.sh` 
 Codex in place and the sign-in was skipped. On a computer where the card cannot work, the
 answer names the command for the terminal. That is so when another account on the
 computer can change your Codex program, or when Codex keeps its login in a keyring. On a
-Mac the card works after `deploy/enable-codex.sh` has checked your Codex program. The
-Docker install has no Codex, so it has no such card ([docker.md](docker.md)).
+Mac the card works after `deploy/enable-codex.sh` has checked your Codex program.
+
+The card works in the Docker install too. Where Codex is not turned on there, the answer
+to `connect Codex` names the setup command ([docker.md](docker.md), Codex).
 
 ### When the Claude sign-in ends
 
@@ -2313,7 +2317,9 @@ the way. On `assistant` and `collaborator`, the bot container serves the web cha
 `WEBCHAT_PUBLIC_URL` in compose's `.env` names its address. A TLS proxy serves it. You can use the
 Caddy example in `deploy/docker/webchat-tls/` or your own proxy. The pairing token on the
 `ea-private` volume is the sign-in credential (docs/docker.md, Web chat).
-`tests/install/docker-smoke.sh` runs the fresh-install path in a container.
+The containers work with Claude, with Codex or with both. Codex needs one line in compose's `.env`
+first (docs/docker.md, Codex). `tests/install/docker-smoke.sh` runs the fresh-install path in a
+container.
 
 ## macOS notes
 

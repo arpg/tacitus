@@ -648,7 +648,7 @@ def test_ea_bot_login_gone_fails_with_the_fix():
         ok, detail = sentinel.check_ea_bot_login()
         assert not ok
         assert "not logged in" in detail.lower()
-        assert "sudo -u ea-bot" in detail and "/login" in detail
+        assert "sudo -u ea-bot" in detail and detail.endswith("claude auth login")
     finally:
         _restore(orig)
 
@@ -779,7 +779,27 @@ def test_a_turn_that_met_a_refused_token_alerts_though_the_cli_says_logged_in():
     try:
         ok, detail = sentinel.check_ea_bot_login()
         assert not ok
-        assert "ea-bot-token.sh" in detail and "/login" in detail
+        assert "ea-bot-token.sh" in detail and detail.endswith("claude auth login")
+    finally:
+        _restore(orig)
+
+
+@pytest.mark.parametrize("probe", [(True, True), (False,)])
+def test_a_lost_claude_login_names_the_step_of_this_kind_of_install(monkeypatch, probe):
+    """Docker: the compose command, and no script. A Mac: the script that
+    makes the new token, once, by its full path."""
+    script = f"bash {Path(sentinel.__file__).resolve().parent.parent}/scripts/install/ea-bot-token.sh"
+    orig = _login_probe(*probe)
+    try:
+        monkeypatch.setattr(sys, "platform", "darwin")
+        ok, detail = sentinel.check_ea_bot_login()
+        assert not ok and detail.endswith(script) and detail.count("ea-bot-token.sh") == 1
+        assert "sudo" not in detail and "browser login" not in detail
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setenv("EA_CONTAINER", "docker")
+        ok, detail = sentinel.check_ea_bot_login()
+        assert not ok and detail.endswith("docker compose run --rm agent claude auth login")
+        assert "sudo" not in detail and "ea-bot-token.sh" not in detail
     finally:
         _restore(orig)
 

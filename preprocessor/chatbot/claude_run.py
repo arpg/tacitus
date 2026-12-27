@@ -51,13 +51,20 @@ def _login_lost_message() -> str:
     words that ask for the sign-in card, and the step at the computer for
     this kind of install (claude_login.sign_in_command; docs/SETUP.md 'Common
     failures'). With the card under it, hosted_failure.with_card changes its
-    second sentence."""
-    from preprocessor import claude_login
-    step = claude_login.sign_in_command(claude_login.ASSISTANT, CLAUDE_BIN)
-    token = ("" if step.startswith(("docker", "bash")) else
-             " A token kept by scripts/install/ea-bot-token.sh is renewed by running that script again.")
-    return (f"{_brand.assistant()} is offline: its Claude sign-in ended or is refused. "
-            "Say `connect Claude` in the chat to sign in again, then ask again. "
+    second sentence. Slack alone and a Mac have no card, so there the step
+    comes first; the step on a Mac makes the new token."""
+    from preprocessor import claude_login as _login
+    from preprocessor.chatbot.model_signin import _model_signin_app
+    step = _login.sign_in_command(_login.ASSISTANT, CLAUDE_BIN)
+    makes_token = _login.TOKEN_SCRIPT.name in step
+    token = "" if makes_token else (
+        " If you gave it a long-lived token, replace or remove that token too (docs/docker.md, Claude login)."
+        if _login.in_docker() else
+        " A token kept by scripts/install/ea-bot-token.sh is renewed by running that script again.")
+    ended = f"{_brand.assistant()} is offline: its Claude sign-in ended or is refused. "
+    if makes_token or not _model_signin_app():
+        return f"{ended}Sign in again in a terminal on the computer that runs it: `{step}`. Then ask again.{token}"
+    return (f"{ended}Say `connect Claude` in the chat to sign in again, then ask again. "
             f"Or restore the login in a terminal on the computer that runs it: `{step}`.{token}")
 
 

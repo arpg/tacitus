@@ -1485,20 +1485,29 @@ def test_a_lapsed_login_posts_the_fix_not_the_cli_line():
         assert m in markers, m
 
 
+@pytest.mark.parametrize("web", [True, False], ids=["web chat", "Slack alone"])
 @pytest.mark.parametrize("kind,step", [
-    ("linux", "auth login`. A token kept by scripts/install/ea-bot-token.sh is renewed"),
-    ("darwin", "`bash scripts/install/ea-bot-token.sh`."),
-    ("container", "`docker compose run --rm agent claude auth login`.")])
-def test_a_lapsed_login_names_the_step_of_this_kind_of_install(monkeypatch, kind, step):
-    from preprocessor import claude_login, update_status as pkg_status
-    from preprocessor.chatbot import claude_run
-    import update_status
-    for mod in (update_status, pkg_status):
-        monkeypatch.setattr(mod, "in_container", lambda: kind == "container")
+    ("linux", "`cd / && sudo -u ea-bot env HOME=/home/ea-bot /usr/bin/claude auth login`."),
+    ("darwin", f"`bash {ROOT}/scripts/install/ea-bot-token.sh`. Then ask again."),
+    ("docker", "`docker compose run --rm agent claude auth login`.")])
+def test_a_lapsed_login_names_the_step_of_this_kind_of_install(monkeypatch, kind, step, web):
+    from preprocessor.chatbot import claude_run, model_signin
+    import codex_harness
+    monkeypatch.setattr(model_signin, "_model_signin_app", lambda: web)
+    monkeypatch.setattr(codex_harness, "BOT_HOME", Path("/home/ea-bot"))
+    monkeypatch.setattr(claude_run, "CLAUDE_BIN", "/usr/bin/claude")
     monkeypatch.setattr(sys, "platform", "darwin" if kind == "darwin" else "linux")
+    monkeypatch.delenv("EA_CONTAINER", raising=False)
+    if kind == "docker":
+        monkeypatch.setenv("EA_CONTAINER", "docker")
     said = claude_run._login_lost_message()
-    assert step in said and ("sudo" in said) is (kind == "linux") and ", then `" not in said
-    assert claude_login.sign_in_command(claude_login.ASSISTANT, claude_run.CLAUDE_BIN) in said
+    assert step in said and ", then `" not in said
+    # Each kind of install reads its own step only, and that step once.
+    assert ("sudo" in said) is (kind == "linux") and ("docker" in said) is (kind == "docker")
+    assert said.count("ea-bot-token.sh") == (0 if kind == "docker" else 1)
+    assert ("long-lived token" in said) is (kind == "docker")
+    # The words that ask for the card stand only where there is a card.
+    assert ("connect Claude" in said) is (web and kind != "darwin")
 
 
 # ---------------------------------------------------------------------------

@@ -38,7 +38,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from codex_login import ASSISTANT, OWNER, SIGNED_IN, SIGNED_OUT, bounded  # noqa: E402
+from codex_login import ASSISTANT, OWNER, SIGNED_IN, SIGNED_OUT, bounded, in_docker  # noqa: E402
 
 # How long one proving run may take.
 TURN_S = 60
@@ -46,6 +46,8 @@ TURN_S = 60
 # claude.ai connectors out of its runs.
 TOKEN_VAR = "CLAUDE_CODE_OAUTH_TOKEN"
 CONNECTORS_VAR = "ENABLE_CLAUDEAI_MCP_SERVERS"
+# Makes the token that lasts about a year, the login of a Mac's assistant.
+TOKEN_SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "install" / "ea-bot-token.sh"
 _KEEP_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR",
              "NODE_EXTRA_CA_CERTS")
 # Claude Code's words for a login or a token that Anthropic turns away.
@@ -220,11 +222,14 @@ def state(account: str) -> tuple[bool | None, float | None]:
 
 def owner_used() -> bool:
     """The owner's own Claude has work: the mail tagger is on, no local
-    model tags, and the routing table gives the task to Claude."""
+    model tags, and the routing table gives the task to Claude. The Docker
+    install keeps no sign-in of that account (docs/docker.md, One sign-in
+    for each AI), so there none is asked for."""
     try:
+        import codex_confined
         import mail_tagger
         import model_routing
-        return bool(mail_tagger.enabled() and not mail_tagger._remote_mode()
+        return bool(not codex_confined.in_image() and mail_tagger.enabled() and not mail_tagger._remote_mode()
                     and model_routing.harness_of(model_routing.hosted_model("tagging")) == "claude")
     except Exception:
         return False
@@ -233,27 +238,28 @@ def owner_used() -> bool:
 def sign_in_command(account: str, exe: str = "") -> str:
     """The one step at the computer that signs `account` in again: a command
     to paste as it stands. Claude Code offers its other ways to sign in
-    there. `exe`: the assistant's Claude Code, where the caller knows it."""
+    there. On a Mac the assistant has no keychain, so its login is the token
+    that lasts about a year (docs/macos-claude-binary.md). `exe`: the
+    assistant's Claude Code, where the caller knows it."""
     import codex_harness
-    import update_status
     if account == OWNER:
         return "claude auth login"
-    if update_status.in_container():
+    if in_docker():
         return "docker compose run --rm agent claude auth login"
     if sys.platform == "darwin":
-        return "bash scripts/install/ea-bot-token.sh"
+        return shlex.join(["bash", str(TOKEN_SCRIPT)])
     home = codex_harness.BOT_HOME
     return "cd / && " + shlex.join(["sudo", "-u", codex_harness.RESIDENT, "env", f"HOME={home}",
                                     exe or f"{home}/.local/bin/claude", "auth", "login"])
 
 
 def token_place(account: str) -> str:
-    """The settings file where a token of `account` is kept, for a step that
-    a person does there."""
+    """Where a token of `account` is kept, for a step that a person does
+    there: the settings file, which the Docker install has in a volume."""
     import codex_harness
     home = f"{codex_harness.BOT_HOME}/.claude" if account == ASSISTANT else \
         os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
-    return f"{home}/settings.json"
+    return f"`{home}/settings.json`" + (" in the container (docs/docker.md, Claude login)" if in_docker() else "")
 
 
 def runner(account: str, exe: str, limit_s: float) -> tuple[list[str], dict | None]:

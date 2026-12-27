@@ -1,0 +1,14 @@
+# The EA as containers, with Codex. Name this file in .env, and every
+# `docker compose` command takes it in place of compose.yaml:
+#
+#   COMPOSE_FILE=compose.codex.yaml
+#
+# It is compose.yaml plus deploy/docker/codex.yaml, which holds the one
+# allowance that Codex's own sandbox needs, and its volume. An install
+# without Codex uses compose.yaml alone (docs/docker.md, Codex).
+name: ea-system
+
+include:
+  - path:
+      - compose.yaml
+      - deploy/docker/codex.yaml

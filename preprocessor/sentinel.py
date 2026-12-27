@@ -137,10 +137,6 @@ FAILED_ATTEMPT = "failed-attempt file:"
 FAILURE_PATTERNS = ("FATAL", "RETRY ALSO FAILED", "OUTPUT VALIDATION FAILED")
 MONITORED_AGENTS = ("morning-briefing", "afternoon-catchup", "weekly-audit")
 EA_BOT_HOME = "/home/ea-bot"
-# The one command that restores ea-bot's Claude login (docs/SETUP.md,
-# "Common failures").
-LOGIN_FIX = (f"cd / && sudo -u ea-bot env HOME={EA_BOT_HOME} "
-             f"{EA_BOT_HOME}/.local/bin/claude, then /login, then Ctrl+C")
 # The bot's runner logs this phrase when a turn met a lost login or a
 # refused stored token (ea-chat-bot.py, _LOGIN_LOST_MARKERS).
 BOT_LOG = "slack-bot.log"  # the older name; log_paths.bot_log_path picks the one in use
@@ -957,20 +953,25 @@ def _claude_login() -> tuple[bool, str]:
     answers the prompt with "Not logged in · Please run /login" and exit
     0, so the lanes keep going and post that line. The sentinel asks the
     CLI itself, and never opens the file it keeps the login in."""
+    import claude_login as cl
+    step = cl.sign_in_command(cl.ASSISTANT)
+    old = f"remove env.{cl.TOKEN_VAR} from ea-bot's .claude/settings.json and use the browser login: "
+    if cl.TOKEN_SCRIPT.name in step:        # a Mac: the step makes the new token
+        old = "make a new token: "
+    elif not cl.in_docker():
+        old = "renew it with scripts/install/ea-bot-token.sh, or " + old
     if _login_lost_in_bot_log():
         return (False, "a chat turn met a lost ea-bot Claude login within the last "
                        f"{LOGIN_LOST_WINDOW_MIN} min (the bot log) — a stored token the "
                        "server refuses still reads as logged in to `claude auth status`; "
-                       "fix: renew it with scripts/install/ea-bot-token.sh, or remove "
-                       "env.CLAUDE_CODE_OAUTH_TOKEN from ea-bot's .claude/settings.json "
-                       "and use the browser login: " + LOGIN_FIX)
+                       "fix: " + old + step)
     logged_in = _ea_bot_logged_in()
     if logged_in is True:
         return (True, "ea-bot Claude login present (claude auth status)")
     if logged_in is False:
         return (False, "ea-bot's Claude login is GONE (claude auth status: not "
                        "logged in): every run on Claude answers "
-                       "'Not logged in'; fix: " + LOGIN_FIX)
+                       "'Not logged in'; fix: " + step)
     return (True, "ea-bot login check skipped (claude auth status gave no answer)")
 
 

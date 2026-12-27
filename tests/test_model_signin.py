@@ -394,13 +394,14 @@ def test_other_failures_get_no_card(bot, key, error):
     assert bot.posted == []
 
 
-def test_a_failed_reply_names_the_words_that_work():
+def test_a_failed_reply_names_the_words_that_work(monkeypatch):
     assert F.CHAT_SIGN_IN == {p.name: H.words(k) for k, p in H.PROVIDERS.items()}
     assert "Say `connect Codex`" in F.todo(SIGNED_OUT, "Codex")
     src = bot_source.text()
     assert "if st.failed_ref and hosted_failed:" in src
     assert "elif st.failed_ref and claude_lost:" in src
-    from preprocessor.chatbot import claude_run
+    from preprocessor.chatbot import claude_run, model_signin
+    monkeypatch.setattr(model_signin, "_model_signin_app", lambda: True)
     said = claude_run._login_lost_message()
     assert "Say `connect Claude`" in said and "with the card below, then tap Try again." in F.with_card(said)
 

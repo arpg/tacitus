@@ -322,8 +322,10 @@ that the assistant cannot change.
   program: that program is checked the same way and runs directly, so no
   `node` takes part. On a Mac it is the program that the setup step
   checked. An install with no such program shows no code: the reply names
-  the step at the computer. The Docker install works with Claude only
-  ([docker.md](docker.md)), so it has no such sign-in.
+  the step at the computer. In the Docker install it is the image's own
+  Codex, by its path, which root alone can change. A sign-in is offered
+  there only in a container whose sandbox check passed and that keeps
+  ea-bot's login in a volume ("Codex in a container").
 - **Its folder.** Each Codex sign-in runs in a new 0700 folder of the owner's
   own, with none of the bot's secrets in its environment. `codex login`
   ends the login of the folder it runs in, so the working login is never
@@ -899,6 +901,43 @@ write a pass. A pass holds for a day and for one `agy` binary. When no
 pass is in force, the Claude run takes the turn. The probe shows the
 sandbox at that moment. A change ea-bot makes to the CLI's own settings
 stands until the next probe, a day at most.
+
+**Codex in a container.** Codex keeps its own sandbox in the Docker install
+(docs/docker.md, Codex). It makes one with the kernel's user namespaces,
+which Docker's default settings refuse. `deploy/docker/codex.yaml` allows
+them, and only where a person turned Codex on.
+
+- *What it is.* A seccomp list, which is Docker's default plus five calls:
+  `clone` for a new user namespace and any other namespaces asked for with it
+  (Codex makes all of its own in one call), `unshare` for a new user
+  namespace and nothing beside it, and `mount`, `umount2` and `pivot_root`
+  (`deploy/docker/codex-seccomp.md`). And an AppArmor name in place of
+  `docker-default`: `unconfined`, or `runc` where Ubuntu asks for a named
+  profile. No service is privileged, none gets a capability, and the masks
+  that Docker puts on `/proc` and `/sys` stay.
+- *Which containers.* The ones that can run a turn: `bot`, `scheduler`,
+  `setup`, `agent` and `owner`. The mediator, which holds the mail tokens,
+  `init` and `signin` keep Docker's defaults. With Claude alone every
+  container does.
+- *What it costs.* A program in these five containers can make namespaces of
+  its own and hold every capability inside them. It has no more rights over
+  the computer or the container, and it reaches much more of the kernel's
+  code: mounts, network devices, the packet filter and packet sockets. A
+  fault in that code can lead out of the container. That is what an owner
+  weighs for the bot and the scheduler, which hold the owner's sign-ins and
+  secrets; without Codex neither has the allowance. AppArmor no longer stops
+  a write in `/proc` or `/sys` that the other limits allow. The rest of the
+  container's wall stays: its users are not root, and it has Docker's few
+  capabilities.
+- *What a refusal does.* At each start of these containers root asks for the
+  check (`codex_confined.py check`, as ea-bot) and keeps the answer in
+  `/run/ea-codex`, where neither ea-bot nor the owner can write.
+  `codex_cli.run` starts no Codex turn without an answer that passed. There
+  is no setting for a run without the sandbox.
+- *Which program runs.* The check, each turn and the doctor start the image's
+  own Codex by its path, with the image's own folders as the PATH. The check
+  does not pass when anyone but root can change that Codex or the program
+  that makes its sandbox.
 
 **Connectors load only where a lane grants one.** The account's claude.ai
 connectors (task trackers, docs, design, CRM, as well as Gmail, Calendar and

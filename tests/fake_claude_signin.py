@@ -53,7 +53,7 @@ if args[:1] == ["-p"]:
 assert args == ["auth", "login"], args
 n = note("run")
 if how.get("child"):
-    (here / "child").write_text(str(subprocess.Popen(["/usr/bin/sleep", "300"]).pid))
+    (here / "child").write_text(str(subprocess.Popen(["/bin/sleep", "300"]).pid))
 if how.get("ignore_term"):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 if how.get("fail"):
