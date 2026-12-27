@@ -22,7 +22,7 @@ which one does the work. Codex needs one line in the settings file first
 | `scheduler` | owner | supercronic with the cron jobs of your mode. | `up` |
 | `bot` | owner | The chat bot, and the web chat on port 8470 of its container (published on the host's loopback). | `--profile assistant` (or `collaborator`) |
 | `webchat-tls` | (its own) | Caddy, TLS in front of the web chat, from the example in `deploy/docker/webchat-tls/` ([Web chat](#web-chat)). | `--profile assistant`, once copied in |
-| `setup` | root, then ea-bot and the owner in turn | The first configuration, once: which AI does the work, the config questions as `ea-bot`, `~/.ea/.env` and the owner's secrets, the Claude or Codex sign-in as `ea-bot`, the mail sign-in as the owner, the overlay, the doctor. | `run` only |
+| `setup` | root, then ea-bot and the owner in turn | The first configuration, once: which AI does the work, the config questions as `ea-bot`, `~/.ea/.env` and the owner's secrets, the Claude or Codex sign-in as `ea-bot`, with Codex alone a second Codex sign-in as the owner, the mail sign-in as the owner, the overlay, the doctor. | `run` only |
 | `agent` | ea-bot | A shell or a command as `ea-bot`, in its deployed tree. | `run` only |
 | `owner` | owner | A shell or a command as the owner, with the EA environment loaded. | `run` only |
 | `signin` | owner | The owner role on the host's network, for sign-ins that redirect to `localhost`. | `run` only |
@@ -166,6 +166,11 @@ Then, in order:
    settings, the same ones a host install has, and keeps a model you chose
    earlier. Both live in the `ea-bot-codex` volume.
 
+   **Your own Codex sign-in**, when your answer is Codex alone. Your mail is
+   sorted apart from the assistant, so Codex needs a second sign-in for it.
+   You can leave it out ([Codex](#codex), The second sign-in). It lives in
+   the `owner-codex` volume.
+
 6. **The Microsoft sign-in**, as the owner, interactive:
    `preprocessor/graph_client.py` uses the settings from step 2. The
    device code flow prints a link and a code for any browser. The
@@ -232,6 +237,7 @@ this way (`tests/install/docker-smoke.sh setup`, with
 | `ea-private` | `/home/<OWNER_USER>/.ea-private` | The owner's secrets (`secrets.env`), the chat settings (`chat.json`), the web chat's store and pairing token, the plugin lock, logs and the generated crontab. Mode 0700. |
 | `ea-bot-claude` | `/home/ea-bot/.claude` | ea-bot's Claude Code login, config file and session transcripts. |
 | `ea-bot-codex` | `/home/ea-bot/.codex` | ea-bot's Codex sign-in, settings and sessions. Only with `compose.codex.yaml`. |
+| `owner-codex` | `/home/<OWNER_USER>/.codex` | Your own Codex sign-in, which sorts your mail. Mode 0700. Only with `compose.codex.yaml`, and only in the `scheduler`, `setup` and `owner` containers. |
 
 `OWNER_USER` in `.env` (default `owner`) names the owner user in the
 image. The same value sets the owner's home directory and the mount
@@ -366,6 +372,27 @@ or without a chat, this command does the same:
 ```bash
 docker compose run --rm agent codex login --device-auth
 ```
+
+**The second sign-in.** Your mail is sorted apart from the assistant, so
+Codex needs a sign-in of your own for it. With Codex alone, setup offers it
+after the first one. It can be the same ChatGPT account. You can leave it
+out: Codex then cannot sort your mail, and everything else works. The doctor
+says so in its row `codex: sorting mail`. One command makes this sign-in
+later, or again when it ends (the card in the chat does not):
+
+```bash
+docker compose run --rm owner codex login --device-auth
+```
+
+The assistant's account cannot read it, and neither sign-in is copied to the
+other. Mail sorting is off until you turn it on:
+
+1. In `~/.ea/config/ea-config.json`, set `"mail_tagger": {"enabled": true}`.
+2. Add this line to `crontab.extra` ([Modes and cron jobs](#modes-and-cron-jobs)):
+
+   ```
+   */2 * * * *  python3 /opt/ea-system/preprocessor/mail_tagger.py tick >> $HOME/.ea-private/logs/mail-tagger.log 2>&1
+   ```
 
 **With an override file.** `COMPOSE_FILE` names every file that Compose
 reads. With a `compose.override.yaml` (the Caddy example, say), name both:
@@ -785,15 +812,19 @@ inside a container, because the code is already in the image. Running
 `update.py check` inside a container still reports which signed release
 is the newest on the channel.
 
-The volumes keep the state, the config and the logins. To move Claude Code to
-a new version, set `CLAUDE_CODE_VERSION` in the Dockerfile and set the two
-`CLAUDE_CODE_SHA256_*` values from that version's release manifest
-(`https://downloads.claude.ai/claude-code-releases/<version>/manifest.json`).
-To move Codex, set `CODEX_VERSION` and the two `CODEX_SHA256_*` values. Each
-value is the SHA-256 of one file in the npm registry (`x64` and `arm64`):
+The volumes keep the state, the config and the logins. The new code brings the
+versions of Claude Code, Codex and supercronic that the image holds. Once a
+month a workflow (`.github/workflows/image-pins.yml`) looks for newer ones that
+have been out for two weeks, checks them against each vendor's checksums and
+opens a pull request with the full CI. A person merges it. Claude Code moves
+only to a version in its vendor's stable channel.
+
+To move them yourself, run this and build again. It changes only the version
+and checksum lines in the Dockerfile. Without `--write` it only says what is
+newer. It needs `gpg`, for the vendor's signature on Claude Code's checksums:
 
 ```bash
-curl -fsSL https://registry.npmjs.org/@openai/codex/-/codex-<version>-linux-x64.tgz | sha256sum
+python3 scripts/dev/bump_image_pins.py --write
 ```
 
 To move a Python package, edit `deploy/docker/requirements.top`, run
@@ -812,10 +843,12 @@ To move a Python package, edit `deploy/docker/requirements.top`, run
   ([Web chat](#web-chat)).
 - **Debian packages** come from the trixie archive at build time. The base
   image, the Python packages, supercronic, Claude Code and Codex are pinned.
-- **One sign-in for each AI.** The mail tagger's own Claude or Codex sign-in
-  (SETUP.md, The two Codex sign-ins) is not in the containers. So no mail is
-  sorted there, unless a local model does that work. With Codex the doctor
-  says so. The sign-in card asks for ea-bot's sign-in alone.
+- **You choose the second Codex sign-in.** Without it Codex sorts no mail,
+  and the doctor gives a warning or a note, not a failure. The Codex card
+  renews ea-bot's sign-in alone; a command renews yours
+  ([Codex](#codex), The second sign-in).
+- **Claude has one sign-in here, ea-bot's.** With Claude alone no mail is
+  sorted, unless a local model does that work.
 
 ## Stage 2 (not built)
 

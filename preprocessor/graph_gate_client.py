@@ -174,6 +174,7 @@ def request(method: str, url: str, *, headers: Optional[dict] = None, params=Non
     resp = _response(method, url, status, {"X-EA-Gate": "refused"},
                      _json.dumps({"error": {"code": "GraphGate", "message": why}}).encode("utf-8"),
                      params)
+    resp.reason = why               # so raise_for_status says the gate's words
     if answer.get("refused"):
         raise GateRefused(why, response=resp, request=resp.request)
     return resp

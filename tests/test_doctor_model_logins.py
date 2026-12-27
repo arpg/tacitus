@@ -117,15 +117,30 @@ def test_the_owners_own_login_counts_only_where_it_sorts_the_mail(look):
     assert "Claude" not in " ".join(map(str, look(["codex"], codex=lost, sorts=True).values()))
 
 
-def test_the_docker_install_says_that_no_mail_is_sorted(look, monkeypatch):
-    """Its containers keep no Codex sign-in for the owner, so a second
-    sign-in is no cure and the row names none."""
+@pytest.mark.parametrize("picked", ["codex", "claude codex", None])
+def test_the_docker_install_says_what_the_missing_second_sign_in_costs(look, monkeypatch, tmp_path, picked):
+    """The person may leave it out, so it is never a FAIL; the row names the
+    one command that setup names."""
+    command = "docker compose run --rm owner codex login --device-auth"
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    monkeypatch.setenv("EA_MODELS_FILE", str(tmp_path / "models"))
+    if picked:
+        (tmp_path / "models").write_text(picked + "\n")
+    monkeypatch.setattr(cl, "owner_left_out", lambda: True)
     monkeypatch.setattr(cl, "sorts_mail", lambda: True)
     rows = look(["codex"], codex={cl.OWNER: cl.SIGNED_OUT})
     assert "your Codex login" not in rows
     row = rows["codex: sorting mail"]
-    assert row["status"] == "WARN" and "no mail is sorted" in row["detail"] and "login" not in row["fix"]
+    assert row["status"] == "WARN" and "no mail is sorted" in row["detail"] and row["fix"] == command
     assert "codex: sorting mail" not in look(["claude", "codex"]), "Claude sorts it"
+    monkeypatch.setattr(cl, "sorts_mail", lambda: False)    # mail sorting is off
+    row = look(["codex"]).get("codex: sorting mail")
+    if picked == "codex":
+        assert row["status"] == "INFO" and "cannot sort your mail" in row["detail"] and command in row["detail"]
+    else:
+        assert row is None
+    monkeypatch.setattr(cl, "owner_left_out", lambda: False)
+    assert "codex: sorting mail" not in look(["codex"])
 
 
 def test_a_codex_that_is_not_kept_current_gets_the_one_command(look, monkeypatch):
