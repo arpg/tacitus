@@ -484,7 +484,7 @@ def repairs(key: str, account: str) -> bool:
     Docker install the bot's container has no volume for it."""
     import claude_login
     import codex_login
-    login = claude_login if key == "claude" else codex_login
+    login = claude_login if PROVIDERS[key].paste else codex_login
     return available(key, account)[0] and (account != codex_login.OWNER or login.owner_used())
 
 
