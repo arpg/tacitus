@@ -32,7 +32,7 @@ UNCLEAR = [
     "https:\\\\site.example/", "https://site example/", "https://site.example%2e/",
     "https://site%20.example/", "https://site.example:80:81/", "https://site.example:0/",
     "https://site.example:99999/", "https://site.example:8x/", "https://site.example:\uff18/",
-    "https://site..example/", "https://" + "a" * 64 + ".example/", "https:///a", "https://:80/",
+    "https://site..example/", "https://" + "\u00fc" * 300 + "/", "https://" + "a" * 64 + ".example/", "https:///a", "https://:80/",
     "https://[::1/", "https://::1/", "https://[fe80::1%25eth0]/", "https://[site.example]/",
     "https://stra\u00dfe.example/", "https://si\u200dte.example/", "https://site\u2100.example/",
     "https://site.example/a\nb", "https://site.example/\x00", "ht\ttps://site.example/", "https:site.example",
