@@ -1246,6 +1246,42 @@ def _cleanup(req_path: str):
         pass
 
 
+# An answer in the queue that no caller took. A caller waits minutes at most
+# (mail_mediation: its TIMEOUT_S, a plugin run's the longest) and takes its
+# answer away itself. Both go by the wall clock: when it is set ahead by an
+# hour, a caller's own wait ends too, so no answer goes that one still wants.
+ANSWER_KEPT_S = 3600
+# The request ids of mail_mediation, mediator_ping and scripts/boundary-audit.py.
+_ANSWER_NAME = re.compile(r"resp-[0-9]+-(?:[0-9]+-[0-9a-f]{8}|(?:ping|audit)-[0-9a-f]{12})\.json")
+
+
+def _drop_old_answers() -> None:
+    """Remove the answers older than ANSWER_KEPT_S. The queue is the
+    resident's space, so no link is followed on the way to it, and only a
+    plain file with an answer's name goes."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    before, gone, state, queue = time.time() - ANSWER_KEPT_S, 0, None, None
+    try:
+        state = os.open(M.QUEUE.parent, flags)
+        queue = os.open(M.QUEUE.name, flags, dir_fd=state)
+        for name in filter(_ANSWER_NAME.fullmatch, os.listdir(queue)):
+            try:
+                st = os.stat(name, dir_fd=queue, follow_symlinks=False)
+                if stat.S_ISREG(st.st_mode) and st.st_mtime < before:
+                    os.unlink(name, dir_fd=queue)
+                    gone += 1
+            except OSError:         # its caller took it just now
+                continue
+    except OSError as e:
+        _audit("-", "-", f"OLD-ANSWERS-ERR {str(e)[:120]}")
+    finally:
+        for fd in (queue, state):
+            if fd is not None:
+                os.close(fd)
+    if gone:
+        _audit("-", "-", f"OLD-ANSWERS-REMOVED {gone}")
+
+
 def _stop_on_sigterm() -> None:
     """Leave at SIGTERM at once, as a process with no handler does.
     systemd ends the children. The kernel hands process 1 of a process
@@ -1281,8 +1317,12 @@ def main():
     _stop_on_sigterm()
     resident_io.make_dir(M.QUEUE, mode=0o2770)
     _audit("-", "-", "STARTED")
+    swept = None
     while True:
         try:
+            if swept is None or time.monotonic() - swept >= ANSWER_KEPT_S:
+                swept = time.monotonic()
+                _drop_old_answers()
             for req in sorted(glob.glob(str(M.QUEUE / "req-*.json"))):
                 handle(req)
         except Exception as e:  # never die on one bad request

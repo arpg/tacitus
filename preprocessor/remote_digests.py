@@ -96,7 +96,8 @@ CHANNEL = "ea-assistant"
 
 MAX_FETCH = 20
 PAGE_CHARS = 2500
-FETCH_TIMEOUT_S = 15
+FETCH_TIMEOUT_S = 15                 # one wait for a page
+FETCH_TOTAL_S = 45                   # all of the page, its redirects included
 FETCH_MAX_BYTES = 2 * 1024 * 1024
 SCREEN_BODY_CHARS = 300
 ITEM_BODY_CHARS = 2200
@@ -191,14 +192,21 @@ def fetch_page(url: str, *, max_chars: int = PAGE_CHARS, timeout: int = FETCH_TI
     """The readable text of one page: {"url", "title", "text"}, or
     {"url", "error"}. Every hop passes fetch_url.validate_url and is made
     with DNS pinned to the addresses it validated; redirects are walked
-    by hand. `get` replaces requests.get in the tests."""
-    import requests
-    import fetch_url
-    get = get or requests.get
+    by hand. `get` replaces the session's own in the tests."""
+    import http_answer
     if not url:
         return {"url": url, "error": "no link"}
     if urlparse(url).path.lower().endswith(".pdf"):
         return {"url": url, "error": "a PDF"}
+    try:
+        with http_answer.within(FETCH_TOTAL_S) as web:
+            return _read_page(url, get or web.get, max_chars, timeout)
+    except Exception as e:       # out of time
+        return {"url": url, "error": str(e)[:200]}
+
+
+def _read_page(url: str, get, max_chars: int, timeout: float) -> dict:
+    import fetch_url
     current = url
     try:
         for _ in range(fetch_url.MAX_REDIRECTS + 1):

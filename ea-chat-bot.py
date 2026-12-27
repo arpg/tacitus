@@ -885,7 +885,7 @@ from preprocessor.chatbot.drafts import (  # noqa: E402,F401
     _DRAFT_CONFIRMS, _draft_confirm_lock, _DRAFT_CONFIRM_RETENTION_S, _load_draft_confirms,
     _save_draft_confirms, _owner_draft_rows, _note_draft_confirmation, _hold_drafted,
     _set_draft_fingerprint, _mark_draft_confirmation, _claim_draft_for_send, _claim_settled_draft,
-    _note_draft_sent, _send_error_is_missing, _retire_deleted_drafts,
+    _note_draft_sent, _ERROR_URL_RE, _ERROR_ID_RE, _send_error_is_missing, _retire_deleted_drafts,
     _retire_confirmation_message, _draft_confirmation_state, _journal_update_times,
     _surface_run_drafts, _reconfirm_updated_drafts, _repost_send_confirmation,
     _replace_buttons_with_status, _LEDGER_OPEN_STATUSES, _close_ledger_row, _with_closed,
@@ -902,7 +902,7 @@ from preprocessor.chatbot.drafts import (  # noqa: E402,F401
 from preprocessor.chatbot import send as _send_part  # noqa: E402
 from preprocessor.chatbot.send import (  # noqa: E402,F401
     _CHANGED_DRAFT_NOTE, _CHANGED_IN_PLACE_NOTE, _recard_in_place, _recard_changed_draft,
-    _execute_send, _format_send_after, _execute_schedule_send, _csv, _execute_event_create,
+    _SEND_UNSURE, _execute_send, _format_send_after, _execute_schedule_send, _csv, _execute_event_create,
     _verify_button_user, _OWNERLESS_NOTICE_S, _ownerless_notice_at, _OWNERLESS_NOTICE,
     _post_ownerless_refusal, _clicked_card, _card_value, _gate_proof, MAX_CONFIRM_AGE_HOURS,
     _reject_if_stale_confirmation, handle_approve_send, handle_cancel_send,
@@ -1230,8 +1230,8 @@ _chatbot.bind(
     _GMAIL_ACCOUNT=_GMAIL_ACCOUNT, _PS=_PS,
 )
 from preprocessor.chatbot.send_cards import (  # noqa: E402,F401
-    _ERROR_URL_RE, _ERROR_ID_RE, _ERROR_LIMITED, _ERROR_SIGNED_OUT, _ERROR_NO_ANSWER,
-    _plain_error, _calendar_name, _is_draft_read_error, _preflight_error_lines,
+    _ERROR_LIMITED, _ERROR_SIGNED_OUT, _ERROR_NO_ANSWER,
+    _plain_error, _calendar_name, _event_failed_line, _is_draft_read_error, _preflight_error_lines,
     DRAFT_READ_RETRY_S, _read_draft_again, TURN_FAILED_LINE, _draft_read_failed_line,
     _build_send_confirmation, _post_send_confirmation, _refresh_send_confirmation,
     _post_schedule_send_confirmation, _resolve_dm_channel, _RUN_POSTS, _begin_run_tally,
@@ -1321,9 +1321,9 @@ from preprocessor.chatbot.staged_claims import (  # noqa: E402,F401
 # The Create, Reschedule and Delete presses: bound here, once the bot has made each name it reads.
 _chatbot.bind(
     _event_presses_part,
-    FRONTEND=FRONTEND, SCRIPT_DIR=SCRIPT_DIR, _calendar_name=_calendar_name,
-    _drop_button_payload=_drop_button_payload,
-    _event_unchanged_since_card=_event_unchanged_since_card, _plain_error=_plain_error,
+    FRONTEND=FRONTEND, SCRIPT_DIR=SCRIPT_DIR, _drop_button_payload=_drop_button_payload,
+    _event_failed_line=_event_failed_line,
+    _event_unchanged_since_card=_event_unchanged_since_card,
     _recard_event_change=_recard_event_change, _remote_llm_note=_remote_llm_note,
     _staged_button_payload=_staged_button_payload,
 )
@@ -2216,8 +2216,8 @@ _chatbot.bind(
     _send_part,
     FRONTEND=FRONTEND, OWNER_USER_ID=OWNER_USER_ID, REPEAT_KEYS=REPEAT_KEYS,
     SCRIPT_DIR=SCRIPT_DIR, _CARDS=_CARDS, _build_send_confirmation=_build_send_confirmation,
-    _calendar_name=_calendar_name, _cards_in_thread=_cards_in_thread,
-    _draft_account=_draft_account, _draft_still_unsent=_draft_still_unsent,
+    _cards_in_thread=_cards_in_thread, _draft_account=_draft_account,
+    _draft_still_unsent=_draft_still_unsent, _event_failed_line=_event_failed_line,
     _fetch_draft_body=_fetch_draft_body, _hold_offered_times=_hold_offered_times,
     _offer_invite=_offer_invite, _owner_sent_in_thread=_owner_sent_in_thread,
     _plain_error=_plain_error, _post_schedule_send_confirmation=_post_schedule_send_confirmation,
