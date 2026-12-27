@@ -78,9 +78,10 @@ try:
 except ModuleNotFoundError:  # imported as preprocessor.<module>
     from preprocessor import release_packages  # noqa: F401
 try:
+    import http_answer
     import url_host
 except ModuleNotFoundError:
-    from preprocessor import url_host
+    from preprocessor import http_answer, url_host
 import requests
 from bs4 import BeautifulSoup
 from urllib3.connection import HTTPConnection, HTTPSConnection
@@ -94,6 +95,10 @@ USER_AGENT = (
 )
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024  # 2 MB cap on raw HTML
 MAX_IMAGE_BYTES = 15 * 1024 * 1024    # cap on one saved image
+# The most time for one page or image, its redirects included. An image is
+# larger, and a tool call that asks for one waits two minutes.
+PAGE_TOTAL_S = 60
+IMAGE_TOTAL_S = 100
 MAX_PAGE_IMAGES = 15
 # A Google file link needs the user's Google sign-in, which this fetcher
 # never has: a private one answers 401 or a sign-in page. The hint names the
@@ -331,17 +336,25 @@ def next_hop(current: str, location: str) -> str:
 
 def fetch_with_requests(url: str, timeout: int = 15,
                         max_redirects: int = MAX_REDIRECTS,
-                        max_bytes: int = MAX_DOWNLOAD_BYTES) -> requests.Response:
+                        max_bytes: int = MAX_DOWNLOAD_BYTES,
+                        total: float = PAGE_TOTAL_S) -> requests.Response:
     """GET `url`, validating every redirect hop. Redirects are walked by
     hand (allow_redirects=False) so a public URL cannot bounce us into an
     internal service. Each hop's log record carries one id for the call
-    (`walk`), so outbound_review can tell the hops of one link."""
+    (`walk`), so outbound_review can tell the hops of one link. `timeout`
+    is for one wait, `total` for all of it (http_answer.within)."""
+    with http_answer.within(total) as web:
+        return _walk_to(web, url, timeout, max_redirects, max_bytes)
+
+
+def _walk_to(web: requests.Session, url: str, timeout: float, max_redirects: int,
+             max_bytes: int) -> requests.Response:
     current, walk = url, secrets.token_hex(8)
     for hop in range(max_redirects + 1):
         info = validate_url(current)
         current = info["url"]
         with pinned_dns(info["host"], info["addrinfo"]):
-            resp = requests.get(
+            resp = web.get(
                 current,
                 headers={"User-Agent": USER_AGENT},
                 timeout=timeout,
@@ -786,7 +799,7 @@ def save_image(url: str, dest: str) -> dict:
         return result
     try:
         info = validate_url(url)
-        resp = fetch_with_requests(url, max_bytes=MAX_IMAGE_BYTES + 1)
+        resp = fetch_with_requests(url, max_bytes=MAX_IMAGE_BYTES + 1, total=IMAGE_TOTAL_S)
     except BlockedURL as e:
         _log_event("blocked", url=url, reason=str(e), method="save-image")
         result["error"] = f"Blocked: {e}"
@@ -904,7 +917,7 @@ def run(url: str, max_chars: int, force_js: bool):
             _log_event("blocked", url=url, reason=str(e), method=method)
             return result
         except requests.Timeout:
-            result["error"] = "Timeout after 15s"
+            result["error"] = "The page did not answer in time"
             _log_event("error", url=url, preflight_ip=resolved_ip, method=method,
                        reason="timeout")
             return result

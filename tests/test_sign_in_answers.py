@@ -2,6 +2,7 @@
 as MSAL's own HTTP client does, up to a size limit. A small server on this
 computer stands for Microsoft's login host; every token is made up."""
 import base64
+import contextlib
 import gzip
 import http.server
 import json
@@ -19,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "preprocessor"))
 
 import graph_client as gc  # noqa: E402
 import graph_gate as gate_mod  # noqa: E402
+import http_answer  # noqa: E402
 from http_answer import TooLarge  # noqa: E402
 
 AUTHORITY = "https://login.microsoftonline.com/organizations"
@@ -142,17 +144,28 @@ def test_a_refused_sign_in_is_still_a_refusal(host):
     assert app.acquire_token_silent_with_error(SCOPES, app.get_accounts()[0])["error"] == "invalid_grant"
 
 
-def test_the_client_is_as_msals_own(host):
-    mine, own = gc._identity_client(), msals_own(timeout=gc.IDENTITY_TIMEOUT_S).http_client
+def test_the_client_is_as_msals_own(host, monkeypatch):
+    """The session that makes one request is as the one MSAL keeps."""
+    made, within = [], http_answer.within
+
+    @contextlib.contextmanager
+    def seen(*a, **kw):
+        with within(*a, **kw) as web:
+            made.append((web, a))
+            yield web
+    monkeypatch.setattr(http_answer, "within", seen)
+    client, own = gc._identity_client(), msals_own(timeout=gc.IDENTITY_TIMEOUT_S).http_client
+    client.get(AUTHORITY + CONFIG)
+    (mine, (seconds,)), = made
+    assert seconds == gc.IDENTITY_ANSWER_S
     own = getattr(own, "http_client", own)
     assert isinstance(own, requests.Session)
 
     def settings(client):
         return (client.verify, client.proxies or None, client.trust_env, client.cert, client.max_redirects,
-                client.request.keywords,
                 {scheme: a.max_retries.total for scheme, a in client.adapters.items()})
     assert settings(mine) == settings(own)
-    assert mine.request.keywords == {"timeout": gc.IDENTITY_TIMEOUT_S}
+    assert client.request.keywords == own.request.keywords == {"timeout": gc.IDENTITY_TIMEOUT_S}
 
 
 @pytest.mark.parametrize("bad", [

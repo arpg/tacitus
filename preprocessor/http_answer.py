@@ -1,13 +1,20 @@
-"""The body of one HTTP answer, read once and up to a size limit. The Graph
-gate reads Microsoft Graph's answers with it, and graph_client the ones a
-sign-in gets; each names its own limit. The errors are the kinds that
-requests gives when it reads a body itself, and TooLarge."""
+"""Two limits for an HTTP answer. reader(): the body, read once and up to a
+size. within(): the time for the whole answer, its headers included, where
+the `timeout` of requests is the longest wait for one piece of it. The Graph
+gate asks Microsoft Graph with both, and graph_client a sign-in's host;
+fetch_url, remote_digests and list_digest ask web pages with within(). Each
+caller names its own limits. The errors are the kinds that requests gives,
+and TooLarge."""
 from __future__ import annotations
 
+import contextlib
 import http.client
+import http.cookiejar
 import io
+import socket
+import threading
 import zlib
-from typing import Callable
+from typing import Callable, Iterator
 
 try:
     import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
@@ -138,3 +145,132 @@ def reader(limit: int) -> Callable:
         finally:
             resp.raw.close()
     return read
+
+
+class _Clock:
+    """The time limit of one within(). A socket's own time-out starts again
+    at each byte, so a timer shuts the connections down when the time is up:
+    that ends a read at once, in whatever part of the answer it is."""
+
+    def __init__(self, seconds: float):
+        self._seconds = seconds
+        self._lock = threading.Lock()
+        self._sockets: list[socket.socket] = []
+        self.up = False
+        self._timer = threading.Timer(seconds, self._stop)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def check(self, cause: Exception | None = None) -> None:
+        if self.up:
+            raise requests.exceptions.ReadTimeout(
+                f"the whole answer did not come in {self._seconds:g} seconds") from cause
+
+    def watch(self, sock) -> None:
+        """Shut `sock` down when the time is up. The clock holds a second
+        handle of the connection: TLS takes the first one over, and a closed
+        handle's number can go to another file."""
+        ours = socket.socket(fileno=socket.dup(sock.fileno()))
+        with self._lock:
+            self._sockets.append(ours)
+            if self.up:
+                self._shut(ours)
+
+    def _stop(self) -> None:
+        with self._lock:
+            self.up = True
+            for sock in self._sockets:
+                self._shut(sock)
+
+    @staticmethod
+    def _shut(sock) -> None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:                         # the other side has closed it
+            pass
+
+    def close(self) -> None:
+        self._timer.cancel()
+        with self._lock:
+            while self._sockets:
+                self._sockets.pop().close()
+
+
+class _Options(list):
+    """The options of a connection's socket. urllib3 reads them for each
+    address of a host before it calls it, so no address is called once the
+    time is up."""
+    clock: _Clock
+
+    def __iter__(self):
+        if self.clock.up:
+            raise socket.timeout("timed out")
+        return super().__iter__()
+
+
+class _Adapter(requests.adapters.HTTPAdapter):
+    """requests' own adapter, whose connections, those through a proxy
+    included, are under `clock`."""
+
+    def __init__(self, clock: _Clock, **kw):
+        self._clock = clock
+        super().__init__(**kw)
+
+    def send(self, *args, **kw) -> requests.Response:
+        got = super().send(*args, **kw)
+        self._clock.check()     # headers that end where the connection does look whole
+        return got
+
+    def init_poolmanager(self, *args, **kw) -> None:
+        super().init_poolmanager(*args, **kw)
+        self._time(self.poolmanager)
+
+    def proxy_manager_for(self, proxy, **kw):
+        known = proxy in self.proxy_manager
+        manager = super().proxy_manager_for(proxy, **kw)
+        if not known:
+            self._time(manager)
+        return manager
+
+    def _time(self, manager) -> None:
+        clock = self._clock
+
+        def timed(pool):
+            class Connection(pool.ConnectionCls):
+                def _new_conn(self):
+                    self.socket_options = _Options(self.socket_options or ())
+                    self.socket_options.clock = clock
+                    sock = super()._new_conn()
+                    clock.watch(sock)
+                    return sock
+            return type(pool.__name__, (pool,), {"ConnectionCls": Connection})
+        manager.pool_classes_by_scheme = {
+            scheme: timed(pool) for scheme, pool in manager.pool_classes_by_scheme.items()}
+
+
+@contextlib.contextmanager
+def within(seconds: float, *, retries: int = 0) -> Iterator[requests.Session]:
+    """A requests session for one answer, the redirects on the way to it
+    included: all of it, the body too, is read in the `with` block, and
+    after `seconds` the block ends with ReadTimeout. A server that answers
+    slowly but in time meets no limit. Each request still names its own
+    `timeout`, and a connection begun in time can take that much longer.
+    `retries` is requests' max_retries: more tries of a connection that
+    fails, and never of a write that was sent. No cookie goes from one
+    request to the next."""
+    clock = _Clock(seconds)
+    try:
+        with requests.Session() as session:
+            session.cookies.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+            for scheme in ("http://", "https://"):
+                session.mount(scheme, _Adapter(clock, max_retries=retries))
+            failed = None
+            try:
+                yield session
+            except Exception as e:
+                if not clock.up:
+                    raise
+                failed = e
+            clock.check(failed)          # a body too can end where the connection does
+    finally:
+        clock.close()

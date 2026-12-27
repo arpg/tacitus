@@ -755,8 +755,10 @@ if CLIENT_PATH == "published":
 
 # Each request MSAL makes to the identity provider (discovery, a token)
 # gives up after this many seconds: a provider that does not answer never
-# holds a caller, or the Graph gate's token lock, for longer.
+# holds a caller, or the Graph gate's token lock, for longer. Both tries of a
+# request together, to the last byte of the answer, have IDENTITY_ANSWER_S.
 IDENTITY_TIMEOUT_S = 15
+IDENTITY_ANSWER_S = 2 * IDENTITY_TIMEOUT_S + 5
 # The largest answer MSAL reads from the identity provider. A sign-in gets a
 # few tokens and the provider's own addresses, some tens of KB in all: a
 # token goes out again in one request header, and servers take far less
@@ -768,13 +770,15 @@ def _identity_client(timeout=IDENTITY_TIMEOUT_S) -> requests.Session:
     """The HTTP client MSAL makes every request with: the session it makes
     itself (one more try of a connection that fails, `timeout` on each
     request, requests' own certificate check and proxies), with answers read
-    up to IDENTITY_MAX_ANSWER."""
+    up to IDENTITY_MAX_ANSWER. Each request has a
+    connection of its own."""
+    def request(method, url, *, timeout, **kw):
+        with _http_answer.within(IDENTITY_ANSWER_S, retries=1) as web:
+            web.headers["Accept-Encoding"] = _http_answer.ACCEPT_ENCODING
+            web.hooks["response"].append(_http_answer.reader(IDENTITY_MAX_ANSWER))
+            return web.request(method, url, timeout=timeout, **kw)
     client = requests.Session()
-    client.headers["Accept-Encoding"] = _http_answer.ACCEPT_ENCODING
-    client.hooks["response"].append(_http_answer.reader(IDENTITY_MAX_ANSWER))
-    for scheme in ("http://", "https://"):
-        client.mount(scheme, requests.adapters.HTTPAdapter(max_retries=1))
-    client.request = functools.partial(client.request, timeout=timeout)
+    client.request = functools.partial(request, timeout=timeout)
     return client
 
 

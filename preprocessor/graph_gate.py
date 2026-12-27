@@ -96,6 +96,10 @@ MAX_MESSAGE = 96 * 1024 * 1024       # an attachment travels as base64 in JSON
 # The largest body the gate reads from Microsoft: what fits in one message
 # as base64, with 64 KB left for the headers and the JSON round it.
 MAX_ANSWER = (MAX_MESSAGE - 64 * 1024) // 4 * 3
+# How much longer than its `timeout`, the longest wait for one piece of an
+# answer, a whole request to Microsoft may take. The caller waits 45 seconds
+# longer (graph_gate_client.request), so it hears that the time was up.
+ANSWER_EXTRA_S = 40
 SEND_PER_HOUR = 60
 SEND_PER_DAY = 200
 OBSERVE, ENFORCE = "observe", "enforce"
@@ -771,12 +775,12 @@ class Gate:
 # -- the process ---------------------------------------------------------------
 def _http_send(method: str, url: str, *, headers=None, params=None, json=None,
                data=None, timeout=30) -> tuple:
-    import requests
     headers = {**(headers or {}), "Accept-Encoding": http_answer.ACCEPT_ENCODING}
-    resp = requests.request(method, url, headers=headers, params=params, json=json,
-                            data=data, timeout=timeout,
-                            allow_redirects=(method == "GET"),
-                            hooks={"response": http_answer.reader(MAX_ANSWER)})
+    with http_answer.within(timeout + ANSWER_EXTRA_S) as web:
+        resp = web.request(method, url, headers=headers, params=params, json=json,
+                           data=data, timeout=timeout,
+                           allow_redirects=(method == "GET"),
+                           hooks={"response": http_answer.reader(MAX_ANSWER)})
     return resp.status_code, dict(resp.headers), resp.content
 
 

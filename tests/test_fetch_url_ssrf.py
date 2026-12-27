@@ -308,8 +308,8 @@ def test_redirect_limit(d):
         def close(self):
             pass
 
-    real_get = fu.requests.get
-    fu.requests.get = lambda url, **kw: (calls.append(url), FakeResp())[1]
+    real_get = fu.requests.Session.get
+    fu.requests.Session.get = lambda _web, url, **kw: (calls.append(url), FakeResp())[1]
     try:
         try:
             fu.fetch_with_requests("http://loop.example/start")
@@ -318,7 +318,7 @@ def test_redirect_limit(d):
             assert "redirects" in str(e), str(e)
         assert len(calls) == fu.MAX_REDIRECTS + 1, len(calls)
     finally:
-        fu.requests.get = real_get
+        fu.requests.Session.get = real_get
         socket.getaddrinfo = real_dns
 
 
@@ -731,8 +731,8 @@ def _unclear_urls(address, port):
 def test_an_unclear_host_is_refused_with_no_request(d):
     fu.LOG_PATH = d / "logs" / "fetch-url.log"
     asked = []
-    real_dns, real_get = _fake_dns({"public.example": ["93.184.216.34"]}), fu.requests.get
-    fu.requests.get = lambda url, **kw: asked.append(url)
+    real_dns, real_get = _fake_dns({"public.example": ["93.184.216.34"]}), fu.requests.Session.get
+    fu.requests.Session.get = lambda _web, url, **kw: asked.append(url)
     try:
         for address in INTERNAL:
             for url in _unclear_urls(address, 8377):
@@ -742,12 +742,12 @@ def test_an_unclear_host_is_refused_with_no_request(d):
                     assert out["error"].startswith("Blocked: ") and out["content"] is None, out
         assert asked == []
     finally:
-        fu.requests.get, socket.getaddrinfo = real_get, real_dns
+        fu.requests.Session.get, socket.getaddrinfo = real_get, real_dns
 
 
 def test_an_unclear_redirect_target_is_never_contacted(d):
     fu.LOG_PATH = d / "logs" / "fetch-url.log"
-    real_dns, real_get = _fake_dns({"public.example": ["93.184.216.34"]}), fu.requests.get
+    real_dns, real_get = _fake_dns({"public.example": ["93.184.216.34"]}), fu.requests.Session.get
     asked = []
 
     class Hop:
@@ -762,7 +762,7 @@ def test_an_unclear_redirect_target_is_never_contacted(d):
         for address in INTERNAL:
             for target in _unclear_urls(address, 8377):
                 asked.clear()
-                fu.requests.get = lambda url, **kw: (asked.append(url), Hop(target))[1]
+                fu.requests.Session.get = lambda _web, url, **kw: (asked.append(url), Hop(target))[1]
                 try:
                     fu.fetch_with_requests("https://public.example/start")
                     raise AssertionError(f"{target!r} was followed")
@@ -771,7 +771,7 @@ def test_an_unclear_redirect_target_is_never_contacted(d):
                 hosts = {fu.urlsplit(u).netloc for u in asked}
                 assert hosts <= {"public.example"}, (target, asked)
     finally:
-        fu.requests.get, socket.getaddrinfo = real_get, real_dns
+        fu.requests.Session.get, socket.getaddrinfo = real_get, real_dns
 
 
 def test_every_accepted_url_names_one_host_to_every_client(d):
@@ -877,21 +877,21 @@ def test_run_public_fetch_mocked(d):
         def close(self):
             pass
 
-    real_get = fu.requests.get
+    real_get = fu.requests.Session.get
     seen = {}
 
-    def fake_get(url, **kw):
+    def fake_get(_web, url, **kw):
         seen["url"] = url
         seen["redirects"] = kw.get("allow_redirects")
         # DNS is pinned while the request runs
         seen["pinned"] = socket.getaddrinfo("prog.example", 443)[0][4][0]
         return FakeResp()
 
-    fu.requests.get = fake_get
+    fu.requests.Session.get = fake_get
     try:
         out = fu.run("https://prog.example/programs", 4000, False)
     finally:
-        fu.requests.get = real_get
+        fu.requests.Session.get = real_get
         socket.getaddrinfo = real_dns
     assert out["error"] is None, out["error"]
     assert out["title"] == "Program"
@@ -971,13 +971,13 @@ def _with_image(d, body, ctype="image/png"):
     fu.DECKS_ROOT = d / "presentations" / "decks"
     (fu.EA_DIR / "state").mkdir(parents=True, exist_ok=True)
     (fu.DECKS_ROOT / "talk" / "public" / "img").mkdir(parents=True, exist_ok=True)
-    real_get, real_dns = fu.requests.get, _fake_dns({"img.example": ["93.184.216.34"]})
-    fu.requests.get = lambda url, **kw: _serve_bytes(body, ctype)
+    real_get, real_dns = fu.requests.Session.get, _fake_dns({"img.example": ["93.184.216.34"]})
+    fu.requests.Session.get = lambda _web, url, **kw: _serve_bytes(body, ctype)
     return real_get, real_dns
 
 
 def _restore(real_get, real_dns):
-    fu.requests.get = real_get
+    fu.requests.Session.get = real_get
     socket.getaddrinfo = real_dns
     fu.EA_DIR = Path(_TMP_EA)
 
@@ -1056,14 +1056,14 @@ def test_save_image_keeps_the_address_policy(d):
     fu.LOG_PATH = d / "logs" / "fetch-url.log"
     fu.EA_DIR = d / "ea"
     (fu.EA_DIR / "state").mkdir(parents=True)
-    real_get = fu.requests.get
-    fu.requests.get = lambda *a, **k: (_ for _ in ()).throw(AssertionError("contacted"))
+    real_get = fu.requests.Session.get
+    fu.requests.Session.get = lambda *a, **k: (_ for _ in ()).throw(AssertionError("contacted"))
     try:
         out = fu.save_image("http://127.0.0.1/x.png", str(fu.EA_DIR / "state" / "x.png"))
         assert out["error"].startswith("Blocked"), out
         assert not list((fu.EA_DIR / "state").iterdir())
     finally:
-        fu.requests.get = real_get
+        fu.requests.Session.get = real_get
         fu.EA_DIR = Path(_TMP_EA)
 
 
