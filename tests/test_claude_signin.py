@@ -714,8 +714,10 @@ def test_after_a_paste_that_was_no_code_nothing_was_sent(place, monkeypatch):
     [card] = H.cut_off_cards()
     assert card["sent"] is False and "may be signed in" not in H.cut_off_text(card["provider"], card["sent"])
     for codes, then_close in ((("made-up-half", None), False), (("made-up-half",), True)):
-        out, _ = _run(codes=codes, then_close=then_close)
+        monkeypatch.setattr(H, "CODE_TTL_S", 5)
+        out, lines = _run(codes=codes, then_close=then_close)
         assert out["status"] == "ended" and out["why"] == "cancelled" and "already sent" not in out["text"]
+        assert len(lines) == (1 if then_close else 2)       # a card that is closed asks for nothing more
 
 
 def test_the_card_stays_while_a_code_is_checked(place):
