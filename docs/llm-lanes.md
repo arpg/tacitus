@@ -1166,7 +1166,18 @@ summary. Ids, senders, subjects, recipients and dates stay, so
 `create-reply` and the scheduling verbs work unchanged. A message the
 remote model has not read is extracted inside the mediator, four at a
 time, within 75 seconds; past the budget it comes back as headers with
-`remote_unread: true`, and the lane tries again or asks. The user's own
+`remote_unread: true`. A message whose record is an error that still waits
+(the server was down, or gave no answer for it) is asked for once more,
+after the messages with no record. The ones asked for longest ago go
+first, of those the ones the server never saw, and one call with no
+answer ends the second tries of that read. The whole text is fetched, a
+good record is stored under the closer of the keep decision it has and
+the one the whole text gives, and a failure stores nothing, so the tries
+of the user's own reply and the time of its next one stay the tick's. A
+message the tick gave up is not asked for, and while the breaker is open
+or the model loads none is. `read_again: true` beside `remote_unread`
+says that one more `get-message` of that message in a minute asks the
+model; without it, the lane asks the user. The user's own
 messages are extracted the same way and marked `own: true`, so a thread
 reads as a conversation. Any failure while sealing refuses the read: raw
 text never passes by accident. The cron rules of `enforce` hold as
@@ -1263,7 +1274,7 @@ user's reply inline, and the lane receives this:
       "own": true
     }
   ],
-  "_note": "Sealed mail: the text of each message is replaced by the remote model's record (summary, ask, deadline, offered times). A message marked remote_unread has not been read by it yet; try again in a minute or ask the user. The ledger row's thread_brief carries the same facts.",
+  "_note": "Sealed mail: the text of each message is replaced by the remote model's record (summary, ask, deadline, offered times). The ledger row's thread_brief carries the same facts.",
   "sealed": true
 }
 ```
@@ -1462,7 +1473,7 @@ side in 1.9 seconds.
   "seal_s": 1.9,
   "seal_error": "",
   "raw_bytes": 1008,
-  "sealed_bytes": 1754
+  "sealed_bytes": 1655
 }
 ```
 
@@ -2476,7 +2487,7 @@ sealed read or a thread brief includes it.
 | The gate itself fails | Unread mail is held. Raw text never passes. | `error` in the `mail_gate` block |
 | The mediator's kept check fails for a cron lane | The read is refused. | The lane reports a refused read |
 | A sealed read cannot be sealed (the store unreadable, a malformed record) | The read is refused; no text passes. | The lane reports a refused read |
-| The model is down during a sealed read | Unread messages come back as headers with `remote_unread`. | The lane says it could not read the message yet |
+| The model is down during a sealed read | Unread messages come back as headers with `remote_unread`. Once the breaker is open the read answers at once, with no `read_again`. | The lane says it could not read the message yet |
 | The live scheduling agent fails before writing | Claude takes the turn. | A normal scheduling reply, slower |
 | A ghost read fails to seal on the side | The lane's answer is unchanged; the failure is counted against the mail verdict. | Nothing |
 | The judge fails on a read or turn | The grade row carries the error and the read is tried again the next day while its raw file lasts (14 days). | `errors` in the grade output |

@@ -17,6 +17,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import types
 from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -27,6 +29,7 @@ os.environ.setdefault("EA_DIR", tempfile.mkdtemp(prefix="ea-test-reach-"))
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "preprocessor"))
+import calendar_people as cp  # noqa: E402
 import invite_offer as io  # noqa: E402
 import sched_acceptance as sa  # noqa: E402
 import sched_thread_state as st  # noqa: E402
@@ -62,7 +65,6 @@ def _inbound(text, mid="m-pick", conv="conv-1", at="2026-11-03T17:00:00Z", frm=T
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / "private"))
-    monkeypatch.setattr(io, "graph_read", lambda argv: {"events": []})
     return tmp_path
 
 
@@ -189,16 +191,12 @@ def _item(start=TUE, mid="m-pick", conv="conv-1", received="2026-11-03T17:00:00Z
             "acceptance": {"event": ev, "why": "", "notes": [], "when": "Tue Dec 1, 2:15-2:45 PM MT", "minutes": 30}}
 
 
-def _calendar(events, attendees=None):
-    reads = []
-
-    def read(argv):
-        reads.append(argv[0])
-        if argv[0] == "calendar-view":
-            return {"events": events}
-        return {"attendees": [{"emailAddress": {"address": a}} for a in (attendees or [])],
-                "organizer": {"emailAddress": {"address": ME}}}
-    read.reads = reads
+def _calendar(events):
+    """A read of the calendars that gives `events` (calendar_people.event)."""
+    def read(start, end):
+        read.reads += 1
+        return list(events)
+    read.reads = 0
     return read
 
 
@@ -208,14 +206,13 @@ def test_quiet_existing_drops_an_invite_that_waits_or_is_on_the_calendar(store):
     log = sa._store_read()
     assert [(r["status"], r["why"]) for r in log] == [("exists", "An invite for that time waits for your Create already.")]
     again = _calendar([])
-    assert sa.quiet_existing([_item()], staged=[], offers={}, read=again, now=AT) == [] and again.reads == [], \
+    assert sa.quiet_existing([_item()], staged=[], offers={}, read=again, now=AT) == [] and again.reads == 0, \
         "logged once: a later run drops it with no calendar read"
     # the meeting on the calendar, shown free, with the invitee on it
-    free = _calendar([{"id": "e1", "subject": "Visit", "show_as": "free", "attendees": 2, "others": 1}],
-                     attendees=[THEM])
+    free = _calendar([_event(showAs="free")])
     assert sa.quiet_existing([_item(mid="m-2", conv="conv-2")], staged=[], offers={}, read=free, now=AT) == []
     # an EA hold is the slot kept for the meeting, never the meeting
-    hold = _calendar([{"id": "h1", "subject": f"Hold: offered to {THEM}", "ea_hold": True, "show_as": "tentative"}])
+    hold = _calendar([_event(subject=f"Hold: offered to {THEM}", who=(), categories=["EA Hold"])])
     left = sa.quiet_existing([_item(mid="m-3", conv="conv-3")], staged=[], offers={}, read=hold, now=AT)
     assert [x["message_id"] for x in left] == ["m-3"]
     plain = {"message_id": "m-9", "kind": "new"}
@@ -304,49 +301,51 @@ def _window_item(reply=TOOK, mid="m-pick", conv="conv-1", to=(THEM,)):
     return dict(_item(mid=mid, conv=conv), acceptance=plan, received="2026-11-03T17:00:00Z", words=reply)
 
 
-def _event(start="14:15", end="14:45", **kw):
-    return {"id": "e1", "subject": "Catch-up", "attendees": 2, "others": 1, "event_type": "singleInstance",
-            "my_response": "organizer", "start_local": f"2026-12-01T{start}:00-07:00",
-            "end_local": f"2026-12-01T{end}:00-07:00", **kw}
+def _event(start="14:15", end="14:45", *, who=(THEM,), said="accepted", created=NEXT_DAY, **kw):
+    """An Outlook event as the calendar gives it, read as calendar_people
+    reads it. `who` is on it besides the owner."""
+    def at(clock):
+        t = datetime.fromisoformat(f"2026-12-01T{clock}:00-07:00").astimezone(timezone.utc)
+        return {"dateTime": t.strftime("%Y-%m-%dT%H:%M:%S.0000000"), "timeZone": "UTC"}
+    return cp.from_graph({
+        "id": "e1", "subject": "Catch-up", "start": at(start), "end": at(end), "type": "singleInstance",
+        "isOrganizer": True, "organizer": {"emailAddress": {"address": ME}}, "createdDateTime": created,
+        "responseStatus": {"response": "organizer"},
+        "attendees": [{"emailAddress": {"address": x}, "status": {"response": said}} for x in who], **kw}, {ME})
 
 
-def _quiet(item, events=(), who=(THEM,), staged=(), offers=None, created=NEXT_DAY, said="accepted", **full):
+def _quiet(item, events=(), staged=(), offers=None):
     """quiet_existing over a calendar that, like the real one, returns only
-    what overlaps the span it is asked for. (the items left, the reads)"""
+    what overlaps the span it is asked for. (the items left, how many reads)"""
     reads = []
 
-    def read(argv):
-        reads.append(argv[0])
-        if argv[0] == "calendar-view":
-            a, b = (datetime.fromisoformat(argv[argv.index(f) + 1]) for f in ("--start", "--end"))
-            return {"events": [e for e in events if not e["start_local"] or
-                               datetime.fromisoformat(e["start_local"]) < b and datetime.fromisoformat(e["end_local"]) > a]}
-        got = {"attendees": [{"emailAddress": {"address": x}, "status": {"response": said}} for x in who],
-               "organizer": {"emailAddress": {"address": ME}}, **full}
-        return dict(got, createdDateTime=created) if created else got
+    def read(a, b):
+        reads.append((a, b))
+        return [e for e in events if datetime.fromisoformat(e["start"].replace("Z", "+00:00")) < b
+                and datetime.fromisoformat(e["end"].replace("Z", "+00:00")) > a]
     left = sa.quiet_existing([item], staged=list(staged), offers=offers or {}, read=read, now=AT,
                              whole=lambda mid: st.new_text(item["words"]))
-    return left, reads
+    return left, len(reads)
 
 
 def test_a_window_whose_meeting_is_booked_opens_no_thread(store):
     item = _window_item()
     assert item["acceptance"]["event"] is None and "The start is open." in item["acceptance"]["why"]
     left, reads = _quiet(item, [_event()])
-    assert left == [] and reads == ["calendar-view", "get-event"]
+    assert left == [] and reads == 1
     log = sa._store_read()
     assert [r["status"] for r in log] == ["exists"] and log[0]["why"].startswith("It is on your calendar already")
     again, reads = _quiet(_window_item(), [])
-    assert again == [] and reads == [], "logged once: a later run reads no calendar"
+    assert again == [] and reads == 0, "logged once: a later run reads no calendar"
 
 
-@pytest.mark.parametrize("events,kw", [
-    ([_event()], {"created": ""}),                                           # a calendar that does not say when
-    ([_event(end="14:40")], {}),                                             # a calendar's own short meeting
-    ([_event(others=2)], {"who": (THEM, OTHER)}),                            # the offer went to both
+@pytest.mark.parametrize("event", [
+    _event(created=""),                              # a calendar that does not say when
+    _event(end="14:40"),                             # a calendar's own short meeting
+    _event(who=(THEM, OTHER)),                       # the offer went to both
 ])
-def test_the_meeting_in_the_window_is_known_by_its_people_and_length(store, events, kw):
-    assert _quiet(_window_item(to=(THEM, OTHER)), events, **kw)[0] == []
+def test_the_meeting_in_the_window_is_known_by_its_people_and_length(store, event):
+    assert _quiet(_window_item(to=(THEM, OTHER)), [event])[0] == []
 
 
 @pytest.mark.parametrize("reply", [
@@ -361,10 +360,133 @@ def test_a_reply_that_is_only_the_yes_opens_no_thread(store, reply):
     assert _quiet(_window_item(reply), [_event()])[0] == []
 
 
-def test_a_window_named_by_its_day_is_staged_as_before_when_nothing_is_booked(store):
-    item = _window_item("Tuesday works for me.")
-    assert item["acceptance"]["event"]["start"] == "2026-12-01T13:00:00-07:00"
-    assert _quiet(item, [])[0] == [item]
+NO_START = "They named no start time, so the invite is at the start of the window: Tue Dec 1, 1:00-4:00 PM MT."
+
+
+def _staged(item):
+    """The item after both steps, with nothing booked."""
+    left, _reads = _quiet(item, [])
+    return sa.stage(left, runner=_engine(), set_last_action=lambda *a: None, now=AT, staged=[], offers={},
+                    read=_calendar([]))
+
+
+def test_a_plain_yes_to_the_day_gets_the_card_and_a_note_that_no_start_was_named(store):
+    out = _staged(_window_item("Tuesday works for me."))
+    assert out[0]["staged_event"]["start"] == "2026-12-01T13:00:00-07:00"
+    assert out[0]["staged_event"]["end"] == "2026-12-01T13:30:00-07:00"
+    assert out[0]["stage_notes"] == [NO_START] and len(NO_START) <= 160, "the thread line shows 160 characters"
+
+
+@pytest.mark.parametrize("reply", ["Tuesday works, preferably after 3", "Tuesday afternoon works",
+                                   "Tuesday works. Should I bring the draft budget?"])
+def test_a_day_with_more_than_the_yes_leaves_the_start_open(store, reply):
+    item = _window_item(reply)
+    assert item["acceptance"]["event"] is None
+    out = _staged(item)
+    assert "staged_event" not in out[0] and out[0]["window"] == "Tue Dec 1, 1:00-4:00 PM MT"
+    assert out[0]["handoff"].endswith("The start is open.")
+
+
+SIGNED = "Tuesday works.\n\nMorgan Vasquez\nProfessor of Geology\nUniversity of Example\n+1 303 555 0100"
+
+
+@pytest.mark.parametrize("reply", [
+    SIGNED,
+    "Hi Kit, Thanks for the options. Tuesday works for me. Best, Morgan",
+    "Good morning Kit,\n\nTuesday is great, thank you!\n\nBest regards,\nMorgan Vasquez\nhttps://example.org/m?p=1",
+    "Tuesday would work.", "Tuesday would be great.", "Tuesday works best for me.",
+    "Tuesday works well. Happy to meet then.", "Let's go with Tuesday, that works.",
+    "Tuesday works, see you then", "Tuesday works for me. Looking forward to our call.",
+    "The 1:00 PM window works.",                                             # a clock that names the window
+])
+def test_a_polite_or_signed_yes_to_the_day_keeps_the_card(store, reply):
+    out = _staged(_window_item(reply))
+    assert out[0]["staged_event"]["start"] == "2026-12-01T13:00:00-07:00" and out[0]["stage_notes"] == [NO_START]
+
+
+@pytest.mark.parametrize("text,plain", [
+    ("Tuesday looks good", True), ("Happy to meet on Tuesday.", True), ("Tuesday it is, see you then", True),
+    ("Tuesday the 1st works, thanks. M", True), ("Tuesday works.\nThanks,\nMorgan", True),
+    ("Tuesday works at the end of the window", False), ("Tuesday works once my class is over", False),
+    ("Tuesday works, not too early", False), ("Tuesday works. Please add my student.", False),
+    ("Tuesday works.\n\nBest,\nMorgan\n\nPS after 3 is best", False),
+    ("Tuesday works.\n\nMorgan\n2:30 is best", False), ("Tuesday works. Morgan has class first.", False),
+    ("Tuesday works.\n\nMorgan Vasquez\nI teach 1-2 that day.", False),
+])
+def test_a_yes_is_plain_when_no_word_of_it_says_more(text, plain):
+    probe = _window_item()["acceptance"]["probe"]
+    assert sa.plain_yes(text, probe, ["Morgan", "Vasquez"]) is plain
+
+
+def test_a_signed_yes_with_the_meeting_booked_gets_the_thread_and_is_not_dropped(store):
+    """What drops an answer stays the strict reading; the wider one offers
+    no second invite beside a meeting in the window."""
+    [left], _reads = _quiet(_window_item(SIGNED), [_event()])
+    assert left["acceptance"]["event"] is None and left["acceptance"]["why"].endswith("The start is open.")
+    assert sa._store_read() == []
+
+
+@pytest.mark.parametrize("reply", ["Tuesday at 1:00 works", "Tue Dec 1, 1 PM works"])
+def test_a_named_start_in_the_window_is_staged_there_with_no_note(store, reply):
+    item = _window_item(reply)
+    assert "probe" not in item["acceptance"]
+    out = _staged(item)
+    assert out[0]["stage_when"] == "Tue Dec 1, 1:00-1:30 PM MT" and out[0]["stage_notes"] == []
+
+
+def test_a_day_only_yes_that_goes_on_past_the_preview_leaves_the_start_open(store):
+    """The plan was made from the preview; the whole message says more."""
+    item = dict(_window_item("Tuesday works for me."), words="Tuesday works for me.\n\nPreferably after 3.")
+    out = _staged(item)
+    assert "staged_event" not in out[0] and out[0]["handoff"].endswith("The start is open.")
+    unread = _staged(dict(_window_item("Tuesday works for me.", mid="m-2", conv="conv-2"), words=""))
+    assert unread[0]["stage_notes"] == [NO_START], "a message that cannot be read whole keeps the plan"
+
+
+def test_a_day_only_yes_that_is_no_plain_yes_keeps_its_own_reason(store):
+    item = _window_item("Tuesday works. I will send a Zoom link.")
+    assert item["acceptance"]["why"] == "Their reply says they send the invite."
+
+
+def test_a_kept_answer_with_an_open_start_opens_no_thread_and_its_row_says_why(store):
+    item = dict(_window_item("Tuesday afternoon works"), kept=True, row_id="sched-m-pick")
+    notes = []
+    assert sa.stage([item], runner=_engine(), set_last_action=lambda *a: notes.append(a), now=AT, staged=[],
+                    offers={}, read=_calendar([])) == []
+    assert notes[0][0] == "sched-m-pick" and notes[0][1].endswith("The start is open.")
+
+
+def _by_record(monkeypatch, reply, at="2026-12-01T13:00"):
+    """The plan of a reply whose record names the time, one window offered."""
+    from preprocessor import preprocess as pp
+    monkeypatch.setattr(sa, "context", lambda *a, **k: CTX)
+    monkeypatch.setattr(sa, "_now", lambda: AT)
+    gate = _Gate(fields={"m-pick": {"state": "scheduling", "scheduling": "confirmation", "offered_times": [at]}})
+    [found] = pp.detect_scheduling_requests([_inbound(reply)], [], gate=gate,
+                                            sent_full=[_sent(f"Hi Morgan, a 30-minute call? I have {WINDOW}. Kit")])
+    return found["acceptance"]
+
+
+@pytest.mark.parametrize("reply", [
+    "Tuesday at 1 PM works", "Tuesday at 1:00 PM works", "Yes, Tuesday at 1:00 PM please.",
+    "Works for me. Tuesday at 1 PM.", "Tuesday at 1:00 PM.", "See you Tuesday at 1:00 PM.", "1 PM on Tuesday works",
+    "Tuesday, 1:00 PM to 1:30 PM works",
+])
+def test_a_start_in_their_own_words_counts_when_the_record_gives_the_time(monkeypatch, reply):
+    plan = _by_record(monkeypatch, reply)
+    assert plan["when"] == "Tue Dec 1, 1:00-1:30 PM MT" and plan["event"] and plan["notes"] == []
+
+
+def test_the_records_later_time_is_a_named_start(monkeypatch):
+    plan = _by_record(monkeypatch, "Half past two is best.", at="2026-12-01T14:30")
+    assert plan["when"] == "Tue Dec 1, 2:30-3:00 PM MT" and plan["notes"] == []
+
+
+@pytest.mark.parametrize("reply", ["Tuesday after 1 PM works", "Tuesday from 1:00 PM works", "Tuesday, 1 PM or later",
+                                   "Tuesday works, not at 1 PM though"])
+def test_a_clock_that_limits_the_start_names_none(monkeypatch, reply):
+    plan = _by_record(monkeypatch, reply)
+    assert plan["event"] is None and plan["why"].endswith("The start is open.")
 
 
 @pytest.mark.parametrize("reply", [
@@ -384,7 +506,7 @@ def test_a_window_named_by_its_day_is_staged_as_before_when_nothing_is_booked(st
 ])
 def test_a_window_reply_that_says_more_than_yes_keeps_the_thread(store, reply):
     item = _window_item(reply.format(w=WINDOW))
-    assert _quiet(item, [_event()]) == ([item], []), "the calendar is not even asked"
+    assert _quiet(item, [_event()]) == ([item], 0), "the calendar is not even asked"
 
 
 @pytest.mark.parametrize("text", ["1:00-3:00 PM works.", "Any time from 2 to 4 works.", "Wednesday, 1:00-4:00 PM works.",
@@ -397,41 +519,191 @@ def test_a_yes_to_another_time_is_no_yes_to_the_window(text):
 
 def test_a_reply_that_cannot_be_read_whole_keeps_the_thread(store):
     item = dict(_window_item(), words="")
-    assert _quiet(item, [_event()]) == ([item], [])
+    assert _quiet(item, [_event()]) == ([item], 0)
 
 
-@pytest.mark.parametrize("events,kw", [
-    ([_event(subject="Morgan and Sam: budget")], {"who": (OTHER,)}),         # their first name in a title
-    ([_event(subject="Seminar visit", others=0, attendees=0)], {}),          # the thread's subject, no one on it
-    ([_event(start="12:30", end="13:05")], {}),                              # not inside the window
-    ([_event(start_local="", end_local="")], {}),                            # its time cannot be told
-    ([_event(event_type="occurrence")], {}),                                 # a standing meeting they share
-    ([_event(event_type="exception")], {}),                                  # one moved time of it
-    ([_event()], {"created": "2026-11-03T16:00:00Z"}),                       # made after the offer, before the reply
-    ([_event()], {"isCancelled": True}),
-    ([_event()], {"said": "declined"}),                                      # they declined it
-    ([_event(my_response="declined")], {}),                                  # he declined it
-    ([_event(subject="All-hands", others=41)], {"who": (THEM, OTHER)}),
-    ([_event(others=2)], {"who": (THEM, OTHER)}),                            # the offer went to one of the two
-    ([_event(subject="Workshop", start="13:00", end="16:00")], {}),          # much longer than the meeting
-    ([_event(ea_hold=True)], {}),
-    ([], {}),
+@pytest.mark.parametrize("events", [
+    [_event(subject="Morgan and Sam: budget", who=(OTHER,))],                # their first name in a title
+    [_event(subject="Seminar visit", who=())],                               # the thread's subject, no one on it
+    [_event(start="12:30", end="13:05")],                                    # not inside the window
+    [_event(type="occurrence")],                                             # a standing meeting they share
+    [_event(type="exception")],                                              # one moved time of it
+    [_event(created="2026-11-03T16:00:00Z")],                                # made after the offer, before the reply
+    [_event(isCancelled=True)],
+    [_event(said="declined")],                                               # they declined it
+    [_event(responseStatus={"response": "declined"})],                       # he declined it
+    [_event(who=(THEM, OTHER))],                                             # the offer went to one of the two
+    [_event(subject="Workshop", start="13:00", end="16:00")],                # much longer than the meeting
+    [_event(categories=["EA Hold"])],
+    [],                                                                      # nothing there, or no calendar answers
 ])
-def test_another_meeting_in_the_window_keeps_the_thread(store, events, kw):
+def test_another_meeting_in_the_window_keeps_the_thread(store, events):
     item = _window_item()
-    left, _reads = _quiet(item, events, **kw)
+    left, _reads = _quiet(item, events)
     assert left == [item] and sa._store_read() == []
 
 
 def test_someone_the_offer_did_not_go_to_makes_it_another_meeting(store):
     item = _window_item(to=(THEM, OTHER))
-    assert _quiet(item, [_event(others=2)], who=(THEM, "lee.park7@example.org"))[0] == [item]
+    assert _quiet(item, [_event(who=(THEM, "lee.park7@example.org"))])[0] == [item]
 
 
-def test_a_calendar_that_cannot_be_read_keeps_the_thread(store):
+# ── every calendar the owner has ─────────────────────────────────────
+
+GOOGLE = "kit.calloway@example.net"
+
+
+def _google(who=(THEM,), said="accepted", start="14:15", end="14:45", **kw):
+    """One event as the Google Calendar API gives it."""
+    return {"id": "g1", "summary": "Catch-up", "status": "confirmed", "created": NEXT_DAY,
+            "start": {"dateTime": f"2026-12-01T{start}:00-07:00"}, "end": {"dateTime": f"2026-12-01T{end}:00-07:00"},
+            "organizer": {"email": GOOGLE, "self": True},
+            "attendees": [{"email": GOOGLE, "self": True, "responseStatus": "accepted"},
+                          *({"email": x, "responseStatus": said} for x in who)], **kw}
+
+
+def _calendars(monkeypatch, google=None, outlook=None, main="kit.main@example.net"):
+    """The owner's own calendars, live but for the services behind them: a
+    Google account whose events are `google` (an exception: it cannot be
+    read; None: no account; an Event: no answer until it is set), and
+    Outlook with `outlook`, of which only the fields asked for come back
+    (None: the install has Google calendars alone, `main` the one named for
+    his calendar). Returns the calls made."""
+    calls = []
+
+    def run(kw):
+        calls.append(("google", kw["timeMin"], kw["timeMax"]))
+        if isinstance(google, Exception):
+            raise google
+        if isinstance(google, threading.Event):
+            google.wait(20)
+            return {"items": []}
+        return {"items": google}
+
+    def graph_get_all(path, params, **kw):
+        calls.append((path, params["startDateTime"], params["endDateTime"]))
+        if isinstance(outlook, Exception):
+            raise outlook
+        return [{k: v for k, v in e.items() if k in params["$select"].split(",")} for e in outlook]
+    svc = types.SimpleNamespace(events=lambda: types.SimpleNamespace(
+        list=lambda **kw: types.SimpleNamespace(execute=lambda: run(kw))))
+    mods = {"accounts": types.SimpleNamespace(configured=lambda kind, **kw: "google" if outlook is None else "graph",
+                                              account=lambda kind, **kw: main, AccountsUnreadable=RuntimeError),
+            "graph_client": types.SimpleNamespace(graph_get_all=graph_get_all),
+            "institution": types.SimpleNamespace(owner_addresses=lambda: {ME}),
+            "google_calendar_client": types.SimpleNamespace(
+                _get_google_accounts=lambda: [] if google is None else [{"email": GOOGLE}],
+                _build_service=lambda a: svc)}
+    monkeypatch.setattr(cp, "_mod", lambda name: mods[name])
+    monkeypatch.setattr(cp, "SOURCE", cp.LiveCalendars())
+    return calls
+
+
+def _left(item):
+    return sa.quiet_existing([item], staged=[], offers={}, now=AT, whole=lambda mid: st.new_text(item.get("words", "")))
+
+
+def test_a_meeting_booked_in_google_calendar_stages_nothing(store, monkeypatch):
+    calls = _calendars(monkeypatch, [_google()])
+    assert _left(_item()) == []
+    assert calls == [("google", "2026-12-01T21:15:00+00:00", "2026-12-01T21:45:00+00:00")], "one read, of that time"
+
+
+def test_a_meeting_booked_in_the_window_in_google_calendar_opens_no_thread(store, monkeypatch):
+    calls = _calendars(monkeypatch, [_google()])
+    assert _left(_window_item()) == [] and len(calls) == 1
+
+
+@pytest.mark.parametrize("events", [
+    [_google(status="cancelled")],
+    [_google(said="declined")],
+    [dict(_google(), attendees=[{"email": GOOGLE, "self": True, "responseStatus": "declined"}, {"email": THEM}])],
+    [_google(who=(OTHER,))],
+    [_google(who=(), summary="Seminar visit with Morgan")],                  # a title, on what may be a family's calendar
+    [_google(start="14:15", end="14:45", summary="[auto] Seminar visit")],   # the EA's own copy
+    [],
+    RuntimeError("the sign-in ended"),
+])
+@pytest.mark.parametrize("make", [lambda: _item(), lambda: _window_item()], ids=["time", "window"])
+def test_google_calendar_with_no_proof_keeps_the_item(store, monkeypatch, make, events):
+    _calendars(monkeypatch, events)
+    item = make()
+    assert _left(item) == [item] and sa._store_read() == []
+
+
+@pytest.mark.parametrize("event", [_google(recurringEventId="g0"), _google(created="2026-11-03T16:00:00Z")])
+def test_a_standing_or_older_google_event_is_not_the_window_they_took(store, monkeypatch, event):
+    _calendars(monkeypatch, [event])
     item = _window_item()
-    assert sa.quiet_existing([item], staged=[], offers={}, read=lambda argv: {"error": "no answer"}, now=AT,
-                             whole=lambda mid: TOOK) == [item]
+    assert _left(item) == [item]
+
+
+def test_one_calendar_that_cannot_be_read_leaves_the_others(store, monkeypatch, caplog):
+    _calendars(monkeypatch, [_google()], outlook=RuntimeError("no answer"))
+    assert _left(_item()) == [], "found on the Google calendar"
+    assert "the Outlook calendar was not read" in caplog.text and GOOGLE not in caplog.text
+
+
+def test_a_title_counts_on_the_google_calendar_that_is_his_main_one(store, monkeypatch):
+    named = _google(who=(), summary="Seminar visit with Morgan")
+    _calendars(monkeypatch, [named], main=GOOGLE)
+    item = _window_item()
+    assert _left(item) == [item], "no proof for a window, on any calendar"
+    assert _left(_item()) == []
+    _calendars(monkeypatch, [named], outlook=[], main=GOOGLE)
+    other = _item(mid="m-2", conv="conv-2")
+    assert _left(other) == [other], "beside Outlook it is not the main one"
+
+
+def _outlook(**kw):
+    """One event over the time they took, as Microsoft gives it."""
+    return {"id": "e1", "subject": "Catch-up", "start": {"dateTime": "2026-12-01T21:15:00"},
+            "end": {"dateTime": "2026-12-01T21:45:00"}, "type": "singleInstance", "createdDateTime": NEXT_DAY,
+            "responseStatus": {"response": "accepted"}, "organizer": {"emailAddress": {"address": THEM}},
+            "attendees": [{"emailAddress": {"address": THEM}, "status": {"response": "accepted"}}], **kw}
+
+
+def test_the_read_of_outlook_asks_for_what_the_check_looks_at(store, monkeypatch):
+    """His own answer to the event, and when it was made."""
+    _calendars(monkeypatch, outlook=[_outlook()])
+    assert _left(_window_item()) == []
+    _calendars(monkeypatch, outlook=[_outlook(responseStatus={"response": "declined"})])
+    declined = _item(mid="m-2", conv="conv-2")
+    assert _left(declined) == [declined]
+    _calendars(monkeypatch, outlook=[_outlook(createdDateTime="2026-11-03T16:00:00Z")])
+    older = _window_item(mid="m-3", conv="conv-3")
+    assert _left(older) == [older]
+
+
+def test_an_outlook_install_makes_one_call_to_microsoft(store, monkeypatch):
+    many = [{"id": f"e{i}", "subject": "Other", "start": {"dateTime": "2026-12-01T21:15:00"},
+             "end": {"dateTime": "2026-12-01T21:45:00"},
+             "attendees": [{"emailAddress": {"address": OTHER}}]} for i in range(6)]
+    calls = _calendars(monkeypatch, outlook=many)
+    item = _item()
+    assert _left(item) == [item]
+    assert [c[0] for c in calls] == ["/me/calendarView"]
+
+
+def test_a_calendar_with_no_answer_costs_its_time_and_no_other_calendar(monkeypatch, caplog):
+    done = threading.Event()
+    _calendars(monkeypatch, done, outlook=[_outlook()])
+    began = datetime.now()
+    try:
+        assert [e["title"] for e in cp.between(AT, AT, timeout=1)] == ["Catch-up"]
+    finally:
+        done.set()
+    assert (datetime.now() - began).total_seconds() < 10
+    assert "a Google calendar was not read for one time (no answer in 1s)" in caplog.text
+    assert "Outlook" not in caplog.text and GOOGLE not in caplog.text
+
+
+def test_the_row_of_a_meeting_booked_meanwhile_has_no_words_of_the_calendar(store, monkeypatch):
+    notes = []
+    assert sa.stage([dict(_item(), row_id="r-1")], runner=lambda argv: pytest.fail("nothing to check"), now=AT,
+                    staged=[], offers={}, read=_calendar([_event(subject="Offsite with Lee")]),
+                    set_last_action=lambda rid, text: notes.append(text)) == []
+    assert notes[0].endswith("no invite staged: It is on your calendar already.") and "Offsite" not in notes[0]
 
 
 CARD = {"action": "event_create", "start": TUE, "end": "2026-12-01T14:45:00-07:00", "attendees": THEM}

@@ -400,6 +400,9 @@ class _NoCalendars:
     def read(self, start, end):
         return [], ["test-calendar"], []
 
+    def parts(self, start, end):
+        return [("test-calendar", lambda: [])]
+
     def get(self, calendar, event_id):
         return None
 
