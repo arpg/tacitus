@@ -687,7 +687,8 @@ setup_owner_codex_login() {
     [ "$(ai_picked)" = codex ] && mountpoint -q "$OWNER_HOME/.codex" || return 0
     say "A second Codex sign-in, to sort your mail (kept in the owner-codex volume)"
     if owner_codex_logged_in; then
-        echo "  You are signed in already."
+        echo "  You made this sign-in already. If it has ended, make it again:"
+        echo "    docker compose run --rm owner codex login --device-auth"
         return 0
     fi
     echo "  Your mail is sorted apart from the assistant, so Codex needs a sign-in of your own for it."

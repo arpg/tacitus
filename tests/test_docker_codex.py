@@ -350,6 +350,12 @@ def test_codex_alone_offers_the_owner_a_sign_in_that_may_be_left_out(box, sorts,
     assert not (box.conf.parent / "auth.json").exists(), "neither account gets the other's"
 
 
+def test_setup_makes_the_offer_once_the_choice_of_ai_is_written():
+    """The offer asks the routing table whether Codex sorts the mail."""
+    steps = _shell_fn("setup_role").split()
+    assert steps.index("setup_codex_login") < steps.index("setup_ai_routing") < steps.index("setup_owner_codex_login")
+
+
 def test_the_owners_sign_in_that_did_not_finish_names_the_command(box):
     r = box.run(typed="2\ny\n", SIGNS_IN="0")
     assert r.returncode == 0 and "did not finish" in r.stdout and OWNER_LOGIN in r.stdout
@@ -358,7 +364,8 @@ def test_the_owners_sign_in_that_did_not_finish_names_the_command(box):
 def test_the_owners_sign_in_that_is_there_is_kept(box):
     (box.own / "auth.json").write_text("made up")
     r = box.run(typed="2\n")
-    assert OFFER in r.stdout and "You are signed in already." in r.stdout and OWNER_LOGIN not in r.stdout
+    assert OFFER in r.stdout and "You made this sign-in already." in r.stdout
+    assert OWNER_LOGIN in r.stdout, "the file alone does not say that the sign-in still works"
     assert not any(ln.startswith("owner: codex") for ln in box.did)
     assert (box.own / "auth.json").read_text() == "made up"
 

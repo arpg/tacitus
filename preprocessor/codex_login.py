@@ -215,12 +215,15 @@ def says_signed_in(account: str) -> bool | None:
     return True if "logged in" in said else None
 
 
+def _owner_folder() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
 def _signed_in_at(account: str) -> float | None:
     """When the account's sign-in file was last written; None unread."""
     if account == OWNER:
-        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
         try:
-            return (home / "auth.json").stat().st_mtime
+            return (_owner_folder() / "auth.json").stat().st_mtime
         except OSError:
             return None
     import codex_harness
@@ -260,15 +263,18 @@ def sign_in_command(account: str) -> str:
 def owner_used() -> bool:
     """The owner's own Codex has work: it sorts the mail (sorts_mail). In
     the Docker install that sign-in is the person's choice, so there it
-    counts only once it is made (owner_left_out)."""
-    return sorts_mail() and not owner_left_out()
+    counts only once it is made, and only in a container that has it."""
+    import codex_confined
+    return sorts_mail() and not (codex_confined.in_image() and _signed_in_at(OWNER) is None)
 
 
 def owner_left_out() -> bool:
-    """This is the Docker install, and it has no Codex sign-in of the
-    owner's that this container can see (the owner-codex volume)."""
+    """This is the Docker install, and the person made no Codex sign-in of
+    their own. False too in a container without the owner-codex volume (the
+    bot's): it cannot tell a sign-in that is not made from one it does not
+    see."""
     import codex_confined
-    return codex_confined.in_image() and _signed_in_at(OWNER) is None
+    return codex_confined.in_image() and os.path.ismount(_owner_folder()) and _signed_in_at(OWNER) is None
 
 
 def sorts_mail() -> bool:
