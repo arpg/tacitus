@@ -753,6 +753,13 @@ def test_each_row_of_a_kept_thread_gets_its_own_record_and_a_draft_gets_none(sum
     assert _store() == []
 
 
+def test_a_kept_message_with_no_text_is_not_said_to_be_worth_another_read(summary_rule):
+    MODEL["answer"] = ANSWER
+    out, refusal = served(*GET, CHAT, gmail(frm=SUMMARY, body=""))
+    assert refusal == "" and out["remote_unread"] is True and MODEL["calls"] == []
+    assert "read_again" not in out
+
+
 def test_a_message_gmail_does_not_show_as_sent_is_read_as_a_senders(summary_rule):
     """Gmail does not show it as sent by him: the local model reads it
     without the note that says so, and its record is not his."""

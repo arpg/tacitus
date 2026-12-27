@@ -1201,13 +1201,14 @@ def _breaker(purpose: str = ""):
 
 def answers_now() -> bool:
     """Whether a mail call made now is sent to the server: the breaker is
-    closed and no load is on. Looks only; asks and records nothing."""
+    closed, and no load is on or its estimate has passed with no one loading
+    (_gate). Asks and records nothing."""
     breaker = _breaker()
     if breaker is not None and breaker.is_open():
         return False
     now = _clock()
     ep = live_episode(reload_state(), now)
-    return ep is None or _down(ep, now)
+    return ep is None or _down(ep, now) or (now >= (ep.get("until") or 0) and not _loader_busy())
 
 
 def _log_call(rec: dict) -> None:

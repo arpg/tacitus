@@ -1168,13 +1168,17 @@ remote model has not read is extracted inside the mediator, four at a
 time, within 75 seconds; past the budget it comes back as headers with
 `remote_unread: true`. A message whose record is an error that still waits
 (the server was down, or gave no answer for it) is asked for once more,
-after the messages with no record: its whole text is fetched, a good
-record is stored under the keep decision it has, and a failure stores
-nothing, so the tries of the user's own reply and the time of its next
-one stay the tick's. A message the tick gave up is not asked for, and
-while the breaker is open or the model loads none is. `read_again: true`
-beside `remote_unread` says that one more read in a minute asks the
-model; without it, the lane asks the user. The user's own
+after the messages with no record. The ones the server never saw go
+before the ones it broke on, the ones asked for longest ago go first,
+and one call with no answer ends the second tries of that read. The
+whole text is fetched, a good record is stored under the closer of the
+keep decision it has and the one the whole text gives, and a failure
+stores nothing, so the tries of the user's own reply and the time of its
+next one stay the tick's. A message the tick gave up is not asked for,
+and while the breaker is open or the model loads none is. `read_again:
+true` beside `remote_unread` says that one more `get-message` of that
+message in a minute asks the model; without it, the lane asks the user.
+The user's own
 messages are extracted the same way and marked `own: true`, so a thread
 reads as a conversation. Any failure while sealing refuses the read: raw
 text never passes by accident. The cron rules of `enforce` hold as

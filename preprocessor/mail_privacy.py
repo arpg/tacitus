@@ -516,13 +516,30 @@ def _tells_more(rec: dict, prev: dict | None) -> bool:
     return json.dumps([rec.get(k) for k in same]) != json.dumps([prev.get(k) for k in same])
 
 
-def _keep_as_before(rec: dict, prev: dict | None) -> dict:
-    """`rec` with the keep decision of the message's earlier record, when it
-    holds one: one more try at the text is no new decision."""
-    if not isinstance((prev or {}).get("keep_facts"), dict):
+def _keep_closest(rec: dict, prev: dict | None, cfg: dict) -> dict:
+    """`rec` with a keep decision that is no more open than the one it has
+    or the one of the message's earlier record. Each was made of the text
+    its reader had, and either text can lack what the other shows (a read's
+    row has no quoted history), so the facts of both count."""
+    if not prev:
         return rec
-    fields = (KEEP_FIELD, "keep_level", "keep_rule", "keep_facts")
-    return {**{k: v for k, v in rec.items() if k not in fields}, **{k: prev[k] for k in fields if k in prev}}
+    old, facts = facts_of(prev), dict(rec["keep_facts"])
+    facts["listed"] = facts.get("listed") or old.get("listed") or ""
+    facts["participants"] = list(dict.fromkeys([*(facts.get("participants") or []), *(old.get("participants") or [])]))
+    if old.get("topic") and (not facts.get("topic") or not old.get("exempt")):
+        # Applicant mail in one text is applicant mail, and an exemption
+        # counts only when no decision was made without it.
+        facts.pop("exempt_rule", None)
+        facts.update({k: old[k] for k in ("topic", "score", "exempt", "exempt_rule") if k in old})
+        facts["exempt"] = old.get("exempt") or ""
+    dec = privacy_rules.decide(facts, sender=str(rec.get("from") or ""), name=facts.get("name") or "",
+                               conv=rec.get("conversation_id") or "", own=bool(rec.get("own")),
+                               ctx=keep_context(cfg))
+    out = {k: v for k, v in rec.items() if k != "keep_rule"}
+    out.update({KEEP_FIELD: dec["reason"], "keep_level": dec["level"], "keep_facts": facts})
+    if dec.get("rule"):
+        out["keep_rule"] = dec["rule"]
+    return out
 
 
 def read_once(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
@@ -537,8 +554,8 @@ def read_once(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = Non
     `own`: the mailbox shows the message as sent by the user. `count` counts
     the tries of one that only names him as its sender too (_own_try).
     `again`: a read asks once more for a message with an error record. Only
-    a good record is stored then, under the earlier keep decision: the tick
-    alone counts tries and sets the next one."""
+    a good record is stored then, under the closest keep decision of the two
+    (_keep_closest): the tick alone counts tries and sets the next one."""
     key = message_key(msg, own)
     if key == "|":
         key = "id:" + str(msg.get("id") or "")
@@ -560,7 +577,7 @@ def read_once(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = Non
             rec = process(msg, graph=graph, cfg=cfg, chat=chat, **extra)
             if again:
                 if rec.get("status") == "ok":
-                    rec = _keep_as_before(rec, prev)
+                    rec = _keep_closest(rec, prev, cfg)
                     remote_llm.append(EXTRACTIONS, rec)
                 return rec, True
             if own or count:
@@ -2647,8 +2664,8 @@ def note_read(verb: str, run_id: str, items, *, owner_turn: bool, chat_reads: st
 # extracted here, inside the mediator, within SEAL_BUDGET_S; past the
 # budget it comes back as sender, subject and ids with `remote_unread`.
 # One whose record is an error that still waits is asked for again, after
-# the others (_read_asks). `read_again` on an unread message says that the
-# next read asks for it too.
+# the others (_read_asks). `read_again` on an unread message says that a
+# get-message of it asks for it too.
 # The user's own messages in a thread are extracted the same way, so a
 # brief of a thread says what he answered. Any failure while sealing
 # refuses the read: raw text never passes by accident.
@@ -2676,8 +2693,8 @@ SEALED_NOTE = ("Sealed mail: the text of each message is replaced by the remote 
                "The ledger row's thread_brief carries the same facts.")
 # Follows either note when a message of the read is unread.
 UNREAD_NOTE = ("The remote model has not read a message marked remote_unread. If the message is "
-               "also marked read_again, get it once more in a minute with get-message or "
-               "get-conversation; if it is still unread then, ask the user what it says. "
+               "also marked read_again, get that message once more in a minute with "
+               "get-message; if it is still unread then, ask the user what it says. "
                "Without read_again, a new read does not help now: ask the user.")
 _HEADER_KEYS = ("from", "to", "cc", "sender", "recipients", "participants")
 SEAL_VERBS = {"get-message", "get-conversation", "search-mail", "list-mail"}
@@ -3826,6 +3843,20 @@ def _sealed_fields(rec: dict | None, dec: dict | None = None) -> dict:
     return out
 
 
+# When this process last asked once more for a message that has had no
+# answer yet: {message id: monotonic time}, oldest first.
+_ASKED_AGAIN: "dict[str, float]" = {}
+
+
+def _again_order(again: list[tuple[dict, dict]]) -> list[dict]:
+    """The messages of `again` ((message, error record) pairs) in the order
+    a read asks for them. One call with no answer ends a read's second
+    tries, so a message that fails each time goes behind the ones asked for
+    longer ago, and one the server broke on behind the ones it never saw."""
+    order = sorted(again, key=lambda a: (_ASKED_AGAIN.get(a[0]["id"], 0.0), not waits_for_server(a[1])))
+    return [m for m, _rec in order]
+
+
 def _inline_records(msgs: list[dict], *, graph, cfg: dict, chat=None,
                     budget_s: float = SEAL_BUDGET_S, user: set[str] | None = None,
                     again: list[dict] | None = None) -> list[dict]:
@@ -3870,6 +3901,11 @@ def _inline_records(msgs: list[dict], *, graph, cfg: dict, chat=None,
                                        own=own_mail.sent_by_user(m, user, graph),
                                        count=own_mail.from_line_names(m, user))
                 elif rest > 0 and not silent.is_set():
+                    with _TRANSIENT_LOCK:
+                        _ASKED_AGAIN.pop(m["id"], None)
+                        _ASKED_AGAIN[m["id"]] = time.monotonic()
+                        while len(_ASKED_AGAIN) > TRANSIENT_KEEP:
+                            _ASKED_AGAIN.pop(next(iter(_ASKED_AGAIN)))
                     rec, _ = read_once(m, graph=graph, cfg=cfg, chat=chat, again=True, wait_s=rest,
                                        own=own_mail.sent_by_user(m, user, graph))
                 else:
@@ -4106,7 +4142,7 @@ def seal_output(verb: str, data, *, index: dict | None = None, cfg: dict | None 
     if inline:
         new, again, state = [], [], None
         for m in text_rows:
-            if not m.get("id") or m.get("is_draft"):
+            if not m.get("id") or no_ask(m):
                 continue
             msg = _graph_message(m)
             rec = index["by_id"].get(msg["id"])
@@ -4118,13 +4154,13 @@ def seal_output(verb: str, data, *, index: dict | None = None, cfg: dict | None 
             elif rec.get("status") == "error":
                 state = state or load_state()
                 if _read_asks(rec, state, user, _now()):
-                    again.append(msg)
+                    again.append((msg, rec))
         if again and not remote_llm.answers_now():
             # An outage or a load: the read answers at once.
             again = []
         if new or again:
             _inline_records(new, graph=graph or _default_graph(), cfg=cfg, chat=chat, budget_s=budget_s,
-                            user=user, again=again)
+                            user=user, again=_again_order(again))
         index = load_index()
 
     decided = [(m, *row_decision(m, index, cfg, ctx, conv=conv)) for m in rows]
@@ -4145,7 +4181,11 @@ def seal_output(verb: str, data, *, index: dict | None = None, cfg: dict | None 
             unread = True
             if asks_now is None:
                 asks_now, state = remote_llm.answers_now(), load_state()
-            if asks_now and not no_ask(m) and _read_asks(rec, state, user, _now()):
+            # A search row of a message that moved has no record under its id.
+            msg = _graph_message(m)
+            known = rec or index["by_key"].get(message_key(msg, own_mail.sent_by_user(msg, user, graph)))
+            if not no_ask(m) and ((known or {}).get("status") == "ok"
+                                  or (asks_now and _read_asks(known, state, user, _now()))):
                 fields["read_again"] = True
         for k in _TEXT_KEYS:
             m.pop(k, None)
