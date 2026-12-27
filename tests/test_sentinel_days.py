@@ -27,7 +27,7 @@ def test_a_new_install_that_is_set_up_the_next_day_says_nothing(world, kind):
     w.failed_runs = True
     said = w.run(datetime(2026, 6, 10, 8, 0))
     w.failed_runs, w.inst.log_in = False, dict.fromkeys(w.inst.log_in, True)
-    assert said + w.run(datetime(2026, 6, 13)) == []
+    assert said + w.run(datetime(2026, 6, 11)) + w.run(datetime(2026, 6, 13), every=1800) == []
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -38,7 +38,7 @@ def test_a_lasting_fault_is_one_alert_a_day_and_one_recovery(world, kind):
     said = w.run(datetime(2026, 6, 13, 9, 0))
     assert [at.day for at, _ in said] == [9, 10, 11, 12]
     w.inst.down = set()
-    said = w.run(datetime(2026, 6, 17))
+    said = w.run(datetime(2026, 6, 17), every=1800)
     assert len(said) == 1 and "recovered (was: mail_mediator)" in said[0][1]
 
 
@@ -54,7 +54,7 @@ def test_a_lost_sign_in_with_its_failed_runs_is_one_alert_a_day(world):
     assert "failed-attempt" not in first[0][1] and "failed-attempt" in first[1][1]
     assert [at.day for at, _ in w.run(datetime(2026, 6, 13, 12, 0))] == [10, 11, 12]
     w.failed_runs, w.inst.log_in = False, {"claude": True}
-    assert len(recovered(w.run(datetime(2026, 6, 18)))) == 1
+    assert len(recovered(w.run(datetime(2026, 6, 18), every=1800))) == 1
 
 
 def test_another_fault_alerts_at_once_and_one_that_goes_does_not(world):

@@ -6,6 +6,7 @@ counts the messages a person gets.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import sys
@@ -15,6 +16,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from test_sentinel import _PostRecorder, install, install_plan, sentinel, KINDS, _a_host_with_the_reports  # noqa: F401
+
+# Read before a test says that the computer is of another kind: the first
+# import of zoneinfo asks Python for the real one's settings.
+import quiet_hours
+import retry_policy
 
 MONDAY = datetime(2026, 6, 8, 0, 1)
 TUESDAY_14 = datetime(2026, 6, 9, 14, 1)
@@ -46,8 +52,6 @@ class World:
     down, a sign-in that ended."""
 
     def __init__(self, inst, monkeypatch, start, *, new=False):
-        import quiet_hours
-        import retry_policy
         self.inst, self.clock = inst, Clock(start)
         self.stopped, self.missed, self.failed_runs, self.ran = set(), set(), False, set()
         self.failed = set()     # runs whose first try failed and the second did not
@@ -62,6 +66,8 @@ class World:
         monkeypatch.setattr(quiet_hours, "_effective_hour", lambda agent, default, now=None: default)
         monkeypatch.setitem(sys.modules, "chat_alerts", self.rec)
         monkeypatch.setattr(sentinel, "_runs_tagger", lambda: True)
+        # The same schedule text is read five times in each of a thousand runs.
+        monkeypatch.setattr(sentinel, "_cron_lines", functools.lru_cache(sentinel._cron_lines))
         long_ago = self.clock.t - 14 * 86400
         for f in (sentinel.STATE_FILE.parent / "running.json", sentinel.BOOTSTRAP_FILE):
             f.unlink(missing_ok=True)

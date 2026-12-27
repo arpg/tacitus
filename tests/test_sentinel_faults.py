@@ -128,7 +128,7 @@ def test_a_gmail_sign_in_that_is_gone_stays_gone_through_one_other_error(world, 
 def test_one_failed_run_is_one_alert(world):
     w = world()
     w.failed = {("morning-briefing", MONDAY.date() + timedelta(days=1))}
-    said = w.run(MONDAY + timedelta(days=8))
+    said = w.run(MONDAY + timedelta(days=3)) + w.run(MONDAY + timedelta(days=8), every=1800)
     assert len(said) == 2 and len(recovered(said)) == 1, said
     w.failed = {(agent, MONDAY.date() + timedelta(days=d)) for agent in HOURS for d in range(8, 12)}
     said = w.run(MONDAY + timedelta(days=15))

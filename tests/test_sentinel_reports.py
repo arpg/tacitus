@@ -36,7 +36,7 @@ def test_a_briefing_missed_while_the_computer_was_off_says_so(world):
 def test_a_missed_friday_report_is_not_well_at_the_weekend(world):
     w = world()
     w.missed = {("afternoon-catchup", MONDAY.date() + timedelta(days=4))}
-    said = w.run(MONDAY + timedelta(days=8))
+    said = w.run(MONDAY + timedelta(days=3)) + w.run(MONDAY + timedelta(days=8), every=1800)
     assert [at.strftime("%a") for at in recovered(said)] == ["Mon"]
     assert [at.strftime("%a") for at, _ in said] == ["Fri", "Sat", "Sun", "Mon"]
 
