@@ -222,8 +222,13 @@ def report_jobs(reports: str) -> list[Job]:
 CRON_BEGIN = "# >>> EA System setup.sh (begin: setup.sh replaces everything to the end line)"
 CRON_END = "# <<< EA System setup.sh (end)"
 
-# A line that runs the health check, wherever its code is.
-HEALTH_CHECK = re.compile(r"^[^#\n]*\bsentinel\.py[\"']?[ \t]+check\b", re.M)
+# A schedule line that runs the health check, wherever its code is: not a
+# comment, not a line that runs it only when the computer starts, and not
+# another program or another verb with a name like it.
+HEALTH_CHECK = re.compile(
+    r"""^(?![ \t]*(?:\#|@reboot\b))(?:(?![ \t]\#).)*?
+        (?:[ \t/"']sentinel\.py["']?|[ \t]-m[ \t]+(?:preprocessor\.)?sentinel)
+        [ \t]+check(?![\w.-])""", re.M | re.X)
 
 
 def outside_block(crontab: str) -> str:

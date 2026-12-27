@@ -104,6 +104,24 @@ def test_an_install_keeps_one_health_check_line(tmp_path):
     assert _checks(tmp_path) == ours and "# " + OWN_CHECK in crontab.read_text()
 
 
+def test_which_lines_run_the_health_check():
+    import sys
+    sys.path.append(str(ROOT / "scripts" / "install"))
+    import install_plan
+    when = "*/10 * * * * "
+    for line in (OWN_CHECK, when + "python3 '/opt/my dir/preprocessor/sentinel.py' check",
+                 when + "cd /x && ./sentinel.py check", when + "python3 sentinel.py check>/dev/null",
+                 when + "cd /opt/ea-system && python3 -m preprocessor.sentinel check >> /x/s.log",
+                 when + "cd /x/preprocessor && python3 -m sentinel check --json",
+                 when + "NAME=a#b python3 /x/sentinel.py check", "@hourly python3 /x/sentinel.py check"):
+        assert install_plan.HEALTH_CHECK.search("1 2 * * * x\n" + line + "\n"), line
+    for line in ("# " + OWN_CHECK, "  #" + OWN_CHECK, when + "/x/disk-sentinel.py check",
+                 when + "python3 /x/sentinel.py check-disks", when + "python3 /x/sentinel.py status",
+                 "@reboot python3 /x/sentinel.py check", when + "true # python3 /x/sentinel.py check",
+                 when + "python3 /x/sentinel.py\n" + when + "check"):
+        assert not install_plan.HEALTH_CHECK.search("1 2 * * * x\n" + line + "\n"), line
+
+
 def test_the_fence_lines_are_the_ones_the_table_reads():
     """install_plan.py leaves setup.sh's own block out of the lines it
     reads as the owner's, so both hold the same fence."""
