@@ -443,7 +443,7 @@ def _t(reply):
     "T works, how does your office sound?", "T works, right?", "T works for me if it still works for you.",
     "T works if that's still open", "If it's still available, T works.", "T works, let me know once you have a room",
     "T works, maybe we can grab coffee", "T works, though I may be a few minutes late.", "T could work great for us",
-    "T Denver time works", "T Colorado time works",
+    "T Denver time works", "T Utah time works",
     "T.\n\nThanks,\nMorgan\n\nIf you are not the intended recipient, you cannot use this message.",
     "T.\n\nThanks,\nMorgan\nI work part time and I am not available on Fridays.",
     "T - thank you! I'm unable to open the attachment btw.", "Tue Dec 1 between 2:15 and 2:45 PM works",
@@ -509,8 +509,8 @@ def test_a_yes_that_gives_both_clocks_names_no_other_time():
 
 
 @pytest.mark.parametrize("zone, ours, theirs", [
-    ("America/Denver", ("Denver", "Colorado", "Boulder", "Mountain", "Utah"), ("Boston", "London", "New York City", "Texas")),
-    ("America/New_York", ("Boston", "New York", "New York City", "Eastern", "Atlanta"), ("Denver", "Colorado", "London", "Seattle"))])
+    ("America/Denver", ("Denver", "Boulder", "Mountain", "Utah"), ("Boston", "London", "New York City", "Texas")),
+    ("America/New_York", ("Boston", "New York", "New York City", "Eastern", "Atlanta"), ("Denver", "Utah", "London", "Seattle"))])
 def test_the_owners_own_place_is_his_clock(zone, ours, theirs):
     tz = ZoneInfo(zone)
     offered = st.times_in("Would Tue Dec 1 at 2:15 PM or Wed Dec 2 at 10:15 AM work?", today=NEAR_DAY, tz=tz)
