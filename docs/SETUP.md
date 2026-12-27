@@ -486,7 +486,16 @@ allows them already.
 `python3 preprocessor/accounts.py show` prints both copies and what an owner
 process reads. `accounts.py set --mail gmail --mail-account <address>`
 writes the owner's copy by hand. The doctor checks both sign-ins and names
-any difference between the two copies. What Gmail cannot give (To Do lists,
+any difference between the two copies.
+
+When the owner's copy is there and cannot be read (damaged, or open for
+others to write), Tacitus reads no mail and no main calendar. It never reads
+Outlook in place of the account you chose. The status light, Home and the
+solver say so in one plain sentence. Run setup again to write the file new, or
+run `accounts.py set` with both `--mail` and `--calendar`. With no such file,
+owner processes read Outlook.
+
+What Gmail cannot give (To Do lists,
 Teams chats, a message's change time) is in the docstring of
 `preprocessor/gmail_backend.py`.
 

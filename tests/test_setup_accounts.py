@@ -452,6 +452,27 @@ def test_going_back_to_outlook_alone_puts_both_copies_back(tmp_path, monkeypatch
     assert json.loads((root / "private" / "accounts.json").read_text())["mail"]["backend"] == "graph"
 
 
+@pytest.mark.parametrize("others_write", [False, True])
+def test_setup_writes_a_damaged_record_new_or_says_why_not(tmp_path, monkeypatch, others_write):
+    """Outlook alone writes no record as a rule, but one that cannot be read
+    stops every read, and its sentence says to run setup again."""
+    def damaged(ea):
+        p = accounts.owner_file()
+        p.parent.mkdir(mode=0o700, exist_ok=True)
+        p.write_text('{"calendar": {"back')
+        p.chmod(0o666 if others_write else 0o600)
+    said = io.StringIO()
+    monkeypatch.setattr(sys.modules[__name__], "_quiet", lambda: __import__("contextlib").redirect_stdout(said))
+    _auth_run(tmp_path, monkeypatch, "damaged", {"accounts": [f"outlook:{WORK}"], **GRAPH}, before=damaged)
+    assert said.getvalue().count("could not be read, so this setup writes it new") == 1
+    if others_write:
+        assert "Not saved, so no mail and no main calendar is read yet: " in said.getvalue()
+        assert accounts.unreadable_line(owner=True)
+    else:
+        assert accounts.owner_choice() == ({"mail": {"backend": "graph", "account": ""},
+                                            "calendar": {"backend": "graph", "account": ""}}, "")
+
+
 def _mac_calendar(mail: dict, provider: str):
     """An install whose owner chose the calendars on this Mac by hand
     (docs/macos-native-accounts.md), in both copies."""

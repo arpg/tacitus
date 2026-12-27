@@ -45,6 +45,9 @@ The sources:
   pause       the pause as a scheduled run reads it as it starts
               (ea_config.scheduled_pause): red while it cannot be read, as
               no scheduled run starts then and chat answers nothing
+  accounts    the owner's record of which mail and calendar are read
+              (accounts.owner_choice): red while it is there and cannot be
+              read, as neither is read then
   signin      the web chat's Tailscale sign-in (tailnet_source.posture): a
               warning while it runs over loopback TCP, the weaker mode, or
               is off for this Tailscale
@@ -1471,6 +1474,26 @@ def src_pause(ctx: Ctx) -> list[Condition]:
         "", _plain(line, DETAIL_CHARS), push=True)]
 
 
+def src_accounts(ctx: Ctx) -> list[Condition]:
+    """The owner's record of which mail and calendar are read
+    (accounts.owner_choice), there and not readable: every read of mail and
+    of the main calendar stops, and each stopped job says so only in its own
+    log. The light asks for itself, as src_pause does."""
+    try:
+        import accounts
+    except ModuleNotFoundError:
+        from preprocessor import accounts
+    _doc, err = accounts.owner_choice()
+    if not err:
+        return []
+    return [Condition(
+        "accounts", "problem", "Mail and calendar are not read",
+        f"{_brand.product()} cannot read the file that says which mail and calendar are yours, so it reads "
+        "neither.",
+        f"{_brand.product()}'s setup needs to be run again on its computer. " + ASK,
+        "", _plain(err, DETAIL_CHARS), push=True)]
+
+
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("sentinel", src_sentinel), ("breakers", src_breakers), ("boundary", src_boundary),
     ("plugins", src_plugins), ("notices", src_notices), ("usage", src_usage),
@@ -1478,7 +1501,7 @@ SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("drive", src_drive),
     ("review", src_review), ("scheduled", src_scheduled), ("calendars", src_calendars),
     ("pdf", src_pdf), ("netpolicy", src_netpolicy), ("signin", src_signin),
-    ("pause", src_pause),
+    ("pause", src_pause), ("accounts", src_accounts),
 ]
 
 

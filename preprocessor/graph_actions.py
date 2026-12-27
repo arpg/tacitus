@@ -1498,7 +1498,8 @@ def cmd_events_with(args):
     range to find a meeting: ask for the people. `match` is `certain` (the
     person is on the event) or `possible` (only its title names them and
     it lists no one); `status` is found, possible, none (every calendar
-    read) or unread (a calendar could not be read: say so, never "none")."""
+    read) or unread (a calendar could not be read: say so, never "none");
+    `why`, when it is there, is the sentence to say."""
     people = [str(x).strip() for x in args.person or [] if str(x).strip()]
     bad = [x for x in people if not _PERSON_REF.match(x)]
     if not people or bad:

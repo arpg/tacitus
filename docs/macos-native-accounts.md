@@ -57,7 +57,9 @@ mail and calendar instead (docs/SETUP.md "Gmail, with no Microsoft account"). Th
 resident writes `ea-config.json`. Owner processes read the choice from the
 owner-private `~/.ea-private/accounts.json`. On a Mac without that file, they
 read `~/.ea-private/native-accounts.json` instead (its `backend` block;
-`preprocessor/accounts.py`, "Where the choice is read"). None of the three values
+`preprocessor/accounts.py`, "Where the choice is read"). A file that is there
+and cannot be read is an error, never the default: no mail and no main calendar
+is read, and the status light says so. None of the three values
 widens what the resident may do. The verb gate is the same on every backend.
 
 **The Mac default once mail is built:** `mail.backend` `macos`, `calendar.backend`
