@@ -353,12 +353,19 @@ def _claude_sorts() -> bool:
 def check_owner_codex():
     """The owner's own Codex, where it has work: it sorts the mail while
     the routing table gives that to Codex (codex_login.owner_used). It has a
-    sign-in of its own. Where Claude can, it sorts the mail meanwhile."""
+    sign-in of its own. Where Claude can, it sorts the mail meanwhile. In
+    the Docker install a person may leave that sign-in out: a warning while
+    Codex is to sort the mail, else a note where Codex is the only AI."""
     import codex_login as cl
     if not cl.owner_used():
-        if cl.sorts_mail() and not _claude_sorts():     # the Docker install (owner_used)
-            warn("codex: sorting mail", "the containers keep no Codex sign-in for this, so no mail is sorted",
-                 "a model of your own can sort it: docs/remote-llm.md")
+        if cl.owner_left_out():
+            row, why = "codex: sorting mail", "you have no Codex sign-in of your own here, so "
+            step = cl.sign_in_command(cl.OWNER)
+            if cl.sorts_mail():
+                if not _claude_sorts():
+                    warn(row, why + "no mail is sorted. Everything else works", step)
+            elif _model_picked() == "codex":
+                info(row, why + f"Codex cannot sort your mail. Everything else works. To sign in: {step}")
         return
     name = "your Codex login"
     found = cl.state(cl.OWNER)
