@@ -144,7 +144,7 @@ def test_the_hook_has_a_reserved_slot_the_test_runs_cannot_take():
 
 
 def test_the_non_browser_lane_takes_no_slot(monkeypatch):
-    """The choice is a fixed one: reading every file for it is wall_select's own test's work."""
+    """The choice of files is a fixed one: how it is made is test_wall_select.py's."""
     import wall_select
     sel = wall_select.Selection(["tests/test_heavy_lock.py", "tests/test_webui_home.py"], 10, ["made-up choice"])
     monkeypatch.setattr(wall_select, "choose", lambda argv, root=None: (sel, None))

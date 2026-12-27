@@ -82,7 +82,7 @@ class Mail:
         self.key, self.conv, self.folder = key, conv, folder
         self.received = self.modified = when
         self.ver = 1
-        self.raw = ("", {})     # the folder the Gmail message was built for, and that message
+        self.raw = None     # the parts of the Gmail message that never change
 
 
 class World:
@@ -204,17 +204,17 @@ class World:
 
     # Gmail: raw messages for the Gmail stub
     def gmail_raw(self) -> dict:
-        """Every message by id. The stub asks on each read, so a message is
-        built again only when its folder, the one part that changes, does."""
+        """Every message by id. The stub asks on each read, so the parts of a
+        message that never change are built once."""
         out = {}
         for m in self.mail.values():
-            if m.raw[0] != m.folder:
-                m.raw = (m.folder, {
-                    "id": self.mid(m), "threadId": m.conv, "labelIds": list(GMAIL_LABELS[m.folder]),
-                    "snippet": "", "internalDate": str(int(m.received.timestamp() * 1000)),
+            if m.raw is None:
+                m.raw = {
+                    "id": self.mid(m), "threadId": m.conv, "snippet": "",
+                    "internalDate": str(int(m.received.timestamp() * 1000)),
                     "payload": {"mimeType": "text/plain", "body": {"size": 0},
-                                "headers": [{"name": "Date", "value": format_datetime(m.received)}]}})
-            out[m.raw[1]["id"]] = m.raw[1]
+                                "headers": [{"name": "Date", "value": format_datetime(m.received)}]}}
+            out[m.raw["id"]] = {**m.raw, "labelIds": list(GMAIL_LABELS[m.folder])}
         return out
 
     def client(self):
