@@ -302,7 +302,8 @@ def test_a_request_says_how_long_its_sender_waits(tmp_path):
 
 def test_the_queue_transport_refuses_a_queue_others_can_enter(tmp_path):
     q = tmp_path / "queue"
-    q.mkdir(mode=0o755)
+    q.mkdir()
+    q.chmod(0o755)      # whatever the umask
     with pytest.raises(na.NativeError) as e:
         na.NativeHelper(na.QueueTransport(q, timeout=1)).call("status")
     assert e.value.code == "protocol" and "0700" in str(e.value)
