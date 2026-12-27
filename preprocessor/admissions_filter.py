@@ -50,12 +50,14 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import html as _html
 import json
 import os
 import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).parent))
 import owner_trust as _owner_trust  # noqa: E402
@@ -247,8 +249,13 @@ class WholeText(str):
     """The text of a message with its quoted history. `blocks` says who wrote
     each part: (None, text) for the message's own words, (address, text) for
     words quoted from someone, and an empty address where the text does not
-    say from whom. A sender writes all of it, so an address here is a claim."""
+    say from whom. A sender writes all of it, so an address here is a claim.
+    `quoted_from` is each address that a quote names as its sender, and
+    `quoted_names` the words beside them, a name and often a date
+    (_quote_senders)."""
     blocks: list = []
+    quoted_from: list = []
+    quoted_names: list = []
 
 
 def _quote_head(lines: list, i: int) -> tuple[str, int] | None:
@@ -303,6 +310,100 @@ def _blocks(lines: list) -> list:
     return [(author, "\n".join(said)) for author, said in out]
 
 
+# How a mail program names the From and the To line of a message it quotes,
+# where it speaks another language.
+FROM_NAMES, TO_NAMES = "von,de,da,van,från,fra", "an,à,a,para,pour,aan,till,til"
+_SENDER_RE = re.compile(rf"^[*_\s]*(from|sender|{FROM_NAMES.replace(',', '|')})[*_\s]*:(.*)$", re.I)
+_NOT_SENDER_RE = re.compile(rf"^[*_\s]*(?:to|b?cc|reply-to|{TO_NAMES.replace(',', '|')})[*_\s]*:", re.I)
+_ANY_LABEL_RE = re.compile(r"^[*_]{0,2}[^\s:@][^:@]{0,24}:")
+_WROTE_START_RE = re.compile(r"^on\b.{2,400}?\bwrote\s*:", re.I)
+_ADDRESS_ALONE_RE = re.compile(rf"[\s<\[(]*(?:mailto:)?{_ADDRESS_RE.pattern}[\s>\])]*")
+_WRAP_CHARS = 500           # an attribution line, wrapped or not
+
+
+def _sender_words(lines: list, i: int) -> str:
+    """The words that say who wrote the message a quote starts with at line
+    `i`, or '' where no quote starts: its From line, in the languages of
+    FROM_NAMES or over two more header lines, and the line that a reply puts
+    over the words it answers, which ends in a colon in any language. A mail
+    program may wrap each of them."""
+    depth, line = lines[i]
+    after = []
+    for d, t in lines[i + 1:i + 5]:
+        if d != depth:
+            break
+        after.append(t)
+    m = _SENDER_RE.match(line)
+    if m:
+        said = m.group(2).strip()
+        label = next((n for n, t in enumerate(after) if _ANY_LABEL_RE.match(t)), None)
+        if m.group(1).lower() != "from" and "@" not in said and label is None:
+            return ""
+        if "@" not in said:
+            if label is not None:
+                said = " ".join([said, *after[:label]])
+            elif after and (not said or _ADDRESS_ALONE_RE.fullmatch(after[0])):
+                said = f"{said} {after[0]}"
+        return said
+    if line[:3].lower() == "on ":
+        said = ""
+        for t in [line, *after]:
+            said = f"{said} {t}".strip()[:_WRAP_CHARS]
+            hit = _WROTE_START_RE.match(said)
+            if hit:
+                return hit.group(0)
+    if "@" in line and re.match(r"[^:@]{1,20}:", line) and not _NOT_SENDER_RE.match(line) and len(after) > 1 \
+            and _LABEL_RE.match(after[0]) and _LABEL_RE.match(after[1]):
+        return line
+    if line.endswith(":") and i + 1 < len(lines) and lines[i + 1][0] > depth:
+        if "@" not in line and i and lines[i - 1][0] == depth:
+            line = f"{lines[i - 1][1]} {line}"
+        # The words above a quote are its attribution where they hold an
+        # address, and a date or nothing but one line.
+        line = line[-_WRAP_CHARS:]
+        if "@" in line and (line == lines[i][1] or re.search(r"\d", line)):
+            return line
+    return ""
+
+
+def _quote_senders(*texts) -> tuple[list, list]:
+    """(addresses, names) of WholeText for the lines of one message, read in
+    each of the ways `texts` has them."""
+    people, names = {}, {}
+    for lines in texts:
+        for i in range(len(lines)):
+            said = _sender_words(lines, i)
+            if said:
+                people.update((a.lower().lstrip("'.-").rstrip("_-"), None) for a in _ADDRESS_RE.findall(said))
+                names[_ADDRESS_RE.sub(" ", said)[:_WRAP_CHARS].strip()] = None
+    return list(people), [n for n in names if n]
+
+
+_BLOCK_TAG_RE = re.compile(r"(?i)<(?=(?:div|p|table|tr|hr|h[1-6]|ul|ol|li|pre|section|article)\b)")
+_LINK_RE = re.compile(r"(?i)<a\b[^>]*>")
+
+
+def _linked_address(m) -> str:
+    """The address a link writes to, as text: a mail program shows the name
+    alone."""
+    tag = m.group(0)
+    if "mailto:" not in tag.lower():
+        return tag
+    hit = _ADDRESS_RE.search(unquote(_html.unescape(tag)))
+    return f"{tag} {hit.group(0)} " if hit else tag
+
+
+def _html_senders(marked: str) -> tuple[list, list]:
+    """_quote_senders for HTML (with whole_text's marks of a quote). A line
+    break in its source is a space, except where the text is laid out by
+    hand, so it is read both ways."""
+    last = marked.rfind(">") + 1
+    marked = _LINK_RE.sub(_linked_address, marked[:last]) + marked[last:]
+    flat = re.sub(r"\s+", " ", marked).replace(_OPEN, f"\n{_OPEN}\n").replace(_CLOSE, f"\n{_CLOSE}\n")
+    return _quote_senders(*(_lines(_html.unescape(html_to_text(_BLOCK_TAG_RE.sub("\n<", t))))
+                            for t in (flat, marked)))
+
+
 def whole_text(full: dict) -> WholeText:
     """The text of a message with its quoted history, the marks of a quoted
     line left out: what the keep level of a message is decided from
@@ -312,8 +413,21 @@ def whole_text(full: dict) -> WholeText:
     content = str(body.get("content") or "").replace(_OPEN, " ").replace(_CLOSE, " ")
     if str(body.get("contentType") or "").lower() == "html":
         last = content.rfind(">") + 1
-        content = html_to_text(_BLOCKQUOTE_RE.sub(
-            lambda m: f"\n{_CLOSE if m.group(1) else _OPEN}\n", content[:last]) + content[last:])
+        content = _BLOCKQUOTE_RE.sub(
+            lambda m: f"\n{_CLOSE if m.group(1) else _OPEN}\n", content[:last]) + content[last:]
+        lines = _lines(html_to_text(content))
+        senders = _html_senders(content)
+    else:
+        lines = _lines(content)
+        senders = _quote_senders(lines)
+    out = WholeText("\n".join(t for _d, t in lines))
+    out.blocks = _blocks(lines)
+    out.quoted_from, out.quoted_names = senders
+    return out
+
+
+def _lines(content: str) -> list:
+    """The lines of a text as (quote depth, text), empty ones left out."""
     lines, within = [], 0
     for ln in content.splitlines():
         mark = ln.strip()
@@ -324,9 +438,7 @@ def whole_text(full: dict) -> WholeText:
         text = _WS_RE.sub(" ", ln[quoted.end():] if quoted else ln).strip()
         if text:
             lines.append((within + (quoted.group(0).count(">") if quoted else 0), text))
-    out = WholeText("\n".join(t for _d, t in lines))
-    out.blocks = _blocks(lines)
-    return out
+    return lines
 
 
 def _norm(text: str) -> str:
@@ -437,20 +549,32 @@ def match(subject: str, *texts) -> dict:
             "quoted": sorted(a for a, score in theirs.items() if score)}
 
 
-# On a row a reader made: what the whole text says (match), where the row
-# shows less of it and what it shows does not say the same. The keep level of
-# the row is decided from it (privacy_rules.message_facts).
+# On a row a reader made: what the whole text says (match) and whom it quotes
+# (`from`, `names`: WholeText), where the row shows less of it and what it
+# shows does not say the same. The keep level of the row is decided from it
+# (privacy_rules.message_facts); no row that leaves the mail gate has it.
 WHOLE_SCORE = "whole_score"
 
 
+def score_mark(said: dict, *texts) -> dict:
+    """{WHOLE_SCORE: match, with whom the whole texts quote}, or {} when they
+    say nothing that counts."""
+    people = {key: list(dict.fromkeys(a for t in texts for a in getattr(t, attr)))
+              for key, attr in (("from", "quoted_from"), ("names", "quoted_names"))}
+    people = {k: v for k, v in people.items() if v}
+    return {WHOLE_SCORE: {**said, **people}} if said["score"] or people else {}
+
+
 def whole_score(full: dict, shown: str) -> dict:
-    """{WHOLE_SCORE: match} for a row that shows the text `shown` of a
-    message held here in full, or {} when the row says it by itself."""
+    """score_mark for a row that shows the text `shown` of a message held
+    here in full, or {} when the row says it by itself."""
     subject = (full or {}).get("subject") or ""
-    whole = match(subject, whole_text(full))
-    if not whole["score"] or whole == match(subject, whole_text({"body": {"content": shown}})):
+    whole, part = whole_text(full), whole_text({"body": {"content": shown}})
+    said = match(subject, whole)
+    if (not said["score"] or said == match(subject, part)) and not (
+            set(whole.quoted_from) - set(part.quoted_from) or set(whole.quoted_names) - set(part.quoted_names)):
         return {}
-    return {WHOLE_SCORE: whole}
+    return score_mark(said, whole)
 
 
 # ── who is this? ──────────────────────────────────────────────────────

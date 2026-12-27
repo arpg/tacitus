@@ -33,6 +33,7 @@ import privacy_rules  # noqa: E402
 
 WHY = {"list": "Your keep list keeps this thread private.",
        "rule": "One of your privacy rules keeps this thread private.",
+       "many": "This thread quotes too many people to check each one, so it stays private.",
        "model": "Your own model held back part of this thread, so it stays private.",
        "row": "This item was written from private mail, so it stays private."}
 # What the hosted models may read of the thread once it is kept again, by its level then.
@@ -59,7 +60,7 @@ def _kind(dec: dict) -> str:
     """The kind of rule (WHY) that keeps a message, "" for any other reason."""
     if dec.get("rule") == "privacy-keep-list":
         return "list"
-    return {"your rule": "rule", "withheld": "model"}.get(str(dec.get("reason") or ""), "")
+    return {"your rule": "rule", "withheld": "model", privacy_rules.MANY_QUOTED: "many"}.get(str(dec.get("reason") or ""), "")
 
 
 def _names(names: list[str]) -> str:

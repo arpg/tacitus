@@ -1,0 +1,335 @@
+"""The keep list and the rules for people count for the people whose words a
+mail quotes: recorded as addresses alone, held to the rules in every reader
+at every level, and never a way to open mail. Made-up people and domains
+only; nothing reaches the network or the real private dir."""
+import json
+import time
+
+import pytest
+
+import file_check_mail
+from test_keep_levels import COLLEAGUE, ME, _extract, _rules, _write_cfg, env  # noqa: F401
+from test_keep_whole_text import (  # noqa: F401
+    CHAT, NEW, OLD, READS, Mailbox, _closed, _fresh, _level, _listed, _quoting, _row, _shows, lane, mode)
+import test_keep_whole_text as W
+
+import admissions_filter as af
+import keep_gate
+import mail_privacy as mp
+import mail_tagger as mt
+import plugin_mail as pm
+import privacy_rules as pr
+import remote_llm as rl
+
+LEE = "lee.rowan@base.example.mil"            # on the keep list, by the domain
+KIM = "kim@other.example.org"
+WORDS = "The old plan is below, with the numbers of last week."
+LOCAL_KIM = {"text": "Kim's mail stays here.", "match": f"person:{KIM}", "level": "local"}
+FACTS_KIM = {"text": "Only the facts of Kim's mail.", "match": f"person:{KIM}", "level": "facts"}
+DOMAIN = {"text": "Their mail stays here.", "match": "domain:other.example.org", "level": "local"}
+
+
+def _mail(who=LEE, mid="m1", body=None, **kw):
+    return W._mail(mid, body=_quoting(WORDS, who, own=NEW) if body is None else body, **kw)
+
+
+def _record(mid="m1", conv="c1"):
+    """A record with none of the people its message quotes."""
+    rec = _extract(_mail(mid=mid, conv=conv), NEW)
+    assert rec["keep_level"] == "full" and "quoted_from" not in rec["keep_facts"]
+    return rec
+
+
+def _decided(row):
+    return mp.row_decision(row, mp.load_index(), rl.config())[1]
+
+
+# ── who is quoted ─────────────────────────────────────────────────────
+
+HTML = "<p>Mine.</p><div><b>From:</b>\n{}<br><b>Sent:</b> Monday<br><b>Subject:</b> Hi</div><p>Theirs.</p>"
+FORMS = [
+    ("text", f"Mine.\n\nOn Mon, Nov 2, 2026 at 9:00 AM Lee <{LEE}> wrote:\n> Theirs."),
+    ("text", f"Mine.\n\nOn Mon, Nov 2, 2026 at 9:00 AM Lee Rowan of the Base <\n{LEE}> wrote:\n> Theirs."),
+    ("text", f"Mine.\n\n> > On Mon, Lee <{LEE.upper()}> wrote:\n> > > Theirs."),
+    ("text", f"Mine.\n\nFrom: Lee [mailto:{LEE}]\nSent: Monday\nTo: Pat\n\nTheirs."),
+    ("text", f"Mine.\n\n*From:* Lee <{LEE}>\n*Sent:* Monday\n\nTheirs."),
+    ("text", f"Mine.\n\nVon: Lee <{LEE}>\nGesendet: Montag\nAn: Pat\nBetreff: Plan\n\nTheirs."),
+    ("text", f"Mine.\n\nDe : Lee <{LEE}>\nEnvoyé : lundi\nÀ : Pat\nObjet : Plan\n\nTheirs."),
+    ("text", f"Mine.\n\nAm Mo., 2. Nov. 2026 um 09:00 Uhr schrieb Lee <{LEE}>:\n\n> Theirs."),
+    ("text", f"Mine.\n\nLe lun. 2 nov. 2026 à 09:00, Lee Rowan <\n{LEE}> a écrit :\n\n> Theirs."),
+    ("html", HTML.format(f"Lee Rowan\nof the Base\n&lt;{LEE}&gt;")),
+    ("html", HTML.format(f'<a class="x"\nhref="mailto:{LEE}">Lee Rowan</a>')),
+    ("html", f"<p>Mine.</p><div>On Mon, Nov 2, 2026\nat 9:00 AM Lee\nRowan &lt;<a\nhref='mailto:{LEE}'>{LEE}</a>&gt;"
+             "\nwrote:<br></div><blockquote>Theirs.</blockquote>"),
+    ("html", f"<div style='white-space:pre'>Mine.\n\nFrom: Lee &lt;{LEE}&gt;\nSent: Monday\nSubject: Hi\n\nTheirs.</div>"),
+]
+
+
+@pytest.mark.parametrize("n", range(len(FORMS)))
+def test_each_form_of_a_quote_names_who_wrote_it(n):
+    kind, body = FORMS[n]
+    assert af.whole_text(_mail(body=body, kind=kind)).quoted_from == [LEE]
+
+
+def test_an_address_in_the_words_themselves_names_nobody():
+    for body in (f"Please ask {LEE} on Monday.\nThank you.", f"Mine.\n\n> Please ask {LEE}.\n> Thank you.",
+                 f"Mine.\n\nOn Mon, Pat <{COLLEAGUE}> wrote:\n> To: {LEE}\n> Cc: {LEE}\n> Theirs."):
+        assert LEE not in af.whole_text(_mail(body=body)).quoted_from
+    assert af.whole_text({}).quoted_from == [] and af.whole_text(_mail(body=NEW)).quoted_from == []
+
+
+def test_the_record_holds_the_addresses_and_no_text(env):  # noqa: F811
+    rec = _extract(_mail(), _mail()["body"]["content"])
+    assert rec["keep_facts"]["quoted_from"] == [LEE]
+    assert "old plan" not in json.dumps(rec) and "Someone" not in json.dumps(rec["keep_facts"])
+    # Whoever sends it: a colleague of the institution, the user, a sender with no address.
+    for m, own in ((_mail(mid="m2", frm="staff@example.edu"), False), (_mail(mid="m3", frm=ME), True),
+                   (_mail(mid="m4", frm=""), False)):
+        assert _extract(m, m["body"]["content"], own=own)["keep_facts"]["quoted_from"] == [LEE]
+        assert _level(m["id"]) == "local"
+    _write_cfg(env, keep_from_frontier={"domains": ["mil"], "addresses": [], "admissions": False})
+    assert _extract(_mail(mid="m5"), _mail()["body"]["content"])["keep_level"] == "local"
+
+
+# ── the decision ──────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("rule,who,level", [
+    (None, LEE, "local"), (LOCAL_KIM, KIM, "local"), (FACTS_KIM, KIM, "facts"), (DOMAIN, KIM, "local"),
+    ({**FACTS_KIM, "level": "summary"}, KIM, "summary"), (None, KIM, "full")])
+@pytest.mark.parametrize("opened", ["", "engaged", "rule", "thread", "own"])
+def test_the_strictest_of_the_sender_and_the_quoted_people_holds(env, rule, who, level, opened):  # noqa: F811
+    opens = [{"text": "Pat's mail is open.", "match": f"person:{COLLEAGUE}", "level": "full"}]
+    _rules(*(opens if opened == "rule" else []), *([rule] if rule else []))
+    if opened == "engaged":
+        pr.note_engaged({COLLEAGUE: "2026-11-01T00:00:00Z", KIM: "2026-11-01T00:00:00Z"})
+    if opened == "thread":
+        pr.open_thread("c1", True)
+    pr.reset()
+    own = opened == "own"
+    got = pr.decide({"participants": [ME, COLLEAGUE], "quoted_from": [who, ME]},
+                    sender=ME if own else COLLEAGUE, conv="c1", own=own, ctx=pr.context())
+    assert (got["level"], got["files_kept"]) == (level, level != "full")
+    assert bool(got["reason"]) == (level != "full")
+
+
+def test_a_rule_that_opens_a_person_lifts_nothing_where_he_is_quoted(env):  # noqa: F811
+    _rules({"text": "Kim's mail is open.", "match": f"person:{KIM}", "level": "full"},
+           {"text": "Pat's mail stays here.", "match": f"person:{COLLEAGUE}", "level": "local"})
+    facts = {"participants": [COLLEAGUE, ME], "quoted_from": [KIM]}
+    assert pr.decide(facts, sender=COLLEAGUE, ctx=pr.context())["level"] == "local"
+    _rules({"text": "Kim's mail is open.", "match": f"person:{KIM}", "level": "full"}, DOMAIN)
+    # His own message is open by the same two rules, so one that quotes him is.
+    assert pr.decide({"participants": [KIM, ME]}, sender=KIM, ctx=pr.context())["level"] == \
+        pr.decide(facts, sender=COLLEAGUE, ctx=pr.context())["level"]
+    # Applicant mail stays kept, whoever else is quoted in it.
+    topic = {**facts, "topic": True, "quoted": []}
+    assert pr.decide(topic, sender=COLLEAGUE, ctx=pr.context())["level"] == "local"
+
+
+def test_the_users_own_address_on_a_quote_closes_nothing(env):  # noqa: F811
+    _write_cfg(env, keep_from_frontier={"domains": ["example.edu"], "addresses": [], "admissions": True})
+    facts = {"participants": [COLLEAGUE], "quoted_from": [ME]}
+    assert pr.decide(facts, sender=COLLEAGUE, ctx=pr.context())["level"] == "full"
+
+
+def test_more_people_than_the_bound_are_not_decided_one_by_one(env):  # noqa: F811
+    body = "\n".join(f"From: a{i}@list.example.net\nSent: Monday\nWords." for i in range(pr.QUOTED_FROM_CAP + 50))
+    rec = _extract(_mail(body=body), body)
+    assert len(rec["keep_facts"]["quoted_from"]) == pr.QUOTED_FROM_CAP + 1 and rec["keep_level"] == "local"
+    assert mp.decision_of(rec)["reason"] == pr.MANY_QUOTED
+    # With no rule for an address or a domain there is nothing to hold them to.
+    _write_cfg(env, keep_from_frontier={"domains": [], "addresses": [], "admissions": True})
+    assert _level() == "full"
+
+
+def test_a_rule_by_name_covers_a_quote_with_the_name_alone(env):  # noqa: F811
+    body = "Mine.\n\nFrom: Rowan, Kim\nSent: Monday\nTo: Pat Doe\n\n" + WORDS
+    wrote = f"Mine.\n\nOn Mon, Nov 2, 2026 at 9:00 AM Kim Rowan wrote:\n> {WORDS}"
+    german = "Mine.\n\nVon: Kim Rowan\nGesendet: Montag\nAn: Pat Doe\n\n" + WORDS
+    assert _extract(_mail(body=body), body)["keep_level"] == "full"      # no rule names the person
+    _rules({"text": "Kim Rowan's mail stays here.", "match": "name:Kim Rowan", "level": "local"})
+    for i, text in enumerate((body, wrote, german)):
+        rec = _extract(_mail(mid=f"n{i}", conv=f"c{i}", body=text), text)
+        assert rec["keep_level"] == "local" and "Rowan" not in json.dumps(rec["keep_facts"])
+    other = body.replace("Rowan, Kim", "Rowan, Alex")
+    assert _extract(_mail(mid="n9", conv="c9", body=other), other)["keep_level"] == "full"
+    # The rule withdrawn, the mail is ordinary mail again.
+    _rules()
+    assert _level("n0") == "full"
+
+
+# ── every reader ──────────────────────────────────────────────────────
+
+RULES = {"keep list": ([], LEE), "person": ([LOCAL_KIM], KIM), "domain": ([DOMAIN], KIM)}
+
+
+@pytest.fixture(params=list(RULES))
+def kept(mode, request):  # noqa: F811
+    rules, who = RULES[request.param]
+    _rules(*rules)
+    return who
+
+
+@pytest.mark.parametrize("read", READS + [("get-message", "raw"), ("get-conversation", "full")])
+@pytest.mark.parametrize("kind", ["text", "html"])
+@pytest.mark.parametrize("stored", [True, False])
+def test_every_read_of_the_message_is_closed_and_the_next_reader_too(kept, lane, read, kind, stored):  # noqa: F811
+    if stored:
+        _record()
+    body = _mail(kept)["body"]["content"]
+    if kind == "html":
+        body = "".join(f"<p>{ln.replace('<', '&lt;').replace('>', '&gt;')}</p>" for ln in body.splitlines())
+    lane.use(_mail(body=body, kind=kind))
+    verb, how = read
+    got = lane.read(verb, "m1" if verb == "get-message" else "c1",
+                    **({"raw_html": True} if how == "raw" else {"full": True} if how == "full" else {}))
+    assert _closed(got) and kept not in json.dumps(got)
+    for name in ("search-mail", "list-mail"):
+        assert not _shows(_listed(name, _row()))
+        assert not _shows(_listed(name, _row(), run="cron-morning-1"))
+    assert lane.read(verb, "m1" if verb == "get-message" else "c1", run="cron-morning-1") == mp.KEPT_REFUSAL
+    assert keep_gate.levels([{"id": "i1", "message_id": "m1", "conversation_id": "c1"}])["i1"] == "local"
+
+
+def test_the_mail_tick_records_them(kept, lane):  # noqa: F811
+    msg = _mail(kept)
+    lane.use(msg)
+    mp.run_pass([msg], graph=lane.mail, cfg=rl.config(), state={"seen": {}, "attempts": {}, "waits": {}},
+                cap=None, user={ME})
+    _fresh()
+    assert _level() == "local" and not _shows(_listed("search-mail", _row()))
+
+
+def test_the_files_of_the_message_stay(kept, monkeypatch):
+    cfg = rl.config()
+    box = file_check_mail.install(monkeypatch, mp, [_mail(kept)])
+    dec = mp.file_decision("m1", index=mp.load_index(), cfg=cfg, ctx=mp.keep_context(cfg), graph=box)
+    assert (dec["level"], dec["files_kept"]) == ("local", True)
+
+
+def test_a_plugin_the_tagger_and_the_thread_keys_follow(kept, monkeypatch):
+    import model_routing
+    import thread_keys
+    monkeypatch.setattr(model_routing, "local_ready", lambda cfg=None: True)
+    msg = _mail(kept)
+    head = {k: v for k, v in msg.items() if k != "body"}
+    assert pm._kept(head, rl.config(), msg)
+    assert thread_keys.keep_check()("e1", msg) == "local"
+    _extract(msg, msg["body"]["content"])
+    assert mt.kept_ids([{**head, "bodyPreview": NEW}], rl.config()) == {"m1"}
+
+
+@pytest.mark.parametrize("form", [0, 3, 5, 7])
+def test_a_gmail_read_follows_in_every_form(env, monkeypatch, form):  # noqa: F811
+    monkeypatch.setattr(mp, "_gmail_thread", lambda *a, **k: {"thread_id": "t1", "messages": []})
+    monkeypatch.setattr(mp, "_gmail_default_account", lambda: "owner.home@mail.example.com")
+    monkeypatch.setattr(mp, "_transient_records", lambda *a, **k: {}, raising=False)
+    msg = {"id": "g1", "thread_id": "t1", "subject": "Monday", "from": f"Pat Doe <{COLLEAGUE}>", "to": ME, "cc": "",
+           "date": "Tue, 03 Nov 2026 18:00:00 +0000", "body": f"{NEW}\n\n{FORMS[form][1]}", "attachments": []}
+    argv = ["get-message", "--message-id", "g1"]
+    out, refusal = mp.release_filter("gmail_client", "get-message", argv, CHAT, json.dumps(msg))
+    assert refusal or not _shows(json.loads(out))
+    out, refusal = mp.release_filter("gmail_client", "get-message", argv, CHAT, json.dumps({**msg, "body": NEW}))
+    assert not refusal and json.loads(out)["body"] == NEW
+
+
+# ── the records that do not say it ────────────────────────────────────
+
+def test_a_record_without_the_people_decides_as_before_until_a_read_shows_them(mode, lane):  # noqa: F811
+    _record()
+    n = len(rl.read(mp.EXTRACTIONS))
+    assert _shows(_listed("search-mail", _row())) or mode == "sealed"
+    assert _level() == "full" and len(rl.read(mp.EXTRACTIONS)) == n
+    lane.use(_mail())
+    assert _closed(lane.read("get-message", "m1"))
+    assert _level() == "local" and mp.load_index()["by_id"]["m1"]["keep_facts"]["quoted_from"] == [LEE]
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_a_record_of_applicant_mail_takes_them_too(env, own):  # noqa: F811
+    """What the user opened by its record stays open for the applicant, and
+    closes for the other person it quotes."""
+    text = _quoting(OLD, "morgan.applicant@mail.example.net", own=NEW)
+    pr.open_thread("c1", True)
+    pr.reset()
+    frm = ME if own else COLLEAGUE
+    rec = _extract(W._mail(body=text, frm=frm), text, own=own)
+    facts = {k: v for k, v in rec["keep_facts"].items() if k != "quoted_from"}
+    rl.append(mp.EXTRACTIONS, {**rec, "keep_facts": facts})
+    _fresh()
+    row = _row(frm=frm, preview="", text=text)
+    assert _level() == _decided(row)["level"] == "full"
+    closer: dict = {}
+    more = {**row, "text": text + "\n\n" + _quoting(WORDS, LEE, own="")}
+    dec = mp.row_decision(more, mp.load_index(), rl.config(), {**mp.keep_context(rl.config()), "closer": closer})[1]
+    assert dec["level"] == "local" and list(closer) == ["m1"]
+    assert mp._store_closer(closer, rl.config()) == 1
+    _fresh()
+    assert _level() == "local"
+
+
+def test_two_records_of_one_message_keep_the_people_of_both(env):  # noqa: F811
+    a, b = (_extract(_mail(who), _mail(who)["body"]["content"]) for who in (LEE, KIM))
+    for one, two in ((a, b), (b, a)):
+        got = mp._keep_closest(one, two, rl.config())
+        assert set(got["keep_facts"]["quoted_from"]) == {LEE, KIM} and got["keep_level"] == "local"
+
+
+# ── the marks of a row, and the button ────────────────────────────────
+
+def test_ordinary_mail_with_a_quote_reads_as_it_did_and_shows_no_mark(mode, lane):  # noqa: F811
+    lane.use(_mail(KIM))
+    for verb, ident in READS:
+        for run in (CHAT, "cron-morning-1"):
+            got = json.dumps(lane.read(verb, ident, run=run))
+            assert af.WHOLE_SCORE not in got and "kept_level" not in got and KIM not in got.replace(WORDS, "") \
+                or verb == "get-message"
+            assert af.WHOLE_SCORE not in got
+    data = json.loads(lane.printed)
+    assert af.WHOLE_SCORE not in json.dumps(mp.read_view(READS[-1][0], data))
+
+
+def test_with_the_gate_off_a_row_shows_no_mark(env, lane):  # noqa: F811
+    _write_cfg(env, mail="off")
+    lane.use(_mail())
+    got = lane.read("get-conversation", "c1")
+    assert af.WHOLE_SCORE in lane.printed and af.WHOLE_SCORE not in json.dumps(got) and _shows(got)
+
+
+def test_a_thread_that_quotes_a_kept_person_has_no_button(env, monkeypatch):  # noqa: F811
+    import ledger
+    import model_routing as mr
+    import thread_keep as tk
+    monkeypatch.setattr(mr, "set_up", lambda home=None: ["claude"])
+    monkeypatch.setattr(ledger, "get_open_entries", lambda: [])
+    monkeypatch.setattr(ledger, "records", lambda ids, convs, **kw: {"by_conv": {}})
+    text = _quoting(OLD, "morgan.applicant@mail.example.net", own=NEW)
+    _extract(W._mail(body=text), text)
+    assert tk.state("c1")["can"] is True
+    for i, (rules, who, why) in enumerate(((([]), LEE, "list"), ([LOCAL_KIM], KIM, "rule"))):
+        _rules(*rules)
+        more = text + "\n\n" + _quoting(WORDS, who, own="")
+        _extract(W._mail(f"b{i}", conv=f"c{i + 5}", body=more), more)
+        state = tk.state(f"c{i + 5}")
+        assert (state["can"], state["why"]) == (False, tk.WHY[why])
+        assert tk.show(f"c{i + 5}", True).get("ok") is not True
+        assert who not in json.dumps(state)
+
+
+def test_a_thread_with_too_many_people_says_so(env, monkeypatch):  # noqa: F811
+    import model_routing as mr
+    import thread_keep as tk
+    monkeypatch.setattr(mr, "set_up", lambda home=None: ["claude"])
+    body = "\n".join(f"From: a{i}@list.example.net\nSent: Monday\nWords." for i in range(pr.QUOTED_FROM_CAP + 1))
+    _extract(_mail(body=body), body)
+    state = tk.state("c1")
+    assert (state["can"], state["why"]) == (False, tk.WHY["many"])
+
+
+def test_the_people_are_read_in_time_with_the_length_of_the_text():
+    big = [f"From: a{i}@list.example.net\n" for i in range(20_000)]
+    for body, kind in (("".join(big), "text"), ("<a " * 200_000 + ">", "html"), ("On " * 200_000, "text"),
+                       ("a@b.c:\n" * 50_000, "text"), ("From:\n" * 100_000, "html"), ("> on\n" * 100_000, "text")):
+        start = time.process_time()
+        af.whole_text(_mail(body=body, kind=kind))
+        assert time.process_time() - start < 5
