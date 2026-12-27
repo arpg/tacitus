@@ -629,10 +629,11 @@ def test_the_bot_records_each_failure_the_owner_can_retry():
     for kind in ("error", "no_output", "not_started"):
         assert f'turn_msg, "{kind}"' in body, kind
     # a timeout keeps its work and asks for `continue`, and a stop is his
-    # own: neither leaves a retry record. The six: a turn no model may take,
+    # own: neither leaves a retry record. The seven: a turn no model may take,
     # one whose model gave no answer with no other to take over, Claude's
-    # limit line, no output, any other error, and a run that did not start.
-    assert body.count("_quick_failed(") + body.count("_failed_line(") == 6
+    # limit line, Claude signed out, no output, any other error, and a run
+    # that did not start.
+    assert body.count("_quick_failed(") + body.count("_failed_line(") == 7
     fail = _fn_src("_quick_failed")
     assert "side or asked.get(\"handoff\")" in fail
 

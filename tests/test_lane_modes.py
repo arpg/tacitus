@@ -336,8 +336,8 @@ done
 
 def test_every_command_line_builder_is_a_known_lane():
     """A file that hands the CLI an allow list or a tool set either builds
-    through claude_cli.apply (or the bot's sudo builder), writes the mode
-    into its command line, or is one of the two bypass lanes."""
+    through claude_cli.apply (or the bot's sudo builder), takes the mode's
+    flags from claude_cli, writes the mode into its command line, or is one of the two bypass lanes."""
     builders = []
     for path in list(ROOT.glob("*.py")) + list(ROOT.glob("*.sh")) + list(ROOT.glob("preprocessor/*.py")) \
             + list(ROOT.glob("preprocessor/chatbot/*.py")) \
@@ -353,7 +353,7 @@ def test_every_command_line_builder_is_a_known_lane():
         # bot's sudo builder (preprocessor/chatbot/claude_run.py).
         if rel == "ea-chat-bot.py" or rel.startswith("preprocessor/chatbot/"):
             text = BOT_SRC
-        if not ("claude_cli.apply(" in text or "_sudo_claude_cmd(" in text
+        if not ("claude_cli.apply(" in text or "claude_cli.permission_flags()" in text or "_sudo_claude_cmd(" in text
                 or "--permission-mode dontAsk" in text):
             builders.append(rel)
     assert builders == []

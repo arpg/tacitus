@@ -48,6 +48,7 @@ import argparse
 import json
 import os
 import pwd
+import shutil
 import subprocess
 import sys
 import threading
@@ -91,7 +92,6 @@ def _home() -> Path:
         return Path.home()
 
 
-CREDENTIALS_FILE = _home() / ".claude" / ".credentials.json"
 ACCOUNT_FILE = _home() / ".claude.json"
 
 
@@ -110,16 +110,11 @@ def _resident_home() -> Path | None:
 
 
 def _load_token() -> str | None:
-    """Read the OAuth access token from Claude Code credentials. Without a
-    credentials file (macOS keeps logins in the keychain, which the resident
-    has none of; docs/macos-claude-binary.md), the long-lived
-    CLAUDE_CODE_OAUTH_TOKEN the resident's Claude runs on: from the
-    environment, else from ~/.claude/settings.json's env block."""
-    try:
-        data = json.loads(CREDENTIALS_FILE.read_text())
-        return data["claudeAiOauth"]["accessToken"]
-    except (FileNotFoundError, PermissionError, KeyError, json.JSONDecodeError) as e:
-        err = e
+    """The long-lived CLAUDE_CODE_OAUTH_TOKEN this user's Claude runs on:
+    from the environment, else from ~/.claude/settings.json's env block.
+    None for a login that Claude Code made in a browser: that one is Claude
+    Code's own, and nothing here opens the file it is in. The windows come
+    from the runs then (rate_limits.py)."""
     tok = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
     if not tok:
         try:
@@ -129,8 +124,16 @@ def _load_token() -> str | None:
             tok = ""
     if tok:
         return tok
-    print(f"claude_usage: could not load token: {err}", file=sys.stderr)
+    print("claude_usage: no long-lived token here", file=sys.stderr)
     return None
+
+
+def _plan() -> str:
+    """The plan of this user's Claude login, by the program's own word."""
+    near = _home() / ".local" / "bin" / "claude"
+    r = subprocess.run([shutil.which("claude") or str(near), "auth", "status"], stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, timeout=10, cwd="/")
+    return str(json.loads(r.stdout).get("subscriptionType") or "")
 
 
 def account_info() -> dict:
@@ -143,7 +146,7 @@ def account_info() -> dict:
     except Exception:
         pass
     try:
-        plan = json.loads(CREDENTIALS_FILE.read_text())["claudeAiOauth"].get("subscriptionType") or ""
+        plan = _plan()
     except Exception:
         pass
     return {"account": email, "plan": plan}

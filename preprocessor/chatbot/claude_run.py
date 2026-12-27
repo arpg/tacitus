@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import rate_limits as _rate_limits
 from preprocessor import brand as _brand, claude_cli as _claude_cli, draft_events as _draft_events
+from preprocessor.chatbot.cards import _model_signin_app
 from preprocessor.chatbot.sched_trace import _identify_scheduler_call, _summarize_scheduler_result
 from preprocessor.chatbot.turns import (
     STALL_SECONDS, _active_dispatches, _dispatch_lock, _persist_inflight_locked,
@@ -48,15 +49,23 @@ _LOGIN_LOST_MARKERS = (_NOT_LOGGED_IN, "Failed to authenticate",
 
 def _login_lost_message() -> str:
     """What a turn posts in place of the CLI's 'Not logged in' line: the
-    one command that restores ea-bot's login (docs/SETUP.md 'Common
-    failures')."""
-    command, comma, then = _claude_cli.sign_in_command(EA_BOT_HOME, CLAUDE_BIN).partition(", ")
-    token = ("If you gave it a long-lived token, replace or remove that token too (docs/docker.md, Claude login)."
-             if _claude_cli.in_docker() else
-             "A token kept by scripts/install/ea-bot-token.sh is renewed by running that script again.")
-    return (f"{_brand.assistant()} is offline: ea-bot's Claude login has lapsed or its stored token is "
-            f"refused, so no turn can run. Restore the login in a terminal on the host: `{command}`{comma}{then}. "
-            f"{token} The sentinel reports the same on the health channel until it is fixed.")
+    words that ask for the sign-in card, and the step at the computer for
+    this kind of install (claude_login.sign_in_command; docs/SETUP.md 'Common
+    failures'). With the card under it, hosted_failure.with_card changes its
+    second sentence. Slack alone and a Mac have no card, so there the step
+    comes first; the step on a Mac makes the new token."""
+    from preprocessor import claude_login as _login
+    step = _login.sign_in_command(_login.ASSISTANT, CLAUDE_BIN)
+    makes_token = _login.TOKEN_SCRIPT.name in step
+    token = "" if makes_token else (
+        " If you gave it a long-lived token, replace or remove that token too (docs/docker.md, Claude login)."
+        if _login.in_docker() else
+        " A token kept by scripts/install/ea-bot-token.sh is renewed by running that script again.")
+    ended = f"{_brand.assistant()} is offline: its Claude sign-in ended or is refused. "
+    if makes_token or not _model_signin_app():
+        return f"{ended}Sign in again in a terminal on the computer that runs it: `{step}`. Then ask again.{token}"
+    return (f"{ended}Say `connect Claude` in the chat to sign in again, then ask again. "
+            f"Or restore the login in a terminal on the computer that runs it: `{step}`.{token}")
 
 
 def _plain_mail_id(value) -> bool:
@@ -233,6 +242,9 @@ class ClaudeResult:
     stalled: bool = False
     # True when the user stopped the run (a `stop` in its thread).
     cancelled: bool = False
+    # True when the CLI said that its login is gone, before any model wrote
+    # a word: a reply that only quotes such a line is not one.
+    login_lost: bool = False
 
 
 def _stop_claude(proc: subprocess.Popen, grace_s: float = 10.0) -> None:
@@ -644,6 +656,7 @@ def _run_claude_streaming(
             returncode=proc.returncode,
             stderr="\n".join(stderr_lines),
             gmail_draft_ids=gmail_draft_ids,
+            login_lost=bool(_hit) and not usage.get("output_tokens"),
         ))
 
     # Should never reach here, but satisfy the return type

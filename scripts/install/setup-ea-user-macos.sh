@@ -373,10 +373,9 @@ fi
 echo "=== Next Steps ==="
 echo "1. Re-login to pick up 'ea' group membership"
 if models_want_claude "$REAL_HOME"; then
-    echo "2. Log ea-bot's Claude Code in (/login, then Ctrl+C); the claude.ai Gmail and"
-    echo "   Calendar connectors come with that account (docs/SETUP.md 'Claude Code connectors'):"
-    echo "   sudo -u ea-bot env HOME=$EA_BOT_HOME claude"
-    echo "   (enable the connectors in claude.ai Settings > Connectors for that account)"
+    echo "2. Sign ea-bot in to Claude, as yourself, without sudo. It makes a token that"
+    echo "   lasts about a year, because ea-bot has no keychain:"
+    echo "   bash $SCRIPT_DIR/scripts/install/ea-bot-token.sh"
 else
     echo "2. Sign ea-bot in to Codex, as yourself, without sudo:"
     echo "   bash $SCRIPT_DIR/deploy/enable-codex.sh"

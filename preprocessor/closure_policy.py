@@ -175,9 +175,11 @@ SEEDED = _closure.RENEWAL_SIGNALS
 # Evidence that closes a row at once, which only proposes on a row a new
 # message reopened (closure.tier). Since the event log began the owner
 # confirmed 43 of 48 such proposals for his reply and his archive, so
-# their `+renewed` keys start quiet too.
+# their `+renewed` keys start quiet too. A reply where more than one
+# person has written may leave one of them waiting: it asks until the
+# owner's own answers earn it a move.
 SEEDED_RENEWED = frozenset(_closure.REPLY_SIGNALS | _closure.ARCHIVE_SIGNALS
-                           | _closure.MAIL_DONE_SIGNALS)
+                           | _closure.MAIL_DONE_SIGNALS) - {_closure.SEVERAL_ASKED_REPLY}
 # The owner's own acts and the bookkeeping that loses no obligation: they
 # close, always, and the loop never reads them.
 NEVER = frozenset(_closure.USER_SIGNALS | _closure.LINKED_SIGNALS
@@ -232,6 +234,7 @@ NAMES = {
     "user_replied_outlook": "You replied from Outlook",
     "user_replied_gmail": "You replied from Gmail",
     "replied_to_new_ask": "You answered the new message",
+    "replied_several_asked": "You replied, but more than one person had written",
     "user_archived": "You moved its mail out of your inbox",
     "replied_and_archived": "You replied and moved its mail out of your inbox",
     "replied_with_document": "You replied with a file",

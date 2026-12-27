@@ -411,6 +411,10 @@ def _turn_run(st, *, channel, thread_ts, msg_ts, user_msg, turn_msg, user_id, is
                                          started_work=bool(cr.tool_calls))
         _quick_failed(channel, thread_ts, msg_ts, turn_msg, "error", side=session_key)
         st.failed_ref = True
+    elif live_cr is None and cr.login_lost:
+        # Claude is signed out: the line says so, and Try again goes under it.
+        _quick_failed(channel, thread_ts, msg_ts, turn_msg, "error", side=session_key)
+        st.failed_ref = True
     if not response and draining() and cr.returncode in (143, -15):
         # A restart's SIGTERM reached the subprocess (systemd signals
         # the whole cgroup, so the drain cannot shield it). The run
