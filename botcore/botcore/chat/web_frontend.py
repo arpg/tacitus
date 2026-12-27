@@ -5587,7 +5587,9 @@ class WebFrontend(ChatFrontend):
         """[{"origin", "app"}] for each address the owner's passkeys are for
         (the host's passkey_origins hook), with the app's address there:
         public_url on this server's own origin, the relay's copy or the
-        hosted copy on theirs, else the origin itself. [] with no hook."""
+        hosted copy on theirs. The hook's word is a record that can be old
+        or damaged, so an origin where this app does not run is left out.
+        [] with no hook."""
         if not callable(self.passkey_origins):
             return []
         try:
@@ -5605,7 +5607,7 @@ class WebFrontend(ChatFrontend):
                 apps.setdefault(_origin_key(ru), relay_app_url(ru))
             if ha:
                 apps.setdefault(_origin_key(ha), ha)
-        return [{"origin": o, "app": apps.get(_origin_key(o)) or o.rstrip("/") + "/"} for o in got if _origin_key(o)]
+        return [{"origin": o, "app": apps[_origin_key(o)]} for o in got if _origin_key(o) in apps]
 
     def public_origin(self) -> tuple[str, str, int] | None:
         """(scheme, host, port) of public_url; None when there is none."""

@@ -74,6 +74,7 @@ def test_the_relay_and_the_hosted_copy_are_never_this_servers_names(tmp_path):
 
 
 def test_me_names_where_the_passkeys_work_with_the_app_there(fe):
+    """An address where this app is not known to run is left out."""
     assert "passkeys" not in json.loads(owner(fe, "GET", "/api/me")[2])
     fe.relay = types.SimpleNamespace(relay_url="https://relay.example.net", hosted_app="https://copies.example.org/")
     fe.passkey_origins = lambda: ["https://host.example.test:8444", "https://relay.example.net",
@@ -84,8 +85,7 @@ def test_me_names_where_the_passkeys_work_with_the_app_there(fe):
         fe.relay = None
     assert got == [{"origin": "https://host.example.test:8444", "app": f"{PUBLIC_URL}/"},
                    {"origin": "https://relay.example.net", "app": "https://relay.example.net/"},
-                   {"origin": "https://copies.example.org", "app": "https://copies.example.org/"},
-                   {"origin": "https://other.example.org", "app": "https://other.example.org/"}]
+                   {"origin": "https://copies.example.org", "app": "https://copies.example.org/"}]
 
 
 # -- the bot's record of where the passkeys work ------------------------------

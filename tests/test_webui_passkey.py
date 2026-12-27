@@ -101,24 +101,27 @@ ELSEWHERE = {"id": pk.b64u(b"k" * 16), "rp_id": "chat.example.org", "origin": "h
 
 
 def test_a_passkey_of_another_address_says_where_and_sends_nothing(app):
-    """The owner's report: a Send on his laptop, whose app is at another
-    address than the one his passkey was made for. The card says where the
-    passkey works and where this window is, keeps the draft, opens the same
-    card there, and no proof (and no press) leaves this page, a second tap
-    included."""
+    """A Send on an address the passkey was not made for. The gate's answer
+    to the tap puts one line on that card: where the passkey works and where
+    this window is. The draft is kept, the same card opens there, and no
+    proof (and no press) leaves this page. Send stays: a second tap asks the
+    gate again."""
     from playwright.sync_api import expect
     page, stub, _errors = _open(app)
     _device(page)
     stub.proof_ask = {"challenge": pk.b64u(b"c" * 32), "timeout_s": 300, "keys": [ELSEWHERE]}
     card, req = _send_card_req(page, stub)
-    card.locator("button:has-text('Send')").click()
+    send = card.locator("button[data-action='approve_send']")
     here = page.evaluate("location.host")
     away = card.locator(".card-away")
-    expect(away).to_contain_text(f"Your passkey works at chat.example.org. This window is at {here}.")
-    expect(away).to_contain_text("Your draft is safe; nothing was sent.")
-    there = away.locator("a:has-text('Open this there')")
-    expect(there).to_have_attribute("href", f"https://chat.example.org/#/stream%3A7/{req['thread_key']}/{req['id']}")
-    expect(card.locator("button[data-action='approve_send']")).to_be_disabled()
+    for _ in range(2):
+        send.click()
+        expect(away).to_contain_text(f"Your passkey works at chat.example.org. This window is at {here}.")
+        expect(away).to_contain_text("Your draft is safe; nothing was sent.")
+        there = away.locator("a:has-text('Open this there')")
+        expect(there).to_have_attribute("href", f"https://chat.example.org/#/stream%3A7/{req['thread_key']}/{req['id']}")
+        expect(send).to_be_enabled()
+        expect(away).to_have_count(1)
     assert stub.clicks == []
     # Use a passkey on this address too: Settings, at its passkey row.
     away.locator("button:has-text('Use a passkey on this address too')").click()
@@ -126,26 +129,72 @@ def test_a_passkey_of_another_address_says_where_and_sends_nothing(app):
     expect(page.locator("#passkey-detail")).to_contain_text("one command on the computer")
 
 
-def test_where_send_works_shows_before_a_tap_and_opens_the_same_card_there(app):
-    """/api/me names where the passkeys work: a Send card on any other
-    address says so under its buttons, links to the same card at the app's
-    address there, and does not offer Send as if it would work."""
-    from playwright.sync_api import expect
-    page, stub, _errors = app(settings=["routing", "notify", "passkey"], setup=lambda s: setattr(
-        s, "passkey_apps", [{"origin": "https://chat.example.org", "app": "https://chat.example.org/chat/"}]))
+REMEMBERED = [{"origin": "https://chat.example.org", "app": "https://chat.example.org/chat/"}]
+HINT = "Your passkey was made at chat.example.org. Send may ask you to go there."
+PHONE = {"width": 390, "height": 844}
+
+
+def _remembers_another(app):
+    """The app on a phone at localhost, whose /api/me names another address."""
+    page, stub, errors = app(viewport=PHONE, settings=["routing", "notify", "passkey"],
+                             setup=lambda s: setattr(s, "passkey_apps", REMEMBERED))
     page.goto(page.url.replace("127.0.0.1", "localhost"))
     page.wait_for_selector("html[data-placed]", state="attached")
+    return page, stub, errors
+
+
+def _beside(stub, req, action):
+    """Another card in the topic of the card `req`, with one button."""
+    return stub.add(req["channel"], kind="card", thread_key=req["thread_key"], event="card", card={
+        **req["card"], "actions": [{"id": action, "label": "Send", "value": {"d": 2}, "style": "primary"}]})
+
+
+def test_a_remembered_address_adds_a_hint_and_the_gates_answer_opens_the_card_there(app):
+    """/api/me names another address: Send is on the card and a hint is
+    beside it, with no link. The gate's answer to the tap names that address
+    too: the line takes the hint's place, and its link is the same card at
+    the app's address there."""
+    from playwright.sync_api import expect
+    page, stub, _errors = _remembers_another(app)
     stub.proof_ask = {"challenge": pk.b64u(b"d" * 32), "timeout_s": 300, "keys": [ELSEWHERE]}
     card = _send_card(page, stub)
     away = card.locator(".card-away")
-    expect(away).to_have_text(re.compile(r"Sending needs your passkey, which works at chat\.example\.org\."))
+    expect(away).to_have_text(HINT)
+    expect(away.locator("a, button")).to_have_count(0)
+    card.locator("button[data-action='approve_send']").click()
+    expect(away).to_contain_text("Your passkey works at chat.example.org.")
     expect(away.locator("a:has-text('Open this there')")).to_have_attribute(
         "href", re.compile(r"^https://chat\.example\.org/chat/#/stream%3A7/[^/]+/[^/]+$"))
-    send = card.locator("button[data-action='approve_send']")
-    expect(send).to_be_disabled()
-    send.click(force=True)
-    page.wait_for_timeout(300)
     assert stub.clicks == []
+
+
+def test_a_wrong_remembered_address_never_takes_send_away(app):
+    """/api/me names an address that is not this one, and the passkey is of
+    this one: Send is on the card, the tap signs and sends here, and the
+    hint leaves every card at once, with no reload."""
+    from playwright.sync_api import expect
+    page, stub, _errors = _remembers_another(app)
+    _device(page)
+    key = _made(page, stub)
+    stub.proof_ask = {"challenge": pk.b64u(b"e" * 32), "timeout_s": 300,
+                      "keys": [{"id": key["id"], "rp_id": "localhost", "origin": key["origin"]}]}
+    card, req = _send_card_req(page, stub)
+    later = _beside(stub, req, "approve_schedule_send")
+    other = page.locator(f"#messages .msg[data-id='{later['id']}'] .card")
+    expect(card.locator(".card-away")).to_have_text(HINT)
+    expect(other.locator(".card-away")).to_have_text(HINT)
+    page.evaluate("window.sameLoad = true")
+    card.locator("button[data-action='approve_send']").click()
+    wait_for(lambda: len(stub.clicks), equals=1)
+    click = stub.clicks[0]
+    assert click["id"] == req["id"]
+    assert pk.verify(click["proof"]["assertion"], stub.proof_ask["challenge"], [key])["name"] == "test"
+    expect(page.locator(".card-away")).to_have_count(0)
+    expect(other.locator("button[data-action='approve_schedule_send']")).to_be_enabled()
+    third = _beside(stub, req, "approve_send")
+    expect(page.locator(f"#messages .msg[data-id='{third['id']}'] button[data-action='approve_send']")).to_be_enabled()
+    expect(page.locator(".card-away")).to_have_count(0)
+    wait_for(lambda: page.evaluate("window.sameLoad"), equals=True)
 
 
 def test_settings_says_where_each_passkey_works(app):
@@ -155,7 +204,7 @@ def test_settings_says_where_each_passkey_works(app):
     page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#open-settings")
     here = page.evaluate("location.host")
-    expect(page.locator("#passkey-detail")).to_contain_text(f"It works at chat.example.org, not at {here}.")
+    expect(page.locator("#passkey-detail")).to_contain_text(f"Made at chat.example.org; this is {here}.")
 
 
 def test_no_passkey_row_without_the_gate(app):

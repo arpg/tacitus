@@ -3498,23 +3498,31 @@ signature. A pass that is wrong or over is answered `428` with
 request it already has. A scheduled send says `"pass_ok": false`.
 
 A passkey belongs to the address it was made on (a passkey a password
-manager syncs to another device still answers only there). The bot keeps
-the addresses its gate's last request to sign named (`keys[].origin`,
-origins only: the owner-private `gate-passkey-origins.json`,
-`gate_passkey_page.origins`), and `/api/me` carries them as `passkeys`:
-`[{"origin", "app"}]`, with the app's address at each one (public_url on
-the bot's own origin, the relay's copy or the hosted copy on theirs). On
-any other address the app knows before a tap: a Send, Schedule or Send all
-card says "Sending needs your passkey, which works at <host>." under its
-buttons, its Send is not offered, and Open this there opens the same card
-at that address (`#/<place>/<thread>/<card>` there), where the same passkey
-answers. A tap that learns it from the `428` (no `/api/me` word yet) says
-"Your passkey works at <host>. This window is at <host>. Your draft is
-safe; nothing was sent." with Open this there and, smaller, Use a passkey
-on this address too (Settings at its passkey row: a tap there, then the
-one command on the computer). Nothing is signed or sent for another
-address, and a day pass is its address's own. Settings' passkey row names
-where each installed passkey works.
+manager syncs to another device still answers only there). Only the gate
+knows where its passkeys work now, and it says so in its request to sign
+(`keys[].origin`), the answer to a tap. So Send stays on every Send,
+Schedule and Send all card and can be tapped on every address of the app.
+
+When the request names no passkey of this address, nothing is signed or
+sent. That card says "Your passkey works at <host>. This window is at
+<host>. Your draft is safe; nothing was sent." with Open this there, which
+opens the same card at that address (`#/<place>/<thread>/<card>` there),
+and, smaller, Use a passkey on this address too (Settings at its passkey
+row: a tap there, then the one command on the computer). Send stays there
+too: a second tap asks the gate again. A day pass is its address's own.
+
+Before a tap the app has only what the bot remembers: the addresses of the
+gate's last request to sign (origins only: the owner-private
+`gate-passkey-origins.json`, `gate_passkey_page.origins`), which `/api/me`
+carries as `passkeys`: `[{"origin", "app"}]`, with the app's address at
+each one (public_url on the bot's own origin, the relay's copy or the
+hosted copy on theirs; an address where this app is not known to run is
+left out). The record can be old: a passkey installed or removed since the
+last request, or an address that changed. It is empty when the file is
+damaged. So it only adds a hint beside Send on another address, with no
+link: "Your passkey was made at <host>. Send may ask you to go there." When
+a request to sign names this address, the hint leaves every card at once.
+Settings' passkey row names the remembered addresses.
 
 **One address per install.** A passkey, a day pass, the service worker and
 the installed app are each their origin's, so the bot answers a browser's
