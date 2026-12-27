@@ -38,7 +38,7 @@ def test_an_offer_then_a_pick_is_an_acceptance():
     assert [o["start"] for o in a["offered"]] == ["2026-11-02T14:30:00-07:00", "2026-11-03T10:45:00-07:00",
                                                    "2026-11-04T14:45:00-07:00"]
     assert a["accepted"] == {"start": "2026-11-04T14:45:00-07:00", "end": "2026-11-04T15:15:00-07:00",
-                             "named_end": True,
+                             "named_end": True, "named_start": True,
                              "window": {"start": "2026-11-04T14:45:00-07:00", "end": "2026-11-04T15:15:00-07:00"}}
     assert a["offered_at"] == "2026-10-21T22:32:00Z" and a["inbound_at"] == "2026-10-22T22:53:00Z"
 
@@ -128,7 +128,7 @@ def test_a_time_inside_an_offered_window_takes_that_window():
     kind, picks, others = st.classify_reply("Tue Nov 3, 4:00-4:30 PM works for me.", offered, today=TODAY, tz=TZ)
     assert kind == "accepted" and others == []
     assert picks[0] == {"start": "2026-11-03T16:00:00-07:00", "end": "2026-11-03T16:30:00-07:00", "named_end": True,
-                        "window": offered[0]}
+                        "named_start": True, "window": offered[0]}
     # past the window's end is a counter, not a pick
     assert st.classify_reply("Tue Nov 3, 4:30-5:30 PM works.", offered, today=TODAY, tz=TZ)[0] == "counter"
     # the record's time inside a window grounds it too

@@ -361,10 +361,66 @@ def test_a_reply_that_is_only_the_yes_opens_no_thread(store, reply):
     assert _quiet(_window_item(reply), [_event()])[0] == []
 
 
-def test_a_window_named_by_its_day_is_staged_as_before_when_nothing_is_booked(store):
-    item = _window_item("Tuesday works for me.")
-    assert item["acceptance"]["event"]["start"] == "2026-12-01T13:00:00-07:00"
-    assert _quiet(item, [])[0] == [item]
+NO_START = "They named no start time, so the invite is at the start of the window: Tue Dec 1, 1:00-4:00 PM MT."
+
+
+def _staged(item):
+    """The item after both steps, with nothing booked."""
+    left, _reads = _quiet(item, [])
+    return sa.stage(left, runner=_engine(), set_last_action=lambda *a: None, now=AT, staged=[], offers={},
+                    read=_calendar([]))
+
+
+def test_a_plain_yes_to_the_day_gets_the_card_and_a_note_that_no_start_was_named(store):
+    out = _staged(_window_item("Tuesday works for me."))
+    assert out[0]["staged_event"]["start"] == "2026-12-01T13:00:00-07:00"
+    assert out[0]["staged_event"]["end"] == "2026-12-01T13:30:00-07:00"
+    assert out[0]["stage_notes"] == [NO_START] and len(NO_START) <= 160, "the thread line shows 160 characters"
+
+
+@pytest.mark.parametrize("reply", ["Tuesday works, preferably after 3", "Tuesday afternoon works",
+                                   "Tuesday works. Should I bring the draft budget?"])
+def test_a_day_with_more_than_the_yes_leaves_the_start_open(store, reply):
+    item = _window_item(reply)
+    assert item["acceptance"]["event"] is None
+    out = _staged(item)
+    assert "staged_event" not in out[0] and out[0]["window"] == "Tue Dec 1, 1:00-4:00 PM MT"
+    assert out[0]["handoff"].endswith("The start is open.")
+
+
+def test_a_named_start_in_the_window_is_staged_there_with_no_note(store):
+    item = _window_item("Tuesday at 1:00 works")
+    assert "probe" not in item["acceptance"]
+    out = _staged(item)
+    assert out[0]["stage_when"] == "Tue Dec 1, 1:00-1:30 PM MT" and out[0]["stage_notes"] == []
+
+
+def test_a_day_only_yes_that_goes_on_past_the_preview_leaves_the_start_open(store):
+    """The plan was made from the preview; the whole message says more."""
+    item = dict(_window_item("Tuesday works for me."), words="Tuesday works for me.\n\nPreferably after 3.")
+    out = _staged(item)
+    assert "staged_event" not in out[0] and out[0]["handoff"].endswith("The start is open.")
+    unread = _staged(dict(_window_item("Tuesday works for me.", mid="m-2", conv="conv-2"), words=""))
+    assert unread[0]["stage_notes"] == [NO_START], "a message that cannot be read whole keeps the plan"
+
+
+def test_a_day_only_yes_that_is_no_plain_yes_keeps_its_own_reason(store):
+    item = _window_item("Tuesday works. I will send a Zoom link.")
+    assert item["acceptance"]["why"] == "Their reply says they send the invite."
+
+
+def test_a_kept_answer_with_an_open_start_opens_no_thread_and_its_row_says_why(store):
+    item = dict(_window_item("Tuesday afternoon works"), kept=True, row_id="sched-m-pick")
+    notes = []
+    assert sa.stage([item], runner=_engine(), set_last_action=lambda *a: notes.append(a), now=AT, staged=[],
+                    offers={}, read=_calendar([])) == []
+    assert notes[0][0] == "sched-m-pick" and notes[0][1].endswith("The start is open.")
+
+
+def test_the_records_time_names_a_start_only_when_it_is_not_the_windows_first_minute():
+    offered = [{"start": "2026-12-01T13:00:00-07:00", "end": "2026-12-01T16:00:00-07:00"}]
+    assert st.match_offered(["2026-12-01T13:00"], offered, tz=TZ)["named_start"] is False
+    assert st.match_offered(["2026-12-01T14:30"], offered, tz=TZ)["named_start"] is True
 
 
 @pytest.mark.parametrize("reply", [

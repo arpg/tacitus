@@ -311,17 +311,28 @@ def only_yes(text: str, probe: dict, names=()) -> bool:
     return yes
 
 
+def open_start(probe: dict) -> dict:
+    """A plan's `event`, `window` and `why` when they took a window (its
+    probe) and left the start open: the scheduling thread finds it."""
+    label = _label(_dt(probe["start"]), _dt(probe["end"]), probe.get("timezone") or "UTC")
+    return {"event": None, "window": label,
+            "why": f"They took the {label} window, and the meeting is {probe['minutes']} minutes. The start is open."}
+
+
 def build_event(slot: dict, *, offer: dict, reply: dict, ctx: dict, conversation_id: str = "",
                 now: datetime | None = None) -> dict:
     """{"event": {...} | None, "why": "", "notes": [...], "when": "", "minutes": n}.
-    With a window longer than the meeting taken, also `probe`: the window,
-    for quiet_existing to look in, and, when they named its hours, no event
-    but `window`, its label for the thread.
+    With a window longer than the meeting taken and no start named, also
+    `probe`: the window, for quiet_existing to look in. They named its
+    hours, or said more than the yes to its day ("Tuesday afternoon
+    works"): no event but `window`, its label for the thread, which finds
+    the start. A plain yes to its day: the event at the window's first
+    minute, with a note that says so.
 
     `slot` is the accepted slot (sched_thread_state: start, end, named_end,
-    window). `offer` is the user's offer (offer_of: subject, to, cc,
-    text); `reply` the acceptance (from, from_name, to, cc, subject,
-    text). `ctx` is context()."""
+    named_start, window). `offer` is the user's offer (offer_of: subject,
+    to, cc, text); `reply` the acceptance (from, from_name, to, cc,
+    subject, text). `ctx` is context()."""
     tz = ZoneInfo(ctx.get("tz") or "UTC")
     out: dict = {"event": None, "why": "", "notes": [], "when": "", "minutes": 0}
     start = _dt(slot.get("start"))
@@ -336,25 +347,32 @@ def build_event(slot: dict, *, offer: dict, reply: dict, ctx: dict, conversation
     user = set(ctx.get("addrs") or set()) | ({offer["from"]} if offer.get("from") else set())
     sender = str(reply.get("from") or "").lower()
 
-    def probe(first: datetime, last: datetime) -> dict:
-        return {"window": True, "start": first.isoformat(), "end": last.isoformat(), "minutes": stated,
+    def window_of(last: datetime) -> dict:
+        """The probe of the window from `start`, which is longer than the meeting."""
+        return {"window": True, "start": start.isoformat(), "end": last.isoformat(), "minutes": stated,
                 "attendees": sender, "asked": invitees(sender=sender, offer_to=offer.get("to") or [], user=user),
                 "conversation_id": conversation_id, "timezone": ctx.get("tz") or "UTC", "first": ctx.get("first") or ""}
 
+    day_only = None  # the probe of a window they took by its day, with no start named
     if named_end is not None:
         named_end = named_end.astimezone(tz)
         length = int((named_end - start).total_seconds() // 60)
         if stated and length > stated:
-            out["window"] = _label(start, named_end, ctx.get("tz") or "UTC")
-            out["why"] = f"They took the {out['window']} window, and the meeting is {stated} minutes. The start is open."
+            probe = window_of(named_end)
+            out.update(open_start(probe))
             if not _not_plain(offer, reply, user):
-                out["probe"] = probe(start, named_end)
+                out["probe"] = probe
             return out
         end = named_end
     elif offered_end is not None:
         offered_end = offered_end.astimezone(tz)
         length = int((offered_end - start).total_seconds() // 60)
         end = start + timedelta(minutes=stated) if stated and length > stated else offered_end
+        if end < offered_end and not slot.get("named_start"):
+            day_only = window_of(offered_end)
+            if not only_yes(reply.get("text") or "", day_only, _names(reply)) and not _not_plain(offer, reply, user):
+                out.update(open_start(day_only), probe=day_only)
+                return out
     else:
         minutes = stated or ctx.get("default_minutes")
         if not minutes:
@@ -387,8 +405,10 @@ def build_event(slot: dict, *, offer: dict, reply: dict, ctx: dict, conversation
              "attendees": ",".join(required), "online": online,
              "timezone": ctx.get("tz") or "UTC", "conversation_id": conversation_id, "source": SOURCE}
     out["event"] = event
-    if named_end is None and offered_end is not None and end < offered_end and _dt(window.get("start")) == start:
-        out["probe"] = probe(start, offered_end)  # the start is the window's: they named none
+    if day_only:
+        out["probe"] = day_only
+        out["notes"].append("They named no start time, so the invite is at the start of the window: "
+                            f"{_label(start, offered_end, ctx.get('tz') or 'UTC')}.")
     return out
 
 
@@ -604,7 +624,9 @@ def quiet_existing(items: list[dict], *, staged=None, read=None, offers=None,
 
     A window they took is looked in when `whole`, which gives a message's
     whole own words by its id, shows nothing but the yes (only_yes); a
-    preview may be cut before their question. No `whole`, no look."""
+    preview may be cut before their question. No `whole`, no look. With
+    more than the yes in it, the invite planned at the window's start
+    gives way to the thread that finds the start (open_start)."""
     now = now or _now()
     out = []
     for it in items or []:
@@ -625,10 +647,13 @@ def quiet_existing(items: list[dict], *, staged=None, read=None, offers=None,
             there = ""
             if event:
                 there = existing(event, names=_names(it), staged=staged, log=log, offers=offers, read=read)
-            if not there and probe and only_yes(whole(mid), probe, _names(it)):
+            words = whole(mid) if probe and not there else ""
+            if words and only_yes(words, probe, _names(it)):
                 # An invite that was there when they wrote may be what they
                 # answer, and a card staged before may have been dropped (no log).
                 there = existing(dict(probe, since=it.get("received") or ""), staged=staged, offers=offers, read=read)
+            elif words and event:
+                it = dict(it, acceptance=dict(acc, **open_start(probe)))
             if not there:
                 out.append(it)
                 continue
@@ -753,6 +778,8 @@ def _stage_one(it: dict, acc: dict, *, log, runner, set_last_action, now: dateti
     if record:
         _store_append(dict(base, status="handoff", why=why))
     if it.get("kept"):
+        if acc.get("window") and it.get("row_id"):  # no thread opens for it: the row says what is open
+            set_last_action(it["row_id"], f"{now.date().isoformat()}: {why}")
         return None
     it["handoff"] = why
     if acc.get("window"):

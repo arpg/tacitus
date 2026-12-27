@@ -387,6 +387,7 @@ def _took(text: str, offered: list[dict], now: datetime, tz, *, asks: bool = Tru
             if (day is None and clock is None) or day is False or clock is False:
                 continue
             hits.append({"start": o["start"], "end": o.get("end"), "named_end": False,
+                         "named_start": clock is True,
                          "window": {"start": o["start"], "end": o.get("end")}})
         if not hits and _says_day(c, now) is None and not _ANY_CLOCK.search(c):
             yes_no_time = True
@@ -402,7 +403,7 @@ def _took(text: str, offered: list[dict], now: datetime, tz, *, asks: bool = Tru
     if bare_yes and yes_no_time and not named and len(offered) == 1:
         o = offered[0]
         return "took", {"start": o["start"], "end": o.get("end"), "named_end": False,
-                        "window": {"start": o["start"], "end": o.get("end")}}
+                        "named_start": False, "window": {"start": o["start"], "end": o.get("end")}}
     return "none", None
 
 

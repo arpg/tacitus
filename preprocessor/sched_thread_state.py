@@ -160,27 +160,31 @@ def _same_instant(a: str, b: str) -> bool:
 def _taken(t: dict, offered: list[dict]) -> dict | None:
     """The slot `t` takes from the offer, or None: the offered time it
     names, or a time inside an offered window. {"start", "end", "named_end",
-    "window"}: `end` is the end `t` names, else the offered slot's end for
-    a named offered start; `named_end` says which; `window` is the offered
-    slot it fell in."""
+    "named_start", "window"}: `end` is the end `t` names, else the offered
+    slot's end for a named offered start; `named_end` says which;
+    `named_start` is True, since `t` is a clock time (a slot taken by its
+    day alone has False: invite_offer); `window` is the offered slot it
+    fell in."""
     named = bool(t.get("end"))
     for o in offered or []:
         if _same_instant(t["start"], o["start"]):
             return {"start": o["start"], "end": t.get("end") or o.get("end"), "named_end": named,
-                    "window": {"start": o["start"], "end": o.get("end")}}
+                    "named_start": True, "window": {"start": o["start"], "end": o.get("end")}}
     s, e = _dt(t["start"]), _dt(t.get("end") or "")
     for o in offered or []:
         os_, oe = _dt(o["start"]), _dt(o.get("end") or "")
         if s and os_ and oe and os_ < s < oe and (e is None or e <= oe):
             return {"start": t["start"], "end": t.get("end"), "named_end": named,
-                    "window": {"start": o["start"], "end": o["end"]}}
+                    "named_start": True, "window": {"start": o["start"], "end": o["end"]}}
     return None
 
 
 def match_offered(times: list, offered: list[dict], *, tz: ZoneInfo | None = None) -> dict | None:
     """The offered slot that one of `times` names, or None. `times` are
     ISO strings as the remote record gives them; one with no offset is
-    the user's local time. A time inside an offered window takes it."""
+    the user's local time. A time inside an offered window takes it. The
+    record gives a window's first minute for a day alone too, so only a
+    later start counts as named."""
     zone = tz or _tz()
     for t in times or []:
         dt = _dt(t)
@@ -189,7 +193,7 @@ def match_offered(times: list, offered: list[dict], *, tz: ZoneInfo | None = Non
         dt = dt if dt.tzinfo else dt.replace(tzinfo=zone)
         slot = _taken({"start": dt.isoformat(), "end": None}, offered)
         if slot is not None:
-            return slot
+            return dict(slot, named_start=not _same_instant(slot["start"], slot["window"]["start"]))
     return None
 
 
@@ -243,6 +247,7 @@ def _taken_by_words(own: str, offered: list[dict], *, today=None, tz: ZoneInfo |
     if slot is None:
         return None
     return {"start": slot["start"], "end": slot.get("end"), "named_end": bool(slot.get("named_end")),
+            "named_start": bool(slot.get("named_start")),
             "window": slot.get("window") or {"start": slot["start"], "end": slot.get("end")}}
 
 
