@@ -758,7 +758,8 @@ def test_sealed_list_rows_lose_previews_and_mark_unread(priv):
     rows = json.loads(out)
     assert rows[0]["preview"].startswith("Pat asks") and "remote_unread" not in rows[0]
     assert rows[1]["remote_unread"] is True and rows[1]["preview"] == ""
-    assert rows[-1]["_note"] == mp.SEALED_NOTE
+    assert rows[1]["read_again"] is True
+    assert rows[-1]["_note"] == f"{mp.SEALED_NOTE} {mp.UNREAD_NOTE}"
 
 
 def test_enforce_leaves_a_room_read_alone_and_sealed_keeps_the_cron_rules(priv):
@@ -1250,3 +1251,270 @@ def test_validate_keeps_code_side_fields_when_present():
     assert rec["links"] == ["https://a.example"] and rec["quotes"] == ["q1"]
     assert rec["attachments"] == [{"name": "f.pdf"}]
     assert "links" not in mp.validate(dict(GOOD))
+
+
+# ── a sealed read of mail the model gave no answer for ───────────────
+
+def _failed(msg, fault, body="Could we meet?", **extra):
+    """Store the error record a try at `msg` left."""
+    own = msg["parentFolderId"] == "f-sent"
+    rl.append(mp.EXTRACTIONS, {
+        **mp._base_record(msg, own), **({"own": True} if own else {}),
+        **mp._keep_fields(msg, body, rl.config(), own=own)[1],
+        "status": "error", "error": "request failed", "fault": fault, **extra})
+    return mp.load_index()["by_id"][msg["id"]]
+
+
+def _reads(msg, chat, graph=None, budget_s=10, **more):
+    row = {"id": msg["id"], "subject": msg["subject"], "from": msg["from"]["emailAddress"],
+           "to": [], "cc": [a["emailAddress"]["address"] for a in msg["ccRecipients"]],
+           "received": msg["receivedDateTime"], "conversation_id": msg["conversationId"],
+           "sent_copy": msg["parentFolderId"] == "f-sent", "body": "Could we", "body_type": "text", **more}
+    return mp.seal_output("get-message", row, graph=graph or FakeGraph([]), chat=chat, budget_s=budget_s)
+
+
+def _reads_thread(msgs, chat, **more):
+    data = {"conversation_id": "convR", "messages": [
+        {"id": m["id"], "subject": m["subject"], "from": m["from"]["emailAddress"], "to": [], "cc": [],
+         "sent": m["receivedDateTime"], "is_draft": False, "text": f"Message {m['id'][-1]}"} for m in msgs]}
+    return mp.seal_output("get-conversation", data, chat=chat,
+                          **{"budget_s": 10, "graph": FakeGraph([]), **more})
+
+
+@pytest.fixture
+def sealed(priv, monkeypatch):
+    _sealed(priv)
+    monkeypatch.setattr(mp, "_now", lambda: NOW)
+    monkeypatch.setattr(mp, "_ASKED_AGAIN", {})
+    return priv
+
+
+@pytest.mark.parametrize("frm", ["pat@example.edu", "owner@example.edu"])
+@pytest.mark.parametrize("fault, tries", [(rl.TEXT, {"tries": 1}), (rl.SERVER, {})])
+def test_a_read_asks_again_for_a_message_the_model_gave_no_answer_for(sealed, fault, tries, frm):
+    msg, calls, graph = _msg(1, frm=frm), [], FakeGraph([])
+    _failed(msg, fault, **tries)
+    got = _reads(msg, _fails(TIMED_OUT, asked=calls))
+    assert len(calls) == 1 and got["remote_unread"] is True and got["read_again"] is True
+    assert mp.UNREAD_NOTE in got["_note"]
+    got = _reads(msg, _chat(calls=calls), graph)
+    assert len(calls) == 2 and got["body"].startswith("Pat asks")
+    assert "remote_unread" not in got and "read_again" not in got and got["_note"] == mp.SEALED_NOTE
+    # A row can be cut, or without its quotes: the record is of the whole message.
+    assert graph.fetched == [msg["id"]] and graph.body in calls[-1][-1]["content"]
+
+
+@pytest.mark.parametrize("case", ["given up", "given up long ago", "given up, then moved", "an answer of no use",
+                                  "his own, given up, then moved", "his own, no tries left",
+                                  "names him, no tries left", "his own, too old", "a draft",
+                                  "a draft by its id"])
+def test_a_read_that_cannot_help_asks_nothing_and_says_so(sealed, case):
+    msg, more = _msg(1, frm="owner@example.edu" if "his own" in case else "pat@example.edu"), {}
+    if "names him" in case:
+        # Received mail with his address in the sender line.
+        msg = dict(_msg(1, frm="owner@example.edu"), parentFolderId="f-inbox")
+        _failed(msg, rl.TEXT, tries=mp.OWN_TRIES)
+    elif "given up" in case and "his own" in case:
+        _failed(msg, rl.TEXT, tries=mp.OWN_TRIES)
+        msg = dict(msg, id="its-new-id")
+    elif case.startswith("given up"):
+        ts = NOW - (mp.SEEN_TTL if "long" in case else timedelta(hours=1))
+        _failed(msg, rl.TEXT, ts=mp._iso(ts))
+        if "long" not in case:
+            mp.save_state({**mp.load_state(), "seen": {mp.message_key(msg): mp._iso(ts)}})
+        if "moved" in case:
+            msg = dict(msg, id="its-new-id")
+    elif case == "a draft":
+        more = {"is_draft": True}
+    elif case == "a draft by its id":
+        more = {"draft_id": msg["id"]}
+    elif "too old" in case:
+        msg = dict(msg, receivedDateTime=mp._iso(NOW - mp.OWN_WAIT))
+        _failed(msg, rl.TEXT, tries=1)
+    else:
+        _failed(msg, rl.TEXT if "his own" in case else rl.ANSWER, tries=mp.OWN_TRIES)
+    calls = []
+    got = _reads(msg, _chat(calls=calls), **more)
+    assert calls == [] and got["remote_unread"] is True and "read_again" not in got
+    assert mp.UNREAD_NOTE in got["_note"]
+
+
+def test_a_search_row_of_a_given_up_message_that_moved_does_not_say_that_a_read_helps(sealed, monkeypatch):
+    msg = _msg(1)
+    row = {"id": "its-new-id", "subject": msg["subject"], "from": "pat@example.edu", "preview": "Could we",
+           "received": msg["receivedDateTime"], "conversation_id": msg["conversationId"]}
+    _failed(msg, rl.TEXT, ts=mp._iso(NOW))
+    assert mp.seal_output("search-mail", [dict(row)])[0]["read_again"] is True
+    mp.save_state({**mp.load_state(), "seen": {mp.message_key(msg): mp._iso(NOW)}})
+    got = mp.seal_output("search-mail", [dict(row)])[0]
+    assert got["remote_unread"] is True and "read_again" not in got
+    # One the model has read since: a read of it returns the record, with
+    # no call to the server.
+    _store(msg)
+    monkeypatch.setattr(rl, "answers_now", lambda: False)
+    assert mp.seal_output("search-mail", [dict(row)])[0]["read_again"] is True
+
+
+@pytest.mark.parametrize("held", ["the breaker is open", "the model loads"])
+def test_a_read_in_an_outage_answers_at_once_and_does_not_say_in_a_minute(sealed, monkeypatch, held):
+    msg, calls, graph = _msg(1), [], FakeGraph([])
+    _failed(msg, rl.SERVER)
+    if held == "the model loads":
+        t = rl._clock()
+        rl._edit_reload(lambda st: st.update(episode={"since": t, "until": t + 200, "seen": t}))
+    else:
+        monkeypatch.setattr(rl, "_breaker", lambda *a: type("Open", (), {"is_open": lambda self: True})())
+    got = _reads(msg, _chat(calls=calls), graph)
+    assert calls == [] and graph.fetched == []
+    assert got["remote_unread"] is True and "read_again" not in got
+
+
+def test_reads_do_not_use_up_the_tries_of_the_users_own_reply(sealed):
+    msg, calls = _msg(1, frm="owner@example.edu"), []
+    _reads(msg, _fails(TIMED_OUT, asked=calls))
+    first = mp.load_index()["by_id"][msg["id"]]
+    assert first["tries"] == 1 and first["own"] is True
+    for _ in range(mp.OWN_TRIES + 2):
+        assert _reads(msg, _fails(TIMED_OUT, asked=calls))["read_again"] is True
+    assert len(calls) == mp.OWN_TRIES + 3
+    assert mp.load_index()["by_id"][msg["id"]] == first, "the tick's next try is where it was"
+
+
+def test_a_second_read_changes_no_keep_decision(sealed):
+    """The earlier decision was made of text that this fetch does not show."""
+    msg = _msg(1)
+    before = _failed(msg, rl.TEXT, body="From: Sam Lund <sam@navy.mil>\nTo: pat@example.edu\nThe plan.",
+                     keep_level="local", keep_facts={"listed": "listed domain mil"},
+                     **{mp.KEEP_FIELD: "listed domain mil"})
+    assert mp.level_of(before) == "local"
+    got = _reads(msg, _chat())
+    after = mp.load_index()["by_id"][msg["id"]]
+    assert after["status"] == "ok" and mp.level_of(after) == "local" and got["kept_level"]
+    assert after["keep_level"] == "local" and after[mp.KEEP_FIELD] == before[mp.KEEP_FIELD]
+
+
+INQUIRY = ("What do you think?\n\nFrom: Sam Lund <sam@mail.example.com>\nTo: pat@partner.example.org\n"
+           "Dear Professor, I am writing to express my interest in PhD positions in your lab. "
+           "Would you consider my application for admission?")
+
+
+@pytest.mark.parametrize("error", [TIMED_OUT, REFUSED])
+def test_a_second_read_keeps_what_only_the_whole_message_shows_to_be_kept(sealed, error):
+    """The row of the first read has no quoted history, so the decision made
+    of it is more open than the one the whole message gives."""
+    msg = _msg(1, frm="pat@partner.example.org", cid="convR")
+    graph, answer = FakeGraph([], body=INQUIRY), dict(GOOD, summary="Pat forwards an inquiry.")
+    _reads_thread([msg], _fails(error))
+    assert mp.level_of(mp.load_index()["by_id"][msg["id"]]) == "full"
+    got = _reads_thread([msg], _chat(answer), graph=graph)["messages"][0]
+    after = mp.load_index()["by_id"][msg["id"]]
+    assert after["status"] == "ok" and after["keep_level"] == "local" and mp.level_of(after) == "local"
+    assert mp.decision_of(after)["files_kept"] is True
+    assert got["kept_level"] == mp.privacy_rules.plain("local") and "quotes" not in got["remote_record"]
+    # A lane on its own gets the fixed line alone.
+    alone = mp.seal_output("get-message", {"id": msg["id"], "from": "pat@partner.example.org", "body": "x"},
+                           fixed_local=True)
+    assert "forwards" not in json.dumps(alone) and "PhD" not in json.dumps([got, alone])
+
+
+def test_the_closest_of_two_keep_decisions_takes_the_facts_of_both(sealed):
+    def rec(**facts):
+        return {"status": "ok", "from": "sam@mail.example.com", "conversation_id": "c1",
+                "keep_facts": {"listed": "", "topic": False, "score": 0, "exempt": "", "name": "",
+                               "participants": ["sam@mail.example.com"], **facts}}
+
+    def level(new, old):
+        return mp._keep_closest(new, old, rl.config())["keep_level"]
+    act = {"topic": True, "score": 3, "exempt": "sender restored by the user"}
+    applicant = {"topic": True, "score": 3}
+    assert level(rec(), rec()) == "full"
+    assert level(rec(**applicant), rec()) == level(rec(), rec(**applicant)) == "local"
+    assert level(rec(**act), rec()) == level(rec(), rec(**act)) == level(rec(**act), rec(**act)) == "summary"
+    # The user's act counts only when both decisions saw it.
+    assert level(rec(**applicant), rec(**act)) == level(rec(**act), rec(**applicant)) == "local"
+    people = ["sam@mail.example.com", "lee@base.mil"]
+    assert level(rec(participants=people), rec()) == level(rec(), rec(participants=people)) == "local"
+
+
+def test_never_read_mail_goes_first_and_one_call_with_no_answer_ends_the_second_tries(sealed, monkeypatch):
+    monkeypatch.setattr(rl, "max_parallel", lambda cfg=None: 1)
+    msgs, calls = [_msg(i, cid="convR") for i in range(1, 5)], []
+    for m in msgs[:3]:
+        _failed(m, rl.SERVER)
+    got = _reads_thread(msgs, _fails(TIMED_OUT, asked=calls))
+    assert len(calls) == 1 and "Message 4" in calls[0]
+    assert all(m["read_again"] is True for m in got["messages"])
+    got = _reads_thread(msgs, _chat(calls=calls))
+    assert len(calls) == 5 and not any(m.get("remote_unread") for m in got["messages"])
+
+
+@pytest.mark.parametrize("fault", [rl.SERVER, rl.TEXT])
+def test_a_message_that_fails_each_time_does_not_hold_up_the_others_that_wait(sealed, monkeypatch, fault):
+    """The one that fails is the first of the thread, and one call goes out
+    at a time."""
+    monkeypatch.setattr(rl, "max_parallel", lambda cfg=None: 1)
+    msgs, calls = [_msg(i, cid="convR") for i in range(1, 4)], []
+
+    class Texts(FakeGraph):
+        def get_message_full(self, mid):
+            return {"body": {"contentType": "text", "content": f"Whole text {mid[-1]}"}}
+    for m in msgs:
+        _failed(m, rl.TEXT if m is msgs[0] else fault)
+    model = _fails(CRASHED, only="Whole text 1", asked=calls)
+    reads = [_reads_thread(msgs, model, graph=Texts([]))["messages"] for _ in range(2)]
+    waits = [[bool(m.get("remote_unread")) for m in read] for read in reads]
+    assert waits[-1] == [True, False, False]
+    # Mail the server never saw goes before mail it broke on.
+    assert waits[0] == ([True, False, False] if fault == rl.SERVER else [True, True, True])
+
+
+def test_a_server_that_refuses_ends_the_second_tries_of_a_read(sealed, monkeypatch):
+    monkeypatch.setattr(rl, "max_parallel", lambda cfg=None: 1)
+    msgs, calls = [_msg(i, cid="convR") for i in range(1, 4)], []
+    for m in msgs:
+        _failed(m, rl.SERVER)
+    _reads_thread(msgs, _fails(REFUSED, asked=calls))
+    assert len(calls) == 1
+
+
+def test_a_second_try_waits_for_another_reader_no_longer_than_the_read_has(sealed):
+    msg, calls = _msg(1), []
+    _failed(msg, rl.SERVER)
+    before = set(threading.enumerate())
+    with mp._message_claim(mp.message_key(msg)):
+        got = _reads(msg, _chat(calls=calls), budget_s=0.3)
+        for t in set(threading.enumerate()) - before:
+            t.join(10)
+            assert not t.is_alive(), "the second try waits on after the read is over"
+    assert calls == [] and got["read_again"] is True
+
+
+def test_a_second_try_of_the_users_own_reply_is_stored_as_his(sealed):
+    msg = _msg(1, frm="owner@example.edu")
+    before = _failed(msg, rl.TEXT, tries=1)
+    got, after = _reads(msg, _chat()), mp.load_index()["by_id"][msg["id"]]
+    assert after["status"] == "ok" and after["own"] is True and after["key"] == before["key"]
+    assert got["own"] is True and after["key"].endswith(mp.SENT_KEY)
+
+
+def test_no_second_try_starts_once_the_reads_time_is_over(sealed, monkeypatch):
+    monkeypatch.setattr(rl, "max_parallel", lambda cfg=None: 1)
+    new, waiting = _msg(1, cid="convR"), _msg(2, cid="convR")
+    _failed(waiting, rl.SERVER)
+    go, calls, before = threading.Event(), [], set(threading.enumerate())
+
+    def slow(messages, **kw):
+        calls.append(messages)
+        go.wait(30)
+        return dict(GOOD), {"latency_ms": 1}
+    got = _reads_thread([waiting, new], slow, budget_s=0.2)
+    go.set()
+    for t in set(threading.enumerate()) - before:
+        t.join(30)
+    assert len(calls) == 1 and all(m["read_again"] is True for m in got["messages"])
+    assert mp.load_index()["by_id"][waiting["id"]]["status"] == "error"
+
+
+def test_a_row_at_facts_keeps_the_mark_that_a_read_helps():
+    assert mp.facts_view({"id": "m1", "remote_unread": True, "read_again": True, "text": "x"}) == {
+        "id": "m1", "remote_unread": True, "read_again": True}

@@ -311,6 +311,28 @@ def test_a_job_waits_for_the_loader_without_asking(env):
     assert set(clock.sleeps) == {rl.POLL_S}
 
 
+def test_answers_now_says_what_an_interactive_call_would_meet(env):
+    """`answers_now` promises a call: it says yes when _gate lets one go out."""
+    def sent():
+        try:
+            return rl._gate(rl.INTERACTIVE, "mail-ask") is None
+        except rl.ModelLoadingError:
+            return False
+
+    def load(since, until, seen):
+        rl._edit_reload(lambda st: st.update(episode={"since": since, "until": until, "seen": seen}))
+    assert rl.answers_now() is sent() is True
+    load(T0 - 30, T0 + 190, T0 - 30)
+    assert rl.answers_now() is sent() is False
+    load(T0 - 300, T0 - 80, T0 - 90)         # past its estimate: the next call is the probe
+    assert rl.answers_now() is sent() is True
+    held = rl._take_loader()                 # another process is the loader
+    assert rl.answers_now() is sent() is False
+    load(T0 - rl.DOWN_AFTER_S - 60, T0 + 100, T0 - 10)      # past a load: down, the breaker's case
+    assert rl.answers_now() is sent() is True
+    rl._let_go(held)
+
+
 # ── a real outage: the breaker opens and the light warns, as today ────
 
 def test_a_real_outage_opens_the_breaker_and_the_light_says_which(env):
