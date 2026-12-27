@@ -165,8 +165,8 @@ def _addresses(msg: dict) -> list[str]:
 def _kept(msg: dict, cfg, full: dict | None = None) -> str:
     """Why this message stays away from an agent-zone plugin (whose lane
     runs on a hosted model), or ''. The keep list; and, with a local model
-    set up, the message's keep level (privacy_rules), from its record or,
-    unread, from its headers and text: any level below full keeps it."""
+    set up, the message's keep level (privacy_rules), the closest of its record
+    and its headers and text: any level below full keeps it."""
     try:
         import remote_llm
         cfg = cfg if cfg is not None else remote_llm.config()
@@ -176,15 +176,12 @@ def _kept(msg: dict, cfg, full: dict | None = None) -> str:
                 return why
         import model_routing
         if model_routing.local_ready(cfg):
+            import admissions_filter
             import mail_privacy
-            import privacy_rules
-            rec = mail_privacy.load_index()["by_id"].get(msg.get("id") or "")
-            if rec is not None:
-                dec = mail_privacy.decision_of(rec)
-            else:
-                import admissions_filter as af
-                body = af.body_text(full) if full else (msg.get("bodyPreview") or "")
-                dec = privacy_rules.for_message(msg, body, cfg)
+            index = mail_privacy.load_index()
+            text = admissions_filter.whole_text(full) if full else (msg.get("bodyPreview") or "")
+            dec = mail_privacy.text_decision(index["by_id"].get(msg.get("id") or ""), msg, text, cfg,
+                                             index=index, ctx=mail_privacy.keep_context(cfg))
             if dec["level"] != "full":
                 return dec.get("reason") or dec["level"]
     except Exception as e:

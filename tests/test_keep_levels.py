@@ -350,7 +350,7 @@ def test_what_the_sender_wrote_or_whom_they_copied_lifts_nothing(env):
         # the admissions filter still leaves the message in the inbox
         af_ctx = {**pr._admissions_context({ME}, set(), set())}
         assert af.classify(msg, body, af_ctx)["excluded"] == why
-        assert pr.for_message(msg, body)["level"] == "local", why
+        assert mp.keep_decision(msg, body, rl.config())[1]["level"] == "local", why
         facts = pr.message_facts(msg, body, rl.config())
         assert facts["topic"] and facts["exempt"] == "", why
         # an older record that stores the exemption reads closed as well
@@ -575,8 +575,8 @@ def test_the_thread_brief_at_facts_has_no_gist_ask_or_quote(env):
 
 # ── the mediator, per level and lane ──────────────────────────────────
 
-def _read(mid, conv, body="RAW BODY 555-0100", frm=APPLICANT):
-    return json.dumps({"id": mid, "subject": APPLY_SUBJECT, "from": {"address": frm}, "to": [ME], "cc": [],
+def _read(mid, conv, body="RAW BODY 555-0100", frm=APPLICANT, subject=APPLY_SUBJECT):
+    return json.dumps({"id": mid, "subject": subject, "from": {"address": frm}, "to": [ME], "cc": [],
                        "received": _iso(NOW), "body": body, "body_type": "text", "conversation_id": conv})
 
 
@@ -604,7 +604,7 @@ def test_the_mediator_per_level_and_lane(env):
         row = json.loads(out)
         assert row["kept_level"] == "Facts only" and "body" not in row and "RAW" not in out
         assert "A prospective student" not in out and set(row) <= mp.FACT_FIELDS | {"_note"}
-        raw = _read("m4", "c4", body="Noon?", frm="kim@partner.example.org")
+        raw = _read("m4", "c4", body="Noon?", frm="kim@partner.example.org", subject="Lunch")
         assert mp.release_filter("graph_actions", "get-message", get + ["m4"], run, raw) == (raw, ""), run
     # a chat turn reads local mail as its record, never the text
     out, refusal = mp.release_filter("graph_actions", "get-message", get + ["m1"], "1a2b-c3d4", _read("m1", "c1"))
