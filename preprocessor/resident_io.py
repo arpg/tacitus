@@ -362,8 +362,16 @@ def _default_owner_check() -> bool:
 
 
 def _resident_python() -> str:
-    """The interpreter for the child: the system python3, which the resident
-    can execute (the owner's venv lives under the owner's home)."""
+    """The interpreter for the child, one the resident can execute (the
+    owner's venv lives under the owner's home): on a Mac the one setup
+    filled, when the service file names it, since Apple's /usr/bin/python3
+    is 3.9, below the floor; else the system python3."""
+    try:
+        import resident_python as _rpy
+    except ModuleNotFoundError:
+        from preprocessor import resident_python as _rpy
+    if filled := _rpy.installed_dir():
+        return f"{filled}/python3"
     return "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else "python3"
 
 

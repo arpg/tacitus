@@ -63,12 +63,17 @@ def tool_call(script: str, argv: list[str]):
     except subprocess.TimeoutExpired:
         return 3, {"error": f"{script} {argv[0]} gave no answer in {CALL_TIMEOUT_S} s"}
     out = (proc.stdout or "").strip()
+    err = (proc.stderr or "").strip()
     if out:
         try:
-            return proc.returncode, json.loads(out)
+            data = json.loads(out)
         except ValueError:
-            pass
-    err = (proc.stderr or "").strip()
+            data = None
+        # A delivery the mediator refused answers with the child's own JSON
+        # and says why on stderr only.
+        if data is not None and not (proc.returncode and err and isinstance(data, dict)
+                                     and not data.get("error")):
+            return proc.returncode, data
     msg = ""
     for chunk in (err, err.splitlines()[-1] if err else ""):
         try:
