@@ -1506,9 +1506,10 @@ def _named_events(member: dict, convs, w) -> list[dict]:
 
 
 def _calendar_kind(ev: dict) -> str:
-    """outlook, macos or google: which calendar, never the account's address."""
+    """outlook, macos, google or calendar_people.MAIN: which calendar, never
+    the account's address."""
     kind = str(ev.get("calendar") or "")
-    return kind if kind in ("outlook", "macos") else "google"
+    return kind if kind in ("outlook", "macos", _cp().MAIN) else "google"
 
 
 def _calendar_data(got: dict, named: list[dict]) -> dict:
@@ -1548,7 +1549,7 @@ def _calendar_data(got: dict, named: list[dict]) -> dict:
     if got.get("age_s"):
         out["age_min"] = int(got["age_s"] // 60)
     if unread:
-        out["unread_kinds"] = {k: unread.count(k) for k in ("outlook", "macos", "google") if k in unread}
+        out["unread_kinds"] = {k: unread.count(k) for k in (cp.MAIN, "outlook", "macos", "google") if k in unread}
     return out
 
 
@@ -1620,9 +1621,11 @@ def _ago(minutes: int) -> str:
 
 
 def _unread_words(kinds: dict) -> str:
-    """'his Outlook calendar', 'the calendars on his Mac', '2 of his Google
-    calendars', or more than one of them."""
-    out = ["his Outlook calendar"] if kinds.get("outlook") else []
+    """'his main calendar', 'his Outlook calendar', 'the calendars on his
+    Mac', '2 of his Google calendars', or more than one of them."""
+    out = ["his main calendar"] if kinds.get(_cp().MAIN) else []
+    if kinds.get("outlook"):
+        out.append("his Outlook calendar")
     if kinds.get("macos"):
         out.append("the calendars on his Mac")
     g = int(kinds.get("google") or 0)

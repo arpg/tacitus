@@ -109,6 +109,9 @@ TIE_WHY = ("with_people", "offer_hold", "owner_named")
 OUTLOOK = "outlook"
 # The calendars on this Mac, one calendar here: read together or not at all.
 MAC = "macos"
+# The main calendar while the record of which one it is cannot be read
+# (accounts.AccountsUnreadable): not Outlook, nor any other by name.
+MAIN = "main calendar"
 # The one name a window gives in `unread` when no calendar answered (a slow
 # or failed read with no good read to serve): never a calendar's own name.
 EVERY = "every calendar"
@@ -249,8 +252,8 @@ class LiveCalendars:
         if unknown:
             # The main calendar, whichever it is, is not read: never
             # Outlook's in place of another.
-            unread.append(OUTLOOK)
-            errors[OUTLOOK] = unknown
+            unread.append(MAIN)
+            errors[MAIN] = unknown
         elif backend == MAC:
             try:
                 got = _mod("accounts").calendar().get_calendar_view(start, end)
@@ -381,7 +384,7 @@ _NOTED: set = set()     # calendars this process put on the status light
 _CLEARED: set = set()   # calendars this process cleared from it at least once
 _SLACK = timedelta(hours=1)
 _LABEL = {"outlook": "the Outlook calendar", "google": "a Google calendar",
-          MAC: "the calendars on the Mac"}
+          MAC: "the calendars on the Mac", MAIN: "the main calendar"}
 
 
 def _mono() -> float:
@@ -399,8 +402,9 @@ def clear_cache() -> None:
 
 
 def _kind(calendar: str) -> str:
-    """outlook, macos or google: which calendar, never the account's address."""
-    return calendar if calendar in (OUTLOOK, MAC) else "google"
+    """outlook, macos, google or MAIN: which calendar, never the account's
+    address."""
+    return calendar if calendar in (OUTLOOK, MAC, MAIN) else "google"
 
 
 def _owner() -> bool:
@@ -427,11 +431,11 @@ def _backend() -> str:
 
 def _is_the_calendar(kind: str) -> bool:
     """Whether the main calendar, Outlook or the Mac's, is this install's: one
-    that is not read goes to the light only there. Neither is while the
-    record of the choice cannot be read: the light has a condition for that
-    (status_light.src_accounts)."""
+    that is not read goes to the light only there. Neither is, and MAIN goes
+    nowhere, while the record of the choice cannot be read: the light has a
+    condition for that (status_light.src_accounts)."""
     try:
-        return (_backend() or "graph") == {OUTLOOK: "graph", MAC: "macos"}[kind]
+        return (_backend() or "graph") == {OUTLOOK: "graph", MAC: "macos"}.get(kind)
     except _mod("accounts").AccountsUnreadable:
         return False
 
@@ -501,6 +505,8 @@ def _tally(which: str, part: _Part, errors: dict) -> None:
                         label, n, etype)
     if which != "ahead":
         return
+    if MAIN not in part.unread:
+        _FAILS.pop(MAIN, None)      # read again, it is under its own name
     for cal in part.read:
         n = _FAILS.pop(cal, 0)
         if n:
@@ -855,6 +861,11 @@ def lookup(people: list[Who], w: Window, *, now: datetime, days: int, per_person
             "why": w.why, "age_s": w.age_s, "people": out}
 
 
+def _main_unread() -> str:
+    """Why MAIN is not read, in the one plain sentence."""
+    return str(_mod("accounts").AccountsUnreadable())
+
+
 def events_with(refs, *, days: int | None = None, now: datetime | None = None, timeout: float | None = None,
                 source=None) -> dict:
     """The lookup for the people `refs` name (person ids or addresses): the
@@ -871,7 +882,7 @@ def events_with(refs, *, days: int | None = None, now: datetime | None = None, t
         return {"id": ev["id"], "calendar": ev["calendar"], "subject": ev["title"], "start": ev["start"],
                 "end": ev["end"], **local(ev), "all_day": ev["all_day"], "match": ev["match"]}
     return {"status": got["status"], "days_ahead": days, "calendars_read": got["read"],
-            "calendars_unread": got["unread"],
+            "calendars_unread": got["unread"], **({"why": _main_unread()} if MAIN in got["unread"] else {}),
             "people": [{"person": p["ref"], "status": p["status"], "next": [shown(e) for e in p["next"]],
                         "last": shown(p["last"])} for p in got["people"]],
             "how_to_tie": "ledger.py add|update ... --before-event <event id> [--lead-days N]: the row's "
@@ -920,6 +931,8 @@ def check_tie(event_id: str, *, people=(), conversation_id: str = "", lead_days:
     w = window(days=days, now=now, source=source)
     ev = w.by_id(event_id)
     if ev is None:
+        if MAIN in w.unread:
+            return {"ok": False, "error": f"{_main_unread()} Nothing is tied."}
         if w.unread:
             return {"ok": False, "error": f"the calendars could not be read now ({', '.join(w.unread)}): "
                                           "nothing is tied; try again later"}
@@ -1024,7 +1037,7 @@ def follow(*, apply: bool = False, now: datetime | None = None, source=None,
     for r in rows:
         tie = r["tie"]
         cal = str(tie.get("calendar") or OUTLOOK)
-        if cal in w.unread or (w.unread and not w.read):
+        if cal in w.unread or (w.unread and not w.read) or (MAIN in w.unread and cal in (OUTLOOK, MAC)):
             report["unread"].append(r["id"])
             continue
         ev = w.by_id(tie["id"])

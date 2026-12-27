@@ -466,7 +466,7 @@ def owner_choice() -> tuple[dict | None, str]:
             return {kind: _block(kind, doc.get(kind)) for kind in KNOWN}, ""
         path = _mod("native_accounts").scope_path()
         backend = (_read_copy(path) or {}).get("backend")
-    except (OSError, ValueError, _mod("owner_trust").OwnerTrustError) as e:
+    except (OSError, ValueError, RecursionError, _mod("owner_trust").OwnerTrustError) as e:
         return None, f"{path} is unreadable ({str(e)[:160]})"
     if isinstance(backend, dict) and any(backend.get(kind) in KNOWN[kind] for kind in KNOWN):
         return {kind: _block(kind, {"backend": backend.get(kind)}) for kind in KNOWN}, ""
@@ -475,8 +475,9 @@ def owner_choice() -> tuple[dict | None, str]:
 
 def _read_copy(path: Path) -> dict | None:
     """The JSON object `path` holds, read through the owner checks; None when
-    there is no such file. Raises OSError, ValueError or OwnerTrustError for
-    one that is there and cannot be read (SETTLE_WAITS)."""
+    there is no such file. Raises OSError, ValueError, RecursionError (nested
+    too deep) or OwnerTrustError for one that is there and cannot be read
+    (SETTLE_WAITS)."""
     ot = _mod("owner_trust")
     for wait in (*SETTLE_WAITS, None):
         try:
@@ -486,7 +487,7 @@ def _read_copy(path: Path) -> dict | None:
             return doc
         except FileNotFoundError:
             return None
-        except (OSError, ValueError, ot.OwnerTrustError):
+        except (OSError, ValueError, RecursionError, ot.OwnerTrustError):
             try:
                 age = time.time() - os.lstat(path).st_mtime
             except FileNotFoundError:

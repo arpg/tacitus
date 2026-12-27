@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from test_calendar_people import (CP, KIT, LAST, MEET, NOISE, NOW, Cal, _Pinned, block, ic,  # noqa: F401
-                                  lodge_row, owner_trust, world)
+                                  ledger, lodge_row, owner_trust, world)
 
 HEAD = "Meetings with the item's people (his calendars, times on his clock, America/Denver; data)"
 NEXT = (f'- Next: Wed 2026-12-16 10:00-10:30, with Kit Moreau (asker), certain: "Budget check-in" '
@@ -273,10 +273,34 @@ def test_a_damaged_record_of_the_choice_reads_no_main_calendar(monkeypatch, tmp_
                 _get_google_accounts=lambda: [{"email": G1}], _build_service=lambda a: svc)}
     monkeypatch.setattr(CP, "_mod", lambda name: mods.get(name) or real(name))
     events, read, unread, errors = CP.LiveCalendars().read(*AHEAD)
-    assert (events, read, unread, calls) == ([], [G1], ["outlook"], [])
-    assert isinstance(errors["outlook"], accounts.AccountsUnreadable)
+    assert (events, read, unread, calls) == ([], [G1], [CP.MAIN], [])
+    assert isinstance(errors[CP.MAIN], accounts.AccountsUnreadable)
     # The status light has a condition of its own for that file.
-    assert not CP._is_the_calendar(CP.OUTLOOK) and not CP._is_the_calendar(CP.MAC)
+    monkeypatch.setattr(CP, "_owner", lambda: True)
+    assert not any(CP._to_light(c, errors[CP.MAIN]) for c in (CP.MAIN, CP.OUTLOOK, CP.MAC))
+
+
+def test_a_main_calendar_nobody_knows_is_never_called_outlook(world, monkeypatch):
+    """The lookup, a tie and an item say the sentence or "main calendar", and
+    a row tied to an Outlook event stays as it is."""
+    import accounts
+    sentence = str(accounts.AccountsUnreadable())
+    rid = lodge_row()
+    ledger.patch(rid, None, before_event={"id": MEET["id"], "calendar": "outlook", "start": MEET["start"],
+                                          "all_day": False, "lead_days": 1, "why": "with_people"},
+                 actor=CP.FOLLOW_ACTOR)
+    cal = gated(monkeypatch, [], {CP.MAIN: accounts.AccountsUnreadable()})
+    cal.get = lambda *a: pytest.fail("the event was asked for on Outlook")
+    got = CP.events_with([KIT], now=NOW)
+    assert (got["status"], got["calendars_unread"], got["why"]) == ("unread", [CP.MAIN], sentence)
+    assert CP.check_tie(MEET["id"], people=[KIT], now=NOW)["error"] == f"{sentence} Nothing is tied."
+    assert CP.follow(apply=True, now=NOW)["unread"] == [rid]
+    text, ctx = block(rid)
+    assert "his main calendar could not be read now." in text and "Outlook" not in text
+    assert ctx.parts["calendar"].data["unread_kinds"] == {CP.MAIN: 1}
+    # Another calendar that is not read keeps the words it has.
+    gated(monkeypatch, [], {G1: RuntimeError("x")})
+    assert "why" not in CP.events_with([KIT], now=NOW)
 
 
 # ── the days back and the days ahead ─────────────────────────────────

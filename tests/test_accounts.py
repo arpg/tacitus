@@ -598,7 +598,8 @@ def _age(path: Path, seconds: float = 3600) -> None:
 def _damage(priv: Path, how: str) -> None:
     """An owner's copy that is there and cannot be read, written an hour ago."""
     p = priv / accounts.OWNER_FILE
-    _owner_copy(priv, {"torn": '{"mail": {"backend": "gm', "empty": "", "a list": "[1, 2]"}.get(
+    _owner_copy(priv, {"torn": '{"mail": {"backend": "gm', "empty": "", "a list": "[1, 2]",
+                       "nested too deep": "[" * 200_000}.get(
         how, {"calendar": {"backend": "google", "account": "rook.talbot@example.com"}}))
     if how == "others may write it":
         os.chmod(p, 0o666)
@@ -610,7 +611,7 @@ def _damage(priv: Path, how: str) -> None:
     _age(p)
 
 
-DAMAGED = ["torn", "empty", "a list", "others may write it", "the mac's copy"]
+DAMAGED = ["torn", "empty", "a list", "nested too deep", "others may write it", "the mac's copy"]
 UNREADABLE = ("Tacitus cannot read the file that says which mail and calendar are yours, so it reads neither. "
               "Run Tacitus's setup again on its computer to write that file new.")
 
@@ -765,6 +766,37 @@ def test_nothing_that_stays_up_reads_the_record_as_it_starts():
     assert {p.stem for p in files if at_import(p, takes)} == {"preprocess"}
 
 
+@pytest.mark.parametrize("how", ["torn", "a directory"])
+def test_the_bot_the_web_app_and_the_mediator_start_with_a_damaged_record(tmp_path, how):
+    """Each is imported whole in a process of its own, with a scratch home."""
+    code = '''
+import os, sys
+repo, how = sys.argv[1:]
+sys.path[:0] = [repo + "/tests", repo + "/preprocessor", repo]
+import accounts
+from preprocessor import accounts as as_part
+accounts.is_owner = as_part.is_owner = lambda: True
+import turn_harness
+
+def damage(private):
+    private.chmod(0o700)
+    p = private / "accounts.json"
+    p.mkdir() if how == "a directory" else p.write_text('{"mail": {"back')
+bot = turn_harness.import_bot(prepare=damage)
+os.environ["EA_PRIVATE_DIR"] = str(turn_harness._SCRATCH / "home" / ".ea-private")
+import mail_mediator, home_screen, status_light
+from preprocessor.chat import web_frontend
+assert bot.handle_message_async and mail_mediator.main and web_frontend
+assert accounts.unreadable_line() and as_part.unreadable_line()
+print("started")
+'''
+    env = {**os.environ, "HOME": str(tmp_path), "TMPDIR": str(tmp_path), "EA_DIR": str(tmp_path / "ea"),
+           "HTTPS_PROXY": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9"}
+    r = subprocess.run([sys.executable, "-c", code, str(REPO), how], env=env, capture_output=True, text=True,
+                       timeout=120)
+    assert r.returncode == 0 and r.stdout.endswith("started\n"), r.stderr[-3000:]
+
+
 def test_a_change_to_the_main_calendar_is_refused_with_the_sentence(private):
     _damage(private, "torn")
     assert accounts.calendar_write_refusal(owner=True) == UNREADABLE
@@ -806,6 +838,23 @@ def test_the_doctor_has_one_row_for_a_damaged_record(private, tmp_path, monkeypa
     [row] = doc.RESULTS
     assert (row["status"], row["name"]) == ("FAIL", "backend choice")
     assert UNREADABLE in row["detail"] and "accounts.json" in row["detail"]
+
+
+def test_the_doctor_asks_for_no_sign_in_while_the_record_is_damaged(private, tmp_path, monkeypatch):
+    """A person with Google alone is never sent to register a Microsoft app."""
+    doc = _doctor()
+    ea = _gmail_install(tmp_path)
+    _damage(private, "torn")
+    monkeypatch.setattr(doc, "RESULTS", [])
+    monkeypatch.setattr(doc, "_graph_auth_sources", lambda: [])
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    doc.check_backends(ea)
+    doc.check_auth(ea, env={})
+    rows = {r["name"]: r for r in doc.RESULTS}
+    assert [n for n, r in rows.items() if r["status"] == "FAIL"] == ["backend choice"]
+    assert rows["auth: mail and calendar sign-ins"]["detail"].startswith("not checked")
+    assert not [r for r in doc.RESULTS if "msal" in str(r) or "Microsoft" in str(r)]
+    assert {"auth: google drive", "auth: scheduled-send-hmac.key"} <= set(rows)
 
 
 def test_the_plain_line_hook_is_set_once_and_keeps_the_exit_status(monkeypatch, capsys):
