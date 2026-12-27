@@ -2,7 +2,7 @@
 """gate_advisories: known advisories for the packages of the Graph gate on a Mac.
 
     python3 scripts/dev/gate_advisories.py                     print them
-    python3 scripts/dev/gate_advisories.py --issue OWNER/REPO  keep one issue on them (the workflow)
+    python3 scripts/dev/gate_advisories.py --issue OWNER/REPO  only say on an issue that there is something (the workflow)
 
 deploy/macos/graph-gate-packages.txt pins each package at one version, for
 the one Python version Apple ships. This asks the OSV database
@@ -17,10 +17,13 @@ until that date.
 "No advisories" counts only when the database answered for every package and
 also knows an old version that has some. Everything else is "could not ask".
 
-.github/workflows/gate-advisories.yml runs it each day. Standard library only;
-`--issue` calls `gh`.
+.github/workflows/gate-advisories.yml runs it each day with `--issue`. The
+issue and the workflow's log are public, and an advisory nobody has judged is
+not: there it says only that there is something to look at and how to see it.
+No package, version, id or number of advisories, also not in an error.
+Standard library only; `--issue` calls `gh`.
 
-Exit 0: nothing to say, or the issue is up to date (closed when nothing is
+Exit 0: nothing to say, or the issue is as it must be (closed when nothing is
 left). 1: advisories printed. 2: could not ask, or could not write the issue.
 """
 from __future__ import annotations
@@ -33,7 +36,7 @@ import subprocess
 import sys
 import time
 import urllib.request
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,12 +48,20 @@ PACKAGES = "deploy/macos/graph-gate-packages.txt"
 JUDGED = "scripts/dev/gate-advisories-judged.txt"
 OSV = "https://api.osv.dev/v1/query"
 KNOWN_BAD = ("requests", "2.30.0")  # has advisories: a database that says "none" is not answering
-TITLE = "The Graph gate on a Mac uses packages with known advisories"
 BOT = "github-actions[bot]"
 WAITS = (5, 20)  # seconds before the second and the third try
-_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{3,60}")
-_VERSION = re.compile(r"[0-9][A-Za-z0-9.+!-]{0,40}")
-_LINK = re.compile(r"osv\.dev/vulnerability/([A-Za-z0-9-]+)")
+QUIET = timedelta(days=30)
+
+# What the public sees: fixed texts, so nothing the check found can be in them.
+TITLE = "The daily check of the Graph gate's packages has something to look at"
+SEE = "`python3 scripts/dev/gate_advisories.py`"
+BODY = f"""The daily check of the Graph gate's packages on a Mac found something that a person has to look at. This issue is public, so it does not say what.
+
+To see it, run {SEE} on a computer with an up-to-date copy of the repository. It also says what to do.
+
+Do not write here what it shows. The check closes this issue when nothing is left (`.github/workflows/gate-advisories.yml`). Keep the title: the check finds the issue by it.
+"""
+REMINDER = f"The check still finds something to look at, and it can be new. Run {SEE} again to see it. Do not write here what it shows."
 
 
 class CannotAsk(RuntimeError):
@@ -81,7 +92,7 @@ def judged(text: str) -> dict[str, date]:
             continue
         parts = line.split(None, 2)
         try:
-            if len(parts) != 3 or not _ID.fullmatch(parts[0]):
+            if len(parts) != 3:
                 raise ValueError
             out[parts[0]] = date.fromisoformat(parts[1])
         except ValueError:
@@ -107,14 +118,12 @@ def advisories(name: str, version: str, ask=fetch) -> list[dict]:
         if rec.get("withdrawn"):
             continue
         ids = {rec["id"], *(rec.get("aliases") or [])}
-        if not all(_ID.fullmatch(i) for i in ids):
-            raise CannotAsk(f"{OSV}: an advisory id of {name} is not readable")
         fixes = [e["fixed"] for a in rec.get("affected") or []
                  if pins.normalize((a.get("package") or {}).get("name") or "") == pins.normalize(name)
                  for r in a.get("ranges") or [] if r.get("type") == "ECOSYSTEM"
                  for e in r.get("events") or [] if "fixed" in e]
         # The nearest fix above the pin: an older line's fix is not a way forward.
-        fixes = [f for f in fixes if _VERSION.fullmatch(f) and pins.below(version, f)]
+        fixes = [f for f in fixes if pins.below(version, f)]
         entry = {"ids": ids, "fixed": min(fixes, key=pins._vkey, default="")}
         for other in [o for o in out if o["ids"] & ids]:
             out.remove(other)
@@ -164,24 +173,18 @@ def line(f: dict, python: str) -> str:
             False: f"which does not support Python {python}.",
             None: f"but PyPI did not say whether that version supports Python {python}."}[f["supported"]]
     again = " Judged before; its date to look again has come." if f["again"] else ""
-    return f"- **{f['name']} {f['version']}**: [{f['id']}](https://osv.dev/vulnerability/{f['id']}). {fix}{again}"
+    return f"{f['name']} {f['version']}: https://osv.dev/vulnerability/{f['id']} . {fix}{again}"
 
 
-def body(findings: list[dict], python: str) -> str:
-    return f"""The Graph gate on a Mac runs on Apple's Python {python} with packages at fixed versions (`{PACKAGES}`). These versions have a known advisory:
-
-{chr(10).join(line(f, python) for f in findings)}
-
+def advice(python: str) -> str:
+    return f"""
 An advisory is about the package. This check does not know whether the gate uses the part it is about.
-
-**What to do with each one**
-
-- A fixed version supports Python {python}: change the version and its hashes in `{PACKAGES}` (`python3 scripts/pinned_packages.py line NAME==VERSION` prints them).
-- It does not affect the gate: add one line to `{JUDGED}` with the id, a date to look again and the reason.
-- It does affect the gate, and no fixed version supports Python {python}: do not write here how. Use a private advisory (`SECURITY.md`).
-
-A daily check writes over this text, and closes the issue when nothing is left (`.github/workflows/gate-advisories.yml`). Put notes in a comment, and keep the title.
-"""
+What to do with each one:
+- A fixed version supports Python {python}: change the version and its hashes in {PACKAGES}
+  (python3 scripts/pinned_packages.py line NAME==VERSION prints them).
+- It does not affect the gate: add one line to {JUDGED}. That file is public.
+- It does affect the gate, and no fixed version supports Python {python}: write it only in a private
+  advisory (SECURITY.md), never in an issue, a pull request or the judged file."""
 
 
 def gh_api(path: str, method: str = "GET", payload: dict | None = None):
@@ -193,52 +196,60 @@ def gh_api(path: str, method: str = "GET", payload: dict | None = None):
     return json.loads(r.stdout)
 
 
-def keep_issue(repo: str, text: str, api=gh_api) -> str:
-    """Open the issue, or bring the open one up to date; with no text, close
-    it, so an advisory that comes back gets a new one. A comment, which GitHub
-    sends to people, only for an advisory the issue does not name."""
+def keep_issue(repo: str, something: bool, now: datetime, api=gh_api) -> str:
+    """One open issue while there is something to look at, closed when nothing
+    is left. A comment, which GitHub sends to people, when the issue has been
+    quiet for 30 days: it does not tell the public that the list changed."""
     mine = api(f"repos/{repo}/issues?state=open&creator={BOT.replace('[', '%5B').replace(']', '%5D')}&per_page=100")
     issue = next((i for i in mine if i["title"] == TITLE and i["user"]["login"] == BOT), None)
-    if not text:
-        if issue is None:
-            return "no issue is open"
-        api(f"repos/{repo}/issues/{issue['number']}", "PATCH", {"state": "closed"})
-        return f"closed #{issue['number']}"
     if issue is None:
+        if not something:
+            return "No issue is open."
         made = api(f"repos/{repo}/issues", "POST",
-                   {"title": TITLE, "body": text, "labels": ["security", "platform:macos"]})
-        return f"opened #{made['number']}"
-    number, old = issue["number"], (issue.get("body") or "").replace("\r\n", "\n")
-    if old.strip() == text.strip():
-        return f"#{number} is up to date"
-    new = sorted(set(_LINK.findall(text)) - set(_LINK.findall(old)))
-    if new:  # first: a body that has the id already would hide a comment that failed
-        api(f"repos/{repo}/issues/{number}/comments", "POST", {"body": "New in the list: " + ", ".join(new) + "."})
-    api(f"repos/{repo}/issues/{number}", "PATCH", {"body": text})
-    return f"updated #{number}"
+                   {"title": TITLE, "body": BODY, "labels": ["security", "platform:macos"]})
+        return f"Opened #{made['number']}."
+    path = f"repos/{repo}/issues/{issue['number']}"
+    if not something:
+        api(path, "PATCH", {"state": "closed"})
+        return f"Closed #{issue['number']}."
+    if now - datetime.fromisoformat(issue["updated_at"].replace("Z", "+00:00")) >= QUIET:
+        api(f"{path}/comments", "POST", {"body": REMINDER})
+    return f"#{issue['number']} is open."
+
+
+def look(now: datetime) -> tuple[list[dict], str]:
+    """(what a person has to look at, the gate's Python version)."""
+    script = (ROOT / "deploy/macos/graph-gate.sh").read_text(encoding="utf-8")
+    python = re.search(r"^PY_FOR=(\d+\.\d+)$", script, re.M).group(1)
+    return check((ROOT / PACKAGES).read_text(encoding="utf-8"),
+                 (ROOT / JUDGED).read_text(encoding="utf-8"), python, now.date()), python
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--issue", metavar="OWNER/REPO", help="open or update the one issue there")
+    ap.add_argument("--issue", metavar="OWNER/REPO", help="only say on the one issue there that there is something")
     a = ap.parse_args(argv)
+    now = datetime.now(timezone.utc)
     try:
-        script = (ROOT / "deploy/macos/graph-gate.sh").read_text(encoding="utf-8")
-        python = re.search(r"^PY_FOR=(\d+\.\d+)$", script, re.M).group(1)
-        findings = check((ROOT / PACKAGES).read_text(encoding="utf-8"),
-                         (ROOT / JUDGED).read_text(encoding="utf-8"),
-                         python, datetime.now(timezone.utc).date())
-        if not findings:
-            print("No advisory to look at.")
-        if a.issue:
-            print(keep_issue(a.issue, body(findings, python) if findings else ""))
-            return 0
-        if findings:
-            print("\n".join(line(f, python) for f in findings))
-        return 1 if findings else 0
+        findings, python = look(now)
     except Exception as e:  # noqa: BLE001 - whatever went wrong, the run is not a clean one
-        print(f"::error::Could not check the Graph gate's packages for advisories: {type(e).__name__}: {e}")
+        # The public log does not get the error's text: it can name a package.
+        print(f"::error::The check got no answer that counts. To see why, run {SEE}." if a.issue
+              else f"Could not check the Graph gate's packages for advisories: {type(e).__name__}: {e}")
         return 2
+    if a.issue:
+        try:
+            print(keep_issue(a.issue, bool(findings), now))
+        except Exception as e:  # noqa: BLE001 - it knows only yes or no, so its error can say no more
+            print(f"::error::Could not keep the issue: {type(e).__name__}: {e}")
+            return 2
+        return 0
+    if not findings:
+        print("No advisory to look at.")
+        return 0
+    print("\n".join(line(f, python) for f in findings))
+    print(advice(python))
+    return 1
 
 
 if __name__ == "__main__":

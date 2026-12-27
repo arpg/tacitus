@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 import sys
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -60,19 +60,6 @@ def test_one_advisory_in_two_databases_is_one_line_with_the_later_fix(turn):
     assert _check(records[::turn], "PYSEC-2029-7 2030-01-11 the gate has no proxy") == []
 
 
-@pytest.mark.parametrize("id_", ["GHSA-aaaa [x](https://example.org)", "@someone", "GHSA-`aaaa`"])
-def test_an_id_that_is_not_one_stops_the_check(id_):
-    """The issue is public, and the database's text goes into it."""
-    for record in (_record(id_), _record("GHSA-aaaa", id_)):
-        with pytest.raises(ga.CannotAsk):
-            _check([record])
-
-
-def test_a_fixed_version_that_is_not_one_stays_out_of_the_line():
-    [found] = _check([_record("GHSA-aaaa", events=({"introduced": "0"}, {"fixed": "9.9 @all [x](y)"}))])
-    assert found["fixed"] == "" and "@all" not in ga.line(found, "3.9")
-
-
 def test_a_withdrawn_advisory_is_left_out():
     assert _check([_record("GHSA-aaaa", withdrawn="2029-01-01T00:00:00Z")]) == []
 
@@ -110,7 +97,7 @@ def test_a_judged_advisory_is_left_out_until_its_date(id_):
     assert "Judged before" in ga.line(back[0], "3.9")
 
 
-@pytest.mark.parametrize("line", ["GHSA-aaaa", "GHSA-aaaa 2030-02-01", "GHSA-aaaa soon no proxy", "a/b 2030-02-01 x"])
+@pytest.mark.parametrize("line", ["GHSA-aaaa", "GHSA-aaaa 2030-02-01", "GHSA-aaaa soon no proxy"])
 def test_a_judged_line_that_does_not_read_stops_the_check(line):
     with pytest.raises(ga.CannotAsk):
         _check(judged=line)
@@ -168,35 +155,25 @@ def test_the_real_files_read_and_the_exit_code_says_what_happened(monkeypatch, c
         return {"vulns": [_record("GHSA-aaaa", name="requests")]} if body["version"] == ga.KNOWN_BAD[1] else {}
     real = ga.check
     monkeypatch.setattr(ga, "check", lambda *a: real(*a, ask=ask))
-    texts = []
-    monkeypatch.setattr(ga, "keep_issue", lambda repo, text: texts.append(text) or "no issue is open")
+    told = []
+    monkeypatch.setattr(ga, "keep_issue", lambda repo, something, now: told.append(something) or "No issue is open.")
     assert ga.main(["--issue", "made/up"]) == 0
-    assert texts == [""]
+    assert told == [False]
     assert {"msal", "pyjwt", "cryptography"} <= set(asked)
 
-    def down(*a):
-        raise ga.CannotAsk("down")
-    monkeypatch.setattr(ga, "check", down)
-    assert ga.main(["--issue", "made/up"]) == 2
-    assert "::error::Could not check" in capsys.readouterr().out
 
-
-def test_findings_go_to_the_issue_and_an_issue_not_written_is_an_error(monkeypatch):
-    found = _check([_record("GHSA-aaaa")])
-    monkeypatch.setattr(ga, "check", lambda *a: found)
-    sent = []
-    monkeypatch.setattr(ga, "keep_issue", lambda repo, text: sent.append((repo, text)) or "opened #1")
-    assert ga.main(["--issue", "made/up"]) == 0
-    assert sent[0][0] == "made/up" and "GHSA-aaaa" in sent[0][1]
+def test_a_person_who_runs_it_sees_everything(monkeypatch, capsys):
+    monkeypatch.setattr(ga, "look", lambda now: (_check([_record("GHSA-aaaa")]), "3.9"))
     assert ga.main([]) == 1
-
-    def refused(repo, text):
-        raise ga.CannotAsk("403")
-    monkeypatch.setattr(ga, "keep_issue", refused)
-    assert ga.main(["--issue", "made/up"]) == 2
+    out = capsys.readouterr().out
+    assert "Made_Up.client 1.2.3" in out and "GHSA-aaaa" in out and "1.3.0" in out and "SECURITY.md" in out
 
 
-# -- the one issue ---------------------------------------------------------------
+# -- what the public sees --------------------------------------------------------
+KEEP = ga.keep_issue
+NOW = datetime(2030, 1, 10, 6, 41, tzinfo=timezone.utc)
+
+
 class GitHub:
     def __init__(self, *issues):
         self.issues, self.writes = list(issues), []
@@ -208,49 +185,71 @@ class GitHub:
         return {"number": 7}
 
 
-def _issue(text, login=ga.BOT, title=ga.TITLE):
-    return {"number": 5, "title": title, "user": {"login": login}, "body": text}
+def _issue(days=0, login=ga.BOT, title=ga.TITLE):
+    quiet_since = (NOW - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"number": 5, "title": title, "user": {"login": login}, "body": "", "updated_at": quiet_since}
 
 
-def _text(*ids):
-    return ga.body(_check([_record(i) for i in ids]), "3.9")
+@pytest.mark.parametrize("issues", [(), (_issue(days=40),)])
+def test_the_log_and_the_issue_are_the_same_whatever_the_check_found(monkeypatch, capsys, issues):
+    seen = []
+    for ids in (["GHSA-aaaa"], ["GHSA-bbbb", "CVE-2029-1", "GHSA-cccc"]):
+        monkeypatch.setattr(ga, "look", lambda now, ids=ids: (_check([_record(i) for i in ids]), "3.9"))
+        github = GitHub(*issues)
+        monkeypatch.setattr(ga, "keep_issue", lambda repo, something, now, real=KEEP, g=github:
+                            real(repo, something, NOW, g))
+        assert ga.main(["--issue", "made/up"]) == 0
+        assert len(github.writes) == 1
+        out = capsys.readouterr()
+        seen.append((out.out, out.err, github.writes))
+    assert seen[0] == seen[1]
+    assert not re.search(r"made.up.client|1\.2\.3|1\.3\.0|GHSA|CVE", str(seen), re.I)
 
 
-def test_the_first_advisory_opens_an_issue():
-    github = GitHub(_issue("", login="someone"), _issue("", title="Another"))
-    ga.keep_issue("made/up", _text("GHSA-aaaa"), github)
+def test_a_check_that_fails_is_red_and_keeps_the_reason_out_of_the_public_log(monkeypatch, capsys):
+    def down(now):
+        raise ga.CannotAsk("made-up-client 1.2.3 GHSA-aaaa")
+    monkeypatch.setattr(ga, "look", down)
+    assert ga.main(["--issue", "made/up"]) == 2
+    out = "".join(capsys.readouterr())
+    assert out.startswith("::error::") and "made-up-client" not in out and "GHSA" not in out
+    assert ga.main([]) == 2
+    assert "made-up-client" in capsys.readouterr().out
+
+
+def test_an_issue_not_written_is_red_and_says_why(monkeypatch, capsys):
+    def refused(*a):
+        raise ga.CannotAsk("403")
+    monkeypatch.setattr(ga, "look", lambda now: (_check([_record("GHSA-aaaa")]), "3.9"))
+    monkeypatch.setattr(ga, "keep_issue", refused)
+    assert ga.main(["--issue", "made/up"]) == 2
+    out = capsys.readouterr().out
+    assert out.startswith("::error::") and "403" in out and "GHSA" not in out
+
+
+# -- the one issue ---------------------------------------------------------------
+def test_something_to_look_at_opens_one_issue():
+    github = GitHub(_issue(login="someone"), _issue(title="Another"))
+    ga.keep_issue("made/up", True, NOW, github)
     [(method, path, payload)] = github.writes
-    assert (method, path, payload["title"]) == ("POST", "", ga.TITLE)
+    assert (method, path, payload["title"], payload["body"]) == ("POST", "", ga.TITLE, ga.BODY)
 
 
-def test_the_same_list_writes_nothing():
-    github = GitHub(_issue(_text("GHSA-aaaa").replace("\n", "\r\n")))
-    ga.keep_issue("made/up", _text("GHSA-aaaa"), github)
-    assert github.writes == []
+@pytest.mark.parametrize("days, writes", [
+    (29, []), (30, [("POST", "/5/comments", {"body": ga.REMINDER})])])
+def test_an_open_issue_gets_a_reminder_only_after_30_quiet_days(days, writes):
+    github = GitHub(_issue(days=days))
+    ga.keep_issue("made/up", True, NOW, github)
+    assert github.writes == writes
 
 
-def test_a_new_advisory_updates_the_open_issue_and_says_which():
-    github = GitHub(_issue(_text("GHSA-aaaa")))
-    ga.keep_issue("made/up", _text("GHSA-aaaa", "GHSA-bbbb"), github)
-    assert [(m, p) for m, p, _ in github.writes] == [("POST", "/5/comments"), ("PATCH", "/5")]
-    assert github.writes[0][2]["body"] == "New in the list: GHSA-bbbb."
-
-
-def test_with_nothing_left_the_open_issue_closes_and_one_that_comes_back_gets_a_new_one():
-    github = GitHub(_issue("", login="someone"), _issue(_text("GHSA-aaaa")))
-    ga.keep_issue("made/up", "", github)
+def test_with_nothing_left_the_open_issue_closes():
+    github = GitHub(_issue(login="someone"), _issue(days=40))
+    ga.keep_issue("made/up", False, NOW, github)
     assert github.writes == [("PATCH", "/5", {"state": "closed"})]
-    github = GitHub(_issue("", login="someone"))
-    ga.keep_issue("made/up", "", github)
+    github = GitHub(_issue(login="someone"))
+    ga.keep_issue("made/up", False, NOW, github)
     assert github.writes == []
-    ga.keep_issue("made/up", _text("GHSA-aaaa"), github)
-    assert [(m, p) for m, p, _ in github.writes] == [("POST", "")]
-
-
-def test_one_that_is_done_leaves_the_list_without_a_comment():
-    github = GitHub(_issue(_text("GHSA-aaaa", "GHSA-bbbb")))
-    ga.keep_issue("made/up", _text("GHSA-bbbb"), github)
-    assert [(m, p) for m, p, _ in github.writes] == [("PATCH", "/5")]
 
 
 # -- the workflow ----------------------------------------------------------------
