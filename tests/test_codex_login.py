@@ -194,6 +194,13 @@ def test_the_owners_codex_has_work_only_while_it_sorts_mail(monkeypatch, tmp_pat
         (tmp_path / "auth.json").write_text("{}")
         assert cl.owner_used() and not cl.owner_left_out()
         (tmp_path / "auth.json").unlink()
+        # Only a container without the volume goes by the record of the runs.
+        m.setattr(cl, "recorded_at", lambda account, what: 1.0 if (account, what) == (cl.OWNER, "refused") else None)
+        assert not cl.owner_turned_away()
+        m.setattr(os.path, "ismount", lambda p: False)
+        assert cl.owner_turned_away()
+        m.setitem(on, "remote", True)
+        assert not cl.owner_turned_away(), "a local model sorts the mail"
     for k, v in (("enabled", False), ("remote", True), ("model", "claude")):
         was, on[k] = on[k], v
         assert not cl.owner_used() and cl.main(["sorts-mail"]) == 1, k

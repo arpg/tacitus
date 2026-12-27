@@ -143,6 +143,46 @@ def test_the_docker_install_says_what_the_missing_second_sign_in_costs(look, mon
     assert "codex: sorting mail" not in look(["codex"])
 
 
+@pytest.mark.parametrize("on", [True, False])
+def test_the_docker_install_says_the_same_of_claude(look, monkeypatch, tmp_path, on):
+    import claude_login
+    import codex_confined
+    command = "docker compose run --rm owner claude auth login"
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    monkeypatch.setattr(claude_login, "sorts_mail", lambda: on)
+    monkeypatch.setattr(claude_login, "owner_left_out", lambda: True)
+    monkeypatch.setattr(codex_confined, "in_image", lambda: False)
+    assert "claude: sorting mail" not in look(["claude"]), "a computer that is no container"
+    monkeypatch.setattr(codex_confined, "in_image", lambda: True)
+    row = look(["claude"])["claude: sorting mail"]
+    if on:
+        assert row["status"] == "WARN" and "no mail is sorted" in row["detail"] and row["fix"] == command
+    else:
+        assert row["status"] == "INFO" and "cannot sort your mail" in row["detail"] and command in row["detail"]
+    assert ("claude: sorting mail" in look(["claude", "codex"])) == on, "with both, Codex may sort it"
+    assert "claude: sorting mail" not in look(["codex"])
+
+
+@pytest.mark.parametrize("signed_in,status", [(True, "PASS"), (False, "FAIL"), (None, "WARN")])
+def test_the_docker_install_checks_the_claude_that_sorts_the_mail(look, monkeypatch, signed_in, status):
+    import claude_login
+    import codex_confined
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    monkeypatch.setattr(codex_confined, "in_image", lambda: True)
+    monkeypatch.setattr(claude_login, "owner_left_out", lambda: False)
+    monkeypatch.setattr(claude_login, "state", lambda account: (signed_in, None))
+    monkeypatch.setattr(claude_login, "owner_used", lambda: False)
+    assert "your Claude login" not in look(["claude"])
+    monkeypatch.setattr(claude_login, "owner_used", lambda: True)
+    row = look(["claude"])["your Claude login"]
+    assert row["status"] == status
+    if signed_in:
+        monkeypatch.setattr(claude_login, "owner_refused", lambda: True)
+        row = look(["claude"])["your Claude login"]
+        assert row["status"] == "WARN" and "refused" in row["detail"]
+    assert "docker compose run --rm owner claude auth login" in row["fix"]
+
+
 def test_a_codex_that_is_not_kept_current_gets_the_one_command(look, monkeypatch):
     import update_status
     said = {"mode": "layout", "channel": "stable"}

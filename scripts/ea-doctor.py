@@ -300,6 +300,7 @@ def check_model_logins(home: Path, ea_dir: Path):
     if "claude" in up:
         check_ea_bot_claude(home, others=[m for m in up if m != "claude"])
         check_claude_token_copies(home, ea_dir)
+        check_owner_claude(alone=up == ["claude"])
     if "codex" in up:
         check_ea_bot_codex(others=[m for m in up if m != "codex"])
         check_owner_codex()
@@ -384,6 +385,40 @@ def check_owner_codex():
              f"{cl.sign_in_command(cl.OWNER)}, if your mail is not sorted")
     else:
         tell(name, f"{cl.words(cl.OWNER, found)}; {then}", cl.sign_in_command(cl.OWNER))
+
+
+def check_owner_claude(alone: bool):
+    """The owner's own Claude in the Docker install, where it has a sign-in
+    of its own and a person may leave it out: a warning while Claude is to
+    sort the mail, else a note where Claude is the only AI (`alone`). On a
+    computer that is no container nothing is asked: on a Mac a login is in
+    the keychain, which a run over ssh cannot open."""
+    import claude_login as cl
+    import codex_confined
+    if not codex_confined.in_image():
+        return
+    step = cl.sign_in_command(cl.OWNER)
+    if cl.owner_left_out():
+        row, why = "claude: sorting mail", "you have no Claude sign-in of your own here, so "
+        if cl.sorts_mail():
+            warn(row, why + "no mail is sorted. Everything else works", step)
+        elif alone:
+            info(row, why + f"Claude cannot sort your mail. Everything else works. To sign in: {step}")
+        return
+    if not cl.owner_used():
+        return
+    name = "your Claude login"
+    signed_in = cl.state(cl.OWNER)[0]
+    if signed_in and cl.owner_refused():
+        warn(name, "the last run that sorts your mail was refused for this sign-in, and that mail waits. Did you sign "
+             "in again since? Then this ends when the mail is sorted", step)
+    elif signed_in:
+        ok(name, "claude auth status: logged in (it sorts your mail)")
+    elif signed_in is None:
+        warn(name, "your own Claude did not say whether it is signed in", f"{step}, if your mail is not sorted")
+    else:
+        fail(name, "your own Claude, which sorts your mail, is signed out; no mail is sorted until it is signed in",
+             step)
 
 
 def check_ea_bot_claude(home: Path, others: list[str] | tuple = ()):
