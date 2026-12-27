@@ -159,11 +159,17 @@ class _Clock:
         self._end = time.monotonic() + seconds
         self._lock = threading.Lock()
         self._sockets: list[socket.socket] = []
-        self.up = False
         self.request: requests.PreparedRequest | None = None    # the last one sent, for the error
         self._timer = threading.Timer(seconds, self._stop)
         self._timer.daemon = True
         self._timer.start()
+
+    @property
+    def up(self) -> bool:
+        """Whether the time is up. The clock says so, not the timer: on a
+        busy computer the timer's thread can run late, after the socket's
+        own time-out."""
+        return time.monotonic() >= self._end
 
     def left(self) -> float:
         """The time until just after the limit, so the clock is up first.
@@ -188,7 +194,6 @@ class _Clock:
 
     def _stop(self) -> None:
         with self._lock:
-            self.up = True
             for sock in self._sockets:
                 self._shut(sock)
 

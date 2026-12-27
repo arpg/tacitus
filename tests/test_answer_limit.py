@@ -185,6 +185,15 @@ def test_the_limit_holds_for_tls_and_through_a_proxy(server):
             web.get("https://127.0.0.1:%d/" % mute.getsockname()[1], timeout=WAIT)
 
 
+def test_the_limit_is_the_clocks_when_the_timer_runs_late(monkeypatch):
+    timer = threading.Timer                                     # on a busy computer its thread can wait
+    monkeypatch.setattr(http_answer.threading, "Timer", lambda seconds, stop: timer(seconds + 5, stop))
+    mute = socket.create_server(("127.0.0.1", 0))
+    with mute, in_time(), pytest.raises(requests.exceptions.ReadTimeout, match="did not come"):
+        with http_answer.within(LIMIT) as web:
+            web.get("https://127.0.0.1:%d/" % mute.getsockname()[1], timeout=WAIT)
+
+
 def test_no_further_address_is_called_when_the_time_is_up(server, monkeypatch):
     called = []
 
