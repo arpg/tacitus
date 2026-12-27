@@ -53,8 +53,8 @@ def no_length():
 
 
 def go_on():
-    while True:
-        yield b"HTTP/1.1 100 Continue\r\n\r\n" * 50
+    """Slowly: some releases of Python refuse more than 100 of these."""
+    yield from _more(b"HTTP/1.1 100 Continue\r\n\r\n")
 
 
 def silent():
@@ -136,9 +136,8 @@ def test_an_answer_that_does_not_end_is_a_time_out(server, page, stream):
             got = web.get(server.base + "/page", timeout=WAIT, stream=stream)
             list(got.iter_content(65536))
     assert len(server.asked) == 1
-    # The connection is closed, and not only left. A server that waits, or
-    # one whose flood fills what the system holds for it, does not see that.
-    if page not in (silent, go_on):
+    # The connection is closed, and not only left. A server that waits does not see that.
+    if page is not silent:
         assert server.ended.wait(30)
 
 
