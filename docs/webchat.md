@@ -893,7 +893,7 @@ a card's buttons.
 |---|---|---|
 | Tacitus stopped (the bot's service); no briefing today | the sentinel's `results.json`, every 10 minutes | problem |
 | Scheduled work stopped (the cron heartbeat) | the sentinel | problem, pushes |
-| Claude sign-in needs you; Codex sign-in needs you | the sentinel, for each model in use here (model_routing.watched); Codex's is ea-bot's own sign-in, and yours where your own Codex sorts the mail (codex_login.py) | problem, pushes. Each carries Sign in again, which says `connect Codex` or `connect Claude` (preprocessor/hosted_signin.py), except where the card cannot work, and it clears at once when the new login is in place; warn while it stops nothing: Claude, itself signed in, does the work of a Codex that is signed out, or no task and no scheduled plugin needs Claude and Codex is signed in |
+| Claude sign-in needs you; Codex sign-in needs you | the sentinel, for each model in use here (model_routing.watched); ea-bot's own sign-in, and yours for the one that sorts the mail (codex_login.py, claude_login.py) | problem, pushes. Each carries Sign in again, which says `connect Codex` or `connect Claude` (preprocessor/hosted_signin.py), except where the card cannot work, and it clears at once when the new login is in place; warn while it stops nothing: Claude, itself signed in, does the work of a Codex that is signed out, or no task and no scheduled plugin needs Claude and Codex is signed in |
 | Mail sign-in needs you (the ledger sync's last run found no Outlook token); Mail helper stopped (the mediator's unit, where mail mediation is on) | the sentinel | problem, pushes. Mail sign-in needs you carries Sign in again, which says `connect Outlook` (preprocessor/outlook_signin.py), except where the Graph gate holds the sign-in with its sign-in from the chat off (the default); it clears once a chat sign-in saved, before the sentinel's next run |
 | Program files unprotected (the deploy tree's check) | the sentinel | problem, pushes |
 | Work held: the pause cannot be read, so no scheduled run starts and chat answers nothing | the pause as a scheduled run reads it (`ea_config.scheduled_pause`), on each tick | problem, pushes |
@@ -1509,7 +1509,16 @@ carries no other words: no name, no project, no line of the post, and no
 Ask; opened with one list, it shows its mail as a Send card shows its
 quoted thread, and its note goes with code's fixed words alone (Home
 items, The item unfolded); a request keeps its block in Action requests, and So far
-today names a kept row "A kept message". When the keep check cannot run,
+today names a kept row "A kept message". An opened item whose mail is kept
+only because an applicant wrote or is quoted in it has Show this thread to
+Tacitus, with a line that asks first; each item of a thread the owner
+opened, a closed one too, has Keep it private again
+(`home_items.keep_choice`, `Hooks.keep` and `Hooks.show`,
+`preprocessor/thread_keep.py`; docs/remote-llm.md, "Open one kept
+thread"). The bot decides again at the tap whether the thread may open,
+the answer carries the item at its new level, and a step of the deeper
+briefing never runs either choice. Where the keep list or a rule keeps the
+thread, one line says so in place of the button. When the keep check cannot run,
 every item from mail reads `local`. The folded briefing is the post's own
 text, whose kept lines are already fixed.
 
@@ -3851,11 +3860,13 @@ Every button the owner presses, on a card, on Home or in a thread's
 header, is one of six verbs, or Edit for a draft that exists, or Tell
 Tacitus for the note on a Home item, or one of a meeting thread's two
 fixed notes (Reply with times, Send an invite), or Not mine, For my
-commute, Same matter or Not the same on an opened Home item, and the
-line after the press says what happened in the same verb, then the one
-fact he needs ("Done. It is off your list.", "Not done. Tacitus holds it
-until you want it.", "Later. It comes back on Friday."). A line after a failure says what did not happen and the one
-thing to do next ("Nothing was done. Try again in a minute.").
+commute, Same matter, Not the same, Show this thread to Tacitus or Keep it
+private again on an opened Home item, and the line after the press says
+what happened in the same verb, then the one fact he needs ("Done. It is
+off your list.", "Not done. Tacitus holds it until you want it.", "Later.
+It comes back on Friday."). A line after a failure says what did not
+happen and the one thing to do next ("Nothing was done. Try again in a
+minute.").
 
 | Verb | Its forms | Instead of |
 |---|---|---|
@@ -3866,6 +3877,7 @@ thing to do next ("Nothing was done. Try again in a minute.").
 | Reply with times, Send an invite (an exception: a meeting thread's two fixed notes, the owner's own sentences, and Send an invite on a sent reply's card that agrees a time; the invite waits for Create, behind the lock) | Reply with times, Send an invite | Typing "get back to them with times" or "send an invite" |
 | Not mine, For my commute (exceptions: the owner's own words on an opened item; Not mine closes it with no archive and the briefing learns from it, For my commute puts it on the next commute and Not for my commute takes it off) | Not mine, For my commute, Not for my commute | |
 | Same matter, Not the same (an exception: the owner's answer on an opened item that may belong with another open item, same_matter.py; Same matter makes the two one item, Not the same keeps them apart for good) | Same matter, Not the same | Merge, Not a duplicate |
+| Show this thread to Tacitus, Keep it private again (an exception: the owner's answer on an opened item whose mail is kept from hosted models, for that thread alone; "Kept mail" above) | Show this thread to Tacitus, Keep it private again | Allow, Unlock, Release |
 | Done | Done, Done (N), Done: I sent it; a reply's No reply needed; a work part's Submitted (Returned, Delivered): X | Close, Close all, Mark done, Mark it done, Mark all done, Handled, Sent myself, Not needed, All submitted |
 | Later | Later (Tomorrow, Monday, Pick a date), Later: waiting on them, Later: a day | Skip 3 days, Waiting on someone, Wait until a day |
 | Not done | Not done | Still open, Reopen, Not done yet, Needs me |

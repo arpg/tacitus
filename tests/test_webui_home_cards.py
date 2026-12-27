@@ -568,6 +568,43 @@ def test_kept_mail_opens_to_its_fixed_line_outlook_done_and_later(app):
     assert not errors, errors
 
 
+def test_a_kept_thread_is_shown_and_kept_again_from_its_item_on_a_phone(app):
+    """The button asks first: Cancel sends nothing. OK shows the bot's
+    line and the button that takes it back, which works too."""
+    from playwright.sync_api import expect
+    page, stub, errors = home_app(app, "kept", **PHONE)
+    opens = set()  # the owner's store, in memory: the mail side has its own tests (test_thread_keep.py)
+
+    def show(conv, on, row=None):
+        (opens.add if on else opens.discard)(conv)
+        return {"ok": True, "said": "Done. Claude can read this thread now." if on else "Done. This thread is private again."}
+    stub.real.hooks.keep = lambda conv, row=None: {"open": conv in opens, "can": conv not in opens, "names": "Claude"}
+    stub.real.hooks.show = show
+    block = opened(page, "reply:response-r2")
+    button = block.get_by_role("button", name="Show this thread to Tacitus", exact=True)
+    asked = []
+    page.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    button.tap()
+    wait_for(lambda: asked)
+    assert asked[0].startswith("Claude can then read this thread like your other mail")
+    settled(page)
+    wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
+    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
+    wait_for(lambda: stub.acts == [] and not opens)
+    page.once("dialog", lambda d: d.accept())
+    button.tap()
+    expect(block.locator(".h-note")).to_have_text("Done. Claude can read this thread now.")
+    back = block.get_by_role("button", name="Keep it private again", exact=True)
+    expect(back).to_be_visible()
+    expect(button).to_have_count(0)
+    assert opens == {"conv-r2"}
+    back.tap()
+    expect(block.locator(".h-note")).to_have_text("Done. This thread is private again.")
+    expect(button).to_be_visible()
+    wait_for(lambda: not opens and [a["choice"] for a in stub.acts] == ["show", "unshow"])
+    assert not errors, errors
+
+
 def test_a_device_that_may_not_press_card_buttons_sees_homes_choices_locked_too(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)

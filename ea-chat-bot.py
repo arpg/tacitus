@@ -983,6 +983,7 @@ from preprocessor.chatbot.replies import (  # noqa: E402,F401
     _home_not_needed, _home_outlook, _HOME_NOTES, _HOME_NOTES_LOCK, _HOME_NOTE_SAID,
     HOME_NOTE_CHARS, HOME_NOTE_SAID_CHARS, HOME_NOTE_SHOW_S, HOME_NOTE_KEEP_S, HOME_MAIL_CHARS,
     _load_home_notes, _save_home_notes, _home_room, _home_rooms_changed, _home_rooms_not_now,
+    _home_keep, _home_show,
     _home_tell, _home_note_prompt, _home_tap_direction, _home_tap, _home_note, _note_answer,
     _note_turn_ended, _home_notes, _home_mail,
 )
@@ -1105,6 +1106,8 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         _home_of.hooks.notes = _home_notes
         _home_of.hooks.mail = _home_mail
         _home_of.hooks.room = _home_room
+        _home_of.hooks.keep = _home_keep
+        _home_of.hooks.show = _home_show
         from preprocessor import home_items as _home_items_mod
         _home_of.hooks.sent = lambda: _home_items_mod.sent_of(_load_draft_confirms())  # a send's line on the row it left open
 

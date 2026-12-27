@@ -677,24 +677,51 @@ def test_a_record_seen_half_written_is_read_again(private, monkeypatch):
     assert accounts.unreadable_line(owner=True) and waits == [0]
 
 
-def test_a_record_replaced_all_the_time_is_never_an_error(private, monkeypatch):
+@pytest.fixture
+def private_here(private, monkeypatch):
+    """The private directory by a short path: owner_choice() cuts what it
+    says to a length, and a long path leaves no room for the reason."""
+    monkeypatch.chdir(private)
+    monkeypatch.setenv("EA_PRIVATE_DIR", ".")
+
+
+def test_a_record_replaced_all_the_time_is_never_an_error(private_here):
     docs = [{"calendar": {"backend": b}} for b in ("google", "macos")]
     accounts.write_owner_choice(docs[0])
-    stop = threading.Event()
+    written = []
 
     def write():
-        n = 0
-        while not stop.is_set():
-            n += 1
+        for n in range(100):
             accounts.write_owner_choice(docs[n % 2])
+            written.append(n)
+            time.sleep(0.001)
     t = threading.Thread(target=write)
     t.start()
     try:
-        seen = {accounts.configured("calendar", owner=True) for _ in range(300)}
+        while t.is_alive():
+            doc, why = accounts.owner_choice()
+            assert doc, why or "the record was read as missing"
+            assert doc["calendar"]["backend"] in ("google", "macos")
     finally:
-        stop.set()
         t.join()
-    assert seen <= {"google", "macos"}
+    assert len(written) == 100, "the writer stopped early"
+
+
+def test_a_record_replaced_between_its_open_and_its_check_is_read_again(private_here, monkeypatch):
+    accounts.write_owner_choice({"calendar": {"backend": "google"}})
+    real_open, opened = os.open, []
+
+    def open_then_replace(path, *a, **k):
+        fd = real_open(path, *a, **k)
+        if path == accounts.OWNER_FILE:
+            opened.append(path)
+            if len(opened) == 1:
+                accounts.write_owner_choice({"calendar": {"backend": "macos"}})
+        return fd
+    monkeypatch.setattr(os, "open", open_then_replace)
+    doc, why = accounts.owner_choice()
+    assert doc, why
+    assert doc["calendar"]["backend"] == "macos" and len(opened) == 2
 
 
 def _script(tmp_path, private, *argv):
