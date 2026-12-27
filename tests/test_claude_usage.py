@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
 """The usage tracker reports the account the EA runs on.
 
-What must hold: from any process that is not the resident, get_usage()
-runs the tracker as the resident and returns what it prints; the
-resident's own process (or an explicit token) reads its own credentials;
-a failed delegation is an error, not a silent fallback to the caller's
-account; the report names the account; the time helpers are sane.
+What must hold: from any process that is not the resident, the account's
+name and plan are looked up as the resident; a failed lookup names nobody,
+never the caller's own account; the report names the account; the time
+helpers are sane.
 
 The footer and the `usage` report come from the plan's windows a Claude
-run reported (rate_limits.py) before the usage endpoint: a fresh reading
-makes no API call; a stale one shows its age; a malformed event saves
-nothing and raises nothing; the endpoint is the last fallback, asked at
-most once per gap from the footer path; only the report starts a refresh
-run.
+run reported (rate_limits.py) and from nothing else: a stale reading shows
+its age; a malformed event saves nothing and raises nothing; with no
+reading the footer shows the time alone and the report says that there is
+none yet; only the report starts a refresh run, at most once per gap; no
+code here makes a network call or reads a login.
 """
 from __future__ import annotations
 
 import io
 import json
 import os
+import socket
+import subprocess
 import sys
 import tempfile
 import types
@@ -34,8 +35,19 @@ tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
 if not os.environ.get("EA_PRIVATE_DIR"):
     os.environ["EA_PRIVATE_DIR"] = tempfile.mkdtemp(prefix="usage-private-")
 
+import pytest  # noqa: E402
+
 import claude_usage as cu  # noqa: E402
 import rate_limits as rl  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def no_call_goes_out(monkeypatch):
+    """No test here opens a connection or starts a program, unless it
+    stands in for it: footer_usage and report_usage need neither."""
+    monkeypatch.setattr(socket.socket, "connect", _no_call)
+    monkeypatch.setattr(subprocess, "run", _no_call)
+
 
 # The shape Claude Code 2.1 prints, with made-up numbers and one extra window.
 EVENT = {"type": "rate_limit_event",
@@ -72,72 +84,13 @@ def _snapshot_file(d: Path, *, age_s=0, **kw) -> Path:
 
 
 def _no_call(*a, **k):
-    raise AssertionError("no API call is expected here")
-
-
-def _endpoint_ok():
-    now = datetime.now(timezone.utc)
-    return {"session_percent_used": 40.0, "session_reset": (now + timedelta(hours=2)).isoformat(),
-            "daily_percent_used": 61.0, "daily_reset": (now + timedelta(days=3)).isoformat(),
-            "error": None, "account": "kit.lowell@example.com", "plan": "max"}
+    raise AssertionError("no call is expected here")
 
 
 def test_should_delegate_only_from_another_user_with_a_resident_present():
-    assert cu.should_delegate("resident", "crh", Path("/home/ea-bot"))
-    assert not cu.should_delegate("resident", cu.RESIDENT_USER, Path("/home/ea-bot"))
-    assert not cu.should_delegate("resident", "crh", None)
-    assert not cu.should_delegate("self", "crh", Path("/home/ea-bot"))
-
-
-def test_delegation_returns_the_residents_payload_and_fails_closed():
-    real = cu.subprocess.run
-    seen = []
-
-    def fake_run(cmd, **kw):
-        seen.append(cmd)
-        return types.SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(
-            {"session_percent_used": 2.0, "session_reset": "2026-09-12T14:39:59+00:00",
-             "daily_percent_used": 11.0, "daily_reset": "2026-09-17T11:59:59+00:00",
-             "error": None, "account": "jo.ambrose4@example.com", "plan": "max"}))
-    cu.subprocess.run = fake_run
-    try:
-        out = cu._usage_as_resident()
-    finally:
-        cu.subprocess.run = real
-    assert out["account"] == "jo.ambrose4@example.com" and out["session_percent_used"] == 2.0
-    cmd = seen[0]
-    assert cmd[:4] == ["sudo", "-n", "-u", cu.RESIDENT_USER] and "--self" in cmd and "--json" in cmd
-    assert cmd[5].endswith("claude_usage.py")
-
-    def failing_run(cmd, **kw):
-        return types.SimpleNamespace(returncode=1, stderr="sudo: a password is required", stdout="")
-    cu.subprocess.run = failing_run
-    try:
-        out = cu._usage_as_resident()
-    finally:
-        cu.subprocess.run = real
-    assert out["error"] and cu.RESIDENT_USER in out["error"]
-    assert "session_percent_used" not in out, "never fall back to the caller's account"
-
-
-def test_get_usage_with_a_token_reads_self_and_names_the_account():
-    real_get = cu.requests.get
-    real_info = cu.account_info
-    cu.requests.get = lambda url, **kw: types.SimpleNamespace(
-        raise_for_status=lambda: None,
-        json=lambda: {"five_hour": {"utilization": 11.0, "resets_at": "2026-09-12T19:19:59+00:00"},
-                      "seven_day": {"utilization": 52.0, "resets_at": "2026-09-13T08:59:59+00:00"}})
-    cu.account_info = lambda: {"account": "wren.fairbanks84@example.edu", "plan": "team"}
-    try:
-        u = cu.get_usage(token="tok")
-    finally:
-        cu.requests.get = real_get
-        cu.account_info = real_info
-    assert u["session_percent_used"] == 11.0 and u["daily_percent_used"] == 52.0
-    assert u["account"].endswith("example.edu") and u["plan"] == "team" and u["error"] is None
-    report = cu.format_usage_report(u)
-    assert "*Account:* wren.fairbanks84@example.edu (team)" in report
-    assert "Session (5h rolling):* 11% used" in report and "Weekly (7d rolling):* 52% used" in report
+    assert cu.should_delegate("someone-else", Path("/home/ea-bot"))
+    assert not cu.should_delegate(cu.RESIDENT_USER, Path("/home/ea-bot"))
+    assert not cu.should_delegate("someone-else", None)
 
 
 def test_time_helpers():
@@ -242,60 +195,41 @@ def test_only_an_owner_process_saves_to_the_default_file():
     assert not (Path(os.environ["EA_PRIVATE_DIR"]) / rl.FILE_NAME).exists()
 
 
-def test_the_footer_uses_a_fresh_reading_with_no_api_call():
+def test_the_footer_uses_the_saved_reading_with_its_age():
     path = _snapshot_file(Path(tempfile.mkdtemp()), age_s=20)
-    u = cu.footer_usage(fetch=_no_call, path=path, memo={})
+    u = cu.footer_usage(path=path)
     assert u["session_percent_used"] == 12.0 and u["daily_percent_used"] == 37.0
-    assert u["source"] == "run" and u["age_s"] < 60
+    assert u["age_s"] < 60
     footer = cu.format_usage_footer(u, 45.0, label="EA resident")
     assert footer.startswith("\n\n---\n_EA resident: 45s · 12% session (resets in 2h 59m)")
     assert "37% weekly (resets in 3d 23h)" in footer and "checked" not in footer
-    # Older than SHOW_AGE_AFTER_S but still fresh: no call, the age shows.
+    # Older than SHOW_AGE_AFTER_S: the age shows.
     path = _snapshot_file(Path(tempfile.mkdtemp()), age_s=15 * 60 + 5)
-    u = cu.footer_usage(fetch=_no_call, path=path, memo={})
+    u = cu.footer_usage(path=path)
     assert "· checked 15m ago_" in cu.format_usage_footer(u, 3.0)
 
 
-def test_the_footer_falls_back_to_the_endpoint_once_per_gap():
-    d = Path(tempfile.mkdtemp())
-    path = d / rl.FILE_NAME
-    calls = []
+def test_with_no_reading_there_is_none_yet():
+    """No reading and no refresh: the footer has the time alone, and the
+    report says so in plain words, with no fault in them."""
+    none = Path(tempfile.mkdtemp()) / "none.json"
+    assert cu.footer_usage(path=none) == {"error": cu.NO_READING}
+    assert cu.format_usage_footer(cu.footer_usage(path=none), 7.0) == "\n\n---\n_EA: 7s_"
+    words = "There is no Claude usage to show yet. The numbers come with Claude's " \
+            "answers, so ask again after its next one."
 
-    def fetch():
-        calls.append(1)
-        return _endpoint_ok()
-    memo = {}
-    u = cu.footer_usage(fetch=fetch, path=path, memo=memo)
-    assert u["session_percent_used"] == 40.0 and u["source"] == "endpoint" and len(calls) == 1
-    # The answer is saved: the next footer reads it, with no call.
-    assert rl.load(path=path)["source"] == "endpoint"
-    assert cu.footer_usage(fetch=_no_call, path=path, memo={})["daily_percent_used"] == 61.0
-
-    # An endpoint that refuses is asked once per ENDPOINT_RETRY_S, not per reply.
-    calls.clear()
-    memo = {}
-
-    def refusing():
-        calls.append(1)
-        return {"error": "429 Too Many Requests"}
-    empty = d / "none.json"
-    assert cu.footer_usage(fetch=refusing, path=empty, memo=memo) == {"error": "429 Too Many Requests"}
-    assert cu.footer_usage(fetch=refusing, path=empty, memo=memo)["error"]
-    assert len(calls) == 1
-    assert cu.format_usage_footer({"error": "x"}, 7.0) == "\n\n---\n_EA: 7s_"
-
-    # A stale reading and a refusing endpoint: the stale reading, with its age.
-    stale = _snapshot_file(Path(tempfile.mkdtemp()), age_s=2 * 3600 + 60)
-    u = cu.footer_usage(fetch=refusing, path=stale, memo={})
-    assert u["session_percent_used"] == 12.0 and u["age_s"] > 7200
-    assert cu.format_usage_footer(u, 9.0).endswith("· checked 2h 1m ago_")
-    # A fetch that raises is the same as a refusal.
-    assert cu.footer_usage(fetch=_no_call, path=d / "none2.json", memo={})["error"]
+    def failing():
+        raise RuntimeError("the run did not start")
+    for refresh in (None, lambda: None, failing):
+        u = cu.report_usage(refresh=refresh, account_lookup=_no_call, path=none, memo={})
+        assert u == {"error": cu.NO_READING} and cu.format_usage_report(u) == words
+    # A fault of the reader itself is named as one.
+    assert cu.format_usage_report({"error": "disk"}) == ":warning: I could not read the Claude usage: disk"
 
 
 def test_a_window_that_reset_since_the_reading_is_not_shown_as_current():
     path = _snapshot_file(Path(tempfile.mkdtemp()), age_s=40, hours=-1)
-    u = cu.footer_usage(fetch=_no_call, path=path, memo={})
+    u = cu.footer_usage(path=path)
     assert u["session_percent_used"] is None and u["ended"] == ["five_hour"]
     footer = cu.format_usage_footer(u, 5.0)
     assert "session" not in footer and "37% weekly" in footer
@@ -303,18 +237,18 @@ def test_a_window_that_reset_since_the_reading_is_not_shown_as_current():
     assert "*Session (5h rolling):* it reset at" in report and "No newer reading yet." in report
 
 
-def test_the_report_order_is_reading_then_refresh_then_endpoint():
+def test_the_report_order_is_reading_then_refresh_then_the_older_reading():
     lookup = lambda: {"account": "kit.lowell@example.com", "plan": "max"}  # noqa: E731
-    # 1. A fresh reading: no refresh run, no API call.
+    # 1. A fresh reading: no refresh run.
     path = _snapshot_file(Path(tempfile.mkdtemp()), age_s=12 * 60)
-    u = cu.report_usage(refresh=_no_call, fetch=_no_call, account_lookup=lookup, path=path, memo={})
+    u = cu.report_usage(refresh=_no_call, account_lookup=lookup, path=path, memo={})
     report = cu.format_usage_report(u)
     assert "*Account:* kit.lowell@example.com (max)" in report
     assert "*Session (5h rolling):* 12% used" in report and "*Weekly (7d rolling):* 37% used" in report
     assert "*Weekly, Opus models:*" not in report
     assert report.endswith("_From Tacitus's last Claude run, 12m ago_")
 
-    # 2. A stale reading: the refresh run saves a new one, and no API call.
+    # 2. A stale reading: the refresh run saves a new one.
     path = _snapshot_file(Path(tempfile.mkdtemp()), age_s=3 * 3600)
     runs = []
 
@@ -323,41 +257,33 @@ def test_the_report_order_is_reading_then_refresh_then_endpoint():
         # windows that reset from now: a fixed time would pass and drop the window
         rl.note_stream_event(_event(opus=0.05), source="chat:usage", path=path)
     memo = {}
-    u = cu.report_usage(refresh=refresh, fetch=_no_call, account_lookup=lambda: {}, path=path, memo=memo)
+    u = cu.report_usage(refresh=refresh, account_lookup=lambda: {}, path=path, memo=memo)
     assert runs == [1] and u["age_s"] < 60 and u["session_percent_used"] == 12.0
     report = cu.format_usage_report(u)
     assert "*Account:* the Claude login Tacitus runs on" in report
     assert "*Weekly, Opus models:* 5% used" in report
     assert report.endswith("_From Tacitus's last Claude run, just now_")
 
-    # 3. The refresh saves nothing: the endpoint. A second ask in the gap
-    #    starts no second run.
-    path = _snapshot_file(Path(tempfile.mkdtemp()), age_s=3 * 3600)
+    # 3. The refresh saves nothing: the stale reading, with its age. A
+    #    second ask in the gap starts no second run.
+    path = _snapshot_file(Path(tempfile.mkdtemp()), age_s=3 * 3600 + 30)
     memo = {}
-    u = cu.report_usage(refresh=lambda: runs.append(2), fetch=_endpoint_ok, account_lookup=_no_call,
-                        path=path, memo=memo)
-    assert runs[-1] == 2 and u["source"] == "endpoint" and u["daily_percent_used"] == 61.0
-    assert cu.format_usage_report(u).endswith("_Checked just now_")
-    cu.report_usage(refresh=lambda: runs.append(3), fetch=_endpoint_ok, path=path, memo=memo)
+    u = cu.report_usage(refresh=lambda: runs.append(2), account_lookup=lookup, path=path, memo=memo)
+    assert runs[-1] == 2 and u["session_percent_used"] == 12.0
+    report = cu.format_usage_report(u)
+    assert "*Account:* kit.lowell@example.com (max)" in report
+    assert report.endswith("_From Tacitus's last Claude run, 3h ago_")
+    cu.report_usage(refresh=lambda: runs.append(3), account_lookup=lookup, path=path, memo=memo)
     assert 3 not in runs
 
-    # 4. The endpoint refuses too: the stale reading, with its age.
-    path = _snapshot_file(Path(tempfile.mkdtemp()), age_s=3 * 3600 + 30)
-    u = cu.report_usage(refresh=lambda: None, fetch=lambda: {"error": "403 scope"},
-                        account_lookup=lambda: {}, path=path, memo={})
-    assert u["session_percent_used"] == 12.0
-    assert cu.format_usage_report(u).endswith("_From Tacitus's last Claude run, 3h ago_")
-
-    # 5. Nothing at all: one plain error.
-    u = cu.report_usage(refresh=None, fetch=lambda: {"error": "403 scope"},
-                        path=Path(tempfile.mkdtemp()) / "none.json", memo={})
-    assert u == {"error": "403 scope"}
-    assert cu.format_usage_report(u).startswith(":warning: I could not read the Claude usage.")
+    # 4. An account lookup that fails leaves the numbers as they are.
+    u = cu.report_usage(account_lookup=_no_call, path=path, memo={})
+    assert u["daily_percent_used"] == 37.0 and "account" not in u
 
 
 def test_a_reading_at_the_limit_says_so():
     path = _snapshot_file(Path(tempfile.mkdtemp()), status="rejected")
-    u = cu.report_usage(fetch=_no_call, account_lookup=lambda: {}, path=path, memo={})
+    u = cu.report_usage(account_lookup=lambda: {}, path=path, memo={})
     assert u["limited"] is True
     assert ":warning: The plan's limit is reached." in cu.format_usage_report(u)
 
@@ -427,6 +353,4 @@ def test_the_cron_pipe_saves_the_reading_and_passes_the_reply_through():
 
 
 if __name__ == "__main__":
-    import pytest
-
     sys.exit(pytest.main([__file__, "-q"]))

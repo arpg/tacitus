@@ -91,7 +91,7 @@ RUN = textwrap.dedent(r"""
         "offline": ns["_login_lost_message"]().split(":")[0],
         "push title": push_notify.title_for("morning-briefing"),
         "drive done": google_signin.SERVICES["drive"]["done"],
-        "usage": claude_usage.format_usage_report({"age_s": 60, "source": "saved"}),
+        "usage": claude_usage.format_usage_report({"age_s": 60}),
         "redirect": mail_links.redirect_warning(["https://www.google.com/url?q=https://example.test"]),
         "persistence": persistence_digest.render(
             {"changed": [], "added": ["/e/plugins/x/run.py"], "removed": []}, {},

@@ -14,19 +14,17 @@ dir (`preprocessor/rate_limits.py`). These runs all use the resident's
 Claude login (ea-bot), the account whose quota the EA spends. The owner's
 own Claude login is a different account with its own quota.
 
-- The footer reads the saved reading and makes no API call per reply. A
-  reading older than 10 minutes shows its age ("checked 2h ago"). When
-  the reading is older than 30 minutes, the footer asks the usage
-  endpoint, at most once every 15 minutes, and saves its answer.
+- The footer reads the saved reading and makes no API call. A reading
+  older than 10 minutes shows its age ("checked 2h ago").
 - The `usage` command reads the saved reading when it is under 30
   minutes old. Otherwise it starts a one-word Claude run on the cheapest
   model (at most once every 5 minutes), whose stream saves a new reading.
-  This run spends a little quota, so a footer never starts one. The
-  usage endpoint (`https://api.anthropic.com/api/oauth/usage`, read as
-  the resident) is the last fallback, then the older reading with its
-  age.
-- The long-lived `CLAUDE_CODE_OAUTH_TOKEN` (macOS) cannot read the usage
-  endpoint. The saved readings work with it.
+  This run spends a little quota, so a footer never starts one. When the
+  run gives no reading, the report shows the older one with its age.
+- With no reading at all, the footer shows the time alone, and the
+  report says that there is no usage to show yet.
+- The numbers do not depend on how the resident signed in to Claude: a
+  browser login and a long-lived token give the same report.
 
 ### Codex and the local model
 
