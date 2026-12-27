@@ -1441,8 +1441,8 @@ Today through the ledger: a "done" verdict is a close proposal ("Looks
 done?"), a held reply is its question in the reply queue. A record an
 older run stored with its list (`view`) is read as its text alone. The
 call returns True, so run-agent.sh writes the post marker
-and the sentinel's "No briefing today" and "No afternoon update" keep
-working. With Home only, Today shows each of today's texts folded under
+and the sentinel's "A briefing is missing" and "An afternoon update is
+missing" keep working. With Home only, Today shows each of today's texts folded under
 the list ("This afternoon's update", "This morning's briefing"), as the
 post would have shown it, with Ask, and the push opens that text
 (`#/home/<agent>`); it waits for the end of quiet hours, and Today in view

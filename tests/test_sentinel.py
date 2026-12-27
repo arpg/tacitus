@@ -445,6 +445,7 @@ def test_deferred_queue_recent_ok():
 def test_recent_failures_detects_fatal():
     with tempfile.TemporaryDirectory() as td:
         _setup(Path(td))
+        sentinel.BOOTSTRAP_FILE.write_text(json.dumps({"marker_first_seen_ts": time.time() - 9 * 86400}))
         (sentinel.LOG_DIR / "morning-briefing-20260610-040001.log").write_text(
             "starting...\nFATAL: preprocessor failed and no stale briefing\n")
         ok, detail = sentinel.check_recent_failures()
@@ -1056,7 +1057,7 @@ def test_afternoon_missed_alarms():
                 {"afternoon-catchup": {"date": "2026-06-09", "ts": "x"}}))  # stale
             ok, detail = sentinel.check_afternoon_posted()
             assert not ok, detail
-            assert "did not post today" in detail
+            assert "did not post" in detail
         finally:
             sentinel._local_now = orig
 
@@ -1130,8 +1131,8 @@ def test_deploy_integrity_tolerates_a_docs_only_gap_but_not_a_runtime_one(monkey
 
 
 def test_breaker_detail_names_the_service_and_error_kind_only():
-    """The detail is fingerprinted: a failure count or the full error text
-    would re-alert on every probe of a dead service."""
+    """The service, and one of a fixed set of kinds of error: no failure
+    count and no text of the error."""
     import retry_policy
     orig = retry_policy.open_breakers
     retry_policy.open_breakers = lambda: [
@@ -1142,7 +1143,7 @@ def test_breaker_detail_names_the_service_and_error_kind_only():
         ok, detail = sentinel.check_circuit_breakers()
         assert not ok
         assert detail.startswith("circuit breaker OPEN: remote-llm (HTTP 5xx), "
-                                 "remote-llm-tune (timed out after 330s) ")
+                                 "remote-llm-tune (timeout) ")
         assert "15" not in detail and "<html>" not in detail
         retry_policy.open_breakers = lambda: []
         assert sentinel.check_circuit_breakers() == (True, "no open circuit breakers")
@@ -1166,7 +1167,7 @@ def test_breaker_detail_says_what_each_graph_lane_does():
 
     try:
         assert detail("graph") == (
-            "circuit breaker OPEN: graph (HTTP 5xx after 6 attempts) — "
+            "circuit breaker OPEN: graph (HTTP 5xx) — "
             "the owner's own mail actions still try once each")
         bg = detail("graph-background")
         assert bg.endswith("— background mail jobs are failing fast"), bg
@@ -1197,10 +1198,10 @@ def test_an_outage_that_answers_502_503_and_504_in_turn_is_one_alert():
                 {"service": "graph-background", "failures": 3,
                  "last_error": f"HTTP {c} after 6 attempts"}]
             seen.add(sentinel.check_circuit_breakers()[1])
-        assert len(seen) == 1 and "HTTP 5xx after 6 attempts" in seen.pop()
+        assert len(seen) == 1 and "(HTTP 5xx)" in seen.pop()
         retry_policy.open_breakers = lambda: [
             {"service": "graph", "failures": 3, "last_error": "HTTP 429 after 6 attempts"}]
-        assert "(HTTP 429 after 6 attempts)" in sentinel.check_circuit_breakers()[1]
+        assert "(HTTP 429)" in sentinel.check_circuit_breakers()[1]
     finally:
         retry_policy.open_breakers = orig
 

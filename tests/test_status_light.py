@@ -464,7 +464,7 @@ def test_the_sentinel_keeps_one_breaker_outage_one_alert(tmp_path, monkeypatch):
     S.cmd_check(as_json=True, force_alert=False)
     assert len(posted) == 2
     # any other check still alerts on a different failure of itself
-    assert S._fingerprint_detail("ea_bot_login", "a") != S._fingerprint_detail("ea_bot_login", "b")
+    assert S._problem_keys("ea_bot_login", "a") != S._problem_keys("ea_bot_login", "b")
 
 
 @pytest.mark.parametrize("check, whose, words", [
