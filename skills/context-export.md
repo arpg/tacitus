@@ -31,7 +31,7 @@ than from a manifest.
 
 The bot already ran `context_export.py collect` which gathered:
 - Thread messages from chat
-- Full email bodies for any Outlook messages referenced in the thread
+- The body of each Outlook message the thread names, as far as the user's privacy rules allow
 - Downloaded email attachments to disk
 - Matched obligations ledger entries
 
@@ -48,6 +48,11 @@ The manifest path is provided in the prompt. Read it. It contains:
 - `ledger_entries`: related obligation tracker entries with status, deadlines, notes
 - `has_attachments`: whether attachment files were downloaded
 - `exported_at`: timestamp
+- `emails_kept`: how many emails the user's privacy rules hold back
+
+An email or an entry with `kept_level` has only what those rules give out:
+its text can be a summary, or one line with a date. Write what is there.
+Do not guess the rest and do not look for it.
 
 ### 2. Write the briefing markdown
 

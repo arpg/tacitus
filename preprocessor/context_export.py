@@ -6,6 +6,10 @@ Two subcommands:
   collect  — gather emails, attachments, and ledger entries from a thread
   package  — bundle briefing markdown + attachments into deliverables
 
+collect writes the manifest twice: manifest.json holds everything, for the
+owner and the local model; hosted-manifest.json is what a hosted model and
+the resident's account may have of it (hosted_manifest).
+
 Runs as the owner (needs Graph API access for email fetching). Its workspace is
 an owner-private directory (the bot uses ~/.ea-private/exports/<stamp>/):
 an owner process refuses a workspace inside the resident's EA tree, since
@@ -35,6 +39,7 @@ import owner_trust
 import resident_io
 
 MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024  # 5MB cap per file
+HOSTED_MANIFEST = "hosted-manifest.json"
 
 
 class _HTMLStripper(HTMLParser):
@@ -77,14 +82,17 @@ def extract_message_ids(text: str) -> list[str]:
     return ids
 
 
-def fetch_email_context(message_id: str) -> dict | None:
-    """Fetch full email body and metadata via Graph API."""
+def fetch_email_context(message_id: str, held: dict | None = None) -> dict | None:
+    """Fetch full email body and metadata via Graph API. `held` gets the
+    message itself, by its id, for the keep check (hosted_manifest)."""
     try:
         import accounts
         graph = accounts.mail()
         msg = graph.get_message_full(message_id)
         if not msg or "error" in msg:
             return None
+        if held is not None:
+            held[message_id] = msg
 
         body_raw = msg.get("body", {}).get("content", "")
         body_type = msg.get("body", {}).get("contentType", "text")
@@ -230,6 +238,43 @@ def find_related_ledger_entries(message_ids: list[str], thread_text: str) -> lis
     return matches
 
 
+def hosted_manifest(manifest: dict, held: dict) -> dict:
+    """The manifest as a hosted model and the resident's account may have
+    it: each email and each ledger row as a lane on its own reads it
+    (mail_privacy.messages_view, item_context.rows_for_lane), since the
+    export leaves this computer. `held` is {id: the message the email was
+    made from}. A kept email carries no file list, `emails_kept` counts
+    them, and rows that cannot be checked are left out."""
+    import item_context
+    import mail_privacy
+    emails = manifest.get("emails") or []
+    views = mail_privacy.messages_view([held.get(e["id"]) or {"id": e["id"], "receivedDateTime": e.get("date")}
+                                        for e in emails])
+    shown, kept = [], {}
+    for email, view in zip(emails, views):
+        if view is None:
+            files = [{k: v for k, v in a.items() if k != "path"} for a in email.get("attachments") or []]
+            shown.append({**email, "attachments": files} if files else email)
+            continue
+        shown.append(view)
+        for ref in (email["id"], (held.get(email["id"]) or {}).get("conversationId")):
+            if ref:
+                kept[ref] = view.get("kept_level") or ""
+    rows = []
+    for row in manifest.get("ledger_entries") or []:
+        # A row about a kept email is no more open than the email is here.
+        level = kept.get(row.get("source_message_id")) or kept.get(row.get("conversation_id"))
+        rows.append({**row, "kept_level": level} if level else row)
+    try:
+        rows = item_context.rows_for_lane(rows)
+    except Exception as e:
+        print(f"context_export: the ledger rows are left out, the keep check failed: {str(e)[:120]}",
+              file=sys.stderr)
+        rows = []
+    out = {k: v for k, v in manifest.items() if k != "export_dir"}
+    return {**out, "emails": shown, "ledger_entries": rows, "emails_kept": sum(v is not None for v in views)}
+
+
 def _refused(e: Exception) -> None:
     print(json.dumps({"status": "error", "error": str(e)}))
     sys.exit(2)
@@ -256,9 +301,10 @@ def cmd_collect(args):
 
     # Fetch emails
     emails = []
+    held: dict = {}
     all_attachments = []
     for mid in message_ids:
-        email_ctx = fetch_email_context(mid)
+        email_ctx = fetch_email_context(mid, held)
         if email_ctx and "error" not in email_ctx:
             emails.append(email_ctx)
             if email_ctx.get("has_attachments"):
@@ -283,6 +329,7 @@ def cmd_collect(args):
 
     manifest_path = output_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2, default=str))
+    (output_dir / HOSTED_MANIFEST).write_text(json.dumps(hosted_manifest(manifest, held), indent=2, default=str))
 
     print(json.dumps({
         "status": "ok",

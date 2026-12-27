@@ -3984,6 +3984,43 @@ def read_view(verb: str, data, *, turn=None):
     return seal_output(verb, data, index=index, cfg=cfg, ctx=ctx, only=kept, fixed_local=fixed, inline=False)
 
 
+def messages_view(messages: list, *, turn=None) -> list:
+    """What a hosted turn may have in place of each Graph message an owner
+    process holds, in their order: None where it may have the message as it
+    is, else the row read_view gives it (`text`, and `kept_level` for kept
+    mail). The messages of one thread are asked for together. When the
+    check cannot run, or a message does not say who sent it (_check_row),
+    the messages of that thread come back as kept on the machine
+    (fixed_view)."""
+    out: list = [None] * len(messages)
+    try:
+        if not remote_llm.enforcing("mail") or reads_full(turn):
+            return out
+    except Exception as e:
+        print(f"mail_privacy: mail is held back, the keep check failed: {str(e)[:120]}", file=sys.stderr)
+        return [fixed_view(m, "get-conversation") for m in messages]
+    threads: dict[str, list[int]] = {}
+    for i, m in enumerate(messages):
+        threads.setdefault(str(m.get("conversationId") or f"alone-{i}"), []).append(i)
+    for places in threads.values():
+        try:
+            rows = [dict(_check_row(messages[i])[0]) for i in places]
+            if not all(r["id"] and r["conversation_id"] for r in rows):
+                raise ValueError("a message has no id or no thread")
+            asked = json.loads(json.dumps(rows))
+            read_view("get-conversation", {"conversation_id": rows[0]["conversation_id"], "messages": rows},
+                      turn=turn)
+            for i, row, before in zip(places, rows, asked):
+                if row != before:
+                    # Hidden recipients and the folder are for the check alone.
+                    out[i] = {k: v for k, v in row.items() if k not in ("participants", "parentFolderId")}
+        except Exception as e:
+            print(f"mail_privacy: a thread is held back, the keep check failed: {str(e)[:120]}", file=sys.stderr)
+            for i in places:
+                out[i] = fixed_view(messages[i], "get-conversation")
+    return out
+
+
 # ── sealed: the remote model's record in place of the text ───────────
 
 def _sealed_fields(rec: dict | None, dec: dict | None = None) -> dict:
