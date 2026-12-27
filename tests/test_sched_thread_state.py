@@ -3,6 +3,7 @@ The user offers clock times; the next inbound that names one of them is
 an acceptance, other times are a counter, none is nothing. Both message
 shapes read; the Sent-folder offers index; the CLI."""
 import json
+import re
 import subprocess
 import sys
 from datetime import date
@@ -291,6 +292,285 @@ def test_this_week_and_next_week_mean_their_own_days():
     assert _answer("Next week on Thursday at 2:15 PM works.", offer, monday) == ("accepted", "2026-11-12T14:15:00-07:00")
     assert _answer("Thursday next week works.", offer, monday) == ("accepted", "2026-11-12T14:15:00-07:00")
     assert _answer("Next Thursday at 2:15 PM works.", offer, monday)[0] != "accepted"
+
+
+# ── a date or a clock alone: the same rule ────────────────────────────
+
+NEAR = "Hi Morgan, would Tue Dec 1 at 2:15 PM or Wed Dec 2 at 10:15 AM MT work? Kit"
+NEAR_DAY = date(2026, 11, 20)
+NEAR_TUE, NEAR_WED = "2026-12-01T14:15:00-07:00", "2026-12-02T10:15:00-07:00"
+
+
+def _near(reply):
+    kind, picks, _ = st.classify_reply(reply, st.times_in(NEAR, today=NEAR_DAY, tz=TZ), today=NEAR_DAY, tz=TZ)
+    return kind, picks[0]["start"] if picks else None
+
+
+@pytest.mark.parametrize("reply", [
+    "Tue Dec 1 at 2:15 PM works for me.", "Tue Dec 1 at 2:15 PM, thanks!", "Tue Dec 1 at 2:15 PM",
+    "Tuesday, December 1 at 2:15 PM is great.", "Let's do Dec 1 at 2:15 PM.", "December 1st at 2:15 PM works.",
+    "Let's go with Tuesday, 12/1 at 2:15 PM.", "2:15 PM works.", "2:15 works for me!",
+    "Tuesday at 2:15 PM your time works.", "Tue Dec 1 at 2:15 PM your time works.", "Tue Dec 1 at 2:15 PM MT works.",
+    "Tue Dec 1 at 2:15 PM Mountain Time works.", "Tue Dec 1 at 2:15 PM your time (4:15 PM my time) works.",
+    "Dec 1 works.", "Tuesday the 1st works.", "Next Tuesday, Dec 1 at 2:15 PM works.",
+    "Hi Kit, thank you for the options. Tue Dec 1 at 2:15 PM would be great.",
+    "Tue Dec 1 at 2:15 PM works. Can we use Zoom?", "Tue Dec 1 at 2:15 PM works. If you prefer the phone, call me.",
+    "Tue Dec 1 at 2:15 PM is best; I probably just need 15 min. Phone is easier; can I call you?",
+    "Tue Dec 1 at 2:15 PM works, can you send an invite?",
+    "Tue Dec 1 at 2:15 PM works, let me know if you need anything first.",
+    "Tue Dec 1 at 2:15 PM works; what number should I call?", "No problem, Tue Dec 1 at 2:15 PM works.",
+    "No worries at all. Tue Dec 1 at 2:15 PM is fine.", "I can't do Wednesday, but Tue Dec 1 at 2:15 PM works.",
+    "I can't do Wednesday, so Tue Dec 1 at 2:15 PM works.", "Wed Dec 2 does not work. Tue Dec 1 at 2:15 PM does.",
+    "Tue Dec 1 at 2:15 PM works better than Wednesday.",
+    "Tue Dec 1 at 2:15 PM works better than Wed Dec 2 at 10:15 AM.", "I prefer Tue Dec 1 at 2:15 PM.",
+    "Tue Dec 1 at 2:15 PM works, I have to leave by 3 PM.", "Tuesday afternoon works.",
+    "Dec 1 in the afternoon works for me.", "Confirmed for Tue Dec 1 at 2:15 PM.", "See you Tue Dec 1 at 2:15 PM!",
+    "I can do Tue Dec 1 at 2:15 PM.", "I can make 2:15 PM on Dec 1.",
+    "Looking forward to it, Tue Dec 1 at 2:15 PM it is.", "Tue Dec 1, 2:15-2:45 PM works.",
+    "Tue Dec 1 at 2:15 PM works for me. Is the lab hard to find?",
+    "Good morning Kit,\nTue Dec 1 at 2:15 PM works well.\nBest,\nMorgan", "Wed Dec 2 at 10:15 AM works.",
+    "10:15 AM on Wednesday works great.", "Wednesday morning works.", "2:15 PM is good for me. My office or yours?",
+    "Can't wait! Tue Dec 1 at 2:15 PM works.", "Tue Dec 1 at 2:15 PM works for me and I have no conflicts.",
+    "I am free Tue Dec 1 at 2:15 PM.", "Tue Dec 1 at 2:15 PM please.", "12/1 at 2:15 PM works.",
+    "12/1/2026 at 2:15 PM works.", "2026-12-01 at 2:15 PM works.",
+    "Thanks for the quick reply. Let's lock in Tue Dec 1 at 2:15 PM. I will not need slides.",
+    "Tue Dec 1 at 2:15 PM works, happy to come to you if easier.", "Tuesday at 2:15 it is, sounds good.",
+    "Tue Dec 1 at 2:15 PM works for me too.", "I'm in for Tue Dec 1 at 2:15 PM.",
+    "I have a slight preference for Tue Dec 1 at 2:15 PM.", "I have a hard stop at 3 but Tue Dec 1 at 2:15 PM works.",
+    "Tue Dec 1 at 2:15 PM works, I have a hard stop at 3.", "Yes to Tue Dec 1 at 2:15 PM.",
+    "Yes! Tue Dec 1 at 2:15 PM. I'll be in my office if you need me.", "Perfect. Dec 1, 2:15 PM it is.",
+    "Tue Dec 1 at 2:15 PM MT is good on my end. Do you need slides from me?",
+    "Tue Dec 1 at 2:15 PM is good.  Not sure if I told you, but I moved to the new building.",
+    "Tue Dec 1 at 2:15 PM works for us (Riley will join).", "Tue Dec 1 at 2:15 PM (MT) works.",
+    "Sure, Tue Dec 1 at 2:15 PM works, sorry for the late reply.",
+    "Sorry for not answering earlier. Tue Dec 1 at 2:15 PM works.",
+    "Tue Dec 1 at 2:15 PM works for me. I won't be able to stay past 3.",
+    "Unfortunately Wednesday is no good. Tue Dec 1 at 2:15 PM works.",
+    "Tue Dec 1 at 2:15 PM works! How long do you need?", "The first one, Tue Dec 1 at 2:15 PM, works best.",
+    "Tue Dec 1 at 2:15 PM works best for me.", "Tue Dec 1 at 2:15 PM is the best option.",
+    "Out of those, Tue Dec 1 at 2:15 PM is easiest.", "Thanks for being flexible. Tue Dec 1 at 2:15 PM is ideal.",
+    "Tue Dec 1 at 2:15pm works. Looking forward to it.", "Tues Dec 1 2:15pm works",
+    "tuesday dec 1 at 2:15pm works, thanks", "Dec 1, 14:15 works.", "Tue Dec 1 at 2:15 PM. Should I bring anything?",
+    "Tue Dec 1 at 2:15 PM works. Do you want me to book a room?", "Tue Dec 1 at 2:15 PM works for me, talk then.",
+    "Tue Dec 1 at 2:15 PM works - thank you!",
+    "Tuesday Dec 1 at 2:15 PM works. I have another call at 3:30 PM so we should finish by then.",
+    "I'm open Tue Dec 1 at 2:15 PM, and I can call you.",
+    "Happy to meet Tue Dec 1 at 2:15 PM. Would you like me to come to your office?",
+    "That's great. I'll take Tue Dec 1 at 2:15 PM.", "Tue Dec 1 at 2:15 PM works for me and Riley, no issues.",
+    "Tue Dec 1 at 2:15 PM (Mountain) works.", "2:15 PM MT works for me.", "2:15 PM your time is great.",
+    "2:15 PM on Dec 1 your time works.",
+])
+def test_a_plain_yes_that_names_the_date_or_the_clock_takes_the_time(reply):
+    wed = reply.startswith(("Wed Dec 2 at", "Wednesday", "10:15"))
+    assert _near(reply) == ("accepted", NEAR_WED if wed else NEAR_TUE)
+
+
+@pytest.mark.parametrize("reply", [
+    f"{lead} {a}{dash}{b} works best for us!"
+    for lead in ("Tuesday, Dec 1 from", "Tuesday, Dec 1,", "Tuesday from")
+    for dash in (" - ", " – ", "–", " to ")
+    for a, b in (("2:30 PM", "3 PM MT"), ("2:30 PM MT", "3 PM MT"), ("2:30", "3:00 PM"), ("2:30 p.m.", "3 p.m."))
+])
+def test_a_range_with_any_dash_starts_at_its_first_clock(reply):
+    offer = st.times_in("Would Tuesday, Dec 1, 2:00 to 4:00 pm MT work, or Wednesday, Dec 2, 9:00 to 10:30 am?",
+                         today=NEAR_DAY, tz=TZ)
+    state, picks, others = st.classify_reply(reply, offer, today=NEAR_DAY, tz=TZ)
+    assert (state, others) == ("accepted", [])
+    assert (picks[0]["start"][:16], picks[0]["end"][:16]) == ("2026-12-01T14:30", "2026-12-01T15:00")
+
+
+@pytest.mark.parametrize("reply", [
+    "Tue Dec 1 at 2:15 PM does not work.", "Tue Dec 1 at 2:15 PM doesn't work for me, sorry.",
+    "I can't make Tue Dec 1 at 2:15 PM.", "I am not free Tue Dec 1 at 2:15 PM.",
+    "Unfortunately I have a class on Tue Dec 1 at 2:15 PM.", "I'm teaching Tue Dec 1 at 2:15 PM.",
+    "Does Tue Dec 1 at 2:15 PM work?", "Is Tue Dec 1 at 2:15 PM still open?",
+    "Would Tue Dec 1 at 2:15 PM work for you?", "Tue Dec 1 at 2:15 PM works, or would later be better?",
+    "Tue Dec 1 at 2:15 PM works if we can use Zoom.", "If we can use Zoom, Tue Dec 1 at 2:15 PM works.",
+    "Tue Dec 1 at 2:15 PM works unless my class moves.", "Tue Dec 1 at 2:15 PM works as long as it is short.",
+    "Tue Dec 1 at 2:15 PM might work.", "Maybe Tue Dec 1 at 2:15 PM.",
+    "Tue Dec 1 at 2:15 PM should work, will confirm tomorrow.",
+    "Tue Dec 1 at 2:15 PM would work, but Wednesday is better.", "Tue Dec 1 after 2:15 PM works.",
+    "Any time after 2:15 PM on Tue Dec 1 works.", "Tue Dec 1 before 2:15 PM works.",
+    "Tue Dec 1 at 3:15 PM works better than Tue Dec 1 at 2:15 PM.", "Tue Dec 1 at 3:15 PM works.",
+    "Tue Dec 1 at 2:15 PM or 3:15 PM works.", "Tue Dec 1 at 2:15 PM or Wed Dec 2 at 10:15 AM works.", "Either works.",
+    "2:15 PM works if we can use Zoom.", "2:15 PM does not work.", "Does 2:15 PM work?", "Is 2:15 PM your time?",
+    "2:15 PM might work.", "After 2:15 PM works.", "3:15 PM works better than 2:15 PM.",
+    "I would rather meet at 3 PM than 2:15 PM.", "2:15 PM my time works.", "Tue Dec 1 at 2:15 PM my time works.",
+    "Tue Dec 1 at 2:15 PM London time works.", "Tue Dec 1 at 2:15 PM Boston time works.",
+    "Tue Dec 1 at 2:15 PM works (my time).", "Tue Dec 1 at 2:15 PM (our time) works.", "Tuesday morning works.",
+    "Dec 1 in the morning works.", "Tuesday evening works.", "Wednesday afternoon works.",
+    "Thanks for offering Tue Dec 1 at 2:15 PM. None of these work.",
+    "Thanks for offering Tue Dec 1 at 2:15 PM. Neither works for me.", "Tue Dec 1 at 2:15 PM is not good, sorry.",
+    "Dec 1 doesn't work.", "Tue Dec 1 at 2:15 PM is taken now.", "Is it OK to move Tue Dec 1 at 2:15 PM to later?",
+    "Dec 1 works if it is after 3.", "Tue Dec 1 at 2:15 PM is hard for me.",
+    "I could do Tue Dec 1 at 2:15 PM, though 3 PM would be better.", "Tue Dec 1 at 2:15 AM works.",
+    "Let me check whether Tue Dec 1 at 2:15 PM works.", "Tue Dec 1 no longer works at 2:15 PM.",
+    "Tue Dec 1 at 2:15 PM is too early for me.", "Tue Dec 1 at 2:15 PM isn't possible.",
+    "I'm not sure about Tue Dec 1 at 2:15 PM.", "Not Tue Dec 1 at 2:15 PM please.",
+    "Can we do Tue Dec 1 at 2:15 PM on Zoom?", "Could we move Tue Dec 1 at 2:15 PM by an hour?",
+    "Tue Dec 1 at 2:15 PM works provided the room is free.", "Tue Dec 1 at 2:15 PM works assuming my flight lands.",
+    "Tue Dec 1 at 2:15 PM works. Only if we can use Zoom though.", "Any time after Tue Dec 1 at 2:15 PM works.",
+    "Tue Dec 1 from 2:15 PM works.", "Tue Dec 1 at 2:15 PM or later works.", "Not before 2:15 PM on Tue Dec 1.",
+    "How about Tue Dec 1 at 2:45 PM?", "Tue Dec 1 at 2:15 PM won't work, Wednesday might.",
+    "I am away Tue Dec 1 at 2:15 PM.", "I'm out Tue Dec 1 at 2:15 PM.", "Tue Dec 1 at 2:15 PM is a conflict for me.",
+    "I have a conflict Tue Dec 1 at 2:15 PM.", "Tue Dec 1 at 2:15 PM, my time, works.",
+    "Tue Dec 1 at 2:15 PM in London time works.", "Sorry, Tue Dec 1 at 2:15 PM clashes with my class.",
+    "Let me check Tue Dec 1 at 2:15 PM.", "Someone took Tue Dec 1 at 2:15 PM already.",
+    "Is there anything other than Tue Dec 1 at 2:15 PM?", "Tue Dec 1 at 2:15 PM was good, not now.",
+    "Which one, Tue Dec 1 at 2:15 PM?", "I'm busy Tue Dec 1 at 2:15 PM.", "I'm booked Tue Dec 1 at 2:15 PM.",
+    "I have to skip Tue Dec 1 at 2:15 PM.", "Please cancel Tue Dec 1 at 2:15 PM.",
+    "Tue Dec 1 at 2:15 PM would have worked.", "Tue Dec 1 at 2:15 PM works at noon.", "Tuesday night works.",
+])
+def test_a_date_or_a_clock_that_leaves_a_doubt_takes_nothing(reply):
+    assert _near(reply)[0] != "accepted"
+
+
+def test_a_doubted_time_is_unsure_so_that_a_thread_reads_it():
+    for reply in ("Tue Dec 1 at 2:15 PM does not work.", "Does Tue Dec 1 at 2:15 PM work?",
+                  "2:15 PM works if we can use Zoom.", "Tuesday morning works.", "2:15 PM my time works."):
+        assert _near(reply) == ("unsure", NEAR_TUE), reply
+    assert _near("Tue Dec 1 at 3:15 PM works better than Tue Dec 1 at 2:15 PM.")[0] == "counter"
+    # the next message can still take it
+    msgs = _conv((ME, "2026-11-20T18:00:00Z", NEAR), (THEM, "2026-11-20T19:00:00Z", "Does Tue Dec 1 at 2:15 PM work?"))
+    assert st.analyze(msgs, {ME}, tz=TZ)["state"] == "awaiting-pick"
+    msgs += _conv((THEM, "2026-11-20T20:00:00Z", "Tue Dec 1 at 2:15 PM works."))
+    assert st.analyze(msgs, {ME}, tz=TZ)["accepted"]["start"] == NEAR_TUE
+
+
+# ── what stands beside the time ("T" is "Tue Dec 1 at 2:15 PM") ────────
+
+def _t(reply):
+    return _near(re.sub(r"(?<![A-Za-z])T(?![A-Za-z])", "Tue Dec 1 at 2:15 PM", reply))
+
+
+@pytest.mark.parametrize("reply", [
+    "T works for me. Sorry it took so long to get back to you!", "Sorry I didn't get back to you sooner. T works.",
+    "T works. Let me check on the room and get back to you.", "T works for me! Let me see if Riley can come too.",
+    "T works. I need to check with Riley about the slides.", "T is good for me. The sooner the better!",
+    "T works for me. A different topic: my draft is better now.", "T works great, no need to send an agenda",
+    "T is perfect, I don't have anything else that day", "T works, no rush on the draft",
+    "T works, sorry for not replying sooner", "T works, don't need a parking pass",
+    "T works for me - no Zoom needed, I'll come by", "T works for me, unfortunately Riley can't join",
+    "T works for me, I'm busy after 3", "T works, can't do Wed", "T works for me, not Wed",
+    "T please, Wed is not good", "Wed Dec 2 is booked so T works", "T works for me, is Zoom ok?",
+    "T works - where should we meet?", "T works for me, do you want to do Zoom or in person?",
+    "T works, how does your office sound?", "T works, right?", "T works for me if it still works for you.",
+    "T works if that's still open", "If it's still available, T works.", "T works, let me know once you have a room",
+    "T works, maybe we can grab coffee", "T works, though I may be a few minutes late.", "T could work great for us",
+    "T Denver time works", "T Utah time works",
+    "T.\n\nThanks,\nMorgan\n\nIf you are not the intended recipient, you cannot use this message.",
+    "T.\n\nThanks,\nMorgan\nI work part time and I am not available on Fridays.",
+    "T - thank you! I'm unable to open the attachment btw.", "Tue Dec 1 between 2:15 and 2:45 PM works",
+    "T works, I land at 1 PM", "T works. Is the 4:15 PM seminar still on?", "T MT / 4:15 PM my time works.",
+    "T MT, which is 4:15 PM my time, works.", "T MT is 4:15 PM my time, which works.",
+    "T your time / 4:15 PM mine works.", "Let's do T. I will confirm the room.",
+    "T works great. Let me check who else should join.", "T works, I can't do Wednesday.",
+    "2:15 PM (4:15 PM London time) works.", "2:15 PM your time, 4:15 PM my time, works.",
+    "T works, let me know if you need slides", "T works for me and Riley can't join", "T, can you send an invite?",
+    "T works so well for me", "T is excellent.", "T is better for me.", "Yes, T is still free.",
+    "We can do T. Neither of us needs parking.", "T works for me. My cell is 555-0100 in case you can't find me.",
+    "T works. I will not be able to bring the printouts.", "Tuesday it is! See you then.",
+    "T works. Let me know if you can.",
+    "T works.\n\nBest,\nMorgan\n\nI can't answer mail on Tuesday.", "T works for my student and me.", "T works. Would it be possible to park nearby?",
+])
+def test_a_word_about_something_else_undoes_no_yes(reply):
+    assert _t(reply) == ("accepted", NEAR_TUE)
+
+
+@pytest.mark.parametrize("reply", [
+    "T works - my time", "T works. That's my time.", "T boston time works", "T New York City time works",
+    "T in Boston works", "T works. Actually no, sorry", "T works. Wait, I have class then.",
+    "Thanks for T. Those don't work for me.", "T works for Riley but not me", "T is bad for me", "T is a bad time",
+    "T is out for me", "I have class T", "I teach T", "I'm flying T", "I have office hours T", "T is during my class",
+    "Something came up T, sorry", "T works, but 3 would be better", "Can we push T to 3", "Need to move T",
+    "T or Wednesday both work", "T works. So does Wednesday.", "T works I think, will check with Riley",
+    "T works when my flight is on time", "Hold T for now", "Got it, T. Checking with my team.", "T is out.",
+    "Sadly T is bad for us.", "My flight leaves T.", "T overlaps with my class.", "T is a stretch.",
+    "T works. Let me check my calendar.", "T works. I will confirm the time.", "Does T work, or is Wednesday better?",
+    "T works, if we can use Zoom", "T works, can we do 3 instead?", "T works. Could we do 3 PM?",
+    "T works. I can't make it after all, sorry.", "2:15 PM or 4:15 PM my time works.", "T is tentatively fine.",
+    "Anything but T.", "T works for Riley.", "T is earlier than I can do.", "T: teaching.",
+    "T is when our group meets.", "T works only if Riley can come.", "T works, pending approval from my chair.",
+    "I'd need to double check T.", "No to T.", "Tuesday does not work, sorry about T.",
+    # a second word about the same time
+    "T works. Not T though.", "T works, but T is hard.", "T works, T may be tricky.", "Does T work? Could T work?",
+    "T works. I am out Tuesday.", "T works, Tuesday is not good.", "T works, I think.", "T, maybe.", "T works. Probably.",
+    # a question whose mark stands behind a comma, or that asks about the bare time
+    "Does T, the first one, work?", "Will T, on Zoom, work?", "T. Does that work?", "T, right?",
+    # words that fill the time, and a week or a month beside the day
+    "I have T.", "Yes, I have T.", "Thanks for T.", "Tuesday works, next week.", "Tuesday works, in January.",
+    "Tuesday works, the week after.",
+])
+def test_a_word_about_the_time_takes_the_yes_back(reply):
+    assert _t(reply)[0] != "accepted"
+
+
+@pytest.mark.parametrize("reply", [
+    "The Tuesday draft looks good, no changes needed.", "My Tuesday class went great, not sure about grades yet",
+    "The Tuesday draft looks good.",
+])
+def test_mail_that_names_the_day_of_a_thing_answers_no_offer(reply):
+    assert _near(reply) == ("none", None)
+
+
+def test_a_yes_that_gives_both_clocks_names_no_other_time():
+    offered = st.times_in(NEAR, today=NEAR_DAY, tz=TZ)
+    for reply in ("Tue Dec 1 at 2:15 PM MT / 4:15 PM my time works.", "Tue Dec 1 at 2:15 PM works (4:15 PM my time).",
+                  "Tue Dec 1 at 4:15 PM my time works."):
+        kind, picks, others = st.classify_reply(reply, offered, today=NEAR_DAY, tz=TZ)
+        assert others == [] and [p["start"] for p in picks] == [NEAR_TUE], reply
+        assert kind == ("unsure" if reply.startswith("Tue Dec 1 at 4:15") else "accepted"), reply
+
+
+@pytest.mark.parametrize("zone, ours, theirs", [
+    ("America/Denver", ("Denver", "Boulder", "Mountain", "Utah"), ("Boston", "London", "New York City", "Texas")),
+    ("America/New_York", ("Boston", "New York", "New York City", "Eastern", "Atlanta"), ("Denver", "Utah", "London", "Seattle"))])
+def test_the_owners_own_place_is_his_clock(zone, ours, theirs):
+    tz = ZoneInfo(zone)
+    offered = st.times_in("Would Tue Dec 1 at 2:15 PM or Wed Dec 2 at 10:15 AM work?", today=NEAR_DAY, tz=tz)
+    for place, want in [(p, "accepted") for p in ours] + [(p, "unsure") for p in theirs]:
+        reply = f"Tue Dec 1 at 2:15 PM {place} time works."
+        assert st.classify_reply(reply, offered, today=NEAR_DAY, tz=tz)[0] == want, place
+
+
+@pytest.mark.parametrize("reply, kind, times", [
+    ("Tue Dec 1 between 2:15 and 2:45 PM works", "accepted", ["2026-12-01T14:15"]),
+    ("Tue Dec 1 between 2:15 and 5:15 PM works", "unsure", ["2026-12-01T14:15"]),
+    ("Tue Dec 1 between 3 and 5 PM works", "counter", ["2026-12-01T15:00"])])
+def test_a_range_is_read_from_its_start(reply, kind, times):
+    """Its end is no time they propose."""
+    got = st.classify_reply(reply, st.times_in(NEAR, today=NEAR_DAY, tz=TZ), today=NEAR_DAY, tz=TZ)
+    assert got[0] == kind and [t["start"][:16] for t in got[1] + got[2]] == times
+
+
+def test_a_time_named_twice_is_one_time():
+    assert _near("Tue Dec 1 at 2:15 PM works. See you Tue Dec 1 at 2:15 PM.") == ("accepted", NEAR_TUE)
+    offered = st.times_in(NEAR, today=NEAR_DAY, tz=TZ)
+    for reply in ("Does Tue Dec 1 at 2:15 PM work? Could Tue Dec 1 at 2:15 PM work?",
+                  "Tue Dec 1 at 4:15 PM my time or Tue Dec 1 at 4:20 PM my time?"):
+        kind, picks, _ = st.classify_reply(reply, offered, today=NEAR_DAY, tz=TZ)
+        assert kind == "unsure" and len(picks) == 1, reply
+
+
+def test_several_days_with_a_limit_on_the_start_take_nothing():
+    kind, picks, _ = st.classify_reply("Tuesday and Wednesday after 3 PM work.", st.times_in(NEAR, today=NEAR_DAY, tz=TZ),
+                                       today=NEAR_DAY, tz=TZ)
+    assert kind != "accepted" and picks == []
+
+
+@pytest.mark.parametrize("reply, left", [
+    ("Tue Nov 10 after 2 PM works.", ["14:00", "16:00"]), ("Tue Nov 10 works, I leave at 3 PM.", ["13:00", "15:00"]),
+    ("Tuesday afternoon works.", None), ("Tue Nov 10 at 2 PM works, I must leave by 3 PM.", None)])
+def test_a_limit_beside_a_date_leaves_a_part_of_the_window(reply, left):
+    kind, picks, _ = st.classify_reply(reply, st.times_in(FAR_WINDOW, today=TODAY, tz=TZ), today=TODAY, tz=TZ)
+    limited = picks[0]["window"].get("limited")
+    assert kind == "accepted" and (limited and [t[11:16] for t in limited]) == left
+
+
+def test_a_part_of_the_day_cuts_a_window_that_lies_in_two():
+    offer = "I have Tue Nov 10, 2026, 10:00 AM-4:00 PM MT."
+    kind, picks, _ = st.classify_reply("Tuesday morning works.", st.times_in(offer, today=TODAY, tz=TZ), today=TODAY, tz=TZ)
+    assert kind == "accepted" and [t[11:16] for t in picks[0]["window"]["limited"]] == ["10:00", "12:00"]
 
 
 def test_a_curly_apostrophe_says_no_as_a_straight_one_does():

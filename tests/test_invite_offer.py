@@ -224,6 +224,78 @@ def test_they_send_the_invite_or_it_exists_already():
     assert "invite exists" in _plan("Tuesday at 2 works.", OFFER, accepted)["why"]
 
 
+@pytest.mark.parametrize("reply", [
+    "Tuesday at 2 PM your time works.", "Tue Dec 8 at 2 PM your time works.", "2 PM your time works.",
+    "Tuesday at 2 PM London time works.", "Tue Dec 8 at 2 PM works if we can use Zoom.", "Does Tue Dec 8 at 2 PM work?",
+    "Tuesday morning works."])
+def test_the_owners_reply_on_their_clock_or_with_a_doubt_takes_nothing(reply):
+    assert "event" not in _plan(reply)
+
+
+@pytest.mark.parametrize("reply", [
+    "Tuesday at 2 PM my time works.", "Tue Dec 8 at 2 PM my time (4 PM your time) works.", "2 PM my time works.",
+    "Tuesday afternoon works."])
+def test_the_owners_own_clock_takes_their_time(reply):
+    assert _plan(reply)["event"]["start"] == "2026-12-08T14:00:00-07:00"
+
+
+def test_a_confirming_reply_on_their_clock_leaves_the_invite_to_the_owner():
+    mine = _msg(OWNER, "Would Tue Dec 29 at 2:15 PM or Wed Dec 30 at 10:15 AM work?", "2026-12-03T17:00:00Z")
+    took = _msg(SAM, "Tuesday at 2:15 PM your time works.", "2026-12-04T17:00:00Z")
+    assert _plan("Great, see you Tuesday at 2:15 PM!", mine, took)["event"]["start"] == "2026-12-29T14:15:00-07:00"
+    assert "another clock" in _plan("Great, see you Tuesday at 4:15 PM your time!", mine, took)["why"]
+
+
+# The offer on Thu Nov 19, their answer on Fri Nov 20: Tue Dec 1 is the second Tuesday.
+ANSWERED_AT = datetime(2026, 11, 20, 18, 0, tzinfo=timezone.utc)
+DEC_1 = "2026-12-01T14:15:00-07:00"
+
+
+def _answered(own, their, *, record=False, offer="Would Tue Dec 1 at 2:15 PM or Wed Dec 2 at 10:15 AM MT work?"):
+    msgs = ([_msg(OWNER, offer, "2026-11-19T18:00:00Z")] if offer else []) + [_msg(SAM, their, "2026-11-20T15:00:00Z")]
+    rec = {"scheduling": "confirmation", "last_inbound": "2026-11-20T15:00:00Z", "offered_times": ["2026-12-01T14:15"]}
+    got = io.plan({"to": f"Sam Okafor <{SAM}>", "subject": "RE: Coffee chat", "text": own}, _thread(*msgs), CTX,
+                  now=ANSWERED_AT, **({"record": rec} if record else {}))
+    return got["event"]["start"] if got.get("event") else None
+
+
+@pytest.mark.parametrize("record", [False, True])
+@pytest.mark.parametrize("own", ["Zoom is fine. See you Tuesday at 2:15 PM.", "Great, see you then!"])
+@pytest.mark.parametrize("their", ["2:15 PM works if we can use Zoom.", "Tuesday afternoon works.", "Tuesday morning works.",
+                                   "Tue Dec 1 at 2:15 PM works if we can use Zoom."])
+def test_the_owners_plain_yes_settles_their_doubt_on_the_offered_date(their, own, record):
+    """The day he names is the offered one, not the next day of that name."""
+    assert _answered(own, their, record=record) == DEC_1
+
+
+@pytest.mark.parametrize("record", [False, True])
+@pytest.mark.parametrize("own", ["OK, no problem.", "Ok, let's find another time.", "Great, see you then!"])
+@pytest.mark.parametrize("their", ["Tue Dec 1 at 2:15 PM does not work.", "2:15 PM does not work for me.", "Tuesday does not work.",
+                                   "Tue Dec 1 at 2:15 PM my time works.", "Does Tue Dec 1 at 2:15 PM still work?",
+                                   "2:15 PM might work, a bit later is easier."])
+def test_the_owners_yes_never_takes_a_time_they_refused_or_named_on_their_clock(their, own, record):
+    assert _answered(own, their, record=record) is None
+
+
+@pytest.mark.parametrize("own, start", [
+    ("Sounds good, I will confirm the room.", DEC_1), ("Sounds good.", DEC_1),
+    ("Sounds good. No need to send slides.", DEC_1), ("Tuesday works - no need for Zoom.", DEC_1),
+    ("Tuesday at 2:15 PM works for me, sorry for the delay, I couldn't get to my mail.", DEC_1),
+    ("Tuesday at 2:15 PM my time works.", DEC_1), ("Sounds good, thanks! I can't wait.", DEC_1),
+    ("Sounds good if you can come to my office.", None), ("Good for me in the morning.", None),
+    ("Tuesday at 2:15 PM your time works.", None), ("I can't do Tuesday.", None)])
+def test_the_owners_reply_to_one_time_they_offered(own, start):
+    assert _answered(own, "Could we meet Tue Dec 1 at 2:15 PM MT?", offer="") == start
+
+
+@pytest.mark.parametrize("their, start", [
+    ("Tuesday at 3 PM would be better.", "2026-12-01T15:00:00-07:00"), ("Tue Nov 24 at 3 PM would be better.", "2026-11-24T15:00:00-07:00"),
+    ("Thursday at 3 PM would be better.", "2026-11-26T15:00:00-07:00"),
+    ("2:15 PM works if we can use Zoom, but 3 PM would be better.", None)])
+def test_their_other_time_on_a_weekday_is_on_the_date_he_offered(their, start):
+    assert _answered("Great, see you then!", their) == start
+
+
 def test_who_is_invited_and_how_long():
     got = _plan("Tuesday at 2 works.", to=f"Sam Okafor <{SAM}>, {OWNER}, Lee <{LEE}>, noreply@example.org")
     assert got["event"]["attendees"] == f"{SAM},{LEE}", "the To line, never the owner or a no-reply"
