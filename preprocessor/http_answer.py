@@ -13,6 +13,7 @@ import http.cookiejar
 import io
 import socket
 import threading
+import time
 import zlib
 from typing import Callable, Iterator
 
@@ -154,12 +155,18 @@ class _Clock:
 
     def __init__(self, seconds: float):
         self._seconds = seconds
+        self._end = time.monotonic() + seconds
         self._lock = threading.Lock()
         self._sockets: list[socket.socket] = []
         self.up = False
         self._timer = threading.Timer(seconds, self._stop)
         self._timer.daemon = True
         self._timer.start()
+
+    def left(self) -> float:
+        """The time until just after the limit, so the clock is up first.
+        Never 0, which a socket takes for "do not wait"."""
+        return max(self._end - time.monotonic(), 0) + 0.05
 
     def check(self, cause: Exception | None = None) -> None:
         if self.up:
@@ -210,13 +217,16 @@ class _Options(list):
 
 class _Adapter(requests.adapters.HTTPAdapter):
     """requests' own adapter, whose connections, those through a proxy
-    included, are under `clock`."""
+    included, are under `clock`. Each request has a connection of its own:
+    the one before can still hold an answer that nobody read, such as a
+    redirect's, or be one that the server is closing."""
 
     def __init__(self, clock: _Clock, **kw):
         self._clock = clock
         super().__init__(**kw)
 
     def send(self, *args, **kw) -> requests.Response:
+        self.close()
         got = super().send(*args, **kw)
         self._clock.check()     # headers that end where the connection does look whole
         return got
@@ -240,6 +250,7 @@ class _Adapter(requests.adapters.HTTPAdapter):
                 def _new_conn(self):
                     self.socket_options = _Options(self.socket_options or ())
                     self.socket_options.clock = clock
+                    self.timeout = min(clock.left(), self.timeout or clock.left())
                     sock = super()._new_conn()
                     clock.watch(sock)
                     return sock
@@ -254,7 +265,8 @@ def within(seconds: float, *, retries: int = 0) -> Iterator[requests.Session]:
     included: all of it, the body too, is read in the `with` block, and
     after `seconds` the block ends with ReadTimeout. A server that answers
     slowly but in time meets no limit. Each request still names its own
-    `timeout`, and a connection begun in time can take that much longer.
+    `timeout`; a host with several addresses, none of which answers, can
+    take that much longer, and the system bounds the look-up of its name.
     `retries` is requests' max_retries: more tries of a connection that
     fails, and never of a write that was sent. No cookie goes from one
     request to the next."""

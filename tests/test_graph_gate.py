@@ -9,6 +9,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -112,10 +113,13 @@ class Upstream:
     def __init__(self):
         self.calls = []
         self.answers = {}
+        self.takes = lambda method: None      # what a request does before its answer
 
-    def __call__(self, method, url, *, headers=None, params=None, json=None, data=None, timeout=30):
+    def __call__(self, method, url, *, headers=None, params=None, json=None, data=None, timeout, total):
+        assert 0 < timeout <= total
         self.calls.append({"method": method, "url": url, "headers": headers, "params": params,
                            "json": json, "data": data})
+        self.takes(method)
         status, body = self.answers.get((method, url), (200, {"ok": True}))
         return status, {"Content-Type": "application/json", "Set-Cookie": "no"}, json_bytes(body)
 
@@ -134,6 +138,76 @@ def make(mode=gate_mod.ENFORCE, **kw):
 
 def ask(g, method, url, **kw):
     return g.handle({"op": "request", "method": method, "url": url, **kw}, (1000, 42))
+
+
+class GateClock:
+    """The gate's clock, which goes on when a test says so."""
+
+    def __init__(self, monkeypatch):
+        self.now = 1000.0
+        self.time = time.time
+        self.sleep = time.sleep
+        self.monotonic = lambda: self.now
+        monkeypatch.setattr(gate_mod, "time", self)
+
+    def takes(self, **seconds):
+        def go_on(method):
+            self.now += seconds.get(method, 0)
+        return go_on
+
+
+A_SEND = {"confirm": {"action": "send", "id": "AAA=", "fingerprint": "made-up"}}
+
+
+@pytest.mark.parametrize("method,url,kw", [
+    ("DELETE", f"{G}/me/messages/AAA=", {}),
+    ("POST", f"{G}/me/messages/AAA=/send", A_SEND),
+], ids=["a check", "a send"])
+def test_no_write_begins_when_the_time_of_its_request_is_up(monkeypatch, method, url, kw):
+    """The read before a write takes from the same time. The caller has left
+    by then, and has told its person that the write was not made."""
+    clock = GateClock(monkeypatch)
+    g, up, lines = make()
+    up.answers[("GET", f"{G}/me/messages/AAA=")] = (200, {"isDraft": True})
+    up.takes = clock.takes(GET=65)
+    got = ask(g, method, url, **kw)
+    assert got["status"] == 504 and got["timeout"] is True and "refused" not in got
+    assert [c["method"] for c in up.calls] == ["GET"]
+    up.takes = clock.takes(GET=30)
+    assert ask(g, method, url, **kw)["ok"]
+    assert [c["method"] for c in up.calls] == ["GET", "GET", method]
+
+
+def test_the_wait_for_a_token_is_in_the_time_of_the_request(monkeypatch):
+    clock = GateClock(monkeypatch)
+    totals = []
+
+    def token(_kind):
+        clock.now += 35
+        return "tok"
+    g = gate_mod.Gate(token_for=token, api_base=lambda: G, log=lambda line: None,
+                      send=lambda *a, timeout, total, **kw: totals.append((timeout, total)) or (200, {}, b"{}"))
+    assert ask(g, "GET", f"{G}/me/messages", timeout=60)["ok"]
+    assert ask(g, "POST", f"{G}/me/messages", json={"subject": "x"}, timeout=30)["ok"]
+    assert totals == [(60, 65), (30, 35)]
+
+
+@pytest.mark.parametrize("error", [requests.exceptions.ReadTimeout, requests.exceptions.ConnectionError])
+def test_a_write_waits_for_the_fact_it_needs(error):
+    """With no answer to the read before it, a write is not made."""
+    g, up, lines = make()
+
+    def broken(method):
+        if method == "GET":
+            raise error("made up")
+    up.takes = broken
+    for method, url, kw in (("DELETE", f"{G}/me/messages/AAA=", {}),
+                            ("POST", f"{G}/me/messages/AAA=/send", A_SEND)):
+        try:
+            assert ask(g, method, url, **kw)["timeout"] is True
+        except requests.exceptions.ConnectionError:            # serve() makes an answer of it
+            assert error is requests.exceptions.ConnectionError
+    assert [c["method"] for c in up.calls] == ["GET", "GET"] and lines == []
 
 
 def test_a_read_gets_the_token_and_no_log_line():
@@ -364,6 +438,19 @@ def test_the_client_gets_a_response_object(served):
 
 
 @needs_peer_cred
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_a_time_out_is_a_time_out_for_the_caller(served, method):
+    _g, up, _ = served
+
+    def late(_method):
+        raise requests.exceptions.ReadTimeout("the whole answer did not come in 70 seconds")
+    up.takes = late
+    with pytest.raises(requests.exceptions.ReadTimeout, match="did not come in 70 seconds"):
+        client.request(method, f"{G}/me/messages")
+    assert len(up.calls) == 1
+
+
+@needs_peer_cred
 def test_a_refusal_is_an_error_with_the_reason(served):
     with pytest.raises(client.GateRefused) as e:
         client.request("POST", f"{G}/me/sendMail", json={})
@@ -423,8 +510,7 @@ def test_graph_client_asks_the_gate_and_holds_no_token(served, monkeypatch):
 
     def no_network(*a, **k):
         raise AssertionError("graph_client went to the network with the gate installed")
-    for name in ("get", "post", "patch", "delete", "request"):
-        monkeypatch.setattr(gc.requests, name, no_network)
+    monkeypatch.setattr(gc, "_direct", no_network)
     assert gc._gate.on() and gc._api_base() == G
     assert "Authorization" not in gc._headers()
     with pytest.raises(RuntimeError):

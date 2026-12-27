@@ -234,6 +234,23 @@ def test_the_limit_is_no_missing_sign_in(signed_in, monkeypatch):
     assert [end for end, _ in signed_in.asked].count(TOKEN) == 1 and waits == []
 
 
+@pytest.mark.parametrize("error", [requests.exceptions.ReadTimeout, requests.exceptions.ConnectionError])
+def test_a_sign_in_that_does_not_answer_is_not_gone(error):
+    def token(_kind="mail"):
+        raise error("made up")
+    held = {"username": "robin@example.test"}
+    g = gate_mod.Gate(token_for=token, send=lambda *a, **kw: (200, {}, b"{}"), log=lambda line: None,
+                      api_base=lambda: "https://graph.microsoft.com/v1.0", account=token, held=lambda: held)
+    info = g.handle({"op": "info"}, (1000, 1))
+    assert info["signed_in"] is True and "made up" in info["why"]
+    with pytest.raises(error):
+        g._token("mail")
+    held.clear()
+    with pytest.raises(gate_mod.Refused) as caught:
+        g._token("mail")
+    assert caught.value.status == 401
+
+
 def test_the_gate_does_not_say_its_sign_in_is_gone(signed_in):
     sent, lines = [], []
     g = gate_mod.Gate(token_for=lambda _kind: gc.authenticate(), send=lambda *a, **kw: sent.append(a),

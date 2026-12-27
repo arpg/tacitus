@@ -171,6 +171,8 @@ def request(method: str, url: str, *, headers: Optional[dict] = None, params=Non
                          base64.b64decode(answer.get("body_b64") or ""), params)
     status = int(answer.get("status") or 502)
     why = str(answer.get("why") or "the Graph gate failed")
+    if answer.get("timeout"):       # the kind of error that a request with no gate gives
+        raise requests.exceptions.ReadTimeout(why)
     resp = _response(method, url, status, {"X-EA-Gate": "refused"},
                      _json.dumps({"error": {"code": "GraphGate", "message": why}}).encode("utf-8"),
                      params)
