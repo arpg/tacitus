@@ -274,11 +274,17 @@ def test_an_invite_on_the_calendar_counts():
     _booked("Coffee with Sam", others=[SAM], cancelled=True),
     _booked("Coffee with Sam", others=[SAM], declined=True),                 # the owner declined it
     _booked(others=[SAM], declined_by=[SAM]),                                # the invitee declined it
+    _booked("Coffee with Sam", others=[SAM], declined_by=[SAM]),             # the name in its title changes nothing
     _booked("Coffee with Sam", calendar="robin@example.net"),                # a name in a title, on a family's calendar
     _booked("Coffee with Sam", others=[LEE], calendar="robin@example.net"),
 ])
 def test_another_event_at_that_time_is_not_the_meeting(event):
     assert io.on_calendar(EVENT, ["Sam"], lambda *a: [event]) == ""
+
+
+def test_a_title_counts_when_someone_else_on_the_event_still_comes():
+    event = _booked("Coffee with Sam", others=[SAM, LEE], declined_by=[LEE])
+    assert "Coffee with Sam" in io.on_calendar(EVENT, ["Sam"], lambda *a: [event])
 
 
 def test_the_calendar_check_leaves_out_the_threads_holds():

@@ -85,8 +85,10 @@ import re
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -249,6 +251,10 @@ def from_google(item: dict, account: str, me: set[str]) -> dict:
                  series=bool(item.get("recurringEventId")), created=item.get("created"))
 
 
+def _raise(e: Exception):
+    raise e
+
+
 class LiveCalendars:
     """The owner's own calendars: Outlook or the calendars on his Mac, and
     each Google account's own calendar (scheduling-preferences.json). Owner
@@ -260,59 +266,54 @@ class LiveCalendars:
         except Exception:
             return []
 
+    def parts(self, start: datetime, end: datetime) -> list[tuple[str, Callable[[], list[dict]]]]:
+        """Each calendar by name, with the read of its own events."""
+        me = _mod("institution").owner_addresses()   # never someone he meets
+
+        def mac():
+            return [from_graph(e, me, MAC) for e in _mod("accounts").calendar().get_calendar_view(start, end)]
+
+        def outlook():
+            params = {"startDateTime": start.isoformat(), "endDateTime": end.isoformat(),
+                      "$select": OUTLOOK_SELECT, "$orderby": "start/dateTime", "$top": 200}
+            return [from_graph(e, me) for e in _mod("graph_client").graph_get_all("/me/calendarView", params)]
+
+        def google(acct):
+            svc = _mod("google_calendar_client")._build_service(acct)
+            if not svc:
+                raise RuntimeError("no sign-in")
+            events, token = [], None
+            while True:
+                got = svc.events().list(calendarId="primary", timeMin=start.isoformat(),
+                                        timeMax=end.isoformat(), singleEvents=True, orderBy="startTime",
+                                        maxResults=500, pageToken=token).execute()
+                events += [from_google(i, acct, me) for i in got.get("items", [])
+                           if "[auto]" not in str(i.get("summary") or "")]
+                token = got.get("nextPageToken")
+                if not token:
+                    return events
+        out: list[tuple[str, Callable[[], list[dict]]]] = []
+        try:
+            backend = _backend()
+            if backend != "google":
+                out.append((MAC, mac) if backend == MAC else (OUTLOOK, outlook))
+        except _mod("accounts").AccountsUnreadable as e:
+            # The main calendar, whichever it is, is not read: never
+            # Outlook's in place of another.
+            out.append((MAIN, partial(_raise, e)))
+        return out + [(acct, partial(google, acct)) for acct in self.accounts()]
+
     def read(self, start: datetime, end: datetime) -> tuple[list[dict], list[str], list[str], dict]:
         """(events, calendars read, calendars that could not be read, {each
         of those: its exception}). The caller logs the failures (window)."""
-        me = _mod("institution").owner_addresses()   # never someone he meets
         events, read, unread, errors = [], [], [], {}
-        try:
-            backend, unknown = _backend(), None
-        except _mod("accounts").AccountsUnreadable as e:
-            backend, unknown = "", e
-        if unknown:
-            # The main calendar, whichever it is, is not read: never
-            # Outlook's in place of another.
-            unread.append(MAIN)
-            errors[MAIN] = unknown
-        elif backend == MAC:
+        for name, get in self.parts(start, end):
             try:
-                got = _mod("accounts").calendar().get_calendar_view(start, end)
-                events += [from_graph(e, me, MAC) for e in got]
-                read.append(MAC)
+                events += get()
+                read.append(name)
             except Exception as e:
-                unread.append(MAC)
-                errors[MAC] = e
-        elif backend != "google":
-            try:
-                graph = _mod("graph_client")
-                params = {"startDateTime": start.isoformat(), "endDateTime": end.isoformat(),
-                          "$select": OUTLOOK_SELECT, "$orderby": "start/dateTime", "$top": 200}
-                events += [from_graph(e, me) for e in graph.graph_get_all("/me/calendarView", params)]
-                read.append(OUTLOOK)
-            except Exception as e:
-                unread.append(OUTLOOK)
-                errors[OUTLOOK] = e
-        gcal = None
-        for acct in self.accounts():
-            try:
-                gcal = gcal or _mod("google_calendar_client")
-                svc = gcal._build_service(acct)
-                if not svc:
-                    raise RuntimeError("no sign-in")
-                token = None
-                while True:
-                    got = svc.events().list(calendarId="primary", timeMin=start.isoformat(),
-                                            timeMax=end.isoformat(), singleEvents=True, orderBy="startTime",
-                                            maxResults=500, pageToken=token).execute()
-                    events += [from_google(i, acct, me) for i in got.get("items", [])
-                               if "[auto]" not in str(i.get("summary") or "")]
-                    token = got.get("nextPageToken")
-                    if not token:
-                        break
-                read.append(acct)
-            except Exception as e:
-                unread.append(acct)
-                errors[acct] = e
+                unread.append(name)
+                errors[name] = e
         return events, read, unread, errors
 
     def get(self, calendar: str, event_id: str) -> dict | None:
@@ -353,27 +354,36 @@ def _source():
 def between(start: datetime, end: datetime, timeout: float = BETWEEN_S) -> list[dict]:
     """The events from `start` to `end` on every calendar that answers,
     read now and not kept: for a check that must see an event made a minute
-    ago (invite_offer.on_calendar). A calendar that cannot be read gives no
-    events, and a read not done in `timeout` gives none at all; both are
-    logged by kind. The caller takes an empty answer as "not found", never
-    as "free"."""
-    src, got = _source(), []
-
-    def run():
-        try:
-            got.append(src.read(start, end))
-        except Exception as e:
-            log.warning("calendar_people: the read of one time failed (%s)", type(e).__name__)
-    t = threading.Thread(target=run, daemon=True, name="calendar-people-between")
-    t.start()
-    t.join(timeout)
-    if not got:
-        if t.is_alive():
-            log.warning("calendar_people: the read of one time had no answer in %.0fs", timeout)
+    ago (invite_offer.on_calendar). The calendars are read side by side, so
+    one that fails or has no answer in `timeout` gives no events and takes
+    none from the others; it is logged by kind. The caller takes an empty
+    answer as "not found", never as "free"."""
+    try:
+        parts = _source().parts(start, end)
+    except Exception as e:
+        log.warning("calendar_people: the read of one time failed (%s)", type(e).__name__)
         return []
-    for cal in got[0][2]:
-        log.warning("calendar_people: %s was not read for one time", _LABEL[_kind(cal)])
-    return list(got[0][0])
+    got: dict[int, list[dict] | Exception] = {}
+
+    def run(i: int, get) -> None:
+        try:
+            got[i] = get()
+        except Exception as e:
+            got[i] = e
+    threads = [threading.Thread(target=run, args=(i, get), daemon=True, name="calendar-people-between")
+               for i, (_name, get) in enumerate(parts)]
+    for t in threads:
+        t.start()
+    until, events = time.monotonic() + timeout, []
+    for i, (name, _get) in enumerate(parts):
+        threads[i].join(max(0.0, until - time.monotonic()))
+        answer = got.get(i)
+        if isinstance(answer, list):
+            events += answer
+        else:
+            log.warning("calendar_people: %s was not read for one time (%s)", _LABEL[_kind(name)],
+                        f"no answer in {timeout:.0f}s" if answer is None else type(answer).__name__)
+    return events
 
 
 # ── the reads, kept for every lookup ─────────────────────────────────
@@ -473,6 +483,20 @@ def _backend() -> str:
         raise
     except Exception:
         return ""
+
+
+def is_main(calendar: str) -> bool:
+    """Whether an event's `calendar` is the owner's main one: Outlook, the
+    Mac's, or the account an install with only Google calendars names for
+    his calendar. Any other Google calendar may be a family's."""
+    if calendar in (OUTLOOK, MAC):
+        return True
+    accounts = _mod("accounts")
+    try:
+        return bool(calendar) and _backend() == "google" and (
+            accounts.account("calendar", owner=True).lower() == calendar.lower())
+    except accounts.AccountsUnreadable:
+        return False
 
 
 def _is_the_calendar(kind: str) -> bool:

@@ -272,10 +272,27 @@ def only_yes(text: str, probe: dict, names=()) -> bool:
     part of it is a greeting, thanks, a yes, a closing or a name, and the
     day and the hours it names are the window's. One word more (a
     condition, a request, a second time, a job title) makes it False."""
-    start, end = _dt(probe.get("start")), _dt(probe.get("end"))
-    text = str(text or "")
-    if start is None or end is None or "@" in text:
+    if _dt(probe.get("start")) is None or _dt(probe.get("end")) is None or "@" in str(text or ""):
         return False
+    text = _marked(text, probe, 1)  # a second day or a second time stays, and fails
+    known = {w.lower() for w in list(names or ()) + [str(probe.get("first") or "")] if w}
+    yes = False
+    for part in re.split(r"[\n.,;:!()]+|\s-+\s", text):
+        part = " ".join(part.split())
+        if not part or _POLITE_PART.fullmatch(part):
+            continue
+        if _YES_PART.fullmatch(part):
+            yes = True
+        elif not all(w.lower() in known or re.fullmatch(r"[A-Z]", w) for w in part.split()):
+            return False
+    return yes
+
+
+def _marked(text: str, probe: dict, count: int = 0) -> str:
+    """`text` with the window's own day, date and hours as "@", each taken
+    out `count` times (0: wherever it stands). Another day or other hours
+    stay as they are."""
+    start, end = _dt(probe["start"]), _dt(probe["end"])
     zone = start.astimezone(ZoneInfo(probe.get("timezone") or "UTC")).strftime("%Z")
     zones = {"", zone, zone[:1] + "T", zone[:1] + "ST", zone[:1] + "DT"}
 
@@ -293,22 +310,96 @@ def only_yes(text: str, probe: dict, names=()) -> bool:
 
     for a, b in (("\u2019", "'"), ("\u2013", "-"), ("\u2014", " - "), ("\xa0", " ")):
         text = text.replace(a, b)
+    # One blank and no empty line between words: a long run of them is slow to match.
+    text = "\n".join(" ".join(line.split()) for line in text.split("\n") if line.strip())
     text = re.sub(r"\b(Dr|Prof|Mr|Ms|Mrs)\.", r"\1", text)
-    # Each is taken out once: a second day or a second time stays, and fails.
-    text = _MONTH_DAY.sub(date, text, count=1)
-    text = _WEEKDAY.sub(weekday, text, count=1)
-    text = _WHEN.sub("@ ", _RANGE.sub(hours, text, count=1))
-    known = {w.lower() for w in list(names or ()) + [str(probe.get("first") or "")] if w}
-    yes = False
-    for part in re.split(r"[\n.,;:!()]+|\s-+\s", text):
-        part = " ".join(part.split())
-        if not part or _POLITE_PART.fullmatch(part):
-            continue
-        if _YES_PART.fullmatch(part):
-            yes = True
-        elif not all(w.lower() in known or re.fullmatch(r"[A-Z]", w) for w in part.split()):
+    text = _MONTH_DAY.sub(date, text, count=count)
+    text = _WEEKDAY.sub(weekday, text, count=count)
+    return _WHEN.sub("@ ", _RANGE.sub(hours, text, count=count))
+
+
+# A message that says yes and no more, read by its words (plain_yes): each
+# of them is one of these. One that is not (a name, a number, "after",
+# "but", "afternoon", "bring") may set a limit or ask for something.
+_PLAIN = frozenset("""
+    a absolutely again all also always am and any anytime are at available awesome back be best both call can
+    catch catching chat confirm confirmed confirming connect connecting day definitely discuss do each email
+    everyone everything excellent fantastic fine for forward free getting glad go going good got great happy have
+    hear hearing hello hey hi i i'd i'll i'm ideal in is it it's just let let's like look looking looks lovely make
+    many me meet meeting message much my next note of offer offering ok okay on once one open options our perfect
+    perfectly please quick really reply schedule see seeing sending slot so soon sound sounds speak
+    speaking suit suits super sure take talk talking thank thanks that that's the then there these this time times
+    to today together tomorrow totally us very we we'd we'll we're week weekend well will window with wonderful
+    work working works would yeah yep yes you you're your
+""".split())
+_GREETING = re.compile(rf"\A\s*(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))\b"
+                       rf"(?: (?:there|all|both)| {_NAME}){{0,3}}", re.I)
+_TITLED = re.compile(rf"\b(?:dr|prof|professor|mr|ms|mrs) {_NAME}", re.I)
+_CLOSING = (r"(?:all (?:the |my )?)?best(?: wishes| regards)?|(?:best |kind |kindest |warm |warmest |with )?regards"
+            r"|cheers|sincerely(?: yours)?|yours(?: sincerely| truly)?|take care|--+")
+_THANKS = r"(?:many )?(?:thanks|thank you)(?: again| so much| very much)?"
+_AT_START = r"(?:\A|\n|(?<=[.!,])\s)\s*"
+_SIGNED = re.compile(rf"{_AT_START}(?:(?:{_CLOSING})\s*[,.!]*\s*(?:\n|\Z|(?={_NAME}))"
+                     rf"|(?:{_THANKS})\s*[,.!]*\s*\n\s*(?={_NAME}(?: {_NAME}){{0,2}}\s*(?:\n|\Z)))"
+                     r"|\bget outlook for (?:ios|android)", re.I)
+# What a line under the signature says when it is no signature.
+_ADDED = re.compile(r"\?|\bp\.?\s?s\b|\bprefer|\b(?:after|before|until|between)\s+(?:\d|noon)"
+                    r"|\d:\d\d|\d\s?[ap]\.?m\b|(?-i:\bI\b)"
+                    r"|\b(?:morning|afternoon|evening|earlier|later|instead)\b", re.I)
+_URL = re.compile(r"\bhttps?://\S+|\bwww\.\S+", re.I)
+
+
+def plain_yes(text: str, probe: dict, names=()) -> bool:
+    """The message takes the window (`probe`) or its day and no word of it
+    says more, so the invite can be offered at the window's start. Wider
+    than only_yes, which is the proof that drops an answer: here a wrong
+    yes costs a card that says no start was named. A greeting, a closing
+    and the signature under it do not count."""
+    start = _dt(probe["start"])
+    text = _GREETING.sub(" ", _marked(text, probe))
+    known = [w for w in names or () if len(w) > 1]
+    cuts = [m for m in (_SIGNED.search(text), known and re.search(
+        rf"(?:\n|(?<=[.!,])\s|\s-)\s*(?:{'|'.join(map(re.escape, known))})\b(?! +[a-z])", text)) if m]
+    if cuts:
+        cut = min(cuts, key=lambda m: m.start())
+        if _ADDED.search(_URL.sub(" ", text[cut.end():])):
             return False
-    return yes
+        text = text[:cut.start()]
+    if "?" in text:
+        return False
+    text = _TITLED.sub(" ", text)
+    text = re.sub(rf"\b0?{start.month}/0?{start.day}\b|\b{start.day}(?:st|nd|rd|th)\b", " ", text)
+    text = re.sub(rf"(?<![\d:]){start.hour % 12 or 12}(?::{start.minute:02d})?\s*(?:[ap]\.?m\b\.?)?\s*"
+                  r"(?=(?:window|slot|block)\b)", " ", text, flags=re.I)
+    words = re.findall(r"[^\W_][\w'/:]*|@", text.lower())
+    ours = {w.lower() for w in known + [str(probe.get("first") or "")]} | {"@", "block"}
+    return bool(words) and all(w in _PLAIN or w in ours or re.fullmatch(r"[a-z]", w) for w in words)
+
+
+# A clock that limits the start or names a window by it, and so names no
+# start: "after 1 PM", "from 1", "the 1:00 PM window", "1 PM or later".
+_ANY_TIME = r"(?:\d{1,2}(?::\d{2})?(?:\s*[ap]\.?\s?m\b\.?)?|noon\b)"
+_LIMITED = re.compile(rf"\b(?:after|before|from|between|until|till|past|since|by|than|not|starting)\s+"
+                      rf"(?:(?:at|about|around|the)\s+)*{_ANY_TIME}"
+                      rf"|(?<![\d:]){_ANY_TIME}\s*(?:window|slot|block|onwards?|or)\b", re.I)
+
+
+def names_start(text: str, probe: dict) -> bool:
+    """The message names the window's first minute as the start ("Tuesday
+    at 1 PM", "1:00-1:30"), not as a limit or as the window's name."""
+    import invite_offer
+    start = _dt(probe["start"])
+    hour, minute = start.hour % 12, start.minute
+    text = _marked(text, probe)
+    for m in _RANGE.finditer(text):
+        first, last = ((int(m.group(i)) % 12) * 60 + int(m.group(i + 1) or 0) for i in (1, 3))
+        if first == hour * 60 + minute and (last - first) % 720 == probe["minutes"]:
+            return True
+    text = _LIMITED.sub(" ", _RANGE.sub(" ", text))
+    other = "p" if start.hour < 12 else "a"
+    bare = re.compile(rf"(?<![\d:]){hour or 12}:{minute:02d}\b(?!\s*{other}\.?\s?m)", re.I)
+    return any(invite_offer._says_clock(c, start) or bare.search(c)
+               for c in invite_offer._clauses(text) if not invite_offer._not_free(c))
 
 
 def open_start(probe: dict) -> dict:
@@ -322,17 +413,17 @@ def open_start(probe: dict) -> dict:
 def build_event(slot: dict, *, offer: dict, reply: dict, ctx: dict, conversation_id: str = "",
                 now: datetime | None = None) -> dict:
     """{"event": {...} | None, "why": "", "notes": [...], "when": "", "minutes": n}.
-    With a window longer than the meeting taken and no start named, also
-    `probe`: the window, for quiet_existing to look in. They named its
-    hours, or said more than the yes to its day ("Tuesday afternoon
-    works"): no event but `window`, its label for the thread, which finds
-    the start. A plain yes to its day: the event at the window's first
-    minute, with a note that says so.
+    With a window longer than the meeting taken and no start named
+    (names_start), also `probe`: the window, for quiet_existing to look in.
+    They named its hours, or said more than the yes to its day ("Tuesday
+    afternoon works"): no event but `window`, its label for the thread,
+    which finds the start. A plain yes to its day (plain_yes): the event at
+    the window's first minute, with a note that says so.
 
     `slot` is the accepted slot (sched_thread_state: start, end, named_end,
-    named_start, window). `offer` is the user's offer (offer_of: subject,
-    to, cc, text); `reply` the acceptance (from, from_name, to, cc,
-    subject, text). `ctx` is context()."""
+    window). `offer` is the user's offer (offer_of: subject, to, cc,
+    text); `reply` the acceptance (from, from_name, to, cc, subject,
+    text). `ctx` is context()."""
     tz = ZoneInfo(ctx.get("tz") or "UTC")
     out: dict = {"event": None, "why": "", "notes": [], "when": "", "minutes": 0}
     start = _dt(slot.get("start"))
@@ -368,9 +459,12 @@ def build_event(slot: dict, *, offer: dict, reply: dict, ctx: dict, conversation
         offered_end = offered_end.astimezone(tz)
         length = int((offered_end - start).total_seconds() // 60)
         end = start + timedelta(minutes=stated) if stated and length > stated else offered_end
-        if end < offered_end and not slot.get("named_start"):
-            day_only = window_of(offered_end)
-            if not only_yes(reply.get("text") or "", day_only, _names(reply)) and not _not_plain(offer, reply, user):
+        said, taken = reply.get("text") or "", window_of(offered_end)
+        # A day alone gives the window's first minute too, in their words
+        # as in a record of them: only their words tell the two apart.
+        if end < offered_end and _dt(window.get("start")) == start and not names_start(said, taken):
+            day_only = taken
+            if not plain_yes(said, day_only, _names(reply)) and not _not_plain(offer, reply, user):
                 out.update(open_start(day_only), probe=day_only)
                 return out
     else:
@@ -626,8 +720,9 @@ def quiet_existing(items: list[dict], *, staged=None, read=None, offers=None,
     A window they took is looked in when `whole`, which gives a message's
     whole own words by its id, shows nothing but the yes (only_yes); a
     preview may be cut before their question. No `whole`, no look. With
-    more than the yes in it, the invite planned at the window's start
-    gives way to the thread that finds the start (open_start)."""
+    more than a yes in it (plain_yes), or with the meeting in the window
+    already, the invite planned at the window's start gives way to the
+    thread that finds the start or the meeting (open_start)."""
     now = now or _now()
     out = []
     for it in items or []:
@@ -653,7 +748,8 @@ def quiet_existing(items: list[dict], *, staged=None, read=None, offers=None,
                 # An invite that was there when they wrote may be what they
                 # answer, and a card staged before may have been dropped (no log).
                 there = existing(dict(probe, since=it.get("received") or ""), staged=staged, offers=offers, read=read)
-            elif words and event:
+            elif words and event and (not plain_yes(words, probe, _names(it)) or existing(
+                    dict(probe, since=it.get("received") or ""), staged=staged, offers=offers, read=read)):
                 it = dict(it, acceptance=dict(acc, **open_start(probe)))
             if not there:
                 out.append(it)

@@ -42,8 +42,9 @@ them for the invite ("send me an invite"); a thread whose latest message
 from them says they send it ("I'll send a calendar invite"); a time that
 has passed; nobody left to invite; an event at that time that is this
 meeting, on any calendar of the owner's (one of the invitees is on it,
-or, on Outlook or the Mac's calendar, its title is the subject or names
-one of them; never an EA hold, which is the slot kept for the meeting and gives way to the invite on Create, offer_holds); an invite for
+or, on the main calendar, its title is the subject or names one of them;
+never an EA hold, which is the slot kept for the meeting and gives way to
+the invite on Create, offer_holds); an invite for
 that thread and time already staged (the acceptance step, sched_acceptance,
 a Create card that waits, or another offer).
 
@@ -385,7 +386,6 @@ def _took(text: str, offered: list[dict], now: datetime, tz, *, asks: bool = Tru
             if (day is None and clock is None) or day is False or clock is False:
                 continue
             hits.append({"start": o["start"], "end": o.get("end"), "named_end": False,
-                         "named_start": clock is True,
                          "window": {"start": o["start"], "end": o.get("end")}})
         if not hits and _says_day(c, now) is None and not _ANY_CLOCK.search(c):
             yes_no_time = True
@@ -401,7 +401,7 @@ def _took(text: str, offered: list[dict], now: datetime, tz, *, asks: bool = Tru
     if bare_yes and yes_no_time and not named and len(offered) == 1:
         o = offered[0]
         return "took", {"start": o["start"], "end": o.get("end"), "named_end": False,
-                        "named_start": False, "window": {"start": o["start"], "end": o.get("end")}}
+                        "window": {"start": o["start"], "end": o.get("end")}}
     return "none", None
 
 
@@ -602,9 +602,10 @@ def on_calendar(event: dict, names=(), read=None) -> str:
     time (shown busy, tentative or free alike, never an EA hold, an all-day
     entry, a cancelled event or one the owner declined) that one of the
     invitees is on and has not declined, or whose title is the subject or
-    names one of them. A title counts on the main calendar only (Outlook,
-    or the Mac's): a Google calendar here may be a family's. A calendar
-    that cannot be read says nothing.
+    names one of them. An event that everyone else on it declined is not
+    the meeting, whatever its title. A title counts on the main calendar
+    only (calendar_people.is_main): another one may be a family's. A
+    calendar that cannot be read says nothing.
 
     A window they took (`"window": true`, sched_acceptance's probe) needs
     more than that: _booked_in.
@@ -617,14 +618,15 @@ def on_calendar(event: dict, names=(), read=None) -> str:
     zone, cal = _oc()._zone(), _calendars()
     events = [e for e in (read or cal.between)(_aware(first, zone).astimezone(timezone.utc),
                                                _aware(last, zone).astimezone(timezone.utc))
-              if not (e.get("hold") or e.get("all_day") or e.get("cancelled") or e.get("declined"))]
+              if not (e.get("hold") or e.get("all_day") or e.get("cancelled") or e.get("declined")
+                      or (e.get("others") and not _on_it(e)))]
     if event.get("window"):
         return _booked_in(event, events)
     people = _event_people(event)
     for e in events:
         title = str(e.get("title") or "")
-        if _on_it(e) & people or (e.get("calendar") in (cal.OUTLOOK, cal.MAC)
-                                  and _acc().same_meeting(title, event, list(names or ()))):
+        if _on_it(e) & people or (_acc().same_meeting(title, event, list(names or ()))
+                                  and cal.is_main(e.get("calendar") or "")):
             return f"it is on your calendar already ({_inert(title or 'a meeting')})."
     return ""
 

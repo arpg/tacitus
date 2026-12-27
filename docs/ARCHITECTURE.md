@@ -297,8 +297,7 @@ invite. `detect_scheduling_requests` grounds the acceptance first: the
 reply's own words (`sched_thread_state.new_text`: HTML made text, quoted
 history cut) name one of the times in the user's last offer in the
 thread, by its clock or, in a sentence that says yes and asks nothing,
-by a day only that time has (`invite_offer.taken`; the slot's
-`named_start` says whether they named its start), or the remote
+by a day only that time has (`invite_offer.taken`), or the remote
 record's `confirmation` names the one time offered (`match_offered`; a
 record that chose one of several opens a thread with that reason). A
 reply an Outlook rule filed outside the Inbox counts when the record
@@ -317,9 +316,12 @@ cannot: the offer went to more than three people or not to the one who
 answered, the reply hedges or says they send the invite, the reply took
 a window longer than the meeting, no length is known, the time has
 passed. A window taken by its day alone stages at the window's start with
-a note that they named no start; when the message says more than the yes,
-the thread opens with the start left open (`open_start`). `sched_acceptance.quiet_existing` then drops an acceptance whose
-invite exists already (a waiting Create card for that time and person,
+a note that they named no start (`names_start` reads their own words, also
+when the record gave the time; "after 1 PM" and "the 1 PM window" name
+none); when the message says more than a yes, its greeting, closing and
+signature aside (`plain_yes`), the thread opens with the start left open
+(`open_start`). `sched_acceptance.quiet_existing` then drops an
+acceptance whose invite exists already (a waiting Create card for that time and person,
 this thread's earlier staged invite, a Send card's offer, or the meeting
 on a calendar of the owner's by invitee, or by title on the main one,
 shown free too), logged once with
@@ -361,11 +363,12 @@ clock, or the thread's record says their message offers or takes a time.
 No offer when the reply hedges, names several or other times, or asks
 them for the invite; when their message says they send it; when the
 meeting is on a calendar already (`on_calendar`: an event over the slot
-that an invitee is on, or on Outlook or the Mac's calendar one whose title
-names it, shown free too, never an EA hold; one read of every calendar,
+that an invitee is on, or on the main calendar, `calendar_people.is_main`,
+one whose title names it, shown free too, never an EA hold or an event
+everyone else on it declined; one read of every calendar side by side,
 `calendar_people.between`, at most a minute, a calendar not read taken as
-"not found"); or when an invite for that time waits already (the acceptance
-step's log, a Create card's stored payload, another offer). The event
+"not found" with no loss to the others); or when an invite for that time
+waits already (the acceptance step's log, a Create card's stored payload, another offer). The event
 invites the reply's To line, never the owner or anyone only CC'd.
 
 An offer turns the settled card into kind `invite_offer`: the send's own

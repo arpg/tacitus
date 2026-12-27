@@ -70,7 +70,7 @@ LEFT_ALONE = {
         "the --provider outlook branch of the unified CLI; the provider is named per call",
     ("preprocessor/availability.py", "_graph_fetch"):
         "other people's free/busy, which availability.provider picks, not calendar.backend",
-    ("preprocessor/calendar_people.py", "LiveCalendars.read"):
+    ("preprocessor/calendar_people.py", "LiveCalendars.parts.outlook"):
         "reads Outlook by name beside each Google account (its OUTLOOK label)",
     ("preprocessor/calendar_people.py", "LiveCalendars.get"):
         "reads one Outlook event by name (its OUTLOOK label)",
@@ -230,7 +230,7 @@ SPLIT = {("preprocessor/preprocess.py", "<module>", "calendar")}
 # lookup of meetings with someone and the calendar commands take the
 # calendars on this Mac from the seam (Google and Outlook as before).
 ADDED = {("preprocessor/availability.py", "_native_calendar", "calendar"),
-         ("preprocessor/calendar_people.py", "LiveCalendars.read", "calendar"),
+         ("preprocessor/calendar_people.py", "LiveCalendars.parts.mac", "calendar"),
          ("preprocessor/calendar_people.py", "LiveCalendars.get", "calendar"),
          ("preprocessor/graph_actions.py", "_event_client", "calendar"),
          ("preprocessor/thread_keys.py", "_client", "mail"),
