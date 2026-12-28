@@ -18,6 +18,15 @@ INSTITUTION_ONLY = re.compile(r"colorado|america/denver", re.I)
 OTHER_ZONE = re.compile(
     r"\b(?:America|US|Pacific|Europe|Asia|Africa|Australia|Atlantic|Indian"
     r"|Antarctica|Etc)/(?!Denver\b)[A-Za-z_]+")
+# A US state other than the one the institution is named after.
+OTHER_STATE = re.compile(
+    r"\b(?:alabama|alaska|arizona|arkansas|california|connecticut|delaware|florida|georgia|hawaii|idaho|illinois"
+    r"|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri"
+    r"|montana|nebraska|nevada|new (?:hampshire|jersey|mexico|york)|(?:north|south) (?:carolina|dakota)|ohio|oklahoma"
+    r"|oregon|pennsylvania|rhode island|tennessee|texas|utah|vermont|(?:west )?virginia|washington|wisconsin|wyoming)\b",
+    re.I)
+# The state's name as one item of a list, not inside a longer name or a domain.
+STATE_ITEM = re.compile(r"""(?<=[|,"'])\s*colorado(?=\s*[|,"'])""", re.I)
 
 # Paths (or path prefixes) that may name it, and why.
 ALLOWED_PREFIXES = (
@@ -81,6 +90,10 @@ def _line_allowed(rel: str, line: str) -> bool:
     # beside others; the zone alone, anywhere else, is a hit.
     if OTHER_ZONE.search(rest):
         rest = re.sub(r"america/denver", "", rest, flags=re.I)
+    # A list of US states holds the institution's beside at least two
+    # others; the name alone, anywhere else, is a hit.
+    if len({s.lower() for s in OTHER_STATE.findall(rest)}) >= 2:
+        rest = STATE_ITEM.sub("", rest)
     return not WORD.search(rest)
 
 
@@ -146,6 +159,12 @@ def test_the_pending_entries_still_carry_a_hit():
 def test_the_line_rules():
     assert _line_allowed("preprocessor/x.py", '"America/Denver": "MT", "America/Boise": "MT",')
     assert not _line_allowed("preprocessor/x.py", 'os.environ["TZ"] = "America/Denver"')
+    assert _line_allowed("preprocessor/x.py", '"mountain": "colorado|utah|wyoming",')
+    assert _line_allowed("preprocessor/x.py", 'STATES = ("Utah", "Colorado", "Montana")')
+    for line in ('"mountain": "colorado",', '"mountain": "colorado|utah",', '"mountain": "colorado|utah|Utah",',
+                 '"University of Colorado", "Utah", "Wyoming"', '"utah", "wyoming", "colorado.edu"',
+                 '"colorado|utah|wyoming", "America/Denver"'):
+        assert not _line_allowed("preprocessor/x.py", line), line
     assert _line_allowed("tests/test_x.py", 'ZoneInfo("America/Denver")')
     assert _line_allowed("tests/test_x.py", '"you@colorado.edu"')
     assert not _line_allowed("tests/test_x.py", '"Heckman"')
