@@ -607,6 +607,16 @@ def src_breakers(ctx: Ctx) -> list[Condition]:
 
 # ── the boundary audit ───────────────────────────────────────────────
 
+# The audit's one finding that an update of the product makes by itself: the
+# mail gate's code is root's, so it takes a new version only from the owner's
+# own command (scripts/boundary-audit.py, check_graph_gate; a test holds the
+# name and the command together).
+GATE_BEHIND = "graph gate: its list is the committed one"
+GATE_UPDATE = "sudo bash deploy/enable-graph-gate.sh --update"
+# A check is no notice, so its card has no Got it: it says what ends it.
+CLEARS_ITSELF = "This goes away by itself once the check passes."
+
+
 def src_boundary(ctx: Ctx) -> list[Condition]:
     doc = _owner_json(ctx.boundary_file)
     if not doc:
@@ -629,11 +639,19 @@ def src_boundary(ctx: Ctx) -> list[Condition]:
     if failed:
         return [Condition("boundary", "problem", "A safety check failed",
                           "A daily safety check found a protection that does not hold.",
-                          NEEDS_A_LOOK,
+                          f"{NEEDS_A_LOOK} {CLEARS_ITSELF}",
                           "boundary", detail, push=True)]
+    if [n for _s, n in rows] == [GATE_BEHIND]:
+        name = _brand.product()
+        return [Condition("boundary", "warn", "The mail gate needs its update",
+                          f"{name} was updated, and the part that guards your mail still runs the version before. "
+                          "Your mail stays guarded.",
+                          f"On {name}'s computer, in {name}'s folder, run: {GATE_UPDATE} . {ASK} "
+                          "This goes away by itself after that.",
+                          "boundary", detail)]
     return [Condition("boundary", "warn", "A safety check needs a look",
                       "A daily safety check found something to look at.",
-                      NEEDS_A_LOOK,
+                      f"{NEEDS_A_LOOK} {CLEARS_ITSELF}",
                       "boundary", detail)]
 
 
