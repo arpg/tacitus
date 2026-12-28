@@ -55,7 +55,7 @@ _reply_draft_carded = None
 # replace a block with a status line, and without this the revision would
 # have no button at all.
 #   live     — buttons are up; an update must NOT post a duplicate
-#   sending  — a press claimed it and has no result yet
+#   sending  - a press claimed it and has no result yet
 #   retired  — buttons were replaced but the draft is still pending
 #              (Cancel, stale rejection, a failed send) -> repost on update
 #   consumed — the mail went out, or the user said they sent it themselves
