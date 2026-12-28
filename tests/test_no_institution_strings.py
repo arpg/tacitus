@@ -18,13 +18,15 @@ INSTITUTION_ONLY = re.compile(r"colorado|america/denver", re.I)
 OTHER_ZONE = re.compile(
     r"\b(?:America|US|Pacific|Europe|Asia|Africa|Australia|Atlantic|Indian"
     r"|Antarctica|Etc)/(?!Denver\b)[A-Za-z_]+")
-# A US state other than the one the institution is named after.
+# A US state other than the one the institution is named after, as one item
+# of a list: a state in a comment or in prose does not count.
 OTHER_STATE = re.compile(
-    r"\b(?:alabama|alaska|arizona|arkansas|california|connecticut|delaware|florida|georgia|hawaii|idaho|illinois"
+    r"""(?<=[|,"'])\s*"""
+    r"(alabama|alaska|arizona|arkansas|california|connecticut|delaware|florida|georgia|hawaii|idaho|illinois"
     r"|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri"
     r"|montana|nebraska|nevada|new (?:hampshire|jersey|mexico|york)|(?:north|south) (?:carolina|dakota)|ohio|oklahoma"
-    r"|oregon|pennsylvania|rhode island|tennessee|texas|utah|vermont|(?:west )?virginia|washington|wisconsin|wyoming)\b",
-    re.I)
+    r"|oregon|pennsylvania|rhode island|tennessee|texas|utah|vermont|(?:west )?virginia|washington|wisconsin|wyoming)"
+    r"""(?=\s*[|,"'])""", re.I)
 # The state's name as one item of a list, not inside a longer name or a domain.
 STATE_ITEM = re.compile(r"""(?<=[|,"'])\s*colorado(?=\s*[|,"'])""", re.I)
 
@@ -164,6 +166,10 @@ def test_the_line_rules():
     for line in ('"mountain": "colorado",', '"mountain": "colorado|utah",', '"mountain": "colorado|utah|Utah",',
                  '"University of Colorado", "Utah", "Wyoming"', '"utah", "wyoming", "colorado.edu"',
                  '"colorado|utah|wyoming", "America/Denver"'):
+        assert not _line_allowed("preprocessor/x.py", line), line
+    # States in a comment or in prose make no list.
+    for line in ('"institution": "Colorado",  # not Washington or Oregon', 'SCHOOL = "Colorado"  # beside Utah and Wyoming',
+                 'Boulder, Colorado, and offices in Utah and Texas', 'We work at Boulder, Colorado, not in Washington, New York'):
         assert not _line_allowed("preprocessor/x.py", line), line
     assert _line_allowed("tests/test_x.py", 'ZoneInfo("America/Denver")')
     assert _line_allowed("tests/test_x.py", '"you@colorado.edu"')
