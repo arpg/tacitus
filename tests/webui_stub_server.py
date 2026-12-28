@@ -670,8 +670,10 @@ class Stub:
         self.passkey_posts: list[dict] = []
         self.item_threads: dict = {}   # an item's key -> (channel, thread) of its one conversation (Stub._note)
         self.proof_ask: dict | None = None
-        # /api/me's `passkeys`: [{"origin", "app"}], where the gate's passkeys work (none by default)
-        self.passkey_apps: list[dict] = []
+        # /api/me's `passkeys`: [{"origin"}], where the bot remembers the gate's passkeys to work, and its `apps`: the
+        # app's address at each origin it runs at (none of either by default)
+        self.passkey_addresses: list[dict] = []
+        self.app_addresses: list[str] = []
         # The day pass: a signed press is answered with `day_pass` when one
         # is set; a press that carries another pass is answered 428 with
         # `pass_ended` and its pass kept in `passes_refused`.
@@ -1980,7 +1982,8 @@ class Handler(BaseHTTPRequestHandler):
                                     **({"owner_routes": "none" if s.code_paired else "all",
                                         "pair_codes": not s.code_paired, "code_paired": s.code_paired}
                                        if s.paired is not None else {}),
-                                    **({"passkeys": s.passkey_apps} if s.passkey_apps else {}),
+                                    "apps": s.app_addresses,
+                                    **({"passkeys": s.passkey_addresses} if s.passkey_addresses else {}),
                                     **({"owner_routes": s.owner_routes, "handoff": s.handoff} if s.owner_routes else {})})
         if len(parts) == 2 and parts[0] == "settings" and parts[1] in s.pages:
             got = s.pages[parts[1]]
