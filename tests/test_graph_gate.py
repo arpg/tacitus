@@ -463,7 +463,13 @@ def test_a_time_out_has_its_plain_line(served, monkeypatch, silent):
     def late(_method):
         raise requests.exceptions.ReadTimeout("the whole answer did not come in 70 seconds")
 
-    def mute(*_a, **_kw):
+    read = gate_mod.read_message
+
+    def mute(sock):
+        """No answer reaches the caller. The gate's own thread still takes
+        the message, or its hang-up meets the caller's writing."""
+        if threading.current_thread() is not threading.main_thread():
+            return read(sock)
         raise socket.timeout("timed out")
     if silent == "Microsoft":
         up.takes = late
