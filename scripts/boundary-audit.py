@@ -110,6 +110,7 @@ import os
 import platform
 import pwd
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -456,6 +457,20 @@ def _reference(ctx: Ctx, rel: str) -> bytes | None:
     return _read_owner_tree(ctx.live_tree / rel)
 
 
+def _no_reference(ctx: Ctx, name: str, lost: list[str]) -> dict:
+    """The line for files of the installed release that `_reference` does
+    not give: the release is what needs the look, not the installed copy."""
+    return res("WARN", name, f"could not read {', '.join(lost)} in the installed release at "
+               f"{ctx.live_tree}, or the resident can change it", "sudo bash deploy/harden-permissions.sh")
+
+
+def _live_version(ctx: Ctx) -> str:
+    """The live release's tag, for a command the owner pastes; "" when the
+    file cannot be trusted (`_reference`) or holds no tag."""
+    text = (_reference(ctx, ".version") or b"").decode(errors="replace").strip()
+    return text if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", text) else ""
+
+
 def check_doctor(ctx: Ctx) -> list[dict]:
     """The doctor's owner-trust section, services off the ea-bot tree, and
     the private dir, as the doctor reports them."""
@@ -750,20 +765,30 @@ def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TRE
                if problems else res("PASS", name, f"{tree}: every entry is root's, none writable by another user"))
 
     name = "graph gate: its list is the committed one"
-    stale = []
+    released = os.path.islink(ctx.live_tree)
+    stale, lost = [], []
     for rel in GATE_FILES + (GATE_FILES_DARWIN if sysname == "Darwin" else ()):
         want = _reference(ctx, rel)
         have = _read_owner_tree(tree / rel)
-        if want is None or have is None or want != have:
+        if want is None and released:
+            lost.append(rel)
+        elif want is None or have is None or want != have:
             stale.append(rel.rsplit("/", 1)[-1])
     against, short, fix = "the repo's HEAD", "HEAD", GATE_FIX + " --update"
-    if os.path.islink(ctx.live_tree):
+    if released:
         # The release's own script, which installs the release's gate.
         against = short = "the installed release"
         fix = fix.replace("deploy/", f"{ctx.live_tree}/deploy/")
-    out.append(res("WARN", name, f"{', '.join(stale)} differ(s) from {against}; the gate runs "
-                   "the installed one until you update it", fix)
-               if stale else res("PASS", name, f"the installed gate and list match {short}"))
+    if lost:
+        # A name of its own: the status light tells the owner to update the
+        # gate when the line below is the only finding.
+        more = [f"and {len(lost) - SHOWN} more"] if len(lost) > SHOWN else []
+        out.append(_no_reference(ctx, "graph gate: its list can be compared", lost[:SHOWN] + more))
+    if stale:
+        out.append(res("WARN", name, f"{', '.join(stale)} differ(s) from {against}; the gate runs "
+                       "the installed one until you update it", fix))
+    elif not lost:
+        out.append(res("PASS", name, f"the installed gate and list match {short}"))
 
     name = "graph gate: it enforces and it answers"
     text = (_read_owner_tree(env_file) or b"").decode(errors="replace")
@@ -881,8 +906,7 @@ def check_deny_lists(ctx: Ctx) -> list[dict]:
         # The services' tree is the reference here, so each list counts.
         lost = [rel for rel in DENY_LISTS if rel not in committed]
         if lost:
-            return [res("WARN", name, f"could not read {', '.join(lost)} in the installed release at "
-                        f"{ctx.live_tree}, or the resident can change it")]
+            return [_no_reference(ctx, name, lost)]
         if ctx.lanes_tree is None:
             return [res("PASS", name, "no separate lanes' tree: the installed release is the only copy")]
         if not ctx.lanes_tree.is_dir():
@@ -904,9 +928,9 @@ def check_deny_lists(ctx: Ctx) -> list[dict]:
     if problems:
         fix = "commit on main in the main checkout (the post-commit hook deploys both trees)"
         if released:
-            version = (_read_owner_tree(ctx.live_tree / ".version") or b"").decode(errors="replace").strip()
-            fix = (f"bash {ctx.live_tree}/scripts/deploy.sh --from {ctx.private}/update/tacitus.git "
-                   f"--ref refs/tags/{version or '<version>'} --to {ctx.lanes_tree}")
+            fix = shlex.join(["bash", f"{ctx.live_tree}/scripts/deploy.sh", "--from",
+                              f"{ctx.private}/update/tacitus.git", "--ref",
+                              f"refs/tags/{_live_version(ctx) or '<version>'}", "--to", str(ctx.lanes_tree)])
         return [res("FAIL", name, "; ".join(problems), fix)]
     return [res("PASS", name, f"{seen} file(s) match " + ("the installed release" if released else "HEAD"))]
 

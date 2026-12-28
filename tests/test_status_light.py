@@ -204,6 +204,7 @@ def test_a_mail_gate_behind_an_update_names_its_command(ctx):
     assert (c.level, c.push, c.title) == ("warn", False, "The mail gate needs its update")
     assert L.GATE_UPDATE in c.todo and "goes away by itself" in c.todo
     assert "'s folder, run: " in c.todo
+    assert "another version" in c.line and "before" not in c.line, "true after a step back too"
     # A live tree that is the updater's link has the script to run, from any folder.
     link = ctx.live.parent / "linked"
     link.symlink_to(ctx.live)

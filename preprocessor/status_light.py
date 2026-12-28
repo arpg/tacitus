@@ -648,7 +648,7 @@ def src_boundary(ctx: Ctx) -> list[Condition]:
             # The release's own script, which runs from any folder.
             where, command = f"On {name}'s computer", GATE_UPDATE.replace("deploy/", f"{ctx.live}/deploy/")
         return [Condition("boundary", "warn", "The mail gate needs its update",
-                          f"{name} was updated, and the part that guards your mail still runs the version before. "
+                          f"The part that guards your mail is another version than the rest of {name}. "
                           "Your mail stays guarded.",
                           f"{where}, run: {command} . {ASK} "
                           "This goes away by itself after that.",

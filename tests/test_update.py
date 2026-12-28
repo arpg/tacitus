@@ -525,6 +525,38 @@ def test_layout_moves_a_plain_tree_in_and_is_idempotent(env):
     assert us.tree_kind(live) == "layout"
 
 
+def _loose(top: Path) -> list[str]:
+    return sorted(str(p.relative_to(top)) for p in [top, *top.rglob("*")]
+                  if not p.is_symlink() and p.stat().st_mode & 0o022)
+
+
+def test_a_release_is_its_owners_alone_to_change_whatever_the_umask(env, install):
+    """An export, a tree that moves in, and a release that the layout step
+    finds again: none is left open to a group (umask 002)."""
+    old = os.umask(0o002)
+    try:
+        tree = update.export_tree(install["origin"], "HEAD", env["tmp"] / "export", tag="v0.1.1")
+        assert (tree / ".version").read_text() == "v0.1.1\n" and _loose(tree) == []
+        outside = env["tmp"] / "outside"
+        outside.write_text("x")
+        outside.chmod(0o664)
+        live = env["tmp"] / "o" / "ea-system"
+        (live / "deploy").mkdir(parents=True)
+        (live / "deploy" / "link").symlink_to(outside)
+        for name in (".deployed-commit", "deploy/run.sh"):
+            (live / name).write_text("abc1234\n")
+        (live / "deploy" / "run.sh").chmod(0o775)
+        update.layout(live, _me())
+        release = live.resolve()
+        assert _loose(release) == [] and (release / "deploy" / "run.sh").stat().st_mode & 0o777 == 0o755
+        for path in (release, release / "deploy", release / ".deployed-commit"):
+            path.chmod(0o777)
+        update.layout(live, _me())
+        assert _loose(release) == [] and outside.stat().st_mode & 0o777 == 0o664
+    finally:
+        os.umask(old)
+
+
 def test_layout_seeds_a_new_install_from_an_export(env):
     seed = env["tmp"] / "seed"
     seed.mkdir()

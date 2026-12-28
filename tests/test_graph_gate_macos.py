@@ -13,6 +13,7 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -319,6 +320,28 @@ def test_an_update_installs_the_live_version(tmp_path, system, held_by):
     assert "The gate runs the repo's gate and list." in r.stdout
 
 
+@pytest.mark.parametrize("already", [False, True])
+def test_an_update_takes_the_release_the_layout_step_leaves(tmp_path, already):
+    """A tree written under umask 002, moved into the release layout, and a
+    release in that layout which a run by hand left open to a group."""
+    import pwd
+
+    from scripts import update
+    pc = Host(tmp_path, "Linux")
+    assert pc.run().returncode == 0
+    live, me = pc.at("/opt/ea-system"), pwd.getpwuid(os.getuid()).pw_name
+    live.mkdir()
+    pc.at("/opt").chmod(0o755)
+    (live / ".deployed-commit").write_text(pc.head() + "\n")
+    if already:
+        update.layout(live, me, private=tmp_path)
+    (live / ".deployed-commit").chmod(0o664)
+    assert not already or pc.run("--update").returncode == 1
+    update.layout(live, me, private=tmp_path)
+    r = pc.run("--update")
+    assert r.returncode == 0 and "of the installed release." in r.stdout, r.stdout + r.stderr
+
+
 def test_an_update_with_a_plain_live_tree_installs_the_checkouts_commit(tmp_path):
     pc = Host(tmp_path, "Linux")
     live = pc.at("/opt/ea-system")
@@ -332,8 +355,10 @@ def test_an_update_with_a_plain_live_tree_installs_the_checkouts_commit(tmp_path
     assert r.returncode == 1 and "--from-checkout or nothing" in r.stdout and pc.calls() == []
 
 
-@pytest.mark.parametrize("spoil", ["no file", "a link", "not a commit", "writable", "folder writable",
-                                   "releases writable", "unknown commit", "dangling"])
+@pytest.mark.parametrize("spoil", ["no file", "a link", "not a commit", "short", "another user's",
+                                   "unknown commit", "dangling",
+                                   *(f"{what} {mode}" for what in ("file", "release", "releases", "opt")
+                                     for mode in ("775", "757"))])
 def test_a_live_version_that_cannot_be_read_or_trusted_changes_nothing(tmp_path, spoil):
     pc = Host(tmp_path, "Linux")
     assert pc.run().returncode == 0
@@ -348,12 +373,18 @@ def test_a_live_version_that_cannot_be_read_or_trusted_changes_nothing(tmp_path,
         named.symlink_to(tmp_path / "elsewhere")
     elif spoil == "not a commit":
         named.write_text("HEAD\n")
+    elif spoil == "short":
+        named.write_text(named.read_text()[:6] + "\n")
+    elif spoil == "another user's":
+        stub = Path(shutil.which("id", path=pc.path))
+        stub.write_text(pc._swap(stub.read_text(), f"echo {os.getuid()} ;;", f"echo {os.getuid() + 1} ;;"))
     elif spoil == "unknown commit":
         named.write_text("0123456\n")
     elif spoil == "dangling":
         (tree.parent / "current").unlink()
     else:
-        {"writable": named, "folder writable": tree, "releases writable": tree.parent}[spoil].chmod(0o777)
+        what, mode = spoil.split()
+        {"file": named, "release": tree, "releases": tree.parent, "opt": pc.at("/opt")}[what].chmod(int(mode, 8))
     r = pc.run("--update")
     assert r.returncode == 1 and "Nothing was changed." in r.stdout, r.stdout + r.stderr
     assert (pc.at("/opt/ea-gate") / "COMMIT").read_text().strip() == before

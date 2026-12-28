@@ -27,6 +27,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -935,12 +936,12 @@ def installed(base, monkeypatch):
                                        live_tree=self.live, lanes_tree=self.lanes, eabot_home=None,
                                        resident=STRANGER, repo=self.checkout), **over})
 
-        def gate_line(self):
+        def gate_line(self, name=GATE_LINE):
             marker = _file(base / "enabled", 0o644, "")
             rows = audit.check_graph_gate(self.ctx(), marker=marker, tree=self.gate, home=base / "keys",
                                           env_file=base / "gate.env", info={}, log=base / "none.log",
                                           system="Linux")
-            return next(r for r in rows if r["name"] == GATE_LINE)
+            return next((r for r in rows if r["name"] == name), None)
 
         def deny_line(self, **over):
             [r] = audit.check_deny_lists(self.ctx(**over))
@@ -989,8 +990,21 @@ def test_the_deny_lists_are_compared_with_the_commit_where_a_commit_is_live(inst
     assert r["status"] == "FAIL" and "post-commit hook" in r["fix"]
 
 
-@pytest.mark.parametrize("spoil", ["gone", "a link", "writable", "folder writable", "link replaceable"])
-def test_a_reference_that_is_missing_or_not_the_owners_alone_never_passes(installed, spoil):
+@pytest.mark.parametrize("version,mode,given", [
+    ("v1.2.3; touch made", 0o644, False), ("v1.2.3", 0o666, False), ("", 0o644, False), ("v10.0.12", 0o644, True)])
+def test_a_fix_command_holds_a_version_only_when_it_is_one_to_trust(installed, version, mode, given):
+    _tree(installed.lanes, "checkout")
+    _file(installed.release / ".version", mode, version + "\n")
+    r = installed.deny_line()
+    assert r["status"] == "FAIL"
+    words = shlex.split(r["fix"])
+    assert len(words) == 8 and words[5] == f"refs/tags/{version if given else '<version>'}"
+    assert given or "'refs/tags/<version>'" in r["fix"], "a shell must not read it as a redirect"
+
+
+@pytest.mark.parametrize("spoil", ["gone", "a link", "writable", "folder writable", "link replaceable",
+                                   "a third user's link"])
+def test_a_reference_that_is_missing_or_not_the_owners_alone_never_passes(installed, monkeypatch, spoil):
     _tree(installed.gate, "release")
     _tree(installed.lanes, "release")
     assert installed.gate_line()["status"] == installed.deny_line()["status"] == "PASS"
@@ -1005,9 +1019,15 @@ def test_a_reference_that_is_missing_or_not_the_owners_alone_never_passes(instal
             path.chmod(0o666)
         elif spoil == "folder writable":
             path.parent.chmod(0o777)
-        else:
+        elif spoil == "link replaceable":
             installed.live.parent.chmod(0o777)
-    assert installed.gate_line()["status"] == "WARN"
+        else:
+            uid = os.geteuid()
+            monkeypatch.setattr(audit.os, "geteuid", lambda: uid + 1)
+    # The copies are equal, so no line tells the owner to update the gate.
+    r = installed.gate_line("graph gate: its list can be compared")
+    assert r["status"] == "WARN" and "could not read" in r["detail"] and "harden-permissions" in r["fix"]
+    assert installed.gate_line() is None
     assert installed.deny_line()["status"] == "WARN"
 
 

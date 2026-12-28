@@ -79,17 +79,65 @@ def test_a_git_checkout_still_runs_the_gate_script(tmp_path, option, fix):
     assert [ln for ln in _logged(log) if ln.startswith("gate")] and "enable-graph-gate: done" in r.stdout
 
 
-def test_the_updaters_history_lets_a_tree_with_no_git_data_run_the_gate_script(tmp_path):
-    run, log = _gate_host(tmp_path, GATE_LINES[1][1], commit=False)
+def _history(run) -> str:
+    """The updater's history of the releases, with one commit of the gate."""
+    cache = run.owner / ".ea-private" / "update" / "tacitus.git"
+    (cache / "preprocessor").mkdir(parents=True)
+    (cache / "preprocessor" / "graph_gate.py").write_text("")
+    for args in (["init", "-q"], ["add", "."], ["-c", "user.name=Robin Vale", "-c",
+                 "user.email=robin@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "gate"]):
+        subprocess.run(["git", "-C", str(cache), *args], check=True, capture_output=True, env=run.env)
+    return subprocess.run(["git", "-C", str(cache), "rev-parse", "--short=7", "HEAD"], check=True,
+                          capture_output=True, text=True, env=run.env).stdout
+
+
+def _release(run) -> Path:
+    """The live tree is the updater's link; its file that names the commit."""
     live = Path(run.env["EA_LIVE_DIR"])
     live.rename(live.with_name("release"))
     live.symlink_to("release")
+    return live / ".deployed-commit"
+
+
+@pytest.mark.parametrize("option,fix", GATE_LINES)
+def test_the_updaters_history_lets_a_tree_with_no_git_data_run_the_gate_script(tmp_path, option, fix):
+    """The history must hold the live commit. The script updates the gate; it
+    runs its repair only when a line asks for that."""
+    run, log = _gate_host(tmp_path, fix, commit=False)
+    named = _release(run)
     assert "Steps to run" not in run("--plan").stdout, "no history here yet"
-    (run.owner / ".ea-private" / "update" / "tacitus.git").mkdir(parents=True)
+    commit = _history(run)
+    for other in ("0123456\n", "", "HEAD\n"):
+        named.write_text(other)
+        assert "Steps to run" not in run("--plan").stdout, repr(other)
+    named.write_text(commit)
     r = run("--plan")
     assert "enable-graph-gate: " in r.stdout.split("Steps to run", 1)[1], r.stdout + r.stderr
     r = run()
     assert r.returncode == 0 and "enable-graph-gate: done" in r.stdout, r.stdout + r.stderr
+    assert [ln for ln in _logged(log) if ln.startswith("gate")] == [f"gate{option or ' '}"]
+
+
+def test_a_signed_out_gate_is_updated_and_not_repaired(tmp_path):
+    run, log = _gate_host(tmp_path, GATE_LINES[1][1], commit=False)
+    named = _release(run)
+    named.write_text(_history(run))
+    audit = tmp_path / "state" / "audit.json"
+    doc = json.loads(audit.read_text())
+    doc["results"].append({"status": "FAIL", "name": "graph gate: it enforces and it answers",
+                           "detail": "the gate has no Microsoft sign-in",
+                           "fix": "sudo bash deploy/enable-graph-gate.sh --sign-in"})
+    audit.write_text(json.dumps(doc))
+    r = run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [ln for ln in _logged(log) if ln.startswith("gate")] == ["gate --update"]
+
+
+def test_a_plain_live_tree_beside_an_updaters_history_keeps_the_line_by_hand(tmp_path):
+    run, log = _gate_host(tmp_path, GATE_LINES[1][1], commit=False)
+    (Path(run.env["EA_LIVE_DIR"]) / ".deployed-commit").write_text(_history(run))
+    r = run("--plan")
+    assert "Steps to run" not in r.stdout and "<your git checkout>" in r.stdout
 
 
 def test_the_gate_script_refuses_such_a_tree_first_and_names_the_same_command(tmp_path):
