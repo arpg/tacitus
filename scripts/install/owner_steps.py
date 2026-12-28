@@ -273,8 +273,8 @@ STEPS: list[dict] = [
     # Mail text goes to the owner's own Codex (hosted_text, the tagger).
     _step("codex-own", "Sign in to Codex in your own account",
           "You sign in to Codex twice, both times with your own ChatGPT account. This first one is "
-          "for the Codex in your own account on this computer. It sorts your mail, so the text of "
-          "your mail stays with your account.",
+          "for the Codex in your own account on this computer. It can sort your mail, so the text "
+          "of your mail stays with your account.",
           "Opens your browser. Skip it when the second line already says that you are logged in.",
           ["codex login"], check=["codex login status"], owner=True, where=SECOND,
           no_screen="codex login --device-auth",

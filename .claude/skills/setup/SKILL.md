@@ -103,13 +103,12 @@ skip every question it answered. Each section writes a value this list checks:
 - `test -f ~/.ea-private/option-c && echo "option c"` prints `option c`: section 3 is done for that Outlook
   mailbox. While it is not connected (below), section 8 connects it after "Log in again", or 7b does when it
   was left out.
-- `~/.ea/config/ea-config.json` has `"profile"` and `"acknowledged"`,
-  and `list-digests.json` is beside it (`setup.sh` ran): section 1 is
-  done. With the second missing, its notice is still owed; with only the
-  third missing (the browser page records the two), only its `setup.sh` run.
-- `~/.ea/config/user-profile.json` has a real `name` and `email` (no
-  placeholder): section 2 is done; its `institution` block has
-  `domains` and `video.platform`: 2b is done.
+- `~/.ea/config/ea-config.json` has `"mail_tagger"`: the question about sorting new mail in section 3 is answered.
+- `~/.ea/config/ea-config.json` has `"profile"` and `"acknowledged"`, and `list-digests.json` is beside it
+  (`setup.sh` ran): section 1 is done. With the second missing, its notice is still owed; with only the third
+  missing (the browser page records the two), only its `setup.sh` run.
+- `~/.ea/config/user-profile.json` has a real `name` and `email` (no placeholder): section 2 is done; its
+  `institution` block has `domains` and `video.platform`: 2b is done.
 - A mailbox is connected: section 3 is done, but ask its question about regulated data for each connected
   mailbox now. On a yes or a "not sure", do what section 7b says for a mailbox that is already connected. One
   is connected when `~/.ea/auth/msal_token_cache.json` exists, a `~/.ea/auth/google_token_*_gmail.json` exists, or
@@ -118,14 +117,11 @@ skip every question it answered. Each section writes a value this list checks:
 - `~/.ea/config/scheduling-preferences.json` names an `ea_managed_calendar.calendar_id`, and
   `user-profile.json` has a `drive_accounts` list (empty when they keep no Docs in Google), or the user said
   they never use Google: section 4 is done.
-- `id ea-bot` answers and `/home/ea-bot/ea-system/CLAUDE.local.md`
-  exists: section 5 is done.
+- `id ea-bot` answers and `/home/ea-bot/ea-system/CLAUDE.local.md` exists: section 5 is done.
 - `~/.local/share/ea-system/models` has a word in it, or `command -v codex` prints no path, or the `Hosted model`
   line of `python3 preprocessor/model_routing.py show` lacks `(not chosen yet)`: section 5b is done.
-- `python3 scripts/ea-doctor.py --profile <name>` prints no FAIL:
-  only sections 8 and 9 remain.
-- `python3 preprocessor/onboarding.py ask --count 3` prints nothing
-  new: section 9 is done.
+- `python3 scripts/ea-doctor.py --profile <name>` prints no FAIL: only sections 8 and 9 remain.
+- `python3 preprocessor/onboarding.py ask --count 3` prints nothing new: section 9 is done.
 
 Tell the user in one line which sections you found done, then start at
 the first one that is not.
@@ -251,6 +247,11 @@ organization's Microsoft 365 tenant (most do not and cannot make one):
 `"gmail-labels"` (ask its question). Then section 4's Google OAuth app (Gmail API on); the sign-ins are the
 lines the phase printed. Check: the doctor's `auth: gmail sign-in` row.
 
+**Sort new mail?** Ask it after `auth`, yes by default: "Sort new mail as it comes in? I put labels on each new
+message (categories in Outlook), such as needs-reply. I move and delete nothing. It uses your Claude or Codex plan."
+Write `"mail-sorting"` (true or false) to `answers-sorting.json` and run the `sorting` phase. Do not ask when the
+mailbox takes no labels (Gmail without `gmail-labels`, Apple Mail) or a reviewer install drafts nothing.
+
 ## 4. Google Calendar and Drive (all modes, recommended)
 
 **Why:** a Google calendar counts as busy time only after its account signs in, and a Google Docs link in mail
@@ -334,7 +335,7 @@ recorded: `cat ~/.local/share/ea-system/models`.
 Ask nothing else about models: no task by task choice, no preset, no model of their own (7b). The
 record is the whole of this section: the sign-ins of section 8 give the work to the one it names. With Codex,
 alone or beside Claude, the user signs in to it twice, with one ChatGPT account: in their own account
-(`codex login`, or `codex login --device-auth` on a computer without a screen; it sorts their mail) and in the EA's. Say so before the first. The second waits for the root step of section 8 on a first install; the
+(`codex login`, or `codex login --device-auth` on a computer without a screen; it can sort their mail) and in the EA's. Say so before the first. The second waits for the root step of section 8 on a first install; the
 user types it, for a link and a code: `! bash deploy/enable-codex.sh`. It gives ea-bot its own Codex, signs it
 in, tests it and, when Codex is the pick, gives it the work. On a stop it prints what to do; with Codex alone the
 EA does no work until it ends well. Check: `model_routing.py show` names the pick on its `Hosted model` line.

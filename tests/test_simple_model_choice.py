@@ -272,11 +272,14 @@ def test_setup_skips_the_owners_own_model_unless_asked():
 def test_the_setup_page_and_the_terminal_ask_no_model_question():
     """The questions the setup page and the terminal ask (setup_questions)
     name no model: the one model question is the skill's, after the
-    service account."""
+    service account. The mail sorting question names the plan it uses and
+    asks no choice."""
     import setup_questions as Q
     words = re.compile(r"\b(codex|claude or codex|own model|local model|remote model|llm|endpoint|hosted)\b", re.I)
     for q in Q._all_questions():
         text = " ".join(str(q.get(k) or "") for k in ("key", "label", "help", "why"))
+        if q["key"] == "mail-sorting":
+            text = text.replace("It uses your Claude or Codex plan.", "")
         assert not words.search(text), q.get("key")
 
 

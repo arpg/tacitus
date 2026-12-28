@@ -506,6 +506,23 @@ Gmail labels of the same names. An applicant's mail moves to the label
 `admissions-inquiries`. A posted digest leaves the inbox. Changing
 labels needs one more Google permission, `gmail.modify`.
 
+**Sort new mail as it comes in.** Setup asks this once, after the accounts.
+Yes is the default. The tagger then puts labels on each new message
+(categories in Outlook), such as `needs-reply`. It moves and deletes nothing.
+It uses your Claude or Codex plan, or your own model where you have one. Mail
+that you keep from Claude and Codex never goes to them. The answer is
+`mail_tagger.enabled` in `ea-config.json`, and the schedule has the tagger's
+line while it is true. Setup does not ask when the mailbox takes no labels:
+Gmail without label changes, or Apple Mail. It also does not ask on a reviewer
+install that writes no drafts. An update never asks and never turns it on. On
+an install that already works without it, the default is no. To change it
+later:
+
+```bash
+python3 scripts/install/user_init.py --phase sorting
+./scripts/install/setup.sh --install-cron
+```
+
 **Label changes at the first sign-in.** A new Gmail install answers one
 more question, `gmail-labels` ("Let the assistant change your Gmail
 labels?", yes by default). A yes puts `--labels` on the Gmail sign-in.
@@ -1173,8 +1190,8 @@ You sign in to Codex twice, both times with your own ChatGPT account.
 
 1. **In your own account on this computer:** `codex login`. On a computer without a
    screen, use `codex login --device-auth`: it shows a link and a code for the browser of
-   your phone or another computer. This Codex sorts your mail, so the text of the mail
-   that it sorts stays with your account.
+   your phone or another computer. This Codex can sort your mail, so the text of the
+   mail that it sorts stays with your account.
 2. **For ea-bot:** `bash deploy/enable-codex.sh`, in a terminal in the checkout, after
    the root step has made ea-bot's account (in Claude Code, with a `!` in front). This
    Codex answers you in the chat and does the scheduled work. It is separate, so it
@@ -1187,8 +1204,8 @@ that Codex's own sandbox keeps a command in its folder and off the network. When
 does not, the step installs nothing and stops before the sign-in
 ([docs/codex-harness.md](codex-harness.md), "On a Mac").
 
-In Docker, setup asks for ea-bot's sign-in first. It then offers yours, which sorts your
-mail and which you can leave out ([docker.md](docker.md#mail-sorting), Mail sorting).
+In Docker, setup asks for ea-bot's sign-in first. It then offers yours, which can sort
+your mail and which you can leave out ([docker.md](docker.md#mail-sorting), Mail sorting).
 
 ### When a Codex sign-in ends
 
@@ -1854,8 +1871,8 @@ agent running the install.
 `scripts/install/setup.sh` copies every template in `config/` to `~/.ea/config/`. It
 skips files that already exist. `python3 scripts/install/user_init.py` fills the same
 files from a terminal form. The form has these phases: `identity`, `scheduling`,
-`inbox`, `autonomy`, `groups`, `deadlines`, `style`, `auth`, `drive`, `tone`,
-`reimbursement`, `vip`, `push`, `state`. Use `--phase <name>` to rerun one phase. Use
+`inbox`, `autonomy`, `groups`, `deadlines`, `style`, `auth`, `sorting`, `drive`,
+`tone`, `reimbursement`, `vip`, `push`, `state`. Use `--phase <name>` to rerun one phase. Use
 `--update` to show current values. Use `--answers FILE` to run without a terminal.
 `tests/validate_config.py` names any placeholder left in the files. After the service
 account exists, the directory belongs to ea-bot. Owner tools write it through
