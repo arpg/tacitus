@@ -242,6 +242,20 @@ def _write_locked(fh, data: dict) -> None:
     os.fsync(fh.fileno())
 
 
+def _changed(mutator, text: str, path) -> tuple[dict, object, Exception | None]:
+    """(the store to write, the mutator's result, its refusal) for the store
+    text. The writers open the file before they ask, so a refusal over a
+    blank store leaves an empty store there, never a blank file: the privacy
+    rules wait for a file that says nothing (privacy_rules._legacy)."""
+    data = _parse(text, str(path))
+    try:
+        return data, mutator(data), None
+    except Exception as e:
+        if text.strip():
+            raise
+        return _empty(), None, e
+
+
 def _update_as_resident(mutator, path: Path):
     """The owner's update: the resident child opens, locks, reads and
     rewrites the store (resident_io.update_text); only the mutation runs in
@@ -250,12 +264,13 @@ def _update_as_resident(mutator, path: Path):
     box: dict = {}
 
     def fn(text: str) -> str:
-        data = _parse(text, str(path))
-        box["result"] = mutator(data)
+        data, box["result"], box["refused"] = _changed(mutator, text, path)
         return _render_doc(data)
 
     if not _resident_io.update_text(path, fn, mode=0o664):
         raise OSError(f"preferences: could not update {path}")
+    if box.get("refused"):
+        raise box["refused"]
     return box.get("result")
 
 
@@ -333,8 +348,7 @@ def _update_in_place(mutator, path: Path | None):
         fcntl.flock(fh, fcntl.LOCK_EX)
         try:
             fh.seek(0)
-            data = _parse(fh.read(), str(path))
-            result = mutator(data)
+            data, result, refused = _changed(mutator, fh.read(), path)
             _write_locked(fh, data)
         finally:
             fcntl.flock(fh, fcntl.LOCK_UN)
@@ -343,6 +357,8 @@ def _update_in_place(mutator, path: Path | None):
         os.chmod(path, 0o664)
     except OSError:
         pass
+    if refused:
+        raise refused
     return result
 
 

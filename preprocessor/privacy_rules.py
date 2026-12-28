@@ -434,11 +434,16 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+# What a preferences store may hold beside its rules (preferences._empty).
+_BESIDE_RULES = ("version", "calibration", "settings")
+
+
 def _legacy() -> list:
     """The preferences store's entries that adopt() takes over: its privacy
     rules, and an entry that may be one but is not written as one, which the
     owner store then names (unreadable). No file is a new install, with
-    none; StoreError when there is one and it cannot be read."""
+    none, and so is a file with no `rules` and no part it does not know;
+    a blank file may be one that lost its text. StoreError when there is one and it cannot be read."""
     import resident_io
     path = prefs_path()
     text = resident_io.read_text(path)
@@ -451,9 +456,12 @@ def _legacy() -> list:
             pass
         raise StoreError(f"{path} is unreadable", path)
     try:
-        data = _shape(json.loads(text))
+        raw = json.loads(text)
     except ValueError:
-        data = None
+        raw = None
+    if isinstance(raw, dict) and all(k in _BESIDE_RULES or k.startswith("_") for k in raw):
+        return []       # settings alone: the preferences store reads it so too
+    data = _shape(raw)
     if data is None:
         raise StoreError(f"{path} holds no rules list", path)
     return [r for r in _entries(data) if not isinstance(r, dict) or _is_privacy(r) or r.get("privacy") is not None]

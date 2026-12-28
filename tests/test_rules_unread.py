@@ -35,7 +35,7 @@ def _with(**over):
     return {**ENTRY, "privacy": {**ENTRY["privacy"], **over}}
 
 
-BAD_STORES = ["", "{", "[]", "null", '"rules"', "{}", '{"rules": null}', '{"rules": {}}', '{"rules": "none"}']
+BAD_STORES = ["", "{", "[]", "null", '"rules"', '{"Rules": []}', '{"rules": null}', '{"rules": {}}', '{"rules": "none"}']
 BAD_ENTRIES = [None, 7, "keep Pat close", [ENTRY], {}, {**ENTRY, "privacy": None}, {**ENTRY, "privacy": "local"},
                {**ENTRY, "privacy": {**ENTRY["privacy"], "level": "closed"}},
                {**ENTRY, "privacy": {**ENTRY["privacy"], "match": "team"}},
@@ -250,6 +250,32 @@ def test_rules_wait_for_preferences_that_cannot_be_read(env, raw):
     _old_rules(env, rules=[ENTRY])
     assert (_level(PAT), _level(QUINN)) == ("local", "full")
     assert pr.repairs() == [] and _light() == [] and (env / pr.STORE_FILE).exists()
+
+
+@pytest.mark.parametrize("raw", ["{}", '{"version": 1, "settings": {}}', '{"_doc": "x", "calibration": []}'])
+def test_preferences_with_no_rules_are_a_new_install(env, raw):
+    _old_rules(env, raw=raw)
+    assert (_level(PAT), _level(SAM)) == ("full", "local")
+    assert pr.repairs() == [] and _light() == [] and (env / pr.STORE_FILE).exists()
+
+
+@pytest.mark.parametrize("owner", [True, False])
+def test_a_refused_first_rule_leaves_preferences_that_can_be_read(env, monkeypatch, owner):
+    path = _old_rules(env, raw="")
+    path.unlink()
+
+    def refuse(data):
+        raise ValueError("no such kind")
+    with monkeypatch.context() as m:
+        m.setattr(prefs._resident_io, "is_owner", lambda: owner)
+        m.setattr(prefs._resident_io, "update_text", lambda p, fn, mode: p.write_text(
+            fn(p.read_text() if p.exists() else "")) > 0)      # the owner's write, with no other account
+        for _ in range(2):      # the refusal reaches the caller, and changes nothing
+            with pytest.raises(ValueError, match="no such kind"):
+                prefs.update(refuse)
+            assert prefs._parse(path.read_text()) == prefs._empty()
+    _fresh()
+    assert _level(PAT) == "full" and pr.repairs() == []
 
 
 @pytest.mark.parametrize("entry", [None, "keep Pat close", {**ENTRY, "scopes": "privacy"}, {**ENTRY, "scopes": ["mail"]},
@@ -572,6 +598,11 @@ def test_the_keep_list_holds_while_the_model_cannot_be_used(env, bad, off, monke
     # a list that cannot be read counts as one that names someone
     _gate(env, {**bad, "mail": off, rl.KEEP_KEY: "[]" if off is None else '["mil"]'})
     assert _held(PAT) == (off is not None)
+    # and so does one with a part that is written under another name
+    _gate(env, {**bad, "mail": off, rl.KEEP_KEY: '{"domain": ["mil"]}'})
+    assert _held(PAT)
+    [c] = _light()
+    assert c.level == "problem"
     # with the model corrected, the list holds as it did and nothing is said
     _gate(env, {"mail": '"off"'})
     assert _held(SAM) and not _held(PAT) and _light() == [] and pr.repairs() == []

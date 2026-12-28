@@ -354,6 +354,9 @@ def _table_asks_local() -> bool:
     return model_routing.value("mail") == "local"
 
 
+KEEP_PARTS = ("domains", "addresses", "admissions")
+
+
 def _gate_unread(raw: dict, endpoint: str, model: str) -> list[str]:
     """What of the mail gate's own settings cannot be read, in words that
     quote nothing. An endpoint and a model that cannot be used count when
@@ -367,6 +370,13 @@ def _gate_unread(raw: dict, endpoint: str, model: str) -> list[str]:
             (switch not in ("off", "shadow") or endpoint and _table_asks_local()):
         out.append(UNUSABLE)
     return out
+
+
+def _misspelt(ks) -> bool:
+    """Whether a keep list holds something under a name it has no part for:
+    it may name people."""
+    return isinstance(ks, dict) and any(
+        v for k, v in ks.items() if k not in KEEP_PARTS and not k.startswith("_"))
 
 
 def _read_keep_list(cfg: dict, raw: dict) -> None:
@@ -387,7 +397,7 @@ def _read_keep_list(cfg: dict, raw: dict) -> None:
     unread += bad_domains + bad_addresses
     cfg[KEEP_KEY] = {"domains": domains, "addresses": addresses,
                      "admissions": ns.get("admissions") is not False}
-    if any(k not in ("domains", "addresses", "admissions") and not k.startswith("_") for k in ns):
+    if any(k not in KEEP_PARTS and not k.startswith("_") for k in ns):
         unread.append("it has a part that is not domains, addresses or admissions")
     if unread:
         cfg["keep_unread"] = (cfg.get("keep_unread") or []) + unread
@@ -457,7 +467,7 @@ def config() -> dict:
             _read_keep_list(cfg, raw)
         ks = raw.get(KEEP_KEY) or raw.get(LEGACY_KEEP_KEY)
         names = bool(ks) and (not isinstance(ks, dict) or bool(ks.get("domains") or ks.get("addresses")))
-        if endpoint and names:
+        if endpoint and (names or _misspelt(ks)):
             cfg["keep_held"] = True
             if not gate_unread:
                 _read_keep_list(cfg, raw)
