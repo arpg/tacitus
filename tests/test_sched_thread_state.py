@@ -641,7 +641,7 @@ def test_two_times_of_one_day_are_one_day_in_the_owners_zone(reply):
     assert [st.classify_reply(reply, [{"start": s} for s in o], today=NEAR_DAY, tz=TZ)[0] for o in (local, utc)] == ["none", "none"]
 
 
-@pytest.mark.parametrize("reply", ["Tuesday after 9 AM works.", "Tuesday works, only on Zoom."])
+@pytest.mark.parametrize("reply", ["Tuesday after 9 AM works.", "Tuesday works, only on Zoom.", "Either works for me."])
 def test_a_yes_that_leaves_two_times_of_one_day_leaves_both_open(reply):
     offered = st.times_in("Hi Morgan, would Tue Dec 1 at 9:30 AM or Tue Dec 1 at 2:15 PM MT work? Kit", today=NEAR_DAY, tz=TZ)
     kind, slots, _ = st.classify_reply(reply, offered, today=NEAR_DAY, tz=TZ)
@@ -873,3 +873,28 @@ def test_a_curly_apostrophe_says_no_as_a_straight_one_does():
     for word in ("won't", "won’t", "doesn’t", "can’t"):
         assert offer_check.dated_slots(f"Tue Nov 10 at 2 PM {word} work.") == [], word
     assert offer_check.dated_slots("Tue Nov 10 at 2 PM works.") != []
+
+
+# ── an answer to both times, and a clock that is no start ─────────────
+
+@pytest.mark.parametrize("reply", [
+    "Tuesday or Wednesday works.", "Tuesday and Wednesday both work.", "Both work for me.", "Either works for me.", "Either works.",
+    "Tue Dec 1 or Wed Dec 2 works.", "Both of those times are fine."])
+def test_an_answer_that_takes_both_times_leaves_both_open(reply):
+    kind, slots, others = st.classify_reply(reply, st.times_in(NEAR, today=NEAR_DAY, tz=TZ), today=NEAR_DAY, tz=TZ)
+    assert (kind, [s["start"] for s in slots], others) == ("several", [NEAR_TUE, NEAR_WED], [])
+
+
+@pytest.mark.parametrize("reply", [
+    "Neither works for me.", "Either might work.", "Does either work for you?", "Both are hard, sorry.", "Both of us can come.",
+    "Tuesday or Wednesday before noon works", "Tuesday or Thursday works.", "Either way works for me."])
+def test_an_answer_that_does_not_take_both_times_names_none(reply):
+    assert _near(reply) == ("none", None)
+
+
+@pytest.mark.parametrize("reply, want", [
+    ("Tue Dec 1 after 2 PM works.", ("unsure", NEAR_TUE)), ("Tue Dec 1 after 3 PM works.", ("counter", None)),
+    ("Tue Dec 1 until 4 PM works.", ("unsure", NEAR_TUE)), ("Tue Dec 1 at 2:15 PM works, I must leave by 4 PM.", ("accepted", NEAR_TUE)),
+    ("Tuesday at 4 PM works. That works for me.", ("counter", None)), ("4 PM works.", ("counter", None))])
+def test_the_clock_of_a_limit_is_no_time_they_propose(reply, want):
+    assert _near(reply) == want

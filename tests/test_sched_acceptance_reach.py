@@ -80,7 +80,6 @@ def test_a_reply_that_names_the_day_of_one_offered_time_takes_it(reply):
 
 @pytest.mark.parametrize("reply,offer", [
     ("Does Tuesday work?", OFFER),                                   # a question says no yes
-    ("Tuesday or Wednesday works.", OFFER),                          # two of them: the owner picks
     ("Tuesday doesn't work for me, sorry.", OFFER),                  # a time that does not work
     ("I'm away Tuesday.", OFFER),
     ("Sounds good, thanks!", "Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit"),  # a yes to no time
@@ -88,6 +87,13 @@ def test_a_reply_that_names_the_day_of_one_offered_time_takes_it(reply):
 ])
 def test_a_day_that_does_not_name_one_offered_time_takes_nothing(reply, offer):
     assert st.classify_reply(reply, _offered(offer), today=AT.date(), tz=TZ, at=AT)[0] == "none"
+
+
+@pytest.mark.parametrize("record", [None, ("confirmation", TUE)])
+@pytest.mark.parametrize("reply, count", [("Tuesday or Wednesday works.", 2), ("Both work for me.", 3), ("Either works for me.", 3)])
+def test_a_yes_to_more_than_one_offered_time_opens_a_thread_and_no_card(monkeypatch, reply, count, record):
+    [found] = _detect(monkeypatch, reply, record=record)
+    assert found["acceptance"]["event"] is None and found["handoff"] == f"They named {count} of the times you offered."
 
 
 def test_the_thread_state_reads_a_pick_by_its_day():
@@ -253,6 +259,16 @@ def test_a_limit_around_the_offered_time_opens_a_thread_with_no_record(monkeypat
     # and a record of their own proposal is no yes to the offered time
     found = _detect(monkeypatch, "Tuesday after 2 PM works.", "Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit", record=("proposes-times", TUE))
     assert found[0]["kind"] == "proposes-times" and found[0]["acceptance"]["event"] is None
+
+
+@pytest.mark.parametrize("reply, card", [
+    ("4 PM works.", None), ("2:15 PM works, but 4 PM is better.", None), ("Let me know if I can stop by Tuesday at 4 PM.", None),
+    ("Tuesday at 4 PM works. That works for me.", None), ("4 works better for me.", None), ("Tuesday works. Can I swing by at 4 PM?", None), ("Tuesday works! I can come at 4 PM.", None),
+    ("Tuesday works. Can I stop by at 4 PM?", None), ("Works for me (3:15 PM Central).", TUE), ("Let me know if I can stop by Thursday at 4 PM.", None),
+    ("2:15 works, I have a call at 4 PM", TUE), ("Works for me. My number is 303 555 0100", TUE), ("That works, thanks!", TUE)])
+def test_a_record_stages_no_card_beside_another_hour_in_the_answer(monkeypatch, reply, card):
+    [found] = _detect(monkeypatch, reply, "Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit", record=("confirmation", TUE))
+    assert (found["acceptance"]["event"] or {}).get("start") == card and bool(found.get("handoff")) is (card is None)
 
 
 @pytest.mark.parametrize("offer", ["Tue Dec 1 at 2:15 pm", "Tue Dec 1, 2-4 pm"])
