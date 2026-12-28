@@ -69,7 +69,11 @@ _reply_draft_carded = None
 #
 # `answered` is True on a `retired` row whose thread the owner answered
 # himself in the mail program while the draft stayed in Drafts
-# (draft_sweeps._retire_answered_in_mail). A new card starts without it.
+# (draft_sweeps._retire_answered_in_mail), `answered_at` is that mail's time
+# (epoch) and `answered_conv` its mail conversation: Home asks for no reply
+# there until the other side writes again (home_items.sent_of).
+# `answered_by_send` says that another draft of the thread went out from
+# here, so the mail may be that one. A new card starts without them.
 #
 # Each row also holds `fingerprint`: the content fingerprint
 # (draft_fingerprint.py) of the draft as the live card shows it, computed
@@ -279,15 +283,15 @@ def _claim_draft_for_send(draft_id: str) -> dict | None:
 
 def _move_draft_row(draft_id: str, seen: dict, now: float, **changes) -> bool:
     """Atomically change a registry row that is still as `seen` read it:
-    True for the one caller that changed it. A row that a press, a new card
-    or another pass moved since that read is left alone, so what the caller
-    worked out from `seen` never lands on it."""
+    True for the one caller that changed it. A row that a press, a new card,
+    a card drawn again or another pass moved since that read is left alone,
+    so what the caller worked out from `seen` never lands on it."""
     if not draft_id:
         return False
     with _draft_confirm_lock:
         data = _load_draft_confirms()
         entry = data.get(draft_id)
-        if not entry or any(entry.get(k) != seen.get(k) for k in ("status", "status_at")):
+        if not entry or any(entry.get(k) != seen.get(k) for k in ("status", "status_at", "fingerprint")):
             return False
         entry.update(changes, status_at=now)
         _save_draft_confirms(data)

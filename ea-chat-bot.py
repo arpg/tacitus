@@ -532,8 +532,8 @@ _chatbot.bind(
 )
 from preprocessor.chatbot.cards import (  # noqa: E402,F401
     _CARD_EMDASH, _CARD_ARROW, _CARD_ELLIPSIS, _CARD_LQUOTE, _CARD_RQUOTE, _CARD_BULLET,
-    _model_signin_app, _draft_fallback, _card_fits, _mail_client_name, _long_body_reason, _long_body_line,
-    _long_body_refusal, _no_text_line, _draft_card_lines, _withhold_approval, _cut_fields,
+    _model_signin_app, _draft_fallback, _card_fits, _answered_line, _mail_client_name,
+    _long_body_reason, _long_body_line, _long_body_refusal, _no_text_line, _draft_card_lines, _withhold_approval, _cut_fields,
     _draft_sendable, _SENT_SEEN_SYSTEMS, _sends_seen, _send_card, _schedule_card, _card_summary,
     _event_values, _EVENT_LINE_CHARS, _EVENT_FIELD_CHARS, _EVENT_MAX_FIELDS, _EVENT_MAX_LINES,
     _show_link_targets, _card_csv_list, _person_text, _people_text, _event_text_lines,
@@ -1381,7 +1381,8 @@ from preprocessor.chatbot.draft_sweeps import (  # noqa: E402,F401
     SENT_TEXT_CHARS, _LAST_VANISHED_CHECK, _DRAFT_GONE_SINCE, _graph_json, _gmail_json,
     _draft_states, _utc_text, _owner_sent_message, _owner_sent_in_thread, _vanished_draft_outcome,
     _reconcile_vanished_drafts, _card_conversation, _FORWARD_SUBJECT, _sent_listing, _mail_epoch,
-    _line_addresses, _retire_answered_in_mail, _sweep_late_resident_drafts, _verb_json,
+    _line_addresses, _PLAIN_ADDRESS, _other_draft_sent, _retire_answered_in_mail,
+    _sweep_late_resident_drafts, _verb_json,
 )
 
 

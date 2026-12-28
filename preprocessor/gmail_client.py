@@ -368,9 +368,10 @@ def search_messages(email: str, query: str, max_results: int = 20,
 
     Each item:
       {"id", "thread_id", "subject", "from", "to", "date",
-       "snippet", "label_ids", "sent_copy"}
-    with "cc" and "bcc" where the message has them (the keep rules read
-    everyone on it), and, for each header named in `extra_headers`, its value
+       "snippet", "label_ids", "sent_copy", "automatic"}
+    (`automatic`: an automatic reply, own_mail.automatic), with "cc" and
+    "bcc" where the message has them (the keep rules read everyone on it),
+    and, for each header named in `extra_headers`, its value
     under the lowercased name ("" when the message has none).
     """
     extra = [h for h in extra_headers if isinstance(h, str) and h.strip()]
@@ -391,6 +392,7 @@ def search_messages(email: str, query: str, max_results: int = 20,
             msg = service.users().messages().get(
                 userId="me", id=ref["id"], format="metadata",
                 metadataHeaders=list(dict.fromkeys(["Subject", "From", "To", "Date", "Cc", "Bcc", *extra,
+                                                    *_own_mail.AUTOMATIC_HEADERS,
                                                     *_own_mail.DELIVERY_HEADERS])),
             ).execute()
         except HttpError:
@@ -406,6 +408,9 @@ def search_messages(email: str, query: str, max_results: int = 20,
             "snippet": msg.get("snippet", "")[:300],
             "label_ids": msg.get("labelIds", []),
             _own_mail.SENT_COPY: _own_mail.gmail_sent(msg.get("labelIds"), headers),
+            "automatic": _own_mail.automatic({
+                "subject": headers.get("subject"),
+                "internetMessageHeaders": [{"name": k, "value": v} for k, v in headers.items()]}),
             **{h: headers[h] for h in ("cc", "bcc") if headers.get(h)},
             **{h.lower(): headers.get(h.lower(), "") for h in extra},
         })

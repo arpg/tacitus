@@ -509,7 +509,8 @@ def test_search_messages_gives_the_extra_headers_asked_for():
     assert got[0]["cc"] == SAM and got[0]["bcc"] == "" and got[0]["thread_id"] == "g-plan"
     assert plain[0]["cc"] == SAM and "bcc" not in plain[0], "everyone on it, and no empty line"
     gets = [c for c in fake.calls if c["call"] == "messages.get"]
-    assert [h for h in gets[0]["metadataHeaders"] if h not in own_mail.DELIVERY_HEADERS] == \
+    assert [h for h in gets[0]["metadataHeaders"] 
+            if h not in own_mail.DELIVERY_HEADERS + own_mail.AUTOMATIC_HEADERS] == \
         ["Subject", "From", "To", "Date", "Cc", "Bcc"]
 
 
