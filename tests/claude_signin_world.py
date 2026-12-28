@@ -1,5 +1,5 @@
 """A scratch install for the tests of Claude Code's own sign-in from the chat
-(test_claude_signin.py, test_claude_signin_ends.py, test_claude_signin_sent.py):
+(test_claude_signin.py and its _token, _ends and _sent files):
 the `place` fixture, a tapped card, a sign-in in this process or in the bot's
 child, and the looks at what is still running.
 
