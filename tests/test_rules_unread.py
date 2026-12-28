@@ -423,7 +423,10 @@ def test_the_sentinel_says_it_where_there_is_no_light(env, monkeypatch, tmp_path
     assert "cannot tell whose mail you want kept private" in post and PAT not in post and "Pat " not in post
     _store(env)
     sentinel.cmd_check(False, False)
-    assert len(posts) == 2 and "cannot tell" not in posts[1]
+    assert len(posts) == 1                              # it could come back in a moment
+    monkeypatch.setattr(sentinel, "KNOWN_S", 0)         # and that time is over
+    sentinel.cmd_check(False, False)
+    assert len(posts) == 2 and "recovered" in posts[1] and "cannot tell" not in posts[1]
 
 
 # ── the other places that hold mail back ──────────────────────────────
