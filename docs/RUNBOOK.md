@@ -466,8 +466,8 @@ failing fast.
 
 ## The pause cannot be read
 
-**Symptom:** no scheduled run starts, chat answers nothing, and each run's
-log ends in one `REFUSED: the pause cannot be read` line.
+**Symptom:** no scheduled run asks a model, chat answers nothing, and each run's
+log has one `REFUSED: the pause cannot be read` line.
 
 **Cause:** `~/.ea/config/ea-config.json` or `~/.ea-private/policy.json` is
 there and cannot be used, so a pause in it could be missed.
