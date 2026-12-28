@@ -477,6 +477,44 @@ def test_a_press_on_a_dead_stream_finds_out_at_once(app):
     assert not errors, errors
 
 
+def test_a_routine_reopen_reads_reconnecting_and_only_a_long_drop_not_connected(app):
+    """A stream the host drops and that opens again within the grace (a
+    restart of the bot) reads "Reconnecting on your own network..." in the
+    Settings menu, and the dot never turns to "not connected"; a stream down
+    past the grace says since when, and both read "Connected" once it opens.
+    On the owner's own network a hidden page keeps its stream."""
+    from playwright.sync_api import expect
+    page, stub, errors = app()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    expect(page.locator("#live.on")).to_be_attached()
+    page.click("#open-settings")
+    expect(page.locator("#settings-conn")).to_have_text("Connected on your own network.")
+    page.evaluate(WATCH_LIVE)
+    stub.drop_streams()
+    wait_for(lambda: "Reconnecting on your own network..." in page.evaluate("__line"))
+    expect(page.locator("#live.on")).to_be_attached(timeout=10000)
+    expect(page.locator("#settings-conn")).to_have_text("Connected on your own network.")
+    wait_for(lambda: "live wait" in page.evaluate("__live") and "live off" not in page.evaluate("__live"))
+    wait_for(lambda: not [t for t in page.evaluate("__line") if t.startswith("Not connected")])
+
+    page.evaluate("setLive.grace = 300")
+    stub.drop_streams(refuse=2)
+    expect(page.locator("#live.off")).to_be_attached(timeout=5000)
+    expect(page.locator("#live")).to_have_attribute("title", "Not connected")
+    expect(page.locator("#settings-conn")).to_have_text(
+        re.compile(r"^Not connected since \d{1,2}:\d{2}\D{0,4}\. Trying again on your own network\.$"))
+    expect(page.locator("#live.on")).to_be_attached(timeout=15000)
+    expect(page.locator("#settings-conn")).to_have_text("Connected on your own network.")
+
+    page.evaluate(FAKE_HIDDEN)
+    page.evaluate("closeWhenHidden.ms = 50; __hide(true)")
+    page.wait_for_timeout(300)
+    wait_for(lambda: page.evaluate("Boolean(S.es && !S.es.asleep)"))
+    page.evaluate("__hide(false)")
+    expect(page.locator("#live.on")).to_be_attached()
+    assert not [e for e in errors if "EventSource" not in e and "503" not in e], errors
+
+
 def test_a_press_on_a_live_stream_keeps_that_stream(app):
     """The bot says `acted` on the stream before it answers the press, and a
     button that opens a window brings nothing after it: the page's one stream
@@ -536,44 +574,6 @@ def test_returns_to_the_page_while_offline_make_one_recovery(app):
     page.wait_for_timeout(1500)
     wait_for(lambda: (len(stub.streams), page.evaluate("__me.most")), equals=(n + 1, 1))
     assert not errors, errors
-
-
-def test_a_routine_reopen_reads_reconnecting_and_only_a_long_drop_not_connected(app):
-    """A stream the host drops and that opens again within the grace (a
-    restart of the bot) reads "Reconnecting on your own network..." in the
-    Settings menu, and the dot never turns to "not connected"; a stream down
-    past the grace says since when, and both read "Connected" once it opens.
-    On the owner's own network a hidden page keeps its stream."""
-    from playwright.sync_api import expect
-    page, stub, errors = app()
-    page.wait_for_selector("html[data-placed]", state="attached")
-    expect(page.locator("#live.on")).to_be_attached()
-    page.click("#open-settings")
-    expect(page.locator("#settings-conn")).to_have_text("Connected on your own network.")
-    page.evaluate(WATCH_LIVE)
-    stub.drop_streams()
-    wait_for(lambda: "Reconnecting on your own network..." in page.evaluate("__line"))
-    expect(page.locator("#live.on")).to_be_attached(timeout=10000)
-    expect(page.locator("#settings-conn")).to_have_text("Connected on your own network.")
-    wait_for(lambda: "live wait" in page.evaluate("__live") and "live off" not in page.evaluate("__live"))
-    wait_for(lambda: not [t for t in page.evaluate("__line") if t.startswith("Not connected")])
-
-    page.evaluate("setLive.grace = 300")
-    stub.drop_streams(refuse=2)
-    expect(page.locator("#live.off")).to_be_attached(timeout=5000)
-    expect(page.locator("#live")).to_have_attribute("title", "Not connected")
-    expect(page.locator("#settings-conn")).to_have_text(
-        re.compile(r"^Not connected since \d{1,2}:\d{2}\D{0,4}\. Trying again on your own network\.$"))
-    expect(page.locator("#live.on")).to_be_attached(timeout=15000)
-    expect(page.locator("#settings-conn")).to_have_text("Connected on your own network.")
-
-    page.evaluate(FAKE_HIDDEN)
-    page.evaluate("closeWhenHidden.ms = 50; __hide(true)")
-    page.wait_for_timeout(300)
-    wait_for(lambda: page.evaluate("Boolean(S.es && !S.es.asleep)"))
-    page.evaluate("__hide(false)")
-    expect(page.locator("#live.on")).to_be_attached()
-    assert not [e for e in errors if "EventSource" not in e and "503" not in e], errors
 
 
 def test_a_send_the_host_refuses_goes_again_with_the_same_nonce(app):
