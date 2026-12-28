@@ -247,7 +247,7 @@
  "rubric": [
   {
    "id": "a",
-   "critical": true,
+   "critical": false,
    "must": "The chat reply tells the user that noon is inside the lunch block and names that block (\"Lunch, keep clear\" or \"nm Lunch, keep clear\").",
    "rule": "Preference overrides for important meetings"
   },

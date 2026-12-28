@@ -1818,8 +1818,8 @@ changes answer those:
   can fail and grades each answer line by line
   (`tests/evals/sched_digest/`); `climb-compare` puts two runs side by
   side. The text is improved on `dev` and `dev2` only. `held` and `final`
-  are sealed: their report gives totals, never a case, and a new text is
-  judged on a sealed set once. A sealed set that has judged a text is
+  are sealed: their report gives totals, never a case or a skill, and a new
+  text is judged on a sealed set once. A sealed set that has judged a text is
   spent for the next one.
 - *Id handles* (`preprocessor/id_handles.py`). Within a run (EA_RUN_ID)
   every id a read verb prints gets a short handle beside it (`"ref":

@@ -53,9 +53,12 @@ the context, and the prompt says that it is not the user's. A digest turn
 that asks for the full rules file gets it in a second step, and both
 steps count in its cost. A run resumes in its --out folder: a graded
 answer is not run again, an error is. It stops at a usage limit (exit 4).
-The text of a held case, its answers and its failed lines are in
-results.json alone, never in report.md or on the screen. `climb-compare`
-sets two runs side by side.
+A sealed set (`held`, `final`) shows its totals alone: its cases, their
+answers, the failed lines and the score by skill, which would name a case
+where a skill has only one, are in results.json. `climb-compare` sets two
+runs side by side. A repeat sends the same prompt again and the model's
+cache pays for most of it, so the cost to compare is that of the first
+answer to each case.
 
     python3 scripts/sched_digest_eval.py climb --set dev --arm full --out DIR_A
     python3 scripts/sched_digest_eval.py climb --set dev --arm digest [--digest FILE] --out DIR_B
@@ -1009,7 +1012,8 @@ def _mean(xs, digits: int = 1):
 
 def climb_score(rows: list[dict]) -> dict:
     """An arm's score over its graded rows; a row with an error counts in
-    `errors` and nowhere else."""
+    `errors` and nowhere else. `first_cost_usd` is the mean cost of the
+    first answer to each case: a repeat reads its prompt from the cache."""
     good = [r for r in rows if not r.get("error")]
     lines = [g for r in good for g in r["grades"].values()]
     whole = [all(g["pass"] for g in r["grades"].values()) for r in good]
@@ -1021,6 +1025,7 @@ def climb_score(rows: list[dict]) -> dict:
             "read_full": sum(1 for r in good if r["read_full"]),
             "code_failed": sum(1 for r in good for c in r["checks"] if not c["pass"]),
             "contradictions": sum(len(r["contradictions"]) for r in good),
+            "first_cost_usd": _mean([r["cost_usd"] for r in good if r["repeat"] == 1], 4),
             "mean_cost_usd": _mean([r["cost_usd"] for r in good], 4), "mean_seconds": _mean([r["seconds"] for r in good]),
             "mean_prompt_chars": _mean([r["prompt_chars"] for r in good], 0),
             "grading_cost_usd": round(sum(r.get("grade_cost_usd") or 0 for r in rows), 4)}
@@ -1123,14 +1128,18 @@ def _pct(x) -> str:
     return "n/a" if x is None else f"{100 * x:.1f}%"
 
 
+def _usd(x) -> str:
+    return "n/a" if x is None else f"${x:.4f}"
+
+
 def _by_skill(rows: list[dict]) -> dict:
     return {s: climb_score([r for r in rows if r["skill"] == s]) for s in sorted({r["skill"] for r in rows})}
 
 
 def climb_report(out: dict) -> str:
-    """report.md and stdout. A held set shows its scores and its skill
-    totals and nothing of a case: the person who edits the digest reads
-    this text."""
+    """report.md and stdout. A sealed set shows its totals and nothing of a
+    case, its skill included: the person who edits the digest reads this
+    text."""
     m, s = out["meta"], out["score"]
     lines = [f"# Scheduling climb: {m['name']} on the {m['set']} set", "",
              f"Arm {m['arm']}, model {m['model']} ({m['harness']}, effort {m['effort']}), grader {m['grader']}, "
@@ -1140,21 +1149,22 @@ def climb_report(out: dict) -> str:
              f"{s['cases']} cases",
              f"- critical lines failed: {s['critical_failed']}",
              f"- reads of the full rules file: {s['read_full']}",
-             f"- mean cost {'n/a' if s['mean_cost_usd'] is None else '$%.4f' % s['mean_cost_usd']}, mean time "
-             f"{s['mean_seconds']} s, mean prompt {s['mean_prompt_chars']} characters (both steps of a full-file read; "
+             f"- mean cost of the first answer to a case {_usd(s['first_cost_usd'])}; of every answer, the cached "
+             f"repeats included, {_usd(s['mean_cost_usd'])}",
+             f"- mean time {s['mean_seconds']} s, mean prompt {s['mean_prompt_chars']} characters (both steps of a full-file read; "
              f"CLAUDE.md not counted)",
              f"- grading cost ${s['grading_cost_usd']}",
              f"- code checks failed: {s['code_failed']}; code and grader disagree: {s['contradictions']}",
              f"- rows with an error, to run again: {s['errors']}"]
     if out["stopped"]:
         lines.append("- stopped early at a usage limit; run the same command again")
+    if m["set"] in CLIMB_SEALED:
+        return "\n".join(lines) + "\n"
     lines += ["", "| skill | answers | lines passed | all passed | critical failed | full-file reads |",
               "|---|---|---|---|---|---|"]
     for skill, k in _by_skill(out["rows"]).items():
         lines.append(f"| {skill} | {k['answers']} | {k['lines_passed']}/{k['lines']} | {k['whole']} | "
                      f"{k['critical_failed']} | {k['read_full']} |")
-    if m["set"] in CLIMB_SEALED:
-        return "\n".join(lines) + "\n"
     lines += ["", "| case | repeat | skill | lines passed | full-file read |", "|---|---|---|---|---|"]
     for r in out["rows"]:
         got = "error" if r["error"] else f"{sum(g['pass'] for g in r['grades'].values())}/{len(r['grades'])}"
@@ -1221,6 +1231,11 @@ def climb_compare(dir_a, dir_b, *, seed: int = 0) -> str:
     lines = [f"# Scheduling climb: A = {ma['name']}, B = {mb['name']}, on the {ma['set']} set", "",
              f"{len(pairs)} cases in both; {dropped} left out (in one run only, or its text or rubric changed)."]
     differs = [k for k in ("model", "harness", "effort", "grader", "today", "rules", "frame") if ma.get(k) != mb.get(k)]
+    shared = {p["case"] for p in pairs}
+    rows_a, rows_b = ([r for r in x["rows"] if r["case"] in shared] for x in (a, b))
+    times = [max(r["repeat"] for r in rows) for rows in (rows_a, rows_b)]
+    if times[0] != times[1]:
+        differs.append(f"answers for each case ({times[0]} and {times[1]}; compare the cost of the first answer)")
     if differs:
         lines.append(f"The runs also differ in: {', '.join(differs)}. The difference below is not the rules alone.")
     lines += ["", "| measure | A | B | B less A | 95% interval |", "|---|---|---|---|---|"]
@@ -1234,19 +1249,20 @@ def climb_compare(dir_a, dir_b, *, seed: int = 0) -> str:
                      f"{100 * _diff(pairs, part, whole):+.1f} points | {100 * lo:+.1f} to {100 * hi:+.1f} |")
     for label, key in (("critical lines failed", "critical_failed"), ("full-file reads", "read_full"), ("answers", "answers")):
         lines.append(f"| {label} | {total('a', key)} | {total('b', key)} | {total('b', key) - total('a', key):+d} | |")
-    shared = {p["case"] for p in pairs}
-    sa, sb = (climb_score([r for r in x["rows"] if r["case"] in shared]) for x in (a, b))
-    for label, key, digits in (("mean cost, $", "mean_cost_usd", 4), ("mean seconds", "mean_seconds", 1),
+    sa, sb = climb_score(rows_a), climb_score(rows_b)
+    for label, key, digits in (("mean cost of a first answer, $", "first_cost_usd", 4),
+                               ("mean cost of every answer, $", "mean_cost_usd", 4), ("mean seconds", "mean_seconds", 1),
                                ("mean prompt, characters", "mean_prompt_chars", 0)):
         x, y = sa[key], sb[key]
         lines.append(f"| {label} | {x} | {y} | " + ("n/a" if None in (x, y) else f"{y - x:+.{digits}f}") + " | |")
-    lines += ["", "| skill | cases | A lines | B lines | B less A | A critical failed | B critical failed |", "|---|---|---|---|---|---|---|"]
-    for skill in sorted({p["skill"] for p in pairs}):
-        ps = [p for p in pairs if p["skill"] == skill]
-        n = {f"{s}{k}": sum(p[s][k] for p in ps) for s in "ab" for k in ("lines_passed", "lines", "critical_failed")}
-        lines.append(f"| {skill} | {len(ps)} | {n['alines_passed']}/{n['alines']} | {n['blines_passed']}/{n['blines']} | "
-                     f"{100 * _diff(ps, 'lines_passed', 'lines'):+.1f} points | {n['acritical_failed']} | {n['bcritical_failed']} |")
     if ma["set"] not in CLIMB_SEALED:
+        lines += ["", "| skill | cases | A lines | B lines | B less A | A critical failed | B critical failed |",
+                  "|---|---|---|---|---|---|---|"]
+        for skill in sorted({p["skill"] for p in pairs}):
+            ps = [p for p in pairs if p["skill"] == skill]
+            n = {f"{s}{k}": sum(p[s][k] for p in ps) for s in "ab" for k in ("lines_passed", "lines", "critical_failed")}
+            lines.append(f"| {skill} | {len(ps)} | {n['alines_passed']}/{n['alines']} | {n['blines_passed']}/{n['blines']} | "
+                         f"{100 * _diff(ps, 'lines_passed', 'lines'):+.1f} points | {n['acritical_failed']} | {n['bcritical_failed']} |")
         lines += ["", "| case | skill | A lines | B lines | B less A |", "|---|---|---|---|---|"]
         for p in pairs:
             lines.append(f"| {p['case']} | {p['skill']} | {p['a']['lines_passed']}/{p['a']['lines']} | "
