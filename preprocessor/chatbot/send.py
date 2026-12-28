@@ -25,7 +25,7 @@ from preprocessor.chatbot.drafts import (
     _draft_confirmation_state,
     _file_admissions_after_send, _load_draft_confirms, _mark_draft_confirmation,
     _note_draft_confirmation, _note_draft_sent, _post_result, _replace_buttons_with_status,
-    _send_error_is_missing, _with_closed,
+    _send_error_is_missing, _wait_for_delete, _with_closed,
 )
 
 log = logging.getLogger("ea-chat-bot")
@@ -898,6 +898,8 @@ def handle_approve_send(ev: "_chat.ActionEvent"):
     # the draft already sending or sent and is refused, so nothing sends twice.
     claimed = _claim_draft_for_send(draft_id)
     if claimed is None:
+        if _wait_for_delete(draft_id, dm_channel, message_ts):
+            return
         state, row = _draft_confirmation_state(draft_id), _load_draft_confirms().get(draft_id) or {}
         note = {"consumed": ":white_check_mark: Already sent." if row.get("sent") is True else None,
                 "sending": ":hourglass_flowing_sand: Already sending; one moment.",
@@ -951,6 +953,8 @@ def handle_cancel_send(ev: "_chat.ActionEvent"):
     dm_channel, message_ts = ev.card.channel, ev.card.id
     result_channel = ea_channel or dm_channel
 
+    if _wait_for_delete(draft_id, dm_channel, message_ts):
+        return
     # The draft stays in its mail program for editing.
     client = _mail_client_name(value.get("email_system") or "outlook")
     _replace_buttons_with_status(dm_channel, message_ts, f":no_entry_sign: Send cancelled. Draft kept in {client}.")
@@ -1003,6 +1007,8 @@ def handle_approve_schedule_send(ev: "_chat.ActionEvent"):
     # Claim first, as approve_send does: a second click (or a redelivered
     # interaction) finds the draft already scheduling and mints nothing.
     if _claim_draft_for_send(draft_id) is None:
+        if _wait_for_delete(draft_id, dm_channel, message_ts):
+            return
         state = _draft_confirmation_state(draft_id)
         note = {"consumed": ":white_check_mark: Already scheduled or sent.",
                 "sending": ":hourglass_flowing_sand: Already scheduling; one moment.",
@@ -1085,6 +1091,8 @@ def handle_sent_myself(ev: "_chat.ActionEvent"):
     dm_channel, message_ts = ev.card.channel, ev.card.id
     channel = ea_channel or dm_channel
 
+    if _wait_for_delete(draft_id, dm_channel, message_ts):
+        return
     # A read that shows the draft still in Drafts: a press after a refused
     # Send (the card had changed) would close the rows and archive the
     # thread while the reply never went out. The owner's word stands when

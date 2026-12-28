@@ -3729,7 +3729,8 @@ bullet below about one list off holds only in shadow mode.
   draft is deleted in the mail program it is in, Outlook or its Gmail
   account; when that program does not say that it deleted it, nothing
   closes, and the card keeps its buttons and says why (`fail_card` for a
-  Send card). A
+  Send card). While the delete runs, no press sends the draft (the row of
+  its Send card is `deleting`). A
   line typed on the card that says only that no reply is needed ("No
   email necessary", "no reply needed", "don't reply": `ledger.no_reply_line`,
   the whole line in a fixed form, never part of a longer line or a

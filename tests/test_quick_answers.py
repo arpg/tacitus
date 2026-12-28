@@ -209,7 +209,7 @@ class Harness:
 
         ns = {"_verify_button_user": lambda ev: ev.user_id == OWNER,
               "_replace_buttons_with_status": lambda ch, mid, text: replaced.append((ch, mid, text)),
-              "_drop_button_payload": lambda ref: None,
+              "_drop_button_payload": lambda ref: None, "_wait_for_delete": lambda *a: False,
               "FRONTEND": Front(), "log": None}
         exec(_fn_src("_card_value"), ns)
         exec(_fn_src("_mail_client_name"), ns)
@@ -371,18 +371,22 @@ def test_an_automated_post_is_never_closed_by_a_typed_done(store, harness):
 
 # ── cancel ────────────────────────────────────────────────────────────
 
-def test_cancel_runs_the_send_card_s_own_cancel(store, harness):
+@pytest.mark.parametrize("system,client", [("", "Outlook"), ("gmail", "Gmail")])
+def test_cancel_runs_the_send_card_s_own_cancel(system, client, store, harness):
     h = harness()
     key, _ = conversation(store, words="draft a reply")
+    made = send_card("main", key)
+    for action in made["actions"] if system else ():
+        action["value"]["email_system"] = system
     card = store.add_message("dm", mid=None, thread_key=None, author="bot", kind="card",
-                             text="Confirm send", card=send_card("main", key))
+                             text="Confirm send", card=made)
     msg = store.add_message("main", mid=None, thread_key=key, author="owner", kind="message",
                             text="cancel", posted_at=time.time() + 1)
     got = h.answer("cancel", key, msg["id"])
     assert (got.outcome, got.why) == ("answered", "cancel_send")
     assert h.presses == ["cancel_send"]
     # the handler's own status line and its own line in the conversation
-    assert h.card_status == [("dm", card["id"], ":no_entry_sign: Send cancelled. Draft kept in Outlook.")]
+    assert h.card_status == [("dm", card["id"], f":no_entry_sign: Send cancelled. Draft kept in {client}.")]
     assert h.handler_posts and h.handler_posts[0][:2] == ("main", key)
     assert not h.posts   # its line is the one line back
     assert "Send card" in got.note and "unsent" in got.note

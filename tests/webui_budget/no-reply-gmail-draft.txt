@@ -1,0 +1,2 @@
+# A press that did nothing gives the card back.
++1  a card whose press failed takes its row on Home out of Working, so the owner can press again

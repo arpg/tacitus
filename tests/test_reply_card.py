@@ -789,6 +789,13 @@ def test_not_needed_deletes_the_draft_and_closes_the_row():
     ns, calls = _bot([row], confirms=confirms)
     _tick(ns)
     confirms["d-live"]["status"] = "live"                         # a Send card came up since
+    plain = ns["_handled_delete_draft"]
+
+    def delete(did, *where):                                      # the row while the draft is deleted
+        confirms[did].update(status="deleting", was=confirms[did]["status"])
+        assert ns["_reply_state"](row, {})[0] == "card"
+        return plain(did, *where)
+    ns["_handled_delete_draft"] = delete
     ns["handle_reply_not_needed"](_ev(calls["cards"][0].actions[2].value))
     assert calls["deleted"] == ["d-live"] and calls["marked"] == [("d-live", "retired")]
     assert calls["cli"][-1] == ("close", "--id", "response-pat", "--signal", "user_handled",

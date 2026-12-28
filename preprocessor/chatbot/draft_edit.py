@@ -8,18 +8,21 @@ import json
 import logging
 import os
 import threading
+import time
 from pathlib import Path
 from preprocessor.chatbot import app
 from preprocessor.chatbot.cards import _card_ref, _card_summary, _mail_client_name
 from preprocessor.chatbot.replies import (
-    _item_conversation, _keep_item_conversation, _replaced_card_line,
+    _draft_home, _item_conversation, _keep_item_conversation, _replaced_card_line,
+    _reply_draft_account, _reply_scheduled,
 )
 from preprocessor.chatbot.send import _card_value, _verify_button_user
 from preprocessor.chatbot.close_cards import _one_list
 from preprocessor.chatbot.drafts import (
-    DRAFT_NOT_THERE, _close_ledger_for_draft, _draft_confirmation_state, _load_draft_confirms,
-    _mark_draft_confirmation, _replace_buttons_with_status, _send_error_is_missing,
-    _set_draft_fingerprint, _with_closed,
+    DRAFT_BEING_DELETED, DRAFT_NOT_THERE, _claim_draft_for_delete, _close_ledger_for_draft,
+    _draft_confirmation_state, _handled_failed, _load_draft_confirms, _mark_draft_confirmation,
+    _move_draft_row, _replace_buttons_with_status, _send_error_is_missing,
+    _set_draft_fingerprint, _wait_for_delete, _with_closed,
 )
 
 log = logging.getLogger("ea-chat-bot")
@@ -228,9 +231,7 @@ def handle_edit_draft_submit(ev: "_chat.ViewEvent"):
 
 def _draft_account(value: dict) -> tuple[str, str]:
     """(email_system, gmail account) of a Send card's value."""
-    system = value.get("email_system") or "outlook"
-    acct = value.get("gmail_email") or (_GMAIL_ACCOUNT if system == "gmail" else "")
-    return system, acct
+    return _reply_draft_account(value.get("draft_id") or "", value)
 
 
 def _apply_draft_edit(meta: dict, new_body: str) -> None:
@@ -292,9 +293,10 @@ def _apply_draft_edit(meta: dict, new_body: str) -> None:
                 _set_draft_fingerprint(draft_id, live["message_ts"],
                                        getattr(card, "content_fingerprint", "") or "",
                                        _card_summary(card), edited_in_card=True)
-        elif state in ("consumed", "sending"):
+        elif state in ("consumed", "sending", "deleting"):
             note = (":pencil2: The edit is saved in your Drafts. This draft was already sent "
                     "or marked sent, so it gets no new Send card." if state == "consumed" else
+                    f":pencil2: No reply needed was pressed. {DRAFT_BEING_DELETED}" if state == "deleting" else
                     ":pencil2: The edit is saved. A send of this draft had already started; "
                     "its card says how it went.")
         else:
@@ -337,22 +339,30 @@ def _apply_draft_edit(meta: dict, new_body: str) -> None:
 HANDLED_DELETE_TIMEOUT_S = 120
 
 
-def _handled_delete_draft(draft_id: str, email_system: str = "outlook",
-                          gmail_email: str = "") -> tuple[int, str]:
+def _only_gmail(account: str) -> bool:
+    """True when `account` is the one Gmail account this install knows."""
+    from preprocessor import institution as _institution
+    return {a.lower() for a in _institution.own_gmail_accounts()} == {account.lower()}
+
+
+def _run_delete_draft(draft_id: str, email_system: str = "outlook",
+                      gmail_email: str = "") -> tuple[int, str]:
     """(rc, why) for No reply needed: delete the draft in the mail program
     it is in. (0, "") only when that program says that it deleted it, and
     (0, DRAFT_NOT_THERE) when there was no draft to delete. Any other
     answer is a failure, whose `why` is the line for the owner: 3 when a
     send holds the draft's lock, else 1. An answer that is not clear is
-    never told as a delete."""
+    never told as a delete, and "not there" is no answer from an account
+    that is a guess (`gmail_email` is "" and there are more accounts)."""
     import subprocess as sp
     client = _mail_client_name(email_system)
-    if not draft_id:
-        return 1, "Nothing was done: this card names no draft."
+    unknown = (1, "Nothing was done: I do not know which Gmail account this draft is in. "
+                  "Delete it in Gmail.")
+    guess = email_system == "gmail" and not gmail_email
     if email_system == "gmail":
+        gmail_email = gmail_email or _GMAIL_ACCOUNT or ""
         if not gmail_email:
-            return 1, ("Nothing was done: I do not know which Gmail account this draft is in. "
-                       "Delete it in Gmail.")
+            return unknown
         verb = ["mail_actions.py", "delete-draft", "--provider", "gmail",
                 "--account", gmail_email, "--draft-id", draft_id]
     else:
@@ -379,7 +389,7 @@ def _handled_delete_draft(draft_id: str, email_system: str = "outlook",
     # Outlook's verb refuses with exit 0; Gmail's gives an error with exit 1.
     error = str(said.get("error") or "")
     if _send_error_is_missing(error):
-        return 0, DRAFT_NOT_THERE
+        return unknown if guess and not _only_gmail(gmail_email) else (0, DRAFT_NOT_THERE)
     if error.startswith("not a draft"):
         return 1, ("Nothing was done: it is not a draft any more, so it may have been sent. "
                    f"Look in {client}.")
@@ -390,21 +400,33 @@ def _handled_delete_draft(draft_id: str, email_system: str = "outlook",
                f"Try again in a minute, or delete it in {client}.")
 
 
-# The drafts whose No reply needed is on its way: a second tap starts nothing.
-_HANDLED_BUSY: set = set()
-_HANDLED_LOCK = threading.Lock()
-
-
-def _handled_failed(channel: str, card_id: str, why: str) -> None:
-    """No reply needed did nothing: the Send card keeps its buttons and says
-    why. A front end that cannot draw a posted card again gets the line
-    under the card."""
-    try:
-        if FRONTEND.fail_card(_card_ref(channel, card_id), why):
-            return
-    except Exception as e:
-        log.warning(f"handled: the card was not drawn again: {e}")
-    FRONTEND.post(channel=channel, thread_ts=card_id, text=f":warning: {why}")
+def _handled_delete_draft(draft_id: str, email_system: str = "outlook",
+                          gmail_email: str = "") -> tuple[int, str]:
+    """_run_delete_draft for a draft that no send has: the row is `deleting`
+    while it runs, so a press of Send finds nothing to claim, and a delete
+    that fails gives the row back as it was. After a delete the row is still
+    `deleting`: the caller settles it. A reply that was sent or waits in the
+    send queue is not touched."""
+    if not draft_id:
+        return 1, "Nothing was done: this card names no draft."
+    gone_out = "Nothing was done: this reply was already scheduled or sent."
+    if _draft_confirmation_state(draft_id) == "consumed" and _reply_scheduled(draft_id)[0]:
+        return 1, gone_out
+    claimed = _claim_draft_for_delete(draft_id)
+    if claimed is None:
+        return {"sending": (3, "Nothing was done: the draft is being sent now."),
+                "deleting": (3, DRAFT_BEING_DELETED)}.get(
+            _draft_confirmation_state(draft_id), (1, gone_out))
+    rc, why = _run_delete_draft(draft_id, email_system, gmail_email)
+    if rc != 0:
+        _move_draft_row(draft_id, claimed, time.time(), status=claimed["was"])
+        return rc, why
+    if why:
+        # Not there: a mail that went out in the meantime is no "No reply needed".
+        now = _load_draft_confirms().get(draft_id) or {}
+        if now.get("status") == "sending" or now.get("sent") is True:
+            return 1, gone_out
+    return rc, why
 
 
 @app.action("draft_handled")
@@ -425,24 +447,20 @@ def handle_draft_handled(ev: "_chat.ActionEvent"):
         return
     dm_channel, message_ts = ev.card.channel, ev.card.id
     channel = ea_channel or dm_channel
-    system, account = _draft_account(value)
-    with _HANDLED_LOCK:
-        if draft_id in _HANDLED_BUSY:
-            return
-        _HANDLED_BUSY.add(draft_id)
-
-    def _run():
-        try:
-            _settle()
-        finally:
-            with _HANDLED_LOCK:
-                _HANDLED_BUSY.discard(draft_id)
+    if _wait_for_delete(draft_id, dm_channel, message_ts):
+        return
 
     def _settle():
         import subprocess as sp
         # The card stays as it is until the mail program has answered: a
-        # delete that fails changes nothing.
-        rc, why = _handled_delete_draft(draft_id, system, account)
+        # delete that fails changes nothing. The hourglass on it says that
+        # the press is being worked on.
+        system, account = _draft_home(draft_id, value)
+        FRONTEND.react(dm_channel, message_ts, "hourglass_flowing_sand")
+        try:
+            rc, why = _handled_delete_draft(draft_id, system, account)
+        finally:
+            FRONTEND.unreact(dm_channel, message_ts, "hourglass_flowing_sand")
         if rc != 0:
             log.warning(f"handled: delete-draft failed: {why}")
             _handled_failed(dm_channel, message_ts, why)
@@ -464,4 +482,4 @@ def handle_draft_handled(ev: "_chat.ActionEvent"):
         except Exception as e:
             log.warning(f"handled: archive failed: {e}")
 
-    threading.Thread(target=_run, daemon=True).start()
+    threading.Thread(target=_settle, daemon=True).start()

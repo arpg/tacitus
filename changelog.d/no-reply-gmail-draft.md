@@ -3,4 +3,5 @@
   and could say "The draft is deleted" when it was not. It now deletes
   the draft where it is, and says so only when Outlook or Gmail confirms
   it. When the delete does not work, nothing closes, the card keeps its
-  buttons, and it says what to do. Cancel names the right mail program too.
+  buttons, and it says what to do. While the draft is being deleted, no
+  other button on the card sends it. Cancel names the right mail program too.

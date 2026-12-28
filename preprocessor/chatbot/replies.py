@@ -247,7 +247,7 @@ def _reply_state(row: dict, linked: dict) -> tuple[str, str]:
     if draft_id:
         shown = _draft_confirmation_state(draft_id)
         record = _load_draft_confirms().get(draft_id) or {}
-        if shown in ("live", "sending"):
+        if shown in ("live", "sending", "deleting"):
             return "card", draft_id
         if shown == "consumed" and record.get("sent") is True:
             return "sent", draft_id
@@ -843,13 +843,15 @@ def _reply_close_no_reply(rid: str, row: dict,
     tail = ""
     if draft_id:
         shown = _load_draft_confirms().get(draft_id) or {}
-        rc, why = _handled_delete_draft(draft_id, *_reply_draft_account(draft_id, shown))
+        rc, why = _handled_delete_draft(draft_id, *_draft_home(draft_id, shown))
         if rc != 0:
             log.warning(f"no reply needed: delete-draft failed for {rid}: {why}")
             return False, f":warning: {why}"
         tail = "" if why else " The draft is deleted."
         shown = _load_draft_confirms().get(draft_id) or {}
-        if shown.get("status") == "live" and shown.get("channel") and shown.get("message_ts"):
+        # Still `deleting`, the delete's own claim: `was` is what its card was.
+        was = shown.get("was") if shown.get("status") == "deleting" else shown.get("status")
+        if was == "live" and shown.get("channel") and shown.get("message_ts"):
             try:
                 _replace_buttons_with_status(
                     shown["channel"], shown["message_ts"],
@@ -902,15 +904,24 @@ def _replaced_card_line(head: str, where) -> str:
     return f"{head} Its new Send card: " + (f"<{link}|open it>." if link else f"it is in {_CARDS_HERE}.")
 
 
-def _reply_draft_account(draft_id: str, shown: dict) -> tuple[str, str]:
-    """(mail system, Gmail account) of a draft, from its registry row
-    `shown`, else from the draft journal."""
-    system, acct = shown.get("email_system") or "", shown.get("gmail_email") or ""
-    if not system:
-        system, acct = _draft_events.system_of(_draft_events.read_since(0), draft_id)
-    if system == "gmail" and not acct:
-        acct = _GMAIL_ACCOUNT or ""
-    return system, acct
+def _draft_home(draft_id: str, known: dict) -> tuple[str, str]:
+    """(mail system, Gmail account) of a draft: what `known` says (its
+    card's value or its registry row), else its registry row, else the draft
+    journal. A Gmail draft of no known account has the account ""."""
+    row = _load_draft_confirms().get(draft_id) or {}
+    system = known.get("email_system") or row.get("email_system") or ""
+    acct = known.get("gmail_email") or row.get("gmail_email") or ""
+    if not system or (system == "gmail" and not acct):
+        of, found = _draft_events.system_of(_draft_events.read_since(0), draft_id)
+        system, acct = system or of, acct or found
+    return system, acct if system == "gmail" else ""
+
+
+def _reply_draft_account(draft_id: str, known: dict) -> tuple[str, str]:
+    """_draft_home, with the account the bot drafts in for a Gmail draft of
+    no known account."""
+    system, acct = _draft_home(draft_id, known)
+    return system, acct or ((_GMAIL_ACCOUNT or "") if system == "gmail" else "")
 
 
 def _reply_new_send_card(draft_id: str, channel: str, thread_ts: str | None) -> bool:
