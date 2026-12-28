@@ -251,9 +251,11 @@ What Codex wrote goes through the checks of a Claude run
   posts as it was.
 - **A run that failed.** The post is one line that names the agent and
   Codex, the reason, and what to do about it (`hosted_failure.py`). The
-  program's own error is in the run log alone. A usage limit, a missing
+  program's own error is in the run log alone. A usage limit, a
+  workspace that is at its spending cap or out of credits, a missing
   sign-in and a missing program get no second run, since it would meet the
-  same. A busy service (HTTP 429, too many requests or tokens in one
+  same. For such a workspace the line says that its owner can raise the cap
+  or add credits. A busy service (HTTP 429, too many requests or tokens in one
   minute) gets it. No other model does the work a second time. The run
   counts as failed, so a list digest leaves its mail in the inbox for the
   next run.
@@ -273,7 +275,12 @@ harness error or an empty answer hands the turn to Claude, with two
 exceptions: Codex alone is set up on this computer, or the run had
 already started work (it ran a command that can change something, changed
 a file, or used a tool the bot does not know;
-`hosted_failure.Watch`). Then the turn ends, and its line names Codex,
+`hosted_failure.Watch`). Codex can make its calls from a short script, the
+tool `exec`. The script alone is no such tool, because each call in it has
+an event of its own. A run that used a script counts as started when it ends
+with the script or a command still open, or with no `turn.completed` or
+`turn.failed` event (a time-out, a crash). So does a run in which Codex says
+that it dropped events. Then the turn ends, and its line names Codex,
 the reason and what to do. The same function with `live=False` is the ghost's chat path:
 the production path with posting off (a scratch EA_DIR per thread, the
 real path replaced in the prompt, the mediator recording every write,

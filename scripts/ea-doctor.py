@@ -626,7 +626,9 @@ def _codex_probe(name: str, cmd: list[str], sign_in: str, tell) -> None:
     import hosted_failure as hf
     kind = hf.kind(out)
     if kind in (hf.LIMIT, hf.BUSY, hf.TIMEOUT):
-        warn(name, f"rc={p.returncode}: {out}", "nothing to do: it passes by itself. Then probe again")
+        what, can = hf.workspace_spent(out)
+        warn(name, f"rc={p.returncode}: {out}", (f"the workspace {what}; its owner {can}" if what
+             else "nothing to do: it passes by itself") + ". Then probe again")
     else:
         tell(name, f"rc={p.returncode}: {out}",
              sign_in if kind == hf.SIGN_IN else "the script's own output says what is missing")
