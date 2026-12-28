@@ -104,9 +104,9 @@ _LAST_VANISHED_CHECK = [0.0, 0.0]   # the last pass over open cards, over older 
 _DRAFT_GONE_SINCE: dict = {}        # draft id -> when a pass first found it gone
 
 
-def _verb_json(script: str, argv: tuple, opens: str):
+def _verb_json(script, argv: tuple, opens: str):
     import subprocess as sp
-    r = sp.run(["python3", str(SCRIPT_DIR / "preprocessor" / script), *argv],
+    r = sp.run(["python3", str(script), *argv],
                capture_output=True, text=True, timeout=60, cwd=str(SCRIPT_DIR))
     out = r.stdout or ""
     i = out.find(opens)
@@ -119,13 +119,13 @@ def _verb_json(script: str, argv: tuple, opens: str):
 def _graph_json(*argv, opens: str = "{"):
     """One graph_actions verb as the owner; {} when it printed no JSON. A verb
     that prints a list is read with `opens` "[" (a list then, or {})."""
-    return _verb_json("graph_actions.py", argv, opens)
+    return _verb_json(SCRIPT_DIR / "preprocessor" / "graph_actions.py", argv, opens)
 
 
 def _gmail_json(*argv, opens: str = "{"):
     """One gmail_client verb as the owner; {} when it printed no JSON. A verb
     that prints a list is read with `opens` "[" (a list then, or {})."""
-    return _verb_json("gmail_client.py", argv, opens)
+    return _verb_json(SCRIPT_DIR / "preprocessor" / "gmail_client.py", argv, opens)
 
 
 def _draft_states(drafts) -> tuple[dict, dict]:
