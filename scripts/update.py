@@ -770,6 +770,10 @@ def export_tree(repo: Path, commit: str, dest: Path, tag: str = "") -> Path:
                           stderr=subprocess.PIPE, env=_git_env()) as arch:
         untar = subprocess.run(["tar", "-x", "-C", str(dest), "-f", "-"], stdin=arch.stdout,
                                capture_output=True)
+        # A Mac's tar can stop at the end mark; git ends with an error when
+        # nobody takes its last bytes.
+        while untar.returncode == 0 and arch.stdout.read(1 << 16):
+            pass
         arch.stdout.close()
         err = arch.stderr.read().decode(errors="replace")
         arch.wait()

@@ -72,7 +72,9 @@ if [ -d "$LIVE_DIR" ]; then
     # rsync -a copies the source directory's own mode and group onto
     # $LIVE_DIR; mktemp -d is 0700, which locked ea-bot (group ea) out.
     chmod 755 "$EXPORT"
-    if ! ( set -o pipefail; git -C "$REPO_ROOT" -c tar.umask=022 archive --format=tar "$REPO_HEAD" | tar -x -C "$EXPORT" -f - ); then
+    # The cat takes what a Mac's tar leaves unread at the end, which would end
+    # git with an error.
+    if ! ( set -o pipefail; git -C "$REPO_ROOT" -c tar.umask=022 archive --format=tar "$REPO_HEAD" | { tar -x -C "$EXPORT" -f - && cat >/dev/null; } ); then
         rm -rf "$EXPORT"; red "[deploy] EXPORT FAILED; not restarting."; exit 1
     fi
     if ! rsync -a --delete --exclude .git "$EXPORT/" "$LIVE_DIR/"; then
