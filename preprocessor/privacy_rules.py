@@ -29,6 +29,12 @@ The level comes from matchers checked in this order:
                mail closer than it would be without the rule: a new one
                that would open mail is refused (check(new=True)), and an
                older one opens nothing (decide).
+  quoted       the people whose words a message quotes, by the address on
+               the quote: each counts as the sender of a message of his own
+               for the keep list and the rules above, on every message, and
+               the strictest level holds. A rule that opens a person opens
+               nothing where he is quoted. A quote that gives a name and no
+               address is held to the rules by name.
   topic        mail from outside the institution that the admissions
                filter scores as applicant mail: local by default.
   engaged      evidence the resident cannot write: the user's own message,
@@ -906,6 +912,41 @@ def participants(msg: dict) -> list[str]:
     return out[:PARTICIPANT_CAP]
 
 
+# The people one message quotes that are decided one by one. A message with
+# more of them stays on the machine where the keep list or a rule names an
+# address or a domain (_quoted_level).
+QUOTED_FROM_CAP = 400
+MANY_QUOTED = "many people quoted"
+
+
+def quoted_people(msg: dict, body: str, ctx: dict | None = None) -> dict:
+    """The facts of the people a message quotes, from its text and from what
+    its reader said of the rest (WHOLE_SCORE): `quoted_from`, their
+    addresses, and `quoted_rules`, the ids of the owner's rules by name that
+    a quote matches. Only what there is; no name is in it."""
+    import admissions_filter as af
+    text = body if isinstance(body, af.WholeText) else af.whole_text({"body": {"content": body or ""}})
+    mark = msg.get(af.WHOLE_SCORE) or {}
+    people = list(dict.fromkeys([*text.quoted_from, *(mark.get("from") or [])]))[:QUOTED_FROM_CAP + 1]
+    named = {r.get("id"): set(name_key(str(r.get("value") or "")).split())
+             for r in (ctx if ctx is not None else context()).get("rules") or []
+             if r.get("match") == "name" and r.get("level") != "full"}
+    heads = [set(re.findall(r"[a-z]{2,}", n.lower()))
+             for n in [*text.quoted_names, *(mark.get("names") or [])]] if named else []
+    rules = [i for i, words in named.items() if i and words and any(words <= h for h in heads)]
+    return {**({"quoted_from": people} if people else {}), **({"quoted_rules": rules} if rules else {})}
+
+
+def with_quoted(facts: dict, more: dict) -> dict:
+    """`facts` with the quoted people of `more` (quoted_people) added."""
+    out = dict(facts)
+    for key in ("quoted_from", "quoted_rules"):
+        both = list(dict.fromkeys([*(facts.get(key) or []), *(more.get(key) or [])]))
+        if both:
+            out[key] = both[:QUOTED_FROM_CAP + 1]
+    return out
+
+
 def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = False,
                   ctx: dict | None = None) -> dict:
     """What a decision needs of one Graph-shaped message, from its headers
@@ -913,7 +954,8 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
     with the WHOLE_SCORE its reader gave), in code: the keep-list reason,
     whether it is applicant mail (its score, and `quoted`, whose words say
     so when its own do not), the act of the user that exempts it
-    (OWNER_ACTS), the participants and the sender's name. A message of the
+    (OWNER_ACTS), the participants, the sender's name and the people it
+    quotes (quoted_people), whoever sent it. A message of the
     user's own is applicant mail only by the words it quotes from someone
     outside. Stored on the record as keep_facts; no text is kept."""
     cfg = cfg if cfg is not None else remote_llm.config()
@@ -925,7 +967,7 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
             break
     frm = _addr(msg.get("from"))
     facts = {"listed": listed, "topic": False, "score": 0, "exempt": "",
-             "participants": people, "name": _name(msg.get("from"))[:80]}
+             "participants": people, "name": _name(msg.get("from"))[:80], **quoted_people(msg, body, ctx)}
     if not (own or frm) or remote_llm.keep_list(cfg).get("admissions", True) is False:
         return facts
     try:
@@ -935,7 +977,9 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
         # sent (`own` False) opens nothing: the text is scored.
         if not own and af.is_internal(frm) and frm not in user:
             return facts
-        said = msg.get(af.WHOLE_SCORE) or af.match(msg.get("subject") or "", body or "")
+        said = msg.get(af.WHOLE_SCORE) or {}
+        if not said.get("score"):
+            said = af.match(msg.get("subject") or "", body or "")
         if own:
             others = [a for a in people if a not in user]
             inside = bool(others) and all(af.is_internal(a) for a in others)
@@ -1010,6 +1054,26 @@ def _internal(addr: str) -> bool:
         return False
 
 
+def _quoted_level(facts: dict, ctx: dict) -> dict | None:
+    """The strictest decision that the people a message quotes give it: each
+    address as the sender of a message, the user's own left out, and each
+    rule by name that a quote matches, while it is in force. None where they
+    keep nothing. The messages of a thread quote the same people, so one read
+    decides each address once (`quoted_levels`, mail_privacy.keep_context)."""
+    people = facts.get("quoted_from") or []
+    if len(people) > QUOTED_FROM_CAP and chat_needs_address(ctx):
+        return {"level": "local", "reason": MANY_QUOTED, "rule": "", "files_kept": True, "engaged": ""}
+    held, user = ctx.get("quoted_levels", {}), ctx.get("user", ())
+    for a in people:
+        if a not in held:
+            held[a] = decide({"participants": [a]}, sender=a, ctx=ctx)
+    each = [held[a] for a in people if held[a]["level"] != "full" and a not in user]
+    each += [{"level": r["level"], "reason": "your rule", "rule": r["id"], "files_kept": True, "engaged": ""}
+             for r in ctx.get("rules") or [] if r.get("id") in (facts.get("quoted_rules") or ())
+             and r.get("match") == "name" and r.get("level") != "full"]
+    return min(each, key=lambda d: rank(d["level"]), default=None)
+
+
 def decide(facts: dict, *, sender: str = "", name: str = "", conv: str = "", own: bool = False,
            ctx: dict | None = None) -> dict:
     """{"level", "reason", "rule", "files_kept", "engaged"} for one
@@ -1043,6 +1107,11 @@ def decide(facts: dict, *, sender: str = "", name: str = "", conv: str = "", own
                 break
     if listed:
         return out("local", listed, "privacy-keep-list")
+    if facts.get("quoted_from") or facts.get("quoted_rules"):
+        alone = decide({k: v for k, v in facts.items() if k not in ("quoted_from", "quoted_rules")},
+                       sender=sender, name=name, conv=conv, own=own, ctx=ctx)
+        theirs = _quoted_level(facts, ctx)
+        return theirs if theirs and rank(theirs["level"]) < rank(alone["level"]) else alone
     topic = bool(facts.get("topic")) and ctx.get("keep", {}).get("admissions", True) is not False
     quoted = facts.get("quoted") or []
     if topic and quoted and own:

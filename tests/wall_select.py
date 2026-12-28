@@ -49,7 +49,7 @@ CORE = (
 
 # A change here selects every test file: a root every test stands on.
 EVERYTHING = (
-    "tests/conftest.py", "tests/__init__.py", "tests/run_wall.py", "tests/live_paths/*", "requirements*.txt", "CLAUDE.md", "skills/*", "prompts/*",
+    "tests/conftest.py", "tests/__init__.py", "tests/_own_folders.py", "tests/run_wall.py", "tests/live_paths/*", "requirements*.txt", "CLAUDE.md", "skills/*", "prompts/*",
     "pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini",
 )
 

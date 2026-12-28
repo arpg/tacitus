@@ -74,18 +74,21 @@ def test_the_relay_and_the_hosted_copy_are_never_this_servers_names(tmp_path):
 
 
 def test_me_names_where_the_passkeys_work_with_the_app_there(fe):
-    assert "passkeys" not in json.loads(owner(fe, "GET", "/api/me")[2])
-    fe.relay = types.SimpleNamespace(relay_url="https://relay.example.net", hosted_app="https://copies.example.org/")
+    """`apps` has each address this app runs at, also with nothing
+    remembered; `passkeys` leaves out an address where it is not known to
+    run."""
+    me = json.loads(owner(fe, "GET", "/api/me")[2])
+    assert "passkeys" not in me and me["apps"] == [f"{PUBLIC_URL}/"]
+    fe.relay = types.SimpleNamespace(relay_url="https://relay.example.net/one", hosted_app="https://copies.example.org/")
     fe.passkey_origins = lambda: ["https://host.example.test:8444", "https://relay.example.net",
                                   "https://copies.example.org", "https://other.example.org"]
     try:
-        got = json.loads(owner(fe, "GET", "/api/me")[2])["passkeys"]
+        me = json.loads(owner(fe, "GET", "/api/me")[2])
     finally:
         fe.relay = None
-    assert got == [{"origin": "https://host.example.test:8444", "app": f"{PUBLIC_URL}/"},
-                   {"origin": "https://relay.example.net", "app": "https://relay.example.net/"},
-                   {"origin": "https://copies.example.org", "app": "https://copies.example.org/"},
-                   {"origin": "https://other.example.org", "app": "https://other.example.org/"}]
+    assert me["passkeys"] == [{"origin": "https://host.example.test:8444"}, {"origin": "https://relay.example.net"},
+                              {"origin": "https://copies.example.org"}]
+    assert me["apps"] == [f"{PUBLIC_URL}/", "https://relay.example.net/one/", "https://copies.example.org/"]
 
 
 # -- the bot's record of where the passkeys work ------------------------------
@@ -118,3 +121,15 @@ def test_a_request_to_sign_leaves_where_the_passkeys_work_and_nothing_else(page,
     assert gp.PasskeySettings(types.SimpleNamespace(owner_id="owner")).get()["origins"] == ["https://host.example.test:8444"]
     state["keys"] = 0
     assert gp.origins() == []                                # no passkey installed: nothing to say
+
+
+@pytest.mark.parametrize("kept, reads", [
+    ("{", []), ("[]", []), ('"x"', []), ("{}", []), ('{"origins": null}', []), ('{"origins": 5}', []),
+    ('{"origins": ["https://[bad", 7, null, "https://host.example.test:8444"]}', ["https://host.example.test:8444"])])
+def test_a_damaged_record_is_no_record_and_the_next_request_to_sign_mends_it(page, kept, reads):
+    gp, _state, priv = page
+    (priv / gp.ORIGINS).write_text(kept)
+    assert gp.origins() == reads
+    assert gp.PasskeySettings(types.SimpleNamespace(owner_id="owner")).get()["origins"] == reads
+    gp.note_origins([{"origin": "https://[bad"}, {"origin": "https://new.example.test"}])
+    assert gp.origins() == ["https://new.example.test"]

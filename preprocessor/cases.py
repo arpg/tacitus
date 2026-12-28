@@ -2503,12 +2503,37 @@ def _is_senders_name(person: str, sender: str, rec: dict) -> bool:
     return bool(toks) and len(toks[-1]) > 2 and toks[-1] in local
 
 
+def _may_be_sender(person: str, shown: str, sender: str) -> bool:
+    """A listed person fits the part of a name the mail shows ("Riley",
+    "R. Chen"), or, when it shows none, an address with the last name and
+    the first name or its initial (rchen7). An address that spells another
+    name rules the person out."""
+    toks, words, spelled = _ck.name_tokens(person), _ck.name_tokens(shown), name_from_address(sender)
+    if len(toks) < 2 or (spelled and name_match(person, spelled) == "no"):
+        return False
+    if len(words) > 1:
+        return name_match(person, shown) == "maybe"
+    first, last = toks[0], toks[-1]
+    if words:
+        return words[0] in (first, last)
+    local = re.sub(r"[^a-z]", "", sender.split("@")[0].split("+")[0].lower())
+    return local in (first + last, first[0] + last, last + first, last + first[0])
+
+
 def _sender_name(rec: dict) -> str:
-    for p in (rec.get("result") or {}).get("people") or []:
-        if isinstance(p, dict) and p.get("name") and str(p.get("role") or "").lower() in (
-                "student", "colleague", "staff", "external", "employee", "applicant", ""):
-            return str(p["name"])
-    return str(rec.get("from_name") or "")
+    """The sender's name in the spelling of the one listed person it fits
+    ("Vale, Lee" and "L. Vale" are Lee Vale), else as the mail shows it
+    without a tag in brackets; "" when neither names the sender. Never a
+    person the mail only names."""
+    shown = str(rec.get("from_name") or "")
+    shown = "" if "@" in shown else " ".join(re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", shown).split()) or shown
+    people = [str(p["name"]) for p in (rec.get("result") or {}).get("people") or []
+              if isinstance(p, dict) and p.get("name")]
+    for p in people:
+        if name_match(p, shown) == "same":
+            return p
+    fits = {norm_name(p): p for p in people if _may_be_sender(p, shown, str(rec.get("from") or ""))}
+    return next(iter(fits.values())) if len(fits) == 1 else shown
 
 
 def name_from_address(addr: str) -> str:

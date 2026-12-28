@@ -391,12 +391,13 @@ Codex, or a third hosted model, changes nothing below.
 Each extraction record carries a keep level. The level is decided in code,
 again at every read, from the facts the extraction stored (`keep_facts`:
 the keep-list reason, the applicant score, the act of the user that exempts
-it, the participants), the rules in force and the user's engagement now.
+it, the participants, the addresses of the people it quotes), the rules in
+force and the user's engagement now.
 The facts come from the whole text of the message, the quoted history
 included; the model gets the new text alone. A reader that shows a part of
 a message scores the whole of it too, with no second read of the mailbox,
 and marks the row (`admissions_filter.whole_score`); the mediator takes the
-mark out of a kept row. A read that carries text is decided from that text
+mark out of every row it hands on. A read that carries text is decided from that text
 and from the record, and the closer of the two holds
 (`mail_privacy.text_decision`). When a read of a message or a thread finds
 a closer level than the record has, the record gets that level, so every
@@ -414,6 +415,33 @@ A quote counts by who wrote it (`admissions_filter.match`,
   thread, the reply is no closer than it is;
 - the user's own message or draft is as close as the message it quotes or
   answers, and as the rules for the people it goes to.
+
+The keep list and the rules for a person, a name or a domain count for the
+people a message quotes too, whoever sent the message and whatever it is
+about (`privacy_rules.quoted_people`, `_quoted_level`). Each address on the
+From line of a quoted message or on the line that introduces the words of a
+reply ("On ... wrote:"), in the languages of
+`admissions_filter._sender_words`, counts as the sender of a message of
+his own, and the strictest level holds. An address in other words, such as
+the contact on a call for proposals or the organizer on an invitation,
+quotes nobody, and neither do the user's own words above that line. The
+score of applicant mail is not a part of this: it reads the text as it is
+(`_lines`), and the search for the people reads its own copy
+(`_people_lines`). So:
+
+- a rule that opens a person opens nothing where he is quoted;
+- the user's own address on a quote closes nothing, but his reply that
+  quotes a kept person is as closed as that person's mail;
+- a quote that gives a name and no address is held to the rules by name.
+  With no such rule it does not change the level;
+- a message that quotes more than 400 people (`QUOTED_FROM_CAP`) stays on
+  the machine when the keep list or a rule names an address or a domain.
+
+The record holds the addresses and the ids of the matching rules by name, no
+quoted words and no name. A record without them decides from what it has,
+and the next read of the message or its thread adds what the text shows. In
+the same way a new rule by name counts for a name in a quote from the next
+read of the message on; a rule for an address or a domain counts at once.
 
 One phrase of the applicant kind counts at the start of a text. Further
 down (`BODY_CHARS`) a newsletter or a proposal has one by the way, so more
