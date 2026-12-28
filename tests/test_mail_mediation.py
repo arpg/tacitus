@@ -774,6 +774,8 @@ def test_ea_managed_autohold_exception():
     withatt = ok + ["--attendees", "rio.sorensen85@example.com"]
     assert not M.is_ea_managed_autohold("google_calendar_client", ce, withatt)
     assert not M.is_allowed("google_calendar_client", ce, withatt)
+    assert not M.is_allowed("google_calendar_client", ce,
+                            ok + ["--optional-attendees=rio.sorensen85@example.com"])
     #   the exception is calendar-create only, not send/graph create-event
     assert not M.is_ea_managed_autohold(
         "graph_actions", "create-event", ["create-event", "--calendar-id", CAL])

@@ -341,6 +341,26 @@ def test_a_google_read_uses_the_owner_side_verb(monkeypatch):
     assert ev["when"].startswith("Thu Feb 11 2027, 11:00 AM MST")
 
 
+def test_a_google_event_is_read_with_its_version_or_not_at_all(monkeypatch):
+    """The press holds the write to the version it read. A read that names
+    only some of the guests is an error, so no card is made from it."""
+    ns = reader(monkeypatch)
+    raw = {"id": "g1", "summary": "Dinner", "etag": '"v7"',
+           "start": {"dateTime": "2027-02-11T11:00:00-07:00"},
+           "end": {"dateTime": "2027-02-11T12:15:00-07:00"},
+           "attendees": [{"email": "kid@example.com"}]}
+    with patch("subprocess.run", _run_returning(raw)):
+        ev = ns["_read_calendar_event"]("g1", "me@example.com")
+        exec(compile(_fn_src("_event_unchanged_since_card"), "bot", "exec"), ns)
+        staged = {"event_id": "g1", "event_fingerprint": ev["fingerprint"]}
+        assert ns["_event_unchanged_since_card"](staged, "me@example.com") == (True, "")
+    assert ev["version"] == '"v7"' and staged["event_version"] == '"v7"'
+    with patch("subprocess.run", _run_returning({**raw, "attendeesOmitted": True})):
+        assert "full guest list" in ns["_read_calendar_event"]("g1", "me@example.com")["error"]
+        ok, why = ns["_event_unchanged_since_card"](staged, "me@example.com")
+    assert ok is False and "full guest list" in why
+
+
 def test_an_unreadable_event_is_an_error(monkeypatch):
     ns = reader(monkeypatch)
     with patch("subprocess.run", _run_returning({"error": "404 Not Found"})):
@@ -405,6 +425,26 @@ def test_an_unreadable_event_gets_no_button():
     assert not delivered and not payloads
     assert "No Reschedule button" in posted[0]["text"] and "404" in posted[0]["text"]
     assert "No Delete button" in posted[1]["text"]
+
+
+@pytest.mark.parametrize("change", [
+    {}, {"subject": "Budget review"}, {"attendees": "", "optional_attendees": []}])
+def test_a_change_that_leaves_the_event_as_it_is_gets_no_button(change):
+    ns, posted, delivered, payloads = _poster_ns(read(location="Room 9"))
+    ns["_post_event_update_confirmation"]("C", "T", event_id="AAMkEV1", location="Room 9",
+                                          **({"subject": ""} | change))
+    assert not delivered and not payloads
+    assert "No button" in posted[0]["text"] and "in your calendar" in posted[0]["text"]
+
+
+@pytest.mark.parametrize("change", [
+    {"subject": "Budget talk"}, {"location": "Room 10"}, {"new_start": "2026-10-08T10:00"},
+    {"attendees": "kit@example.com"}, {"optional_attendees": ["kit@example.com"]}])
+def test_each_field_that_changes_the_event_gets_a_button(change):
+    ns, posted, delivered, _ = _poster_ns(read(location="Room 9"))
+    ns["_post_event_update_confirmation"]("C", "T", event_id="AAMkEV1",
+                                          **({"subject": "Budget review"} | change))
+    assert len(delivered) == 1 and not posted
 
 
 # --- the click --------------------------------------------------------------

@@ -82,13 +82,15 @@ question) gets one line pointing the user to the EA channel.
    thread, and the bot posts the :lock: Create button. Never call
    `create-event`, `update-event`, `delete-event` or `send-draft`.
    A Google calendar (the family calendar) takes `"calendar":
-   "<account>"` and no attendees; an array with an Outlook object and a
-   Google object puts the event on both. The update and delete files
-   take the same key with the Google `event_id` (`get-events`).
+   "<account>"`, with or without attendees; an array with an Outlook
+   object and a Google object puts the event on both. The update and
+   delete files take the same key with the Google `event_id`
+   (`get-events`); `attendees` in the update file is the full list of
+   guests after the change.
    An online meeting uses the user's video platform (`institution.video`
    in the profile) and no other: set `"online": true`. Someone who is optional goes
-   in `"optional_attendees"` (same format as `"attendees"`); Outlook
-   invites them as optional. `"ledger_ids": ["<row id>"]` names the
+   in `"optional_attendees"` (same format as `"attendees"`): the
+   calendar invites them as optional. `"ledger_ids": ["<row id>"]` names the
    rows the meeting is for: Create closes one added `--closes-on event`
    and proposes the rest. Outlook event ids come from
    `graph_actions.py calendar-view --start <ISO> --end <ISO>` (id,

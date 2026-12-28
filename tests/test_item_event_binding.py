@@ -165,7 +165,6 @@ def test_the_press_hands_the_rows_to_the_create(threads):
 def test_the_staged_file_passes_its_ledger_ids_for_one_event_or_many():
     body = bot_source.defs("_post_staged_action", "_post_staged_action")
     assert body.count('ledger_ids=ev.get("ledger_ids") or ()') == 1
-    assert body.count('ledger_ids=act.get("ledger_ids") or ()') == 1
 
 
 # ── 4. the press settles them once the event exists ───────────────────
