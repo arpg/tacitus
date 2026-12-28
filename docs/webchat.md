@@ -1955,9 +1955,10 @@ bot (`home_items.Hooks`):
   changed before the press drawn again with the reason in `failed`
   (`_recard_in_place`), a send from the mail program, a deleted draft and
   an answer you wrote yourself in the mail program ("You answered this in
-  Outlook. The draft is still in your Drafts.") as its status line. No pointer goes into that conversation and no
-  outcome line is echoed there (`_post_result` posts only where the card
-  is not); a publish's or a plugin's result line is on the card. Edit
+  Outlook. The draft is still in your Drafts.") as its status line. No
+  pointer goes into that conversation and no outcome line is echoed there
+  (`_post_result` posts only where the card is not); a publish's or a
+  plugin's result line is on the card. Edit
   asks for the change in the same conversation, under the card, with no
   line pointing at the card. A revision asked in another conversation
   leaves one pointer there (":lock: The Send button for the revised draft
