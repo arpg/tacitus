@@ -293,6 +293,30 @@ def test_check_sends_a_properly_signed_entry():
         assert out["sent"] == 1 and out["refused"] == 0 and out["remaining"] == 0
 
 
+def test_a_ledger_fault_after_the_send_is_a_list_not_updated(monkeypatch, capsys):
+    """The mail is out: the entry leaves the queue and is never tried again,
+    the entries after it still go, and the owner hears that the list, not
+    the mail, has the problem."""
+    second = "AAMkSecondDraft="
+
+    def fault(ledger_id, description, draft_id="", entry=None):
+        if draft_id == DRAFT:
+            raise RuntimeError("database is locked")
+
+    with _sandbox() as (_tmp, posts):
+        monkeypatch.setattr(S, "_update_ledger", fault)
+        S._save_sends([_entry(S.make_send_token(d, WHEN, FP), draft_id=d) for d in (DRAFT, second)])
+        with _fake_graph_client() as fake:
+            assert _run_check() == {"checked": 2, "sent": 2, "refused": 0, "remaining": 0}
+            assert S._load_sends() == []
+            _run_check()
+        assert [c[0] for c in fake.calls] == [DRAFT, second], "a mail that went out is not sent again"
+        (post,) = posts
+        assert "was sent" in post and "list was not updated" in post
+        assert not any(w in post.lower() for w in ("not sent", "nothing was sent", "failed", "given up")), post
+        assert "database is locked" in capsys.readouterr().err
+
+
 def test_check_drops_a_draft_whose_content_changed_after_approval():
     """update-draft, attach-file and remove-attachment are SAFE verbs: a
     queued draft can change after the click. The signed fingerprint no
