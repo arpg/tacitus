@@ -165,6 +165,27 @@ def test_a_meeting_the_owner_declined_leaves_its_time_free(mac, fake):
     assert free()
 
 
+def test_a_meeting_marked_free_costs_time_only_as_an_accepted_invite(mac, fake):
+    _working_hours(fake)
+    day = _weekday(3)
+    ev = fake.add_event("CAL-WORK", "Panel", _z(_at(day, 9)), _z(_at(day, 17)), availability="free",
+                        organizer={"name": "Robin", "email": "robin@example.com"}, attendees=[
+                            {"name": "Me", "email": ME, "status": "accepted", "is_current_user": True}])
+
+    def taken():
+        got = se.compute_free_slots(outlook_events=mac.get_calendar_view(days_ahead=14),
+                                    google_events=[], days_ahead=14)
+        return not [s for s in got["slots"] if s["start"].startswith(str(day))]
+    assert taken()
+    ev["attendees"][0]["status"] = "pending"
+    assert not taken()
+    ev["attendees"][0]["status"] = "accepted"
+    ev["organizer"] = {"name": "Me", "email": ME, "is_current_user": True}
+    assert not taken()
+    [view] = [e for e in mac.get_calendar_view(days_ahead=14) if e["subject"] == "Panel"]
+    assert view["responseStatus"] == {"response": "organizer"}, "what calendar-view gives the mirrors"
+
+
 def test_the_scope_file_the_docs_show_is_enough(fake, monkeypatch, mac, capsys):
     """Read out of docs/macos-native-accounts.md: the calendars alone."""
     doc = (ROOT / "docs" / "macos-native-accounts.md").read_text()

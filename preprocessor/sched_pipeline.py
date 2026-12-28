@@ -70,6 +70,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import event_time  # noqa: E402
 import remote_llm as _rl  # noqa: E402
 import sched_agent as _sa  # noqa: E402
 import sched_render as _sr  # noqa: E402
@@ -1231,8 +1232,9 @@ def already_on_calendar(event: dict, intent: dict, request: str, *, run_id: str,
     overlapping the agreed time is the meeting when its subject names one
     of the other people (or, for a hold, is the hold's own subject), or
     when an invitee is among its attendees. The EA's tentative holds,
-    all-day entries and time marked free are never the meeting. A calendar
-    that cannot be read is None: the stage goes ahead as before."""
+    all-day entries and events that cost no time (event_time) are never the
+    meeting. A calendar that cannot be read is None: the stage goes ahead
+    as before."""
     out, _err = read_tool("calendar-view", {"start": event["start"], "end": event["end"]}, run_id, runner)
     events = out.get("events") if isinstance(out, dict) else None
     if not isinstance(events, list):
@@ -1241,7 +1243,7 @@ def already_on_calendar(event: dict, intent: dict, request: str, *, run_id: str,
     invitees = {a.strip().lower() for a in str(event.get("attendees") or "").split(",") if a.strip()}
     own_subject = str(event.get("subject") or "").strip().lower()
     timed = [e for e in events if isinstance(e, dict) and not e.get("ea_hold") and not e.get("all_day")
-             and str(e.get("show_as") or "").lower() != "free"]
+             and not event_time.costs_no_time(e.get("show_as"), e.get("my_response"))]
 
     def found(e: dict) -> dict:
         utc = lambda s: (s + "+00:00") if s and len(s) == 19 else s

@@ -29,9 +29,9 @@ Each event is a dict in the shape of a Graph calendarView event (UTC times):
                     "optional" or "required", "status": {"response"}}]
     organizer       {"emailAddress": {"address", "name"}}
     location        {"displayName"}
-    responseStatus  {"response"}: "organizer" for the account's own event,
-                    else the account's own answer (accepted, declined,
-                    tentativelyAccepted, none)
+    responseStatus  {"response"}: the account's own answer (accepted,
+                    declined, tentativelyAccepted, none), and "organizer"
+                    for its own event unless it declined or answered maybe
     type            "occurrence" for an instance of a series, else
                     "singleInstance"
     seriesMasterId  recurringEventId, or None
@@ -104,7 +104,7 @@ def to_event(item: dict) -> dict:
                       for a in item.get("attendees") or []],
         "organizer": _person(org),
         "location": {"displayName": item.get("location", "") or ""},
-        "responseStatus": {"response": "organizer" if own else mine},
+        "responseStatus": {"response": "organizer" if own and mine in ("none", "accepted") else mine},
         "type": "occurrence" if item.get("recurringEventId") else "singleInstance",
         "seriesMasterId": item.get("recurringEventId") or None,
         "categories": [],

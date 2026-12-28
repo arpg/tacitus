@@ -48,6 +48,7 @@ import accounts
 graph = accounts.calendar()
 import google_calendar_client as gcal
 import availability
+import event_time
 import resident_io as _rio
 from sched_render import label_options
 import owner_trust as _owner_trust  # noqa: E402
@@ -557,7 +558,7 @@ def _all_day_disposition(e: dict, non_blocking: set = frozenset(),
         # never costs the user time. Still surfaced, so the LLM can overrule.
         effect = "none"
         note = "calendar does not block availability"
-    elif unflagged and _shown_free_or_declined(e):
+    elif unflagged and _costs_no_time(e):
         # Outlook shows a flagged all-day event as free by default. On a
         # timed one the user chose it.
         effect = "none"
@@ -1041,13 +1042,12 @@ def _mirror_level(e: dict, start, end, index: dict) -> str:
     return ""
 
 
-def _shown_free_or_declined(e: dict) -> bool:
-    """True for an event the calendar shows as free (Graph's showAs, Google's
-    transparency) or that the user declined."""
-    response = e.get("response_status") or (e.get("responseStatus") or {}).get("response")
-    return (str(e.get("showAs") or "").lower() == "free"
-            or e.get("transparency") == "transparent"
-            or response == "declined")
+def _costs_no_time(e: dict) -> bool:
+    """event_time.costs_no_time for an event of either calendar client."""
+    return event_time.costs_no_time(
+        e.get("showAs") or e.get("transparency"),
+        e.get("response_status") or (e.get("responseStatus") or {}).get("response"),
+        own=bool(e.get("isOrganizer") or e.get("organizer_self")))
 
 
 def _lasts_a_day(start: datetime, end: datetime) -> bool:
@@ -1057,7 +1057,8 @@ def _lasts_a_day(start: datetime, end: datetime) -> bool:
 def _build_busy_intervals(all_events: list, keep_soft: bool = False,
                           guard: "RequestGuard | None" = None) -> list[tuple]:
     """Build busy intervals from events, skipping non-blocking calendars and
-    all-day events (one with no flag that has a mirror is a timed event here).
+    all-day events (one with no flag that has a mirror is a timed event here),
+    and events that cost no time (event_time).
     Returns list of (start_dt, end_dt, event_dict) tuples.
 
     An event whose [auto] mirror says p2 or [note] is not busy time; with
@@ -1096,12 +1097,14 @@ def _build_busy_intervals(all_events: list, keep_soft: bool = False,
             t = _parse_dt(e.get("end", {}).get("dateTime", ""))
         except Exception:
             continue
+        # Asked before the mirror: one occurrence the user declined is free
+        # while the series' mirror says p0.
+        if _costs_no_time(e):
+            continue
         level = _mirror_level(e, s, t, mirrors)
         # With no mirror to state its level, a whole day is judged by its
-        # title, and an event of a day or more that is shown as free or
-        # declined is no commitment.
-        if not level and (_unflagged_whole_days(e) or (
-                _lasts_a_day(s, t) and _shown_free_or_declined(e))):
+        # title.
+        if not level and _unflagged_whole_days(e):
             continue
         tagged = {**e, "mirror_level": level} if level else e
         if level in ("p2", "note") and not keep_soft:
