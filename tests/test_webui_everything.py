@@ -67,7 +67,7 @@ def open_at(app, width, height, **kw):
     touch = width < 1000
     kw.setdefault("setup", _seed)
     page, stub, errors = app(viewport={"width": width, "height": height}, init=FAKE_VIEWPORT if touch else None,
-                             context={"timezone_id": F.ZONE_NAME, **(TOUCH if touch else {})},
+                             context={"timezone_id": F.ZONE_NAME, **(TOUCH if touch else {}), **kw.pop("context", {})},
                              home=kw.pop("home", F.payload("normal", dm=W.DM, main=W.MAIN)),
                              home_src=lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN), **kw)
     page.wait_for_selector("html[data-placed]", state="attached")
@@ -301,6 +301,36 @@ def test_a_new_message_in_a_thread_below_the_rows_read_leaves_a_dot(app):
     expect(every).to_have_count(0)
     page.locator(f"#channel-list .chip[data-room='{W.ROOM}']").click()
     expect(every).to_be_visible()  # outside the project: the main conversation's
+    assert not errors, errors
+
+
+def test_a_reply_whose_thread_is_still_being_read_is_not_marked_read(app):
+    """A reply in a thread the page has not read stands in for its row until
+    the thread's own read answers: on a slow network that is longer than the
+    moment after which a row on screen counts as read."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    old = {}
+
+    def setup(stub):
+        at = time.time() - 60 * DAY
+        old["main"] = stub.add(W.MAIN, "A note from long ago.", at=at)
+        for i in range(40):
+            stub.add(W.MAIN, f"Another note {i:02d}", at=at + 60 + i)
+        _seed(stub)
+    page, stub, errors = open_at(app, 1187, 857, setup=setup, context={"service_workers": "block"})
+    talk(page)
+    key, held = old["main"]["thread_key"], []
+    page.route(f"**/threads/{key}", lambda route: held.append(route))
+    stub.emit_bot(W.MAIN, "The answer came today.", thread_key=key)
+    wait_for(lambda: held)
+    page.wait_for_timeout(900)  # past the moment that reads a row on screen
+    assert not [r for r in stub.read_posts if r["thread_key"] == key]
+    held[0].continue_()
+    every = page.locator("#channel-list .chip").first.get_by_role("img", name="new messages")
+    expect(every).to_be_visible()
+    page.locator("#messages .more").click()
+    expect(row(page, W.MAIN, key).locator(".r-new")).to_have_text("1 new")
     assert not errors, errors
 
 

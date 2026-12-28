@@ -1555,12 +1555,12 @@ async function olderRows() {
   (S.threads.get(ch) || {}).paging = false;
 }
 // The rows that are whole on screen (a thread with no replies yet) are read once seen; a thread with replies is read
-// when it is opened.
+// when it is opened. A reply that stands in for its thread's row (`partial`, ingest) is no whole thread.
 function readRowsSoon() {
   clearTimeout(readRowsSoon.timer);
   readRowsSoon.timer = setTimeout(() => {
     if (inThread() || document.visibilityState !== 'visible' || !talkShown()) return;
-    for (const p of (narrowed() ? recents() : (S.threads.get(listKey()) || {}).list || []).filter((x) => !x.reply_count && countOf(tkey(x.channel || S.channel, threadOf(x)))).slice(0, 20)) {
+    for (const p of (narrowed() ? recents() : rowsRead(listKey())).filter((x) => !x.reply_count && !x.partial && countOf(tkey(x.channel || S.channel, threadOf(x)))).slice(0, 20)) {
       const ch = p.channel || S.channel;
       call('POST', `/channels/${enc(ch)}/threads/${enc(threadOf(p))}/read`, { upto: p.seq })
         .then((out) => { takeCounts(ch, out); redraw(); }, () => {});
@@ -3061,7 +3061,7 @@ function ingest(m, created = true, seq = 0) {
     if (!row && list === EVERY && !(everyPlace(c) && (c.kind !== 'sched' || liveCard(merged)))) continue;
     if (!row && list === EVERY && rows.has(m.channel)) { th.list.push(row = { ...rows.get(m.channel) }); rows.set(EVERY, row); continue; }
     if (!row) {
-      th.list.push(row = { ...m, reply_count: 0, last_at: m.posted_at });
+      th.list.push(row = { ...m, reply_count: 0, last_at: m.posted_at, partial: m.id !== tk });
       if (m.id !== tk && (list === m.channel || !S.threads.has(m.channel))) fixParent(m.channel, tk);
     } else {
       if (row.id === m.id) Object.assign(row, m, { reply_count: m.reply_count ?? row.reply_count });
@@ -3141,7 +3141,7 @@ async function fixParent(ch, tk) {
     for (const key of [ch, EVERY, RECENT]) {
       const p = ((S.threads.get(key) || {}).list || []).find((x) => sameRow(x, ch, tk));
       if (!p) continue;
-      Object.assign(p, newerReplies({ ...rows[0], reply_count: rows.length - 1, last_at: rows.at(-1).posted_at, last: rows.length > 1 ? lastOf(rows.at(-1)) : undefined }, p));
+      Object.assign(p, { partial: false }, newerReplies({ ...rows[0], reply_count: rows.length - 1, last_at: rows.at(-1).posted_at, last: rows.length > 1 ? lastOf(rows.at(-1)) : undefined }, p));
       if (key === listKey()) { renderThreads(); if (!inThread()) rowFor(p, false); }
     }
     renderChannels(); // a thread below the rows read puts its dot on Everything
