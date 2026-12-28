@@ -199,7 +199,10 @@ def default_ea_dir() -> Path:
 
 def ea_dir() -> Path:
     """The EA tree this process uses (EA_DIR, default ~/.ea), read at call
-    time so it follows the environment."""
+    time so it follows the environment. An empty EA_DIR is a value: the
+    current folder. A module that asks this needs preprocessor/ or the
+    checkout on sys.path; one that must load alone from its path keeps a
+    default of its own (ALLOWED in tests/test_ea_dir_default.py)."""
     return Path(os.environ["EA_DIR"]) if "EA_DIR" in os.environ else default_ea_dir()
 
 

@@ -120,9 +120,9 @@ def _home() -> Path:
 def roots() -> list[Path]:
     """Where clones may live: the EA's documents, shared research, letters,
     proposals, and state (the CV clone)."""
-    h = _home()
-    return [h / ".ea" / "docs", h / ".ea" / "research", h / ".ea" / "letters",
-            h / ".ea" / "state", h / "proposals", h / "letters-of-recommendation"]
+    h, ea = _home(), _owner_trust.install_ea_dir()
+    return [ea / "docs", ea / "research", ea / "letters", ea / "state",
+            h / "proposals", h / "letters-of-recommendation"]
 
 
 def token_file() -> Path:

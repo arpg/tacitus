@@ -70,12 +70,42 @@ def _asks_the_reader(node) -> bool:
     return any(isinstance(n, ast.Call) and _name(n) in READERS for n in ast.walk(node))
 
 
-def _own_home(node) -> bool:
+def _own_home(node, held=frozenset()) -> bool:
     """The home of this process, somewhere in `node`: Path.home(),
-    expanduser, HOME in the environment, or the passwd entry of its uid."""
-    return any((isinstance(n, ast.Call) and _name(n) in ("home", "expanduser", "geteuid", "getuid"))
-               or _text(n) == "HOME"
+    expanduser, HOME in the environment, the passwd entry of its uid, or
+    one of the `held` names."""
+    return any((isinstance(n, ast.Call) and _name(n) in ("home", "expanduser", "expandvars", "geteuid", "getuid"))
+               or _text(n) == "HOME" or (isinstance(n, ast.Name) and n.id in held)
                for n in ast.walk(node))
+
+
+# The calls that an expression for the home itself is made of, and no more.
+HOME_CALLS = {"home", "expanduser", "expandvars", "geteuid", "getuid", "getpwuid", "get", "getenv",
+              "Path", "str", "resolve", "realpath"}
+
+
+def _is_home(node, held) -> bool:
+    """`node` is the home itself and not a path under it."""
+    return _own_home(node, held) and all(
+        (_name(n) in HOME_CALLS or _name(n) in held) if isinstance(n, ast.Call)
+        else not isinstance(n, (ast.BinOp, ast.JoinedStr)) and _text(n) in ("", "HOME", "$HOME", "~")
+        for n in ast.walk(node))
+
+
+def _held(tree) -> set[str]:
+    """The names in one module that hold the home, and its functions that
+    return it. A name counts in the whole module."""
+    held, before = set(), None
+    while held != before:
+        before = set(held)
+        for n in ast.walk(tree):
+            if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and n.value and _is_home(n.value, held):
+                targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+                held |= {t.id for t in targets if isinstance(t, ast.Name)}
+            elif isinstance(n, ast.FunctionDef) and any(
+                    isinstance(r, ast.Return) and r.value and _is_home(r.value, held) for r in ast.walk(n)):
+                held.add(n.name)
+    return held
 
 
 def _ea_piece(node) -> bool:
@@ -83,7 +113,7 @@ def _ea_piece(node) -> bool:
     return any(".ea" in _text(n).split("/") and not any(c.isspace() for c in _text(n)) for n in ast.walk(node))
 
 
-def _spells(node) -> bool:
+def _spells(node, held) -> bool:
     # a default beside the read of EA_DIR, in the call or after `or`
     if isinstance(node, ast.Call) and _reads_ea_dir(node):
         default = node.args[1] if len(node.args) > 1 else \
@@ -96,7 +126,7 @@ def _spells(node) -> bool:
                     or (isinstance(last, ast.Call) and _name(last) in ("get", "getenv")))
     # `.ea` under this process's own home, whatever stands around it
     if isinstance(node, (ast.BinOp, ast.Call, ast.JoinedStr)):
-        return _own_home(node) and _ea_piece(node) and not _asks_the_reader(node)
+        return _own_home(node, held) and _ea_piece(node) and not _asks_the_reader(node)
     return False
 
 
@@ -104,17 +134,19 @@ def spelled(source: str) -> list[int]:
     """The lines of `source` that spell the default, once per line: the
     innermost expression that does."""
     lines = set()
+    tree = ast.parse(source)
+    held = _held(tree)
 
     def visit(node) -> bool:
         inside = [visit(c) for c in ast.iter_child_nodes(node)]
         if any(inside):
             return True
-        if _spells(node):
+        if _spells(node, held):
             lines.add(node.lineno)
             return True
         return False
 
-    visit(ast.parse(source))
+    visit(tree)
     return sorted(lines)
 
 
@@ -166,9 +198,35 @@ def test_the_list_only_shrinks():
     'p = os.path.join(os.environ["HOME"], ".ea", "state")',
     'p = f"{Path.home()}/.ea/state"',
     'p = Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".ea"',
+    'p = os.path.expandvars("$HOME/.ea")',
 ])
 def test_what_counts_as_spelling_it(line):
     assert spelled(line + "\n") == [1]
+
+
+@pytest.mark.parametrize("held", [
+    "home = Path.home()",
+    'home = Path(os.environ["HOME"])',
+    'user = os.path.expanduser("~")\nhome = Path(user)',
+])
+@pytest.mark.parametrize("line", [
+    'p = home / ".ea"',
+    'p = Path(os.environ["EA_DIR"]) if os.environ.get("EA_DIR") else home / ".ea"',
+])
+def test_a_home_held_in_a_name_counts(held, line):
+    source = f"{held}\n{line}\n"
+    assert spelled(source) == [source.count("\n")]
+
+
+def test_a_home_that_a_function_returns_counts():
+    source = ("def _home():\n    return Path(pwd.getpwuid(os.geteuid()).pw_dir)\n"
+              "def roots():\n    h = _home()\n    return h / '.ea' / 'docs'\n")
+    assert spelled(source) == [5]
+
+
+def test_a_name_that_holds_another_path_does_not_count():
+    assert spelled("home = Path.home() / 'work'\np = home / '.ea'\n") == []
+    assert spelled("home = owner_trust.resident_home()\np = home / '.ea'\n") == []
 
 
 @pytest.mark.parametrize("line", [
@@ -228,6 +286,14 @@ def test_the_default_is_the_home_of_the_account_and_none_for_a_hand_run_test(mon
     assert owner_trust.ea_dir() == owner_trust.default_ea_dir() == Path(owner_trust.NO_EA_DIR)
     monkeypatch.setenv("EA_DIR", str(tmp_path / "set"))
     assert owner_trust.ea_dir() == tmp_path / "set"
+
+
+def test_an_empty_ea_dir_is_the_current_folder(monkeypatch):
+    """Set but empty is not "unset" here, as it is for EA_PRIVATE_DIR."""
+    import owner_trust
+    monkeypatch.setattr(owner_trust, "default_ea_dir", lambda: pytest.fail("the default was used"))
+    monkeypatch.setenv("EA_DIR", "")
+    assert owner_trust.ea_dir() == Path("")
 
 
 if __name__ == "__main__":
