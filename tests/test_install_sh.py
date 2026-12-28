@@ -476,7 +476,7 @@ def test_install_sh_adds_slacks_packages_only_for_a_slack_chat(tmp_path):
             (priv / "chat.json").write_text(json.dumps(chat_json))
             (priv / "chat.json").chmod(0o600)
         r = _run(["--no-launch"], cwd=copy, path=path,
-                 env={"EA_DIR": str(ea), "EA_PRIVATE_DIR": str(priv)})
+                 env={"EA_DIR": str(ea), "EA_PRIVATE_DIR": str(priv), "EA_BOT_HOME": str(base / "bot-home")})
         assert r.returncode == 0, case + r.stdout + r.stderr
         [call] = [ln for ln in log.read_text().splitlines() if ln.startswith("-m pip install")]
         assert f"-r {copy}/requirements.txt" in call, (case, call)

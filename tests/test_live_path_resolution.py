@@ -170,6 +170,7 @@ def test_validate_config_checks_the_tree_the_doctor_names(tmp_path):
     home, tree = tmp_path / "owner", tmp_path / "tree"
     (home / ".ea" / "config").mkdir(parents=True)
     (tree / "config").mkdir(parents=True)
-    out = _validate({"HOME": str(home), "EA_DIR": str(tree)})
+    out = _validate({"HOME": str(home), "EA_DIR": str(tree), "EA_PRIVATE_DIR": str(tmp_path / "private"),
+                     "EA_BOT_HOME": str(tmp_path / "bot-home")})
     assert f"not found at {tree}/config/user-profile.json" in out
     assert str(home) not in out

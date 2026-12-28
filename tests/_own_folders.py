@@ -15,7 +15,7 @@ file imported by its bare name in another program runs none of these:
 owner_trust.hand_run_test answers for it.
 
 A child process inherits them. A test that builds a child's environment
-from nothing names the three there itself.
+from nothing names the three there itself (tests/test_child_env_lint.py).
 
 It sets these three and nothing else: the live lanes of CI run with
 `--noconftest` to keep the real host tools and HOME.
