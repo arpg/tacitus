@@ -14,7 +14,7 @@ from preprocessor import mail_links as _mail_links
 from preprocessor.chatbot.turns import _resident_dispatch_live
 from preprocessor.chatbot.cards import _SENT_SEEN_SYSTEMS, _card_ref, _mail_client_name
 from preprocessor.chatbot.send_cards import _post_new_draft
-from preprocessor.chatbot.send import MAX_CONFIRM_AGE_HOURS, _SEND_UNSURE, _card_says
+from preprocessor.chatbot.send import MAX_CONFIRM_AGE_HOURS, _SCHEDULE_UNSURE, _SEND_UNSURE, _card_says
 from preprocessor.chatbot.drafts import (
     _close_ledger_for_draft, _file_admissions_after_send, _load_draft_confirms, _move_draft_row,
     _note_draft_sent, _post_result, _retire_deleted_drafts, _with_closed,
@@ -92,8 +92,6 @@ VANISHED_DELETE_GRACE_S = 180
 PRESS_LOST_S = 180
 # How long the sent mail of a send with no clear answer is looked for.
 UNSURE_LOOK_S = 24 * 3600
-_SCHEDULE_UNSURE = (":warning: I was cut off, so I do not know if this mail is scheduled. "
-                    "Ask me which mails are scheduled before you try again.")
 # The mail systems whose drafts this check reads, the ones whose Send card
 # carries no "Done: I sent it" (_sends_seen).
 VANISHED_SYSTEMS = _SENT_SEEN_SYSTEMS
@@ -313,9 +311,11 @@ def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) ->
             continue
         if not outcome:
             continue
-        # A send that is still not found is never `consumed`, which says sent.
+        # A send that is still not found is not finished; a deleted draft is,
+        # with no `sent` mark.
         if not _move_draft_row(draft_id, entry, now, **(
-                {"status": "retired", "unsure": "closed"} if unsure and outcome != "sent"
+                {"status": "consumed", "sent": True} if outcome == "sent"
+                else {"status": "retired", "unsure": "closed"} if unsure
                 else {"status": "consumed"})):
             continue        # a click took it since the read
         client = _mail_client_name(system)

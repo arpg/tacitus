@@ -26,6 +26,7 @@ import json
 import os
 import stat
 import sys
+import time
 from datetime import datetime, date
 from pathlib import Path
 
@@ -202,7 +203,8 @@ def rows_signature(token: str, rows) -> str:
 
 # The owner's record of the list the newest Schedule click signed for each
 # draft: {"<draft id>": {"sig": "<rows_sig>", "at": "<when>"}}, in the
-# owner-private directory.
+# owner-private directory. A send that went out adds `sent_at` (epoch) and
+# its signed `rows` (note_sent); the next click starts a new entry.
 PRESS_FILE = "scheduled-send-rows.json"
 PRESS_MAX = 500
 
@@ -211,14 +213,10 @@ def _press_path() -> Path:
     return _owner_trust.private_dir() / PRESS_FILE
 
 
-def note_press(draft_id: str, rows_sig: str) -> bool:
-    """Record that the newest Schedule click on `draft_id` signed the list
-    with the signature `rows_sig`. Owner side, at the click, once the send
-    is in the queue. Never raises; False when nothing was written (the
-    send then proposes its rows)."""
+def _put_press(draft_id: str, entry: dict) -> bool:
+    """Write one draft's entry of the press record, as its newest. Never
+    raises; False when nothing was written."""
     try:
-        if not draft_id or not isinstance(rows_sig, str) or not rows_sig:
-            return False
         _owner_trust.check_owner_dir(_owner_trust.private_dir())
 
         def step(old: str):
@@ -228,7 +226,7 @@ def note_press(draft_id: str, rows_sig: str) -> bool:
                 data = {}
             data = data if isinstance(data, dict) else {}
             data.pop(draft_id, None)
-            data[draft_id] = {"sig": rows_sig, "at": datetime.now().isoformat()}
+            data[draft_id] = entry
             kept = dict(list(data.items())[-PRESS_MAX:])
             return json.dumps(kept, sort_keys=False) + "\n"
 
@@ -237,15 +235,47 @@ def note_press(draft_id: str, rows_sig: str) -> bool:
         return False
 
 
-def _pressed(draft_id: str) -> str:
-    """The signature the newest click on `draft_id` gave its list, by the
-    owner's record; "" for none or a record that fails the owner checks."""
+def note_press(draft_id: str, rows_sig: str) -> bool:
+    """Record that the newest Schedule click on `draft_id` signed the list
+    with the signature `rows_sig`. Owner side, at the click, once the send
+    is in the queue. Never raises; False when nothing was written (the
+    send then proposes its rows)."""
+    if not draft_id or not isinstance(rows_sig, str) or not rows_sig:
+        return False
+    return _put_press(draft_id, {"sig": rows_sig, "at": datetime.now().isoformat()})
+
+
+def _presses() -> dict:
+    """The press record; {} for none or one that fails the owner checks."""
     try:
         data = json.loads(_owner_trust.read_owner_file(_press_path()).decode("utf-8") or "{}")
-        ent = data.get(draft_id) if isinstance(data, dict) else None
-        return str(ent.get("sig") or "") if isinstance(ent, dict) else ""
     except Exception:
-        return ""
+        return {}
+    return {d: e for d, e in data.items() if isinstance(e, dict)} if isinstance(data, dict) else {}
+
+
+def _pressed(draft_id: str) -> str:
+    """The signature the newest click on `draft_id` gave its list, by the
+    owner's record; "" for none."""
+    return str(_presses().get(draft_id, {}).get("sig") or "")
+
+
+def note_sent(entry: dict) -> bool:
+    """Record that this queue entry's mail went out, with the rows the
+    owner's click bound to it. Owner side, only after Outlook said that it
+    was sent. Never raises."""
+    rows = signed_rows(entry)
+    if not rows:
+        return False
+    draft_id = str(entry.get("draft_id") or "")
+    return _put_press(draft_id, {**_presses().get(draft_id, {}), "sent_at": time.time(), "rows": rows})
+
+
+def sent_rows() -> list[dict]:
+    """The scheduled sends that went out: {"rows", "at"} for each, as
+    home_items.sent_of gives a card's send. Home drops the old ones."""
+    return [{"rows": e["rows"], "at": e["sent_at"]} for e in _presses().values()
+            if isinstance(e.get("rows"), list) and isinstance(e.get("sent_at"), (int, float))]
 
 
 def signed_rows(entry: dict) -> list[str] | None:
@@ -600,6 +630,7 @@ def _check_pass() -> dict:
                     remaining.append(entry)
                     continue
                 sent_count += 1
+                note_sent(entry)     # Home says so on a row the send leaves open
                 # Update ledger
                 _update_ledger(entry.get("ledger_id", ""), description, draft_id, entry)
                 # Silent - next morning briefing will report it

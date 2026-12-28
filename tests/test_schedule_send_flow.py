@@ -485,6 +485,99 @@ def test_a_queued_draft_gets_no_second_send_button():
         "immediate Send block, so the mail could go out twice")
 
 
+def _press_schedule(answer, *, before=None, card_fails=False, thread_fails=False):
+    """_execute_schedule_send with the reads, the CLI calls and the chat
+    stubbed: `answer` is what the schedule step prints, or the error it
+    ends with; `before` ends the token step."""
+    import subprocess
+    from unittest import mock
+    bot_source.bind_private_state()
+    from preprocessor.chatbot import send
+    from preprocessor.chatbot.send_cards import _plain_error
+    rec = types.SimpleNamespace(marks=[], card=[], thread=[], posts=[], recards=[], queued=0)
+
+    def run(cmd, **_kw):
+        verb = cmd[2]
+        if verb == "request-confirm" and before:
+            raise before
+        if verb == "schedule-send":
+            rec.queued += 1
+            if isinstance(answer, Exception):
+                raise answer
+            return types.SimpleNamespace(stdout=answer, stderr="")
+        out = {"preflight-check": {"ok": True}, "request-confirm": {"token": "TOK"}}[verb]
+        return types.SimpleNamespace(stdout=json.dumps(out), stderr="")
+
+    def on_card(_ch, _ts, text):
+        if card_fails:
+            raise RuntimeError("the chat server did not answer")
+        rec.card.append(text)
+
+    def in_thread(_ch, _th, _cch, card_ts, text):
+        if thread_fails:
+            raise RuntimeError("the chat server did not answer")
+        rec.thread.append((card_ts, text))
+    with mock.patch.multiple(
+            send, create=True, SCRIPT_DIR=ROOT, _plain_error=_plain_error,
+            FRONTEND=types.SimpleNamespace(post=lambda **k: rec.posts.append(k["text"])),
+            _load_draft_confirms=lambda: {DRAFT: {"fingerprint": FP, "message_ts": "9.9", "rows": []}},
+            _fetch_draft_body=lambda _d: {"to": "eli@example.org", "body": "b", "fingerprint": FP},
+            _schedule_card=lambda *a: None, _draft_sendable=lambda _card: True,
+            _mark_draft_confirmation=lambda _d, status, **kw: rec.marks.append(
+                (status, {k: v for k, v in kw.items() if v})),
+            _recard_changed_draft=lambda *a, **k: rec.recards.append(a) and False,
+            _replace_buttons_with_status=on_card, _post_result=in_thread), \
+            mock.patch.object(subprocess, "run", run):
+        rec.said = send._execute_schedule_send("C1", "T1", "9.9", DRAFT, FUTURE, "Eli follow-up",
+                                               dm_channel="DM")
+    return rec, send._SCHEDULE_UNSURE
+
+
+def test_a_schedule_step_with_no_clear_answer_does_not_say_not_scheduled():
+    """The mail may be queued: the card and the conversation say that it is
+    not known, and the step does not run again by itself."""
+    import subprocess
+    for answer in (subprocess.TimeoutExpired(["schedule-send"], 30), "", "\n", "Traceback: boom",
+                   "[]", "{}"):
+        rec, unsure = _press_schedule(answer)
+        assert rec.said is False and rec.queued == 1, answer
+        assert rec.card == [unsure] and rec.thread == [("9.9", unsure)] and rec.posts == [], answer
+        assert rec.marks == [("retired", {})], (answer, "no `sent` mark, and no look for a sent mail")
+        assert "do not know" in unsure and "Not scheduled" not in unsure
+    rec, unsure = _press_schedule("", card_fails=True)
+    assert rec.thread == [(None, unsure)], "a card that cannot change: the conversation still says it"
+
+
+def test_a_schedule_press_that_queued_nothing_for_sure_says_not_scheduled():
+    import subprocess
+    rec, _ = _press_schedule("", before=subprocess.TimeoutExpired(["request-confirm"], 10))
+    assert rec.queued == 0 and rec.marks == [("live", {})]
+    assert len(rec.card) == 1 and rec.card[0].startswith(":x: Not scheduled: ") and rec.thread == []
+    for answer in ({"status": "blocked", "error": "The token is not valid"},
+                   {"error": "Draft x already scheduled"}):
+        rec, _ = _press_schedule(json.dumps(answer))
+        assert rec.said is False and rec.marks == [("live", {})], answer
+        assert rec.card[0].startswith(":x: Not scheduled: ") and rec.thread == []
+        rec, _ = _press_schedule(json.dumps(answer), card_fails=True)
+        assert rec.marks == [("live", {})] and rec.posts[0].startswith(":x: Not scheduled: ")
+    rec, _ = _press_schedule(json.dumps({"status": "changed"}))
+    assert rec.marks == [("retired", {})] and len(rec.recards) == 1 and rec.card == []
+
+
+def test_an_error_after_the_mail_is_scheduled_does_not_say_not_scheduled():
+    """The row stays finished, so no second button goes up, and it is not
+    marked as sent: the mail has not gone out."""
+    good = json.dumps({"status": "scheduled"})
+    for fails in ({}, {"card_fails": True}, {"thread_fails": True}):
+        rec, _ = _press_schedule(good, **fails)
+        assert rec.said is True and rec.marks == [("consumed", {})], fails
+        assert rec.posts == [], fails
+        for text in rec.card + [t for _ts, t in rec.thread]:
+            assert text.startswith(":alarm_clock: Scheduled."), (fails, text)
+    rec, _ = _press_schedule(good, card_fails=True)
+    assert [ts for ts, _t in rec.thread] == [None], "the conversation says it when the card cannot"
+
+
 def test_the_llm_is_told_to_stage_not_to_call_the_verb():
     assert "pending-schedule-send.json" in BOT_SRC, (
         "the prompt must document the staging path, or the feature is "

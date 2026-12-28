@@ -22,6 +22,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import traceback
 import types
 from contextlib import contextmanager, redirect_stdout
@@ -739,6 +740,38 @@ def test_a_row_list_edited_in_the_queue_file_closes_nothing():
             named, later = ledger.get_entry("task-named"), ledger.get_entry("task-later")
         assert named["status"] == "open" and named["close_proposal"]["why"] == S.STAGED_ROW_WHY
         assert later["status"] == "open" and "close_proposal" not in later
+
+
+def test_home_hears_of_a_scheduled_send_only_when_its_mail_went_out():
+    """The press queues the mail; the send, days later, gives the "Sent"
+    line on the rows its card named. A send with no clear answer, a refused
+    one and an entry with an edited list give none, and a new press on the
+    draft starts again."""
+    with _sandbox() as (tmp, _posts):
+        with _scratch_ledger(tmp, THREE, ["task-named"]):
+            tok = S.make_send_token(DRAFT, WHEN, FP)
+            good = _bound(tok, ["task-named"])
+            assert S.sent_rows() == [], "queued is not sent"
+            for result in ({"status": "unsure"}, {"status": "blocked"}, {"status": "changed"}):
+                S._save_sends([dict(good)])
+                with _fake_graph_client(result):
+                    _run_check()
+                assert S.sent_rows() == [], result
+            S._save_sends([{**good, "rows": ["task-named", "task-later"]}])
+            with _fake_graph_client():
+                assert _run_check()["sent"] == 1
+            assert S.sent_rows() == []
+            S._save_sends([dict(good)])
+            before = time.time()
+            with _fake_graph_client():
+                assert _run_check()["sent"] == 1
+            (row,) = S.sent_rows()
+            assert row["rows"] == ["task-named"] and before <= row["at"] <= time.time()
+            assert S.signed_rows(good) == ["task-named"], "the click's record stays"
+            _bound(tok, ["task-named"])
+            assert S.sent_rows() == []
+            (Path(os.environ["EA_PRIVATE_DIR"]) / S.PRESS_FILE).write_text("not json")
+            assert S.sent_rows() == []
 
 
 def test_an_entry_queued_before_lists_were_signed_still_sends_and_proposes_its_rows():

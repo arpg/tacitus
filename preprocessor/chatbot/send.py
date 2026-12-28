@@ -148,6 +148,8 @@ def _recard_changed_draft(channel: str, thread_ts: str, confirm_channel: str,
 
 _SEND_UNSURE = (":warning: I got no clear answer, so this mail may have gone out. "
                 "Look in Sent before you send it again.")
+_SCHEDULE_UNSURE = (":warning: I got no clear answer, so I do not know if this mail is scheduled. "
+                    "Ask me which mails are scheduled before you try again.")
 
 
 def _card_says(card_channel: str, card_ts: str | None, text: str) -> str | None:
@@ -162,6 +164,26 @@ def _card_says(card_channel: str, card_ts: str | None, text: str) -> str | None:
     except Exception as e:
         log.warning(f"the card does not show its outcome: {e}")
         return None
+
+
+def _press_refused(channel: str, thread_ts: str, card_channel: str, card_ts: str | None,
+                   draft_id: str, msg: str) -> bool:
+    """A press of Send or Schedule that did nothing, for sure: `msg` says
+    why and the draft can be pressed again. Returns False, its result."""
+    _mark_draft_confirmation(draft_id, "live")  # not stuck at 'sending'; the card retires it
+    if not _card_says(card_channel, card_ts, msg):
+        FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
+    return False
+
+
+def _press_unclear(channel: str, thread_ts: str, card_channel: str, card_ts: str | None,
+                   draft_id: str, msg: str, *, unsure_at: float | None = None) -> bool:
+    """A press of Send or Schedule whose last step began and gave no clear
+    answer: the card and the conversation say so (`msg`), no row closes and
+    nothing runs again by itself. Returns False, its result."""
+    _mark_draft_confirmation(draft_id, "retired", unsure_at=unsure_at)
+    _post_result(channel, thread_ts, card_channel, _card_says(card_channel, card_ts, msg), msg)
+    return False
 
 
 def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
@@ -196,21 +218,13 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
                                      gmail_email=gmail_email)
 
     def _unclear(at: float) -> bool:
-        """No answer says whether the send that began at `at` went: the card
-        and the conversation say so, no row closes and nothing sends again.
-        The router's check looks for the sent mail
-        (_reconcile_vanished_drafts)."""
-        _mark_draft_confirmation(draft_id, "retired", unsure_at=at)
-        shown = _card_says(confirm_channel, confirm_msg_ts, _SEND_UNSURE)
-        _post_result(channel, thread_ts, confirm_channel, shown, _SEND_UNSURE)
-        return False
+        """No answer says whether the send that began at `at` went. The
+        router's check looks for the sent mail (_reconcile_vanished_drafts)."""
+        return _press_unclear(channel, thread_ts, confirm_channel, confirm_msg_ts, draft_id,
+                              _SEND_UNSURE, unsure_at=at)
 
     def _refused(msg: str) -> bool:
-        """Nothing went out, for sure: the draft can be sent again."""
-        _mark_draft_confirmation(draft_id, "live")  # not stuck at 'sending'; the card retires it
-        if not _card_says(confirm_channel, confirm_msg_ts, msg):
-            FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
-        return False
+        return _press_refused(channel, thread_ts, confirm_channel, confirm_msg_ts, draft_id, msg)
 
     def _went_before(error) -> float:
         """The draft is gone and an earlier press had no clear answer: when
@@ -327,7 +341,7 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
             # Terminal: the mail left. A later `updated` record for this id
             # must NOT resurrect a Send button.
             sent = True
-            _mark_draft_confirmation(draft_id, "consumed")
+            _mark_draft_confirmation(draft_id, "consumed", sent=True)
             try:
                 _note_draft_sent(draft_id, "button", current.get("body", ""))
             except Exception as e:
@@ -458,14 +472,11 @@ def _execute_schedule_send(channel: str, thread_ts: str,
     log.info(f"Scheduling send for draft ...{draft_id[-20:]} "
              f"after {send_after}")
 
+    began = False          # the schedule step ran: an error does not say that nothing is queued
+    scheduled = False      # the mail is queued: no later error changes that
+
     def _fail(msg: str) -> bool:
-        _mark_draft_confirmation(draft_id, "live")  # retryable, not stuck at 'sending'
-        if confirm_msg_ts:
-            _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
-        else:
-            FRONTEND.post(channel=channel, thread_ts=thread_ts,
-                          text=msg)
-        return False
+        return _press_refused(channel, thread_ts, confirm_channel, confirm_msg_ts, draft_id, msg)
 
     def _changed() -> bool:
         _mark_draft_confirmation(draft_id, "retired")
@@ -539,6 +550,7 @@ def _execute_schedule_send(channel: str, thread_ts: str,
         cmd.append(f"--card-rows={json.dumps(card_rows)}")
         if ledger_id:
             cmd.extend(["--ledger-id", ledger_id])
+        began = True
         result = sp.run(cmd, capture_output=True, text=True, timeout=30,
                         cwd=str(SCRIPT_DIR))
         if not result.stdout.strip():
@@ -547,6 +559,9 @@ def _execute_schedule_send(channel: str, thread_ts: str,
             raise RuntimeError(
                 f"schedule-send returned empty output ({stderr_hint})")
         data = json.loads(result.stdout)
+        if not isinstance(data, dict) or not (data.get("status") or data.get("error")):
+            raise RuntimeError("schedule-send gave an answer with no status")
+        began = False      # a clear answer: only `scheduled` says that the mail is queued
 
         if data.get("status") == "changed":
             return _changed()
@@ -555,15 +570,15 @@ def _execute_schedule_send(channel: str, thread_ts: str,
             when = _format_send_after(send_after)
             # Terminal for the :lock: machinery: this draft now has a
             # committed send path. A later `updated` record must NOT post a
-            # second, immediate Send button for the same mail.
+            # second, immediate Send button for the same mail. It has not gone
+            # out, so it gets no `sent` mark.
+            scheduled = True
             _mark_draft_confirmation(draft_id, "consumed")
             msg = (f":alarm_clock: Scheduled. This draft sends {when}. "
                    f"The morning briefing previews it that day; say "
                    f"*cancel scheduled send* to stop it.")
             log.info(f"Scheduled send queued for {send_after}: {description}")
-            if confirm_msg_ts:
-                _replace_buttons_with_status(confirm_channel, confirm_msg_ts,
-                                             msg)
+            confirm_msg_ts = _card_says(confirm_channel, confirm_msg_ts, msg)
             _post_result(channel, thread_ts, confirm_channel, confirm_msg_ts, msg)
             return True
 
@@ -573,6 +588,11 @@ def _execute_schedule_send(channel: str, thread_ts: str,
 
     except Exception as e:
         log.exception("Scheduled send execution failed")
+        if scheduled:
+            return True
+        if began:
+            return _press_unclear(channel, thread_ts, confirm_channel, confirm_msg_ts, draft_id,
+                                  _SCHEDULE_UNSURE)
         return _fail(f":x: Not scheduled: {_plain_error(e)}. Ask me to try again.")
 
 
@@ -955,8 +975,8 @@ def handle_approve_schedule_send(ev: "_chat.ActionEvent"):
         state = _draft_confirmation_state(draft_id)
         note = {"consumed": ":white_check_mark: Already scheduled or sent.",
                 "sending": ":hourglass_flowing_sand: Already scheduling; one moment.",
-                "retired": ":no_entry_sign: Not scheduled: this card was replaced. Use the "
-                           "newest one."}.get(
+                "retired": ":no_entry_sign: This press scheduled nothing: this card is closed. "
+                           "Use the newest one."}.get(
             state, ":information_source: This draft has its answer. Nothing was done.")
         try:
             _replace_buttons_with_status(dm_channel, message_ts, note)
@@ -1055,7 +1075,7 @@ def handle_sent_myself(ev: "_chat.ActionEvent"):
 
     # Terminal: the user says the mail went out by hand, so a later
     # `updated` record must not repost a Send button.
-    _mark_draft_confirmation(draft_id, "consumed")
+    _mark_draft_confirmation(draft_id, "consumed", sent=True)
     if not still_draft:
         try:
             _note_draft_sent(draft_id, "told", None, sent_at)

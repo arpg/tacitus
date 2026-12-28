@@ -431,7 +431,7 @@ def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
     src = BOT_SRC[BOT_SRC.index("VANISHED_DRAFT_CHECK_S = "):BOT_SRC.index("def _sweep_late_resident_drafts")]
     exec(compile(src, "bot[vanished]", "exec"), ns)
     exec(_fn_src("_move_draft_row") + "\n" + _fn_src("_card_says"), ns)
-    exec(bot_source.defs("_SEND_UNSURE", "_SEND_UNSURE"), ns)
+    exec(bot_source.defs("_SEND_UNSURE", "_SCHEDULE_UNSURE"), ns)
     rec = {"said": [], "reads": [], "lines": [], "closed": [], "filed": [], "held": [], "moved": [], "sent": [],
            "offered": []}
 
@@ -516,6 +516,7 @@ def test_an_outlook_draft_sent_or_deleted_there_settles_its_card():
     assert args[5] == {"to": "", "subject": "", "text": "Thanks, Nico."}
     assert kw["email_system"] == "outlook"
     assert confirms["dSent"]["status"] == "consumed" and confirms["dGone"]["status"] == "live"
+    assert confirms["dSent"]["sent"] is True
     # The deleted one settles once it has been gone for the grace.
     rec["lines"].clear()
     assert ns["_reconcile_vanished_drafts"](now=t0 + ns["VANISHED_DRAFT_CHECK_S"]) == 0
@@ -524,6 +525,11 @@ def test_an_outlook_draft_sent_or_deleted_there_settles_its_card():
     assert rec["closed"] == [("cSent", "outlook_send", LATER)], "a deleted draft closes nothing"
     assert [d for d, *_ in rec["sent"]] == ["dSent"], "a deleted draft is no send"
     assert len(rec["offered"]) == 1, "a deleted draft offers no invite"
+    assert confirms["dGone"]["status"] == "consumed"
+    # Home's Sent line comes from the draft that went, not the deleted one.
+    import home_items
+    named = {d: {**confirms[d], "rows": [f"task-{d}"]} for d in ("dSent", "dGone")}
+    assert [s["rows"] for s in home_items.sent_of(named, now=t0)] == [["task-dSent"]]
     assert confirms["dLive"]["status"] == confirms["dDown"]["status"] == "live"
     asked = [a for a in rec["reads"] if a[0] == "draft-states"]
     assert all("dDone" not in a for a in asked)
@@ -637,6 +643,7 @@ def test_a_draft_that_left_after_a_send_with_no_answer_is_not_called_unsent():
     assert sorted(rec["lines"]) == [("1", unclear), ("2", unclear)]
     assert rec["closed"] == rec["moved"] == [] and len(rec["sent"]) == len(rec["said"]) == 2
     assert {confirms[d]["status"] for d in ("dA", "r1")} == {"retired"}
+    assert all(confirms[d]["sent"] is True for d in ("dC", "r2")), "found in Sent: Home says so"
     assert home_items.sent_of({d: confirms[d] for d in ("dA", "r1")}, now=POSTED) == []
     rec["reads"].clear()
     assert check(t0 + 3 * grace) == 0 and rec["reads"] == [], "a settled row is not read again"

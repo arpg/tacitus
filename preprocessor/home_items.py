@@ -431,7 +431,8 @@ class Hooks:
         opens to the hosted models, or (`on` False) is private again.
     sent() -> [{"rows", "at"}]
         one list: the drafts sent lately, each with the rows its card named
-        (the draft's own and its item's, item_drafts) and when (sent_of).
+        (the draft's own and its item's, item_drafts) and when (sent_of, and
+        scheduled_sends.sent_rows for one that went out at its time).
     """
     draft: Callable[[str, str, str], dict] | None = None
     not_needed: Callable[[str, str], dict] | None = None
@@ -454,12 +455,15 @@ class Hooks:
 
 def sent_of(confirms: dict, now: float | None = None, keep_s: float = 36 * 3600) -> list[dict]:
     """The sent drafts of the bot's record of its Send cards (draft id ->
-    its entry): {"rows", "at"} for each one sent (`consumed`) within
-    `keep_s`, its rows as the card recorded them."""
+    its entry): {"rows", "at"} for each one sent within `keep_s`, its rows
+    as the card recorded them. Only the `sent` mark says that a finished
+    draft went out: one that was deleted, or is scheduled for later, is
+    `consumed` with no mark."""
     now = time.time() if now is None else now
     out = []
     for entry in (confirms or {}).values():
-        if not isinstance(entry, dict) or entry.get("status") != "consumed":
+        if not isinstance(entry, dict) or entry.get("status") != "consumed" \
+                or entry.get("sent") is not True:
             continue
         at = float(entry.get("status_at") or 0)
         rows = [str(r) for r in entry.get("rows") or [] if r]

@@ -2688,7 +2688,9 @@ rules, and where each is enforced:
   The click signs the list, no wider than the rows the card held when it
   went up, and the owner's side records which list the newest click on
   a draft signed (`scheduled_sends.note_press`). Any other row is
-  proposed.
+  proposed. When the mail goes out, the same record keeps the time and
+  that signed list (`scheduled_sends.note_sent`), from which Home says
+  "Sent" on a row that stays open.
 - **A work case closes a row only on the owner's record.** The owner's
   side keeps its own record of the rows it put into a work case, and
   where (`~/.ea-private/case-links.json`, `case_links.py`: intake, the
