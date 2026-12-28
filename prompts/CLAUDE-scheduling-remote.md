@@ -8,7 +8,7 @@ line "scheduling-rules.md sha256:<hash>" names the rules text this digest
 was last checked against; a hosted turn takes the digest only while the
 rules file has that hash. A "covers:" comment names the rules-file
 sections (and numbered steps) the text beside it carries; the hosted list
-"Read the full rules file for these" names the rest. Every section and
+under "The full rules file" names the rest. Every section and
 numbered step of the rules file is named in one or the other
 (`remote_sched_prompt.py check`). After checking the digest against
 changed rules, run `remote_sched_prompt.py stamp`. -->

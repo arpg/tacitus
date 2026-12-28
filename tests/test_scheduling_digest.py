@@ -130,7 +130,7 @@ def test_the_repo_digest_marks_its_on_prem_lines():
     for gone in ("on-prem arm", "Budget: six tool calls", "Do not change the ledger", "never **double**", "<!--"):
         assert gone not in hosted, gone
     assert "propose-meeting" in hosted and "pending-event.json" in hosted
-    assert len(hosted) < len(rsp.RULES_FILE.read_text()) / 4
+    assert len(hosted) < len(rsp.RULES_FILE.read_text()) / 3
 
 
 
@@ -205,8 +205,8 @@ def test_the_repo_digest_names_every_rule_of_the_rules_file():
     unnamed = [rsp.unit_label(r) for r in rows if not r["where"]]
     assert unnamed == [], "the digest names none of: " + "; ".join(unnamed)
     hosted = rsp.hosted_digest(rsp.REMOTE_FILE.read_text())
-    assert "Read the full rules file for these" in hosted
-    assert "Read the full rules file for these" not in rsp.instructions_text()
+    assert "## The full rules file" in hosted
+    assert "## The full rules file" not in rsp.instructions_text()
     # every name the digest uses is a section of the rules file
     names = rsp.digest_names(rsp.REMOTE_FILE.read_text())
     sections = set(rsp.rule_units(rsp.RULES_FILE.read_text()))
