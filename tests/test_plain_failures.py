@@ -12,6 +12,7 @@ the send, schedule, event and edit failure lines carry a plain reason.
 """
 from __future__ import annotations
 
+import functools
 import json
 import re
 import subprocess
@@ -90,6 +91,12 @@ def test_an_exception_becomes_a_plain_reason():
 EVENT_CHANGES = [("create", "created"), ("update", "rescheduled"), ("delete", "deleted")]
 
 
+@functools.lru_cache(maxsize=None)
+def _event_code(name: str):
+    """One function of the bot, compiled once: finding it reads every part."""
+    return compile(bot_source.defs(name, name), "bot[event]", "exec")
+
+
 def _press(verb: str, answer, calendar: str = "", token=None, *, card_fails=False,
            posts=None, rows=None, rows_fail=False) -> tuple:
     """Press an event card's button; `token` and `answer` run in place of
@@ -114,7 +121,7 @@ def _press(verb: str, answer, calendar: str = "", token=None, *, card_fails=Fals
     ns["log"].exception = lambda *a, **k: None
     for name in ("_csv", "_quietly", "_post_result", "_card_short", "_with_closed", "_card_says",
                  "_event_says", "_event_failed", f"_execute_event_{verb}"):
-        exec(compile(bot_source.defs(name, name), "bot[event]", "exec"), ns)
+        exec(_event_code(name), ns)
 
     def run(cmd, **_kw):
         if "request-confirm" in cmd:
