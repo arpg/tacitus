@@ -340,14 +340,6 @@ def owner() -> bool:
     return bool(remote_llm._owner())
 
 
-def _prefs():
-    try:
-        import preferences
-    except ModuleNotFoundError:
-        from preprocessor import preferences
-    return preferences
-
-
 def _is_privacy(rule: dict) -> bool:
     scopes = rule.get("scopes")
     return isinstance(scopes, list) and SCOPE in [str(s).strip().lower() for s in scopes]
@@ -385,7 +377,12 @@ def _entries(data: dict) -> list:
 
 
 class StoreError(RuntimeError):
-    """The owner store exists and cannot be read."""
+    """The owner store, or the preferences store it is made from, exists
+    and cannot be read. `path` is the file to repair."""
+
+    def __init__(self, message: str, path: Path | None = None):
+        super().__init__(message)
+        self.path = path or store_path()
 
 
 def read_store() -> dict | None:
@@ -436,23 +433,42 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+def _legacy() -> list:
+    """The preferences store's entries that adopt() takes over: its privacy
+    rules, and an entry that may be one but is not written as one, which the
+    owner store then names (unreadable). No file is a new install, with
+    none; StoreError when there is one and it cannot be read."""
+    import resident_io
+    path = prefs_path()
+    text = resident_io.read_text(path)
+    if text is None:
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            return []
+        except OSError:
+            pass
+        raise StoreError(f"{path} is unreadable", path)
+    try:
+        data = _shape(json.loads(text))
+    except ValueError:
+        data = None
+    if data is None:
+        raise StoreError(f"{path} holds no rules list", path)
+    return [r for r in _entries(data) if not isinstance(r, dict) or _is_privacy(r) or r.get("privacy") is not None]
+
+
 def adopt() -> dict:
     """Make the owner store from the privacy rules the preferences store
     holds now (its privacy-scoped rules, active and retired, as they are),
     with any missing built-in rule seeded, so the rules in force on the day
     of the move stay in force. Owner process, under the store lock; the
     store is made once, and a privacy rule in the preferences store does
-    nothing after that."""
-    try:
-        legacy = _prefs().load(prefs_path())
-    except Exception as e:
-        print(f"privacy_rules: the preferences store is unreadable, the built-in rules are adopted: "
-              f"{str(e)[:120]}", file=sys.stderr)
-        legacy = {"rules": []}
-    rules = [json.loads(json.dumps(r)) for r in legacy.get("rules") or []
-             if isinstance(r, dict) and _is_privacy(r)]
-    data = {"version": 1, "rules": rules,
-            "adopted": {"at": _now_iso(), "from": "preferences.json", "rules": len(rules)}}
+    nothing after that. StoreError, with nothing written, while the
+    preferences store cannot be read: the next read tries again."""
+    rules = _legacy()
+    data = _shape({"version": 1, "rules": rules,
+                   "adopted": {"at": _now_iso(), "from": "preferences.json", "rules": len(rules)}})
     seed(data)
     _write_store(data)
     write_view(data)
@@ -461,8 +477,9 @@ def adopt() -> dict:
 
 def _owner_data() -> dict:
     """The owner store, adopted on the first read. A store that cannot be
-    read gives the built-in rules alone, marked `unread`: decide then gives
-    no mail above facts, and chat_decision keeps every chat."""
+    read, or made, gives the built-in rules alone, marked `unread` (the file
+    to repair): decide then gives no mail above facts, and chat_decision
+    keeps every chat."""
     try:
         data = read_store()
         if data is not None:
@@ -473,7 +490,7 @@ def _owner_data() -> dict:
     except Exception as e:
         print(f"privacy_rules: the rules in force are unreadable, the built-in rules apply: {str(e)[:160]}",
               file=sys.stderr)
-        return {"rules": [], "unread": True}
+        return {"rules": [], "unread": str(getattr(e, "path", None) or store_path())}
 
 
 def _view_data() -> dict:
@@ -1313,11 +1330,11 @@ def repairs(cfg: dict | None = None) -> list[str]:
     out = []
     try:
         data = rules_data()
-        lost, bad = bool(data.get("unread")), unreadable(data)
+        lost, bad = data.get("unread"), unreadable(data)
     except Exception:
-        lost, bad = True, []
+        lost, bad = store_path(), []
     if lost:
-        out.append(f"your privacy rules cannot be read, so {held}: repair {store_path()}, "
+        out.append(f"your privacy rules cannot be read, so {held}: repair {lost}, "
                    "or put back a copy of it from your backup")
     elif bad:
         one = len(bad) == 1

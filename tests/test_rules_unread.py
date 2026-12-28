@@ -219,6 +219,48 @@ def test_an_entry_that_cannot_be_read_counts_for_the_whole_file(env, entry):
     _good(env)
 
 
+# ── the rules move once out of the preferences ────────────────────────
+
+def _old_rules(env, raw=None, rules=None):
+    """The rules as they were before the owner store: in the preferences."""
+    (env / pr.STORE_FILE).unlink(missing_ok=True)
+    path = prefs.PREFS_FILE
+    path.write_text(raw if raw is not None else json.dumps({"version": 1, "rules": rules}))
+    _fresh()
+    return path
+
+
+@pytest.mark.parametrize("raw", BAD_STORES + ["a folder", "a link", "not text"])
+def test_rules_wait_for_preferences_that_cannot_be_read(env, raw):
+    path = _old_rules(env, raw=raw)
+    if raw in ("a folder", "a link"):
+        path.unlink()
+        path.mkdir() if raw == "a folder" else path.symlink_to(env / "gone.json")
+    elif raw == "not text":
+        path.write_bytes(b"\xff\xfe{}")
+    assert (_level(PAT), _level(SAM)) == ("facts", "local")
+    assert not (env / pr.STORE_FILE).exists(), "nothing is made from a file nobody can read"
+    with pytest.raises(pr.StoreError):
+        pr.change(pr.seed)
+    assert pr.ensure_seeded() is None and not (env / pr.STORE_FILE).exists()
+    _said("your privacy rules cannot be read")
+    assert str(path) in pr.doctor_row()[2] and pr.STORE_FILE not in pr.doctor_row()[2]
+    # the next read after the repair takes the owner's rules over
+    path.rmdir() if raw == "a folder" else path.unlink()
+    _old_rules(env, rules=[ENTRY])
+    assert (_level(PAT), _level(QUINN)) == ("local", "full")
+    assert pr.repairs() == [] and _light() == [] and (env / pr.STORE_FILE).exists()
+
+
+@pytest.mark.parametrize("entry", [None, "keep Pat close", {**ENTRY, "scopes": "privacy"}, {**ENTRY, "scopes": ["mail"]},
+                                   {**ENTRY, "privacy": "local"}])
+def test_an_old_rule_that_cannot_be_read_moves_as_it_is(env, entry):
+    _old_rules(env, rules=[{"id": "p-1", "scopes": ["mail"], "text": "Short notes."}, entry])
+    assert (_level(PAT), _level(SAM)) == ("facts", "local")
+    assert json.loads((env / pr.STORE_FILE).read_text())["rules"][0] == entry
+    _said("entry 1 of your privacy rules cannot be read")
+
+
 def test_a_retired_entry_and_a_built_in_one_need_no_matcher(env):
     _store(env, {**ENTRY, "status": "retired", "privacy": None})
     assert pr.unreadable() == [] and _level(PAT) == "full"
