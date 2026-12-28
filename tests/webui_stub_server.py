@@ -2491,6 +2491,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
+        next_ping = time.monotonic() + s.ping_s
         try:
             self.wfile.write(b"retry: 300\n\nevent: ping\ndata: {}\n\n")
             self.wfile.flush()
@@ -2504,6 +2505,10 @@ class Handler(BaseHTTPRequestHandler):
                     if s.closed or s.generation != generation:
                         return
                     todo = [e for e in s.events if e[0] > sent]
+                    if not todo:  # a ping goes only when it is due, as the bot's does, not when something else woke this
+                        if time.monotonic() < next_ping:
+                            continue
+                        next_ping = time.monotonic() + s.ping_s
                 if not todo:
                     self.wfile.write(b"event: ping\ndata: {}\n\n")
                 for seq, typ, data in todo:

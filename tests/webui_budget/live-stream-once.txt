@@ -1,0 +1,1 @@
++10  a live stream is opened again by one try at a time, a press is timed from when it went, and an item's "Drafting" line does not come back after its Send card

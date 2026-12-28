@@ -864,7 +864,8 @@ async function act(msg, body, box) {
   const controls = [...box.querySelectorAll('.card-actions button, .card-actions select, .card-actions input')];
   const note = box.querySelector('.card-note');
   const say = (text, ask = null) => { note.textContent = text; box.proofAsk = ask; S.cardSaid.set(msg.id, { at: msg.updated_at, text, ask }); };
-  const post = (b) => call('POST', `/cards/${enc(msg.channel)}/${enc(msg.id)}/actions`, b);
+  let at; // when the press went: the stream's word of it can come before the reply does
+  const post = (b) => { at = Date.now(); return call('POST', `/cards/${enc(msg.channel)}/${enc(msg.id)}/actions`, b); };
   controls.forEach((c) => { c.disabled = true; });
   note.textContent = 'Working...';
   box.dataset.acting = ''; // on its way: a redraw keeps this card as it is (drawItem, renderThread)
@@ -914,7 +915,7 @@ async function act(msg, body, box) {
     }
     if (r && r.pass) passSet(r.pass);
     say(`Received. The card updates when ${B.assistant} answers.`);
-    if (S.es && S.es.expect) S.es.expect(); // its answer comes by the stream
+    if (S.es && S.es.expect) S.es.expect(at); // its answer comes by the stream
     if (ref) hold(ref, false); // its row shows Working until the answer, then leaves (reqNews; an answer first holds)
     // A button that opens a window (Edit) answers it here once Tacitus has it.
     const w = r && r.trigger ? await call('GET', `/modals/${enc(r.trigger)}`) : null;
@@ -2376,6 +2377,7 @@ function itemBody(it, o = {}) {
   const none = Boolean(c && !(c.choices || []).length), told = S.homeSaid.get(ref) || {};
   const said = r && told.goto ? {} : told; // the card is here: no link to it
   const top = S.homeTop.ref === ref && S.homeTop.top, d = (x && x.deeper) || {}, mail = x && x.mail;
+  if (said !== told) S.homeSaid.delete(ref); // its Send card has shown: the line does not come back when that card is thrown away
   const deep = x ? part('deeper', [d, step && [m.id, m.mode], cardsOff(), S.showDetails], deeperPart(it, d, step && m)) : null;
   return [mail ? part('mail', [mail], h('details', { class: 'card-quoted' }, h('summary', {}, mail.label),
     h('pre', { class: 'card-body' }, clean(mail.text)), mail.cut ? h('p', { class: 'h-quiet' }, 'The rest is in your mail.') : null)) : null,
@@ -2931,7 +2933,7 @@ function connect() {
   const handle = { ready: new Promise((resolve) => { opened = resolve; }) };
   const lost = () => { if (S.es === handle && watched) { handle.close(); setLive('down'); reconnect(handle); } };
   handle.check = () => { if (Date.now() - heard > connect.quiet) lost(); };
-  handle.expect = () => { const at = Date.now(); setTimeout(() => { if (heard < at) lost(); }, connect.answer); };
+  handle.expect = (at = Date.now()) => { setTimeout(() => { if (heard < at) lost(); }, connect.answer); };
   const watch = setInterval(handle.check, connect.look);
   const es = T.events(S.lastSeq, {
     open: () => { heard = Date.now(); watched = false; S.retry = 0; setLive('on'); opened(); loadLight(); if (S.ready) { resync(); recount(); homeSoon(); tapSoon(); } },
@@ -2959,8 +2961,13 @@ function resync() {
   if (inThread()) openThread(S.channel, S.thread, S.route).catch(() => {});
 }
 
+// Opens the stream again in place of `handle`. One try runs at a time, with one more to come after it: a return to the
+// page tries at once and takes the place of the one to come.
 async function reconnect(handle) {
-  if (S.es !== handle) return;
+  if (S.es !== handle || handle.trying) return;
+  const later = (ms) => { if (S.es === handle) reconnect.timer = setTimeout(() => reconnect(handle), ms); };
+  clearTimeout(reconnect.timer);
+  handle.trying = true;
   try {
     await pickTransport();
     const me = await Promise.race([call('GET', '/me'), // on a dead connection it may never answer
@@ -2968,16 +2975,19 @@ async function reconnect(handle) {
     claudeShown(me);
     if (relayCopy() && !(await checkBundle())) {
       // the copy is being replaced or refused: look again, never stop here
-      setTimeout(() => reconnect(handle), 30000);
+      later(30000);
       return;
     }
     // The other path than before: what the bot allows on it (this `me`) is in place before the stream draws.
     const moved = await followPath(me);
+    if (S.es !== handle) return; // another path opened its stream meanwhile
     connect();
     // A restart for a deploy drops the stream: the bot may sign another release now.
     if (!moved && !relayCopy()) lookAgain(me).catch(() => {});
   } catch {
-    if ($('pair').hidden) setTimeout(() => reconnect(handle), Math.min(30000, 1000 * 2 ** S.retry++));
+    if ($('pair').hidden) later(Math.min(30000, 1000 * 2 ** S.retry++));
+  } finally {
+    handle.trying = false;
   }
 }
 

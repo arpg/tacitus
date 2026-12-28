@@ -17,6 +17,7 @@ tests/test_webui.py holds the checks that need no browser.
 """
 import re
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -473,6 +474,67 @@ def test_a_press_on_a_dead_stream_finds_out_at_once(app):
     page.evaluate("S.es.expect()")  # what a pressed card calls (act)
     wait_for(lambda: len(stub.streams) == n + 1)
     expect(page.locator("#live.on")).to_be_attached()
+    assert not errors, errors
+
+
+def test_a_press_on_a_live_stream_keeps_that_stream(app):
+    """The bot says `acted` on the stream before it answers the press, and a
+    button that opens a window brings nothing after it: the page's one stream
+    stays."""
+    from playwright.sync_api import expect
+    page, stub, errors = app()
+    open_thread(page, "Draft a reply")
+    expect(page.locator("#live.on")).to_be_attached()
+    wait_for(lambda: stub.streams and page.evaluate("Boolean(S.es && S.es.expect)"))
+    page.evaluate("connect.answer = 1500")
+    stub.change = lambda *a, **k: None  # the card says nothing after the press
+    click = stub.click
+
+    def answered_late(*a):
+        got = click(*a)
+        time.sleep(0.4)  # the event is there before the answer
+        return got
+    stub.click = answered_late
+    n = len(stub.streams)
+    page.locator("#messages .card .card-actions button").first.click()
+    expect(page.locator("#messages .card .card-note").first).to_contain_text("Received.")
+    page.wait_for_timeout(2000)
+    wait_for(lambda: (len(stub.clicks), len(stub.streams)), equals=(1, n))
+    assert not errors, errors
+
+
+def test_returns_to_the_page_while_offline_make_one_recovery(app):
+    """Each return tries again at once; two tries never run together, and one
+    stream opens when the bot answers."""
+    from playwright.sync_api import expect
+    page, stub, errors = app()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    expect(page.locator("#live.on")).to_be_attached()
+    wait_for(lambda: page.evaluate("Boolean(S.es && S.es.check)"))
+    n = len(stub.streams)
+    page.evaluate("""() => {
+      const real = DIRECT.api;
+      window.__me = { tries: 0, now: 0, most: 0, fail: true };
+      DIRECT.api = async (method, path, body) => {
+        if (path !== '/me') return real(method, path, body);
+        __me.tries += 1; __me.now += 1; __me.most = Math.max(__me.most, __me.now);
+        await new Promise((done) => { setTimeout(done, 200); });
+        __me.now -= 1;
+        if (__me.fail) throw new Error('offline');
+        return real(method, path, body);
+      };
+      connect.quiet = -1; // each return finds the stream silent for too long
+      window.__back = () => window.dispatchEvent(new Event('online'));
+      for (let i = 0; i < 6; i++) __back();
+    }""")
+    wait_for(lambda: page.evaluate("__me.tries") >= 1)
+    page.evaluate("__back(); __back()")
+    wait_for(lambda: page.evaluate("__me.tries") >= 3, 15)  # with no return it goes on by itself
+    page.evaluate("connect.quiet = 45000; __me.fail = false")
+    wait_for(lambda: len(stub.streams) == n + 1, 20)
+    expect(page.locator("#live.on")).to_be_attached()
+    page.wait_for_timeout(1500)
+    wait_for(lambda: (len(stub.streams), page.evaluate("__me.most")), equals=(n + 1, 1))
     assert not errors, errors
 
 

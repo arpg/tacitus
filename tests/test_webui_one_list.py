@@ -386,6 +386,12 @@ def test_with_one_list_off_an_open_reply_shows_its_send_card_when_drafted(app):
     expect(pane.locator("[data-part='req'] .card .card-actions button")).to_have_text(["Send"])
     expect(pane.get_by_text("Drafting the reply.")).to_have_count(0)
     expect(pane.locator("[data-part='choices'] .btn")).to_have_count(0)
+    # The draft is thrown away: the item's own choices are back, and nothing says a draft is on its way.
+    state["requests"] = {"waiting": [], "done": []}
+    stub.set_home(stub.real_payload())
+    expect(pane.locator("[data-part='choices'] .btn").first).to_have_text("Draft")
+    expect(pane.locator("[data-part='req']")).to_have_count(0)
+    expect(pane.get_by_text("Drafting the reply.")).to_have_count(0)
     assert not errors, errors
 
 
