@@ -2353,7 +2353,8 @@ function itemBody(it, o = {}) {
   // A request's card shows in its item's thread: its Send or Create with the card's own route, in place of Open it (with
   // a conversation, under it: reqPart), also one that lives in a conversation.
   const r = x && reqFor(x, it), c = r ? { ...x, choices: (x.choices || []).filter((ch) => ch.id !== 'open') } : x;
-  const none = Boolean(c && !(c.choices || []).length), said = S.homeSaid.get(ref) || {};
+  const none = Boolean(c && !(c.choices || []).length), told = S.homeSaid.get(ref) || {};
+  const said = r && told.goto ? {} : told; // the card is here: no link to it
   const top = S.homeTop.ref === ref && S.homeTop.top, d = (x && x.deeper) || {}, mail = x && x.mail;
   const deep = x ? part('deeper', [d, step && [m.id, m.mode], cardsOff(), S.showDetails], deeperPart(it, d, step && m)) : null;
   return [mail ? part('mail', [mail], h('details', { class: 'card-quoted' }, h('summary', {}, mail.label),

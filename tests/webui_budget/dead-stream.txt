@@ -1,0 +1,1 @@
++17  a live stream that died without an error is noticed and opened again (its ping, connect.quiet, a pressed card's expect), and an item's "Drafting" line goes once its Send card is there

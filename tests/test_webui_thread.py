@@ -462,12 +462,12 @@ def test_a_stream_that_died_without_a_word_is_opened_again(app):
     wait_for(lambda: len(stub.streams) >= 2)
     expect(page.locator("#live.on")).to_be_attached()
     page.wait_for_timeout(2000)
-    opened = len(stub.streams)
+    wait_for(lambda: len(stub.streams), equals=2)  # a live, quiet stream is left alone
     stub.freeze_streams()
     stub.emit_bot(W.MAIN, "Said while the stream was dead", thread_key=tk)
     expect(page.locator("#messages .msg:has-text('Said while the stream was dead')")).to_be_visible()
     expect(page.locator("#live.on")).to_be_attached()
-    assert opened == 2 and len(stub.streams) == 3  # a live, quiet stream is left alone; a dead one is opened once
+    wait_for(lambda: len(stub.streams), equals=3)
     assert not errors, errors
 
 
