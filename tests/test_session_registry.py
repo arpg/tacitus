@@ -308,7 +308,8 @@ def test_registry_cli_round_trip():
         (d / "sessions").mkdir()
         sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
         (d / "sessions" / f"{sid}.jsonl").write_text("{}\n")
-        env = dict(EA_DIR=str(d), EA_CLAUDE_SESSIONS_DIR=str(d / "sessions"),
+        env = dict(EA_DIR=str(d), EA_PRIVATE_DIR=str(d / "private"), EA_BOT_HOME=str(d / "bot-home"),
+                   EA_CLAUDE_SESSIONS_DIR=str(d / "sessions"),
                    PATH=host_tools.stub_path(base="/usr/bin:/bin"))
         cli = str(HERE.parent / "preprocessor" / "session_registry.py")
         r = subprocess.run([sys.executable, cli, "adopt", "--thread", "1.2",

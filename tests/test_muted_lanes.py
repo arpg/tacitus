@@ -137,7 +137,7 @@ def test_a_failing_eval_case_reaches_the_status_light(tmp_path, monkeypatch):
 
     def run(status: str) -> int:
         env = {"PATH": host_tools.stub_path(bin_dir), "HOME": str(home), "EA_PRIVATE_DIR": str(private),
-               "EA_DIR": str(tmp_path / "ea"), "FAKE_STATUS": status}
+               "EA_DIR": str(tmp_path / "ea"), "EA_BOT_HOME": str(tmp_path / "bot-home"), "FAKE_STATUS": status}
         return subprocess.run(["bash", str(script), "--force"], env=env, capture_output=True,
                               text=True, timeout=120).returncode
 

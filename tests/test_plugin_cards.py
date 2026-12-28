@@ -206,7 +206,8 @@ def test_the_example_executor_honours_the_token(tmp_path, monkeypatch):
     import subprocess
     item = {"title": "T"}
     raw = C.mint_token("example-notes", "publish-note", item, path=tmp_path / "state" / C.TOKEN_FILE)
-    env = {"EA_DIR": str(tmp_path), "EA_PLUGIN_NAME": "example-notes",
+    env = {"EA_DIR": str(tmp_path), "EA_PRIVATE_DIR": str(tmp_path / "private"),
+           "EA_BOT_HOME": str(tmp_path / "bot-home"), "EA_PLUGIN_NAME": "example-notes",
            "EA_CARD_ID": "publish-note", "EA_CARD_TOKEN": raw,
            "EA_SYSTEM_DIR": str(HERE.parent), "PATH": host_tools.stub_path(base="/usr/bin:/bin")}
     run = lambda: subprocess.run([sys.executable, str(FIX / "example-notes" / "card_exec.py"),  # noqa: E731

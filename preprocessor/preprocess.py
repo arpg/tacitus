@@ -1389,6 +1389,9 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             else:
                 continue
             prior = have.get(mid)
+            if state == "unsure" and prior is not None and prior["kind"] == "confirmation" and picks[0].get("limit") \
+                    and len(offer["times"]) == 1 and _sts.match_offered(prior["offered_times"], [dict(offer["times"][0], end=None)]):
+                continue  # "Tuesday after 2 PM works" for the one time offered, 2:15 PM: the record's yes settles it
             if prior is not None:
                 # The record pass found it too: the thread's own times win,
                 # and the two agree or the item says they do not.
@@ -1421,10 +1424,10 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             if pick is None:
                 continue  # no time the user offered: not an acceptance
             r.update(offered_times=[pick["start"]], offered_match=True)
-            if _io.refuses(words.get(r["message_id"], ""), pick, _sts._tz()):
+            at = _sts._dt(r.get("received")) or datetime.now(timezone.utc)
+            if _io.refuses(words.get(r["message_id"], ""), pick, at, _sts._tz()):
                 continue  # their own words say no to it: no acceptance
-            if _io.off_our_clock(words.get(r["message_id"], ""), False, _sts._tz(),
-                                 _sts._dt(r.get("received")) or datetime.now(timezone.utc)):
+            if _io.off_our_clock(words.get(r["message_id"], ""), False, _sts._tz(), at):
                 r["handoff"] = "They named the time on another clock."
             elif len(offer["times"]) > 1:
                 # Their words name none of the times; the record alone chose

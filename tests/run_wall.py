@@ -250,14 +250,15 @@ def owner_private_dir() -> str:
 
 
 def live_roots(env: dict | None = None) -> list:
-    """The trees no test may open, list or write: the owner's `.ea` and
-    `.ea-private` (in the passwd home and in the shell's HOME), the
-    resident's home (its account's, else the default places), each also
-    resolved (the owner's `.ea` is a link into the resident's home)."""
+    """The trees no test may open, list or write: the owner's `.ea`,
+    `.ea-private` and `.ea-codex-probe` (codex_cli.probe_root), in the
+    passwd home and in the shell's HOME, and the resident's home (its
+    account's, else the default places), each also resolved (the owner's
+    `.ea` is a link into the resident's home)."""
     import pwd
     env = os.environ if env is None else env
     homes = [_passwd_home()] + ([env["HOME"]] if env.get("HOME") else [])
-    roots = [os.path.join(h, n) for h in homes for n in (".ea", ".ea-private")]
+    roots = [os.path.join(h, n) for h in homes for n in (".ea", ".ea-private", ".ea-codex-probe")]
     try:
         roots.append(pwd.getpwnam(env.get("EA_RESIDENT_USER") or RESIDENT).pw_dir)
     except KeyError:
