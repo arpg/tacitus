@@ -772,26 +772,31 @@ def test_a_new_card_after_an_unclear_send_says_to_look_in_sent_first():
     rows = {DRAFT: {"unsure": True}, "AAMkOther=": {}}
     ns = {"log": types.SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None),
           "_load_draft_confirms": lambda: rows,
+          "_reply_scheduled": lambda did: ("unsure" if did == "AAMkLate=" else "", ""),
           "_fetch_draft_body": lambda did, **k: {"to": "", "body": "b", "link_warning": "a link"},
           "_scheduling_preflight": lambda *a: "",
           "_send_card": lambda _ch, _th, _did, _draft, warning, *_a: warning}
     for name in ("_unsure_warning", "_build_send_confirmation"):
         exec(_fn_src(name), ns)
-    first, second = ns["_build_send_confirmation"]("C1", "T1", DRAFT)[0].split("\n")
-    assert "Look in Sent first" in first and second == "a link"
+    for draft in (DRAFT, "AAMkLate="):           # the second by its scheduled send
+        first, second = ns["_build_send_confirmation"]("C1", "T1", draft)[0].split("\n")
+        assert "Look in Sent first" in first and second == "a link"
     assert ns["_build_send_confirmation"]("C1", "T1", "AAMkOther=")[0] == "a link"
     assert "_unsure_warning(draft_id)" in _fn_src("_post_schedule_send_confirmation")
 
 
-def test_only_a_draft_that_is_missing_is_already_sent():
-    """An id or an address can hold "404" by chance."""
+def test_a_draft_that_is_missing_at_the_send_may_have_gone_out():
+    """It was sent or deleted elsewhere, and nothing says which: its mail is
+    looked for since its card went up. An id or an address can hold "404"
+    by chance."""
     at = f"for url: https://graph.microsoft.com/v1.0/me/messages/AAMk404{DRAFT}/send"
     for status, error, says in (
             ("unsure", f"The send began and no answer says that it went: 503 Server Error {at}", "may have gone out"),
             ("unsure", "The send began and no answer says that it went: 404 not found", "may have gone out"),
             ("error", f"403 Client Error: Forbidden {at}", "Not sent"),
-            ("error", f"404 Client Error: Not Found {at}", "Already sent")):
+            ("error", f"404 Client Error: Not Found {at}", "may have gone out")):
         ns, rec, _calls, run = _click_ns("sha256:aa")
+        rec.rows[DRAFT] = {"posted_at": 7.0}
 
         def answers(cmd, **k):
             got = run(cmd, **k)
@@ -800,7 +805,17 @@ def test_only_a_draft_that_is_missing_is_already_sent():
             return got
         _click(ns, answers, "sha256:aa")
         assert says in rec.statuses[-1][1], (status, error, rec.statuses[-1])
-        assert (rec.marks[-1] == "consumed") is (says == "Already sent")
+        assert (rec.marks[-1] == "retired, unsure") is (says != "Not sent")
+        assert ("404 Client" in error or "404 not" in error) is (rec.unsure_at == [7.0]), error
+
+
+def test_a_draft_that_is_gone_when_send_is_pressed_may_have_gone_out():
+    ns, rec, calls, run = _click_ns("sha256:aa")
+    rec.rows[DRAFT] = {"posted_at": 7.0}
+    ns["_fetch_draft_body"] = lambda did, **kw: {"error": "404 Client Error: Not Found"}
+    assert _click(ns, run, "sha256:aa") is False
+    assert "may have gone out" in rec.statuses[-1][1] and rec.marks == ["retired, unsure"]
+    assert rec.unsure_at == [7.0] and not calls, "nothing is sent"
 
 
 def test_a_second_press_on_a_draft_that_is_gone_does_not_say_what_the_first_did():

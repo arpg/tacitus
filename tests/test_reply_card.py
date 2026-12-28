@@ -150,6 +150,7 @@ def _bot(queue: list | None, *, confirms: dict | None = None, journal: list | No
           "_draft_confirmation_state": state_of,
           "_load_draft_confirms": lambda: confirms,
           "_mark_draft_confirmation": lambda did, st: calls["marked"].append((did, st)),
+          "DRAFT_NOT_THERE": "it is not there",
           "_handled_delete_draft": lambda did: (calls["deleted"].append(did), (0, ""))[1],
           "_build_send_confirmation": lambda ch, th, did, system="outlook", acct="":
               (object(), None) if not did.startswith("gone") else (None, "not found"),
@@ -164,6 +165,7 @@ def _bot(queue: list | None, *, confirms: dict | None = None, journal: list | No
           "_one_list": lambda: False, "_brand": __import__("brand")}
     pv = BOT_SRC.index("def _press_value(")
     exec(compile(BOT_SRC[pv:BOT_SRC.index("def _case_card_failed(")], "bot[press]", "exec"), ns)
+    exec(bot_source.defs("_format_send_after", "_format_send_after"), ns)
     exec(compile(section, "bot[replies]", "exec"), ns)
     ns["_load_reply_cards"] = lambda: store.get("d", {})
     # The owner's mail records are not here: every row reads unkept unless
@@ -194,7 +196,7 @@ def _tick(ns, **kw):
 
 def test_where_a_reply_stands():
     confirms = {"d-live": {"status": "live"}, "d-old": {"status": "retired"},
-                "d-sent": {"status": "consumed"}}
+                "d-sent": {"status": "consumed", "sent": True}, "d-gone": {"status": "consumed"}}
     ns, _ = _bot([], confirms=confirms)
     state = ns["_reply_state"]
     drafted = lambda did: {"outcome": "drafted", "draft_id": did}      # noqa: E731
@@ -207,6 +209,45 @@ def test_where_a_reply_stands():
     assert state(_q("f", 4, scheduling="request"), {}) == ("meeting", "")
     assert state(_q("g", 4, state="scheduling"), {}) == ("meeting", "")
     assert state(_q("h", 4), {}) == ("none", "")
+    # Finished, with nothing that says it went: a deleted draft, a cancelled schedule.
+    assert state(_q("i", 4, queued=drafted("d-gone")), {}) == ("none", "d-gone")
+    assert state(_q("j", 4, scheduling="request", queued=drafted("d-gone")), {}) == ("meeting", "d-gone")
+
+
+def _send_queue(monkeypatch, waits):
+    """The send queue: `waits` maps a draft to where it stands there, or is
+    the error that reading it gives."""
+    from preprocessor import scheduled_sends
+
+    def stands(draft_id):
+        if isinstance(waits, Exception):
+            raise waits
+        return waits.get(draft_id, ("", ""))
+    monkeypatch.setattr(scheduled_sends, "where_it_stands", stands)
+
+
+def test_a_reply_in_the_send_queue_is_scheduled_and_is_not_asked_for_again(monkeypatch):
+    confirms = {"d-late": {"status": "consumed"}, "d-went": {"status": "consumed"},
+                "d-mark": {"status": "consumed", "sent": True}, "d-live": {"status": "live"}}
+    ns, calls = _bot([_q("ana", 3, queued={"outcome": "drafted", "draft_id": "d-late"})], confirms=confirms)
+    state = lambda did: ns["_reply_state"](_q("a", 4, queued={"outcome": "drafted", "draft_id": did}), {})[0]  # noqa: E731
+    _send_queue(monkeypatch, {"d-late": ("scheduled", "2026-10-09T08:00"), "d-went": ("sent", ""),
+                              "d-aged-out": ("scheduled", "2026-11-09T08:00")})
+    assert [state(d) for d in ("d-late", "d-went", "d-mark", "d-live", "d-aged-out")] == \
+        ["scheduled", "sent", "sent", "card", "scheduled"]
+    assert _tick(ns) == 0 and calls["cards"] == []
+    # A queue that cannot be read: the draft may wait there.
+    _send_queue(monkeypatch, OSError("no access"))
+    assert [state(d) for d in ("d-late", "d-mark", "d-live")] == ["scheduled", "sent", "card"]
+
+
+def test_one_by_one_leaves_out_a_reply_that_waits_in_the_send_queue(monkeypatch):
+    rows = [_q(name, 6, queued={"outcome": "drafted", "draft_id": f"d-{name}"}) for name in ("ana", "ben", "cal")]
+    ns, calls = _bot(rows + [_q("pat", 6)])
+    _send_queue(monkeypatch, {"d-ana": ("scheduled", "2026-10-13T08:00"), "d-ben": ("unsure", ""),
+                              "d-cal": ("sent", "")})
+    ns["handle_review_replies"](_ev({"batch": "b1", "rows": [r["id"] for r in rows] + ["response-pat"]}))
+    assert [c.actions[0].value["row"] for c in calls["cards"]] == ["response-pat"]
 
 
 def test_a_draft_the_journal_links_counts_when_it_is_no_older_than_the_message():
@@ -1655,6 +1696,91 @@ def test_home_draft_of_a_reply_whose_send_card_closed_brings_a_new_send_card():
     got = ns["_home_draft"]("response-kim")
     assert got == {"ok": True, "said": "Its draft was ready. The new Send card is in this DM."}
     assert calls["send_cards"] == [("dm", None, "d-old", "outlook")] and calls["turns"] == []
+
+
+def test_reply_on_a_scheduled_reply_says_when_and_starts_nothing(monkeypatch):
+    row = _q("ana", 3, queued={"outcome": "drafted", "draft_id": "d-late"})
+    may = "The reply may be scheduled to go out later. Nothing was done."
+    for waits, says in (({"d-late": ("scheduled", "2026-10-09T08:00")},
+                         "The reply is scheduled for Fri Oct 9, 8:00 AM. Nothing was done."),
+                        ({"d-late": ("scheduled", "<b>now</b>")}, may), (OSError("no access"), may)):
+        _send_queue(monkeypatch, waits)
+        ns, calls = _home_bot([row], confirms={"d-late": {"status": "consumed"}})
+        assert ns["_home_draft"]("response-ana") == {"ok": False, "said": says}
+        ns["handle_reply_draft"](_ev({"row": "response-ana", "batch": ""}, "m9"))
+        assert calls["status"][-1] == ("m9", f":information_source: {says}")
+        assert calls["turns"] == [] and calls["send_cards"] == []
+
+
+def test_reply_after_the_draft_was_deleted_writes_a_new_one():
+    """The record is finished with no word that the mail went. A draft that
+    is still there (a cancelled schedule) gets its Send card back."""
+    def bot(did):
+        return _home_bot([_q("ana", 3, queued={"outcome": "drafted", "draft_id": did})],
+                         confirms={did: {"status": "consumed"}})
+    ns, calls = bot("gone-1")
+    assert ns["_home_draft"]("response-ana")["said"].startswith("Drafting the reply.")
+    assert len(calls["turns"]) == 1 and calls["send_cards"] == []
+    ns, calls = bot("d-kept")
+    assert ns["_home_draft"]("response-ana")["said"].startswith("Its draft was ready.")
+    assert calls["turns"] == [] and calls["send_cards"] == [("dm", None, "d-kept", "outlook")]
+    ns, calls = bot("d-kept")       # with the owner's own line, a draft of that line
+    assert ns["_home_draft"]("response-ana", "Say no.")["ok"] and len(calls["turns"]) == 1
+
+
+def test_draft_on_the_reply_card_gives_a_kept_draft_its_send_card_back():
+    """A cancelled schedule leaves the draft. The owner's own line starts a
+    draft of that line."""
+    row = _q("ana", 3, queued={"outcome": "drafted", "draft_id": "d-kept"})
+    for text, cards, turns in (("", 1, 0), ("Say no.", 0, 1)):
+        ns, calls = _home_bot([row], confirms={"d-kept": {"status": "consumed"}})
+        ns["handle_reply_draft"](_ev({"row": "response-ana", "batch": ""}, "m9", text=text))
+        assert (len(calls["send_cards"]), len(calls["turns"])) == (cards, turns)
+
+
+def test_reply_that_may_have_gone_out_is_not_written_again(monkeypatch):
+    """A send with no clear answer, scheduled or pressed, whose draft is
+    gone: Reply says to look in Sent. A draft that is still there gets its
+    Send card, which carries the warning."""
+    says = ("The reply may have gone out. Look in Sent before you write another. If it is not there, "
+            "ask me in the chat for a new one.")
+    for waits, record in ((("unsure", ""), {"status": "consumed"}), (("unsure", ""), None),
+                          (("", ""), {"status": "retired", "unsure": True}),
+                          (("", ""), {"status": "retired", "unsure": "closed"})):
+        def bot(did):
+            _send_queue(monkeypatch, {did: waits})
+            return _home_bot([_q("ana", 3, queued={"outcome": "drafted", "draft_id": did})],
+                             confirms={did: dict(record)} if record else {})
+        ns, calls = bot("gone-1")
+        assert _tick(ns) == 0 and calls["cards"] == []
+        for words in ("", "Say yes."):
+            assert ns["_home_draft"]("response-ana", words) == {"ok": False, "said": says}
+            ns["handle_reply_draft"](_ev({"row": "response-ana", "batch": ""}, "m9", text=words))
+            assert calls["status"][-1] == ("m9", f":warning: {says}")
+        assert calls["turns"] == [] and calls["send_cards"] == []
+        ns, calls = bot("d-kept")
+        assert ns["_home_draft"]("response-ana")["ok"]
+        assert calls["turns"] == [] and calls["send_cards"] == [("dm", None, "d-kept", "outlook")]
+
+
+def test_not_needed_says_when_the_draft_is_not_deleted():
+    """Also for a finished draft (a cancelled schedule). Only a draft that is
+    not there needs no word."""
+    for (rc, why), status, tail in (
+            ((1, "the delete failed with exit 1"), "consumed", " Its draft is not deleted (the delete failed with exit 1)."),
+            ((0, "it could not be read"), "consumed", " Its draft is not deleted (it could not be read)."),
+            ((0, "it could not be read"), "live", " Its draft is not deleted (it could not be read)."),
+            ((0, "it is not there"), "consumed", ""), ((0, "it is not there"), "live", ""),
+            ((0, ""), "consumed", " The draft is deleted.")):
+        ns, calls = _home_bot([_q("ana", 3, queued={"outcome": "drafted", "draft_id": "d-kept"})],
+                              confirms={"d-kept": {"status": status, "channel": "dm", "message_ts": "s1"}})
+        ns["_handled_delete_draft"] = lambda _did: (rc, why)
+        got = ns["_home_not_needed"]("response-ana", "x")
+        assert got["ok"] and got["said"] == f":white_check_mark: No reply needed. It is off your list.{tail}"
+        kept = "not deleted" in tail
+        assert calls["marked"] == ([] if kept else [("d-kept", "retired")])
+        # Its Send card stays while the draft does.
+        assert [ts for ts, _text in calls["status"]] == (["s1"] if status == "live" and not kept else [])
 
 
 def test_home_not_needed_is_the_replies_cards_not_needed_with_homes_note():

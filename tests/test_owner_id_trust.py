@@ -157,6 +157,14 @@ def test_the_bot_refuses_a_deferred_send_with_a_non_plain_draft_id():
 
 # ── the Handled button ─────────────────────────────────────────────────
 
+def _handled_delete(draft_id):
+    ns = {"SCRIPT_DIR": ROOT, "json": json, "re": __import__("re")}
+    parts = ["HANDLED_DELETE_TIMEOUT_S = 120", bot_source.defs("_ERROR_URL_RE", "DRAFT_NOT_THERE"),
+             _fn_src("_handled_delete_draft")]
+    exec(compile("\n".join(parts), "ea-chat-bot.py", "exec"), ns)
+    return ns["_handled_delete_draft"](draft_id)
+
+
 @pytest.mark.parametrize("rc,ok", [(0, True), (3, False), (1, False)])
 def test_handled_delete_reports_a_busy_lock_as_failure(rc, ok, monkeypatch):
     seen = {}
@@ -165,15 +173,25 @@ def test_handled_delete_reports_a_busy_lock_as_failure(rc, ok, monkeypatch):
         seen["timeout"] = kw.get("timeout")
         return subprocess.CompletedProcess(cmd, rc, "{}", "")
     monkeypatch.setattr(subprocess, "run", fake_run)
-    ns = {"SCRIPT_DIR": ROOT}
-    exec(compile("HANDLED_DELETE_TIMEOUT_S = 120\n" + _fn_src("_handled_delete_draft"),
-                 "ea-chat-bot.py", "exec"), ns)
-    got, why = ns["_handled_delete_draft"](PLAIN)
+    got, why = _handled_delete(PLAIN)
     assert (got == 0) is ok
     if rc == 3:
         assert "being sent" in why
     import draft_lock
     assert seen["timeout"] > draft_lock.WAIT_S + 30
+
+
+@pytest.mark.parametrize("said,why", [
+    ('{"status": "deleted"}', ""),
+    ('{"status": "refused", "error": "could not read the message: 404 Client Error: Not Found for url: '
+     'https://example.org/x"}', "it is not there"),
+    ('{"status": "refused", "error": "could not read the message: 503 Server Error"}', "it could not be read"),
+    ('{"status": "refused", "error": "not a draft: this verb changes drafts only"}',
+     "it is not a draft any more")])
+def test_handled_delete_says_when_it_deleted_nothing(said, why, monkeypatch):
+    """The verb exits 0 when it refuses."""
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, said, ""))
+    assert _handled_delete(PLAIN) == (0, why)
 
 
 def test_handled_closes_and_archives_only_after_the_delete():

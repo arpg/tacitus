@@ -365,8 +365,8 @@ def _exec_ns():
               FRONTEND=types.SimpleNamespace(post=lambda **kw: posted.append(kw)))
     exec(_bot_fn("_csv"), ns)
     exec(_bot_fn("_quietly"), ns)
-    exec(_bot_fn("_post_result"), ns)
-    exec(_bot_fn("_execute_event_create"), ns)
+    for name in ("_post_result", "_card_says", "_event_says", "_event_failed", "_execute_event_create"):
+        exec(_bot_fn(name), ns)
     return ns["_execute_event_create"], posted
 
 
@@ -917,8 +917,8 @@ def _exec_fn(name):
               _event_unchanged_since_card=lambda event_data, google: (True, ""),
               _recard_event_change=lambda *a: None,
               FRONTEND=types.SimpleNamespace(post=lambda **kw: posted.append(kw)))
-    exec(_bot_fn("_csv"), ns)
-    exec(_bot_fn(name), ns)
+    for helper in ("_csv", "_quietly", "_post_result", "_card_says", "_event_says", "_event_failed", name):
+        exec(_bot_fn(helper), ns)
     return ns[name], posted
 
 

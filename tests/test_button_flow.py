@@ -401,8 +401,9 @@ def test_a_press_s_result_is_on_its_card_and_once_in_the_asking_conversation():
     assert len(posts) == 1
     post("main", "t4", "dm", None, ":x: Send failed.")    # no card: the line is the report
     assert posts[-1] == ("main", "t4", ":x: Send failed.", False)
-    for fn in ("_execute_send", "_execute_schedule_send", "_execute_event_create"):
+    for fn in ("_execute_send", "_execute_schedule_send"):
         assert "_post_result(channel, thread_ts, confirm_channel, confirm_msg_ts, msg)" in _fn_src(fn), fn
+    assert "_post_result(channel, thread_ts, card_channel, shown, msg)" in _fn_src("_event_says")
 
 
 OWNER = "emerson.vasquez27@example.edu"

@@ -19,7 +19,7 @@ from preprocessor.chatbot.turn_prompt import _draft_events
 from preprocessor.chatbot.cards import (
     _card_ref, _card_summary, _mail_client_name, _post_card, _schedule_card, _send_card,
 )
-from preprocessor.chatbot.replies import _reply_taps_only
+from preprocessor.chatbot.replies import _reply_scheduled, _reply_taps_only
 from preprocessor.chatbot.send import _format_send_after
 from preprocessor.chatbot.drafts import (
     _ERROR_ID_RE, _ERROR_URL_RE, _draft_confirmation_state, _load_draft_confirms,
@@ -47,7 +47,7 @@ _ERROR_LIMITED = ("429", "throttl", "too many requests", "rate limit")
 _ERROR_SIGNED_OUT = ("401", "unauthori", "invalidauthenticationtoken", "sign in again",
                      "invalid_grant")
 _ERROR_NO_ANSWER = ("timeout", "timed out", " 500", " 502", " 503", " 504",
-                    "unavailable", "connection", "mediator")
+                    "unavailable", "connection", "mediator", "expecting value")
 
 
 def _plain_error(error, client: str = "Outlook") -> str:
@@ -82,11 +82,14 @@ def _calendar_name(event_data: dict) -> str:
 
 def _event_failed_line(done: str, error, event_data: dict, began: bool) -> str:
     """What a card says when an event's create, move or delete failed; `done`
-    is "created", "rescheduled", "changed" or "deleted". Once the calendar step ran
-    (`began`), no answer is no proof that nothing changed."""
+    is "created", "rescheduled", "changed" or "deleted". Once the calendar
+    step ran (`began`), only an answer that gives a reason is proof that nothing
+    changed: an exception (no answer, or one that cannot be read), an answer
+    with no reason and a time-out in the reason are not."""
     client = _calendar_name(event_data)
     why = _plain_error(error, client)
-    if began and why == f"{client} did not answer":
+    if began and (not error or isinstance(error, BaseException)
+                  or why == f"{client} did not answer"):
         return (f":warning: I got no clear answer, so the event may have been {done}. "
                 "Look in your calendar before you try again.")
     return f":x: Not {done}: {why}. Ask me to try again."
@@ -153,10 +156,12 @@ def _draft_read_failed_line(error, email_system: str = "outlook") -> str:
 
 def _unsure_warning(draft_id: str) -> str:
     """The line on a new card for a draft whose last send had no clear
-    answer (`unsure` on its registry row); '' for every other draft."""
+    answer (`unsure` on its registry row, or by the record of its scheduled
+    send); '' for every other draft."""
     return ((":warning: The last try to send this got no clear answer, so it may have gone "
              "out. Look in Sent first.")
-            if (_load_draft_confirms().get(draft_id) or {}).get("unsure") else "")
+            if (_load_draft_confirms().get(draft_id) or {}).get("unsure")
+            or _reply_scheduled(draft_id)[0] == "unsure" else "")
 
 
 def _build_send_confirmation(channel: str, thread_ts: str, draft_id: str,

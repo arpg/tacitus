@@ -223,7 +223,8 @@ def _create_guestless_event(channel: str, thread_ts: str | None, ev: dict) -> bo
     """Create a staged guestless Outlook event at once. False sends it to a
     Create card: it has guests, is on a Google calendar, is past the cap, the
     create failed, the install turned the option off, or the main calendar
-    is only read (the card step says so)."""
+    is only read (the card step says so). A create with no clear answer gets
+    no card: the event may be there."""
     if not _guestless_enabled() or not _is_guestless(ev) or _calendar_write_refusal():
         return False
     start, end = _event_time_local(ev.get("start", "")), _event_time_local(ev.get("end", ""))
@@ -241,13 +242,15 @@ def _create_guestless_event(channel: str, thread_ts: str | None, ev: dict) -> bo
                   "location": _resolve_online_location(ev.get("location", ""), online),
                   "body": ev.get("body", ""), "online": online, "hold": _is_hold(ev),
                   **_repeat_fields(ev)}
-    if _execute_event_create(channel, thread_ts, None, event_data, announce=False):
+    made = _execute_event_create(channel, thread_ts, None, event_data, announce=False)
+    if made:
         with _guestless_lock:
             _guestless_created.setdefault(str(thread_ts or channel), []).append(
                 (subject, _event_time_text(start)))
         return True
     _guestless_release(key)
-    return False
+    # None: the event may be there, and the conversation says to look.
+    return made is None
 
 
 def _announce_guestless(channel: str, thread_ts: str | None) -> None:

@@ -340,6 +340,18 @@ def test_a_tap_mints_and_consumes_its_token_as_a_dm_card_does(bot, home):
         assert "Sent." in _thread(fe, "main", key)[-1]["text"]
 
 
+def test_a_tap_on_a_finished_draft_says_sent_only_when_it_was(bot):
+    """A deleted draft and one that waits in the send queue are finished too."""
+    for sent in (False, True):
+        ns, fe, mail = bot.make()
+        channel, card_id = ns["_post_send_confirmation"]("main", _ask(fe), DRAFT)
+        ns["_mark_draft_confirmation"](DRAFT, "consumed", sent=sent)
+        with patch("subprocess.run", side_effect=mail.run):
+            _press(ns, fe, channel, card_id)
+        text = json.dumps(fe.store.message(channel, card_id), default=str)
+        assert ("Already sent" in text) is sent and not mail.sent, text
+
+
 def test_a_second_tap_and_a_changed_draft_send_nothing(bot):
     ns, fe, mail = bot.make()
     key = _ask(fe)
