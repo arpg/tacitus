@@ -799,8 +799,8 @@ def _resolve_year(month: int, day: int, year: int | None, today: date) -> date |
 # What joins two clocks of a list, their dates left out ("2 PM or Wed Dec 2 at
 # 10 AM"), a line that names the zone of all of them ("All times are Eastern"),
 # and a clock that a person's words place ("2 PM here").
-_LIST_JOIN = re.compile(r"\s*(?:,|,?\s*\b(?:or|and)\b)[\s,]*(?:(?:on|at|from)\b\s*)*", re.I)
-_ALL_TIMES = re.compile(r"\b(?:all\s+(?:the\s+)?times|times\s+(?=are\b|in\b))(?:\s+(?:below|above|listed|are|in))*(?=\s)", re.I)
+_LIST_JOIN = re.compile(r"\s*(?:[,;\n]|[,;]?\s*\b(?:or|and)\b)[\s,*•-]*(?:(?:on|at|from)\b\s*)*", re.I)
+_ALL_TIMES = re.compile(r"\b(?:all\s+(?:the\s+)?times|times(?=\s+(?:are|in)\b))(?:\s+(?:below|above|listed|are|in))*(?=\s)", re.I)
 _PLACED_IN_WORDS = re.compile(r"\s*\(?(?:here|mine|yours|in\s+[A-Z]\w+|(?:[a-z]+\s+){1,3}time)\b", re.I)
 
 
@@ -825,8 +825,7 @@ def zone_on_each(text: str, tz: ZoneInfo, today: date | None = None) -> str:
         return None if h is None else datetime(day.year, day.month, day.day, h, int(c.group("m") or 0) % 60, tzinfo=zone).astimezone(tz)
 
     day = today or datetime.now(tz).date()
-    clocks = [c for c in _CLOCK.finditer(text) if (c.group("m") or c.group("ap") or c.group("h2") or c.group("noon2"))
-              and text[c.start() - 1:c.start()] != "T"]  # an ISO time has its own offset
+    clocks = [c for c in _CLOCK.finditer(text) if c.group("m") or c.group("ap") or c.group("h2") or c.group("noon2")]
     zones, ends = [list(x) for x in zip(*(zone_at(c.end()) for c in clocks))] or ([], [])
     add: dict[int, str] = {}
     lists: list[list[int]] = []
@@ -840,7 +839,7 @@ def zone_on_each(text: str, tz: ZoneInfo, today: date | None = None) -> str:
     for times in lists:
         named = {zones[i] for i in times} - {""}
         if len(named) != 1 or min(named).startswith("in ") or (
-                len(times) == 2 and text[:clocks[times[1]].start()].rstrip().endswith(",")
+                len(times) == 2 and text[ends[times[0]]:clocks[times[1]].start()].strip() == ","
                 and on_our_clock(times[0]) == on_our_clock(times[1])):
             continue
         add.update((i, min(named)) for i in times if not zones[i])
@@ -849,7 +848,7 @@ def zone_on_each(text: str, tz: ZoneInfo, today: date | None = None) -> str:
         add.update((i, min(of_all)) for i, c in enumerate(clocks)
                    if not zones[i] and i not in add and not _PLACED_IN_WORDS.match(text, c.end()))
     for i in sorted(add, reverse=True):
-        text = f"{text[:clocks[i].end()]} {add[i]}{text[clocks[i].end():]}"
+        text = f"{text[:clocks[i].end()].rstrip()} {add[i]} {text[clocks[i].end():].lstrip(' ')}"
     return text
 
 

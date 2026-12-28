@@ -391,6 +391,13 @@ def test_a_clock_in_another_zone_is_read_in_that_zone():
     ("Tue Dec 1 at 2 PM ET or 3 PM", ["12-01 12:00", "12-01 13:00"]),
     ("Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM (all times ET)", ["12-01 12:00", "12-02 08:00"]),
     ("Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM. All times are Eastern.", ["12-01 12:00", "12-02 08:00"]),
+    ("Tue Dec 1, 2-3 PM or Wed Dec 2, 4-5 PM ET", ["12-01 12:00", "12-02 14:00"]),
+    ("Tue Dec 1, 14:00 or 15:00 ET", ["12-01 12:00", "12-01 13:00"]),
+    ("- Tue Dec 1, 2 PM\n- Wed Dec 2, 10 AM ET", ["12-01 12:00", "12-02 08:00"]),
+    ("Tue Dec 1, 2 PM; Wed Dec 2, 10 AM ET", ["12-01 12:00", "12-02 08:00"]),
+    ("Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM (times in ET)", ["12-01 12:00", "12-02 08:00"]),
+    ("Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM. Times are Eastern.", ["12-01 12:00", "12-02 08:00"]),
+    ("Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM. These times are ET.", ["12-01 12:00", "12-02 08:00"]),
     ("Times are in ET. Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM MT.", ["12-01 14:00", "12-02 10:00"]),
     # a clock with its own zone, or that a person's words place, keeps it
     ("Tue Dec 1 at 2 PM your time or 3 PM ET", ["12-01 14:00", "12-01 13:00"]),
