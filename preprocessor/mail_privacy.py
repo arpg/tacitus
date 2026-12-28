@@ -539,6 +539,7 @@ def _keep_closest(rec: dict, prev: dict | None, cfg: dict) -> dict:
         # Quoted words alone count as that only when both texts say so.
         both = facts.get("quoted") if facts.get("topic") else old.get("quoted")
         facts["quoted"] = sorted({*both, *old["quoted"]}) if both and old.get("quoted") else []
+    facts = privacy_rules.with_quoted(facts, old)
     facts["listed"] = facts.get("listed") or old.get("listed") or ""
     facts["participants"] = list(dict.fromkeys([*(facts.get("participants") or []), *(old.get("participants") or [])]))
     if old.get("topic") and (not facts.get("topic") or not old.get("exempt")):
@@ -826,10 +827,12 @@ def facts_view(obj: dict) -> dict:
 
 
 def keep_context(cfg: dict | None = None) -> dict:
-    """privacy_rules.context(), with `cfg`'s keep list when one is given."""
-    ctx = privacy_rules.context()
+    """privacy_rules.context(), with `cfg`'s keep list when one is given, and
+    room for the decisions on the people this one read's messages quote
+    (privacy_rules._quoted_level)."""
+    ctx = {**privacy_rules.context(), "quoted_levels": {}}
     if cfg is not None:
-        ctx = {**ctx, "cfg": cfg, "keep": remote_llm.keep_list(cfg)}
+        ctx |= {"cfg": cfg, "keep": remote_llm.keep_list(cfg)}
     return ctx
 
 
@@ -2040,8 +2043,8 @@ def gated_read(tool: str, verb: str, argv: list) -> bool:
 
 
 def _gmail_whole(m: dict) -> dict:
-    """The WHOLE_SCORE of a Gmail row: what all its text parts say, the HTML
-    form included, since the read shows each of them."""
+    """The WHOLE_SCORE of a Gmail row: what all its text parts say and whom
+    they quote, the HTML form included, since the read shows each of them."""
     parts = m.get("text_parts")
     texts = [t for t in (m.get("body"), *(parts if isinstance(parts, (list, tuple)) else [parts]))
              if isinstance(t, str) and t]
@@ -2049,7 +2052,7 @@ def _gmail_whole(m: dict) -> dict:
              for kind, t in [*(("text", t) for t in texts),
                              *(("html", t) for t in [*texts, m.get("html")] if isinstance(t, str) and "<" in t)]]
     said = admissions_filter.match(str(m.get("subject") or ""), *whole)
-    return {admissions_filter.WHOLE_SCORE: said} if said["score"] else {}
+    return admissions_filter.score_mark(said, *whole)
 
 
 def _gmail_row(m: dict) -> dict:
@@ -2160,7 +2163,7 @@ _QUOTE_HEADS = (
     # a reply's attribution line, which a mail program may wrap
     re.compile(r"^[ \t>]*On\b[^\n]{0,300}(?:\n[^\n]{0,300})?\bwrote[ \t]*:", re.I | re.M),
 )
-QUOTED_PEOPLE_CAP = 400
+QUOTED_PEOPLE_CAP = privacy_rules.QUOTED_FROM_CAP
 
 
 def _quoted_people(*texts) -> list[str]:
@@ -2938,7 +2941,8 @@ def _text_counts(rec: dict | None, dec: dict | None, msg: dict, text: str) -> bo
     record's decision `dec`: its text, or what its reader said of the rest
     (WHOLE_SCORE). A record of applicant mail says all that a text can say,
     with the act of the user that opens it (privacy_rules.OWNER_ACTS), and so
-    does one of the user's own message made with the words it quotes."""
+    does one of the user's own message made with the words it quotes. Whom
+    the text quotes counts for these too (_quoted_closer)."""
     if rec is None or dec is None:
         return True
     if dec["level"] == "local":
@@ -2952,6 +2956,24 @@ def _text_counts(rec: dict | None, dec: dict | None, msg: dict, text: str) -> bo
     return bool(text.strip() or msg.get(admissions_filter.WHOLE_SCORE))
 
 
+def _quoted_closer(rec: dict, dec: dict, msg: dict, text: str, *, index: dict, ctx: dict) -> dict:
+    """The closest of a record's decision and the one it gives with the
+    people quoted in the text its message shows here added to its facts. A
+    closer one is noted in `ctx["closer"]`, as text_decision does."""
+    if dec["level"] == "local":
+        return dec
+    facts = facts_of(rec)
+    more = privacy_rules.with_quoted(facts, privacy_rules.quoted_people(msg, text, ctx))
+    if more == facts:
+        return dec
+    here = decision_of({**rec, "keep_facts": more}, index=index, ctx=ctx)
+    if privacy_rules.rank(here["level"]) >= privacy_rules.rank(dec["level"]):
+        return dec
+    if "closer" in ctx and msg.get("id"):
+        ctx["closer"][msg["id"]] = (rec, msg, more)
+    return here
+
+
 def text_decision(rec: dict | None, msg: dict, text: str, cfg: dict, *, index: dict,
                   ctx: dict, own=lambda: False) -> dict:
     """The keep decision for a Graph-shaped message whose text the caller
@@ -2962,7 +2984,7 @@ def text_decision(rec: dict | None, msg: dict, text: str, cfg: dict, *, index: d
     has one (_store_closer)."""
     dec = decision_of(rec, index=index, ctx=ctx) if rec is not None else None
     if not _text_counts(rec, dec, msg, text):
-        return dec
+        return _quoted_closer(rec, dec, msg, text, index=index, ctx=ctx)
     if rec is not None:
         # What the user opened, he opened by its sender or its thread, and a
         # row can leave these out.
@@ -3171,7 +3193,7 @@ _MAIL_MARKS = {"message-id", "received", "mime-version", "return-path"}
 _FROM_LINES, _TO_LINES, _DATE_LINES = {"from", "sender"}, {"to", "cc"}, {"date", "sent"}
 # The names of these lines where the mail program speaks another language.
 _LINE_NAMES = {name: line for line, names in {
-    "from": "von,de,da,van,från,fra", "to": "an,à,a,para,pour,aan,till,til",
+    "from": admissions_filter.FROM_NAMES, "to": "an,à,a,para,pour,aan,till,til",
     "date": "datum,fecha,data",
     "sent": "gesendet,envoyé,enviado,enviado el,enviada,enviada em,inviato,verzonden,skickat,sendt",
     "subject": "betreff,objet,asunto,assunto,oggetto,onderwerp,ämne,emne"}.items() for name in names.split(",")}
@@ -3639,7 +3661,23 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str,
     tool, verb = as_graph_read(tool, verb, argv)
     if tool != "graph_actions" or verb not in RELEASE_VERBS:
         return stdout, ""
-    return _release(verb, argv, run_id, stdout)
+    out, refusal = _release(verb, argv, run_id, stdout)
+    if f'"{admissions_filter.WHOLE_SCORE}"' in out:
+        try:
+            out = json.dumps(_unmarked(json.loads(out)), indent=2, default=str)
+        except ValueError:
+            pass        # an error text, which has no rows
+    return out, refusal
+
+
+def _unmarked(data):
+    """A read's JSON with the WHOLE_SCORE of its rows taken off, in place:
+    it is for the gate, and it names the people a message quotes."""
+    for row in [data, *((data.get("messages") or []) if isinstance(data, dict) else data
+                        if isinstance(data, list) else [])]:
+        if isinstance(row, dict):
+            row.pop(admissions_filter.WHOLE_SCORE, None)
+    return data
 
 
 # ── Teams chats ───────────────────────────────────────────────────────
@@ -3961,6 +3999,11 @@ def _with_note(data, note: str):
 
 
 def read_view(verb: str, data, *, turn=None):
+    """_read_view with no mark of a reader left on a row (_unmarked)."""
+    return _unmarked(_read_view(verb, data, turn=turn))
+
+
+def _read_view(verb: str, data, *, turn=None):
     """A read's JSON (get-message, get-conversation, search-mail or
     list-mail, as graph_actions prints it) as the chat-reads rule hands it
     to a hosted turn, for an owner process that read the mail itself (the

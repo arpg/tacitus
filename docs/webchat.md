@@ -891,7 +891,7 @@ a card's buttons.
 
 | Condition | Source | Level |
 |---|---|---|
-| Tacitus stopped (the bot's service); no briefing today | the sentinel's `results.json`, every 10 minutes | problem |
+| Tacitus stopped (the bot's service, or its container); no briefing today | the sentinel's `results.json`, every 10 minutes | problem |
 | Scheduled work stopped (the cron heartbeat) | the sentinel | problem, pushes |
 | Claude sign-in needs you; Codex sign-in needs you | the sentinel, for each model in use here (model_routing.watched); ea-bot's own sign-in, and yours for the one that sorts the mail (codex_login.py, claude_login.py) | problem, pushes. Each carries Sign in again, which says `connect Codex` or `connect Claude` (preprocessor/hosted_signin.py), except where the card cannot work, and it clears at once when the new login is in place; warn while it stops nothing: Claude, itself signed in, does the work of a Codex that is signed out, or no task and no scheduled plugin needs Claude and Codex is signed in |
 | Mail sign-in needs you (the ledger sync's last run found no Outlook token); Mail helper stopped (the mediator's unit, where mail mediation is on) | the sentinel | problem, pushes. Mail sign-in needs you carries Sign in again, which says `connect Outlook` (preprocessor/outlook_signin.py), except where the Graph gate holds the sign-in with its sign-in from the chat off (the default); it clears once a chat sign-in saved, before the sentinel's next run |
@@ -899,7 +899,7 @@ a card's buttons.
 | Work held: the pause cannot be read, so no scheduled run starts and chat answers nothing | the pause as a scheduled run reads it (`ea_config.scheduled_pause`), on each tick | problem, pushes |
 | Mail and calendar are not read: the owner's record of which ones to read (`~/.ea-private/accounts.json`) is there and cannot be read | that record (`accounts.owner_choice`), on each tick | problem, pushes |
 | Start at boot is off; a second copy runs; no afternoon update; no weekly review; a scheduled job failed (a briefing, the weekly review, or a calendar protection write); held messages stuck; running an older copy; a check the sentinel adds later | the sentinel | warn |
-| Checks stopped (the sentinel's results are over 40 minutes old) | the sentinel's `results.json` | warn |
+| Checks stopped (the sentinel's results are over 40 minutes old; not while Tacitus is paused, nor in the first minutes after the computer starts) | the sentinel's `results.json` | warn |
 | Outlook is not answering, or is limiting Tacitus | `circuit-breakers.json`, the Graph lanes | warn, however long (Microsoft's outage asks nothing of the owner) |
 | A service is not answering | `circuit-breakers.json`, another service | warn |
 | A safety check failed / needs a look | the boundary audit's state (daily) | problem (a FAIL), pushes; warn (WARN only) |
@@ -1441,8 +1441,8 @@ Today through the ledger: a "done" verdict is a close proposal ("Looks
 done?"), a held reply is its question in the reply queue. A record an
 older run stored with its list (`view`) is read as its text alone. The
 call returns True, so run-agent.sh writes the post marker
-and the sentinel's "No briefing today" and "No afternoon update" keep
-working. With Home only, Today shows each of today's texts folded under
+and the sentinel's "A briefing is missing" and "An afternoon update is
+missing" keep working. With Home only, Today shows each of today's texts folded under
 the list ("This afternoon's update", "This morning's briefing"), as the
 post would have shown it, with Ask, and the push opens that text
 (`#/home/<agent>`); it waits for the end of quiet hours, and Today in view

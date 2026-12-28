@@ -195,7 +195,7 @@ def candidate_rows(db) -> list:
 _GRAPH = None
 
 # The mail reads the sync makes, counted per call (_Counted): each call
-# counts as one request (Gmail's get_folder makes none), but
+# counts as one request (Gmail's get_folder takes the sign-in and makes none), but
 # get_inbox_index, which says how many it made.
 COUNTED = frozenset({"get_folder", "get_message_fields", "get_conversation_fields",
                      "get_inbox_index"})
@@ -1160,6 +1160,18 @@ def compare(rows, index: InboxIndex | None, inbox_id: str, seen: dict) -> dict:
     return res
 
 
+def _inbox_id(backoff, before) -> tuple[str, dict]:
+    """The inbox folder's id and {}; "" and the line to print when the mail
+    service does not give it."""
+    try:
+        return _get_inbox_folder_id(), {}
+    except Exception as e:
+        out = {"error": f"Could not get inbox folder: {e}"}
+        if _note_throttle(backoff, before, e):
+            out["backoff"] = f"skipping the next {backoff.skips} checks"
+        return "", out
+
+
 def cmd_check(args):
     """Check inbox state for all active ledger items with message IDs."""
     _load_env()
@@ -1183,7 +1195,10 @@ def cmd_check(args):
     db.close()
 
     if not rows:
-        print(json.dumps({"checked": 0, "closed": 0}))
+        # The sentinel reads the mail sign-in's state from this line, so a run
+        # with no row still asks for the inbox.
+        _, bad = _inbox_id(backoff, before)
+        print(json.dumps(bad or {"checked": 0, "closed": 0}))
         return
 
     # How this run reads: every row (per-row, shadow, a listing run's full
@@ -1208,13 +1223,9 @@ def cmd_check(args):
 
     if full:
         # Get inbox folder ID once
-        try:
-            inbox_id = _get_inbox_folder_id()
-        except Exception as e:
-            out = {"error": f"Could not get inbox folder: {e}"}
-            if _note_throttle(backoff, before, e):
-                out["backoff"] = f"skipping the next {backoff.skips} checks"
-            print(json.dumps(out))
+        inbox_id, bad = _inbox_id(backoff, before)
+        if bad:
+            print(json.dumps(bad))
             return
     else:
         inbox_id = index.folder_id

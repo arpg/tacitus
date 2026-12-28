@@ -14,7 +14,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_BOT_CLAUDE` | `scripts/ea-bot-shell.sh`, `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
 | `EA_BOT_COLLECT_OUT` | `run-plugin.sh` |  |
 | `EA_BOT_EA_DIR` | `scripts/install/setup-ea-user-macos.sh`, `scripts/install/setup-ea-user.sh` |  |
-| `EA_BOT_HOME` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/entrypoint.sh`, `deploy/enable-codex.sh`, `deploy/enable-dashboard.sh`, `deploy/enable-deck-builder.sh`, and 33 more | `/home/ea-bot` |
+| `EA_BOT_HOME` | `deploy/apply-host-macos.sh`, `deploy/apply-host.sh`, `deploy/docker/entrypoint.sh`, `deploy/enable-codex.sh`, `deploy/enable-dashboard.sh`, `deploy/enable-deck-builder.sh`, and 32 more | `/home/ea-bot` |
 | `EA_BOT_PLUGIN_DIR` | `run-plugin.sh` |  |
 | `EA_BOT_PLUGIN_STATE` | `run-plugin.sh` |  |
 | `EA_BOT_PYTHON3` | `run-plugin.sh` |  |
@@ -46,7 +46,7 @@ here. Run `python3 scripts/env_table.py --write` to remake this file.
 | `EA_CODEX_CLI` | `scripts/ea-doctor.py` |  |
 | `EA_CODEX_MODEL` | `deploy/enable-codex.sh` |  |
 | `EA_CODEX_SRC` | `deploy/enable-codex.sh` |  |
-| `EA_CONTAINER` | `preprocessor/codex_login.py`, `preprocessor/mail_mediation.py`, `scripts/ea-doctor.py` |  |
+| `EA_CONTAINER` | `preprocessor/codex_login.py`, `preprocessor/log_paths.py`, `preprocessor/mail_mediation.py`, `preprocessor/sentinel_host.py`, `scripts/ea-doctor.py` |  |
 | `EA_CORE_DIR` | `preprocessor/plugin_install.py`, `preprocessor/plugin_registry.py` |  |
 | `EA_CRONTAB_MASTER` | `preprocessor/sentinel.py` |  |
 | `EA_CRON_DIR` | `deploy/deny-resident-cron.sh` | `/usr/lib/cron` |
