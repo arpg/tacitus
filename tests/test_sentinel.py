@@ -30,6 +30,19 @@ os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-sentinel-")
 sys.path.insert(0, str(HERE.parent / "preprocessor"))
 
 import sentinel  # noqa: E402
+import sentinel_host  # noqa: E402
+
+_REAL_EXPECTED = sentinel._expected
+
+
+@pytest.fixture(autouse=True)
+def _a_host_with_the_reports(monkeypatch):
+    """A test runs as on a Linux host whose schedule has every report, with
+    no wait between two looks; the per-kind tests below say otherwise."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("EA_CONTAINER", raising=False)
+    monkeypatch.setattr(sentinel, "_expected", lambda agent: True)
+    monkeypatch.setattr(sentinel, "LOOK_WAIT_S", 0)
 
 
 def _setup(tmp: Path):
@@ -49,8 +62,8 @@ def _setup(tmp: Path):
 
 
 class _FakeProc:
-    def __init__(self, stdout):
-        self.stdout = stdout
+    def __init__(self, stdout, returncode=0, stderr=""):
+        self.stdout, self.returncode, self.stderr = stdout, returncode, stderr
 
 
 def _fake_systemctl(mapping):
@@ -127,7 +140,12 @@ def test_briefing_new_install_grace():
     with tempfile.TemporaryDirectory() as td:
         _setup(Path(td))
         # POST_SUCCESS_FILE absent entirely -> pass quietly
-        ok, detail = sentinel.check_briefing_posted()
+        orig = sentinel._local_now
+        sentinel._local_now = _fake_local_now(datetime(2026, 6, 10, 10, 0))
+        try:
+            ok, detail = sentinel.check_briefing_posted()
+        finally:
+            sentinel._local_now = orig
         assert ok
         assert "new install" in detail
 
@@ -427,6 +445,7 @@ def test_deferred_queue_recent_ok():
 def test_recent_failures_detects_fatal():
     with tempfile.TemporaryDirectory() as td:
         _setup(Path(td))
+        sentinel.BOOTSTRAP_FILE.write_text(json.dumps({"marker_first_seen_ts": time.time() - 9 * 86400}))
         (sentinel.LOG_DIR / "morning-briefing-20260610-040001.log").write_text(
             "starting...\nFATAL: preprocessor failed and no stale briefing\n")
         ok, detail = sentinel.check_recent_failures()
@@ -737,10 +756,10 @@ def test_a_codex_that_gives_no_answer_or_has_no_work_alerts_nobody(codex_sign_in
     assert sentinel.check_ea_bot_codex_login()[0] and sentinel.check_owner_codex_login()[0]
     codex_sign_in.update({cl.ASSISTANT: cl.SIGNED_OUT, cl.OWNER: cl.SIGNED_OUT, "sorts": False})
     assert sentinel.check_owner_codex_login()[0], "its sign-in is the owner's own affair"
-    for up in (["claude"], None):
+    for up, says in ((["claude"], "does not apply"), (None, "check skipped")):
         codex_sign_in.update({"up": up, "sorts": True})
-        assert "does not apply" in sentinel.check_ea_bot_codex_login()[1]
-        assert "does not apply" in sentinel.check_owner_codex_login()[1]
+        for ok, detail in (sentinel.check_ea_bot_codex_login(), sentinel.check_owner_codex_login()):
+            assert ok and says in detail
 
 
 @pytest.mark.parametrize("gone", ["signed-out", "refused"])
@@ -787,7 +806,10 @@ def test_a_claude_that_sorts_no_mail_alerts_nobody(codex_sign_in):
     """Mail sorting is off, or a local model or Codex does it."""
     codex_sign_in.update({"up": ["claude", "codex"], "claude_refused": True})
     assert "does not apply" in sentinel.check_owner_claude_login()[1]
-    for up in (["codex"], [], None):
+    codex_sign_in["up"] = None
+    ok, detail = sentinel.check_owner_claude_login()
+    assert ok and "check skipped" in detail
+    for up in (["codex"], []):
         codex_sign_in.update({"up": up, "claude_sorts": True})
         assert sentinel.check_owner_claude_login() == (True, "Claude is not set up here; check does not apply")
 
@@ -964,6 +986,13 @@ def test_total_delivery_failure_logs_locally():
         assert "alert_delivery_failed" in log
 
 
+def _forget_problems():
+    """The state as it is KNOWN_S after a problem went away."""
+    state = json.loads(sentinel.STATE_FILE.read_text())
+    state["known"] = {key: at - sentinel.KNOWN_S for key, at in state["known"].items()}
+    sentinel.STATE_FILE.write_text(json.dumps(state))
+
+
 def test_recovery_message_once():
     with tempfile.TemporaryDirectory() as td:
         _setup(Path(td))
@@ -977,6 +1006,9 @@ def test_recovery_message_once():
         orig_enabled = sentinel._ea_enabled
         sentinel._ea_enabled = lambda: True
         try:
+            rc = sentinel.cmd_check(as_json=False, force_alert=False)
+            assert rc == 0 and len(rec.calls) == 1      # it may be back at once
+            _forget_problems()
             rc = sentinel.cmd_check(as_json=False, force_alert=False)
             assert rc == 0
             assert len(rec.calls) == 2
@@ -1070,7 +1102,7 @@ def test_afternoon_missed_alarms():
                 {"afternoon-catchup": {"date": "2026-06-09", "ts": "x"}}))  # stale
             ok, detail = sentinel.check_afternoon_posted()
             assert not ok, detail
-            assert "did not post today" in detail
+            assert "did not post" in detail
         finally:
             sentinel._local_now = orig
 
@@ -1144,8 +1176,8 @@ def test_deploy_integrity_tolerates_a_docs_only_gap_but_not_a_runtime_one(monkey
 
 
 def test_breaker_detail_names_the_service_and_error_kind_only():
-    """The detail is fingerprinted: a failure count or the full error text
-    would re-alert on every probe of a dead service."""
+    """The service, and one of a fixed set of kinds of error: no failure
+    count and no text of the error."""
     import retry_policy
     orig = retry_policy.open_breakers
     retry_policy.open_breakers = lambda: [
@@ -1156,7 +1188,7 @@ def test_breaker_detail_names_the_service_and_error_kind_only():
         ok, detail = sentinel.check_circuit_breakers()
         assert not ok
         assert detail.startswith("circuit breaker OPEN: remote-llm (HTTP 5xx), "
-                                 "remote-llm-tune (timed out after 330s) ")
+                                 "remote-llm-tune (timeout) ")
         assert "15" not in detail and "<html>" not in detail
         retry_policy.open_breakers = lambda: []
         assert sentinel.check_circuit_breakers() == (True, "no open circuit breakers")
@@ -1180,7 +1212,7 @@ def test_breaker_detail_says_what_each_graph_lane_does():
 
     try:
         assert detail("graph") == (
-            "circuit breaker OPEN: graph (HTTP 5xx after 6 attempts) — "
+            "circuit breaker OPEN: graph (HTTP 5xx) — "
             "the owner's own mail actions still try once each")
         bg = detail("graph-background")
         assert bg.endswith("— background mail jobs are failing fast"), bg
@@ -1211,10 +1243,10 @@ def test_an_outage_that_answers_502_503_and_504_in_turn_is_one_alert():
                 {"service": "graph-background", "failures": 3,
                  "last_error": f"HTTP {c} after 6 attempts"}]
             seen.add(sentinel.check_circuit_breakers()[1])
-        assert len(seen) == 1 and "HTTP 5xx after 6 attempts" in seen.pop()
+        assert len(seen) == 1 and "(HTTP 5xx)" in seen.pop()
         retry_policy.open_breakers = lambda: [
             {"service": "graph", "failures": 3, "last_error": "HTTP 429 after 6 attempts"}]
-        assert "(HTTP 429 after 6 attempts)" in sentinel.check_circuit_breakers()[1]
+        assert "(HTTP 429)" in sentinel.check_circuit_breakers()[1]
     finally:
         retry_policy.open_breakers = orig
 
@@ -1250,6 +1282,420 @@ def test_a_graph_breaker_alerts_only_after_it_stays_open_for_the_grace():
         assert "graph-background" not in text
     finally:
         retry_policy.open_breakers = orig
+
+
+# ---------------------------------------------------------------------------
+# Each kind of install: a fresh one gives no alert, a real fault does
+# ---------------------------------------------------------------------------
+
+sys.path.insert(0, str(HERE.parent / "scripts" / "install"))
+import install_plan  # noqa: E402
+
+KINDS = ("linux", "mac", "docker")
+WEDNESDAY_LATE = datetime(2026, 6, 10, 20, 0)
+
+
+class _Install:
+    """A made-up install: what its service manager, its containers and its
+    model programs answer. `down` holds the services that do not run,
+    `calls` every command asked."""
+
+    def __init__(self, monkeypatch, tmp, kind, chat, web, models):
+        import accounts
+        import claude_login
+        import codex_login
+        import ea_config
+        import launchd_labels
+        import mail_mediation
+        import mediator_ping
+        import resident_bridge
+        self.kind, self.down, self.disabled, self.calls = kind, set(), set(), []
+        self.units = {"ea-mail-mediator"} | ({"ea-chat-bot"} if chat else set())
+        self.log_in = {m: None for m in models}       # nobody signed in yet
+        self.crontab = install_plan.setup_block(profile="x", code="/opt/ea-system", log_dir=tmp / "logs",
+                                                reports="weekdays", chat=chat, drafting=True, webchat=web)
+        _setup(tmp)
+        mp = monkeypatch
+        mp.setattr(sys, "platform", "darwin" if kind == "mac" else "linux")
+        if kind == "docker":
+            mp.setenv("EA_CONTAINER", "docker")
+        private = tmp / "private"
+        private.mkdir(mode=0o700)
+        (private / "crontab").write_text(self.crontab)
+        mp.setattr(sentinel.owner_trust, "private_dir", lambda: private)
+        mp.setattr(sentinel, "_expected", _REAL_EXPECTED)
+        mp.setattr(sentinel, "SERVICE", "ea-chat-bot.service")
+        mp.setattr(sentinel, "DEPLOY_DIR", tmp / "bot-home" / "ea-system")
+        mp.setattr(sentinel, "BOT_INSTANCE_FILE", tmp / "bot-home" / "bot-instance.json")
+        mp.setattr(sentinel, "TAGGER_LOG", tmp / "logs" / "mail-tagger.log")
+        mp.setattr(sentinel, "_local_now", _fake_local_now(WEDNESDAY_LATE))
+        mp.setattr(sentinel, "_models_watched", lambda: list(models))
+        mp.setattr(sentinel, "_claude_spare", lambda: False)
+        mp.setattr(sentinel, "_claude_covers", lambda account: False)
+        mp.setattr(claude_login, "status", lambda account: {"loggedIn": self.log_in["claude"]})
+        mp.setattr(codex_login, "owner_used", lambda: "codex" in models)
+        mp.setattr(codex_login, "state", lambda account: {
+            None: codex_login.UNKNOWN, True: codex_login.SIGNED_IN, False: codex_login.SIGNED_OUT,
+        }[self.log_in["codex"]])
+        mp.setattr(accounts, "configured", lambda kind, **kw: "graph")
+        mp.setattr(resident_bridge, "enabled", lambda: True)
+        mp.setattr(resident_bridge, "session_id", lambda: "")
+        mp.setattr(mail_mediation, "mediation_active_for_resident", lambda: True)
+        mp.setattr(mediator_ping, "ping", lambda t: (
+            (False, "the mediator did not answer a request within 10 s") if "ea-mail-mediator" in self.down
+            else (True, "the mediator answered a request within 10 s")))
+        mp.setattr(ea_config, "get_chat_source", lambda: ({"frontend": "web" if web else "slack", "web": {}}, True))
+        mp.setattr(sentinel_host, "mode_has_chat", lambda: chat)
+        mp.setattr(sentinel_host, "_web_answers", lambda cfg: "ea-chat-bot" not in self.down)
+        mp.setattr(sentinel.shutil, "which", lambda name: f"/usr/bin/{name}" if kind == "linux" else None)
+        mp.setattr(launchd_labels, "label", lambda name: f"org.example.{name}")
+        plists = tmp / "plists"
+        plists.mkdir()
+        for u in self.units:
+            (plists / f"org.example.{u}.plist").write_text("")
+        mp.setattr(launchd_labels, "plist_path", lambda label: plists / f"{label}.plist")
+        mp.setattr(sentinel.subprocess, "run", self.run)
+
+    def run(self, argv, **kw):
+        self.calls.append(argv)
+        words = " ".join(argv)
+        if argv[0] == "crontab" and self.kind != "docker":
+            return _FakeProc(self.crontab)
+        if argv[0] == "systemctl" and self.kind == "linux" and "--user" not in argv:
+            unit = argv[-1].removesuffix(".service")
+            if unit not in self.units:
+                return _FakeProc("not-found\n" if "LoadState" in words else "inactive\n", 0)
+            if "is-active" in argv:
+                return _FakeProc("failed\n" if unit in self.down else "active\n")
+            if "is-enabled" in argv:
+                return _FakeProc("disabled\n" if unit in self.disabled else "enabled\n")
+            return _FakeProc("loaded\n")
+        if argv[0] == "launchctl" and self.kind == "mac":
+            if argv[1] == "print-disabled":
+                return _FakeProc("".join(f'\t"org.example.{u}" => {"disabled" if u in self.disabled else "enabled"}\n'
+                                         for u in self.units))
+            return (_FakeProc("", 113) if argv[-1].removeprefix("system/org.example.") in self.down
+                    else _FakeProc("service = {\n\tpid = 41\n}\n"))
+        if argv[0] in ("crontab", "systemctl", "launchctl"):
+            raise FileNotFoundError(argv[0])
+        return _FakeProc("", 128)       # git, in a folder that is not there
+
+    def failing(self):
+        return {r["check"]: r["detail"] for r in sentinel.run_checks() if not r["ok"]}
+
+    def in_use(self):
+        """Two weeks later: every job ran, and every sign-in was made."""
+        long_ago = time.time() - 14 * 86400
+        sentinel.BOOTSTRAP_FILE.write_text(json.dumps({"marker_first_seen_ts": long_ago, "bot_seen_ts": long_ago}))
+        (sentinel.STATE_FILE.parent / "running.json").write_text(json.dumps({"last": time.time(), "since": long_ago}))
+        self.log_in = dict.fromkeys(self.log_in, True)
+        now = datetime.now(timezone.utc).isoformat()
+        sentinel.POST_SUCCESS_FILE.write_text(json.dumps(
+            {a: {"date": WEDNESDAY_LATE.date().isoformat(), "ts": now} for a in sentinel.MONITORED_AGENTS}))
+        sentinel.LEDGER_SYNC_LOG.write_text('{"closed": 0}\n')
+
+
+@pytest.fixture
+def install(monkeypatch, tmp_path):
+    def make(kind, chat=True, web=True, models=("claude",)):
+        inst = _Install(monkeypatch, tmp_path, kind, chat, web, models)
+        monkeypatch.setattr(sentinel, "_updater_release", lambda live=None: None)
+        sentinel._note_run()
+        return inst
+    return make
+
+
+@pytest.mark.parametrize("models", [("claude",), ("codex",), ("claude", "codex"), ()])
+@pytest.mark.parametrize("chat,web", [(False, False), (True, True), (True, False)])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_fresh_install_of_each_kind_gives_no_alert(install, kind, chat, web, models):
+    """Before the first briefing, with nobody signed in: reviewer (no chat),
+    the chat modes on the web chat and on Slack, each set of models."""
+    inst = install(kind, chat, web, models)
+    results = sentinel.run_checks()
+    assert [r for r in results if not r["ok"]] == []
+    assert [r for r in results if "crashed" in r["detail"]] == []
+    assert len(results) == len(sentinel.CHECKS)
+    inst.log_in = dict.fromkeys(inst.log_in, False)       # the program is there, no sign-in yet
+    assert inst.failing() == {}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_check_that_cannot_apply_says_so(install, kind):
+    """No green lie: a check with nothing to look at names that."""
+    inst = install(kind, chat=False, web=False, models=("codex",))
+    inst.crontab = ""
+    (sentinel.owner_trust.private_dir() / "crontab").write_text("")
+    said = {r["check"]: r["detail"] for r in sentinel.run_checks()}
+    for name in ("service_active", "service_enabled", "briefing_posted", "afternoon_posted",
+                 "weekly_audit", "ea_bot_login", "gmail_sign_in", "resident_pane"):
+        assert sentinel_host.NOT_HERE in said[name], (name, said[name])
+    if kind != "linux":
+        assert sentinel_host.NOT_HERE in said["no_duplicate_bot"]
+        assert not [c for c in inst.calls if c[0] == "systemctl"]
+    if kind == "docker":
+        assert sentinel_host.NOT_HERE in said["deploy_integrity"]
+
+
+@pytest.mark.parametrize("kind,step", [
+    ("linux", "sudo systemctl restart ea-chat-bot"),
+    ("mac", "sudo launchctl kickstart -k system/org.example.ea-chat-bot"),
+    ("docker", "docker compose restart bot")])
+def test_a_stopped_bot_alerts_on_each_kind_with_its_own_step(install, kind, step):
+    inst = install(kind)
+    assert inst.failing() == {}
+    inst.down = {"ea-chat-bot"}
+    found = inst.failing()          # on the first day too
+    assert list(found) == ["service_active"]
+    assert "NOT listening" in found["service_active"] and found["service_active"].endswith(step)
+
+
+def test_a_container_that_never_answered_is_still_starting(install):
+    inst = install("docker")
+    inst.down = {"ea-chat-bot"}
+    assert inst.failing() == {}
+
+
+@pytest.mark.parametrize("kind", ["linux", "mac"])
+def test_a_bot_that_will_not_start_with_the_computer_alerts(install, kind):
+    inst = install(kind)
+    inst.disabled = {"ea-chat-bot"}
+    assert "reboot" in inst.failing()["service_enabled"]
+
+
+@pytest.mark.parametrize("kind,step", [
+    ("linux", "sudo systemctl restart ea-mail-mediator"),
+    ("mac", "sudo launchctl kickstart -k system/org.example.ea-mail-mediator"),
+    ("docker", "docker compose restart mediator")])
+def test_a_stopped_mail_helper_alerts_on_each_kind(install, kind, step):
+    inst = install(kind)
+    inst.down = {"ea-mail-mediator"}
+    assert inst.failing()["mail_mediator"].endswith(step)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_missed_briefing_and_a_lost_sign_in_alert_once_in_use(install, monkeypatch, kind):
+    inst = install(kind, models=("claude", "codex"))
+    monkeypatch.setattr(sentinel, "CHECKS", [c for c in sentinel.CHECKS if c[0] != "deploy_integrity"])
+    inst.in_use()
+    assert inst.failing() == {}
+    posted = json.loads(sentinel.POST_SUCCESS_FILE.read_text())
+    posted["morning-briefing"]["date"] = "2026-06-09"
+    sentinel.POST_SUCCESS_FILE.write_text(json.dumps(posted))
+    assert "NEVER RAN" in inst.failing()["briefing_posted"]
+    inst.log_in = {"claude": False, "codex": False}
+    assert {"ea_bot_login", "ea_bot_codex_login", "owner_codex_login"} <= set(inst.failing())
+    old = time.time() - 3600
+    os.utime(sentinel.LEDGER_SYNC_LOG, (old, old))
+    assert "STALE" in inst.failing()["cron_heartbeat"]
+
+
+def test_a_lost_deployed_tree_alerts_after_the_first_day(install):
+    inst = install("linux")
+    assert inst.failing() == {}
+    inst.in_use()
+    assert "DEPLOY TREE UNSAFE" in inst.failing()["deploy_integrity"]
+
+
+def test_the_checks_jobs_have_time_after_the_computer_wakes(install):
+    inst = install("mac")
+    inst.in_use()
+    old = time.time() - 9 * 3600
+    os.utime(sentinel.LEDGER_SYNC_LOG, (old, old))
+    running = sentinel.STATE_FILE.parent / "running.json"
+    running.write_text(json.dumps({"last": old, "since": old - 86400}))
+    sentinel._note_run()
+    assert sentinel.check_cron_heartbeat()[0]
+    was = json.loads(running.read_text())
+    running.write_text(json.dumps({**was, "since": time.time() - 46 * 60}))
+    sentinel._note_run()
+    assert not sentinel.check_cron_heartbeat()[0]
+
+
+def test_a_service_that_restarts_is_looked_at_again(monkeypatch):
+    answers = iter([(False, "stopping"), (True, "running")])
+    monkeypatch.setattr(sentinel, "_bot_state", lambda: next(answers))
+    assert sentinel.check_service_active() == (True, "running")
+    monkeypatch.setattr(sentinel, "_bot_state", lambda: (False, "x is failed"))
+    assert not sentinel.check_service_active()[0]
+
+
+def test_an_unreadable_schedule_keeps_the_checks_on(install, monkeypatch):
+    install("linux")
+    monkeypatch.setattr(sentinel_host, "schedule", lambda: None)
+    assert _REAL_EXPECTED("morning-briefing") is True
+
+
+def test_a_report_that_another_schedule_runs_is_still_expected(install, monkeypatch):
+    """No line here, yet it posted before: expected while reports have a
+    schedule."""
+    import ea_config
+    install("linux")
+    monkeypatch.setattr(sentinel_host, "schedule", lambda: "")
+    assert _REAL_EXPECTED("morning-briefing") is False
+    sentinel.POST_SUCCESS_FILE.write_text(json.dumps({"morning-briefing": {"date": "2026-06-09", "ts": "x"}}))
+    monkeypatch.setattr(ea_config, "get_report_schedule", lambda *a: "weekdays")
+    assert _REAL_EXPECTED("morning-briefing") is True
+    monkeypatch.setattr(ea_config, "get_report_schedule", lambda *a: "none")
+    assert _REAL_EXPECTED("morning-briefing") is False
+
+
+# ---------------------------------------------------------------------------
+# An alert that nobody could take, and two schedules
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def alerts(monkeypatch, tmp_path):
+    """cmd_check with one check that fails in the words of `say["text"]`
+    ("" is well), a chat that takes nothing, and a push that is `push`."""
+    import push_notify
+    _setup(tmp_path)
+    say = {"text": "a thing is broken", "name": "thing", "push": "not configured", "pushed": []}
+    rec = _PostRecorder(results={"ea-assistant": False, "personal": False})
+    monkeypatch.setitem(sys.modules, "chat_alerts", rec)
+    monkeypatch.setattr(sentinel, "_ea_enabled", lambda: True)
+    monkeypatch.setattr(sentinel.time, "sleep", lambda s: None)
+
+    def run():
+        name = say["name"]
+        monkeypatch.setattr(sentinel, "CHECKS", [(name, lambda: (not say["text"], say["text"] or "fine"))])
+        return sentinel.cmd_check(as_json=False, force_alert=False)
+
+    def push(trigger, body, **kw):
+        say["pushed"].append(kw["note"])
+        return say["push"]
+    monkeypatch.setattr(push_notify, "push", push)
+    return say, rec, run
+
+
+def _age_state(**by):
+    state = json.loads(sentinel.STATE_FILE.read_text())
+    sentinel.STATE_FILE.write_text(json.dumps({k: v - by.get(k, 0) if k in by else v for k, v in state.items()}))
+
+
+def test_an_alert_with_no_channel_is_tried_again_and_then_once_an_hour(alerts):
+    say, rec, run = alerts
+    for _ in range(sentinel.QUICK_TRIES + 4):
+        assert run() == 1
+    assert len(rec.calls) == 3 * sentinel.QUICK_TRIES        # two tries and the fallback, each run
+    _age_state(last_try_ts=sentinel.SLOW_TRY_S)
+    run()
+    assert len(rec.calls) == 3 * (sentinel.QUICK_TRIES + 1)
+    assert json.loads(sentinel.results_file().read_text())["since"], "the results name it all the same"
+    rec.calls.clear()
+    say["text"] = ""
+    assert run() == 0
+    _forget_problems()
+    assert run() == 0
+    assert rec.calls == [], "an alert that reached nobody has no recovery to tell"
+
+
+def test_the_push_takes_an_alert_that_no_chat_took(alerts):
+    say, rec, run = alerts
+    say["push"] = "sent"
+    run()
+    run()
+    assert len(say["pushed"]) == 1 and "found a problem" in say["pushed"][0]
+    say["text"] = ""
+    run()
+    _forget_problems()
+    run()
+    assert len(say["pushed"]) == 2 and say["pushed"][1].endswith("is well again.")
+
+
+def test_a_stopped_bot_is_pushed_though_the_chat_stored_the_post(alerts):
+    say, rec, run = alerts
+    rec.results.clear()                                      # the post is taken
+    run()
+    assert say["pushed"] == []
+    say.update(name="service_active", text="ea-chat-bot is inactive")
+    run()
+    assert len(say["pushed"]) == 1
+    say["text"] = "ea-chat-bot is failed"                    # one outage, another word for it
+    run()
+    assert len(say["pushed"]) == 1
+
+
+def test_an_age_that_grows_is_the_same_alert(alerts):
+    say, rec, run = alerts
+    rec.results.clear()
+    for age in ("47m", "57m", "3h", "2.5d"):
+        say["text"] = f"log untouched for {age} (15-min job)"
+        run()
+    assert len(rec.calls) == 1
+    say["text"] = "log missing"
+    run()
+    assert len(rec.calls) == 2
+
+
+def test_two_schedules_give_one_alert(alerts):
+    say, rec, run = alerts
+    rec.results.clear()
+    held = sentinel._only_run()
+    assert run() == 0 and rec.calls == [], "while another run is on, this one ends"
+    held.close()
+    run()
+    run()
+    assert len(rec.calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# sentinel_host: what this computer answers
+# ---------------------------------------------------------------------------
+
+def test_the_schedule_is_read_where_each_kind_keeps_it(monkeypatch, tmp_path):
+    ran = lambda *a: (lambda argv, **kw: _FakeProc(*a))  # noqa: E731
+    monkeypatch.setattr(sentinel_host.subprocess, "run", ran("1 2 * * * x\n"))
+    assert sentinel_host.schedule() == "1 2 * * * x\n"
+    monkeypatch.setattr(sentinel_host.subprocess, "run", ran("", 1, "no crontab for owner"))
+    assert sentinel_host.schedule() == ""
+    monkeypatch.setattr(sentinel_host.subprocess, "run", ran("", 1, "not allowed"))
+    assert sentinel_host.schedule() is None
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    monkeypatch.setattr(sentinel.owner_trust, "private_dir", lambda: tmp_path)
+    assert sentinel_host.schedule() is None
+    (tmp_path / "crontab").write_text("3 4 * * * y\n")
+    assert sentinel_host.schedule() == "3 4 * * * y\n"
+
+
+def test_the_bots_container_is_asked_as_its_health_check_asks(monkeypatch):
+    """A 401 in the server's own words is a bot that runs; any other answer
+    or none is not. The request carries no credential."""
+    import io
+    seen = []
+
+    class Opener:
+        def __init__(self, answer):
+            self.answer = answer
+
+        def open(self, req, timeout):
+            seen.append(req)
+            raise self.answer
+
+    def ask(answer, web):
+        monkeypatch.setattr(sentinel_host.urllib.request, "build_opener", lambda *a: Opener(answer))
+        return sentinel_host._web_answers(web)
+
+    def refused(code, body):
+        return sentinel_host.urllib.error.HTTPError("u", code, "no", {}, io.BytesIO(body))
+
+    assert ask(refused(401, b'{"error": "not the owner"}'), {})
+    assert seen[-1].full_url == "http://bot:8470/chat/api/me" and seen[-1].get_header("Host") == "127.0.0.1:8470"
+    assert not {"Authorization", "Cookie"} & set(seen[-1].headers)
+    assert ask(refused(401, b'{"error": "not the owner"}'), {"port": 8500, "base_path": "/"})
+    assert seen[-1].full_url == "http://bot:8500/api/me"
+    assert not ask(refused(401, b"a proxy's page"), {})
+    assert not ask(refused(502, b""), {})
+    assert not ask(OSError("no route"), {})
+
+
+def test_a_mediator_that_could_not_be_asked_is_no_answer(monkeypatch):
+    import mediator_ping
+    for line, state in (("the mediator answered a request within 10 s", True),
+                        ("the mediator did not answer a request within 10 s", False),
+                        ("the request did not run (OSError)", None)):
+        monkeypatch.setattr(mediator_ping, "ping", lambda t: (state is True, line))
+        assert sentinel_host.container_mediator()[0] is state
 
 
 if __name__ == "__main__":
