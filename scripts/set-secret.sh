@@ -71,7 +71,7 @@ mv -f "$TMP" "$FILE"
 trap - EXIT
 unset VALUE
 
-LEN=$(grep -a -E "^${NAME}=" "$FILE" | head -1 | cut -d= -f2- | tr -d '\n' | wc -c)
+LEN=$(grep -a -E "^${NAME}=" "$FILE" | head -1 | cut -d= -f2- | tr -d '\n' | wc -c | tr -d ' ')   # a Mac's wc puts spaces before the number
 echo "set-secret: $NAME saved to $FILE ($LEN characters, mode 600)."
 CHECK=$(python3 -c "
 import sys; sys.path.insert(0, sys.argv[1])
