@@ -173,7 +173,7 @@ class Stream:
         while len(out) < n:
             line = self.resp.fp.readline().decode().rstrip("\n")
             if line == "":
-                if "data" in cur:
+                if "data" in cur and cur.get("event") != "ping":
                     out.append(cur)
                 cur = {}
                 continue
@@ -1393,10 +1393,10 @@ def test_a_chunked_body_is_read(fe):
     assert ev.wait(5) and got[0].text == "in chunks"
 
 
-def test_an_idle_stream_gets_ping_comments(fe):
+def test_an_idle_stream_gets_pings_the_page_can_hear(fe):
     s = Stream(fe)
     try:
-        lines = s.lines(lambda seen: ": ping" in seen)
+        lines = s.lines(lambda seen: seen.count("event: ping") == 2)  # at the start, then each ping_s
         assert lines[0] == "retry: 3000"
     finally:
         s.close()
@@ -1541,9 +1541,9 @@ def test_an_event_right_after_the_stream_subscribes_is_not_skipped(fe, monkeypat
     try:
         seen: list[str] = []
         deadline = time.monotonic() + 3
-        while time.monotonic() < deadline and not any(x.startswith("data: ") for x in seen):
+        while time.monotonic() < deadline and not any(x.startswith('data: {"') for x in seen):  # a ping's is {}
             seen.append(s.resp.fp.readline().decode().rstrip("\n"))
-        data = [json.loads(x[6:]) for x in seen if x.startswith("data: ")]
+        data = [json.loads(x[6:]) for x in seen if x.startswith('data: {"')]
         assert data and data[0]["text"] == "landed as the stream opened"
     finally:
         s.close()

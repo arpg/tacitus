@@ -422,8 +422,10 @@ DEFAULT_BIND = "127.0.0.1"
 DEFAULT_PORT = 8470
 DEFAULT_BASE = "/chat"
 
-# Seconds between the comment lines that keep an idle event stream open.
+# Seconds between the pings that keep an idle event stream open.
 PING_S = 20.0
+# An event and not a comment, so the page hears it and knows its stream lives.
+PING = b"event: ping\ndata: {}\n\n"
 # How often an idle event stream checks that its client is still there: a
 # client that left frees its connection slot within this, not at the ping.
 GONE_CHECK_S = 1.0
@@ -7229,7 +7231,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     sys_version = ""
     server: _Server
     # Socket reads and writes; a stalled client is dropped. An event
-    # stream writes a comment every ping_s seconds, well inside it.
+    # stream writes a ping every ping_s seconds, well inside it.
     timeout = HANDLER_TIMEOUT_S
 
     def log_message(self, fmt: str, *args: Any) -> None:
@@ -8676,7 +8678,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _events(self, query: dict) -> None:
         """The event stream: replay after Last-Event-ID (or ?since=), then
-        live events, with a comment line every ping_s seconds. A client that
+        live events, with a `ping` event every ping_s seconds. A client that
         closed its end is noticed within GONE_CHECK_S, so streams opened and
         dropped fast (by a relayed device, say) do not hold the connection
         slots until the next ping."""
@@ -8702,7 +8704,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("X-Accel-Buffering", "no")
             self._common_headers()
             self.end_headers()
-            self.wfile.write(b"retry: 3000\n\n")
+            self.wfile.write(b"retry: 3000\n\n" + PING)
             # Live events count from the subscription, not from now: a
             # client that acts once it reads the first line must not have
             # its event fall before a later watermark and be skipped.
@@ -8731,7 +8733,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     if self._client_gone():
                         break
                     if time.monotonic() >= next_ping:
-                        self.wfile.write(b": ping\n\n")
+                        self.wfile.write(PING)
                         self.wfile.flush()
                         next_ping = time.monotonic() + fe.ping_s
                     continue
