@@ -800,7 +800,7 @@ def _resolve_year(month: int, day: int, year: int | None, today: date) -> date |
 # 10 AM"), words that name the zone of all of them ("All times are Eastern", "both ET"),
 # and a clock that a person's words place ("2 PM here").
 _LIST_JOIN = re.compile(r"\s*(?:[,;\n]|[,;]?\s*\b(?:or|and)\b)[\s,*•-]*(?:(?:on|at|from)\b\s*)*", re.I)
-_ALL_TIMES = re.compile(r"\b(?:all\s+(?:the\s+)?times|times(?=\s+(?:are|in)\b)|(?:all|both)(?!\s+(?:are|in)\b))(?:\s+(?:below|above|listed|are|in))*(?=\s)", re.I)
+_ALL_TIMES = re.compile(r"\b(?:all\s+(?:the\s+)?times|times(?=\s+(?:are|in)\b)|(?:all|both))(?:\s+(?:below|above|listed|are|in))*(?=\s)", re.I)
 _PLACED_IN_WORDS = re.compile(r"\s*\(?(?:here|mine|yours|in\s+[A-Z]\w+|(?:[a-z]+\s+){1,3}time)\b", re.I)
 
 

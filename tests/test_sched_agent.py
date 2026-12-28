@@ -391,6 +391,7 @@ def test_a_clock_in_another_zone_is_read_in_that_zone():
     ("Tue Dec 1 at 2 PM ET or 3 PM", ["12-01 12:00", "12-01 13:00"]),
     ("Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM (all times ET)", ["12-01 12:00", "12-02 08:00"]),
     ("Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM, both ET.", ["12-01 12:00", "12-02 08:00"]),
+    ("Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM, both in ET.", ["12-01 12:00", "12-02 08:00"]),
     ("Tue Dec 1 at 2 PM. We are all in Boston.", ["12-01 14:00"]), ("Tue Dec 1 at 2 PM. Both of us are in Boston.", ["12-01 14:00"]),
     ("Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM. All times are Eastern.", ["12-01 12:00", "12-02 08:00"]),
     ("Tue Dec 1, 2-3 PM or Wed Dec 2, 4-5 PM ET", ["12-01 12:00", "12-02 14:00"]),
