@@ -190,6 +190,8 @@ def test_a_card_outcome_joins_the_conversation_that_asked_for_it(tree):
     assert set(cards) == {"acted"}
     web = cards["acted"]
     assert web["label"] == "done" and web["features"]["card_kind"] == "send"
+    for title in ("Confirm reschedule", "Confirm change"):
+        assert cl.card_kind({"text": f":lock: *{title}*"}) == "event_update"
     # the pointer in thread A names it: the card belongs to that conversation
     assert web["thread_ref"] == cl.thread_ref("main", tree.keys.a)
     assert web["features"]["interaction_type"] == "owner_ask" and web["origin"] == "card"

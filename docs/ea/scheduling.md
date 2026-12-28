@@ -174,10 +174,12 @@ key. A hold and an event created with no card settle no row.
 object. The Create button then makes it on that Google calendar instead
 of Outlook. Any address in `calendar_accounts` of `user-profile.json`
 works, or a key from `scheduling-preferences.json` such as
-`google_family`; `"outlook"` or no key is Outlook. A Google event
-invites no one: leave `attendees` empty (the bot refuses the card
-otherwise), and `online` and `hold` are ignored. Repeat keys work the
-same. To put one event on BOTH calendars, stage a JSON array with an
+`google_family`; `"outlook"` or no key is Outlook. `attendees` and
+`optional_attendees` work as on Outlook: the card names each guest and
+Google mails the invitations. Give each guest's email address; ask when
+you do not have it. `"online": true` puts the user's own link on an event
+with guests; without it there is none. `hold` is ignored. Repeat keys work
+the same. To put one event on BOTH calendars, stage a JSON array with an
 Outlook object and a Google object; each gets its own Create button.
 Moving or deleting a Google event works the same way: put `"calendar":
 "<account>"` in `pending-event-update.json` or `pending-event-delete.json`
@@ -186,8 +188,12 @@ on that calendar. Google ids come from
 `google_calendar_client.py get-events --email <account> --start <ISO> --end <ISO>`:
 `id` is one occurrence, `recurring_event_id` is the whole series. A
 series id moves or deletes every occurrence; an occurrence id only that
-one. A move changes the time, title or location; to change a series'
-days, delete it and stage a new one.
+one. To add or remove a guest, put `attendees` in
+`pending-event-update.json`: the full list of guests after the change
+(`get-events` lists the guests of today). Leave the key out and the guests
+stay as they are. The last guest is taken off in the calendar itself: an
+empty list changes nothing. Google tells the guests of a move or a delete.
+To change a series' days, delete it and stage a new one.
 
 **A calendar that is only read:** when a calendar verb answers
 `"status": "unsupported"`, or the bot says there is no button because it

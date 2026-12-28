@@ -731,10 +731,12 @@ non-time settings (VIP list, per-contact overrides, solver weights).
   (it sends proper Outlook invites).
 - For personal/family events: also `pending-event.json`, with
   `"calendar": "<Google account>"` (an address from `calendar_accounts` in
-  `user-profile.json`) and
-  no attendees to put it on that Google calendar. The same key on
+  `user-profile.json`) to put it on that Google calendar. Guests go in
+  `attendees` and Google mails them; one with no email address in reach is
+  a question, never a guess. The same key on
   `pending-event-update.json` / `pending-event-delete.json`, with the
-  Google `event_id` from `get-events`, moves or deletes it there. Do NOT
+  Google `event_id` from `get-events`, moves, changes the guests of
+  (`attendees`: the full list after the change) or deletes it there. Do NOT
   reach for
   the Google Calendar MCP write verbs; they are denied in
   `/home/ea-bot/ea-system/scripts/disallowed-tools.txt` on every lane. The one un-gated calendar

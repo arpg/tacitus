@@ -121,7 +121,7 @@ ALLOWED = {
     "commute": r"For my commute|Not for my commute",
     "privacy": r"Show this thread to (Tacitus|\{\})|Keep it private again",
     "cancel": r"Cancel|\{\}",
-    "send": r"Send|Schedule|Create|Reschedule|Delete|Publish|Push|Sign in|\{\}",
+    "send": r"Send|Schedule|Create|Reschedule|Change|Delete|Publish|Push|Sign in|\{\}",
 }
 # Labels the app used for these acts before the six verbs; none may come back.
 RETIRED = {

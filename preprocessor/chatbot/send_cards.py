@@ -82,7 +82,7 @@ def _calendar_name(event_data: dict) -> str:
 
 def _event_failed_line(done: str, error, event_data: dict, began: bool) -> str:
     """What a card says when an event's create, move or delete failed; `done`
-    is "created", "rescheduled" or "deleted". Once the calendar step ran
+    is "created", "rescheduled", "changed" or "deleted". Once the calendar step ran
     (`began`), no answer is no proof that nothing changed."""
     client = _calendar_name(event_data)
     why = _plain_error(error, client)

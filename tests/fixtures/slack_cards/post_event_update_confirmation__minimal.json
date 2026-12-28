@@ -2,7 +2,7 @@
   "blocks": [
     {
       "text": {
-        "text": ":lock: *Confirm reschedule*",
+        "text": ":lock: *Confirm change*",
         "type": "mrkdwn"
       },
       "type": "section"
@@ -45,7 +45,7 @@
           "style": "primary",
           "text": {
             "emoji": true,
-            "text": ":calendar: Reschedule",
+            "text": ":calendar: Change",
             "type": "plain_text"
           },
           "type": "button",
@@ -72,7 +72,7 @@
         "blocks": [
           {
             "text": {
-              "text": ":lock: *Confirm reschedule*",
+              "text": ":lock: *Confirm change*",
               "type": "mrkdwn"
             },
             "type": "section"
@@ -115,7 +115,7 @@
                 "style": "primary",
                 "text": {
                   "emoji": true,
-                  "text": ":calendar: Reschedule",
+                  "text": ":calendar: Change",
                   "type": "plain_text"
                 },
                 "type": "button",
@@ -137,7 +137,7 @@
           }
         ],
         "channel": "D_OWNER",
-        "text": ":lock: *Confirm reschedule*\n*Event:* Project sync\n*When:* Tue Oct 6 2026, 2:00 PM MDT to Tue Oct 6 2026, 2:30 PM MDT\n*Organizer:* you"
+        "text": ":lock: *Confirm change*\n*Event:* Project sync\n*When:* Tue Oct 6 2026, 2:00 PM MDT to Tue Oct 6 2026, 2:30 PM MDT\n*Organizer:* you"
       },
       "method": "chat_postMessage"
     },
@@ -151,7 +151,7 @@
     {
       "kwargs": {
         "channel": "C_MAIN",
-        "text": ":lock: The Reschedule button for this event is in your DM: <https://example.slack.com/archives/D_OWNER/p1700000001000200|open it>",
+        "text": ":lock: The Change button for this event is in your DM: <https://example.slack.com/archives/D_OWNER/p1700000001000200|open it>",
         "thread_ts": "1700000000.000100",
         "unfurl_links": false,
         "unfurl_media": false
@@ -185,7 +185,7 @@
     "blocks": [
       {
         "text": {
-          "text": ":lock: *Confirm reschedule*",
+          "text": ":lock: *Confirm change*",
           "type": "mrkdwn"
         },
         "type": "section"
@@ -228,7 +228,7 @@
             "style": "primary",
             "text": {
               "emoji": true,
-              "text": ":calendar: Reschedule",
+              "text": ":calendar: Change",
               "type": "plain_text"
             },
             "type": "button",
@@ -250,7 +250,7 @@
       }
     ],
     "channel": "D_OWNER",
-    "text": ":lock: *Confirm reschedule*\n*Event:* Project sync\n*When:* Tue Oct 6 2026, 2:00 PM MDT to Tue Oct 6 2026, 2:30 PM MDT\n*Organizer:* you"
+    "text": ":lock: *Confirm change*\n*Event:* Project sync\n*When:* Tue Oct 6 2026, 2:00 PM MDT to Tue Oct 6 2026, 2:30 PM MDT\n*Organizer:* you"
   },
-  "text": ":lock: *Confirm reschedule*\n*Event:* Project sync\n*When:* Tue Oct 6 2026, 2:00 PM MDT to Tue Oct 6 2026, 2:30 PM MDT\n*Organizer:* you"
+  "text": ":lock: *Confirm change*\n*Event:* Project sync\n*When:* Tue Oct 6 2026, 2:00 PM MDT to Tue Oct 6 2026, 2:30 PM MDT\n*Organizer:* you"
 }
