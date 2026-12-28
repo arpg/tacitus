@@ -2237,7 +2237,7 @@ empty key, it stops with one line naming that key:
 
 ### Deck hosting
 
-`assistant` and `collaborator` only, and optional. The core carries only the hosting
+`assistant` and `collaborator` only, on Linux only, and optional. The core carries only the hosting
 boundary for a deck plugin: `sudo bash deploy/enable-deck-builder.sh`
 (`--status`, `--rollback`) bind-mounts your presentations workspace
 read-only under `/srv/ea/` (`root:ea 0750`), copies your node for ea-bot

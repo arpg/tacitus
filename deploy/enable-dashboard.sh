@@ -29,7 +29,7 @@ set -uo pipefail
 
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 DEPLOY=/opt/ea-system; [ -d "$DEPLOY/preprocessor" ] || DEPLOY="$SRC"
-EA_BOT_HOME="$(getent passwd ea-bot | cut -d: -f6)"; EA_BOT_HOME="${EA_BOT_HOME:-/home/ea-bot}"
+EA_BOT_HOME="$(getent passwd ea-bot 2>/dev/null | cut -d: -f6)"; EA_BOT_HOME="${EA_BOT_HOME:-/home/ea-bot}"
 UNIT_DIR="$HOME/.config/systemd/user"
 UNIT="$UNIT_DIR/ea-dashboard.service"
 PORT="${EA_DASH_PORT:-8377}"
