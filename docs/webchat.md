@@ -3525,6 +3525,8 @@ reads as empty. So it only adds a hint beside Send on another address,
 with no link: "Your passkey was made at <host>. Send may ask you to go
 there." When a request to sign names this address, the hint leaves every
 card at once. Settings' passkey row names the remembered addresses.
+When the gate cannot use its passkey file, the row says so with the
+command that tells what to do, and a tap makes no new passkey.
 
 **One address per install.** A passkey, a day pass, the service worker and
 the installed app are each their origin's, so the bot answers a browser's

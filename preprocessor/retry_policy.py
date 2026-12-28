@@ -65,14 +65,15 @@ import json
 import os
 import time
 try:
+    import owner_trust as _owner_trust
     import atomic_io as _atomic
     import resident_io as _rio
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import atomic_io as _atomic
     from preprocessor import resident_io as _rio
-from pathlib import Path
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 STATE_FILE = EA_DIR / "state" / "circuit-breakers.json"
 
 FAILURE_THRESHOLD = 3        # consecutive exhausted-retry failures

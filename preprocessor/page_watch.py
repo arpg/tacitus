@@ -35,7 +35,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import resident_io  # noqa: E402  (writes into resident space go through it)
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+import owner_trust as _owner_trust  # noqa: E402
+EA_DIR = _owner_trust.ea_dir()
 WATCHES = EA_DIR / "state" / "page-watches.json"
 STATE = EA_DIR / "state" / "page-watch-state.json"
 FETCH = [sys.executable, str(HERE / "fetch_url.py")]

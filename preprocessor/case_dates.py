@@ -32,9 +32,12 @@ Pure over a case dict in either shape (the store's `parts`, the letters'
 from __future__ import annotations
 
 import json
-import os
 from datetime import date, timedelta
-from pathlib import Path
+
+try:
+    import owner_trust as _owner_trust
+except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
 
 OPEN_STATES = ("asked", "accepted", "drafted", "ready")
 STAGES = ("new", "undated", "quiet", "due", "ready", "closed")
@@ -135,7 +138,7 @@ def next_due(c: dict, today: date | None = None) -> date | None:
 
 
 def _config() -> dict:
-    ea = Path(os.environ.get("EA_DIR", os.path.expanduser("~/.ea")))
+    ea = _owner_trust.ea_dir()
     try:
         got = json.loads((ea / "config" / "ea-config.json").read_text())
         return got if isinstance(got, dict) else {}

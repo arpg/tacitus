@@ -78,9 +78,11 @@ try:
 except ModuleNotFoundError:  # imported as preprocessor.<module>
     from preprocessor import release_packages  # noqa: F401
 try:
+    import owner_trust as _owner_trust
     import http_answer
     import url_host
 except ModuleNotFoundError:
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import http_answer, url_host
 import requests
 from bs4 import BeautifulSoup
@@ -117,7 +119,7 @@ ACTION_LINK_KEYWORDS = re.compile(
 ALLOWED_SCHEMES = url_host.WEB_SCHEMES
 MAX_REDIRECTS = 5
 REDIRECT_STATUSES = (301, 302, 303, 307, 308)
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 LOG_PATH = EA_DIR / "logs" / "fetch-url.log"
 
 

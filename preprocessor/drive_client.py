@@ -62,7 +62,7 @@ except ImportError:  # the resident's shim forwards before any Google call
         pass
 
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 AUTH_DIR = EA_DIR / "auth"
 CLIENT_SECRET_FILE = AUTH_DIR / "google_client_secret.json"
 

@@ -68,7 +68,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -106,7 +105,7 @@ STOP_RULE_TEXT = ("No usage tips: do not post the weekly suggestion of something
 
 
 def _ea_dir(ea_dir=None) -> Path:
-    return Path(ea_dir) if ea_dir else Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+    return Path(ea_dir) if ea_dir else _owner_trust.ea_dir()
 
 
 def state_file(ea_dir=None) -> Path:

@@ -379,8 +379,7 @@ echo "=== Mail Mediation ==="
 if bash "$SCRIPT_DIR/deploy/enable-mail-mediation.sh"; then
     echo "Mail mediation enabled."
 else
-    echo "WARNING: mail mediation not fully enabled (tokens may not be authed yet)."
-    echo "  After Graph/Google auth completes, run:"
+    echo "WARNING: mail mediation is not fully on. The lines above say why and what to do. After that, run:"
     echo "    sudo bash $SCRIPT_DIR/deploy/enable-mail-mediation.sh"
 fi
 

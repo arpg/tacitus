@@ -1389,7 +1389,7 @@ def test_only_the_root_flag_turns_the_chat_sign_in_on():
         return re.search(rf"^{name}\(\)\{{\n(.*?)^\}}", script, re.M | re.S).group(1)
     assert "EA_GATE_CHAT_SIGNIN" not in body("update")
     assert "EA_GATE_CHAT_SIGNIN)=" in body("write_env")                # kept on a repair, never added
-    writers = [ln for ln in script.splitlines() if "EA_GATE_CHAT_SIGNIN=%s" in ln]
+    writers = [ln for ln in script.splitlines() if "EA_GATE_CHAT_SIGNIN=%s" in ln or "gate_setting EA_GATE_CHAT_SIGNIN" in ln]
     assert len(writers) == 1 and writers[0].strip() in body("chat_sign_in")
     assert "--chat-sign-in) chat_sign_in" in script and "--chat-sign-in on|off" in script
 

@@ -79,8 +79,10 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 try:
+    import owner_trust as _owner_trust
     import case_kinds as _ck
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import case_kinds as _ck
 
 Kind = _ck.Kind
@@ -88,7 +90,7 @@ norm_name = _ck.norm_name
 name_match = _ck.name_match
 real_url = _ck.real_url
 
-EA_DIR = Path(os.environ.get("EA_DIR", os.path.expanduser("~/.ea")))
+EA_DIR = _owner_trust.ea_dir()
 
 OPEN_STATES = _ck.OPEN_STATES
 METHODS = _ck.METHODS

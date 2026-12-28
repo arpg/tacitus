@@ -50,13 +50,15 @@ import re
 import subprocess
 import uuid
 try:
+    import owner_trust as _owner_trust
     import resident_io as _rio
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import resident_io as _rio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 REGISTRY = EA_DIR / "state" / "slack-sessions.json"
 MAX_AGE_DAYS = 7
 

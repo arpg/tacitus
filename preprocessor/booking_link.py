@@ -38,7 +38,6 @@ offered. Without --duration the meeting takes the first link's length.
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
@@ -59,8 +58,9 @@ import release_packages  # noqa: E402,F401  (this release's pinned packages firs
 import requests
 
 import outbound_log  # noqa: E402
+import owner_trust as _owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 ENGINE = Path(__file__).resolve().parent / "scheduling_engine.py"
 
 API = "https://api.cal.com/v2"

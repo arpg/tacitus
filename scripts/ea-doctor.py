@@ -1721,6 +1721,9 @@ def check_auth(ea_dir: Path, env: dict | None = None):
         elif got.get("why"):
             fail("auth: graph sign-in (the Graph gate)",
                  f"the gate has a Microsoft sign-in and could not renew it: {got['why']}", fix)
+        elif got.get("passkeys_unusable"):
+            fail("auth: graph sign-in (the Graph gate)",
+                 "the gate's passkey file cannot be used, so in enforce mode it sends nothing", fix)
         else:
             (ok if got.get("mode") == "enforce" else warn)(
                 "auth: graph sign-in (the Graph gate)",

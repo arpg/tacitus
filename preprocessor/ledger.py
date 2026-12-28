@@ -79,7 +79,7 @@ try:
 except ModuleNotFoundError:
     from preprocessor import cases as _cases
 
-EA_DIR = Path(os.environ.get("EA_DIR", os.path.expanduser("~/.ea")))
+EA_DIR = _owner_trust.ea_dir()
 DB_PATH = EA_DIR / "state" / "obligations-ledger.db"
 
 # ── Guarded open of a shared database ───────────────────────────────────

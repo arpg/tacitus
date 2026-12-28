@@ -66,7 +66,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 import re
 import threading
 import time
@@ -1601,10 +1600,7 @@ def _ea_dir() -> Path:
         import owner_trust
     except ModuleNotFoundError:
         from preprocessor import owner_trust
-    try:
-        return owner_trust.ea_dir()
-    except Exception:
-        return Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+    return owner_trust.ea_dir()
 
 
 class _Briefing:
