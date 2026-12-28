@@ -122,7 +122,7 @@ def seed(stub) -> None:
     stub.add(W.ROOM, "\n\n".join(f"Note {i}: the sensor on the north ridge read a steady value through the "
                                  f"night and the battery held." for i in range(1, 41)), thread_key=ask["thread_key"])
     stub.add(W.DIGEST, ":newspaper: Your morning digest: two worth a look.")
-    # Everything's list holds the long project's thread, woken by a reply: its tag, the header's and Active now's.
+    # Everything's list holds the long project's thread, woken by a reply: its tag, the header's and Recent's.
     import time
     long_room = room_of(stub, LONG_PROJECT)
     woke = stub.add(long_room, LONG_ASK + " for the long project", author="owner", at=time.time() - 2 * 86400)
@@ -273,11 +273,11 @@ def states(page, stub, size):
         talk(page)
         page.wait_for_selector("#thread-proj:not([hidden])")
 
-    def active_now():  # where the screen shows it (not under 480px tall)
+    def recent():  # where the screen shows it (not under 480px tall)
         main_talk()
-        if page.evaluate("Boolean($('act-all')) && getComputedStyle($('active')).display !== 'none'"):
-            page.click("#act-all")
-            page.wait_for_selector("#act-all[aria-pressed='true']")
+        if page.evaluate("Boolean($('recent-all')) && getComputedStyle($('recent')).display !== 'none'"):
+            page.click("#recent-all")
+            page.wait_for_selector("#recent-all[aria-pressed='true']")
 
     def search():
         project()
@@ -367,7 +367,7 @@ def states(page, stub, size):
                 ("the project explorer", keyed(more, "#ex-q")), ("an item's thread", keyed(item, "#item-text"))]
     states = [("home", home), ("conversation", main_talk), ("long title", long_title),
               ("long project", project_long), ("a project's threads", project), ("long reply halfway", notes_half),
-              ("a project's thread from everything", from_everything), ("active now, narrowed", active_now),
+              ("a project's thread from everything", from_everything), ("recent, narrowed", recent),
               ("search in a conversation", search), ("project tag", tag),
               ("the project explorer", more), ("the explorer, searched", more_found), ("a colour's menu", colour), ("to read's menu", to_read),
               ("settings", settings()), ("settings: notifications", settings("notify")),
@@ -534,7 +534,7 @@ RULES = r"""() => {
     const box = cut(inner(s), VW);
     for (const e of lifted) {
       if (e.contains(s) || (s.contains(e) && cs(e).position !== 'sticky') || e.classList.contains('scrim')) continue; // a sticky heading in it counts; a scrim dims by design
-      const o = cut(R(e), box);
+      const o = clippers(e).reduce((v, a) => cut(v, inner(a)), cut(R(e), box)); // the part its own scroller shows
       if (none(o, 2)) continue;
       const hit = document.elementFromPoint((o.l + o.r) / 2, (o.t + o.b) / 2);
       if (!hit || !e.contains(hit)) {

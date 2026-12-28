@@ -79,7 +79,7 @@ def test_a_link_to_a_thread_opens_it_over_its_channel_and_back_goes_to_the_chann
 
 def test_a_late_reply_in_an_old_thread_moves_no_row(app):
     """A reply the bot posts in the oldest thread keeps that thread's row in
-    its place: its reply line, its last words and its unread count change,
+    its place: its reply line, its last words and its count of new messages change,
     and nothing is reordered."""
     from playwright.sync_api import expect
     import webui_stub_server as W
@@ -92,7 +92,7 @@ def test_a_late_reply_in_an_old_thread_moves_no_row(app):
     stub.emit_bot(W.MAIN, "One more thing on this, much later.", thread_key=oldest)
     line = page.locator(f"#messages .trow[data-thread='{oldest}'] .rline")
     expect(line.locator(".r-text")).to_have_text("One more thing on this, much later.")
-    expect(line.locator(".badge")).to_have_text("1")
+    expect(line.locator(".r-new")).to_have_text("1 new")
     wait_for(lambda: rows.evaluate_all("(rs) => rs.map((r) => r.dataset.thread)"), equals=order)
     assert not errors, errors
 

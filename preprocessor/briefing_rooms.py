@@ -30,7 +30,7 @@ own list of threads, Slack's channel): the first item's title in plain
 words, with "and N more" for the rest (conversation_name; an item kept
 from hosted models is keep_gate's fixed words). Its last line
 says which briefing it comes from. On the web chat a post the owner has
-not answered stays out of Recent (web_frontend.is_conversation).
+not answered stays out of Recent (WebStore.recent).
 
 A room gets a post only when the registry binds it to the project, it is
 not archived, and the owner's own record (owner_rooms) names it. The

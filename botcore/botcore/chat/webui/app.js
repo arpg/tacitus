@@ -15,11 +15,12 @@
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const enc = encodeURIComponent;
 const EVENT_TYPES = ['message', 'update', 'reaction', 'card', 'status', 'file', 'channel', 'thread_state', 'release', 'read', 'light', 'home',
-  'home-item'];
+  'home-item', 'acted'];
 const CREATED = new Set(['message', 'card', 'file']); // the event types that post a message
 const KIND_ORDER = { main: 0, dm: 1, sched: 2, room: 3, digest: 4 };
 const NEW_THREAD = '+'; // never a thread key: every key opens with a letter or digit
 const EVERY = '*'; // Everything's list in S.threads: never a channel id
+const RECENT = '~'; // Recent's, in the bot's order
 const PAGE = 50;
 const QUOTED_LABEL = 'Rest of the body: the earlier messages it quotes';
 const CANCEL_WORDS = ['cancel', 'keep', 'skip', 'later', 'dismiss', 'one by one'];
@@ -94,7 +95,6 @@ const S = {
   looking: false,       // a look for a new release is under way
   lookedAt: 0,          // when the app last looked, coming back to the screen
   light: null,          // the status light's summary (GET /status, the `light` event)
-  titleCount: 0,        // the unread count in the page's title
 };
 
 const $ = (id) => document.getElementById(id);
@@ -123,8 +123,8 @@ function useBrand(b, keep = true) {
   }
   drawBrand();
 }
-// The window names where you are (Chat, a project, a thread or an item), then the app.
-const pageTitle = () => `${S.titleCount ? `(${S.titleCount}) ` : ''}${S.where ? `${S.where} · ` : ''}${B.product}`;
+// The window names where you are (Chat, a project, a thread or an item), then the app; first how many items wait on the owner.
+const pageTitle = () => `${waitingAll() ? `(${waitingAll()}) ` : ''}${S.where ? `${S.where} · ` : ''}${B.product}`;
 const CHAT = 'Chat'; // the main conversation's name in its header, its tab and the window
 // The names in the page's own markup (each [data-brand] element, the title, the labels and Settings' foot).
 function drawBrand() {
@@ -1236,8 +1236,10 @@ const hashFor = (ch, tk) => '#/' + enc(ch) + (tk ? '/' + enc(tk) : '');
 // The thread on screen shows no count while the page is in view: the owner is reading it (readSoon).
 const countOf = (k) => (k === tkey(S.channel, S.thread) && tagInView() ? 0 : S.unread.get(k) || 0);
 const unreadFor = (ch) => [...S.unread.keys()].reduce((n, k) => n + (k.startsWith(ch + '\n') ? countOf(k) : 0), 0);
-// What a place's count means: in the DM the requests that wait for a tap, elsewhere unread messages.
-const countFor = (c) => (c.kind === 'dm' ? c.waiting || 0 : unreadFor(c.id));
+// A number in a badge is what waits on the owner, the items Today lists (docs/webchat.md, One number); with Home off, the
+// requests that wait for a tap. A new message is a quiet dot with no number.
+const waitingAll = () => (homeOn() ? ((S.home || {}).left || []).length : S.channels.reduce((n, c) => n + (c.kind === 'dm' ? c.waiting || 0 : 0), 0));
+const newDot = () => h('span', { class: 'new-dot', role: 'img', 'aria-label': 'new messages' });
 
 // The bot's counts for a channel (its row, a `channel` or `read` event, a read's answer) take in every event up to
 // their `as_of`: they replace this page's unless the page has taken in a later event of the channel already.
@@ -1274,10 +1276,9 @@ function readSoon() {
 }
 
 // The top bar's colours (docs/webchat.md, Home beside the conversation): Everything, then each open project room as
-// a chip in its own colour with its unread count; More holds every room's options, the archived ones and New project.
+// a chip in its own colour with the number of what waits on the owner there and a dot for a new message; More holds every room's options, the archived ones and New project.
 // A chip narrows Home to its project and puts its conversation beside it. In a project the Everything chip counts
-// what waits on Home outside it, so a colour never hides work. A muted room shows its count in grey and adds nothing
-// to the title. The health room is no project (docs/webchat.md, Debug mode): hidden while debug mode is off, and in any
+// what waits on Home outside it, so a colour never hides work. A muted room shows no dot. The health room is no project (docs/webchat.md, Debug mode): hidden while debug mode is off, and in any
 // mode left out of the colours, Everything, the explorer, the counts and Find; the status sheet opens it.
 const backstage = (c) => Boolean(c && (c.hidden || c.diagnostic));
 const projectRoom = (c) => Boolean(c) && c.kind === 'room' && !backstage(c);
@@ -1301,7 +1302,7 @@ function chipOrder(lens, all) {
   add(lens);
   all.filter((c) => S.newRooms.has(c.id)).forEach(add); // one made while the app is open: about to be used
   all.filter((c) => c.pinned).forEach(add);
-  all.filter((c) => waitingIn(c) || countFor(c)).sort((a, b) => waitingIn(b) - waitingIn(a) || countFor(b) - countFor(a)).forEach(add);
+  all.filter((c) => waitingIn(c) || unreadFor(c.id)).sort((a, b) => waitingIn(b) - waitingIn(a) || unreadFor(b.id) - unreadFor(a.id)).forEach(add);
   [...all].sort((a, b) => (b.last_at || 0) - (a.last_at || 0)).forEach(add);
   return out;
 }
@@ -1314,25 +1315,26 @@ function wordFit(el) {
 }
 function renderChannels() {
   const lens = lensRoom(), main = mainChannel(), all = rooms(), away = lens ? waitingOut(lens) : 0;
-  const chip = (c, label, n, grey, on) => h('a', { class: 'chip' + (on ? ' on' : '') + (c.kind === 'room' ? ' room' : ''), href: hashFor(c.id),
+  const chip = (c, label, n, fresh, on) => h('a', { class: 'chip' + (on ? ' on' : '') + (c.kind === 'room' ? ' room' : ''), href: hashFor(c.id),
     'aria-current': on ? 'true' : null, 'data-room': c.kind === 'room' ? c.id : null, css: c.color ? { '--room-color': c.color } : null },
-  h('span', { class: 'c-name' }, label), n ? h('span', { class: 'badge' + (grey ? ' muted' : ''), 'aria-label': c.kind !== 'room'
-    ? `${n} waiting outside this project` : `${n} unread${c.muted ? ', muted' : ''}` }, String(n)) : null);
-  const row = $('channel-list'), every = main ? chip(main, 'Everything', away, true, !lens) : null;
+  h('span', { class: 'c-name' }, label), n ? h('span', { class: 'badge' + (c.kind === 'room' ? '' : ' muted'),
+    'aria-label': `${n} waiting${c.kind === 'room' ? '' : ' outside this project'}` }, String(n)) : null, fresh ? newDot() : null);
+  const row = $('channel-list'), every = main ? chip(main, 'Everything', away, lens ? newIn(EVERY, (ch) => ch === lens.id) : earlierNew(EVERY), !lens) : null;
   const had = row.contains(document.activeElement) ? document.activeElement.getAttribute('href') : ''; // a redraw keeps the focus on its chip
   document.body.classList.toggle('no-rooms', !all.length);
-  const chips = chipOrder(lens, all).map((c) => chip(c, channelName(c), countFor(c), c.muted, c === lens));
+  const chips = chipOrder(lens, all).map((c) => chip(c, channelName(c), waitingIn(c), newIn(c.id), c === lens));
   const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
-  let room = 0, used = 0;
-  const fit = () => { room = row.clientWidth; used = every ? every.offsetWidth : 0;
+  let room = Infinity, used = 0;
+  const fit = () => { room = Math.min(room, row.clientWidth); used = every ? every.offsetWidth : 0;
     let full = false; // in order: a chip that does not fit ends the line, so a later one never takes an earlier one's place
     return room ? chips.filter((el) => { const w = (used ? gap : 0) + el.offsetWidth; if (full || used + w > room) { full = true; return false; } used += w; return true; }) : chips; };
   // One or two projects: their chips alone, unless the line cannot hold them; archived ones count, the explorer is where they wait.
   $('all-rooms').hidden = S.channels.filter(projectRoom).length < 3;
-  const label = (left) => { $('all-rooms').replaceChildren('Projects', left ? h('span', { class: 'badge muted', 'aria-label': `${left} more` }, String(left)) : '');
+  const label = (left) => { $('all-rooms').textContent = left ? `Projects +${left}` : 'Projects';
     $('all-rooms').setAttribute('aria-label', left ? `Projects: ${left} more not shown` : 'Projects'); };
   let keep = [];
-  for (let pass = 0; pass < 3; pass++) { // Projects' count changes its width, and so the row's: fit again until they agree
+  label(0);
+  for (let pass = 0; pass < 3; pass++) { // Projects' count changes its width, and so the row's: fit again in the narrower one
     row.replaceChildren(...[every, ...chips].filter(Boolean));
     if (!pass) chips.forEach(wordFit); // a long name: its first words whole
     keep = fit();
@@ -1343,13 +1345,12 @@ function renderChannels() {
       keep.splice(0, keep.length, chips[0]);
     }
     label(all.length - keep.length);
-    if (row.clientWidth === room) break;
+    if (row.clientWidth >= room) break;
   }
   row.replaceChildren(...[every, ...keep.sort((a, b) => a.textContent.localeCompare(b.textContent))].filter(Boolean));
   const back = had && [...row.children].find((el) => el.getAttribute('href') === had);
   if (back) back.focus({ preventScroll: true });
   S.chipW = row.clientWidth;
-  S.titleCount = S.channels.reduce((n, c) => n + (!c.archived && !c.muted && !backstage(c) ? countFor(c) : 0), 0);
   document.title = pageTitle();
   talkHead();
 }
@@ -1367,6 +1368,7 @@ function renderThreads() {
   if (homeOn()) {
     renderChatSky();
     drawPeek();
+    document.title = pageTitle();
     keepField($('thread-list'), () => renderHome($('thread-list')));
   }
   if (S.ready && S.placed && !inThread()) drawRows();
@@ -1395,14 +1397,21 @@ const inThread = () => Boolean(S.thread && S.thread !== NEW_THREAD);
 const everyPlace = (c) => Boolean(c) && !c.archived && !backstage(c) && ['main', 'room', 'sched'].includes(c.kind);
 const listKey = () => (!lensRoom() && (chan(S.channel) || {}).kind === 'main' ? EVERY : S.channel);
 const sameRow = (x, ch, tk) => (x.channel || ch) === ch && threadOf(x) === tk;
-// Scheduling's threads are Everything's while they wait on the owner: the one rule of `activity()`.
-const schedWaits = (p) => waitsOn(p);
-const everyRow = (p) => { const c = chan(p.channel); return everyPlace(c) && (c.kind !== 'sched' || schedWaits(p)); };
-const listUnread = () => listKey() !== EVERY ? unreadFor(S.channel) : [...S.unread.keys()].reduce((n, key) => {
+// Scheduling's threads are Everything's while they wait on the owner: a card that acts, or Needs you off the shelf.
+const waitsOn = (p) => { const st = S.states.get(tkey(p.channel, threadOf(p))) || {};
+  return [p, ...(p.cards || [])].some(liveCard) || (st.state === 'needs_you' && !st.stale); };
+const everyRow = (p) => { const c = chan(p.channel); return everyPlace(c) && (c.kind !== 'sched' || waitsOn(p)); };
+// Whether a list (a place's, or Everything's) has a new message, but for the threads `but` names. A muted place says none.
+const newIn = (list, but = () => false) => [...S.unread.keys()].some((key) => {
   const [ch, tk] = key.split('\n'), c = chan(ch);
-  const listed = c?.kind !== 'sched' || ((S.threads.get(EVERY) || {}).list || []).some((p) => sameRow(p, ch, tk));
-  return n + (c && !c.muted && everyPlace(c) && listed ? countOf(key) : 0);
-}, 0);
+  if (!c || c.muted || !countOf(key) || but(ch, tk)) return false;
+  return list !== EVERY ? ch === list : everyPlace(c)
+    && (c.kind !== 'sched' || ((S.threads.get(EVERY) || {}).list || []).some((p) => sameRow(p, ch, tk) && waitsOn(p)));
+});
+// The rows a list has read, and whether a thread below them has a new message: Show earlier says so, and the list's chip.
+const rowsRead = (key) => { const th = S.threads.get(key) || {}, floor = th.more ? th.floor || 0 : 0; return (th.list || []).filter((p) => (p.seq || 0) >= floor); };
+const earlierNew = (key) => { const th = S.threads.get(key), rows = rowsRead(key);
+  return Boolean(th && th.more && !th.loading) && newIn(key, (ch, tk) => rows.some((p) => sameRow(p, ch, tk))); };
 // Back from a thread: to the picked project's list, to Everything's from a thread it holds, else to its own place's.
 const backHash = () => { const c = chan(S.channel) || {}, main = mainChannel();
   return hashFor(lensRoom() ? S.pick : main && everyPlace(c) ? main.id : S.channel); };
@@ -1422,7 +1431,7 @@ function talkHead() {
   $('to-main').hidden = !m || (open ? back === CHAT : !room && (!c || c.kind === 'main'));
   if (m) $('to-main').setAttribute('href', hashFor(m.id));
   $('thread').classList.toggle('in-thread', open);
-  if (open) $('active').hidden = true; // Active now is the list's; drawActive brings it back with the list
+  if (open) $('recent').hidden = true; // Recent is the list's; drawRecent brings it back with the list
   // A project's thread opened from Everything: the project in the header, a tap that picks it.
   $('thread').classList.toggle('away', away);
   const pj = $('thread-proj');
@@ -1442,16 +1451,15 @@ function talkHead() {
   if (!S.item) whereAt(open ? $('thread-title').textContent || name : name);
   document.body.style.setProperty('--lens', (room && room.color) || 'var(--border-strong)');
   document.body.classList.toggle('lensed', Boolean(room));
-  const n = listUnread() - (open ? countOf(tkey(S.channel, S.thread)) : 0);
-  Object.assign($('talk-count'), { hidden: !n, textContent: String(n) });
-  $('talk-count').setAttribute('aria-label', `${n} unread in this conversation`);
+  // Something new in the list the way back opens, beside the thread on screen.
+  $('back-new').hidden = !open || !newIn(room ? S.pick : m && everyPlace(c) ? EVERY : S.channel, (ch, tk) => ch === S.channel && tk === S.thread);
   $('tag').hidden = open || !c || c.kind !== 'main' || !(rooms().length || roomsOn());
   if (room && S.tag) setTag('');
 }
 
 // The channel's rows: each thread once, as its first message, then the cards in it that wait for a tap (so nothing
 // that needs the owner hides inside a thread), then its reply line: its mark when it waits on him or is at work, how
-// many replies, who wrote last and when, one line of it, and its unread count. A reply in an old thread moves nothing:
+// many replies, who wrote last and when, one line of it, and how many are new. A reply in an old thread moves nothing:
 // its row stays at its first message's time, and its line and count change. A tap on the row or its line opens it.
 const liveCard = (m) => m.kind === 'card' && !m.deleted && Boolean(m.card && ((m.card.actions || []).length || m.card.select) && !m.card.undo);
 function threadRow(p) {
@@ -1465,7 +1473,7 @@ function threadRow(p) {
     last ? h('span', { class: 'r-who' }, `${last.author === 'owner' ? 'You' : B.assistant} · ${when(last.at, true)}`) : null,
     last && last.text ? h('span', { class: 'r-text' }, plainLine(last.text)) : null,
     draftIn(S.drafts.get(k)) ? h('span', { class: 't-draft' }, 'Draft') : null,
-    n ? h('span', { class: 'badge' + (c.muted ? ' muted' : ''), 'aria-label': `${n} unread` }, String(n)) : null);
+    n ? h('span', { class: 'r-new' }, `${n} new`) : null);
   const head = renderMsg(p), named = p.title || S.names.get(k); // a name the owner gave the thread, over its row
   [head, ...cards.map(renderMsg)].forEach((el) => { S.nodes.set(el.dataset.id, el); });
   if (listKey() === EVERY && c.kind !== 'main') { // Everything: the row's project, its colour and name, by the time
@@ -1476,8 +1484,8 @@ function threadRow(p) {
 // The channel on show: its loaded threads in order, filtered by the header's words, a button for earlier ones at the
 // top (and a read of them when the scroll reaches it); the reading place is kept from the foot through a redraw.
 // A list shows the threads from the oldest page read on (its `floor`): one older than that (a late reply in a thread no
-// page holds yet) waits for its page, and meanwhile counts in Active now.
-// A place held from the foot moves the row being read when a row below it changes height (an unread badge clearing
+// page holds yet) waits for its page.
+// A place held from the foot moves the row being read when a row below it changes height (its new messages read
 // folds its line): the row at the top of the view is put back where it was. Only a small drift is mended this way:
 // a list replaced or reloaded wholesale keeps the foot's place.
 const DRIFT = 48;
@@ -1513,16 +1521,16 @@ function talkSearchSoon() {
   }, 200);
 }
 function drawRows() { if (S.halted || inThread()) return; // the refusal took the page, or an open thread has the pane
-  const box = $('messages'), key = listKey(), th = S.threads.get(key), every = key === EVERY, only = every && S.actOnly;
-  if (!th || th.loading) { drawActive(); return; }
-  const terms = wordsOf(fold($('talk-q').value.trim())), floor = th.more ? th.floor || 0 : 0;
-  const rows = [...th.list].filter((p) => (only ? isActive(p) : (p.seq || 0) >= floor) && (!every || everyRow(p)))
-    .sort((a, b) => (a.posted_at || 0) - (b.posted_at || 0) || (a.seq || 0) - (b.seq || 0))
+  const box = $('messages'), key = listKey(), th = S.threads.get(key), every = key === EVERY, only = narrowed();
+  if (!th || th.loading) { drawRecent(); return; }
+  const terms = wordsOf(fold($('talk-q').value.trim()));
+  const rows = (only ? recents() : rowsRead(key).filter((p) => !every || everyRow(p))
+    .sort((a, b) => (a.posted_at || 0) - (b.posted_at || 0) || (a.seq || 0) - (b.seq || 0)))
     .filter((p) => !terms.length || rowFits(key, terms, p));
-  const foot = box.scrollHeight - box.scrollTop, stick = nearBottom(), held = heldMsg(box), mark = stick ? null : viewMark(box);
+  const foot = box.scrollHeight - box.scrollTop, stick = !only && nearBottom(), held = heldMsg(box), mark = stick ? null : viewMark(box);
   S.nodes = new Map();
   const first = (every || (chan(key) || {}).kind === 'main') && !th.list.length;
-  const kids = [th.more && !only ? h('button', { type: 'button', class: 'btn plain more', onclick: () => olderRows() }, 'Show earlier') : null,
+  const kids = [th.more && !only ? h('button', { type: 'button', class: 'btn plain more', onclick: () => olderRows() }, 'Show earlier', earlierNew(key) ? newDot() : null) : null,
     ...rows.map(threadRow),
     rows.length ? null : first ? firstAsk() : h('p', { class: 'empty' }, terms.length ? 'Nothing here has those words.' : 'Nothing here yet. Write below to start.')].filter(Boolean);
   const twin = held && S.nodes.get(held.dataset.id); // a card on a row a person is using stays as it is while unchanged
@@ -1531,7 +1539,7 @@ function drawRows() { if (S.halted || inThread()) return; // the refusal took th
   box.scrollTop = stick ? box.scrollHeight : box.scrollHeight - foot;
   if (mark) markBack(box, mark);
   talkHead();
-  drawActive();
+  drawRecent();
   readRowsSoon();
 }
 // A new install's first screen: what to type, and three asks to start from, the first-week tips' own (usage_tips.py).
@@ -1541,62 +1549,73 @@ const FIRST_ASKS = [['What is on ', h('b', {}, 'tomorrow'), '?'], ['Write a repl
   ['Find 30 minutes with ', h('b', {}, 'Alex'), ' next week.']];
 async function olderRows() {
   const ch = listKey(), th = S.threads.get(ch);
-  if (!th || !th.more || th.paging || (ch === EVERY && S.actOnly)) return;
+  if (!th || !th.more || th.paging || narrowed()) return;
   th.paging = true;
   await loadThreads(ch, true);
   (S.threads.get(ch) || {}).paging = false;
 }
 // The rows that are whole on screen (a thread with no replies yet) are read once seen; a thread with replies is read
-// when it is opened.
+// when it is opened. A reply that stands in for its thread's row (`partial`, ingest) is no whole thread.
 function readRowsSoon() {
   clearTimeout(readRowsSoon.timer);
   readRowsSoon.timer = setTimeout(() => {
     if (inThread() || document.visibilityState !== 'visible' || !talkShown()) return;
-    for (const p of ((S.threads.get(listKey()) || {}).list || []).filter((x) => !x.reply_count && countOf(tkey(x.channel || S.channel, threadOf(x)))).slice(0, 20)) {
+    for (const p of (narrowed() ? recents() : rowsRead(listKey())).filter((x) => !x.reply_count && !x.partial && countOf(tkey(x.channel || S.channel, threadOf(x)))).slice(0, 20)) {
       const ch = p.channel || S.channel;
       call('POST', `/channels/${enc(ch)}/threads/${enc(threadOf(p))}/read`, { upto: p.seq })
         .then((out) => { takeCounts(ch, out); redraw(); }, () => {});
     }
   }, 400);
 }
-// Active now (Everything's list): the threads it holds that wait on the owner or are in motion, then newest move first
-// in each. One meaning, mirrored from the server (activity.py): a thread waits on him (a card that acts, or Needs you off
-// the shelf), is in motion (a running turn, or the other side last and the thread not settled, begun before the last
-// day, which the list's order leaves where it began), or is settled (done, or his own act or an answered card's line
-// last), which Active now never lists. As many as fit one line above the box, each a tap into its thread.
-// The list never moves for them. Its first button counts them and narrows the list to them, and back.
-const ACTIVE_S = 86400;
-const movedAt = (p) => Math.max((p.last || {}).at || 0, p.last_at || 0, p.posted_at || 0);
-const outcomeOf = (text) => { const t = String(text || '').trimStart(); return t.startsWith(':hourglass') ? 'busy' : /^:(x|warning|no_entry):/.test(t) ? 'failed' : /^:(zzz|sleeping):/.test(t) ? 'expired' : 'acted'; };
-function activity(p, st, now) {
-  const last = p.last || {}, since = now - ACTIVE_S, cards = [p, ...(p.cards || [])].some(liveCard);
-  if (cards || (st.state === 'needs_you' && !st.stale)) return 'waits';
-  if (st.state === 'working') return 'motion';
-  if (st.state === 'done' || last.author === 'owner' || (last.kind === 'status' && ['acted', 'expired'].includes(last.outcome))) return 'settled';
-  return p.reply_count > 0 && movedAt(p) > since && (p.posted_at || 0) < since ? 'motion' : '';
+// Recent (docs/webchat.md, Recent), one line above the box in Everything's list: the conversations the owner worked in,
+// his newest own act first, in the bot's order (GET /api/recent), so what the assistant does never moves one. Each is a
+// tap into its thread, with a dot for a new message; the row scrolls sideways. Its first button narrows the list to
+// those conversations in that order, and back.
+const recents = () => ((S.threads.get(RECENT) || {}).list || []).filter((p) => { const c = chan(p.channel); return Boolean(c) && !c.archived && !backstage(c); });
+const narrowed = () => Boolean(S.recentOnly) && listKey() === EVERY && recents().length > 0;
+async function loadRecent() {
+  const asked = S.stateSeq;
+  let rows;
+  try { rows = (await call('GET', '/recent')).threads || []; } catch { return; } // the last one stays; the next cue reads again
+  noteNames(rows);
+  const old = (S.threads.get(RECENT) || {}).list || [];
+  S.threads.set(RECENT, { list: rows.map((r) => {
+    remember(r);
+    noteState(r.channel, r, asked);
+    return newerReplies(r, old.find((p) => sameRow(p, r.channel, threadOf(r))));
+  }) });
+  if (narrowed()) drawRows(); else drawRecent();
 }
-const rowActivity = (p) => activity(p, S.states.get(tkey(p.channel, threadOf(p))) || {}, Date.now() / 1000);
-const waitsOn = (p) => rowActivity(p) === 'waits';
-function isActive(p) {
-  const c = chan(p.channel) || {}, how = rowActivity(p);
-  return everyPlace(c) && (how === 'waits' || (how === 'motion' && c.kind !== 'sched'));
+const recentSoon = () => { clearTimeout(S.recentTimer); S.recentTimer = setTimeout(() => unpressed(() => S.halted || loadRecent()), 150); };
+// While a finger is on the row, or it still rolls, it is not drawn again: no button changes place under a finger.
+const STRIP = { touch: false, timer: 0 };
+const stripRests = (ms) => { clearTimeout(STRIP.timer); STRIP.timer = setTimeout(() => { STRIP.timer = 0; if (!STRIP.touch) drawRecent(); }, ms); };
+function stripMoves() {
+  const on = (t, fn) => $('recent').addEventListener(t, fn, { passive: true });
+  on('touchstart', () => { STRIP.touch = true; });
+  ['touchend', 'touchcancel'].forEach((t) => on(t, () => { STRIP.touch = false; stripRests(300); }));
+  on('scroll', () => stripRests(300));
 }
-function drawActive() {
-  const box = $('active'), th = S.threads.get(EVERY), on = listKey() === EVERY && !inThread() && th && !th.loading;
-  const list = on ? th.list.filter(isActive).sort((a, b) => Number(waitsOn(b)) - Number(waitsOn(a)) || movedAt(b) - movedAt(a)) : [];
-  if (!list.length) S.actOnly = false;
-  box.hidden = !list.length;
-  const all = h('button', { type: 'button', id: 'act-all', 'aria-pressed': String(Boolean(S.actOnly)),
-    'aria-label': `Active now: ${list.length}. ${S.actOnly ? 'Show them all' : 'Show only these'}`,
-    onclick: () => { S.actOnly = !S.actOnly; drawRows(); if (!S.actOnly) toBottom(); $('act-all').focus(); } }, 'Active now', h('span', { class: 'n' }, String(list.length)));
-  const chips = list.map((p) => { const c = chan(p.channel) || {};
-    return h('a', { class: 'act' + (c.kind === 'room' ? ' room' : ''), href: hashFor(p.channel, threadOf(p)), css: c.color ? { '--room-color': c.color } : null,
-      title: c.kind === 'main' ? threadTitle(p) : `${channelName(c)}: ${threadTitle(p)}` }, h('span', {}, threadTitle(p))); });
-  box.replaceChildren(...(list.length ? [all, ...chips] : []));
-  S.actW = box.clientWidth;
-  const edge = box.getBoundingClientRect().right - (parseFloat(getComputedStyle(box).paddingRight) || 0);
-  let full = false; // in order: one that does not fit ends the line, whole
-  if (S.actW) chips.forEach((el) => { if (full || el.getBoundingClientRect().right > edge + 0.5) { full = true; el.hidden = true; } });
+function drawRecent() {
+  const box = $('recent'), on = listKey() === EVERY && !inThread(), list = on ? recents() : [];
+  if (on && !S.threads.has(RECENT)) { S.threads.set(RECENT, { list: [] }); loadRecent(); }
+  if (on && !list.length) S.recentOnly = false;
+  if (!list.length) { box.hidden = true; return; }
+  if (!box.hidden && (STRIP.touch || STRIP.timer)) return;
+  const all = h('button', { type: 'button', id: 'recent-all', 'aria-pressed': String(Boolean(S.recentOnly)),
+    'aria-label': S.recentOnly ? 'Recent: show everything' : 'Recent: show only the conversations you worked in',
+    onclick: () => { S.recentOnly = !S.recentOnly; clearTimeout(STRIP.timer); STRIP.timer = 0; drawRows(); if (S.recentOnly) $('messages').scrollTop = 0; else toBottom(); } }, 'Recent');
+  const chips = list.map((p) => { const c = chan(p.channel), title = threadTitle(p);
+    return h('a', { class: 'rc' + (c.kind === 'room' ? ' room' : ''), href: hashFor(p.channel, threadOf(p)), css: c.color ? { '--room-color': c.color } : null,
+      title: c.kind === 'main' ? title : `${channelName(c)}: ${title}` }, h('span', {}, title), countOf(tkey(p.channel, threadOf(p))) ? newDot() : null); });
+  const at = box.scrollLeft, a = document.activeElement, had = box.contains(a) ? a.getAttribute('href') || a.id : '';
+  const kids = [all, ...chips], same = box.children.length === kids.length && kids.every((el, i) => el.isEqualNode(box.children[i]));
+  box.hidden = false;
+  if (same) return;
+  box.replaceChildren(...kids);
+  box.scrollLeft = at;
+  const back = had && kids.find((el) => (el.getAttribute('href') || el.id) === had);
+  if (back) back.focus({ preventScroll: true });
 }
 
 // The channel's header search: the words narrow its rows; Escape or an empty field puts the name back.
@@ -1810,8 +1829,8 @@ const oneList = () => homeOn() && Boolean(S.me.one_list); // Home is the one pla
 const homeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } };
 
 async function loadHome(visit = false) {
-  if (!homeOn()) return;
-  try { S.home = await call('GET', `/home?tz=${enc(homeZone())}&dev=${enc(devKey())}`); S.homeGot = Date.now(); } catch { return; }
+  if (!homeOn()) return; // a page behind others is not where the owner is: it names no device, whose time zone Home would take
+  try { S.home = await call('GET', `/home?tz=${enc(homeZone())}${document.hidden ? '' : `&dev=${enc(devKey())}`}`); S.homeGot = Date.now(); } catch { return; }
   if (visit) S.homeAt = Date.now();
   S.homeStale = false;
   if ((S.home.sky || {}).want) followHere();
@@ -1819,11 +1838,12 @@ async function loadHome(visit = false) {
   const c = S.homeCards.get(S.homeOpen) || {}, o = S.homeOpen && listOf(S.homeOpen) && listed(S.homeOpen); // a deeper briefing the stream missed, or an item that
   if (o && ((c.deeper || {}).state === 'working' || (c.kind && !c.pending && (o.kind !== c.kind || o.detail !== c.detail)))) loadItem(S.homeOpen); // turned (written, now its Send card)
 }
-// A change the page hears of: Home is read again in a moment while it shows, and on the next visit otherwise.
+// A change the page hears of: Home is read again in a moment, and more slowly behind other windows, where the title shows its number.
 const homeSoon = () => {
   if (!homeOn()) return;
   clearTimeout(S.homeTimer);
-  S.homeTimer = setTimeout(() => { if (document.visibilityState === 'visible') loadHome(); else S.homeStale = true; }, 300);
+  S.homeStale = true; // until a read lands (loadHome)
+  S.homeTimer = setTimeout(loadHome, document.hidden ? 3000 : 300);
 };
 setInterval(() => { if (S.ready && document.visibilityState === 'visible') loadHome(); }, 5 * 60000);
 // Today's words ("Due today") hold until the bot's `stale_after`, counted on its clock from when this page read it.
@@ -2047,7 +2067,7 @@ function renderHome(box) {
     fold('h-cal', `Today's calendar (${cal.length})`, h('ul', {}, cal.map((e) => h('li', { class: e.past ? 'past' : null },
       h('time', {}, e.all_day ? 'All day' : `${hm(e.start)} to ${hm(e.end)}`), h('span', { class: 'h-title' }, e.title)))));
   } else folds.push(h('p', { class: 'h-card h-cal-none' }, x.calendar_not_read || 'Nothing on your calendar today.'));
-  // To read: the newest mail digests, each opening beside Today; a digest not yet read carries its count. Its menu
+  // To read: the newest mail digests, each opening beside Today; a digest not yet read carries a dot. Its menu
   // mutes or unmutes the digests, as a colour's menu does a project.
   const dg = S.channels.find((c) => c.kind === 'digest' && !c.archived && !c.hidden), reads = dg ? newest(topicsOf(dg.id)).slice(0, 4) : [];
   if (reads.length) {
@@ -2056,7 +2076,7 @@ function renderHome(box) {
     h('ul', {}, reads.map((p) => {
       const n = countOf(tkey(dg.id, threadOf(p)));
       return h('li', {}, h('a', { class: 'h-row' + (n ? ' unread' : ''), href: hashFor(dg.id, threadOf(p)) }, h('span', { class: 'h-title' }, threadTitle(p)),
-        n ? h('span', { class: 'badge muted', 'aria-label': `${n} unread` }, String(n)) : h('time', {}, when(p.last_at || p.posted_at, true))));
+        n ? newDot() : h('time', {}, when(p.last_at || p.posted_at, true))));
     }))));
   }
   for (const r of x.reports || []) { // the briefing where it went to Home alone (in chat otherwise), folded
@@ -2615,7 +2635,7 @@ function onState(d) {
 const everySoon = () => { clearTimeout(S.everyTimer); S.everyTimer = setTimeout(() => loadThreads(EVERY), 300); };
 
 // The conversations folded at Home's foot (Still open: a question older than the wait), done in one tap, asked once, as
-// Needs you's Older shelf did: each as its own Done does it. Nothing is sent or deleted.
+// Needs you's Older shelf did: each as its own Done does it, but for Recent (`bulk`). Nothing is sent or deleted.
 function doneAll(list) {
   const talks = (list || []).filter((it) => it.kind === 'conversation' && /^#\/[^/]+\/[^/]+$/.test(it.href || ''));
   if (talks.length < 2) return null;
@@ -2624,7 +2644,7 @@ function doneAll(list) {
     e.currentTarget.disabled = true;
     for (const it of talks) {
       const [ch, tk] = it.href.slice(2).split('/').map(decodeURIComponent);
-      try { await call('POST', `/threads/${enc(ch)}/${enc(tk)}/state`, { state: 'done' }); } catch (err) { toast(`Not changed: ${err.message}`); break; }
+      try { await call('POST', `/threads/${enc(ch)}/${enc(tk)}/state`, { state: 'done', bulk: true }); } catch (err) { toast(`Not changed: ${err.message}`); break; }
     }
     loadHome();
   } }, `Done with the ${talks.length} conversations`);
@@ -2656,7 +2676,7 @@ async function loadThreads(ch, older) {
   // A channel read for the first time gets its list at once, marked as
   // loading: a message the stream brings during the read lands in it, and
   // the merge below keeps it (the read may predate it). Everything's list
-  // (EVERY) reads every conversation's threads, and its Active now.
+  // (EVERY) reads every conversation's threads.
   if (!S.threads.has(ch)) S.threads.set(ch, { list: [], more: false, loading: true });
   const th = S.threads.get(ch);
   const oldest = older ? th.floor : 0;
@@ -2665,11 +2685,10 @@ async function loadThreads(ch, older) {
   const asked = S.stateSeq;
   try {
     const got = await patiently(ch === EVERY ? `/everything${q}` : `/channels/${enc(ch)}/threads${q}`, { waiting: () => toast('Reconnecting...') });
-    const rows = ch === EVERY ? got.threads : got, extra = ch === EVERY ? got.active || [] : [];
-    noteNames([...rows, ...extra]);
-    const all = [...rows, ...extra.filter((a) => !rows.some((r) => sameRow(r, a.channel, threadOf(a))))];
-    const list = older ? th.list : th.list.filter((p) => !all.some((r) => sameRow(r, p.channel || ch, threadOf(p))));
-    for (const read of all) {
+    const rows = ch === EVERY ? got.threads : got;
+    noteNames(rows);
+    const list = older ? th.list : th.list.filter((p) => !rows.some((r) => sameRow(r, p.channel || ch, threadOf(p))));
+    for (const read of rows) {
       remember(read);
       noteState(read.channel || ch, read, asked);
       const r = newerReplies(read, th.list.find((p) => sameRow(p, read.channel || ch, threadOf(read))));
@@ -2684,6 +2703,7 @@ async function loadThreads(ch, older) {
     th.loading = false;
   }
   if ((chan(ch) || {}).kind === 'digest') renderThreads();
+  if (ch === EVERY) renderChannels(); // its chip's dot is for what lies below the rows read
   if (ch === listKey()) { talkHead(); if (S.placed && !inThread()) drawRows(); }
 }
 
@@ -2859,7 +2879,7 @@ async function route() {
   stateShown();
   talkHead();
   if (first || S.lens !== (lensRoom() || {}).id) {
-    S.lens = (lensRoom() || {}).id; S.actOnly = false; S.todayScroll = 0;
+    S.lens = (lensRoom() || {}).id; S.recentOnly = false; S.todayScroll = 0;
     renderThreads(); $('thread-list').scrollTop = 0;
   }
   if (returning || S.returnToday) { S.returnToday = false; openToday(); }
@@ -2921,6 +2941,7 @@ function connect() {
 function resync() {
   if (!S.channel) return;
   loadThreads(listKey());
+  recentSoon();
   if (inThread()) openThread(S.channel, S.thread, S.route).catch(() => {});
 }
 
@@ -2978,6 +2999,7 @@ function apply(type, data, seq = 0) {
   if (TAP_CUES.has(type) && ((chan(data.channel) || {}).kind === 'dm' || type !== 'update')) { tapSoon(); homeSoon(); }
   if (type === 'home') { homeSoon(); return; }
   if (type === 'home-item') { if (data.ref && data.ref === S.homeOpen) loadItem(data.ref); return; }
+  if (type === 'acted') { recentSoon(); return; } // the owner pressed a card or set an answer, on some device
   if (type === 'thread_state') {
     if (data.channel && data.thread_key) onState(data);
     return;
@@ -2996,6 +3018,7 @@ function apply(type, data, seq = 0) {
     if (i < 0 && data.kind === 'room') { S.newRooms.add(data.id); [3000, 15000].forEach((ms) => setTimeout(recount, ms)); }
     takeCounts(data.id, data);
     passed(data.id, seq);
+    recentSoon(); // a place archived or back
     renderChannels();
     if ($('status').open) drawStatus(); // the health room's offer follows its room
     if ($('explorer') && $('explorer').open) exDraw();
@@ -3030,14 +3053,15 @@ function ingest(m, created = true, seq = 0) {
   }
   // Its thread's row, in its channel's list and in Everything's (a conversation's thread, or Scheduling's that waits).
   const rows = new Map(), c = chan(m.channel);
-  for (const list of [m.channel, EVERY]) {
+  for (const list of [m.channel, EVERY, RECENT]) {
     const th = S.threads.get(list);
     if (!th) continue;
     let row = th.list.find((x) => sameRow(x, m.channel, tk));
+    if (!row && list === RECENT) continue; // the bot says what joins it
     if (!row && list === EVERY && !(everyPlace(c) && (c.kind !== 'sched' || liveCard(merged)))) continue;
     if (!row && list === EVERY && rows.has(m.channel)) { th.list.push(row = { ...rows.get(m.channel) }); rows.set(EVERY, row); continue; }
     if (!row) {
-      th.list.push(row = { ...m, reply_count: 0, last_at: m.posted_at });
+      th.list.push(row = { ...m, reply_count: 0, last_at: m.posted_at, partial: m.id !== tk });
       if (m.id !== tk && (list === m.channel || !S.threads.has(m.channel))) fixParent(m.channel, tk);
     } else {
       if (row.id === m.id) Object.assign(row, m, { reply_count: m.reply_count ?? row.reply_count });
@@ -3056,6 +3080,7 @@ function ingest(m, created = true, seq = 0) {
   // bot counts it: the owner's own (here, or mirrored) reads its thread; the bot's adds one, which the screen reads.
   const counts = created && fresh && !S.tallied.has(tkey(m.channel, m.id)) && !(seq && seq <= (S.counted.get(m.channel) || 0));
   if (created && fresh) S.tallied.add(tkey(m.channel, m.id));
+  if (m.author === 'owner' && (isNew || m.deleted)) recentSoon();
   if (counts && m.author === 'owner') S.unread.delete(key);
   else if (counts) S.unread.set(key, (S.unread.get(key) || 0) + 1);
   if (isNew && viewing && m.author !== 'owner') readSoon();
@@ -3086,23 +3111,24 @@ function ingest(m, created = true, seq = 0) {
 }
 
 // The channel on show draws one row again (a new thread joins at the foot), the reading place kept. A row older than
-// the list's pages waits for its page (drawRows); Active now takes it in meanwhile.
+// the list's pages waits for its page, under Show earlier's dot (drawRows). What the owner writes in the box ends Recent's narrowing, so it shows.
 function rowFor(p, mine) {
   const box = $('messages'), tk = threadOf(p), ch = p.channel || S.channel, th = S.threads.get(listKey()) || {};
   const old = rowEl(ch, tk);
-  if ($('talk-q').value.trim() || S.actOnly || (!old && box.querySelector('.empty'))) { drawRows(); return; }
-  if (!old && th.more && (p.seq || 0) < (th.floor || 0)) { talkHead(); drawActive(); return; }
+  if (narrowed()) { if (mine) S.recentOnly = false; drawRows(); if (mine) toBottom(); return; }
+  if ($('talk-q').value.trim() || (!old && box.querySelector('.empty'))) { drawRows(); return; }
+  if (th.more && (p.seq || 0) < (th.floor || 0)) { drawRows(); return; }
   const stick = nearBottom(), el = threadRow(p);
   if (old) old.replaceWith(el); else box.append(el);
   if (stick || mine) toBottom();
   talkHead();
-  drawActive();
+  drawRecent();
 }
 
 // A message in a thread the list does not hold: read the thread so its
 // parent, not the newest reply, names it, and its newest reply is its
 // reply line. A read marks nothing read.
-const lastOf = (m) => ({ id: m.id, author: m.author, kind: m.kind, at: m.posted_at, ...(m.kind === 'status' ? { outcome: outcomeOf(m.text) } : {}), text: m.deleted ? '' : m.text || (m.card || {}).title || (m.file || {}).name || '' });
+const lastOf = (m) => ({ id: m.id, author: m.author, kind: m.kind, at: m.posted_at, text: m.deleted ? '' : m.text || (m.card || {}).title || (m.file || {}).name || '' });
 // A read's row against the one the page holds: the read wins, but a reply the stream brought after the read was made
 // keeps its count, its line and its time, so an answer that lands late never moves a row back.
 const newerReplies = (r, held) => (held && (held.last_at || 0) > (r.last_at || 0)
@@ -3112,12 +3138,13 @@ async function fixParent(ch, tk) {
     const rows = await call('GET', `/channels/${enc(ch)}/threads/${enc(tk)}`);
     if (!rows.length) return;
     rows.forEach(remember);
-    for (const key of [ch, EVERY]) {
+    for (const key of [ch, EVERY, RECENT]) {
       const p = ((S.threads.get(key) || {}).list || []).find((x) => sameRow(x, ch, tk));
       if (!p) continue;
-      Object.assign(p, newerReplies({ ...rows[0], reply_count: rows.length - 1, last_at: rows.at(-1).posted_at, last: rows.length > 1 ? lastOf(rows.at(-1)) : undefined }, p));
+      Object.assign(p, { partial: false }, newerReplies({ ...rows[0], reply_count: rows.length - 1, last_at: rows.at(-1).posted_at, last: rows.length > 1 ? lastOf(rows.at(-1)) : undefined }, p));
       if (key === listKey()) { renderThreads(); if (!inThread()) rowFor(p, false); }
     }
+    renderChannels(); // a thread below the rows read puts its dot on Everything
   } catch { /* the list keeps the message it has */ }
 }
 
@@ -4181,7 +4208,6 @@ function shape() {
   fitTag();
   fitScrim();
   if (S.ready && $('channel-list').clientWidth !== S.chipW) renderChannels(); // the bar holds what its new width fits
-  if (S.ready && $('active').clientWidth !== S.actW) drawActive(); // and Active now
 }
 
 /* -- The relay: crypto (relay_crypto.py is the reference) ------------ */
@@ -5847,7 +5873,7 @@ const ROOM_COLORS = ['#56C1FF', '#73FDEA', '#88FA4E', '#FFF56D', '#FF968D', '#FF
 // Projects, at the end of the colours, opens every project (docs/webchat.md, The project explorer): a search field
 // with the focus, filters by the project's status (Open by default, Dormant, Closed for closed and completed ones,
 // Archived for the rooms put away), and a row per project with its colour, its name, what waits on the owner there,
-// its unread count, when it last moved, a pin that keeps it in the top bar and its menu. Waiting ones first, then the
+// a dot for a new message, when it last moved, a pin that keeps it in the top bar and its menu. Waiting ones first, then the
 // most recent; grouped by the store's domain when the projects use more than one. A row picks its project and closes
 // the explorer. The arrows move, Enter opens, Escape closes. New project is at its foot.
 const EX = { by: 'active', at: 0, rows: [] };
@@ -5869,10 +5895,10 @@ function exDraw() {
   $('ex-list').replaceChildren(...EX.rows.flatMap((c, i) => {
     const d = (c.project || {}).domain || '', head = domains.length > 1 && d !== group ? h('li', { class: 'f-head', role: 'presentation' }, cap(d) || 'Other') : null;
     group = d;
-    const w = waitingIn(c), n = countFor(c), meta = [w ? `${w} waiting` : '', n ? `${n} unread` : '', c.last_at ? when(c.last_at, true) : ''].filter(Boolean).join(' · ');
+    const w = waitingIn(c), meta = [w ? `${w} waiting` : '', c.last_at ? when(c.last_at, true) : ''].filter(Boolean).join(' · ');
     return [head, h('li', { id: `ex-${i}`, role: 'option', class: 'f-row ex-row room' + (i === EX.at ? ' on' : ''), 'aria-selected': String(i === EX.at),
       css: c.color ? { '--room-color': c.color } : null, onclick: (e) => { if (!e.target.closest('button')) exGo(c); } },
-    h('span', { class: 'f-main' }, h('span', { class: 'f-title' }, channelName(c)), meta ? h('span', { class: 'f-detail' }, meta) : null),
+    h('span', { class: 'f-main' }, h('span', { class: 'f-title' }, channelName(c), unreadFor(c.id) ? newDot() : null), meta ? h('span', { class: 'f-detail' }, meta) : null),
     c.archived ? null : h('button', { type: 'button', class: 'icon ex-pin' + (c.pinned ? ' on' : ''), 'aria-pressed': String(Boolean(c.pinned)),
       'aria-label': c.pinned ? `Unpin ${channelName(c)} from the top bar` : `Pin ${channelName(c)} to the top bar`, onclick: () => exPin(c) }, c.pinned ? '★' : '☆'),
     h('button', { type: 'button', class: 'icon ex-menu', 'aria-label': `${channelName(c)}: options`, onclick: () => { $('explorer').close(); roomMenu(c.id); } }, '⋯'))];
@@ -6592,9 +6618,10 @@ async function init() {
   });
   popovers();
   dialogs();
+  stripMoves();
   // Back on the screen: the thread in view is read, and every count comes from the bot again.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && !S.halted && S.ready) { redraw(); readSoon(); recount(); if (todayVisible()) enterHome(); }
+    if (document.visibilityState === 'visible' && !S.halted && S.ready) { redraw(); readSoon(); recount(); recentSoon(); if (todayVisible()) enterHome(); else loadHome(); }
   });
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register(`${BASE}/sw.js`, { scope: `${BASE}/` }).catch(() => {});

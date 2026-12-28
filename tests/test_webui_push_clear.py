@@ -25,7 +25,7 @@ import pytest
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 
-from webui_browser import WEBUI, app, browser, first_drawn, open_thread, stub_factory  # noqa: E402,F401  (the fixtures)
+from webui_browser import NEW, WEBUI, app, browser, first_drawn, open_thread, stub_factory  # noqa: E402,F401  (the fixtures)
 
 # sw.js, which imports the worker's code (bundle.js), in a node `vm` context
 # with no Cache Storage (so it runs that imported copy), once per scenario: a `self` whose registration
@@ -342,17 +342,18 @@ def test_the_phone_closes_what_no_clear_reached_when_the_app_comes_back(app):
 def test_the_owners_message_clears_its_threads_unread_count(app):
     from playwright.sync_api import expect
     import webui_stub_server as W
+    from webui_browser import wait_for
     page, stub, errors = app()
     expect(page.locator("#live.on")).to_be_attached()
     open_thread(page, "Draft a reply")  # a thread on show: the new one below is not
     first_drawn(page)
     new = stub.emit_bot(W.MAIN, "A brand new thread")
-    expect(page).to_have_title(re.compile(r"^\(3\) (.+ · )?Tacitus$"))  # with the weekly plan's two
+    wait_for(lambda: page.evaluate(NEW), equals=3)  # with the weekly plan's two
     # the owner answers elsewhere (Slack, mirrored), the thread still closed here
     stub.add(W.MAIN, "On it from my phone", author="owner", thread_key=new["thread_key"],
              event="message")
     # in another conversation: its count, the server's before it was opened, goes as the server counts
-    expect(page).to_have_title(re.compile(r"^\(2\) (.+ · )?Tacitus$"))
+    wait_for(lambda: page.evaluate(NEW), equals=2)
     stub.add(W.MAIN, "Thanks", author="owner", thread_key=W.WEEKLY, event="message")
-    expect(page).to_have_title(re.compile(r"^(?!\()(.+ · )?Tacitus$"))
+    wait_for(lambda: page.evaluate(NEW), equals=0)
     assert not errors, errors

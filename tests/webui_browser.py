@@ -316,6 +316,10 @@ def frames(page):
     page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
+# How many new messages the page holds, for page.evaluate: the screen shows dots and words.
+NEW = "[...S.unread.keys()].reduce((n, k) => n + countOf(k), 0)"
+
+
 def first_drawn(page):
     """Once the app has drawn its first screen (the colours, Home and the
     conversation beside it) and no call is on its way: a step that holds an

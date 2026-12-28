@@ -68,7 +68,7 @@ def test_a_logo_that_fails_loads_again_and_never_shows_a_broken_image(app):
 
 def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_status_sheet(app):
     """The health room is no project: in either mode the top bar leaves its
-    colour out, and its unread report adds nothing to the title. The Debug
+    colour out, and its unread report changes nothing in the title. The Debug
     mode switch in the Settings menu shows the bot's answer when the menu
     opens and saves at once; with it on, the status sheet offers Open the
     health room, which opens the room's list; turning the switch off takes

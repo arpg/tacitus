@@ -160,7 +160,7 @@ The state of a conversation (docs/webchat-state.md, thread_state.py):
 the `thread_state` table holds one state per thread (needs_you, working,
 waiting, done or none), set by a rule, the model or the owner, with an
 event `thread_state` on each change. The threads route carries it,
-`/api/needs` lists the threads that wait on the owner (activity.waits_on_you), and
+`/api/needs` lists the threads that wait on the owner, and
 `/api/threads/<channel>/<thread_key>/state` is the owner's override, a
 chat action that a relayed device which may chat may take too. A host
 that calls enable_thread_state() before start() gets the rules at once on
@@ -169,19 +169,18 @@ records the notifier key of an automated post (chat_notify), which the
 rules read. The states live in this store alone: nothing reaches the
 primary in shadow mode.
 
-Recent (docs/webchat.md, Recent): `/api/recent` lists the latest
-conversations of every channel that is neither archived nor muted, newest
-activity first, in one snapshot with `as_of`, so every device shows the
-same list. A conversation is a thread the owner wrote in, or a briefing the
-bot opened in the EA channel (is_conversation); a card's thread, a
-briefing's slice in a room the owner has not answered, a notice and
-anything in Action requests (the DM) but a thread the owner opened there
-are not. A hidden channel's (Debug mode) are left out by the app.
+Recent (docs/webchat.md, Recent): `/api/recent` lists the conversations the
+owner worked in, his newest own act first, from the whole store: a message
+he sent, a button he pressed on a card or an answer he set (Done, Not
+done). The messages say the first; `owner_acts` holds the others
+(WebStore.note_act), with an `acted` event that tells every open app to
+read the list again. What the assistant does there never adds a
+conversation and never moves one.
 
 Everything (docs/webchat.md, Everything): `/api/everything` pages the
 threads of every conversation (the EA channel's and every open room's,
-and Scheduling's that wait on the owner) in a channel's order, with
-Active now beside the first page, in one snapshot (WebStore.everything).
+and Scheduling's that wait on the owner) in a channel's order, in one
+snapshot (WebStore.everything).
 
 Action requests (docs/webchat.md, Action requests): the DM channel takes
 button presses only. Its row carries `waiting`, the cards whose buttons
@@ -243,6 +242,7 @@ import contextlib
 import functools
 import hashlib
 import collections
+import heapq
 import hmac
 import http.cookies
 import http.server
@@ -292,7 +292,6 @@ from .base import (
     NotSupported,
     RoomNameTaken,
 )
-from . import activity as _act
 from . import thread_state as _ts
 from . import card_text
 from . import action_requests as _requests
@@ -480,17 +479,13 @@ REQUESTS_LIMIT = 40
 # The longest briefing a case's block carries (the host's plain text).
 BRIEFING_CHARS = 6000
 REQUESTS_CAP = 200
-# The drawer's Recent list: the conversations it asks for, and the most one
-# request may ask.
+# Recent: the conversations the app asks for, and the most one request may
+# ask.
 RECENT_LIMIT = 20
 RECENT_CAP = 50
 # Everything's list (docs/webchat.md, Everything): the channel kinds it
-# holds (Scheduling's threads only where they wait on the owner), the
-# threads Active now carries at most, and how long a reply keeps a thread
-# there.
+# holds (Scheduling's threads only where they wait on the owner).
 EVERYTHING_KINDS = ("main", "room")
-ACTIVE_CAP = 30
-ACTIVE_S = _act.ACTIVE_S
 # Seconds the push_sent table keeps a text check (ten seconds count).
 PUSH_SENT_KEEP_S = 7 * 86400
 # Seconds push_shown keeps each push delivered to a browser, after its
@@ -532,10 +527,9 @@ _TERM_RE = re.compile(r"[^\W_]+")
 # `digest` is a channel of automated digests for the owner alone: a host
 # keeps a channel of that kind out of what its model reads.
 KINDS = ("main", "sched", "dm", "room", "digest")
-# The kinds a new channel of starts muted: its unread count adds nothing to
-# the app's menu badge or its tab title, it does not rise in the drawer, and
-# its conversations stay out of Recent (WebStore.recent). The owner mutes or
-# unmutes any channel but the EA channel and the DM (MUTE_FIXED) from its menu.
+# The kinds a new channel of starts muted: it shows no dot for a new message
+# in the top bar and does not rise there. The owner mutes or unmutes any
+# channel but the EA channel and the DM (MUTE_FIXED) from its menu.
 MUTED_KINDS = frozenset({"digest"})
 MUTE_FIXED = frozenset({"main", "dm"})
 # The meta key that records the one default mute of the health channel (the
@@ -559,7 +553,7 @@ ROOM_COLORS = (
 # that lives on Slack in shadow mode takes it too.
 ROOM_NAME_MAX = 60
 EVENT_TYPES = ("message", "update", "reaction", "card", "status", "file", "channel",
-               "thread_state", "release", "read", "light", "home", "home-item")
+               "thread_state", "release", "read", "light", "home", "home-item", "acted")
 # The status light (docs/webchat.md, Status light): the meta keys of the
 # host's record of what it showed and of its tick, the push tag of its
 # notifications (one on a device at a time; a recovery clears it), how
@@ -712,6 +706,9 @@ CREATE INDEX IF NOT EXISTS card_link_card ON card_link(card_id);
 CREATE INDEX IF NOT EXISTS messages_id ON messages(id);
 CREATE INDEX IF NOT EXISTS messages_kind ON messages(kind, posted_at);
 CREATE INDEX IF NOT EXISTS messages_posted ON messages(posted_at);
+CREATE INDEX IF NOT EXISTS messages_owner ON messages(posted_at) WHERE author = 'owner';
+CREATE TABLE IF NOT EXISTS owner_acts(channel TEXT, thread_key TEXT, at REAL, PRIMARY KEY (channel, thread_key));
+CREATE INDEX IF NOT EXISTS owner_acts_at ON owner_acts(at);
 CREATE TABLE IF NOT EXISTS message_tags(
     channel TEXT, id TEXT, tag TEXT, PRIMARY KEY (channel, id));
 CREATE TABLE IF NOT EXISTS nudges(
@@ -846,34 +843,6 @@ def quietly():
         yield
     finally:
         _PUSH_HOLD.quiet = before
-
-
-# The places where the owner talks with Tacitus; Action requests (`dm`)
-# takes button presses only, and the digests take nothing.
-TALK_KINDS = frozenset({"main", "sched", "room"})
-
-
-def is_conversation(kind: str, first_kind: str, first_author: str, first_text: str | None,
-                    owner_in: bool) -> bool:
-    """Whether a thread is a conversation the owner is having, the rule of
-    Recent: a thread that opens with a card or a card's status line never
-    is; in Action requests (`dm`) only a thread the owner opened by typing
-    there (before the place took button presses only) is one; in a talk
-    place (TALK_KINDS) a thread the owner wrote in is one, and so is a
-    briefing the bot opened in the EA channel (`main`: the morning briefing
-    or an afternoon update, as the push policy reads its title). Anything
-    else the bot opened (a briefing's slice in a project room, a notice, an
-    alert, a pointer, a check) is not, until the owner writes in it."""
-    if first_kind in ("card", "status"):
-        return False
-    if kind == "dm":
-        return first_author == OWNER
-    if kind not in TALK_KINDS:
-        return False
-    if owner_in:
-        return True
-    return kind == "main" and first_author == BOT and first_kind == "message" \
-        and bool(web_push_policy.report_title(first_text))
 
 
 def fts5_available(conn: sqlite3.Connection) -> bool:
@@ -1976,25 +1945,25 @@ class WebStore:
     def everything(self, limit: int = 50, before: int | None = None, *,
                    hidden: Iterable[str] = ()) -> dict:
         """Everything's list (docs/webchat.md, Everything) in one snapshot,
-        {"threads", "active", "as_of"}: the threads of every conversation
-        the owner has, each row as threads() gives it. It holds the EA
-        channel and every room that is not archived (a muted one too: a
-        mute quiets its counts, not its threads), and Scheduling's threads
-        only where they wait on the owner (activity.waits_on_you: a needs_you
-        state off the stale shelf, or a card that waits for a tap); never the DM (its cards are Home's items), the digests
-        (To read on Home) or a channel in `hidden`. `threads` is a page in a
-        channel's order, newest first message first, `limit` of them before
-        the first message `before`; `active` (on the first page) Active now
-        (_active). The page reads messages from the newest back and stops
-        at `limit` first messages, so its time grows with the page, not with
-        the store. It moves no read mark."""
+        {"threads", "as_of"}: the threads of every conversation the owner
+        has, each row as threads() gives it. It holds the EA channel and
+        every room that is not archived (a muted one too: a mute quiets its
+        dot, not its threads), and Scheduling's threads only where they
+        wait on the owner (a needs_you state off the stale shelf, or a card
+        that waits for a tap); never the DM (its cards are Home's items),
+        the digests (To read on Home) or a channel in `hidden`. `threads` is
+        a page in a channel's order, newest first message first, `limit` of
+        them before the first message `before`. The page reads messages
+        from the newest back and stops at `limit` first messages, so its
+        time grows with the page, not with the store. It moves no read
+        mark."""
         def read() -> dict:
             hide = set(hidden)
             places = {r["id"]: r["kind"] for r in self._all(
                 "SELECT id, kind FROM channels WHERE archived = 0 AND kind IN ('main', 'room', 'sched')")
                 if r["id"] not in hide}
             if not places:
-                return {"threads": [], "active": [], "as_of": self.max_event_seq()}
+                return {"threads": [], "as_of": self.max_event_seq()}
             live = [r for r in self._live_of(self._all(
                 "SELECT * FROM messages WHERE kind='card' AND deleted_at IS NULL AND posted_at > ? ORDER BY seq",
                 (time.time() - _ts.CARD_LIVE_S,))) if r["channel"] in places]
@@ -2015,52 +1984,9 @@ class WebStore:
                 "AND NOT EXISTS (SELECT 1 FROM messages o WHERE o.channel = m.channel AND "
                 "o.thread_key = m.thread_key AND o.seq < m.seq) ORDER BY m.seq DESC LIMIT ?",
                 (*talks, *sched, *tapped, (1 << 62) if before is None else int(before), int(limit)))
-            page = self._lined([self._thread_json(r) for r in rows], live)
-            return {"threads": page, "active": self._active(places, live) if before is None else [],
+            return {"threads": self._lined([self._thread_json(r) for r in rows], live),
                     "as_of": self.max_event_seq()}
         return self._snapshot(read)
-
-    def _active(self, places: dict[str, str], live: list[sqlite3.Row]) -> list[dict]:
-        """Everything's Active now (everything): the threads in `places`
-        that wait on the owner or are in motion, as activity.kind says (the
-        one meaning: a card in `live` or a needs_you state off the shelf;
-        a running turn, or the other side last and the thread not settled,
-        for a thread begun before the last ACTIVE_S, which a channel's
-        order leaves where it began). Scheduling's only where it waits.
-        What waits first, then newest move first, ACTIVE_CAP at most, each
-        a thread row."""
-        now = time.time()
-        moved: dict[tuple[str, str], float] = {}
-        for r in self._all("SELECT channel, thread_key, MAX(posted_at) AS t FROM messages "
-                           "WHERE posted_at > ? GROUP BY channel, thread_key", (now - _act.ACTIVE_S,)):
-            if places.get(r["channel"]) in EVERYTHING_KINDS:
-                moved[(r["channel"], r["thread_key"])] = r["t"] or 0.0
-        for r in live:
-            at = (r["channel"], r["thread_key"])
-            moved[at] = max(moved.get(at, 0.0), r["posted_at"] or 0.0)
-        for r in self._all("SELECT s.channel, s.thread_key, (SELECT MAX(posted_at) FROM messages x WHERE "
-                           "x.channel = s.channel AND x.thread_key = s.thread_key) AS t FROM thread_state s "
-                           "WHERE (s.state = 'needs_you' AND s.stale = 0) OR s.state = 'working'"):
-            if r["channel"] in places and r["t"] is not None:
-                moved.setdefault((r["channel"], r["thread_key"]), r["t"])
-        rows = []
-        for ch, key in moved:
-            got = self._all(self._THREAD_ROW, (ch, key))
-            if got:
-                rows.append(self._thread_json(got[0]))
-        picked = []
-        for j in self._lined(rows, live):
-            last, place = j.get("last") or {}, places.get(j["channel"])
-            how = _act.kind(
-                live_card=bool(j.get("waiting")), state=j.get("state"), stale=bool(j.get("stale")),
-                replies=int(j.get("reply_count") or 0), last_author=last.get("author"),
-                last_kind=last.get("kind"), last_outcome=last.get("outcome"),
-                moved_at=float(j.get("last_at") or 0), began_at=float(j.get("posted_at") or 0), now=now)
-            if how == _act.WAITS or (how == _act.MOTION and place in EVERYTHING_KINDS):
-                picked.append((how != _act.WAITS, -max(float(last.get("at") or 0), float(j.get("last_at") or 0),
-                                                       float(j.get("posted_at") or 0)), j))
-        picked.sort(key=lambda x: x[:2])
-        return [j for *_k, j in picked[:ACTIVE_CAP]]
 
     def _last_replies(self, channel: str, keys: list[str]) -> dict[str, dict]:
         """{thread key: its newest message, as the reply line shows it}: who
@@ -2078,8 +2004,7 @@ class WebStore:
                 words = r["text"] or (card.get("title") if isinstance(card, dict) else "") or (
                     file.get("name") if isinstance(file, dict) else "") or ""
                 out[r["thread_key"]] = {"author": r["author"], "kind": r["kind"], "at": r["posted_at"],
-                                        "text": "" if r["deleted_at"] is not None else _ts.plain(words, 160),
-                                        **({"outcome": _ts.outcome(r["text"])} if r["kind"] == "status" else {})}
+                                        "text": "" if r["deleted_at"] is not None else _ts.plain(words, 160)}
         return out
 
     @staticmethod
@@ -2239,7 +2164,7 @@ class WebStore:
         tap belongs to Action requests and is left out: a thread there the
         owner did not open, a thread that opens with a card, and a conversation
         whose only wait is its card. `waits_on_you` keeps only what
-        activity.waits_on_you counts for a state: needs_you off the stale
+        waits on the owner by its state: needs_you off the stale
         shelf (the engine and Today's own list read the whole set). One
         statement; it moves no read mark."""
         states = "s.state = 'needs_you' AND s.stale = 0" if waits_on_you else "s.state IN ('needs_you', 'waiting')"
@@ -2253,47 +2178,56 @@ class WebStore:
         out = [j for j in self._state_rows(rows) if not j["tap"]]
         return out[:int(limit)]
 
-    def recent(self, limit: int = RECENT_LIMIT) -> dict:
-        """The drawer's Recent list, {"threads", "as_of"}: the latest
-        conversations (is_conversation) of every channel that is neither
-        archived nor muted, newest message first, read in one snapshot whose
-        `as_of` is the last event it takes in, as the counts carry it. Each
-        row is a thread row as threads() gives it, with `channel_name` and
-        `unread` (the thread's count, as `_counts` gives it). It moves no
-        read mark."""
+    def recent(self, limit: int = RECENT_LIMIT, *, hidden: Iterable[str] = ()) -> dict:
+        """Recent's list, {"threads", "as_of"}, in one snapshot: the
+        conversations the owner worked in, his newest own act first, each a
+        thread row as everything() gives it. An act is a message of his
+        (one from an imported history counts by its own time) or a press or
+        an answer (owner_acts). It holds every channel that is not archived,
+        a digest or in `hidden`, a muted one too; the DM takes presses for
+        the whole app, so only a message of his counts there. Both walks go
+        from the newest act back and stop at `limit` conversations, so the
+        time grows with the list, not with the store. It moves no read
+        mark."""
         def read() -> dict:
-            names = {r["id"]: r["name"] or r["id"] for r in self._all(
-                "SELECT id, name FROM channels WHERE archived = 0")}
-            counts: dict[str, dict] = {}
-
-            def unread(ch: str, key: str) -> int:
-                if ch not in counts:
-                    counts[ch] = {r["k"]: int(r["n"]) for r in self._unread_rows(ch)}
-                return counts[ch].get(key, 0)
-            rows = []
-            cur = self._conn.execute(
-                "SELECT t.channel AS channel, t.k AS k, c.kind AS ckind, f.kind AS fkind, "
-                "f.author AS fauthor, substr(f.text, 1, 600) AS ftext, EXISTS (SELECT 1 FROM messages o "
-                "INDEXED BY messages_thread WHERE o.channel = t.channel AND o.thread_key = t.k "
-                "AND o.author = ?) AS owner_in FROM (SELECT channel, thread_key AS k, "
-                "MIN(seq) AS first, MAX(posted_at) AS last_at, MAX(seq) AS newest FROM messages "
-                "GROUP BY channel, thread_key) t JOIN channels c ON c.id = t.channel AND "
-                "c.archived = 0 AND c.muted = 0 AND c.kind != 'digest' JOIN messages f "
-                "ON f.seq = t.first WHERE f.kind NOT IN ('card', 'status') "
-                "ORDER BY t.last_at DESC, t.newest DESC", (OWNER,))
-            for r in cur:
-                if len(rows) >= int(limit):
-                    break
-                if not is_conversation(r["ckind"], r["fkind"], r["fauthor"], r["ftext"],
-                                       bool(r["owner_in"])):
+            hide = set(hidden)
+            places = {r["id"]: r["kind"] for r in self._all(
+                "SELECT id, kind FROM channels WHERE archived = 0 AND kind != 'digest'") if r["id"] not in hide}
+            said = self._conn.execute(  # the literal lets the plan use messages_owner
+                "SELECT channel, thread_key, posted_at AS at, 1 AS said FROM messages "
+                "WHERE author = 'owner' AND deleted_at IS NULL ORDER BY posted_at DESC")
+            pressed = self._conn.execute(
+                "SELECT channel, thread_key, at, 0 AS said FROM owner_acts ORDER BY at DESC")
+            rows: dict[tuple[str, str], dict] = {}
+            for r in heapq.merge(said, pressed, key=lambda r: -float(r["at"] or 0)):
+                at, kind = (r["channel"], r["thread_key"]), places.get(r["channel"])
+                if at in rows or kind is None or (kind == "dm" and not r["said"]):
                     continue
-                got = self._all(self._THREAD_ROW, (r["channel"], r["k"]))
+                got = self._all(self._THREAD_ROW, at)
                 if got:
-                    j = self._thread_json(got[0])
-                    j.update(channel_name=names[r["channel"]], unread=unread(r["channel"], r["k"]))
-                    rows.append(j)
-            return {"threads": rows, "as_of": self.max_event_seq()}
+                    rows[at] = self._thread_json(got[0])
+                    if len(rows) >= int(limit):
+                        break
+            live = [r for r in self._live_of(self._all(
+                "SELECT * FROM messages WHERE kind='card' AND deleted_at IS NULL AND posted_at > ? ORDER BY seq",
+                (time.time() - _ts.CARD_LIVE_S,))) if (r["channel"], r["thread_key"]) in rows]
+            return {"threads": self._lined(list(rows.values()), live), "as_of": self.max_event_seq()}
         return self._snapshot(read)
+
+    def note_act(self, *threads: tuple[str, str]) -> None:
+        """Record that the owner acted in these conversations just now (he
+        pressed a card's button or set the answer himself), for Recent, with
+        an `acted` event so every open app reads the list again."""
+        def run() -> None:
+            now = time.time()
+            for channel, key in threads:
+                self._conn.execute("INSERT OR REPLACE INTO owner_acts(channel, thread_key, at) VALUES (?,?,?)",
+                                   (channel, key, now))
+                self._emit("acted", channel, key, {"channel": channel, "thread_key": key})
+        try:
+            self._transaction(run)
+        except sqlite3.Error:  # the press goes on: only Recent's order is behind
+            log.exception("web chat: the owner's act was not recorded")
 
     def requests(self, channel: str, limit: int = REQUESTS_LIMIT, *, every: bool = False) -> dict:
         """Action requests' items in one snapshot, {"waiting", "done",
@@ -4447,14 +4381,15 @@ class WebFrontend(ChatFrontend):
         return relay.devices() if relay is not None else None
 
     def web_set_state(self, channel: str, thread_key: str, state: str, *,
-                      tap: bool = True) -> dict:
+                      tap: bool = True, bulk: bool = False) -> dict:
         """The owner's override: `state` (done, needs_you or waiting) on the
         thread, by the owner, until a new message lands in it. A thread
         marked done clears its notifications everywhere (_clear_thread).
         The answer is the thread's row as the threads route gives it, with
         `channel_name`. `tap` False leaves the host's observer out: a host
         button that already wrote what the tap would write back (the bot's
-        Not done on a quick close) sets the state alone."""
+        Not done on a quick close) sets the state alone. `bulk` is one tap
+        for many threads: he worked in none of them, so Recent stays."""
         if state not in _ts.SETTABLE:
             raise _HttpError(400, "state is done, needs_you or waiting")
         if self.store.channel(channel) is None:
@@ -4466,6 +4401,8 @@ class WebFrontend(ChatFrontend):
         before = self.store.thread_state(channel, key) or {}
         row = self.store.set_thread_state(channel, key, state, "owner",
                                           _ts.OWNER_REASONS[state], judged_seq=newest)
+        if not bulk:
+            self.store.note_act((channel, key))
         self._label(row, before)
         if state == "done":
             self._clear_thread(channel, key, "marking the thread done")
@@ -6868,6 +6805,8 @@ class WebFrontend(ChatFrontend):
                 raise _HttpError(428, "Confirm this send on your device.", extra={"pass_ended": True})
             if grant is not None and isinstance(said.get("grant"), dict):
                 grant.update(said["grant"])
+        # The card's conversation, and the one that asked for it when the card stands on Home.
+        self.store.note_act(*dict.fromkeys([(channel, row["thread_key"]), *self.store.card_origins([(channel, msg_id)])]))
         if self.inbound is not None:
             self._hand_in(ev)
             return None
@@ -7429,7 +7368,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 before = self._int(query, "before", None, 0, None)
                 out = store.everything(limit, before, hidden=fe.diagnostic_channels())  # in any mode
                 fe.named(out["threads"])
-                fe.named(out["active"])
                 self._json(200, out)
                 return None
             if n == 4 and segs[0] == "channels" and segs[2] == "threads":
@@ -7455,9 +7393,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 self._json(200, fe.requests(self._int(query, "limit", REQUESTS_LIMIT, 1, REQUESTS_CAP)))
                 return None
             if segs == ["recent"]:
-                out = store.recent(self._int(query, "limit", RECENT_LIMIT, 1, RECENT_CAP))
-                hidden = fe.diagnostic_channels()  # the health room's stay out in any mode
-                out["threads"] = [t for t in out["threads"] if t["channel"] not in hidden]
+                out = store.recent(self._int(query, "limit", RECENT_LIMIT, 1, RECENT_CAP),
+                                   hidden=fe.diagnostic_channels())  # in any mode
                 fe.named(out["threads"])
                 self._json(200, out)
                 return None
@@ -7600,12 +7537,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 # and Not done can answer a close card or reach the host's
                 # records (_ts.WRITES_BACK), so they take the card buttons'
                 # lock.
-                state = self._read_json().get("state")
+                body = self._read_json()
+                state = body.get("state")
                 if not isinstance(state, str):
                     raise _HttpError(400, "state is done, needs_you or waiting")
                 if state in _ts.WRITES_BACK:
                     self._refuse_relay_deny("act on a card")
-                row = fe.web_set_state(segs[1], segs[2], state)
+                row = fe.web_set_state(segs[1], segs[2], state, bulk=body.get("bulk") is True)
                 if state == "done":
                     # Done reads the thread too, so the Chat badge counts
                     # only open conversations.

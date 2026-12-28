@@ -90,6 +90,19 @@ def test_the_bar_fits_any_number_of_projects_at_every_size(app, count, touch):
     assert not errors, errors
 
 
+@pytest.mark.parametrize("size", [(669, 380, 0), (669, 380, 220), (867, 587, 0)], ids=L.size_id)
+def test_the_bar_on_one_line_holds_the_picked_project_in_a_wide_font(app, monkeypatch, size):
+    """A phone on its side has the whole bar on one line. In a font wider
+    than this machine's, with 29 projects, the light, Today and the picked
+    chip are whole, and the chip has room for a word of its name."""
+    monkeypatch.setenv("WEBUI_FONT", "DejaVu Sans")
+    page, stub, errors = L.open_app(app, size)
+    L.go(page, "#/" + L.room_of(stub, "Project 01"))
+    assert L.violations(page) == []
+    wait_for(lambda: page.evaluate("document.querySelector('#channel-list .chip.on .c-name').clientWidth >= 40"))
+    assert not errors, errors
+
+
 def test_the_explorer_finds_filters_pins_and_picks_by_mouse_and_keys(app):
     """Projects opens the explorer with its field focused: Open projects
     by default, the ones that wait on the owner first; Dormant, Closed and

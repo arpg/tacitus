@@ -1,7 +1,7 @@
 """Nothing on the web app's screen collides, as a class (tests/webui_layout.py,
 RULES): at every size of the grid (a computer's windows, the phones'
 screens, the keyboard up) and in every state a person reaches (Home,
-Everything's list and Active now narrowed, a project's thread opened from
+Everything's list and Recent narrowed, a project's thread opened from
 Everything, a project picked, its threads and one open, each popover, menu and dialog
 open, a long title, a long project name, thirty projects, a long reply
 scrolled halfway, a card that waits on its thread's row), no two

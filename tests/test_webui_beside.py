@@ -259,7 +259,7 @@ def test_home_narrows_to_the_items_of_the_project_by_its_name(app):
 
 def test_a_scheduling_thread_joins_everything_only_while_it_waits_off_the_stale_shelf(app):
     """Scheduling's thread is a row of Everything while it needs you and is not
-    on the stale shelf (the one rule of `activity()`); the stale shelf takes
+    on the stale shelf (the app's one rule, `waitsOn`); the stale shelf takes
     it off the list at once, a fresh state puts it back."""
     from playwright.sync_api import expect
     import webui_stub_server as W
@@ -592,10 +592,11 @@ def test_a_long_press_on_a_colour_opens_its_menu_as_a_sheet_on_a_phone(app):
     assert not errors, errors
 
 
-def test_a_muted_project_shows_a_grey_count_and_leaves_the_title_alone(app):
-    """A reply in a muted project's thread counts grey on its colour and not
-    in the window's title. A reply, since a new thread with one message is
-    read once its row shows in Everything's list (readRowsSoon)."""
+def test_a_muted_project_shows_no_dot(app):
+    """A reply in a muted project's thread leaves its colour as it is; the
+    same with the sound back shows the dot. A reply, since a new thread with
+    one message is read once its row shows in Everything's list
+    (readRowsSoon)."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, 1280)
@@ -603,8 +604,11 @@ def test_a_muted_project_shows_a_grey_count_and_leaves_the_title_alone(app):
     chip = page.locator("#channel-list .chip.room").first
     notes = next(m for m in stub.messages if m["text"] == "Project notes live here.")
     stub.emit_bot(W.ROOM, "A note for the project.", thread_key=notes["thread_key"])
-    expect(chip.locator(".badge")).to_have_class("badge muted")
-    expect(page).to_have_title(re.compile(r"^\(2\) .* · Tacitus$"))  # the weekly plan's two replies alone
+    row = page.locator(f"#messages .trow[data-thread='{notes['thread_key']}']")
+    expect(row.locator(".r-new")).to_have_text("1 new")
+    expect(chip.locator(".badge, .new-dot")).to_have_count(0)
+    stub.change_room(W.ROOM, muted=False)
+    expect(chip.locator(".new-dot")).to_have_count(1)
     assert not errors, errors
 
 
@@ -655,15 +659,15 @@ def test_a_card_s_topic_in_the_dm_takes_taps_only_and_says_so(app):
 
 
 def test_a_waiting_request_counts_in_the_tab_title(app):
-    """The requests that wait for a tap count like unread messages in the
-    page's title, and leave it once answered."""
+    """With Home off the page's title counts the requests that wait for a
+    tap, not new messages, and one leaves it once answered."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, 382, home=None, home_src=None)
-    expect(page).to_have_title(re.compile(r"^\(2\) .* · Tacitus$"))  # the weekly plan's two unread replies
+    expect(page).to_have_title(re.compile(r"^(?!\().* · Tacitus$"))
     req = _request(stub, "Send this reply?")
-    expect(page).to_have_title(re.compile(r"^\(3\) .* · Tacitus$"))
+    expect(page).to_have_title(re.compile(r"^\(1\) .* · Tacitus$"))
     stub.change(req, "status", kind="status", text=":white_check_mark: Sent.")
-    expect(page).to_have_title(re.compile(r"^\(2\) .* · Tacitus$"))
+    expect(page).to_have_title(re.compile(r"^(?!\().* · Tacitus$"))
     assert not errors, errors
 
 
