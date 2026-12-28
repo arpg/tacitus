@@ -976,20 +976,17 @@ def test_a_long_timed_event_is_busy_from_its_start_to_its_end():
         assert t.astimezone(se.USER_TZ).strftime("%Y-%m-%dT%H:%M") == end
 
 
-def test_a_long_event_that_claims_no_time_costs_none():
+def test_an_event_that_claims_no_time_costs_none_at_any_length():
     span = ("2026-10-05T08:00", "2026-10-06T18:00")
-    google = {"source_type": "google", "source_calendar": "jo.ambrose4@example.com"}
+    google = {"source_type": "google", "source_calendar": "jo.ambrose4@example.com", "showAs": ""}
     for ev in (_timed("Film festival", *span, showAs="free"),
                _timed("Film festival", *span, responseStatus={"response": "declined"}),
                _timed("Film festival", *span, transparency="transparent", **google),
                _timed("Film festival", *span, response_status="declined", **google),
                _timed("[note] Film festival", *span)):
         assert se._build_busy_intervals([ev]) == [], ev
-        # Exactly one day is long. An hour is not: it takes its time.
-        day = dict(ev, end=_timed("x", span[0], "2026-10-06T08:00")["end"])
-        assert se._build_busy_intervals([day]) == [], day
         hour = dict(ev, end=_timed("x", span[0], "2026-10-05T09:00")["end"])
-        assert len(se._build_busy_intervals([hour])) == (0 if "[note]" in ev["subject"] else 1), hour
+        assert se._build_busy_intervals([hour]) == [], hour
         # Whole days with no flag, one of them of 23 hours, on a title that
         # closes the day of a flagged event.
         for first, last in (("2026-10-05T00:00", "2026-10-10T00:00"), ("2027-03-14T00:00", "2027-03-15T00:00")):
@@ -1022,6 +1019,7 @@ def test_the_google_client_says_when_an_event_is_shown_as_free():
         "items": [{**item, "transparency": "transparent"}, item]}
     with patch.object(se.gcal, "_build_service", return_value=service):
         free, busy = se.gcal.get_events("jo.ambrose4@example.com")
+    assert free["response_status"] == "", "no guest list is not an accepted invite"
     assert se._build_busy_intervals([free]) == []
     assert len(se._build_busy_intervals([busy])) == 1
 
@@ -1074,6 +1072,15 @@ def test_a_mirror_decides_whether_its_event_blocks():
     kept = {e["subject"]: e for _, _, e in se._build_busy_intervals(events, keep_soft=True)}
     assert kept["RF Team Weekly"]["mirror_level"] == "note"
     assert kept["AI working group"]["mirror_level"] == "p2"
+
+
+def test_a_declined_occurrence_is_free_while_the_series_mirror_says_p0():
+    span = {"start_utc": "2026-10-15T19:00:00", "end_utc": "2026-10-15T20:00:00", "series": "ser-rf"}
+    mirror = _mirror("p0 [auto] RF Team Weekly", "outlook/ser-rf",
+                     "2026-10-08T13:00:00-06:00", "2026-10-08T14:00:00-06:00")
+    going = _outlook("RF Team Weekly", "occ-2", **span)
+    assert len(se._build_busy_intervals([going, mirror])) == 1
+    assert se._build_busy_intervals([dict(going, responseStatus={"response": "declined"}), mirror]) == []
 
 
 def test_p0_mirror_overrides_the_1on1_heuristic():
