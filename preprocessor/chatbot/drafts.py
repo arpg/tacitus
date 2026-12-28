@@ -64,8 +64,8 @@ _reply_draft_carded = None
 # `sent` is True on a `consumed` row whose mail is known to have gone out:
 # the send said so, his own mail was found in the thread, or he said that he
 # sent it. `sent_at` beside it is the mail's own time (UTC), when that was
-# read. A row without `sent` (deleted, scheduled for later, missing at the
-# send) never reads as sent (home_items.sent_of).
+# read. A row without `sent` (deleted, scheduled for later) never reads as
+# sent (home_items.sent_of, replies._reply_state).
 #
 # Each row also holds `fingerprint`: the content fingerprint
 # (draft_fingerprint.py) of the draft as the live card shows it, computed
@@ -324,8 +324,8 @@ _ERROR_ID_RE = re.compile(r"[A-Za-z0-9_\-=+/.]{32,}")
 
 
 def _send_error_is_missing(error) -> bool:
-    """True when a send failure means the draft is already gone (it was
-    sent a moment ago). Then the click is a no-op success, not a failure."""
+    """True when a mail error says that the draft is not there: it was sent,
+    or it was deleted."""
     blob = json.dumps(error) if not isinstance(error, str) else error
     low = _ERROR_ID_RE.sub("", _ERROR_URL_RE.sub("", blob)).lower()
     return any(s in low for s in ("404", "not found", "notfound",

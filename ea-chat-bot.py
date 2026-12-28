@@ -904,7 +904,8 @@ from preprocessor.chatbot.drafts import (  # noqa: E402,F401
 from preprocessor.chatbot import send as _send_part  # noqa: E402
 from preprocessor.chatbot.send import (  # noqa: E402,F401
     _CHANGED_DRAFT_NOTE, _CHANGED_IN_PLACE_NOTE, _recard_in_place, _recard_changed_draft,
-    _SEND_UNSURE, _SCHEDULE_UNSURE, _card_says, _press_refused, _press_unclear, _execute_send, _format_send_after, _execute_schedule_send, _csv, _execute_event_create,
+    _SEND_UNSURE, _SCHEDULE_UNSURE, _card_says, _press_refused, _press_unclear, _execute_send, _format_send_after, _execute_schedule_send, _csv, _event_says, _event_failed,
+    _execute_event_create,
     _verify_button_user, _OWNERLESS_NOTICE_S, _ownerless_notice_at, _OWNERLESS_NOTICE,
     _post_ownerless_refusal, _clicked_card, _card_value, _gate_proof, MAX_CONFIRM_AGE_HOURS,
     _reject_if_stale_confirmation, handle_approve_send, handle_cancel_send,
@@ -963,7 +964,8 @@ from preprocessor.chatbot.replies import (  # noqa: E402,F401
     REPLY_SUMMARY_SETTLED, REPLY_LATER, REPLY_NO_REPLY, REPLY_LATER_ASK, REPLY_ASK_SAY,
     REPLY_ASK_ANSWER, _REPLY_STATE_WORDS, _load_reply_cards, _save_reply_cards, _reply_clock,
     _reply_ladder, _reply_carded, _reply_left, _reply_queue_rows, _reply_queue_all,
-    _reply_linked_drafts, _reply_state, _reply_choices, _days, _reply_row_card, _reply_quiet,
+    _reply_linked_drafts, _reply_state, _reply_scheduled, _reply_scheduled_line,
+    _reply_choices, _days, _reply_row_card, _reply_quiet,
     _replies_card, _record_reply_card, _reply_card_live, _reply_sig, _reply_shown,
     _reply_blocks_up, _settle_reply_summaries, _retire_reply_cards, _post_reply_queue,
     HOME_SETTLED, _LAST_HOME_SETTLE, _settle_for_home, _reply_click, handle_review_replies,
@@ -1326,7 +1328,6 @@ from preprocessor.chatbot.staged_claims import (  # noqa: E402,F401
 _chatbot.bind(
     _event_presses_part,
     FRONTEND=FRONTEND, SCRIPT_DIR=SCRIPT_DIR, _drop_button_payload=_drop_button_payload,
-    _event_failed_line=_event_failed_line,
     _event_unchanged_since_card=_event_unchanged_since_card,
     _recard_event_change=_recard_event_change, _remote_llm_note=_remote_llm_note,
     _staged_button_payload=_staged_button_payload,

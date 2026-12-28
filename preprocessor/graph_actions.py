@@ -1632,19 +1632,29 @@ def cmd_create_event(args):
         return
 
     confirm_pass = graph.issue_inprocess_approval("event", args.subject)
-    result = graph.create_event(
-        subject=args.subject,
-        start=start,
-        end=end,
-        attendees=attendees,
-        body=args.body or "",
-        location=args.location or "",
-        is_online=args.online,
-        confirm_token=confirm_pass,
-        recurrence=recurrence,
-        hold=bool(getattr(args, "hold", False)),
-        optional_attendees=optional,
-    )
+    try:
+        result = graph.create_event(
+            subject=args.subject,
+            start=start,
+            end=end,
+            attendees=attendees,
+            body=args.body or "",
+            location=args.location or "",
+            is_online=args.online,
+            confirm_token=confirm_pass,
+            recurrence=recurrence,
+            hold=bool(getattr(args, "hold", False)),
+            optional_attendees=optional,
+        )
+    except Exception as e:
+        # The reason goes on the answer, as cmd_update_event's does: a press
+        # that reads no answer cannot say that nothing was created.
+        print(json.dumps({"status": "failed", "error": str(e) or type(e).__name__,
+                          "subject": args.subject}, indent=2))
+        return
+    if result.get("status") == "blocked":
+        print(json.dumps(result, indent=2))
+        return
     out = {"status": "event_created", "id": result.get("id", "")}
     if recurrence:
         out["recurrence"] = recurrence

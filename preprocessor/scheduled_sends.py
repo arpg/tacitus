@@ -280,13 +280,24 @@ def note_sent(entry: dict) -> bool:
     """Record that this queue entry's mail went out, with the rows its card
     named by the owner's record of the click (note_card), or the signed list
     when that record holds none. Owner side, only after Outlook said that it
-    was sent. Never raises."""
+    was sent. A mail whose card named no row gets its time alone, for
+    where_it_stands. Never raises."""
     draft_id = str(entry.get("draft_id") or "")
     press = _presses().get(draft_id, {})
     rows = press.get("shown") or signed_rows(entry)
-    if not rows:
-        return False
-    return _put_press(draft_id, {**press, "sent_at": time.time(), "rows": rows})
+    return _put_press(draft_id, {**press, "sent_at": time.time(), **({"rows": rows} if rows else {})})
+
+
+def where_it_stands(draft_id: str) -> tuple[str, str]:
+    """("scheduled", its time as the queue has it) while the draft waits in
+    the queue, ("sent", "") once its scheduled send went out by the owner's
+    record (note_sent), else ("", ""). Raises when the queue cannot be read:
+    the caller then does not know that the draft is free."""
+    if not _rio.looks_empty(SENDS_FILE):
+        for entry in _load_sends():
+            if entry["draft_id"] == draft_id:
+                return "scheduled", str(entry.get("send_after") or "")
+    return ("sent" if _presses().get(draft_id, {}).get("sent_at") else ""), ""
 
 
 def sent_rows() -> list[dict]:

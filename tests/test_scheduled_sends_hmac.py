@@ -796,6 +796,27 @@ def test_home_hears_of_a_row_the_card_named_and_the_send_does_not_close():
         assert S.sent_rows() == [] and S.signed_rows(old) == ["task-later"]
 
 
+def test_where_a_draft_stands_in_the_queue():
+    """Reply reads it: a draft that waits is not written again, and one that
+    went out is known to have, also when its card named no row."""
+    with _sandbox() as (tmp, _posts):
+        with _scratch_ledger(tmp, THREE, []):
+            assert S.where_it_stands(DRAFT) == ("", "")
+            S._save_sends([_bound(S.make_send_token(DRAFT, WHEN, FP), [])])
+            assert S.where_it_stands(DRAFT) == ("scheduled", WHEN)
+            assert S.where_it_stands("another") == ("", "")
+            with _fake_graph_client():
+                assert _run_check()["sent"] == 1
+            assert S.where_it_stands(DRAFT) == ("sent", "") and S.sent_rows() == []
+            S.SENDS_FILE.write_text("not json")
+            try:
+                S.where_it_stands(DRAFT)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("a queue that cannot be read does not say that the draft is free")
+
+
 def _add(when, fp=FP):
     import argparse
     out = io.StringIO()

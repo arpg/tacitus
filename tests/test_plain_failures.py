@@ -90,16 +90,30 @@ def test_an_exception_becomes_a_plain_reason():
 EVENT_CHANGES = [("create", "created"), ("update", "rescheduled"), ("delete", "deleted")]
 
 
-def _press(verb: str, answer, calendar: str = "", token=None) -> tuple:
+def _press(verb: str, answer, calendar: str = "", token=None, *, card_fails=False,
+           posts=None, rows=None, rows_fail=False) -> tuple:
     """Press an event card's button; `token` and `answer` run in place of
-    the press's two steps, the confirmation and the calendar."""
+    the press's two steps, the confirmation and the calendar. The card is
+    in D1, its conversation in C1: `posts` gets the lines posted there."""
     said = []
+    posts = [] if posts is None else posts
+
+    def on_card(_ch, _ts, text):
+        if card_fails:
+            raise RuntimeError("the chat server did not answer")
+        said.append(text)
+
+    def settle(*_a, **_k):
+        if rows_fail:
+            raise RuntimeError("the list did not answer")
     ns = _ns(SCRIPT_DIR=ROOT, REPEAT_KEYS=(), _remote_llm_note=lambda *a: None,
              _release_holds_under=lambda *a: None,
              _event_unchanged_since_card=lambda *a: (True, ""),
-             _replace_buttons_with_status=lambda _ch, _ts, text: said.append(text))
+             _replace_buttons_with_status=on_card, _close_ledger_for_event=settle,
+             FRONTEND=types.SimpleNamespace(post=lambda **k: posts.append((k["channel"], k["text"]))))
     ns["log"].exception = lambda *a, **k: None
-    for name in ("_csv", "_quietly", "_post_result", "_card_short", "_with_closed", f"_execute_event_{verb}"):
+    for name in ("_csv", "_quietly", "_post_result", "_card_short", "_with_closed", "_card_says",
+                 "_event_says", "_event_failed", f"_execute_event_{verb}"):
         exec(compile(bot_source.defs(name, name), "bot[event]", "exec"), ns)
 
     def run(cmd, **_kw):
@@ -109,7 +123,8 @@ def _press(verb: str, answer, calendar: str = "", token=None) -> tuple:
     with patch("subprocess.run", run):
         ok = ns[f"_execute_event_{verb}"]("C1", "T1", "1.1", {
             "event_id": "E1", "subject": "Planning call", "start": "2027-02-11T09:30:00",
-            "end": "2027-02-11T10:00:00", "attendees": "", "calendar": calendar}, dm_channel="D1")
+            "end": "2027-02-11T10:00:00", "attendees": "", "calendar": calendar,
+            **({"item_rows": rows} if rows else {})}, dm_channel="D1")
     return ok, said
 
 
@@ -131,6 +146,59 @@ def test_an_event_change_with_no_answer_may_have_been_made(verb, done, calendar)
         assert _press(verb, answer, calendar) == (False, [
             f":warning: I got no clear answer, so the event may have been {done}. "
             "Look in your calendar before you try again."])
+
+
+@pytest.mark.parametrize("verb,done", EVENT_CHANGES)
+def test_an_event_change_whose_answer_is_empty_or_unreadable_may_have_been_made(verb, done):
+    """The calendar step ran, so the event can exist: the card and the
+    conversation say to look."""
+    unclear = (f":warning: I got no clear answer, so the event may have been {done}. "
+               "Look in your calendar before you try again.")
+    for stdout in ("", "\n", "Traceback: boom", "[]", "{}", '{"status": "event_',
+                   '{"status": "failed", "error": "Expecting value: line 1 column 1 (char 0)"}'):
+        posts = []
+        assert _press(verb, _says(stdout), posts=posts) == (False, [unclear]), stdout
+        assert posts == [("C1", unclear)], stdout
+    posts = []
+    assert _press(verb, _says(), card_fails=True, posts=posts) == (False, [])
+    assert posts == [("C1", unclear)], "a card that cannot change: the conversation says it once"
+
+
+@pytest.mark.parametrize("verb,done", EVENT_CHANGES)
+def test_an_error_after_a_good_answer_leaves_the_event_made(verb, done):
+    good = _says(json.dumps({"status": "deleted" if verb == "delete" else f"event_{verb}d", "id": "E1"}))
+    posts = []
+    assert _press(verb, good, card_fails=True, posts=posts) == (True, [])
+    assert len(posts) == 1 and posts[0][0] == "C1", "the conversation still gets its line, once"
+    assert posts[0][1].startswith(":white_check_mark: ") and done in posts[0][1]
+    ok, said = _press(verb, good, rows={"bound": ["task-1"]}, rows_fail=True)
+    assert ok is True and len(said) == 1 and done in said[0]
+
+
+def test_an_event_outlook_refused_to_create_names_its_reason(monkeypatch, capsys):
+    """The create verb prints why, as the reschedule and delete verbs do: with
+    nothing printed, the press cannot say that nothing was created."""
+    from preprocessor import graph_actions as ga
+    args = types.SimpleNamespace(
+        subject="Planning call", start="2027-02-11T09:30:00", end="2027-02-11T10:00:00",
+        attendees="", optional_attendees="", body="", location="", online=False, hold=False,
+        confirm_token="TOK")
+    monkeypatch.setattr(ga, "_no_event_write", lambda **_k: False, raising=False)
+    monkeypatch.setattr(ga, "_validate_and_consume_token", lambda *_a: {"ok": True})
+    monkeypatch.setattr(ga, "_recurrence_from_args", lambda *_a: None)
+    monkeypatch.setattr(ga.graph, "issue_inprocess_approval", lambda *_a: "PASS")
+
+    def refuse(**_k):
+        raise RuntimeError("403 Client Error: Forbidden")
+    for create, status, reason in (
+            (refuse, "failed", "403 Client Error: Forbidden"),
+            (lambda **_k: {"status": "blocked", "error": "no approval"}, "blocked", "no approval")):
+        monkeypatch.setattr(ga.graph, "create_event", create)
+        ga.cmd_create_event(args)
+        out = capsys.readouterr().out
+        assert json.loads(out)["status"] == status and json.loads(out)["error"] == reason
+        ok, said = _press("create", _says(out))
+        assert ok is False and said[0].startswith(":x: Not created: ")
 
 
 @pytest.mark.parametrize("verb,done", EVENT_CHANGES)
@@ -245,10 +313,12 @@ def test_the_post_draft_check_reads_again_and_never_posts_a_raw_read_error(monke
 def test_send_schedule_event_and_edit_failures_carry_a_plain_reason():
     for name, line in (("_execute_send", ":x: Not sent: {_plain_error("),
                        ("_execute_schedule_send", ":x: Not scheduled: {_plain_error("),
-                       ("_execute_event_create", '_event_failed_line("created", '),
-                       ("_execute_event_update", '_event_failed_line("rescheduled", '),
-                       ("_execute_event_delete", '_event_failed_line("deleted", ')):
+                       ("_execute_event_create", '"created", '),
+                       ("_execute_event_update", '"rescheduled", '),
+                       ("_execute_event_delete", '"deleted", ')):
         body = _fn(name)
+        if name.startswith("_execute_event_"):
+            assert body.count("return _event_failed(") == 2, name
         assert ':x: Error: {e}' not in body, name
         assert body.count(line) == 2, name
     edit = _fn("_apply_draft_edit")

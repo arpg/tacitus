@@ -47,7 +47,7 @@ _ERROR_LIMITED = ("429", "throttl", "too many requests", "rate limit")
 _ERROR_SIGNED_OUT = ("401", "unauthori", "invalidauthenticationtoken", "sign in again",
                      "invalid_grant")
 _ERROR_NO_ANSWER = ("timeout", "timed out", " 500", " 502", " 503", " 504",
-                    "unavailable", "connection", "mediator")
+                    "unavailable", "connection", "mediator", "expecting value")
 
 
 def _plain_error(error, client: str = "Outlook") -> str:
@@ -83,10 +83,13 @@ def _calendar_name(event_data: dict) -> str:
 def _event_failed_line(done: str, error, event_data: dict, began: bool) -> str:
     """What a card says when an event's create, move or delete failed; `done`
     is "created", "rescheduled" or "deleted". Once the calendar step ran
-    (`began`), no answer is no proof that nothing changed."""
+    (`began`), only an answer that gives a reason is proof that nothing
+    changed: an exception (no answer, or one that cannot be read), an answer
+    with no reason and a time-out in the reason are not."""
     client = _calendar_name(event_data)
     why = _plain_error(error, client)
-    if began and why == f"{client} did not answer":
+    if began and (not error or isinstance(error, BaseException)
+                  or why == f"{client} did not answer"):
         return (f":warning: I got no clear answer, so the event may have been {done}. "
                 "Look in your calendar before you try again.")
     return f":x: Not {done}: {why}. Ask me to try again."
