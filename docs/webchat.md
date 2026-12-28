@@ -486,7 +486,7 @@ subset and escapes everything else; it never injects HTML from text.
 | GET | `/api/recent?limit=20` | `{"threads": [...], "as_of"}`: Recent, the conversations the owner worked in, his newest own act first, one snapshot whose `as_of` is the last event it takes in; each a threads row with its `channel`; `limit` 1 to 50 (Recent). It moves no read mark |
 | GET | `/api/requests?limit=40` | `{"waiting": [...], "done": [...], "as_of"}`: Action requests as blocks, one snapshot. Each a message JSON (a card, a status line, or a thread's first plain message) with `waiting`, the folded words `action`, `who`, `what`, `when`, `urgency` (`overdue`, `soon`, `calm`) with `why` (`due`, `starts`, `expires`, `waited`, "") and `at`, `project`, and `origin` (`{"channel", "thread_key", "kind", "name"}`) for a card that names its conversation; `working` for a status line that says Tacitus is acting on the press (listed with the waiting ones, never counted as waiting), `next` for one that links to another request in the place, and `lines`, the bot's lines that belong to it (`{"id", "text", "posted_at"}`, by tag); waiting ones (at work first) by urgency, then newest first; `done` newest first, `limit` (1 to 200) at most. It moves no read mark (Action requests) |
 | GET | `/api/needs` | `{"threads": [...]}`: the conversations whose state is `needs_you` and not on the stale shelf in channels that are not archived, less what waits on a tap (Action requests), each a threads row with `channel_name` (and `title`, as there); newest first; at most 200; it moves no read mark (State). `needs` is never a channel id |
-| POST | `/api/threads/{ch}/{thread_key}/state` | `{"state": "done" \| "needs_you" \| "waiting"}` → the thread's row as the threads route gives it, with `channel_name`: the owner's override (`state_by` `owner`), until a new message lands in the thread; 400 for another state, 404 for an unknown thread. A chat action: a relayed device that may chat may take it (State) |
+| POST | `/api/threads/{ch}/{thread_key}/state` | `{"state": "done" \| "needs_you" \| "waiting", "bulk"?: true}` → the thread's row as the threads route gives it, with `channel_name`: the owner's override (`state_by` `owner`), until a new message lands in the thread; `bulk` is one tap for many threads, which Recent does not count; 400 for another state, 404 for an unknown thread. A chat action: a relayed device that may chat may take it (State) |
 | GET | `/api/channels/{ch}/threads/{thread_key}` | the thread, oldest first, parent first; like every GET, it moves no read mark |
 | POST | `/api/channels/{ch}/threads/{thread_key}/read` | `{"upto"?: <seq>}` → `{"channel", "thread_key", "unread", "unread_threads", "as_of"}`, the channel's counts: the owner read the thread, up to `upto` (the newest message the app shows) or its newest message; the mark never moves back. A move that changes the counts appends a `read` event with the same body. A message id names its thread; 400 for an `upto` that is not a whole number of 0 or more, 404 for an unknown channel or thread. A chat action: a relayed device that may chat may take it (Unread) |
 | POST | `/api/channels/{ch}/messages` | `{"text", "thread_key"?}` → the stored owner message; dispatches an `InboundMessage`. With no `thread_key` it starts a stored thread of its own (the conversation's box); with one it replies there (an open thread's box). Posted to the DM, which takes button presses only, the message starts a new conversation in the EA channel instead, and the answer is that message (Action requests); an upload likewise. A new thread (no `thread_key`) in the EA channel whose words name a project with an open room answers with `suggest`, `{"channel", "project", "name"}` (Home beside the conversation) |
@@ -3339,7 +3339,9 @@ the items Today lists. Red is for that number alone.
 
 - **Today.** The Today button and the handle of Today on a phone show the
   whole count (`S.home.left`), and the page's title starts with the same
-  number, "(6)" (`waitingAll`).
+  number, "(6)" (`waitingAll`). A `home` event reads Home again behind
+  other windows too, so the title keeps up there, and the page reads it
+  again when it comes back into view.
 - **A project.** Its chip and its row in the explorer show what waits
   there (`waitingIn`). With a project picked, the Everything chip shows in
   grey what waits outside it (`waitingOut`).
@@ -3348,6 +3350,10 @@ the items Today lists. Red is for that number alone.
   button, a digest under To read, and on the way back from an open
   conversation when another one in that list has something new (`newIn`). A
   muted place shows none in the top bar.
+- **What is new below the rows read** puts the dot on Show earlier, which
+  leads to it, and on the Everything chip (`earlierNew`). A Scheduling
+  thread that does not wait on the owner is not in Everything's list, so it
+  puts no dot there.
 - **A thread's own line says it in words**, "3 new", with no badge.
 - **With Home off there is no Today.** The title counts the requests that
   wait for a tap (the DM's `waiting`), and the chips carry dots only.
@@ -3450,7 +3456,8 @@ Everything's list (`drawRecent`).
 
 - **What counts.** The owner sent a message there (imported history counts
   by its own time), pressed a button on a card there, or set its answer
-  (Done, Not done). A press on a card also counts for the conversation
+  (Done, Not done). Done with the N conversations, at Home's foot, is one
+  tap for many and counts for none (`bulk`). A press on a card also counts for the conversation
   that asked for the card. Presses and answers are kept in `owner_acts` as
   the owner's own requests arrive (`note_act`); a state the rules or the
   assistant set is not one.

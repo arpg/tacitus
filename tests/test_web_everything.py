@@ -176,16 +176,59 @@ def test_recent_takes_in_a_press_and_an_answer_and_tells_every_open_app(tmp_path
     assert acted == [{"channel": c, "thread_key": k} for c, k in (_at(asked), _at(pressed))]
 
 
-def test_a_store_from_before_keeps_the_answers_the_owner_set(tmp_path):
+def test_a_card_answered_in_the_dm_counts_for_the_conversation_that_asked(tmp_path):
+    """The DM takes presses for the whole app: Recent gets the conversation
+    that asked for the card, first, and never the DM's thread."""
     fe = _fe(tmp_path)
     s, now = fe.store, time.time()
-    his, rule = (_say(s, "r1", t, now - 900, author="bot") for t in ("Shall I order it?", "A notice."))
-    s.set_thread_state("r1", his["thread_key"], "done", "owner", OWNER_REASONS["done"], judged_seq=his["seq"])
-    s.set_thread_state("r1", rule["thread_key"], "done", "rule", "Settled.", judged_seq=rule["seq"])
+    mine = _say(s, "main", "What is on Thursday?", now - 500)
+    asked = _say(s, "r1", "A mail to the harbour office is ready.", now - 400, author="bot")
+    card = fe.post_card("dm", ConfirmationCard(kind="event", title=":lock: Create this event?", body="Thursday 10:00.",
+                                               actions=[CardAction("create", "Create", {"t": 1}, "primary", "create")]))
+    with s._lock, s._conn:
+        s._conn.execute("INSERT INTO card_link(channel, thread_key, card_channel, card_id, at) VALUES (?,?,?,?,?)",
+                        (*_at(asked), "dm", card.id, now))
+    fe.web_action("dm", card.id, "create", {"t": 1})
+    assert _recent(s) == [_at(asked), _at(mine)]
+
+
+def test_done_with_many_conversations_in_one_tap_leaves_recent_as_it_was(tmp_path):
+    """The app marks each one done with `bulk`; a Done of its own still counts."""
+    from test_web_frontend import make, owner
+    fe = make(tmp_path)
+    fe.start()
+    try:
+        s, now = fe.store, time.time()
+        s.upsert_channel("main", "Ask", "main")
+        worked = [_say(s, "main", f"Question {i}", now - 100 * i) for i in range(1, 4)]
+        old = [_say(s, "main", f"Is note {i} right?", now - DAY - i, author="bot") for i in range(25)]
+        want, seen = _recent(s), s.max_event_seq()
+        assert want == [_at(m) for m in worked]
+        for m in old:
+            status, _h, body = owner(fe, "POST", f"/api/threads/main/{m['thread_key']}/state", {"state": "done", "bulk": True})
+            assert (status, json.loads(body)["state"]) == (200, "done"), body
+        assert _recent(s) == want
+        assert not [typ for _seq, typ, _p in s.events_since(seen) if typ == "acted"]
+        assert owner(fe, "POST", f"/api/threads/main/{old[7]['thread_key']}/state", {"state": "done"})[0] == 200
+        assert _recent(s) == [_at(old[7]), *want]
+    finally:
+        fe.stop()
+
+
+def test_a_store_from_before_opens_with_what_the_owner_wrote_and_no_old_done(tmp_path):
+    """Its answers do not say which came from one tap for many, so Recent
+    starts with his messages, and the next answer counts."""
+    fe = _fe(tmp_path)
+    s, now = fe.store, time.time()
+    mine = _say(s, "main", "What is on Thursday?", now - 900)
+    done = _say(s, "r1", "Shall I order it?", now - 800, author="bot")
+    s.set_thread_state("r1", done["thread_key"], "done", "owner", OWNER_REASONS["done"], judged_seq=done["seq"])
     with s._lock, s._conn:
         s._conn.execute("DROP TABLE owner_acts")
     again = WebStore(s.path)
-    assert _recent(again) == [_at(his)]
+    assert _recent(again) == [_at(mine)]
+    again.note_act(_at(done))
+    assert _recent(again) == [_at(done), _at(mine)]
 
 
 def test_the_route_answers_the_list_with_the_health_room_left_out_even_in_debug_mode(tmp_path):

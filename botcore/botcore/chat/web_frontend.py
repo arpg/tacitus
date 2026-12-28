@@ -707,6 +707,8 @@ CREATE INDEX IF NOT EXISTS messages_id ON messages(id);
 CREATE INDEX IF NOT EXISTS messages_kind ON messages(kind, posted_at);
 CREATE INDEX IF NOT EXISTS messages_posted ON messages(posted_at);
 CREATE INDEX IF NOT EXISTS messages_owner ON messages(posted_at) WHERE author = 'owner';
+CREATE TABLE IF NOT EXISTS owner_acts(channel TEXT, thread_key TEXT, at REAL, PRIMARY KEY (channel, thread_key));
+CREATE INDEX IF NOT EXISTS owner_acts_at ON owner_acts(at);
 CREATE TABLE IF NOT EXISTS message_tags(
     channel TEXT, id TEXT, tag TEXT, PRIMARY KEY (channel, id));
 CREATE TABLE IF NOT EXISTS nudges(
@@ -1468,15 +1470,6 @@ class WebStore:
             os.chmod(self.path, 0o600)
         with self._lock:
             self._conn.executescript(SCHEMA)
-            if not self._conn.execute("SELECT 1 FROM sqlite_master WHERE name='owner_acts'").fetchone():
-                # The owner's presses and answers, for Recent (note_act). A
-                # store from before holds the answers he set, in thread_state.
-                with self._conn:
-                    self._conn.execute("CREATE TABLE owner_acts(channel TEXT, thread_key TEXT, at REAL, "
-                                       "PRIMARY KEY (channel, thread_key))")
-                    self._conn.execute("CREATE INDEX owner_acts_at ON owner_acts(at)")
-                    self._conn.execute("INSERT INTO owner_acts SELECT channel, thread_key, at FROM thread_state "
-                                       "WHERE by='owner' AND reason IN (?,?,?)", tuple(_ts.OWNER_REASONS.values()))
             if fresh:
                 # A store made by this code is a new install's: no TCP grace
                 # (WebFrontend._mark_tcp_grace), whoever opened it first.
@@ -4388,14 +4381,15 @@ class WebFrontend(ChatFrontend):
         return relay.devices() if relay is not None else None
 
     def web_set_state(self, channel: str, thread_key: str, state: str, *,
-                      tap: bool = True) -> dict:
+                      tap: bool = True, bulk: bool = False) -> dict:
         """The owner's override: `state` (done, needs_you or waiting) on the
         thread, by the owner, until a new message lands in it. A thread
         marked done clears its notifications everywhere (_clear_thread).
         The answer is the thread's row as the threads route gives it, with
         `channel_name`. `tap` False leaves the host's observer out: a host
         button that already wrote what the tap would write back (the bot's
-        Not done on a quick close) sets the state alone."""
+        Not done on a quick close) sets the state alone. `bulk` is one tap
+        for many threads: he worked in none of them, so Recent stays."""
         if state not in _ts.SETTABLE:
             raise _HttpError(400, "state is done, needs_you or waiting")
         if self.store.channel(channel) is None:
@@ -4407,7 +4401,8 @@ class WebFrontend(ChatFrontend):
         before = self.store.thread_state(channel, key) or {}
         row = self.store.set_thread_state(channel, key, state, "owner",
                                           _ts.OWNER_REASONS[state], judged_seq=newest)
-        self.store.note_act((channel, key))
+        if not bulk:
+            self.store.note_act((channel, key))
         self._label(row, before)
         if state == "done":
             self._clear_thread(channel, key, "marking the thread done")
@@ -7542,12 +7537,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 # and Not done can answer a close card or reach the host's
                 # records (_ts.WRITES_BACK), so they take the card buttons'
                 # lock.
-                state = self._read_json().get("state")
+                body = self._read_json()
+                state = body.get("state")
                 if not isinstance(state, str):
                     raise _HttpError(400, "state is done, needs_you or waiting")
                 if state in _ts.WRITES_BACK:
                     self._refuse_relay_deny("act on a card")
-                row = fe.web_set_state(segs[1], segs[2], state)
+                row = fe.web_set_state(segs[1], segs[2], state, bulk=body.get("bulk") is True)
                 if state == "done":
                     # Done reads the thread too, so the Chat badge counts
                     # only open conversations.

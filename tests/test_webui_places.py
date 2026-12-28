@@ -175,11 +175,12 @@ def test_still_open_s_conversations_are_done_with_one_tap_asked_once(app, width)
     done.click()
     page.wait_for_timeout(300)  # proving nothing happens: the owner said no
     assert stub.state_posts == []
-    asked = []
+    asked, worked = [], [r["thread_key"] for r in stub.recent()["threads"]]
     page.once("dialog", lambda d: asked.append(d.message) or d.accept())
     done.click()
     wait_for(lambda: sorted((s["thread_key"], s["state"]) for s in stub.state_posts),
              equals=sorted((m["thread_key"], "done") for m in talks))
     assert asked == ["Done with these 2 conversations? They leave Home. Nothing is sent or deleted."]
     wait_for(lambda: [stub.states[(W.MAIN, m["thread_key"])]["state"] for m in talks], equals=["done", "done"])
+    assert [r["thread_key"] for r in stub.recent()["threads"]] == worked  # one tap for many: he worked in none of them
     assert not errors, errors

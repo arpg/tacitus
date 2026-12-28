@@ -1319,7 +1319,7 @@ function renderChannels() {
     'aria-current': on ? 'true' : null, 'data-room': c.kind === 'room' ? c.id : null, css: c.color ? { '--room-color': c.color } : null },
   h('span', { class: 'c-name' }, label), n ? h('span', { class: 'badge' + (c.kind === 'room' ? '' : ' muted'),
     'aria-label': `${n} waiting${c.kind === 'room' ? '' : ' outside this project'}` }, String(n)) : null, fresh ? newDot() : null);
-  const row = $('channel-list'), every = main ? chip(main, 'Everything', away, Boolean(lens) && newIn(EVERY, (ch) => ch === lens.id), !lens) : null;
+  const row = $('channel-list'), every = main ? chip(main, 'Everything', away, lens ? newIn(EVERY, (ch) => ch === lens.id) : earlierNew(EVERY), !lens) : null;
   const had = row.contains(document.activeElement) ? document.activeElement.getAttribute('href') : ''; // a redraw keeps the focus on its chip
   document.body.classList.toggle('no-rooms', !all.length);
   const chips = chipOrder(lens, all).map((c) => chip(c, channelName(c), waitingIn(c), newIn(c.id), c === lens));
@@ -1408,6 +1408,10 @@ const newIn = (list, but = () => false) => [...S.unread.keys()].some((key) => {
   return list !== EVERY ? ch === list : everyPlace(c)
     && (c.kind !== 'sched' || ((S.threads.get(EVERY) || {}).list || []).some((p) => sameRow(p, ch, tk) && waitsOn(p)));
 });
+// The rows a list has read, and whether a thread below them has a new message: Show earlier says so, and the list's chip.
+const rowsRead = (key) => { const th = S.threads.get(key) || {}, floor = th.more ? th.floor || 0 : 0; return (th.list || []).filter((p) => (p.seq || 0) >= floor); };
+const earlierNew = (key) => { const th = S.threads.get(key), rows = rowsRead(key);
+  return Boolean(th && th.more && !th.loading) && newIn(key, (ch, tk) => rows.some((p) => sameRow(p, ch, tk))); };
 // Back from a thread: to the picked project's list, to Everything's from a thread it holds, else to its own place's.
 const backHash = () => { const c = chan(S.channel) || {}, main = mainChannel();
   return hashFor(lensRoom() ? S.pick : main && everyPlace(c) ? main.id : S.channel); };
@@ -1519,14 +1523,14 @@ function talkSearchSoon() {
 function drawRows() { if (S.halted || inThread()) return; // the refusal took the page, or an open thread has the pane
   const box = $('messages'), key = listKey(), th = S.threads.get(key), every = key === EVERY, only = narrowed();
   if (!th || th.loading) { drawRecent(); return; }
-  const terms = wordsOf(fold($('talk-q').value.trim())), floor = th.more ? th.floor || 0 : 0;
-  const rows = (only ? recents() : th.list.filter((p) => (p.seq || 0) >= floor && (!every || everyRow(p)))
+  const terms = wordsOf(fold($('talk-q').value.trim()));
+  const rows = (only ? recents() : rowsRead(key).filter((p) => !every || everyRow(p))
     .sort((a, b) => (a.posted_at || 0) - (b.posted_at || 0) || (a.seq || 0) - (b.seq || 0)))
     .filter((p) => !terms.length || rowFits(key, terms, p));
   const foot = box.scrollHeight - box.scrollTop, stick = !only && nearBottom(), held = heldMsg(box), mark = stick ? null : viewMark(box);
   S.nodes = new Map();
   const first = (every || (chan(key) || {}).kind === 'main') && !th.list.length;
-  const kids = [th.more && !only ? h('button', { type: 'button', class: 'btn plain more', onclick: () => olderRows() }, 'Show earlier') : null,
+  const kids = [th.more && !only ? h('button', { type: 'button', class: 'btn plain more', onclick: () => olderRows() }, 'Show earlier', earlierNew(key) ? newDot() : null) : null,
     ...rows.map(threadRow),
     rows.length ? null : first ? firstAsk() : h('p', { class: 'empty' }, terms.length ? 'Nothing here has those words.' : 'Nothing here yet. Write below to start.')].filter(Boolean);
   const twin = held && S.nodes.get(held.dataset.id); // a card on a row a person is using stays as it is while unchanged
@@ -1825,8 +1829,8 @@ const oneList = () => homeOn() && Boolean(S.me.one_list); // Home is the one pla
 const homeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } };
 
 async function loadHome(visit = false) {
-  if (!homeOn()) return;
-  try { S.home = await call('GET', `/home?tz=${enc(homeZone())}&dev=${enc(devKey())}`); S.homeGot = Date.now(); } catch { return; }
+  if (!homeOn()) return; // a page behind others is not where the owner is: it names no device, whose time zone Home would take
+  try { S.home = await call('GET', `/home?tz=${enc(homeZone())}${document.hidden ? '' : `&dev=${enc(devKey())}`}`); S.homeGot = Date.now(); } catch { return; }
   if (visit) S.homeAt = Date.now();
   S.homeStale = false;
   if ((S.home.sky || {}).want) followHere();
@@ -1834,11 +1838,12 @@ async function loadHome(visit = false) {
   const c = S.homeCards.get(S.homeOpen) || {}, o = S.homeOpen && listOf(S.homeOpen) && listed(S.homeOpen); // a deeper briefing the stream missed, or an item that
   if (o && ((c.deeper || {}).state === 'working' || (c.kind && !c.pending && (o.kind !== c.kind || o.detail !== c.detail)))) loadItem(S.homeOpen); // turned (written, now its Send card)
 }
-// A change the page hears of: Home is read again in a moment while it shows, and on the next visit otherwise.
+// A change the page hears of: Home is read again in a moment, and more slowly behind other windows, where the title shows its number.
 const homeSoon = () => {
   if (!homeOn()) return;
   clearTimeout(S.homeTimer);
-  S.homeTimer = setTimeout(() => { if (document.visibilityState === 'visible') loadHome(); else S.homeStale = true; }, 300);
+  S.homeStale = true; // until a read lands (loadHome)
+  S.homeTimer = setTimeout(loadHome, document.hidden ? 3000 : 300);
 };
 setInterval(() => { if (S.ready && document.visibilityState === 'visible') loadHome(); }, 5 * 60000);
 // Today's words ("Due today") hold until the bot's `stale_after`, counted on its clock from when this page read it.
@@ -2630,7 +2635,7 @@ function onState(d) {
 const everySoon = () => { clearTimeout(S.everyTimer); S.everyTimer = setTimeout(() => loadThreads(EVERY), 300); };
 
 // The conversations folded at Home's foot (Still open: a question older than the wait), done in one tap, asked once, as
-// Needs you's Older shelf did: each as its own Done does it. Nothing is sent or deleted.
+// Needs you's Older shelf did: each as its own Done does it, but for Recent (`bulk`). Nothing is sent or deleted.
 function doneAll(list) {
   const talks = (list || []).filter((it) => it.kind === 'conversation' && /^#\/[^/]+\/[^/]+$/.test(it.href || ''));
   if (talks.length < 2) return null;
@@ -2639,7 +2644,7 @@ function doneAll(list) {
     e.currentTarget.disabled = true;
     for (const it of talks) {
       const [ch, tk] = it.href.slice(2).split('/').map(decodeURIComponent);
-      try { await call('POST', `/threads/${enc(ch)}/${enc(tk)}/state`, { state: 'done' }); } catch (err) { toast(`Not changed: ${err.message}`); break; }
+      try { await call('POST', `/threads/${enc(ch)}/${enc(tk)}/state`, { state: 'done', bulk: true }); } catch (err) { toast(`Not changed: ${err.message}`); break; }
     }
     loadHome();
   } }, `Done with the ${talks.length} conversations`);
@@ -2698,6 +2703,7 @@ async function loadThreads(ch, older) {
     th.loading = false;
   }
   if ((chan(ch) || {}).kind === 'digest') renderThreads();
+  if (ch === EVERY) renderChannels(); // its chip's dot is for what lies below the rows read
   if (ch === listKey()) { talkHead(); if (S.placed && !inThread()) drawRows(); }
 }
 
@@ -3105,13 +3111,13 @@ function ingest(m, created = true, seq = 0) {
 }
 
 // The channel on show draws one row again (a new thread joins at the foot), the reading place kept. A row older than
-// the list's pages waits for its page (drawRows). What the owner writes in the box ends Recent's narrowing, so it shows.
+// the list's pages waits for its page, under Show earlier's dot (drawRows). What the owner writes in the box ends Recent's narrowing, so it shows.
 function rowFor(p, mine) {
   const box = $('messages'), tk = threadOf(p), ch = p.channel || S.channel, th = S.threads.get(listKey()) || {};
   const old = rowEl(ch, tk);
   if (narrowed()) { if (mine) S.recentOnly = false; drawRows(); if (mine) toBottom(); return; }
   if ($('talk-q').value.trim() || (!old && box.querySelector('.empty'))) { drawRows(); return; }
-  if (!old && th.more && (p.seq || 0) < (th.floor || 0)) { talkHead(); drawRecent(); return; }
+  if (th.more && (p.seq || 0) < (th.floor || 0)) { drawRows(); return; }
   const stick = nearBottom(), el = threadRow(p);
   if (old) old.replaceWith(el); else box.append(el);
   if (stick || mine) toBottom();
@@ -3138,6 +3144,7 @@ async function fixParent(ch, tk) {
       Object.assign(p, newerReplies({ ...rows[0], reply_count: rows.length - 1, last_at: rows.at(-1).posted_at, last: rows.length > 1 ? lastOf(rows.at(-1)) : undefined }, p));
       if (key === listKey()) { renderThreads(); if (!inThread()) rowFor(p, false); }
     }
+    renderChannels(); // a thread below the rows read puts its dot on Everything
   } catch { /* the list keeps the message it has */ }
 }
 
@@ -6614,7 +6621,7 @@ async function init() {
   stripMoves();
   // Back on the screen: the thread in view is read, and every count comes from the bot again.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && !S.halted && S.ready) { redraw(); readSoon(); recount(); recentSoon(); if (todayVisible()) enterHome(); }
+    if (document.visibilityState === 'visible' && !S.halted && S.ready) { redraw(); readSoon(); recount(); recentSoon(); if (todayVisible()) enterHome(); else loadHome(); }
   });
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register(`${BASE}/sw.js`, { scope: `${BASE}/` }).catch(() => {});

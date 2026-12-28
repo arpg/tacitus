@@ -2392,7 +2392,8 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("state") not in ("done", "needs_you", "waiting"):
                 return self._json(400, {"error": "state must be done, needs_you or waiting"})
             s.set_state(parts[1], parts[2], body["state"], "owner", "You set this.")
-            s.acted(parts[1], parts[2])
+            if body.get("bulk") is not True:
+                s.acted(parts[1], parts[2])
             return self._json(200, s.row(rows[0]))
         if len(parts) == 4 and parts[0] == "messages" and parts[3] == "react":
             return self._json(*s.own("react", parts[1], parts[2], json.loads(self._body() or b"{}")))

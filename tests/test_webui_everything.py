@@ -28,7 +28,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_layout as L  # noqa: E402
-from webui_browser import FAKE_VIEWPORT, app, browser, echoed, first_drawn, open_today, settled, stub_factory, wait_for  # noqa: E402,F401
+from webui_browser import FAKE_HIDDEN, FAKE_VIEWPORT, app, browser, echoed, first_drawn, open_today, settled, stub_factory, wait_for  # noqa: E402,F401
 
 DAY = 86400
 TOUCH = {"has_touch": True, "is_mobile": True, "device_scale_factor": 2}
@@ -202,6 +202,105 @@ def test_every_recent_button_is_a_swipe_away_on_a_phone_and_keeps_its_place(app)
     stub.emit_bot(place, "One more note.", thread_key=last)
     wait_for(lambda: page.locator("#recent .rc").last.get_by_role("img", name="new messages").count(), equals=1)
     wait_for(lambda: abs(page.evaluate("$('recent').scrollLeft") - at) < 40)
+    assert not errors, errors
+
+
+def test_no_button_of_recent_changes_place_under_a_finger(app):
+    page, stub, errors = open_at(app, 382, 678)
+    talk(page)
+    before = wait_for(lambda: [k for k in recent(page) if stub.recent_gets][:20])
+    reads, last = stub.recent_gets, stub.recent()["threads"][-1]
+    page.evaluate("$('recent').dispatchEvent(new Event('touchstart'))")
+    stub.acted(last["channel"], last["thread_key"])
+    wait_for(lambda: stub.recent_gets > reads + 1)  # the test's own read, and the page's
+    page.wait_for_timeout(600)  # proving nothing happens: a finger is on the row
+    wait_for(lambda: recent(page), equals=before)
+    page.evaluate("$('recent').dispatchEvent(new Event('touchend'))")
+    wait_for(lambda: recent(page), equals=[last["thread_key"], *before[:-1]])
+    assert not errors, errors
+
+
+def test_back_on_the_screen_a_phone_shows_what_changed_while_it_was_away(app):
+    """With Today closed and the events missed: Recent has the conversation
+    the owner answered on another device, and the title, Today's handle and
+    the project's chip have the new number."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    p = F.payload("normal", dm=W.DM, main=W.MAIN)
+    p["left"] = [{**it, "project": "Example project"} for it in p["left"][:4]]
+    page, stub, errors = open_at(app, 382, 678, home=p)
+    talk(page)
+    badge = page.locator(f"#channel-list .chip[data-room='{W.ROOM}'] .badge")
+    expect(page).to_have_title(re.compile(r"^\(4\) "))
+    expect(badge).to_have_text("4")
+    wait_for(lambda: len(recent(page)) == 20)
+    page.evaluate(FAKE_HIDDEN)
+    page.evaluate("__hide(true)")
+    last = stub.recent()["threads"][-1]
+    with stub.cond:
+        stub.owner_acts[(last["channel"], last["thread_key"])] = time.time()
+        stub.home = {**p, "left": p["left"][:1]}
+    page.evaluate("__hide(false)")
+    expect(page).to_have_title(re.compile(r"^\(1\) "))
+    expect(page.locator("#today-peek-count")).to_have_text("1")
+    expect(badge).to_have_text("1")
+    wait_for(lambda: recent(page)[:1], equals=[last["thread_key"]])
+    assert not errors, errors
+
+
+def test_the_title_keeps_up_behind_other_windows(app):
+    """Its number changes with Today's while the page is out of sight. The
+    read there names no device: the owner is not where that page is."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    p = F.payload("normal", dm=W.DM, main=W.MAIN)
+    p["left"] = p["left"][:4]
+    page, stub, errors = open_at(app, 1187, 857, home=p)
+    expect(page).to_have_title(re.compile(r"^\(4\) "))
+    page.evaluate(FAKE_HIDDEN)
+    page.evaluate("__hide(true)")
+    asked = []
+    page.on("request", lambda r: "/api/home?" in r.url and asked.append(r.url))
+    stub.set_home({**p, "left": p["left"][:2]})
+    expect(page).to_have_title(re.compile(r"^\(2\) "), timeout=15000)
+    wait_for(lambda: asked and not [u for u in asked if "dev=" in u])
+    assert not errors, errors
+
+
+def test_a_new_message_in_a_thread_below_the_rows_read_leaves_a_dot(app):
+    """No row on screen has it, so the Everything chip and Show earlier have
+    the dot, and Show earlier leads to it. A Scheduling thread that does not
+    wait on the owner is not in this list, so it puts a dot on neither."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    old = {}
+
+    def setup(stub):
+        at = time.time() - 60 * DAY
+        old["main"] = stub.add(W.MAIN, "A note from long ago.", at=at)
+        old["sched"] = stub.add(W.SCHED, "Finding a time with the panel.", at=at + 1)
+        for i in range(40):
+            stub.add(W.MAIN, f"Another note {i:02d}", at=at + 60 + i)
+        _seed(stub)
+    page, stub, errors = open_at(app, 1187, 857, setup=setup)
+    talk(page)
+    every = page.locator("#channel-list .chip").first.get_by_role("img", name="new messages")
+    more = page.locator("#messages .more")
+    expect(more).to_have_text("Show earlier")
+    unread = "(c) => [...S.unread.entries()].some(([k, n]) => n && k.startsWith(c + '\\n'))"
+    stub.emit_bot(W.SCHED, "Two of them answered.", thread_key=old["sched"]["thread_key"])
+    wait_for(lambda: page.evaluate(unread, W.SCHED))
+    settled(page)
+    expect(every).to_have_count(0)
+    expect(more.get_by_role("img")).to_have_count(0)
+    stub.emit_bot(W.MAIN, "The answer came today.", thread_key=old["main"]["thread_key"])
+    expect(every).to_be_visible()
+    expect(more.get_by_role("img", name="new messages")).to_be_attached()
+    more.click()
+    expect(row(page, W.MAIN, old["main"]["thread_key"]).locator(".r-new")).to_have_text("1 new")
+    expect(every).to_have_count(0)
+    page.locator(f"#channel-list .chip[data-room='{W.ROOM}']").click()
+    expect(every).to_be_visible()  # outside the project: the main conversation's
     assert not errors, errors
 
 
