@@ -703,6 +703,9 @@ one with no item on Home or no mail left.
 - *Private again.* The thread gets the level its rules give it now, and
   the line after the tap says it: private, the headers alone, a summary,
   or still open when no rule keeps it.
+  With no record of the thread left nobody knows its level: its rows then
+  keep no words of it, and stay on the user's machine until a message of
+  the thread is read again.
 - *When.* At once: levels are decided on each read, so the old messages
   need no new pass, and a long-running process reads the file again when
   it changes. The thread's open rows get their new brief with the tap, its

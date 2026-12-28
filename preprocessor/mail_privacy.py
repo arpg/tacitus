@@ -4694,7 +4694,7 @@ def _brief_stale(prev: dict | None, brief: dict) -> bool:
 
 def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datetime | None = None,
                 rows: list[dict] | None = None, write=None,
-                own_sent: dict | None = None) -> dict:
+                own_sent: dict | None = None, shut: bool = False) -> dict:
     """Write a thread brief onto every open ledger row that has a
     conversation id. The user's own messages in those threads are
     extracted here (at most `cap` threads fetched per call), since the tick
@@ -4704,8 +4704,10 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
     that says nothing of the mailbox (load_index, `old_own`) is fetched once
     more, when the sent mail is read (_note_sends). Its stored brief stays
     until then, unless the new one is kept closer. A thread with no record
-    left gets a brief with no messages. Owner process; a no-op unless mail
-    is enforced."""
+    left gets a brief with no messages. With `shut` the owner has just made
+    the thread of these rows private again: one with no record at all gets
+    that brief too, at `local`, since nobody knows its level. Owner process;
+    a no-op unless mail is enforced."""
     cfg = remote_llm.config()
     if not remote_llm.enforcing("mail", cfg):
         return {"skipped": "mail switch is not enforce or sealed"}
@@ -4762,11 +4764,14 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
                 print(f"mail_privacy.sync_briefs: {conv[-12:]}: {str(e)[:120]}", file=sys.stderr)
         brief = thread_brief(conv, index, user=user, now=now)
         empty = brief is None and old and (own_checked or bool(unread and prev))
-        if empty:
+        gone = brief is None and shut
+        if empty or gone:
             # The record it was made from counts for nothing, and there is
             # no other: the message left the mailbox, or is not read yet.
             brief = {"updated": _iso(now), "conversation_id": conv, "messages": [], "message_count": 0,
                      "latest": "", "written_by": "remote model"}
+        if gone:
+            brief.update(keep_level="local", kept_level=privacy_rules.plain("local"))
         if brief is None or (refresh and prev and not empty and privacy_rules.rank(brief.get("keep_level") or "full")
                              >= privacy_rules.rank(prev.get("keep_level") or "full")):
             continue
