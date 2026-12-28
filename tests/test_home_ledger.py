@@ -1,4 +1,4 @@
-"""The Ledger fold of Today (docs/webchat.md, Ledger): every open row, once,
+"""The All open items fold of Today (docs/webchat.md, Home): every open row, once,
 in three parts, each opening its item."""
 import sys
 from datetime import timedelta

@@ -189,6 +189,7 @@ def sources(state: str = "normal", dm: str = "dm", main: str = "main") -> H.Sour
                     reports=[{"kind": "morning-briefing", "text": REPORT, "at": at(4, 5)}], dm=dm)
     if state == "done":
         src.requests = {"waiting": [], "done": reqs["done"]}
+        src.rows = {}
         src.replies = []
         src.briefing = {**briefing, "today_top": [], "onboarding_question": None}
     elif state == "overdue":

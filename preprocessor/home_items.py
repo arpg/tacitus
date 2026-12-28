@@ -520,7 +520,7 @@ def find(src, ref: str) -> Found | None:
         hit = next((x for x in hs.on_hold(src) if x.get("id") == ref), None)
     if hit is None:
         hit = next((x for x in hs.done(src) if x.get("id") == ref), None)
-    if hit is None:  # an open row only the Ledger lists
+    if hit is None:  # an open row only All open items lists
         hit = next((x for x in hs.ledger_list(src) if x.get("id") == ref), None)
     if hit is None:
         return None

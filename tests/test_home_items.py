@@ -767,6 +767,7 @@ def test_a_row_closed_elsewhere_inside_the_window_is_not_written(monkeypatch):
     h.act("item:task-s2", "done")
     state["src"] = F.sources()
     state["src"].briefing["today_top"] = state["src"].briefing["today_top"][:1]
+    del state["src"].rows["task-s2"]
     clock[0] += I.UNDO_S
     assert h.acts.commit_due()[0]["why"] == "gone" and led.calls == []
 
@@ -981,6 +982,7 @@ def test_a_write_a_crash_cut_short_is_written_again_and_finds_the_row_closed(mon
     assert h.acts.commit_due()[0]["ok"] and store.meta["acts"] == {}
     src = F.sources()
     src.briefing["today_top"] = src.briefing["today_top"][:1]  # closed by the cut-short write
+    del src.rows["task-s2"]
     _fe2, h2, _bot2, _c2 = home(fe=FakeFE(store), src=lambda tz: src, clock=[clock[0]])
     store.meta["acts"] = {token: dict(rec, writing=0)}
     assert h2.acts.commit_due()[0]["why"] == "gone" and store.meta["acts"] == {}

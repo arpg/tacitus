@@ -1072,7 +1072,7 @@ def on_hold(src: Sources) -> list[dict]:
 
 
 def ledger_list(src: Sources, shown: list[dict] = ()) -> list[dict]:
-    """Every open row of the owner's ("Ledger", folded under the list): his
+    """Every open row of the owner's ("All open items", folded under the list): his
     own, then what waits on others, then what he put off; in each by date,
     the undated newest first. Made from the row alone (_row_item). `shown`:
     the items Home lists, whose ref a row they stand for takes, so it opens

@@ -394,9 +394,9 @@ def test_the_rows_buttons_act_without_opening_it(app):
 def test_the_ledger_is_folded_under_today_and_a_row_opens_its_item(app):
     from playwright.sync_api import expect
     page, stub, errors, _state = one_list_app(app)
-    book = page.locator(".h-side > details.h-ledger")
+    book = page.locator(".h-side > details.h-every")
     n = len(stub.home["ledger"])
-    expect(book.locator("> summary")).to_have_text(f"Ledger ({n})")
+    expect(book.locator("> summary")).to_have_text(f"All open items ({n})")
     expect(book.locator("li").first).to_be_hidden()                       # folded
     book.locator("> summary").click()
     expect(book.locator("li")).to_have_count(n)

@@ -2035,7 +2035,7 @@ function renderHome(box) {
   const folds = [];
   const fold = (cls, head, ...kids) => folds.push(h('details', { class: `h-card ${cls}`, open: was(cls) }, h('summary', {}, head), ...kids));
   if ((x.held || []).length) fold('h-peek', `Open, not now (${x.held.length})`, h('p', { class: 'h-fold-line' }, 'You set these aside. Each comes back when something changes, or in a week.'), items(x.held, 'Open, not now', 'held'), doneAll(x.held));
-  if ((x.ledger || []).length) fold('h-ledger', `Ledger (${x.ledger.length})`, ...ledgerPart(x.ledger));
+  if ((x.ledger || []).length) fold('h-every', `All open items (${x.ledger.length})`, ...openPart(x.ledger));
   const done = x.done || [];
   if (done.length) {
     const shown = S.doneAll ? done : done.slice(0, 5);
@@ -2075,9 +2075,9 @@ function renderHome(box) {
   if (first) { S.namedShown = true; first.scrollIntoView({ block: 'center' }); }
 }
 
-// The Ledger: every open row, on the list above or not, in its three parts. A row is a link to its item.
-const LEDGER = [['you', 'Yours'], ['others', 'Waiting on others'], ['later', 'Put off']];
-const ledgerPart = (list) => LEDGER.map(([state, name]) => [name, list.filter((it) => it.state === state)]).filter(([, its]) => its.length)
+// All open items: every open row of the ledger, on the list above or not, in its three parts. A row is a link to its item.
+const PARTS_OPEN = [['you', 'Yours'], ['others', 'Waiting on others'], ['later', 'Put off']];
+const openPart = (list) => PARTS_OPEN.map(([state, name]) => [name, list.filter((it) => it.state === state)]).filter(([, its]) => its.length)
   .flatMap(([name, its]) => [h('h3', { class: 'h-label' }, `${name} (${its.length})`), h('ul', { 'aria-label': name }, its.map((it) => h('li', {},
     h('a', { class: 'h-row', href: itemHash(refOf(it)), onclick: (e) => { e.preventDefault(); openItem(refOf(it)); } },
       h('span', { class: 'h-title' }, it.title), it.note ? h('span', { class: 'h-reason' }, it.note) : null))))]);
@@ -2104,7 +2104,7 @@ function lensHome(box, x, room) {
   h('div', { class: 'h-side' }, done.length ? h('details', { class: 'h-card h-done' }, h('summary', {}, `Done today (${done.length})`),
     h('ul', {}, withActed(done, 'done').map(homeItem))) : null,
   held.length ? h('details', { class: 'h-card h-peek' }, h('summary', {}, `Open, not now (${held.length})`), items(held, 'Open, not now', 'held')) : null,
-  book.length ? h('details', { class: 'h-card h-ledger', open: Boolean(box.querySelector('.h-ledger[open]')) }, h('summary', {}, `Ledger (${book.length})`), ...ledgerPart(book)) : null)))],
+  book.length ? h('details', { class: 'h-card h-every', open: Boolean(box.querySelector('.h-every[open]')) }, h('summary', {}, `All open items (${book.length})`), ...openPart(book)) : null)))],
   S.homeOpen && `.h-block[data-ref="${CSS.escape(S.homeOpen)}"]`);
 }
 
@@ -2133,7 +2133,7 @@ const refOf = (it) => it.ref || it.id;
 const cardsOff = () => Boolean(S.me && S.me.card_actions === false); // the rule Action requests' buttons follow
 const itemLi = (ref) => $('thread-list').querySelector(`.h-block[data-ref="${CSS.escape(ref)}"]`);
 const listOf = (ref) => ['left', 'held', 'done'].find((k) => (S.home[k] || []).some((it) => refOf(it) === ref));
-const homeList = (ref) => listOf(ref) || ((S.home.ledger || []).some((it) => refOf(it) === ref) ? 'ledger' : ''); // the Ledger's own rows too
+const homeList = (ref) => listOf(ref) || ((S.home.ledger || []).some((it) => refOf(it) === ref) ? 'ledger' : ''); // those only All open items holds too
 const listed = (ref) => (homeList(ref) ? S.home[homeList(ref)].find((it) => refOf(it) === ref) : (S.homeActed.get(ref) || {}).it);
 // An item a choice took off Home holds its place until its line has been read; one Home lists again (in any list) is not drawn twice.
 const withActed = (list, kind) => [...S.homeActed].reduce((out, [ref, a]) => (a.list === kind && !listOf(ref)
