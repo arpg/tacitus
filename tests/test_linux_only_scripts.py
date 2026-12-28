@@ -7,7 +7,6 @@ says Darwin and an empty home. The rest of the script is never in the file
 that runs, so no option can reach it here. The opening is before the script
 reads its options, so what it refuses holds for each of them."""
 
-import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -22,6 +21,10 @@ OPENING = {
     "enable-dashboard.sh": "\npick_python(){\n",
     "enable-deck-builder.sh": "\nlib_src(){\n",
 }
+
+
+def _files(folder):
+    return {p: p.is_file() and p.read_bytes() for p in folder.rglob("*")}
 
 
 def _open(tmp_path, script, option, *, system):
@@ -42,19 +45,20 @@ def _open(tmp_path, script, option, *, system):
     for name, body in fakes.items():
         (stubs / name).write_text(f"#!/bin/sh\n{body}\n")
         (stubs / name).chmod(0o755)
+    before = _files(tmp_path)
     r = subprocess.run([shutil.which("bash"), str(run), *option], capture_output=True, text=True,
                        env={"HOME": str(home), "PATH": str(stubs), "USER": "owner"}, timeout=30)
-    return r, os.listdir(home)
+    return r, _files(tmp_path) == before
 
 
 @pytest.mark.parametrize("option", [[], ["--status"], ["--rollback"]], ids=["enable", "status", "rollback"])
 @pytest.mark.parametrize("script", OPENING)
 def test_a_mac_gets_one_line_and_no_change(tmp_path, script, option):
-    r, made = _open(tmp_path, script, option, system="Darwin")
+    r, unchanged = _open(tmp_path, script, option, system="Darwin")
     lines = (r.stdout + r.stderr).splitlines()
     assert r.returncode == 1 and len(lines) == 1, lines
     assert "FAIL: " in lines[0] and ("macOS" in lines[0] or "Linux only" in lines[0])
-    assert made == []
+    assert unchanged
 
 
 @pytest.mark.parametrize("script", OPENING)

@@ -148,7 +148,8 @@ Error codes: `bad-request`, `unknown-verb`, `permission-denied`,
 `not-determined`, `not-found`, `unsupported`, `mail-not-running`,
 `out-of-scope`, `timeout`, `internal`, `protocol`. An answer that
 targets a different id, a different version, or exceeds 16 MB is a
-`protocol` fault.
+`protocol` fault. The first gated verb adds two codes, here and in
+`native_accounts.ERROR_CODES`: `changed` and `already-sent` ("The helper").
 
 The transport adds `"wait"` to the request: the seconds its sender waits,
 counted from the moment the file is placed. The helper does not work past
@@ -834,7 +835,7 @@ it.**
   keep the provider join; it is the measured difference between what
   closes for a Mac user and for an Outlook user on the same mail. A row
   the RFC join would close and the provider join leaves open is a false
-  closure to understand before slice 6 below.
+  closure to understand before the joins of slice 6 below.
 
 ### The helper
 
@@ -887,9 +888,14 @@ Python client refuses a gated verb without an approval, and the app has no
 gated verb. Before the app gets one (`send-message`, `create-event`,
 `update-event`, `delete-event`), it checks the approval itself: the request
 names the one-time token, and the helper looks it up in the owner-private
-confirmation store. The mediator's sandbox cannot write that store
-(`PRIVATE_READONLY`). A subverted mediator then cannot send a mail or change
-a meeting on this backend.
+confirmation store. The aim: a subverted mediator cannot send a mail or
+change a meeting on this backend without a click.
+
+The check is worth what two files are worth, the store and the scope file:
+the helper must read there what the bot and the owner wrote. So before the
+first gated verb is in the app, a test on a Mac proves under the mediator's
+own profile that the mediator cannot change what the helper reads there.
+Without that proof no gated verb leaves `refusedVerbs`.
 
 The store as it is cannot carry that check. Python deletes the entry when it
 checks the token (`graph_actions._validate_and_consume_token`), before any
@@ -919,8 +925,9 @@ files on the disk. The helper cannot compute that from Mail. So:
    whose record exists is refused. The mediator's sandbox cannot write that
    folder, so the same approved request placed in the queue a second time
    does nothing. This record decides, not Python's mark. A send that fails
-   after it needs a new click, never a second try. A record goes one day
-   after the token's expiry.
+   after it needs a new click, never a second try. A record goes only when
+   the helper can read the store and the store no longer has that token, so
+   a clock that is set back makes no used token good again.
 4. **The approval is for a content, and the helper reads that content
    itself.** The fingerprint is a SHA-256 over a versioned list of UTF-8
    fields, each with its length before it, in the form Mail or EventKit
@@ -930,38 +937,62 @@ files on the disk. The helper cannot compute that from Mail. So:
    helper: the mediator can write in the queue, so an answer could pair one
    draft's text with another draft's fingerprint. When the two differ, the
    helper answers `changed` and the person gets a new card.
-   - *Mail:* the sending account, To, Cc, Bcc, the subject and the whole
-     text, Mail's quote included. The first version refuses a draft with an
-     attachment.
+   - *Mail:* the sending account, To, Cc, Bcc, the subject, the whole text
+     with Mail's quote, and the message it replies to, or that it replies to
+     none. First tests, item 14, show how the helper reads that last one
+     from Mail; until it can, it refuses a reply. The first version refuses
+     a draft with an attachment.
    - *A new or a moved event:* the calendar, the title, the start, the end,
-     all-day, the place and the notes, as the helper is about to write
-     them. A request that sets any other field is refused.
+     all-day, how it is shown (busy, free, tentative or unavailable), the
+     place and the notes, as the helper is about to write them. The video
+     link and the hold's line are in the notes before the bot computes the
+     fingerprint, so the card shows the final notes.
    - *A moved or a deleted event:* also the event's id, the occurrence and
      the start that EventKit reports now. For a delete, the fields above are
      the event's own.
+   - *A repeating event:* a move or a delete touches the one occurrence it
+     names. The helper always uses EventKit's `thisEvent`, and refuses a
+     request that asks for more of the series.
+
+   For every verb, `delete-event` too, a request with a field that is not
+   named here is refused.
 5. **The check covers the message that leaves.** Whether Mail's scripting
    can send a saved draft is not known: the prototype never did, it made a
    new message from the request. So either Mail sends the saved draft that
    was checked, or the helper makes a message from that draft, reads it
    back and compares it before the send. First tests, items 13 to 15,
    decide which.
-6. **Two changes to a calendar need no button, and the helper checks them
+6. **One draft goes once.** Beside the token's record the helper keeps one
+   for the draft and its fingerprint, written before it asks Mail to send. A
+   second token for the same draft and text is answered with `already-sent`,
+   also when the helper does not know how the first try ended. The record
+   goes when Mail itself refused the send, or when Mail answers that the
+   draft is gone.
+7. **Two changes to a calendar need no button, and the helper checks them
    itself.** One is an event without guests on the calendar that the scope
    file names as `ea_managed`. The other is to make or to remove a hold: the
    `[EA Hold]` line, shown as tentative, no guests, the owner's own event.
-   For a change or a delete it reads the event from EventKit first.
-7. **A scheduled send is a record the helper holds.** The Schedule button
+   For a change or a delete it reads the event from EventKit first. What a
+   change leaves must still be such an event on the same calendar; any other
+   change needs the button.
+8. **A scheduled send is a record the helper holds.** The Schedule button
    mints an approval like a send's, with the time in it. The helper takes it
    at once: it checks the token and the draft, marks the token used, and
    writes its own record (the fingerprint, the time) in `scheduled/` in its
    own folder. At the time it reads the draft from Mail again and sends only
-   when the fingerprint still equals its record. Nothing in the queue at
-   that hour can change the time, the recipients or the text; a request can
-   only cancel a held send.
+   when the fingerprint still equals its record. As for a click, it marks
+   the record used before the send. When it stopped between the mark and the
+   answer, it says at its next start that the result is not known, and does
+   not try again. Nothing in the queue at that hour can change the time, the
+   recipients or the text; a request can only cancel a held send.
 
-One limit stays: the mediator can write a false answer into the queue. So
-Tacitus can say that a mail was sent when it was not. It cannot make a mail
-go.
+One limit stays: the mediator can write a false answer into the queue, in
+both directions. Tacitus can say that a mail was sent when it was not. It
+can also say that a send failed when the mail went. A new click on the same
+draft then sends nothing (rule 6). But a person who believes the answer can
+write and approve a new draft with the same text, or add the same event
+again. So after a send with no clear result, the card says to look in Sent
+first.
 
 A path inside a request (an attachment to add, a file to save) must lie
 under `native-queue/files/` after it is resolved, and is opened as a
@@ -1387,9 +1418,9 @@ Mac" is what only a person at a Mac with real accounts can prove.
 | 5 | Setup: the scope file from the picks (issue #862), the account list through the helper (issue #861, option B), the helper installed before the accounts step. After it, a nightly test Mac: a fresh install that reads made-up accounts, with an on-premises model under a key of its own, one call at a time, at night | setup against the fake helper; the install check on the test Mac to the accounts step | a new Mac, from install to a first briefing, with a throwaway account |
 | 6 | Closure on this backend: first `thread_keys.py shadow`, the closure corpus replayed under the provider's join and the root join; then sent and archive joins on the thread root, the empty-cache fallback join and its closing rule, the meeting answer from the event's status, `ledger_sync`'s states | the closure corpus replayed through the fake native client; a duplicate Message-ID and a forged References chain close nothing; a stranger's message that names a row's root is no evidence on the fallback join | the owner runs `shadow` on the Outlook mailbox (read-only; counts); a week in shadow on a contributor's Mac, verdicts compared by hand |
 | 7 | Drafts: new, reply, edit, delete, the pre-send check | the draft registry and the fingerprints against the fake; a healed reply target is never a message from someone who was not on the thread | Mail's real behaviour: Drafts mailbox, signature, threading, the server's copy (items 13, 14, 16) |
-| 8 | Send behind the button, with the helper's own check of the approval ("The helper"), the look in Sent, scheduled send | the token check end to end, against the fake and the built app; a request with no token or a used one sends nothing; a draft changed after the click is refused; a scheduled send whose queue entry or draft changed sends nothing; a send that never reaches Sent | a real send from each account kind, threading at the recipient (item 15) |
+| 8 | Send behind the button, with the helper's own check of the approval ("The helper"), the look in Sent, scheduled send | the token check end to end, against the fake and the built app; a request with no token or a used one sends nothing, nor does a new token for a draft that went; a draft changed after the click is refused; a scheduled send whose queue entry or draft changed sends nothing; a send that never reaches Sent | a real send from each account kind, threading at the recipient (item 15) |
 | 9 | Inbox state: archive, mark read, snooze, local labels | the moves recorded for `ledger_sync`; the wake list | Archive per account kind, Gmail's All Mail (item 17) |
-| 10 | Events: create without guests, move, delete, holds, with the helper's own check of the approval ("The helper") | the gate and the two cases with no button, against the fake and the built app; no token, a used one, or an event changed after the click changes nothing | each calendar kind; whether attendees are told of a move (items 7 and 21) |
+| 10 | Events: create without guests, move, delete, holds, with the helper's own check of the approval ("The helper") | the gate and the two cases with no button, against the fake and the built app; no token, a used one, an event changed after the click, or a request for the rest of a series changes nothing | each calendar kind; whether attendees are told of a move (items 7 and 21) |
 | 11 | The switch, after the replay in slice 6: the check, the card, `backend_switch.py` with dry run and undo | a fixture ledger re-keyed against a fake Graph, and back | one real switch. It needs an account that is in Mail and has a Graph sign-in: a throwaway Microsoft 365 test tenant, since nothing of the owner's goes on a test Mac |
 
 **Built now.** Slices 0, 2 and 3 are built, and slice 1 for Outlook and
