@@ -143,15 +143,19 @@ def test_the_hook_has_a_reserved_slot_the_test_runs_cannot_take():
         assert heavy_lock.slot_paths(True)[0].name.endswith(".1")  # reserved slot is tried first
 
 
-def test_the_non_browser_lane_takes_no_slot(tmp_path, monkeypatch):
-    seen = []
-    monkeypatch.setattr(heavy_lock, "hold", lambda *a, **k: seen.append(a) or contextlib.nullcontext())
-    monkeypatch.setattr(run_wall, "check_file", lambda p, env: (True, "ok", ""))
-    assert run_wall.main(["--no-browser", "--changed"]) in (0, 1)
-    assert seen == []
-    monkeypatch.setattr(run_wall, "check_file", lambda p, env: (True, "ok", ""))
-    run_wall.main(["--browser", "--changed"])
-    assert all(a[0] == "the browser lane" for a in seen)
+def test_the_non_browser_lane_takes_no_slot(monkeypatch):
+    """The choice of files is a fixed one: how it is made is test_wall_select.py's."""
+    import wall_select
+    sel = wall_select.Selection(["tests/test_heavy_lock.py", "tests/test_webui_home.py"], 10, ["made-up choice"])
+    monkeypatch.setattr(wall_select, "choose", lambda argv, root=None: (sel, None))
+    seen, ran = [], []
+    monkeypatch.setattr(heavy_lock, "hold", lambda *a, **k: seen.append(a[0]) or contextlib.nullcontext())
+    monkeypatch.setattr(run_wall, "check_file", lambda p, env: ran.append(p.name) or (True, "ok", ""))
+    assert run_wall.main(["--no-browser", "--changed"]) == 0
+    assert (seen, ran) == ([], ["test_heavy_lock.py"])
+    ran.clear()
+    assert run_wall.main(["--browser", "--changed"]) == 0
+    assert (seen, ran) == (["the browser lane"], ["test_webui_home.py"])
 
 
 def test_the_wall_parses_its_command_line_and_rejects_an_unknown_argument():

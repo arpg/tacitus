@@ -32,6 +32,10 @@ def _tree(tmp_path: Path) -> Path:
         "tests/test_scan.py": "from pathlib import Path\nHERE = Path(__file__).resolve().parent\n"
                               "FILES = list((HERE.parent / 'docs').glob('*.md'))\n",
         "tests/test_tree.py": "import repo_files\n",
+        "tests/a_world.py": "from b_world import REPO\n",
+        "tests/b_world.py": "import a_world\nfrom pathlib import Path\nHERE = Path(__file__).resolve().parent\nREPO = HERE.parent\n",
+        "tests/test_walks.py": "from a_world import REPO as R\nHERE = '/elsewhere'\n\n\ndef test_x():\n"
+                               "    for d in ('preprocessor', 'docs'):\n        assert list((R / d).rglob('*'))\n",
         "tests/test_webui_page.py": "import loner\n",
         "tests/test_dynamic.py": "import importlib\nm = importlib.import_module('loner')\n",
         "tests/conftest.py": "",
@@ -123,6 +127,12 @@ def test_the_core_and_the_whole_tree_scans_always_run(graph):
     assert "test_tree.py" in _names(sel)  # reads every file through repo_files
 
 
+def test_a_walk_from_a_path_a_helper_defines_is_a_walk_of_the_tree(graph):
+    """`from a_world import REPO`, then `(REPO / d).rglob("*")`: any file can
+    change the result, as when the test file makes REPO itself."""
+    assert "test_walks.py" in _names(W.select(["preprocessor/loner.py"], graph))
+
+
 def test_a_wall_that_finds_the_selection_in_the_lines_says_what_it_left_out(graph):
     sel = W.select(["preprocessor/loner.py"], graph)
     assert any(line.startswith("left out:") for line in sel.lines)
@@ -142,6 +152,11 @@ def test_the_core_names_real_files():
     g = _real()
     missing = [t for t in W.CORE if f"tests/{t}" not in g.test_files]
     assert not missing, missing
+
+
+def test_the_check_on_the_login_file_runs_on_every_change():
+    """It reads each script in the tree, from a path claude_signin_world makes."""
+    assert "tests/test_claude_signin.py" in _real().scanners
 
 
 def test_the_selection_holds_every_test_file_a_real_commit_changed():

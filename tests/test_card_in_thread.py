@@ -93,7 +93,7 @@ BOT_FNS = (
     "_quietly", "_post_result", "_clicked_card", "_card_value", "_verify_button_user",
     "_reject_if_stale_confirmation", "handle_approve_send", "handle_cancel_send", "_execute_send",
     "_recard_changed_draft", "_recard_in_place", "_refresh_send_confirmation",
-    "_reconfirm_updated_drafts", "_journal_update_times", "_card_says", "_move_draft_row", "_tell_lost_press",
+    "_reconfirm_updated_drafts", "_journal_update_times", "_card_says", "_press_refused", "_press_unclear", "_move_draft_row", "_tell_lost_press",
 )
 
 
