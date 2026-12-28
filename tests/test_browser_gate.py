@@ -126,7 +126,9 @@ def test_bot_registers_owner_check_claim_and_sweeper():
     import ast
     source = bot_source.text()
     tree = ast.parse(source)
-    functions = {n.name: ast.get_source_segment(source, n) for n in tree.body if isinstance(n, ast.FunctionDef)}
+    # Only the two read below: a segment of this source costs a pass over all of it.
+    functions = {n.name: ast.get_source_segment(source, n) for n in tree.body if isinstance(n, ast.FunctionDef)
+                 and n.name in ("handle_approve_browser", "_pending_events_poller")}
     handler = functions["handle_approve_browser"]
     for check in ["_verify_button_user", "_reject_if_stale_confirmation", "_claim_plugin_card"]:
         assert check in handler

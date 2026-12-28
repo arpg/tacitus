@@ -666,8 +666,8 @@ def test_a_yes_that_gives_both_clocks_names_no_other_time():
 
 
 @pytest.mark.parametrize("zone, ours, theirs", [
-    ("America/Denver", ("Denver", "Boulder", "Mountain", "Utah"), ("Boston", "London", "New York City", "Texas")),
-    ("America/New_York", ("Boston", "New York", "New York City", "Eastern", "Atlanta"), ("Denver", "Utah", "London", "Seattle"))])
+    ("America/Denver", ("Denver", "Boulder", "Mountain", "Utah", "Colorado"), ("Boston", "London", "New York City", "Texas")),
+    ("America/New_York", ("Boston", "New York", "New York City", "Eastern", "Atlanta"), ("Denver", "Utah", "Colorado", "London", "Seattle"))])
 def test_the_owners_own_place_is_his_clock(zone, ours, theirs):
     tz = ZoneInfo(zone)
     offered = st.times_in("Would Tue Dec 1 at 2:15 PM or Wed Dec 2 at 10:15 AM work?", today=NEAR_DAY, tz=tz)

@@ -2034,9 +2034,15 @@ nothing showed on the right and the item did not leave the list.
 - **What a send leaves open says so.** A row a send moved on but did not
   close (one that closes on a submission or an event: `ledger.send_finishes`)
   carries `after` on Home's list, in code's words: "Sent 11:34. Still open:
-  due Friday." (`home_screen._after`, from the bot's record of its sent
-  Send cards and the rows each named, `Hooks.sent`, `home_items.sent_of`,
-  for a day and a half).
+  due Friday." (`home_screen._after`, from `Hooks.sent`, for a day and a
+  half). It takes only mail that is known to have gone out: a Send card's
+  record with the `sent` mark (`home_items.sent_of`; the send said so, the
+  mail was found in the thread, or the owner pressed Done: I sent it) and
+  a scheduled send that Outlook sent (`scheduled_sends.sent_rows`). The
+  time is the mail's own where the bot read it, else when it learned of
+  the send. A
+  draft that was deleted, one that waits for its time and a send with no
+  clear answer give no line.
 - **Back.** Back in the thread's header, Escape, and the browser's Back
   return the chat pane to the conversation's list as it was; a row tapped
   while another item is open replaces it in the history, so Back goes to

@@ -629,6 +629,7 @@ class _Recorder:
     def __init__(self):
         self.statuses, self.cards, self.posts, self.marks = [], [], [], []
         self.unsure_at: list = []      # when each unclear send began
+        self.sent_marks: list = []     # the statuses marked as known to have gone out
         self.rows: dict = {}          # the record of the Send cards
 
 
@@ -667,7 +668,8 @@ def _click_ns(current_fp: str, send_status: str = "sent", body: str = "b"):
                "send-gmail-draft": {"status": send_status}}[verb]
         return types.SimpleNamespace(stdout=json.dumps(out), stderr="", returncode=0)
 
-    def mark(did, status, unsure_at=None):
+    def mark(did, status, unsure_at=None, sent=False):
+        rec.sent_marks += [status] if sent else []
         rec.marks.append(f"{status}, unsure" if unsure_at else status)
         rec.unsure_at += [unsure_at] if unsure_at else []
 
@@ -715,6 +717,7 @@ def test_click_on_an_unchanged_draft_sends_with_the_fingerprint():
     confirm = next(c for c in calls if c[2] == "request-confirm")
     assert "--fingerprint=sha256:aa" in confirm
     assert any(c[2] == "send-draft" for c in calls) and rec.cards == []
+    assert rec.marks == rec.sent_marks == ["consumed"], "Home may say that it went"
 
 
 def test_click_on_a_changed_draft_recards_and_sends_nothing():

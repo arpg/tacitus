@@ -22,6 +22,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import traceback
 import types
 from contextlib import contextmanager, redirect_stdout
@@ -741,6 +742,89 @@ def test_a_row_list_edited_in_the_queue_file_closes_nothing():
         assert later["status"] == "open" and "close_proposal" not in later
 
 
+def test_home_hears_of_a_scheduled_send_only_when_its_mail_went_out():
+    """The press queues the mail; the send, days later, gives the "Sent"
+    line on the rows its card named. A send with no clear answer, a refused
+    one and an entry with an edited list give none, and a new press on the
+    draft starts again."""
+    with _sandbox() as (tmp, _posts):
+        with _scratch_ledger(tmp, THREE, ["task-named"]):
+            tok = S.make_send_token(DRAFT, WHEN, FP)
+            good = _bound(tok, ["task-named"])
+            assert S.sent_rows() == [], "queued is not sent"
+            for result in ({"status": "unsure"}, {"status": "blocked"}, {"status": "changed"}):
+                S._save_sends([dict(good)])
+                with _fake_graph_client(result):
+                    _run_check()
+                assert S.sent_rows() == [], result
+            S._save_sends([{**good, "rows": ["task-named", "task-later"]}])
+            with _fake_graph_client():
+                assert _run_check()["sent"] == 1
+            assert S.sent_rows() == []
+            S._save_sends([dict(good)])
+            before = time.time()
+            with _fake_graph_client():
+                assert _run_check()["sent"] == 1
+            (row,) = S.sent_rows()
+            assert row["rows"] == ["task-named"] and before <= row["at"] <= time.time()
+            assert S.signed_rows(good) == ["task-named"], "the click's record stays"
+            _bound(tok, ["task-named"])
+            assert S.sent_rows() == []
+            (Path(os.environ["EA_PRIVATE_DIR"]) / S.PRESS_FILE).write_text("not json")
+            assert S.sent_rows() == []
+
+
+def test_home_hears_of_a_row_the_card_named_and_the_send_does_not_close():
+    """A row the item's turn bound to the draft is on the card and not in the
+    signed list: the send leaves it open with no proposal, and Home still
+    says that the mail went."""
+    with _sandbox() as (tmp, _posts):
+        with _scratch_ledger(tmp, THREE, []) as ledger:
+            tok = S.make_send_token(DRAFT, WHEN, FP)
+            assert S.note_card(DRAFT, ["task-named", "not a row"])
+            S._save_sends([_bound(tok, [])])
+            assert S.sent_rows() == [], "queued is not sent"
+            with _fake_graph_client():
+                assert _run_check()["sent"] == 1
+            assert [r["rows"] for r in S.sent_rows()] == [["task-named"]]
+            row = ledger.get_entry("task-named")
+        assert row["status"] == "open" and "close_proposal" not in row
+        # The next click on the draft starts again, and the list the newest
+        # click signed stays until the queue has the next one.
+        old = _bound(tok, ["task-later"])
+        assert S.note_card(DRAFT, ["task-staged"])
+        assert S.sent_rows() == [] and S.signed_rows(old) == ["task-later"]
+
+
+def _add(when, fp=FP):
+    import argparse
+    out = io.StringIO()
+    with redirect_stdout(out):
+        S.cmd_add(argparse.Namespace(draft_id=DRAFT, send_after=when, description="Agenda", ledger_id=None,
+                                     confirm_token=S.make_send_token(DRAFT, when, fp), fingerprint=fp,
+                                     closes=[], rows_sig=""))
+    return json.loads(out.getvalue())
+
+
+def test_a_second_press_hears_when_the_queued_mail_goes_out():
+    """The same mail in the queue is the answer `already`, with its own time
+    and the queue as it was. An entry that `check` never sends (other
+    content, or no valid signature) is not called scheduled."""
+    first, second = "2030-04-21T09:00", "2030-04-22T09:00"
+    with _sandbox():
+        assert _add(first)["status"] == "scheduled"
+        assert _add(second) == {"status": "already", "send_after": first}
+        (kept,) = S._load_sends()
+        assert kept["send_after"] == first
+        got = _add(second, "sha256:other")
+        assert "status" not in got and "earlier version" in got["error"]
+        for bad in ({"send_after": second}, {"confirm_token": "pre-approved:x"}, {"send_after": None},
+                    {"fingerprint": "sha256:other"}):
+            S._save_sends([{**kept, **bad}])
+            got = _add(second)
+            assert "status" not in got and "earlier version" in got["error"], bad
+
+
 def test_an_entry_queued_before_lists_were_signed_still_sends_and_proposes_its_rows():
     with _sandbox() as (tmp, _posts):
         with _scratch_ledger(tmp, THREE, ["task-named"]) as ledger:
@@ -765,9 +849,10 @@ def test_the_schedule_click_signs_the_rows_the_draft_names_then():
     with _sandbox() as (tmp, _posts):
         ga.PENDING_CONFIRMS_FILE = tmp / "pending-confirmations.json"
         ga.PENDING_CONFIRMS_LOCK = tmp / "pending-confirmations.lock"
-        for card_rows, want in ((None, ["task-named", "task-later"]),
-                                (json.dumps(["task-named", "task-bound"]), ["task-named"]),
-                                ("not json", [])):
+        for card_rows, want, shown in (
+                (None, ["task-named", "task-later"], ["task-named", "task-later"]),
+                (json.dumps(["task-named", "task-bound"]), ["task-named"], ["task-named", "task-bound"]),
+                ("not json", [], [])):
             token = ga._create_confirmation("send", DRAFT, "test", fingerprint=FP)
             args = argparse.Namespace(draft_id=DRAFT, send_after="2030-04-21T09:00",
                                       description="Agenda", ledger_id=None, confirm_token=token,
@@ -776,6 +861,8 @@ def test_the_schedule_click_signs_the_rows_the_draft_names_then():
 
             def fake_run(cmd, **kw):
                 seen["cmd"] = cmd
+                # On record before the queue step, which may never answer.
+                assert S._presses()[DRAFT]["shown"] == shown
                 return type("P", (), {"stdout": '{"status": "scheduled"}', "stderr": ""})()
 
             with patch("subprocess.run", side_effect=fake_run), \
@@ -788,6 +875,7 @@ def test_the_schedule_click_signs_the_rows_the_draft_names_then():
                          if c.startswith(("--confirm-token=", "--rows-sig=")))
             closes = [c.split("=", 1)[1] for c in seen["cmd"] if c.startswith("--closes=")]
             assert closes == want, (card_rows, closes)
+            assert S._presses()[DRAFT]["shown"] == shown, "the card's rows, only for Home"
             entry = {"draft_id": DRAFT, "confirm_token": flags["--confirm-token"], "rows": closes,
                      "rows_sig": flags["--rows-sig"]}
             assert S.signed_rows(entry) == want

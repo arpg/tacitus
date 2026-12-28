@@ -35,7 +35,7 @@ import fake_codex_signin as fake  # noqa: E402
 import graph_actions as ga  # noqa: E402
 import status_light as L  # noqa: E402
 from plain_words import JARGON  # noqa: E402
-from test_claude_signin import place as claude_place  # noqa: E402,F401
+from claude_signin_world import place as claude_place  # noqa: E402,F401
 from test_hosted_signin import A, O, H, place  # noqa: E402,F401
 from test_web_frontend import call, make, owner  # noqa: E402
 

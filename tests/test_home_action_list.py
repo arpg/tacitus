@@ -73,15 +73,31 @@ def test_a_send_that_left_its_row_open_says_what_it_did_and_what_still_waits():
 
 def test_sent_of_reads_the_sent_cards_and_their_rows():
     now = 1_800_000_000.0
-    confirms = {"d1": {"status": "consumed", "status_at": now - 60, "rows": ["task-a1", "response-a2"]},
-                "d2": {"status": "live", "status_at": now - 60, "rows": ["task-b1"]},
-                "d3": {"status": "consumed", "status_at": now - 3 * 86400, "rows": ["task-c1"]},
-                "d4": {"status": "consumed", "status_at": now - 60, "rows": []}}
+    went = {"status": "consumed", "sent": True, "status_at": now - 60}
+    confirms = {"d1": {**went, "rows": ["task-a1", "response-a2"]},
+                "d2": {**went, "status": "live", "rows": ["task-b1"]},
+                "d3": {**went, "status_at": now - 3 * 86400, "rows": ["task-c1"]},
+                "d4": {**went, "rows": []}}
     assert I.sent_of(confirms, now) == [{"rows": ["task-a1", "response-a2"], "at": now - 60}]
     assert I.sent_of({}, now) == [] and I.sent_of(None, now) == []
+    # The mail's own time counts, not when the bot found it.
+    found = {**went, "rows": ["task-a1"]}
+    assert I.sent_of({"d1": {**found, "sent_at": "2027-01-15T07:00:00Z"}}, now) \
+        == [{"rows": ["task-a1"], "at": now - 3600}]
+    assert I.sent_of({"d1": {**found, "sent_at": "2027-01-10T07:00:00Z"}}, now) == []
+    assert I.sent_of({"d1": {**found, "sent_at": "soon"}}, now)[0]["at"] == now - 60
+
+
+def test_a_finished_draft_with_no_sent_mark_is_not_sent():
+    """A deleted draft, and one scheduled for later, is `consumed` too."""
+    now = 1_800_000_000.0
+    row = {"status": "consumed", "status_at": now - 60, "rows": ["task-a1"]}
+    for entry in (row, {**row, "sent": False}, {**row, "sent": "yes"}):
+        assert I.sent_of({"d1": entry}, now) == [], entry
 
 
 def test_the_bot_wires_the_sent_drafts_into_home():
     import bot_source
     src = bot_source.text()
-    assert "_home_of.hooks.sent = lambda: _home_items_mod.sent_of(_load_draft_confirms())" in src
+    assert "_home_of.hooks.sent = lambda: (_home_items_mod.sent_of(_load_draft_confirms())" in src
+    assert "+ _scheduled_sends_mod.sent_rows())" in src
