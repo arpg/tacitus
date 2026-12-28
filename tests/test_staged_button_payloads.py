@@ -324,7 +324,7 @@ def test_hold_flag_rides_from_the_staged_file_to_create_event():
     line) and the create-event command (--hold), and is dropped when the
     event carries attendees, since a hold never invites anyone."""
     src = BOT_SRC
-    assert "hold=_is_hold(act)," in src and "hold=_is_hold(ev)," in src
+    assert "hold=_is_hold(ev)," in src
     post = _fn_src("_post_event_confirmation")
     assert "hold: bool = False" in post and '"hold": bool(hold)' in post
     assert "bool(hold), btn_value" in post

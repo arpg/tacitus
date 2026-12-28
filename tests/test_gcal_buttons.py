@@ -292,6 +292,9 @@ def test_a_google_invite_on_a_taken_time_gets_no_card():
     post, posted, cards, _ = _post_ns(check=lambda *a, **kw: {"line": "", "refused": "p0 there"})
     post("C", "T", "Dinner", "s", "e", GUEST, calendar=FAMILY)
     assert not cards and posted == [{"refused": "p0 there"}]
+    # An optional guest alone is a guest: the time is checked for them too.
+    post("C", "T", "Dinner", "s", "e", "", optional_attendees=GUEST, calendar=FAMILY)
+    assert not cards and posted == [{"refused": "p0 there"}] * 2
     # With no guests nobody else gets the time, so nothing is checked.
     post("C", "T", "Dinner", "s", "e", "", calendar=FAMILY)
     assert len(cards) == 1 and cards[0][1]["warning"] == ""
@@ -321,6 +324,8 @@ def test_a_guest_with_no_address_or_an_unknown_calendar_gets_no_button():
     assert "Reese" in posted[0]["text"] and GUEST not in posted[0]["text"]
     post("C", "T", "Dinner", "s", "e", "", calendar="nowhere")
     assert len(posted) == 2 and "unknown calendar" in posted[1]["text"] and not cards
+    post("C", "T", "Dinner", "s", "e", GUEST, optional_attendees=["Reese"], calendar=FAMILY)
+    assert not cards and "an email address for " in posted[2]["text"]
 
 
 def test_the_create_card_names_the_google_calendar_and_every_guest():
@@ -414,6 +419,27 @@ def test_the_click_sends_the_guests_and_binds_the_token_to_them():
     mint, upd = calls
     assert mint[mint.index("--message-id") + 1] == g.confirm_key(FAMILY, "E1", GUEST)
     assert upd[upd.index("--attendees") + 1] == GUEST and "--start" not in upd
+    assert not any(a.startswith("--if-version") for a in upd)
+    # An optional guest is in the token and in the write, and the write
+    # names the version of the event the press checked.
+    calls = []
+    with patch("subprocess.run", _fake_run(calls, "updated")):
+        assert run("C", "T", None, {"event_id": "E1", "calendar": FAMILY, "attendees": GUEST,
+                                    "optional_attendees": [AUNT], "event_version": '"v7"'}) is True
+    mint, upd = calls
+    assert mint[mint.index("--message-id") + 1] == g.confirm_key(FAMILY, "E1", GUEST, AUNT)
+    assert upd[upd.index("--optional-attendees") + 1] == AUNT and '--if-version="v7"' in upd
+
+
+def test_an_event_that_changed_under_the_press_gets_a_new_card_and_no_success():
+    run, posted = _exec_fn("_execute_event_update")
+    recards = []
+    run.__globals__["_recard_event_change"] = lambda *a: recards.append(a)
+    with patch("subprocess.run", _fake_run([], "changed")):
+        assert run("C", "T", None, {"event_id": "E1", "calendar": FAMILY, "attendees": GUEST,
+                                    "event_version": '"v7"'}) is False
+    assert len(posted) == 1 and "Nothing was changed" in posted[0]["text"]
+    assert [a[0] for a in recards] == ["update"]
 
 
 def test_the_click_still_creates_an_outlook_event_without_the_key():
@@ -435,7 +461,7 @@ def test_the_click_still_creates_an_outlook_event_without_the_key():
 def _uargs(**over):
     base = dict(email=FAMILY, event_id="E1", calendar_id="", summary="", start="",
                 end="", description="", location="", timezone="America/Denver",
-                recurrence=None, color_id="", confirm_token=None)
+                recurrence=None, color_id="", confirm_token=None, if_version="")
     base.update(over)
     return argparse.Namespace(**base)
 
@@ -508,10 +534,13 @@ def test_the_button_paths_refuse_before_touching_the_calendar():
 
 class _Svc:
     """A Google service that records every events() call; `event` is what a
-    get returns."""
+    get returns. A write that names another version than the event's own
+    `etag` answers 412, as Google does; `versions` holds what each write
+    named."""
     def __init__(self, log, event=None):
         self.log = log
         self.event = event or {}
+        self.versions = []
 
     def events(self):
         return self
@@ -519,8 +548,18 @@ class _Svc:
     def __getattr__(self, name):
         def call(**kw):
             self.log.append((name, kw))
-            return types.SimpleNamespace(execute=lambda: {
-                "id": kw.get("eventId", "N1"), **(self.event if name == "get" else {})})
+            headers = {}
+
+            def execute():
+                if name == "get":
+                    return {"id": kw.get("eventId", "N1"), **self.event}
+                self.versions.append(headers.get("If-Match"))
+                if headers.get("If-Match", self.event.get("etag")) != self.event.get("etag"):
+                    err = RuntimeError("Precondition Failed")
+                    err.resp = types.SimpleNamespace(status=412)
+                    raise err
+                return {"id": kw.get("eventId", "N1")}
+            return types.SimpleNamespace(execute=execute, headers=headers)
         return call
 
 
@@ -570,9 +609,10 @@ NEW = "bri.fairbanks70@example.com"
     ("", GUEST, [OWN, ROOM, {**CAME, "optional": True}, MAYBE]),
 ])
 def test_a_press_changes_the_guests_and_keeps_the_answers(required, optional, after):
-    out, writes, _ = _press(g.cmd_update_event, _uargs(
+    out, writes, checked = _press(g.cmd_update_event, _uargs(
         confirm_token="tok", attendees=required, optional_attendees=optional), DINNER)
     assert out["status"] == "updated"
+    assert checked == [g.confirm_key(FAMILY, "E1", required, optional)]
     (name, kw), = writes
     assert name == "patch" and kw["sendUpdates"] == "all"
     assert kw["body"] == {"attendees": after}
@@ -591,6 +631,37 @@ def test_a_move_and_a_delete_leave_the_guest_list_alone_and_tell_the_guests():
                                  "body": {"location": "Home"}})]
     _, writes, _ = _press(g.cmd_delete_event, _dargs(confirm_token="tok"), DINNER)
     assert writes == [("delete", {"calendarId": FAMILY, "eventId": "E1", "sendUpdates": "all"})]
+
+
+def test_the_organizer_and_the_calendars_own_entry_each_stay_on_their_own():
+    """On an event someone else made, the organizer is one entry and this
+    calendar another; a new guest list removes neither."""
+    boss = {"email": "ash.iverson87@example.com", "organizer": True, "responseStatus": "accepted"}
+    mine = {"email": FAMILY, "self": True, "responseStatus": "tentative"}
+    _, ((_, kw),), _ = _press(g.cmd_update_event, _uargs(confirm_token="tok", attendees=NEW),
+                              {"attendees": [boss, mine, CAME]})
+    assert kw["body"]["attendees"] == [boss, mine, {"email": NEW}]
+
+
+def test_a_press_writes_only_on_the_version_it_checked():
+    event = {**DINNER, "etag": '"v2"'}
+    for version, status in (('"v2"', "updated"), ("", "updated"), ('"v1"', "changed")):
+        svc = _Svc([], event)
+        with patch.object(ga, "_validate_and_consume_token", lambda *a: {"ok": True}), \
+             patch.object(g, "_build_service", lambda email, interactive=False: svc):
+            out = g.cmd_update_event(_uargs(confirm_token="tok", attendees=NEW, if_version=version))
+        assert out["status"] == status and svc.versions == [version or None]
+    assert "nothing was written" in out["error"]
+    # Another refusal is an error, not a changed event.
+    class Down(_Svc):
+        def patch(self, **kw):
+            raise RuntimeError("503")
+    with patch.object(ga, "_validate_and_consume_token", lambda *a: {"ok": True}), \
+         patch.object(g, "_build_service", lambda email, interactive=False: Down([], event)):
+        out = g.cmd_update_event(_uargs(confirm_token="tok", location="Home", if_version='"v2"'))
+    assert "503" in out["error"] and "status" not in out
+    parsed = g.build_parser().parse_args(["update-event", "--event-id", "E1", '--if-version="v2"'])
+    assert parsed.if_version == '"v2"'
 
 
 def test_a_guest_list_that_cannot_be_read_in_full_is_not_replaced():
@@ -684,7 +755,9 @@ def test_the_resident_reaches_only_ea_managed_and_never_with_a_token():
         for argv in ([verb, "--event-id", "E1", "--confirm-token", "t"],
                      [verb, "--event-id", "E1", "--confirm-token=t"],
                      [verb, "--event-id", "E1", "--email", FAMILY, "--calendar-id", FAMILY],
-                     [verb, "--event-id", "E1", "--calendar-id", ea, "--confirm-token", "t"]):
+                     [verb, "--event-id", "E1", "--calendar-id", ea, "--confirm-token", "t"],
+                     [verb, "--event-id", "E1", "--calendar-id", ea, "--attendees", GUEST],
+                     [verb, "--event-id", "E1", "--calendar-id", ea, f"--optional-attendees={GUEST}"]):
             assert not M.is_allowed("google_calendar_client", verb, argv), argv
     assert not M.is_allowed("google_calendar_client", "create-event",
                             ["create-event", "--calendar-id", ea, "--confirm-token", "t"])
@@ -717,13 +790,46 @@ def test_the_cards_of_a_google_event_with_guests_say_google_tells_them():
     upd = ns["_event_update_card"]("C", "T", _read(attendees=people), change, value,
                                    calendar=FAMILY)
     text = "\n".join(upd.lines)
-    assert "Google mails the change to all 2 attendees." in text and "Outlook" not in text
+    assert "Google mails the change to the other 2 guests." in text and "Outlook" not in text
     assert "*Added (1):*" in text and NEW in text and "*Removed" not in text
     dele = ns["_event_delete_card"]("C", "T", _read(attendees=people), value, calendar=FAMILY)
-    assert "cancellation to all 1 attendees" in "\n".join(dele.lines)
+    assert "cancellation to the other guest." in "\n".join(dele.lines)
     guest_of = ns["_event_delete_card"]("C", "T", _read(attendees=people, is_organizer=False),
                                         value, calendar=FAMILY)
-    assert "cancellation to all" not in "\n".join(guest_of.lines)
+    assert "cancellation to" not in "\n".join(guest_of.lines)
+
+
+@pytest.mark.parametrize("people,words", [
+    ([], ""), (["x"], "the guest"), (["x", "y"], "all 2 attendees"),
+    (["me"], ""), (["me", "x"], "the other guest"), (["me", "x", "y"], "the other 2 guests"),
+])
+def test_a_card_counts_the_people_who_get_the_mail(people, words):
+    ns = _cards_ns()
+    read = _read(attendees=[{"name": "", "address": f"{p}@example.com", "type": "required",
+                             **({"kept": True} if p == "me" else {})} for p in people]
+                 + [{"name": "Room", "address": "room@example.com", "type": "resource"}])
+    value = json.dumps({"payload_ref": "k"})
+    upd = "\n".join(ns["_event_update_card"]("C", "T", read, {"when": "s to e"}, value).lines)
+    dele = "\n".join(ns["_event_delete_card"]("C", "T", read, value).lines)
+    if words:
+        assert f"mails the change to {words}." in upd and f"cancellation to {words}." in dele
+    else:
+        assert "mails the change" not in upd and "cancellation" not in dele
+
+
+def test_a_change_with_no_new_time_is_not_called_a_reschedule():
+    ns = _cards_ns()
+    value = json.dumps({"payload_ref": "k"})
+    for change, verb in (({"attendees": NEW}, "Change"), ({"when": "s to e"}, "Reschedule")):
+        card = ns["_event_update_card"]("C", "T", _read(), change, value, calendar=FAMILY)
+        assert card.title == f":lock: *Confirm {verb.lower()}*"
+        assert [a.label for a in card.actions] == [f":calendar: {verb}", "Cancel"]
+        run, posted = _exec_fn("_execute_event_update")
+        with patch("subprocess.run", _fake_run([], "updated")):
+            assert run("C", "T", None, {"event_id": "E1", "calendar": FAMILY, "attendees": NEW,
+                                        **({"start": "s", "end": "e"} if "when" in change else {})})
+        done = "rescheduled" if "when" in change else "changed"
+        assert posted[0]["text"] == f":white_check_mark: Event {done} on {FAMILY}."
 
 
 ONLY_READ = "It can read the calendars on your Mac but cannot add, move or delete events there."

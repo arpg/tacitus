@@ -1026,7 +1026,8 @@ def _ea_managed_check(service, event_id: str, calendar_id: str) -> tuple[dict, O
 
 
 def _patch_event(email: str, event_id: str, calendar_id: str, body: dict,
-                 hint: str, *, approval: str = "", guests: tuple = ("", "")) -> dict:
+                 hint: str, *, approval: str = "", guests: tuple = ("", ""),
+                 version: str = "") -> dict:
     """Send one patch. A series master's id moves every occurrence; an
     instance id (`<master>_<timestamp>`) moves that occurrence only. A
     failure answers with a structured error carrying `hint`. Without an
@@ -1034,7 +1035,9 @@ def _patch_event(email: str, event_id: str, calendar_id: str, body: dict,
     attendee-less event the EA-Managed calendar organizes is patched.
     With one, Google mails the change to the event's guests, and `guests`
     (required, optional) changes who they are (event_guests.merged), from
-    the event as it is read here."""
+    the event as it is read here. `version` is the etag of the event the
+    press checked: Google refuses the write when the event has another one,
+    and the answer is the status "changed"."""
     mode, refused = _library_gate("update", email, calendar_id, event_id, approval)
     if refused:
         return {**refused, "event_id": event_id}
@@ -1065,9 +1068,15 @@ def _patch_event(email: str, event_id: str, calendar_id: str, body: dict,
         body = {**body, "attendees": _event_guests().merged(
             current.get("attendees") or [], *guests)}
     try:
-        result = service.events().patch(
-            calendarId=calendar_id, eventId=event_id, body=body, **notify).execute()
+        request = service.events().patch(
+            calendarId=calendar_id, eventId=event_id, body=body, **notify)
+        if version:
+            request.headers["If-Match"] = version
+        result = request.execute()
     except Exception as e:
+        if version and str(getattr(getattr(e, "resp", None), "status", "")) == "412":
+            return {"status": "changed", "event_id": event_id,
+                    "error": "the event changed before the write, so nothing was written"}
         return {"error": f"could not update event: {type(e).__name__}: {e}",
                 "event_id": event_id, "hint": hint}
     return {
@@ -1195,7 +1204,7 @@ def cmd_update_event(args) -> dict:
     target = args.calendar_id or args.email
     return _patch_event(args.email, args.event_id, target, body,
                         hint="Re-read the id with get-events.",
-                        guests=(attendees, optional),
+                        guests=(attendees, optional), version=args.if_version,
                         approval=issue_inprocess_approval(
                             "update", args.email, target, args.event_id))
 
@@ -1450,6 +1459,9 @@ def build_parser():
                                "only with --confirm-token")
     p_update.add_argument("--optional-attendees", default="",
                           help="Optional guests; alone, everyone on the event stays")
+    p_update.add_argument("--if-version", default="",
+                          help="The event's etag: change nothing when the event has "
+                               "another one; read only with --confirm-token")
     p_update.add_argument("--confirm-token", default=None,
                           help="One-time token from the Reschedule button")
 

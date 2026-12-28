@@ -674,7 +674,9 @@ people.
   reads the event again. If the read fails, the payload has no
   fingerprint, or the fingerprint differs, nothing is changed. The card is
   replaced with a status line, and a new card shows the event as it is
-  now.
+  now. A change on a Google calendar names the version of the event that
+  was read, so Google refuses it when the event changed in between. A
+  Google event whose whole guest list the bot cannot read gets no button.
 - **Shown in full, or no button.** Link markup (`<url|label>`,
   `[label](url)`) shows its target. A card that cannot show all of its
   content in one message (on Slack, its 50 blocks and its section and

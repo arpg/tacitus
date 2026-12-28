@@ -3319,8 +3319,12 @@ difference, and the payload keeps the read's fingerprint. At the click
 `_event_unchanged_since_card` reads the event again; on a failed read, a
 missing fingerprint or a different one, the executor mints no token,
 replaces the card with a status line and posts a new card
-(`_recard_event_change`). A card that cannot show all of it in one
-message has only Cancel (`_withhold_event_approval`).
+(`_recard_event_change`). A Google change carries the etag of that read
+(`--if-version`), so Google refuses the write when the event has another
+one, and the same new card follows. A card that names no new time says
+Change instead of Reschedule, and a staged change that leaves the event
+as it is gets no card. A card that cannot show all of it in one message
+has only Cancel (`_withhold_event_approval`).
 
 ### Deferred Send Flow (`:lock:` Schedule)
 

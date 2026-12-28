@@ -20,6 +20,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import types
@@ -676,8 +677,23 @@ def test_the_create_card_says_the_time_is_taken_and_an_outside_invite_is_refused
     assert "Do not stage that invite again" in prompt and "owner_allows" in prompt
     # the staged event's owner_allows and conversation reach the check
     act = _bot_fn("_post_staged_action")
-    assert 'owner_allows=str(act.get("owner_allows") or "")' in act
     assert 'conversation_id=str(ev.get("conversation_id") or "")' in act
+
+
+def test_every_guest_address_a_card_takes_reaches_the_check_of_the_time(monkeypatch):
+    from preprocessor import event_guests, offer_check
+    seen = []
+    monkeypatch.setattr(offer_check, "event_check",
+                        lambda start, end, invitees, **kw: seen.append(invitees) or {"conflicts": []})
+    ns = {"_chat": __import__("chat"), "log": types.SimpleNamespace(warning=lambda m: pytest.fail(m)),
+          "_EMAIL_IN_TEXT": re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")}
+    exec(compile(_bot_fn("_event_calendar_check"), "check", "exec"), ns)
+    plain = ["kit@example.com", "kit.o'lee+a@mail.example.co.uk", "kit-lee_2@example-one.org"]
+    assert not event_guests.bad_entry(plain)
+    ns["_event_calendar_check"]("s", "e", plain[:1], plain[1:])
+    ns["_event_calendar_check"]("s", "e", ",".join(plain))
+    ns["_event_calendar_check"]("s", "e", "Kit Lee <kit@example.com>")
+    assert seen == [plain, plain, ["kit@example.com"]]
 
 
 # ── every scheduling round leaves its dump ────────────────────────────

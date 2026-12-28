@@ -111,22 +111,27 @@ def _execute_event_update(channel: str, thread_ts: str, confirm_msg_ts: str | No
     import subprocess as sp
     confirm_channel = dm_channel or channel
     began = False          # the calendar step ran
+    done = "rescheduled" if event_data.get("start") or event_data.get("end") else "changed"
+
+    def not_the_same(why: str) -> bool:
+        msg = (f":warning: Nothing was changed: {why}. A new card shows the event "
+               f"as it is now.")
+        if confirm_msg_ts:
+            _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
+        else:
+            FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
+        _recard_event_change("update", channel, thread_ts, event_data)
+        return False
+
     try:
         event_id = event_data.get("event_id", "")
         google = str(event_data.get("calendar") or "")
         # The click acts only on the event its card showed: read it again
         # owner-side, and on any difference change nothing and post a new
-        # card from the new read.
+        # card from the new read. Google holds the write to that read.
         same, why = _event_unchanged_since_card(event_data, google)
         if not same:
-            msg = (f":warning: Nothing was changed: {why}. A new card shows the event "
-                   f"as it is now.")
-            if confirm_msg_ts:
-                _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
-            else:
-                FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
-            _recard_event_change("update", channel, thread_ts, event_data)
-            return False
+            return not_the_same(why)
         required = _csv(event_data.get("attendees") or "")
         optional = _csv(event_data.get("optional_attendees") or "")
         if google:
@@ -155,6 +160,8 @@ def _execute_event_update(channel: str, thread_ts: str, confirm_msg_ts: str | No
             ]
             if event_data.get("subject"):
                 cmd.extend(["--summary", event_data["subject"]])
+            if event_data.get("event_version"):
+                cmd.append(f"--if-version={event_data['event_version']}")
         else:
             cmd = [
                 "python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"),
@@ -181,17 +188,19 @@ def _execute_event_update(channel: str, thread_ts: str, confirm_msg_ts: str | No
             raise RuntimeError(f"update-event returned empty output ({stderr_hint})")
         data = json.loads(result.stdout)
 
+        if data.get("status") == "changed":
+            return not_the_same("the event is not the same as when this card was posted")
         if data.get("status") in ("event_updated", "updated"):
             _remote_llm_note("note_event_outcome", "update", thread_ts, event_data, True)
-            msg = (f":white_check_mark: Event rescheduled on {google}." if google
-                   else ":white_check_mark: Event rescheduled.")
+            msg = (f":white_check_mark: Event {done} on {google}." if google
+                   else f":white_check_mark: Event {done}.")
             if confirm_msg_ts:
                 _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
             else:
                 FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
             return True
         else:
-            msg = _event_failed_line("rescheduled", data.get("error", ""), event_data, began)
+            msg = _event_failed_line(done, data.get("error", ""), event_data, began)
             if confirm_msg_ts:
                 _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
             else:
@@ -200,7 +209,7 @@ def _execute_event_update(channel: str, thread_ts: str, confirm_msg_ts: str | No
 
     except Exception as e:
         log.exception("Event reschedule failed")
-        msg = _event_failed_line("rescheduled", e, event_data, began)
+        msg = _event_failed_line(done, e, event_data, began)
         if confirm_msg_ts:
             _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
         else:
@@ -316,7 +325,7 @@ def handle_approve_event_update(ev: "_chat.ActionEvent"):
             "changed nothing. Ask me to stage it again.")
         return
 
-    _replace_buttons_with_status(dm_channel, message_ts, ":hourglass_flowing_sand: Rescheduling...")
+    _replace_buttons_with_status(dm_channel, message_ts, ":hourglass_flowing_sand: Changing the event...")
 
     def _do_update():
         # See _do_send: the click owns no _active_threads key.
@@ -340,7 +349,7 @@ def handle_cancel_event_update(ev: "_chat.ActionEvent"):
 
     dm_channel, message_ts = ev.card.channel, ev.card.id
     _drop_button_payload(value.get("payload_ref") or "")
-    _replace_buttons_with_status(dm_channel, message_ts, ":no_entry_sign: Reschedule cancelled.")
+    _replace_buttons_with_status(dm_channel, message_ts, ":no_entry_sign: Cancelled. The event stays as it is.")
 
 
 @app.action("approve_event_delete")

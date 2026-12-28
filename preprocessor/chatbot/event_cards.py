@@ -531,7 +531,10 @@ def _event_calendar_check(start: str, end: str, attendees, optional_attendees=""
     try:
         from preprocessor import offer_check as _oc
         from preprocessor import offer_holds as _oh
-        invitees = _EMAIL_IN_TEXT.findall(f"{text(attendees)},{text(optional_attendees)}")
+        from preprocessor import event_guests as _guests
+        invitees = [a for entry in _guests.addresses(f"{text(attendees)},{text(optional_attendees)}")
+                    for a in ([entry] if not _guests.bad_entry(entry)
+                              else _EMAIL_IN_TEXT.findall(entry))]
         ignore = _oh.hold_ids(conversation_id) if conversation_id else []
         got = _oc.event_check(start, end, invitees, owner_allows=owner_allows, ignore=ignore)
     except Exception as e:
@@ -657,6 +660,15 @@ def _post_event_update_confirmation(channel: str, thread_ts: str,
         _refuse_event_card("Reschedule", subject, event_id, current["error"],
                            channel, thread_ts)
         return
+    title, place = str(subject or "").strip(), str(location or "").strip()
+    if not (new_start or new_end or attendees or optional_attendees
+            or (title and title != str(current.get("subject") or "").strip())
+            or (place and place != str(current.get("location") or "").strip())):
+        FRONTEND.post(channel=channel, thread_ts=thread_ts,
+                      text=(f":x: No button for '{current.get('subject') or 'the event'}': the "
+                            "change leaves the event as it is. To take off its last guest, "
+                            "open the event in your calendar."))
+        return
     # The card's New time and the payload hold the same local time.
     new_start, new_end = _event_time_local(new_start), _event_time_local(new_end)
     event_data = {"event_id": event_id, "subject": subject,
@@ -678,7 +690,8 @@ def _post_event_update_confirmation(channel: str, thread_ts: str,
     card = _event_update_card(channel, thread_ts, current, change, btn_value,
                               calendar=google)
     _deliver_confirmation(channel, thread_ts, card,
-                          "The Reschedule button for this event", "event")
+                          f"The {'Reschedule' if when else 'Change'} button for this event",
+                          "event")
 
 
 def _post_event_delete_confirmation(channel: str, thread_ts: str,

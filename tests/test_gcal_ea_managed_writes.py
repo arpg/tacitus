@@ -207,6 +207,18 @@ def test_explicit_color_wins_over_the_token_default():
 
 
 @isolated
+def test_an_ea_managed_write_never_tells_google_to_mail_anyone():
+    calls = []
+    _patch(calls)
+    args = g.build_parser().parse_args(["update-event", "--event-id", "E1", "--summary", "p1 scratch"])
+    assert g.cmd_update_event(args)["status"] == "updated"
+    args = g.build_parser().parse_args(["delete-event", "--event-id", "E1"])
+    assert g.cmd_delete_event(args)["status"] == "deleted"
+    assert [name for name, _ in _writes(calls)] == ["patch", "delete"]
+    assert not any("sendUpdates" in kw for _, kw in _writes(calls))
+
+
+@isolated
 def test_no_write_without_the_buttons_approval_can_invite_anyone():
     """The no-invite invariant behind the EA-Managed carve-out: its writes
     need no button because they address no one. The library and the CLI

@@ -201,19 +201,25 @@ def _read_calendar_event(event_id: str, google: str = "") -> dict:
         return {"error": str(raw["error"])[:300]}
     if not raw.get("id"):
         return {"error": "the read returned no event"}
+    if google and raw.get("attendeesOmitted"):
+        # A card made from it would hide people who get the mail.
+        return {"error": "Google did not give its full guest list"}
     ev = _normalize_google_event(raw) if google else _normalize_outlook_event(raw)
     ev["when"] = _event_span_text(ev["start_raw"], ev["end_raw"], ev["tz_start"], ev["tz_end"])
     name, addr = ev["organizer_name"], ev["organizer_address"]
     ev["organizer"] = (f"{name} ({addr})" if name and addr and name.lower() != addr.lower()
                        else addr or name)
     ev["fingerprint"] = _event_read_fingerprint(ev)
+    ev["version"] = str(raw.get("etag") or "") if google else ""
     return ev
 
 
 def _event_unchanged_since_card(event_data: dict, google: str) -> tuple:
     """(ok, reason) for a Reschedule or Delete click: ok when the event
     reads the same as when its card was posted (the payload's
-    `event_fingerprint`). A payload with no fingerprint is never ok."""
+    `event_fingerprint`). A payload with no fingerprint is never ok. An ok
+    leaves the version it read in `event_version`, so a Google write can
+    hold to it."""
     want = str(event_data.get("event_fingerprint") or "")
     if not want:
         return False, "this card does not carry the event it was made from"
@@ -222,6 +228,7 @@ def _event_unchanged_since_card(event_data: dict, google: str) -> tuple:
         return False, f"I could not read the event again ({current['error'][:200]})"
     if current["fingerprint"] != want:
         return False, "the event is not the same as when this card was posted"
+    event_data["event_version"] = current.get("version", "")
     return True, ""
 
 

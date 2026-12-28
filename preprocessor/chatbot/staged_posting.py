@@ -11,7 +11,7 @@ from preprocessor.chatbot.staged_claims import (
 )
 from preprocessor.chatbot.send_cards import _post_schedule_send_confirmation
 from preprocessor.chatbot.event_cards import (
-    _announce_guestless, _create_guestless_event, _infer_online, _is_hold,
+    _announce_guestless, _create_guestless_event, _infer_online, _is_guestless, _is_hold,
     _post_event_confirmation, _post_event_delete_confirmation, _post_event_update_confirmation,
     _repeat_fields,
 )
@@ -81,14 +81,7 @@ def _post_staged_action(channel: str, thread_ts: str | None,
     if kind.startswith("event_"):
         _remote_llm_note("note_claude_staged", channel, thread_ts, {"action": kind, **act})
     if kind in ("event_create_multi", "event_create"):
-        events = act.get("events", []) if kind == "event_create_multi" else [act]
-        carded = [ev for ev in events if not _create_guestless_event(channel, thread_ts, ev)]
-        if len(carded) < len(events):
-            _announce_guestless(channel, thread_ts)
-        kind = "event_create_multi" if carded else ""
-        act = {"events": carded}
-    if kind == "event_create_multi":
-        for ev in act.get("events", []):
+        def card(ev: dict) -> None:
             _post_event_confirmation(
                 channel, thread_ts,
                 subject=ev.get("subject", ""),
@@ -105,23 +98,20 @@ def _post_staged_action(channel: str, thread_ts: str | None,
                 owner_allows=str(ev.get("owner_allows") or ""),
                 conversation_id=str(ev.get("conversation_id") or ""),
                 ledger_ids=ev.get("ledger_ids") or ())
-    elif kind == "event_create":
-        _post_event_confirmation(
-            channel, thread_ts,
-            subject=act.get("subject", ""),
-            start=act.get("start", ""),
-            end=act.get("end", ""),
-            attendees=act.get("attendees", ""),
-            optional_attendees=act.get("optional_attendees", ""),
-            location=act.get("location", ""),
-            body=act.get("body", ""),
-            online=_infer_online(act),
-            repeat=_repeat_fields(act),
-            hold=_is_hold(act),
-            calendar=act.get("calendar", ""),
-            owner_allows=str(act.get("owner_allows") or ""),
-            conversation_id=str(act.get("conversation_id") or ""),
-            ledger_ids=act.get("ledger_ids") or ())
+        events = act.get("events", []) if kind == "event_create_multi" else [act]
+        guestless = [ev for ev in events if _is_guestless(ev)]
+        try:
+            # First, so the check of an invite's time does not meet the
+            # owner's own copy of the event from the same batch.
+            for ev in events:
+                if not _is_guestless(ev):
+                    card(ev)
+        finally:
+            left = [ev for ev in guestless if not _create_guestless_event(channel, thread_ts, ev)]
+            if len(left) < len(guestless):
+                _announce_guestless(channel, thread_ts)
+            for ev in left:
+                card(ev)
     elif kind == "event_update":
         _post_event_update_confirmation(
             channel, thread_ts,

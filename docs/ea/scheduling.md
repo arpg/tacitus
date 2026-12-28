@@ -191,8 +191,9 @@ series id moves or deletes every occurrence; an occurrence id only that
 one. To add or remove a guest, put `attendees` in
 `pending-event-update.json`: the full list of guests after the change
 (`get-events` lists the guests of today). Leave the key out and the guests
-stay as they are. Google tells the guests of a move or a delete. To change
-a series' days, delete it and stage a new one.
+stay as they are. The last guest is taken off in the calendar itself: an
+empty list changes nothing. Google tells the guests of a move or a delete.
+To change a series' days, delete it and stage a new one.
 
 **A calendar that is only read:** when a calendar verb answers
 `"status": "unsupported"`, or the bot says there is no button because it

@@ -137,6 +137,7 @@ _OUTCOME_RULES = (
 _CARD_TITLE_KINDS = (
     ("confirm send", "send"), ("drafts are ready", "bulk"), ("look done", "close"),
     ("looks done", "close"), ("confirm reschedule", "event_update"),
+    ("confirm change", "event_update"),
     ("confirm event deletion", "event_delete"), ("confirm calendar", "event"),
     ("push to", "publish"), ("publish", "publish"), ("invit", "invite"), ("schedule", "schedule"),
 )
