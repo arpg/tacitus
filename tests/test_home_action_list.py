@@ -6,6 +6,7 @@ Made-up data only."""
 from __future__ import annotations
 
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -69,6 +70,46 @@ def test_a_send_that_left_its_row_open_says_what_it_did_and_what_still_waits():
     yesterday = one_list(sent=[{"rows": ["task-s2"], "at": F.at(16, 5, -1)}])
     assert listed(yesterday, "item:task-s2")["after"].startswith("Sent ")
     assert "Still open: it needs more than an email." in listed(yesterday, "item:task-s2")["after"]
+
+
+def _r1_since(at: float, **over):
+    """one_list with the other side's last message on response-r1 at `at`."""
+    src, came = one_list(**over), datetime.fromtimestamp(at, timezone.utc).isoformat()
+    next(e for e in src.replies if e["id"] == "response-r1")["since"] = came
+    src.rows["response-r1"]["date_identified"] = came
+    src.briefing["today_top"].append({"ref": "response-r1", "title": "Seminar date", "reason": "It waits"})
+    return src
+
+
+def test_a_thread_he_answered_himself_leaves_home_until_they_write_again():
+    """His own mail in the thread, before the ledger has read it: the reply
+    item goes and the count with it, and the briefing's list does not bring
+    its row back as a to-do. A newer message from them does."""
+    his = {"rows": [], "conv": "conv-r1", "at": F.at(11)}
+
+    def here(src):
+        return sum(x.get("_lid") == "response-r1" for x in H.left(src))
+    for on in (True, False):
+        waits, gone = _r1_since(F.at(9), one_list=on), _r1_since(F.at(9), one_list=on, sent=[his])
+        assert here(waits) == 1 and not [x for x in H.left(gone) if x.get("_lid") == "response-r1"]
+        assert len(H.left(gone)) == len(H.left(waits)) - 1
+        assert not any("after" in x for x in H.left(gone)), "no draft went out"
+    assert here(_r1_since(F.at(12), sent=[his])) == 1, "they wrote again"
+    for other in ({"conv": "conv-r2"}, {"conv": ""}, {"at": F.at(11, 0, -9)}):
+        assert here(_r1_since(F.at(9, 0, -10), sent=[{**his, **other}])) == 1, other
+
+
+def test_a_thread_he_answered_that_needs_more_than_a_reply_stays():
+    """A deadline, a task or a form to sign on the thread is no reply: his
+    answer does not end it."""
+    src = one_list()
+    src.replies = []
+    src.briefing["today_top"].append({"ref": "response-r2", "title": "Data access form", "reason": "It waits"})
+    src.sent = [{"rows": [], "conv": c, "at": src.now} for c in ("conv-w1", "conv-s2", "conv-r2")]
+    src.rows["task-s2"].update(conversation_id="conv-s2", close_proposal=None)
+    for lid in ("deadline-w1", "task-s2", "response-r2"):
+        src.rows[lid]["date_identified"] = datetime.fromtimestamp(F.at(9, 0, -1), timezone.utc).isoformat()
+        assert listed(src, f"item:{lid}"), lid
 
 
 def test_sent_of_reads_the_sent_cards_and_their_rows():

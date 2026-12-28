@@ -432,7 +432,9 @@ class Hooks:
     sent() -> [{"rows", "at"}]
         one list: the drafts sent lately, each with the rows its card named
         (the draft's own and its item's, item_drafts) and when (sent_of, and
-        scheduled_sends.sent_rows for one that went out at its time).
+        scheduled_sends.sent_rows for one that went out at its time). A
+        thread he answered himself while a draft waited is {"rows": [],
+        "conv", "at"} (sent_of).
     """
     draft: Callable[[str, str, str], dict] | None = None
     not_needed: Callable[[str, str], dict] | None = None
@@ -459,10 +461,19 @@ def sent_of(confirms: dict, now: float | None = None, keep_s: float = 36 * 3600)
     as the card recorded them, `at` the mail's own time when the record has
     it (`sent_at`), else when the bot learned of the send. Only the `sent`
     mark says that a finished draft went out: one that was deleted, or is
-    scheduled for later, is `consumed` with no mark."""
+    scheduled for later, is `consumed` with no mark.
+
+    A draft whose thread he answered himself in the mail program
+    (`answered`, chatbot/drafts.py) was not sent: it gives {"rows": [],
+    "conv", "at"}, the conversation and the time of that mail."""
     now = time.time() if now is None else now
     out = []
     for entry in (confirms or {}).values():
+        if isinstance(entry, dict) and entry.get("status") == "retired" and entry.get("answered") is True:
+            conv, at = str(entry.get("answered_conv") or ""), float(entry.get("answered_at") or 0)
+            if conv and at and now - at <= keep_s:
+                out.append({"rows": [], "conv": conv, "at": at})
+            continue
         if not isinstance(entry, dict) or entry.get("status") != "consumed" \
                 or entry.get("sent") is not True:
             continue

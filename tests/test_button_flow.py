@@ -414,21 +414,23 @@ LATER_RFC = "Mon, 21 Sep 2026 14:20:00 +0000"
 
 
 def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
-                 threads: dict | None = None):
+                 threads: dict | None = None, changed: dict | None = None, sent: list | None = None):
     """The router's sweep exec'd from the bot with its reads and effects
     stubbed: `states` is what draft-states answers per id (a missing id is
     a read that failed), `convs` an Outlook conversation's messages and
-    `threads` a Gmail thread's messages, each by conversation id."""
+    `threads` a Gmail thread's messages, each by conversation id. `changed`
+    is when draft-states says a draft last changed, `sent` the sent mail a
+    listing gives (None: the read fails)."""
     import types
     from datetime import datetime, timezone
     import mail_links
-    ns = {"json": json, "time": __import__("time"), "datetime": datetime,
+    ns = {"json": json, "re": re, "time": __import__("time"), "datetime": datetime,
           "timezone": timezone, "CHANNEL_ID": "stream:4", "_USER_EMAIL": OWNER,
           "_GMAIL_ACCOUNT": "", "MAX_CONFIRM_AGE_HOURS": 48, "_mail_links": mail_links,
           "_SENT_SEEN_SYSTEMS": ("outlook", "gmail"),
-          "_mail_client_name": lambda s: "Gmail" if s == "gmail" else "Outlook",
           "log": types.SimpleNamespace(info=lambda *a, **k: None, debug=lambda *a, **k: None,
                                        warning=lambda *a, **k: None)}
+    exec(_fn_src("_mail_client_name") + "\n" + _fn_src("_answered_line"), ns)
     src = BOT_SRC[BOT_SRC.index("VANISHED_DRAFT_CHECK_S = "):BOT_SRC.index("def _sweep_late_resident_drafts")]
     exec(compile(src, "bot[vanished]", "exec"), ns)
     exec(_fn_src("_move_draft_row") + "\n" + _fn_src("_card_says"), ns)
@@ -436,18 +438,26 @@ def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
     rec = {"said": [], "reads": [], "lines": [], "closed": [], "filed": [], "held": [], "moved": [], "sent": [],
            "offered": []}
 
-    def graph_json(*argv):
+    def graph_json(*argv, opens="{"):
         rec["reads"].append(argv)
+        if argv[0] == "list-mail":
+            assert opens == "[" and argv[1:3] == ("--folder", "sentitems") and argv[5:] == ("--top", "100")
+            assert argv[3] == "--since"
+            return {} if sent is None else [m for m in sent if m["received"] >= argv[4]]
         if argv[0] == "draft-states":
             ids = [argv[i + 1] for i, a in enumerate(argv) if a == "--message-id"]
             return {"states": {d: states[d] for d in ids if d in states},
+                    "changed": {d: at for d, at in (changed or {}).items() if d in ids},
                     "errors": {d: "503 Service Unavailable" for d in ids if d not in states}}
         if argv[0] == "get-conversation":
             return {"messages": (convs or {}).get(argv[2], [])}
         raise AssertionError(argv)
 
-    def gmail_json(*argv):
+    def gmail_json(*argv, opens="{"):
         rec["reads"].append(("gmail",) + argv)
+        if argv[0] == "search":
+            assert opens == "[" and argv[1] == "--email" and argv[5:] == ("--max-results", "50")
+            return {} if sent is None else sent
         assert argv[:2] == ("get-thread", "--email")
         return {"messages": (threads or {}).get(argv[argv.index("--thread-id") + 1], [])}
 
@@ -740,6 +750,192 @@ def test_a_send_click_in_the_same_moment_keeps_its_card():
     ns["_draft_states"] = states_then_click
     assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 600) == 0
     assert rec["lines"] == [] and rec["closed"] == []
+
+
+KIT, PAT = "kit.lowell44@example.org", "pat.ibarra52@example.org"
+MADE = "2026-09-21T14:12:00Z"        # the draft, a minute before its card
+
+
+def _waits(ts="1", conv="cX", **extra):
+    """A live card whose draft is still in Drafts."""
+    return _live(ts, conv, summary={"To": KIT, "Subject": "RE: The review"}, **extra)
+
+
+def _his(conv="cX", **extra):
+    """His own mail in the thread, as list-mail gives a sent one."""
+    return {"conversation_id": conv, "subject": "RE: The review", "from": OWNER, "to": [KIT.upper()],
+            "cc": [], "received": LATER, "sent_copy": True, "is_draft": False, **extra}
+
+
+def test_his_own_answer_in_the_thread_closes_the_card_and_leaves_the_draft():
+    """He answered in Outlook and the draft stayed in Drafts: the card says
+    so and is filed, nothing is recorded as sent, no row closes on the
+    draft's account, and one listing of sent mail serves every open card."""
+    confirms = {"dA": _waits(), "dB": _waits("2", "cB"), "dC": _waits("3", "")}
+    ns, rec = _vanished_ns(confirms, states=dict.fromkeys(confirms, "draft"),
+                           changed=dict.fromkeys(confirms, MADE), sent=[_his()])
+    assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 600) == 1
+    assert rec["lines"] == [("1", ":incoming_envelope: You answered this in Outlook. "
+                                  "The draft is still in your Drafts.")]
+    assert rec["moved"] == [("DM", "1")]
+    assert confirms["dA"]["status"] == "retired" and confirms["dA"]["answered"] is True
+    assert "sent" not in confirms["dA"], "a later revision posts a new card, and nothing reads as sent"
+    assert confirms["dB"]["status"] == confirms["dC"]["status"] == "live"
+    assert rec["sent"] == rec["closed"] == rec["held"] == rec["filed"] == rec["offered"] == rec["said"] == []
+    assert [a[0] for a in rec["reads"]] == ["draft-states", "list-mail", "draft-states"], "no thread is read"
+    assert rec["reads"][2][1:] == ("--message-id", "dA"), "the matched draft once more, before its card closes"
+    import draft_outcomes
+    import home_items
+    assert home_items.sent_of(confirms, now=POSTED + 600) == [
+        {"rows": [], "conv": "cX", "at": POSTED + 400}], "Home: answered, and no draft sent"
+    assert draft_outcomes.line_kind(rec["lines"][0][1]) == "handled"
+    assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 900) == 0 and len(rec["lines"]) == 1
+
+
+def test_his_own_answer_in_gmail_closes_the_card():
+    confirms = {"r1111111": _waits(conv="tX", email_system="gmail", gmail_email=GMAIL_OWNER)}
+    confirms["r1111111"]["summary"]["To"] = f'"Lowell, Kit" <{KIT}>'
+    ns, rec = _vanished_ns(confirms, states={"r1111111": "draft"}, changed={"r1111111": MADE},
+                           sent=[{"thread_id": "tX", "subject": "Re: The review", "from": GMAIL_OWNER,
+                                  "to": f"Pat <{PAT}>", "cc": f"Kit <{KIT}>", "date": LATER_RFC,
+                                  "sent_copy": True}])
+    assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 600) == 1
+    assert rec["lines"] == [("1", ":incoming_envelope: You answered this in Gmail. "
+                                  "The draft is still in your Drafts.")]
+    assert rec["reads"][1] == ("gmail", "search", "--email", GMAIL_OWNER, "--query",
+                               f"in:sent after:{int(POSTED)} {{to:{KIT} cc:{KIT}}}", "--max-results", "50")
+    assert rec["sent"] == []
+
+
+def test_a_gmail_automatic_reply_with_a_plain_subject_is_no_answer():
+    confirms = {"r1111111": _waits(conv="tX", email_system="gmail", gmail_email=GMAIL_OWNER)}
+    mail = {"thread_id": "tX", "subject": "Re: The review", "from": GMAIL_OWNER, "to": KIT, "cc": "",
+            "date": LATER_RFC, "sent_copy": True, "automatic": True}
+    ns, rec = _vanished_ns(confirms, states={"r1111111": "draft"}, changed={"r1111111": MADE}, sent=[mail])
+    assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 600) == 0
+    mail["automatic"] = False
+    assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 900) == 1
+
+
+def test_the_owners_own_address_on_the_draft_is_no_one_to_answer():
+    confirms = {"dA": _waits()}
+    confirms["dA"]["summary"]["To"] = f"{KIT}, {OWNER.upper()}"
+    ns, rec = _vanished_ns(confirms, states={"dA": "draft"}, changed={"dA": MADE}, sent=[_his()])
+    assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 600) == 1
+
+
+def test_the_listing_goes_back_to_the_oldest_open_card():
+    """The answer to the older card came before the newer card went up."""
+    confirms = {"dOld": _waits(), "dNew": _waits("2", "cB", posted_at=POSTED + 3600)}
+    ns, rec = _vanished_ns(confirms, states=dict.fromkeys(confirms, "draft"),
+                           changed=dict.fromkeys(confirms, MADE), sent=[_his()])
+    assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 4000) == 1
+    assert (confirms["dOld"]["status"], confirms["dNew"]["status"]) == ("retired", "live")
+
+
+def test_a_draft_sent_or_changed_while_the_sent_mail_is_read_keeps_its_card():
+    """The listing takes seconds. A draft he sends in them is the next
+    pass's own Sent from Outlook; one that was revised, or whose card was
+    drawn again, is a newer draft than his answer."""
+    for then in ({"states": "gone"}, {"changed": "2026-09-21T14:21:00Z"}, {"states": None}, {"fingerprint": "f2"}):
+        confirms, states, changed = {"dA": _waits(fingerprint="f1")}, {"dA": "draft"}, {"dA": MADE}
+        ns, rec = _vanished_ns(confirms, states=states, changed=changed, sent=[_his()])
+        real = ns["_sent_listing"]
+
+        def listing_then(*a):
+            got = real(*a)
+            if "states" in then:
+                states.update(dA=then["states"]) if then["states"] else states.clear()
+            if "changed" in then:
+                changed["dA"] = then["changed"]
+            if "fingerprint" in then:
+                confirms["dA"]["fingerprint"] = then["fingerprint"]
+            return got
+        ns["_sent_listing"] = listing_then
+        assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 600) == 0, then
+        assert confirms["dA"]["status"] == "live" and rec["lines"] == rec["moved"] == [], then
+
+
+def test_a_reply_that_went_out_from_another_draft_is_not_called_his_answer(monkeypatch):
+    """Another draft of the thread went out by its own Send card or from
+    the send queue: the mail may be that one, so the words name nobody."""
+    from preprocessor import scheduled_sends
+    monkeypatch.setattr(scheduled_sends, "where_it_stands", lambda d: ("sent" if d == "dQueued" else "", ""))
+    gone = {"status": "consumed", "status_at": POSTED + 390}
+    neutral = "A reply already went out in this thread. The draft is still in your Drafts."
+    his = "You answered this in Outlook. The draft is still in your Drafts."
+    for other, row, said in (("dOther", {**gone, "sent": True}, neutral), ("dQueued", gone, neutral),
+                             ("dOther", gone, his),                                    # deleted
+                             ("dOther", {**gone, "sent": True, "_conv": "cB"}, his),   # another thread
+                             ("dOther", {**gone, "sent": True, "status_at": POSTED - 9}, his)):
+        confirms = {"dA": _waits(), other: {**_live("2", "cX"), **row}}
+        ns, rec = _vanished_ns(confirms, states={"dA": "draft"}, changed={"dA": MADE}, sent=[_his()])
+        assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 600) == 1
+        assert rec["lines"] == [("1", f":incoming_envelope: {said}")], (other, row)
+        import draft_outcomes
+        assert draft_outcomes.line_kind(rec["lines"][0][1]) == "handled"
+
+
+def test_mail_that_is_no_answer_to_the_same_people_leaves_the_card():
+    """Sent before the card or before the draft's last change, to somebody
+    else, in another thread, a forward, an automatic reply, a meeting
+    response, a mail the mailbox does not show as sent, a failed read, a
+    draft with no time or a To line with no address: nothing changes."""
+    def left(*mails, changed=MADE, to=KIT, **row):
+        confirms = {"dA": _waits(**row)}
+        confirms["dA"]["summary"]["To"] = to
+        before = dict(confirms["dA"])
+        ns, rec = _vanished_ns(confirms, states={"dA": "draft"}, sent=None if mails == (None,) else list(mails),
+                               changed={"dA": changed} if changed else {})
+        assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 600) == 0
+        return confirms["dA"] == before and rec["lines"] == rec["moved"] == []
+    assert left(_his(received="2026-09-21T14:13:00Z")), "before the card"
+    assert left(_his(), changed="2026-09-21T14:21:00Z"), "before the last revision"
+    assert left(_his(to=[PAT])) and left(_his(), to=f"{KIT}, {PAT}"), "not everyone on the draft"
+    assert left(_his("cOther"))
+    assert left(_his(subject="Fwd: The review")) and left(_his(subject="Automatic reply: The review"))
+    assert left(_his(subject="Accepted: The review"))
+    assert left(_his(sent_copy=False)) and left(_his(is_draft=True))
+    assert left(None), "a read that fails"
+    assert left(_his(), changed="") and left(_his(), to="Kit Lowell") and left(_his(), to="")
+    assert left(_his(), unsure=True), "its last send may have gone out: its own words stay"
+
+
+def test_a_press_under_way_wins_over_his_own_answer():
+    confirms = {"dA": _waits()}
+    ns, rec = _vanished_ns(confirms, states={"dA": "draft"}, changed={"dA": MADE}, sent=[_his()])
+    real = ns["_draft_states"]
+
+    def states_then_click(drafts):
+        got = real(drafts)
+        confirms["dA"].update(status="sending", status_at=POSTED + 600)
+        return got
+    ns["_draft_states"] = states_then_click
+    assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 600) == 0
+    assert confirms["dA"]["status"] == "sending" and rec["lines"] == rec["moved"] == []
+
+
+def test_sent_mail_is_listed_every_five_minutes_and_only_for_a_card_in_its_window():
+    confirms = {"dA": _waits(), "dOld": dict(_waits("2", "cOld"), posted_at=POSTED - 3 * 86400)}
+    ns, rec = _vanished_ns(confirms, states=dict.fromkeys(confirms, "draft"),
+                           changed=dict.fromkeys(confirms, MADE), sent=[_his("cOld")])
+    for minute in range(10):
+        ns["_reconcile_vanished_drafts"](now=POSTED + 60 * minute)
+    assert len([a for a in rec["reads"] if a[0] == "list-mail"]) == 2
+    assert confirms["dOld"]["status"] == "live"
+
+
+def test_sent_mail_is_listed_every_five_minutes_when_the_loop_runs_unevenly():
+    """The bot's loop sleeps five seconds and then reads for a few: the
+    minute's pass and the five minutes' pass never fall due together."""
+    confirms = {"dA": _waits()}
+    ns, rec = _vanished_ns(confirms, states={"dA": "draft"}, changed={"dA": MADE}, sent=[])
+    t = POSTED
+    while t < POSTED + 3600:
+        before = len(rec["reads"])
+        ns["_reconcile_vanished_drafts"](now=t)
+        t += 5.7 + 2 * (len(rec["reads"]) - before)
+    assert 11 <= len([a for a in rec["reads"] if a[0] == "list-mail"]) <= 13
 
 
 def test_a_row_moves_only_while_it_is_as_the_pass_read_it():

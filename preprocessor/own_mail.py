@@ -132,6 +132,10 @@ _AUTO_SUBJECT = re.compile(
     re.IGNORECASE)
 
 
+# The headers automatic() reads.
+AUTOMATIC_HEADERS = ("Auto-Submitted", "X-Autoreply", "X-Autorespond", "Precedence")
+
+
 def automatic(m: dict) -> bool:
     """Whether a message is an automatic reply (RFC 3834: Auto-Submitted
     with a value other than `no`), which is nobody writing to anyone: no

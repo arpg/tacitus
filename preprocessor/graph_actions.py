@@ -1224,7 +1224,8 @@ def _not_found(e: Exception) -> bool:
 
 def cmd_draft_states(args):
     """Whether each draft is still a draft, one small read per id:
-    {"states": {id: "draft" | "gone"}, "errors": {id: why}}. "gone" is a
+    {"states": {id: "draft" | "gone"}, "changed": {id: when the draft was
+    last changed, UTC}, "errors": {id: why}}. "gone" is a
     read that finds no such item (a send from the mail program moves an
     Outlook draft to Sent Items under a new id, and Gmail removes a sent
     draft; a delete there does the same) or one that shows it is no longer
@@ -1239,7 +1240,7 @@ def cmd_draft_states(args):
     except ModuleNotFoundError:  # imported as preprocessor.<mod>
         from preprocessor import mail_mediation as _mm
     import time as _time
-    states, errors = {}, {}
+    states, changed, errors = {}, {}, {}
     ids = []
     for did in dict.fromkeys(args.message_id or []):
         if _mm.is_plain_id(did):
@@ -1248,10 +1249,11 @@ def cmd_draft_states(args):
             errors[str(did)[:24]] = "not a plain mail id"
     if args.email:
         from gmail_client import draft_states as _gmail_draft_states
-        got = _gmail_draft_states(args.email, ids) if ids else {"states": {}, "errors": {}}
+        got = _gmail_draft_states(args.email, ids) if ids else {}
         states.update(got.get("states") or {})
+        changed.update(got.get("changed") or {})
         errors.update(got.get("errors") or {})
-        print(json.dumps({"states": states, "errors": errors}, indent=2))
+        print(json.dumps({"states": states, "changed": changed, "errors": errors}, indent=2))
         return
     deadline = _time.monotonic() + DRAFT_STATES_BUDGET_S
     for did in ids:
@@ -1259,16 +1261,19 @@ def cmd_draft_states(args):
             errors[did] = "out of time; the next check reads it"
             continue
         try:
-            msg = graph.graph_get(f"/me/messages/{did}", {"$select": "id,isDraft"},
-                                  deadline=deadline)
+            msg = graph.graph_get(f"/me/messages/{did}",
+                                  {"$select": "id,isDraft,lastModifiedDateTime"},
+                                  deadline=deadline) or {}
         except Exception as e:
             if _not_found(e):
                 states[did] = "gone"
             else:
                 errors[did] = str(e)[:200]
             continue
-        states[did] = "gone" if (msg or {}).get("isDraft") is False else "draft"
-    print(json.dumps({"states": states, "errors": errors}, indent=2))
+        states[did] = "gone" if msg.get("isDraft") is False else "draft"
+        if msg.get("lastModifiedDateTime"):
+            changed[did] = msg["lastModifiedDateTime"]
+    print(json.dumps({"states": states, "changed": changed, "errors": errors}, indent=2))
 
 
 def cmd_get_message(args):

@@ -20,7 +20,7 @@ from preprocessor.chatbot.turns import (
 )
 from preprocessor.chatbot.claude_run import _plain_mail_id
 from preprocessor.chatbot.turn_prompt import _body_file_path, _draft_events, _owner_staged
-from preprocessor.chatbot.cards import _card_ref, _post_card
+from preprocessor.chatbot.cards import _answered_line, _card_ref, _post_card
 from preprocessor.chatbot.private_state import _private_state
 from preprocessor.chatbot.cases import _load_case_cards, _press_value, _save_case_cards
 from preprocessor.chatbot.send import _format_send_after, _verify_button_user
@@ -223,14 +223,15 @@ def _reply_linked_drafts() -> dict:
 
 
 # Where a reply stands (_reply_state) that no Replies card asks about.
-_REPLY_NOT_ASKED = ("card", "sent", "scheduled", "unsure")
+_REPLY_NOT_ASKED = ("card", "sent", "scheduled", "unsure", "answered")
 
 
 def _reply_state(row: dict, linked: dict) -> tuple[str, str]:
     """(where the reply stands, its draft id): `card` (a Send card is
     live), `sent` (known to have gone out), `scheduled` (it waits in the
     send queue), `unsure` (its last send got no clear answer, so it may
-    have gone out), `draft` (a draft exists, its Send card closed),
+    have gone out), `answered` (he answered in the mail program, and the
+    draft is still in Drafts), `draft` (a draft exists, its Send card closed),
     `decision` (a run asked the owner a question), `meeting`, `none`. The
     draft is the one a run recorded for this message (`queued`), else one
     the journal links to the row and that is no older than the message.
@@ -249,7 +250,8 @@ def _reply_state(row: dict, linked: dict) -> tuple[str, str]:
             return "card", draft_id
         if shown == "consumed" and record.get("sent") is True:
             return "sent", draft_id
-        queued_as = _reply_scheduled(draft_id)[0] or ("unsure" if record.get("unsure") else "")
+        queued_as = _reply_scheduled(draft_id)[0] or ("unsure" if record.get("unsure") else "") \
+            or ("answered" if record.get("answered") else "")
         if queued_as or shown != "consumed":
             return queued_as or "draft", draft_id
     if queued.get("outcome") == "decision":
@@ -1683,7 +1685,8 @@ def handle_reply_discuss(ev: "_chat.ActionEvent"):
 @app.action("reply_draft")
 def handle_reply_draft(ev: "_chat.ActionEvent"):
     """Draft, or New Send card when the row's draft exists. A draft
-    that is gone gets a new one, unless the reply may have gone out. The
+    that is gone gets a new one, unless the reply may have gone out. A
+    thread he answered himself gets neither without his own words. The
     line the owner added to the click (ActionEvent.text) is what the reply
     must say; a line that says only that no reply is needed
     (ledger.no_reply_line) is No reply needed."""
@@ -1708,6 +1711,10 @@ def handle_reply_draft(ev: "_chat.ActionEvent"):
             else f":information_source: {_reply_scheduled_line(draft_id)}")
         return
     words = _chat.action_text(getattr(ev, "text", ""))
+    if state == "answered" and not words:
+        said = _answered_line(_load_draft_confirms().get(draft_id) or {})
+        _replace_buttons_with_status(channel, card_id, f":information_source: {said}")
+        return
     if draft_id and (state in ("draft", "unsure") or not words) \
             and _reply_new_send_card(draft_id, channel, thread):
         _replace_buttons_with_status(channel, card_id,
@@ -1792,7 +1799,8 @@ def _home_draft(rid: str, words: str = "", answer: str = "") -> dict:
     the owner's line) or an answer to the row's question (`answer`, one the
     row offers): {"ok", "said", "channel", "id"}, the line that opens the
     turn's thread in Action requests. A draft whose Send card closed gets a
-    new Send card, as Draft does."""
+    new Send card, as Draft does; one whose thread he answered himself gets
+    none."""
     row, why = _home_queue_row(rid)
     if row is None:
         return {"ok": False, "said": why}
@@ -1806,6 +1814,8 @@ def _home_draft(rid: str, words: str = "", answer: str = "") -> dict:
         return {"ok": False, "said": "The reply already went out. Nothing was done."}
     if state == "scheduled":
         return {"ok": False, "said": _reply_scheduled_line(draft_id)}
+    if state == "answered" and not words:
+        return {"ok": False, "said": _answered_line(_load_draft_confirms().get(draft_id) or {})}
     if answer and (state != "decision" or answer not in _reply_choices(row)):
         return {"ok": False, "said": "That answer is not offered any more. Nothing was done."}
     if state == "decision" and not (answer or words):

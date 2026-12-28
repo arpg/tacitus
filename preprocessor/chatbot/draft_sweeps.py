@@ -1,18 +1,20 @@
 """The late and vanished draft sweeps: a draft the resident made after its
-turn ended gets its Send card, and a draft that left Drafts outside its
-card (sent from Outlook or Gmail, or deleted) settles its card and rows,
-with the owner-side reads of drafts and sent mail they use.
+turn ended gets its Send card, a draft that left Drafts outside its card
+(sent from Outlook or Gmail, or deleted) settles its card and rows, and a
+card whose thread the owner answered himself there closes, with the
+owner-side reads of drafts and sent mail they use.
 
 Moved from ea-chat-bot.py with every body unchanged (docs/dev/bot-split.md).
 """
 import collections
 import json
 import logging
+import re
 import time
 from datetime import datetime, timezone
 from preprocessor import mail_links as _mail_links
 from preprocessor.chatbot.turns import _resident_dispatch_live
-from preprocessor.chatbot.cards import _SENT_SEEN_SYSTEMS, _card_ref, _mail_client_name
+from preprocessor.chatbot.cards import _SENT_SEEN_SYSTEMS, _answered_line, _card_ref, _mail_client_name
 from preprocessor.chatbot.send_cards import _post_new_draft
 from preprocessor.chatbot.send import MAX_CONFIRM_AGE_HOURS, _SCHEDULE_UNSURE, _SEND_UNSURE, _card_says
 from preprocessor.chatbot.drafts import (
@@ -80,7 +82,9 @@ def _anchor_owns(c: dict, ts: float) -> bool:
 # row still recorded live every VANISHED_STALE_CHECK_S. One draft-states run
 # reads every such draft of one account; a thread is read only for a draft
 # that is gone. A send from the mail program settles its card about a
-# minute after it leaves Drafts.
+# minute after it leaves Drafts. A draft that is still there is checked
+# every VANISHED_STALE_CHECK_S against one listing of the account's sent
+# mail (_retire_answered_in_mail).
 VANISHED_DRAFT_CHECK_S = 60
 VANISHED_STALE_CHECK_S = 300
 # A draft that is gone while its thread shows no mail of the owner's yet:
@@ -101,34 +105,33 @@ _LAST_VANISHED_CHECK = [0.0, 0.0]   # the last pass over open cards, over older 
 _DRAFT_GONE_SINCE: dict = {}        # draft id -> when a pass first found it gone
 
 
-def _graph_json(*argv) -> dict:
-    """One graph_actions verb as the owner; {} when it printed no JSON."""
+def _verb_json(script, argv: tuple, opens: str):
     import subprocess as sp
-    r = sp.run(["python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"), *argv],
+    r = sp.run(["python3", str(script), *argv],
                capture_output=True, text=True, timeout=60, cwd=str(SCRIPT_DIR))
     out = r.stdout or ""
-    i = out.find("{")
+    i = out.find(opens)
     try:
         return json.loads(out[i:]) if i >= 0 else {}
     except ValueError:
         return {}
 
 
-def _gmail_json(*argv) -> dict:
-    """One gmail_client verb as the owner; {} when it printed no JSON."""
-    import subprocess as sp
-    r = sp.run(["python3", str(SCRIPT_DIR / "preprocessor" / "gmail_client.py"), *argv],
-               capture_output=True, text=True, timeout=60, cwd=str(SCRIPT_DIR))
-    out = r.stdout or ""
-    i = out.find("{")
-    try:
-        return json.loads(out[i:]) if i >= 0 else {}
-    except ValueError:
-        return {}
+def _graph_json(*argv, opens: str = "{"):
+    """One graph_actions verb as the owner; {} when it printed no JSON. A verb
+    that prints a list is read with `opens` "[" (a list then, or {})."""
+    return _verb_json(SCRIPT_DIR / "preprocessor" / "graph_actions.py", argv, opens)
 
 
-def _draft_states(drafts) -> dict:
-    """{draft id: "draft" | "gone"} for [(draft id, mail system, Gmail
+def _gmail_json(*argv, opens: str = "{"):
+    """One gmail_client verb as the owner; {} when it printed no JSON. A verb
+    that prints a list is read with `opens` "[" (a list then, or {})."""
+    return _verb_json(SCRIPT_DIR / "preprocessor" / "gmail_client.py", argv, opens)
+
+
+def _draft_states(drafts) -> tuple[dict, dict]:
+    """({draft id: "draft" | "gone"}, {draft id: when it was last changed,
+    as the mail service says it}) for [(draft id, mail system, Gmail
     account)]: one graph_actions draft-states run per account. A draft the
     read could not answer (an outage, a throttled mailbox, a Gmail draft
     with no account) is left out, so nothing settles on it."""
@@ -138,6 +141,7 @@ def _draft_states(drafts) -> dict:
             continue
         groups.setdefault((system, acct if system == "gmail" else ""), []).append(did)
     out: dict = {}
+    changed: dict = {}
     for (system, acct), ids in groups.items():
         argv = ["draft-states"] + (["--email", acct] if system == "gmail" else [])
         for did in ids:
@@ -146,10 +150,11 @@ def _draft_states(drafts) -> dict:
         for did, state in (got.get("states") or {}).items():
             if did in ids and state in ("draft", "gone"):
                 out[did] = state
+                changed[did] = str((got.get("changed") or {}).get(did) or "")
         if got.get("errors"):
             log.debug(f"draft check: {len(got['errors'])} of {len(ids)} {system} draft(s) "
                       f"not read; the next pass reads them")
-    return out
+    return out, changed
 
 
 def _utc_text(epoch: float) -> str:
@@ -259,7 +264,10 @@ def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) ->
     closed card whose send had no clear answer (`unsure`) is read too, for
     UNSURE_LOOK_S: a mail sent since that press settles it the same way,
     and the conversation that was told "may have gone out" is told that it
-    went. With none found the card keeps those words."""
+    went. With none found the card keeps those words.
+
+    A card in its click window whose draft is still in Drafts goes to
+    _retire_answered_in_mail every VANISHED_STALE_CHECK_S."""
     now = time.time() if now is None else now
     fresh_due = force or now - _LAST_VANISHED_CHECK[0] >= VANISHED_DRAFT_CHECK_S
     stale_due = force or now - _LAST_VANISHED_CHECK[1] >= VANISHED_STALE_CHECK_S
@@ -284,22 +292,21 @@ def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) ->
         if not looked_for or system not in VANISHED_SYSTEMS:
             continue
         fresh = now - float(entry.get("posted_at") or 0) <= window
-        if fresh_due if fresh else stale_due:
+        if fresh or stale_due:      # the five-minute look reads every live card
             acct = (entry.get("gmail_email") or _GMAIL_ACCOUNT or "") if system == "gmail" else ""
             live.append((draft_id, entry, system, acct))
     if not live:
         return 0
-    states = _draft_states([(d, system, acct) for d, _e, system, acct in live])
+    states, changed = _draft_states([(d, system, acct) for d, _e, system, acct in live])
     retired = 0
+    waiting = []
     for draft_id, entry, system, acct in live:
         if states.get(draft_id) != "gone":
             if states.get(draft_id) == "draft":
                 _DRAFT_GONE_SINCE.pop(draft_id, None)
+                waiting.append((draft_id, entry, system, acct))
             continue
-        row = _CARDS.by_ref(entry.get("channel") or "", entry["message_ts"]) or {}
-        value = next((a.get("value") or {} for a in (row.get("actions") or {}).values()
-                      if isinstance(a, dict)), {})
-        conv = value.get("conversation_id") or ""
+        conv = _card_conversation(entry)
         unsure = bool(entry.get("unsure"))
         # After an unclear send, only a mail sent since that press is its mail.
         since = float((unsure and entry.get("unsure_at")) or entry.get("posted_at") or 0)
@@ -367,7 +374,148 @@ def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) ->
                           ea_channel=ea_channel, thread_ts=entry.get("thread_ts") or "",
                           email_system=system)
         retired += 1
+    if stale_due:
+        retired += _retire_answered_in_mail(
+            [w for w in waiting if now - float(w[1].get("posted_at") or 0) <= window], changed, now)
     return retired
+
+
+def _card_conversation(entry: dict) -> str:
+    """The mail conversation a registry row's card answers in, or ''."""
+    row = _CARDS.by_ref(entry.get("channel") or "", entry["message_ts"]) or {}
+    value = next((a.get("value") or {} for a in (row.get("actions") or {}).values()
+                  if isinstance(a, dict)), {})
+    return value.get("conversation_id") or ""
+
+
+# A sent mail that hands the thread to somebody is no answer in it.
+_FORWARD_SUBJECT = re.compile(r"^\s*(?:fw|fwd|wg|tr|rv)\s*:", re.I)
+
+
+def _sent_listing(system: str, acct: str, since: float, to: list) -> list[dict]:
+    """The account's mail in Sent since `since`, headers only ({"conv",
+    "at", "people"}): the newest 100 in Outlook, one read. Gmail reads each
+    mail it lists, so it lists the newest 50 that went to one of `to`, one
+    address of each card. [] when the read fails. A forward, an automatic
+    reply, a meeting response and a message the mailbox does not show as
+    sent by the user are left out."""
+    from preprocessor import own_mail as _own_mail
+    from preprocessor.mail_privacy import CALENDAR_RESPONSE_SUBJECT
+    try:
+        who = " ".join(f"to:{a} cc:{a}" for a in to)
+        rows = _gmail_json("search", "--email", acct, "--query", f"in:sent after:{int(since)} {{{who}}}",
+                           "--max-results", "50", opens="[") if system == "gmail" else \
+            _graph_json("list-mail", "--folder", "sentitems", "--since", _utc_text(since),
+                        "--top", "100", opens="[")
+    except Exception as e:
+        log.debug(f"sent mail not read ({system}): {e}")
+        return []
+    out = []
+    for m in rows if isinstance(rows, list) else []:
+        subject = str(m.get("subject") or "")
+        if m.get(_own_mail.SENT_COPY) is not True or m.get("is_draft") or m.get("automatic") \
+                or _own_mail.automatic(m) \
+                or _FORWARD_SUBJECT.match(subject) or CALENDAR_RESPONSE_SUBJECT.match(subject):
+            continue
+        out.append({"conv": m.get("thread_id") or m.get("conversation_id") or "",
+                    "at": _mail_epoch(m.get("date") or m.get("received")),
+                    "people": _line_addresses(m.get("to")) | _line_addresses(m.get("cc"))})
+    return out
+
+
+def _mail_epoch(when) -> float:
+    """An ISO (Outlook) or RFC 2822 (Gmail) time as seconds; 0 when it is
+    not one."""
+    from email.utils import parsedate_to_datetime
+    for read in (lambda s: datetime.fromisoformat(s.replace("Z", "+00:00")), parsedate_to_datetime):
+        try:
+            at = read(str(when or ""))
+            return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).timestamp()
+        except (TypeError, ValueError, IndexError):
+            continue
+    return 0.0
+
+
+def _line_addresses(line) -> set:
+    """The addresses in a To or CC line (or a list of them), lowercase. An
+    entry with no address stays in as it is, so it matches nothing."""
+    from email.utils import getaddresses
+    lines = [str(x) for x in line] if isinstance(line, list) else [str(line or "")]
+    return {a.strip().lower() for _name, a in getaddresses(lines) if a.strip()}
+
+
+# An address a mail search takes as it is.
+_PLAIN_ADDRESS = re.compile(r"[\w.+'-]+@[\w.-]+")
+
+
+def _other_draft_sent(draft_id: str, conv: str, since: float) -> bool:
+    """Whether another draft of this conversation went out from here after
+    `since`, by its Send card or from the send queue: the mail that answers
+    the thread may be that one."""
+    from preprocessor import scheduled_sends as _sends
+    for other, row in _load_draft_confirms().items():
+        if other == draft_id or row.get("status") != "consumed" or not row.get("message_ts") \
+                or _card_conversation(row) != conv:
+            continue
+        if row.get("sent") is True and float(row.get("status_at") or 0) > since:
+            return True
+        try:
+            if _sends.where_it_stands(other)[0] == "sent":
+                return True
+        except Exception as e:
+            log.debug(f"the send queue cannot be read for ...{other[-12:]}: {e}")
+    return False
+
+
+def _retire_answered_in_mail(waiting: list, changed: dict, now: float) -> int:
+    """Close each live Send card whose thread the owner answered himself in
+    the mail program while its draft stayed in Drafts: a Send would be a
+    second answer. `waiting` is [(draft id, registry row, mail system,
+    account)]; one listing of sent mail is read per account. The answer
+    must be newer than the card and than the draft's last change (`changed`),
+    and go to every person on the draft's To line. The draft is read once
+    more before its card closes: one that he sent or changed during the pass
+    is left to the next one. Returns the count closed.
+
+    The draft stays where it is and is not recorded as sent. Its row goes to
+    `retired`, so a later revision of the draft posts a new card. The rows
+    it names are left to the check of the owner's own replies
+    (closure_scrubber.py): the draft itself is no evidence here."""
+    asked: dict = {}
+    for draft_id, entry, system, acct in waiting:
+        conv, at = _card_conversation(entry), _mail_epoch(changed.get(draft_id))
+        people = _line_addresses((entry.get("summary") or {}).get("To"))
+        people -= {(_USER_EMAIL or "").lower(), acct.lower()}
+        if entry.get("status") != "live" or entry.get("unsure") or not (conv and at and people) \
+                or not all(_PLAIN_ADDRESS.fullmatch(p) for p in people):
+            continue
+        since = max(float(entry.get("posted_at") or 0), at)
+        asked.setdefault((system, acct), []).append((draft_id, entry, conv, people, since))
+    closed = 0
+    for (system, acct), cards in asked.items():
+        sent = _sent_listing(system, acct, min(c[-1] for c in cards),
+                             sorted({min(c[3]) for c in cards}))
+        for draft_id, entry, conv, people, since in cards:
+            his = max((m["at"] for m in sent if m["conv"] == conv and m["at"] > since
+                       and people <= m["people"]), default=0)
+            if not his:
+                continue
+            state, when = _draft_states([(draft_id, system, acct)])
+            if state.get(draft_id) != "draft" or when.get(draft_id) != changed.get(draft_id):
+                continue        # he sent or changed it during this pass
+            marks = {"answered": True, "answered_at": his, "answered_conv": conv,
+                     **({"answered_by_send": True} if _other_draft_sent(draft_id, conv, since) else {})}
+            if not _move_draft_row(draft_id, entry, now, status="retired", **marks):
+                continue        # a click or a new card took it since the read
+            log.info(f"the thread of draft ...{draft_id[-12:]} has the owner's answer; closing its card")
+            channel, ts = entry.get("channel") or "", entry["message_ts"]
+            _card_says(channel, ts, f":incoming_envelope: {_answered_line({**entry, **marks})}")
+            try:
+                FRONTEND.file_card(_card_ref(channel, ts))
+            except Exception as e:
+                log.warning(f"filing the settled card ...{draft_id[-12:]} failed: {e}")
+            closed += 1
+    return closed
 
 
 def _sweep_late_resident_drafts() -> int:

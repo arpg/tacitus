@@ -300,9 +300,11 @@ class Sources:
     # "conv", "case", "state" (working, answered, drafted, failed),
     # "asked", "said", "at", "route", "card"?}. note_of() finds an item's.
     notes: list = field(default_factory=list)
-    # One list: the drafts sent in the last day and a half (the bot's hook,
+    # The drafts sent in the last day and a half (the bot's hook,
     # Hooks.sent): {"rows" (the rows the draft named or its item's turn
     # bound), "at"}. A row a send moved on but left open says so (_after).
+    # And each thread he answered himself in the mail program while a draft
+    # waited: {"rows": [], "conv", "at"} (_answers).
     sent: list = field(default_factory=list)
     # What build() listed, before the app's copy (_public): "left" (the one
     # list, what is still open with no change at its tail), "held" (what the
@@ -818,7 +820,7 @@ def _left_all(src: Sources) -> list[dict]:
         if not isinstance(e, dict):
             continue
         lid, conv = str(e.get("id") or ""), str(e.get("conversation_id") or "")
-        if taken(lid, conv) or holds(lid, conv):
+        if taken(lid, conv) or holds(lid, conv) or _answers(src, conv, e.get("since")):
             continue
         age = int(e.get("age_days") or 0)
         queued = e.get("queued") if isinstance(e.get("queued"), dict) else {}
@@ -870,7 +872,8 @@ def _left_all(src: Sources) -> list[dict]:
         row = rows.get(ref)
         if ref and (taken(ref, "") or (src.open_ids is not None and ref not in src.open_ids)
                     or ref in merged or _off_list(row, today) or _no_reply(row)
-                    or holds(ref, str((row or {}).get("conversation_id") or ""))):
+                    or holds(ref, str((row or {}).get("conversation_id") or ""))
+                    or _answered_row(src, row)):
             continue
         title = _plain(t.get("title"), 120)
         if not title:
@@ -914,6 +917,25 @@ def _left_all(src: Sources) -> list[dict]:
     for x in out:
         x["_seen"] = seen_as(src, x)
     return out[:_setting("home.left_max", LEFT_MAX)]
+
+
+def _answers(src: Sources, conv: str, since) -> bool:
+    """Whether he answered this mail conversation himself in the mail
+    program (Sources.sent, `conv`) after the other side's last message there
+    (`since`): the reply is not owed, before the ledger has read his mail.
+    A newer message from them, or one with no time, counts as unanswered."""
+    came = _ts(since)
+    return bool(conv and came) and any(
+        str(s.get("conv") or "") == conv and float(s.get("at") or 0) >= came
+        and src.now - float(s["at"]) <= SENT_LINE_S for s in src.sent or [])
+
+
+def _answered_row(src: Sources, row: dict | None) -> bool:
+    """_answers for a ledger row that a reply finishes
+    (ledger.closes_on_reply); any other row of the thread stays."""
+    led = _ledger()
+    return bool(row and led.closes_on_reply(row)
+                and _answers(src, str(row.get("conversation_id") or ""), led.reply_target(row)["since"]))
 
 
 def _filed(out: list[dict]) -> None:
@@ -1160,7 +1182,7 @@ def _returned(out: list[dict], src: Sources, taken, take) -> None:
         if taken(lid, conv) or (src.open_ids is not None and lid not in src.open_ids):
             continue
         if str(row.get("status") or "open") != "open" or led.parked_until(row, today) \
-                or _off_list(row, today) or _no_reply(row):
+                or _off_list(row, today) or _no_reply(row) or _answered_row(src, row):
             continue
         take(lid, conv)
         out.append(_row_item(src, lid, row))
@@ -1774,7 +1796,7 @@ class Home:
                 src.notes = [n for n in self.hooks.notes() or [] if isinstance(n, dict)]
             except Exception as e:
                 log.warning("home: the notes on items could not be read: %s", e)
-        if src.one_list and getattr(self.hooks, "sent", None) is not None:
+        if getattr(self.hooks, "sent", None) is not None:
             try:
                 src.sent = [x for x in self.hooks.sent() or [] if isinstance(x, dict)]
             except Exception as e:
