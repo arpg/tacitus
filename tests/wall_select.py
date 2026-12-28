@@ -88,12 +88,17 @@ def module_names(rel: str, roots: list[str]) -> set[str]:
     return out
 
 
-def _assigns(tree: ast.AST) -> dict:
-    """Module-level `NAME = expr` (the last one wins)."""
+def _assigns(tree: ast.AST, beside=None) -> dict:
+    """Module-level `NAME = expr` (the last one wins), as name -> (expr, the
+    names that expr stands on). `beside(module)` gives the same for a helper
+    in the same folder, so `from my_world import REPO` is followed too."""
     out = {}
     for n in tree.body:
         if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
-            out[n.targets[0].id] = n.value
+            out[n.targets[0].id] = (n.value, out)
+        elif beside and isinstance(n, ast.ImportFrom) and n.module:
+            theirs = beside(n.module)
+            out.update({a.asname or a.name: theirs[a.name] for a in n.names if a.name in theirs})
     return out
 
 
@@ -108,7 +113,7 @@ def _chain(node: ast.AST, names: dict, depth: int = 0):
         if node.id == "__file__":
             return True, []
         if node.id in names:
-            return _chain(names[node.id], names, depth + 1)
+            return _chain(*names[node.id], depth + 1)
         return False, []
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
         lf, lp = _chain(node.left, names, depth + 1)
@@ -146,7 +151,7 @@ class Facts:
     text: str = ""
 
 
-def facts_of(rel: str, text: str) -> Facts:
+def facts_of(rel: str, text: str, beside=None) -> Facts:
     f = Facts(text=text)
     try:
         tree = ast.parse(text)
@@ -154,7 +159,7 @@ def facts_of(rel: str, text: str) -> Facts:
         f.whole_tree = True  # a file that does not parse is placed by nobody
         return f
     pkg = rel.rsplit("/", 1)[0].replace("/", ".") if "/" in rel else ""
-    names = _assigns(tree)
+    names = _assigns(tree, beside)
     docs = {id(n.body[0].value) for n in ast.walk(tree)
             if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
             and n.body and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)}
@@ -229,12 +234,13 @@ class Graph:
         self.py = [f for f in self.files if f.endswith(".py")]
         self.test_files = sorted(f for f in self.py if self._is_test(f))
         self.facts = {}
+        self._helpers: dict = {}
         for rel in self.py:
             try:
                 text = (self.root / rel).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 text = ""
-            self.facts[rel] = facts_of(rel, text)
+            self.facts[rel] = facts_of(rel, text, self._helper if rel in self.test_files else None)
         self.by_module: dict = {}
         for rel in self.py:
             for name in module_names(rel, self.roots):
@@ -256,6 +262,17 @@ class Graph:
                 self.reverse_lazy.setdefault(b, set()).add(a)
         self.scanners = sorted(t for t in self.test_files if self.facts[t].whole_tree)
         self.web = self._web_files()
+
+    def _helper(self, module: str) -> dict:
+        """The module-level names of tests/<module>.py, or none."""
+        if module not in self._helpers:
+            self._helpers[module] = {}  # two helpers that import each other end here
+            try:
+                tree = ast.parse((self.root / "tests" / f"{module}.py").read_text(encoding="utf-8"))
+            except (OSError, SyntaxError, ValueError):
+                tree = ast.Module(body=[], type_ignores=[])
+            self._helpers[module] = _assigns(tree, self._helper)
+        return self._helpers[module]
 
     @staticmethod
     def _parents(rel: str):

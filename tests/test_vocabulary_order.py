@@ -5,7 +5,8 @@ _file_ea_dir), so two files give the same result in either order in one
 pytest process, whatever words, paths or stand-ins one of them leaves. The
 run's own modules in tests/ (conftest's _SHARED) are the one exception: they
 hold the state of the whole run, so what a file sets on one stays, and only
-a stand-in under such a name goes."""
+a stand-in under such a name goes. More pairs are in
+tests/test_vocabulary_order_mail.py and tests/test_vocabulary_order_remote.py."""
 from __future__ import annotations
 
 import os
@@ -16,13 +17,12 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "tests"))
+import file_order  # noqa: E402
 
 PAIRS = [
-    ("tests/test_mail_tagger.py", "tests/test_mail_privacy.py"),
     ("tests/test_profile_line.py", "tests/test_mail_tuning.py"),
-    ("tests/test_draft_gate.py", "tests/test_remote_briefing.py"),
     ("tests/test_snooze_wake.py", "tests/test_teams_graph.py"),
-    ("tests/test_remote_llm.py", "tests/test_remote_llm_reload.py"),
     ("tests/test_ledger_patch.py", "tests/test_closure_scorecard.py"),
 ]
 
@@ -30,10 +30,7 @@ PAIRS = [
 @pytest.mark.parametrize("a,b", PAIRS)
 @pytest.mark.parametrize("flip", [False, True])
 def test_two_files_pass_in_either_order(a, b, flip):
-    first, second = (b, a) if flip else (a, b)
-    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider",
-                        first, second], cwd=REPO, capture_output=True, text=True, timeout=600)
-    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-500:]
+    file_order.passes(a, b, flip)
 
 
 FIRST = """import os, sys, types
