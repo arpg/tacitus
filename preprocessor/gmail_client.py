@@ -33,6 +33,7 @@ import json
 import os
 import re
 import sys
+from datetime import datetime, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -767,8 +768,9 @@ def list_drafts(email: str, max_results: int = 10, since_epoch: float = 0.0) -> 
 
 def draft_states(email: str, draft_ids: list) -> dict:
     """Whether each draft is still a draft, one small read per id:
-    {"states": {id: "draft" | "gone"}, "errors": {id: why}}. A send from
-    Gmail removes the draft, and so does a delete there, so a read that
+    {"states": {id: "draft" | "gone"}, "changed": {id: when the draft was
+    last changed, UTC; each edit writes its message anew}, "errors": {id:
+    why}}. A send from Gmail removes the draft, and so does a delete there, so a read that
     finds no such draft (HTTP 404) is "gone"; any other failure is an
     error. Reads only (graph_actions draft-states, the bot's check of its
     open Send cards)."""
@@ -776,10 +778,10 @@ def draft_states(email: str, draft_ids: list) -> dict:
     service = _get_service(email)
     if not service:
         return {"states": {}, "errors": {d: f"No Gmail credentials for {email}" for d in ids}}
-    states, errors = {}, {}
+    states, changed, errors = {}, {}, {}
     for did in ids:
         try:
-            service.users().drafts().get(userId="me", id=did, format="minimal").execute()
+            draft = service.users().drafts().get(userId="me", id=did, format="minimal").execute()
         except HttpError as e:
             status = getattr(e, "status_code", None) or getattr(getattr(e, "resp", None), "status", None)
             if str(status) == "404":
@@ -791,7 +793,10 @@ def draft_states(email: str, draft_ids: list) -> dict:
             errors[did] = str(e)[:200]
             continue
         states[did] = "draft"
-    return {"states": states, "errors": errors}
+        ms = str(((draft or {}).get("message") or {}).get("internalDate") or "")
+        if ms.isdigit():
+            changed[did] = datetime.fromtimestamp(int(ms) / 1000, timezone.utc).isoformat()
+    return {"states": states, "changed": changed, "errors": errors}
 
 
 def _journal(action: str, result: dict, verb: str, email: str,

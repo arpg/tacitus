@@ -223,14 +223,15 @@ def _reply_linked_drafts() -> dict:
 
 
 # Where a reply stands (_reply_state) that no Replies card asks about.
-_REPLY_NOT_ASKED = ("card", "sent", "scheduled", "unsure")
+_REPLY_NOT_ASKED = ("card", "sent", "scheduled", "unsure", "answered")
 
 
 def _reply_state(row: dict, linked: dict) -> tuple[str, str]:
     """(where the reply stands, its draft id): `card` (a Send card is
     live), `sent` (known to have gone out), `scheduled` (it waits in the
     send queue), `unsure` (its last send got no clear answer, so it may
-    have gone out), `draft` (a draft exists, its Send card closed),
+    have gone out), `answered` (he answered in the mail program, and the
+    draft is still in Drafts), `draft` (a draft exists, its Send card closed),
     `decision` (a run asked the owner a question), `meeting`, `none`. The
     draft is the one a run recorded for this message (`queued`), else one
     the journal links to the row and that is no older than the message.
@@ -249,7 +250,8 @@ def _reply_state(row: dict, linked: dict) -> tuple[str, str]:
             return "card", draft_id
         if shown == "consumed" and record.get("sent") is True:
             return "sent", draft_id
-        queued_as = _reply_scheduled(draft_id)[0] or ("unsure" if record.get("unsure") else "")
+        queued_as = _reply_scheduled(draft_id)[0] or ("unsure" if record.get("unsure") else "") \
+            or ("answered" if record.get("answered") else "")
         if queued_as or shown != "consumed":
             return queued_as or "draft", draft_id
     if queued.get("outcome") == "decision":

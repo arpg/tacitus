@@ -1953,8 +1953,9 @@ bot (`home_items.Hooks`):
   Created, Cancelled, Not sent), a revision or an edit drawn in place
   with its new fingerprint (`_refresh_send_confirmation`), a draft that
   changed before the press drawn again with the reason in `failed`
-  (`_recard_in_place`), a send from the mail program and a deleted draft
-  as its status line. No pointer goes into that conversation and no
+  (`_recard_in_place`), a send from the mail program, a deleted draft and
+  an answer you wrote yourself in the mail program ("You answered this in
+  Outlook. The draft is still in your Drafts.") as its status line. No pointer goes into that conversation and no
   outcome line is echoed there (`_post_result` posts only where the card
   is not); a publish's or a plugin's result line is on the card. Edit
   asks for the change in the same conversation, under the card, with no

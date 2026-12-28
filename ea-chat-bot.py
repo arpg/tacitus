@@ -1380,7 +1380,8 @@ from preprocessor.chatbot.draft_sweeps import (  # noqa: E402,F401
     VANISHED_DRAFT_CHECK_S, VANISHED_STALE_CHECK_S, VANISHED_DELETE_GRACE_S, VANISHED_SYSTEMS,
     SENT_TEXT_CHARS, _LAST_VANISHED_CHECK, _DRAFT_GONE_SINCE, _graph_json, _gmail_json,
     _draft_states, _utc_text, _owner_sent_message, _owner_sent_in_thread, _vanished_draft_outcome,
-    _reconcile_vanished_drafts, _sweep_late_resident_drafts,
+    _reconcile_vanished_drafts, _card_conversation, _FORWARD_SUBJECT, _sent_listing, _mail_epoch,
+    _line_addresses, _retire_answered_in_mail, _sweep_late_resident_drafts, _verb_json,
 )
 
 

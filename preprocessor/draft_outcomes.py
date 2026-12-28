@@ -110,7 +110,8 @@ DROP_KINDS = ("cancelled", "deleted", "handled")
 LINE_KINDS = (("Sent from ", "mail_program"), ("Sent.", "button"), ("Marked as sent", "told"),
               ("Done. You sent it", "told"), ("Revised.", "revised"), ("Deleted in ", "deleted"),
               ("This draft was deleted", "deleted"), ("Send cancelled", "cancelled"),
-              ("Handled.", "handled"), ("No reply needed", "handled"))
+              ("Handled.", "handled"), ("No reply needed", "handled"),
+              ("You answered this in ", "handled"))
 DIMENSIONS = (("type", "ledger type"), ("sender", "sender"), ("vip", "VIP sender"),
               ("contact", "contact"), ("age", "age of the thread when drafted"),
               ("ask", "the mail asks for a reply"), ("record", "record kind (mail privacy layer)"),

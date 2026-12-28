@@ -196,7 +196,8 @@ def _tick(ns, **kw):
 
 def test_where_a_reply_stands():
     confirms = {"d-live": {"status": "live"}, "d-old": {"status": "retired"},
-                "d-sent": {"status": "consumed", "sent": True}, "d-gone": {"status": "consumed"}}
+                "d-sent": {"status": "consumed", "sent": True}, "d-gone": {"status": "consumed"},
+                "d-his": {"status": "retired", "answered": True}}
     ns, _ = _bot([], confirms=confirms)
     state = ns["_reply_state"]
     drafted = lambda did: {"outcome": "drafted", "draft_id": did}      # noqa: E731
@@ -204,6 +205,9 @@ def test_where_a_reply_stands():
     assert state(_q("b", 4, queued=drafted("d-old")), {}) == ("draft", "d-old")
     assert state(_q("c", 4, queued=drafted("d-unknown")), {}) == ("draft", "d-unknown")
     assert state(_q("d", 4, queued=drafted("d-sent")), {}) == ("sent", "d-sent")
+    # He answered in the mail program: the draft is there, and nothing asks for it.
+    assert state(_q("k", 4, queued=drafted("d-his")), {}) == ("answered", "d-his")
+    assert "answered" in ns["_REPLY_NOT_ASKED"]
     assert state(_q("e", 4, queued={"outcome": "decision", "note": "One year or three?"}), {}) \
         == ("decision", "")
     assert state(_q("f", 4, scheduling="request"), {}) == ("meeting", "")

@@ -475,9 +475,10 @@ def _http_error(status):
 
 
 def test_draft_states_reads_each_draft_once_and_says_gone_only_on_a_404():
-    """One small read per id (id and isDraft, no body): a draft is "draft",
+    """One small read per id (no body): a draft is "draft",
     a 404 or a message no longer a draft is "gone", and an outage is an
-    error, never "gone". An odd id never reaches Graph."""
+    error, never "gone". A draft comes with the time of its last change. An
+    odd id never reaches Graph."""
     import json as _json
     asked = []
 
@@ -488,7 +489,8 @@ def test_draft_states_reads_each_draft_once_and_says_gone_only_on_a_404():
             raise _http_error(404)
         if did == "AAMkDOWN=":
             raise _http_error(503)
-        return {"id": did, "isDraft": did != "AAMkMOVED="}
+        return {"id": did, "isDraft": did != "AAMkMOVED=",
+                **({"lastModifiedDateTime": "2026-09-21T14:20:00Z"} if did == "AAMkLIVE=" else {})}
 
     odd = "x' or 1 eq 1"
     with patch.object(ga.graph, "graph_get", fake_get):
@@ -497,10 +499,11 @@ def test_draft_states_reads_each_draft_once_and_says_gone_only_on_a_404():
             email=""))
     got = _json.loads(out)
     assert got["states"] == {"AAMkLIVE=": "draft", "AAMkSENT=": "gone", "AAMkMOVED=": "gone"}
+    assert got["changed"] == {"AAMkLIVE=": "2026-09-21T14:20:00Z"}
     assert set(got["errors"]) == {"AAMkDOWN=", odd} and "503" in got["errors"]["AAMkDOWN="]
     assert [e for e, _p in asked] == ["/me/messages/AAMkLIVE=", "/me/messages/AAMkSENT=",
                                       "/me/messages/AAMkMOVED=", "/me/messages/AAMkDOWN="]
-    assert all(p == {"$select": "id,isDraft"} for _e, p in asked)
+    assert all(p == {"$select": "id,isDraft,lastModifiedDateTime"} for _e, p in asked)
 
 
 def test_draft_states_reads_gmail_drafts_by_their_account():
@@ -520,7 +523,7 @@ def test_draft_states_reads_gmail_drafts_by_their_account():
                 raise HttpError(types.SimpleNamespace(status=404, reason="Not Found"), b"{}")
             if id == "r3333333":
                 raise HttpError(types.SimpleNamespace(status=500, reason="Backend Error"), b"{}")
-            return {"id": id}
+            return {"id": id, "message": {"id": "m1", "internalDate": "1790000420500"}}
         return types.SimpleNamespace(execute=execute)
 
     service = types.SimpleNamespace(users=lambda: types.SimpleNamespace(
@@ -530,6 +533,7 @@ def test_draft_states_reads_gmail_drafts_by_their_account():
             message_id=["r1111111", "r2222222", "r3333333"], email="rowan.okafor31@example.com"))
     got = _json.loads(out)
     assert got["states"] == {"r1111111": "draft", "r2222222": "gone"}
+    assert got["changed"] == {"r1111111": "2026-09-21T14:20:20.500000+00:00"}
     assert list(got["errors"]) == ["r3333333"]
     assert all(f == "minimal" for _u, _i, f in asked)
     with patch.object(gmail_client, "_get_service", lambda email, interactive=False: None):

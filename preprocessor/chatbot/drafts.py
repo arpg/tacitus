@@ -67,6 +67,10 @@ _reply_draft_carded = None
 # read. A row without `sent` (deleted, scheduled for later) never reads as
 # sent (home_items.sent_of, replies._reply_state).
 #
+# `answered` is True on a `retired` row whose thread the owner answered
+# himself in the mail program while the draft stayed in Drafts
+# (draft_sweeps._retire_answered_in_mail). A new card starts without it.
+#
 # Each row also holds `fingerprint`: the content fingerprint
 # (draft_fingerprint.py) of the draft as the live card shows it, computed
 # here, owner-side, from the bot's own read of the draft. A click sends only
