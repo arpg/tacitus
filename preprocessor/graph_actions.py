@@ -2909,7 +2909,8 @@ def cmd_schedule_send(args):
     no wider than the rows the card held when it went up (--card-rows, from
     the bot's registry), signed with the same key and stored in the entry.
     A row the draft comes to name later is not in the list, and the send
-    proposes it.
+    proposes it. The card's own rows are recorded beside it
+    (scheduled_sends.note_card), only for Home's "Sent" line.
     """
     token = getattr(args, "confirm_token", None)
     if not token:
@@ -2962,7 +2963,8 @@ def cmd_schedule_send(args):
                           "error": f"cannot sign the scheduled send: {e}"}))
         return
 
-    rows = _schedule_rows(args.draft_id, getattr(args, "card_rows", None))
+    card_rows = getattr(args, "card_rows", None)
+    rows = _schedule_rows(args.draft_id, card_rows)
     try:
         rows_sig = _sched.rows_signature(approval, rows)
     except _sched.ApprovalKeyError as e:
@@ -2986,6 +2988,7 @@ def cmd_schedule_send(args):
         cmd.append(f"--closes={lid}")
     if args.ledger_id:
         cmd.extend(["--ledger-id", args.ledger_id])
+    _sched.note_card(args.draft_id, rows if card_rows is None else _card_rows(card_rows))
     result = subprocess.run(cmd, capture_output=True, text=True)
     if _queued(result.stdout):
         # This click's list is the one the send closes: a list signed at
@@ -3006,6 +3009,16 @@ def _queued(stdout: str) -> bool:
     return isinstance(got, dict) and got.get("status") == "scheduled"
 
 
+def _card_rows(card_rows) -> list[str]:
+    """The rows the Schedule card held, from the bot's JSON list; [] for one
+    that cannot be read."""
+    try:
+        held = json.loads(card_rows)
+    except ValueError:
+        return []
+    return _draft_events.parse_ledger_ids(held) if isinstance(held, list) else []
+
+
 def _schedule_rows(draft_id: str, card_rows) -> list[str]:
     """The rows a scheduled send closes, taken at the owner's click: the
     rows the owner's record of the draft names now, and with `card_rows`
@@ -3016,11 +3029,7 @@ def _schedule_rows(draft_id: str, card_rows) -> list[str]:
     named = _draft_events.owner_ledger_ids(draft_id)
     if card_rows is None:
         return named
-    try:
-        held = json.loads(card_rows)
-        held = _draft_events.parse_ledger_ids(held) if isinstance(held, list) else []
-    except ValueError:
-        held = []
+    held = _card_rows(card_rows)
     return [lid for lid in named if lid in held]
 
 
