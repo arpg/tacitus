@@ -2961,13 +2961,14 @@ function resync() {
   if (inThread()) openThread(S.channel, S.thread, S.route).catch(() => {});
 }
 
-// Opens the stream again in place of `handle`. One try runs at a time, with one more to come after it: a return to the
-// page tries at once and takes the place of the one to come.
+// Opens the stream again in place of `handle`. One chain of tries runs: a return to the page tries at once and takes
+// over from the try to come and from one that still waits (its connection may be dead); only the newest sets the next.
 async function reconnect(handle) {
-  if (S.es !== handle || handle.trying) return;
-  const later = (ms) => { if (S.es === handle) reconnect.timer = setTimeout(() => reconnect(handle), ms); };
+  const at = Date.now();
+  if (S.es !== handle || at - (handle.trying || 0) < 300) return; // one return can come as two events
+  const later = (ms) => { if (S.es === handle && handle.trying === at) reconnect.timer = setTimeout(() => reconnect(handle), ms); };
   clearTimeout(reconnect.timer);
-  handle.trying = true;
+  handle.trying = at;
   try {
     await pickTransport();
     const me = await Promise.race([call('GET', '/me'), // on a dead connection it may never answer
@@ -2985,9 +2986,9 @@ async function reconnect(handle) {
     // A restart for a deploy drops the stream: the bot may sign another release now.
     if (!moved && !relayCopy()) lookAgain(me).catch(() => {});
   } catch {
-    if ($('pair').hidden) later(Math.min(30000, 1000 * 2 ** S.retry++));
+    if ($('pair').hidden && handle.trying === at) later(Math.min(30000, 1000 * 2 ** S.retry++));
   } finally {
-    handle.trying = false;
+    if (handle.trying === at) handle.trying = 0;
   }
 }
 
