@@ -452,7 +452,7 @@ def add_rule(data: dict, *, kind: str, scopes, text: str, quote: str = "",
         priv = privacy_matcher(match, level, text)
     elif match or level:
         raise ValueError("--match and --level belong to a privacy rule (--scope privacy)")
-    ids = {r.get("id") for r in data["rules"]} | set(taken)
+    ids = {r["id"] for r in data["rules"] if isinstance(r.get("id"), str)} | set(taken)
     rid = _unique_id(rule_id.strip() or _slug(text), ids)
     rule = {
         "id": rid,

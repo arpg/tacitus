@@ -1765,6 +1765,8 @@ def _policy_holds(idents) -> dict:
     try:
         import remote_llm
         cfg = remote_llm.config()
+        if cfg.get("keep_unread"):
+            out["unread"].append("keep list")
         for i, a in mails.items():
             why = remote_llm.keep_reason(a, cfg)
             if why:
@@ -1778,6 +1780,8 @@ def _policy_holds(idents) -> dict:
         out["unread"].append("engaged")
     try:
         data = _pr.read_store()
+        if data is not None and _pr.unreadable(data):
+            out["unread"].append("privacy rules")
         for r in _pr.effective(data) if data is not None else []:
             if r.get("match") == "person" and _mail(r.get("value")) in mails:
                 out["rules"].append({"id": r.get("id") or "", "level": r.get("level") or "",

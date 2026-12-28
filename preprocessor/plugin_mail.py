@@ -175,7 +175,7 @@ def _kept(msg: dict, cfg, full: dict | None = None) -> str:
             if why:
                 return why
         import model_routing
-        if model_routing.local_ready(cfg):
+        if model_routing.keeps_mail(cfg):
             import admissions_filter
             import mail_privacy
             index = mail_privacy.load_index()

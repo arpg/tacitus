@@ -383,9 +383,9 @@ def _ic():
 def keeps_mail() -> bool:
     """True when this install keeps mail on its own machine: a local model
     is set up, so the keep list and the mail records exist (keep_gate).
-    True when that cannot be read."""
+    True when that, or the settings that say it, cannot be read."""
     try:
-        return bool(_routing.local_ready(_remote.config()))
+        return bool(_routing.keeps_mail(_remote.config()))
     except Exception:
         return True
 
