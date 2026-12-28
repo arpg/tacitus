@@ -422,7 +422,8 @@ def test_a_records_yes_beside_another_hour_offers_no_invite(their):
 
 @pytest.mark.parametrize("their, own, start", [
     # a yes to the day and a no to the hour: he names the hour, or no card
-    *((their, own, start) for their in ("Tuesday is great but 2:15 PM is hard.", "Tuesday works great. 2:15 PM is hard.")
+    *((their, own, start) for their in ("Tuesday is great but 2:15 PM is hard.", "Tuesday works great. 2:15 PM is impossible.",
+                                        "Tuesday works, but 2:15 PM is a bit tight for me.")
       for own, start in (("Great, see you Tuesday!", None), ("Great, see you Tuesday at 2:15 PM!", DEC_1))),
     # his own reply sets another day
     *(("Tue Dec 1 at 2:15 PM works.", own, None) for own in ("Great, see you Wednesday!", "Great, see you on Wednesday!",

@@ -1075,6 +1075,15 @@ def refuses(text: str, slot: dict, now: datetime, tz) -> bool:
                for c in _clauses(said(text)) for core in _cores(_COMPARED.sub(" ", c))[0])
 
 
+def hour_open(text: str, slot: dict, now: datetime, tz) -> bool:
+    """Their answer refuses `slot`, or says something of its hour that is
+    no yes ("Tuesday works great. 2:15 PM is impossible.")."""
+    start = _dt(slot["start"]).astimezone(tz)
+    parts = [p for c in _clauses(said(text)) for p in re.split(r"(?<=[.!?;])\s+(?=\d)", c)]
+    return refuses(text, slot, now, tz) or any(
+        re.match(_CLOCK_WORD, p) and _says_clock(p, start) and _says_day(p, start) is None and not (_YES.search(p) or _bare(p)) for p in parts)
+
+
 def _counters(text: str, core: str, slot: dict, tz) -> bool:
     """Another part of the message prefers a clock or a day that is not the
     one taken ("3 PM would be better", "a bit later is easier"). A yes to
@@ -1491,8 +1500,8 @@ def _settles(own: str, their_text: str, doubted: list[dict], offered: list[dict]
     # "See you Tuesday" means the start they named in his window.
     slot = next((_by_day(d) for d in doubted if _same((d.get("window") or d)["start"], (slot.get("window") or slot)["start"])), slot)
     start = _dt(slot["start"]).astimezone(tz)
-    if refuses(their_text, slot, now, tz):
-        return None, "Their answer says no to that time."
+    if hour_open(their_text, slot, now, tz):
+        return None, "Their answer says yes to the day and not to that time."
     if all(d.get("limit") and not _same(d["start"], slot["start"]) for d in doubted):
         return None, "Their answer is about another day."
     if _another_hour(their_text, slot, offered, start if any(_says_day(c, start) for c in _clauses(own)) else None, now, tz):

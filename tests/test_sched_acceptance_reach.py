@@ -263,7 +263,8 @@ def test_a_limit_around_the_offered_time_opens_a_thread_with_no_record(monkeypat
 
 @pytest.mark.parametrize("reply, card", [
     ("4 PM works.", None), ("2:15 PM works, but 4 PM is better.", None), ("Let me know if I can stop by Tuesday at 4 PM.", None),
-    ("Tuesday at 4 PM works. That works for me.", None), ("4 works better for me.", None), ("Tuesday works. Can I swing by at 4 PM?", None), ("Tuesday works! I can come at 4 PM.", None),
+    ("Tuesday at 4 PM works. That works for me.", None), ("4 works better for me.", None),
+    ("Tuesday works great. 2:15 PM is impossible.", None), ("Tuesday works great. 2:15 PM it is.", TUE), ("Tuesday works. I will call you at 2:15 PM.", TUE), ("Tuesday works. Can I swing by at 4 PM?", None), ("Tuesday works! I can come at 4 PM.", None),
     ("Tuesday works. Can I stop by at 4 PM?", None), ("Works for me (3:15 PM Central).", TUE), ("Let me know if I can stop by Thursday at 4 PM.", None),
     ("2:15 works, I have a call at 4 PM", TUE), ("Works for me. My number is 303 555 0100", TUE), ("That works, thanks!", TUE)])
 def test_a_record_stages_no_card_beside_another_hour_in_the_answer(monkeypatch, reply, card):
