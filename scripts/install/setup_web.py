@@ -508,7 +508,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--host", action="append", default=[], metavar="NAME",
                     help="another name the browser may use for this machine, such as its "
                          "MagicDNS name (repeatable)")
-    ap.add_argument("--ea-dir", default=os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+    ap.add_argument("--ea-dir", default=str(owner_trust.ea_dir()))
     ap.add_argument("--idle-minutes", type=float, default=IDLE_S / 60,
                     help="stop after this long with no request (default 60)")
     a = ap.parse_args(argv)

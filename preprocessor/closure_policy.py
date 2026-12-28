@@ -115,7 +115,6 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import re
 import sqlite3
 import sys
@@ -714,7 +713,7 @@ def _warn(msg: str) -> None:
 
 
 def _state_dir() -> Path:
-    return Path(os.environ.get("EA_DIR", str(Path.home() / ".ea"))) / "state"
+    return _owner_trust.ea_dir() / "state"
 
 
 def mirror_path() -> Path:

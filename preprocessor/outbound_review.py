@@ -119,7 +119,7 @@ except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import outbound_log as _out_log
     from preprocessor import web_tool_log as _web_log
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 LOG_PATH = EA_DIR / "logs" / "fetch-url.log"
 
 

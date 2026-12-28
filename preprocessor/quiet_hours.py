@@ -37,7 +37,6 @@ so it is written by atomic replace and read with the resident's access.
 
 import argparse
 import json
-import os
 import sys
 from datetime import date, datetime, time
 from pathlib import Path
@@ -49,8 +48,9 @@ import ea_config
 import resident_io
 import chat_alerts
 import user_tz
+import owner_trust as _owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 PREFS_FILE = EA_DIR / "config" / "scheduling-preferences.json"
 QUEUE_FILE = EA_DIR / "state" / "deferred-posts.json"
 # Travel mode is user-toggled state, so it lives in the writable state/ dir

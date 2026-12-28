@@ -40,7 +40,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import resident_io  # noqa: E402  (writes into resident space go through it)
 import user_tz  # noqa: E402
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+import owner_trust as _owner_trust  # noqa: E402
+EA_DIR = _owner_trust.ea_dir()
 LOCAL_TZ = user_tz.zone(EA_DIR)
 PENDING = EA_DIR / "state" / "pending-alerts.jsonl"
 LEDGER = [sys.executable, str(HERE / "ledger.py")]

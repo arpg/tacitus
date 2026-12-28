@@ -58,8 +58,10 @@ if __name__ == "__main__":
     # directory off sys.path; the sibling modules below live there.
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
+    import owner_trust as _owner_trust
     import resident_io as _rio
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import resident_io as _rio
 import time
 from pathlib import Path
@@ -263,7 +265,7 @@ def discard_materialized(path) -> None:
 
 
 def _ea_dir() -> Path:
-    return Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+    return _owner_trust.ea_dir()
 
 
 def outbox_dir(base: Path | None = None) -> Path:

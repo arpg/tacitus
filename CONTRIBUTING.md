@@ -202,8 +202,10 @@ removed when it passes. The directory contains its own EA tree, owner-private di
 No test may touch the owner's live data. The wall fails a file that opens, lists or writes a path in
 the real `~/.ea`, the real `~/.ea-private` or the resident's home. An audit hook in every Python
 process the file starts enforces this (`tests/live_paths/`). The wall names the path and the
-function that opened it. Code takes those paths from `EA_DIR`, `owner_trust.private_dir()` and
-`owner_trust.resident_home()`, never written in. The one exception is the owner-term check in
+function that opened it. Code takes those paths from `owner_trust.ea_dir()`,
+`owner_trust.private_dir()` and `owner_trust.resident_home()`, never written in
+(`tests/test_ea_dir_default.py` and `tests/test_private_dir_default.py` refuse a new spelling of the
+first two). The one exception is the owner-term check in
 `tests/test_no_owner_data.py` (`LIVE_EXCEPTION` in `tests/run_wall.py`). `WALL_LIVE_CHECK=off` runs
 the wall without the check. A file that shares what a directory cannot separate, such as a fixed
 port, goes in `SERIAL` in `tests/run_wall.py` with its reason. It runs alone after the rest. Each

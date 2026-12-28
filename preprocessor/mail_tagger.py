@@ -127,7 +127,7 @@ import claude_login  # noqa: E402
 import hosted_failure as _hf  # noqa: E402
 import role_vocabulary as _vocab  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 
 MARKER = "auto-tagged"
 STATES = ("needs-reply", "todo", "decide", "scheduling", "awaiting-reply", "fyi")

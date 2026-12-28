@@ -242,7 +242,7 @@ def store_path() -> Path:
 
 
 def _ea_dir() -> Path:
-    return Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+    return _owner_trust.ea_dir()
 
 
 # ── small helpers ─────────────────────────────────────────────────────
