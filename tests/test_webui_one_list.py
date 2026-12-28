@@ -389,3 +389,20 @@ def test_the_rows_buttons_act_without_opening_it(app):
     other.locator("[data-part='row']").get_by_role("button", name="No reply needed").click()
     expect(other.locator(".h-said")).to_have_text("No reply needed. It is off your list.")
     assert not errors, errors
+
+
+def test_the_ledger_is_folded_under_today_and_a_row_opens_its_item(app):
+    from playwright.sync_api import expect
+    page, stub, errors, _state = one_list_app(app)
+    book = page.locator(".h-side > details.h-ledger")
+    n = len(stub.home["ledger"])
+    expect(book.locator("> summary")).to_have_text(f"Ledger ({n})")
+    expect(book.locator("li").first).to_be_hidden()                       # folded
+    book.locator("> summary").click()
+    expect(book.locator("li")).to_have_count(n)
+    book.get_by_role("link", name="Committee seat").click()               # on no other list
+    expect(page.locator("#item-title")).to_have_text("Committee seat")
+    expect(book.locator("li").first).to_be_visible()                      # it stays open
+    page.locator("#item [data-part='acts']").get_by_role("button", name="Done").click()
+    expect(page.locator("#item").get_by_role("button", name="Undo")).to_be_visible()
+    assert not errors, errors

@@ -2035,6 +2035,7 @@ function renderHome(box) {
   const folds = [];
   const fold = (cls, head, ...kids) => folds.push(h('details', { class: `h-card ${cls}`, open: was(cls) }, h('summary', {}, head), ...kids));
   if ((x.held || []).length) fold('h-peek', `Open, not now (${x.held.length})`, h('p', { class: 'h-fold-line' }, 'You set these aside. Each comes back when something changes, or in a week.'), items(x.held, 'Open, not now', 'held'), doneAll(x.held));
+  if ((x.ledger || []).length) fold('h-ledger', `Ledger (${x.ledger.length})`, ...ledgerPart(x.ledger));
   const done = x.done || [];
   if (done.length) {
     const shown = S.doneAll ? done : done.slice(0, 5);
@@ -2074,6 +2075,13 @@ function renderHome(box) {
   if (first) { S.namedShown = true; first.scrollIntoView({ block: 'center' }); }
 }
 
+// The Ledger: every open row, on the list above or not, in its three parts. A row is a link to its item.
+const LEDGER = [['you', 'Yours'], ['others', 'Waiting on others'], ['later', 'Put off']];
+const ledgerPart = (list) => LEDGER.map(([state, name]) => [name, list.filter((it) => it.state === state)]).filter(([, its]) => its.length)
+  .flatMap(([name, its]) => [h('h3', { class: 'h-label' }, `${name} (${its.length})`), h('ul', { 'aria-label': name }, its.map((it) => h('li', {},
+    h('a', { class: 'h-row', href: itemHash(refOf(it)), onclick: (e) => { e.preventDefault(); openItem(refOf(it)); } },
+      h('span', { class: 'h-title' }, it.title), it.note ? h('span', { class: 'h-reason' }, it.note) : null))))]);
+
 // An item is a project's when it names the room's project (or the room's own name), or it is a topic of the room.
 const keyOf = (t) => fold(t).replace(/[^\p{L}\p{N}]+/gu, '');
 const inLens = (it, room) => (Boolean(it.project) && [(room.project || {}).name, roomSlug(room)].some((n) => n && keyOf(n) === keyOf(it.project)))
@@ -2084,7 +2092,7 @@ const inLens = (it, room) => (Boolean(it.project) && [(room.project || {}).name,
 function lensHome(box, x, room) {
   const mine = (list) => (list || []).filter((it) => inLens(it, room) || it.urgency === 'overdue'), main = mainChannel();
   const left = x.left.filter((it) => inLens(it, room)), late = x.left.filter((it) => !inLens(it, room) && it.urgency === 'overdue');
-  const out = waitingOut(room), done = mine(x.done), held = mine(x.held);
+  const out = waitingOut(room), done = mine(x.done), held = mine(x.held), book = (x.ledger || []).filter((it) => inLens(it, room));
   keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page h-lens' }, h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
     h('h1', { class: 'h-greet room-title', css: room.color ? { '--room-color': room.color } : null }, channelName(room))),
   h('div', { class: 'h-main' }, out && main ? h('p', { class: 'h-shape' }, `${out} ${out === 1 ? 'thing waits' : 'things wait'} outside this project. `,
@@ -2095,7 +2103,8 @@ function lensHome(box, x, room) {
     items(late, 'Overdue elsewhere', 'late')) : null, giveRow()),
   h('div', { class: 'h-side' }, done.length ? h('details', { class: 'h-card h-done' }, h('summary', {}, `Done today (${done.length})`),
     h('ul', {}, withActed(done, 'done').map(homeItem))) : null,
-  held.length ? h('details', { class: 'h-card h-peek' }, h('summary', {}, `Open, not now (${held.length})`), items(held, 'Open, not now', 'held')) : null)))],
+  held.length ? h('details', { class: 'h-card h-peek' }, h('summary', {}, `Open, not now (${held.length})`), items(held, 'Open, not now', 'held')) : null,
+  book.length ? h('details', { class: 'h-card h-ledger', open: Boolean(box.querySelector('.h-ledger[open]')) }, h('summary', {}, `Ledger (${book.length})`), ...ledgerPart(book)) : null)))],
   S.homeOpen && `.h-block[data-ref="${CSS.escape(S.homeOpen)}"]`);
 }
 
@@ -2124,7 +2133,8 @@ const refOf = (it) => it.ref || it.id;
 const cardsOff = () => Boolean(S.me && S.me.card_actions === false); // the rule Action requests' buttons follow
 const itemLi = (ref) => $('thread-list').querySelector(`.h-block[data-ref="${CSS.escape(ref)}"]`);
 const listOf = (ref) => ['left', 'held', 'done'].find((k) => (S.home[k] || []).some((it) => refOf(it) === ref));
-const listed = (ref) => (listOf(ref) ? S.home[listOf(ref)].find((it) => refOf(it) === ref) : (S.homeActed.get(ref) || {}).it);
+const homeList = (ref) => listOf(ref) || ((S.home.ledger || []).some((it) => refOf(it) === ref) ? 'ledger' : ''); // the Ledger's own rows too
+const listed = (ref) => (homeList(ref) ? S.home[homeList(ref)].find((it) => refOf(it) === ref) : (S.homeActed.get(ref) || {}).it);
 // An item a choice took off Home holds its place until its line has been read; one Home lists again (in any list) is not drawn twice.
 const withActed = (list, kind) => [...S.homeActed].reduce((out, [ref, a]) => (a.list === kind && !listOf(ref)
   ? [...out.slice(0, a.at), a.it, ...out.slice(a.at)] : out), list);
@@ -2258,7 +2268,7 @@ function drawItemView() {
   if (!ref) return;
   const it = listed(ref) || S.itemSeen.get(ref) || { id: ref, kind: '', title: '' };
   if (listed(ref)) S.itemSeen.set(ref, it);
-  const x = S.homeCards.get(ref), gone = !listOf(ref) && Boolean(x) && !S.homeActed.has(ref);
+  const x = S.homeCards.get(ref), gone = !homeList(ref) && Boolean(x) && !S.homeActed.has(ref);
   S.itemLeft = gone;
   const th = x && x.thread;
   S.itemConv = th && th.channel && th.thread_key ? [th.channel, th.thread_key] : null;
@@ -2498,7 +2508,7 @@ const itemNodes = (ref) => [itemLi(ref), S.item === ref ? $('item') : null].filt
 async function homeAct(it, choice, arg) {
   const ref = refOf(it), ctl = itemNodes(ref).flatMap((n) => [...n.querySelectorAll('.h-acts button, .h-body button, .h-body input, .h-body textarea')]);
   const note = (text) => itemNodes(ref).forEach((n) => n.querySelectorAll('.h-note').forEach((el) => { el.textContent = text; }));
-  const list = listOf(ref) || 'left', spot = { it, list, at: Math.max(0, (S.home[list] || []).findIndex((x) => refOf(x) === ref)), back: true, busy: true };
+  const list = homeList(ref) || 'left', spot = { it, list, at: Math.max(0, (S.home[list] || []).findIndex((x) => refOf(x) === ref)), back: true, busy: true };
   S.homeActed.set(ref, spot);
   if (S.item !== ref && NOTED.includes(choice)) openItem(ref); // its turn runs where it can be seen
   ctl.forEach((c) => { c.disabled = true; });

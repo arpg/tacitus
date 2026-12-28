@@ -1071,6 +1071,36 @@ def on_hold(src: Sources) -> list[dict]:
     return out[:_setting("home.held_max", HELD_MAX)]
 
 
+def ledger_list(src: Sources, shown: list[dict] = ()) -> list[dict]:
+    """Every open row of the owner's ("Ledger", folded under the list): his
+    own, then what waits on others, then what he put off; in each by date,
+    the undated newest first. Made from the row alone (_row_item). `shown`:
+    the items Home lists, whose ref a row they stand for takes, so it opens
+    the same item. `state` is you, others or later; `note` its date and who."""
+    led, today, rows, it = _ledger(), _today(src), src.rows or {}, _items()
+    by_lid = {x["_lid"]: x["id"] for x in reversed(shown) if x.get("_lid")}
+    by_conv = {x["_conv"]: x["id"] for x in shown if x.get("_conv") and not x.get("_lid")}  # a card
+    out = []
+    for lid, row in rows.items():
+        if not lid or not isinstance(row, dict) or row.get("source"):
+            continue
+        x = _row_item(src, lid, row)
+        off = led.group_put_off(row, rows, today)
+        x["state"] = "later" if off else "others" if led.waits_on_others(row) else "you"
+        back, day = it._date_of(led.parked_until(row, today)) if off else None, it._date_of(led.row_date(row))
+        title = x["title"].removeprefix("Needs response: ")
+        asked, x["title"] = "Needs response" if title != x["title"] else "", title
+        x["note"] = " · ".join(w for w in (asked,
+            f"Comes back {it._when(back, today)}" if back else it._due_words(day, today).rstrip("."),
+            "" if x.get("kept") else _plain(row.get("from_name"), 60)) if w)
+        x["id"] = by_lid.get(lid) or (by_conv.get(x["_conv"]) if x["_conv"] else "") or x["id"]
+        x["_new"] = str(row.get("date_identified") or row.get("created_at") or "")
+        out.append(x)
+    out.sort(key=lambda x: x["_new"], reverse=True)
+    out.sort(key=lambda x: (("you", "others", "later").index(x["state"]), x["due"] or float("inf")))
+    return out
+
+
 # Find or ask: how far back a closed row is found, the most of them read,
 # and how long one reading of the rows serves the words the owner types.
 FIND_CLOSED_DAYS = 60
@@ -1510,6 +1540,7 @@ def build(src: Sources) -> dict:
     fold of its own. `held` is what he put off himself (his Later and
     Not done: on_hold), which stays off the list until its hold ends.
     Nothing is held back by the time of day, a trip or the calendar.
+    `ledger` is every open row, listed above or not (ledger_list).
     `heading` is the one count line over the list (heading()); `done`,
     `calendar`, the commute card and, where the briefing goes to Home
     alone, its text are the parts under the list, each folded to a line
@@ -1525,6 +1556,8 @@ def build(src: Sources) -> dict:
     holding = on_hold(src)
     mine = [x for x in holding if x["id"] not in src.hidden]
     got = done(src)
+    book = ledger_list(src, items + mine)
+    _filed(book)
     local = _day(src)
     for x in items:
         x["why"], x["why_kind"] = reason(src, x)
@@ -1548,6 +1581,7 @@ def build(src: Sources) -> dict:
         "heading": heading(src, items),
         "left": [_public(x) for x in items],
         "held": [_public(x) for x in mine],
+        "ledger": [_public(x) for x in book],
         "done": [_public(d) for d in got],
         "calendar": [{**{k: e[k] for k in ("title", "start", "end", "all_day")}, "past": e["end"] <= src.now}
                      for e in evs if e["day"] == local.isoformat()],
