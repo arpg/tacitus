@@ -106,7 +106,7 @@ def test_what_home_records_as_shown_is_fresh_only_when_new_or_changed():
 
 def test_home_lists_an_item_its_card_carries_once_as_the_card():
     """A Send card in Action requests that names a reply row: Home lists the
-    card (its link), never the reply beside it."""
+    card in the reply's place, never the reply beside it."""
     with F.on(DAY):
         src = F.sources("normal")
         card = F.request("w43", "send", "Send email", "Re: Seminar date", "To Sam Rivera", dm="dm")
@@ -114,7 +114,8 @@ def test_home_lists_an_item_its_card_carries_once_as_the_card():
                                                                           "conversation_id": "conv-r1"})}]}
         src.requests = {"waiting": [card], "done": []}
         ids = [x["id"] for x in H.left(src)]
-    assert "request:w43" in ids and "reply:response-r1" not in ids
+        kinds = {x["id"]: x["kind"] for x in H.left(src)}
+    assert kinds["reply:response-r1"] == "request" and "request:w43" not in ids
 
 
 # ── the briefing ──────────────────────────────────────────────────────

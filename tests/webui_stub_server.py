@@ -718,6 +718,8 @@ class Stub:
         self.refused_posts: list = []
         self.post_nonces: list = []   # one per post, the browser's nonce or None
         self.generation = 0
+        self.frozen = -1  # freeze_streams(): the streams up to this generation say nothing more and stay open
+        self.ping_s = 15.0
         self.channels = {
             DM: {"id": DM, "name": "", "kind": "dm", "archived": False},
             MAIN: {"id": MAIN, "name": "ea", "kind": "main", "archived": False},
@@ -1507,6 +1509,15 @@ class Stub:
                 self.events.append((self.eseq, "channel", self.channel_event(cid)))
                 self.cond.notify_all()
             return 200, self.channel_event(cid)
+
+    def freeze_streams(self) -> None:
+        """The open streams go silent and stay open, as on a connection that
+        died without a word (a laptop that slept, a changed network); a new
+        stream works."""
+        with self.cond:
+            self.frozen = self.generation
+            self.generation += 1
+            self.cond.notify_all()
 
     def drop_streams(self, refuse: int = 0) -> None:
         """Close every open event stream; the next `refuse` stream
@@ -2481,17 +2492,20 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         try:
-            self.wfile.write(b"retry: 300\n\n")
+            self.wfile.write(b"retry: 300\n\nevent: ping\ndata: {}\n\n")
+            self.wfile.flush()
             while True:
                 with s.cond:
                     # A drop during a write below woke no one here, so it is looked for before the wait.
                     if not any(e[0] > sent for e in s.events) and not s.closed and s.generation == generation:
-                        s.cond.wait(timeout=15)
+                        s.cond.wait(timeout=s.ping_s)
+                    while generation <= s.frozen and not s.closed:
+                        s.cond.wait(timeout=1)
                     if s.closed or s.generation != generation:
                         return
                     todo = [e for e in s.events if e[0] > sent]
                 if not todo:
-                    self.wfile.write(b": ping\n\n")
+                    self.wfile.write(b"event: ping\ndata: {}\n\n")
                 for seq, typ, data in todo:
                     s.lag()
                     self.wfile.write(f"id: {seq}\nevent: {typ}\ndata: {json.dumps(data)}\n\n".encode())
