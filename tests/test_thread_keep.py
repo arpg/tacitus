@@ -314,6 +314,25 @@ def test_private_again_leaves_no_words_with_no_record_left(two, monkeypatch, sta
     assert keep_gate.levels([row])["r1"] == "full"
 
 
+@pytest.mark.parametrize("switch, on", [("off", False), ("shadow", False), ("enforce", True)])
+def test_with_no_record_left_the_click_promises_and_takes_nothing_more(two, monkeypatch, switch, on):
+    """With the mail gate off no brief is written, so there is no later
+    change to wait for. An opened thread keeps the words of its rows."""
+    tk.show("c1", True)
+    row = {"id": "r1", "conversation_id": "c1", "thread_brief": mp.thread_brief("c1")}
+    before = json.dumps(row)
+    monkeypatch.setattr(ledger, "get_open_entries", lambda: [row])
+    monkeypatch.setattr(ledger, "set_metadata", lambda rid, **kw: row.update(kw))
+    (rl.store_dir() / mp.EXTRACTIONS).unlink()
+    mp._INDEX_CACHE.update(mtime=None, index=None)
+    _write_cfg(two, mail=switch)
+    if on:      # its records go between the click and the brief
+        tk._briefs("c1", True)
+    else:
+        assert tk.show("c1", False) == {"ok": True, "said": tk.RULES_AGAIN}
+    assert json.dumps(row) == before
+
+
 def test_a_row_that_cannot_be_written_now_loses_nothing(two, monkeypatch):
     monkeypatch.setattr(ledger, "get_open_entries", lambda: (_ for _ in ()).throw(OSError("busy")))
     out = tk.show("c1", True)

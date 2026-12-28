@@ -164,11 +164,12 @@ def _briefs(conv: str, on: bool) -> bool:
                     if e and e.get("thread_brief")]
         if not rows and not shut:
             return True
-        if mail_privacy.sync_briefs(rows=rows + shut, cap=0, shut=not on).get("errors"):
+        got = mail_privacy.sync_briefs(rows=rows + shut, cap=0, shut=not on)
+        if got.get("errors"):
             return False
         recs = keep_gate._records()
         level = mail_privacy.conversation_level(conv, recs[1], recs[2])
-        if not on and not recs[1]["by_conv"].get(conv):
+        if not on and not got.get("skipped") and not recs[1]["by_conv"].get(conv):
             level = "local"     # the brief of a thread with no record left (sync_briefs)
         return all(v == level for v in keep_gate.levels(here(), records=recs).values())
     except Exception as e:
