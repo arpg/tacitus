@@ -66,6 +66,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -1720,6 +1721,7 @@ class Home:
         self.background = background
         self._briefing = _Briefing(_ea_dir() / "state" / "briefing-latest.json")
         self._lock = threading.Lock()
+        self._ledger_stamp: list | None = None
         self._cache: dict[str, tuple[float, dict]] = {}
         self._mails: dict[str, tuple[float, list]] = {}
         self._finds: dict[str, tuple[float, list]] = {}
@@ -1983,6 +1985,7 @@ class Home:
         sig = signature(p)
         if sig != self._meta("sig").get("sig"):
             self._meta_set("sig", {"sig": sig})
+            self._cache.clear()  # the apps read again now: never a device's copy from before the change
             self.fe.home_changed()
         if self.background:
             _prewarm(self.fe, p.get("left"))
@@ -1990,6 +1993,21 @@ class Home:
         self._record_shown()
         self._commute(p)
         return p
+
+    def moved(self) -> bool:
+        """The ledger was written since the last call: Home's tick runs now,
+        not at its minute. Its file's stamp and its write-ahead log's; an
+        empty log is a reader's, not a write."""
+        led, stamp = _ledger(), []
+        for end in ("", "-wal"):
+            try:
+                st = os.stat(f"{led.DB_PATH}{end}")
+            except OSError:
+                continue
+            if st.st_size:
+                stamp.append((end, st.st_mtime_ns, st.st_size))
+        was, self._ledger_stamp = self._ledger_stamp, stamp
+        return was is not None and was != stamp
 
     def _commute(self, p: dict) -> None:
         """The commute's morning work with the web block's `home.commute`

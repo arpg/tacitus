@@ -480,6 +480,33 @@ def test_the_home_event_goes_out_only_when_home_changed():
     assert fe.changed == 2
 
 
+def test_an_app_told_of_a_change_never_reads_the_copy_from_before_it():
+    state = ["normal"]
+    fe, home = _home(sources=lambda tz: F.sources(state[0]))
+    home.tick()
+    before = home.payload("America/Denver")
+    state[0] = "done"  # the ledger moved right after this device read it
+    home.tick()
+    assert fe.changed == 2 and home.payload("America/Denver")["left"] != before["left"]
+
+
+def test_home_moves_when_the_ledger_is_written_and_not_when_it_is_read(tmp_path, monkeypatch):
+    import ledger
+    monkeypatch.setattr(ledger, "DB_PATH", tmp_path / "ledger.db")
+    ledger._get_db().close()
+    _fe, home = _home()
+    assert not home.moved()  # the first look has nothing to compare
+    ledger.get_open_entries()
+    assert not home.moved()
+    conn = ledger._get_db()
+    conn.execute("INSERT INTO ledger (id, type, description, created_at, updated_at) VALUES ('a', 'task', 'x', 'd', 'd')")
+    conn.commit()
+    assert home.moved()  # written, still in the log
+    conn.close()
+    home.moved()
+    assert not home.moved()
+
+
 def test_each_payload_word_is_plain():
     for state in F.STATES:
         p = F.payload(state)
