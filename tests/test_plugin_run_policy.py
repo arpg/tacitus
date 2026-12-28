@@ -519,7 +519,8 @@ def test_the_helpers_source_tag_comes_last_and_cannot_be_given(helper):
 def test_the_helper_cli_says_why_it_refused(tmp_path):
     env = {**{k: v for k, v in os.environ.items() if not k.startswith("EA_")},
            "EA_PLUGIN_NAME": "demo-notes", "EA_PLUGIN_LEDGER": "read=own,write=none",
-           "EA_DIR": str(tmp_path / "ea")}
+           "EA_DIR": str(tmp_path / "ea"), "EA_PRIVATE_DIR": str(tmp_path / "private"),
+           "EA_BOT_HOME": str(tmp_path / "bot-home")}
     for argv in (["list", "--include-main-ea"], ["add", "--id", "demo-notes-1", "--type", "task"],
                  ["update", "--id", "demo-notes-1", "--set", "source="]):
         r = subprocess.run([sys.executable, "-m", "ea_plugins.ledger", *argv], cwd=str(ROOT),

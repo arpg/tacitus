@@ -190,7 +190,13 @@ def test_the_made_up_codex_answers_the_products_own_test_question(fake):
     assert shutil.which("codex", path=path) == str(fake.program)
     env = {**fake.env, "EA_CODEX_BIN": str(fake.program), "PATH": path,
            "EA_DIR": str(Path(fake.env["HOME"]) / ".ea")}
-    probe = [sys.executable, str(ROOT / "preprocessor" / "codex_cli.py"), "probe"]
+    # The probe's own folder is in the account's home, which HOME does not
+    # move: here it is one of the test's (test_codex_cli.py tests the real rule).
+    folder = Path(fake.env["HOME"]) / "probe"
+    folder.mkdir(mode=0o700)
+    probe = [sys.executable, "-c", "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import codex_cli; "
+             "codex_cli.probe_root = lambda: Path(sys.argv[2]); sys.exit(codex_cli.main(['probe']))",
+             str(ROOT / "preprocessor"), str(folder)]
 
     def ask():
         return subprocess.run(probe, env=env, capture_output=True, text=True, timeout=60)

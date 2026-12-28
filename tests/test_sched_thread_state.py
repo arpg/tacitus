@@ -147,9 +147,10 @@ def test_the_cli_reads_a_thread_file(tmp_path):
     r = subprocess.run([sys.executable, str(ROOT / "preprocessor" / "sched_thread_state.py"), "analyze",
                         "--thread-file", str(f), "--user", ME, "--tz", "America/Denver"],
                        capture_output=True, text=True,
-                       # an EA tree of its own: without one the CLI reads the live ~/.ea
+                       # folders of its own: without them the CLI has the account's real ones
                        env={"PATH": host_tools.stub_path(base="/usr/bin:/bin"), "HOME": str(Path.home()),
-                            "EA_DIR": str(tmp_path / "ea")})
+                            "EA_DIR": str(tmp_path / "ea"), "EA_PRIVATE_DIR": str(tmp_path / "private"),
+                            "EA_BOT_HOME": str(tmp_path / "bot-home")})
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["state"] == "accepted"
 

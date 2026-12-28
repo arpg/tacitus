@@ -95,7 +95,8 @@ def test_the_cli_writes_from_a_file_and_reports_json(tmp_path):
     (tmp_path / "docs").mkdir()
     src = tmp_path / "docs" / "in.md"
     src.write_text("# Hi\n\nBody.\n")
-    env = {"EA_DIR": str(tmp_path), "HOME": str(Path.home()), "PATH": host_tools.stub_path(base="/usr/bin:/bin")}
+    env = {"EA_DIR": str(tmp_path), "EA_PRIVATE_DIR": str(tmp_path / "private"), "EA_BOT_HOME": str(tmp_path / "bot-home"),
+           "HOME": str(Path.home()), "PATH": host_tools.stub_path(base="/usr/bin:/bin")}
     r = subprocess.run([sys.executable, str(ROOT / "preprocessor" / "doc_write.py"), "docx", "--in", str(src),
                         "--out", str(tmp_path / "docs" / "out.docx")], capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -161,7 +162,8 @@ def test_the_cli_takes_a_comments_file_and_refuses_a_bad_one(tmp_path):
     (tmp_path / "docs").mkdir()
     src = tmp_path / "docs" / "in.md"
     src.write_text("# Hi\n\nA body sentence.\n")
-    env = {"EA_DIR": str(tmp_path), "HOME": str(Path.home()), "PATH": host_tools.stub_path(base="/usr/bin:/bin")}
+    env = {"EA_DIR": str(tmp_path), "EA_PRIVATE_DIR": str(tmp_path / "private"), "EA_BOT_HOME": str(tmp_path / "bot-home"),
+           "HOME": str(Path.home()), "PATH": host_tools.stub_path(base="/usr/bin:/bin")}
     (tmp_path / "config").mkdir()
     (tmp_path / "config" / "user-profile.json").write_text(json.dumps({"name": "Jane Doe"}))
     cj = tmp_path / "docs" / "c.json"
