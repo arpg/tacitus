@@ -468,7 +468,7 @@ subset and escapes everything else; it never injects HTML from text.
 
 | Verb | Path | Body / result |
 |---|---|---|
-| GET | `/api/me` | `{"owner": "...", "bot": "...", "public_url": ..., "push": bool, "relay": bool, "card_actions": bool, "owner_routes": "all" \| "handoff" \| "none", "handoff": bool, "bundle": "<hash>", "rooms": bool, "claude": bool, "settings": ["notify", "routing"]}`; `owner_routes` is which device routes this request reaches (`"all"` in the owner's own web chat, `"handoff"` through the relay from an approved phone paired on the bot's own origin, `"none"` from any other device; `docs/webchat-relay.md`, the relayed owner routes), `handoff` whether "A computer" works from here now; `bundle` is the bundle hash the bot signs now, "" when it signs none (Code integrity); `rooms` whether the install's mode opens project rooms (the collaborator mode; the app shows its New room button only then); `claude` whether Claude is set up on the computer (the app shows a conversation's Claude button only then); `settings` names the settings pages the host registered; `light` whether the bot runs the status light (Status light); `home` whether it runs Home (Home); `brand` the names the app shows, `{"product", "assistant", "engine", "powered_by", "manifest"}`, with `manifest` the branded web manifest's name or null (docs/brand.md) |
+| GET | `/api/me` | `{"owner": "...", "bot": "...", "public_url": ..., "push": bool, "relay": bool, "card_actions": bool, "owner_routes": "all" \| "handoff" \| "none", "handoff": bool, "bundle": "<hash>", "rooms": bool, "claude": bool, "settings": ["notify", "routing"]}`; `owner_routes` is which device routes this request reaches (`"all"` in the owner's own web chat, `"handoff"` through the relay from an approved phone paired on the bot's own origin, `"none"` from any other device; `docs/webchat-relay.md`, the relayed owner routes), `handoff` whether "A computer" works from here now; `bundle` is the bundle hash the bot signs now, "" when it signs none (Code integrity); `rooms` whether the install's mode opens project rooms (the collaborator mode; the app shows its New room button only then); `claude` whether Claude is set up on the computer (the app shows a conversation's Claude button only then); `settings` names the settings pages the host registered; `light` whether the bot runs the status light (Status light); `home` whether it runs Home (Home); `apps` the app's address at each origin it runs at, and `passkeys` where the passkeys for Send were made (A passkey for Send); `brand` the names the app shows, `{"product", "assistant", "engine", "powered_by", "manifest"}`, with `manifest` the branded web manifest's name or null (docs/brand.md) |
 | GET | `/manifest.sig.json` | the signed manifest of the app's files, without auth (Code integrity); 404 when the bot signs none |
 | GET | `/api/bundle` | the same document, for the owner: the route the relay reaches |
 | GET | `/api/app/{file}` | a file that the signed manifest names, its bytes as on disk (`headers.json` as the bot writes it), as an attachment with the sandbox policy and the type of its name; 404 for any other name. A phone off the tailnet, or on the relay's origin, takes a new release here, through the relay (Code integrity) |
@@ -891,7 +891,7 @@ a card's buttons.
 
 | Condition | Source | Level |
 |---|---|---|
-| Tacitus stopped (the bot's service); no briefing today | the sentinel's `results.json`, every 10 minutes | problem |
+| Tacitus stopped (the bot's service, or its container); no briefing today | the sentinel's `results.json`, every 10 minutes | problem |
 | Scheduled work stopped (the cron heartbeat) | the sentinel | problem, pushes |
 | Claude sign-in needs you; Codex sign-in needs you | the sentinel, for each model in use here (model_routing.watched); ea-bot's own sign-in, and yours for the one that sorts the mail (codex_login.py, claude_login.py) | problem, pushes. Each carries Sign in again, which says `connect Codex` or `connect Claude` (preprocessor/hosted_signin.py), except where the card cannot work, and it clears at once when the new login is in place; warn while it stops nothing: Claude, itself signed in, does the work of a Codex that is signed out, or no task and no scheduled plugin needs Claude and Codex is signed in |
 | Mail sign-in needs you (the ledger sync's last run found no Outlook token); Mail helper stopped (the mediator's unit, where mail mediation is on) | the sentinel | problem, pushes. Mail sign-in needs you carries Sign in again, which says `connect Outlook` (preprocessor/outlook_signin.py), except where the Graph gate holds the sign-in with its sign-in from the chat off (the default); it clears once a chat sign-in saved, before the sentinel's next run |
@@ -899,7 +899,7 @@ a card's buttons.
 | Work held: the pause cannot be read, so no scheduled run starts and chat answers nothing | the pause as a scheduled run reads it (`ea_config.scheduled_pause`), on each tick | problem, pushes |
 | Mail and calendar are not read: the owner's record of which ones to read (`~/.ea-private/accounts.json`) is there and cannot be read | that record (`accounts.owner_choice`), on each tick | problem, pushes |
 | Start at boot is off; a second copy runs; no afternoon update; no weekly review; a scheduled job failed (a briefing, the weekly review, or a calendar protection write); held messages stuck; running an older copy; a check the sentinel adds later | the sentinel | warn |
-| Checks stopped (the sentinel's results are over 40 minutes old) | the sentinel's `results.json` | warn |
+| Checks stopped (the sentinel's results are over 40 minutes old; not while Tacitus is paused, nor in the first minutes after the computer starts) | the sentinel's `results.json` | warn |
 | Outlook is not answering, or is limiting Tacitus | `circuit-breakers.json`, the Graph lanes | warn, however long (Microsoft's outage asks nothing of the owner) |
 | A service is not answering | `circuit-breakers.json`, another service | warn |
 | A safety check failed / needs a look | the boundary audit's state (daily) | problem (a FAIL), pushes; warn (WARN only) |
@@ -1441,8 +1441,8 @@ Today through the ledger: a "done" verdict is a close proposal ("Looks
 done?"), a held reply is its question in the reply queue. A record an
 older run stored with its list (`view`) is read as its text alone. The
 call returns True, so run-agent.sh writes the post marker
-and the sentinel's "No briefing today" and "No afternoon update" keep
-working. With Home only, Today shows each of today's texts folded under
+and the sentinel's "A briefing is missing" and "An afternoon update is
+missing" keep working. With Home only, Today shows each of today's texts folded under
 the list ("This afternoon's update", "This morning's briefing"), as the
 post would have shown it, with Ask, and the push opens that text
 (`#/home/<agent>`); it waits for the end of quiet hours, and Today in view
@@ -3499,23 +3499,31 @@ signature. A pass that is wrong or over is answered `428` with
 request it already has. A scheduled send says `"pass_ok": false`.
 
 A passkey belongs to the address it was made on (a passkey a password
-manager syncs to another device still answers only there). The bot keeps
-the addresses its gate's last request to sign named (`keys[].origin`,
-origins only: the owner-private `gate-passkey-origins.json`,
-`gate_passkey_page.origins`), and `/api/me` carries them as `passkeys`:
-`[{"origin", "app"}]`, with the app's address at each one (public_url on
-the bot's own origin, the relay's copy or the hosted copy on theirs). On
-any other address the app knows before a tap: a Send, Schedule or Send all
-card says "Sending needs your passkey, which works at <host>." under its
-buttons, its Send is not offered, and Open this there opens the same card
-at that address (`#/<place>/<thread>/<card>` there), where the same passkey
-answers. A tap that learns it from the `428` (no `/api/me` word yet) says
-"Your passkey works at <host>. This window is at <host>. Your draft is
-safe; nothing was sent." with Open this there and, smaller, Use a passkey
-on this address too (Settings at its passkey row: a tap there, then the
-one command on the computer). Nothing is signed or sent for another
-address, and a day pass is its address's own. Settings' passkey row names
-where each installed passkey works.
+manager syncs to another device still answers only there). Only the gate
+knows where its passkeys work now, and it says so in its request to sign
+(`keys[].origin`), the answer to a tap. So Send stays on every Send,
+Schedule and Send all card and can be tapped on every address of the app.
+
+When the request names no passkey of this address, nothing is signed or
+sent. That card says "Your passkey works at <host>. This window is at
+<host>. Your draft is safe; nothing was sent." with Open this there, which
+opens the same card at that address (`#/<place>/<thread>/<card>` there,
+under the app's own path: `/api/me`'s `apps` has the app's address at each
+origin it runs at, from public_url, the relay's copy and the hosted copy),
+and, smaller, Use a passkey on this address too (Settings at its passkey
+row: a tap there, then the one command on the computer). Send stays there
+too: a second tap asks the gate again. A day pass is its address's own.
+
+Before a tap the app has only what the bot remembers: the addresses of the
+gate's last request to sign (origins only: the owner-private
+`gate-passkey-origins.json`, `gate_passkey_page.origins`), which `/api/me`
+carries as `passkeys`: `[{"origin"}]` (an address where this app is not
+known to run is left out). The record can be old: a passkey installed or
+removed since the last request, or an address that changed. A damaged file
+reads as empty. So it only adds a hint beside Send on another address,
+with no link: "Your passkey was made at <host>. Send may ask you to go
+there." When a request to sign names this address, the hint leaves every
+card at once. Settings' passkey row names the remembered addresses.
 
 **One address per install.** A passkey, a day pass, the service worker and
 the installed app are each their origin's, so the bot answers a browser's

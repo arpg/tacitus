@@ -576,7 +576,8 @@ in `scripts/install/install_plan.py` defines these lines. SETUP.md, under
 "Cron schedule", lists them:
 
 - **Every mode:** ledger sync, the closure scrubber, the calendar reconciler, the digests, the
-  outbound review, the nightly closure labels, and the quiet-hours flush.
+  outbound review, the nightly closure labels, the quiet-hours flush, and the health check
+  (`sentinel.py check`, [RUNBOOK.md](RUNBOOK.md)).
 - **The reports:** the morning briefing, the afternoon update, and the weekly audit. These follow
   `reports.schedule`, which accepts `weekdays` (the default), `daily`, or `none`. The value `none`
   leaves them to a manual run (`run-agent.sh morning-briefing --now`).

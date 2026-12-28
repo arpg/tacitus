@@ -307,6 +307,8 @@ def test_no_account_or_no_sign_in_says_what_to_run(monkeypatch):
     monkeypatch.setattr(gmail_client, "_get_service", lambda email: None)
     with pytest.raises(RuntimeError, match="gmail_client.py --setup --email rook.talbot"):
         gb.GmailBackend(ME).get_flagged()
+    with pytest.raises(RuntimeError, match="no Gmail sign-in"):     # the ledger sync's first read
+        gb.GmailBackend(ME).get_folder("inbox")
 
 
 # ── 5. the Google calendar view ───────────────────────────────────────
