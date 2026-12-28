@@ -692,6 +692,19 @@ PHASES: list[dict] = [
     },
     _auth_phase(bool(published_graph_client_id())),
     {
+        "id": "sorting", "web": True,
+        "header": "Phase 8a: Mail Sorting",
+        "title": "Mail sorting",
+        "questions": [
+            # Asked after the accounts, whose answers say whether the mailbox
+            # takes labels at all (user_init.sorting_facts).
+            _q("mail-sorting", "Sort new mail as it comes in?", "yesno",
+               web_label="Sort new mail as it comes in",
+               default=[["ctx", "sorting_default"], _lit(True)],
+               when={"ctx": "sorting_ask", "is": True}),
+        ],
+    },
+    {
         "id": "drive", "web": True,
         "header": "Phase 8b: Google Drive (Optional)",
         "title": "Google Drive",
@@ -815,6 +828,7 @@ PHASE_WHY = {
             "pick decides where your drafts, cards and replies are stored.",
     "auth": "{assistant} cannot read mail or calendars without your sign-in. This step connects "
             "your accounts; the tokens stay on this machine.",
+    "sorting": "Labels show you at a glance which new mail needs a reply and which can wait.",
     "drive": "Your mail often links to a Google Doc, such as meeting notes or a draft for "
              "review. With this sign-in {assistant} reads that file instead of asking you to paste it.",
     "tone": "A draft that sounds like you needs fewer edits. This step learns your greetings, "
@@ -962,13 +976,15 @@ WHY = {
                    "sign-in, with no IT group to ask.",
     "gmail-account": "{assistant} reads the inbox and sent mail of this one Gmail account, and the "
                      "calendar of the same account.",
-    "gmail-labels": "With it, {assistant} sorts your mail into Gmail labels and takes a posted "
-                    "list digest out of your inbox. Google asks on the same sign-in screen, and "
+    "gmail-labels": "With it, {assistant} can put labels on your mail and take a posted list "
+                    "digest out of your inbox. Google asks on the same sign-in screen, and "
                     "sending still needs your click.",
     "gmail-sign-in-now": "Without a sign-in {assistant} cannot read your mail or your calendar. "
                          "Signing in now lets the later steps check that it works.",
     "graph-sign-in-now": "Without a sign-in {assistant} cannot read your mail. Signing in now lets the "
                          "later steps check that it works.",
+    "mail-sorting": "{assistant} puts labels on each new message (categories in Outlook), such as "
+                    "\"needs-reply\". It moves and deletes nothing. It uses your Claude or Codex plan.",
     "google-calendar-now": "A Google calendar counts toward your free time only after its "
                            "account signs in. You can also do it later.",
     "slack-bot-token": "{assistant} posts to you on Slack with this token. Setup keeps it in a file "

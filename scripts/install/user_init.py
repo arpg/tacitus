@@ -63,7 +63,7 @@ AUTH_DIR = EA_DIR / "auth"
 
 ALL_PHASES = [
     "profile", "identity", "scheduling", "inbox", "autonomy", "groups",
-    "deadlines", "style", "chat", "auth", "drive", "tone", "reimbursement",
+    "deadlines", "style", "chat", "auth", "sorting", "drive", "tone", "reimbursement",
     "vip", "preferences", "push", "state", "summary",
 ]
 
@@ -737,6 +737,8 @@ def context(chat: str | None = None, load: bool = True, tz=None, ask_mac: bool =
            False, or None when none was asked);
     gmail_labels_ask: whether a Gmail install's first sign-in asks for
            label changes (gmail_labels_asked);
+    sorting_ask, sorting_default: whether mail sorting is asked, and what
+           Enter answers (sorting_facts);
     recorded_pack: the pack the install chose (preprocessor/packs.py), or
            None;
     archive_completes: archive-as-completion as the tiers have it, whether
@@ -786,6 +788,7 @@ def context(chat: str | None = None, load: bool = True, tz=None, ask_mac: bool =
         "recorded_gmail_labels": mail.get("labels") if isinstance(mail.get("labels"), bool)
         else None,
         "gmail_labels_ask": gmail_labels_asked(str(mail.get("account") or "")),
+        **sorting_facts(cfg),
         "recorded_outlook": mail.get("backend", "graph") == "graph"
         or cal.get("backend", "graph") == "graph",
         "found_accounts": _once(lambda: found.found(ea_dir, ask_mac=ask_mac)),
@@ -842,6 +845,29 @@ def gmail_token_file(account: str) -> Path:
     named here without its Google imports."""
     safe = account.replace("@", "_at_").replace(".", "_")
     return AUTH_DIR / f"google_token_{safe}_gmail.json"
+
+
+def sorting_facts(cfg: dict) -> dict:
+    """sorting_ask: whether setup asks to sort new mail (mail_tagger.py), so
+    only where the mailbox takes labels: Outlook, or Gmail with the label
+    permission, and not for a reviewer that only reads. sorting_default: what
+    ea-config.json records, else yes, and no on an install that has already
+    made a briefing: it worked without it, so Enter leaves it that way."""
+    mail = cfg.get("mail") if isinstance(cfg.get("mail"), dict) else {}
+    tagger = cfg.get("mail_tagger") if isinstance(cfg.get("mail_tagger"), dict) else {}
+    backend = mail.get("backend", "graph")
+    now = tagger.get("enabled")
+    if not isinstance(now, bool):
+        try:
+            os.stat(STATE_DIR / "briefing-latest.json")
+            now = False
+        except (FileNotFoundError, NotADirectoryError):
+            now = True
+        except OSError:  # there, and closed to this login
+            now = False
+    return {"sorting_ask": (backend == "graph" or (backend == "gmail" and mail.get("labels") is True))
+            and _ea_config().drafting_on(cfg, _ea_config().resolve_profile(cfg)[1]),
+            "sorting_default": now}
 
 
 def gmail_labels_asked(account: str = "") -> bool:
@@ -1917,6 +1943,23 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
         merge_env_file(EA_DIR / ".env", env_data, mode=0o640)
 
 
+def write_sorting(values: dict, ctx: dict) -> None:
+    """The answer as mail_tagger.enabled in ea-config.json; the file's other
+    keys stay. The schedule carries the job while it is true
+    (install_plan.py). Not asked, nothing is written."""
+    on = values.get("mail-sorting")
+    if not isinstance(on, bool):
+        return
+    path = CONFIG_DIR / "ea-config.json"
+    data = load_existing("ea-config.json") if present(path) else template_values("ea-config.json")
+    kept = data.get("mail_tagger") if isinstance(data.get("mail_tagger"), dict) else {}
+    data["mail_tagger"] = {**kept, "enabled": on}
+    save_config("ea-config.json", data)
+    if on and not ctx.get("sorting_default", True):
+        print("  To start it on an install that already runs: ./scripts/install/setup.sh --install-cron, "
+              "or in Docker: docker compose restart scheduler.")
+
+
 def write_drive(values: dict, ctx: dict, sign_in: bool = False) -> dict:
     """The accounts the Drive reader signs in, as `drive_accounts` in
     user-profile.json; the file's other keys stay. With `sign_in` (the
@@ -2109,7 +2152,7 @@ def apply_phase(pid: str, values: dict, ctx: dict, inbox: dict | None = None):
         "profile": write_profile, "identity": write_identity,
         "scheduling": write_scheduling, "inbox": write_inbox,
         "groups": write_groups, "deadlines": write_deadlines, "style": write_style,
-        "chat": write_chat, "auth": write_auth, "drive": write_drive,
+        "chat": write_chat, "auth": write_auth, "sorting": write_sorting, "drive": write_drive,
         "reimbursement": write_reimbursement, "vip": write_vip,
         "push": write_push,
     }[pid]
@@ -2201,6 +2244,15 @@ def phase_auth(ctx: dict):
         ANSWERS = Q.upgrade_answers(ANSWERS, ctx)
     print_intro("auth", ctx)
     write_auth(ask_phase("auth", ctx), ctx, sign_in=True)
+
+
+def phase_sorting(ctx: dict) -> None:
+    """Whether new mail is sorted. The accounts phase may have just written
+    which mailbox is read, so the facts are read again."""
+    ctx.update(sorting_facts(load_existing("ea-config.json")))
+    if ctx["sorting_ask"]:
+        print_intro("sorting", ctx)
+        write_sorting(ask_phase("sorting", ctx), ctx)
 
 
 def phase_drive(ctx: dict):
@@ -2693,6 +2745,7 @@ def main():
             "style": lambda: phase_response_style(ctx),
             "chat": lambda: phase_chat(ctx),
             "auth": lambda: phase_auth(ctx),
+            "sorting": lambda: phase_sorting(ctx),
             "drive": lambda: phase_drive(ctx),
             "tone": lambda: phase_tone(args.out, ctx),
             "reimbursement": lambda: phase_reimbursement(ctx),
@@ -2734,6 +2787,7 @@ def main():
         phase_scheduling(ctx)
         phase_chat(ctx)
         phase_auth(ctx)
+        phase_sorting(ctx)
         written = write_later_defaults(ctx)
         if written:
             print(f"  Defaults written for: {', '.join(written)}.")
@@ -2749,6 +2803,7 @@ def main():
         phase_response_style(ctx)
         phase_chat(ctx)
         phase_auth(ctx)
+        phase_sorting(ctx)
         phase_drive(ctx)
         phase_tone(ctx=ctx)
         phase_reimbursement(ctx)

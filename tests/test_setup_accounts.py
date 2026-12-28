@@ -711,6 +711,8 @@ def test_the_accounts_screen_in_a_phone_browser(browser, tmp_path, monkeypatch):
         page.check(f'input[name=f-mail-account][value="gmail:{HOME_GMAIL}"]')
         page.check("input[name=f-graph-auth-method][value=skip]")
         page.click("#next")
+        expect(page.locator("#title")).to_have_text("Mail sorting")
+        page.click("#next")
         expect(page.locator("#finish h1")).to_be_visible()
         expect(page.locator("#steps")).to_contain_text("gmail_client.py --setup")
         expect(page.locator("#steps")).to_contain_text("Sign in to Outlook")

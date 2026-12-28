@@ -15,6 +15,7 @@
   "graph-tenant-id": "",
   "graph-sign-in-now": false,
   "google-calendar-now": false,
+  "mail-sorting": true,
   "google-drive-now": false,
 
   "groups-configure": false,

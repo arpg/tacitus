@@ -679,7 +679,7 @@ def test_entrypoint_setup_role_runs_the_phases_as_ea_bot_in_order():
     assert set(listed) <= set(user_init.ALL_PHASES), set(listed) - set(user_init.ALL_PHASES)
     assert listed == [p for p in user_init.ALL_PHASES if p in listed], "a full run's order"
     for must in ("identity", "scheduling", "inbox", "autonomy", "groups", "deadlines",
-                 "style", "reimbursement", "vip"):
+                 "style", "sorting", "reimbursement", "vip"):
         assert must in listed, must
     for absent in ("auth", "tone", "push", "summary", "state"):
         assert absent not in listed, absent
