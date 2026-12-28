@@ -423,8 +423,9 @@ Dec 1 at 12 PM" does.
 No answer is lost. A scheduling thread opens and reads the answer when it
 names a date and clock you offered and leaves a doubt, says yes to a day
 or a clock of one offered time with a doubt, takes your times on two days
-("Tuesday works. Wednesday works too."), names another date and clock, or says yes to a clock you did not offer ("Tuesday and Wednesday
-after 3 PM work"). Mail that Tacitus keeps away from hosted models opens
+("Tuesday works. Wednesday works too."), names another date and clock, or
+says yes to a clock you did not offer ("Tuesday and Wednesday after 3 PM
+work"). Mail that Tacitus keeps away from hosted models opens
 no thread: the reason goes on its item in your list. Any other answer
 stays in your mail as an ordinary message.
 
