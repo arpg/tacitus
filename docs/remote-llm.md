@@ -266,7 +266,11 @@ shadow` (and moves `shadow_until` for the latter).
   `off`). A domain covers its subdomains (`mil` covers `army.mil`). Every
   participant (from, to, cc) is checked; with `admissions` on (the
   default), applicant mail counts too. How far each message is kept is
-  its keep level, below ("Keep from frontier models").
+  its keep level, below ("Keep from frontier models"). `domains` and
+  `addresses` are lists; one domain or one address written as plain text
+  reads as a list of one. A list that is not as it should be, or a
+  `remote-llm.json` that is there and cannot be read, keeps mail private
+  ("When the rules cannot be read", below).
 - The scheduling agent's tools run **as ea-bot** through
   `sudo -n -u ea-bot`, so mail and calendar reads go through the mail
   mediator exactly as Claude's do. The agent has Claude's privileges and
@@ -623,6 +627,40 @@ on the machine until the user answers it. The answer counts when it is in
 the sent mail of the mailbox the owner's mail tick reads: one sent from a
 second account, such as Gmail beside Outlook, does not lift the level. A
 record that still holds an older exemption of that kind reads `local` too.
+
+**When the rules cannot be read.** Nobody can then say whom they name, so
+Tacitus keeps mail private and says so. It counts as such when
+`privacy-rules.json` is there and cannot be read or is not in its form,
+when one entry of it is not a rule the code knows or can match nobody
+(its number is named, never its text), when the keep list is not in its
+form, when the mail gate's own settings (`mail`, `endpoint`, `model`) are
+not values the code can use, and when `remote-llm.json` is there and
+cannot be read. A new rule that can match nobody is refused.
+
+- No mail is above `facts`, and mail that the part still readable keeps
+  closer stays closer. Every Teams chat is kept.
+- With `remote-llm.json` unreadable, the mail gate reads `enforce` and
+  every other switch reads off. With `mail` alone not a value it knows, or
+  on with no `endpoint` and `model` it can use, the gate reads `enforce`
+  too. No pass over the mail runs while there is no model to read it.
+  To run with no model of your own, set `mail` to `off`: mail then reads
+  as it does with no model set up, and a model that cannot be used is a
+  line in the doctor alone. Only a routing table that says `mail` runs on
+  `local` still holds the gate then, until it says `auto`. Capital letters
+  and spaces around the word do not matter.
+- With the gate `off` and a model that works, the places that apply the
+  rules on their own (sorting, digests, plugins, open items) still hold
+  mail to its facts. Teams chats are read as they are.
+- While mail is held back, the status light shows "Your privacy rules
+  cannot be read" and pushes it. The sentinel's `privacy_readable` check
+  says the same line on Slack, where there is no light. `ea-doctor.py`
+  names the file, or the entry, and the step. The doctor alone warns of a
+  setting that starts with `keep_` and that no code reads, and of a keep
+  list with no model of your own, which keeps nothing back.
+- Nothing is stored: levels are decided on each read, so mail reads as
+  before once the file is repaired.
+
+A file that is not there is a new install, and changes nothing.
 
 **Open one kept thread.** One quoted applicant can keep a whole thread,
 and the people in it can be many, so the user can open that one thread
@@ -1357,9 +1395,9 @@ without a current one, a chat that gives its addresses is held to those,
 and one that gives none is kept. No request is made when no keep list and
 no rule can hold a chat back.
 
-When the rules file or the matcher of an active rule cannot be read, every
-chat is kept, and `ea-doctor.py` says what to repair. A Teams answer with
-content outside its list of chats is refused.
+When the rules cannot be read (above), every chat is kept. A Teams answer
+with content outside its list of chats is refused, and a scheduled run gets
+no chats when the check itself fails.
 
 Not covered: the user's own sent mail where it appears, ledger notes
 written before enforce, and the other verbs of a plugin.

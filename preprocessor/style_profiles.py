@@ -382,12 +382,15 @@ class _Keep:
     give it for that address alone. A decision that fails reads `local`."""
 
     def __init__(self):
+        # The rules cannot be read: every contact reads kept, for now.
+        self.unread = False
         try:
             import mail_privacy
             import remote_llm
             self.mp, self.rl = mail_privacy, remote_llm
             self.cfg = remote_llm.config()
             self.ctx = mail_privacy.keep_context(self.cfg)
+            self.unread = bool(self.ctx.get("unread"))
             self.index = None
             self.ok = True
         except Exception as e:
@@ -668,7 +671,9 @@ def update_from_messages(sent: list, db_path: Path | None = None,
             if sent_at > new_watermark:
                 new_watermark = sent_at
 
-        if keep is not None:
+        if keep is not None and not keep.unread:
+            # A sweep moves a contact's older samples for good, so it waits
+            # until the rules say whose they are.
             moved |= _sweep(con, keep, kept_con)
             drafts_moved = _sweep_draft_captures(keep)
         if new_watermark != watermark:

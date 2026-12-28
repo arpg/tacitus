@@ -1292,6 +1292,8 @@ def _trim(messages: list[dict]) -> None:
 
 def _kept_in(text: str) -> str:
     cfg = _rl.config()
+    if cfg.get("keep_unread"):
+        return "the keep list cannot be read"
     for addr in sorted(set(_EMAIL.findall(text or ""))):
         why = _rl.keep_reason(addr, cfg)
         if why:

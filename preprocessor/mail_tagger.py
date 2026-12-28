@@ -737,7 +737,7 @@ def kept_ids(msgs: list[dict], cfg: dict | None = None) -> set[str]:
         import remote_llm
         import model_routing
         cfg = cfg if cfg is not None else remote_llm.config()
-        if not model_routing.local_ready(cfg):
+        if not model_routing.keeps_mail(cfg):
             return set()
         import mail_privacy
         index = mail_privacy.load_index()
