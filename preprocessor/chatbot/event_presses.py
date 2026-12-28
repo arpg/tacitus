@@ -106,7 +106,8 @@ def _execute_event_update(channel: str, thread_ts: str, confirm_msg_ts: str | No
                            event_data: dict, *, dm_channel: str | None = None):
     """Execute token -> update-event pipeline. Called by button action handler.
     A Google account in `calendar` sends it to google_calendar_client with a
-    token bound to the account and the event id; otherwise it is Outlook."""
+    token bound to the account, the event id and the guests the change
+    names; otherwise it is Outlook."""
     import subprocess as sp
     confirm_channel = dm_channel or channel
     began = False          # the calendar step ran
@@ -126,8 +127,12 @@ def _execute_event_update(channel: str, thread_ts: str, confirm_msg_ts: str | No
                 FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
             _recard_event_change("update", channel, thread_ts, event_data)
             return False
+        required = _csv(event_data.get("attendees") or "")
+        optional = _csv(event_data.get("optional_attendees") or "")
         if google:
-            action, confirm_id = "update_google_event", f"{google}:{event_id}"
+            from preprocessor import event_guests as _guests
+            action = "update_google_event"
+            confirm_id = _guests.confirm_key(google, event_id, required, optional)
         else:
             action, confirm_id = "update_event", event_id
         token_result = sp.run(
@@ -158,10 +163,10 @@ def _execute_event_update(channel: str, thread_ts: str, confirm_msg_ts: str | No
             ]
             if event_data.get("subject"):
                 cmd.extend(["--subject", event_data["subject"]])
-            if event_data.get("attendees"):
-                cmd.extend(["--attendees", _csv(event_data["attendees"])])
-            if event_data.get("optional_attendees"):
-                cmd.extend(["--optional-attendees", _csv(event_data["optional_attendees"])])
+        if required:
+            cmd.extend(["--attendees", required])
+        if optional:
+            cmd.extend(["--optional-attendees", optional])
         if event_data.get("start"):
             cmd.extend(["--start", event_data["start"]])
         if event_data.get("end"):

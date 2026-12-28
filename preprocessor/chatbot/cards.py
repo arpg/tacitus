@@ -419,24 +419,27 @@ def _event_card(channel: str, thread_ts: str, subject: str, start: str, end: str
     """The :lock: Create card for a calendar invite. `location` is already
     resolved, `repeat_summary` is _repeat_summary(repeat) or "", and
     `approve_value` is _staged_button_value's string. `calendar` is the
-    Google account the event goes on, "" for Outlook; a Google event has
-    no attendees, so its card names the calendar in their place. `body` is
+    Google account the event goes on, "" for Outlook; the card of a Google
+    event with no guests names the calendar in their place. `body` is
     the event text as the calendar gets it (with the join block of an
     online invite). The card shows every attendee and all of the text, or
     it has no Create button. `closing` is the text (already inert) of each
     ledger row the press will close, one "Closes:" line each."""
     approve, cancel = _event_values(channel, thread_ts, approve_value)
-    title = ":lock: *Confirm calendar event*" if calendar else ":lock: *Confirm calendar invite*"
     required = _card_csv_list(attendees)
     optional = _card_csv_list(optional_attendees)
+    guests = bool(required or optional)
+    title = (":lock: *Confirm calendar event*" if calendar and not guests
+             else ":lock: *Confirm calendar invite*")
     location = _show_link_targets(location)
     fields = [_chat.CardField("Subject", _show_link_targets(subject)),
               _chat.CardField("When", f"{start} to {end}")]
     short = list(fields)
     if calendar:
-        fields.append(_chat.CardField("Calendar", f"{calendar} (Google, no invites)"))
+        fields.append(_chat.CardField(
+            "Calendar", f"{calendar} (Google)" if guests else f"{calendar} (Google, no invites)"))
         short.append(fields[-1])
-    else:
+    if guests or not calendar:
         fields.append(_chat.CardField("Attendees", _people_text(required) or "none"))
         short.append(_chat.CardField(
             "Attendees", f"{len(required)} required, {len(optional)} optional"))
@@ -487,18 +490,27 @@ def _event_card(channel: str, thread_ts: str, subject: str, start: str, end: str
     return _withhold_event_approval(card, short, head_lines, "Create", where, cancel_action)
 
 
+def _card_guests(people: list) -> list:
+    """The people of an event who are mailed about it: no room, and not a
+    Google event's own `kept` entry (the calendar's owner)."""
+    return [p for p in people if p.get("type") != "resource" and not p.get("kept")]
+
+
 def _attendee_change(current: list, required, optional):
     """What a reschedule's attendee fields do to the event, as Outlook's
-    update does it (graph_client.update_event): None when the staged change
-    names no attendees, else (after, added, removed, retyped). A required
-    list replaces the people on the event; anyone optional who stays stays
-    optional; `optional` makes more people optional; rooms stay booked.
-    Every list holds {name, address, type} dicts."""
+    update does it (graph_client.update_event) and Google's
+    (event_guests.merged): None when the staged change names no attendees,
+    else (after, added, removed, retyped). A required list replaces the
+    people on the event; anyone optional who stays stays optional;
+    `optional` makes more people optional; rooms stay booked, and so does a
+    Google event's own `kept` entry. Every list holds {name, address, type}
+    dicts."""
     req, opt = _card_csv_list(required), _card_csv_list(optional)
     if not req and not opt:
         return None
-    people = [p for p in current if p.get("type") != "resource"]
-    rooms = [p for p in current if p.get("type") == "resource"]
+    people = _card_guests(current)
+    rooms = [p for p in current if p.get("type") == "resource" or p.get("kept")]
+    own = {str(p.get("address") or "").lower() for p in rooms if p.get("kept")}
     if not req:
         req = [str(p.get("address") or "") for p in people]
     was_opt = {str(p.get("address") or "").lower() for p in people
@@ -508,7 +520,7 @@ def _attendee_change(current: list, required, optional):
     names = {str(p.get("address") or "").lower(): p.get("name", "") for p in current}
     after, seen = [], set()
     for a in req + opt:
-        if not a or a.lower() in seen:
+        if not a or a.lower() in seen or a.lower() in own:
             continue
         seen.add(a.lower())
         after.append({"address": a, "name": names.get(a.lower(), ""),
@@ -583,13 +595,14 @@ def _event_update_card(channel: str, thread_ts: str, current: dict, change: dict
                              ("Changed between required and optional", retyped)):
             if group:
                 lines += _people_lines(f"*{label} ({len(group)}):*", group)
-    invited = [p for p in after if p.get("type") != "resource"]
-    if not calendar:
+    invited = _card_guests(after)
+    mailer = "Google" if calendar else "Outlook"
+    if not calendar or after:
         if not current.get("is_organizer"):
-            lines.append(":warning: You do not organize this event. Outlook can refuse "
+            lines.append(f":warning: You do not organize this event. {mailer} can refuse "
                          "the change, or change only your own copy.")
         elif invited:
-            lines.append(f"Outlook mails the change to all {len(invited)} attendees.")
+            lines.append(f"{mailer} mails the change to all {len(invited)} attendees.")
     title = ":lock: *Confirm reschedule*"
     cancel_action = _chat.CardAction("cancel_event_update", "Cancel", cancel, "danger",
                                      "cancel")
@@ -628,8 +641,8 @@ def _event_delete_card(channel: str, thread_ts: str, current: dict, approve_valu
     people = list(current.get("attendees") or [])
     lines += (_people_lines(f"*Attendees ({len(people)}):*", people) if people
               else ["*Attendees:* none"])
-    invited = [p for p in people if p.get("type") != "resource"]
-    if not calendar:
+    invited = _card_guests(people)
+    if not calendar or people:
         if current.get("is_organizer") and invited:
             lines.append(f":warning: You organize this event. Deleting it sends a "
                          f"cancellation to all {len(invited)} attendees.")

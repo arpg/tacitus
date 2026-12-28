@@ -107,6 +107,7 @@ def _ns(tmp: Path):
                                                 "text": txt}),
     }
     _exec_block("# ── Confirmation cards", "# ── End confirmation cards", ns)
+    _exec_block("_OUTLOOK_CALENDAR_NAMES = ", "\n\n\n", ns)
     _exec_block("# ── Staged button payloads",
                 "def _post_event_confirmation", ns)
     for fn in ("_clicked_card", "_card_value", "_owner_card_channel", "_cards_in_thread",

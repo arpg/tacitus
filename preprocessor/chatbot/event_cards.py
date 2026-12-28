@@ -49,6 +49,10 @@ _ONLINE_PLACEHOLDERS = {"", "zoom", "online", "virtual", "video", "tbd",
                         "teams", "meet", "webex", "zoom meeting", "teams meeting",
                         "online meeting", "video call"}
 
+# What a staged event may write in `calendar` for the user's Outlook
+# calendar, which is also the default when the key is absent.
+_OUTLOOK_CALENDAR_NAMES = {"", "outlook", "work", "office365", "o365", "microsoft"}
+
 
 def _zoom_link() -> str:
     """The user's own video-meeting link: institution.video() (the
@@ -69,9 +73,12 @@ def _infer_online(ev: dict) -> bool:
     with no location, default to True when there is an attendee outside the
     institution's domains. Such meetings run on the user's video platform, so
     the link must be attached (create-event --online) instead of relying on
-    the resident.
+    the resident. On a Google calendar only `online: true` attaches it: a
+    guest at a family dinner is outside the institution too.
     """
     explicit = ev.get("online")
+    if str(ev.get("calendar") or "").strip().lower() not in _OUTLOOK_CALENDAR_NAMES:
+        return explicit is True
     if isinstance(explicit, bool):
         return explicit
     location = (ev.get("location") or "").strip().lower()
@@ -342,11 +349,6 @@ def _staged_button_payload(value: dict, field: str = "event",
     return entry.get("payload")
 
 
-# What a staged event may write in `calendar` for the user's Outlook
-# calendar, which is also the default when the key is absent.
-_OUTLOOK_CALENDAR_NAMES = {"", "outlook", "work", "office365", "o365", "microsoft"}
-
-
 def _google_calendar_account(name) -> tuple[str, str]:
     """The Google account a staged event's `calendar` key names, as
     (account, error); ("", "") is Outlook.
@@ -395,8 +397,9 @@ def _staged_google_target(kind: str, subject: str, calendar, attendees="",
                           optional_attendees="", channel: str = "",
                           thread_ts: str | None = None) -> tuple[str, bool]:
     """(Google account or "", ok) for a staged event's `calendar` key. On an
-    unknown name, a main calendar that is only read (_calendar_write_refusal), or attendees on a Google event (which invites no one),
-    posts why in the thread and returns ok False: no button is posted."""
+    unknown name, a main calendar that is only read (_calendar_write_refusal),
+    or a guest of a Google event with no email address, posts why in the
+    thread and returns ok False: no button is posted."""
     google, err = _google_calendar_account(calendar)
     if not google and not err:
         cannot = _calendar_write_refusal()
@@ -405,9 +408,11 @@ def _staged_google_target(kind: str, subject: str, calendar, attendees="",
             FRONTEND.post(channel=channel, thread_ts=thread_ts,
                           text=f":x: No {kind} button for '{subject or 'the event'}'. {cannot}")
             return "", False
-    if google and not err and (_csv(attendees) or _csv(optional_attendees)):
-        err = (f"an event on {google} cannot invite anyone; stage it without "
-               f"\"calendar\" to send Outlook invites, or drop the attendees")
+    if google:
+        from preprocessor import event_guests as _guests
+        bad = _guests.bad_entry(attendees, optional_attendees)
+        if bad:
+            err = f"I need an email address for {_chat.card_text.inert(bad, 80)}"
     if err:
         log.warning(f"staged {kind} refused: {err}")
         FRONTEND.post(channel=channel, thread_ts=thread_ts,
@@ -429,10 +434,10 @@ def _post_event_confirmation(channel: str, thread_ts: str,
     `hold` marks an EA hold: created tentative and tagged "EA Hold", which
     is what lets the EA release it later with clear-hold and no button.
     `calendar` names one of the user's Google calendars
-    (_google_calendar_account); empty is Outlook. A Google event invites no
-    one, so attendees refuse it, and it gets no Zoom link and no hold tag.
+    (_google_calendar_account); empty is Outlook. A Google event is never a
+    hold, and one with no guests gets no Zoom link and no check.
 
-    An Outlook invite's time is read on the user's calendars first
+    An invite's time is read on the user's calendars first
     (offer_check.event_check, the thread's own holds left out): what it
     overlaps is a line on the card, and an invite that would give someone
     outside the institution the time of a p0 or p1 meeting or of one the
@@ -447,14 +452,18 @@ def _post_event_confirmation(channel: str, thread_ts: str,
                                        optional_attendees, channel, thread_ts)
     if not ok:
         return
+    invites = not google or bool(_csv(attendees) or _csv(optional_attendees))
     if google:
-        online, hold = False, False
+        online, hold = online and invites, False
+        # Google adds no join block of its own (Outlook's create does), so
+        # the text the event gets carries it from here.
+        body = _invite_body_as_sent(body, online)
     # One local time for the card and the payload: an offset that differs
     # from the user's zone is converted here, so the click creates the
     # instant the card shows (_event_time_local).
     start, end = _event_time_local(start), _event_time_local(end)
     taken = {"line": "", "refused": ""}
-    if not google and not hold:
+    if invites and not hold:
         taken = _event_calendar_check(start, end, attendees, optional_attendees,
                                       owner_allows=owner_allows, conversation_id=conversation_id)
         if taken["refused"]:
@@ -502,7 +511,7 @@ def _post_event_confirmation(channel: str, thread_ts: str,
                        _event_time_text(end), attendees, location,
                        _repeat_summary(repeat) if repeat else "", bool(hold), btn_value,
                        optional_attendees=optional_attendees,
-                       warning="" if google else "\n".join(w for w in (
+                       warning="" if not invites else "\n".join(w for w in (
                            taken["line"], _event_attendee_warning(
                                start, end, attendees, optional_attendees)) if w),
                        calendar=google,
@@ -580,8 +589,9 @@ def _refuse_staged_invite(channel: str, thread_ts: str | None, subject: str, sta
 
 def _invite_body_as_sent(body: str, online: bool) -> str:
     """The event text the calendar gets: the staged body and, for an online
-    Outlook invite, the join block graph_client.create_event appends when
-    the profile has a video link. The Create card shows this text."""
+    invite, the join block (graph_client.create_event appends it on
+    Outlook) when the profile has a video link. The Create card shows this
+    text."""
     body = str(body or "")
     if not online:
         return body

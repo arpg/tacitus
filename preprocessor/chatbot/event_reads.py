@@ -123,8 +123,11 @@ def _normalize_google_event(raw: dict) -> dict:
     people = []
     for a in raw.get("attendees") or []:
         kind = "resource" if a.get("resource") else "optional" if a.get("optional") else "required"
-        people.append({"name": str(a.get("displayName") or ""),
-                       "address": str(a.get("email") or ""), "type": kind})
+        person = {"name": str(a.get("displayName") or ""),
+                  "address": str(a.get("email") or ""), "type": kind}
+        if a.get("self") or a.get("organizer"):
+            person["kept"] = True  # no guest: a change never removes it (event_guests.is_kept)
+        people.append(person)
     start, end = raw.get("start") or {}, raw.get("end") or {}
     return {
         "subject": str(raw.get("summary") or ""),
