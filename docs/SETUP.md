@@ -1914,8 +1914,9 @@ own checks and reports ([docs/webchat.md](webchat.md#debug-mode)). The web chat'
 `diagnostics` count only in the owner-private `chat.json`. The web chat's Settings and
 `chat_notify.py debug on|off` write that file. The operational toggles: `ea_enabled` (the master
 pause: no scheduled job asks a model, hosted or your own, and the bot answers "EA is paused".
-Agent runs exit at once. New mail waits for its tags, the nightly list check waits for the next
-night, and the monthly style report comes with the first weekly style refresh after the pause.
+Agent runs exit at once. A job that is already running when you pause finishes first. New mail
+waits for its tags, the nightly list check waits for the next night, and the monthly style report
+comes with the first weekly style refresh after the pause.
 Work that needs no model continues: token refresh, ledger sync, the health check, and the removal
 of old draft texts. A plugin's own scheduled code (`ea-plugin.py run-owner`) continues too, because
 it starts no assistant turn. The assistant's own account can write this file, so for a pause only you can lift run `python3 preprocessor/policy_switches.py pause`, and `resume` to lift it, which also starts a new file when this one is damaged; while a damaged file hides the pause, no scheduled run starts and chat answers nothing). `log_level` (`EA_DEBUG` overrides to DEBUG and does not turn on debug mode in the chat;

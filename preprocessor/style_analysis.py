@@ -915,8 +915,11 @@ def _paused_run(args) -> None:
 
 def run_held() -> int:
     """Make the run a pause held, once nothing is paused; the exit code.
-    Called by the weekly `style_profiles.py sync`. The note goes only when
-    the run is done, so one that fails is tried again a week later."""
+    Called by the weekly `style_profiles.py sync`. The note goes when the
+    report is saved, so a run that fails before that is tried again a week
+    later. A report that is saved and not delivered is not measured again, as
+    in a month with no pause: a second run would compare it with itself and
+    has its draft pairs no more. `show` prints it."""
     if not _held_run().exists():
         return 0
     import ea_config

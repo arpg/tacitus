@@ -87,8 +87,11 @@ New mail waits in the same list, with no try counted, and the days of the
 pause are no part of its WAIT_KEEP; the first tick after the pause asks for
 it. The rest of the tick uses no model and goes on: the two listings, the flip
 of answered mail and the plugin triggers. A pause that cannot be read counts
-as one, and the tick then ends with exit 1. `backfill` is a person's own
-command and does not look at the pause.
+as one, and the tick then ends with exit 1. When ea-config.json is the file
+that cannot be used, it does not say either whether the tagger is on: the tick
+then does nothing at all, and the first one after the repair starts where the
+last one ended. `backfill` is a person's own command and does not look at the
+pause.
 
 The feature is per install: off unless ea-config.json sets
 `mail_tagger.enabled` to true. Off, `tick` runs only the plugin mail
@@ -1450,10 +1453,20 @@ def main(argv=None) -> int:
                 "state_file": str(STATE_FILE)})
         return 0
     pause = "running"
-    if args.cmd == "tick" and not args.dry_run and enabled():
+    if args.cmd == "tick" and not args.dry_run:
         import ea_config
+        try:
+            ea_config.read_or_refuse(Path(ea_config.CONFIG_FILE))
+            readable = True
+        except ea_config.PauseUnreadable:
+            readable = False
         pause, why = ea_config.scheduled_pause()
-        if pause != "running":
+        # enabled() reads a file it cannot use as "off", and a tick with the
+        # tagger off empties the waiting list: no tick runs on that answer.
+        if pause != "running" and not readable:
+            print(f"{_iso(_now())} mail_tagger: {why}")
+            return int(pause == "unreadable")
+        if pause != "running" and enabled():
             print(f"{_iso(_now())} mail_tagger: {why} New mail waits for its tags; "
                   "the work without a model goes on.")
     refused = int(pause == "unreadable")
