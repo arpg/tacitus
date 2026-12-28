@@ -99,6 +99,35 @@ def test_a_guest_or_a_google_calendar_still_gets_the_card():
         assert len(posts) == 1
 
 
+def test_an_invite_and_the_owners_own_copy_of_it_check_the_time_before_the_copy_exists():
+    """One event for both calendars is staged as two objects, in either
+    order. The card's check of the time runs before the owner's own copy is
+    on the calendar, and a card that fails does not lose the copy."""
+    mine = _ev("Dinner")
+    family = _ev("Dinner", calendar="family@example.com", attendees="ash.iverson87@example.com")
+    for events in ([mine, family], [family, mine]):
+        with tempfile.TemporaryDirectory() as td:
+            ns, created, posts, cards = _ns(Path(td))
+            on_calendar = []
+            ns["_post_event_confirmation"] = lambda ch, tts, **kw: (
+                on_calendar.append(len(created)), cards.append(kw))
+            ns["_post_staged_action"]("C1", "T1", {"action": "event_create_multi", "events": events})
+            assert on_calendar == [0] and len(created) == 1 and len(posts) == 1
+            assert [c["calendar"] for c in cards] == ["family@example.com"]
+    with tempfile.TemporaryDirectory() as td:
+        ns, created, _posts, _cards = _ns(Path(td))
+
+        def broken(*_a, **_kw):
+            raise RuntimeError("made up")
+        ns["_post_event_confirmation"] = broken
+        try:
+            ns["_post_staged_action"]("C1", "T1", {"action": "event_create_multi",
+                                                   "events": [family, mine]})
+        except RuntimeError:
+            pass
+        assert len(created) == 1
+
+
 def test_a_calendar_that_is_only_read_creates_nothing_and_goes_to_the_card_step():
     """The card step says why there is no button; no create is tried and no
     claim is kept, so the event is created once the calendar takes it."""

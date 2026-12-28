@@ -329,7 +329,7 @@ def test_send_schedule_event_and_edit_failures_carry_a_plain_reason():
     for name, line in (("_execute_send", ":x: Not sent: {_plain_error("),
                        ("_execute_schedule_send", ":x: Not scheduled: {_plain_error("),
                        ("_execute_event_create", '"created", '),
-                       ("_execute_event_update", '"rescheduled", '),
+                       ("_execute_event_update", '  done, '),
                        ("_execute_event_delete", '"deleted", ')):
         body = _fn(name)
         if name.startswith("_execute_event_"):

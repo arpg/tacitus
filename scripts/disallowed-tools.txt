@@ -55,9 +55,11 @@ Bash(*mail_actions.py send-draft *)
 # EA-Managed auto-hold carve-out in
 # mail_mediation.is_ea_managed_autohold is the documented un-gated path
 # for the resident's own holds (skills/scheduling-rules.md). Both the
-# shim and the owner-side mediator enforce --calendar-id == EA-Managed, and the
-# verb structurally cannot invite anyone: create_event() takes no
-# attendee parameter (pinned by test_gcal_ea_managed_writes).
+# shim and the owner-side mediator enforce --calendar-id == EA-Managed and
+# refuse a guest option or --confirm-token on this path. The client and
+# create_event() refuse any guest without the approval of a button press
+# (pinned by test_mail_mediation, test_gcal_buttons and
+# test_gcal_ea_managed_writes).
 
 # --- Mail verbs mail_actions.py replaces (#76) -----------------------
 # One CLI for both providers: mail_actions.py runs these same provider
