@@ -60,7 +60,7 @@ regardless of tokens.
 
 **Layer 3, movability declarations (`[auto]` mirrors).** The calendar
 protection reconciler (`preprocessor/calendar_reconciler.py`, cron every
-30 minutes) reflects EVERY timed commitment on the real calendars as an
+30 minutes) reflects EVERY timed event that costs the user time as an
 `[auto]` event on EA-Managed: a series as ONE recurring mirror anchored
 to the source series id, a one-off meeting as one single mirror anchored
 to its event id, and a series whose pattern has no RRULE form (monthly,
@@ -156,8 +156,16 @@ Any other timed event is busy from its start to its end, however long: a
 workshop from Monday 08:00 to Tuesday 18:00 leaves Tuesday evening free.
 A day whose working hours are all under such an event is listed in
 `infeasible_days` (`unavailable_days` in the briefing) with the name of
-the event. An event of a day or more with no all-day mark that is shown as
-free, or that the user declined, costs no time.
+the event.
+
+A timed event that the calendar shows as free, or that the user declined,
+costs no time, at any length. One kind stays busy: an invite from someone
+else that the user accepted, also when it came marked as free, because that
+mark is the organizer's. The solver and the `[auto]` mirrors ask the same
+function (`preprocessor/event_time.py`), so an event that costs no time has
+no mirror, and every answer (free time in the briefing, offered times, the
+check of a named time) agrees. An EA hold and a tentative event stay busy.
+A level on the title (`p0 ...`) has no effect on an event that costs no time.
 
 ### Informational events (`[note]`)
 

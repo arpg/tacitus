@@ -171,8 +171,8 @@ and not prose in a skill file. Time-shaped rules live on the calendar.
 Two more marker classes appear on calendars and both are normal:
 
 - **`[auto]` mirrors** on EA-Managed are written by the calendar protection
-  reconciler (a cron pass), one for every timed event on the user's real
-  calendars, the family calendar included: one recurring mirror per
+  reconciler (a cron pass), one for every timed event that costs time on the
+  user's real calendars, the family calendar included: one recurring mirror per
   series, one single mirror per one-off meeting (a series with a monthly
   or other pattern gets one per occurrence). EA-Managed is the one view of
   the user's time, and the mirror's first word is the event's priority. The
@@ -206,6 +206,10 @@ Two more marker classes appear on calendars and both are normal:
   informational (the house cleaner, a delivery window). It never blocks a
   slot. If the user says an event is "just a note" or should not claim their
   time, suggest tagging its title with `[note]` rather than deleting it.
+- **A timed event shown as free, or that the user declined,** never blocks
+  a slot and has no mirror. An invite from someone else that the user
+  accepted blocks also when it came marked as free. The solver applies this.
+  A `p0` or other level on the title does not change it.
 
 ### Conversational proposals
 

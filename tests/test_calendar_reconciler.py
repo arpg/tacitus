@@ -214,37 +214,38 @@ def _solver_view(item, *mirrors):
     cal = "jo.ambrose4@example.com"
     events = [{"id": item["recurringEventId"], "source_type": "google", "source_calendar": cal, "calendar_id": cal,
                "recurring_event_id": item["recurringEventId"], "subject": item["summary"],
+               "transparency": item.get("transparency", "opaque"),
+               "organizer_self": (item.get("organizer") or {}).get("self") is True,
                "response_status": cr._google_response(item), "start": item["start"], "end": item["end"]}]
     return events + [{"source_type": "google", "source_calendar": "ea-managed", "subject": m["summary"],
                       "mirror_of": cr.parse_source_key(m["description"]),
                       "start": m["start"], "end": m["end"]} for m in mirrors]
 
 
-def test_a_declined_google_event_keeps_its_mirror_only_while_the_solver_counts_it():
-    """The solver counts a declined event of less than a day as busy, so the
-    [note] that frees it stays. It frees a longer one itself, so that one's
-    mirror goes: a p0 would close the time again."""
-    declined = [{"email": "jo.ambrose4@example.com", "self": True, "responseStatus": "declined"}]
-
-    def plan(item, title):
-        times = (item["start"]["dateTime"], item["end"]["dateTime"])
-        protected = cr.scan_google(lambda e, c: [item], lambda e, c, s: _master(start=times[0], end=times[1]),
-                                   [{"email": "jo.ambrose4@example.com"}])
-        mirror = _mirror(summary=title, start=times[0], end=times[1])
-        return [a["op"] for a in cr.plan_actions(protected, {LECTURE_INFO_KEY: mirror}, set(), set())], mirror
-
-    short = _instance(attendees=declined)
-    ops, note = plan(short, "[note] [auto] Kit lecture")
-    assert ops == [] and se._build_busy_intervals(_solver_view(short, note)) == []
-    assert len(se._build_busy_intervals(_solver_view(short))) == 1
-
-    # Two days, one day of 23 hours, one day of 25.
-    for start, end in (("2026-08-20T08:00:00-06:00", "2026-08-21T18:00:00-06:00"),
+def test_an_event_has_a_mirror_exactly_while_the_solver_counts_it():
+    """At every length: two hours, two days, one day of 23 hours, one day of
+    25. A mirror of an event that costs no time goes: a p0 would close it."""
+    def me(answer):
+        return [{"email": "jo.ambrose4@example.com", "self": True, "responseStatus": answer}]
+    own = {"organizer": {"email": "jo.ambrose4@example.com", "self": True}}
+    for start, end in (("2026-08-20T14:00:00-06:00", "2026-08-20T16:00:00-06:00"),
+                       ("2026-08-20T08:00:00-06:00", "2026-08-21T18:00:00-06:00"),
                        ("2027-03-14T00:00:00-07:00", "2027-03-15T00:00:00-06:00"),
                        ("2026-10-31T12:00:00-06:00", "2026-11-01T12:00:00-07:00")):
-        item = _instance(attendees=declined, start=start, end=end)
-        assert plan(item, "p0 [auto] Kit lecture")[0] == ["remove"], start
-        assert se._build_busy_intervals(_solver_view(item)) == [], start
+        for busy, fields in ((False, {"attendees": me("declined")}),
+                             (False, {"transparency": "transparent"}),
+                             (False, {"transparency": "transparent", "attendees": me("accepted"), **own}),
+                             (True, {"transparency": "transparent", "attendees": me("accepted")}),
+                             (True, {"attendees": me("tentative")})):
+            item = _instance(start=start, end=end, **fields)
+            protected = cr.scan_google(lambda e, c: [item], lambda e, c, s: _master(start=start, end=end),
+                                       [{"email": "jo.ambrose4@example.com"}])
+            mirror = _mirror(summary="p0 [auto] Kit lecture", start=start, end=end)
+            ops = [a["op"] for a in cr.plan_actions(protected, {LECTURE_INFO_KEY: mirror}, set(), set())]
+            assert ("remove" in ops) is not busy, (start, fields)
+            whole = start.startswith("2027-03-14") and busy  # judged by its title until it has its mirror
+            events = _solver_view(item, *([mirror] if whole else []))
+            assert bool(se._build_busy_intervals(events)) is busy, (start, fields)
 
 
 def test_a_whole_day_with_no_flag_keeps_its_mirror_and_the_mirror_decides():
