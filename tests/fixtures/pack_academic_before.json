@@ -595,15 +595,15 @@
  "scheduling": {
   "prompts/CLAUDE-scheduling-remote.md": {
    "chars": 12694,
-   "sha256": "a315807e82e5eb8c940785405c09e400e376db3e775d64f2946b1fc18c72c85e"
+   "sha256": "17540b76dea1a772261abdcd223388ed351c45cff54e2509fa4bb1896f60fe78"
   },
   "prompts/CLAUDE-scheduling.md": {
    "chars": 9513,
    "sha256": "b4310242053452866cadb9c68dad0f0345e6d6e7c02a3205b82ba3935dc9664a"
   },
   "skills/scheduling-rules.md": {
-   "chars": 39863,
-   "sha256": "78ba364186f6d4df45cca193161394c5d26f36e21044c4681ef31d71381fa38c"
+   "chars": 39920,
+   "sha256": "d39f32a83abb17ff564fa1012b4cebdedf70ebd4cf0cb48c492a88a90c40ba6b"
   }
  },
  "tagger": {
