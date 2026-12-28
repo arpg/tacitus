@@ -770,7 +770,7 @@ def _left_all(src: Sources) -> list[dict]:
             named_ids.add(lid)
         if conv:
             named_convs.add(conv)
-    # With one list, a request that stands for one row takes that row's
+    # With one list (a draft's card: always), a request that stands for one row takes that row's
     # item's place once the list is built (its ref too, so an item the
     # owner opened, a reply being written, turns into its Send card).
     stand_ins: list[dict] = []
@@ -789,7 +789,8 @@ def _left_all(src: Sources) -> list[dict]:
             continue
         ids, convs = _card_keys(r.get("card"))
         # a Send card names its mail thread alone; a row card its row
-        one = src.one_list and (len(ids) == 1 or (not ids and len(convs) == 1))
+        drafted = (r.get("card") if isinstance(r.get("card"), dict) else {}).get("kind") in DRAFT_KINDS
+        one = (src.one_list or drafted) and (len(ids) == 1 or (not ids and len(convs) == 1))
         if not one:
             named_ids.update(ids)
             named_convs.update(convs)
@@ -1190,7 +1191,7 @@ def _returned(out: list[dict], src: Sources, taken, take) -> None:
 
 
 def _stand_in(out: list[dict], req: dict) -> list[dict]:
-    """One list: a request that stands for one row (a Send card for its
+    """A request that stands for one row (a Send card for its
     reply) takes the place and the ref of that row's item, and any other
     item of its row or thread goes; with no such item it is one of its own."""
     lid, conv = req.get("_lid") or "", req.get("_conv") or ""

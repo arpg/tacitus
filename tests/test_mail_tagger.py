@@ -1595,3 +1595,121 @@ def test_a_missing_program_is_no_answer(monkeypatch, tmp_path):
     monkeypatch.setattr(model_routing, "need_set_up", lambda *a: None)
     monkeypatch.setattr(mt, "_claude_cmd", lambda: [str(tmp_path / "no-such-program")])
     assert mt.ask_model("p", "haiku") == ({}, {"failed": "missing"})
+
+
+# ── a pause of the assistant ─────────────────────────────────────────
+
+@pytest.fixture
+def cron(run, tmp_path, monkeypatch):
+    """`mail_tagger.py tick` as the schedule runs it, on a made-up mailbox."""
+    import ea_config
+    monkeypatch.setattr(retry_policy, "TICK_BACKOFF_FILE", tmp_path / "tick-backoff.json")
+    real = mt.enabled
+    monkeypatch.setattr(mt, "enabled", lambda: True)
+    guarded, now = mt.guarded_tick, {}
+
+    def with_box(**kw):
+        return guarded(graph=now["box"], now=now["at"], vocab=VOCAB, asker=now["model"], state_path=run.path,
+                       log_path=tmp_path / "log.jsonl", router=lambda inbox, **k: now["routed"].append(inbox) or {},
+                       **kw)
+    monkeypatch.setattr(mt, "guarded_tick", with_box)
+
+    def go(box, model, at, state="running", *args):
+        now.update(box=box, model=model, at=at, routed=[])
+        if state:  # None: the pause as the files say it
+            monkeypatch.setattr(ea_config, "scheduled_pause",
+                                lambda: (state, "" if state == "running" else "the line."))
+        return mt.main(["tick", *args])
+    go.now, go.enabled = now, real
+    return go
+
+
+@pytest.mark.parametrize("state, code", [("paused", 0), ("owner-paused", 0), ("unreadable", 1)])
+def test_in_a_pause_no_model_is_asked_and_the_other_work_goes_on(cron, run, capsys, state, code):
+    answered = _mail(5, T0 - timedelta(hours=3), cats=["auto-tagged", "needs-reply"])
+    sent = {**_mail(6, T0, cid="c5"), "sentDateTime": mt._iso(T0)}
+    box, model = Box([_mail(0, T0 - timedelta(minutes=1)), answered], [sent]), Model()
+    assert cron(box, model, T0, state) == code
+    assert model.calls == [] and box.tags(0) == [] and set(run.state()["waiting"]) == {"m0"}
+    assert run.state()["waiting"]["m0"]["tries"] == 0 and run.state()["failures"] == {}
+    assert box.tags(5) == ["auto-tagged", "awaiting-reply"], "the answered mail is flipped with no model"
+    assert "m0" in [m["id"] for m in cron.now["routed"][0]], "the plugin triggers see the new mail"
+    lines = capsys.readouterr().out.splitlines()
+    assert sum("the line." in ln for ln in lines) == 1
+    import sentinel
+    assert sentinel._TAGGER_RUN_LINE.match(lines[0]) and sentinel._TAGGER_RUN_LINE.match(lines[1])
+
+
+@pytest.mark.parametrize("days", [1, 20])
+def test_mail_from_a_pause_is_sorted_on_the_first_tick_after_it(cron, run, days):
+    """Also after a pause longer than mail waits for a model that is down."""
+    box, model = Box([_mail(0, T0 - timedelta(minutes=1))]), Model()
+    at, end = T0, T0 + timedelta(days=days)
+    while at < end:
+        cron(box, model, at, "paused")
+        at += timedelta(hours=6)
+    box.inbox.append(_mail(1, at - timedelta(minutes=1)))
+    cron(box, model, at, "paused")
+    assert model.calls == [] and set(run.state()["waiting"]) == {"m0", "m1"}
+    assert cron(box, model, at + timedelta(minutes=2)) == 0
+    assert box.tags(0) == box.tags(1) == ["auto-tagged", "bs-ai", "fyi"] and run.state()["waiting"] == {}
+
+
+def test_a_paused_tick_does_not_read_the_mail_that_waits_for_a_model(cron, run):
+    box, model = Box([_mail(0, T0 - timedelta(minutes=1))]), Model()
+    for day in range(4):  # from the third one on, the listing does not hold it
+        cron(box, model, T0 + timedelta(days=day), "paused")
+    assert box.reads == [] and set(run.state()["waiting"]) == {"m0"}
+
+
+@pytest.mark.parametrize("state, code", [("paused", 0), ("unreadable", 1)])
+def test_a_tick_skipped_after_a_429_still_says_the_pause_cannot_be_read(cron, capsys, state, code):
+    box = Box([_mail(0, T0)])
+    retry_policy.TickBackoff(mt.BACKOFF_JOB).throttled()
+    assert cron(box, Model(), T0, state) == code
+    assert box.asks == [] and "skipped; Graph throttled" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("plugin", [False, True])
+@pytest.mark.parametrize("by_owner", [False, True])
+def test_a_damaged_ea_config_does_not_turn_the_tagger_off(cron, run, tmp_path, monkeypatch, capsys, plugin, by_owner):
+    """The real file, enabled() and pause: mail that waited in the pause, and
+    mail that came while the file was damaged, are tagged after the repair,
+    also when the owner's own pause holds meanwhile."""
+    import ea_config
+    import policy_switches
+    path = tmp_path / "ea-config.json"
+    monkeypatch.setattr(ea_config, "CONFIG_FILE", path)
+    monkeypatch.setattr(ea_config, "PAUSE_READ_WAIT_S", 0)
+    monkeypatch.setattr(policy_switches, "owner_paused_strict", lambda: owner["paused"])
+    monkeypatch.setattr(mt, "enabled", cron.enabled)
+    monkeypatch.setattr(mt, "_plugin_triggers", lambda: plugin)
+    owner = {"paused": False}
+    box, model = Box([_mail(0, T0 - timedelta(minutes=1))]), Model()
+
+    def write(on):
+        path.write_text(json.dumps({"ea_enabled": on, "mail_tagger": {"enabled": True}}))
+
+    write(False)
+    assert cron(box, model, T0, None) == 0
+    held = run.state()
+    path.write_text(path.read_text()[:-9])
+    owner["paused"] = by_owner
+    box.inbox.append(_mail(1, T0 + timedelta(minutes=1)))
+    capsys.readouterr()
+    for minute in (2, 4):
+        assert cron(box, model, T0 + timedelta(minutes=minute), None) == (0 if by_owner else 1)
+        out = capsys.readouterr().out
+        assert ("paused by the owner" if by_owner else "REFUSED: the pause cannot be read") in out
+        assert "disabled" not in out and len(out.splitlines()) == 1
+    assert run.state() == held and set(held["waiting"]) == {"m0"} and model.calls == []
+    write(True)
+    owner["paused"] = False
+    assert cron(box, model, T0 + timedelta(hours=2), None) == 0
+    assert box.tags(0) == box.tags(1) == ["auto-tagged", "bs-ai", "fyi"]
+
+
+def test_a_dry_run_by_hand_does_not_look_at_the_pause(cron):
+    box, model = Box([_mail(0, T0 - timedelta(minutes=1))]), Model()
+    assert cron(box, model, T0, "unreadable", "--dry-run") == 0
+    assert len(model.calls) == 1 and box.patches == []

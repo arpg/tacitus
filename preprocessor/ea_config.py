@@ -433,6 +433,17 @@ def scheduled_pause() -> tuple[str, str]:
                           "python3 scripts/ea-doctor.py names the repair (its pause rows).")
 
 
+def pause_exit(job: str) -> int | None:
+    """None when a scheduled run may start, else the exit code it ends with
+    after its one log line here: 0 while the assistant is paused, 1 when the
+    pause cannot be read. For a job whose whole run waits for the pause."""
+    state, line = scheduled_pause()
+    if state == "running":
+        return None
+    print(f"{job}: {line}")
+    return 1 if state == "unreadable" else 0
+
+
 def is_eval_postcommit_enabled(config_path: Path | None = None) -> bool:
     """Post-commit hook unit test + prompt-only eval toggle."""
     return bool(load(config_path).get("eval_postcommit_enabled", True))

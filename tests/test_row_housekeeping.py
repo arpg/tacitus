@@ -247,3 +247,15 @@ def test_on_the_web_chat_what_changed_goes_to_the_light_and_only_the_questions_p
     monkeypatch.setattr(chat_notify, "light_carries", lambda kind: False)  # Slack
     hk.tell(rec)
     assert sent == [(False, hk.tell_text(rec))]
+
+
+@pytest.mark.parametrize("state, code", [("paused", 0), ("unreadable", 1)])
+def test_a_pause_holds_the_housekeeping_started_on_its_own(priv, monkeypatch, capsys, state, code):
+    import ea_config
+    ran = []
+    monkeypatch.setattr(hk, "run", lambda **kw: ran.append(kw["dry_run"]) or {"read": []})
+    monkeypatch.setattr(ea_config, "scheduled_pause", lambda: (state, "the line."))
+    assert hk.main(["run"]) == code
+    assert ran == [] and capsys.readouterr().out == "row_housekeeping: the line.\n"
+    hk.main(["run", "--dry-run"])
+    assert ran == [True], "a dry run by hand reads"

@@ -1521,3 +1521,20 @@ def test_no_second_try_starts_once_the_reads_time_is_over(sealed, monkeypatch):
 def test_a_row_at_facts_keeps_the_mark_that_a_read_helps():
     assert mp.facts_view({"id": "m1", "remote_unread": True, "read_again": True, "text": "x"}) == {
         "id": "m1", "remote_unread": True, "read_again": True}
+
+
+@pytest.mark.parametrize("state, code", [("paused", 0), ("unreadable", 1)])
+def test_a_pause_holds_the_reads_and_the_clock(priv, monkeypatch, capsys, state, code):
+    """The clock stays, so the first tick after the pause lists its mail."""
+    import ea_config
+    ticks = []
+    monkeypatch.setattr(mp._owner_trust, "is_owner_process", lambda: True)
+    before = mp.load_state()
+    monkeypatch.setattr(mp, "tick", lambda: ticks.append(1) or {"listed": 0})
+    monkeypatch.setattr(ea_config, "scheduled_pause", lambda: (state, "the line."))
+    assert mp.main(["tick"]) == code
+    assert ticks == [] and mp.load_state() == before
+    assert capsys.readouterr().out == "mail_privacy tick: the line.\n"
+    monkeypatch.setattr(ea_config, "scheduled_pause", lambda: ("running", ""))
+    mp.main(["tick"])
+    assert ticks == [1]

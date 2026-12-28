@@ -113,8 +113,9 @@ def test_a_kept_proposal_reads_the_fixed_words_alone():
 
 
 def test_a_send_card_for_a_reply_takes_its_items_place_and_its_ref():
-    """One list: the reply's item turns into the way to its Send card, under
-    the same ref, so an open card follows; off, the card is its own item."""
+    """The reply's item turns into the way to its Send card, under the same
+    ref, so an open card follows, with one list on or off (2026-12-28: off,
+    the open item kept its old text and never showed the card)."""
     send = F.request("w51", "send", "Send email", "Re: Data access form", "To Alex Kim")
     send["card"]["actions"][0]["value"] = '{"conversation_id": "conv-r2", "draft_id": "d1"}'
     src = one_list()
@@ -127,7 +128,9 @@ def test_a_send_card_for_a_reply_takes_its_items_place_and_its_ref():
     assert ids(card) == ["open"] and card["goto"].endswith("/w51")
     src.one_list = False
     left = H.left(src)
-    assert any(x["id"] == "request:w51" for x in left) and not any(x["id"] == "reply:response-r2" for x in left)
+    assert [x["kind"] for x in left if x["id"] == "reply:response-r2"] == ["request"]
+    assert not any(x["id"] == "request:w51" for x in left)
+    assert I.item(src, "reply:response-r2")["req"]["id"] == "w51"
 
 
 def test_a_reply_being_written_says_so_and_offers_only_its_conversation():

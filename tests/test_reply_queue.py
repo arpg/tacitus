@@ -168,6 +168,18 @@ def _insert(path, rid, *, status="open", snooze_until=None, follow_up_after=None
     conn.close()
 
 
+def test_an_entry_names_everyone_who_asked_on_the_row():
+    """The Draft turn's keep check reads the entry, not the row."""
+    (e,) = _backlog([_row("pat", 4)])
+    assert e["from"] == "pat@example.edu" and "earlier_senders" not in e
+    (e,) = _backlog([_row("pat", 4, from_email="kim@example.net", earlier_senders=["lee@example.org"])])
+    assert e["from"] == "pat@example.edu"
+    assert e["earlier_senders"] == ["lee@example.org", "kim@example.net"]
+    import remote_briefing as rb
+    (c,) = rb.backlog_candidates({"reply_backlog": [e]}).values()
+    assert c["from"] == e["from"] and c["earlier_senders"] == e["earlier_senders"]
+
+
 def test_note_reply_records_the_message_it_was_about(db):
     brief = _row("pat", 3)["thread_brief"]
     _insert(db, "row-1", metadata={"thread_brief": brief})
