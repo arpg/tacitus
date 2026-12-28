@@ -56,7 +56,7 @@ def _login_lost_message() -> str:
     failures'). With the card under it, hosted_failure.with_card changes its
     second sentence. Slack alone and a Mac have no card, so there the step
     comes first; the step on a Mac makes the new token."""
-    _login = _claude_login
+    from preprocessor import claude_login as _login
     step = _login.sign_in_command(_login.ASSISTANT, CLAUDE_BIN)
     makes_token = _login.TOKEN_SCRIPT.name in step
     token = "" if makes_token else (

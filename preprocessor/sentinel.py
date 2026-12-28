@@ -39,6 +39,8 @@ Checks:
   17. the ledger's parts column and guards   (added or put back here as on
                                               every open; alerts when they
                                               cannot be)
+  18. the privacy rules can be read          (else mail is held back, and on
+                                              Slack no status light says why)
 
 Alerting:
   - The status light's plain words for each problem first (status_light.
@@ -1471,6 +1473,19 @@ def check_pause_readable() -> tuple[bool, str]:
     return (state != "unreadable", line or "not paused")
 
 
+def check_privacy_readable() -> tuple[bool, str]:
+    """Whether the owner's privacy rules, keep list and mail gate settings
+    can be read, while mail is held back when they cannot
+    (privacy_rules.notice): the status light's line and the repair, with no
+    text of a rule."""
+    try:
+        import privacy_rules
+        line, todo = privacy_rules.notice()
+    except Exception as e:
+        return (True, f"privacy rules check skipped ({type(e).__name__})")
+    return (not line, f"{line} Repair: {todo}" if line else "the privacy rules can be read")
+
+
 def check_ledger_parts() -> tuple[bool, str]:
     """The ledger's parts column, its index and its shape guards
     (ledger.parts_health): the same step every open of the ledger runs, so
@@ -1508,6 +1523,7 @@ CHECKS = [
     ("mail_mediator", check_mail_mediator),
     ("pause_readable", check_pause_readable),
     ("ledger_parts", check_ledger_parts),
+    ("privacy_readable", check_privacy_readable),
 ]
 
 
@@ -1594,9 +1610,14 @@ def _alert_text(failing: list[dict]) -> str:
     return "\n".join(lines)
 
 
+# The titles of the checks that the light asks for itself (status_light.SENTINEL_NOISE).
+_OWN_TITLES = {"pause_readable": "The pause setting cannot be read",
+               "privacy_readable": "Your privacy rules cannot be read"}
+
+
 def _recovery_text(checks: set[str]) -> str:
     import brand
-    titles = sorted({(_light_words(check) or ("A check failed",))[0] for check in checks})
+    titles = sorted({(_light_words(check) or (_OWN_TITLES.get(check, "A check failed"),))[0] for check in checks})
     return f":white_check_mark: *{brand.product()} is well again.* This is over: {', '.join(titles)}."
 
 

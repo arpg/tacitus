@@ -977,10 +977,19 @@ def local_ready(cfg: dict) -> bool:
     return bool(cfg.get("endpoint") and cfg.get("model"))
 
 
+def keeps_mail(cfg: dict) -> bool:
+    """The keep levels of mail are in force: with a local model set up, and
+    while the file that says so cannot be read (remote_llm.config,
+    `keep_unread`)."""
+    return local_ready(cfg) or bool(cfg.get("keep_unread"))
+
+
 def keep_listed(cfg: dict) -> bool:
-    """The keep list keeps something: it names a domain or an address, or
-    its admissions rule is on (remote_llm.config() reads a missing value
-    as on)."""
+    """The keep list keeps something: it names a domain or an address, its
+    admissions rule is on (remote_llm.config() reads a missing value as
+    on), or it cannot be read."""
+    if cfg.get("keep_unread"):
+        return True
     ks = cfg.get("keep_from_frontier")
     if not isinstance(ks, dict):
         ks = cfg.get("keep_from_anthropic") or {}
@@ -1007,7 +1016,11 @@ def choice(task: str, *, cfg: dict | None = None, routing: dict | None = None) -
     if v == "local" and chat_floor_holds(task):
         return "hosted"
     if v == "local":
-        return "local" if local_ready(_remote_cfg(cfg)) else "hosted"
+        rc = _remote_cfg(cfg)
+        if local_ready(rc):
+            return "local"
+        # No model to name, and a keep list nobody can read: the gate stays.
+        return "auto" if task in KEEP_FLOORED and rc.get("keep_unread") else "hosted"
     if v == "hosted" and task in KEEP_FLOORED and keep_listed(_remote_cfg(cfg)):
         return "auto"
     return v
@@ -1023,9 +1036,10 @@ def local(task: str, *, switch_local: bool, cfg: dict | None = None,
 
 def mail_mode(raw: str, cfg: dict | None = None, routing: dict | None = None) -> str:
     """The mail part's mode after the table: `local` lifts off and shadow
-    to enforce (sealed and ghost stay); `hosted` turns the gate off."""
+    to enforce (sealed and ghost stay), with settings that cannot be read
+    too; `hosted` turns the gate off."""
     c = choice("mail", cfg=cfg, routing=routing)
-    if c == "local" and raw in ("off", "shadow"):
+    if raw in ("off", "shadow") and (c == "local" or value("mail", routing) == "local" and c == "auto"):
         return "enforce"
     if c == "hosted":
         return "off"
