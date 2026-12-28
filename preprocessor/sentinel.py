@@ -4,7 +4,7 @@ Runs as the owner every 10 minutes, from the schedule each install gets
 (scripts/install/install_plan.py: the owner's crontab, or the scheduler
 container's), independent of the chat bot process and the run-agent.sh
 pipeline it monitors. No model tokens. Alerts ONLY when something is wrong
-(plus one "recovered" message when a problem clears).
+(plus one message that all is well when a problem clears).
 
 The bot's internal watchdog can only protect a *running* process, and a
 cron failure only lands in a log file. This sentinel is the outside
@@ -40,6 +40,9 @@ Checks:
                                               cannot be)
 
 Alerting:
+  - The status light's plain words for each problem first (status_light.
+    SENTINEL_WORDS), and the technical detail on one line under them
+    (_alert_text). The message that all is well names the same titles.
   - One consolidated message to the 'ea-assistant' webhook, bypassing the
     quiet-hours deferral queue (the sentinel must not depend on the flush
     cron it monitors).
@@ -1589,7 +1592,7 @@ def _post_alert(text: str) -> bool:
     try:
         if chat_alerts.post_to_chat(
                 "personal",
-                f"[EA SENTINEL — fallback channel]\n{text}",
+                f"[The health channel did not take this.]\n{text}",
                 priority="urgent", _bypass_quiet=True):
             return True
     except Exception:
@@ -1597,6 +1600,40 @@ def _post_alert(text: str) -> bool:
     _log_local({"ts": datetime.now(timezone.utc).isoformat(),
                 "event": "alert_delivery_failed", "text": text})
     return False
+
+
+def _light_words(check: str, detail: str = "") -> tuple[str, str] | None:
+    """The status light's title and sentence for a check (status_light.
+    SENTINEL_WORDS); None for one it has no words for, or when the light
+    cannot be read: an alert goes out without them."""
+    try:
+        import status_light
+        if check in status_light.SENTINEL_WORDS:
+            return status_light._sentinel_words(check, detail)[1:3]
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _alert_text(failing: list[dict]) -> str:
+    """The alert: each problem in the light's words, and what a technical
+    person needs on one line under them. A phone shows only the beginning,
+    so the first problem's title comes first."""
+    import brand
+    lines = []
+    for r in failing:
+        detail = " ".join(str(r["detail"]).split())
+        words = _light_words(r["check"], detail)
+        lines += [f":rotating_light: *{words[0]}*: {words[1]}", detail] if words else [f":rotating_light: {detail}"]
+    lines.append(f"_From {brand.product()}'s health check. It says this once a day while it lasts, "
+                 "and tells you when it is over._")
+    return "\n".join(lines)
+
+
+def _recovery_text(checks: set[str]) -> str:
+    import brand
+    titles = sorted({(_light_words(check) or ("A check failed",))[0] for check in checks})
+    return f":white_check_mark: *{brand.product()} is well again.* This is over: {', '.join(titles)}."
 
 
 def _push_alert(text: str, note: str = "found a problem with itself. Look at the computer that runs it.") -> bool:
@@ -1824,12 +1861,7 @@ def cmd_check(as_json: bool, force_alert: bool) -> int:
 
     if failing:
         if force_alert or _alert_due(state, new, now_ts):
-            lines = [f":rotating_light: *EA SENTINEL* — "
-                     f"{len(failing)} problem(s) detected"]
-            lines += [f"• {r['detail']}" for r in failing]
-            lines.append(f"_re-alerts every {REALERT_HOURS}h while unchanged; "
-                         f"recovery posts automatically_")
-            text = "\n".join(lines)
+            text = _alert_text(failing)
             delivered = _post_alert(text)
             if not delivered or any(r["check"] == "service_active" for r in failing):
                 delivered = _push_alert(text) or delivered
@@ -1859,8 +1891,7 @@ def cmd_check(as_json: bool, force_alert: bool) -> int:
         _save_state({**state, "fingerprint": "", "known": known, "was": was_fp})
     elif _save_state({}) and was_fp:
         if last_alert:      # an alert that reached nobody has no recovery to tell
-            was = ", ".join(sorted({key.split(":")[0] for key in was_fp.split(",")}))
-            text = f":white_check_mark: *EA SENTINEL*: all checks recovered (was: {was})"
+            text = _recovery_text({key.split(":")[0] for key in was_fp.split(",")})
             if not _post_alert(text):
                 _push_alert(text, "is well again.")
         _log_local({"ts": datetime.now(timezone.utc).isoformat(),

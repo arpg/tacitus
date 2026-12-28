@@ -969,7 +969,7 @@ def test_fallback_channel_on_primary_failure():
         channels = [c["channel"] for c in rec.calls]
         assert channels.count("ea-assistant") == 2  # initial + retry
         assert channels[-1] == "personal"
-        assert "fallback" in rec.calls[-1]["text"]
+        assert rec.calls[-1]["text"].startswith("[The health channel did not take this.]\n")
 
 
 def test_total_delivery_failure_logs_locally():
@@ -1012,7 +1012,7 @@ def test_recovery_message_once():
             rc = sentinel.cmd_check(as_json=False, force_alert=False)
             assert rc == 0
             assert len(rec.calls) == 2
-            assert "recovered" in rec.calls[-1]["text"]
+            assert "is well again" in rec.calls[-1]["text"]
             # Second clean run: no more messages
             rc = sentinel.cmd_check(as_json=False, force_alert=False)
             assert rc == 0
@@ -1021,6 +1021,22 @@ def test_recovery_message_once():
             sentinel.CHECKS = orig_checks
             sentinel._ea_enabled = orig_enabled
             sentinel.sys.modules.pop("chat_alerts", None)
+
+
+def test_an_alert_has_the_lights_words_first_and_the_detail_on_one_line(monkeypatch):
+    import brand
+    import status_light
+    title, line = status_light.SENTINEL_WORDS["service_active"][1:3]
+    said = sentinel._alert_text([
+        {"check": "service_active", "detail": "ea-chat-bot is failed;\nfix: sudo systemctl restart ea-chat-bot"},
+        {"check": "crontab_drift", "detail": "the crontab differs"}]).splitlines()
+    assert said[:3] == [f":rotating_light: *{title}*: {line}",
+                        "ea-chat-bot is failed; fix: sudo systemctl restart ea-chat-bot",
+                        ":rotating_light: the crontab differs"]
+    assert brand.product() in said[3] and "SENTINEL" not in "\n".join(said)
+    monkeypatch.setitem(sys.modules, "status_light", None)
+    assert ":rotating_light: down" in sentinel._alert_text([{"check": "service_active", "detail": "down"}]), \
+        "words that cannot be read stop no alert"
 
 
 def test_ea_disabled_skips_everything():

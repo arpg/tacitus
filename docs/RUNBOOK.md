@@ -31,6 +31,9 @@ alert.
   light on the web chat. A stopped bot also goes to your phone push, if you
   set one up ([SETUP.md](SETUP.md)). With no chat and no push, the alert is
   only in `~/.ea-private/logs/sentinel.log` and in `sentinel.py status`.
+- **What an alert says.** For each problem, the status light's title and
+  sentence come first. The line under them has the technical detail and the
+  command that repairs it.
 - **How often.** The same problem gives one alert a day, and a different
   problem alerts at once. An alert that reached nobody is tried again on the
   next runs, then once an hour.

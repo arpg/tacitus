@@ -149,4 +149,4 @@ def world(install, monkeypatch):
 
 
 def recovered(said):
-    return [at for at, text in said if "recovered" in text]
+    return [at for at, text in said if "is well again" in text]

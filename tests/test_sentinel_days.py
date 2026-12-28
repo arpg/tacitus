@@ -39,7 +39,22 @@ def test_a_lasting_fault_is_one_alert_a_day_and_one_recovery(world, kind):
     assert [at.day for at, _ in said] == [9, 10, 11, 12]
     w.inst.down = set()
     said = w.run(datetime(2026, 6, 17), every=1800)
-    assert len(said) == 1 and "recovered (was: mail_mediator)" in said[0][1]
+    assert len(said) == 1 and said[0][1].endswith("is well again.* This is over: Mail helper stopped.")
+
+
+def test_the_message_that_all_is_well_names_the_titles_and_no_key(world):
+    import re
+    import status_light
+    w = world()
+    w.inst.down = {"ea-chat-bot", "ea-mail-mediator"}
+    alert = w.run(w.now().replace(tzinfo=None) + timedelta(minutes=30))
+    title = status_light.SENTINEL_WORDS["service_active"][1]
+    assert len(alert) == 1 and alert[0][1].startswith(f":rotating_light: *{title}*")
+    assert "sudo systemctl restart ea-chat-bot" in alert[0][1]
+    w.inst.down = set()
+    [(_at, text)] = w.run(w.now().replace(tzinfo=None) + timedelta(hours=3))
+    assert title in text and "Mail helper stopped" in text
+    assert not re.search(r"service_active|mail_mediator|[0-9a-f]{10}", text)
 
 
 def test_a_lost_sign_in_with_its_failed_runs_is_one_alert_a_day(world):
