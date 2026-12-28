@@ -5262,7 +5262,9 @@ function passkeyRow(d) {
   // Where the passkeys were made (the host alone), as the bot remembers it: the gate says it anew at each send.
   const hosts = [...new Set((d.origins || []).map(hostOf))], here = (d.origins || []).includes(location.origin);
   const at = hosts.length ? ` Made at ${hosts.join(', ')}${here ? '' : `; this is ${location.host}`}.` : '';
-  $('passkey-detail').textContent = d.pending
+  $('passkey-detail').textContent = d.unusable
+    ? `Not working: the passkey file on your computer cannot be used, so Send can be refused. To see what to do, run there: ${d.status_command}`
+    : d.pending
     ? `Made on this address, code ${d.pending.code}. To turn it on, run on your computer: ${d.command} (check that it shows the same code).`
     : d.passkeys ? `On: a send asks this device to confirm it is you (${d.passkeys} installed).${at} Tap to add this device.`
       : 'Off. Tap to make one on this device: each send then asks for your face, finger or device code.';
@@ -5271,6 +5273,7 @@ function passkeyRow(d) {
 async function passkeyMake() {
   try {
     const d = await call('GET', '/settings/passkey');
+    if (d.unusable) { passkeyRow(d); return; } // a new passkey cannot be turned on until the file is mended
     const made = await navigator.credentials.create({ publicKey: {
       challenge: unB64u(d.challenge), rp: { id: location.hostname, name: B.product },
       user: { id: unB64u(d.user.id), name: d.user.name, displayName: d.user.name },

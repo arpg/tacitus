@@ -147,14 +147,30 @@ WantedBy=multi-user.target
 UNIT
 }
 
-set_flag(){  # $1 = true|false ; written as ea-bot so the config stays ea-bot:ea
+set_flag(){  # $1 = true|false, or check to read it and write nothing; written as ea-bot so the config stays ea-bot:ea
   # From /: on macOS a process ea-bot starts in the owner's checkout cannot
   # read its working directory, and python3 then stops at its first import.
+  # A config that is there and cannot be used stays as it is: the pause, the
+  # mode and the switches in it are the person's.
   ( cd / && sudo -u ea-bot /usr/bin/env python3 - "$CONFIG" "$1" ) <<'PY'
 import json, os, sys
 path, val = sys.argv[1], sys.argv[2] == "true"
-try: cfg = json.load(open(path))
-except Exception: cfg = {}
+try:
+    cfg = json.loads(open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb").read().decode("utf-8"))
+except FileNotFoundError:
+    cfg = {}
+except OSError as e:
+    sys.exit("  %s was left as it is: ea-bot cannot read it (%s). To start a new one, as yourself "
+             "run: sudo -u ea-bot mv %s %s.old. Then run python3 scripts/install/user_init.py --phase profile, "
+             "then this again." % (path, e.strerror, path, path))
+except (ValueError, RecursionError):
+    cfg = None
+if not isinstance(cfg, dict):
+    sys.exit("  %s is damaged, so it was left as it is. As yourself, run python3 scripts/install/user_init.py "
+             "--phase profile (it keeps your file under another name and starts a new one), then run this "
+             "again." % path)
+if sys.argv[2] == "check":
+    sys.exit(0)
 mm = cfg.get("mail_mediation")
 mm = mm if isinstance(mm, dict) else {}
 mm["enabled"] = val
@@ -230,9 +246,10 @@ status(){
 rollback(){
   need_root --rollback
   ylw "Rolling back mail mediation..."
-  set_flag false
   # The ea-bot-owned config flag is advisory (mediation fails closed while the
-  # unit exists); the owner-owned kill file is what actually turns it off.
+  # unit exists); the owner-owned kill file is what actually turns it off, so
+  # a flag that was not written does not stop the rollback.
+  set_flag false || ylw "  mail_mediation.enabled was not changed (see above); the rollback goes on without it"
   lock_tokens || fail "the auth directory is not locked; the kill file was not written"
   ( tc_enter "$AUTH_PHYS" && install -o "$REAL_USER" -g "$REAL_GROUP" -m 600 /dev/null ./mediation-disabled ) \
     || fail "could not write the kill file in $AUTH"
@@ -246,6 +263,9 @@ rollback(){
 enable(){
   need_root
   [ -f "$MEDIATOR_PY" ] || fail "deployed mail_mediator.py missing at $MEDIATOR_PY -- deploy the source first (scripts/install/setup-ea-user.sh Step 3)"
+
+  # Before the first change: a config the flag cannot go into stops here.
+  set_flag check || fail "$CONFIG cannot take the setting (see above); nothing was changed"
 
   ylw "[0/3] the auth directory and every token in it to ${REAL_USER} (the old modes recorded once)"
   lock_tokens || fail "the tokens could not be locked; nothing else changed"

@@ -46,6 +46,14 @@ off, since what the old one said is not known; the mode question changes the mod
 `policy_switches.py resume` and `set` change the rest after setup. `scripts/install/setup.sh` does the
 same before it reads the mode.
 
+After the root step the writers read a settings file with the assistant's own access, as they write it. A
+file that this access cannot read, or that is not a plain file, stops the phase, and nothing is written.
+
+A step that changes one setting in a file (mail mediation, the Claude token, a passkey for Send) starts
+an empty file only when there is none. When the file is there and is damaged or cannot be read, the
+step leaves it as it is, names it and says what to do. In Docker the containers start all the same.
+`setup.sh` does the same with a cron table it cannot read, and saves its entries for later.
+
 The page has a Previous button, so a phase posted again must not undo a
 later one. The scheduling writer keeps the reply styles (the style
 phase) and the VIP contacts the EA learned. The autonomy writer takes

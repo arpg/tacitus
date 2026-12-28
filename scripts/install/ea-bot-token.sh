@@ -100,11 +100,14 @@ import json, os, sys
 path = sys.argv[1]
 token = sys.stdin.read().strip()
 try:
-    d = json.load(open(path))
-except (OSError, ValueError):
+    d = json.loads(open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb").read().decode("utf-8"))
+except FileNotFoundError:
     d = {}
-if not isinstance(d, dict):
-    d = {}
+except (OSError, ValueError, RecursionError):
+    d = None
+if not isinstance(d, dict) or not isinstance(d.get("env", {}), dict):
+    sys.exit("ea-bot-token: " + path + " cannot be read or is damaged, so it was left as it is and the token was not stored. "
+             "Correct the file or move it away, then run this again.")
 d.setdefault("env", {})["CLAUDE_CODE_OAUTH_TOKEN"] = token
 os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
 fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
