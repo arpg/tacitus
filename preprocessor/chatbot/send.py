@@ -951,8 +951,9 @@ def handle_cancel_send(ev: "_chat.ActionEvent"):
     dm_channel, message_ts = ev.card.channel, ev.card.id
     result_channel = ea_channel or dm_channel
 
-    # Keep the draft in Outlook for editing — don't delete it
-    _replace_buttons_with_status(dm_channel, message_ts, ":no_entry_sign: Send cancelled. Draft kept in Outlook.")
+    # The draft stays in its mail program for editing.
+    client = _mail_client_name(value.get("email_system") or "outlook")
+    _replace_buttons_with_status(dm_channel, message_ts, f":no_entry_sign: Send cancelled. Draft kept in {client}.")
     try:
         from preprocessor import draft_ab as _draft_ab
         _draft_ab.note_cancel(draft_id)

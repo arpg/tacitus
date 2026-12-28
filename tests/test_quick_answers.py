@@ -212,6 +212,7 @@ class Harness:
               "_drop_button_payload": lambda ref: None,
               "FRONTEND": Front(), "log": None}
         exec(_fn_src("_card_value"), ns)
+        exec(_fn_src("_mail_client_name"), ns)
         exec(_fn_src(name), ns)
         return ns[name]
 

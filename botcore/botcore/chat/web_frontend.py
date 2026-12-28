@@ -3226,6 +3226,21 @@ class WebStore:
             return out
         return self._transaction(run)
 
+    def fail_card(self, channel: str, mid: str, text: str) -> dict | None:
+        """Set `failed` on a card that still has its buttons, in one
+        transaction, with a `card` event: the message JSON. None, with
+        nothing written, when the message is no card any more."""
+        done = []
+
+        def change(row: sqlite3.Row) -> dict | None:
+            card = _loads(row["card"])
+            if row["kind"] != "card" or row["deleted_at"] is not None or not isinstance(card, dict):
+                return None
+            done.append(True)
+            return {"card": json.dumps({**card, "failed": text}), "updated_at": time.time()}
+        out = self._owner_write(channel, mid, "card", change)
+        return out if done else None
+
     # the owner's own edits, removals and reactions (the web app's)
 
     def _owner_write(self, channel: str, mid: str, event: str,
@@ -6069,6 +6084,10 @@ class WebFrontend(ChatFrontend):
         return self.store.change_message(ref.channel, ref.id, "card", kind="card",
                                          text=self._card_text(card),
                                          card=self._card_json(card)) is not None
+
+    def fail_card(self, ref: MessageRef, text: str) -> bool:
+        ref = self._canon_ref(ref)
+        return self.store.fail_card(ref.channel, ref.id, self._out(text)) is not None
 
     def replace_card_with_status(self, ref: MessageRef, text: str) -> bool:
         """The row becomes a `status` row; its text is the core's status line

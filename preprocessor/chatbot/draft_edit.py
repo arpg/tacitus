@@ -337,42 +337,82 @@ def _apply_draft_edit(meta: dict, new_body: str) -> None:
 HANDLED_DELETE_TIMEOUT_S = 120
 
 
-def _handled_delete_draft(draft_id: str) -> tuple[int, str]:
-    """(rc, why) for the No reply needed button's delete-draft: 0 when the verb
-    finished, else a short reason. Exit 3 is the draft lock: a send holds
-    it, and the draft stays. The verb also finishes when it deletes nothing:
-    `why` is then DRAFT_NOT_THERE, or why the draft stays."""
+def _handled_delete_draft(draft_id: str, email_system: str = "outlook",
+                          gmail_email: str = "") -> tuple[int, str]:
+    """(rc, why) for No reply needed: delete the draft in the mail program
+    it is in. (0, "") only when that program says that it deleted it, and
+    (0, DRAFT_NOT_THERE) when there was no draft to delete. Any other
+    answer is a failure, whose `why` is the line for the owner: 3 when a
+    send holds the draft's lock, else 1. An answer that is not clear is
+    never told as a delete."""
     import subprocess as sp
+    client = _mail_client_name(email_system)
     if not draft_id:
-        return 1, "the card names no draft"
+        return 1, "Nothing was done: this card names no draft."
+    if email_system == "gmail":
+        if not gmail_email:
+            return 1, ("Nothing was done: I do not know which Gmail account this draft is in. "
+                       "Delete it in Gmail.")
+        verb = ["mail_actions.py", "delete-draft", "--provider", "gmail",
+                "--account", gmail_email, "--draft-id", draft_id]
+    else:
+        verb = ["graph_actions.py", "delete-draft", "--message-id", draft_id]
+    unclear = (1, f"{client} did not answer, so the draft may still be there. Nothing else was "
+                  f"done. Try again in a minute, or delete it in {client}.")
     try:
-        p = sp.run(["python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"),
-                    "delete-draft", "--message-id", draft_id],
+        p = sp.run(["python3", str(SCRIPT_DIR / "preprocessor" / verb[0]), *verb[1:]],
                    capture_output=True, text=True, timeout=HANDLED_DELETE_TIMEOUT_S,
                    cwd=str(SCRIPT_DIR))
     except Exception as e:
-        return 1, f"the delete did not finish: {type(e).__name__}"
+        log.warning(f"delete-draft did not finish: {type(e).__name__}")
+        return unclear
     if p.returncode == 3:
-        return 3, "the draft is being sent"
-    if p.returncode != 0:
-        return p.returncode, f"the delete failed with exit {p.returncode}"
+        return 3, "Nothing was done: the draft is being sent now."
     try:
         said = json.loads(p.stdout)
     except ValueError:
         said = {}
-    if not isinstance(said, dict) or said.get("status") != "refused":
+    if not isinstance(said, dict):
+        said = {}
+    if p.returncode == 0 and said.get("status") == "deleted":
         return 0, ""
+    # Outlook's verb refuses with exit 0; Gmail's gives an error with exit 1.
     error = str(said.get("error") or "")
-    return 0, (DRAFT_NOT_THERE if _send_error_is_missing(error)
-               else "it is not a draft any more" if error.startswith("not a draft")
-               else "it could not be read")
+    if _send_error_is_missing(error):
+        return 0, DRAFT_NOT_THERE
+    if error.startswith("not a draft"):
+        return 1, ("Nothing was done: it is not a draft any more, so it may have been sent. "
+                   f"Look in {client}.")
+    why = _plain_error(error, client) if error else ""
+    if not error or why == f"{client} did not answer":
+        return unclear
+    return 1, (f"Nothing was done: the draft was not deleted ({why}). "
+               f"Try again in a minute, or delete it in {client}.")
+
+
+# The drafts whose No reply needed is on its way: a second tap starts nothing.
+_HANDLED_BUSY: set = set()
+_HANDLED_LOCK = threading.Lock()
+
+
+def _handled_failed(channel: str, card_id: str, why: str) -> None:
+    """No reply needed did nothing: the Send card keeps its buttons and says
+    why. A front end that cannot draw a posted card again gets the line
+    under the card."""
+    try:
+        if FRONTEND.fail_card(_card_ref(channel, card_id), why):
+            return
+    except Exception as e:
+        log.warning(f"handled: the card was not drawn again: {e}")
+    FRONTEND.post(channel=channel, thread_ts=card_id, text=f":warning: {why}")
 
 
 @app.action("draft_handled")
 def handle_draft_handled(ev: "_chat.ActionEvent"):
     """No reply needed on a Send card (draft_handled): no reply is going
-    out. Delete the draft, archive the source thread and close the ledger
-    row, then say so."""
+    out. Delete the draft in its own mail program, archive the source
+    thread and close the ledger row, then say so. With no delete, nothing
+    closes and the card stays."""
     if not _verify_button_user(ev):
         return
     value = _card_value(ev)
@@ -385,20 +425,27 @@ def handle_draft_handled(ev: "_chat.ActionEvent"):
         return
     dm_channel, message_ts = ev.card.channel, ev.card.id
     channel = ea_channel or dm_channel
-    _replace_buttons_with_status(dm_channel, message_ts,
-                                 ":hourglass_flowing_sand: Deleting the draft...")
+    system, account = _draft_account(value)
+    with _HANDLED_LOCK:
+        if draft_id in _HANDLED_BUSY:
+            return
+        _HANDLED_BUSY.add(draft_id)
 
     def _run():
+        try:
+            _settle()
+        finally:
+            with _HANDLED_LOCK:
+                _HANDLED_BUSY.discard(draft_id)
+
+    def _settle():
         import subprocess as sp
-        rc, why = _handled_delete_draft(draft_id)
+        # The card stays as it is until the mail program has answered: a
+        # delete that fails changes nothing.
+        rc, why = _handled_delete_draft(draft_id, system, account)
         if rc != 0:
-            # The draft is still there (a send holds its lock, or the delete
-            # failed): close nothing and archive nothing, and say so.
             log.warning(f"handled: delete-draft failed: {why}")
-            _replace_buttons_with_status(
-                dm_channel, message_ts,
-                f":warning: Nothing was done: the draft was not deleted ({why}). "
-                f"Try again in a minute, or delete it in Outlook.")
+            _handled_failed(dm_channel, message_ts, why)
             return
         _mark_draft_confirmation(draft_id, "retired")
         closed: list = []
@@ -406,7 +453,8 @@ def handle_draft_handled(ev: "_chat.ActionEvent"):
                                 how="handled", announced=closed)
         _replace_buttons_with_status(
             dm_channel, message_ts,
-            _with_closed(":white_check_mark: No reply needed. The draft is deleted.", closed))
+            _with_closed(":white_check_mark: No reply needed." if why else
+                         ":white_check_mark: No reply needed. The draft is deleted.", closed))
         if not conversation_id:
             return
         try:
