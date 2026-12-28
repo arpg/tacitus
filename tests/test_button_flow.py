@@ -12,11 +12,13 @@ new mediated verb is a read (list-drafts).
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -428,7 +430,9 @@ def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
                                        warning=lambda *a, **k: None)}
     src = BOT_SRC[BOT_SRC.index("VANISHED_DRAFT_CHECK_S = "):BOT_SRC.index("def _sweep_late_resident_drafts")]
     exec(compile(src, "bot[vanished]", "exec"), ns)
-    rec = {"reads": [], "lines": [], "closed": [], "filed": [], "held": [], "moved": [], "sent": [],
+    exec(_fn_src("_move_draft_row") + "\n" + _fn_src("_card_says"), ns)
+    exec(bot_source.defs("_SEND_UNSURE", "_SEND_UNSURE"), ns)
+    rec = {"said": [], "reads": [], "lines": [], "closed": [], "filed": [], "held": [], "moved": [], "sent": [],
            "offered": []}
 
     def graph_json(*argv):
@@ -446,16 +450,11 @@ def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
         assert argv[:2] == ("get-thread", "--email")
         return {"messages": (threads or {}).get(argv[argv.index("--thread-id") + 1], [])}
 
-    def claim(d):
-        if confirms.get(d, {}).get("status") != "live":
-            return False
-        confirms[d]["status"] = "consumed"
-        return True
-
     class Cards:
         def by_ref(self, channel, ts):
-            conv = next((v.get("_conv", "") for v in confirms.values() if v["message_ts"] == ts), "")
-            return {"actions": {"approve_send": {"value": {"conversation_id": conv}}}}
+            row = next((v for v in confirms.values() if v["message_ts"] == ts), {})
+            return {"actions": {row.get("_action", "approve_send"): {
+                "value": {"conversation_id": row.get("_conv", "")}}}}
 
     def close(ch, th, conv, d, **kw):
         rec["closed"].append((conv, kw["how"], kw["sent_at"]))
@@ -463,7 +462,10 @@ def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
 
     ns.update({
         "_graph_json": graph_json, "_gmail_json": gmail_json, "_CARDS": Cards(),
-        "_load_draft_confirms": lambda: confirms, "_claim_settled_draft": claim,
+        # a read of the record is a copy, as one from its file is
+        "_load_draft_confirms": lambda: {d: dict(v) for d, v in confirms.items()},
+        "_save_draft_confirms": confirms.update, "_draft_confirm_lock": contextlib.nullcontext(),
+        "_post_result": lambda *a: rec["said"].append(a),
         "_replace_buttons_with_status": lambda ch, ts, text: rec["lines"].append((ts, text)),
         "_close_ledger_for_draft": close,
         "_note_draft_sent": lambda d, path, text, at: rec["sent"].append((d, path, text, at)),
@@ -599,6 +601,122 @@ def test_a_gmail_draft_sent_or_deleted_there_settles_its_card():
     assert rec["lines"][-1] == ("2", ":wastebasket: Deleted in Gmail; not sent.")
 
 
+def _unclear(ts, conv, at=POSTED, **extra):
+    """The row after a press that began at `at` and got no clear answer."""
+    return _live(ts, conv, **{"status": "retired", "status_at": at, "unsure": True, "unsure_at": at,
+                              "ea_channel": "main", "thread_ts": f"t{ts}", **extra})
+
+
+def test_a_draft_that_left_after_a_send_with_no_answer_is_not_called_unsent():
+    """The check looks for the mail of an unclear send: found, the card and
+    the conversation say "Sent." and the rows close. Not found, the card
+    says that it may have gone out, no row closes, Home does not say that
+    it was sent, and the mail is not looked for again."""
+    import home_items
+    gmail = {"email_system": "gmail", "gmail_email": GMAIL_OWNER}
+    confirms = {"dA": _unclear("1", "cA"), "dC": _unclear("3", "cC"),
+                "r1": _unclear("2", "tB", **gmail), "r2": _unclear("4", "tD", **gmail)}
+    convs = {"cC": [{"from": {"address": OWNER}, "sent": LATER, "text": "Yes.", "to": [], "cc": []}]}
+    threads = {"tD": [{"label_ids": ["SENT"], "date": LATER_RFC, "to": "", "cc": "", "body": "Yes."}]}
+    ns, rec = _vanished_ns(confirms, states=dict.fromkeys(confirms, "gone"), convs=convs,
+                           threads=threads)
+    unclear, grace = ns["_SEND_UNSURE"], ns["VANISHED_DELETE_GRACE_S"]
+
+    def check(at):
+        return ns["_reconcile_vanished_drafts"](force=True, now=at)
+    t0 = POSTED + 600
+    assert check(t0) == 2
+    assert sorted((ts, text.split("\n")[0]) for ts, text in rec["lines"]) == [
+        ("3", ":white_check_mark: Sent."), ("4", ":white_check_mark: Sent.")]
+    assert [(d, path) for d, path, *_ in rec["sent"]] == [("dC", "button"), ("r2", "button")]
+    assert sorted(c for c, *_ in rec["closed"]) == ["cC", "tD"]
+    assert rec["said"][0][:4] == ("main", "t3", "DM", "3")
+    assert rec["said"][0][4].startswith(":white_check_mark: Sent.")
+    rec["lines"].clear(), rec["closed"].clear(), rec["moved"].clear()
+    assert check(t0 + grace + 1) == 2
+    assert sorted(rec["lines"]) == [("1", unclear), ("2", unclear)]
+    assert rec["closed"] == rec["moved"] == [] and len(rec["sent"]) == len(rec["said"]) == 2
+    assert {confirms[d]["status"] for d in ("dA", "r1")} == {"retired"}
+    assert home_items.sent_of({d: confirms[d] for d in ("dA", "r1")}, now=POSTED) == []
+    rec["reads"].clear()
+    assert check(t0 + 3 * grace) == 0 and rec["reads"] == [], "a settled row is not read again"
+
+
+def test_the_mail_of_an_unclear_send_is_looked_for_since_its_press():
+    """Another mail of the owner's in the conversation, sent between the
+    card and the press, is not it. A mail sent before a newer card of the
+    same draft went up is."""
+    def mail(minute):
+        return [{"from": {"address": OWNER}, "sent": f"2026-09-21T14:{minute:02d}:00Z", "text": "Yes."}]
+    card = datetime.fromtimestamp(POSTED, timezone.utc)
+    assert (card.hour, card.minute) == (14, 13)
+    press = POSTED + 600                                       # 14:23
+    confirms = {"dOther": _unclear("1", "cOther", at=press),
+                "dNewer": _unclear("2", "cNewer", at=press, status="live", posted_at=press + 900)}
+    ns, rec = _vanished_ns(confirms, states=dict.fromkeys(confirms, "gone"),
+                           convs={"cOther": mail(20), "cNewer": mail(24)})
+    assert ns["_reconcile_vanished_drafts"](force=True, now=press + 1200) == 1
+    assert [d for d, *_ in rec["sent"]] == ["dNewer"] and [c for c, *_ in rec["closed"]] == ["cNewer"]
+    assert rec["held"][0][1]["since"] == press
+    assert confirms["dOther"]["status"] == "retired"
+
+
+def test_a_press_that_was_cut_off_says_that_its_result_is_not_known():
+    """The bot stopped while it sent: no result ever comes. A press that
+    may still run is left alone."""
+    press = POSTED + 600
+    row = {"status": "sending", "status_at": press, "ea_channel": "main"}
+    confirms = {"dSent": _live("1", "cSent", thread_ts="t1", **row),
+                "dLater": _live("2", "cLater", thread_ts="t2", _action="approve_schedule_send", **row)}
+    convs = {c: [{"from": {"address": OWNER}, "sent": "2026-09-21T14:23:30Z", "text": "Yes."}]
+             for c in ("cSent", "cLater")}
+    ns, rec = _vanished_ns(confirms, states=dict.fromkeys(confirms, "gone"), convs=convs)
+
+    def check(at):
+        return ns["_reconcile_vanished_drafts"](force=True, now=at)
+    lost = press + ns["PRESS_LOST_S"]
+    assert check(lost - 1) == 0 and rec["lines"] == rec["reads"] == []
+    assert check(lost) == 0
+    unsure, cut_off = ns["_SEND_UNSURE"], ns["_SCHEDULE_UNSURE"]
+    assert rec["lines"] == [("1", unsure), ("2", cut_off)]
+    assert [a[:4] for a in rec["said"]] == [("main", "t1", "DM", "1"), ("main", "t2", "DM", "2")]
+    assert [a[4] for a in rec["said"]] == [unsure, cut_off]
+    # The send is then looked for, since its press; a schedule sent nothing.
+    assert check(lost + 60) == 1
+    assert [d for d, *_ in rec["sent"]] == ["dSent"] and confirms["dSent"]["status"] == "consumed"
+    assert confirms["dLater"]["status"] == "retired" and "unsure" not in confirms["dLater"]
+
+
+def test_the_mail_of_an_unclear_send_is_not_looked_for_after_cancel_or_a_day():
+    confirms = {"dCancelled": _unclear("1", "c1", unsure="closed"), "dOld": _unclear("2", "c2")}
+    ns, rec = _vanished_ns(confirms, states=dict.fromkeys(confirms, "gone"))
+    assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + ns["UNSURE_LOOK_S"] + 1) == 0
+    assert rec["reads"] == rec["lines"] == []
+    ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 600)
+    assert "dOld" in rec["reads"][0] and "dCancelled" not in rec["reads"][0]
+
+
+def test_a_press_that_ends_unclear_during_the_reads_is_judged_by_the_next_pass():
+    """What the pass found was for the card as it was: it settles nothing
+    with the words of a send from the mail program."""
+    confirms = {"dSent": _live("1", "cSent", ea_channel="main", thread_ts="t1")}
+    press = POSTED + 420
+    convs = {"cSent": [{"from": {"address": OWNER}, "sent": LATER, "text": "Yes."}]}
+    ns, rec = _vanished_ns(confirms, states={"dSent": "gone"}, convs=convs)
+    real = ns["_draft_states"]
+
+    def states_then_press(drafts):
+        confirms["dSent"].update(_unclear("1", "cSent", at=press))
+        return real(drafts)
+    ns["_draft_states"] = states_then_press
+    assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 600) == 0
+    assert rec["lines"] == rec["closed"] == rec["sent"] == []
+    ns["_draft_states"] = real
+    assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 660) == 1
+    assert rec["lines"][0][1].startswith(":white_check_mark: Sent.") and rec["sent"][0][1] == "button"
+    assert len(rec["said"]) == 1
+
+
 def test_a_send_click_in_the_same_moment_keeps_its_card():
     """The pass claims the row before it acts: a row a Send click moved to
     sending since the read is left to that click."""
@@ -616,18 +734,17 @@ def test_a_send_click_in_the_same_moment_keeps_its_card():
     assert rec["lines"] == [] and rec["closed"] == []
 
 
-def test_the_settle_claim_moves_only_a_live_row():
-    import threading
-    import time as _time
-    data = {"d1": {"status": "live", "posted_at": 1.0}, "d2": {"status": "sending", "posted_at": 1.0}}
-    saved = []
-    ns = {"time": _time, "_draft_confirm_lock": threading.Lock(),
-          "_load_draft_confirms": lambda: data, "_save_draft_confirms": lambda d: saved.append(dict(d))}
-    exec(_fn_src("_claim_settled_draft"), ns)
-    assert ns["_claim_settled_draft"]("d1") is True and data["d1"]["status"] == "consumed"
-    assert ns["_claim_settled_draft"]("d1") is False
-    assert ns["_claim_settled_draft"]("d2") is False and data["d2"]["status"] == "sending"
-    assert ns["_claim_settled_draft"]("") is False and len(saved) == 1
+def test_a_row_moves_only_while_it_is_as_the_pass_read_it():
+    ns, _rec = _vanished_ns({}, states={})
+    data = {"d1": {"status": "live", "status_at": 1.0}, "d2": {"status": "sending", "status_at": 2.0}}
+    ns["_load_draft_confirms"] = lambda: data
+    move, seen = ns["_move_draft_row"], {k: dict(v) for k, v in data.items()}
+    assert move("d1", seen["d1"], 9.0, status="consumed") is True
+    assert data["d1"] == {"status": "consumed", "status_at": 9.0}
+    assert move("d1", seen["d1"], 9.0, status="consumed") is False
+    data["d2"]["status_at"] = 3.0           # another press since the read
+    assert move("d2", seen["d2"], 9.0, status="consumed") is False and data["d2"]["status"] == "sending"
+    assert move("", {}, 9.0) is move("dNone", {}, 9.0) is False
 
 
 def test_a_draft_outcome_names_its_closed_rows_once():

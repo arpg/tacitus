@@ -55,6 +55,7 @@ _reply_draft_carded = None
 # replace a block with a status line, and without this the revision would
 # have no button at all.
 #   live     — buttons are up; an update must NOT post a duplicate
+#   sending  - a press claimed it and has no result yet
 #   retired  — buttons were replaced but the draft is still pending
 #              (Cancel, stale rejection, a failed send) -> repost on update
 #   consumed — the mail went out, or the user said they sent it themselves
@@ -154,6 +155,7 @@ def _note_draft_confirmation(draft_id: str, confirm_channel: str,
             # has them when the card goes up (_ledger_rows_for_draft).
             "rows": _owner_draft_rows(draft_id),
         }
+        data[draft_id].update({k: prior[k] for k in ("unsure", "unsure_at") if prior.get(k)})
         _hold_drafted(data[draft_id], prior, drafted_body, fingerprint,
                       keep=keep_drafted or edited_in_card, edited_in_card=edited_in_card)
         _save_draft_confirms(data)
@@ -208,7 +210,15 @@ def _set_draft_fingerprint(draft_id: str, message_ts: str, fingerprint: str,
         _save_draft_confirms(data)
 
 
-def _mark_draft_confirmation(draft_id: str, status: str) -> None:
+def _mark_draft_confirmation(draft_id: str, status: str, *,
+                             unsure_at: float | None = None) -> None:
+    """Set a registry row's status. `unsure_at` is when a send began that
+    had no clear answer: `unsure` is then True, the router's check looks
+    for a mail sent since that time (_reconcile_vanished_drafts), and a new
+    Send card carries a warning. A later outcome (Cancel, a refused send)
+    makes it "closed": the card keeps that outcome and the check stops, but
+    a new card still warns. The mark goes when the draft is known to have
+    gone out (_note_draft_sent)."""
     if not draft_id:
         return
     with _draft_confirm_lock:
@@ -217,6 +227,10 @@ def _mark_draft_confirmation(draft_id: str, status: str) -> None:
         if not entry:
             entry = {"posted_at": time.time()}
             data[draft_id] = entry
+        if unsure_at:
+            entry.update(unsure=True, unsure_at=unsure_at)
+        elif entry.get("unsure"):
+            entry["unsure"] = "closed"
         entry["status"] = status
         entry["status_at"] = time.time()
         _save_draft_confirms(data)
@@ -246,20 +260,19 @@ def _claim_draft_for_send(draft_id: str) -> dict | None:
         return dict(entry)
 
 
-def _claim_settled_draft(draft_id: str) -> bool:
-    """Atomically finish a live draft that left Drafts outside its card
-    (_reconcile_vanished_drafts): True for the one caller that moves it
-    from live to consumed. A Send click that claimed it first (status
-    sending) keeps it, and that click's own result settles the card."""
+def _move_draft_row(draft_id: str, seen: dict, now: float, **changes) -> bool:
+    """Atomically change a registry row that is still as `seen` read it:
+    True for the one caller that changed it. A row that a press, a new card
+    or another pass moved since that read is left alone, so what the caller
+    worked out from `seen` never lands on it."""
     if not draft_id:
         return False
     with _draft_confirm_lock:
         data = _load_draft_confirms()
         entry = data.get(draft_id)
-        if not entry or entry.get("status") != "live":
+        if not entry or any(entry.get(k) != seen.get(k) for k in ("status", "status_at")):
             return False
-        entry["status"] = "consumed"
-        entry["status_at"] = time.time()
+        entry.update(changes, status_at=now)
         _save_draft_confirms(data)
         return True
 
@@ -277,7 +290,9 @@ def _note_draft_sent(draft_id: str, path: str, sent_text: str | None = None,
             data = _load_draft_confirms()
             entry = data.get(draft_id) or {}
             held = entry.pop("drafted", None)
-            if held is not None:
+            entry.pop("unsure_at", None)
+            unsure = entry.pop("unsure", None)      # it did go out
+            if held is not None or unsure:
                 _save_draft_confirms(data)
         _send_record.note(draft_id, provider=entry.get("email_system") or "outlook", path=path,
                           posted_at=entry.get("posted_at"), sent_at=sent_at or None,
@@ -333,16 +348,20 @@ def _retire_confirmation_message(channel: str, message_ts: str) -> None:
     """Any confirmation posted as THIS Slack message no longer has buttons.
 
     Called from the one choke point that strips them, so Cancel, the stale
-    guard and a failed send all land here without their own bookkeeping."""
+    guard and a failed send all land here without their own bookkeeping. A
+    row a press has claimed stays `sending` until that press has its
+    result: the card's "Sending..." is not one."""
     with _draft_confirm_lock:
         data = _load_draft_confirms()
         changed = False
         for entry in data.values():
             if (entry.get("message_ts") == message_ts
                     and entry.get("channel") == channel
-                    and entry.get("status") in ("live", "sending")):
+                    and entry.get("status") == "live"):
                 entry["status"] = "retired"
                 entry["status_at"] = time.time()
+                if entry.get("unsure"):
+                    entry["unsure"] = "closed"
                 changed = True
         if changed:
             _save_draft_confirms(data)

@@ -42,6 +42,8 @@ first `&`.
 2. The bot detects the draft and posts the `:lock:` block in the user's
    DM, with a pointer in the thread
 3. User clicks Send -> bot calls `mail_actions.py send-draft` behind the token gate
+   A send with no clear answer says that the mail may have gone out: the
+   user looks in Sent first. Do not make a second draft before that.
 4. Do NOT call any Gmail send tool directly; `gmail_client.py send-draft`
    is refused for you
 
