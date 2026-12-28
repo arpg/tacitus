@@ -1313,7 +1313,8 @@ def graph_event(ev: dict, scope: NativeScope) -> dict:
         show = "tentative"
     # Calendar goes on showing a declined meeting as busy. The solver reads
     # blocks_availability, the free/busy view reads showAs.
-    declined = (me or {}).get("status") == "declined"
+    answer = RESPONSE.get((me or {}).get("status", "unknown"), "none")
+    declined = answer == "declined"
     if declined:
         show = "free"
     return {
@@ -1325,8 +1326,8 @@ def graph_event(ev: dict, scope: NativeScope) -> dict:
         "attendees": attendees,
         "organizer": _addr(org.get("name", ""), org.get("email", "")) if org else _addr("", ""),
         "isOrganizer": is_organizer,
-        "responseStatus": {"response": "organizer" if is_organizer and not me
-                           else RESPONSE.get((me or {}).get("status", "unknown"), "none")},
+        "responseStatus": {"response": "organizer" if is_organizer and answer in ("none", "accepted")
+                           else answer},
         "location": {"displayName": ev.get("location") or ""},
         "categories": [EA_HOLD_CATEGORY] if hold else [],
         "type": "occurrence" if recurring else "singleInstance",

@@ -369,7 +369,7 @@ _PLACES = {
                "|miami|ohio|michigan|ann arbor|east coast",
     "central": "texas|austin|houston|dallas|illinois|wisconsin|madison|minnesota|minneapolis|iowa|missouri|st louis|louisiana"
                "|new orleans|oklahoma|kansas|arkansas|alabama|mississippi|tennessee|nashville",
-    "mountain": "boulder|utah|salt lake|wyoming|montana|new mexico|albuquerque",
+    "mountain": "colorado|boulder|utah|salt lake|wyoming|montana|new mexico|albuquerque",
     "pacific": "california|san francisco|bay area|san diego|seattle|oregon|portland|nevada|las vegas|la|west coast"}
 # "Tue" or "December 1" with a comma after it: the rest of the date follows.
 _MONTH_ALONE = re.compile(rf"{_WEEKDAY}\.?|(?:next|this)\s+week", re.I)

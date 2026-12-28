@@ -377,13 +377,14 @@ def get_events(
                 # "transparent": the calendar shows the event as free.
                 "transparency": item.get("transparency", "opaque"),
                 "status": item.get("status", "confirmed"),
+                # The user's own answer, "" on an event with no guest list.
                 "response_status": next(
                     (
                         a.get("responseStatus", "")
                         for a in item.get("attendees", [])
                         if a.get("self")
                     ),
-                    "accepted",
+                    "",
                 ),
             })
 

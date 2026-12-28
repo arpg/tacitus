@@ -7,8 +7,8 @@ both the normal and relaxed passes, so a p0 mirror protects a slot no
 matter what the movability heuristic thinks of the underlying event. This
 pass keeps those mirrors in sync with reality:
 
-  - Every timed event shown as busy or tentative on Exchange or a blocking
-    Google calendar gets an "[auto]" mirror whose token word is its
+  - Every timed event that costs time (event_time) on Exchange or a
+    blocking Google calendar gets an "[auto]" mirror whose token word is its
     priority (_level_and_rule): a series gets one recurring mirror, a
     one-off meeting (a 1:1, a defense, a visit) gets a single one, and a
     series whose repeat pattern has no RRULE form is mirrored occurrence
@@ -64,6 +64,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import google_calendar_client as gcal  # noqa: E402
 import atomic_io as _atomic  # noqa: E402
+import event_time  # noqa: E402
 import owner_trust as _owner_trust  # noqa: E402
 import resident_io as _rio  # noqa: E402
 import user_tz as _user_tz  # noqa: E402
@@ -355,7 +356,7 @@ def source_key(account: str, series_id: str) -> str:
 def qualifies_as_protected(item: dict) -> bool:
     """Standing-commitment test on a raw Google API event instance.
 
-    Timed, shown as busy, and not a wh/wr rule. Every
+    Timed, costs time (event_time), and not a wh/wr rule. Every
     recurring commitment is reflected; the attendee count decides the
     mirror's default token level, never whether a mirror exists.
     Non-recurring events pass this test too; whether they are mirrored
@@ -366,25 +367,13 @@ def qualifies_as_protected(item: dict) -> bool:
         return False
     if "dateTime" not in item.get("start", {}):
         return False  # all-day events have their own judgment path
-    if _google_response(item) == "declined" and _lasts_a_day(item):
-        # Google keeps a declined event in the list. The solver gives the
-        # time of a long one back (_build_busy_intervals), so no mirror may
-        # close it. A shorter one stays busy there, and its mirror is where
-        # the user frees it.
+    # Google keeps a declined event in the list. The solver gives its time
+    # back, so no mirror may close it.
+    if event_time.costs_no_time(item.get("transparency"), _google_response(item),
+                                own=bool((item.get("organizer") or {}).get("self"))):
         return False
-    if item.get("transparency") == "transparent" and not _accepted_google_invite(item):
-        return False  # shown as Free; blocks nothing, needs no reflection
     # A p0/p1/p2 or [note] title is the user's label, read by source_label.
     return not _is_rule_title(item.get("summary", ""))
-
-
-def _lasts_a_day(item: dict) -> bool:
-    """A raw timed Google event of a day or more on the user's clock."""
-    try:
-        return _user_tz.lasts_a_day(*(datetime.fromisoformat(_to_local(item[k]["dateTime"]))
-                                      for k in ("start", "end")))
-    except (KeyError, TypeError, ValueError):
-        return False
 
 
 def _google_response(item: dict) -> str:
@@ -393,33 +382,19 @@ def _google_response(item: dict) -> str:
                  if isinstance(a, dict) and a.get("self")), "")
 
 
-def _accepted_google_invite(item: dict) -> bool:
-    """A raw Google event someone else organized that the user accepted.
-    The organizer's Free (transparency) describes the organizer's own
-    calendar; the user's acceptance commits the user's time."""
-    if (item.get("organizer") or {}).get("self"):
-        return False
-    return _google_response(item) == "accepted"
-
-
 def qualifies_outlook(view_item: dict) -> bool:
-    """Commitment test on a calendar-view dict: timed, not shown as free,
-    not declined, and not a wh/wr rule. Series and one-offs alike;
+    """Commitment test on a calendar-view dict: timed, costs time
+    (event_time), and not a wh/wr rule. Series and one-offs alike;
     scan_outlook decides the mirror's shape and source_label its level.
 
-    An invitation from someone else that the user accepted is a
-    commitment even when it shows as free: the organizer's calendar app
-    sent it as Free (Google's "Show as: Available"), and Outlook keeps
-    that on acceptance. The user's own free events stay out: those are
-    meant not to block (an interview's candidate-facing copy)."""
+    The user's own free events stay out: those are meant not to block (an
+    interview's candidate-facing copy). Outlook answers "organizer" for
+    them, so an accepted one is someone else's invite."""
     if view_item.get("all_day"):
         return False
     if view_item.get("blocks_availability") is False:
         return False  # on a calendar the user set as not taking his time
-    if ((view_item.get("show_as") or "").lower() == "free"
-            and (view_item.get("my_response") or "") != "accepted"):
-        return False
-    if (view_item.get("my_response") or "") == "declined":
+    if event_time.costs_no_time(view_item.get("show_as"), view_item.get("my_response")):
         return False
     return not _is_rule_title(view_item.get("subject", ""))
 
