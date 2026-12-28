@@ -38,6 +38,7 @@ def hermetic(monkeypatch, tmp_path):
     home_dir = tmp_path / "home"
     for d in (home_dir / ".ea" / "state", home_dir / ".ea-private"):
         d.mkdir(parents=True, exist_ok=True)
+    (home_dir / ".ea-private").chmod(0o700)  # as setup makes it, whatever the umask
     monkeypatch.setenv("HOME", str(home_dir))
     monkeypatch.setenv("EA_DIR", str(home_dir / ".ea"))
     monkeypatch.setenv("EA_PRIVATE_DIR", str(home_dir / ".ea-private"))
@@ -493,6 +494,16 @@ def test_the_daily_cap_stops_new_calls_and_says_so_in_plain_words(env):
     # the next day the cap starts over
     fe._home_deeper.clock = lambda: NOW + 86400
     assert D.start(fe, "reply:r9", dict(ITEM, ref="reply:r9"), row=make_row(id="r9"))["state"] == "ready"
+
+
+def test_a_prewarm_waits_while_the_assistant_is_paused(env):
+    import ea_config
+    left = [{"id": "reply:p1", "kind": "reply", "title": "One"}]
+    env["mp"].setattr(D, "read_row", lambda ref, conn=None: make_row(id=ref.split(":")[1]))
+    for state, asked in (("paused", 0), ("unreadable", 0), ("running", 1)):
+        env["mp"].setattr(ea_config, "scheduled_pause", lambda state=state: (state, ""))
+        D.prewarm(env["fe"], left)
+        assert len(env["calls"]["local"]) == asked, state
 
 
 def test_a_prewarm_runs_only_on_the_owners_own_model_and_within_its_bound(env):

@@ -2663,8 +2663,15 @@ rules, and where each is enforced:
   that is there and cannot be used (damaged, or with an owner or a mode
   that fails the checks) counts as a pause: the message gets a line that
   names the file, and no assistant turn. A scheduled run reads the pause
-  the same way (`ea_config.py pause`: run-agent.sh, run-plugin.sh and the
-  remote digests): it starts only on the answer that nothing is paused.
+  the same way (`ea_config.py pause` in run-agent.sh and run-plugin.sh,
+  `ea_config.scheduled_pause` in the scripts that ask a model): it starts
+  only on the answer that nothing is paused. Where a job has work that
+  needs no model, only its model part waits: the mail tagger, the closure
+  check and the style run, which still removes old draft texts. The bot's
+  own background readers (the conversation states and the briefings made
+  ahead of a tap) wait too. `tests/test_pause_scheduled_jobs.py` names
+  every scheduled job. A plugin's own scheduled code (`ea-plugin.py
+  run-owner`) is no assistant turn, and goes on.
   When the pause cannot be read, or the check gives no answer, the run
   logs one `REFUSED` line and exits 1. The doctor's `chat pause` rows
   (`pause` in a mode with no chat) name the file, the reason and the
