@@ -1026,11 +1026,13 @@ def _tools_block(body_file: str, needed_modules: set[str] | None = None) -> str:
 
     google_calendar_block = (f"""- An event on one of the user's Google calendars ({_USER_GOOGLE_CALENDARS})
   goes through the Create button like an Outlook event: stage
-  ~/.ea/state/pending-event.json with "calendar": "<account>" and no
-  attendees. A JSON array with one Outlook object and one Google object
-  puts the same event on both. To move or delete one, put the same key and
-  the Google event_id (from google_calendar_client.py get-events) in
-  pending-event-update.json or pending-event-delete.json.
+  ~/.ea/state/pending-event.json with "calendar": "<account>", and
+  "attendees" (email addresses) when it has guests. A JSON array with one
+  Outlook object and one Google object puts the same event on both. To
+  move or delete one, or change its guests ("attendees": the full list
+  after the change), put the same key and the Google event_id (from
+  google_calendar_client.py get-events) in pending-event-update.json or
+  pending-event-delete.json.
 """ if _USER_GOOGLE_CALENDARS else "")
     calendar_note = _accounts.calendar_write_note(owner=True)
     if calendar_note:

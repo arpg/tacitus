@@ -246,7 +246,7 @@ def test_send_schedule_event_and_edit_failures_carry_a_plain_reason():
     for name, line in (("_execute_send", ":x: Not sent: {_plain_error("),
                        ("_execute_schedule_send", ":x: Not scheduled: {_plain_error("),
                        ("_execute_event_create", '_event_failed_line("created", '),
-                       ("_execute_event_update", '_event_failed_line("rescheduled", '),
+                       ("_execute_event_update", '_event_failed_line(done, '),
                        ("_execute_event_delete", '_event_failed_line("deleted", ')):
         body = _fn(name)
         assert ':x: Error: {e}' not in body, name

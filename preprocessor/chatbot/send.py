@@ -627,11 +627,15 @@ def _execute_event_create(channel: str, thread_ts: str, confirm_msg_ts: str | No
     try:
         subject = str(event_data.get("subject", ""))
         # A Google account in the payload means one of the user's Google
-        # calendars; its token is bound to the account and the title
-        # (google_calendar_client.confirm_key). Otherwise it is Outlook.
+        # calendars; its token is bound to the account, the title and the
+        # guests (event_guests.confirm_key). Otherwise it is Outlook.
         google = str(event_data.get("calendar") or "")
         if google:
-            action, confirm_id = "create_google_event", f"{google}:{subject}"
+            from preprocessor import event_guests as _guests
+            required = _csv(event_data.get("attendees"))
+            optional = _csv(event_data.get("optional_attendees"))
+            action = "create_google_event"
+            confirm_id = _guests.confirm_key(google, subject, required, optional)
         else:
             action, confirm_id = "create_event", subject
         token_result = sp.run(
@@ -651,6 +655,10 @@ def _execute_event_create(channel: str, thread_ts: str, confirm_msg_ts: str | No
                 "--end", str(event_data.get("end", "")),
                 f"--confirm-token={token}",
             ]
+            if required:
+                cmd.extend(["--attendees", required])
+            if optional:
+                cmd.extend(["--optional-attendees", optional])
             if event_data.get("body"):
                 cmd.extend(["--description", str(event_data["body"])])
             if event_data.get("location"):

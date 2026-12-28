@@ -3294,14 +3294,18 @@ A create entry with `"calendar": "<Google account>"` (an address in the
 profile's `calendar_accounts`, or a Google key from
 `scheduling-preferences.json`) goes on that Google calendar.
 `_google_calendar_account` resolves it when the card is posted; an
-unknown name or any attendee refuses the card with a line in the thread.
-The click mints a `create_google_event` token bound to
-`<account>:<title>` and runs `google_calendar_client.py create-event`
-with it and the same repeat flags, and the client refuses every calendar
-but EA-Managed without that token. The update and delete files take the
-same key: the Reschedule or Delete click mints `update_google_event` or
-`delete_google_event` bound to `<account>:<event id>` and runs the
-client's `update-event` or `delete-event` with `--email` and the token.
+unknown name, or a guest with no email address, refuses the card with a
+line in the thread. The click mints a `create_google_event` token bound to
+the account, the title and the guests (`event_guests.confirm_key`) and
+runs `google_calendar_client.py create-event` with it and the same repeat
+flags, and the client refuses every calendar but EA-Managed without that
+token. Google mails the guests. The update and delete files take the same
+key: the Reschedule or Delete click mints `update_google_event` or
+`delete_google_event` bound to the account and the event id (an update
+that names guests binds them too) and runs the client's `update-event` or
+`delete-event` with `--email` and the token. A Google patch replaces the
+whole guest list, so the client reads the event and keeps the entry, and
+so the answer, of each guest who stays (`event_guests.merged`).
 Without a token those verbs edit EA-Managed only, and the mediation
 carve-out never passes a request that carries one.
 
@@ -3315,8 +3319,12 @@ difference, and the payload keeps the read's fingerprint. At the click
 `_event_unchanged_since_card` reads the event again; on a failed read, a
 missing fingerprint or a different one, the executor mints no token,
 replaces the card with a status line and posts a new card
-(`_recard_event_change`). A card that cannot show all of it in one
-message has only Cancel (`_withhold_event_approval`).
+(`_recard_event_change`). A Google change carries the etag of that read
+(`--if-version`), so Google refuses the write when the event has another
+one, and the same new card follows. A card that names no new time says
+Change instead of Reschedule, and a staged change that leaves the event
+as it is gets no card. A card that cannot show all of it in one message
+has only Cancel (`_withhold_event_approval`).
 
 ### Deferred Send Flow (`:lock:` Schedule)
 
@@ -3628,9 +3636,9 @@ account holds `owner` on the calendar).
    created by the bot at
    once, same token check)
   create/update/delete-     google_calendar_client.py :lock: Create /
-   event on a Google          (token bound to account   Reschedule / Delete
-   calendar ("calendar"       and title, or account     (staged with
-   key; not EA-Managed)       and event id)             "calendar": <account>)
+   event on a Google          (token bound to account,  Reschedule / Delete
+   calendar ("calendar"       title or event id, and    (staged with
+   key; not EA-Managed)       guests)                   "calendar": <account>)
   update-event               graph_actions.py +        :lock: Reschedule button
                              graph_client.py
   delete-event               graph_actions.py +        :lock: Delete button
@@ -4383,6 +4391,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/reply_files.py` | The files a reply names, for the bot to attach after the turn: path extraction, the turn's own uploads, the (thread, digest) sent log |
 | `preprocessor/reply_anchor.py` | Which message an Outlook create-reply goes under: a newer message of the same exchange (in the Inbox, a folder under it or Archive; written by a person; from someone the reply reaches; after the owner's last message) when the reply then reaches everyone it reached, the same person with `--sender-only`; else the message asked for. Pure; `graph_client.reply_anchor` reads the thread, and the `anchor` line of create-reply's answer says where the reply went or why it stayed (dates and counts, never names) |
 | `preprocessor/draft_gate.py` | Whether a scheduled lane may draft a reply without the owner's word in that turn: never against his earlier decision on the thread (`item_context.owner_word`, read live; a no-reply thread gets one quiet question; the proactive scheduler's turns are held by this rule alone), never for a choice only he makes, a yes or no to taking part in a program, committee, panel or board, a reply-all to 10 or more, or a thread kept on the machine, or a `facts` thread whose body is not the local writer's (`keep_gate`), or a letter request (`letters.is_letter_request`, or a conversation with an open letter row); a meeting request is the scheduling lane's and is never read as a choice or an invitation; `check` for the remote briefing, `cron_refusal` for `graph_actions` create-reply and create-draft and `mail_actions` on Gmail (status `needs_owner`) |
+| `preprocessor/event_guests.py` | The guests of an event on a Google calendar: the check that each is an address, Google's attendee list for a create, the merged list for a change, and the key a button's token is bound to; read by the bot and by `google_calendar_client` |
 | `preprocessor/offer_check.py` | The times a draft names: `proposed_times` (the Send card preflight), `offered_times` and `offered_slots` (the lines that offer or confirm a time, one per date, a "between" window kept whole); `refusal`, the draft gate on times that `graph_actions` create-reply, create-draft and update-draft and `mail_actions` on Gmail run where the draft is made: a draft naming a time not free now is refused for any recipient (status `refused`, with the time, the meeting and what to do), with the outside rule named for someone outside the institution, unless `--owner-allows` carries the owner's words; `event_check` for a staged invite's Create card; `dated_slots`, a reply's dated times without the proposal cue (invite_offer); fails open |
 | `preprocessor/calendar_people.py` | Meetings with people, read by person: every calendar (Outlook or the ones on a Mac, each Google account) read in two kept parts, the days ahead (five minutes) and the days back (six hours), one read of a part at a time, a slow or failed read served by the last good one with its age, warmed by the bot every 15 minutes (`start_warm`), slow and failed reads logged apart and a calendar not read twice in a row sent to the status light; matched by attendee and organizer against every address of a person (people store, merges followed), a title alone only `possible`; `between` (the events of one short span, read now, for `invite_offer.on_calendar`), `events_with` (the mediated `graph_actions.py events-with`), `check_tie` (`check-tie`, for `ledger.py --before-event`), `follow` (tied rows follow their meetings, from the calendar reconciler's tick); the `calendar.days_ahead` setting |
 | `preprocessor/invite_offer.py` | The invite a confirming reply leaves, offered on its settled Send card: `plan` (code only: the reply takes one of their times, confirms the one they took from the owner's offer, or sets one time itself; the event for the reply's To line), `check` and `on_calendar` (no offer when the meeting is on one of the owner's calendars, shown free too, or an invite for that time waits), `offer` (the card: the send's line and one button, Send an invite), `claim` and `tap` (one tap stages the Create card, never creates), `sweep` (the button goes when the time passes, the click window ends or the meeting appears); `after_send`, `on_tap` and `sweep_cards`, the bot's three runs over the card verbs it lends (`Hooks`); owner-private `invite-offers.json`, `report` counts by state |

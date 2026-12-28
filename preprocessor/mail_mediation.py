@@ -972,7 +972,7 @@ def _flag_value(argv: list[str], name: str) -> str | None:
 
 
 # The three google verbs that may touch the EA-Managed calendar un-gated.
-# create-event additionally must carry no attendees; update/delete take none.
+# None of them may carry attendees.
 _EA_MANAGED_VERBS = {"create-event", "update-event", "delete-event"}
 
 
@@ -1013,8 +1013,8 @@ def is_ea_managed_autohold(tool: str, verb: str, argv: list[str], *,
         # An explicit other calendar is refused here as before.
         return False
     # Defence in depth: an EA-Managed write never carries attendees.
-    if (_flag_value(argv, "--attendees") is not None
-            or _flag_value(argv, "--attendee") is not None):
+    if any(_flag_value(argv, flag) is not None
+           for flag in ("--attendees", "--attendee", "--optional-attendees")):
         return False
     return True
 

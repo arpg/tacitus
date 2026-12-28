@@ -120,7 +120,7 @@ CANCEL_ACTIONS = ("cancel_send", "cancel_schedule_send", "cancel_event", "cancel
 # A Cancel handler that posts no line of its own in the conversation gets
 # this one.
 CANCEL_SAID = {
-    "cancel_event_update": ":no_entry_sign: Reschedule cancelled. The event stays as it is.",
+    "cancel_event_update": ":no_entry_sign: Cancelled. The event stays as it is.",
     "cancel_event_delete": ":no_entry_sign: Deletion cancelled. The event stays on your calendar.",
 }
 # What the session's note says each Cancel did, in fixed words: a card's
