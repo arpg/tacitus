@@ -297,7 +297,8 @@ def test_a_shared_write_goes_through_ea_bot_and_never_through_a_planted_link():
     r = _io(w, "write", str(link), stdin="PLANTED")
     assert r.returncode != 0
     assert secret.read_text() == "ORIGINAL"
-    assert f"-n -u ea-bot sh -c umask 002 && exec cat > \"$1\" sh {link}" in w["sudo_log"].read_text()
+    log = w["sudo_log"].read_text()
+    assert "-n -u ea-bot sh -c umask 002 && " in log and f"exec cat > \"$1\" sh {link}" in log
 
 
 def test_owner_paths_stay_with_the_owner():
@@ -330,6 +331,12 @@ def test_shared_paths_are_handled_as_ea_bot():
     # a FIFO planted in shared space is refused, not read
     os.mkfifo(s / "state" / "fifo")
     assert _io(w, "read", str(s / "state" / "fifo")).returncode != 0
+    # a write goes to a new name or a regular file: anything else is refused,
+    # with a line that says so, and nothing waits for a reader
+    os.mkfifo(w["private"] / "fifo")
+    for odd in (s / "state" / "fifo", w["private"] / "fifo", w["private"]):
+        r = _io(w, "write", str(odd), stdin="new")
+        assert r.returncode != 0 and "not a regular file" in r.stderr, (odd, r.stderr)
     # a move between the two kinds is refused
     assert _io(w, "mv", str(w["private"] / "a"), str(s / "b")).returncode != 0
 
