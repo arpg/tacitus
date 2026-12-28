@@ -18,7 +18,7 @@ claims that metadata can show, so drift shows the day it happens:
              HEAD under a root-owned parent
   services   each unit's interpreter, script and working directory are out of
              the resident's reach
-  deny list  every lane tree carries the committed deny list
+  deny list  every lane tree carries the live version's deny list (`_reference`)
   claude settings  ea-bot's ~/.claude/settings.json sets no bypassPermissions
              default, no hooks and no allow rules (a warning)
   codex settings  ea-bot's ~/.codex holds no config that opens the network
@@ -47,7 +47,7 @@ claims that metadata can show, so drift shows the day it happens:
              the EA's deck scopes, and it lingers only for the deck builder
   graph gate on an install with the Graph gate (deploy/enable-graph-gate.sh):
              the Microsoft sign-in is out of the owner's reach, the gate's
-             tree is root's alone and holds the committed list, the gate
+             tree is root's alone and holds the live version's list, the gate
              enforces and answers, and its log holds no refused request
              from the last day
   netpolicy  the resident's network policy (deploy/enable-resident-netpolicy.sh)
@@ -440,6 +440,22 @@ def _read_owner_tree(path: Path) -> bytes | None:
 
 # ── the checks ────────────────────────────────────────────────────────
 
+def _reference(ctx: Ctx, rel: str) -> bytes | None:
+    """`rel` as the live version has it: what an installed copy must equal.
+    Where the services' tree is the updater's link to a release, that is the
+    release's file, read only when the resident can change nothing on the
+    way to it; else the commit at the owner's repo's HEAD, which the deploy
+    hook installs. None when it cannot be read or trusted; no check passes
+    on None."""
+    if not os.path.islink(ctx.live_tree):
+        r = _git(ctx, "show", f"HEAD:{rel}")
+        return r.stdout if r is not None and r.returncode == 0 else None
+    who = ctx.resident
+    if link_problems(who, ctx.live_tree) or (who is not None and weak_point(who, ctx.live_tree / rel)):
+        return None
+    return _read_owner_tree(ctx.live_tree / rel)
+
+
 def check_doctor(ctx: Ctx) -> list[dict]:
     """The doctor's owner-trust section, services off the ea-bot tree, and
     the private dir, as the doctor reports them."""
@@ -703,7 +719,7 @@ def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TRE
                      system: str | None = None) -> list[dict]:
     """The Graph gate (docs/security-model.md, The Graph gate), on an install that
     has it: the Microsoft sign-in is out of the owner's reach, the gate's
-    tree is root's alone and holds the committed list, the gate enforces,
+    tree is root's alone and holds the live version's list, the gate enforces,
     and it answers. An install without the gate gets no line."""
     if not marker.exists():
         return []
@@ -736,13 +752,18 @@ def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TRE
     name = "graph gate: its list is the committed one"
     stale = []
     for rel in GATE_FILES + (GATE_FILES_DARWIN if sysname == "Darwin" else ()):
-        want = _git(ctx, "show", f"HEAD:{rel}")
+        want = _reference(ctx, rel)
         have = _read_owner_tree(tree / rel)
-        if want is None or want.returncode != 0 or have is None or want.stdout != have:
+        if want is None or have is None or want != have:
             stale.append(rel.rsplit("/", 1)[-1])
-    out.append(res("WARN", name, f"{', '.join(stale)} differ(s) from the repo's HEAD; the gate runs "
-                   "the installed one until you update it", GATE_FIX + " --update")
-               if stale else res("PASS", name, "the installed gate and list match HEAD"))
+    against, short, fix = "the repo's HEAD", "HEAD", GATE_FIX + " --update"
+    if os.path.islink(ctx.live_tree):
+        # The release's own script, which installs the release's gate.
+        against = short = "the installed release"
+        fix = fix.replace("deploy/", f"{ctx.live_tree}/deploy/")
+    out.append(res("WARN", name, f"{', '.join(stale)} differ(s) from {against}; the gate runs "
+                   "the installed one until you update it", fix)
+               if stale else res("PASS", name, f"the installed gate and list match {short}"))
 
     name = "graph gate: it enforces and it answers"
     text = (_read_owner_tree(env_file) or b"").decode(errors="replace")
@@ -854,17 +875,24 @@ def check_units(ctx: Ctx) -> list[dict]:
 
 def check_deny_lists(ctx: Ctx) -> list[dict]:
     name = "deny list: every lane tree has the committed one"
-    committed = {}
-    for rel in DENY_LISTS:
-        r = _git(ctx, "show", f"HEAD:{rel}")
-        if r is not None and r.returncode == 0:
-            committed[rel] = r.stdout
+    released = os.path.islink(ctx.live_tree)
+    committed = {rel: want for rel in DENY_LISTS if (want := _reference(ctx, rel)) is not None}
+    if released:
+        # The services' tree is the reference here, so each list counts.
+        lost = [rel for rel in DENY_LISTS if rel not in committed]
+        if lost:
+            return [res("WARN", name, f"could not read {', '.join(lost)} in the installed release at "
+                        f"{ctx.live_tree}, or the resident can change it")]
+        if ctx.lanes_tree is None:
+            return [res("PASS", name, "no separate lanes' tree: the installed release is the only copy")]
+        if not ctx.lanes_tree.is_dir():
+            return [res("WARN", name, f"{ctx.lanes_tree} is not there to compare with the installed release")]
     if DENY_LISTS[0] not in committed:
         return [res("WARN", name, f"could not read {DENY_LISTS[0]} at HEAD in {ctx.repo}")]
     problems, seen = [], 0
     for tree, label, shared in ((ctx.live_tree, "services' tree", False),
                                 (ctx.lanes_tree, "lanes' tree", True)):
-        if tree is None or not tree.is_dir():
+        if tree is None or not tree.is_dir() or (released and not shared):
             continue
         for rel, want in committed.items():
             seen += 1
@@ -874,9 +902,13 @@ def check_deny_lists(ctx: Ctx) -> list[dict]:
             elif hashlib.sha256(data).digest() != hashlib.sha256(want).digest():
                 problems.append(f"{label}: {rel} differs from the committed copy")
     if problems:
-        return [res("FAIL", name, "; ".join(problems),
-                    "commit on main in the main checkout (the post-commit hook deploys both trees)")]
-    return [res("PASS", name, f"{seen} file(s) match HEAD")]
+        fix = "commit on main in the main checkout (the post-commit hook deploys both trees)"
+        if released:
+            version = (_read_owner_tree(ctx.live_tree / ".version") or b"").decode(errors="replace").strip()
+            fix = (f"bash {ctx.live_tree}/scripts/deploy.sh --from {ctx.private}/update/tacitus.git "
+                   f"--ref refs/tags/{version or '<version>'} --to {ctx.lanes_tree}")
+        return [res("FAIL", name, "; ".join(problems), fix)]
+    return [res("PASS", name, f"{seen} file(s) match " + ("the installed release" if released else "HEAD"))]
 
 
 def claude_settings_findings(doc) -> list[str]:

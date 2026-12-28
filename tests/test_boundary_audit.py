@@ -28,6 +28,7 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -884,3 +885,132 @@ def test_a_dangling_or_looping_link_cannot_be_checked_and_is_never_clean(base):
                                              live_tree=opt / name, lanes_tree=None, eabot_home=None,
                                              resident=STRANGER, repo=ROOT))
         assert r[0]["status"] == "FAIL" and "cannot check" in r[0]["detail"]
+
+
+# ── what the installed parts are compared with ────────────────────────
+
+LISTS = tuple(audit.GATE_FILES) + tuple(audit.DENY_LISTS)
+GATE_LINE = "graph gate: its list is the committed one"
+
+
+def _tree(root: Path, text: str) -> Path:
+    for rel in LISTS:
+        _file(root / rel, 0o644, f"{text} {rel}\n")
+    for d, _dirs, _files in os.walk(root):
+        os.chmod(d, 0o755)
+    return root
+
+
+def _repo(root: Path, text: str) -> Path:
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+    _tree(root, text)
+    for cmd in (["init", "-q"], ["add", "."],
+                ["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", text]):
+        subprocess.run(["git", "-C", str(root), *cmd], check=True, env=env)
+    return root
+
+
+@pytest.fixture
+def installed(base, monkeypatch):
+    """An install whose live tree is a link to a release ("release") or a
+    plain copy, beside a checkout ("checkout"), with the two verdicts."""
+    monkeypatch.setattr(audit, "_read_shared", audit._read_owner_tree)   # no other user's access in a test
+
+    class Install:
+        gate, lanes = base / "gate", base / "lanes"
+
+        def __init__(self):
+            self.checkout = _repo(base / "checkout", "checkout")
+            self.live, self.release = _release_layout(base)
+            _tree(self.release, "release")
+            _file(self.release / ".version", 0o644, "v1.2.3\n")
+
+        def plain(self):
+            self.live = _dir(base / "plain", 0o755)
+            _tree(self.live, "checkout")
+
+        def ctx(self, **over):
+            return audit.Ctx(**{**dict(ea_dir=base, private=base / "private", owner_home=base, owner_logs=base,
+                                       live_tree=self.live, lanes_tree=self.lanes, eabot_home=None,
+                                       resident=STRANGER, repo=self.checkout), **over})
+
+        def gate_line(self):
+            marker = _file(base / "enabled", 0o644, "")
+            rows = audit.check_graph_gate(self.ctx(), marker=marker, tree=self.gate, home=base / "keys",
+                                          env_file=base / "gate.env", info={}, log=base / "none.log",
+                                          system="Linux")
+            return next(r for r in rows if r["name"] == GATE_LINE)
+
+        def deny_line(self, **over):
+            [r] = audit.check_deny_lists(self.ctx(**over))
+            return r
+    return Install()
+
+
+def test_the_gate_is_compared_with_the_live_version(installed):
+    _tree(installed.gate, "checkout")
+    r = installed.gate_line()
+    assert r["status"] == "WARN" and "the installed release" in r["detail"]
+    assert r["fix"] == f"sudo bash {installed.live}/deploy/enable-graph-gate.sh --update"
+    _tree(installed.gate, "release")
+    r = installed.gate_line()
+    assert r["status"] == "PASS" and "the installed release" in r["detail"]
+
+
+def test_the_gate_is_compared_with_the_commit_where_a_commit_is_live(installed):
+    installed.plain()
+    _tree(installed.gate, "release")
+    r = installed.gate_line()
+    assert r["status"] == "WARN" and "the repo's HEAD" in r["detail"]
+    assert r["fix"] == "sudo bash deploy/enable-graph-gate.sh --update"
+    _tree(installed.gate, "checkout")
+    r = installed.gate_line()
+    assert r["status"] == "PASS" and r["detail"] == "the installed gate and list match HEAD"
+
+
+def test_the_lanes_deny_lists_are_compared_with_the_live_version(installed):
+    _tree(installed.lanes, "release")
+    r = installed.deny_line()
+    assert r["status"] == "PASS" and r["detail"] == "2 file(s) match the installed release"
+    _file(installed.lanes / audit.DENY_LISTS[1], 0o644, "checkout\n")
+    r = installed.deny_line()
+    assert r["status"] == "FAIL" and r["detail"].startswith("lanes' tree: " + audit.DENY_LISTS[1])
+    assert "--ref refs/tags/v1.2.3 " in r["fix"]
+
+
+def test_the_deny_lists_are_compared_with_the_commit_where_a_commit_is_live(installed):
+    installed.plain()
+    _tree(installed.lanes, "checkout")
+    r = installed.deny_line()
+    assert r["status"] == "PASS" and r["detail"] == "4 file(s) match HEAD"
+    _tree(installed.lanes, "release")
+    r = installed.deny_line()
+    assert r["status"] == "FAIL" and "post-commit hook" in r["fix"]
+
+
+@pytest.mark.parametrize("spoil", ["gone", "a link", "writable", "folder writable", "link replaceable"])
+def test_a_reference_that_is_missing_or_not_the_owners_alone_never_passes(installed, spoil):
+    _tree(installed.gate, "release")
+    _tree(installed.lanes, "release")
+    assert installed.gate_line()["status"] == installed.deny_line()["status"] == "PASS"
+    for rel in (audit.GATE_FILES[-1], audit.DENY_LISTS[1]):
+        path = installed.release / rel
+        if spoil == "gone":
+            path.unlink()
+        elif spoil == "a link":
+            path.unlink()
+            path.symlink_to(installed.gate / rel)
+        elif spoil == "writable":
+            path.chmod(0o666)
+        elif spoil == "folder writable":
+            path.parent.chmod(0o777)
+        else:
+            installed.live.parent.chmod(0o777)
+    assert installed.gate_line()["status"] == "WARN"
+    assert installed.deny_line()["status"] == "WARN"
+
+
+def test_a_missing_lanes_tree_is_said_and_no_lanes_tree_is_fine(installed):
+    assert installed.deny_line()["status"] == "WARN"
+    assert installed.deny_line(lanes_tree=None)["status"] == "PASS"
