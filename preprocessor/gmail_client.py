@@ -33,6 +33,7 @@ import json
 import os
 import re
 import sys
+from datetime import datetime, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -367,9 +368,10 @@ def search_messages(email: str, query: str, max_results: int = 20,
 
     Each item:
       {"id", "thread_id", "subject", "from", "to", "date",
-       "snippet", "label_ids", "sent_copy"}
-    with "cc" and "bcc" where the message has them (the keep rules read
-    everyone on it), and, for each header named in `extra_headers`, its value
+       "snippet", "label_ids", "sent_copy", "automatic"}
+    (`automatic`: an automatic reply, own_mail.automatic), with "cc" and
+    "bcc" where the message has them (the keep rules read everyone on it),
+    and, for each header named in `extra_headers`, its value
     under the lowercased name ("" when the message has none).
     """
     extra = [h for h in extra_headers if isinstance(h, str) and h.strip()]
@@ -390,6 +392,7 @@ def search_messages(email: str, query: str, max_results: int = 20,
             msg = service.users().messages().get(
                 userId="me", id=ref["id"], format="metadata",
                 metadataHeaders=list(dict.fromkeys(["Subject", "From", "To", "Date", "Cc", "Bcc", *extra,
+                                                    *_own_mail.AUTOMATIC_HEADERS,
                                                     *_own_mail.DELIVERY_HEADERS])),
             ).execute()
         except HttpError:
@@ -405,6 +408,9 @@ def search_messages(email: str, query: str, max_results: int = 20,
             "snippet": msg.get("snippet", "")[:300],
             "label_ids": msg.get("labelIds", []),
             _own_mail.SENT_COPY: _own_mail.gmail_sent(msg.get("labelIds"), headers),
+            "automatic": _own_mail.automatic({
+                "subject": headers.get("subject"),
+                "internetMessageHeaders": [{"name": k, "value": v} for k, v in headers.items()]}),
             **{h: headers[h] for h in ("cc", "bcc") if headers.get(h)},
             **{h.lower(): headers.get(h.lower(), "") for h in extra},
         })
@@ -767,8 +773,9 @@ def list_drafts(email: str, max_results: int = 10, since_epoch: float = 0.0) -> 
 
 def draft_states(email: str, draft_ids: list) -> dict:
     """Whether each draft is still a draft, one small read per id:
-    {"states": {id: "draft" | "gone"}, "errors": {id: why}}. A send from
-    Gmail removes the draft, and so does a delete there, so a read that
+    {"states": {id: "draft" | "gone"}, "changed": {id: when the draft was
+    last changed, UTC; each edit writes its message anew}, "errors": {id:
+    why}}. A send from Gmail removes the draft, and so does a delete there, so a read that
     finds no such draft (HTTP 404) is "gone"; any other failure is an
     error. Reads only (graph_actions draft-states, the bot's check of its
     open Send cards)."""
@@ -776,10 +783,10 @@ def draft_states(email: str, draft_ids: list) -> dict:
     service = _get_service(email)
     if not service:
         return {"states": {}, "errors": {d: f"No Gmail credentials for {email}" for d in ids}}
-    states, errors = {}, {}
+    states, changed, errors = {}, {}, {}
     for did in ids:
         try:
-            service.users().drafts().get(userId="me", id=did, format="minimal").execute()
+            draft = service.users().drafts().get(userId="me", id=did, format="minimal").execute()
         except HttpError as e:
             status = getattr(e, "status_code", None) or getattr(getattr(e, "resp", None), "status", None)
             if str(status) == "404":
@@ -791,7 +798,10 @@ def draft_states(email: str, draft_ids: list) -> dict:
             errors[did] = str(e)[:200]
             continue
         states[did] = "draft"
-    return {"states": states, "errors": errors}
+        ms = str(((draft or {}).get("message") or {}).get("internalDate") or "")
+        if ms.isdigit():
+            changed[did] = datetime.fromtimestamp(int(ms) / 1000, timezone.utc).isoformat()
+    return {"states": states, "changed": changed, "errors": errors}
 
 
 def _journal(action: str, result: dict, verb: str, email: str,

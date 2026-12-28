@@ -166,6 +166,7 @@ def _bot(queue: list | None, *, confirms: dict | None = None, journal: list | No
     pv = BOT_SRC.index("def _press_value(")
     exec(compile(BOT_SRC[pv:BOT_SRC.index("def _case_card_failed(")], "bot[press]", "exec"), ns)
     exec(bot_source.defs("_format_send_after", "_format_send_after"), ns)
+    exec(bot_source.defs("_answered_line", "_mail_client_name"), ns)
     exec(compile(section, "bot[replies]", "exec"), ns)
     ns["_load_reply_cards"] = lambda: store.get("d", {})
     # The owner's mail records are not here: every row reads unkept unless
@@ -196,7 +197,8 @@ def _tick(ns, **kw):
 
 def test_where_a_reply_stands():
     confirms = {"d-live": {"status": "live"}, "d-old": {"status": "retired"},
-                "d-sent": {"status": "consumed", "sent": True}, "d-gone": {"status": "consumed"}}
+                "d-sent": {"status": "consumed", "sent": True}, "d-gone": {"status": "consumed"},
+                "d-his": {"status": "retired", "answered": True}}
     ns, _ = _bot([], confirms=confirms)
     state = ns["_reply_state"]
     drafted = lambda did: {"outcome": "drafted", "draft_id": did}      # noqa: E731
@@ -204,6 +206,9 @@ def test_where_a_reply_stands():
     assert state(_q("b", 4, queued=drafted("d-old")), {}) == ("draft", "d-old")
     assert state(_q("c", 4, queued=drafted("d-unknown")), {}) == ("draft", "d-unknown")
     assert state(_q("d", 4, queued=drafted("d-sent")), {}) == ("sent", "d-sent")
+    # He answered in the mail program: the draft is there, and nothing asks for it.
+    assert state(_q("k", 4, queued=drafted("d-his")), {}) == ("answered", "d-his")
+    assert "answered" in ns["_REPLY_NOT_ASKED"]
     assert state(_q("e", 4, queued={"outcome": "decision", "note": "One year or three?"}), {}) \
         == ("decision", "")
     assert state(_q("f", 4, scheduling="request"), {}) == ("meeting", "")
@@ -1761,6 +1766,27 @@ def test_reply_that_may_have_gone_out_is_not_written_again(monkeypatch):
         ns, calls = bot("d-kept")
         assert ns["_home_draft"]("response-ana")["ok"]
         assert calls["turns"] == [] and calls["send_cards"] == [("dm", None, "d-kept", "outlook")]
+
+
+def test_draft_on_a_thread_he_answered_himself_posts_no_send_card():
+    """His own answer closed the card and the draft stayed. Draft, on the
+    reply card and on Home, says so; his own words start a new draft."""
+    for marks, said in (({}, "You answered this in Outlook. The draft is still in your Drafts."),
+                        ({"email_system": "gmail"}, "You answered this in Gmail. The draft is still in your Drafts."),
+                        ({"answered_by_send": True},
+                         "A reply already went out in this thread. The draft is still in your Drafts.")):
+        def bot():
+            return _home_bot([_q("ana", 3, queued={"outcome": "drafted", "draft_id": "d-kept"})],
+                             confirms={"d-kept": {"status": "retired", "answered": True, **marks}})
+        ns, calls = bot()
+        assert ns["_home_draft"]("response-ana") == {"ok": False, "said": said}
+        ns["handle_reply_draft"](_ev({"row": "response-ana", "batch": ""}, "m9"))
+        assert calls["status"][-1] == ("m9", f":information_source: {said}")
+        assert calls["turns"] == calls["send_cards"] == []
+        assert ns["_home_draft"]("response-ana", "Say no.")["ok"]
+        ns, calls = bot()
+        ns["handle_reply_draft"](_ev({"row": "response-ana", "batch": ""}, "m9", text="Say no."))
+        assert len(calls["turns"]) == 1 and calls["send_cards"] == []
 
 
 def test_not_needed_says_when_the_draft_is_not_deleted():

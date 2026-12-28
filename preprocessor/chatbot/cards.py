@@ -69,6 +69,15 @@ def _card_fits(card: "_chat.ConfirmationCard") -> bool:
     return bool(fits(card))
 
 
+def _answered_line(entry: dict) -> str:
+    """What a card and Draft say of a draft whose thread has his answer
+    already (`answered` on its registry row, drafts.py)."""
+    if entry.get("answered_by_send"):
+        return "A reply already went out in this thread. The draft is still in your Drafts."
+    return (f"You answered this in {_mail_client_name(entry.get('email_system') or 'outlook')}. "
+            "The draft is still in your Drafts.")
+
+
 def _mail_client_name(email_system: str) -> str:
     return "Gmail" if email_system == "gmail" else "Outlook"
 

@@ -189,7 +189,13 @@ def test_every_gmail_read_answers_by_the_delivery_headers(monkeypatch):
         [in_thread] = gmail_client.get_thread(ME, "t1")["messages"]
         assert [r["sent_copy"] for r in (row, in_thread, gmail_client.get_message(ME, "g1"))] == [answer] * 3
         heads.append({"name": "Delivered-To", "value": ME})
-    assert set(own_mail.DELIVERY_HEADERS) <= set(asked)
+    assert set(own_mail.DELIVERY_HEADERS) | set(own_mail.AUTOMATIC_HEADERS) <= set(asked)
+    for more in ([], [{"name": "Auto-Submitted", "value": "no"}], [{"name": "Precedence", "value": "bulk"}],
+                 [{"name": "Auto-Submitted", "value": "auto-replied"}], [{"name": "X-Autoreply", "value": "yes"}],
+                 [{"name": "X-Autorespond", "value": "x"}], [{"name": "Precedence", "value": "auto_reply"}]):
+        heads[:] = [{"name": "From", "value": ME}, {"name": "Subject", "value": "Re: The review"}, *more]
+        [row] = gmail_client.search_messages(ME, "x")
+        assert row["automatic"] is bool(more and more[0]["value"] not in ("no", "bulk")), more
 
 
 def _heads(*pairs):

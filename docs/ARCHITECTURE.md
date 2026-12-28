@@ -197,7 +197,8 @@ it, unless the staged event carries `owner_allows`. It has four
 buttons, five on a card whose send from the mail program the router's
 check cannot see (`_sends_seen`: a Gmail card with no account, or a mail
 system the check does not read); an Outlook or Gmail card settles by
-itself when its draft leaves Drafts (`_reconcile_vanished_drafts`, below).
+itself when its draft leaves Drafts, or when the user answers the thread
+himself in the mail program (`_reconcile_vanished_drafts`, below).
 The buttons: Send (mints the token and sends), Edit (opens the body in
 a modal; Save runs `update-draft` and redraws the draft's live block, the
 one the registry names, so the reviewed text is the sent text; a draft
@@ -2702,6 +2703,32 @@ and the conversation say so. The check settles a row only while it is as
 the check read it, so a click in the same moment and the check never both
 act. A send from the mail
 program settles its card about a minute after it leaves Drafts.
+
+A draft that is still in Drafts while the user answered the thread himself
+in the mail program closes its card too (`_retire_answered_in_mail`, every
+five minutes, for cards inside their click window). One listing of the
+account's sent mail, headers only, serves every open card: the newest 100
+in Outlook, in one read. Gmail reads each mail it lists, so there the
+listing holds only mail to the people on the open cards, the newest 50. The
+answer must
+be in the draft's conversation, newer than the card and than the draft's
+last change (the mail service's own time, `changed` in `draft-states`), and
+go to everyone on the draft's To line; a forward, an automatic reply and a
+meeting response do not count. The draft is read once more before its card
+closes, and one that was sent or changed during the pass is left to the
+next pass. The card says "You answered this in Outlook (or Gmail). The
+draft is still in your Drafts." and is filed. When another draft of the
+conversation went out from here since, the mail may be that one, and the
+card says "A reply already went out in this thread. The draft is still in
+your Drafts." The row is `retired` with `answered`, so a later revision
+posts a new card, nothing is recorded as sent, the Replies card does not
+ask for it, and Draft with no words of his says the same line and posts no
+card. Home leaves out the thread's reply from then on (`answered_at` and
+`answered_conv`, `home_items.sent_of`) until the other side writes again.
+The ledger rows are left to `closure_scrubber.py`, which reads the user's
+own replies. A
+Schedule card names no conversation, so this check does not read it, and a
+send that already waits in the queue goes out as approved.
 
 **The send record** (`preprocessor/send_record.py`) keeps one line per
 draft that goes out, in the owner-private `draft-sends.jsonl` (0600):
