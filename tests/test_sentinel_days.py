@@ -95,9 +95,9 @@ def test_a_refused_sign_in_lasts_until_something_shows_that_it_works(world, monk
     cl = claude_runs
     w = world()
     w.inst.login_ends = "2026-07-01T09:00:00Z"
-    w.run(datetime(2026, 6, 8, 10, 0))
+    w.run(datetime(2026, 6, 8, 10, 0), every=1800)
     cl.note_run(REFUSED)
-    said = w.run(datetime(2026, 6, 11, 9, 0))
+    said = w.run(datetime(2026, 6, 11, 9, 0), every=1800)
     assert [at.day for at, _ in said] == [8, 9, 10] and recovered(said) == []
     assert "made up" not in "".join(text for _, text in said)
     if ends == "an answer":
@@ -111,7 +111,7 @@ def test_a_refused_sign_in_lasts_until_something_shows_that_it_works(world, monk
         monkeypatch.setattr(cl, "settle", lambda account: ("ok", "none"))
         hosted_signin._settle(hosted_signin.PROVIDERS["claude"], cl.ASSISTANT, {})
     assert not cl.refused(cl.ASSISTANT)
-    said = w.run(datetime(2026, 6, 13, 9, 0))
+    said = w.run(datetime(2026, 6, 13, 9, 0), every=1800)
     assert len(said) == len(recovered(said)) == 1
 
 
@@ -136,12 +136,12 @@ def test_a_lost_claude_that_no_work_needs_is_on_the_light_and_gives_no_alert(
     import status_light
     w = world(models=("claude", "codex"))
     _work_on_claude(monkeypatch, *tasks)
-    w.run(datetime(2026, 6, 8, 10, 0))
+    w.run(datetime(2026, 6, 8, 10, 0), every=1800)
     if lost == "refused":
         claude_runs.note_run(REFUSED)
     else:
         w.inst.log_in = {"claude": False, "codex": True}
-    assert w.run(datetime(2026, 6, 12, 9, 0)) == []
+    assert w.run(datetime(2026, 6, 12, 9, 0), every=1800) == []
     row, = (r for r in json.loads(sentinel.results_file().read_text())["results"] if r["check"] == "ea_bot_login")
     assert not row["ok"] and status_light._sentinel_words("ea_bot_login", row["detail"])[0] == "warn"
 
@@ -163,12 +163,12 @@ def test_a_claude_that_only_checks_the_work_alerts_and_its_answer_ends_it(world,
         return subprocess.CompletedProcess(argv, 0, json.dumps(says["doc"]) if says["doc"] else "", says["err"])
 
     monkeypatch.setattr(mail_privacy.subprocess, "run", run)
-    w.run(datetime(2026, 6, 8, 10, 0))
+    w.run(datetime(2026, 6, 8, 10, 0), every=1800)
     mail_privacy._run_claude("made up", "opus", "")
-    assert [at.day for at, _ in w.run(datetime(2026, 6, 10, 9, 0))] == [8, 9]
+    assert [at.day for at, _ in w.run(datetime(2026, 6, 10, 9, 0), every=1800)] == [8, 9]
     says["doc"] = ANSWERED
     mail_privacy._run_claude("made up", "opus", "")
-    said = w.run(datetime(2026, 6, 11, 9, 0))
+    said = w.run(datetime(2026, 6, 11, 9, 0), every=1800)
     assert len(said) == len(recovered(said)) == 1
     says.update(doc=None, err="Not logged in \u00b7 Please run /login")
     mail_privacy._run_claude("made up", "opus", "")
@@ -177,12 +177,12 @@ def test_a_claude_that_only_checks_the_work_alerts_and_its_answer_ends_it(world,
 
 def test_a_refused_sign_in_that_an_earlier_version_told_gives_no_recovery(world):
     w = world()
-    w.run(datetime(2026, 6, 9, 10, 0))
+    w.run(datetime(2026, 6, 9, 10, 0), every=1800)
     key = "ea_bot_login:0123456789:day"
     sentinel.STATE_FILE.write_text(json.dumps({
         "fingerprint": key, "known": {key: w.clock.t - 600}, "last_alert_ts": w.clock.t - 600, "tries": 0,
         "failing_since": "2026-06-09T09:50:00+00:00"}))
-    assert w.run(datetime(2026, 6, 11, 10, 0)) == []
+    assert w.run(datetime(2026, 6, 11, 10, 0), every=1800) == []
 
 
 def _bot_by_file(w, monkeypatch, up):
