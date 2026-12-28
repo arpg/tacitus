@@ -206,25 +206,31 @@ def test_explicit_color_wins_over_the_token_default():
     assert _writes(calls)[0][1]["body"]["colorId"] == "9"
 
 
-def test_create_event_cannot_invite_anyone():
-    """The no-invite invariant behind the EA-Managed auto-hold carve-out:
-    create-event stays off the deny list ONLY because it structurally
-    cannot address a human. Neither the library function nor the CLI
-    parser may grow an attendee parameter without this test forcing the
-    carve-out to be re-decided."""
-    import inspect
-    params = inspect.signature(g.create_event).parameters
-    assert not any("attendee" in p.lower() for p in params), (
-        "create_event() grew an attendee parameter; the mail_mediation "
-        "auto-hold carve-out is no longer safe as designed")
-    src = inspect.getsource(g.create_event)
-    assert "attendees" not in src, (
-        "create_event() references attendees; event bodies must never "
-        "carry them on the un-gated path")
-    module_src = Path(g.__file__).read_text()
-    assert "--attendee" not in module_src, (
-        "the CLI grew an --attendee/--attendees flag; the auto-hold "
-        "carve-out must be re-decided before any verb can invite")
+@isolated
+def test_no_write_without_the_buttons_approval_can_invite_anyone():
+    """The no-invite invariant behind the EA-Managed carve-out: its writes
+    need no button because they address no one. The library and the CLI
+    refuse a guest on every one of them, and write nothing."""
+    calls = []
+    _patch(calls)
+    who = "reese.carrow60@example.com"
+    acct = "jo.westbrook34@example.com"
+    when = dict(start="2026-12-29T16:00:00", end="2026-12-29T17:00:00")
+    for guests in ({"attendees": who}, {"optional_attendees": who}):
+        assert "error" in g.create_event(email=acct, summary="Hold", calendar_id=EA,
+                                         **when, **guests)
+    for guests in ((who, ""), ("", who)):
+        assert "error" in g._patch_event(acct, "E1", EA, {"summary": "x"}, hint="",
+                                         guests=guests)
+    assert "error" in g._patch_event(acct, "E1", EA, {"attendees": [{"email": who}]}, hint="")
+    for flag in ("--attendees", "--optional-attendees"):
+        for argv in (["create-event", "--email", acct, "--summary", "Hold", "--start",
+                      when["start"], "--end", when["end"], "--calendar-id", EA, flag, who],
+                     ["update-event", "--event-id", "E1", "--calendar-id", EA, flag, who]):
+            args = g.build_parser().parse_args(argv)
+            run = g.cmd_create_event if argv[0] == "create-event" else g.cmd_update_event
+            assert run(args)["error"].startswith("BLOCKED"), argv
+    assert _writes(calls) == []
 
 
 def test_list_ea_managed_is_a_mediated_read_the_resident_can_run():

@@ -471,6 +471,14 @@ def _ea_managed_source() -> Optional[dict]:
     return None
 
 
+def _event_guests():
+    try:
+        import event_guests
+    except ModuleNotFoundError:
+        from preprocessor import event_guests
+    return event_guests
+
+
 def _mail_mediation():
     try:
         import mail_mediation
@@ -634,6 +642,8 @@ def create_event(
     recurrence: Optional[list] = None,
     color_id: str = "",
     approval: str = "",
+    attendees="",
+    optional_attendees="",
 ) -> dict:
     """Create a calendar event on the specified Google account.
 
@@ -654,14 +664,20 @@ def create_event(
         approval: The process-local approval cmd_create_event mints after
             the Create button's token; needed for every calendar but
             EA-Managed (_library_gate).
+        attendees, optional_attendees: Guests, whom Google mails an
+            invitation. Only a write with an `approval` takes them.
 
     Returns:
         Dict with event id, htmlLink, and status.
     """
     target = calendar_id or email
-    _, refused = _library_gate("create", email, target, summary, approval)
+    mode, refused = _library_gate("create", email, target, summary, approval)
     if refused:
         return {**refused, "summary": summary}
+    guests = _event_guests().guest_list(attendees, optional_attendees)
+    if guests and mode != "approved":
+        return {"error": "refused: an EA-Managed event carries no attendees",
+                "summary": summary}
     timezone = _zone_name(timezone)
     service = _build_service(email, interactive=False)
     if not service:
@@ -690,9 +706,13 @@ def create_event(
         event_body["description"] = description
     if location:
         event_body["location"] = location
+    notify = {}
+    if guests:
+        event_body["attendees"] = guests
+        notify = {"sendUpdates": "all"}
 
     result = service.events().insert(
-        calendarId=target, body=event_body).execute()
+        calendarId=target, body=event_body, **notify).execute()
     return {
         "status": "created",
         "event_id": result.get("id", ""),
@@ -785,11 +805,29 @@ def rrule_from_repeat(repeat: str, start: str, end: str, days: str = "",
     return ["RRULE:" + ";".join(parts)]
 
 
-def confirm_key(email: str, ident: str) -> str:
-    """What a calendar button's token is bound to: the account, and the
-    title (create) or the event id (update, delete). The bot mints the
-    token with this as its message id."""
-    return f"{email}:{ident}"
+def confirm_key(email: str, ident: str, required="", optional="") -> str:
+    """What a calendar button's token is bound to (event_guests.confirm_key).
+    The bot mints the token with this as its message id."""
+    return _event_guests().confirm_key(email, ident, required, optional)
+
+
+def _staged_guests(args) -> tuple[str, str, Optional[dict]]:
+    """(--attendees, --optional-attendees, the refusal or None) of a create
+    or an update. Guests are mailed, so they need the button's token, and
+    each one is a plain address."""
+    required = getattr(args, "attendees", "") or ""
+    optional = getattr(args, "optional_attendees", "") or ""
+    guests = _event_guests()
+    if not guests.guest_list(required, optional):
+        return "", "", None
+    if not args.confirm_token:
+        return "", "", {"error": "BLOCKED: guests need the user's button approval. Stage the "
+                                 "event with \"calendar\" and \"attendees\"; the bot posts "
+                                 "the card."}
+    bad = guests.bad_entry(required, optional)
+    if bad:
+        return "", "", {"error": f"BLOCKED: '{bad}' is not an email address."}
+    return required, optional, None
 
 
 def cmd_create_event(args) -> dict:
@@ -798,7 +836,7 @@ def cmd_create_event(args) -> dict:
 
     Those calendars hold the user's real events, so a write there needs the
     one-time token the bot mints when the user clicks Create (graph_actions
-    holds the token store), bound to confirm_key(account, title). The
+    holds the token store), bound to confirm_key(account, title, guests). The
     EA-Managed calendar is the un-gated carve-out
     (mail_mediation.is_ea_managed_autohold) and needs none. The recurrence
     is checked before the token is consumed, so a typo does not burn an
@@ -812,6 +850,9 @@ def cmd_create_event(args) -> dict:
                          "~/.ea/state/pending-event.json with \"calendar\": "
                          "\"<account>\"; the user clicks Create to approve.",
                 "summary": args.summary}
+    attendees, optional, refused = _staged_guests(args)
+    if refused:
+        return dict(refused, summary=args.summary)
 
     recurrence = list(args.recurrence or [])
     repeat_flags = (args.repeat, args.repeat_days, args.repeat_interval,
@@ -830,7 +871,7 @@ def cmd_create_event(args) -> dict:
                     "summary": args.summary}
 
     if gated and not _button_token_ok(args.confirm_token, "create_google_event",
-                                      args.email, args.summary):
+                                      args.email, args.summary, attendees, optional):
         return {"error": "BLOCKED: invalid, expired, or already-used "
                          "confirmation token.", "summary": args.summary}
     approval = (issue_inprocess_approval("create", args.email,
@@ -851,7 +892,7 @@ def cmd_create_event(args) -> dict:
             description=args.description, location=args.location,
             timezone=args.timezone, calendar_id=args.calendar_id,
             recurrence=recurrence or None, color_id=args.color_id,
-            approval=approval,
+            approval=approval, attendees=attendees, optional_attendees=optional,
         )
     except Exception as e:
         return {"error": f"Google Calendar create failed: {e}",
@@ -985,16 +1026,20 @@ def _ea_managed_check(service, event_id: str, calendar_id: str) -> tuple[dict, O
 
 
 def _patch_event(email: str, event_id: str, calendar_id: str, body: dict,
-                 hint: str, *, approval: str = "") -> dict:
+                 hint: str, *, approval: str = "", guests: tuple = ("", "")) -> dict:
     """Send one patch. A series master's id moves every occurrence; an
     instance id (`<master>_<timestamp>`) moves that occurrence only. A
     failure answers with a structured error carrying `hint`. Without an
     `approval` (cmd_update_event's, after the Reschedule button) only an
-    attendee-less event the EA-Managed calendar organizes is patched."""
+    attendee-less event the EA-Managed calendar organizes is patched.
+    With one, Google mails the change to the event's guests, and `guests`
+    (required, optional) changes who they are (event_guests.merged), from
+    the event as it is read here."""
     mode, refused = _library_gate("update", email, calendar_id, event_id, approval)
     if refused:
         return {**refused, "event_id": event_id}
-    if mode == "ea-managed" and "attendees" in body:
+    named = any(guests)
+    if mode == "ea-managed" and ("attendees" in body or named):
         return {"error": "refused: an EA-Managed event carries no attendees",
                 "event_id": event_id}
     service = _build_service(email, interactive=False)
@@ -1004,9 +1049,24 @@ def _patch_event(email: str, event_id: str, calendar_id: str, body: dict,
         _, refused = _ea_managed_check(service, event_id, calendar_id)
         if refused:
             return refused
+    notify = {} if mode == "ea-managed" else {"sendUpdates": "all"}
+    if named:
+        # A patch replaces the whole list, so a list that could not be read
+        # in full is never written over.
+        try:
+            current = service.events().get(
+                calendarId=calendar_id, eventId=event_id).execute()
+        except Exception as e:
+            return {"error": f"could not read the event's guests: {type(e).__name__}: {e}",
+                    "event_id": event_id, "hint": hint}
+        if current.get("attendeesOmitted"):
+            return {"error": "Google did not give the event's full guest list, so its "
+                             "guests were not changed", "event_id": event_id}
+        body = {**body, "attendees": _event_guests().merged(
+            current.get("attendees") or [], *guests)}
     try:
         result = service.events().patch(
-            calendarId=calendar_id, eventId=event_id, body=body).execute()
+            calendarId=calendar_id, eventId=event_id, body=body, **notify).execute()
     except Exception as e:
         return {"error": f"could not update event: {type(e).__name__}: {e}",
                 "event_id": event_id, "hint": hint}
@@ -1039,7 +1099,8 @@ def _remove_event(email: str, event_id: str, calendar_id: str, *,
                   approval: str = "") -> dict:
     """Delete one event (a series master takes every occurrence with it).
     Without an `approval` (cmd_delete_event's, after the Delete button) only
-    an attendee-less event the EA-Managed calendar organizes is deleted."""
+    an attendee-less event the EA-Managed calendar organizes is deleted.
+    With one, Google mails the event's guests a cancellation."""
     mode, refused = _library_gate("delete", email, calendar_id, event_id, approval)
     if refused:
         return {**refused, "event_id": event_id}
@@ -1056,9 +1117,10 @@ def _remove_event(email: str, event_id: str, calendar_id: str, *,
                 calendarId=calendar_id, eventId=event_id).execute()
         except Exception:
             existing = {}
+    notify = {} if mode == "ea-managed" else {"sendUpdates": "all"}
     try:
         service.events().delete(
-            calendarId=calendar_id, eventId=event_id).execute()
+            calendarId=calendar_id, eventId=event_id, **notify).execute()
     except Exception as e:
         return {"error": f"could not delete event: {type(e).__name__}: {e}",
                 "event_id": event_id}
@@ -1086,21 +1148,26 @@ def get_event(email: str, event_id: str, calendar_id: str = "") -> dict:
                 "event_id": event_id}
 
 
-def _button_token_ok(token: str, action: str, email: str, ident: str) -> bool:
+def _button_token_ok(token: str, action: str, email: str, ident: str,
+                     required="", optional="") -> bool:
     """Consume the one-time token the bot minted when the user clicked a
-    calendar button, bound to confirm_key(account, ident). graph_actions
-    holds the token store; it is imported on the gated path only."""
+    calendar button, bound to confirm_key(account, ident, guests).
+    graph_actions holds the token store; it is imported on the gated path
+    only."""
     import graph_actions
     return bool(graph_actions._validate_and_consume_token(
-        token, action, confirm_key(email, ident)))
+        token, action, confirm_key(email, ident, required, optional)))
 
 
 def cmd_update_event(args) -> dict:
     """update-event. Without --confirm-token it edits the EA-Managed calendar
     only (update_event). With one it is the Reschedule button's path to the
     account's own calendar (--email; --calendar-id names another calendar
-    of that account): the token is bound to (account, event id), and an
-    empty patch is refused before the token is consumed."""
+    of that account): the token is bound to (account, event id, guests),
+    and an empty patch is refused before the token is consumed."""
+    attendees, optional, refused = _staged_guests(args)
+    if refused:
+        return dict(refused, event_id=args.event_id)
     if not args.confirm_token:
         email, refused = _ungated_account(args.email)
         if refused:
@@ -1118,16 +1185,17 @@ def cmd_update_event(args) -> dict:
                 "event_id": args.event_id}
     body = _event_patch(args.summary, args.start, args.end, args.description,
                         args.location, args.timezone, args.recurrence, args.color_id)
-    if not body:
+    if not body and not (attendees or optional):
         return {"error": "nothing to update: supply at least one field",
                 "event_id": args.event_id}
     if not _button_token_ok(args.confirm_token, "update_google_event",
-                            args.email, args.event_id):
+                            args.email, args.event_id, attendees, optional):
         return {"error": "BLOCKED: invalid, expired, or already-used "
                          "confirmation token.", "event_id": args.event_id}
     target = args.calendar_id or args.email
     return _patch_event(args.email, args.event_id, target, body,
                         hint="Re-read the id with get-events.",
+                        guests=(attendees, optional),
                         approval=issue_inprocess_approval(
                             "update", args.email, target, args.event_id))
 
@@ -1346,6 +1414,10 @@ def build_parser():
     p_create.add_argument("--repeat-interval", default=None, help="Every N weeks/days")
     p_create.add_argument("--repeat-until", default=None, help="Last date, YYYY-MM-DD")
     p_create.add_argument("--repeat-count", default=None, help="Number of occurrences")
+    p_create.add_argument("--attendees", default="",
+                          help="Guests, comma-separated addresses; only with --confirm-token")
+    p_create.add_argument("--optional-attendees", default="",
+                          help="Optional guests, comma-separated addresses")
     p_create.add_argument("--confirm-token", default=None,
                           help="One-time approval token from the Create button. "
                                "Required for every calendar but EA-Managed.")
@@ -1373,6 +1445,11 @@ def build_parser():
     p_update.add_argument("--recurrence", action="append", default=None,
                           help="Replacement RRULE(s); repeat for multiple")
     p_update.add_argument("--color-id", default="", help="colorId override")
+    p_update.add_argument("--attendees", default="",
+                          help="The guests after the change, comma-separated addresses; "
+                               "only with --confirm-token")
+    p_update.add_argument("--optional-attendees", default="",
+                          help="Optional guests; alone, everyone on the event stays")
     p_update.add_argument("--confirm-token", default=None,
                           help="One-time token from the Reschedule button")
 
