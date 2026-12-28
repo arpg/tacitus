@@ -1491,7 +1491,8 @@ the briefing where it goes to Home alone; the commute where it is on; Give
 a file last. A conversation opened from Today goes back to it. The app
 reads Today on a visit, on each `home` event, on a card or status in
 Action requests, on a `light` event, when its stream opens again and every
-five minutes while it shows; a part the owner opened stays open through a
+five minutes while it shows; a write to the ledger brings the `home` event
+in a few seconds (`home.moved`, asked every `HOME_LOOK_S`); a part the owner opened stays open through a
 redraw. Today in view clears its push on every device and drops one held
 for the end of quiet hours, as a thread in view does (`/api/push/seen`,
 tag `home`). Settings has a Home page with where the briefing goes and

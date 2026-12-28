@@ -586,6 +586,9 @@ HOME_TICK_KEY = "home_tick"
 # (WebStore.cards_default), written once when the store first opens.
 CARDS_DEFAULT_KEY = "cards_default"
 HOME_TICK_S = 60.0
+# How often Home is asked, between two ticks, if its sources moved
+# (`home.moved()`, cheap): a yes runs the tick now.
+HOME_LOOK_S = 2.0
 # The longest ref of a Home item (`request:<id>`, `reply:<ledger id>`,
 # `item:<conversation id>`).
 HOME_REF_MAX = 400
@@ -4567,7 +4570,10 @@ class WebFrontend(ChatFrontend):
     def _home_loop(self) -> None:
         """Home's tick, every HOME_TICK_S seconds until stop: the host reads
         its sources, marks the store (Home runs) and tells the open apps of
-        a change. A failed tick is logged and the next one runs."""
+        a change. A failed tick is logged and the next one runs. A source
+        that moved in between (`home.moved`, where the host has it) runs it
+        within HOME_LOOK_S."""
+        moved = getattr(self.home, "moved", None) or (lambda: False)
         while not self._stop.is_set():
             try:
                 self.home.tick()
@@ -4577,7 +4583,14 @@ class WebFrontend(ChatFrontend):
                 self.store.home_mark()
             except Exception:
                 log.exception("web chat: Home's tick was not marked")
-            self._stop.wait(HOME_TICK_S)
+            until = time.monotonic() + HOME_TICK_S
+            while time.monotonic() < until and not self._stop.wait(min(HOME_LOOK_S, HOME_TICK_S)):
+                try:
+                    if moved():
+                        break
+                except Exception:
+                    log.exception("web chat: Home could not say if it moved")
+                    moved = lambda: False  # noqa: E731  the tick alone from here
 
     def home_changed(self) -> None:
         """Home changed: a `home` event, so every open app reads it again

@@ -3435,3 +3435,20 @@ def test_home_and_the_item_registry_read_the_one_gated_list():
     for name in ("home_items.py", "item_registry.py"):
         src = (ROOT / "preprocessor" / name).read_text(encoding="utf-8")
         assert '"plugin", "publish"' not in src and "frozenset({\"send\", \"bulk\", \"schedule\", \"event\"" not in src, name
+
+
+def test_home_looks_again_as_soon_as_its_ledger_moved(monkeypatch):
+    import types
+    ticks, moves, stop = [], [False, True, False], threading.Event()
+    monkeypatch.setattr(wf, "HOME_LOOK_S", 0.01)
+
+    def tick():
+        ticks.append(1)
+        if len(ticks) == 2:  # long before HOME_TICK_S
+            stop.set()
+    fe = types.SimpleNamespace(home=types.SimpleNamespace(tick=tick, moved=lambda: moves.pop(0)), _stop=stop,
+                               store=types.SimpleNamespace(home_mark=lambda: None))
+    loop = threading.Thread(target=WebFrontend._home_loop, args=(fe,), daemon=True)
+    loop.start()
+    loop.join(5)
+    assert len(ticks) == 2 and moves == [False]
