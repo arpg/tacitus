@@ -254,6 +254,11 @@ def test_a_file_that_opens_lists_or_writes_a_live_path_fails_and_names_it(tmp_pa
     assert not sentinel.exists()
 
 
+def test_the_folder_a_codex_probe_starts_in_is_watched():
+    import codex_cli
+    assert str(Path(pwd.getpwuid(os.geteuid()).pw_dir) / codex_cli.PROBE_DIR_NAME) in run_wall.live_roots({})
+
+
 def test_the_check_records_nothing_under_code_and_can_be_turned_off(tmp_path):
     root, code = tmp_path / "root", tmp_path / "root" / "code"
     code.mkdir(parents=True)

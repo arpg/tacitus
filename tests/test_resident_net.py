@@ -586,7 +586,8 @@ def test_each_client_forwards_before_any_import_a_bare_interpreter_lacks(tool, a
     # The refusal comes from the forward, before anything is queued.
     home = tempfile.mkdtemp(prefix="ea-test-bare-net-")
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home,
-           "EA_DIR": str(Path(home) / ".ea"), "EA_FORCE_MEDIATE": "1", M.SANDBOX_ENV: "1"}
+           "EA_DIR": str(Path(home) / ".ea"), "EA_PRIVATE_DIR": str(Path(home) / ".ea-private"),
+           "EA_BOT_HOME": str(Path(home) / "bot-home"), "EA_FORCE_MEDIATE": "1", M.SANDBOX_ENV: "1"}
     r = subprocess.run([sys.executable, "-S", str(ROOT / "preprocessor" / f"{tool}.py"), *argv],
                        env=env, capture_output=True, text=True, timeout=60)
     assert "ModuleNotFoundError" not in r.stderr and "Traceback" not in r.stderr, r.stderr

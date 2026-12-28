@@ -117,6 +117,8 @@ def _run_setup(base: Path, live: Path, answer: str = "y", profile: str = "assist
         "PATH": host_tools.toolbox(base, stubs, needed),
         "HOME": str(home),
         "EA_DIR": str(home / ".ea"),
+        "EA_PRIVATE_DIR": str(home / ".ea-private"),
+        "EA_BOT_HOME": str(base / "bot-home"),
         "EA_LIVE_DIR": str(live),
         "CRONTAB_FILE": str(base / "crontab"),
         "LANG": "C.UTF-8",

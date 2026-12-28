@@ -241,6 +241,7 @@ def box(tmp_path):
                      "CHECK_SAYS": json.dumps({"ok": holds, "detail": detail, "got_out": False}),
                      "ANSWERS_FILE": "" if answers is None else str(file), "CODE_DIR": str(ROOT),
                      "OWNER_HOME": str(tmp_path / "owner"), "EA_BOT_HOME": str(tmp_path / "bot"),
+                     "EA_DIR": str(tmp_path / "bot/.ea"), "EA_PRIVATE_DIR": str(self.priv),
                      "EA_MODELS_FILE": str(self.priv / "models"), "EA_HARNESS_FILE": str(self.priv / "harness"),
                      **env})
             self.did = self.calls.read_text().splitlines()

@@ -73,6 +73,8 @@ def _bot_env(home: Path) -> dict:
         # The card registry lives in the private dir; keep the test's copy
         # in the scratch home, off the real /home/crh/.ea-private.
         "EA_PRIVATE_DIR": str(home / ".ea-private"),
+        "EA_DIR": str(home / ".ea"),
+        "EA_BOT_HOME": str(home / "ea-bot"),
     }
 
 

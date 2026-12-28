@@ -116,6 +116,7 @@ def test_run_agent_records_each_run_of_a_mode_on_its_way_out(private, tmp_path):
                   + _on_exit() + body + "\n")
         return subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                               env={"EA_PRIVATE_DIR": str(private),
+                                   "EA_DIR": str(tmp_path / "ea"), "EA_BOT_HOME": str(tmp_path / "bot"),
                                    "PATH": host_tools.stub_path(base="/usr/bin:/bin")},
                               timeout=60).returncode
 
@@ -209,6 +210,7 @@ def test_the_weekly_release_tests_record_each_measured_verdict(private, tmp_path
 
     def run(verdict: str, enabled: str = "True") -> int:
         env = {"PATH": host_tools.stub_path(bin_dir), "HOME": str(home), "EA_PRIVATE_DIR": str(private),
+               "EA_DIR": str(tmp_path / "ea"), "EA_BOT_HOME": str(tmp_path / "bot"),
                "FAKE_VERDICT": verdict, "FAKE_ENABLED": enabled}
         return subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True,
                               timeout=120).returncode
