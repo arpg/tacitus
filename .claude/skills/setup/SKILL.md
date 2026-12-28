@@ -249,10 +249,8 @@ lines the phase printed. Check: the doctor's `auth: gmail sign-in` row.
 
 **Sort new mail?** Ask it after `auth`, yes by default: "Sort new mail as it comes in? I put labels on each new
 message (categories in Outlook), such as needs-reply. I move and delete nothing. It uses your Claude or Codex plan,
-or your own model if you have one." Write `"mail-sorting"` (true or false) to `answers-sorting.json` and run the
-`sorting` phase. Do not ask when the mailbox takes no labels (Gmail without label changes, Apple Mail), a reviewer
-install drafts nothing, or on a Mac that works with Claude and not Codex: a scheduled job there cannot open Claude's
-sign-in. The phase prints one line when it does not ask; tell them that line.
+or your own model if you have one." Write `"mail-sorting"` (true or false) to `answers-sorting.json` and run `sorting`.
+Mailbox without labels, reviewer without drafts, or a Mac with Claude alone: run it unasked and tell them its line.
 
 ## 4. Google Calendar and Drive (all modes, recommended)
 

@@ -79,7 +79,7 @@ keychain per security session. Tested 2026-10-16: a test keychain unlocked
 from the owner's shell read fine from three later sudo sessions. It failed
 from cron's session with exit 36 (user interaction not allowed). Your own
 login has the same limit: a scheduled job cannot use it, so on a Mac your own
-Claude does not sort new mail (docs/SETUP.md, "Sort new mail as it comes in").
+Claude does not sort new mail. Codex or a model of your own can.
 
 So ea-bot uses a subscription token instead:
 
