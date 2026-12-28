@@ -39,6 +39,14 @@ DOCTOR_CI = [sys.executable, str(ROOT / "scripts" / "ea-doctor.py"), "--json", "
 PROFILE_ANSWERS = {"profile": "reviewer", "acknowledged": True}
 
 
+@pytest.fixture(autouse=True)
+def _mail_can_be_sorted(monkeypatch):
+    """The mail sorting question is not asked on a Mac where Claude would
+    sort (test_setup_mail_sorting.py has that case). Here it is asked on
+    every computer."""
+    monkeypatch.setattr(user_init, "mac_claude_sorts", lambda: False)
+
+
 class Client:
     """Raw HTTP to one server, every header under the test's control."""
 
