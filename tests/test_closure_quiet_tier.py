@@ -730,10 +730,6 @@ def test_every_list_of_the_owners_replies_knows_each_signal():
         assert closure_metrics.signal_of(f"{sig} (sent={SENT_AT})") == sig
 
 
-if __name__ == "__main__":
-    sys.exit(pytest.main([__file__, "-q"]))
-
-
 @pytest.mark.parametrize("state, code, reads", [("running", 0, 1), ("paused", 0, 0), ("unreadable", 1, 0)])
 def test_in_a_pause_the_hourly_check_asks_no_model_and_reads_the_other_signals(ea, monkeypatch, capsys,
                                                                                state, code, reads):
@@ -749,3 +745,7 @@ def test_in_a_pause_the_hourly_check_asks_no_model_and_reads_the_other_signals(e
     assert _check(monkeypatch, [dict(m, **here) for m in (PAT_ASKS, SAM_ASKS, _mail(ME, SENT_AT, [SAM]))]) == code
     assert len(made) == reads and _proposed("response-s1") == ("open", "replied_several_asked")
     assert ("the line." in capsys.readouterr().err) == (state != "running")
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-q"]))
