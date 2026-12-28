@@ -43,7 +43,6 @@ from __future__ import annotations
 import argparse
 import copy
 import json
-import os
 import re
 import secrets
 import sys
@@ -56,8 +55,9 @@ import release_packages  # noqa: E402,F401  (this release's pinned packages firs
 import preferences as _prefs  # the personalization store (rules per scope)
 import atomic_io as _atomic  # noqa: E402
 import resident_io as _rio  # noqa: E402
+import owner_trust as _owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 CONFIG_FILE = EA_DIR / "config" / "list-digests.json"
 PROFILE_FILE = EA_DIR / "config" / "user-profile.json"
 STATE_DIR = EA_DIR / "state"

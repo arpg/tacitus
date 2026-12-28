@@ -46,7 +46,6 @@ from __future__ import annotations
 import argparse
 import ast
 import json
-import os
 import re
 import sqlite3
 import sys
@@ -57,8 +56,9 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
+import owner_trust as _owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 SCRUBBER_LOG = EA_DIR / "logs" / "closure-scrubber.log"
 MISSED_LOG = EA_DIR / "logs" / "missed-closures.log"
 LEDGER_DB = EA_DIR / "state" / "obligations-ledger.db"

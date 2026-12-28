@@ -32,6 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import institution  # noqa: E402
 import resident_io  # noqa: E402
+import owner_trust as _owner_trust  # noqa: E402
 
 _LETTERHEAD = institution.letterhead()
 TEMPLATE_DIR = _LETTERHEAD["template_dir"]
@@ -40,7 +41,7 @@ REQUIRED_ASSETS = _LETTERHEAD["required_assets"]
 # The signature image is the user's own; every PDF whose name ends in
 # "Signature.pdf" in the template directory is linked in beside the assets.
 SIGNATURE_GLOB = "*Signature.pdf"
-BUILDS_FILE = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea"))) / "state" / "letter-builds.jsonl"
+BUILDS_FILE = _owner_trust.ea_dir() / "state" / "letter-builds.jsonl"
 
 
 def record_build(tex_path: Path, pdf_path: Path, builds_file: Path | None = None) -> None:

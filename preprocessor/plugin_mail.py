@@ -43,7 +43,6 @@ Usage:
 from __future__ import annotations
 
 import json
-import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -53,7 +52,7 @@ import atomic_io as _atomic  # noqa: E402
 import owner_trust as _owner_trust  # noqa: E402
 import resident_io as _rio  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 
 MARKER = "auto-tagged"
 RETAIN = timedelta(days=45)
@@ -175,7 +174,7 @@ def _kept(msg: dict, cfg, full: dict | None = None) -> str:
             if why:
                 return why
         import model_routing
-        if model_routing.local_ready(cfg):
+        if model_routing.keeps_mail(cfg):
             import admissions_filter
             import mail_privacy
             index = mail_privacy.load_index()

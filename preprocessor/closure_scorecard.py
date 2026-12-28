@@ -104,7 +104,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sqlite3
 import sys
 from datetime import date, datetime, timedelta, timezone
@@ -116,10 +115,12 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 try:
+    import owner_trust as _owner_trust
     import brand as _brand
     import closure as _closure
     import ledger as _ledger
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import brand as _brand
     from preprocessor import closure as _closure
     from preprocessor import ledger as _ledger
@@ -142,7 +143,7 @@ EVENT_KINDS = ("close", "reopen", "renew", "propose", "confirm", "reject")
 
 
 def _ea_dir() -> Path:
-    return Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+    return _owner_trust.ea_dir()
 
 
 def missed_log_path() -> Path:

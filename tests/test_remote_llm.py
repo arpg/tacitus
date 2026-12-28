@@ -54,12 +54,12 @@ def test_off_outside_owner_process(priv, monkeypatch):
         rl.chat([{"role": "user", "content": "hi"}], purpose="t")
 
 
-def test_missing_or_bad_config_is_off(priv):
+def test_a_missing_config_is_off_and_a_bad_mail_switch_keeps_mail(priv):
     assert rl.config()["mail"] == "off"
     _write_cfg(priv, endpoint="http://plain.example/v1")
     assert rl.mode("mail") == "off"
     _write_cfg(priv, mail="bogus")
-    assert rl.mode("mail") == "off"
+    assert rl.mode("mail") == "enforce" and rl.config()["keep_unread"]
 
 
 def test_the_briefing_switches_reach_their_readers(priv):

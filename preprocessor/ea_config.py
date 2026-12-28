@@ -18,7 +18,12 @@ import sys
 import time
 from pathlib import Path
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+try:
+    import owner_trust as _ot
+except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _ot
+
+EA_DIR = _ot.ea_dir()
 CONFIG_FILE = EA_DIR / "config" / "ea-config.json"
 
 # Install profiles: the three modes. "reviewer" has no chat: the EA reads

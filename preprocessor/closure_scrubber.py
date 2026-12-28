@@ -100,8 +100,16 @@ import own_mail  # noqa: E402
 import role_vocabulary as _vocab  # noqa: E402
 
 
+def _owner_trust():
+    try:
+        import owner_trust
+    except ModuleNotFoundError:
+        from preprocessor import owner_trust
+    return owner_trust
+
+
 def _ea_dir() -> Path:
-    return Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+    return _owner_trust().ea_dir()
 
 
 LOG_PATH = _ea_dir() / "logs" / "closure-scrubber.log"
@@ -195,14 +203,6 @@ def _new_near_misses(near_misses: list[dict], now: datetime | None = None) -> li
     elif not _resident_io.update_text(_suppressed_seen_path(), merge):
         return []
     return list(fresh)
-
-
-def _owner_trust():
-    try:
-        import owner_trust
-    except ModuleNotFoundError:
-        from preprocessor import owner_trust
-    return owner_trust
 
 
 def _append_near_misses(records: list[dict]) -> None:
@@ -346,7 +346,7 @@ def _user_identity_tokens() -> set[str]:
     domain contributes that domain's label, which is institutional
     boilerplate rather than topic.
     """
-    cfg = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea"))) / "config" / "user-profile.json"
+    cfg = _ea_dir() / "config" / "user-profile.json"
     out: set[str] = set()
     try:
         data = json.loads(cfg.read_text())
@@ -3114,7 +3114,7 @@ def _load_user_gmail_accounts() -> list[str]:
     """Read gmail_accounts from ~/.ea/config/user-profile.json. Returns []
     on any error.
     """
-    cfg = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea"))) / "config" / "user-profile.json"
+    cfg = _ea_dir() / "config" / "user-profile.json"
     try:
         data = json.loads(cfg.read_text())
         try:

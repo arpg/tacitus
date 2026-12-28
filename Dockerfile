@@ -78,7 +78,9 @@ RUN set -eu; \
 # without a password, which is how the bot, run-agent.sh and owner-io.sh
 # start Claude and the agent tools as ea-bot; nothing else is granted and
 # ea-bot has no sudo. The owner is in group ea, so it can read ea-bot's
-# space; ea-bot cannot enter the owner's home.
+# space; ea-bot cannot enter the owner's home. A process started as ea-bot
+# keeps the two settings that say this is a container and whether mail
+# mediation is on (mail_mediation.py), so both sides answer the same.
 RUN set -eu; \
     # The IDs come from the host (compose passes the builder's own), so any
     # of them may already be taken in the base image or by one another:
@@ -92,7 +94,7 @@ RUN set -eu; \
     usermod -aG ea "$OWNER_USER"; \
     useradd -r -m -u "$EA_BOT_UID" -g ea -s /usr/sbin/nologin ea-bot; \
     chmod 0750 "/home/$OWNER_USER" /home/ea-bot; \
-    printf '%s ALL=(ea-bot) NOPASSWD: ALL\nDefaults:%s env_keep += "PYTHONPATH"\n' \
+    printf '%s ALL=(ea-bot) NOPASSWD: ALL\nDefaults:%s env_keep += "PYTHONPATH EA_CONTAINER EA_MAIL_MEDIATION"\n' \
         "$OWNER_USER" "$OWNER_USER" > /etc/sudoers.d/ea-bot; \
     chmod 0440 /etc/sudoers.d/ea-bot; \
     visudo -cf /etc/sudoers.d/ea-bot

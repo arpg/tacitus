@@ -14,9 +14,11 @@ import json
 import os
 import re
 try:
+    import owner_trust as _owner_trust
     import atomic_io as _atomic
     import resident_io as _rio
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import atomic_io as _atomic
     from preprocessor import resident_io as _rio
 import sys
@@ -49,7 +51,7 @@ import google_calendar_client as gcal
 import scheduling_engine as sched_engine
 import pdf_utils
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 CONFIG_DIR = EA_DIR / "config"
 STATE_DIR = EA_DIR / "state"
 # The state directory is resident space. An owner process (the cron run) never
@@ -3820,7 +3822,7 @@ def keep_admissions_digest(data: dict, cfg: dict | None = None, *, index: dict |
     import remote_llm
     import model_routing
     cfg = cfg if cfg is not None else remote_llm.config()
-    if not model_routing.local_ready(cfg):
+    if not model_routing.keeps_mail(cfg):
         for g in data.get("digests") or []:
             for m in g.get("messages") or []:
                 m.pop(af.WHOLE_SCORE, None)

@@ -134,7 +134,7 @@ def _warn_once(msg: str) -> None:
 def ea_dir() -> Path:
     """The EA tree, read at call time so a lane or test that sets EA_DIR
     sees its own."""
-    return Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+    return owner_trust.ea_dir()
 
 
 def _owner() -> bool:

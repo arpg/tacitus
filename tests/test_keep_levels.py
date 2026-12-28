@@ -839,7 +839,7 @@ def test_rules_that_cannot_be_read_close_every_chat(env, broken):
     assert _is_kept(chat) and _is_kept(_teams(members=[_person("Pat Partner", COLLEAGUE)]))
     status, _detail, fix = pr.doctor_row()
     assert status == "WARN" and "every Teams chat is kept" in fix
-    assert ("odd" if broken == "a matcher" else str(pr.store_path())) in fix
+    assert ("entry 6 of your privacy rules" if broken == "a matcher" else str(pr.store_path())) in fix
     if broken == "a matcher":
         _retire("odd")
         assert not _is_kept(chat)

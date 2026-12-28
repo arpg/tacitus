@@ -84,6 +84,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owner_trust as _owner_trust  # noqa: E402
 
 SOURCE = "sched-acceptance"
 LOG = "sched-acceptances.jsonl"
@@ -135,7 +136,7 @@ def context(ea_dir: Path | None = None, reader=None) -> dict:
     """{"addrs", "first", "tz", "default_minutes"}: the user's addresses,
     first name, zone and default meeting length, from the profile and the
     scheduling preferences."""
-    ea = Path(ea_dir or os.environ.get("EA_DIR") or (Path.home() / ".ea"))
+    ea = Path(ea_dir or os.environ.get("EA_DIR") or _owner_trust.default_ea_dir())
     read = reader or _read_resident
     prof = _json(read(ea / "config" / "user-profile.json"))
     prefs = _json(read(ea / "config" / "scheduling-preferences.json"))

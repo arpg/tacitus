@@ -127,7 +127,7 @@ import claude_login  # noqa: E402
 import hosted_failure as _hf  # noqa: E402
 import role_vocabulary as _vocab  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 
 MARKER = "auto-tagged"
 STATES = ("needs-reply", "todo", "decide", "scheduling", "awaiting-reply", "fyi")
@@ -737,7 +737,7 @@ def kept_ids(msgs: list[dict], cfg: dict | None = None) -> set[str]:
         import remote_llm
         import model_routing
         cfg = cfg if cfg is not None else remote_llm.config()
-        if not model_routing.local_ready(cfg):
+        if not model_routing.keeps_mail(cfg):
             return set()
         import mail_privacy
         index = mail_privacy.load_index()

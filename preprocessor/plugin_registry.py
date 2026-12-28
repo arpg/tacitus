@@ -61,7 +61,7 @@ except ModuleNotFoundError:  # imported as preprocessor.plugin_registry
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import plugin_manifest as PM
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 PLUGINS_DIR = EA_DIR / "plugins"
 # The core checkout this module belongs to. Owner plugin commands get it as
 # EA_CORE_DIR, with its preprocessor directory on PYTHONPATH.

@@ -62,8 +62,9 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
+import owner_trust as _owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 DB_PATH = EA_DIR / "state" / "style-profiles.db"
 
 MAX_SAMPLES_PER_CONTACT = 3
@@ -382,12 +383,15 @@ class _Keep:
     give it for that address alone. A decision that fails reads `local`."""
 
     def __init__(self):
+        # The rules cannot be read: every contact reads kept, for now.
+        self.unread = False
         try:
             import mail_privacy
             import remote_llm
             self.mp, self.rl = mail_privacy, remote_llm
             self.cfg = remote_llm.config()
             self.ctx = mail_privacy.keep_context(self.cfg)
+            self.unread = bool(self.ctx.get("unread"))
             self.index = None
             self.ok = True
         except Exception as e:
@@ -668,7 +672,9 @@ def update_from_messages(sent: list, db_path: Path | None = None,
             if sent_at > new_watermark:
                 new_watermark = sent_at
 
-        if keep is not None:
+        if keep is not None and not keep.unread:
+            # A sweep moves a contact's older samples for good, so it waits
+            # until the rules say whose they are.
             moved |= _sweep(con, keep, kept_con)
             drafts_moved = _sweep_draft_captures(keep)
         if new_watermark != watermark:

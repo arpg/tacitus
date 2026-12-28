@@ -43,13 +43,14 @@ from preprocessor import model_tiers as _tiers
 from preprocessor import model_routing as _routing
 # The names a person meets (docs/brand.md): the assistant's and the product's.
 from preprocessor import brand as _brand
+from preprocessor import owner_trust as _owner_trust
 from preprocessor import packs as _packs
 from log_paths import owner_log_dir as _owner_log_dir, owner_log as _owner_log, bot_log_path as _bot_log_path
 
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
-EA_DIR = (Path.home() / ".ea").resolve()  # resolve symlink so ea-bot gets /home/ea-bot/.ea
+EA_DIR = _owner_trust.default_ea_dir().resolve()  # resolve symlink so ea-bot gets /home/ea-bot/.ea
 SCRIPT_DIR = Path(__file__).resolve().parent
 # The bot runs as the owner; its own logs go to the owner-private dir
 # (ea-bot cannot traverse it). The shared EA_DIR/logs stays for the
@@ -60,7 +61,6 @@ LOG_DIR = _owner_log_dir()
 # owner-private secrets.env, then the legacy ~/.ea/.env.secrets only when it
 # passes the ownership checks. Only the known secret names are taken, so no
 # file can set a path or interpreter variable in this process.
-from preprocessor import owner_trust as _owner_trust
 # The rooms the bot created for the owner, kept owner-private: the room
 # registry (ea-channels.json) is ea-bot space and only asks.
 from preprocessor import owner_rooms as _owner_rooms
@@ -268,7 +268,7 @@ REMOTE_ARM_ARGS = ("--tools", "Bash,Read,Write", "--bare")
 # Gmail account for draft/send operations (extracted from user profile at startup)
 _GMAIL_ACCOUNT = ""
 _USER_EMAIL = ""   # the user's own address, from user-profile.json
-_profile_path = Path(os.environ.get("EA_DIR", Path.home() / ".ea")) / "config" / "user-profile.json"
+_profile_path = _owner_trust.ea_dir() / "config" / "user-profile.json"
 try:
     _profile_text = _resident_io.read_text(_profile_path)
     if _profile_text is not None:

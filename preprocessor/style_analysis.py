@@ -79,7 +79,7 @@ import privacy_rules as _pr  # noqa: E402
 import remote_llm as _rl  # noqa: E402
 import resident_io as _rio  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 REPORT_DIR = EA_DIR / "state" / "style-analysis"
 LATEST = REPORT_DIR / "latest.json"
 AUDIENCE_CONFIG = EA_DIR / "config" / "style-audiences.json"
