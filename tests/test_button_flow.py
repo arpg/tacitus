@@ -516,7 +516,7 @@ def test_an_outlook_draft_sent_or_deleted_there_settles_its_card():
     assert args[5] == {"to": "", "subject": "", "text": "Thanks, Nico."}
     assert kw["email_system"] == "outlook"
     assert confirms["dSent"]["status"] == "consumed" and confirms["dGone"]["status"] == "live"
-    assert confirms["dSent"]["sent"] is True
+    assert confirms["dSent"]["sent"] is True and confirms["dSent"]["sent_at"] == LATER, "its own time, not this pass's"
     # The deleted one settles once it has been gone for the grace.
     rec["lines"].clear()
     assert ns["_reconcile_vanished_drafts"](now=t0 + ns["VANISHED_DRAFT_CHECK_S"]) == 0
@@ -784,10 +784,10 @@ def test_a_send_files_an_applicant_conversation():
     assert "_reconcile_vanished_drafts()" in BOT_SRC
 
 
-def test_a_deleted_draft_retires_its_live_block():
-    """A rewrite that deletes a draft after its block was posted must not
-    leave a live Send button (it can only 404). The block becomes a status
-    line and the id is finished."""
+@contextlib.contextmanager
+def _registry():
+    """The bot's registry functions on a scratch confirmations file, the
+    card stubbed at its boundary: (their namespace, the cards' new lines)."""
     import types
     with tempfile.TemporaryDirectory() as td:
         updates = []
@@ -806,6 +806,44 @@ def test_a_deleted_draft_retires_its_live_block():
         def _replace(channel, ts, text):
             updates.append((channel, ts, text)); ns["_retire_confirmation_message"](channel, ts)
         ns["_replace_buttons_with_status"] = _replace
+        yield ns, updates
+
+
+def test_only_a_draft_marked_as_sent_reads_as_sent_on_home():
+    """The real registry: a send marks its row and Home reads it; a later
+    mark without `sent`, a scheduled draft and one that was deleted because
+    it was rewritten are finished and give no "Sent" line."""
+    import home_items
+    with _registry() as (ns, _updates):
+        ns["_owner_draft_rows"] = lambda d: [f"task-{d}"]
+        note, mark, load = (ns[f] for f in ("_note_draft_confirmation", "_mark_draft_confirmation",
+                                            "_load_draft_confirms"))
+
+        def on_home():
+            return home_items.sent_of(load())
+        for d in ("dSent", "dLater", "dRewritten"):
+            note(d, "DM1", f"1.{d}", "C1", "")
+        assert on_home() == []
+        mark("dSent", "consumed", sent=True)
+        mark("dLater", "consumed")
+        assert ns["_retire_deleted_drafts"](["dRewritten"], "test") == 1
+        assert {e["status"] for e in load().values()} == {"consumed"}
+        (line,) = on_home()
+        assert line["rows"] == ["task-dSent"] and line["at"] == load()["dSent"]["status_at"]
+        went = int(line["at"]) - 3600                       # the mail's own time, found an hour later
+        mark("dSent", "consumed", sent=True, sent_at=datetime.fromtimestamp(went, timezone.utc).isoformat())
+        assert on_home() == [{"rows": ["task-dSent"], "at": went}]
+        mark("dSent", "consumed", sent=True)
+        assert on_home()[0]["at"] > went, "the time of an earlier mark does not stay"
+        mark("dSent", "consumed")
+        assert on_home() == [] and "sent" not in load()["dSent"]
+
+
+def test_a_deleted_draft_retires_its_live_block():
+    """A rewrite that deletes a draft after its block was posted must not
+    leave a live Send button (it can only 404). The block becomes a status
+    line and the id is finished."""
+    with _registry() as (ns, updates):
         note, retire, state = ns["_note_draft_confirmation"], ns["_retire_deleted_drafts"], ns["_draft_confirmation_state"]
         note("rA", "DM1", "1.1", "C1", "", email_system="gmail", gmail_email="kit.kowalczyk1@example.com")
         note("rB", "DM1", "1.2", "C1", "", email_system="gmail", gmail_email="kit.kowalczyk1@example.com")

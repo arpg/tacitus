@@ -718,7 +718,7 @@ def _sent_myself(monkeypatch, *, unsent: bool, owner_sent: str = "", system: str
           "_owner_sent_in_thread": lambda conv, since: out["asked"].append((conv, since)) or owner_sent,
           "SENT_MYSELF_STILL_A_DRAFT": _bot_constant("SENT_MYSELF_STILL_A_DRAFT"),
           "FRONTEND": types.SimpleNamespace(post=lambda **k: out["posted"].append(k)),
-          "_mark_draft_confirmation": lambda *a, sent=False: out["marked"].append((*a, sent)),
+          "_mark_draft_confirmation": lambda *a, sent=False, sent_at="": out["marked"].append((*a, sent, sent_at)),
           "_close_ledger_for_draft": lambda *a, **k: out["closed"].append((a, k)),
           "_replace_buttons_with_status": lambda ch, ts, text: out["status"].append(text),
           "_with_closed": lambda text, closed: text,
@@ -746,7 +746,7 @@ def test_done_i_sent_it_closes_when_the_owners_own_reply_went_out_in_the_thread(
     # He answered from Outlook, not with this draft: his word stands, with
     # his send's time as the evidence clock and the signal of his press.
     out = _sent_myself(monkeypatch, unsent=True, owner_sent="2027-01-15T08:05:00Z")
-    assert out["posted"] == [] and out["marked"] == [("d1", "consumed", True)]
+    assert out["posted"] == [] and out["marked"] == [("d1", "consumed", True, "2027-01-15T08:05:00Z")]
     ((args, kw),) = out["closed"]
     assert args == ("main", "t1", "c1", "d1")
     assert kw["how"] == "sent_myself" and kw["sent_at"] == "2027-01-15T08:05:00Z"
@@ -757,7 +757,7 @@ def test_done_i_sent_it_closes_when_the_owners_own_reply_went_out_in_the_thread(
 
 def test_done_i_sent_it_takes_the_owners_word_when_the_draft_is_gone(monkeypatch):
     out = _sent_myself(monkeypatch, unsent=False)
-    assert out["posted"] == [] and out["asked"] == [] and out["marked"] == [("d1", "consumed", True)]
+    assert out["posted"] == [] and out["asked"] == [] and out["marked"] == [("d1", "consumed", True, "")]
     ((_args, kw),) = out["closed"]
     assert kw["how"] == "sent_myself" and kw["sent_at"] == ""
     assert out["status"] == [":incoming_envelope: Done. You sent it yourself."]

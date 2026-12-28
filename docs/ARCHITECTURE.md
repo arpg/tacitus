@@ -3353,8 +3353,9 @@ call `request-confirm` to mint itself a token. It STAGES
             -> HMAC-SHA256 (payload v2) keyed by
                ~/.ea/auth/scheduled-send-hmac.key (owner-only)
          d. scheduled_sends.py add --fingerprint FP --confirm-token=<HMAC>
-    After step 3 began, only a clear answer decides: "Scheduled", or "Not
-    scheduled" for a refusal. With no answer, an empty one or one that
+    After step 3 began, only a clear answer decides: "Scheduled", "already
+    scheduled" with its time when an earlier press queued the same mail, or
+    "Not scheduled" for a refusal. With no answer, an empty one or one that
     cannot be read, the card says that it is not known (_SCHEDULE_UNSURE)
     and nothing is queued again by itself.
        |

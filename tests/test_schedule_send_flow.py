@@ -554,7 +554,7 @@ def test_a_schedule_press_that_queued_nothing_for_sure_says_not_scheduled():
     assert rec.queued == 0 and rec.marks == [("live", {})]
     assert len(rec.card) == 1 and rec.card[0].startswith(":x: Not scheduled: ") and rec.thread == []
     for answer in ({"status": "blocked", "error": "The token is not valid"},
-                   {"error": "Draft x already scheduled"}):
+                   {"error": "an earlier version of this mail is in the queue"}):
         rec, _ = _press_schedule(json.dumps(answer))
         assert rec.said is False and rec.marks == [("live", {})], answer
         assert rec.card[0].startswith(":x: Not scheduled: ") and rec.thread == []
@@ -576,6 +576,19 @@ def test_an_error_after_the_mail_is_scheduled_does_not_say_not_scheduled():
             assert text.startswith(":alarm_clock: Scheduled."), (fails, text)
     rec, _ = _press_schedule(good, card_fails=True)
     assert [ts for ts, _t in rec.thread] == [None], "the conversation says it when the card cannot"
+
+
+def test_a_mail_that_is_in_the_queue_already_is_called_scheduled_at_its_own_time():
+    """An earlier press with no clear answer had queued it: the card gives
+    the time it goes out, not the one just asked for, and the row is
+    finished, so no Send button goes up beside a queued mail."""
+    for fails in ({}, {"card_fails": True}):
+        rec, _ = _press_schedule(json.dumps({"status": "already", "send_after": "2030-05-06T14:30"}), **fails)
+        assert rec.said is True and rec.marks == [("consumed", {})] and rec.posts == []
+        ((_ts, said),) = rec.thread
+        assert "already scheduled" in said and "Mon May 6, 2:30 PM" in said
+        assert "Not scheduled" not in said and "cancel scheduled send" in said
+        assert rec.card == ([] if fails else [said])
 
 
 def test_the_llm_is_told_to_stage_not_to_call_the_verb():

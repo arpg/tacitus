@@ -80,6 +80,12 @@ def test_sent_of_reads_the_sent_cards_and_their_rows():
                 "d4": {**went, "rows": []}}
     assert I.sent_of(confirms, now) == [{"rows": ["task-a1", "response-a2"], "at": now - 60}]
     assert I.sent_of({}, now) == [] and I.sent_of(None, now) == []
+    # The mail's own time counts, not when the bot found it.
+    found = {**went, "rows": ["task-a1"]}
+    assert I.sent_of({"d1": {**found, "sent_at": "2027-01-15T07:00:00Z"}}, now) \
+        == [{"rows": ["task-a1"], "at": now - 3600}]
+    assert I.sent_of({"d1": {**found, "sent_at": "2027-01-10T07:00:00Z"}}, now) == []
+    assert I.sent_of({"d1": {**found, "sent_at": "soon"}}, now)[0]["at"] == now - 60
 
 
 def test_a_finished_draft_with_no_sent_mark_is_not_sent():

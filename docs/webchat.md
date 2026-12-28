@@ -2038,7 +2038,9 @@ nothing showed on the right and the item did not leave the list.
   half). It takes only mail that is known to have gone out: a Send card's
   record with the `sent` mark (`home_items.sent_of`; the send said so, the
   mail was found in the thread, or the owner pressed Done: I sent it) and
-  a scheduled send that Outlook sent (`scheduled_sends.sent_rows`). A
+  a scheduled send that Outlook sent (`scheduled_sends.sent_rows`). The
+  time is the mail's own where the bot read it, else when it learned of
+  the send. A
   draft that was deleted, one that waits for its time and a send with no
   clear answer give no line.
 - **Back.** Back in the thread's header, Escape, and the browser's Back

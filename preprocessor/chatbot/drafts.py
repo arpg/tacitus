@@ -63,7 +63,8 @@ _reply_draft_carded = None
 #
 # `sent` is True on a `consumed` row whose mail is known to have gone out:
 # the send said so, his own mail was found in the thread, or he said that he
-# sent it. A row without it (deleted, scheduled for later, missing at the
+# sent it. `sent_at` beside it is the mail's own time (UTC), when that was
+# read. A row without `sent` (deleted, scheduled for later, missing at the
 # send) never reads as sent (home_items.sent_of).
 #
 # Each row also holds `fingerprint`: the content fingerprint
@@ -216,10 +217,11 @@ def _set_draft_fingerprint(draft_id: str, message_ts: str, fingerprint: str,
 
 
 def _mark_draft_confirmation(draft_id: str, status: str, *,
-                             unsure_at: float | None = None, sent: bool = False) -> None:
+                             unsure_at: float | None = None, sent: bool = False,
+                             sent_at: str = "") -> None:
     """Set a registry row's status. `sent` says that the mail is known to
-    have gone out (the `sent` mark, above). `unsure_at` is when a send began that
-    had no clear answer: `unsure` is then True, the router's check looks
+    have gone out, `sent_at` when, if read (the `sent` mark, above).
+    `unsure_at` is when a send began that had no clear answer: `unsure` is then True, the router's check looks
     for a mail sent since that time (_reconcile_vanished_drafts), and a new
     Send card carries a warning. A later outcome (Cancel, a refused send)
     makes it "closed": the card keeps that outcome and the check stops, but
@@ -237,10 +239,11 @@ def _mark_draft_confirmation(draft_id: str, status: str, *,
             entry.update(unsure=True, unsure_at=unsure_at)
         elif entry.get("unsure"):
             entry["unsure"] = "closed"
-        if sent:
-            entry["sent"] = True
-        else:
-            entry.pop("sent", None)
+        for key, val in (("sent", sent), ("sent_at", sent and sent_at)):
+            if val:
+                entry[key] = val
+            else:
+                entry.pop(key, None)
         entry["status"] = status
         entry["status_at"] = time.time()
         _save_draft_confirms(data)

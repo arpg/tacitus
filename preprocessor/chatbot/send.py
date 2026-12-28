@@ -566,18 +566,22 @@ def _execute_schedule_send(channel: str, thread_ts: str,
         if data.get("status") == "changed":
             return _changed()
 
-        if data.get("status") == "scheduled":
-            when = _format_send_after(send_after)
+        if data.get("status") in ("scheduled", "already"):
+            # `already`: an earlier press queued this same mail, at its own time.
+            already = data["status"] == "already"
+            when = _format_send_after(data.get("send_after") if already else send_after)
             # Terminal for the :lock: machinery: this draft now has a
             # committed send path. A later `updated` record must NOT post a
             # second, immediate Send button for the same mail. It has not gone
             # out, so it gets no `sent` mark.
             scheduled = True
             _mark_draft_confirmation(draft_id, "consumed")
-            msg = (f":alarm_clock: Scheduled. This draft sends {when}. "
+            msg = (f":alarm_clock: This mail is already scheduled. It sends {when}. To pick "
+                   f"another time, say *cancel scheduled send* first." if already else
+                   f":alarm_clock: Scheduled. This draft sends {when}. "
                    f"The morning briefing previews it that day; say "
                    f"*cancel scheduled send* to stop it.")
-            log.info(f"Scheduled send queued for {send_after}: {description}")
+            log.info(f"Scheduled send {data['status']} for {when}: {description}")
             confirm_msg_ts = _card_says(confirm_channel, confirm_msg_ts, msg)
             _post_result(channel, thread_ts, confirm_channel, confirm_msg_ts, msg)
             return True
@@ -1075,7 +1079,7 @@ def handle_sent_myself(ev: "_chat.ActionEvent"):
 
     # Terminal: the user says the mail went out by hand, so a later
     # `updated` record must not repost a Send button.
-    _mark_draft_confirmation(draft_id, "consumed", sent=True)
+    _mark_draft_confirmation(draft_id, "consumed", sent=True, sent_at=sent_at)
     if not still_draft:
         try:
             _note_draft_sent(draft_id, "told", None, sent_at)

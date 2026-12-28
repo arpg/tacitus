@@ -314,7 +314,7 @@ def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) ->
         # A send that is still not found is not finished; a deleted draft is,
         # with no `sent` mark.
         if not _move_draft_row(draft_id, entry, now, **(
-                {"status": "consumed", "sent": True} if outcome == "sent"
+                {"status": "consumed", "sent": True, "sent_at": sent["sent_at"]} if outcome == "sent"
                 else {"status": "retired", "unsure": "closed"} if unsure
                 else {"status": "consumed"})):
             continue        # a click took it since the read

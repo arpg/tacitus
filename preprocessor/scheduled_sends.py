@@ -203,8 +203,10 @@ def rows_signature(token: str, rows) -> str:
 
 # The owner's record of the list the newest Schedule click signed for each
 # draft: {"<draft id>": {"sig": "<rows_sig>", "at": "<when>"}}, in the
-# owner-private directory. A send that went out adds `sent_at` (epoch) and
-# its signed `rows` (note_sent); the next click starts a new entry.
+# owner-private directory. `shown` is the rows the clicked card named
+# (note_card), wider than the signed list: they never close a row, they only
+# say on Home that the mail went. A send that went out adds `sent_at` (epoch)
+# and those `rows` (note_sent); the next click starts a new entry.
 PRESS_FILE = "scheduled-send-rows.json"
 PRESS_MAX = 500
 
@@ -242,7 +244,21 @@ def note_press(draft_id: str, rows_sig: str) -> bool:
     send then proposes its rows)."""
     if not draft_id or not isinstance(rows_sig, str) or not rows_sig:
         return False
-    return _put_press(draft_id, {"sig": rows_sig, "at": datetime.now().isoformat()})
+    return _put_press(draft_id, {"sig": rows_sig, "at": datetime.now().isoformat(),
+                                 "shown": _presses().get(draft_id, {}).get("shown") or []})
+
+
+def note_card(draft_id: str, rows) -> bool:
+    """Record the rows the clicked card named, for Home's "Sent" line
+    (note_sent). Owner side, at the click, before the queue step: a step
+    that gives no answer can still have queued the mail. The signature of an
+    earlier click stays, so what a send closes does not change. Never
+    raises."""
+    if not draft_id:
+        return False
+    prior = _presses().get(draft_id, {})
+    return _put_press(draft_id, {**{k: prior[k] for k in ("sig", "at") if k in prior},
+                                 "shown": _clean_rows(rows)})
 
 
 def _presses() -> dict:
@@ -261,14 +277,16 @@ def _pressed(draft_id: str) -> str:
 
 
 def note_sent(entry: dict) -> bool:
-    """Record that this queue entry's mail went out, with the rows the
-    owner's click bound to it. Owner side, only after Outlook said that it
+    """Record that this queue entry's mail went out, with the rows its card
+    named by the owner's record of the click (note_card), or the signed list
+    when that record holds none. Owner side, only after Outlook said that it
     was sent. Never raises."""
-    rows = signed_rows(entry)
+    draft_id = str(entry.get("draft_id") or "")
+    press = _presses().get(draft_id, {})
+    rows = press.get("shown") or signed_rows(entry)
     if not rows:
         return False
-    draft_id = str(entry.get("draft_id") or "")
-    return _put_press(draft_id, {**_presses().get(draft_id, {}), "sent_at": time.time(), "rows": rows})
+    return _put_press(draft_id, {**press, "sent_at": time.time(), "rows": rows})
 
 
 def sent_rows() -> list[dict]:
@@ -486,7 +504,13 @@ def cmd_add(args):
         # Check for duplicate
         for s in sends:
             if s["draft_id"] == args.draft_id:
-                return {"error": f"Draft {args.draft_id} already scheduled"}
+                queued = str(s.get("send_after") or "")   # None would skip the check of the time
+                if s.get("fingerprint") == fingerprint and verify_send_token(
+                        s.get("confirm_token"), args.draft_id, queued, fingerprint=fingerprint):
+                    return {"status": "already", "send_after": queued}
+                # Not this content, or not signed: `check` never sends that entry.
+                return {"error": "an earlier version of this mail is in the queue, and it does not "
+                                 "go out. Say *cancel scheduled send*, then schedule this one"}
         entry = {
             "draft_id": args.draft_id,
             "send_after": args.send_after,

@@ -456,9 +456,10 @@ class Hooks:
 def sent_of(confirms: dict, now: float | None = None, keep_s: float = 36 * 3600) -> list[dict]:
     """The sent drafts of the bot's record of its Send cards (draft id ->
     its entry): {"rows", "at"} for each one sent within `keep_s`, its rows
-    as the card recorded them. Only the `sent` mark says that a finished
-    draft went out: one that was deleted, or is scheduled for later, is
-    `consumed` with no mark."""
+    as the card recorded them, `at` the mail's own time when the record has
+    it (`sent_at`), else when the bot learned of the send. Only the `sent`
+    mark says that a finished draft went out: one that was deleted, or is
+    scheduled for later, is `consumed` with no mark."""
     now = time.time() if now is None else now
     out = []
     for entry in (confirms or {}).values():
@@ -466,6 +467,10 @@ def sent_of(confirms: dict, now: float | None = None, keep_s: float = 36 * 3600)
                 or entry.get("sent") is not True:
             continue
         at = float(entry.get("status_at") or 0)
+        try:
+            at = datetime.fromisoformat(str(entry.get("sent_at") or "").replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            pass
         rows = [str(r) for r in entry.get("rows") or [] if r]
         if rows and at and now - at <= keep_s:
             out.append({"rows": rows, "at": at})
