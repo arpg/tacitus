@@ -359,7 +359,8 @@ def _gate_unread(raw: dict, endpoint: str, model: str) -> list[str]:
     quote nothing. An endpoint and a model that cannot be used count when
     the gate is asked for: by the switch, by a switch that cannot be read,
     or by the owner's table once an endpoint is written. With the gate off
-    they are a setting nothing uses (`endpoint_unused`)."""
+    they are a setting nothing uses (`endpoint_unused`), or the keep list's
+    (`keep_held`, config)."""
     switch = _mail_switch(raw)
     out = [] if switch in MODES else ["the mail switch is not one of its values"]
     if not (endpoint.startswith("https://") and model) and \
@@ -413,7 +414,10 @@ def config() -> dict:
     `keep_unread` is there only when the keep list, the mail gate's own
     settings (`gate_unread` too), or the whole file (_damaged) cannot be
     read as it is written: what is wrong, in words that quote nothing of
-    it. Mail is then kept (privacy_rules.decide)."""
+    it. Mail is then kept (privacy_rules.decide). `keep_held` is there when
+    an endpoint is written that cannot be used and the keep list names
+    someone: the owner meant a model of his own, so the list holds as it
+    does with one (model_routing.keeps_mail)."""
     cfg = _off()
     if not _owner():
         return cfg
@@ -451,12 +455,16 @@ def config() -> dict:
             # it cannot be read; the keep list still names its people.
             cfg["mail"] = "off" if _mail_switch(raw) in ("off", "shadow") else "enforce"
             _read_keep_list(cfg, raw)
-        else:
-            ks = raw.get(KEEP_KEY) or raw.get(LEGACY_KEEP_KEY)
-            if ks and (not isinstance(ks, dict) or ks.get("domains") or ks.get("addresses")):
-                cfg["keep_unused"] = True
-            if endpoint:
-                cfg["endpoint_unused"] = True
+        ks = raw.get(KEEP_KEY) or raw.get(LEGACY_KEEP_KEY)
+        names = bool(ks) and (not isinstance(ks, dict) or bool(ks.get("domains") or ks.get("addresses")))
+        if endpoint and names:
+            cfg["keep_held"] = True
+            if not gate_unread:
+                _read_keep_list(cfg, raw)
+        elif names and not gate_unread:
+            cfg["keep_unused"] = True
+        elif endpoint and not gate_unread:
+            cfg["endpoint_unused"] = True
         return cfg
     cfg["endpoint"], cfg["model"] = endpoint, model
     # The model that reads images: a name, "" when the file says false or

@@ -1317,7 +1317,8 @@ def _holding(cfg: dict) -> str:
 
 def repairs(cfg: dict | None = None) -> list[str]:
     """What of the owner's rules, keep list and mail gate settings cannot be
-    read, each with what it does until then and the step that repairs it;
+    read, or names a model that cannot be used while the keep list holds for
+    it, each with what it does until then and the step that repairs it;
     [] when all is read, and when no mail is held back for it (no model of
     the owner's own and the gate off). An entry is named by its number,
     never by its text."""
@@ -1348,25 +1349,36 @@ def repairs(cfg: dict | None = None) -> list[str]:
         off = ["set mail to off there"] if cfg.get("mail") != "off" else []
         if remote_llm.UNUSABLE in gate and model_routing.value("mail") == "local":
             off.append("run `python3 preprocessor/model_routing.py set mail auto`")
+        if cfg.get("keep_held"):
+            off.append("take the endpoint out")
         out.append(f"the settings of your mail gate cannot be read ({'; '.join(gate)}), so {held}: correct them in "
-                   f"{remote_llm.CONFIG_FILE}, or {' and '.join(off)} if you have no model of your own "
+                   f"{remote_llm.CONFIG_FILE}, or {model_routing._and(off)} if you have no model of your own "
                    "(docs/remote-llm.md)")
     keep = [k for k in cfg.get("keep_unread") or [] if k not in gate]
     if keep:
         out.append(f"your keep list cannot be read ({'; '.join(keep[:5])}), so {held}: correct "
                    f"{remote_llm.KEEP_KEY} in {remote_llm.CONFIG_FILE} (docs/remote-llm.md)")
+    if cfg.get("keep_held") and not gate:
+        out.append("the model of your own cannot be used, so the mail your keep list names is held back where mail "
+                   f"is sorted, summed up, listed or handed to a plugin: correct its endpoint (https) and model in "
+                   f"{remote_llm.CONFIG_FILE}, or take the endpoint out if you have none, and the keep list then "
+                   "keeps nothing back (docs/remote-llm.md)")
     return out
 
 
 def notice(cfg: dict | None = None) -> tuple[str, str]:
     """(the plain line for a person, the repairs) while mail is held back
-    because the rules cannot be read; ("", "") otherwise. The web chat's
+    because the rules cannot be read, or the keep list's mail alone because
+    the owner's model cannot be used; ("", "") otherwise. The web chat's
     status light and the sentinel's alert on Slack both say it."""
     cfg = cfg if cfg is not None else remote_llm.config()
     todo = repairs(cfg)
     if not todo:
         return "", ""
     import brand
+    if len(todo) == 1 and cfg.get("keep_held") and not cfg.get("gate_unread"):
+        return (f"{brand.product()} cannot use your own AI model, because its settings are not right. Mail from the "
+                "people on your keep list stays private for now, so answers about it say less."), todo[0]
     so = ("keeps all your mail and Teams chats private for now. Its answers about them say less."
           if _holding(cfg) == "gate" else
           "treats all your mail as private when it sorts it, sums it up, lists it or gives it to a plugin. "
