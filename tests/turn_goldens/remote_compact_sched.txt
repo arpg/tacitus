@@ -43,7 +43,8 @@ _tiers.tier_of_model('local-27b+slim', 'remote') -> 'local'
 _turn_lane('C-MAIN', 'U-OWNER') -> 'main'
 _tiers.resolve(lane='main', user_msg='When can I meet the visitor?', tag='', thread_ts='1700000000.000100', session_meta={}, arm='remote') -> {'tier': 'opus', 'source': 'default', 'explicit': False, 'note': ''}
 log INFO 'Using the scheduling prompt (prompts/CLAUDE-scheduling.md)'
-_build_scheduling_context({'scheduling'}, named=[], hosted=False) -> 'SCHEDULING CONTEXT'
+_routing.is_base('remote') -> False
+_build_scheduling_context({'scheduling'}, named=[], on_claude=False) -> 'SCHEDULING CONTEXT'
 _read_file_safe(Path('/repo/docs/ea/scheduling.md')) -> 'FILE scheduling.md'
 preferences.render(['scheduling']) -> 'USER RULES'
 _read_file_safe(Path('/repo/prompts/CLAUDE-scheduling.md')) -> 'FILE CLAUDE-scheduling.md'

@@ -1794,9 +1794,9 @@ changes answer those:
   lane prompt. `compose()` builds it in the bot; `from_lane_prompt()`
   rebuilds it from a recorded lane prompt for the replay
   (`arm_backtest.py run --prompt short`).
-- *The digest on a hosted turn* (ea-config.json `"scheduling_digest":
-  {"enabled": true}`, off by default). A scheduling turn on Claude or
-  Codex, in the scheduling channel or in a thread, carries the compact
+- *The digest on a Claude turn* (ea-config.json `"scheduling_digest":
+  {"enabled": true}`, off by default). A scheduling turn on Claude,
+  in the scheduling channel or in a thread, carries the compact
   prompt less its on-prem-only lines (`remote_sched_prompt.hosted_rules`:
   about 12 KB) and one line naming `skills/scheduling-rules.md` for the
   model to Read when a rule question comes up, in place of that whole
@@ -1804,7 +1804,10 @@ changes answer those:
   line names the rules text it was last checked against, and a turn
   takes it only while the rules file has that hash
   (`remote_sched_prompt.py check`; `stamp` after the check). Otherwise
-  the turn carries the full file and the bot logs why once. Every
+  the turn carries the full file and the bot logs why once. A turn on
+  Codex always carries the full file: on the sealed `final` set Codex
+  passes 98.3% of the lines with it and 95.7% with the digest, with one
+  critical mistake, and the digest is slower there. Every
   section and numbered step of the rules file is named in it: a
   `covers:` comment beside the text that carries it, or a line of the
   hosted-only list "The full rules file"

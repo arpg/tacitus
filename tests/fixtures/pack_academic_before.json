@@ -594,8 +594,8 @@
  },
  "scheduling": {
   "prompts/CLAUDE-scheduling-remote.md": {
-   "chars": 15048,
-   "sha256": "ab79d50d0010ddc750fad20181a3c3bf1985d4771fa443eabd2212d950258cd0"
+   "chars": 15051,
+   "sha256": "e85ff27a62bd671ecbcbf26fa364327336ec1aefd28328a169c3563a8fe88318"
   },
   "prompts/CLAUDE-scheduling.md": {
    "chars": 9610,

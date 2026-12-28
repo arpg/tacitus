@@ -44,7 +44,8 @@ _tiers.tier_of_model('model-sched', 'claude') -> 'opus'
 _turn_lane('C-SCHED', 'U-OWNER') -> 'sched'
 _tiers.resolve(lane='sched', user_msg='Move the panel', tag='', thread_ts='1700000000.000100', session_meta={}, arm='claude') -> {'tier': 'opus', 'source': 'default', 'explicit': False, 'note': ''}
 log INFO 'Using the scheduling prompt (prompts/CLAUDE-scheduling.md)'
-_build_scheduling_context({'scheduling'}, named=[], hosted=True) -> 'SCHEDULING CONTEXT'
+_routing.is_base('claude') -> True
+_build_scheduling_context({'scheduling'}, named=[], on_claude=True) -> 'SCHEDULING CONTEXT'
 _read_file_safe(Path('/repo/docs/ea/scheduling.md')) -> 'FILE scheduling.md'
 preferences.render(['scheduling']) -> raise <ValueError: rules>
 _read_file_safe(Path('/repo/prompts/CLAUDE-scheduling.md')) -> 'FILE CLAUDE-scheduling.md'

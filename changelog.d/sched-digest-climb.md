@@ -3,7 +3,8 @@
   request carries a short text in place of the whole rules file. That text
   now covers a weekday that does not match its date, a booking link someone
   sent, an offered time that is taken, a calendar that did not load, and a
-  person who is hard to reschedule.
+  person who is hard to reschedule. Only Claude gets the short text: Codex
+  made more mistakes with it, so Codex always gets the full rules.
 - **A booking link is read again when the choice comes late.** The answer
   now says to read the link again before an invite is staged for a time
   chosen hours after the first read.

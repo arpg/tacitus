@@ -31,6 +31,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 import pytest  # noqa: E402
 
 import ea_config  # noqa: E402
+import model_routing  # noqa: E402
 import prompt_size  # noqa: E402
 import remote_sched_prompt as rsp  # noqa: E402
 import sched_digest_eval as sde  # noqa: E402
@@ -378,16 +379,19 @@ def test_on_with_an_older_digest_the_turn_falls_back_to_the_full_file(tmp_path):
     assert len(warnings) == 1                     # logged once per process
 
 
-def test_the_on_prem_arm_keeps_the_full_rules_with_the_setting_on(tmp_path):
+def test_codex_and_the_on_prem_arm_keep_the_full_rules_with_the_setting_on(tmp_path):
     ns, warnings = _bot(tmp_path, on=True, digest=rsp.stamp_digest(DIGEST, RULES))
-    ctx = ns["_build_scheduling_context"]({"scheduling"}, hosted=False)
+    ctx = ns["_build_scheduling_context"]({"scheduling"}, on_claude=False)
     assert ctx.startswith("SCHEDULING RULES (authoritative source):\n" + RULES) and warnings == []
 
 
-def test_both_lanes_ask_for_the_hosted_view_only_off_the_arm():
+def test_both_lanes_take_the_digest_on_claude_alone():
     body = bot_source.turn()
     assert body.count('scheduling_context = _build_scheduling_context(needed_modules, named=sched_named,\n'
-                      '                                                       hosted=arm != "remote")') == 2
+                      '                                                       on_claude=_routing.is_base(arm))') == 2
+    # The prompt is composed for the arm that runs it: neither Codex nor the
+    # on-prem model gets the digest.
+    assert [model_routing.is_base(a) for a in ("claude", "codex", "remote")] == [True, False, False]
 
 
 # ── the climb: one arm over the hard cases (scripts/sched_digest_eval.py) ──

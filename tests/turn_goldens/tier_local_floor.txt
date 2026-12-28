@@ -44,7 +44,8 @@ _tiers.chat_floor_note('main') -> 'The chat floor keeps this lane on a hosted mo
 FRONTEND.post(channel='C-MAIN', thread_ts='1700000000.000100', text=':label: The chat floor keeps this lane on a hosted model.') -> 'ref-1'
 _build_claude_md(set(), [], named=[]) -> 'CORE'
 _instructions_block('CORE') -> 'INSTRUCTIONS[CORE]'
-_build_scheduling_context(set(), named=[], hosted=True) -> 'SCHEDULING CONTEXT'
+_routing.is_base('claude') -> True
+_build_scheduling_context(set(), named=[], on_claude=True) -> 'SCHEDULING CONTEXT'
 _load_briefing_extract('summarise the thread', '1700000000.000100') -> ('BRIEFING EXTRACT', ['item-1'])
 _conversation_index_for('summarise the thread', 'sess-new-0001', is_new=True) -> 'CONVERSATION INDEX'
 session_registry.sides('1700000000.000100') -> []

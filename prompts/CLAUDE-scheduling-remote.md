@@ -1,7 +1,7 @@
 <!-- scheduling-rules.md sha256:3d625b7f6ca18713 -->
 <!-- The on-prem arm's whole scheduling prompt (remote_sched_prompt.compose)
-and, with ea-config.json scheduling_digest on, the digest a hosted
-scheduling turn carries in place of scheduling-rules.md. Lines between
+and, with ea-config.json scheduling_digest on, the digest a scheduling
+turn on Claude carries in place of scheduling-rules.md. Lines between
 the on-prem markers go to the arm alone; lines between the hosted markers
 go to a hosted turn alone (the arm cannot read the full file). A stamp
 line "scheduling-rules.md sha256:<hash>" names the rules text this digest

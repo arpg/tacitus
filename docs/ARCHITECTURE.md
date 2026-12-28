@@ -3038,7 +3038,7 @@ the lanes with no token: the resident, crons and plugins' own jobs.
   _build_scheduling_context(needed_modules)
   (inline scheduling-rules.md + scheduling-preferences.json
    ONLY IF "scheduling" module is detected; with ea-config.json
-   scheduling_digest on, a hosted turn gets the stamped digest in
+   scheduling_digest on, a Claude turn gets the stamped digest in
    prompts/CLAUDE-scheduling-remote.md and a line naming the full file)
        |
   _needs_mcp(msg, needed_modules)
@@ -3174,7 +3174,7 @@ What Claude actually sees. Two different compositions depending on path.
    |
    +-- 7. Scheduling context  [ONLY IF "scheduling" module detected]
    |      +-- skills/scheduling-rules.md (full workflow), or with
-   |      |   scheduling_digest on its stamped digest and the file's path
+   |      |   scheduling_digest on, on Claude, its stamped digest and path
    |      +-- scheduling-preferences.json (working hours, VIPs, overrides)
    |
    +-- 8. Task block

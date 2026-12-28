@@ -109,7 +109,7 @@ DEFAULTS = {
     # categories (project or domain, state, topic) from one small model
     # call per batch, on a two-minute owner cron. Off unless turned on.
     "mail_tagger": {"enabled": False, "model": "haiku"},
-    # A hosted scheduling turn (Claude or Codex) carries the digest of the
+    # A scheduling turn on Claude carries the digest of the
     # scheduling rules (prompts/CLAUDE-scheduling-remote.md, about 12 KB)
     # and a line naming the full file, in place of skills/scheduling-rules.md
     # (about 39 KB). Off unless turned on, and only while the digest's
@@ -928,7 +928,7 @@ def mail_tagger_enabled(config_path: Path | None = None) -> bool:
 
 
 def scheduling_digest_enabled(config_path: Path | None = None) -> bool:
-    """Does a hosted scheduling turn carry the rules digest in place of the
+    """Does a scheduling turn on Claude carry the rules digest in place of the
     full rules file? Only a literal true turns it on."""
     val = load(config_path).get("scheduling_digest")
     return isinstance(val, dict) and val.get("enabled") is True
