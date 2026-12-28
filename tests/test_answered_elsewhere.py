@@ -507,7 +507,7 @@ def test_search_messages_gives_the_extra_headers_asked_for():
     finally:
         gmail_client._get_service = real
     assert got[0]["cc"] == SAM and got[0]["bcc"] == "" and got[0]["thread_id"] == "g-plan"
-    assert "cc" not in plain[0] and "bcc" not in plain[0]
+    assert plain[0]["cc"] == SAM and "bcc" not in plain[0], "everyone on it, and no empty line"
     gets = [c for c in fake.calls if c["call"] == "messages.get"]
     assert [h for h in gets[0]["metadataHeaders"] if h not in own_mail.DELIVERY_HEADERS] == \
         ["Subject", "From", "To", "Date", "Cc", "Bcc"]

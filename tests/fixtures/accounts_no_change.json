@@ -117,7 +117,7 @@
     "params": {
      "$filter": "receivedDateTime ge <ts>",
      "$orderby": "receivedDateTime desc",
-     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId",
+     "$select": "id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId",
      "$top": 250
     },
     "path": "/me/mailFolders/inbox/messages"
@@ -128,7 +128,7 @@
     "params": {
      "$filter": "receivedDateTime ge <ts>",
      "$orderby": "receivedDateTime desc",
-     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId",
+     "$select": "id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId",
      "$top": 250
     },
     "path": "/me/mailFolders/sentitems/messages"
@@ -139,7 +139,7 @@
     "params": {
      "$filter": "receivedDateTime ge <ts>",
      "$orderby": "receivedDateTime desc",
-     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId,body",
+     "$select": "id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId,body",
      "$top": 250
     },
     "path": "/me/mailFolders/sentitems/messages"
@@ -292,7 +292,7 @@
     "params": {
      "$filter": "receivedDateTime ge <ts>",
      "$orderby": "receivedDateTime desc",
-     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId",
+     "$select": "id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId",
      "$top": 250
     },
     "path": "/me/mailFolders/inbox/messages"
@@ -303,7 +303,7 @@
     "params": {
      "$filter": "receivedDateTime ge <ts>",
      "$orderby": "receivedDateTime desc",
-     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId",
+     "$select": "id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId",
      "$top": 250
     },
     "path": "/me/mailFolders/sentitems/messages"
@@ -425,7 +425,7 @@
     "params": {
      "$filter": "receivedDateTime ge <ts>",
      "$orderby": "receivedDateTime desc",
-     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId",
+     "$select": "id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId",
      "$top": 250
     },
     "path": "/me/mailFolders/inbox/messages"
@@ -436,7 +436,7 @@
     "params": {
      "$filter": "receivedDateTime ge <ts>",
      "$orderby": "receivedDateTime desc",
-     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId",
+     "$select": "id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId",
      "$top": 250
     },
     "path": "/me/mailFolders/sentitems/messages"
@@ -465,7 +465,7 @@
     "params": {
      "$filter": "receivedDateTime ge <ts>",
      "$orderby": "receivedDateTime desc",
-     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId,body",
+     "$select": "id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,parentFolderId,body",
      "$top": 250
     },
     "path": "/me/mailFolders/sentitems/messages"

@@ -341,14 +341,6 @@ def owner() -> bool:
     return bool(remote_llm._owner())
 
 
-def _prefs():
-    try:
-        import preferences
-    except ModuleNotFoundError:
-        from preprocessor import preferences
-    return preferences
-
-
 def _is_privacy(rule: dict) -> bool:
     scopes = rule.get("scopes")
     return isinstance(scopes, list) and SCOPE in [str(s).strip().lower() for s in scopes]
@@ -386,7 +378,12 @@ def _entries(data: dict) -> list:
 
 
 class StoreError(RuntimeError):
-    """The owner store exists and cannot be read."""
+    """The owner store, or the preferences store it is made from, exists
+    and cannot be read. `path` is the file to repair."""
+
+    def __init__(self, message: str, path: Path | None = None):
+        super().__init__(message)
+        self.path = path or store_path()
 
 
 def read_store() -> dict | None:
@@ -437,23 +434,50 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+# What a preferences store may hold beside its rules (preferences._empty).
+_BESIDE_RULES = ("version", "calibration", "settings")
+
+
+def _legacy() -> list:
+    """The preferences store's entries that adopt() takes over: its privacy
+    rules, and an entry that may be one but is not written as one, which the
+    owner store then names (unreadable). No file is a new install, with
+    none, and so is a file with no `rules` and no part it does not know;
+    a blank file may be one that lost its text. StoreError when there is one and it cannot be read."""
+    import resident_io
+    path = prefs_path()
+    text = resident_io.read_text(path)
+    if text is None:
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            return []
+        except OSError:
+            pass
+        raise StoreError(f"{path} is unreadable", path)
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        raw = None
+    if isinstance(raw, dict) and all(k in _BESIDE_RULES or k.startswith("_") for k in raw):
+        return []       # settings alone: the preferences store reads it so too
+    data = _shape(raw)
+    if data is None:
+        raise StoreError(f"{path} holds no rules list", path)
+    return [r for r in _entries(data) if not isinstance(r, dict) or _is_privacy(r) or r.get("privacy") is not None]
+
+
 def adopt() -> dict:
     """Make the owner store from the privacy rules the preferences store
     holds now (its privacy-scoped rules, active and retired, as they are),
     with any missing built-in rule seeded, so the rules in force on the day
     of the move stay in force. Owner process, under the store lock; the
     store is made once, and a privacy rule in the preferences store does
-    nothing after that."""
-    try:
-        legacy = _prefs().load(prefs_path())
-    except Exception as e:
-        print(f"privacy_rules: the preferences store is unreadable, the built-in rules are adopted: "
-              f"{str(e)[:120]}", file=sys.stderr)
-        legacy = {"rules": []}
-    rules = [json.loads(json.dumps(r)) for r in legacy.get("rules") or []
-             if isinstance(r, dict) and _is_privacy(r)]
-    data = {"version": 1, "rules": rules,
-            "adopted": {"at": _now_iso(), "from": "preferences.json", "rules": len(rules)}}
+    nothing after that. StoreError, with nothing written, while the
+    preferences store cannot be read: the next read tries again."""
+    rules = _legacy()
+    data = _shape({"version": 1, "rules": rules,
+                   "adopted": {"at": _now_iso(), "from": "preferences.json", "rules": len(rules)}})
     seed(data)
     _write_store(data)
     write_view(data)
@@ -462,8 +486,9 @@ def adopt() -> dict:
 
 def _owner_data() -> dict:
     """The owner store, adopted on the first read. A store that cannot be
-    read gives the built-in rules alone, marked `unread`: decide then gives
-    no mail above facts, and chat_decision keeps every chat."""
+    read, or made, gives the built-in rules alone, marked `unread` (the file
+    to repair): decide then gives no mail above facts, and chat_decision
+    keeps every chat."""
     try:
         data = read_store()
         if data is not None:
@@ -474,7 +499,7 @@ def _owner_data() -> dict:
     except Exception as e:
         print(f"privacy_rules: the rules in force are unreadable, the built-in rules apply: {str(e)[:160]}",
               file=sys.stderr)
-        return {"rules": [], "unread": True}
+        return {"rules": [], "unread": str(getattr(e, "path", None) or store_path())}
 
 
 def _view_data() -> dict:
@@ -904,13 +929,23 @@ def _name(rec) -> str:
     return (((rec or {}).get("emailAddress") or {}).get("name") or "").strip()
 
 
-def participants(msg: dict) -> list[str]:
-    out = []
-    for a in [_addr(msg.get("from"))] + [_addr(r) for k in ("toRecipients", "ccRecipients")
-                                         for r in msg.get(k) or []]:
-        if a and a not in out:
-            out.append(a)
-    return out[:PARTICIPANT_CAP]
+def participants(msg: dict, *, hidden: bool = True) -> list[str]:
+    """Everyone on a message, its sender first. The Bcc line, which the
+    mailbox shows on the user's own mail alone, counts unless `hidden` is
+    False."""
+    fields = ("toRecipients", "ccRecipients", *(("bccRecipients",) if hidden else ()))
+    everyone = [_addr(msg.get("from")), *(_addr(r) for k in fields for r in msg.get(k) or [])]
+    return list(dict.fromkeys(a for a in everyone if a))
+
+
+def _facts_people(everyone: list[str], ctx: dict) -> list[str]:
+    """The participants a record holds: the first PARTICIPANT_CAP, and each
+    one after them that a rule names."""
+    named = [r for r in ctx.get("rules") or [] if r.get("match") in ("person", "domain")]
+    return everyone[:PARTICIPANT_CAP] + [
+        a for a in everyone[PARTICIPANT_CAP:]
+        if any(a == r.get("value") if r["match"] == "person" else _in_domain(a, str(r.get("value") or ""))
+               for r in named)]
 
 
 # The people one message quotes that are decided one by one. A message with
@@ -960,9 +995,12 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
     user's own is applicant mail only by the words it quotes from someone
     outside. Stored on the record as keep_facts; no text is kept."""
     cfg = cfg if cfg is not None else remote_llm.config()
-    people = participants(msg)
+    everyone = participants(msg)
+    people = everyone
+    if len(everyone) > PARTICIPANT_CAP:
+        people = _facts_people(everyone, ctx if ctx is not None else context())
     listed = ""
-    for a in people:
+    for a in everyone:
         listed = remote_llm.keep_reason(a, cfg)
         if listed:
             break
@@ -982,8 +1020,9 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
         if not said.get("score"):
             said = af.match(msg.get("subject") or "", body or "")
         if own:
-            others = [a for a in people if a not in user]
-            inside = bool(others) and all(af.is_internal(a) for a in others)
+            others = [a for a in everyone if a not in user]
+            inside = any(a not in user for a in participants(msg, hidden=False)) and \
+                all(af.is_internal(a) for a in others)
             # A quote that names nobody is a colleague's when every other
             # person on the message is one.
             facts["quoted"] = [a for a in said["quoted"] if a not in user
@@ -1301,7 +1340,8 @@ def _holding(cfg: dict) -> str:
 
 def repairs(cfg: dict | None = None) -> list[str]:
     """What of the owner's rules, keep list and mail gate settings cannot be
-    read, each with what it does until then and the step that repairs it;
+    read, or names a model that cannot be used while the keep list holds for
+    it, each with what it does until then and the step that repairs it;
     [] when all is read, and when no mail is held back for it (no model of
     the owner's own and the gate off). An entry is named by its number,
     never by its text."""
@@ -1314,11 +1354,11 @@ def repairs(cfg: dict | None = None) -> list[str]:
     out = []
     try:
         data = rules_data()
-        lost, bad = bool(data.get("unread")), unreadable(data)
+        lost, bad = data.get("unread"), unreadable(data)
     except Exception:
-        lost, bad = True, []
+        lost, bad = store_path(), []
     if lost:
-        out.append(f"your privacy rules cannot be read, so {held}: repair {store_path()}, "
+        out.append(f"your privacy rules cannot be read, so {held}: repair {lost}, "
                    "or put back a copy of it from your backup")
     elif bad:
         one = len(bad) == 1
@@ -1332,25 +1372,36 @@ def repairs(cfg: dict | None = None) -> list[str]:
         off = ["set mail to off there"] if cfg.get("mail") != "off" else []
         if remote_llm.UNUSABLE in gate and model_routing.value("mail") == "local":
             off.append("run `python3 preprocessor/model_routing.py set mail auto`")
+        if cfg.get("keep_held"):
+            off.append("take the endpoint out")
         out.append(f"the settings of your mail gate cannot be read ({'; '.join(gate)}), so {held}: correct them in "
-                   f"{remote_llm.CONFIG_FILE}, or {' and '.join(off)} if you have no model of your own "
+                   f"{remote_llm.CONFIG_FILE}, or {model_routing._and(off)} if you have no model of your own "
                    "(docs/remote-llm.md)")
     keep = [k for k in cfg.get("keep_unread") or [] if k not in gate]
     if keep:
         out.append(f"your keep list cannot be read ({'; '.join(keep[:5])}), so {held}: correct "
                    f"{remote_llm.KEEP_KEY} in {remote_llm.CONFIG_FILE} (docs/remote-llm.md)")
+    if cfg.get("keep_held") and not gate:
+        out.append("the model of your own cannot be used, so the mail your keep list names is held back where mail "
+                   f"is sorted, summed up, listed or handed to a plugin: correct its endpoint (https) and model in "
+                   f"{remote_llm.CONFIG_FILE}, or take the endpoint out if you have none, and the keep list then "
+                   "keeps nothing back (docs/remote-llm.md)")
     return out
 
 
 def notice(cfg: dict | None = None) -> tuple[str, str]:
     """(the plain line for a person, the repairs) while mail is held back
-    because the rules cannot be read; ("", "") otherwise. The web chat's
+    because the rules cannot be read, or the keep list's mail alone because
+    the owner's model cannot be used; ("", "") otherwise. The web chat's
     status light and the sentinel's alert on Slack both say it."""
     cfg = cfg if cfg is not None else remote_llm.config()
     todo = repairs(cfg)
     if not todo:
         return "", ""
     import brand
+    if len(todo) == 1 and cfg.get("keep_held") and not cfg.get("gate_unread"):
+        return (f"{brand.product()} cannot use your own AI model, because its settings are not right. Mail from the "
+                "people on your keep list stays private for now, so answers about it say less."), todo[0]
     so = ("keeps all your mail and Teams chats private for now. Its answers about them say less."
           if _holding(cfg) == "gate" else
           "treats all your mail as private when it sorts it, sums it up, lists it or gives it to a plugin. "

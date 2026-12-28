@@ -76,7 +76,6 @@ owner-side mediator, which runs it with the token. read-attachment alone
 runs here in every case (LOCAL_VERBS).
 """
 import argparse
-import email.utils as eu
 import io
 import json
 import os
@@ -85,6 +84,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import address_lines as _address_lines  # noqa: E402
 import owner_trust as _owner_trust  # noqa: E402
 
 
@@ -395,13 +395,13 @@ def _addr(v) -> str:
     """The bare address of a Graph {name, address}, or of a header value."""
     if isinstance(v, dict):
         return v.get("address", "")
-    return eu.parseaddr(v or "")[1] or (v or "")
+    return _address_lines.sender(v)[1] or (v or "")
 
 
 def _addr_list(v) -> list[str]:
     if isinstance(v, list):
         return [a for a in (_addr(x) for x in v) if a]
-    return [a for _n, a in eu.getaddresses([v]) if a] if v else []
+    return [a for _n, a in _address_lines.people(v)]
 
 
 def _shape_message(m: dict, provider: str) -> dict:
@@ -409,7 +409,7 @@ def _shape_message(m: dict, provider: str) -> dict:
     if not isinstance(m, dict) or "id" not in m:
         return m   # a note row, an error
     frm = m.get("from")
-    m["from_name"] = frm.get("name", "") if isinstance(frm, dict) else eu.parseaddr(frm or "")[0]
+    m["from_name"] = frm.get("name", "") if isinstance(frm, dict) else _address_lines.sender(frm)[0]
     m["from"] = _addr(frm)
     for k in ("to", "cc"):
         if k in m:

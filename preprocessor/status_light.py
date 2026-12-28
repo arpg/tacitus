@@ -50,7 +50,8 @@ The sources:
               read, as neither is read then
   privacy     the owner's privacy rules and keep list
               (privacy_rules.notice): red while they, or an entry of them,
-              cannot be read and mail is held back for it
+              cannot be read and mail is held back for it, and while the
+              keep list holds for a model that cannot be used
   signin      the web chat's Tailscale sign-in (tailnet_source.posture): a
               warning while it runs over loopback TCP, the weaker mode, or
               is off for this Tailscale
@@ -335,7 +336,7 @@ SENTINEL_WORDS = {
 # for the light's own source of the same problem.
 SENTINEL_TITLES = {
     "pause_readable": f"{_brand.product()} holds its work",
-    "privacy_readable": "Your privacy rules cannot be read",
+    "privacy_readable": "Your privacy settings need a repair",
     "crontab_drift": "The schedule was changed",
     "resident_pane": "A background session stopped",
     "circuit_breakers": "An outside service does not answer",
@@ -1538,8 +1539,9 @@ def src_accounts(ctx: Ctx) -> list[Condition]:
 
 
 def src_privacy(ctx: Ctx) -> list[Condition]:
-    """The owner's privacy rules or keep list, there and not readable
-    (privacy_rules.notice, which quotes nothing of them): mail is then held
+    """The owner's privacy rules or keep list, there and not readable, or
+    held for a model of his own that cannot be used (privacy_rules.notice,
+    which quotes nothing of them): mail is then held
     back, by the mail gate or, with the gate off, by the lanes that apply
     the rules on their own, so answers get short with no other word of why.
     Nothing when no mail is held back. The light asks for itself, as

@@ -1474,7 +1474,8 @@ def check_pause_readable() -> tuple[bool, str]:
 
 def check_privacy_readable() -> tuple[bool, str]:
     """Whether the owner's privacy rules, keep list and mail gate settings
-    can be read, while mail is held back when they cannot
+    can be read, and name a model that can be used beside a keep list,
+    while mail is held back when they do not
     (privacy_rules.notice): the status light's line and the repair, with no
     text of a rule."""
     try:

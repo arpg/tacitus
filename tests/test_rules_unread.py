@@ -35,7 +35,7 @@ def _with(**over):
     return {**ENTRY, "privacy": {**ENTRY["privacy"], **over}}
 
 
-BAD_STORES = ["", "{", "[]", "null", '"rules"', "{}", '{"rules": null}', '{"rules": {}}', '{"rules": "none"}']
+BAD_STORES = ["", "{", "[]", "null", '"rules"', '{"Rules": []}', '{"rules": null}', '{"rules": {}}', '{"rules": "none"}']
 BAD_ENTRIES = [None, 7, "keep Pat close", [ENTRY], {}, {**ENTRY, "privacy": None}, {**ENTRY, "privacy": "local"},
                {**ENTRY, "privacy": {**ENTRY["privacy"], "level": "closed"}},
                {**ENTRY, "privacy": {**ENTRY["privacy"], "match": "team"}},
@@ -219,6 +219,74 @@ def test_an_entry_that_cannot_be_read_counts_for_the_whole_file(env, entry):
     _good(env)
 
 
+# ── the rules move once out of the preferences ────────────────────────
+
+def _old_rules(env, raw=None, rules=None):
+    """The rules as they were before the owner store: in the preferences."""
+    (env / pr.STORE_FILE).unlink(missing_ok=True)
+    path = prefs.PREFS_FILE
+    path.write_text(raw if raw is not None else json.dumps({"version": 1, "rules": rules}))
+    _fresh()
+    return path
+
+
+@pytest.mark.parametrize("raw", BAD_STORES + ["a folder", "a link", "not text"])
+def test_rules_wait_for_preferences_that_cannot_be_read(env, raw):
+    path = _old_rules(env, raw=raw)
+    if raw in ("a folder", "a link"):
+        path.unlink()
+        path.mkdir() if raw == "a folder" else path.symlink_to(env / "gone.json")
+    elif raw == "not text":
+        path.write_bytes(b"\xff\xfe{}")
+    assert (_level(PAT), _level(SAM)) == ("facts", "local")
+    assert not (env / pr.STORE_FILE).exists(), "nothing is made from a file nobody can read"
+    with pytest.raises(pr.StoreError):
+        pr.change(pr.seed)
+    assert pr.ensure_seeded() is None and not (env / pr.STORE_FILE).exists()
+    _said("your privacy rules cannot be read")
+    assert str(path) in pr.doctor_row()[2] and pr.STORE_FILE not in pr.doctor_row()[2]
+    # the next read after the repair takes the owner's rules over
+    path.rmdir() if raw == "a folder" else path.unlink()
+    _old_rules(env, rules=[ENTRY])
+    assert (_level(PAT), _level(QUINN)) == ("local", "full")
+    assert pr.repairs() == [] and _light() == [] and (env / pr.STORE_FILE).exists()
+
+
+@pytest.mark.parametrize("raw", ["{}", '{"version": 1, "settings": {}}', '{"_doc": "x", "calibration": []}'])
+def test_preferences_with_no_rules_are_a_new_install(env, raw):
+    _old_rules(env, raw=raw)
+    assert (_level(PAT), _level(SAM)) == ("full", "local")
+    assert pr.repairs() == [] and _light() == [] and (env / pr.STORE_FILE).exists()
+
+
+@pytest.mark.parametrize("owner", [True, False])
+def test_a_refused_first_rule_leaves_preferences_that_can_be_read(env, monkeypatch, owner):
+    path = _old_rules(env, raw="")
+    path.unlink()
+
+    def refuse(data):
+        raise ValueError("no such kind")
+    with monkeypatch.context() as m:
+        m.setattr(prefs._resident_io, "is_owner", lambda: owner)
+        m.setattr(prefs._resident_io, "update_text", lambda p, fn, mode: p.write_text(
+            fn(p.read_text() if p.exists() else "")) > 0)      # the owner's write, with no other account
+        for _ in range(2):      # the refusal reaches the caller, and changes nothing
+            with pytest.raises(ValueError, match="no such kind"):
+                prefs.update(refuse)
+            assert prefs._parse(path.read_text()) == prefs._empty()
+    _fresh()
+    assert _level(PAT) == "full" and pr.repairs() == []
+
+
+@pytest.mark.parametrize("entry", [None, "keep Pat close", {**ENTRY, "scopes": "privacy"}, {**ENTRY, "scopes": ["mail"]},
+                                   {**ENTRY, "privacy": "local"}])
+def test_an_old_rule_that_cannot_be_read_moves_as_it_is(env, entry):
+    _old_rules(env, rules=[{"id": "p-1", "scopes": ["mail"], "text": "Short notes."}, entry])
+    assert (_level(PAT), _level(SAM)) == ("facts", "local")
+    assert json.loads((env / pr.STORE_FILE).read_text())["rules"][0] == entry
+    _said("entry 1 of your privacy rules cannot be read")
+
+
 def test_a_retired_entry_and_a_built_in_one_need_no_matcher(env):
     _store(env, {**ENTRY, "status": "retired", "privacy": None})
     assert pr.unreadable() == [] and _level(PAT) == "full"
@@ -323,8 +391,10 @@ def test_a_mail_gate_that_is_off_stays_off(env, off):
     for bad in ({"endpoint": '"http://llm.example.edu/v1"'}, {"model": "null"}):
         _gate(env, {"mail": off, **bad})
         assert rl.mode("mail") == "off" and "keep_unread" not in rl.config(), bad
+        assert (_level(PAT), _level(SAM)) == ("full", "local"), "the keep list holds"
+        _gate(env, {"mail": off, **bad, rl.KEEP_KEY: '{"domains": [], "addresses": []}'})
         assert rl.config()["endpoint_unused"] and _light() == [] and pr.repairs() == [], bad
-        assert _level(PAT) == "full"
+        assert not mr.keeps_mail(rl.config())
 
 
 @pytest.mark.parametrize("word", [" off", "Off", "OFF ", "Shadow"])
@@ -349,15 +419,21 @@ def test_a_mail_switch_that_is_on_in_another_writing_is_on(env, word):
 def test_the_doctors_step_for_no_model_ends_the_fault(env, monkeypatch, bad):
     _gate(env, bad)
     assert (_tagger(), _plugin(), _digest(), _row()) == ({"m1"}, pr.UNREAD, "", "facts")
-    assert "or set mail to off there if you have no model of your own" in _doctor(monkeypatch)[3]
+    named = bad != {"endpoint": None}
+    assert "or set mail to off there" + (" and take the endpoint out" if named else "") + \
+        " if you have no model of your own" in _doctor(monkeypatch)[3]
     rl.set_switch("mail", "off")
+    if named:
+        # one step alone leaves the keep list in force
+        _fresh()
+        assert _held(SAM) and not _held(PAT) and "take the endpoint out" in _doctor(monkeypatch)[3]
+        _gate(env, {**bad, "mail": '"off"', "endpoint": None})
     _fresh()
     assert (_tagger(), _plugin(), _digest(), _row()) == (set(), "", "Lunch tomorrow?", "full")
     assert pr.repairs() == [] and _light() == []
     # the doctor alone still names the model that cannot be used
     row = _doctor(monkeypatch)
     assert row[0] == "warn" and "your keep list keeps nothing back" in row[3]
-    assert ("a model of your own that cannot be used" in row[3]) == (bad != {"endpoint": None})
     assert "cannot be read" not in row[3] and "set mail to off" not in row[3]
 
 
@@ -370,11 +446,13 @@ def test_mail_the_owners_table_puts_on_his_own_model_stays_kept(env, monkeypatch
     assert rl.mode("mail") == "enforce" and _level(PAT) == "facts"
     _said("the settings of your mail gate cannot be read")
     fix = pr.doctor_row()[2]
-    assert "set mail to off" not in fix and "model_routing.py set mail auto` if you have no model" in fix
+    assert "set mail to off" not in fix
+    assert "model_routing.py set mail auto` and take the endpoint out if you have no model" in fix
     # with the switch on, both steps are named, and both together end it
     _gate(env, bad)
-    assert "set mail to off there and run `python3 preprocessor/model_routing.py set mail auto`" in pr.doctor_row()[2]
-    rl.set_switch("mail", "off")
+    assert "set mail to off there, run `python3 preprocessor/model_routing.py set mail auto` and take the endpoint " \
+        "out" in pr.doctor_row()[2]
+    _gate(env, {"mail": '"off"', "endpoint": None})
     assert mr.main(["set", "mail", "auto"]) == 0
     _fresh()
     assert rl.mode("mail") == "off" and pr.repairs() == [] and _light() == [] and _tagger() == set()
@@ -427,7 +505,7 @@ def test_the_sentinel_says_it_where_there_is_no_light(env, monkeypatch, tmp_path
     monkeypatch.setattr(sentinel, "KNOWN_S", 0)         # and that time is over
     sentinel.cmd_check(False, False)
     assert len(posts) == 2 and "is well again" in posts[1] and "cannot tell" not in posts[1]
-    assert "Your privacy rules cannot be read" in posts[1]
+    assert "Your privacy settings need a repair" in posts[1]
 
 
 # ── the other places that hold mail back ──────────────────────────────
@@ -482,10 +560,64 @@ def _plugin():
     return plugin_mail._kept(_mail(), None)
 
 
-def _row():
+def _row(**item):
     cfg = rl.config()
-    return keep_gate._record_level({"conversation_id": "c-none", "message_id": "m-none"}, cfg,
+    return keep_gate._record_level({"conversation_id": "c-none", "message_id": "m-none", **item}, cfg,
                                    {"by_conv": {}, "by_id": {}}, mp.keep_context(cfg))
+
+
+def _held(frm):
+    """Every lane that sorts mail on its own holds a message from `frm`, or
+    none does."""
+    import mail_tagger
+    import plugin_mail
+    got = {bool(mail_tagger.kept_ids([_mail(frm)])), bool(plugin_mail._kept(_mail(frm), None)),
+           _level(frm) != "full", _row(**{"from": frm}) != "full"}
+    assert len(got) == 1, got
+    return got.pop()
+
+
+BAD_MODEL = [{"endpoint": '"http://llm.example.edu/v1"'}, {"endpoint": '"http://127.0.0.1:8080/v1"'},
+             {"endpoint": '"llm.example.edu/v1"'}, {"endpoint": '["https://llm.example.edu/v1"]'},
+             {"model": "null"}, {"model": '""'}, {"model": None}]
+
+
+@pytest.mark.parametrize("off", ['"off"', '"shadow"', "false", None])
+@pytest.mark.parametrize("bad", BAD_MODEL)
+def test_the_keep_list_holds_while_the_model_cannot_be_used(env, bad, off, monkeypatch):
+    _gate(env, {**bad, "mail": off})
+    assert rl.mode("mail") == "off" and not mr.local_ready(rl.config())
+    assert _held(SAM) and _held("a@unit.example.mil") and not _held(PAT)
+    assert _level(QUINN) == "local"
+    [c] = _light()
+    assert "cannot use your own AI model" in c.line and "keep list" in c.line and c.level == "problem"
+    assert not any(JARGON.search(words) or "\u2014" in words for words in (c.title, c.line, c.todo))
+    row = _doctor(monkeypatch)
+    assert row[0] == "warn" and "correct its endpoint (https) and model" in row[3]
+    for text in (row[3], c.line, c.detail):
+        assert not any(word in text for word in (SAM, QUINN, "llm.example", "m-1", "127.0.0.1"))
+    # a list that cannot be read counts as one that names someone
+    _gate(env, {**bad, "mail": off, rl.KEEP_KEY: "[]" if off is None else '["mil"]'})
+    assert _held(PAT) == (off is not None)
+    # and so does one with a part that is written under another name
+    _gate(env, {**bad, "mail": off, rl.KEEP_KEY: '{"domain": ["mil"]}'})
+    assert _held(PAT)
+    [c] = _light()
+    assert c.level == "problem"
+    # with the model corrected, the list holds as it did and nothing is said
+    _gate(env, {"mail": '"off"'})
+    assert _held(SAM) and not _held(PAT) and _light() == [] and pr.repairs() == []
+
+
+@pytest.mark.parametrize("model", [{"endpoint": None, "model": None}, {"endpoint": '""'}, {"endpoint": "null"},
+                                   {"endpoint": '"  "', "model": '""'}])
+def test_an_install_that_names_no_model_of_its_own_keeps_nothing_back(env, model):
+    _gate(env, {**model, "mail": '"off"'})
+    cfg = rl.config()
+    assert cfg == {**rl._off(), **{k: cfg[k] for k in ("housekeeping", "project_link", "merge_offer")},
+                   "keep_unused": True}
+    assert not any(_held(a) for a in (SAM, PAT)) and not mr.keeps_mail(cfg)
+    assert _light() == [] and pr.repairs() == []
 
 
 @pytest.mark.parametrize("lane, read, kept", [(_tagger, set(), {"m1"}), (_plugin, "", pr.UNREAD),

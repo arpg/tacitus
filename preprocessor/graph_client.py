@@ -1992,7 +1992,7 @@ def graph_delete(endpoint: str) -> None:
 # Mail
 # -------------------------------------------------------------------
 MAIL_FIELDS = (
-    "id,subject,from,toRecipients,ccRecipients,receivedDateTime,"
+    "id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,"
     "sentDateTime,bodyPreview,"
     "hasAttachments,conversationId,flag,isRead,importance,categories,"
     "isDraft,parentFolderId"

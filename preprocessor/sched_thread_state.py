@@ -233,7 +233,8 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
     sentence doubts. A limit with an offered time inside it ("Tuesday after
     2 PM works") leaves that time in doubt; beside a yes to another
     offered time the two are "several", and so are offered times it leaves
-    open on two days ("Tuesday works. Wednesday works too."). A yes to a clock he did not offer
+    open on two days ("Tuesday or Wednesday works") and a yes to all of
+    them ("Either works for me"). A yes to a clock he did not offer
     ("Tuesday after 3 PM works") is a "counter" with no times. A yes with neither takes nothing.
     `at` is when the reply was written (its "today" and "tomorrow"); else
     noon of `today`."""
@@ -243,7 +244,7 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
         at = datetime.combine(today or datetime.now(zone).date(), time(12, 0), tzinfo=zone)
     elif at.tzinfo is None:
         at = at.replace(tzinfo=timezone.utc)
-    named, ours = (times_in(invite_offer.as_ranges(words), today=today, tz=tz)
+    named, ours = (times_in(invite_offer.starts_in(words), today=today, tz=tz)
                    for words in (own, invite_offer.on_our_clock(own, zone, at)))
     picks, others, doubts = [], [], []
     for t in named:
@@ -262,18 +263,26 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
         return "accepted", picks, others
     if len(picks) > 1 or (len(doubts) > 1 and not picks):
         return "several", picks or doubts, others
-    if others:
+    if others or (not doubts and invite_offer.other_limit(own, offered, at, zone)):
         return "counter", [], others
     what, slot = invite_offer.taken(own, offered, at, zone) if offered and own.strip() else ("none", None)
     if what == "instead" and not doubts:
         return "counter", [], []
     both = invite_offer.open_times(own, offered, at, zone) if what == "several" else []
-    if any(t.get("limit") or t.get("how") for t in both) or len({_dt(t["start"]).astimezone(zone).date() for t in both}) > 1:
+    if any(t.get("limit") or t.get("how") or t.get("all") for t in both) or len({_dt(t["start"]).astimezone(zone).date() for t in both}) > 1:
         return "several", both, []
     if doubts and (what != "took" or any(_same_instant(slot["start"], d["start"]) for d in doubts)):
         return "unsure", doubts, []
     if slot is None:
-        return "none", [], []
+        # "Could we do Tue Dec 1 after 2 PM?": a question, with his 2:15 PM inside
+        held = invite_offer.in_limits(own, offered, at, zone)
+        if held is None and invite_offer.asks_another_hour(own, offered, at, zone):
+            held = []  # "Tuesday works. How about 3?"
+        return ("counter" if held == [] else "unsure" if held else "none"), held or [], []
+    # "Tuesday is great but 2:15 PM is hard.", "Tuesday works! I can come at 4 PM."
+    if what == "took" and not slot.get("end") and (invite_offer.hour_open(own, slot, at, zone) or (
+            not invite_offer._names_clock(own, slot, zone) and invite_offer.another_hour(own, slot, offered, at, zone))):
+        what = "unsure"
     return "accepted" if what == "took" else "unsure", [
         {"start": slot["start"], "end": slot.get("end"), "named_end": bool(slot.get("named_end")),
          "window": slot.get("window") or {"start": slot["start"], "end": slot.get("end")},

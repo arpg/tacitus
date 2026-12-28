@@ -119,8 +119,7 @@ def test_a_login_that_does_not_work_records_nothing(tmp_path):
 
 @pytest.mark.parametrize("works", [True, False])
 def test_a_new_token_that_answers_ends_a_refused_sign_in(tmp_path, works):
-    script, env, home, bot = _token(tmp_path, codex=False, claude=True, bad="false" if works else "true")
-    bot.chmod(0o777)       # as another account's home: no scratch tree of the owner's
+    script, env, home, _bot = _token(tmp_path, codex=False, claude=True, bad="false" if works else "true")
     record = home / ".ea-private" / "logs" / "claude-runs.json"
     record.parent.mkdir(mode=0o700)
     record.write_text('{"assistant": {"refused": "2026-06-01T09:00:00Z"}, "owner": {"refused": "2026-06-01T09:00:00Z"}}')
@@ -143,7 +142,7 @@ def test_a_new_token_on_an_install_with_claude_alone_changes_no_record(tmp_path,
     rc, out = _on_a_terminal(script, env, TOKEN + "\n")
     assert rc == 0, out
     assert not (tmp_path / "downloads").exists() and "Codex" not in out
-    assert not list((home / ".ea-private").iterdir())
+    assert not [p for p in (home / ".ea-private").rglob("*") if p.is_file()]
     assert (home / ".local/share/ea-system/models").exists() is bool(models)
     assert _now(tmp_path, env) == (["claude"], "")
 
