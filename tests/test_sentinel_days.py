@@ -57,6 +57,31 @@ def test_the_message_that_all_is_well_names_the_titles_and_no_key(world):
     assert not re.search(r"service_active|mail_mediator|[0-9a-f]{10}", text)
 
 
+def test_a_stopped_bot_on_slack_alone_in_docker_is_one_alert_a_day(world, monkeypatch):
+    import sentinel_host
+    w = world("docker", web=False)
+    monkeypatch.setattr(sentinel_host, "time", w.clock)
+    jobs, up = w.jobs, [True]
+    w.jobs = lambda: (jobs(), up and sentinel_host.note_bot_alive())
+    assert w.run(datetime(2026, 6, 8, 10, 0)) == []
+    up.clear()
+    said = w.run(datetime(2026, 6, 10, 9, 0))
+    assert [at.day for at, _ in said] == [8, 9] and "docker compose restart bot" in said[0][1]
+    up.append(True)
+    assert len(recovered(w.run(datetime(2026, 6, 10, 13, 0)))) == 1
+
+
+def test_a_container_that_slept_gets_its_time(world, monkeypatch):
+    import sentinel_host
+    w = world("docker", web=False)
+    monkeypatch.setattr(sentinel_host, "time", w.clock)
+    sentinel_host.note_bot_alive()
+    w.run(datetime(2026, 6, 8, 0, 5))
+    w.asleep(9 * 3600)
+    said = w.run(w.now().replace(tzinfo=None) + timedelta(minutes=5))
+    assert len(said) == 1 and "restart bot" not in said[0][1], "the missed briefing alone"
+
+
 def test_a_lost_sign_in_with_its_failed_runs_is_one_alert_a_day(world):
     """Each scheduled run leaves a file of its own while the sign-in is lost,
     and the reports do not come. The first day names each once; then the

@@ -11,6 +11,7 @@ import logging
 import threading
 import time
 from preprocessor import chat as _chat
+from preprocessor import sentinel_host as _sentinel_host
 from preprocessor.chatbot import app
 from preprocessor.chatbot.turns import (
     ROOM_TIMEOUT_SECONDS, _dispatch_that_could_have_written, _dispatches_active,
@@ -480,6 +481,7 @@ def _pending_events_poller():
              + PUBLISH_ACTION_FILES + GOOGLE_SIGNIN_ACTION_FILES + BROWSER_ACTION_FILES)
     threads_runs = _run_posts_recorded()
     while True:
+        _sentinel_host.note_bot_alive()     # for the health check in the containers
         # The watched transcript folders' minute (preprocessor/chatbot/transcripts.py):
         # their pass runs in a worker of its own, so it never holds this sweep.
         transcripts_tick()

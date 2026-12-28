@@ -16,8 +16,9 @@ nothing to ask. A new install's first day gives no alert for a sign-in that
 is not made yet (_SIGN_IN_CHECK) or a run that failed for want of it.
 
 Checks:
-  1.  the bot runs                          (systemctl, launchctl, or its web
-                                              chat in the container)
+  1.  the bot runs                          (systemctl, launchctl, or in Docker
+                                              its web chat, else the time its
+                                              loop writes)
   2.  the bot starts with the computer      (catches "disabled" BEFORE reboot)
   3.  no stale user-level bot unit running  (duplicate Socket Mode consumer)
   4.  the last morning briefing due posted  (agent-post-success.json marker)
@@ -501,7 +502,8 @@ def _settled(look) -> tuple[bool | None, str]:
 def _bot_state() -> tuple[bool | None, str]:
     kind = sentinel_host.kind()
     if kind == "docker":
-        state, detail = sentinel_host.container_bot()
+        since = _load_json(_running_file()).get("since")        # when this computer started or woke (_note_run)
+        state, detail = sentinel_host.container_bot(since if _number(since) else 0)
         if (state is False and _bootstrap("bot_seen_ts", stamp=False) is None
                 and _marker_system_age_hours() < FIRST_DAY_H):
             return None, "the bot's container has not answered yet on this install"

@@ -76,7 +76,9 @@ sudo systemctl enable ea-chat-bot     # if not
 `service_enabled`. The enabled check catches the problem *before* the
 next reboot. In Docker, the sentinel asks the bot's web chat, and
 `service_enabled` does not apply. A Docker install that uses only Slack
-has no web chat to ask, so neither check applies there.
+has no web chat to ask. There the bot writes the time to
+`~/.ea-private/bot-alive` every minute, and the sentinel alerts when that
+time is more than 15 minutes old.
 
 **Root cause history:** After a reboot, the service was found dead and
 disabled. Nothing was watching it. The internal watchdog only protects

@@ -1472,6 +1472,49 @@ def test_a_container_that_never_answered_is_still_starting(install):
     assert inst.failing() == {}
 
 
+def test_slack_alone_in_docker_is_judged_by_the_time_the_bot_writes(install):
+    inst = install("docker", web=False)
+    alive = sentinel.owner_trust.private_dir() / sentinel_host.ALIVE_FILE
+
+    def wrote(text):
+        sentinel.owner_trust.write_owner_file(alive, text)
+
+    said = lambda: next(r for r in sentinel.run_checks() if r["check"] == "service_active")  # noqa: E731
+    assert said()["ok"], "a bot that never wrote is still starting"
+    wrote(str(int(time.time()) - 3600))
+    assert said()["ok"], "the first day"
+    sentinel_host.note_bot_alive()
+    assert said()["ok"] and int(alive.read_text()) > time.time() - 5
+    wrote(str(int(time.time()) - 16 * 60))
+    assert said()["ok"], "the computer woke a moment ago"
+    inst.in_use()
+    wrote(str(int(time.time()) - 14 * 60))
+    assert said()["ok"]
+    wrote(str(int(time.time()) - 16 * 60))
+    row = said()
+    assert not row["ok"] and row["detail"].endswith("docker compose restart bot")
+    for text in ("", "soon <@here>", "nan", "9" * 5000, "{}"):
+        wrote(text)
+        ok, detail = sentinel_host.container_bot()
+        assert ok is None and "here" not in detail, text[:20]
+    wrote(str(int(time.time()) - 3600))
+    assert sentinel_host.container_bot()[0] is False
+    alive.chmod(0o666)
+    assert sentinel_host.container_bot()[0] is None, "a file that another account can write says nothing"
+
+
+def test_the_bot_writes_its_time_in_the_containers_only(install, monkeypatch):
+    install("linux", web=False)
+    alive = sentinel.owner_trust.private_dir() / sentinel_host.ALIVE_FILE
+    sentinel_host.note_bot_alive()
+    assert not alive.exists()
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    sentinel_host.note_bot_alive()
+    assert abs(int(alive.read_text()) - time.time()) < 5
+    monkeypatch.setattr(sentinel.owner_trust, "private_dir", lambda: alive / "no-folder")
+    sentinel_host.note_bot_alive()      # and it never raises
+
+
 @pytest.mark.parametrize("kind", ["linux", "mac"])
 def test_a_bot_that_will_not_start_with_the_computer_alerts(install, kind):
     inst = install(kind)
