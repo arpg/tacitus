@@ -26,6 +26,11 @@ from datetime import timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+try:
+    import owner_trust as _owner_trust
+except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
+
 FALLBACK = "UTC"
 CONFIG_FILES = ("user-profile.json", "scheduling-preferences.json")
 
@@ -38,7 +43,7 @@ def lasts_a_day(start, end) -> bool:
 
 
 def _ea_dir() -> Path:
-    return Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+    return _owner_trust.ea_dir()
 
 
 def _valid(tz) -> str:

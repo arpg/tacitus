@@ -320,7 +320,7 @@ def token_path(ea_dir=None) -> Path:
     else the resident's state directory."""
     if ea_dir is None and _owner_trust.is_owner_process() and mediated_install():
         return _owner_trust.private_dir() / TOKEN_FILE
-    base = Path(ea_dir) if ea_dir else Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+    base = Path(ea_dir) if ea_dir else _owner_trust.ea_dir()
     return base / "state" / TOKEN_FILE
 
 
@@ -497,7 +497,7 @@ def execute(lp, spec: dict, item: dict, which: str = "approve", *, token: str = 
     label = f"{lp.name} {spec.get('id')}"
     if not ex:
         return {"ok": which == "cancel", "status": "", "message": "", "rc": 0, "tail": ""}
-    ea_dir = str(ea_dir or os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+    ea_dir = str(ea_dir or _owner_trust.ea_dir())
     item_json = json.dumps(item, default=str)
     env_vars = {"EA_DIR": ea_dir, "EA_PLUGIN_NAME": lp.name, "EA_PLUGIN_DIR": str(lp.dir),
                 "EA_CARD_ID": str(spec.get("id")), "EA_CARD_ITEM": item_json,

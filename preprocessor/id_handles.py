@@ -28,6 +28,11 @@ import os
 import re
 from pathlib import Path
 
+try:
+    import owner_trust as _owner_trust
+except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
+
 DIR = "id-handles"
 _SAFE = re.compile(r"[^A-Za-z0-9._-]")
 _HANDLE = re.compile(r"^(m|c|e)(\d{1,4})$")
@@ -44,7 +49,7 @@ KINDS = {"id": "m", "message_id": "m", "conversation_id": "c", "event_id": "e", 
 
 
 def _ea_dir() -> Path:
-    return Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+    return _owner_trust.ea_dir()
 
 
 def _is_resident() -> bool:

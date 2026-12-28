@@ -89,7 +89,7 @@ import ea_config
 asked = sys.argv[2]
 try:
     stored = json.loads(sys.stdin.read() or "{}")
-except ValueError:
+except (ValueError, RecursionError):
     stored = {}
 stored = stored if isinstance(stored, dict) else {}
 current, stored_implied, legacy = ea_config.resolve_profile(stored)
@@ -214,12 +214,34 @@ config_write() {
     fi
 }
 
+# The sentence for a config file that the owner-io.sh read did not give: the
+# reason the read has, then the fix.
+config_unread() {
+    local file="$EA_DIR/config/$1" why fix
+    why="$("$OWNER_IO" read "$file" 2>&1 >/dev/null | tr '\n' ' ')" || true
+    if [[ ! -f "$file" ]]; then
+        why="it is not a plain file"
+        fix="move it away"
+    elif [[ -z "$why" ]]; then
+        why="it is damaged"
+        fix="move it away"
+    elif id ea-bot >/dev/null 2>&1; then
+        fix="sudo bash $SCRIPT_DIR/scripts/install/setup-ea-user.sh (it installs the sudo rule and corrects the access)"
+    else
+        fix="chmod go-w $EA_DIR $EA_DIR/config (other users of this computer can change that folder)"
+    fi
+    echo "scripts/install/setup.sh: could not read $file, so it was left as it is: ${why% }. Fix: $fix, then run ./scripts/install/setup.sh --profile $PROFILE again."
+}
+
 # Copy every config template (don't overwrite existing). Regular files
 # only: config/examples/ is a directory of worked examples, not a template.
 for path in "$SCRIPT_DIR"/config/*; do
     [[ -f "$path" ]] || continue
     f="$(basename "$path")"
-    if [[ ! -f "$EA_DIR/config/$f" ]]; then
+    if [[ -e "$EA_DIR/config/$f" && ! -f "$EA_DIR/config/$f" ]]; then
+        config_unread "$f" >&2
+        exit 1
+    elif [[ ! -f "$EA_DIR/config/$f" ]]; then
         config_write "$f" < "$path"
         echo "  Created $EA_DIR/config/$f"
     else
@@ -240,11 +262,11 @@ import datetime, json, sys
 profile, action, drafting, reports = sys.argv[1:5]
 acknowledged = sys.argv[5] == "1"
 try:
-    d = json.loads(sys.stdin.read() or "{}")
-    if not isinstance(d, dict):
-        d = {}
-except Exception:
-    d = {}
+    d = json.loads(sys.stdin.read())
+except (ValueError, RecursionError):
+    d = None
+if not isinstance(d, dict):
+    sys.exit(1)
 before = json.dumps(d, sort_keys=True)
 if action == "record":
     d["profile"] = profile
@@ -270,7 +292,7 @@ if [[ "$PROFILE_RC" == 0 ]]; then
 elif [[ "$PROFILE_RC" == 3 ]]; then
     echo "  Profile already recorded: $PROFILE"
 else
-    echo "scripts/install/setup.sh: could not read $EA_DIR/config/ea-config.json to record the profile" >&2
+    config_unread ea-config.json >&2
     exit 1
 fi
 
@@ -660,19 +682,37 @@ else
     echo ""
 fi
 
+# The saved entries become owner cron lines when installed, so they are
+# kept where only the owner can change them, not in ~/.ea.
+CRONTAB_TEMPLATE="$OWNER_PRIVATE_DIR/crontab-template.txt"
+save_entries() {
+    (umask 077 && echo "$CRONTAB_ENTRIES" > "$CRONTAB_TEMPLATE")
+    echo "Entries saved to $CRONTAB_TEMPLATE"
+}
+
 if [[ $REPLY =~ ^[Yy]$ ]]; then
     # A crontab with the fence loses that block only; every line outside it
     # stays, a hand-added run-agent.sh line among them. A crontab from before
     # the fence has no markers: the patterns below strip its block once. No
-    # crontab yet, or no line left to keep, is not an error.
-    OLD_CRONTAB="$(crontab -l 2>/dev/null || true)"
+    # crontab yet, or no line left to keep, is not an error. A crontab that
+    # cannot be read is one, and nothing replaces it. -a keeps a line whatever
+    # its bytes are.
+    if ! OLD_CRONTAB="$(crontab -l 2>/dev/null)"; then
+        CRONTAB_WHY="$(LC_ALL=C crontab -l 2>&1 >/dev/null || true)"
+        if [[ "$CRONTAB_WHY" != *"no crontab for"* ]]; then
+            save_entries
+            echo "scripts/install/setup.sh: your cron table could not be read (${CRONTAB_WHY:-crontab -l gave no reason}), so it was left as it is. When crontab -l works, run ./scripts/install/setup.sh --install-cron again." >&2
+            exit 1
+        fi
+        OLD_CRONTAB=""
+    fi
     if grep -qF -e "$CRON_BEGIN" <<<"$OLD_CRONTAB" && grep -qF -e "$CRON_END" <<<"$OLD_CRONTAB"; then
         KEPT_ENTRIES="$(awk -v b="$CRON_BEGIN" -v e="$CRON_END" '
             $0 == b { skip = 1; next }
             skip && $0 == e { skip = 0; next }
             !skip' <<<"$OLD_CRONTAB")"
     else
-        KEPT_ENTRIES="$(grep -v -e "EA System" -e "EA Personal Plugins" -e "EA Plugin:" \
+        KEPT_ENTRIES="$(grep -a -v -e "EA System" -e "EA Personal Plugins" -e "EA Plugin:" \
                   -e "run-agent.sh" -e "run-plugin.sh" -e "preprocess.py" \
                   -e "preprocessor/ledger_sync.py" -e "preprocessor/closure_scrubber.py" \
                   -e "preprocessor/quiet_hours.py" -e "preprocessor/scheduled_sends.py" \
@@ -683,7 +723,7 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
                   <<<"$OLD_CRONTAB" || true)"
         # The admissions digest is a hand-added run-agent.sh line this script
         # never writes, so the one-time strip keeps it too.
-        ADMISSIONS_LINES="$(grep -F -e "run-agent.sh admissions-digest" <<<"$OLD_CRONTAB" || true)"
+        ADMISSIONS_LINES="$(grep -a -F -e "run-agent.sh admissions-digest" <<<"$OLD_CRONTAB" || true)"
         if [[ -n "$ADMISSIONS_LINES" ]]; then
             KEPT_ENTRIES="${KEPT_ENTRIES}"$'\n'"${ADMISSIONS_LINES}"
         fi
@@ -691,12 +731,8 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
     printf '%s\n%s\n' "$KEPT_ENTRIES" "$CRONTAB_ENTRIES" | crontab -
     echo "Crontab installed."
 else
-    # The saved entries become owner cron lines when installed, so they are
-    # kept where only the owner can change them, not in ~/.ea.
-    CRONTAB_TEMPLATE="$OWNER_PRIVATE_DIR/crontab-template.txt"
     echo "Skipped. You can install manually with: crontab -e"
-    echo "Entries saved to $CRONTAB_TEMPLATE"
-    (umask 077 && echo "$CRONTAB_ENTRIES" > "$CRONTAB_TEMPLATE")
+    save_entries
 fi
 
 # 8. The chat bot service (assistant and collaborator modes)

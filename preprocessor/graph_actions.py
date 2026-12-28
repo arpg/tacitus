@@ -98,7 +98,7 @@ import own_mail as _own_mail  # whether the mailbox shows a message as sent by t
 # token that only the bot's approval flow can issue. This prevents prompt
 # injection or rogue Claude calls from sending/deleting without user consent.
 # ---------------------------------------------------------------------------
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 
 
 def _owner_state_dir() -> Path:
@@ -2223,7 +2223,7 @@ def cmd_snooze_message(args):
     visible in Outlook's UI. Also stores the snooze in a local JSON file
     so the morning briefing can move it back to inbox on the due date.
     """
-    ea_dir = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+    ea_dir = _owner_trust.ea_dir()
     snooze_file = ea_dir / "state" / "snoozed-messages.json"
 
     # Set Outlook follow-up flag with due date BEFORE archiving
@@ -2366,7 +2366,7 @@ def wake_snoozed_emails() -> dict:
     """
     from datetime import date
 
-    ea_dir = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+    ea_dir = _owner_trust.ea_dir()
     snooze_file = ea_dir / "state" / "snoozed-messages.json"
 
     if not snooze_file.exists():

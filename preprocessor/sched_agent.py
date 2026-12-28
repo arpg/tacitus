@@ -89,7 +89,7 @@ RULES_FILE = REPO / "skills" / "scheduling-rules.md"
 STAGED_GUIDE = REPO / "docs" / "ea" / "scheduling.md"
 VOICE_GUIDE = REPO / "docs" / "ea" / "drafting-voice.md"
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 EA_BOT_USER = "ea-bot"
 EA_BOT_HOME = _owner_trust.resident_home(EA_BOT_USER)
 TOOL_DIR = EA_BOT_HOME / "ea-system" / "preprocessor"

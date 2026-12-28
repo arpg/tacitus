@@ -45,8 +45,46 @@ def test_the_flag_is_written_from_the_root_directory(tmp_path):
     assert config.stat().st_mode & 0o777 == 0o640, "the rewrite keeps the file's mode"
 
 
-def test_a_flag_that_was_not_written_stops_the_enable_step():
+def _run(name: str, tmp_path, flag: str) -> tuple[int, list[str]]:
+    """One step of the script with stand-ins for all it calls; what it did."""
     src = SCRIPT.read_text()
-    body = src[src.index('ylw "[2/3] enable the flag"'):]
-    first = body.splitlines()[1].strip()
-    assert first.startswith("set_flag true || fail "), first
+    start = src.index(f"\n{name}(){{") + 1
+    body = src[start:src.index("\n}\n", start) + 3]
+    log = tmp_path / "did"
+    noop = " ".join(f"{n}(){{ :; }};" for n in (
+        "need_root", "ylw", "grn", "echo", "install_unit", "systemctl", "sudo", "tc_enter", "install", "sleep",
+        "status", "svc_logs", "audit_refresh", "rm", "send_refused"))
+    script = f"""set -uo pipefail
+        fail(){{ builtin echo "fail: $*" >> "$LOG"; exit 1; }}
+        {noop}
+        set_flag(){{ builtin echo "flag $1" >> "$LOG"; {flag}; }}
+        lock_tokens(){{ builtin echo lock >> "$LOG"; }}
+        svc_state(){{ builtin echo active; }}
+        svc_stop(){{ builtin echo stop >> "$LOG"; }}
+        have_tokens(){{ builtin echo verify >> "$LOG"; return 1; }}
+        {body}
+        {name}"""
+    env = dict(os.environ, LOG=str(log), MEDIATOR_PY=str(SCRIPT), CONFIG="the config", REAL_USER="owner", DARWIN="0",
+               REAL_GROUP="owner", AUTH="a", AUTH_PHYS="a", QUEUE="q", SRC="s", TOKEN_PROBE="t")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+    return r.returncode, log.read_text().splitlines()
+
+
+def test_the_enable_step_reads_the_config_before_its_first_change(tmp_path):
+    code, did = _run("enable", tmp_path, "false")
+    assert code == 1 and did[0] == "flag check" and did[1].startswith("fail: the config") and len(did) == 2
+
+
+def test_a_flag_that_was_not_written_stops_the_enable_step(tmp_path):
+    code, did = _run("enable", tmp_path, '[ "$1" = check ]')
+    assert code == 1 and did[:3] == ["flag check", "lock", "flag true"]
+    assert did[3].startswith("fail: could not turn") and len(did) == 4
+    (tmp_path / "did").unlink()
+    code, did = _run("enable", tmp_path, "true")
+    assert code == 0 and did == ["flag check", "lock", "flag true", "verify"]
+
+
+def test_the_rollback_goes_on_without_the_flag(tmp_path):
+    """The owner's kill file turns mediation off, not the flag."""
+    code, did = _run("rollback", tmp_path, "false")
+    assert code == 0 and did == ["flag false", "lock", "stop"]

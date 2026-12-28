@@ -65,7 +65,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -77,8 +76,9 @@ if str(_HERE) not in sys.path:
 import ledger as ledger_mod  # noqa: E402
 import closure_scrubber as cs  # noqa: E402
 import resident_io  # noqa: E402
+import owner_trust as _owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 LOG_PATH = EA_DIR / "logs" / "missed-closures.log"
 
 

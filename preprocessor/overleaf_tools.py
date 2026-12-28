@@ -60,15 +60,17 @@ from contextlib import contextmanager
 from pathlib import Path
 
 try:
+    import owner_trust as _owner_trust
     import publish_gate as _gate
     import safe_git as _sg
 except ModuleNotFoundError:  # imported as preprocessor.overleaf_tools
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import publish_gate as _gate
     from preprocessor import safe_git as _sg
 
 OVERLEAF_GIT = "https://git.overleaf.com"
 PROJECT_URL = "https://www.overleaf.com/project/"
-EA_DIR = Path(os.environ.get("EA_DIR") or (Path.home() / ".ea")).resolve()
+EA_DIR = Path(os.environ.get("EA_DIR") or _owner_trust.default_ea_dir()).resolve()
 GITHUB_DEFAULTS = {"bot_login": "", "bot_email": "", "bot_token_dir": "",
                    "doc_review": {"repo": "", "owner_login": ""}, "sites": {}}
 
@@ -118,9 +120,9 @@ def _home() -> Path:
 def roots() -> list[Path]:
     """Where clones may live: the EA's documents, shared research, letters,
     proposals, and state (the CV clone)."""
-    h = _home()
-    return [h / ".ea" / "docs", h / ".ea" / "research", h / ".ea" / "letters",
-            h / ".ea" / "state", h / "proposals", h / "letters-of-recommendation"]
+    h, ea = _home(), _owner_trust.install_ea_dir()
+    return [ea / "docs", ea / "research", ea / "letters", ea / "state",
+            h / "proposals", h / "letters-of-recommendation"]
 
 
 def token_file() -> Path:

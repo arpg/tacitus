@@ -28,7 +28,6 @@ refuses a read of a thread kept on the machine, and the draft gate
 from __future__ import annotations
 
 import json
-import os
 import re
 import secrets
 import subprocess
@@ -48,7 +47,7 @@ except ModuleNotFoundError:  # imported as preprocessor.mcp_tools
     from preprocessor import owner_trust as _ot
     from preprocessor import resident_io as _rio
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _ot.ea_dir()
 
 # Each tool's (script, verb) pairs: everything it may run. A script here is
 # one of the resident's own CLIs, started as this process's child (the

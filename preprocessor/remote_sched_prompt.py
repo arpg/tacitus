@@ -49,6 +49,11 @@ import re
 import sys
 from pathlib import Path
 
+try:
+    import owner_trust as _owner_trust
+except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
+
 REPO = Path(__file__).resolve().parent.parent
 REMOTE_FILE = REPO / "prompts/CLAUDE-scheduling-remote.md"
 RULES_FILE = REPO / "skills" / "scheduling-rules.md"
@@ -93,7 +98,7 @@ def local_zone_label() -> str:
     system's zone)."""
     import json
     import os
-    ea_dir = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+    ea_dir = _owner_trust.ea_dir()
     try:
         tz = json.loads((ea_dir / "config" / "scheduling-preferences.json").read_text()).get("timezone", "")
     except (OSError, ValueError, AttributeError):

@@ -54,17 +54,18 @@ import bisect
 import csv
 import io
 import json
-import os
 import re
 import sys
 from copy import copy
 from pathlib import Path
 try:
+    import owner_trust as _owner_trust
     import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
 except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import release_packages  # noqa: F401
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 WRITE_ROOTS = ("docs", "letters", "state", "research")
 MAX_CHARS = 2_000_000
 MAX_CELLS = 200_000

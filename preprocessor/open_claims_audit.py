@@ -72,8 +72,9 @@ import closure_scrubber as cs  # noqa: E402
 import ledger as ledger_mod  # noqa: E402
 import log_missed_closure as lmc  # noqa: E402
 import resident_io  # noqa: E402
+import owner_trust as _owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 AUDIT_LOG = EA_DIR / "logs" / "open-claims-audit.jsonl"
 
 AUDIT_AGENTS = ("morning-briefing", "afternoon-catchup", "weekly-audit")

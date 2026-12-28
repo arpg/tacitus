@@ -45,6 +45,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owner_trust as _owner_trust  # noqa: E402
 
 OFFER_TEXT_CHARS = 4000
 
@@ -395,7 +396,7 @@ def main(argv=None) -> int:
     users = set(args.user)
     if not users:
         try:
-            prof = json.loads((Path(os.environ.get("EA_DIR", str(Path.home() / ".ea"))) / "config" / "user-profile.json").read_text())
+            prof = json.loads((_owner_trust.ea_dir() / "config" / "user-profile.json").read_text())
             import institution
             users = institution.owner_addresses(prof)
         except (OSError, ValueError):

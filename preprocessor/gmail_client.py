@@ -78,7 +78,7 @@ except ModuleNotFoundError:  # imported as preprocessor.<mod>
 # -------------------------------------------------------------------
 # Configuration
 # -------------------------------------------------------------------
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 AUTH_DIR = EA_DIR / "auth"
 
 

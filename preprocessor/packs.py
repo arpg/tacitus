@@ -152,7 +152,7 @@ def _warn_once(msg: str) -> None:
 
 
 def ea_dir() -> Path:
-    return Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+    return owner_trust.ea_dir()
 
 
 def _owner() -> bool:

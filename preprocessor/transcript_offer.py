@@ -67,6 +67,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import resident_io as _rio  # noqa: E402
+import owner_trust as _owner_trust  # noqa: E402
 
 SOURCE = "transcript-folder"
 KIND = "meeting-transcript"
@@ -89,7 +90,7 @@ SUBJECT_CHARS = 80
 
 
 def ea_dir() -> Path:
-    return Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+    return _owner_trust.ea_dir()
 
 
 def inbox_dir(base: Path | None = None) -> Path:

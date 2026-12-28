@@ -94,8 +94,9 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
+import owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = owner_trust.ea_dir()
 # Anti-spam state lives OUTSIDE ~/.ea/state on purpose: that directory is
 # group-writable by ea-bot (the LLM-driven user), and whoever can write
 # this file can suppress sentinel alerts by forging the fingerprint +
@@ -106,7 +107,6 @@ POST_SUCCESS_FILE = EA_DIR / "state" / "agent-post-success.json"
 LAST_RUN_FILE = EA_DIR / "state" / "agent-last-run.json"
 DEFERRED_FILE = EA_DIR / "state" / "deferred-posts.json"
 from log_paths import owner_log, owner_log_dir, bot_log_path, sentinel_dir  # noqa: E402
-import owner_trust  # noqa: E402
 import sentinel_host  # noqa: E402
 STATE_FILE = sentinel_dir() / "sentinel-state.json"
 # Bootstrap anchor, apart from STATE_FILE because the anti-spam state is
