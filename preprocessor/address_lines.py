@@ -11,13 +11,13 @@ from __future__ import annotations
 
 import re
 import string
-from collections import Counter
 from email.utils import getaddresses, parseaddr
 
 LINES = ("to", "cc", "bcc")
 _LOCAL = string.ascii_letters + string.digits + "._%+-"
 _DOMAIN = re.compile(r"[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 _CLEAN = re.compile(r"[^\s<>(),;:@]+@[^\s<>(),;:@]+")
+_WORDS = re.compile(r"[\s<>(),;:]+")
 
 
 def _spans(text: str):
@@ -39,23 +39,29 @@ def find(text: str) -> list[str]:
 
 
 def _more(text: str, given: list[str]) -> list[str]:
-    """The addresses in `text` beside the `given` ones, each one time. What
-    `find` sees of a given address (it knows no apostrophe) is no other one."""
-    left = Counter(find(text))
-    left.subtract(part for a in given for part in find(a))
+    """The addresses in `text` beside the `given` ones, each one time. A
+    given address is read as a whole word first: `find` sees only a part of
+    one with an apostrophe or an & in it."""
     known = {a.lower() for a in given}
-    out = {a.lower(): a for a, n in left.items() if n > 0 and a.lower() not in known}
-    return list(out.values())
+    words = (w.strip("'\"") for w in _WORDS.split(text) if "@" in w)
+    out = {a.lower(): a for w in words if w.lower() not in known for a in find(w)}
+    return [a for low, a in out.items() if low not in known]
+
+
+def named(value) -> list[tuple[str, str]]:
+    """(name, address) for each person a To, Cc or Bcc line is addressed to
+    in its standard form. An address in a name is not one of them."""
+    return [(n, a) for n, a in getaddresses([str(value or "")]) if a]
+
+
+def beside(value) -> list[tuple[str, str]]:
+    """("", address) for each other address in the text of the line."""
+    return [("", a) for a in _more(str(value or ""), [a for _n, a in named(value) if _CLEAN.fullmatch(a)])]
 
 
 def people(value) -> list[tuple[str, str]]:
-    """(name, address) for each person on a To, Cc or Bcc line, and
-    ("", address) for each other address in the text."""
-    text = str(value or "")
-    if not text.strip():
-        return []
-    given = [(n, a) for n, a in getaddresses([text]) if a]
-    return given + [("", a) for a in _more(text, [a for _n, a in given if _CLEAN.fullmatch(a)])]
+    """Everyone on a To, Cc or Bcc line: `named`, then `beside`."""
+    return named(value) + beside(value)
 
 
 def sender(value, shown: str = "") -> tuple[str, str, list[str]]:

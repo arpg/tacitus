@@ -11,7 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from test_keep_levels import COLLEAGUE, ME, _extract, _rules, env  # noqa: F401
+from test_keep_levels import (  # noqa: F401
+    APPLICANT, APPLY_BODY, APPLY_SUBJECT, COLLEAGUE, ME, NOW, _extract, _rules, env)
 from test_keep_whole_text import (  # noqa: F401
     CHAT, NEW, OLD, _fresh, _level, _mail, _shows, lane, mode)
 
@@ -147,7 +148,7 @@ def test_a_gmail_read_of_it_is_closed(env, monkeypatch, rules, who):  # noqa: F8
 
 LINES = ["{0} <{0}>", "Lee <{0}>,", "Pat <pat@x.example.org>; Lee <{0}>", "Pat [TEAM] <pat@x.example.org>, Lee <{0}>",
          "Pat (one, two) <pat@x.example.org>, Lee <{0}>", '"Pat <pat@x.example.org>, Lee <{0}>',
-         "Pat <pat@x.example.org>, Lee <{0}>", '"{0} for the team" <team@x.example.org>', "Team: {0};"]
+         "Pat <pat@x.example.org>, Lee <{0}>", '"{0} for the team" <team@x.example.org>', "Team: {0};", "'{0}'"]
 
 
 def _line(name, value, read, shaped=False):
@@ -192,6 +193,10 @@ def test_a_line_gives_each_person_one_time():
     assert address_lines.people(f"Neil <o'neil@x.example.org>, Kim <{KIM}>, {KIM.upper()}") == [
         ("Neil", "o'neil@x.example.org"), ("Kim", KIM), ("", KIM.upper())]
     assert address_lines.people(f"'{KIM}' <{KIM}>, Kim <{KIM.upper()}>;") == [("", KIM.upper())]
+    for mine in ("o'neil@x.example.org", "r&d@x.example.org"):
+        line = f'"{mine}" <{mine}>'
+        assert address_lines.people(line) == [(mine, mine)] and address_lines.sender(line) == (mine, mine, [])
+        assert address_lines.people(f'"{mine} for {KIM}" <{mine}>')[1:] == [("", KIM)]
     assert address_lines.sender(f"Kim <{KIM}>") == ("Kim", KIM, [])
     assert address_lines.sender("") == ("", "", []) and address_lines.sender("Kim") == ("", "Kim", [])
 
@@ -260,6 +265,31 @@ def test_a_person_on_the_bcc_line_opens_nothing(env):  # noqa: F811
         msg = _own(*hidden, body=quote, to=(ME,))
         assert _facts(msg, body=af.whole_text(msg))[1]["level"] == "local"
     assert _facts(_own(inside, to=(KIM,)))[1]["level"] == "local"
+
+
+@pytest.mark.parametrize("name", ["To", "Cc"])
+@pytest.mark.parametrize("shown", ["{0}", "{0} by the form"])
+def test_the_user_wrote_to_the_people_a_line_is_addressed_to_alone(env, name, shown):  # noqa: F811
+    """An address in the name of another recipient counts for the keep
+    rules, and is no person the user wrote to."""
+    def sent(line):
+        msg = _gmail("")
+        heads = [h for h in msg["payload"]["headers"] if h["name"] != name]
+        msg["payload"]["headers"] = [*heads, {"name": name, "value": line}]
+        return gb.to_message(msg, full_body=True)
+    first = {**_mail(body=APPLY_BODY, frm=APPLICANT, mid="m9", conv="c9"), "subject": APPLY_SUBJECT}
+    relay = "noreply@forms.example.org"
+
+    def after(line):
+        box = SimpleNamespace(graph_get_all=lambda path, params: [sent(line)])
+        assert mp._note_sends({}, [], {ME}, graph=box, now=NOW)
+        pr.reset()
+        return set(pr.load_engaged()), _facts(first, own=False, body=APPLY_BODY)[1]["level"]
+    got, level = after(f'"{shown.format(APPLICANT)}" <{relay}>')
+    assert relay in got and APPLICANT not in got and level == "local"
+    assert APPLICANT in pr.participants(sent(f'"{shown.format(APPLICANT)}" <{relay}>'))
+    got, level = after(f"Morgan <{APPLICANT}>")
+    assert APPLICANT in got and level == "summary"
 
 
 # ── a long address line ───────────────────────────────────────────────

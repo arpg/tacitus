@@ -30,8 +30,8 @@ Each message is a dict in Graph's shape, built from one users.messages.get
     toRecipients          the To header, one entry per address
     ccRecipients          the Cc header, one entry per address
     bccRecipients         the Bcc header, which Gmail keeps on sent mail
-                          and drafts, and any address beside the sender's on
-                          the From line
+                          and drafts, and any address in the text of the
+                          From, To or Cc line beside the people it names
     receivedDateTime      internalDate (milliseconds) as ISO 8601 UTC, "Z"
     sentDateTime          the Date header in UTC, else internalDate
     importance            the Importance or X-Priority header ("high" for
@@ -277,7 +277,16 @@ def _one(value: str) -> dict:
 
 
 def _many(value: str) -> list:
-    return [_address(n, a) for n, a in address_lines.people(value)]
+    return [_address(n, a) for n, a in address_lines.named(value)]
+
+
+def _hidden(h: dict) -> list:
+    """The Bcc people, and each address that only the text of another line
+    holds. The keep rules count everyone here. The To and Cc lines alone say
+    whom the user wrote to, so such an address is not on them."""
+    beside = [p for k in ("to", "cc") for p in address_lines.beside(h.get(k))]
+    beside += [("", a) for a in address_lines.sender(h.get("from"))[2]]
+    return [_address(n, a) for n, a in address_lines.people(h.get("bcc")) + beside]
 
 
 def _importance(h: dict) -> str:
@@ -333,10 +342,7 @@ def to_message(msg: dict, user_labels: dict | None = None, full_body: bool = Fal
         "sender": _one(h["sender"]) if h.get("sender") else frm,
         "toRecipients": _many(h.get("to", "")),
         "ccRecipients": _many(h.get("cc", "")),
-        # An address beside the sender's on the From line is a person on the
-        # message too: the keep rules read everyone on these lines.
-        "bccRecipients": (_many(h.get("bcc", ""))
-                          + [_address("", a) for a in address_lines.sender(h.get("from", ""))[2]]),
+        "bccRecipients": _hidden(h),
         "receivedDateTime": received,
         "sentDateTime": _iso_header(h.get("date", "")) or received,
         "importance": _importance(h),
