@@ -44,11 +44,10 @@
   <div id="chat-sky" hidden></div>
   <header class="bar">
     <div class="t-heads"><a id="to-main" class="tab" href="#/" hidden>Chat</a><span id="talk-name" class="tab"></span>
-      <button type="button" id="to-channel" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span id="channel-back-name"></span></button>
+      <button type="button" id="to-channel" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span id="channel-back-name"></span><span id="back-new" class="new-dot" role="img" aria-label="new messages" hidden></span></button>
       <a id="thread-proj" class="room" href="#/" hidden></a>
       <h2 id="thread-title" hidden></h2></div>
     <input id="talk-q" type="search" placeholder="Search this conversation" autocomplete="off" aria-label="Search this conversation">
-    <span id="talk-count" class="badge" hidden></span>
     <button type="button" id="talk-find" class="icon" aria-label="Search this conversation" aria-expanded="false" aria-controls="talk-q"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg></button>
     <button type="button" id="to-claude" class="btn small" hidden aria-label="Make a file to talk this over in the Claude app">Claude</button>
     <button type="button" id="thread-state" class="btn small" hidden>Done</button>
@@ -64,7 +63,7 @@
       <p id="item-off" hidden></p></form>
   </section>
   <div id="messages" class="scroll" aria-live="polite"></div>
-  <div id="active" role="group" aria-label="Active now" hidden></div>
+  <div id="recent" role="group" aria-label="Recent" hidden></div>
   <button type="button" id="today-peek" aria-haspopup="dialog" aria-controls="today-tray" hidden><span class="grip" aria-hidden="true"></span>
     <span id="today-peek-text">Today</span><span id="today-peek-count" class="badge" hidden></span></button>
   <form id="composer" autocomplete="off">

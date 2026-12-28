@@ -235,14 +235,12 @@ threads whose state is days old and on the shelf.
 GET /api/everything pages Everything's list as the bot does
 (WebStore.everything): the threads of the main channel and of each room
 that is not archived (nor hidden), and Scheduling's that wait on the
-owner, with Active now beside the first page; `everything_gets` records
-each read's `before`.
+owner; `everything_gets` records each read's `before`.
 
-GET /api/recent lists the latest conversations of every channel that is
-neither archived nor muted, newest first, as the bot does (is_conversation:
-a thread the owner wrote in, in a talk place, or a briefing the bot opened
-in the main channel; in the DM only a thread the owner opened; never a
-card's thread), with
+GET /api/recent lists the conversations the owner worked in, his newest
+own act first, as the bot does (WebStore.recent): his messages, and the
+presses and answers in `owner_acts` ((channel, thread_key): when), which
+`acted` records and the stream tells; no archived place and no digest, with
 `as_of`; `recent_gets` counts the reads. `names` maps a thread key to the
 name the owner gave it, which its rows carry as `title`.
 
@@ -335,15 +333,6 @@ def lock(card: dict | None) -> dict | None:
     return mark(card)
 
 
-def outcome_of(text: str | None) -> str:
-    """A card's status line outcome, as the bot reads it (thread_state.outcome)."""
-    import sys
-    if str(WEBUI.parents[2]) not in sys.path:
-        sys.path.insert(0, str(WEBUI.parents[2]))
-    from botcore.chat.thread_state import outcome
-    return outcome(text)
-
-
 def _bot_path() -> None:
     """The bot's preprocessor/ and botcore/ on the import path."""
     import sys
@@ -395,7 +384,6 @@ STUB_HOSTED = "https://app.example.org/"  # the website's copy of the app a hand
 STUB_HANDOFF_PAIRING = "7" * 32  # the pairing id behind the made-up handoff code
 WEEKLY = "stream:9:topic:weekly%20plan"
 # A briefing's opening line, as the bot's push policy reads its title.
-BRIEFING = re.compile(r"^\W*(?::[a-z0-9_+-]+:\W*)?(?:morning briefing|afternoon update)\b", re.I)
 ROOM_ASK = re.compile(r"^\s*open a (?:channel|room) for (?P<name>.+?)\s*$", re.I)
 NOTIFY = {"briefings": True, "replies": True, "rooms": True, "quiet": "queue"}
 NOTIFY_NAMES = {"briefings": "Briefings", "replies": "Replies", "rooms": "Rooms"}
@@ -711,6 +699,7 @@ class Stub:
         self.list_gets: list[str] = []  # each GET of a channel's list of threads: the channel
         self.everything_gets: list[int | None] = []  # each GET of Everything's list: its `before`
         self.recent_gets = 0
+        self.owner_acts: dict[tuple[str, str], float] = {}
         self.requests_gets = 0
         self.reply_flow = False  # a Replies row answered goes as the bot's web path goes (reply_answered)
         self.reply_delay = 0.6
@@ -1312,7 +1301,6 @@ class Stub:
                 "waiting": self.waiting(m["channel"]).get(m["thread_key"], 0),
                 **({"cards": cards} if cards else {}),
                 **({"last": {"author": last["author"], "kind": last["kind"], "at": last["posted_at"],
-                             **({"outcome": outcome_of(last.get("text"))} if last["kind"] == "status" else {}),
                              "text": "" if last["deleted"] else (last["text"] or ((last.get("card") or {}).get("title"))
                                                                   or ((last.get("file") or {}).get("name")) or "")[:160]}}
                    if last else {}),
@@ -1323,54 +1311,40 @@ class Stub:
         threads of the EA channel and of each room that is not archived (nor
         hidden), and Scheduling's that wait on the owner (needs you off the stale shelf, or a
         card that waits), newest first message first, a page before
-        `before`; `active` (the first page only) the ones that wait on the
-        owner, then the ones begun before the last day with a reply in it,
-        the newest move first in each."""
+        `before`."""
         with self.cond:
-            rows, now = [], time.time()
+            rows = []
             for cid, c in self.channels.items():
                 if c["archived"] or c["kind"] not in ("main", "room", "sched") or cid == HEALTH:  # in any mode
                     continue
                 for p in self.parents(cid, 10 ** 6, None):
                     if c["kind"] != "sched" or (p["state"] == "needs_you" and not p["stale"]) or p["waiting"]:
-                        rows.append((p, c["kind"]))
-            page = sorted([p for p, _k in rows if before is None or p["seq"] < before], key=lambda p: -p["seq"])[:limit]
-            outcome_of("")  # puts botcore on the path
-            from botcore.chat import activity as act  # the bot's own rule, one meaning of active
-            moved = []
-            for p, k in rows:
-                last = p.get("last") or {}
-                how = act.kind(live_card=bool(p["waiting"]), state=p["state"], stale=p["stale"], replies=p["reply_count"],
-                               last_author=last.get("author"), last_kind=last.get("kind"), last_outcome=last.get("outcome"),
-                               moved_at=p["last_at"], began_at=p["posted_at"], now=now)
-                if how == act.WAITS or (how == act.MOTION and k != "sched"):
-                    moved.append((how != act.WAITS, -p["last_at"], p))
-            moved.sort(key=lambda x: x[:2])
-            return {"threads": page, "active": [p for *_k, p in moved[:30]] if before is None else [], "as_of": self.eseq}
+                        rows.append(p)
+            page = sorted([p for p in rows if before is None or p["seq"] < before], key=lambda p: -p["seq"])[:limit]
+            return {"threads": page, "as_of": self.eseq}
+
+    def acted(self, channel: str, key: str) -> None:
+        """The owner pressed a card or set a state in this thread."""
+        with self.cond:
+            self.owner_acts[(channel, key)] = time.time()
+            self.eseq += 1
+            self.events.append((self.eseq, "acted", {"channel": channel, "thread_key": key}))
+            self.cond.notify_all()
 
     def recent(self, limit: int = 20) -> dict:
-        """The drawer's Recent list in one snapshot, as the bot gives it."""
+        """The conversations the owner worked in, as the bot gives them."""
         with self.cond:
             self.recent_gets += 1
-            rows = []
-            for cid, c in self.channels.items():
-                counts = self.counts(cid)["unread_threads"]
-                for p in [] if c["archived"] or c.get("muted") or cid == HEALTH else self.parents(cid, 10 ** 6, None):
-                    if self.conversation(c, p):
-                        rows.append({**p, "channel_name": c["name"],
-                                     "unread": counts.get(p["thread_key"], 0)})
-            rows.sort(key=lambda r: -r["last_at"])
-            return {"threads": rows[:limit], "as_of": self.eseq}
-
-    def conversation(self, c: dict, p: dict) -> bool:
-        """The bot's rule for Recent (web_frontend.is_conversation)."""
-        if p["kind"] in ("card", "status") or c["kind"] == "digest":
-            return False
-        if c["kind"] == "dm":
-            return p["author"] == "owner"
-        if any(m["author"] == "owner" for m in self.thread(p["channel"], p["thread_key"])):
-            return True
-        return c["kind"] == "main" and p["author"] == "bot" and bool(BRIEFING.match(p["text"] or ""))
+            acts, typed = dict(self.owner_acts), set()
+            for m in self.messages:
+                if m["author"] == "owner" and not m["deleted"]:
+                    at = (m["channel"], m["thread_key"])
+                    acts[at] = max(m["posted_at"], acts.get(at, 0))
+                    typed.add(at)
+            keep = [at for at in sorted(acts, key=lambda k: -acts[k])
+                    if not self.channels[at[0]]["archived"] and self.channels[at[0]]["kind"] != "digest" and at[0] != HEALTH
+                    and (at in typed or self.channels[at[0]]["kind"] != "dm")]
+            return {"threads": [self.row(self.thread(*at)[0]) for at in keep[:limit]], "as_of": self.eseq}
 
     def requests(self, limit: int = 40) -> dict:
         """Action requests as blocks, as the bot gives them (WebFrontend.
@@ -1883,6 +1857,7 @@ class Stub:
             self.refused_clicks.append((body.get("action_id"), body, said))
             return said
         self.clicks.append({"channel": channel, "id": msg_id, **body})
+        self.acted(channel, m["thread_key"])
         if self.reply_flow and (m.get("card") or {}).get("kind") == "replies" and (
                 body.get("action_id", "").startswith("reply_choice_")
                 or body.get("action_id") == "reply_draft" and body.get("text")):
@@ -2417,6 +2392,7 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("state") not in ("done", "needs_you", "waiting"):
                 return self._json(400, {"error": "state must be done, needs_you or waiting"})
             s.set_state(parts[1], parts[2], body["state"], "owner", "You set this.")
+            s.acted(parts[1], parts[2])
             return self._json(200, s.row(rows[0]))
         if len(parts) == 4 and parts[0] == "messages" and parts[3] == "react":
             return self._json(*s.own("react", parts[1], parts[2], json.loads(self._body() or b"{}")))

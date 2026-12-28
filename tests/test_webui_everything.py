@@ -2,9 +2,8 @@
 Everything picked the conversation beside Home lists the threads of every
 conversation, the EA channel's and each project's, in a channel's order,
 each project's row with its colour and name; a thread begun an hour ago in
-a project is on screen without scrolling; Active now, above the box, holds
-what waits on the owner and the old threads a reply woke, and never moves
-the list. A row opens its thread in place, with its project in the header
+a project is on screen without scrolling; Recent, above the box, holds the
+conversations the owner worked in, his newest own act first. A row opens its thread in place, with its project in the header
 and a tap that picks the project; Back finds the list where it was; a
 reply goes into that thread; the box starts a thread in the EA channel or
 the tagged project. The counts in a project and outside it agree on the
@@ -94,7 +93,7 @@ def row(page, ch, tk):
 def test_a_thread_begun_an_hour_ago_in_a_project_is_on_screen_in_everything(app, size):
     """The owner's report: with Everything picked, the thread he began an
     hour ago in a project's room shows without scrolling, as a row with its
-    project's name and its Needs you mark, and in Active now above the box."""
+    project's name and its Needs you mark, and in Recent above the box."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, *size)
     expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
@@ -104,105 +103,133 @@ def test_a_thread_begun_an_hour_ago_in_a_project_is_on_screen_in_everything(app,
     expect(hour.locator(".r-proj")).to_have_text("Ocean sensors paper")
     expect(hour.locator(".sticker")).to_have_text("Needs you")
     wait_for(lambda: page.evaluate(IN_VIEW, f"#messages .trow[data-channel='{c['room']}'][data-thread='{c['hour']['thread_key']}']"))
-    chip = page.locator("#active .act", has_text="Draft the abstract for the sensors paper.")
+    chip = page.locator("#recent .rc", has_text="Draft the abstract for the sensors paper.")
     expect(chip).to_be_visible()
     assert not errors, errors
 
 
-def test_active_now_holds_an_old_thread_a_reply_woke_and_never_moves_the_list(app):
-    """An old thread with a reply twenty minutes ago keeps its row where it
-    began; Active now names it, newest move first, and a tap opens it. The
-    count button narrows the list to the active threads and back. A reply
-    that lands while the list shows moves no row."""
+def recent(page):
+    """The threads of the Recent row's buttons, in their order."""
+    return page.locator("#recent .rc").evaluate_all("(a) => a.map((x) => x.getAttribute('href').split('/').pop())")
+
+
+@pytest.mark.parametrize("size", [(1187, 857), (382, 678)], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_recent_holds_what_the_owner_worked_in_newest_own_act_first(app, size):
+    """He writes in an old thread of a project and it is the first button at
+    once, and after a reload; a press on a card brings its thread to the
+    front too, and a Done keeps it. What only the assistant wrote never
+    shows, and its reply moves nothing, but puts a dot on the button."""
     from playwright.sync_api import expect
-    page, stub, errors = open_at(app, 1187, 857)
-    talk(page)
-    c = stub.case
-    rows = page.locator("#messages .trow")
-    order = wait_for(lambda: rows.evaluate_all("(rs) => rs.map((r) => r.dataset.thread)"))
-    old = order.index(c["old"]["thread_key"])
-    assert old < order.index(c["hour"]["thread_key"])  # where it began, above the newer ones
-    acts = page.locator("#active .act")
-    expect(acts.first).to_have_text("Draft the abstract for the sensors paper.")  # what waits on him first
-    expect(acts.filter(has_text="Collect the buoy readings for March.")).to_have_count(1)  # then what a reply woke or runs
-    expect(page.locator("#act-all")).to_contain_text("Active now")
-    stub.emit_bot(stub.case["room"], "Another buoy came back.", thread_key=c["old"]["thread_key"])
-    expect(row(page, c["room"], c["old"]["thread_key"]).locator(".r-text")).to_have_text("Another buoy came back.")
-    wait_for(lambda: rows.evaluate_all("(rs) => rs.map((r) => r.dataset.thread)"), equals=order)
-    page.click("#act-all")
-    expect(page.locator("#act-all")).to_have_attribute("aria-pressed", "true")
-    shown = wait_for(lambda: rows.evaluate_all("(rs) => rs.map((r) => r.dataset.thread)"))
-    assert c["old"]["thread_key"] in shown and c["hour"]["thread_key"] in shown and len(shown) < len(order)
-    page.click("#act-all")
-    wait_for(lambda: rows.evaluate_all("(rs) => rs.map((r) => r.dataset.thread)"), equals=order)
-    acts.first.click()
-    expect(page.locator("#thread-title")).to_contain_text("Draft the abstract")
-    expect(page.locator("#active")).to_be_hidden()  # Active now is the list's
-    assert not errors, errors
-
-
-def _kinds(stub):
-    """Five old threads in the project's room, each with a message an hour
-    ago: done, an answered card's line last, his own message last, a running
-    turn, and an open one the assistant answered last. Answers {name: thread}."""
-    now = time.time()
-    room, out = stub.case["room"], {}
-    for name, last, state in (("done", ("bot", "message", "The order is placed."), "done"),
-                              ("answered", ("bot", "status", ":white_check_mark: Sent."), None),
-                              ("owner", ("owner", "message", "That settles it."), None),
-                              ("running", ("bot", "message", "Working on it."), "working"),
-                              ("open", ("bot", "message", "One reading is missing."), None)):
-        top = stub.add(room, f"Case {name} thread.", author="owner", at=now - 2 * DAY)
-        stub.add(room, last[2], author=last[0], kind=last[1], thread_key=top["thread_key"], at=now - 3600)
-        if state:
-            stub.states[(room, top["thread_key"])] = {"state": state, "by": "rule", "reason": "", "at": now - 3600}
-        out[name] = top
-    for cid in stub.channels:
-        stub.floors[cid] = max((m["seq"] for m in stub.messages if m["channel"] == cid), default=0)
-    return out
-
-
-def test_active_now_lists_what_waits_or_moves_never_what_is_settled_and_the_count_matches(app):
-    """One meaning of active: a done thread, one whose last line is his own
-    act or an answered card's status, is not listed even with a message an
-    hour ago; a running turn and an open thread the assistant answered last
-    are. The strip's list, its count and the narrowed list are one number,
-    and the app picks the same threads as the bot's rule."""
-    from playwright.sync_api import expect
-    kinds = {}
+    asked = {}
 
     def setup(stub):
         _seed(stub)
-        kinds.update(_kinds(stub))
-    page, stub, errors = open_at(app, 1187, 857, setup=setup)
+        room = stub.case["room"]
+        old = time.time() - 40 * DAY
+        asked["mine"] = stub.add(room, "Which boat do we take?", author="owner", at=old)
+        asked["card"] = stub.add(room, "", kind="card", at=old + 60, card={
+            "kind": "event", "title": "Create the boat day?", "body": "Thursday 10:00.", "tag": "",
+            "actions": [{"id": "create", "label": "Create", "value": {}, "style": "primary", "kind": "create"}]})
+        asked["bot"] = stub.add(room, "A note on the harbour fee.", at=time.time() - 60)
+    page, stub, errors = open_at(app, *size, setup=setup)
     talk(page)
-    listed = lambda: page.locator("#active .act").evaluate_all("(a) => a.map((x) => x.getAttribute('href'))")  # noqa: E731
-    has = lambda hrefs, t: any(h.endswith(f"/{t['thread_key']}") for h in hrefs)  # noqa: E731
-    # the strip holds the running and the open thread, never a settled one, and its count is its list
-    held = lambda: (lambda hrefs: has(hrefs, kinds["running"]) and has(hrefs, kinds["open"]) and not any(  # noqa: E731
-        has(hrefs, kinds[k]) for k in ("done", "answered", "owner")) and int(page.locator("#act-all .n").inner_text()) == len(hrefs))(listed())
-    wait_for(held, msg="Active now holds what moves and nothing settled, and counts its list")
-    count = len(listed())
-    page.click("#act-all")
-    expect(page.locator("#act-all")).to_have_attribute("aria-pressed", "true")
-    wait_for(lambda: page.locator("#messages .trow").count(), equals=count)
-    server = {(r["channel"], r["thread_key"]) for r in stub.everything()["active"]}
-    wait_for(lambda: {tuple(x) for x in page.evaluate(
-        "S.threads.get(EVERY).list.filter(isActive).map((p) => [p.channel, threadOf(p)])")} == server, msg="the app picks the bot's threads")
+    room = stub.case["room"]
+    mine, card, bot = (asked[k]["thread_key"] for k in ("mine", "card", "bot"))
+    wait_for(lambda: [len(keys := recent(page)), {mine, card, bot} & set(keys)], equals=[20, set()])
+    page.evaluate("(h) => { location.hash = h; }", f"#/{room}/{mine}")
+    expect(page.locator("#thread-title")).to_contain_text("Which boat")
+    page.fill("#text", "The small one.")
+    page.keyboard.press("Control+Enter")
+    expect(page.locator("#messages .msg").last).to_contain_text("The small one.")
+    page.click("#to-channel")
+    wait_for(lambda: recent(page)[:1], equals=[mine])
+    first = page.locator("#recent .rc").first
+    expect(first).to_have_text("Which boat do we take?")
+    before = [r["thread_key"] for r in stub.recent()["threads"]]
+    wait_for(lambda: recent(page), equals=before)
+    place = next(m["channel"] for m in stub.messages if m["thread_key"] == before[-1])
+    stub.emit_bot(place, "The small one is booked.", thread_key=before[-1])
+    expect(page.locator("#recent .rc").last.get_by_role("img", name="new messages")).to_be_attached()
+    wait_for(lambda: recent(page), equals=before)
+    # a press, and an answer, from another device: this one hears of it
+    stub.click(room, asked["card"]["id"], {"action_id": "create"})
+    wait_for(lambda: recent(page)[:2], equals=[card, mine])
+    stub.set_state(room, mine, "done", "owner", "You tapped Done.")
+    stub.acted(room, mine)
+    wait_for(lambda: recent(page)[:2], equals=[mine, card])
+    page.reload()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    talk(page)
+    wait_for(lambda: [(keys := recent(page))[:2], bot in keys], equals=[[mine, card], False])
     assert not errors, errors
 
 
-def test_the_app_reads_every_case_of_the_activity_table_as_the_bot_does(app):
-    """tests/test_activity.py's table through the app's mirror (activity())."""
-    import test_activity as A
+def test_the_recent_button_shows_those_conversations_in_that_order_and_back(app):
+    """One tap narrows the list to them, the newest act at the top; the same
+    button shows everything again. The open conversation has no strip."""
+    from playwright.sync_api import expect
     page, stub, errors = open_at(app, 1187, 857)
-    for name, change, want in A.CASES:
-        c = {**A.BASE, **change}
-        row = {"posted_at": c["began_at"], "last_at": c["moved_at"], "reply_count": c["replies"],
-               "last": {"author": c["last_author"], "kind": c["last_kind"], "outcome": c["last_outcome"], "at": c["moved_at"]},
-               "kind": "message", "cards": [{"kind": "card", "card": {"actions": [{"label": "Send"}]}}] if c["live_card"] else []}
-        wait_for(lambda: (page.evaluate("([p, st, now]) => activity(p, st, now)",
-                                        [row, {"state": c["state"], "stale": c["stale"]}, A.NOW]) or None) == want, msg=name)
+    talk(page)
+    rows = page.locator("#messages .trow")
+    keys = lambda: rows.evaluate_all("(rs) => rs.map((r) => r.dataset.thread)")  # noqa: E731
+    want = wait_for(lambda: recent(page))
+    order = wait_for(keys)
+    page.click("#recent-all")
+    expect(page.locator("#recent-all")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#recent-all .badge")).to_have_count(0)
+    wait_for(keys, equals=want)
+    page.click("#recent-all")
+    wait_for(keys, equals=order)
+    page.locator("#recent .rc").first.click()
+    expect(page.locator("#thread-title")).to_be_visible()
+    expect(page.locator("#recent")).to_be_hidden()
+    assert not errors, errors
+
+
+def test_every_recent_button_is_a_swipe_away_on_a_phone_and_keeps_its_place(app):
+    """The row scrolls sideways by touch, the page does not; the last button
+    comes whole into view, and a redraw keeps the row where it is."""
+    page, stub, errors = open_at(app, 382, 678)
+    talk(page)
+    wait_for(lambda: page.locator("#recent .rc").count() > 4)
+    wait_for(lambda: page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+    page.locator("#recent .rc").last.scroll_into_view_if_needed()
+    at = wait_for(lambda: page.evaluate("$('recent').scrollLeft"))
+    wait_for(lambda: page.evaluate("""() => { const b = $('recent').getBoundingClientRect(), r = $('recent').lastElementChild.getBoundingClientRect();
+      return r.left >= b.left - 0.5 && r.right <= b.right + 0.5; }"""))
+    last = stub.recent()["threads"][-1]["thread_key"]
+    place = next(m["channel"] for m in stub.messages if m["thread_key"] == last)
+    stub.emit_bot(place, "One more note.", thread_key=last)
+    wait_for(lambda: page.locator("#recent .rc").last.get_by_role("img", name="new messages").count(), equals=1)
+    wait_for(lambda: abs(page.evaluate("$('recent').scrollLeft") - at) < 40)
+    assert not errors, errors
+
+
+def test_the_only_number_in_chat_is_what_waits_on_the_owner(app):
+    """24 new messages and 6 waiting items: at a phone's width the one number
+    on screen in chat is 6, as in the page's title; what is new is a dot or
+    words. An open conversation's header has no number."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    p = F.payload("normal", dm=W.DM, main=W.MAIN)
+    first = p["left"][0]
+    p["left"] = [*p["left"], *({**first, "key": f"more-{i}"} for i in range(6))][:6]
+
+    def setup(stub):
+        _seed(stub)
+        for i in range(24):
+            stub.add(stub.case["room"], f"Note {i}.", thread_key=stub.case["old"]["thread_key"])
+    page, stub, errors = open_at(app, 382, 678, home=p, setup=setup)
+    talk(page)
+    expect(page).to_have_title(re.compile(r"^\(6\) "))
+    numbers = """() => [...document.querySelectorAll('.badge, #today-peek-count')].filter((e) => {
+      const r = e.getBoundingClientRect(); return e.checkVisibility() && r.width && r.right > 0 && r.left < innerWidth; }).map((e) => e.textContent)"""
+    wait_for(lambda: set(page.evaluate(numbers)), equals={"6"})
+    line = page.locator("#messages .trow .r-new", has_text="24 new")
+    expect(line).to_have_count(1)
+    line.click()
+    expect(page.locator("#thread-title")).to_be_visible()
+    wait_for(lambda: not re.search(r"\d", page.locator("#thread header.bar").inner_text()))
     assert not errors, errors
 
 
@@ -301,13 +328,15 @@ def test_the_counts_in_a_project_and_outside_it_agree_everywhere(app):
     expect(page.locator(".h-main .h-items > li")).to_have_count(total)  # one list: every item
     page.click("#all-rooms")
     ex = page.locator("#explorer .ex-row", has_text="Ocean sensors paper")
-    expect(ex.locator(".f-detail")).to_contain_text("2 waiting · 2 unread")
+    expect(ex.locator(".f-detail")).to_contain_text("2 waiting")
+    expect(ex.get_by_role("img", name="new messages")).to_be_visible()
     expect(page.locator("#explorer .ex-row", has_text="Example project").locator(".f-detail")).to_contain_text("1 waiting")
     page.keyboard.press("Escape")
     chip = page.locator(f"#channel-list .chip[data-room='{room}']")
     expect(chip.locator(".badge")).to_have_text("2")
-    badges = page.locator(f"#messages .trow[data-channel='{room}'] .rline .badge")
-    wait_for(lambda: sum(int(t) for t in badges.all_inner_texts()), equals=2)
+    expect(chip.get_by_role("img", name="new messages")).to_be_visible()
+    new = page.locator(f"#messages .trow[data-channel='{room}'] .rline .r-new")
+    wait_for(lambda: new.all_inner_texts(), equals=["1 new", "1 new"])
     chip.click()
     expect(page.locator(".h-lens .h-list-head h2")).to_have_text(["In this project (2)", "Overdue elsewhere (1)"])
     expect(page.locator("#channel-list .chip").first.locator(".badge")).to_have_text(str(total - 2))
@@ -399,7 +428,7 @@ def _projects(n):
 @pytest.mark.parametrize("touch", [False, True], ids=["computer", "phone"])
 def test_everything_keeps_the_layout_rules_with_any_number_of_projects(app, count, touch):
     """At every size of the grid, the keyboard up too: Everything's list,
-    Active now narrowed, and a project's thread opened from Everything keep
+    Recent narrowed, and a project's thread opened from Everything keep
     the layout rules, with 0, 1, 3 and 50 projects and long names in the
     rows' tags and the header."""
     import webui_stub_server as W
@@ -424,8 +453,8 @@ def test_everything_keeps_the_layout_rules_with_any_number_of_projects(app, coun
         if long_room:
             steps.append(("a project's thread from everything", lambda: (L.go(page, f"#/{W.MAIN}"), L.go(page, f"#/{long_room}/{long_tk}"), L.talk(page))))
             if not kb:
-                steps.append(("active now, narrowed", lambda: (L.go(page, f"#/{W.MAIN}"), L.talk(page), page.evaluate(
-                    "Boolean($('act-all')) && getComputedStyle($('active')).display !== 'none' && $('act-all').click()"))))
+                steps.append(("recent, narrowed", lambda: (L.go(page, f"#/{W.MAIN}"), L.talk(page), page.evaluate(
+                    "Boolean($('recent-all')) && getComputedStyle($('recent')).display !== 'none' && $('recent-all').click()"))))
         for name, step in steps:
             L.reset(page)
             if kb:
@@ -435,6 +464,6 @@ def test_everything_keeps_the_layout_rules_with_any_number_of_projects(app, coun
             if kb:
                 L.keyboard_up(page, size)
             found += [f"{L.size_id(size)} [{name}] {v}" for v in L.violations(page)]
-        page.evaluate("S.actOnly = false")
+        page.evaluate("S.recentOnly = false")
     assert not found, f"{len(found)} breaks:\n  " + "\n  ".join(found)
     assert not errors, errors

@@ -125,11 +125,10 @@ body.no-home { grid-template-columns: minmax(0, 1fr); } body.no-home #threads { 
   padding: max(4px, env(safe-area-inset-top)) 8px 4px 12px; border-bottom: 1px solid var(--border); background: var(--panel); }
 body.lensed #channels { box-shadow: inset 0 -3px 0 var(--lens); }
 #channels > .brand { flex: none; margin-right: 4px; }
-/* The colours that fit on one line; Projects stays at the row's end, with the count of the ones left out. */
+/* The colours that fit on one line; Projects stays at the row's end, with how many are left out in words. */
 #chips { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 2px; }
 #channel-list { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; } /* what fits, whole (app.js, renderChannels) */
 body.no-rooms #chips { display: none; } /* no project: the name, Find and the icons */
-#all-rooms .badge { margin-left: 2px; }
 #channel-list::-webkit-scrollbar { display: none; }
 #chips .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px;
   border: 1px solid var(--border-strong); border-radius: 999px; background: var(--panel); color: var(--text); font: inherit;
@@ -243,9 +242,9 @@ body.lensed #talk-name::before { content: ""; display: inline-block; width: 12px
 #to-channel { display: inline-flex; align-items: center; gap: 2px; min-height: 28px; margin-left: -6px; padding: 0 6px 0 0; border: 0; border-radius: var(--r-s);
   background: none; color: var(--accent); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #to-channel[hidden] { display: none; } #to-channel svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-#to-channel span { overflow: hidden; text-overflow: ellipsis; }
+#channel-back-name { overflow: hidden; text-overflow: ellipsis; }
 @media (pointer: coarse) { #to-channel { min-height: 44px; } }
-body.lensed #to-channel span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: var(--lens); }
+body.lensed #channel-back-name::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: var(--lens); }
 /* A thread's row in its channel: the first message, the cards in it that wait for a tap, and its reply line. */
 .trow { max-width: 760px; margin: 0 auto; padding: 2px 0 6px; cursor: pointer; }
 .trow + .trow { border-top: 1px solid var(--border); }
@@ -256,24 +255,24 @@ body.lensed #to-channel span::before { content: ""; display: inline-block; width
 .r-title { margin: 8px 10px 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
 .rline .r-text { flex: 1 1 12em; min-width: 0; overflow: hidden; color: var(--text); white-space: nowrap; text-overflow: ellipsis; }
 .rline.unread .r-n { font-weight: 700; }
-.rline .badge { margin-left: auto; }
+.rline .r-new { margin-left: auto; color: var(--accent); font-weight: 600; }
 .empty.first { display: grid; gap: 8px; justify-items: start; max-width: 520px; margin: 24px auto; }
 /* Everything (docs/webchat.md, Everything): a row's project as a small tag in its first message's line; an open
-   thread's project in its header, a tap that picks it; Active now, one line above the box. */
+   thread's project in its header, a tap that picks it; Recent, one line above the box that scrolls sideways. */
 .r-proj { min-width: 0; max-width: 55%; overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
 #thread-proj { display: inline-flex; align-items: center; justify-self: start; min-width: 0; max-width: 100%; min-height: 28px; padding: 0 10px;
   border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text); font-size: 13px; font-weight: 600; text-decoration: none; }
 #thread-proj span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #thread-proj[hidden] { display: none; }
 #thread.away .t-heads { grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; } #thread.away #thread-title { grid-column: 1 / -1; }
-#active { display: flex; align-items: center; gap: 6px; padding: 6px 8px 0; overflow: hidden; border-top: 1px solid var(--border); background: var(--panel); }
-#active[hidden], body:is(.kb, .low) #active { display: none; }
-#active .act, #act-all { flex: none; display: inline-flex; align-items: center; min-height: 32px; padding: 0 10px; border: 1px solid var(--border);
+#recent { display: flex; flex: none; align-items: center; gap: 6px; min-width: 0; padding: 6px 8px 0; overflow: auto hidden; overscroll-behavior-x: contain;
+  scrollbar-width: thin; border-top: 1px solid var(--border); background: var(--panel); }
+#recent[hidden], body:is(.kb, .low) #recent { display: none; }
+#recent .rc, #recent-all { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border: 1px solid var(--border);
   border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; text-decoration: none; white-space: nowrap; cursor: pointer; }
-#active .act { max-width: 12em; } #active .act span { overflow: hidden; text-overflow: ellipsis; }
-#act-all { color: var(--muted); font-weight: 600; } #act-all[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-#act-all .n { margin-left: 4px; }
-@media (pointer: coarse) { #active .act, #act-all, #thread-proj { min-height: 44px; } }
+#recent .rc { max-width: 12em; } #recent .rc > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+#recent-all { color: var(--muted); font-weight: 600; } #recent-all[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+@media (pointer: coarse) { #recent { scrollbar-width: none; } #recent .rc, #recent-all, #thread-proj { min-height: 44px; } }
 /* A popover over the conversation dims the rest of the screen: the conversation under it, and Home and the top bar
    beside it. A tap on the dim closes the popover (app.js, popOpen). */
 .scrim { background: var(--dim); }
@@ -355,6 +354,10 @@ body.popped #thread { z-index: 16; }
 
 .badge { flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--badge); color: #fff;
   font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; }
+/* A new message, with no number: a badge's number is what waits on the owner. */
+.new-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.new-dot[hidden] { display: none; }
+.f-title .new-dot { margin-left: 6px; vertical-align: 1px; }
 
 .toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 #powered-by { margin: 4px 0 0; }
@@ -825,7 +828,7 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
   font-size: 13px; font-weight: 600; line-height: 20px; cursor: pointer; touch-action: none; }
 #today-peek .grip { grid-column: 1 / -1; justify-self: center; width: 40px; height: 4px; border-radius: 2px; background: var(--border-strong); }
 #today-peek .badge:not([hidden]) { display: inline-block; line-height: 20px; }
-@media (min-width: 900px) { #today-open, #today-peek, #talk-count { display: none; } #threads .h-list .h-item { padding-block: 8px; } }
+@media (min-width: 900px) { #today-open, #today-peek { display: none; } #threads .h-list .h-item { padding-block: 8px; } }
 
 /* phone: the conversation's name on a line of its own over its buttons; the fields and buttons stacked */
 
