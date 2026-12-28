@@ -410,6 +410,37 @@ def test_his_yes_after_both_times_or_a_limit(their, own, start):
     assert _answered(own, their) == start
 
 
+NOV_24 = "2026-11-24T14:00:00-07:00"
+
+
+@pytest.mark.parametrize("their", ["How about Tuesday at 2 PM or Wednesday after 1 PM?", "I'm free Tuesday at 2pm or Wednesday after 1pm.",
+                                   "Are you free Tuesday at 2 PM or Wednesday before noon?", "Are you free Tue Nov 24 at 2 PM or Wed Nov 25 until 3 PM?",
+                                   "I'm free Tuesday at 2 PM or any time Wednesday.", "Would Tuesday at 2 PM work? Otherwise any time Thursday."])
+def test_a_clock_on_one_day_and_open_hours_on_another_are_two_offers(their):
+    """His words say which day: a yes to neither gives no invite."""
+    assert [_answered(own, their, offer="") for own in ("Great, see you then!", "Yes, that works.")] == [None, None]
+    assert [_answered(own, their, offer="") for own in ("Great, see you Tuesday!", "Tuesday at 2 PM works for me.")] == [NOV_24, NOV_24]
+    assert _answered("Great, see you Wednesday!", their, offer="") is None
+
+
+@pytest.mark.parametrize("own", ["Great, see you then!", "Great, see you Tuesday!"])
+@pytest.mark.parametrize("their", ["How about Tuesday at 2 PM? Please reply by 5 PM Monday.",
+                                   "Tuesday at 2 PM works for me. Let me know by 5 PM Monday."])
+def test_a_day_to_reply_by_is_no_second_offer(their, own):
+    assert _answered(own, their, offer="") == NOV_24
+
+
+@pytest.mark.parametrize("their", ["Are you free Tuesday after 2 PM?", "Are you free Tuesday from 2 PM?"])
+def test_his_clock_inside_their_limit_sets_the_time(their):
+    assert _answered("Tuesday at 2 PM works for me.", their, offer="") == NOV_24
+    assert _answered("Great, see you Tuesday!", their, offer="") is None
+
+
+@pytest.mark.parametrize("their", ["Tuesday at 2:15pm works.", "Yes, 2:15pm works."])
+def test_a_clock_with_no_space_is_the_offered_one(their):
+    assert [_answered(own, their) for own in ("Great, see you Tuesday!", "Great, see you then!")] == [DEC_1, DEC_1]
+
+
 def test_a_limit_from_them_alone_offers_no_start_and_a_range_does():
     assert _answered("Great, see you Tuesday!", "Would Tuesday after 3 PM work?", offer="") is None
     assert _answered("Great, see you Tuesday!", "Tuesday between 2 and 4 PM works.", offer="") == "2026-11-24T14:00:00-07:00"

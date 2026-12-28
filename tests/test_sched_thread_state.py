@@ -936,6 +936,20 @@ def test_what_they_say_of_the_hour_after_a_yes_to_the_day(offer, reply, card):
     assert (kind, slots[0]["start"]) == ("accepted" if card else "unsure", NEAR_TUE)
 
 
+@pytest.mark.parametrize("reply, want", [
+    # no space before "pm" is the same clock
+    ("Tuesday at 2:15pm works.", ("accepted", NEAR_TUE)), ("2:15pm works for me.", ("accepted", NEAR_TUE)),
+    ("Wednesday at 10:15am works.", ("accepted", NEAR_WED)), ("2:15am works.", ("counter", None)),
+    # a yes to the day, and another hour asked for
+    ("Tuesday works. How about 3?", ("counter", None)), ("Tuesday is good. What about 4?", ("counter", None)),
+    ("Tuesday works for me, but how about 4?", ("counter", None)),
+    ("Tuesday at 2:15pm works, but 3pm is better.", ("counter", None)), ("2:15 PM works, but 3 PM is better.", ("counter", None)),
+    ("Tuesday at 2:15pm ET works.", ("counter", None)),
+    ("Tuesday works. What about room 3?", ("accepted", NEAR_TUE)), ("Tuesday at 2:15 works! Is the building open at 2 PM?", ("none", None))])
+def test_the_clock_or_another_hour_beside_a_yes(reply, want):
+    assert _near(reply) == want
+
+
 def test_a_bare_hour_that_is_the_offered_one_is_no_other_hour():
     for reply in ("Tuesday works, I can make 2.", "Tuesday works, how about 2."):
         assert st.classify_reply(reply, st.times_in("Would Tue Dec 1 at 2 PM work?", today=NEAR_DAY, tz=TZ),

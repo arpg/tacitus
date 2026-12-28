@@ -276,6 +276,8 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
     if slot is None:
         # "Could we do Tue Dec 1 after 2 PM?": a question, with his 2:15 PM inside
         held = invite_offer.in_limits(own, offered, at, zone)
+        if held is None and invite_offer.asks_another_hour(own, offered, at, zone):
+            held = []  # "Tuesday works. How about 3?"
         return ("counter" if held == [] else "unsure" if held else "none"), held or [], []
     # "Tuesday is great but 2:15 PM is hard.", "Tuesday works! I can come at 4 PM."
     if what == "took" and not slot.get("end") and (invite_offer.hour_open(own, slot, at, zone) or (

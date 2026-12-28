@@ -447,7 +447,8 @@ do Tuesday" takes Tuesday.
 A yes to the day alone, beside an hour that can be on that day, opens a
 thread and no card: "Tuesday works! I can come at 4 PM" is another hour,
 and "Tuesday works. My flight leaves at 6 PM" is not, but code cannot
-tell them apart. A yes that names your hour ("Tuesday at 2:15 works, my
+tell them apart. "Tuesday works. How about 3?" opens the thread that says
+they named a time you did not offer. A yes that names your hour ("Tuesday at 2:15 works, my
 flight leaves at 6 PM") gets its card.
 
 Mail that Tacitus keeps away from hosted models opens no thread: the
@@ -468,7 +469,9 @@ your times does.
 The hour of a limit is no start. "Tuesday after 3 PM works" from them and
 "see you Tuesday" from you give no invite for 3 PM; "see you Tuesday at
 3:30 PM" does. When they ask for "Tue Dec 1 at 2 PM or after 4 PM", only
-a reply that names 2 PM gets the invite for it. "From 2 PM for an hour"
+a reply that names 2 PM gets the invite for it. After "Tuesday at 2 PM or
+Wednesday after 1 PM", "see you Tuesday" gets the invite for 2 PM, and
+"see you then" gets none. "Reply by 5 PM Monday" is no limit. "From 2 PM for an hour"
 and "from 2 until 3 PM" name a start.
 
 A short yes takes no hour that nobody agreed on. When they refuse 2:15

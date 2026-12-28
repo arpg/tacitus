@@ -266,6 +266,7 @@ def test_a_limit_around_the_offered_time_opens_a_thread_with_no_record(monkeypat
     ("Tuesday at 4 PM works. That works for me.", None), ("4 works better for me.", None),
     ("Tuesday works great. 2:15 PM is impossible.", None), ("Tuesday works great. 2:15 PM it is.", TUE), ("Tuesday works. I will call you at 2:15 PM.", TUE), ("Tuesday works. Can I swing by at 4 PM?", None), ("Tuesday works! I can come at 4 PM.", None),
     ("Tuesday works. Can I stop by at 4 PM?", None), ("Works for me (3:15 PM Central).", TUE), ("Let me know if I can stop by Thursday at 4 PM.", None),
+    ("Tuesday at 2:15pm works.", TUE), ("Yes, 2:15pm works.", TUE), ("Tuesday works. How about 3?", None),
     # no yes to the one time: the record's yes stages nothing
     ("2:15 PM is impossible for me.", None), ("2:15 PM is impossible, sorry.", None), ("2:15 is a bit late for me.", None),
     ("How about 4?", None), ("I can make 4.", None), ("Neither works, sorry.", None), ("Wednesday works better for me.", None),
@@ -975,6 +976,13 @@ def test_another_day_or_hour_with_a_limit_opens_a_thread(monkeypatch, offers, re
     """No record read it: the limit alone says that they answered."""
     [found] = _detect(monkeypatch, reply, *offers)
     assert found["handoff"] == "They named a time you did not offer." and found["acceptance"]["event"] is None
+
+
+@pytest.mark.parametrize("reply, card", [("Tuesday at 2:15pm works.", TUE), ("Tuesday works. How about 3?", None)])
+def test_an_answer_that_no_record_read_opens_its_card_or_a_thread(monkeypatch, reply, card):
+    [found] = _detect(monkeypatch, reply, "Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit")
+    assert (found["acceptance"]["event"] or {}).get("start") == card
+    assert card or found["handoff"] == "They named a time you did not offer."
 
 
 @pytest.mark.parametrize("reply", [
