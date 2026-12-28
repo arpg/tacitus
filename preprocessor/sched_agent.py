@@ -796,17 +796,75 @@ def _resolve_year(month: int, day: int, year: int | None, today: date) -> date |
     return None
 
 
+# What joins two clocks of a list, their dates left out ("2 PM or Wed Dec 2 at
+# 10 AM"), a line that names the zone of all of them ("All times are Eastern"),
+# and a clock that a person's words place ("2 PM here").
+_LIST_JOIN = re.compile(r"\s*(?:,|,?\s*\b(?:or|and)\b)[\s,]*(?:(?:on|at|from)\b\s*)*", re.I)
+_ALL_TIMES = re.compile(r"\b(?:all\s+(?:the\s+)?times|times\s+(?=are\b|in\b))(?:\s+(?:below|above|listed|are|in))*(?=\s)", re.I)
+_PLACED_IN_WORDS = re.compile(r"\s*\(?(?:here|mine|yours|in\s+[A-Z]\w+|(?:[a-z]+\s+){1,3}time)\b", re.I)
+
+
+def zone_on_each(text: str, tz: ZoneInfo, today: date | None = None) -> str:
+    """The text with a zone that is named once for a list of times written
+    after each clock of the list: "2 PM or 3 PM ET" is "2 PM ET or 3 PM ET",
+    and so are the times of "2 PM or 3 PM. All times are Eastern.". A clock
+    that has a zone, or that a person's words place ("2 PM your time or
+    3 PM ET"), keeps its own, and "2 PM, 4 PM ET" stays one time on two
+    clocks. A city names no zone for its list."""
+    def zone_at(end: int) -> tuple[str, int]:
+        """(the zone named at this place, or "", and where its words end)."""
+        m = _ZONE_AFTER.match(text, end)
+        name = (m.group("word") or m.group("abbr") or "in " + m.group("city")) if m and _zone_named(m, tz) else ""
+        return name, m.end() if name else end
+
+    def on_our_clock(i: int) -> datetime | None:
+        """Clock `i` on the user's clock, on one day for all."""
+        c, m = clocks[i], _ZONE_AFTER.match(text, clocks[i].end())
+        h = _hour24(int(c.group("h")), c.group("ap"), c.group("ap2"))
+        zone = _zone_named(m, tz) if zones[i] else tz
+        return None if h is None else datetime(day.year, day.month, day.day, h, int(c.group("m") or 0) % 60, tzinfo=zone).astimezone(tz)
+
+    day = today or datetime.now(tz).date()
+    clocks = [c for c in _CLOCK.finditer(text) if (c.group("m") or c.group("ap") or c.group("h2") or c.group("noon2"))
+              and text[c.start() - 1:c.start()] != "T"]  # an ISO time has its own offset
+    zones, ends = [list(x) for x in zip(*(zone_at(c.end()) for c in clocks))] or ([], [])
+    add: dict[int, str] = {}
+    lists: list[list[int]] = []
+    for i, c in enumerate(clocks):
+        gap = text[ends[i - 1]:c.start()] if i else ""
+        joined = i and _LIST_JOIN.fullmatch(re.sub(rf"\b{_WD}\b\.?", " ", _DATE_WORDS.sub(" ", gap), flags=re.I))
+        if joined:
+            lists[-1].append(i)
+        else:
+            lists.append([i])
+    for times in lists:
+        named = {zones[i] for i in times} - {""}
+        if len(named) != 1 or min(named).startswith("in ") or (
+                len(times) == 2 and text[:clocks[times[1]].start()].rstrip().endswith(",")
+                and on_our_clock(times[0]) == on_our_clock(times[1])):
+            continue
+        add.update((i, min(named)) for i in times if not zones[i])
+    of_all = {zone_at(m.end())[0] for m in _ALL_TIMES.finditer(text)} - {""}
+    if len(of_all) == 1:
+        add.update((i, min(of_all)) for i, c in enumerate(clocks)
+                   if not zones[i] and i not in add and not _PLACED_IN_WORDS.match(text, c.end()))
+    for i in sorted(add, reverse=True):
+        text = f"{text[:clocks[i].end()]} {add[i]}{text[clocks[i].end():]}"
+    return text
+
+
 def extract_times(text: str, today: date | None = None,
                   tz: ZoneInfo | None = None) -> tuple[list[dict], list[str]]:
     """Concrete times named in free text. Returns (times, mismatches):
     times are {"start": datetime, "end": datetime | None} on the clock of
     `tz`; mismatches name each "<weekday> <date>" pair whose weekday is
     wrong. A clock followed by another zone's name is read in that zone,
+    and so is each clock of a list that names its zone once (zone_on_each),
     so the same window written on two clocks ("3:30 PM MT (5:30 PM ET)")
     is one time, not two."""
     tz = tz or ZoneInfo(DEFAULT_TZ)
     today = today or datetime.now(tz).date()
-    text = _ZONE_TWICE.sub(r"\1", text or "")
+    text = zone_on_each(_ZONE_TWICE.sub(r"\1", text or ""), tz, today)
     found: list[dict] = []
     mismatches: list[str] = []
     seen: set = set()

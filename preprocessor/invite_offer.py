@@ -676,6 +676,12 @@ def _on_a_zone(text: str, tz) -> bool:
     return any(not z.group("city") for _, z, _ in _placed(text, tz))
 
 
+def _each_zone(text: str, tz, now: datetime) -> str:
+    """The text with a zone named once for a list beside each of its clocks."""
+    import sched_agent
+    return sched_agent.zone_on_each(text, tz, now.astimezone(tz).date())
+
+
 def _off_zone(text: str, tz, now: datetime) -> list[re.Match]:
     """The clocks of _placed on another zone than the owner's."""
     when = _on_day(text, tz, now)
@@ -1095,6 +1101,7 @@ def _dated(text: str, now: datetime, tz) -> list[dict]:
     """Every dated time a text names (sched_agent's reading and
     offer_check's, which also reads a weekday alone), deduplicated.
     offer_check knows no zones, so it gets no clock on another one."""
+    text = _each_zone(text, tz, now)
     out = [dict(t) for t in _sts().times_in(text, today=now.astimezone(tz).date(), tz=tz)]
     for c in reversed(_off_zone(text, tz, now)):
         text = text[:c.start()] + " " + text[c.end():]
@@ -1557,7 +1564,7 @@ def plan(draft: dict, thread: dict, ctx: dict, *, record: dict | None = None,
         # "2 PM my time", then "see you Tuesday at 2 PM": one clock or the other, nobody can say.
         return {"why": "The thread names that time on another clock."}
     if case in ("took", "set") and not (_on_a_zone(own, tz) or _NEAR_CLOCK[True].search(own)) and any(
-            _says_clock(c.group(), _dt(slot["start"]).astimezone(tz)) for x in msgs for c in _off_zone(sts._text(x), tz, now)):
+            _says_clock(c.group(), _dt(slot["start"]).astimezone(tz)) for x in msgs for c in _off_zone(_each_zone(sts._text(x), tz, now), tz, now)):
         # "2 PM ET", then the same words: he may repeat theirs.
         return {"why": "The thread names that time on another clock."}
     if _THEY_SEND.search(their_text) and not re.search(

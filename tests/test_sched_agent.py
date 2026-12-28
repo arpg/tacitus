@@ -382,6 +382,30 @@ def test_a_clock_in_another_zone_is_read_in_that_zone():
     assert t["start"].tzinfo == phx and t["start"].hour == 15
 
 
+@pytest.mark.parametrize("text, starts", [
+    ("Tue Dec 1 at 2 PM or 3 PM ET", ["12-01 12:00", "12-01 13:00"]),
+    ("Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM ET", ["12-01 12:00", "12-02 08:00"]),
+    ("Tue Dec 1 at 2 PM, Wed Dec 2 at 10 AM ET", ["12-01 12:00", "12-02 08:00"]),
+    ("Tue Dec 1 at 1 PM, 2 PM, or 3 PM Eastern", ["12-01 11:00", "12-01 12:00", "12-01 13:00"]),
+    ("Tue Dec 1 at 2 PM, 3 PM ET", ["12-01 12:00", "12-01 13:00"]),
+    ("Tue Dec 1 at 2 PM ET or 3 PM", ["12-01 12:00", "12-01 13:00"]),
+    ("Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM (all times ET)", ["12-01 12:00", "12-02 08:00"]),
+    ("Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM. All times are Eastern.", ["12-01 12:00", "12-02 08:00"]),
+    ("Times are in ET. Tue Dec 1 at 2 PM or Wed Dec 2 at 10 AM MT.", ["12-01 14:00", "12-02 10:00"]),
+    # a clock with its own zone, or that a person's words place, keeps it
+    ("Tue Dec 1 at 2 PM your time or 3 PM ET", ["12-01 14:00", "12-01 13:00"]),
+    ("Tue Dec 1 at 2 PM here or 3 PM ET", ["12-01 14:00", "12-01 13:00"]),
+    ("Tue Dec 1 at 2 PM here. All times are Eastern.", ["12-01 14:00"]),
+    ("Tue Dec 1 at 2 PM MT (4 PM ET)", ["12-01 14:00"]), ("Tue Dec 1 at 2 PM (4 PM ET)", ["12-01 14:00"]),
+    ("Tue Dec 1 at 2 PM, 4 PM ET", ["12-01 14:00"]), ("Tue Dec 1 at 2 PM. My seminar is Wed Dec 2 at 10 AM ET.", ["12-01 14:00", "12-02 08:00"]),
+    ("Tue Dec 1 at 2 PM or Wed Dec 2 at 3 PM in London", ["12-01 14:00", "12-02 08:00"]),
+    ("2026-12-01T14:00:00-07:00. All times are Eastern.", ["12-01 14:00"]),
+    ("Tue Dec 1 at 2 PM, 3 PM OK", ["12-01 14:00", "12-01 15:00"])])
+def test_a_zone_named_once_counts_for_its_list(text, starts):
+    found = sa.extract_times(text, today=date(2026, 11, 20), tz=ZoneInfo("America/Denver"))[0]
+    assert [f"{t['start']:%m-%d %H:%M}" for t in found] == starts
+
+
 def test_weekday_mismatch_is_a_rule_break():
     assert "weekday-mismatch" in sa.rule_breaks("Monday Oct 13 at 11:15", today=TODAY, tz=TZ)
     assert sa.rule_breaks("Tuesday Oct 13 at 11:15", today=TODAY, tz=TZ) == []
