@@ -118,10 +118,11 @@ def note(account: str, result: dict) -> None:
     keep(account, lambda: _verdict(result))
 
 
-def keep(account: str, verdict, record: str = RECORD) -> None:
+def keep(account: str, verdict, record: str = RECORD, login=None) -> None:
     """Keep what `verdict` says of one run of `account`: a word as _verdict
-    gives it. In an owner process alone; never raises, since a record is no
-    reason to lose an answer."""
+    gives it. `login` names the login that a refused run used. In an owner
+    process alone; never raises, since a record is no reason to lose an
+    answer."""
     try:
         import owner_trust
         if account not in ACCOUNTS or not owner_trust.is_owner_process():
@@ -129,6 +130,7 @@ def keep(account: str, verdict, record: str = RECORD) -> None:
         says = verdict()
         if says is None or (not says and account not in _records(record)):
             return      # nothing to say, or nothing to clear
+        used = login() if login and says == "refused" else ""
 
         def change(old: str) -> str:
             doc = _parsed(old)
@@ -138,7 +140,7 @@ def keep(account: str, verdict, record: str = RECORD) -> None:
                 # A program that did not start says nothing about the
                 # sign-in; one that was turned away did start.
                 kept = was if says == "not_started" and isinstance(was, dict) else {}
-                doc[account] = {**kept, says: stamp}
+                doc[account] = {**kept, says: stamp, **({"login": used} if used else {})}
             return json.dumps(doc, indent=1, sort_keys=True) + "\n"
         owner_trust.update_owner_file(_path(record), change)
     except Exception as e:

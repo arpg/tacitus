@@ -73,7 +73,8 @@ class World:
             f.unlink(missing_ok=True)
         if not new:
             inst.log_in = dict.fromkeys(inst.log_in, True)
-            sentinel.BOOTSTRAP_FILE.write_text(json.dumps({"marker_first_seen_ts": long_ago, "bot_seen_ts": long_ago}))
+            sentinel.BOOTSTRAP_FILE.write_text(json.dumps(dict.fromkeys(
+                ("marker_first_seen_ts", "bot_seen_ts", "bot_looked_ts"), long_ago)))
             (sentinel.STATE_FILE.parent / "running.json").write_text(json.dumps(
                 {"last": self.clock.t - 600, "since": long_ago, "awake": self.clock.awake - 600, "gaps": [600]}))
             for agent, hour in HOURS.items():
@@ -149,4 +150,4 @@ def world(install, monkeypatch):
 
 
 def recovered(said):
-    return [at for at, text in said if "recovered" in text]
+    return [at for at, text in said if text.startswith(":white_check_mark:")]

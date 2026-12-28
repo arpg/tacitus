@@ -4,7 +4,7 @@ Runs as the owner every 10 minutes, from the schedule each install gets
 (scripts/install/install_plan.py: the owner's crontab, or the scheduler
 container's), independent of the chat bot process and the run-agent.sh
 pipeline it monitors. No model tokens. Alerts ONLY when something is wrong
-(plus one "recovered" message when a problem clears).
+(plus one message that all is well when a problem clears).
 
 The bot's internal watchdog can only protect a *running* process, and a
 cron failure only lands in a log file. This sentinel is the outside
@@ -16,8 +16,9 @@ nothing to ask. A new install's first day gives no alert for a sign-in that
 is not made yet (_SIGN_IN_CHECK) or a run that failed for want of it.
 
 Checks:
-  1.  the bot runs                          (systemctl, launchctl, or its web
-                                              chat in the container)
+  1.  the bot runs                          (systemctl, launchctl, or in Docker
+                                              its web chat, else the time its
+                                              loop writes)
   2.  the bot starts with the computer      (catches "disabled" BEFORE reboot)
   3.  no stale user-level bot unit running  (duplicate Socket Mode consumer)
   4.  the last morning briefing due posted  (agent-post-success.json marker)
@@ -42,6 +43,9 @@ Checks:
                                               Slack no status light says why)
 
 Alerting:
+  - The status light's plain words for each problem first (status_light.
+    SENTINEL_WORDS), and the technical detail on one line under them
+    (_alert_text). The message that all is well names the same titles.
   - One consolidated message to the 'ea-assistant' webhook, bypassing the
     quiet-hours deferral queue (the sentinel must not depend on the flush
     cron it monitors).
@@ -106,7 +110,7 @@ EA_DIR = owner_trust.ea_dir()
 POST_SUCCESS_FILE = EA_DIR / "state" / "agent-post-success.json"
 LAST_RUN_FILE = EA_DIR / "state" / "agent-last-run.json"
 DEFERRED_FILE = EA_DIR / "state" / "deferred-posts.json"
-from log_paths import owner_log, owner_log_dir, bot_log_path, sentinel_dir  # noqa: E402
+from log_paths import owner_log, owner_log_dir, sentinel_dir  # noqa: E402
 import sentinel_host  # noqa: E402
 STATE_FILE = sentinel_dir() / "sentinel-state.json"
 # Bootstrap anchor, apart from STATE_FILE because the anti-spam state is
@@ -172,12 +176,6 @@ QUICK_TRIES, SLOW_TRY_S = 6, 3600
 # A problem that goes away and is back within this time is the same one, and
 # its recovery is told after it (_known_problems).
 KNOWN_S = 90 * 60
-# The bot's runner logs this phrase when a turn met a lost login or a
-# refused stored token (ea-chat-bot.py, _LOGIN_LOST_MARKERS).
-BOT_LOG = "slack-bot.log"  # the older name; log_paths.bot_log_path picks the one in use
-LOGIN_LOST_MARKER = "Claude login is gone"
-LOGIN_LOST_WINDOW_MIN = 60
-LOGIN_REFUSED = "a chat turn met a lost ea-bot Claude login"
 # In a lost sign-in's detail while it stops nothing: Claude, where it is set
 # up, takes the work of a Codex that is signed out, and a Claude that no work
 # is set to is missed by none. Neither is said when the other sign-in is lost
@@ -433,43 +431,6 @@ def _ea_bot_logged_in() -> bool | None:
         return None
 
 
-def _claude_signed_in_at() -> float | None:
-    """When a sign-in from the chat last gave ea-bot's Claude its login
-    (the owner-private record of hosted_signin.py); None without one."""
-    try:
-        import hosted_signin
-        return hosted_signin.signed_in_at(None, "claude", "assistant")
-    except Exception:
-        return None
-
-
-def _login_lost_in_bot_log(window_min: int = LOGIN_LOST_WINDOW_MIN) -> bool:
-    """Whether a chat turn met a lost login within the window, by the
-    bot's own log line. `claude auth status` reports a stored token as a
-    login whatever the server says of it, so a refused token is seen
-    here, on the first turn that hits it, and nowhere else. A line from
-    before a sign-in in the chat says nothing of the login since."""
-    path = bot_log_path(LOG_DIR)
-    try:
-        with open(path, "rb") as f:
-            f.seek(0, 2)
-            f.seek(max(0, f.tell() - 400_000))
-            tail = f.read().decode("utf-8", "replace")
-    except OSError:
-        return False
-    cutoff = max(time.time() - window_min * 60, _claude_signed_in_at() or 0)
-    for line in tail.splitlines():
-        if LOGIN_LOST_MARKER not in line:
-            continue
-        try:
-            ts = time.mktime(time.strptime(line[:19], "%Y-%m-%d %H:%M:%S"))
-        except ValueError:
-            continue
-        if ts >= cutoff:
-            return True
-    return False
-
-
 # ---------------------------------------------------------------------------
 # Checks — each returns (ok: bool, detail: str), or _unknown(detail)
 # ---------------------------------------------------------------------------
@@ -500,7 +461,8 @@ def _settled(look) -> tuple[bool | None, str]:
 def _bot_state() -> tuple[bool | None, str]:
     kind = sentinel_host.kind()
     if kind == "docker":
-        state, detail = sentinel_host.container_bot()
+        since = _load_json(_running_file()).get("since")        # when this computer started or woke (_note_run)
+        state, detail = sentinel_host.container_bot(max(since if _number(since) else 0, _bootstrap("bot_looked_ts")))
         if (state is False and _bootstrap("bot_seen_ts", stamp=False) is None
                 and _marker_system_age_hours() < FIRST_DAY_H):
             return None, "the bot's container has not answered yet on this install"
@@ -1251,15 +1213,17 @@ def check_owner_claude_login() -> tuple[bool, str]:
 
 
 def _claude_spare() -> bool:
-    """No work waits for Claude: every task that a hosted model can be
-    chosen for is set to another one, no scheduled plugin has its post
+    """No work waits for ea-bot's Claude: every task that a hosted model can
+    be chosen for is set to another one, no scheduled plugin has its post
     written by Claude, and the Codex that does the work is signed in as far
-    as anyone knows. False when that cannot be read."""
+    as anyone knows. Mail sorting runs on the owner's own Claude
+    (check_owner_claude_login). False when that cannot be read."""
     try:
         import codex_login as cl
         import model_routing as mr
         import plugin_registry
-        return (all(mr.harness_of(mr.hosted_model(t)) != "claude" for t in mr.TASKS if t not in mr.TURN_TASKS)
+        return (all(mr.harness_of(mr.hosted_model(t)) != "claude" for t in mr.TASKS
+                    if t not in (*mr.TURN_TASKS, "tagging"))
                 and not plugin_registry.claude_writes()
                 and _is_here("codex") and cl.state(cl.ASSISTANT) not in (cl.SIGNED_OUT, cl.REFUSED))
     except Exception:
@@ -1268,7 +1232,8 @@ def _claude_spare() -> bool:
 
 def check_ea_bot_login() -> tuple[bool, str]:
     """ea-bot's Claude sign-in, where Claude is set up; where that cannot
-    be read, it is looked at."""
+    be read, it is looked at. A lost one that no work needs is on the status
+    light alone (_alerts)."""
     up = _models_watched()
     if up is not None and "claude" not in up:
         return (True, "Claude is not set up here; check does not apply")
@@ -1283,7 +1248,9 @@ def _claude_login() -> tuple[bool, str]:
     on. A headless run with no login is not an error to the CLI: it
     answers the prompt with "Not logged in · Please run /login" and exit
     0, so the lanes keep going and post that line. The sentinel asks the
-    CLI itself, and never opens the file it keeps the login in."""
+    CLI itself, and never opens the file it keeps the login in. The CLI
+    calls a token that Anthropic refuses a login too, so the last run says
+    that one (claude_login.refused), and no run starts here."""
     import claude_login as cl
     step = cl.sign_in_command(cl.ASSISTANT)
     old = f"remove env.{cl.TOKEN_VAR} from ea-bot's .claude/settings.json and use the browser login: "
@@ -1291,11 +1258,10 @@ def _claude_login() -> tuple[bool, str]:
         old = "make a new token: "
     elif not cl.in_docker():
         old = "renew it with scripts/install/ea-bot-token.sh, or " + old
-    if _login_lost_in_bot_log():
-        return (False, f"{LOGIN_REFUSED} within the last "
-                       f"{LOGIN_LOST_WINDOW_MIN} min (the bot log) — a stored token the "
-                       "server refuses still reads as logged in to `claude auth status`; "
-                       "fix: " + old + step)
+    if cl.refused(cl.ASSISTANT):
+        return (False, "the last run of ea-bot's Claude was turned away for its sign-in (a stored token "
+                       "that the server refuses still reads as logged in to `claude auth status`); fix: "
+                       + old + step)
     logged_in = _ea_bot_logged_in()
     if logged_in is True:
         return (True, "ea-bot Claude login present (claude auth status)")
@@ -1606,7 +1572,7 @@ def _post_alert(text: str) -> bool:
     try:
         if chat_alerts.post_to_chat(
                 "personal",
-                f"[EA SENTINEL — fallback channel]\n{text}",
+                f"[The health channel did not take this.]\n{text}",
                 priority="urgent", _bypass_quiet=True):
             return True
     except Exception:
@@ -1614,6 +1580,38 @@ def _post_alert(text: str) -> bool:
     _log_local({"ts": datetime.now(timezone.utc).isoformat(),
                 "event": "alert_delivery_failed", "text": text})
     return False
+
+
+def _light_words(check: str, detail: str = "") -> tuple[str, str]:
+    """The title and the sentence for a check (status_light.alert_words). An
+    alert goes out also when the light's words cannot be read."""
+    try:
+        import status_light
+        return status_light.alert_words(check, detail)
+    except Exception:  # noqa: BLE001
+        import brand
+        return f"{brand.product()} needs a look", ""
+
+
+def _alert_text(failing: list[dict]) -> str:
+    """The alert: each problem in the light's words, and what a technical
+    person needs on one line under them. A phone shows only the beginning,
+    so the first problem's title comes first."""
+    import brand
+    lines = []
+    for r in failing:
+        detail = " ".join(str(r["detail"]).split())
+        title, line = _light_words(r["check"], detail)
+        lines += [f":rotating_light: *{title}*" + (f": {line}" if line else ""), detail]
+    lines.append(f"_From {brand.product()}'s health check. It says this once a day while it lasts, "
+                 "and tells you when all is well again._")
+    return "\n".join(lines)
+
+
+def _recovery_text(checks: set[str]) -> str:
+    import brand
+    titles = sorted({_light_words(check)[0] for check in checks})
+    return f":white_check_mark: *{brand.product()} is well again.* This is over: {', '.join(titles)}."
 
 
 def _push_alert(text: str, note: str = "found a problem with itself. Look at the computer that runs it.") -> bool:
@@ -1631,7 +1629,14 @@ def _push_alert(text: str, note: str = "found a problem with itself. Look at the
 
 
 def _load_state() -> dict:
-    return _load_json(STATE_FILE)
+    """What the last run left. A key that ends in ":day" was kept for a
+    refused sign-in found in the bot's log, which claude_login records now:
+    it is no problem that could end, so no recovery is told for it."""
+    state = _load_json(STATE_FILE)
+    for field in ("fingerprint", "was"):
+        if ":day" in (keys := str(state.get(field) or "")):
+            state[field] = ",".join(key for key in keys.split(",") if not key.endswith(":day"))
+    return state
 
 
 def _save_state(state: dict) -> bool:
@@ -1734,27 +1739,21 @@ def _problem_keys(check: str, detail: str) -> list[str]:
         parts = [_failure_kind(hit) for hit in detail.split(": ", 1)[-1].split("; ")]
     else:
         parts = [_AGE.sub("#", detail)]
-    # A refused sign-in shows only after a chat turn: it is known for a day.
-    day = ":day" if check == "ea_bot_login" and detail.startswith(LOGIN_REFUSED) else ""
-    return sorted({f"{check}:{hashlib.sha256(part.encode()).hexdigest()[:10]}{day}" for part in parts})
+    return sorted({f"{check}:{hashlib.sha256(part.encode()).hexdigest()[:10]}" for part in parts})
 
 
 def _known_problems(state: dict, keys: list[str], now: float) -> dict[str, float]:
     """The problems told already, each with the last time it was there: those
     of the last run, however long ago that was, and those gone since. One
-    gone for KNOWN_S is forgotten, so it is new when it comes back; a refused
-    sign-in for a day, unless a new one was made after its last alert."""
+    gone for KNOWN_S is forgotten, so it is new when it comes back."""
     last_run = {key: now for key in str(state.get("fingerprint") or "").split(",") if key}
     if "known" not in state:
         # Written before the keys were kept: its fingerprint names the checks.
         told = {key.split(":")[0] for key in last_run}
         last_run |= {key: now for key in keys if key.split(":")[0] in told}
     gone = state.get("known")
-    gone = {key: seen for key, seen in (gone if isinstance(gone, dict) else {}).items() if _number(seen)}
-    long = (REALERT_HOURS * 3600 if any(key.endswith(":day") for key in gone)
-            and (_claude_signed_in_at() or 0) <= _stamp(state, "last_alert_ts") else KNOWN_S)
-    return {key: seen for key, seen in gone.items()
-            if now - seen < (long if key.endswith(":day") else KNOWN_S)} | last_run
+    return {key: seen for key, seen in (gone if isinstance(gone, dict) else {}).items()
+            if _number(seen) and now - seen < KNOWN_S} | last_run
 
 
 def _stamp(state: dict, key: str) -> float:
@@ -1774,6 +1773,13 @@ def run_checks() -> list[dict]:
             ok, detail = True, f"new install, no alert in its first {FIRST_DAY_H}h: {detail}"
         results.append({"check": name, "ok": ok, "detail": detail})
     return results
+
+
+def _alerts(row: dict) -> bool:
+    """A failing check is told, unless it is a lost Claude that no work
+    needs: nobody has to repair that one, so its alert would come each day
+    for ever. The status light keeps a warning for it."""
+    return not row["ok"] and CLAUDE_SPARE not in row["detail"]
 
 
 def _only_run() -> object:
@@ -1819,7 +1825,7 @@ def cmd_check(as_json: bool, force_alert: bool) -> int:
     results = run_checks()
     write_results(results)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    failing = [r for r in results if not r["ok"]]
+    failing = [r for r in results if _alerts(r)]
     # A new problem alerts at once; one that went away beside others does not.
     # A run that fails while a sign-in is lost is the same fault, told already.
     keys = sorted(key for r in failing for key in _problem_keys(r["check"], r["detail"]))
@@ -1841,12 +1847,7 @@ def cmd_check(as_json: bool, force_alert: bool) -> int:
 
     if failing:
         if force_alert or _alert_due(state, new, now_ts):
-            lines = [f":rotating_light: *EA SENTINEL* — "
-                     f"{len(failing)} problem(s) detected"]
-            lines += [f"• {r['detail']}" for r in failing]
-            lines.append(f"_re-alerts every {REALERT_HOURS}h while unchanged; "
-                         f"recovery posts automatically_")
-            text = "\n".join(lines)
+            text = _alert_text(failing)
             delivered = _post_alert(text)
             if not delivered or any(r["check"] == "service_active" for r in failing):
                 delivered = _push_alert(text) or delivered
@@ -1876,8 +1877,7 @@ def cmd_check(as_json: bool, force_alert: bool) -> int:
         _save_state({**state, "fingerprint": "", "known": known, "was": was_fp})
     elif _save_state({}) and was_fp:
         if last_alert:      # an alert that reached nobody has no recovery to tell
-            was = ", ".join(sorted({key.split(":")[0] for key in was_fp.split(",")}))
-            text = f":white_check_mark: *EA SENTINEL*: all checks recovered (was: {was})"
+            text = _recovery_text({key.split(":")[0] for key in was_fp.split(",")})
             if not _post_alert(text):
                 _push_alert(text, "is well again.")
         _log_local({"ts": datetime.now(timezone.utc).isoformat(),

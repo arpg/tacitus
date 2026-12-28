@@ -15,12 +15,16 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 
 NOT_HERE = "check does not apply"
 BOT_HOST = "bot"        # the bot's service name in compose.yaml
 TIMEOUT_S = 10
+ALIVE_FILE = "bot-alive"        # in the owner's private folder, which the containers share
+ALIVE_MAX_S = 15 * 60
+AHEAD_S = 5 * 60        # a time further ahead of the clock than this is none
 
 
 def kind() -> str:
@@ -94,16 +98,50 @@ def _web_answers(web: dict) -> bool:
     return False
 
 
-def container_bot() -> tuple[bool | None, str]:
-    """The bot's container, by its web chat; one without it (Slack alone, a
-    mode with no chat) has nothing to ask, and Docker starts it again."""
+def note_bot_alive() -> None:
+    """The bot's loop says each minute that it runs, whatever its chat is
+    (chatbot/plugin_cards.py). Only the containers need it: elsewhere the
+    service manager is asked. Never raises."""
+    if kind() != "docker":
+        return
+    try:
+        import owner_trust
+        owner_trust.write_owner_file(owner_trust.private_dir() / ALIVE_FILE, str(int(time.time())))
+    except Exception:  # noqa: BLE001 - the bot runs on; an old time is what alerts
+        pass
+
+
+def _bot_alive(awake_since: float) -> tuple[bool | None, str]:
+    """The bot by the time it wrote last (note_bot_alive), read as a number
+    and nothing else. A computer that slept or was off since then gives the
+    bot its time from `awake_since` on, and so does a check that looks for
+    the first time: a bot that never wrote is a stopped one after that."""
+    import owner_trust
+    try:
+        at = int(owner_trust.read_owner_file(owner_trust.private_dir() / ALIVE_FILE))
+    except FileNotFoundError:
+        at = 0
+    except (OSError, ValueError, owner_trust.OwnerTrustError) as e:
+        return None, f"check skipped (the bot's time cannot be read: {type(e).__name__})"
+    now = time.time()
+    at, awake_since = (t if t <= now + AHEAD_S else 0 for t in (at, awake_since))
+    if now - max(at, awake_since) <= ALIVE_MAX_S:
+        return (True, "the bot's container runs") if at else (None, "the bot has written no time yet")
+    return False, f"the bot's container has said nothing for over {ALIVE_MAX_S // 60} minutes"
+
+
+def container_bot(awake_since: float = 0) -> tuple[bool | None, str]:
+    """The bot's container: its web chat answers or, with no web chat to ask
+    (Slack alone), the time that its loop writes is new."""
+    if not mode_has_chat():
+        return None, f"this mode has no chat; {NOT_HERE}"
     import ea_config
     try:
         cfg, trusted = ea_config.get_chat_source()
     except Exception as e:
         return None, f"check skipped (the chat settings cannot be read: {type(e).__name__})"
-    if not trusted or "web" not in (cfg.get("frontend"), cfg.get("shadow")) or not mode_has_chat():
-        return None, f"no web chat to ask in the bot's container; {NOT_HERE}"
+    if not trusted or "web" not in (cfg.get("frontend"), cfg.get("shadow")):
+        return _bot_alive(awake_since)
     if _web_answers(cfg["web"]):
         return True, "the bot's container answers"
     return False, "the bot's container does not answer"

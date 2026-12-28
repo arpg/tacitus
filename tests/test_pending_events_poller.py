@@ -59,6 +59,12 @@ def test_poller_started_as_daemon_thread_at_startup():
         "_plugin_cards_poller, or it never runs")
 
 
+def test_each_pass_says_that_the_bot_runs():
+    """The health check in the containers reads that time (sentinel_host)."""
+    loop = _poller_body().split("while True:", 1)[1].strip()
+    assert loop.startswith("_sentinel_host.note_bot_alive()"), "before a wait for a scheduled run"
+
+
 def test_poller_covers_all_three_calendar_files():
     section = _claim_section()
     for name in ("pending-event.json", "pending-event-update.json",

@@ -645,18 +645,20 @@ def test_crontab_match_ok():
 # Resident auth check: ea-bot OAuth token lapse
 # ---------------------------------------------------------------------------
 
-def _login_probe(logged_in, lost_in_log=False):
-    """Fake the two probes: the CLI's answer and the bot log. Claude alone
-    is set up."""
-    orig = (sentinel._ea_bot_logged_in, sentinel._login_lost_in_bot_log, sentinel._models_watched)
+def _login_probe(logged_in, refused=False):
+    """Fake the two probes: the CLI's answer and what the last run said.
+    Claude alone is set up."""
+    import claude_login
+    orig = (sentinel._ea_bot_logged_in, claude_login.refused, sentinel._models_watched)
     sentinel._models_watched = lambda: ["claude"]
     sentinel._ea_bot_logged_in = lambda: logged_in
-    sentinel._login_lost_in_bot_log = lambda: lost_in_log
+    claude_login.refused = lambda account: refused and account == claude_login.ASSISTANT
     return orig
 
 
 def _restore(orig):
-    (sentinel._ea_bot_logged_in, sentinel._login_lost_in_bot_log, sentinel._models_watched) = orig
+    import claude_login
+    (sentinel._ea_bot_logged_in, claude_login.refused, sentinel._models_watched) = orig
 
 
 def test_ea_bot_login_gone_fails_with_the_fix(monkeypatch):
@@ -696,7 +698,7 @@ def test_ea_bot_login_nothing_readable_skips():
 
 
 def test_a_claude_that_is_not_set_up_is_not_asked_about():
-    orig = _login_probe(False, lost_in_log=True)
+    orig = _login_probe(False, refused=True)
     try:
         for up in (["codex"], []):
             sentinel._models_watched = lambda: up
@@ -814,7 +816,7 @@ def test_a_claude_that_sorts_no_mail_alerts_nobody(codex_sign_in):
         assert sentinel.check_owner_claude_login() == (True, "Claude is not set up here; check does not apply")
 
 
-def test_a_lost_claude_stops_nothing_only_where_no_work_needs_it(codex_sign_in):
+def test_a_lost_claude_stops_nothing_only_where_no_work_needs_it(codex_sign_in, monkeypatch):
     import codex_login as cl
     codex_sign_in.update({"up": ["claude", "codex"], "claude": False})
     ok, detail = sentinel.check_ea_bot_login()
@@ -825,15 +827,18 @@ def test_a_lost_claude_stops_nothing_only_where_no_work_needs_it(codex_sign_in):
         ok, detail = sentinel.check_ea_bot_login()
         assert not ok and sentinel.CLAUDE_SPARE not in detail, needs
         codex_sign_in.update(was)
+    import model_routing
+    for task, spare in (("tagging", True), ("review", False), ("thread_state", False)):
+        monkeypatch.setattr(model_routing, "hosted_model", lambda t, **kw: "claude" if t == task else "codex")
+        assert (sentinel.CLAUDE_SPARE in sentinel.check_ea_bot_login()[1]) is spare, task
 
 
 def test_a_turn_that_met_a_refused_token_alerts_though_the_cli_says_logged_in(monkeypatch):
     """`claude auth status` reports a stored token as a login whatever the
-    server says of it (2026-10-25: a three-character paste, every turn a
-    401). The bot's log line is the signal, within the window."""
+    server says of it. The record of the last run is the signal."""
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.delenv("EA_CONTAINER", raising=False)
-    orig = _login_probe(True, lost_in_log=True)
+    orig = _login_probe(True, refused=True)
     try:
         ok, detail = sentinel.check_ea_bot_login()
         assert not ok
@@ -860,33 +865,6 @@ def test_a_lost_claude_login_names_the_step_of_this_kind_of_install(monkeypatch,
         assert "sudo" not in detail and "ea-bot-token.sh" not in detail
     finally:
         _restore(orig)
-
-
-def test_the_bot_log_signal_has_a_window():
-    import tempfile
-    import time as _time
-    orig_dir = sentinel.LOG_DIR
-    with tempfile.TemporaryDirectory() as td:
-        sentinel.LOG_DIR = Path(td)
-        try:
-            log = Path(td) / sentinel.BOT_LOG
-            assert sentinel._login_lost_in_bot_log() is False          # no log
-            old = _time.strftime("%Y-%m-%d %H:%M:%S", _time.localtime(_time.time() - 3 * 3600))
-            now = _time.strftime("%Y-%m-%d %H:%M:%S", _time.localtime())
-            log.write_text(f"{old},000 ERROR [mono] ea-bot's Claude login is gone: the CLI answered 'Not logged in'\n"
-                           f"{now},000 INFO [mono] done in 3.0s\n")
-            assert sentinel._login_lost_in_bot_log() is False          # too old
-            log.write_text(log.read_text()
-                           + f"{now},000 ERROR [mono] ea-bot's Claude login is gone: the CLI answered 'API Error: 401'\n")
-            assert sentinel._login_lost_in_bot_log() is True
-            signed_in = sentinel._claude_signed_in_at
-            sentinel._claude_signed_in_at = lambda: _time.time() + 1    # a sign-in from the chat since
-            try:
-                assert sentinel._login_lost_in_bot_log() is False
-            finally:
-                sentinel._claude_signed_in_at = signed_in
-        finally:
-            sentinel.LOG_DIR = orig_dir
 
 
 def test_ea_bot_login_is_checked_on_every_install():
@@ -969,7 +947,7 @@ def test_fallback_channel_on_primary_failure():
         channels = [c["channel"] for c in rec.calls]
         assert channels.count("ea-assistant") == 2  # initial + retry
         assert channels[-1] == "personal"
-        assert "fallback" in rec.calls[-1]["text"]
+        assert rec.calls[-1]["text"].startswith("[The health channel did not take this.]\n")
 
 
 def test_total_delivery_failure_logs_locally():
@@ -1012,7 +990,7 @@ def test_recovery_message_once():
             rc = sentinel.cmd_check(as_json=False, force_alert=False)
             assert rc == 0
             assert len(rec.calls) == 2
-            assert "recovered" in rec.calls[-1]["text"]
+            assert "is well again" in rec.calls[-1]["text"]
             # Second clean run: no more messages
             rc = sentinel.cmd_check(as_json=False, force_alert=False)
             assert rc == 0
@@ -1021,6 +999,22 @@ def test_recovery_message_once():
             sentinel.CHECKS = orig_checks
             sentinel._ea_enabled = orig_enabled
             sentinel.sys.modules.pop("chat_alerts", None)
+
+
+def test_an_alert_has_the_lights_words_first_and_the_detail_on_one_line(monkeypatch):
+    import brand
+    import status_light
+    title, line = status_light.SENTINEL_WORDS["service_active"][1:3]
+    said = sentinel._alert_text([
+        {"check": "service_active", "detail": "ea-chat-bot is failed;\nfix: sudo systemctl restart ea-chat-bot"},
+        {"check": "crontab_drift", "detail": "the crontab differs"}]).splitlines()
+    assert said[:3] == [f":rotating_light: *{title}*: {line}",
+                        "ea-chat-bot is failed; fix: sudo systemctl restart ea-chat-bot",
+                        ":rotating_light: *The schedule was changed*"]
+    assert said[3] == "the crontab differs" and brand.product() in said[4] and "SENTINEL" not in "\n".join(said)
+    monkeypatch.setitem(sys.modules, "status_light", None)
+    assert "needs a look*\ndown\n" in sentinel._alert_text([{"check": "service_active", "detail": "down"}]), \
+        "words that cannot be read stop no alert"
 
 
 def test_ea_disabled_skips_everything():
@@ -1312,6 +1306,7 @@ class _Install:
         self.kind, self.down, self.disabled, self.calls = kind, set(), set(), []
         self.units = {"ea-mail-mediator"} | ({"ea-chat-bot"} if chat else set())
         self.log_in = {m: None for m in models}       # nobody signed in yet
+        self.login_ends = None      # when the Claude logins end, where the program says it
         self.crontab = install_plan.setup_block(profile="x", code="/opt/ea-system", log_dir=tmp / "logs",
                                                 reports="weekdays", chat=chat, drafting=True, webchat=web)
         _setup(tmp)
@@ -1332,7 +1327,8 @@ class _Install:
         mp.setattr(sentinel, "_models_watched", lambda: list(models))
         mp.setattr(sentinel, "_claude_spare", lambda: False)
         mp.setattr(sentinel, "_claude_covers", lambda account: False)
-        mp.setattr(claude_login, "status", lambda account: {"loggedIn": self.log_in["claude"]})
+        mp.setattr(claude_login, "status", lambda account: {
+            "loggedIn": self.log_in["claude"], "loginExpiresAt": self.login_ends})
         mp.setattr(codex_login, "owner_used", lambda: "codex" in models)
         mp.setattr(codex_login, "state", lambda account: {
             None: codex_login.UNKNOWN, True: codex_login.SIGNED_IN, False: codex_login.SIGNED_OUT,
@@ -1386,7 +1382,8 @@ class _Install:
     def in_use(self):
         """Two weeks later: every job ran, and every sign-in was made."""
         long_ago = time.time() - 14 * 86400
-        sentinel.BOOTSTRAP_FILE.write_text(json.dumps({"marker_first_seen_ts": long_ago, "bot_seen_ts": long_ago}))
+        sentinel.BOOTSTRAP_FILE.write_text(json.dumps(dict.fromkeys(
+            ("marker_first_seen_ts", "bot_seen_ts", "bot_looked_ts"), long_ago)))
         (sentinel.STATE_FILE.parent / "running.json").write_text(json.dumps({"last": time.time(), "since": long_ago}))
         self.log_in = dict.fromkeys(self.log_in, True)
         now = datetime.now(timezone.utc).isoformat()
@@ -1454,6 +1451,51 @@ def test_a_container_that_never_answered_is_still_starting(install):
     inst = install("docker")
     inst.down = {"ea-chat-bot"}
     assert inst.failing() == {}
+
+
+def test_slack_alone_in_docker_is_judged_by_the_time_the_bot_writes(install):
+    inst = install("docker", web=False)
+    alive = sentinel.owner_trust.private_dir() / sentinel_host.ALIVE_FILE
+
+    def wrote(text):
+        sentinel.owner_trust.write_owner_file(alive, text)
+
+    said = lambda: next(r for r in sentinel.run_checks() if r["check"] == "service_active")  # noqa: E731
+    assert said()["ok"], "a bot that never wrote on a new install is still starting"
+    wrote(str(int(time.time()) - 3600))
+    assert said()["ok"], "the first day"
+    sentinel_host.note_bot_alive()
+    assert said()["ok"] and int(alive.read_text()) > time.time() - 5
+    wrote(str(int(time.time()) - 16 * 60))
+    assert said()["ok"], "the computer woke a moment ago"
+    inst.in_use()
+    wrote(str(int(time.time()) - 14 * 60))
+    assert said()["ok"]
+    wrote(str(int(time.time()) - 16 * 60))
+    row = said()
+    assert not row["ok"] and row["detail"].endswith("docker compose restart bot")
+    wrote(str(int(time.time()) + 3600))
+    assert not said()["ok"], "a time ahead of the clock is no time"
+    for text in ("", "soon <@here>", "nan", "9" * 5000, "{}"):
+        wrote(text)
+        ok, detail = sentinel_host.container_bot()
+        assert ok is None and "here" not in detail, text[:20]
+    wrote(str(int(time.time()) - 3600))
+    assert sentinel_host.container_bot()[0] is False
+    alive.chmod(0o666)
+    assert sentinel_host.container_bot()[0] is None, "a file that another account can write says nothing"
+
+
+def test_the_bot_writes_its_time_in_the_containers_only(install, monkeypatch):
+    install("linux", web=False)
+    alive = sentinel.owner_trust.private_dir() / sentinel_host.ALIVE_FILE
+    sentinel_host.note_bot_alive()
+    assert not alive.exists()
+    monkeypatch.setenv("EA_CONTAINER", "docker")
+    sentinel_host.note_bot_alive()
+    assert abs(int(alive.read_text()) - time.time()) < 5
+    monkeypatch.setattr(sentinel.owner_trust, "private_dir", lambda: alive / "no-folder")
+    sentinel_host.note_bot_alive()      # and it never raises
 
 
 @pytest.mark.parametrize("kind", ["linux", "mac"])

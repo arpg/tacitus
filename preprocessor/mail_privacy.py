@@ -5056,6 +5056,10 @@ def _run_claude(prompt: str, model: str, tools: str, *,
             data = json.loads(out[out.find("{"):out.rfind("}") + 1])
         except ValueError:
             data = {}
+    # What the run says of ea-bot's sign-in; its words are in the error
+    # stream only where the run gave no result.
+    import claude_login
+    claude_login.note_run(data, "" if data.get("result") else (p.stderr or "")[-300:])
     return {"text": str(data.get("result") or ""), "cost_usd": data.get("total_cost_usd"),
             "rc": p.returncode, "stderr": (p.stderr or "")[-300:]}
 

@@ -25,23 +25,6 @@ def test_a_lone_fault_that_comes_and_goes_is_one_alert_a_day(world, bad, good):
     assert w.turns(1, (60, down)) == (1, 0), "told as well, so it is new"
 
 
-def test_a_refused_sign_in_is_the_same_problem_all_day(world, monkeypatch):
-    """The refusal shows for an hour after a chat turn, and the sign-in
-    looks well between two turns."""
-    import claude_login  # noqa: F401
-    refused, signed_in = set(), {"at": None}
-    monkeypatch.setattr(sentinel, "_login_lost_in_bot_log", lambda *a: bool(refused))
-    monkeypatch.setattr(sentinel, "_claude_signed_in_at", lambda: signed_in["at"])
-    w = world()
-    w.run(datetime(2026, 6, 8, 9, 0))
-    turn, quiet = (60, lambda: refused.add(1)), (240, refused.clear)
-    assert w.turns(4, turn, quiet) == (1, 0)
-    assert w.turns(1, (24 * 60, refused.clear)) == (0, 1)
-    assert w.turns(1, turn) == (1, 0)
-    signed_in["at"] = w.clock.t
-    assert w.turns(1, (180, refused.clear)) == (0, 1), "a new sign-in ends the wait"
-
-
 def test_a_job_that_is_dead_for_good_stays_dead_while_the_computer_naps(world):
     w = world("mac")
     w.run(MONDAY + timedelta(hours=8))

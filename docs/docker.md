@@ -783,7 +783,11 @@ role, every minute, as the owner) asks the web chat for `/api/me` on the
 container's loopback with no credential and wants its 401. `docker
 compose ps` shows the bot `healthy`, and `docker inspect --format
 '{{json .State.Health}}'` on its container keeps the last answers. A
-chat block without the web chat passes. The doctor's `web chat:` rows
+chat block without the web chat passes. The bot also writes the time to
+`bot-alive` in the `ea-private` volume every minute. On an install with
+Slack alone, the scheduler's health check (`sentinel.py`) reads that time,
+and alerts once it is more than 15 minutes old. With a web chat, it asks
+the web chat over the containers' network. The doctor's `web chat:` rows
 check the settings, the sign-in and the store:
 
 ```bash

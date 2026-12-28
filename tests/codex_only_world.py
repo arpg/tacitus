@@ -16,7 +16,7 @@ from test_enable_codex_macos import _exe  # noqa: E402
 REPO = Path(__file__).resolve().parents[1]
 ON_LINUX = pytest.mark.skipif(sys.platform == "darwin", reason="the step's Linux form")
 ROUTING = REPO / "preprocessor/model_routing.py"
-# The real model_routing.py, for an owner whose passwd home is the test's
+# The real programs, for an owner whose passwd home is the test's
 # $HOME: the way to the EA tree is the one thing a test cannot set.
 AS_OWNER = """import os, runpy, sys
 from pathlib import Path
@@ -29,10 +29,11 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
 
 def _python(tmp_path: Path) -> str:
-    """The text of a python3 that runs model_routing.py as that owner."""
+    """The text of a python3 that runs model_routing.py and claude_login.py
+    as that owner."""
     (tmp_path / "as-owner.py").write_text(AS_OWNER.format(pre=str(REPO / "preprocessor")))
-    return (f'#!/bin/sh\ncase "$1" in *model_routing.py) exec "{sys.executable}" "{tmp_path}/as-owner.py" "$@" ;; '
-            f'esac\n')
+    return (f'#!/bin/sh\ncase "$1" in *model_routing.py|*claude_login.py)\n'
+            f'    exec "{sys.executable}" "{tmp_path}/as-owner.py" "$@" ;;\nesac\n')
 
 
 def _owner(tmp_path: Path, env: dict, *args: str) -> subprocess.CompletedProcess:

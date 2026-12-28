@@ -147,11 +147,9 @@ def _gone(pid: int) -> bool:
     return not _alive(pid)
 
 
-def _lost(place, ago=0):
-    """The bot's log says that a turn met a login that is refused."""
-    (place.private / "logs").mkdir(exist_ok=True)
-    at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - ago))
-    (place.private / "logs" / sentinel.BOT_LOG).write_text(f"{at},000 ERROR [mono] ea-bot's {sentinel.LOGIN_LOST_MARKER}\n")
+def _lost(place):
+    """The assistant's last run met a login that is refused."""
+    C.note(A, "API Error: 401")
 
 
 def _spawn(place, monkeypatch, **sets):

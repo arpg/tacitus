@@ -17,7 +17,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 import rate_limits as _rate_limits
-from preprocessor import brand as _brand, claude_cli as _claude_cli, draft_events as _draft_events
+from preprocessor import (
+    brand as _brand, claude_cli as _claude_cli, claude_login as _claude_login, draft_events as _draft_events,
+)
 from preprocessor.chatbot.cards import _model_signin_app
 from preprocessor.chatbot.sched_trace import _identify_scheduler_call, _summarize_scheduler_result
 from preprocessor.chatbot.turns import (
@@ -608,6 +610,8 @@ def _run_claude_streaming(
             log.error(f"[{label}] ea-bot's Claude login is gone: the CLI answered "
                       f"'{_hit}' (sentinel check ea_bot_login)")
             output_text = _login_lost_message()
+        if not extra_env:       # the on-prem arm asks no Claude account
+            _claude_login.note_run(result_event, _hit or "")
 
         # Summary log
         inp_tok = usage.get("input_tokens", 0)
