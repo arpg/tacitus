@@ -57,6 +57,31 @@ def test_the_message_that_all_is_well_names_the_titles_and_no_key(world):
     assert not re.search(r"service_active|mail_mediator|[0-9a-f]{10}", text)
 
 
+@pytest.mark.parametrize("ends", ["an answer", "a sign-in from the chat"])
+def test_a_refused_sign_in_lasts_until_something_shows_that_it_works(world, monkeypatch, ends):
+    import claude_login as cl
+    import hosted_signin
+    refused = {"type": "result", "is_error": True, "result": "Failed to authenticate. API Error: 401 <made up>"}
+    w = world()
+    logs = sentinel.owner_trust.private_dir()
+    monkeypatch.setattr(sentinel.owner_trust, "is_owner_process", lambda: True)
+    monkeypatch.setattr(cl.codex_login, "_path", lambda record: logs / record)
+    w.run(datetime(2026, 6, 8, 10, 0))
+    cl.note_run(refused)
+    said = w.run(datetime(2026, 6, 11, 9, 0))
+    assert [at.day for at, _ in said] == [8, 9, 10] and recovered(said) == []
+    assert "made up" not in "".join(text for _, text in said)
+    if ends == "an answer":
+        cl.note_run({"type": "result", "is_error": False, "result": "Done.", "usage": {"output_tokens": 3}})
+    else:
+        monkeypatch.setattr(cl, "status", lambda account: {"loggedIn": True})
+        monkeypatch.setattr(cl, "settle", lambda account: ("ok", "none"))
+        hosted_signin._settle(hosted_signin.PROVIDERS["claude"], cl.ASSISTANT, {})
+    assert not cl.refused(cl.ASSISTANT)
+    said = w.run(datetime(2026, 6, 13, 9, 0))
+    assert len(said) == len(recovered(said)) == 1
+
+
 def test_a_stopped_bot_on_slack_alone_in_docker_is_one_alert_a_day(world, monkeypatch):
     import sentinel_host
     w = world("docker", web=False)

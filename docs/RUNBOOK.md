@@ -39,9 +39,11 @@ alert.
   next runs, then once an hour.
 - **When it is well again.** The status light shows it on the next run. The
   one message that all is well comes an hour and a half after the last
-  problem ended. A problem that is back within that time is the same one. A
-  Claude sign-in that a chat turn found refused is the same one for a day, or
-  until you sign in again.
+  problem ended. A problem that is back within that time is the same one.
+- **A Claude sign-in that Anthropic refuses.** It lasts until a run of the
+  assistant's Claude answers, or until you sign in from the chat. After a
+  sign-in at the computer, send the assistant one message. Where no work is
+  set to Claude, it gives no alert.
 - **A check with no answer.** It ends no problem: the last answer stands
   until the check gets a new one.
 - **A missed report.** It counts as missed until the next one posts. If the

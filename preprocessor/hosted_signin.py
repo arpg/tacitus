@@ -993,10 +993,10 @@ def _settle(p: Provider, account: str, was: dict) -> tuple[str, str]:
                       f"and {p.company} refuses that one. I could not remove it. At the computer, {out}. If someone "
                       f"set {_brand.product()} up for you, ask them.", "old token stays")
     _record(p.key, account)
-    if account == claude_login.OWNER and token != "kept":
+    if token != "kept":
         # The refused run was on the login that this one replaces. The next
         # run that is turned away says it again.
-        claude_login.note_owner("")
+        claude_login.note(account, "")
     more = {"gone": f" I removed an old sign-in token that {p.company} refuses.",
             "works": " An older token on the computer still works, and Claude Code uses it first."}.get(token, "")
     if not proof:
@@ -1532,6 +1532,7 @@ def _codex_row() -> dict:
 # What ends the record of a run that was turned away, for a person who has
 # signed in at the computer since.
 _ONCE_SORTED = " After you sign in, this changes once mail is sorted again."
+_ONCE_ANSWERED = " After you sign in, this changes with the next answer."
 
 
 def _owner_row(login) -> dict:
@@ -1572,6 +1573,8 @@ def _claude_row() -> dict:
         said += " Codex is set up here too: pick it below to use it now."
     if any(available("claude", a)[0] for a in bad or soon):
         return {"ok": False, "words": said, "action": {"label": "Sign in again", "say": words("claude")}}
+    if cl.ASSISTANT in bad and cl.refused(cl.ASSISTANT):
+        said += _ONCE_ANSWERED
     return {"ok": False, "words": said + " Sign in again at the computer:",
             "step": cl.sign_in_command((bad or soon)[0])}
 

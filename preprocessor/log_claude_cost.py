@@ -8,6 +8,8 @@ one-line cost record per invocation to ~/.ea-private/logs/claude-cost.log
 (a record: log_rotate never rotates it). A
 `rate_limit_event` in the stream is saved as the plan's latest usage reading
 (rate_limits.py), which the chat bot's reply footer and `usage` command read.
+What the run says of the assistant's Claude sign-in is kept for the health
+check (claude_login.note_run).
 With the work record on (item_work), the stream and the prompt the lane
 built (`--prompt-file`, the owner's own file) are handed to it as a spool
 after the final text is written; the bot's recorder or the nightly job
@@ -35,6 +37,7 @@ from pathlib import Path
 import sys as _sys
 _sys.path.insert(0, str(Path(__file__).resolve().parent))
 from log_paths import owner_log  # noqa: E402
+import claude_login  # noqa: E402
 import web_tool_log  # noqa: E402
 try:
     import rate_limits  # noqa: E402
@@ -111,6 +114,7 @@ def main() -> int:
         rc=0,
     )
     sys.stdout.flush()
+    claude_login.note_run(result_event)
     _work_record(capture, args, ok=not result_event.get("is_error"))
     return 0
 

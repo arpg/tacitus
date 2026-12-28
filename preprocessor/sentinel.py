@@ -107,7 +107,7 @@ EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 POST_SUCCESS_FILE = EA_DIR / "state" / "agent-post-success.json"
 LAST_RUN_FILE = EA_DIR / "state" / "agent-last-run.json"
 DEFERRED_FILE = EA_DIR / "state" / "deferred-posts.json"
-from log_paths import owner_log, owner_log_dir, bot_log_path, sentinel_dir  # noqa: E402
+from log_paths import owner_log, owner_log_dir, sentinel_dir  # noqa: E402
 import owner_trust  # noqa: E402
 import sentinel_host  # noqa: E402
 STATE_FILE = sentinel_dir() / "sentinel-state.json"
@@ -174,12 +174,6 @@ QUICK_TRIES, SLOW_TRY_S = 6, 3600
 # A problem that goes away and is back within this time is the same one, and
 # its recovery is told after it (_known_problems).
 KNOWN_S = 90 * 60
-# The bot's runner logs this phrase when a turn met a lost login or a
-# refused stored token (ea-chat-bot.py, _LOGIN_LOST_MARKERS).
-BOT_LOG = "slack-bot.log"  # the older name; log_paths.bot_log_path picks the one in use
-LOGIN_LOST_MARKER = "Claude login is gone"
-LOGIN_LOST_WINDOW_MIN = 60
-LOGIN_REFUSED = "a chat turn met a lost ea-bot Claude login"
 # In a lost sign-in's detail while it stops nothing: Claude, where it is set
 # up, takes the work of a Codex that is signed out, and a Claude that no work
 # is set to is missed by none. Neither is said when the other sign-in is lost
@@ -433,43 +427,6 @@ def _ea_bot_logged_in() -> bool | None:
         return claude_login.status(claude_login.ASSISTANT).get("loggedIn")
     except Exception:
         return None
-
-
-def _claude_signed_in_at() -> float | None:
-    """When a sign-in from the chat last gave ea-bot's Claude its login
-    (the owner-private record of hosted_signin.py); None without one."""
-    try:
-        import hosted_signin
-        return hosted_signin.signed_in_at(None, "claude", "assistant")
-    except Exception:
-        return None
-
-
-def _login_lost_in_bot_log(window_min: int = LOGIN_LOST_WINDOW_MIN) -> bool:
-    """Whether a chat turn met a lost login within the window, by the
-    bot's own log line. `claude auth status` reports a stored token as a
-    login whatever the server says of it, so a refused token is seen
-    here, on the first turn that hits it, and nowhere else. A line from
-    before a sign-in in the chat says nothing of the login since."""
-    path = bot_log_path(LOG_DIR)
-    try:
-        with open(path, "rb") as f:
-            f.seek(0, 2)
-            f.seek(max(0, f.tell() - 400_000))
-            tail = f.read().decode("utf-8", "replace")
-    except OSError:
-        return False
-    cutoff = max(time.time() - window_min * 60, _claude_signed_in_at() or 0)
-    for line in tail.splitlines():
-        if LOGIN_LOST_MARKER not in line:
-            continue
-        try:
-            ts = time.mktime(time.strptime(line[:19], "%Y-%m-%d %H:%M:%S"))
-        except ValueError:
-            continue
-        if ts >= cutoff:
-            return True
-    return False
 
 
 # ---------------------------------------------------------------------------
@@ -1278,6 +1235,10 @@ def check_ea_bot_login() -> tuple[bool, str]:
     ok, detail = _claude_login()
     if ok or not up or not _claude_spare():
         return (ok, detail)
+    import claude_login as cl
+    if cl.refused(cl.ASSISTANT) and _ea_bot_logged_in() is not False:
+        # Only an answer ends a refusal, and no run is there to give one.
+        return (True, f"the last run of ea-bot's Claude was turned away for its sign-in, and {CLAUDE_SPARE}")
     return (False, f"{detail}; {CLAUDE_SPARE}")
 
 
@@ -1286,7 +1247,9 @@ def _claude_login() -> tuple[bool, str]:
     on. A headless run with no login is not an error to the CLI: it
     answers the prompt with "Not logged in · Please run /login" and exit
     0, so the lanes keep going and post that line. The sentinel asks the
-    CLI itself, and never opens the file it keeps the login in."""
+    CLI itself, and never opens the file it keeps the login in. The CLI
+    calls a token that Anthropic refuses a login too, so the last run says
+    that one (claude_login.refused), and no run starts here."""
     import claude_login as cl
     step = cl.sign_in_command(cl.ASSISTANT)
     old = f"remove env.{cl.TOKEN_VAR} from ea-bot's .claude/settings.json and use the browser login: "
@@ -1294,11 +1257,10 @@ def _claude_login() -> tuple[bool, str]:
         old = "make a new token: "
     elif not cl.in_docker():
         old = "renew it with scripts/install/ea-bot-token.sh, or " + old
-    if _login_lost_in_bot_log():
-        return (False, f"{LOGIN_REFUSED} within the last "
-                       f"{LOGIN_LOST_WINDOW_MIN} min (the bot log) — a stored token the "
-                       "server refuses still reads as logged in to `claude auth status`; "
-                       "fix: " + old + step)
+    if cl.refused(cl.ASSISTANT):
+        return (False, "the last run of ea-bot's Claude was turned away for its sign-in (a stored token "
+                       "that the server refuses still reads as logged in to `claude auth status`; after a "
+                       "new sign-in at the computer this ends with the next answer); fix: " + old + step)
     logged_in = _ea_bot_logged_in()
     if logged_in is True:
         return (True, "ea-bot Claude login present (claude auth status)")
@@ -1756,27 +1718,21 @@ def _problem_keys(check: str, detail: str) -> list[str]:
         parts = [_failure_kind(hit) for hit in detail.split(": ", 1)[-1].split("; ")]
     else:
         parts = [_AGE.sub("#", detail)]
-    # A refused sign-in shows only after a chat turn: it is known for a day.
-    day = ":day" if check == "ea_bot_login" and detail.startswith(LOGIN_REFUSED) else ""
-    return sorted({f"{check}:{hashlib.sha256(part.encode()).hexdigest()[:10]}{day}" for part in parts})
+    return sorted({f"{check}:{hashlib.sha256(part.encode()).hexdigest()[:10]}" for part in parts})
 
 
 def _known_problems(state: dict, keys: list[str], now: float) -> dict[str, float]:
     """The problems told already, each with the last time it was there: those
     of the last run, however long ago that was, and those gone since. One
-    gone for KNOWN_S is forgotten, so it is new when it comes back; a refused
-    sign-in for a day, unless a new one was made after its last alert."""
+    gone for KNOWN_S is forgotten, so it is new when it comes back."""
     last_run = {key: now for key in str(state.get("fingerprint") or "").split(",") if key}
     if "known" not in state:
         # Written before the keys were kept: its fingerprint names the checks.
         told = {key.split(":")[0] for key in last_run}
         last_run |= {key: now for key in keys if key.split(":")[0] in told}
     gone = state.get("known")
-    gone = {key: seen for key, seen in (gone if isinstance(gone, dict) else {}).items() if _number(seen)}
-    long = (REALERT_HOURS * 3600 if any(key.endswith(":day") for key in gone)
-            and (_claude_signed_in_at() or 0) <= _stamp(state, "last_alert_ts") else KNOWN_S)
-    return {key: seen for key, seen in gone.items()
-            if now - seen < (long if key.endswith(":day") else KNOWN_S)} | last_run
+    return {key: seen for key, seen in (gone if isinstance(gone, dict) else {}).items()
+            if _number(seen) and now - seen < KNOWN_S} | last_run
 
 
 def _stamp(state: dict, key: str) -> float:

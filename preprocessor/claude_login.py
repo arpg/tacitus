@@ -27,11 +27,13 @@ says of it. So `settle` proves a new login with one short run that leaves
 the kept token out, and takes the token away only when that run answered
 and the token is one that Anthropic refuses.
 
-`status` does not ask Anthropic, so the mail tagger hands the result of each
-of its Claude runs to `note_owner`, which keeps in `claude-runs.json` (the
-owner's own log folder, the form of codex_login's record) when one was last
-turned away for the sign-in. A run that answers removes it, and so do one
-that met a spent limit and a new sign-in from the chat that is taken.
+`status` does not ask Anthropic, so each run hands its result over: the mail
+tagger to `note_owner`, the bot's runner and the scheduled runs' pipe
+(log_claude_cost.py) to `note_run`. `claude-runs.json` (the owner's own log
+folder, the form of codex_login's record) keeps when a run of each account
+was last turned away for the sign-in, and no text. A run that answers
+removes it, and so do one that met a spent limit and a new sign-in from the
+chat that is taken.
 
     claude_login.py status        print the states
     claude_login.py sorts-mail    exit 0 when Claude sorts the mail
@@ -223,13 +225,12 @@ def status(account: str) -> dict:
 
 def state(account: str) -> tuple[bool | None, float | None]:
     """Whether the account is signed in (None: it could not be asked), and
-    when its login ends, where the program says it. A token that a chat
-    turn found refused counts as signed out: `auth status` cannot tell."""
+    when its login ends, where the program says it. The assistant counts as
+    signed out while its last run was turned away: `auth status` cannot tell."""
     said = status(account)
     ok = said.get("loggedIn")
-    if account == ASSISTANT:
-        import sentinel
-        ok = False if sentinel._login_lost_in_bot_log() else ok
+    if account == ASSISTANT and refused(ASSISTANT):
+        ok = False
     try:
         ends = datetime.fromisoformat(str(said.get("loginExpiresAt")).replace("Z", "+00:00")).timestamp()
     except ValueError:
@@ -239,24 +240,44 @@ def state(account: str) -> tuple[bool | None, float | None]:
     return ok, ends
 
 
-def note_owner(error: str) -> None:
-    """Keep what one run of the owner's own Claude says of its sign-in:
-    `error` as the run gave it, '' when it answered. Anthropic tells a spent
-    limit only to an account that is signed in."""
+def note(account: str, error: str) -> None:
+    """Keep what one run of `account`'s Claude says of its sign-in: `error`
+    as the run gave it, '' when it answered. Anthropic tells a spent limit
+    only to an account that is signed in."""
     import hosted_failure as hf
-    codex_login.keep(OWNER, lambda: {"": "", hf.LIMIT: "", hf.SIGN_IN: "refused"}.get(error and hf.kind(error)),
+    codex_login.keep(account, lambda: {"": "", hf.LIMIT: "", hf.SIGN_IN: "refused"}.get(error and hf.kind(error)),
                      RECORD)
+
+
+def note_owner(error: str) -> None:
+    """`note` for the owner's own Claude, which sorts the mail."""
+    note(OWNER, error)
+
+
+def note_run(result, lost: str = "") -> None:
+    """`note` for one run of the assistant's Claude: its stream's `result`
+    event, and the words of a lost sign-in where the caller met them outside
+    it. A text that a model wrote is an answer, whatever words it holds.
+    Never raises."""
+    doc = result if isinstance(result, dict) else {}
+    usage = doc.get("usage")
+    wrote = isinstance(usage, dict) and usage.get("output_tokens")
+    note(ASSISTANT, "" if wrote and not doc.get("is_error") else lost or str(doc.get("result") or "no answer"))
 
 
 def _owner_folder() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 
 
+def refused(account: str) -> bool:
+    """The last run of `account`'s Claude was turned away for its sign-in. A
+    new sign-in at the computer does not end this, the next answer does."""
+    return codex_login.recorded_at(account, "refused", RECORD) is not None
+
+
 def owner_refused() -> bool:
-    """The last run that sorts the mail was turned away for the owner's
-    sign-in. A new sign-in at the computer does not end this, the next
-    answer does."""
-    return codex_login.recorded_at(OWNER, "refused", RECORD) is not None
+    """`refused` for the owner's own Claude: the last run that sorts the mail."""
+    return refused(OWNER)
 
 
 def sorts_mail() -> bool:

@@ -158,11 +158,9 @@ def _gone(pid: int) -> bool:
     return not _alive(pid)
 
 
-def _lost(place, ago=0):
-    """The bot's log says that a turn met a login that is refused."""
-    (place.private / "logs").mkdir(exist_ok=True)
-    at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - ago))
-    (place.private / "logs" / sentinel.BOT_LOG).write_text(f"{at},000 ERROR [mono] ea-bot's {sentinel.LOGIN_LOST_MARKER}\n")
+def _lost(place):
+    """The assistant's last run met a login that is refused."""
+    C.note(A, "API Error: 401")
 
 
 # ── the words, and what a card offers ────────────────────────────────
@@ -252,11 +250,12 @@ def test_the_card_repairs_the_owners_sign_in_that_only_a_run_found_lost(place):
 
 @pytest.mark.parametrize("proof, token, ended", [("ok", "none", True), ("ok", "works", True), ("ok", "gone", True),
                                                  ("", "none", True), ("ok", "kept", False), ("", "kept", False)])
-def test_a_new_sign_in_that_no_kept_token_hides_ends_the_owners_lost_one(place, monkeypatch, proof, token, ended):
+def test_a_new_sign_in_that_no_kept_token_hides_ends_the_lost_one(place, monkeypatch, proof, token, ended):
     C.note_owner("Not logged in. Please run /login")
+    _lost(place)
     monkeypatch.setattr(C, "settle", lambda account: (proof, token))
     H._settle(H.PROVIDERS["claude"], A, {})
-    assert C.owner_refused(), "the assistant's sign-in is another one"
+    assert C.refused(A) is not ended and C.owner_refused(), "the owner's sign-in is another one"
     H._settle(H.PROVIDERS["claude"], O, {})
     assert C.owner_refused() is not ended
 
@@ -393,6 +392,39 @@ def test_a_run_that_was_turned_away_is_kept_until_one_answers(place):
         C.note_owner("Not logged in. Please run /login")
         C.note_owner(signed_in)
         assert not C.owner_refused() and json.loads(record.read_text()) == {}
+
+
+def test_a_run_of_the_assistant_says_what_its_result_shows(place):
+    lost = {"is_error": False, "result": "Not logged in · Please run /login", "usage": {"output_tokens": 0}}
+    answer = {"is_error": False, "result": "The site said: Not logged in, API Error: 401.", "usage": {"output_tokens": 9}}
+    C.note_run(answer)
+    assert not C.refused(A), "a text that a model wrote is an answer"
+    C.note_run(None, "API Error: 401")
+    assert C.refused(A) and not C.owner_refused()
+    for says_nothing in (None, {}, [], {"is_error": True, "usage": 5}, {"is_error": True, "result": "API Error: 500"}):
+        C.note_run(says_nothing)
+        assert C.refused(A), says_nothing
+    C.note_run(answer)
+    assert not C.refused(A)
+    C.note_run(lost)
+    assert C.refused(A) and C.state(A)[0] is False
+    C.note_run({"is_error": True, "result": "You've hit your limit", "usage": {"output_tokens": 4}})
+    assert not C.refused(A)
+    C.note_run({"is_error": True, "result": "API Error: 401 cut off", "usage": {"output_tokens": 4}})
+    assert C.refused(A)
+
+
+def test_a_scheduled_run_says_it_through_the_pipe_that_reads_its_stream(place, monkeypatch, capsys):
+    import io
+    import log_claude_cost as pipe
+    monkeypatch.setattr(pipe, "_append_log", lambda *a, **k: None)
+    monkeypatch.setattr(pipe, "_work_capture", lambda args: None)
+    monkeypatch.setattr(sys, "argv", ["log_claude_cost.py", "--agent", "made-up"])
+    for text, tokens, refused in (("Not logged in · Please run /login", 0, True), ("Good morning.", 5, False)):
+        event = {"type": "result", "is_error": False, "result": text, "usage": {"output_tokens": tokens}}
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event) + "\n"))
+        assert pipe.main() == 0 and capsys.readouterr().out == text + "\n"
+        assert C.refused(A) is refused
 
 
 def test_the_runs_of_claude_and_codex_are_kept_apart(place):
@@ -1052,15 +1084,17 @@ def test_the_switch_to_codex_is_named_only_where_codex_is_set_up(row):
     assert "Codex" not in row("claude", "codex")["words"]
 
 
-def test_a_refused_token_reads_as_signed_out_until_a_sign_in_from_the_chat(row, place):
-    """`auth status` counts a refused token as a login; the bot's log does not."""
+def test_a_refused_token_reads_as_signed_out_until_a_sign_in_from_the_chat(row, place, monkeypatch):
+    """`auth status` counts a refused token as a login; the last run does not."""
     assert row()["ok"] is True
     _lost(place)
-    assert row()["words"] == "Signed out." and sentinel._login_lost_in_bot_log()
-    H._record("claude", A)
-    at = time.time() + 2
-    H._owner_trust.update_owner_file(H._dir() / H.SIGNED_IN_FILE, lambda old: json.dumps({"claude:assistant": at}))
-    assert row()["ok"] is True and not sentinel._login_lost_in_bot_log()
+    assert row()["words"] == "Signed out."
+    monkeypatch.setattr(H, "available", lambda *a: (False, ""))
+    assert row()["words"] == ("Signed out. After you sign in, this changes with the next answer. "
+                              "Sign in again at the computer:")
+    monkeypatch.setattr(C, "settle", lambda account: ("ok", "none"))
+    H._settle(H.PROVIDERS["claude"], A, {})
+    assert row()["ok"] is True
 
 
 def test_the_words_are_plain(place):

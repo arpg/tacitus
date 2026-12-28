@@ -18,6 +18,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -66,6 +67,7 @@ def runner(tmp_path, monkeypatch):
           "_is_gmail_draft_tool": lambda *a: False,
           "_NOT_LOGGED_IN": "Not logged in", "_LOGIN_LOST_MARKERS": ("Not logged in",),
           "_login_lost_message": lambda: "login lost",
+          "_claude_login": SimpleNamespace(note_run=lambda result, lost="": None),
           "_renew_dispatch": lambda run_id: None,
           "_note_rate_limits": lambda event, label: None,
           "_sudo_claude_cmd": lambda args, run_id="", extra_env=None: [sys.executable, str(fake), *args]}
@@ -147,6 +149,22 @@ def test_a_runs_rate_limit_event_is_noted_except_on_the_on_prem_arm(runner, monk
     cr = ns["_run_claude_streaming"](_args("hi"), timeout=30, label="mono",
                                      extra_env={"ANTHROPIC_BASE_URL": "http://127.0.0.1:1"})
     assert cr.returncode == 0 and noted == [("rate_limit_event", "mono")]
+
+
+def test_each_run_on_the_claude_account_says_what_became_of_the_sign_in(runner, tmp_path):
+    """And one on the tool gateway, which asks no Claude account, says nothing."""
+    ns, _ = runner
+    said = []
+    ns["_claude_login"] = SimpleNamespace(note_run=lambda result, lost="": said.append((result, lost)))
+    run = ns["_run_claude_streaming"]
+    run(_args("hi"), timeout=30, label="mono", extra_env={"ANTHROPIC_BASE_URL": "http://127.0.0.1:1"})
+    assert said == []
+    run(_args("hi"), timeout=30, label="mono")
+    assert said[-1][0]["type"] == "result" and said[-1][1] == ""
+    event = {"type": "result", "is_error": False, "result": "Not logged in", "usage": {}}
+    (tmp_path / "fake_claude.py").write_text(f"print({json.dumps(event)!r})")
+    assert run(_args("hi"), timeout=30, label="mono").output == "login lost"
+    assert said[-1] == (event, "Not logged in")
 
 
 def test_timeouts_are_sized_for_room_turns():
