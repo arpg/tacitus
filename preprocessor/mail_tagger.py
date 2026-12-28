@@ -82,6 +82,14 @@ WAIT_KEEP, with no marker. A message the model answers for without a usable
 verdict waits too, for its RETRY_LIMIT attempts. A backfill, which a person
 runs again, leaves nothing in the list.
 
+A pause (ea_config.scheduled_pause): `tick` asks no model, hosted or local.
+New mail waits in the same list, with no try counted, and the days of the
+pause are no part of its WAIT_KEEP; the first tick after the pause asks for
+it. The rest of the tick uses no model and goes on: the two listings, the flip
+of answered mail and the plugin triggers. A pause that cannot be read counts
+as one, and the tick then ends with exit 1. `backfill` is a person's own
+command and does not look at the pause.
+
 The feature is per install: off unless ea-config.json sets
 `mail_tagger.enabled` to true. Off, `tick` runs only the plugin mail
 triggers, when a plugin declares one, and those see no topic tags.
@@ -892,7 +900,8 @@ def _by_id(graph, rows: dict, ids, now: datetime, most: int, here=()) -> tuple[l
     return out, gone
 
 
-def _waiting_mail(graph, state: dict, window: list[dict], now: datetime, tag: bool = True) -> list[dict]:
+def _waiting_mail(graph, state: dict, window: list[dict], now: datetime, tag: bool = True,
+                  paused: bool = False) -> list[dict]:
     """The waiting messages this tick takes that its own listing (`window`)
     does not hold, each read by id: first the mail no tick has read, then the
     mail that waits for a model that is asked now. With the window's new mail
@@ -900,7 +909,8 @@ def _waiting_mail(graph, state: dict, window: list[dict], now: datetime, tag: bo
     gets one batch to ask it with. A message deleted, moved out of the inbox
     or tagged meanwhile waits no more; a tagged one is in the result too, for
     a plugin that waits for its topic. With `tag` False (the tagger is off) a
-    message read once is done."""
+    message read once is done. With `paused` no model is asked, so only the
+    mail no tick has read is taken."""
     waiting = state["waiting"]
     here = {m.get("id") for m in window}
     new = [m for m in window if not is_tagged(m) and _is_new(m.get("id"), waiting)]
@@ -908,7 +918,7 @@ def _waiting_mail(graph, state: dict, window: list[dict], now: datetime, tag: bo
         if is_tagged(m) or not tag:
             waiting.pop(m.get("id"), None)
     room, out = max(0, TICK_BATCHES * BATCH_CAP - len(new)), []
-    for who in (UNREAD, "hosted", "local") if tag else (UNREAD,):
+    for who in (UNREAD, "hosted", "local") if tag and not paused else (UNREAD,):
         if _held(state, who, now):
             continue
         # `new` counts the unread mail the window holds.
@@ -937,7 +947,7 @@ def _batches(part: list[dict], waiting: dict, size: int = BATCH_CAP) -> list[lis
 def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
                  now: datetime, vocab: list[dict] | None = None,
                  asker=None, log_path: Path | None = None, local_asker=None,
-                 kept: set[str] | None = None, wait: bool = True) -> dict:
+                 kept: set[str] | None = None, wait: bool = True, paused: bool = False) -> dict:
     """Tag every message in msgs that has no marker yet. Returns a summary.
     When the tagger runs on a hosted model, a message kept from hosted
     models (kept_ids) goes to the local model (`local_asker`, ask_remote)
@@ -947,7 +957,8 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
     With `wait` (a tick), mail with no answer waits in the state and one
     pass asks for TICK_BATCHES batches at most (the module docstring);
     without it (a backfill, which a person runs again) the pass takes all
-    the mail and leaves the rest as it is."""
+    the mail and leaves the rest as it is. With `paused` a tick asks no
+    model and all the mail waits."""
     user = _user_addresses()
     state.setdefault("waiting", {})
     state.setdefault("pause", {})
@@ -1007,7 +1018,7 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
         batches = _batches(part, waiting, size)
         asked, rest = batches, []
         if wait:
-            on_hold = _held(state, who, now)
+            on_hold = "all" if paused else _held(state, who, now)
             asked = [b for b in batches if not on_hold
                      or (on_hold == "waiting" and _is_new(b[0]["id"], waiting))][:TICK_BATCHES]
             rest = [b for b in batches if b not in asked]
@@ -1207,9 +1218,10 @@ def _younger(rows: dict, cut: datetime) -> dict:
 def tick(*, dry_run: bool = False, graph=None, now: datetime | None = None,
          state_path: Path | None = None, log_path: Path | None = None,
          inbox: list | None = None, sent: list | None = None, asker=None,
-         vocab: list[dict] | None = None, tag: bool = True, router=None) -> dict:
+         vocab: list[dict] | None = None, tag: bool = True, router=None,
+         paused: bool = False) -> dict:
     """One pass. With tag False (the tagger is off) only the plugin mail
-    triggers run."""
+    triggers run. With `paused` no model is asked (the module docstring)."""
     now = now or _now()
     graph = graph or _default_graph()
     state = load_state(state_path)
@@ -1223,7 +1235,7 @@ def tick(*, dry_run: bool = False, graph=None, now: datetime | None = None,
     if inbox is None:
         inbox, older, whole = _mail_since(graph, "inbox", since_dt)
         _wait_unread(state, older, inbox, now)
-        inbox += _waiting_mail(graph, state, inbox, now, tag)
+        inbox += _waiting_mail(graph, state, inbox, now, tag, paused)
     if sent is None:
         sent = []
         if tag:
@@ -1233,7 +1245,8 @@ def tick(*, dry_run: bool = False, graph=None, now: datetime | None = None,
     summary = {"since": _iso(since_dt), "inbox_rows": len(inbox), "sent_rows": len(sent)}
     if tag:
         summary["tag"] = tag_messages(inbox, graph=graph, state=state, dry_run=dry_run,
-                                      now=now, vocab=vocab, asker=asker, log_path=log_path)
+                                      now=now, vocab=vocab, asker=asker, log_path=log_path,
+                                      paused=paused)
         summary["flip"] = flip_answered(sent, graph=graph, dry_run=dry_run, now=now,
                                         log_path=log_path)
         if not dry_run:
@@ -1260,6 +1273,9 @@ def tick(*, dry_run: bool = False, graph=None, now: datetime | None = None,
         state["senders"] = {k: v for k, v in (state.get("senders") or {}).items()
                             if (v.get("at") or "") >= scut}
         state["answers"] = _younger(state["answers"], now - WAIT_KEEP)
+        if paused:
+            for row in state["waiting"].values():
+                row["since"] = _iso(now)
         left = _younger(state["waiting"], now - WAIT_KEEP)
         if len(left) < len(state["waiting"]):
             print(f"mail_tagger: {len(state['waiting']) - len(left)} message(s) got no tag in "
@@ -1433,6 +1449,14 @@ def main(argv=None) -> int:
                 "senders": len(st.get("senders") or {}),
                 "state_file": str(STATE_FILE)})
         return 0
+    pause = "running"
+    if args.cmd == "tick" and not args.dry_run and enabled():
+        import ea_config
+        pause, why = ea_config.scheduled_pause()
+        if pause != "running":
+            print(f"{_iso(_now())} mail_tagger: {why} New mail waits for its tags; "
+                  "the work without a model goes on.")
+    refused = int(pause == "unreadable")
     if not enabled():
         if args.cmd == "tick" and _plugin_triggers():
             s, rc = guarded_tick(dry_run=args.dry_run, tag=False)
@@ -1445,9 +1469,9 @@ def main(argv=None) -> int:
         print(f"{_iso(_now())} mail_tagger: disabled (ea-config.json mail_tagger.enabled)")
         return 0
     if args.cmd == "tick":
-        s, rc = guarded_tick(dry_run=args.dry_run)
+        s, rc = guarded_tick(dry_run=args.dry_run, paused=pause != "running")
         if s is None:
-            return rc
+            return rc or refused
     else:
         s = backfill(days=args.days, dry_run=args.dry_run)
         if s is None:
@@ -1470,7 +1494,7 @@ def main(argv=None) -> int:
         print(line)
         for d in (t.get("details") or []) + (f.get("details") or []):
             print(f"  {','.join(d['cats'])} :: {d['subject']}")
-    return 0
+    return refused
 
 
 if __name__ == "__main__":

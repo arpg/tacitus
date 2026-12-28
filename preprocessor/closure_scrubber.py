@@ -3202,6 +3202,16 @@ def cmd_check(args) -> int:
 
     gmail_accounts = _load_user_gmail_accounts() if not args.no_gmail else []
 
+    # Whose move a reopened row is, the local model reads. A pause stops that
+    # one signal: a row it did not read is asked about again on the next run.
+    state, line = "running", ""
+    if not args.dry_run:
+        import ea_config
+        state, line = ea_config.scheduled_pause()
+        if state != "running":
+            print(f"closure_scrubber: {line} No model reads a thread; the other signals are checked.",
+                  file=sys.stderr)
+
     result = scrub_closures(
         open_entries=open_entries,
         outlook_sent=reads.get("sent") or [],
@@ -3211,7 +3221,7 @@ def cmd_check(args) -> int:
         gmail_accounts=gmail_accounts,
         dry_run=args.dry_run,
         outlook_thread_fetch=thread_reader(graph),
-        move_read=_move_reader(graph),
+        move_read=_move_reader(graph) if state == "running" else None,
         mail_read=graph is not None and not ({"sent", "inbox"} & set(reads.get("failed") or [])),
     )
 
@@ -3227,7 +3237,7 @@ def cmd_check(args) -> int:
         for c in result["closures"]:
             print(f"  - {c['id']}: {c['reason']}")
             print(f"      {c['description'][:120]}")
-    return 0
+    return 1 if state == "unreadable" else 0
 
 
 def main() -> int:

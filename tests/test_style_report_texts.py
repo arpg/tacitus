@@ -244,3 +244,67 @@ def test_a_process_that_is_not_the_owners_leaves_the_saved_reports(env):
     env["mp"].setattr(rl, "_owner", lambda: False)
     _run(env, NOVEMBER)
     assert _saved(env, "2026-08.json") == OLD_REPORT, "the owner's next run sweeps them"
+
+
+# ── a pause of the assistant ─────────────────────────────────────────
+
+@pytest.fixture
+def held(env, monkeypatch):
+    """The monthly run and the weekly sync as the schedule makes them."""
+    import ea_config
+    import institution
+    import mail_mediation
+    import style_profiles as sp
+    calls = {"synced": [], "dispatch": [], "local": [], "purge": 0}
+
+    def purge(*a, **k):
+        calls["purge"] += 1
+        return 0
+    monkeypatch.setattr(sa, "fetch", lambda days: list(OCTOBER))
+    monkeypatch.setattr(sa, "dispatch", lambda path, digest: calls["dispatch"].append(path.name) or "sent")
+    monkeypatch.setattr(sa, "read_kept", lambda pairs: calls["local"].append(len(pairs)) or 0)
+    monkeypatch.setattr(dc, "purge", purge)
+    monkeypatch.setattr(institution, "own_domain", lambda: "example.edu")
+    monkeypatch.setattr(mail_mediation, "forward_or_none", lambda *a, **k: None)
+    monkeypatch.setattr(mail_mediation, "check_child_parse", lambda *a, **k: False)
+    monkeypatch.setattr(sp, "cmd_sync", lambda args: calls["synced"].append(1))
+
+    def pause(state):
+        monkeypatch.setattr(ea_config, "scheduled_pause", lambda: (state, "" if state == "running" else "the line."))
+    calls["pause"] = pause
+    monkeypatch.setattr(sys, "argv", ["style_analysis.py", "run", "--dispatch"])
+    calls["run"] = sa.main
+    calls["sync"] = lambda: sp.main(["sync", "--days", "21"])
+    return calls
+
+
+@pytest.mark.parametrize("state, code", [("paused", 0), ("owner-paused", 0), ("unreadable", 1)])
+def test_in_a_pause_the_old_texts_go_and_no_report_is_made(env, held, capsys, state, code):
+    _old_reports(env)
+    _october_captures()
+    held["pause"](state)
+    assert held["run"]() == code
+    assert held["dispatch"] == held["local"] == [] and held["purge"] == 1
+    assert not any(w in _resident_text(env) for w in TEXT_WORDS), "the texts whose cycle is over leave"
+    assert sorted(p.name for p in env["report"].iterdir()) == ["2026-08.json", "2026-09.json", "latest.json"]
+    assert capsys.readouterr().out.splitlines()[0] == "style_analysis: the line."
+
+
+def test_a_held_report_is_made_by_the_first_weekly_sync_after_the_pause(env, held):
+    _october_captures()
+    held["pause"]("paused")
+    held["run"]()
+    assert held["sync"]() == 0 and held["dispatch"] == [] and held["purge"] == 1, "still paused: it waits"
+    held["pause"]("running")
+    assert held["sync"]() == 0
+    assert held["dispatch"] == ["2026-10.json"] and held["local"] == [1]
+    assert _saved(env, "2026-10.json")["draft_edits"]["pairs"] == 2, "the pairs of the pause are in it"
+    assert held["sync"]() == 0 and len(held["dispatch"]) == 1, "made once"
+    assert len(held["synced"]) == 3
+
+
+def test_a_run_with_no_pause_is_as_ever_and_a_sync_after_it_makes_none(env, held):
+    held["pause"]("running")
+    assert held["run"]() == 0 and held["dispatch"] == ["2026-10.json"]
+    held["sync"]()
+    assert len(held["dispatch"]) == 1

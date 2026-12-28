@@ -660,7 +660,7 @@ def _check(monkeypatch, msgs):
     monkeypatch.setattr(scrubber, "_backend_calendar", lambda client: None)
     monkeypatch.setattr(scrubber, "_user_addresses", lambda: {ME})
     monkeypatch.setattr(scrubber, "LOG_PATH", Path(ledger_mod.DB_PATH).parent / "scrubber.log")
-    scrubber.cmd_check(argparse.Namespace(no_gmail=True, dry_run=False, json=False))
+    return scrubber.cmd_check(argparse.Namespace(no_gmail=True, dry_run=False, json=False))
 
 
 def _proposed(rid):
@@ -732,3 +732,20 @@ def test_every_list_of_the_owners_replies_knows_each_signal():
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+@pytest.mark.parametrize("state, code, reads", [("running", 0, 1), ("paused", 0, 0), ("unreadable", 1, 0)])
+def test_in_a_pause_the_hourly_check_asks_no_model_and_reads_the_other_signals(ea, monkeypatch, capsys,
+                                                                               state, code, reads):
+    import ea_config
+    monkeypatch.setattr(ledger_mod, "DB_PATH", ea / "state" / "obligations-ledger.db")
+    monkeypatch.setattr(ea_config, "scheduled_pause", lambda: (state, "" if state == "running" else "the line."))
+    made = []
+    monkeypatch.setattr(whose_move, "reader", lambda graph: made.append(1) or (lambda c: None))
+    conn = _db(ea)
+    _policy(ea, {})
+    _mail_row(conn, "response-s1")
+    here = {"conversationId": "conv-response-s1"}
+    assert _check(monkeypatch, [dict(m, **here) for m in (PAT_ASKS, SAM_ASKS, _mail(ME, SENT_AT, [SAM]))]) == code
+    assert len(made) == reads and _proposed("response-s1") == ("open", "replied_several_asked")
+    assert ("the line." in capsys.readouterr().err) == (state != "running")
