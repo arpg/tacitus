@@ -242,10 +242,31 @@ def test_another_time_in_the_message_leaves_a_right_record_alone(monkeypatch, re
 def test_a_limit_around_the_offered_time_opens_a_thread_with_no_record(monkeypatch):
     found = _detect(monkeypatch, "Tuesday after 2 PM works.", "Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit")
     assert found[0]["acceptance"]["event"] is None and found[0]["offered_times"] == [TUE]
-    # a condition beside the limit is a doubt that no record settles
-    found = _detect(monkeypatch, "Tuesday after 2 PM works if we can use Zoom.", "Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit",
-                    record=("confirmation", TUE))
-    assert found[0]["acceptance"]["event"] is None
+    # a condition or one way to meet beside the limit is a doubt that no record settles
+    for reply in ("Tuesday after 2 PM works if we can use Zoom.", "Tuesday after 2 PM works, only on Zoom.", "Tuesday after 2 works, only on Zoom."):
+        found = _detect(monkeypatch, reply, "Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit", record=("confirmation", TUE))
+        assert found[0]["acceptance"]["event"] is None, reply
+    # nor one for a time outside the limit, or one that another sentence doubts
+    for reply in ("Tuesday after 4 works.", "Tuesday after 2 works. Tuesday works if we can use Zoom.", "2:15 PM might work."):
+        found = _detect(monkeypatch, reply, "Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit", record=("confirmation", TUE))
+        assert found[0]["acceptance"]["event"] is None, reply
+    # and a record of their own proposal is no yes to the offered time
+    found = _detect(monkeypatch, "Tuesday after 2 PM works.", "Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit", record=("proposes-times", TUE))
+    assert found[0]["kind"] == "proposes-times" and found[0]["acceptance"]["event"] is None
+
+
+@pytest.mark.parametrize("offer", ["Tue Dec 1 at 2:15 pm", "Tue Dec 1, 2-4 pm"])
+@pytest.mark.parametrize("reply", ["I can't do Tuesday after 1.", "I can't do Tuesday after 1 PM.", "I am not free until 3 on Tuesday.",
+                                   "I am not free until 3 PM on Tuesday.", "Tuesday 2 or later does not work.", "Tuesday 2 PM or later does not work."])
+def test_a_limit_they_refuse_is_no_yes_with_a_record_either(monkeypatch, offer, reply):
+    assert _detect(monkeypatch, reply, f"Hi Morgan, would {offer} MT work? Kit", record=("confirmation", TUE)) == []
+
+
+@pytest.mark.parametrize("reply", ["Tuesday after 1 works.", "Tuesday after 2 works.", "Tuesday before 4 works."])
+def test_a_limit_inside_an_offered_window_opens_a_thread_and_no_card(monkeypatch, reply):
+    for record in (None, ("confirmation", TUE)):
+        found = _detect(monkeypatch, reply, "Hi Morgan, would Tue Dec 1, 2-4 pm MT work? Kit", record=record)
+        assert found[0]["acceptance"]["event"] is None and found[0]["offered_times"] == ["2026-12-01T14:00:00-07:00"]
 
 
 @pytest.mark.parametrize("offer, at, why", [
