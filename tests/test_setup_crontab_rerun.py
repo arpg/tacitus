@@ -104,6 +104,32 @@ def test_an_install_keeps_one_health_check_line(tmp_path):
     assert _checks(tmp_path) == ours and "# " + OWN_CHECK in crontab.read_text()
 
 
+def test_an_install_keeps_its_own_mail_sorting_line(tmp_path):
+    """An install that already has a line for the mail sorting, before the
+    block or in a crontab from before the block, gets no second one with
+    the switch on, and keeps its line with the switch off. With no line of
+    its own it gets setup's, once, and loses it when the switch goes off."""
+    live = _live_tree(tmp_path)
+    crontab = tmp_path / "crontab"
+    cfg = tmp_path / "home" / ".ea" / "config" / "ea-config.json"
+    cfg.parent.mkdir(parents=True)
+    own = "*/2 * * * * python3 /opt/ea-system/preprocessor/mail_tagger.py tick >> /x/t.log 2>&1"
+
+    def ticks(on: bool) -> list[str]:
+        cfg.write_text(json.dumps({"mail_tagger": {"enabled": on}}))
+        _run_setup(tmp_path, live)
+        return [j for j in _jobs(crontab.read_text()) if "mail_tagger.py" in j]
+
+    for _ in range(2):
+        ours = ticks(True)
+        assert len(ours) == 1 and str(live) in ours[0], ours
+    assert ticks(False) == []
+    fenced = crontab.read_text()
+    for text in (f"{own}\n{fenced}", f"{EARLIER}{own}\n"):
+        crontab.write_text(text)
+        assert ticks(True) == ticks(True) == ticks(False) == [own]
+
+
 def test_which_lines_run_the_health_check():
     import sys
     sys.path.append(str(ROOT / "scripts" / "install"))

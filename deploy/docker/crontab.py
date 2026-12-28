@@ -19,6 +19,8 @@ its mode):
     deferred sends, which need the chat platform, and the web chat's
     nightly backup where the web chat runs (the owner's chat.json in the
     private directory says so);
+  - with mail sorting on (mail_tagger.enabled in ea-config.json): the mail
+    tagger (left out when the owner's own extra lines run it);
   - the admissions filter and digest, when ea-config.json enables them
     (a host install adds these two by hand);
   - one line per schedule of each plugin in ~/.ea/plugins: a v1 plugin
@@ -253,6 +255,7 @@ def render(profile: str | None, code: Path, ea_dir: Path, log_dir: Path, extra: 
     jobs = install_plan.wanted_jobs(
         reports=schedule, chat=ea_config.PROFILE_FEATURES[mode]["chat"], drafting=drafting,
         webchat=install_plan.webchat_runs(block),
+        sorting=install_plan.sorting_on(cfg),
         admissions=isinstance(admissions, dict) and bool(admissions.get("enabled")),
         own_lines="\n".join(own))
     lines = [f"# EA cron jobs for the {mode} mode. Written by deploy/docker/crontab.py",

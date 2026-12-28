@@ -454,8 +454,8 @@ echo ""
 # (tests/test_setup_crontab_schedule.py holds the docs and the Docker
 # schedule to these lines). This script works out the features the table asks about:
 # the chat (the mode), drafting, reports.schedule (weekdays, daily, or none,
-# which leaves the report agents to a run by hand) and whether the web chat
-# runs.
+# which leaves the report agents to a run by hand), whether the web chat
+# runs and whether mail sorting is on (mail_tagger.enabled).
 HAS_DRAFTING=$(EA_DIR="$EA_DIR" python3 "$SCRIPT_DIR/preprocessor/ea_config.py" features --profile "$PROFILE" 2>/dev/null \
     | python3 -c 'import json, sys; print(1 if json.load(sys.stdin).get("drafting") else 0)' 2>/dev/null || echo 1)
 REPORT_SCHEDULE=$(EA_DIR="$EA_DIR" python3 "$SCRIPT_DIR/preprocessor/ea_config.py" reports 2>/dev/null || echo weekdays)
@@ -475,12 +475,16 @@ esac
 RESIDENT_CONFIG=$("$OWNER_IO" read "$EA_DIR/config/ea-config.json" 2>/dev/null || true)
 HAS_WEBCHAT=$(printf '%s' "$RESIDENT_CONFIG" | python3 "$SCRIPT_DIR/scripts/install/install_plan.py" webchat \
     --private-dir "${EA_PRIVATE_DIR:-$OWNER_PRIVATE_DIR}" 2>/dev/null || echo 0)
+HAS_SORTING=$(printf '%s' "$RESIDENT_CONFIG" | python3 "$SCRIPT_DIR/scripts/install/install_plan.py" sorting \
+    2>/dev/null || echo 0)
 
-# The crontab there is now goes along: a health check line of your own,
-# outside this script's block, stays, and the block then gets no second one.
+# The crontab there is now goes along: a health check or mail sorting line
+# of your own, outside this script's block, stays, and the block then gets
+# no second one.
 if ! CRONTAB_ENTRIES=$(python3 "$SCRIPT_DIR/scripts/install/install_plan.py" cron --profile "$PROFILE" \
         --code "$CODE_DIR" --log-dir "$OWNER_LOG_DIR" --reports "$REPORT_SCHEDULE" \
         --chat "$HAS_CHAT" --drafting "$HAS_DRAFTING" --webchat "$HAS_WEBCHAT" \
+        --sorting "$HAS_SORTING" \
         --crontab - <<<"$(crontab -l 2>/dev/null || true)"); then
     echo "scripts/install/setup.sh: could not write the cron lines (scripts/install/install_plan.py cron failed; its message is above)." >&2
     exit 1

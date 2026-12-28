@@ -178,6 +178,42 @@ def test_the_docs_and_the_docker_schedule_list_the_lines_setup_writes(tmp_path):
         assert theirs == written, (mode, written - theirs, theirs - written)
 
 
+SORTING = ("1-59/2 * * * *", "preprocessor/mail_tagger.py tick")
+
+
+def test_the_mail_sorting_line_follows_its_switch(tmp_path):
+    """With mail_tagger.enabled true, setup.sh and the Docker schedule add
+    the one line the docs name, in every mode and on a Mac; with it off,
+    absent, or anything but a literal true, neither writes it."""
+    sections, _by_hand = _doc_lists()
+    assert sections['with mail sorting on (every mode, "mail_tagger": {"enabled": true})'] == {SORTING}
+    docker = _docker_crontab()
+
+    def lines(mode, block, system=None):
+        base = tmp_path / (system or "Linux")
+        cfg = base / "home" / ".ea" / "config"
+        cfg.mkdir(parents=True, exist_ok=True)
+        live = base / "opt-ea-system"
+        if not live.exists():
+            _live_tree(base)
+        config = {"chat": {"frontend": "web"}, **block}
+        (cfg / "ea-config.json").write_text(json.dumps(config))
+        _run_setup(base, live, profile=mode, system=system)
+        host = _keys(_jobs((base / "crontab").read_text()), str(live))
+        config.update(profile=mode, profile_version=2)
+        box = _keys(_jobs(_docker_text(docker, tmp_path, mode, config)), "/opt/ea-system")
+        assert host == box, (mode, block)
+        return host
+
+    for mode in ("reviewer", "assistant"):
+        off = lines(mode, {})
+        assert SORTING not in off
+        assert lines(mode, {"mail_tagger": {"enabled": True}}) == off | {SORTING}, mode
+    assert SORTING in lines("assistant", {"mail_tagger": {"enabled": True}}, system="Darwin")
+    for block in ({"enabled": False}, {"enabled": "yes"}, {"model": "haiku"}, True):
+        assert lines("assistant", {"mail_tagger": block}) == lines("assistant", {}), block
+
+
 def test_the_docker_backup_line_follows_the_owners_chat_file(tmp_path):
     """The container writes the web chat's backup where the host does: in a
     chat mode where the web chat runs, by the owner's chat.json when it is

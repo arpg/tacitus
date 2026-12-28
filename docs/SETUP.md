@@ -1510,6 +1510,11 @@ same entries (see docs/docker.md, "Modes and cron jobs"):
 # token, the closure labels): a snapshot each night in
 # ~/.ea-private/backups/webchat, seven days kept (Web chat, Backups).
 33 3 * * *         /opt/ea-system/scripts/webchat-backup.sh >> ~/.ea-private/logs/webchat-backup.log 2>&1
+
+# ---- with mail sorting on (every mode, "mail_tagger": {"enabled": true}) ----
+# Puts Outlook categories or Gmail labels on new mail
+# (docs/ea/outlook-categories.md). Setup asks whether you want it.
+1-59/2 * * * *     python3 /opt/ea-system/preprocessor/mail_tagger.py tick >> ~/.ea-private/logs/mail-tagger.log 2>&1
 ```
 
 `./run-agent.sh morning-briefing --now` runs the briefing by hand at any hour (`--now`
@@ -1541,7 +1546,8 @@ its old block once, except for the admissions digest line.
 An hourly update does not change the crontab. When a new version adds a line,
 such as the health check, run `./scripts/install/setup.sh --install-cron` once.
 If a line outside the markers already runs the health check
-(`sentinel.py check`), setup keeps it and writes no second one.
+(`sentinel.py check`) or the mail sorting (`mail_tagger.py tick`), setup
+keeps it and writes no second one.
 
 On an install that keeps a `crontab.master`, add lines to the master and
 run `crontab <master>`. The sentinel's `crontab_drift` check compares the

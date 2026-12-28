@@ -166,6 +166,22 @@ def test_admissions_jobs_follow_the_config_switch():
     assert "admissions_filter.py sweep" in on and "run-agent.sh admissions-digest" in on
 
 
+def test_the_mail_sorting_job_follows_the_config_switch():
+    """The line is there while mail_tagger.enabled is true and absent with
+    it off or not set. A line of the owner's own takes its place."""
+    table = f"1-59/2 * * * *  python3 {CODE}/preprocessor/mail_tagger.py tick >> {LOGS}/mail-tagger.log 2>&1"
+    for block, want in (({}, []), ({"mail_tagger": {"enabled": False}}, []),
+                        ({"mail_tagger": {"enabled": True}}, [table])):
+        jobs = _jobs(_render("reviewer", _ea_dir({"profile": "reviewer", **block})))
+        assert [j for j in jobs if "mail_tagger.py" in j] == want, block
+    ea = _ea_dir({"profile": "reviewer", "mail_tagger": {"enabled": True}})
+    extra = ea / "crontab.extra"
+    own = "*/2 * * * *  python3 /opt/ea-system/preprocessor/mail_tagger.py tick"
+    extra.write_text(own + "\n")
+    extra.chmod(0o600)
+    assert [j for j in _jobs(_render("reviewer", ea, extra)) if "mail_tagger.py" in j] == [own]
+
+
 def test_plugin_lines_take_only_plain_fields():
     ea = _ea_dir({"profile": "reviewer"})
     logs = Path(tempfile.mkdtemp(prefix="ea-test-docker-logs-"))
