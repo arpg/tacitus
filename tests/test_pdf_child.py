@@ -189,7 +189,7 @@ def _ask_with_files(monkeypatch=None, change=None):
     chat = Chat("Apply by March 3.")
     out = mail_ask.ask("When is the call due?", conversation_id=CONV, graph=WithFiles(msgs),
                        chat=chat, cfg=rl.config())
-    return out, chat.calls[0]["messages"]
+    return out, chat.calls and chat.calls[0]["messages"]
 
 
 @needs_reader
@@ -350,19 +350,23 @@ def _older(frm, quotes=""):
             "body": {"contentType": "text", "content": text}}
 
 
-@pytest.mark.parametrize("change", [
-    lambda msgs: msgs[1].update(bccRecipients=[{"emailAddress": {"address": OFFICER}}]),
-    lambda msgs: msgs[2]["body"].update(content=_older(ORGANIZER, quotes=OFFICER)["body"]["content"]),
-], ids=["hidden", "quoted"])
-def test_the_mail_question_asks_the_gates_own_decision_for_the_assistant_account(env, monkeypatch, change):
+def test_the_mail_question_asks_the_gates_own_decision_for_the_assistant_account(env, monkeypatch):
     calls = _level(monkeypatch, pdf_child.SEPARATED)
     _guard(monkeypatch)
     _ask_with_files()
     assert {c[2] for c in calls} == {"assistant-made-up"}
     calls.clear()
     monkeypatch.setattr(mp, "_FILE_THREADS", {})
-    _ask_with_files(change=change)
+    _ask_with_files(change=lambda msgs: msgs[1].update(bccRecipients=[{"emailAddress": {"address": OFFICER}}]))
     assert {c[2] for c in calls} == {""}
+
+
+def test_a_mail_question_about_a_thread_that_quotes_a_kept_person_reads_no_file(env, monkeypatch):
+    calls = _level(monkeypatch, pdf_child.SEPARATED)
+    _guard(monkeypatch)
+    quoting = _older(ORGANIZER, quotes=OFFICER)["body"]["content"]
+    out, asked = _ask_with_files(change=lambda msgs: msgs[2]["body"].update(content=quoting))
+    assert out["error"] == mail_ask.LOCAL_REFUSAL and not asked and calls == []
 
 
 def test_the_assistant_account_is_asked_about_once_for_a_message():

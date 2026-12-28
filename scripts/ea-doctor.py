@@ -3821,6 +3821,17 @@ def check_cron_python(text: str, system: str | None = None, version_of=_python_v
     ok(name, f"{py} ({ver[0]}.{ver[1]})")
 
 
+def check_cron_health_check(text: str) -> None:
+    """A crontab from before setup wrote the health check has no line for
+    it, and an update does not change the crontab."""
+    sys.path.append(str(REPO / "scripts" / "install"))  # appended: shadows nothing
+    import install_plan
+    if not install_plan.HEALTH_CHECK.search(text):
+        master = Path.home() / "crontab.master"  # setup writes no line there
+        warn("crontab: health check", "no line runs it, so nothing tells you when the bot or a job stops",
+             "./scripts/install/setup.sh --install-cron" + (f", then crontab -l > {master}" if master.exists() else ""))
+
+
 def check_cron():
     # The owner's copy in the home directory, the file the sentinel compares
     # against (sentinel.CRONTAB_MASTER), not one in the repo.
@@ -3841,12 +3852,14 @@ def check_cron():
                      "./scripts/install/setup.sh --install-cron")
                 return
             check_cron_python(r.stdout)
+            check_cron_health_check(r.stdout)
         warn("crontab.master", f"{master} missing (the cron schedule the sentinel compares against)",
              f"crontab -l > {master}")
         return
     r = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
     if r.returncode == 0:
         check_cron_python(r.stdout)
+        check_cron_health_check(r.stdout)
     if r.returncode != 0:
         fail("crontab", "no crontab installed", f"crontab {master}")
         return

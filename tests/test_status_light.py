@@ -119,6 +119,15 @@ def test_the_sentinel_ok_problem_noise_and_an_unknown_check(ctx):
     assert L.src_sentinel(ctx) == []
 
 
+def test_old_results_wait_for_the_next_run_and_a_pause_explains_them(ctx, monkeypatch):
+    """A computer that woke gives the sentinel some minutes to run, and a
+    paused install runs no check."""
+    sentinel(ctx, [], checked=NOW - 3600)
+    assert [c.grace_s for c in L.src_sentinel(ctx)] == [L.SENTINEL_GRACE_S]
+    monkeypatch.setattr(ea_config, "scheduled_pause", lambda *a, **k: ("paused", "paused"))
+    assert L.src_sentinel(ctx) == []
+
+
 def test_stale_sentinel_results_say_the_checks_stopped(ctx):
     sentinel(ctx, [], checked=NOW - 3 * 3600)
     [c] = L.src_sentinel(ctx)
@@ -455,7 +464,7 @@ def test_the_sentinel_keeps_one_breaker_outage_one_alert(tmp_path, monkeypatch):
     S.cmd_check(as_json=True, force_alert=False)
     assert len(posted) == 2
     # any other check still alerts on a different failure of itself
-    assert S._fingerprint_detail("ea_bot_login", "a") != S._fingerprint_detail("ea_bot_login", "b")
+    assert S._problem_keys("ea_bot_login", "a") != S._problem_keys("ea_bot_login", "b")
 
 
 @pytest.mark.parametrize("check, whose, words", [
@@ -1318,6 +1327,7 @@ def test_the_sentinel_sees_a_lost_outlook_sign_in_in_the_ledger_syncs_last_line(
 
 def test_the_sentinel_skips_the_mediator_where_there_is_no_systemctl(monkeypatch):
     import sentinel as S
+    monkeypatch.setattr(S.sentinel_host, "kind", lambda: "linux")
     monkeypatch.setattr(S.shutil, "which", lambda name: None)
     assert S.check_mail_mediator() == (True, "mediator check skipped (no systemctl)")
 
@@ -1683,6 +1693,7 @@ def test_a_failed_run_in_a_log_is_not_a_second_condition_but_a_failed_attempt_fi
     logs = tmp_path / "joblogs"
     logs.mkdir()
     monkeypatch.setattr(S, "LOG_DIR", logs)
+    monkeypatch.setattr(S, "_bootstrap", lambda *a, **k: 0.0)   # no new install, whose first day is quiet
     (logs / "morning-briefing-20260610-040001.log").write_text("OUTPUT VALIDATION FAILED\nretried\nPosted.\n")
     ok, detail = S.check_recent_failures()
     assert not ok and "OUTPUT VALIDATION FAILED" in detail   # the sentinel's own alert keeps it

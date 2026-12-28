@@ -124,14 +124,15 @@ def _cut(text: str, limit: int = MAX_TEXT_BYTES) -> str:
     return data[:limit].decode("utf-8", errors="ignore").rstrip() + "\n..."
 
 
-def build_request(settings: dict, title: str, text: str, token: str = "") -> urllib.request.Request:
+def build_request(settings: dict, title: str, text: str, token: str = "", note: str = "") -> urllib.request.Request:
     """The POST for one push. The title travels as a header, so it is kept
-    to ASCII."""
+    to ASCII. `note` is what a push without the text says in place of the
+    line about a new report."""
     url = str(settings["ntfy_url"]).strip().rstrip("/") + "/" + str(settings["topic"]).strip()
     if settings.get("include_text") is True and text.strip():
         body = _cut(text.strip())
     else:
-        body = "A new report is ready on the board and in ~/.ea/state/reports/."
+        body = note or "A new report is ready on the board and in ~/.ea/state/reports/."
     headers = {"Title": _ascii(title) or _ascii(_brand.assistant()) or "Report",
                "Tags": "memo"}
     if settings.get("include_text") is True:
@@ -155,8 +156,8 @@ def send(req: urllib.request.Request, opener=None) -> None:
 
 
 def push(agent: str, text: str, *, settings: dict | None = None, token: str | None = None,
-         opener=None) -> str:
-    """Push one report. Returns 'sent', 'off' (no push set up) or
+         opener=None, note: str = "") -> str:
+    """Push one report, or a health alert (sentinel.py). Returns 'sent', 'off' (no push set up) or
     'invalid: <why>'; raises when the send itself fails."""
     if settings is None:
         settings = load_settings()
@@ -167,7 +168,7 @@ def push(agent: str, text: str, *, settings: dict | None = None, token: str | No
         return "invalid: " + "; ".join(bad)
     if token is None:
         token = _owner_trust.owner_secret(TOKEN_NAME)
-    send(build_request(settings, title_for(agent), text, token), opener=opener)
+    send(build_request(settings, title_for(agent), text, token, note), opener=opener)
     return "sent"
 
 

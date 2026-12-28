@@ -168,24 +168,13 @@ import tempfile as _tf
 _tf.tempdir = os.path.realpath(_tf.gettempdir())
 os.environ["TMPDIR"] = _tf.tempdir
 
-# The owner-private dir defaults to ~/.ea-private in the real passwd home
-# (owner_trust.private_dir), which no test may touch. What runs before a
-# test file is collected gets a throwaway one; each file gets its own
-# (pytest_collectstart).
+# The owner-private dir, the EA tree and the resident's home: a throwaway
+# one for each that the environment does not name (_own_folders.py). Each
+# test file gets a private dir and a tree of its own (pytest_collectstart).
 import sys as _sys
 _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _own_folders  # noqa: E402,F401
 import _tmp_retention as _retention  # noqa: E402  (a sandbox made here is marked in use)
-if not os.environ.get("EA_PRIVATE_DIR"):
-    import tempfile as _tempfile
-    os.environ["EA_PRIVATE_DIR"] = _tempfile.mkdtemp(prefix="ea-private-test-")
-    _retention.mark_in_use(os.environ["EA_PRIVATE_DIR"])
-# The resident's home (owner_trust.resident_home) defaults to the ea-bot
-# account's, which no test may touch: any test run that names none gets a
-# throwaway one, as tests/run_wall.py gives each file.
-if not os.environ.get("EA_BOT_HOME"):
-    import tempfile as _tempfile
-    os.environ["EA_BOT_HOME"] = _tempfile.mkdtemp(prefix="ea-bot-home-test-")
-    _retention.mark_in_use(os.environ["EA_BOT_HOME"])
 # The host tools no test may run for real (crontab, systemctl, pip, root
 # through sudo, ...) are guarded in a pytest run outside the wall too: the
 # wall's guard first on PATH and its hook in this process
@@ -222,9 +211,6 @@ import msal
 from unittest.mock import MagicMock
 msal.PublicClientApplication = MagicMock()
 msal.ConfidentialClientApplication = MagicMock()
-if not os.environ.get("EA_DIR"):
-    os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-session-")
-    _retention.mark_in_use(os.environ["EA_DIR"])
 
 # The calendar and scheduling tests state their clocks in one zone, the
 # first install's, and a sandbox with no profile takes the user's zone from
