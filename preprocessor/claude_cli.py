@@ -553,8 +553,9 @@ def owner_signed_in() -> bool | None:
     """Whether the Claude in the owner's own account, the one that sorts the
     mail (mail_tagger._claude_cmd), is there and signed in, by its own word.
     None when it did not say."""
+    import claude_login
     try:
-        r = _auth_status(os.environ.get("EA_CLAUDE_BIN") or "claude")
+        r = _auth_status(claude_login.owner_binary() or os.environ.get("EA_CLAUDE_BIN") or "claude")
         said = json.loads(r.stdout.strip() or "{}") if r is not None else {}
     except FileNotFoundError:
         return False

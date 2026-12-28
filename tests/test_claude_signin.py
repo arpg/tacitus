@@ -261,16 +261,14 @@ def test_a_new_sign_in_that_no_kept_token_hides_ends_the_owners_lost_one(place, 
     assert C.owner_refused() is not ended
 
 
-@pytest.mark.parametrize("kind", ["linux", "darwin"])
-def test_after_a_sign_in_at_the_computer_settings_says_when_the_row_changes(place, monkeypatch, kind):
+def test_after_a_sign_in_at_the_computer_settings_says_when_the_row_changes(place):
     """The record of the refused run stays until the next one, so the row
     does not only ask for the step that the person has done."""
-    monkeypatch.setattr(sys, "platform", kind)
     C.note_owner("Not logged in. Please run /login")
     assert C.state(O)[0] is True, "the new login is in place"
     row = H._claude_row()
     assert "After you sign in, this changes once mail is sorted again." in row["words"]
-    assert row.get("step") == (None if kind == "linux" else "claude auth login")
+    assert "step" not in row
     C.note_owner("")
     assert H._claude_row() == {"ok": True, "words": "Signed in."}
     (place.homes[O] / ".claude" / "login.json").unlink()
@@ -1043,7 +1041,8 @@ def test_the_row_warns_some_days_before_the_login_ends(row, place, monkeypatch):
     got = row(ends=soon.isoformat())
     assert "action" not in got and got["step"] == f"bash {C.TOKEN_SCRIPT}"
     got = row(out=(O,))
-    assert got["words"].startswith("Signed out for sorting your mail.") and got["step"] == "claude auth login"
+    assert "Claude cannot sort your mail on a Mac" in got["words"] and got["step"] == C.SORTING_STEP
+    assert "Codex" not in got["words"] and "pick Codex below" in row("claude", "codex", out=(O,))["words"]
 
 
 def test_the_switch_to_codex_is_named_only_where_codex_is_set_up(row):

@@ -91,9 +91,9 @@ computer knows, from `scripts/install/setup_accounts.py`, a row to add one as ki
 account whose mail is read when two or more are ticked, then the app registration values of an
 Outlook account; never a sign-in. On a Mac whose Mail and Calendar were not read, a button posts
 `POST /api/accounts/mac`, which lets macOS ask on the Mac's screen and returns the list again),
-`sorting` (whether to sort new mail as it comes in, yes by default; left out when the mailbox takes no
-labels), `drive` (the Google accounts the Drive reader signs in, never the sign-in itself), `reimbursement`,
-`vip`, `push`. A phase that asks this install nothing is left out. Each screen shows its reason
+`sorting` (whether to sort new mail as it comes in, yes by default; left out where sorting cannot work:
+docs/SETUP.md, "Sort new mail as it comes in"), `drive` (the Google accounts the Drive reader signs in,
+never the sign-in itself), `reimbursement`, `vip`, `push`. A phase that asks this install nothing is left out. Each screen shows its reason
 under the intro ("Why this step"). Each question shows its reason above its help. Each remaining
 command on the last screen shows why it is needed. Next posts the phase. An error shows under its
 field. The mode, the kind of work (the pack: only `academic` is asked the academic styles and the

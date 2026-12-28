@@ -509,14 +509,24 @@ labels needs one more Google permission, `gmail.modify`.
 **Sort new mail as it comes in.** Setup asks this once, after the accounts.
 Yes is the default. The tagger then puts labels on each new message
 (categories in Outlook), such as `needs-reply`. It moves and deletes nothing.
-It uses your Claude or Codex plan, or your own model where you have one. Mail
+It uses your Claude or Codex plan, or your own model if you have one. Mail
 that you keep from Claude and Codex never goes to them. The answer is
 `mail_tagger.enabled` in `ea-config.json`, and the schedule has the tagger's
-line while it is true. Setup does not ask when the mailbox takes no labels:
-Gmail without label changes, or Apple Mail. It also does not ask on a reviewer
-install that writes no drafts. An update never asks and never turns it on. On
-an install that already works without it, the default is no. To change it
-later:
+line while it is true.
+
+Setup does not ask where sorting cannot work, and in a terminal one line says
+why:
+
+- The mailbox takes no labels: Gmail without label changes, or Apple Mail.
+- A reviewer install writes no drafts.
+- On a Mac, Claude is the one that would sort. Claude Code keeps your sign-in
+  in the keychain, which a scheduled job cannot open. Codex can sort, or a
+  model of your own. With Codex set up: `python3 preprocessor/model_routing.py
+  set-hosted codex --task tagging`.
+
+Where sorting is on, setup always asks, so that you can turn it off. An update
+never asks and never turns it on. On an install that has made a briefing or a
+ledger without it, the default is no. To change it later:
 
 ```bash
 python3 scripts/install/user_init.py --phase sorting
@@ -2531,7 +2541,8 @@ builder) is the normal state of a new install.
   auth login`. Where that Claude sorts your mail, the sentinel's
   `owner_claude_login` and the status light say when Anthropic turned its
   last run away. After a sign-in at the computer, both change once mail is
-  sorted again.
+  sorted again. On a Mac a new sign-in does not help there, so both name Codex
+  or `user_init.py --phase sorting`, which turns sorting off.
 - **The Codex sign-in has ended** (the doctor's `ea-bot: Codex login` or
   `your Codex login`, the sentinel's `ea_bot_codex_login` or
   `owner_codex_login`, or the status light's "Codex sign-in needs you"):

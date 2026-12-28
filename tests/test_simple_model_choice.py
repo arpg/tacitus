@@ -279,7 +279,7 @@ def test_the_setup_page_and_the_terminal_ask_no_model_question():
     for q in Q._all_questions():
         text = " ".join(str(q.get(k) or "") for k in ("key", "label", "help", "why"))
         if q["key"] == "mail-sorting":
-            text = text.replace("It uses your Claude or Codex plan.", "")
+            text = text.replace("It uses your Claude or Codex plan, or your own model if you have one.", "")
         assert not words.search(text), q.get("key")
 
 

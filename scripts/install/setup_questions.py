@@ -984,7 +984,8 @@ WHY = {
     "graph-sign-in-now": "Without a sign-in {assistant} cannot read your mail. Signing in now lets the "
                          "later steps check that it works.",
     "mail-sorting": "{assistant} puts labels on each new message (categories in Outlook), such as "
-                    "\"needs-reply\". It moves and deletes nothing. It uses your Claude or Codex plan.",
+                    "\"needs-reply\". It moves and deletes nothing. It uses your Claude or Codex plan, "
+                    "or your own model if you have one.",
     "google-calendar-now": "A Google calendar counts toward your free time only after its "
                            "account signs in. You can also do it later.",
     "slack-bot-token": "{assistant} posts to you on Slack with this token. Setup keeps it in a file "
