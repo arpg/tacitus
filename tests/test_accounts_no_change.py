@@ -76,7 +76,7 @@ def _msg(mid, subject, preview, *, frm="sol.dunmore11@example.edu",
         "from": {"emailAddress": {"address": frm, "name": name}},
         "sender": {"emailAddress": {"address": frm, "name": name}},
         "toRecipients": [{"emailAddress": {"address": OWNER, "name": "Wren Fairbanks"}}],
-        "ccRecipients": [],
+        "ccRecipients": [], "bccRecipients": [],
         "receivedDateTime": _iso(NOW - timedelta(minutes=minutes_ago)),
         "sentDateTime": _iso(NOW - timedelta(minutes=minutes_ago + 1)),
         "importance": importance,
@@ -459,7 +459,7 @@ def test_the_gmail_backend_meets_the_message_shape_of_the_graph_fixture():
     for want in INBOX + SENT:
         m = got[want["id"]]
         for field in ("id", "conversationId", "subject", "bodyPreview", "from", "sender",
-                      "toRecipients", "ccRecipients", "receivedDateTime", "sentDateTime",
+                      "toRecipients", "ccRecipients", "bccRecipients", "receivedDateTime", "sentDateTime",
                       "importance", "isRead", "isDraft", "hasAttachments", "categories", "flag"):
             assert m[field] == want[field], (want["id"], field)
     assert got["MSG-ASK-1"]["parentFolderId"] == b.get_folder("inbox")["id"]

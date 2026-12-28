@@ -264,7 +264,7 @@ shadow` (and moves `shadow_until` for the latter).
   your machine, away from every hosted model: Claude, Codex, or one added
   later (a chat turn you type reads it in full unless `chat_reads` is
   `off`). A domain covers its subdomains (`mil` covers `army.mil`). Every
-  participant (from, to, cc) is checked; with `admissions` on (the
+  participant (from, to, cc and, on the user's own mail, bcc) is checked; with `admissions` on (the
   default), applicant mail counts too. How far each message is kept is
   its keep level, below ("Keep from frontier models"). `domains` and
   `addresses` are lists; one domain or one address written as plain text

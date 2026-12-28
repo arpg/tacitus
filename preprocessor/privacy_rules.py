@@ -920,13 +920,23 @@ def _name(rec) -> str:
     return (((rec or {}).get("emailAddress") or {}).get("name") or "").strip()
 
 
-def participants(msg: dict) -> list[str]:
-    out = []
-    for a in [_addr(msg.get("from"))] + [_addr(r) for k in ("toRecipients", "ccRecipients")
-                                         for r in msg.get(k) or []]:
-        if a and a not in out:
-            out.append(a)
-    return out[:PARTICIPANT_CAP]
+def participants(msg: dict, *, hidden: bool = True) -> list[str]:
+    """Everyone on a message, its sender first. The Bcc line, which the
+    mailbox shows on the user's own mail alone, counts unless `hidden` is
+    False."""
+    fields = ("toRecipients", "ccRecipients", *(("bccRecipients",) if hidden else ()))
+    everyone = [_addr(msg.get("from")), *(_addr(r) for k in fields for r in msg.get(k) or [])]
+    return list(dict.fromkeys(a for a in everyone if a))
+
+
+def _facts_people(everyone: list[str], ctx: dict) -> list[str]:
+    """The participants a record holds: the first PARTICIPANT_CAP, and each
+    one after them that a rule names."""
+    named = [r for r in ctx.get("rules") or [] if r.get("match") in ("person", "domain")]
+    return everyone[:PARTICIPANT_CAP] + [
+        a for a in everyone[PARTICIPANT_CAP:]
+        if any(a == r.get("value") if r["match"] == "person" else _in_domain(a, str(r.get("value") or ""))
+               for r in named)]
 
 
 # The people one message quotes that are decided one by one. A message with
@@ -976,9 +986,12 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
     user's own is applicant mail only by the words it quotes from someone
     outside. Stored on the record as keep_facts; no text is kept."""
     cfg = cfg if cfg is not None else remote_llm.config()
-    people = participants(msg)
+    everyone = participants(msg)
+    people = everyone
+    if len(everyone) > PARTICIPANT_CAP:
+        people = _facts_people(everyone, ctx if ctx is not None else context())
     listed = ""
-    for a in people:
+    for a in everyone:
         listed = remote_llm.keep_reason(a, cfg)
         if listed:
             break
@@ -998,8 +1011,9 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
         if not said.get("score"):
             said = af.match(msg.get("subject") or "", body or "")
         if own:
-            others = [a for a in people if a not in user]
-            inside = bool(others) and all(af.is_internal(a) for a in others)
+            others = [a for a in everyone if a not in user]
+            inside = any(a not in user for a in participants(msg, hidden=False)) and \
+                all(af.is_internal(a) for a in others)
             # A quote that names nobody is a colleague's when every other
             # person on the message is one.
             facts["quoted"] = [a for a in said["quoted"] if a not in user

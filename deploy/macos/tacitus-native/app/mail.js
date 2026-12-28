@@ -108,6 +108,7 @@ function record(m, acctName, boxName, full) {
     sender: safe(() => m.sender(), ''),
     to: safe(() => m.toRecipients().map(address), []),
     cc: safe(() => m.ccRecipients().map(address), []),
+    bcc: safe(() => m.bccRecipients().map(address), []),
     date_received: iso(safe(() => m.dateReceived(), null)),
     date_sent: iso(safe(() => m.dateSent(), null)),
     read: safe(() => m.readStatus(), false),

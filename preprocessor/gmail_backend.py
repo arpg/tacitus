@@ -29,6 +29,8 @@ Each message is a dict in Graph's shape, built from one users.messages.get
     sender                the Sender header, else From
     toRecipients          the To header, one entry per address
     ccRecipients          the Cc header, one entry per address
+    bccRecipients         the Bcc header, which Gmail keeps on sent mail
+                          and drafts
     receivedDateTime      internalDate (milliseconds) as ISO 8601 UTC, "Z"
     sentDateTime          the Date header in UTC, else internalDate
     importance            the Importance or X-Priority header ("high" for
@@ -328,6 +330,7 @@ def to_message(msg: dict, user_labels: dict | None = None, full_body: bool = Fal
         "sender": _one(h["sender"]) if h.get("sender") else frm,
         "toRecipients": _many(h.get("to", "")),
         "ccRecipients": _many(h.get("cc", "")),
+        "bccRecipients": _many(h.get("bcc", "")),
         "receivedDateTime": received,
         "sentDateTime": _iso_header(h.get("date", "")) or received,
         "importance": _importance(h),

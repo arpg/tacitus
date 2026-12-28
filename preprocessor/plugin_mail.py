@@ -157,7 +157,7 @@ def is_bulk(headers) -> bool:
 
 def _addresses(msg: dict) -> list[str]:
     out = [_addr(msg.get("from"))]
-    for key in ("toRecipients", "ccRecipients"):
+    for key in ("toRecipients", "ccRecipients", "bccRecipients"):
         out += [_addr(r) for r in msg.get(key) or []]
     return [a for a in out if a]
 

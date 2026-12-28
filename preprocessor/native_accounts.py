@@ -690,6 +690,7 @@ def graph_message(rec: dict, *, role: str = "", full: bool = False) -> dict:
         "from": _addr(name, address),
         "toRecipients": _recipients(rec.get("to")),
         "ccRecipients": _recipients(rec.get("cc")),
+        "bccRecipients": _recipients(rec.get("bcc")),
         "receivedDateTime": _graph_time(rec.get("date_received")),
         "sentDateTime": _graph_time(rec.get("date_sent")),
         "bodyPreview": " ".join(preview.split())[:255],

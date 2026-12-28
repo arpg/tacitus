@@ -57,7 +57,7 @@ HANDOFF_LEVELS = privacy_rules.OPEN_LEVELS
 LABELS = ("kept_from_frontier", "kept_from_claude")
 _FROM_PLAIN = {v: k for k, v in privacy_rules.PLAIN.items()}
 _ADDRESS_KEYS = ("from", "from_email", "sender")
-_LIST_KEYS = ("to", "cc")
+_LIST_KEYS = ("to", "cc", "bcc")
 # Who asked on a row before the person it names now (preprocess's reopen).
 _EARLIER_KEY = "earlier_senders"
 

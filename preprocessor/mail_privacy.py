@@ -2803,7 +2803,7 @@ UNREAD_NOTE = ("The remote model has not read a message marked remote_unread. If
                "also marked read_again, get that message once more in a minute with "
                "get-message; if it is still unread then, ask the user what it says. "
                "Without read_again, a new read does not help now: ask the user.")
-_HEADER_KEYS = ("from", "to", "cc", "sender", "recipients", "participants")
+_HEADER_KEYS = ("from", "to", "cc", "bcc", "sender", "recipients", "participants")
 SEAL_VERBS = {"get-message", "get-conversation", "search-mail", "list-mail"}
 SEAL_BUDGET_S = 75.0
 SEAL_INLINE_CAP = 12        # threads fetched per sync_briefs pass
@@ -2956,7 +2956,8 @@ def _text_counts(rec: dict | None, dec: dict | None, msg: dict, text: str) -> bo
     (WHOLE_SCORE). A record of applicant mail says all that a text can say,
     with the act of the user that opens it (privacy_rules.OWNER_ACTS), and so
     does one of the user's own message made with the words it quotes. Whom
-    the text quotes counts for these too (_quoted_closer)."""
+    the text quotes and who is on the message count for these too
+    (_quoted_closer)."""
     if rec is None or dec is None:
         return True
     if dec["level"] == "local":
@@ -2972,13 +2973,15 @@ def _text_counts(rec: dict | None, dec: dict | None, msg: dict, text: str) -> bo
 
 def _quoted_closer(rec: dict, dec: dict, msg: dict, text: str, *, index: dict, ctx: dict) -> dict:
     """The closest of a record's decision and the one it gives with the
-    people quoted in the text its message shows here added to its facts. A
-    closer one is noted in `ctx["closer"]`, as text_decision does."""
+    people on its message here, and the people its text quotes, added to its
+    facts. A closer one is noted in `ctx["closer"]`, as text_decision does."""
     if dec["level"] == "local":
         return dec
     facts = facts_of(rec)
     more = privacy_rules.with_quoted(facts, privacy_rules.quoted_people(msg, text, ctx))
-    if more == facts:
+    known = facts.get("participants") or []
+    more["participants"] = [*known, *(a for a in privacy_rules.participants(msg) if a not in known)]
+    if more == {**facts, "participants": known}:
         return dec
     here = decision_of({**rec, "keep_facts": more}, index=index, ctx=ctx)
     if privacy_rules.rank(here["level"]) >= privacy_rules.rank(dec["level"]):
@@ -4231,6 +4234,8 @@ def _graph_message(m: dict) -> dict:
                              for a in m.get("to") or []],
             "ccRecipients": [{"emailAddress": (a if isinstance(a, dict) else {"address": a})}
                              for a in m.get("cc") or []],
+            "bccRecipients": [{"emailAddress": (a if isinstance(a, dict) else {"address": a})}
+                              for a in m.get("bcc") or []],
             # The read's attachment list holds inline images, which
             # has_attachments (Graph's flag) leaves out.
             "hasAttachments": bool(m.get("has_attachments") or m.get("attachments")),

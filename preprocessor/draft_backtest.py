@@ -315,7 +315,8 @@ def build(*, graph=None, log=print) -> dict:
             # Kept from frontier models: any participant of the thread on the list.
             for m in convs[cid]:
                 people = ([mail_tuning._addr(m.get("from"))] + mail_tuning._addrs(m.get("toRecipients"))
-                          + mail_tuning._addrs(m.get("ccRecipients")))
+                          + mail_tuning._addrs(m.get("ccRecipients"))
+                          + mail_tuning._addrs(m.get("bccRecipients")))
                 why = next((remote_llm.keep_reason(a, cfg) for a in people
                             if remote_llm.keep_reason(a, cfg)), "")
                 if why:
