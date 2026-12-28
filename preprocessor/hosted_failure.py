@@ -10,8 +10,10 @@ the work ends, and the line names that model, the reason and what to do
 `kind` names what happened. A spent limit, a sign-in that ended, a missing
 program and a sandbox that did not pass its check are the kinds that a
 second run a moment later would meet again, so run-agent.sh makes none. A
-busy service (too many requests or tokens in one minute) is another kind: it
-passes, so it gets the second run.
+workspace that is at its spending cap or out of credits is a spent limit
+with words of its own (`workspace_spent`): no time ends it, and the owner of
+the workspace can. A busy service (too many requests or tokens in one
+minute) is another kind: it passes, so it gets the second run.
 
 `python3 hosted_failure.py ended --model codex` reads the error on stdin
 and prints that line, for a scheduled run (run-agent.sh, run-plugin.sh).
@@ -36,12 +38,21 @@ import cli_limit  # noqa: E402
 LIMIT, BUSY, SIGN_IN, MISSING, SANDBOX, PERMISSION, TIMEOUT, OTHER = (
     "limit", "busy", "sign-in", "missing", "sandbox", "permission", "timeout", "error")
 
+# The ChatGPT workspace that Codex works in pays for the work. Its owner sets
+# a cap on that and buys the credits: the provider's words, what happened and
+# what the owner can do.
+# "You hit your spend cap set by the owner of your workspace."
+_CAP = re.compile(r"(?:hit|reached|exceeded) (?:your|its|the) (?:[a-z0-9-]+ ){0,2}spend(?:ing)? cap\b", re.I)
+# "Your workspace is out of credits. Add credits to continue."
+_NO_CREDITS = re.compile(r"\bworkspace (?:is|ran|has run) out of credits\b", re.I)
+_WORKSPACE = ((_CAP, "has reached its spending cap", "can raise it"),
+              (_NO_CREDITS, "is out of credits", "can add more"))
 # In this order: the first kind with a hint in the error is the answer.
 _HINTS = (
     # codex_confined.REFUSED; its reason follows, in words of any kind.
     (SANDBOX, re.compile(r"codex sandbox check has not passed")),
     (LIMIT, re.compile(r"usage[ _]limit|weekly limit|session limit|(?:hit|reached) your (?:[a-z0-9-]+ ){0,2}limit"
-                       r"|(?<!disk )quota|out of credits|credit balance is too low|resource_exhausted")),
+                       r"|(?<!disk )quota|out of credits|credit balance is too low|resource_exhausted|" + _CAP.pattern)),
     (BUSY, re.compile(r"rate[ _]limit|too many requests|\b429\b|overloaded")),
     (SIGN_IN, re.compile(r"\b401\b|unauthorized|not logged in|\bsign in\b|\blog in again\b|codex login|run /login"
                          r"|refresh token|token (?:has|is) expired|access token is invalid|invalid api key"
@@ -74,6 +85,39 @@ def _until(error: str, provider: str) -> str:
     return f" {provider} says to try again {again.group(1).lower()} {again.group(2).strip(' ,')}." if again else ""
 
 
+def workspace_spent(error: str) -> tuple[str, str]:
+    """For the LIMIT that stays until the owner of the workspace acts: what
+    happened to the workspace and what the owner can do. ('', '') for any
+    other error."""
+    return next(((what, can) for hint, what, can in _WORKSPACE if hint.search(str(error or ""))), ("", ""))
+
+
+def _web_chat() -> bool:
+    """The chat is the web chat, which has the Settings pages."""
+    try:
+        import chat_notify
+        return chat_notify.frontend_name() == "web"
+    except Exception:       # the choice of chat cannot be read: name no page
+        return False
+
+
+def _besides(provider: str) -> str:
+    """What the person can do with Claude in place of `provider`: pick it
+    where it is set up here, else add it. '' for Claude itself, and on a
+    chat with no Settings page to pick it on."""
+    import model_routing as mr
+    name = mr.MODEL_NAMES[mr.BASE]
+    if provider == name:
+        return ""
+    try:
+        here = mr.is_set_up(mr.BASE)
+    except mr.SetUpUnread:
+        return ""
+    if not here:
+        return f" You can also add {name} on the computer that runs the bot."
+    return f" You can also pick {name} in Settings, under Models." if _web_chat() else ""
+
+
 def _not_checked(error: str) -> bool:
     """True for a container that was not started since Codex was picked:
     codex_confined.container_refusal then gives no reason."""
@@ -85,6 +129,9 @@ def detail(error: str, provider: str) -> str:
     """Why the run gave no answer, in plain words, with the time a spent
     limit ends where the error says it. Never the error's own text."""
     k = kind(error)
+    what, can = workspace_spent(error)
+    if what:
+        return f"The {provider} workspace {what}. The owner of that workspace {can}."
     return {
         LIMIT: f"{provider} hit a usage limit." + (_until(error, provider) if k == LIMIT else ""),
         BUSY: f"{provider} was too busy.",
@@ -113,6 +160,8 @@ def todo(error: str, provider: str, again: str = "ask again") -> str:
     """What the person can do about it, in one plain sentence. `again` is
     how this work is started once more."""
     k = kind(error)
+    if any(workspace_spent(error)):
+        return f"After that, {again}.{_besides(provider)}"
     if k == SANDBOX and _not_checked(error):
         import codex_confined
         return f"On the computer that runs the bot, type `{codex_confined.start_again()}`. Then {again}."
@@ -248,26 +297,48 @@ class Watch:
     to `then` (the turn's progress line). `started_work` turns True at a
     command that can change something, a file change or any tool this class
     does not know; `calls` keeps the commands, in the bot's row shape, for
-    a run that is cut off and returns none."""
+    a run that is cut off and returns none.
+
+    Codex can make its calls from a short script. The script shows as a
+    `tool_call` item of its own (SCRIPT), and each command, file change and
+    tool call in it as an item beside it, so the script alone is no change.
+    An item can come a moment after its call began, and a script can go on
+    in the background after its own item is done. So a run that used a script
+    counts as started when it ends with a script or a command still open, or
+    with no word from Codex that the turn ended (a time-out, a Stop, a
+    crash). So does a run in which Codex says that it dropped events."""
 
     QUIET = frozenset({"agent_message", "reasoning", "web_search", "todo_list", "error", None, ""})
+    SCRIPT = frozenset({"exec", "wait"})    # the call that runs a script, and the one that waits for it
+    DROPPED = re.compile(r"\bdropped \d+ events?\b")
 
     def __init__(self, then=None):
-        self.then, self.started_work, self.calls = then, False, []
+        self.then, self.calls = then, []
+        self._changed, self._scripts, self._ended, self._open = False, False, False, set()
+
+    @property
+    def started_work(self) -> bool:
+        return self._changed or (self._scripts and (bool(self._open) or not self._ended))
 
     def __call__(self, ev) -> None:
-        item = ev.get("item") if isinstance(ev, dict) else None
+        item, event = (ev.get("item"), ev.get("type")) if isinstance(ev, dict) else (None, None)
+        if event in ("turn.started", "turn.completed", "turn.failed"):
+            self._ended = event != "turn.started"
         if isinstance(item, dict):
-            what, begun = item.get("type"), ev.get("type") == "item.started"
+            what, done = item.get("type"), event == "item.completed"
             command = str(item.get("command") or "")
+            script = what == "tool_call" and item.get("tool") in self.SCRIPT
+            self._scripts = self._scripts or script
+            if script or what == "command_execution":
+                (self._open.discard if done else self._open.add)(item.get("id"))
             if what == "command_execution":
                 if changes_something(command):
-                    self.started_work = True
-                if not begun and ev.get("type") == "item.completed":
+                    self._changed = True
+                if done:
                     self.calls.append(("Bash", 0.0, command[:600], str(item.get("aggregated_output") or "")[-300:],
                                        {"command": command}))
-            elif what not in self.QUIET:
-                self.started_work = True
+            elif not script and (what not in self.QUIET or self.DROPPED.search(str(item.get("message") or ""))):
+                self._changed = True
         if self.then is not None:
             self.then(ev)
 
