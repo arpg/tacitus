@@ -1272,7 +1272,8 @@ and the build order below puts it last for that reason.
   measurements. The gate: when the bulk read of a 20,000-message inbox
   takes more than ten seconds, the index runs hourly on this backend, not
   every tick, and searches keep to 30 days.
-- **Reliability.** An Apple event to a busy Mail times out (error -1712).
+- **Reliability.** An Apple event to a busy Mail times out (error -1712),
+  and the helper answers `timeout`.
   A password or certificate dialog in Mail blocks every script until the
   person answers it. After a macOS upgrade Mail rebuilds its store for
   minutes to hours. The scripting dictionary is no contract: Apple
@@ -1294,9 +1295,8 @@ and the build order below puts it last for that reason.
   wrote it. A message without one has no handle and is skipped; each
   read logs how many. The same message in two mailboxes (Gmail's Inbox
   and All Mail) is one message when sender, sent date and subject agree
-  too; two
-  different messages with one Message-ID resolve to neither ("The row
-  key").
+  too; two different messages with one Message-ID resolve to neither
+  ("The row key").
 
 EventKit is the strong half: a real framework, quick, and reliable. Its
 two holes are invitations and other people's free/busy.
