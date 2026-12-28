@@ -1,0 +1,1 @@
++32  a long first message on a channel's row folds to five lines with Show more, kept open through a redraw; a fold that fits its width at draw time is dropped
