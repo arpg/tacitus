@@ -211,6 +211,7 @@ def test_the_nightly_script_records_a_flake_clean_a_regression_failed_and_a_limi
         f = tmp_path / "result.json"
         f.write_text(json.dumps(result))
         env = {"PATH": host_tools.stub_path(bin_dir), "HOME": str(home), "EA_PRIVATE_DIR": str(private),
+               "EA_DIR": str(tmp_path / "ea"), "EA_BOT_HOME": str(tmp_path / "bot"),
                "FAKE_RESULT": str(f), "FAKE_RC": str(rc)}
         return subprocess.run(["bash", str(script), "--force"], env=env, capture_output=True, text=True,
                               timeout=120)

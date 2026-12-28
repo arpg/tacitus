@@ -43,13 +43,14 @@ from preprocessor import model_tiers as _tiers
 from preprocessor import model_routing as _routing
 # The names a person meets (docs/brand.md): the assistant's and the product's.
 from preprocessor import brand as _brand
+from preprocessor import owner_trust as _owner_trust
 from preprocessor import packs as _packs
 from log_paths import owner_log_dir as _owner_log_dir, owner_log as _owner_log, bot_log_path as _bot_log_path
 
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
-EA_DIR = (Path.home() / ".ea").resolve()  # resolve symlink so ea-bot gets /home/ea-bot/.ea
+EA_DIR = _owner_trust.default_ea_dir().resolve()  # resolve symlink so ea-bot gets /home/ea-bot/.ea
 SCRIPT_DIR = Path(__file__).resolve().parent
 # The bot runs as the owner; its own logs go to the owner-private dir
 # (ea-bot cannot traverse it). The shared EA_DIR/logs stays for the
@@ -60,7 +61,6 @@ LOG_DIR = _owner_log_dir()
 # owner-private secrets.env, then the legacy ~/.ea/.env.secrets only when it
 # passes the ownership checks. Only the known secret names are taken, so no
 # file can set a path or interpreter variable in this process.
-from preprocessor import owner_trust as _owner_trust
 # The rooms the bot created for the owner, kept owner-private: the room
 # registry (ea-channels.json) is ea-bot space and only asks.
 from preprocessor import owner_rooms as _owner_rooms
@@ -268,7 +268,7 @@ REMOTE_ARM_ARGS = ("--tools", "Bash,Read,Write", "--bare")
 # Gmail account for draft/send operations (extracted from user profile at startup)
 _GMAIL_ACCOUNT = ""
 _USER_EMAIL = ""   # the user's own address, from user-profile.json
-_profile_path = Path(os.environ.get("EA_DIR", Path.home() / ".ea")) / "config" / "user-profile.json"
+_profile_path = _owner_trust.ea_dir() / "config" / "user-profile.json"
 try:
     _profile_text = _resident_io.read_text(_profile_path)
     if _profile_text is not None:
@@ -721,7 +721,9 @@ def _side_drafts_note(thread_ts: str) -> str:
         subject = _chat.card_text.one_line(str(summary.get("Subject") or ""), 120)
         card = "up" if row["status"] == "live" else "closed"
         lines.append(f"- draft id {draft_id}: to {to or '(unknown)'}, subject "
-                     f"{subject or '(unknown)'}; its Send card is {card}")
+                     f"{subject or '(unknown)'}; its Send card is {card}"
+                     + ("; a send of it had no clear answer, so it may have gone out: the user "
+                        "looks in Sent before a second try" if row.get("unsure") else ""))
     if not lines:
         return ""
     return ("Drafts made in this thread, some by turns this conversation has not seen. "
@@ -884,7 +886,7 @@ from preprocessor.chatbot import drafts as _drafts_part  # noqa: E402
 from preprocessor.chatbot.drafts import (  # noqa: E402,F401
     _DRAFT_CONFIRMS, _draft_confirm_lock, _DRAFT_CONFIRM_RETENTION_S, _load_draft_confirms,
     _save_draft_confirms, _owner_draft_rows, _note_draft_confirmation, _hold_drafted,
-    _set_draft_fingerprint, _mark_draft_confirmation, _claim_draft_for_send, _claim_settled_draft,
+    _set_draft_fingerprint, _mark_draft_confirmation, _claim_draft_for_send, _move_draft_row,
     _note_draft_sent, _ERROR_URL_RE, _ERROR_ID_RE, _send_error_is_missing, _retire_deleted_drafts,
     _retire_confirmation_message, _draft_confirmation_state, _journal_update_times,
     _surface_run_drafts, _reconfirm_updated_drafts, _repost_send_confirmation,
@@ -902,7 +904,7 @@ from preprocessor.chatbot.drafts import (  # noqa: E402,F401
 from preprocessor.chatbot import send as _send_part  # noqa: E402
 from preprocessor.chatbot.send import (  # noqa: E402,F401
     _CHANGED_DRAFT_NOTE, _CHANGED_IN_PLACE_NOTE, _recard_in_place, _recard_changed_draft,
-    _SEND_UNSURE, _execute_send, _format_send_after, _execute_schedule_send, _csv, _execute_event_create,
+    _SEND_UNSURE, _card_says, _execute_send, _format_send_after, _execute_schedule_send, _csv, _execute_event_create,
     _verify_button_user, _OWNERLESS_NOTICE_S, _ownerless_notice_at, _OWNERLESS_NOTICE,
     _post_ownerless_refusal, _clicked_card, _card_value, _gate_proof, MAX_CONFIRM_AGE_HOURS,
     _reject_if_stale_confirmation, handle_approve_send, handle_cancel_send,
@@ -1233,7 +1235,7 @@ from preprocessor.chatbot.send_cards import (  # noqa: E402,F401
     _ERROR_LIMITED, _ERROR_SIGNED_OUT, _ERROR_NO_ANSWER,
     _plain_error, _calendar_name, _event_failed_line, _is_draft_read_error, _preflight_error_lines,
     DRAFT_READ_RETRY_S, _read_draft_again, TURN_FAILED_LINE, _draft_read_failed_line,
-    _build_send_confirmation, _post_send_confirmation, _refresh_send_confirmation,
+    _unsure_warning, _build_send_confirmation, _post_send_confirmation, _refresh_send_confirmation,
     _post_schedule_send_confirmation, _resolve_dm_channel, _RUN_POSTS, _begin_run_tally,
     _note_run_post, _run_posts, _scrub_turn_reply, _warn_if_button_promised, CARD_IN_CONVERSATION,
     _post_dm_breadcrumb, _owner_card_channel, _cards_in_thread, _card_home, _deliver_confirmation,
@@ -1370,6 +1372,7 @@ from preprocessor.chatbot import draft_sweeps as _draft_sweeps_part  # noqa: E40
 from preprocessor.chatbot.draft_sweeps import (  # noqa: E402,F401
     LATE_DRAFT_WINDOW_S, _RECENT_RESIDENT_COMPLETIONS, _LATE_DRAFTS_SEEN, ORPHAN_DRAFT_GRACE_S,
     _SWEEP_JOURNAL_START, _SWEEP_LAST_PASS, _note_resident_completion, _anchor_owns,
+    PRESS_LOST_S, UNSURE_LOOK_S, _SCHEDULE_UNSURE, _tell_lost_press,
     VANISHED_DRAFT_CHECK_S, VANISHED_STALE_CHECK_S, VANISHED_DELETE_GRACE_S, VANISHED_SYSTEMS,
     SENT_TEXT_CHARS, _LAST_VANISHED_CHECK, _DRAFT_GONE_SINCE, _graph_json, _gmail_json,
     _draft_states, _utc_text, _owner_sent_message, _owner_sent_in_thread, _vanished_draft_outcome,

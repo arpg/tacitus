@@ -210,7 +210,8 @@ def render(summary: dict, day: str) -> str:
 # ── owner-side run ────────────────────────────────────────────────────
 
 def _user_addrs() -> set:
-    ea = Path(os.environ.get("EA_DIR", "/home/ea-bot/.ea"))
+    import owner_trust
+    ea = Path(os.environ.get("EA_DIR", owner_trust.resident_home() / ".ea"))
     try:
         prof = json.loads((ea / "config" / "user-profile.json").read_text())
     except (OSError, ValueError):

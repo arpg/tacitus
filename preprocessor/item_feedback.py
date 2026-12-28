@@ -30,7 +30,6 @@ App Home caller can use the same function.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from datetime import date, datetime, timezone
@@ -42,8 +41,9 @@ if str(_HERE) not in sys.path:
 
 import ledger as ledger_mod  # noqa: E402
 import resident_io  # noqa: E402
+import owner_trust as _owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 FEEDBACK_LOG = EA_DIR / "logs" / "item-feedback.jsonl"
 
 KINDS = ("done", "not_mine", "snooze", "still_open")

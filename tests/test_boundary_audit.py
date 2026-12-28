@@ -784,6 +784,7 @@ def test_graph_gate_names_each_gap(tmp_path):
     assert last({"ok": True, "signed_in": False})["status"] == "FAIL"
     env.write_text("EA_GATE_MODE=enforce\n")
     assert last({"ok": True, "signed_in": True, "mode": "enforce"})["status"] == "PASS"
+    assert last({"ok": True, "signed_in": True, "mode": "enforce", "passkeys_unusable": True})["status"] == "FAIL"
 
 
 def test_graph_gate_reports_the_last_day_of_refusals(tmp_path):

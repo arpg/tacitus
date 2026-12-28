@@ -194,17 +194,18 @@ def test_a_test_that_names_no_folder_writes_in_the_runs_own(tmp_path):
 @pytest.mark.parametrize("name", ["tests.test_graph_gate", "test_graph_gate"])
 def test_a_test_file_imported_alone_reaches_no_real_folder(tmp_path, name):
     """By its package name it gets folders of its own; by its bare name the
-    defaults are paths that cannot exist."""
+    defaults are paths that cannot exist, in the modules that ask too
+    (tests/test_ea_dir_default.py)."""
     home, bot, env = _stand_ins(tmp_path)
     prog = ("import stand_in_homes, sys\n"
             f"sys.path[:0] = [{str(TESTS.parent)!r}, {str(TESTS)!r}, {str(TESTS.parent / 'preprocessor')!r}]\n"
-            f"import {name}, owner_trust as o\n"
-            "print(o.private_dir(), o.ea_dir(), o.resident_home())")
+            f"import {name}, owner_trust as o, onboarding, ea_channels\n"
+            "print(o.private_dir(), o.ea_dir(), o.resident_home(), onboarding.EA_DIR, ea_channels.EA_DIR)")
     r = subprocess.run([sys.executable, "-c", prog], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr[-2000:]
     got = r.stdout.split()
     own = str((tmp_path / "tmp").resolve()) + os.sep if name.startswith("tests.") else os.devnull + os.sep
-    assert len(got) == 3 and all(p.startswith(own) for p in got), got
+    assert len(got) == 5 and all(p.startswith(own) for p in got), got
     assert _nothing_written(home, bot)
 
 
@@ -252,6 +253,11 @@ def test_a_file_that_opens_lists_or_writes_a_live_path_fails_and_names_it(tmp_pa
     assert f"os.mkdir {sentinel}/.ea-private/logs  via " in out
     assert f"os.listdir {sentinel}/.ea  via " in out
     assert not sentinel.exists()
+
+
+def test_the_folder_a_codex_probe_starts_in_is_watched():
+    import codex_cli
+    assert str(Path(pwd.getpwuid(os.geteuid()).pw_dir) / codex_cli.PROBE_DIR_NAME) in run_wall.live_roots({})
 
 
 def test_the_check_records_nothing_under_code_and_can_be_turned_off(tmp_path):

@@ -29,10 +29,13 @@ _spec.loader.exec_module(audit)
 STUBS = {
     "pip": "#!/bin/sh\nexit 0\n",
     "systemctl": "#!/bin/sh\nexit 0\n",
-    # `crontab -l` prints the current table (exit 1 when there is none);
+    # `crontab -l` prints the current table (exit 1 and one line for none);
     # `crontab -` replaces it once its input ends, as the real one does
     "crontab": ('#!/bin/sh\n'
-                'if [ "$1" = "-l" ]; then cat "$CRONTAB_FILE" 2>/dev/null; exit $?; fi\n'
+                'if [ "$1" = "-l" ]; then\n'
+                '    [ -f "$CRONTAB_FILE" ] || { echo "no crontab for you" >&2; exit 1; }\n'
+                '    cat "$CRONTAB_FILE"; exit $?\n'
+                'fi\n'
                 'if [ "$1" = "-" ]; then\n'
                 '    cat > "$CRONTAB_FILE.new" && mv "$CRONTAB_FILE.new" "$CRONTAB_FILE"; exit $?\n'
                 'fi\n'
@@ -60,7 +63,9 @@ def _checkout(base: Path) -> Path:
     for name in ("install_plan.py", "user_init.py", "setup_questions.py", "owner_steps.py", "product_name.py"):
         shutil.copy2(ROOT / "scripts/install" / name, repo / "scripts/install" / name)
     shutil.copy2(ROOT / "scripts" / "owner-io.sh", repo / "scripts" / "owner-io.sh")
-    for name in ("ea_config.py", "policy_switches.py", "owner_trust.py", "brand.py", "published_apps.py"):
+    # resident_io.py and atomic_io.py: how user_init.py reads the resident's tree
+    for name in ("ea_config.py", "policy_switches.py", "owner_trust.py", "brand.py", "published_apps.py",
+                 "resident_io.py", "atomic_io.py"):
         shutil.copy2(ROOT / "preprocessor" / name, repo / "preprocessor" / name)
     (repo / "requirements.txt").write_text("")
     (repo / "CLAUDE.md").write_text("# EA\n")
@@ -117,6 +122,8 @@ def _run_setup(base: Path, live: Path, answer: str = "y", profile: str = "assist
         "PATH": host_tools.toolbox(base, stubs, needed),
         "HOME": str(home),
         "EA_DIR": str(home / ".ea"),
+        "EA_PRIVATE_DIR": str(home / ".ea-private"),
+        "EA_BOT_HOME": str(base / "bot-home"),
         "EA_LIVE_DIR": str(live),
         "CRONTAB_FILE": str(base / "crontab"),
         "LANG": "C.UTF-8",

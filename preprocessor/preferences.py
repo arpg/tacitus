@@ -111,7 +111,7 @@ except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import resident_io as _resident_io
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 PREFS_FILE = EA_DIR / "config" / "preferences.json"
 # A write the sandbox refused (a Codex turn: the config folder is not among
 # its writable roots) waits here; `apply-staged` replays it after the turn,
@@ -452,7 +452,7 @@ def add_rule(data: dict, *, kind: str, scopes, text: str, quote: str = "",
         priv = privacy_matcher(match, level, text)
     elif match or level:
         raise ValueError("--match and --level belong to a privacy rule (--scope privacy)")
-    ids = {r.get("id") for r in data["rules"]} | set(taken)
+    ids = {r["id"] for r in data["rules"] if isinstance(r.get("id"), str)} | set(taken)
     rid = _unique_id(rule_id.strip() or _slug(text), ids)
     rule = {
         "id": rid,

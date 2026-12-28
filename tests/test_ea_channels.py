@@ -162,7 +162,8 @@ def test_writes_are_in_place_and_keep_doc_keys():
 
 def test_cli_round_trip():
     _fresh()
-    env = dict(EA_DIR=str(EA_DIR), PATH=host_tools.stub_path(base="/usr/bin:/bin"))
+    env = dict(EA_DIR=str(EA_DIR), EA_PRIVATE_DIR=str(EA_DIR / "private"), EA_BOT_HOME=str(EA_DIR / "bot-home"),
+               PATH=host_tools.stub_path(base="/usr/bin:/bin"))
     cli = str(REPO / "preprocessor" / "ea_channels.py")
     r = subprocess.run([sys.executable, cli, "register", "--channel", "C0CLI00001",
                         "--project", "jrnl-ae", "--name", "ea-jrnl-ae"],

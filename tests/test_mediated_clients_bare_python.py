@@ -30,7 +30,8 @@ from mail_mediator import TOOLS  # noqa: E402
 def test_client_forwards_before_third_party_imports(tool):
     home = tempfile.mkdtemp(prefix="ea-test-bare-")
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home,
-           "EA_DIR": str(Path(home) / ".ea"), "EA_FORCE_MEDIATE": "1"}
+           "EA_DIR": str(Path(home) / ".ea"), "EA_PRIVATE_DIR": str(Path(home) / ".ea-private"),
+           "EA_BOT_HOME": str(Path(home) / "bot-home"), "EA_FORCE_MEDIATE": "1"}
     r = subprocess.run([sys.executable, "-S", str(TOOLS[tool]), "no-such-verb"],
                        env=env, capture_output=True, text=True, timeout=60)
     assert "ModuleNotFoundError" not in r.stderr, r.stderr

@@ -228,6 +228,12 @@ def _record_level(item: dict, cfg: dict, index: dict, ctx: dict) -> str:
         level = privacy_rules.stricter(level, mail_privacy.level_of(rec, index=index, ctx=ctx))
     if any(remote_llm.keep_reason(a, cfg) for a in _addresses(item)):
         level = "local"
+    if ctx.get("unread") and _from_mail(item):
+        # Nobody can say whom the rules name, so mail with no record yet is
+        # as kept as mail with one (privacy_rules.decide).
+        import model_routing
+        if model_routing.keeps_mail(cfg):
+            level = privacy_rules.stricter(level, "facts")
     return level
 
 

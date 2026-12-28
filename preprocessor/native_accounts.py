@@ -174,7 +174,8 @@ EA_HOLD_CATEGORY = "EA Hold"
 
 class NativeError(RuntimeError):
     """A refusal or failure from the helper or from this module. `code` is
-    one of ERROR_CODES."""
+    one of ERROR_CODES. `detail["no_answer"]` is true when the helper was
+    asked and gave no answer, so it may have done what it was asked."""
 
     def __init__(self, code: str, message: str, detail: dict | None = None):
         self.code = code if code in ERROR_CODES else "internal"
@@ -283,13 +284,14 @@ class SubprocessTransport:
             p = self._run([self.helper_path, "call"], input=encode_request({**req, "wait": wait}),
                           capture_output=True, timeout=wait)
         except subprocess.TimeoutExpired:
-            raise NativeError("timeout", f"the helper did not answer in {wait:.0f} s") from None
+            raise NativeError("timeout", f"the helper did not answer in {wait:.0f} s",
+                              {"no_answer": True}) from None
         except OSError as e:
             raise NativeError("internal", f"the helper did not start ({e.strerror})") from None
         if not p.stdout:
             tail = (p.stderr or b"")[-300:].decode("utf-8", "replace").strip()
             raise NativeError("internal", f"the helper exited {p.returncode} with no answer"
-                              + (f": {tail}" if tail else ""))
+                              + (f": {tail}" if tail else ""), {"no_answer": True})
         return p.stdout
 
 
@@ -341,7 +343,8 @@ class QueueTransport:
             # interrupted, so a late helper does not act on it.
             req_path.unlink(missing_ok=True)
         raise NativeError("timeout", f"the helper agent did not answer in {wait:.0f} s "
-                          "(is it loaded? launchctl print gui/$(id -u)/org.ea-system.tacitus-native)")
+                          "(is it loaded? launchctl print gui/$(id -u)/org.ea-system.tacitus-native)",
+                          {"no_answer": True})
 
 
 class _Approval:
@@ -1166,12 +1169,18 @@ class NativeMailClient:
                         "error": "The draft was edited in Mail after it was approved. Nothing was "
                                  "sent; the owner reviews the new content on a new card."}
             acct = self.scope.account(entry["account"])
-            res = self.helper.call("send-message", {
-                "account": acct.name, "sender": entry["sender"], "to": entry["to"],
-                "cc": entry["cc"], "subject": entry["subject"], "body": entry["body"],
-                "reply_to": entry.get("reply_to"), "reply_all": entry.get("reply_all", True),
-                "attachments": entry.get("attachments") or []},
-                approval=_Approval("send-message"))
+            try:
+                res = self.helper.call("send-message", {
+                    "account": acct.name, "sender": entry["sender"], "to": entry["to"],
+                    "cc": entry["cc"], "subject": entry["subject"], "body": entry["body"],
+                    "reply_to": entry.get("reply_to"), "reply_all": entry.get("reply_all", True),
+                    "attachments": entry.get("attachments") or []},
+                    approval=_Approval("send-message"))
+            except NativeError as e:
+                if not e.detail.get("no_answer"):
+                    raise
+                return {"status": "unsure",
+                        "error": f"The send began and no answer says that it went: {e}"}
             if not res.get("sent"):
                 return {"status": "error", "error": "Mail did not accept the message."}
             # The scheduled readers' shared Sent Items listing predates the

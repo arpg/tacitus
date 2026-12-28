@@ -437,7 +437,8 @@ def test_a_dropped_stream_resumes_from_the_last_event(app):
     expect(page.locator("#messages .msg:has-text('While away')")).to_be_visible()
     # Each open reads the open thread again (resync), so a message can show before the stream that
     # brings it: the stub's record of the reconnect is what says how the browser asked.
-    wait_for(lambda: any(s["last_event_id"] == seen for s in stub.streams))
+    # The next drop waits until that stream has sent the event: before it, the page names the one before.
+    wait_for(lambda: any(s["last_event_id"] == seen and s["sent"] == stub.eseq for s in stub.streams))
     # A refused reconnect closes the stream; the app opens a new one with ?since=.
     seen = str(stub.eseq)
     stub.drop_streams(refuse=1)

@@ -42,25 +42,26 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from datetime import datetime
 from pathlib import Path
 
 try:
+    import owner_trust as _owner_trust
     import brand as _brand
     import ea_config as _ea_config
     import packs as _packs
     import preferences as _prefs
     import resident_io as _rio
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import brand as _brand
     from preprocessor import ea_config as _ea_config
     from preprocessor import packs as _packs
     from preprocessor import preferences as _prefs
     from preprocessor import resident_io as _rio
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 REPO = Path(__file__).resolve().parent.parent
 BANK_FILE = REPO / "config" / "onboarding-questions.json"
 SCRIPT = Path(__file__).resolve()

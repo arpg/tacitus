@@ -85,6 +85,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import owner_trust as _owner_trust  # noqa: E402
 
 
 # verb -> provider -> (tool, verb): the provider verb a unified verb runs.
@@ -123,7 +124,7 @@ def _gmail_account(account: str | None) -> str:
     accounts.account), else ""."""
     if account:
         return account
-    path = Path(os.environ.get("EA_DIR", Path.home() / ".ea")) / "config" / "user-profile.json"
+    path = _owner_trust.ea_dir() / "config" / "user-profile.json"
     try:
         import institution
         listed = institution.own_gmail_accounts(json.loads(path.read_text()))

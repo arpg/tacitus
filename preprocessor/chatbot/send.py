@@ -150,6 +150,20 @@ _SEND_UNSURE = (":warning: I got no clear answer, so this mail may have gone out
                 "Look in Sent before you send it again.")
 
 
+def _card_says(card_channel: str, card_ts: str | None, text: str) -> str | None:
+    """Put an outcome on its card. Returns `card_ts`, or None when the card
+    does not show it (there is none, or the update failed): _post_result
+    then says it in the conversation, whatever that is."""
+    if not card_ts:
+        return None
+    try:
+        _replace_buttons_with_status(card_channel, card_ts, text)
+        return card_ts
+    except Exception as e:
+        log.warning(f"the card does not show its outcome: {e}")
+        return None
+
+
 def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
                   draft_id: str, *, conversation_id: str = "",
                   dm_channel: str | None = None,
@@ -173,12 +187,37 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
     # Channel for updating the confirmation message (DM or EA channel)
     confirm_channel = dm_channel or channel
     log.info(f"Executing send for {email_system} draft ...{draft_id[-20:]}")
-    began = False          # the send step ran: from here an error does not say that nothing went out
+    began = 0.0            # when the send step ran: from here an error does not say that nothing went out
+    sent = False           # the mail left: no later error changes that
 
     def _changed() -> bool:
         return _recard_changed_draft(channel, thread_ts, confirm_channel, confirm_msg_ts,
                                      draft_id, email_system=email_system,
                                      gmail_email=gmail_email)
+
+    def _unclear(at: float) -> bool:
+        """No answer says whether the send that began at `at` went: the card
+        and the conversation say so, no row closes and nothing sends again.
+        The router's check looks for the sent mail
+        (_reconcile_vanished_drafts)."""
+        _mark_draft_confirmation(draft_id, "retired", unsure_at=at)
+        shown = _card_says(confirm_channel, confirm_msg_ts, _SEND_UNSURE)
+        _post_result(channel, thread_ts, confirm_channel, shown, _SEND_UNSURE)
+        return False
+
+    def _refused(msg: str) -> bool:
+        """Nothing went out, for sure: the draft can be sent again."""
+        _mark_draft_confirmation(draft_id, "live")  # not stuck at 'sending'; the card retires it
+        if not _card_says(confirm_channel, confirm_msg_ts, msg):
+            FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
+        return False
+
+    def _went_before(error) -> float:
+        """The draft is gone and an earlier press had no clear answer: when
+        that press, which may have sent it, began; else 0."""
+        row = _load_draft_confirms().get(draft_id) or {}
+        return (float(row.get("unsure_at") or 0)
+                if row.get("unsure") and _send_error_is_missing(str(error)) else 0.0)
     try:
         current = _fetch_draft_body(draft_id, email_system=email_system,
                                     gmail_email=gmail_email)
@@ -218,7 +257,7 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
             token_data = json.loads(token_result.stdout)
             token = token_data["token"]
 
-            began = True
+            began = time.time()
             send_result = sp.run(
                 ["python3", str(SCRIPT_DIR / "preprocessor" / "mail_actions.py"),
                  "send-draft", "--provider", "gmail", "--account", gmail_email,
@@ -239,13 +278,8 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
 
             if not check.get("ok"):
                 errors = check.get("errors", ["Unknown error"])
-                msg = ":x: Preflight blocked send:\n" + "\n".join(
-                    f"  - {e}" for e in _preflight_error_lines(errors))
-                if confirm_msg_ts:
-                    _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
-                else:
-                    FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
-                return False
+                return _refused(":x: Preflight blocked send:\n" + "\n".join(
+                    f"  - {e}" for e in _preflight_error_lines(errors)))
 
             # The drafting A/B reads the body about to go (None, and no
             # Graph call, for a draft outside the experiment).
@@ -271,7 +305,7 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
             token = token_data["token"]
 
             # Send with token
-            began = True
+            began = time.time()
             send_result = sp.run(
                 ["python3", str(SCRIPT_DIR / "preprocessor" / "mail_actions.py"),
                  "send-draft", "--provider", "outlook", "--draft-id", draft_id,
@@ -292,6 +326,7 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
         if send_data.get("status") == "sent":
             # Terminal: the mail left. A later `updated` record for this id
             # must NOT resurrect a Send button.
+            sent = True
             _mark_draft_confirmation(draft_id, "consumed")
             try:
                 _note_draft_sent(draft_id, "button", current.get("body", ""))
@@ -317,15 +352,20 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
             # Close the rows the send finishes first, so the card and the
             # thread each carry one line that names them.
             closed: list = []
-            _close_ledger_for_draft(channel, thread_ts, conversation_id,
-                                    draft_id, announced=closed)
+            try:
+                _close_ledger_for_draft(channel, thread_ts, conversation_id,
+                                        draft_id, announced=closed)
+            except Exception as e:
+                log.warning(f"ledger close after a send failed: {e}")
             msg = _with_closed(msg, closed)
-            if confirm_msg_ts:
-                _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
             # The card says it went; the conversation the draft came from
             # says it once more, never with a push, and a draft from the DM
             # or from no conversation says it on the card alone.
-            _post_result(channel, thread_ts, confirm_channel, confirm_msg_ts, msg)
+            confirm_msg_ts = _card_says(confirm_channel, confirm_msg_ts, msg)
+            try:
+                _post_result(channel, thread_ts, confirm_channel, confirm_msg_ts, msg)
+            except Exception as e:
+                log.warning(f"the line after a send failed: {e}")
             if email_system != "gmail":
                 _file_admissions_after_send(conversation_id)
             # The times it offered are promised now: hold them.
@@ -344,36 +384,30 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
             return True
         else:
             error_msg = send_data.get("errors", send_data.get("error", "Unknown error"))
-            if send_data.get("status") != "unsure" and _send_error_is_missing(error_msg):
+            earlier = _went_before(error_msg)
+            if send_data.get("status") == "unsure" or earlier:
+                log.error(f"Send with no clear answer: {error_msg}")
+                return _unclear(earlier or began)
+            if _send_error_is_missing(error_msg):
                 # The draft is gone because a click a moment ago already sent
                 # it. Treat this as the terminal success it is, not a failure.
                 _mark_draft_confirmation(draft_id, "consumed")
                 log.info(f"Send no-op: draft ...{draft_id[-12:]} already gone (sent)")
-                if confirm_msg_ts:
-                    _replace_buttons_with_status(confirm_channel, confirm_msg_ts,
-                                                 ":white_check_mark: Already sent.")
+                _card_says(confirm_channel, confirm_msg_ts, ":white_check_mark: Already sent.")
                 return True
             log.error(f"Send failed: {error_msg}")
-            _mark_draft_confirmation(draft_id, "live")  # retryable; retire below
-            msg = (_SEND_UNSURE if send_data.get("status") == "unsure" else
-                   f":x: Not sent: {_plain_error(error_msg, _mail_client_name(email_system))}. "
-                   "Ask me to try again.")
-            if confirm_msg_ts:
-                _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
-            else:
-                FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
-            return False
+            return _refused(f":x: Not sent: {_plain_error(error_msg, _mail_client_name(email_system))}. "
+                            "Ask me to try again.")
 
     except Exception as e:
         log.exception("Send execution failed")
-        _mark_draft_confirmation(draft_id, "live")  # not stuck at 'sending'
-        msg = (_SEND_UNSURE if began else
-               f":x: Not sent: {_plain_error(e, _mail_client_name(email_system))}. Ask me to try again.")
-        if confirm_msg_ts:
-            _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
-        else:
-            FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
-        return False
+        if sent:
+            return True
+        earlier = _went_before(e)
+        if began or earlier:
+            return _unclear(earlier or began)
+        return _refused(f":x: Not sent: {_plain_error(e, _mail_client_name(email_system))}. "
+                        "Ask me to try again.")
 
 
 # ---------------------------------------------------------------------------
@@ -820,6 +854,8 @@ def handle_approve_send(ev: "_chat.ActionEvent"):
                 "retired": ":no_entry_sign: Not sent: this card was cancelled or replaced. Ask me "
                            "for a new Send card if you still want to send it."}.get(
             state, ":information_source: This draft has its answer. Nothing was done.")
+        if state == "retired" and (_load_draft_confirms().get(draft_id) or {}).get("unsure") is True:
+            note = _SEND_UNSURE
         try:
             _replace_buttons_with_status(dm_channel, message_ts, note)
         except Exception:

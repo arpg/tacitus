@@ -38,6 +38,8 @@ Checks:
   17. the ledger's parts column and guards   (added or put back here as on
                                               every open; alerts when they
                                               cannot be)
+  18. the privacy rules can be read          (else mail is held back, and on
+                                              Slack no status light says why)
 
 Alerting:
   - One consolidated message to the 'ea-assistant' webhook, bypassing the
@@ -92,8 +94,9 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
+import owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = owner_trust.ea_dir()
 # Anti-spam state lives OUTSIDE ~/.ea/state on purpose: that directory is
 # group-writable by ea-bot (the LLM-driven user), and whoever can write
 # this file can suppress sentinel alerts by forging the fingerprint +
@@ -104,7 +107,6 @@ POST_SUCCESS_FILE = EA_DIR / "state" / "agent-post-success.json"
 LAST_RUN_FILE = EA_DIR / "state" / "agent-last-run.json"
 DEFERRED_FILE = EA_DIR / "state" / "deferred-posts.json"
 from log_paths import owner_log, owner_log_dir, bot_log_path, sentinel_dir  # noqa: E402
-import owner_trust  # noqa: E402
 import sentinel_host  # noqa: E402
 STATE_FILE = sentinel_dir() / "sentinel-state.json"
 # Bootstrap anchor, apart from STATE_FILE because the anti-spam state is
@@ -1504,6 +1506,19 @@ def check_pause_readable() -> tuple[bool, str]:
     return (state != "unreadable", line or "not paused")
 
 
+def check_privacy_readable() -> tuple[bool, str]:
+    """Whether the owner's privacy rules, keep list and mail gate settings
+    can be read, while mail is held back when they cannot
+    (privacy_rules.notice): the status light's line and the repair, with no
+    text of a rule."""
+    try:
+        import privacy_rules
+        line, todo = privacy_rules.notice()
+    except Exception as e:
+        return (True, f"privacy rules check skipped ({type(e).__name__})")
+    return (not line, f"{line} Repair: {todo}" if line else "the privacy rules can be read")
+
+
 def check_ledger_parts() -> tuple[bool, str]:
     """The ledger's parts column, its index and its shape guards
     (ledger.parts_health): the same step every open of the ledger runs, so
@@ -1541,6 +1556,7 @@ CHECKS = [
     ("mail_mediator", check_mail_mediator),
     ("pause_readable", check_pause_readable),
     ("ledger_parts", check_ledger_parts),
+    ("privacy_readable", check_privacy_readable),
 ]
 
 

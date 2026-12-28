@@ -45,6 +45,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owner_trust as _owner_trust  # noqa: E402
 
 OFFER_TEXT_CHARS = 4000
 
@@ -224,15 +225,20 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
     better is no pick (invite_offer.stands): with nothing else taken or
     named, the reply is "unsure", and a thread reads it. A time on their
     own clock ("4 PM my time") is never another time: it leaves the
-    offered ones on that day in doubt. With no dated time that stands, a
+    offered ones on that day in doubt. The day and the clock by which they
+    ask for something else ("could you review the form by Friday at 5 PM?")
+    are no time to meet. With no dated time that stands, a
     sentence that says yes to a day or a clock only one offered time has
     takes it ("Wednesday works"): invite_offer.taken; never a time another
-    sentence doubts. A yes to a clock he did not offer ("Tuesday after 3 PM
-    works") is a "counter" with no times. A yes with neither takes nothing.
+    sentence doubts. A limit with an offered time inside it ("Tuesday after
+    2 PM works") leaves that time in doubt; beside a yes to another
+    offered time the two are "several", and so are offered times it leaves
+    open on two days ("Tuesday works. Wednesday works too."). A yes to a clock he did not offer
+    ("Tuesday after 3 PM works") is a "counter" with no times. A yes with neither takes nothing.
     `at` is when the reply was written (its "today" and "tomorrow"); else
     noon of `today`."""
     import invite_offer
-    own, zone = invite_offer.said(new_text(text)), tz or _tz()
+    own, zone = invite_offer.no_deadlines(invite_offer.said(new_text(text))), tz or _tz()
     if at is None:
         at = datetime.combine(today or datetime.now(zone).date(), time(12, 0), tzinfo=zone)
     elif at.tzinfo is None:
@@ -251,7 +257,7 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
             (picks if invite_offer.stands(own, slot, offered, at, zone) else doubts).append(slot)
     picks, doubts = invite_offer._dedupe(picks), invite_offer._dedupe(doubts)
     if len(picks) == 1:
-        picks += invite_offer.takes_another(own, picks[0], offered, at, zone)
+        picks = invite_offer._dedupe(picks + invite_offer.open_times(own, offered, at, zone))
     if len(picks) == 1:
         return "accepted", picks, others
     if len(picks) > 1 or (len(doubts) > 1 and not picks):
@@ -261,13 +267,17 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
     what, slot = invite_offer.taken(own, offered, at, zone) if offered and own.strip() else ("none", None)
     if what == "instead" and not doubts:
         return "counter", [], []
+    both = invite_offer.open_times(own, offered, at, zone) if what == "several" else []
+    if any(t.get("limit") or t.get("how") for t in both) or len({_dt(t["start"]).astimezone(zone).date() for t in both}) > 1:
+        return "several", both, []
     if doubts and (what != "took" or any(_same_instant(slot["start"], d["start"]) for d in doubts)):
         return "unsure", doubts, []
     if slot is None:
         return "none", [], []
     return "accepted" if what == "took" else "unsure", [
         {"start": slot["start"], "end": slot.get("end"), "named_end": bool(slot.get("named_end")),
-         "window": slot.get("window") or {"start": slot["start"], "end": slot.get("end")}}], []
+         "window": slot.get("window") or {"start": slot["start"], "end": slot.get("end")},
+         **({"limit": True} if slot.get("limit") else {})}], []
 
 
 # ── the thread ────────────────────────────────────────────────────────
@@ -381,7 +391,7 @@ def main(argv=None) -> int:
     users = set(args.user)
     if not users:
         try:
-            prof = json.loads((Path(os.environ.get("EA_DIR", str(Path.home() / ".ea"))) / "config" / "user-profile.json").read_text())
+            prof = json.loads((_owner_trust.ea_dir() / "config" / "user-profile.json").read_text())
             import institution
             users = institution.owner_addresses(prof)
         except (OSError, ValueError):

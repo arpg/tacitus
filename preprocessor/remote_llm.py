@@ -291,24 +291,144 @@ def _clean_list(values) -> list[str]:
     return out
 
 
+# What one entry of the keep list must be to match any mail, as
+# _clean_list leaves it: a domain (or its last label alone, such as mil),
+# and an address.
+_KEEP_ENTRY = {"domains": re.compile(r"[\w-]+(?:\.[\w-]+)*"),
+               "addresses": re.compile(r"[^\s@,;:<>()\"]+@[\w-]+(?:\.[\w-]+)*")}
+
+
+def _keep_entries(ks: dict, part: str) -> tuple[list[str], list[str]]:
+    """(the entries of one part of the keep list, what of it cannot be
+    read). One string that is one domain (or one address) reads as a list
+    of one; a blank entry names nobody. An entry that is no text, or that
+    can match no mail, is named by its number."""
+    raw = ks.get(part, [])
+    if isinstance(raw, str):
+        only = _clean_list([raw])
+        good = all(_KEEP_ENTRY[part].fullmatch(v) for v in only)
+        return (only, []) if good else ([], [f"{part} is not a list"])
+    if not isinstance(raw, list):
+        return [], [f"{part} is not a list"]
+    bad = [n for n, v in enumerate(raw, 1)
+           if not isinstance(v, str) or not all(_KEEP_ENTRY[part].fullmatch(c) for c in _clean_list([v]))]
+    return _clean_list(raw), [f"entry {n} of {part} cannot be read" for n in bad]
+
+
+def _damaged(cfg: dict) -> dict:
+    """The config of a file that is there and cannot be read: every switch
+    off, and the mail gate on, as nothing says any more whose mail stays
+    off the hosted models (privacy_rules.decide, `unread`)."""
+    return {**cfg, "mail": "enforce", "keep_unread": ["the file cannot be read"]}
+
+
+def _absent(path) -> bool:
+    """No such file. A folder that fails the owner checks says nothing
+    about a file in it, and one with no settings file is a new install."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+# What cannot be read of an endpoint and a model (privacy_rules.repairs).
+UNUSABLE = "the endpoint and the model cannot be used"
+
+
+def _mail_switch(raw: dict):
+    """The mail switch as the file has it: not written, or false, is off,
+    and a word counts in any case and with spaces around it."""
+    switch = raw.get("mail", "off")
+    return "off" if switch is False else switch.strip().lower() if isinstance(switch, str) else switch
+
+
+def _table_asks_local() -> bool:
+    """The owner's routing table puts his mail on his own model."""
+    try:
+        import model_routing
+    except ModuleNotFoundError:
+        from preprocessor import model_routing
+    return model_routing.value("mail") == "local"
+
+
+def _gate_unread(raw: dict, endpoint: str, model: str) -> list[str]:
+    """What of the mail gate's own settings cannot be read, in words that
+    quote nothing. An endpoint and a model that cannot be used count when
+    the gate is asked for: by the switch, by a switch that cannot be read,
+    or by the owner's table once an endpoint is written. With the gate off
+    they are a setting nothing uses (`endpoint_unused`)."""
+    switch = _mail_switch(raw)
+    out = [] if switch in MODES else ["the mail switch is not one of its values"]
+    if not (endpoint.startswith("https://") and model) and \
+            (switch not in ("off", "shadow") or endpoint and _table_asks_local()):
+        out.append(UNUSABLE)
+    return out
+
+
+def _read_keep_list(cfg: dict, raw: dict) -> None:
+    """The keep list of the file, into `cfg`, with what of it cannot be
+    read (`keep_unread`)."""
+    ns = raw.get(KEEP_KEY)
+    named_as = next((k for k in (KEEP_KEY, LEGACY_KEEP_KEY) if k in raw), "")
+    unread = [f"{named_as} is not an object"] if named_as and not isinstance(raw[named_as], dict) else []
+    if not isinstance(ns, dict) and isinstance(raw.get(LEGACY_KEEP_KEY), dict):
+        # The key's old name reads as the new one; the doctor asks the
+        # owner to rename it.
+        ns = raw[LEGACY_KEEP_KEY]
+        cfg["keep_legacy_key"] = True
+        _note_legacy_key()
+    ns = ns if isinstance(ns, dict) else {}
+    domains, bad_domains = _keep_entries(ns, "domains")
+    addresses, bad_addresses = _keep_entries(ns, "addresses")
+    unread += bad_domains + bad_addresses
+    cfg[KEEP_KEY] = {"domains": domains, "addresses": addresses,
+                     "admissions": ns.get("admissions") is not False}
+    if any(k not in ("domains", "addresses", "admissions") and not k.startswith("_") for k in ns):
+        unread.append("it has a part that is not domains, addresses or admissions")
+    if unread:
+        cfg["keep_unread"] = (cfg.get("keep_unread") or []) + unread
+    if any(k.startswith("keep_") and k not in (KEEP_KEY, LEGACY_KEEP_KEY) for k in raw):
+        cfg["keep_unknown_key"] = True
+    # Enabled plugins add domains (docs/plugins.md, mail rules); they never
+    # remove one the owner listed.
+    try:
+        try:
+            import plugin_registry as _plugins
+        except ModuleNotFoundError:
+            from preprocessor import plugin_registry as _plugins
+        extra = _plugins.mail_rules().get("keep_from_frontier_domains") or []
+    except Exception:
+        extra = []
+    if extra:
+        doms = cfg[KEEP_KEY]["domains"]
+        cfg[KEEP_KEY]["domains"] = doms + [d for d in extra if d not in doms]
+
+
 def config() -> dict:
     """The validated config. All switches off outside an owner process,
-    when the file is absent or malformed, or when it names no https
-    endpoint and model. `unread` is set when the file is there and does not
-    read (mail_privacy.rules_unread)."""
+    when the file is absent, or when it names no https endpoint and model.
+    `keep_unread` is there only when the keep list, the mail gate's own
+    settings (`gate_unread` too), or the whole file (_damaged) cannot be
+    read as it is written: what is wrong, in words that quote nothing of
+    it. Mail is then kept (privacy_rules.decide)."""
     cfg = _off()
     if not _owner():
         return cfg
+    path = _owner_trust.private_dir() / CONFIG_FILE
     try:
-        raw = json.loads(_owner_trust.read_owner_file(
-            _owner_trust.private_dir() / CONFIG_FILE))
+        raw = json.loads(_owner_trust.read_owner_file(path))
     except FileNotFoundError:
         return cfg
     except Exception as e:
-        print(f"remote_llm: config unreadable, every switch off: {e}", file=sys.stderr)
-        return {**cfg, "unread": True}
+        if _absent(path):
+            return cfg
+        print(f"remote_llm: config unreadable, every switch off and mail kept: {e}", file=sys.stderr)
+        return _damaged(cfg)
     if not isinstance(raw, dict):
-        return {**cfg, "unread": True}
+        return _damaged(cfg)
     # Housekeeping (row_housekeeping.py): `nightly` reads a few old rows a
     # night and rewrites notes that went out of date. It runs on the
     # hosted model, so it needs no endpoint here.
@@ -322,7 +442,21 @@ def config() -> dict:
     cfg["merge_offer"] = "off" if raw.get("merge_offer") == "off" else "on"
     endpoint = str(raw.get("endpoint") or "").strip().rstrip("/")
     model = str(raw.get("model") or "").strip()
+    gate_unread = _gate_unread(raw, endpoint, model)
+    if gate_unread:
+        cfg["gate_unread"], cfg["keep_unread"] = gate_unread, list(gate_unread)
     if not endpoint.startswith("https://") or not model:
+        if gate_unread:
+            # The gate stays as the owner set it, and on when his word for
+            # it cannot be read; the keep list still names its people.
+            cfg["mail"] = "off" if _mail_switch(raw) in ("off", "shadow") else "enforce"
+            _read_keep_list(cfg, raw)
+        else:
+            ks = raw.get(KEEP_KEY) or raw.get(LEGACY_KEEP_KEY)
+            if ks and (not isinstance(ks, dict) or ks.get("domains") or ks.get("addresses")):
+                cfg["keep_unused"] = True
+            if endpoint:
+                cfg["endpoint_unused"] = True
         return cfg
     cfg["endpoint"], cfg["model"] = endpoint, model
     # The model that reads images: a name, "" when the file says false or
@@ -418,6 +552,7 @@ def config() -> dict:
     for part in PARTS:
         val = raw.get(part)
         cfg[part] = val if val in MODES else "off"
+    cfg["mail"] = "enforce" if gate_unread else _mail_switch(raw)
     # The ghost windows (ghost_week.py): {"mail": {"from", "until"},
     # "scheduling": {"from", "until"}}, dates as YYYY-MM-DD.
     ghost = raw.get("ghost") if isinstance(raw.get("ghost"), dict) else {}
@@ -426,32 +561,7 @@ def config() -> dict:
         w = ghost.get(part) if isinstance(ghost.get(part), dict) else {}
         cfg["ghost"][part] = {"from": str(w.get("from") or "").strip(),
                               "until": str(w.get("until") or "").strip()}
-    ns = raw.get(KEEP_KEY)
-    if not isinstance(ns, dict) and isinstance(raw.get(LEGACY_KEEP_KEY), dict):
-        # The key's old name reads as the new one; the doctor asks the
-        # owner to rename it.
-        ns = raw[LEGACY_KEEP_KEY]
-        cfg["keep_legacy_key"] = True
-        _note_legacy_key()
-    ns = ns if isinstance(ns, dict) else {}
-    cfg[KEEP_KEY] = {
-        "domains": _clean_list(ns.get("domains")),
-        "addresses": _clean_list(ns.get("addresses")),
-        "admissions": ns.get("admissions") is not False,
-    }
-    # Enabled plugins add domains (docs/plugins.md, mail rules); they never
-    # remove one the owner listed.
-    try:
-        try:
-            import plugin_registry as _plugins
-        except ModuleNotFoundError:
-            from preprocessor import plugin_registry as _plugins
-        extra = _plugins.mail_rules().get("keep_from_frontier_domains") or []
-    except Exception:
-        extra = []
-    if extra:
-        doms = cfg[KEEP_KEY]["domains"]
-        cfg[KEEP_KEY]["domains"] = doms + [d for d in extra if d not in doms]
+    _read_keep_list(cfg, raw)
     return cfg
 
 
@@ -1815,7 +1925,7 @@ def _status() -> dict:
         "mail": mode("mail", cfg), "scheduling": mode("scheduling", cfg),
         "drafting": cfg["drafting"], "digests": cfg["digests"], "briefings": cfg["briefings"],
         "audits": cfg["audits"], "reconcile": cfg["reconcile"], "housekeeping": cfg["housekeeping"],
-        KEEP_KEY: cfg[KEEP_KEY],
+        KEEP_KEY: cfg[KEEP_KEY], "keep_unread": cfg.get("keep_unread") or [],
         "key_present": bool(_owner() and api_key()),
         "store": files,
         "calls": len(calls),

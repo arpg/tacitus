@@ -383,7 +383,8 @@ clock. One rule reads them all. The answer takes no time when it leaves a
 doubt:
 
 - It says no or maybe, or it asks ("Does Tue Dec 1 at 2:15 PM work?").
-- It puts a condition ("if we can use Zoom").
+- It puts a condition ("if we can use Zoom"), or takes the time for one way
+  to meet only ("only on Zoom").
 - It only limits the start of a single time ("after 2:15 PM"), or names a
   part of the day that the time is not in ("Tuesday morning").
 - Its clock is on their own zone ("2 PM my time", "2 PM London time").
@@ -421,9 +422,10 @@ Dec 1 at 12 PM" does.
 
 No answer is lost. A scheduling thread opens and reads the answer when it
 names a date and clock you offered and leaves a doubt, says yes to a day
-or a clock of one offered time with a doubt, names another date and
-clock, or says yes to a clock you did not offer ("Tuesday and Wednesday
-after 3 PM work"). Mail that Tacitus keeps away from hosted models opens
+or a clock of one offered time with a doubt, takes your times on two days
+("Tuesday works. Wednesday works too."), names another date and clock, or
+says yes to a clock you did not offer ("Tuesday and Wednesday after 3 PM
+work"). Mail that Tacitus keeps away from hosted models opens
 no thread: the reason goes on its item in your list. Any other answer
 stays in your mail as an ordinary message.
 
@@ -437,6 +439,14 @@ Your reply settles an answer that left a condition or a maybe: they write
 Tuesday", and the Send an invite button is for the date you offered. After
 a no, a question or a time on their clock, only a reply that names one of
 your times does.
+
+A short yes takes no hour that nobody agreed on. When they refuse 2:15 PM,
+or name another hour ("Tuesday at 4 works"), "see you Tuesday" gets no
+invite for the 2:15 PM you offered. The same holds when they leave both of
+your times open and your reply does not say which day. Write one of your
+offered hours in your reply, and its invite is there. A deadline for
+something else ("Could you review the form by Friday at 5 PM?") is no time
+to meet.
 
 ```bash
 python3 preprocessor/sched_thread_state.py analyze --thread-file thread.json   # what the thread says

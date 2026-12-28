@@ -52,7 +52,6 @@ from __future__ import annotations
 import argparse
 import html as _html
 import json
-import os
 import re
 import sys
 import unicodedata
@@ -64,7 +63,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import owner_trust as _owner_trust  # noqa: E402
 import atomic_io as _atomic  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 FOLDER_NAME = "admissions-inquiries"
 PROFILE_FILE = EA_DIR / "config" / "user-profile.json"
 VIP_FILE = EA_DIR / "config" / "vip_senders.txt"

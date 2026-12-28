@@ -14,9 +14,11 @@ import json
 import os
 import re
 try:
+    import owner_trust as _owner_trust
     import atomic_io as _atomic
     import resident_io as _rio
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import atomic_io as _atomic
     from preprocessor import resident_io as _rio
 import sys
@@ -49,7 +51,7 @@ import google_calendar_client as gcal
 import scheduling_engine as sched_engine
 import pdf_utils
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 CONFIG_DIR = EA_DIR / "config"
 STATE_DIR = EA_DIR / "state"
 # The state directory is resident space. An owner process (the cron run) never
@@ -1389,6 +1391,9 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             else:
                 continue
             prior = have.get(mid)
+            if state == "unsure" and prior is not None and prior["kind"] == "confirmation" and picks[0].get("limit") \
+                    and len(offer["times"]) == 1 and _sts.match_offered(prior["offered_times"], [dict(offer["times"][0], end=None)]):
+                continue  # "Tuesday after 2 PM works" for the one time offered, 2:15 PM: the record's yes settles it
             if prior is not None:
                 # The record pass found it too: the thread's own times win,
                 # and the two agree or the item says they do not.
@@ -1421,10 +1426,10 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             if pick is None:
                 continue  # no time the user offered: not an acceptance
             r.update(offered_times=[pick["start"]], offered_match=True)
-            if _io.refuses(words.get(r["message_id"], ""), pick, _sts._tz()):
+            at = _sts._dt(r.get("received")) or datetime.now(timezone.utc)
+            if _io.refuses(words.get(r["message_id"], ""), pick, at, _sts._tz()):
                 continue  # their own words say no to it: no acceptance
-            if _io.off_our_clock(words.get(r["message_id"], ""), False, _sts._tz(),
-                                 _sts._dt(r.get("received")) or datetime.now(timezone.utc)):
+            if _io.off_our_clock(words.get(r["message_id"], ""), False, _sts._tz(), at):
                 r["handoff"] = "They named the time on another clock."
             elif len(offer["times"]) > 1:
                 # Their words name none of the times; the record alone chose
@@ -3817,7 +3822,7 @@ def keep_admissions_digest(data: dict, cfg: dict | None = None, *, index: dict |
     import remote_llm
     import model_routing
     cfg = cfg if cfg is not None else remote_llm.config()
-    if not model_routing.local_ready(cfg):
+    if not model_routing.keeps_mail(cfg):
         for g in data.get("digests") or []:
             for m in g.get("messages") or []:
                 m.pop(af.WHOLE_SCORE, None)

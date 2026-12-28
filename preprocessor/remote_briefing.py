@@ -112,8 +112,9 @@ import letter_surface  # noqa: E402,F401  (the letters' own layer; tests reach i
 import remote_llm  # noqa: E402
 import sched_render  # noqa: E402
 import urgency as _u  # noqa: E402
+import owner_trust as _owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 ESCALATIONS = EA_DIR / "state" / "remote-escalations.json"
 RUNS = "briefings.jsonl"
 ESCALATED = "escalated.jsonl"

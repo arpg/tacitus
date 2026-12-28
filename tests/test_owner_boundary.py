@@ -341,7 +341,8 @@ SHOW_ENV = ("import json, os, sys; print(json.dumps(dict({k: os.environ.get(k) f
             "'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_BASE_URL', "
             "'EA_GRAPH_LANE', 'NODE_EXTRA_CA_CERTS')}, STDIN=sys.stdin.read())))")
 # Every one a plugin's secrets never set; made-up, inert values.
-DENIED = {"PATH": "/made/up", "LD_PRELOAD": "/made/up.so", "PYTHONPATH": "/made/up",
+DENIED = {"PATH": "/made/up",  # child-env: names for a secrets file, never a child's environment
+          "LD_PRELOAD": "/made/up.so", "PYTHONPATH": "/made/up",
           "EA_DIR": "/made/up", "SHELLOPTS": "xtrace", "BASHOPTS": "extglob", "PS4": "made-up",
           "GCONV_PATH": "/made/up", "GLIBC_TUNABLES": "glibc.made.up=1",
           "HTTPS_PROXY": "http://127.0.0.1:9", "SSL_CERT_FILE": "/made/up.pem",

@@ -30,18 +30,18 @@ message in the conversation corrects it. `stats` counts them by path.
 import argparse
 import hashlib
 import json
-import os
 import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 try:
+    import owner_trust as _owner_trust
     import ledger as _ledger  # guarded_connect: the shared database's owner-side open
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import ledger as _ledger
 
-EA_DIR = Path(os.environ.get("EA_DIR", os.path.expanduser("~/.ea")))
+EA_DIR = _owner_trust.ea_dir()
 DB_PATH = EA_DIR / "state" / "dispatch-log.db"
 
 # ── Schema ──────────────────────────────────────────────────────────────

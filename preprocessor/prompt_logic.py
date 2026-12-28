@@ -14,6 +14,11 @@ import json
 import re
 from pathlib import Path
 
+try:
+    import owner_trust as _owner_trust
+except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
+
 # House style for any drafted prose. Injected into BOTH the slim
 # `reply_only` prompt and the monolithic Slack prompt so the two paths
 # cannot drift; the slim path skips CLAUDE.md and would otherwise carry
@@ -394,7 +399,7 @@ def _site_keywords() -> frozenset[str]:
     digit run of three or more in the slug (a course number). Read once
     per process; a missing or broken file adds nothing."""
     import os
-    ea_dir = Path(os.environ.get("EA_DIR") or (Path.home() / ".ea"))
+    ea_dir = Path(os.environ.get("EA_DIR") or _owner_trust.default_ea_dir())
     try:
         sites = json.loads((ea_dir / "config" / "github.json").read_text()).get("sites") or {}
     except (OSError, ValueError, AttributeError):
