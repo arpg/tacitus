@@ -56,6 +56,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 try:
+    import address_lines as _address_lines
     import draft_fingerprint as _dfp
     import draft_lock as _draft_lock
     import house_style as _house_style
@@ -65,6 +66,7 @@ try:
     import owner_trust as _owner_trust
     import published_apps as _published
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import address_lines as _address_lines
     from preprocessor import draft_fingerprint as _dfp
     from preprocessor import draft_lock as _draft_lock
     from preprocessor import house_style as _house_style
@@ -347,6 +349,14 @@ def _get_service(email: str, interactive: bool = False):
 # -------------------------------------------------------------------
 # Inbox search
 # -------------------------------------------------------------------
+def _read_headers(payload: dict) -> dict:
+    """The headers of a message a read shows, by lowercased name, with all
+    the values of an address line that a message repeats."""
+    heads = payload.get("headers", [])
+    out = {h["name"].lower(): h["value"] for h in heads}
+    return {**out, **{k: _address_lines.joined(heads, k) for k in _address_lines.LINES if k in out}}
+
+
 def search_messages(email: str, query: str, max_results: int = 20,
                     extra_headers: tuple = ()) -> list:
     """Search a Gmail account using standard Gmail query syntax.
@@ -358,7 +368,8 @@ def search_messages(email: str, query: str, max_results: int = 20,
     Each item:
       {"id", "thread_id", "subject", "from", "to", "date",
        "snippet", "label_ids", "sent_copy"}
-    and, for each header named in `extra_headers` ("Cc", "Bcc"), its value
+    with "cc" and "bcc" where the message has them (the keep rules read
+    everyone on it), and, for each header named in `extra_headers`, its value
     under the lowercased name ("" when the message has none).
     """
     extra = [h for h in extra_headers if isinstance(h, str) and h.strip()]
@@ -378,13 +389,12 @@ def search_messages(email: str, query: str, max_results: int = 20,
         try:
             msg = service.users().messages().get(
                 userId="me", id=ref["id"], format="metadata",
-                metadataHeaders=["Subject", "From", "To", "Date", *extra,
-                                 *_own_mail.DELIVERY_HEADERS],
+                metadataHeaders=list(dict.fromkeys(["Subject", "From", "To", "Date", "Cc", "Bcc", *extra,
+                                                    *_own_mail.DELIVERY_HEADERS])),
             ).execute()
         except HttpError:
             continue
-        headers = {h["name"].lower(): h["value"]
-                   for h in msg.get("payload", {}).get("headers", [])}
+        headers = _read_headers(msg.get("payload", {}))
         out.append({
             "id": msg.get("id", ""),
             "thread_id": msg.get("threadId", ""),
@@ -395,6 +405,7 @@ def search_messages(email: str, query: str, max_results: int = 20,
             "snippet": msg.get("snippet", "")[:300],
             "label_ids": msg.get("labelIds", []),
             _own_mail.SENT_COPY: _own_mail.gmail_sent(msg.get("labelIds"), headers),
+            **{h: headers[h] for h in ("cc", "bcc") if headers.get(h)},
             **{h.lower(): headers.get(h.lower(), "") for h in extra},
         })
     return out
@@ -1059,8 +1070,7 @@ def get_message(email: str, message_id: str) -> dict:
         return {"error": f"Gmail API error: {e}"}
 
     payload = msg.get("payload", {})
-    headers = {h["name"].lower(): h["value"]
-               for h in payload.get("headers", [])}
+    headers = _read_headers(payload)
     return {
         "id": msg.get("id", ""),
         "thread_id": msg.get("threadId", ""),
@@ -1068,6 +1078,7 @@ def get_message(email: str, message_id: str) -> dict:
         "from": headers.get("from", ""),
         "to": headers.get("to", ""),
         "cc": headers.get("cc", ""),
+        **({"bcc": headers["bcc"]} if headers.get("bcc") else {}),
         "date": headers.get("date", ""),
         _own_mail.SENT_COPY: _own_mail.gmail_sent(msg.get("labelIds"), headers),
         "body": _extract_body(payload),
@@ -1099,8 +1110,7 @@ def get_thread(email: str, thread_id: str) -> dict:
     messages = []
     for msg in thread.get("messages", []):
         payload = msg.get("payload", {})
-        headers = {h["name"].lower(): h["value"]
-                   for h in payload.get("headers", [])}
+        headers = _read_headers(payload)
         messages.append({
             "id": msg.get("id", ""),
             "thread_id": msg.get("threadId", ""),
@@ -1108,6 +1118,7 @@ def get_thread(email: str, thread_id: str) -> dict:
             "from": headers.get("from", ""),
             "to": headers.get("to", ""),
             "cc": headers.get("cc", ""),
+            **({"bcc": headers["bcc"]} if headers.get("bcc") else {}),
             "date": headers.get("date", ""),
             "body": _extract_body(payload),
             "label_ids": msg.get("labelIds", []),

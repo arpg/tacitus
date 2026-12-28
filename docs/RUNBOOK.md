@@ -31,14 +31,20 @@ alert.
   light on the web chat. A stopped bot also goes to your phone push, if you
   set one up ([SETUP.md](SETUP.md)). With no chat and no push, the alert is
   only in `~/.ea-private/logs/sentinel.log` and in `sentinel.py status`.
+- **What an alert says.** For each problem, a title comes first, with the
+  status light's sentence where it has one. The line under them has the
+  technical detail and, where one command repairs it, that command.
 - **How often.** The same problem gives one alert a day, and a different
   problem alerts at once. An alert that reached nobody is tried again on the
   next runs, then once an hour.
 - **When it is well again.** The status light shows it on the next run. The
   one message that all is well comes an hour and a half after the last
-  problem ended. A problem that is back within that time is the same one. A
-  Claude sign-in that a chat turn found refused is the same one for a day, or
-  until you sign in again.
+  problem ended. A problem that is back within that time is the same one.
+- **A Claude sign-in that Anthropic refuses.** It lasts until you sign in
+  again, from the chat or at the computer, or until a run of the assistant's
+  Claude answers. An answer from Codex or from a local model does not count.
+- **A lost Claude sign-in that no work needs.** Where nothing is set to the
+  assistant's Claude, it gives no alert. The status light keeps a warning.
 - **A check with no answer.** It ends no problem: the last answer stands
   until the check gets a new one.
 - **A missed report.** It counts as missed until the next one posts. If the
@@ -73,7 +79,10 @@ sudo systemctl enable ea-chat-bot     # if not
 `service_enabled`. The enabled check catches the problem *before* the
 next reboot. In Docker, the sentinel asks the bot's web chat, and
 `service_enabled` does not apply. A Docker install that uses only Slack
-has no web chat to ask, so neither check applies there.
+has no web chat to ask. There the bot writes the time to
+`~/.ea-private/bot-alive` every minute, and the sentinel alerts when that
+time is more than 15 minutes old, or when the bot has written none. A new
+install has its first 26 hours to write one.
 
 **Root cause history:** After a reboot, the service was found dead and
 disabled. Nothing was watching it. The internal watchdog only protects

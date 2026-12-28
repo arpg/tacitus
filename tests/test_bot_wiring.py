@@ -1480,7 +1480,7 @@ def test_a_lapsed_login_posts_the_fix_not_the_cli_line():
     assert "output_text = _login_lost_message()" in body
     assert 'log.error(' in body[body.index("for m in _LOGIN_LOST_MARKERS"):
                                 body.index("output_text = _login_lost_message()")]
-    assert "Claude login is gone" in body   # the sentinel reads this phrase
+    assert "_claude_login.note_run(result_event" in body   # the sentinel reads that record
     # a stored token the server refuses answers with the 401 line, is_error
     markers = BOT_SRC[BOT_SRC.index("_LOGIN_LOST_MARKERS = ("):BOT_SRC.index(")", BOT_SRC.index("_LOGIN_LOST_MARKERS = ("))]
     assert '_NOT_LOGGED_IN = "Not logged in"' in BOT_SRC

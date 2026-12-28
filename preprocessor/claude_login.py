@@ -27,13 +27,18 @@ says of it. So `settle` proves a new login with one short run that leaves
 the kept token out, and takes the token away only when that run answered
 and the token is one that Anthropic refuses.
 
-`status` does not ask Anthropic, so the mail tagger hands the result of each
-of its Claude runs to `note_owner`, which keeps in `claude-runs.json` (the
-owner's own log folder, the form of codex_login's record) when one was last
-turned away for the sign-in. A run that answers removes it, and so do one
-that met a spent limit and a new sign-in from the chat that is taken.
+`status` does not ask Anthropic, so each run hands its result over: the mail
+tagger to `note_owner`, the bot's runner and the scheduled runs' pipe
+(log_claude_cost.py) to `note_run`. `claude-runs.json` (the owner's own log
+folder, the form of codex_login's record) keeps when a run of each account
+was last turned away for the sign-in, and when the login of that run ends,
+and no text. A run that answers removes it, and so do one that met a spent
+limit, a new sign-in from the chat that is taken, and a new token that
+answered (ea-bot-token.sh). The assistant's ends too with a sign-in at the
+computer (`refused`).
 
     claude_login.py status        print the states
+    claude_login.py answered      the assistant's sign-in answered a run
     claude_login.py sorts-mail    exit 0 when Claude sorts the mail
 """
 from __future__ import annotations
@@ -222,42 +227,83 @@ def status(account: str) -> dict:
     return doc if isinstance(doc, dict) and isinstance(doc.get("loggedIn"), bool) else {}
 
 
+def _ends(said: dict) -> float | None:
+    """When the login that `status` told of ends, where it says so."""
+    try:
+        return datetime.fromisoformat(str(said.get("loginExpiresAt")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _login_used(said: dict) -> str:
+    """A login by the time it ends, "no end" where the program names none,
+    and '' where the program did not answer."""
+    ends = _ends(said)
+    return "" if not said else "no end" if ends is None else str(int(ends))
+
+
 def state(account: str) -> tuple[bool | None, float | None]:
     """Whether the account is signed in (None: it could not be asked), and
-    when its login ends, where the program says it. A token that a chat
-    turn found refused counts as signed out: `auth status` cannot tell."""
+    when its login ends, where the program says it. The assistant counts as
+    signed out while its last run was turned away: `auth status` cannot tell."""
     said = status(account)
     ok = said.get("loggedIn")
-    if account == ASSISTANT:
-        import sentinel
-        ok = False if sentinel._login_lost_in_bot_log() else ok
-    try:
-        ends = datetime.fromisoformat(str(said.get("loginExpiresAt")).replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        ends = None
+    if account == ASSISTANT and refused(ASSISTANT, said):
+        ok = False
+    ends = _ends(said)
     if ends is not None and ends < time.time():
         ok = False
     return ok, ends
 
 
-def note_owner(error: str) -> None:
-    """Keep what one run of the owner's own Claude says of its sign-in:
-    `error` as the run gave it, '' when it answered. Anthropic tells a spent
-    limit only to an account that is signed in."""
+def note(account: str, error: str) -> None:
+    """Keep what one run of `account`'s Claude says of its sign-in: `error`
+    as the run gave it, '' when it answered. Anthropic tells a spent limit
+    only to an account that is signed in."""
     import hosted_failure as hf
-    codex_login.keep(OWNER, lambda: {"": "", hf.LIMIT: "", hf.SIGN_IN: "refused"}.get(error and hf.kind(error)),
-                     RECORD)
+    codex_login.keep(account, lambda: {"": "", hf.LIMIT: "", hf.SIGN_IN: "refused"}.get(error and hf.kind(error)),
+                     RECORD, login=(lambda: _login_used(status(ASSISTANT))) if account == ASSISTANT else None)
+
+
+def note_owner(error: str) -> None:
+    """`note` for the owner's own Claude, which sorts the mail."""
+    note(OWNER, error)
+
+
+def note_run(result, lost: str = "") -> None:
+    """`note` for one run of the assistant's Claude: its stream's `result`
+    event, and the words of a lost sign-in where the caller met them outside
+    it. A text that a model wrote is an answer, whatever words it holds.
+    Never raises."""
+    doc = result if isinstance(result, dict) else {}
+    usage = doc.get("usage")
+    wrote = isinstance(usage, dict) and usage.get("output_tokens")
+    note(ASSISTANT, "" if wrote and not doc.get("is_error") else lost or str(doc.get("result") or "no answer"))
 
 
 def _owner_folder() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 
 
+def refused(account: str, said: dict | None = None) -> bool:
+    """The last run of `account`'s Claude was turned away for its sign-in.
+    For the assistant, a new sign-in at the computer ends this too: the
+    login that is there (`said`: what `status` says of it) ends at another
+    time than the one of that run. A kept token has no end, so the script
+    that makes one says `answered`. The owner's ends with the next answer
+    alone."""
+    if codex_login.recorded_at(account, "refused", RECORD) is None:
+        return False
+    used = (codex_login._records(RECORD).get(account) or {}).get("login") if account == ASSISTANT else ""
+    if not used:
+        return True
+    said = status(account) if said is None else said
+    return not said.get("loggedIn") or _ends(said) is None or _login_used(said) == used
+
+
 def owner_refused() -> bool:
-    """The last run that sorts the mail was turned away for the owner's
-    sign-in. A new sign-in at the computer does not end this, the next
-    answer does."""
-    return codex_login.recorded_at(OWNER, "refused", RECORD) is not None
+    """`refused` for the owner's own Claude: the last run that sorts the mail."""
+    return refused(OWNER)
 
 
 def sorts_mail() -> bool:
@@ -407,6 +453,9 @@ def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv == ["sorts-mail"]:
         return 0 if sorts_mail() else 1
+    if argv == ["answered"]:
+        note(ASSISTANT, "")
+        return 0
     if argv != ["status"]:
         print(__doc__)
         return 2

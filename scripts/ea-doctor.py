@@ -3206,7 +3206,8 @@ def check_privacy_rules():
     the user's own rules a hosted model may see. WARN when remote-llm.json
     still names the keep list keep_from_anthropic or has a keep_ key no
     code reads, when a keep list has no local model to go with, when an
-    endpoint is named that cannot be used with the mail gate off, and when
+    endpoint is named that cannot be used with the mail gate off (the keep
+    list then holds, privacy_rules.repairs, when it names anyone), and when
     the rules, an entry of them, the keep list or the mail gate's settings
     cannot be read, with the step that repairs it (privacy_rules.repairs)."""
     sys.path.insert(0, str(REPO / "preprocessor"))

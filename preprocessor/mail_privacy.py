@@ -75,7 +75,6 @@ import json
 import os
 import random
 import re
-import string
 import struct
 import subprocess
 import sys
@@ -86,6 +85,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import address_lines  # noqa: E402
 import admissions_filter  # noqa: E402
 import owner_trust as _owner_trust  # noqa: E402
 import packs as _packs  # noqa: E402
@@ -241,24 +241,7 @@ Fields:
 - work: other work the user is asked to deliver by a date, that is not a letter. kind: review (he is asked to review or referee a paper, a proposal, a contract or a draft and return a report or a score; not when he is the editor who picks the reviewers, not when the notice is addressed to another reviewer, not reviews of his own paper), form (a form, a survey, a signature or a registration he must complete and submit), report (a document he owes: a progress or annual report, a section, slides, a budget). role: request, reminder (still due), confirmation (a service says it was received, submitted or completed), none. counterpart: who asks (<<record.counterpart>>), "" when unclear. part: what to return when there is more than one thing, else "". item: the item's own id (<<record.item>>), "" when none. due: YYYY-MM-DD, "" when none. For anything else fill kind none, role none and "". A letter goes in letter, never here.""").replace("{domain_words}", _DOMAIN_WORDS)
 
 _ADDR = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-_ADDR_LOCAL = string.ascii_letters + string.digits + "._%+-"
-_ADDR_DOMAIN = re.compile(r"[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-
-
-def _addresses(text: str) -> list[str]:
-    """_ADDR.findall(text), read outward from each @ sign, so the time is
-    in proportion to the text whatever a sender wrote."""
-    out, pos = [], 0
-    at = text.find("@")
-    while at >= 0:
-        local = text[pos:at]
-        start = pos + len(local.rstrip(_ADDR_LOCAL))
-        m = _ADDR_DOMAIN.match(text, at + 1) if start < at else None
-        if m:
-            out.append(text[start:m.end()])
-        pos = m.end() if m else at + 1
-        at = text.find("@", pos)
-    return out
+_addresses = address_lines.find     # _ADDR.findall(text), in time linear in the text
 
 
 # ── small helpers ─────────────────────────────────────────────────────
@@ -2074,18 +2057,21 @@ def _gmail_row(m: dict) -> dict:
     shape the keep checks read: `from` as an address and a name, `to` and
     `cc` as address lists, `id`, `conversation_id` and `received`, and no
     text field outside _TEXT_KEYS."""
-    from email.utils import getaddresses, parseaddr, parsedate_to_datetime
+    from email.utils import parsedate_to_datetime
     out = {k: v for k, v in m.items() if k not in GMAIL_TEXT_KEYS}
-    frm = m.get("from")
+    frm, others = m.get("from"), []
     if isinstance(frm, str):
-        name, addr = parseaddr(frm)
-        out["from"] = {"address": (addr or frm).strip().lower(),
-                       "name": str(m.get("from_name") or name or "")}
-    for k in ("to", "cc", "bcc"):
+        shown = str(m.get("from_name") or "")
+        name, addr, others = address_lines.sender(frm, shown)
+        out["from"] = {"address": (addr or frm).strip().lower(), "name": shown or name}
+    for k in address_lines.LINES:
         if isinstance(m.get(k), str):
-            out[k] = [a.strip().lower() for _n, a in getaddresses([m[k]]) if a]
+            out[k] = [a.strip().lower() for _n, a in address_lines.people(m[k])]
+    if others:
+        out["bcc"] = [*(out.get("bcc") or []), *(a.lower() for a in others)]
     if out.get("bcc"):
-        # a draft's hidden recipients count as people on the message
+        # a draft's hidden recipients count as people on the message, and so
+        # do the addresses beside the sender's on the From line
         out["participants"] = list(out["bcc"])
     out["id"] = str(m.get("id") or m.get("message_id") or "")
     out["conversation_id"] = str(m.get("conversation_id") or m.get("thread_id") or "")
@@ -2803,7 +2789,7 @@ UNREAD_NOTE = ("The remote model has not read a message marked remote_unread. If
                "also marked read_again, get that message once more in a minute with "
                "get-message; if it is still unread then, ask the user what it says. "
                "Without read_again, a new read does not help now: ask the user.")
-_HEADER_KEYS = ("from", "to", "cc", "sender", "recipients", "participants")
+_HEADER_KEYS = ("from", "to", "cc", "bcc", "sender", "recipients", "participants")
 SEAL_VERBS = {"get-message", "get-conversation", "search-mail", "list-mail"}
 SEAL_BUDGET_S = 75.0
 SEAL_INLINE_CAP = 12        # threads fetched per sync_briefs pass
@@ -2956,7 +2942,8 @@ def _text_counts(rec: dict | None, dec: dict | None, msg: dict, text: str) -> bo
     (WHOLE_SCORE). A record of applicant mail says all that a text can say,
     with the act of the user that opens it (privacy_rules.OWNER_ACTS), and so
     does one of the user's own message made with the words it quotes. Whom
-    the text quotes counts for these too (_quoted_closer)."""
+    the text quotes and who is on the message count for these too
+    (_quoted_closer)."""
     if rec is None or dec is None:
         return True
     if dec["level"] == "local":
@@ -2972,13 +2959,15 @@ def _text_counts(rec: dict | None, dec: dict | None, msg: dict, text: str) -> bo
 
 def _quoted_closer(rec: dict, dec: dict, msg: dict, text: str, *, index: dict, ctx: dict) -> dict:
     """The closest of a record's decision and the one it gives with the
-    people quoted in the text its message shows here added to its facts. A
-    closer one is noted in `ctx["closer"]`, as text_decision does."""
+    people on its message here, and the people its text quotes, added to its
+    facts. A closer one is noted in `ctx["closer"]`, as text_decision does."""
     if dec["level"] == "local":
         return dec
     facts = facts_of(rec)
     more = privacy_rules.with_quoted(facts, privacy_rules.quoted_people(msg, text, ctx))
-    if more == facts:
+    known = facts.get("participants") or []
+    more["participants"] = [*known, *(a for a in privacy_rules.participants(msg) if a not in known)]
+    if more == {**facts, "participants": known}:
         return dec
     here = decision_of({**rec, "keep_facts": more}, index=index, ctx=ctx)
     if privacy_rules.rank(here["level"]) >= privacy_rules.rank(dec["level"]):
@@ -4231,6 +4220,8 @@ def _graph_message(m: dict) -> dict:
                              for a in m.get("to") or []],
             "ccRecipients": [{"emailAddress": (a if isinstance(a, dict) else {"address": a})}
                              for a in m.get("cc") or []],
+            "bccRecipients": [{"emailAddress": (a if isinstance(a, dict) else {"address": a})}
+                              for a in m.get("bcc") or []],
             # The read's attachment list holds inline images, which
             # has_attachments (Graph's flag) leaves out.
             "hasAttachments": bool(m.get("has_attachments") or m.get("attachments")),
@@ -4689,7 +4680,7 @@ def _brief_stale(prev: dict | None, brief: dict) -> bool:
 
 def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datetime | None = None,
                 rows: list[dict] | None = None, write=None,
-                own_sent: dict | None = None) -> dict:
+                own_sent: dict | None = None, shut: bool = False) -> dict:
     """Write a thread brief onto every open ledger row that has a
     conversation id. The user's own messages in those threads are
     extracted here (at most `cap` threads fetched per call), since the tick
@@ -4699,8 +4690,10 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
     that says nothing of the mailbox (load_index, `old_own`) is fetched once
     more, when the sent mail is read (_note_sends). Its stored brief stays
     until then, unless the new one is kept closer. A thread with no record
-    left gets a brief with no messages. Owner process; a no-op unless mail
-    is enforced."""
+    left gets a brief with no messages. With `shut` the owner has just made
+    the thread of these rows private again: one with no record at all gets
+    that brief too, at `local`, since nobody knows its level. Owner process;
+    a no-op unless mail is enforced."""
     cfg = remote_llm.config()
     if not remote_llm.enforcing("mail", cfg):
         return {"skipped": "mail switch is not enforce or sealed"}
@@ -4757,11 +4750,14 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
                 print(f"mail_privacy.sync_briefs: {conv[-12:]}: {str(e)[:120]}", file=sys.stderr)
         brief = thread_brief(conv, index, user=user, now=now)
         empty = brief is None and old and (own_checked or bool(unread and prev))
-        if empty:
+        gone = brief is None and shut
+        if empty or gone:
             # The record it was made from counts for nothing, and there is
             # no other: the message left the mailbox, or is not read yet.
             brief = {"updated": _iso(now), "conversation_id": conv, "messages": [], "message_count": 0,
                      "latest": "", "written_by": "remote model"}
+        if gone:
+            brief.update(keep_level="local", kept_level=privacy_rules.plain("local"))
         if brief is None or (refresh and prev and not empty and privacy_rules.rank(brief.get("keep_level") or "full")
                              >= privacy_rules.rank(prev.get("keep_level") or "full")):
             continue
@@ -5060,6 +5056,10 @@ def _run_claude(prompt: str, model: str, tools: str, *,
             data = json.loads(out[out.find("{"):out.rfind("}") + 1])
         except ValueError:
             data = {}
+    # What the run says of ea-bot's sign-in; its words are in the error
+    # stream only where the run gave no result.
+    import claude_login
+    claude_login.note_run(data, "" if data.get("result") else (p.stderr or "")[-300:])
     return {"text": str(data.get("result") or ""), "cost_usd": data.get("total_cost_usd"),
             "rc": p.returncode, "stderr": (p.stderr or "")[-300:]}
 

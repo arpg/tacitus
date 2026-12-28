@@ -98,7 +98,7 @@ def _msg(mid, subject, preview, *, frm=COLLEAGUE, name="Sol Dunmore", conv=None,
     m = {
         "id": mid, "conversationId": conv or f"conv-{mid}", "subject": subject,
         "bodyPreview": preview[:255], "from": _who(frm, name), "sender": _who(frm, name),
-        "toRecipients": [_who(a) for a in to], "ccRecipients": [],
+        "toRecipients": [_who(a) for a in to], "ccRecipients": [], "bccRecipients": [],
         "receivedDateTime": _iso(NOW - timedelta(minutes=minutes_ago)),
         "sentDateTime": _iso(NOW - timedelta(minutes=minutes_ago + 1)),
         "importance": "normal", "isRead": False, "isDraft": False, "hasAttachments": False,

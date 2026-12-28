@@ -21,7 +21,8 @@ of the mail. Levels are decided on each read, so the old messages and the
 new ones follow at once; the briefs of the open rows are written again here,
 from the records at hand (no mail read, no model), else by the next mail
 tick. Keep it private again writes the briefs of the thread's closed rows
-too.
+too, and with no record of the thread left a brief that says nothing, on the
+owner's machine alone.
 """
 from __future__ import annotations
 
@@ -163,10 +164,13 @@ def _briefs(conv: str, on: bool) -> bool:
                     if e and e.get("thread_brief")]
         if not rows and not shut:
             return True
-        if mail_privacy.sync_briefs(rows=rows + shut, cap=0).get("errors"):
+        got = mail_privacy.sync_briefs(rows=rows + shut, cap=0, shut=not on)
+        if got.get("errors"):
             return False
         recs = keep_gate._records()
         level = mail_privacy.conversation_level(conv, recs[1], recs[2])
+        if not on and not got.get("skipped") and not recs[1]["by_conv"].get(conv):
+            level = "local"     # the brief of a thread with no record left (sync_briefs)
         return all(v == level for v in keep_gate.levels(here(), records=recs).values())
     except Exception as e:
         print(f"thread_keep: the briefs wait for the next mail tick: {str(e)[:120]}", file=sys.stderr)

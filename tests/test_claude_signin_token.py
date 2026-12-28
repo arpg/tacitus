@@ -19,7 +19,6 @@ from claude_signin_world import (  # noqa: E402, F401  (place is a fixture)
     A, O, OLD, TOKEN, _lost, _run, place)
 import claude_login as C  # noqa: E402
 import hosted_signin as H  # noqa: E402
-import sentinel  # noqa: E402
 
 
 # ── a token that is kept in the settings ─────────────────────────────
@@ -178,15 +177,40 @@ def test_the_switch_to_codex_is_named_only_where_codex_is_set_up(row):
     assert "Codex" not in row("claude", "codex")["words"]
 
 
-def test_a_refused_token_reads_as_signed_out_until_a_sign_in_from_the_chat(row, place):
-    """`auth status` counts a refused token as a login; the bot's log does not."""
+def test_a_refused_token_reads_as_signed_out_until_a_sign_in_from_the_chat(row, place, monkeypatch):
+    """`auth status` counts a refused token as a login; the last run does not."""
     assert row()["ok"] is True
     _lost(place)
-    assert row()["words"] == "Signed out." and sentinel._login_lost_in_bot_log()
-    H._record("claude", A)
-    at = time.time() + 2
-    H._owner_trust.update_owner_file(H._dir() / H.SIGNED_IN_FILE, lambda old: json.dumps({"claude:assistant": at}))
-    assert row()["ok"] is True and not sentinel._login_lost_in_bot_log()
+    assert row()["words"] == "Signed out."
+    monkeypatch.setattr(H, "available", lambda *a: (False, ""))
+    assert row()["words"] == "Signed out. Sign in again at the computer:"
+    monkeypatch.setattr(C, "settle", lambda account: ("ok", "none"))
+    H._settle(H.PROVIDERS["claude"], A, {})
+    assert row()["ok"] is True
+
+
+def test_a_new_login_at_the_computer_ends_a_refusal_without_a_run(place):
+    login = place.homes[A] / ".claude" / "login.json"
+
+    def signed_in(ends):
+        login.write_text(json.dumps({**OLD, "ends": ends}))
+
+    for was, new in (("2036-07-01T09:00:00Z", "2036-07-10T09:00:00Z"), (None, "2036-07-10T09:00:00Z")):
+        signed_in(was)
+        for account in (A, O):
+            C.note(account, "API Error: 401")
+        assert C.refused(A) and C.state(A)[0] is False, "the login that was turned away"
+        signed_in(new)
+        assert not C.refused(A) and C.state(A)[0] is True and C.owner_refused()
+        signed_in(None)
+        assert C.refused(A), "a token that has no end tells nothing"
+    login.unlink()
+    assert C.refused(A), "signed out"
+    signed_in("2036-07-10T09:00:00Z")
+    C.note(A, "API Error: 401")
+    assert C.refused(A), "the new login is turned away too"
+    assert place.notes("turn") == [] and "example.test" not in (place.private / "logs" / C.RECORD).read_text()
+    assert C.main(["answered"]) == 0 and not C.refused(A) and C.owner_refused()
 
 
 def test_the_words_are_plain(place):

@@ -264,7 +264,7 @@ shadow` (and moves `shadow_until` for the latter).
   your machine, away from every hosted model: Claude, Codex, or one added
   later (a chat turn you type reads it in full unless `chat_reads` is
   `off`). A domain covers its subdomains (`mil` covers `army.mil`). Every
-  participant (from, to, cc) is checked; with `admissions` on (the
+  participant (from, to, cc and, on the user's own mail, bcc) is checked; with `admissions` on (the
   default), applicant mail counts too. How far each message is kept is
   its keep level, below ("Keep from frontier models"). `domains` and
   `addresses` are lists; one domain or one address written as plain text
@@ -644,15 +644,21 @@ cannot be read. A new rule that can match nobody is refused.
   on with no `endpoint` and `model` it can use, the gate reads `enforce`
   too. No pass over the mail runs while there is no model to read it.
   To run with no model of your own, set `mail` to `off`: mail then reads
-  as it does with no model set up, and a model that cannot be used is a
-  line in the doctor alone. Only a routing table that says `mail` runs on
-  `local` still holds the gate then, until it says `auto`. Capital letters
-  and spaces around the word do not matter.
+  as it does with no model set up. Only a routing table that says `mail`
+  runs on `local` still holds the gate then, until it says `auto`. Capital
+  letters and spaces around the word do not matter.
+- With the gate `off` and an `endpoint` written that cannot be used (it is
+  not https, or there is no `model`), a keep list that names a domain or an
+  address holds as it does with a model that works: the places that apply
+  the rules on their own keep the mail it and the rules name. The status
+  light and the doctor say so until the endpoint is corrected or taken out.
+  With no `endpoint` written, the list keeps nothing back, as on an install
+  with no model.
 - With the gate `off` and a model that works, the places that apply the
   rules on their own (sorting, digests, plugins, open items) still hold
   mail to its facts. Teams chats are read as they are.
-- While mail is held back, the status light shows "Your privacy rules
-  cannot be read" and pushes it. The sentinel's `privacy_readable` check
+- While mail is held back, the status light shows "Your privacy settings
+  need a repair" and pushes it. The sentinel's `privacy_readable` check
   says the same line on Slack, where there is no light. `ea-doctor.py`
   names the file, or the entry, and the step. The doctor alone warns of a
   setting that starts with `keep_` and that no code reads, and of a keep
@@ -660,7 +666,11 @@ cannot be read. A new rule that can match nobody is refused.
 - Nothing is stored: levels are decided on each read, so mail reads as
   before once the file is repaired.
 
-A file that is not there is a new install, and changes nothing.
+A file that is not there is a new install, and changes nothing. With no
+`privacy-rules.json` yet, the rules move into it once from the owner's
+preferences (`preferences.json`). While that file is there and cannot be
+read, nothing is stored, mail is held as above and the doctor names it; the
+next read tries again.
 
 **Open one kept thread.** One quoted applicant can keep a whole thread,
 and the people in it can be many, so the user can open that one thread
@@ -693,6 +703,9 @@ one with no item on Home or no mail left.
 - *Private again.* The thread gets the level its rules give it now, and
   the line after the tap says it: private, the headers alone, a summary,
   or still open when no rule keeps it.
+  With no record of the thread left nobody knows its level: its rows then
+  keep no words of it, and stay on the user's machine until a message of
+  the thread is read again.
 - *When.* At once: levels are decided on each read, so the old messages
   need no new pass, and a long-running process reads the file again when
   it changes. The thread's open rows get their new brief with the tap, its

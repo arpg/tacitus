@@ -18,6 +18,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -635,6 +636,7 @@ def _runner_ns(tmp_path):
           "EA_BOT_SCRIPT_DIR": tmp_path, "_draft_events": _Journal, "_turn_watch": turn_watch,
           "STALL_SECONDS": 600, "_is_gmail_draft_tool": lambda *a: False,
           "_LOGIN_LOST_MARKERS": ("Not logged in",), "_login_lost_message": lambda: "login lost",
+          "_claude_login": SimpleNamespace(note_run=lambda result, lost="": None),
           "_renew_dispatch": lambda run_id: None,
           "_note_rate_limits": lambda event, label: None,
           "_sudo_claude_cmd": lambda args, run_id="", extra_env=None: [sys.executable, str(fake), *args]}

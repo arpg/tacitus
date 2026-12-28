@@ -50,7 +50,8 @@ The sources:
               read, as neither is read then
   privacy     the owner's privacy rules and keep list
               (privacy_rules.notice): red while they, or an entry of them,
-              cannot be read and mail is held back for it
+              cannot be read and mail is held back for it, and while the
+              keep list holds for a model that cannot be used
   signin      the web chat's Tailscale sign-in (tailnet_source.posture): a
               warning while it runs over loopback TCP, the weaker mode, or
               is off for this Tailscale
@@ -331,6 +332,16 @@ SENTINEL_WORDS = {
                       "The helper that reaches your mail stopped, so mail reads and drafts fail.",
                       f"The mail helper needs to be started again on {_brand.product()}'s computer. " + ASK, True),
 }
+# The title of a check that has no words above, for the alert in chat and
+# for the light's own source of the same problem.
+SENTINEL_TITLES = {
+    "pause_readable": f"{_brand.product()} holds its work",
+    "privacy_readable": "Your privacy settings need a repair",
+    "crontab_drift": "The schedule was changed",
+    "resident_pane": "A background session stopped",
+    "circuit_breakers": "An outside service does not answer",
+    "ledger_parts": "The task list needs a repair",
+}
 # A sentinel condition a tap can fix: the button's label and the words it sends.
 SENTINEL_ACTIONS = {"gmail_sign_in": {"label": "Connect", "say": "connect Gmail"}}
 # Outlook signs in again from the chat (outlook_signin.py), the Graph
@@ -415,7 +426,7 @@ def _signed_in_since(ctx: Ctx, checked: float | None) -> bool:
     return bool(at and checked and at > checked)
 
 
-GENERIC_CHECK =("warn", "A check failed", f"One of {_brand.product()}'s own checks failed.", NEEDS_A_LOOK, False)
+GENERIC_CHECK = ("warn", "A check failed", f"One of {_brand.product()}'s own checks failed.", NEEDS_A_LOOK, False)
 # Never on the light: drift between the installed schedule and its saved
 # copy (the symptom checks see what it breaks), the resident pane (chat
 # turns do not run there), the breakers (the breaker source reads them), and
@@ -451,6 +462,14 @@ def _sentinel_words(check: str, detail: str) -> tuple:
     if check == "deploy_integrity" and "UNSAFE" in detail:
         return _UNSAFE_TREE
     return SENTINEL_WORDS.get(check, GENERIC_CHECK)
+
+
+def alert_words(check: str, detail: str = "") -> tuple[str, str]:
+    """The title and the sentence of a check in the sentinel's alert; no
+    sentence for a check the light has none for."""
+    if check in SENTINEL_WORDS:
+        return _sentinel_words(check, detail)[1:3]
+    return SENTINEL_TITLES.get(check, f"{_brand.product()} needs a look"), ""
 
 
 def sentinel_results(ctx: Ctx) -> dict | None:
@@ -1492,7 +1511,7 @@ def src_pause(ctx: Ctx) -> list[Condition]:
     if state != "unreadable":
         return []
     return [Condition(
-        "pause", "problem", f"{_brand.product()} holds its work",
+        "pause", "problem", SENTINEL_TITLES["pause_readable"],
         f"{_brand.product()} cannot tell whether you paused it, so it does no scheduled work "
         "and answers no messages.",
         f"One of {_brand.product()}'s settings files needs a repair on its computer. " + ASK,
@@ -1520,8 +1539,9 @@ def src_accounts(ctx: Ctx) -> list[Condition]:
 
 
 def src_privacy(ctx: Ctx) -> list[Condition]:
-    """The owner's privacy rules or keep list, there and not readable
-    (privacy_rules.notice, which quotes nothing of them): mail is then held
+    """The owner's privacy rules or keep list, there and not readable, or
+    held for a model of his own that cannot be used (privacy_rules.notice,
+    which quotes nothing of them): mail is then held
     back, by the mail gate or, with the gate off, by the lanes that apply
     the rules on their own, so answers get short with no other word of why.
     Nothing when no mail is held back. The light asks for itself, as
@@ -1534,7 +1554,7 @@ def src_privacy(ctx: Ctx) -> list[Condition]:
     if not line:
         return []
     return [Condition(
-        "privacy", "problem", "Your privacy rules cannot be read", line,
+        "privacy", "problem", SENTINEL_TITLES["privacy_readable"], line,
         f"One of {_brand.product()}'s settings files needs a repair on its computer. " + ASK,
         "", _plain(todo, DETAIL_CHARS), push=True)]
 

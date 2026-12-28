@@ -290,6 +290,49 @@ def test_private_again_writes_the_brief_of_a_closed_row_too(two, monkeypatch):
     assert tk.LATER not in tk.show("c1", False)["said"] and keep_gate.label_level(row) == "local"
 
 
+@pytest.mark.parametrize("status", ["open", "closed"])
+def test_private_again_leaves_no_words_with_no_record_left(two, monkeypatch, status):
+    tk.show("c1", True)
+    row = {"id": "r1", "conversation_id": "c1", "status": status, "thread_brief": mp.thread_brief("c1")}
+    said = row["thread_brief"]["messages"][0]["gist"]
+    assert said and keep_gate.levels([row])["r1"] == "full"
+    monkeypatch.setattr(ledger, "get_open_entries", lambda: [row] if status == "open" else [])
+    monkeypatch.setattr(ledger, "records", lambda ids, convs, **kw: {"by_conv": {"c1": [{"id": "r1"}]}})
+    monkeypatch.setattr(ledger, "get_entry", lambda rid: row)
+    monkeypatch.setattr(ledger, "set_metadata", lambda rid, **kw: row.update(kw))
+    monkeypatch.setattr(mp, "_default_graph", lambda: pytest.fail("no mail is read"))
+    (rl.store_dir() / mp.EXTRACTIONS).unlink()
+    mp._INDEX_CACHE.update(mtime=None, index=None)
+    assert not mp.load_index()["by_conv"].get("c1")
+    assert tk.show("c1", False) == {"ok": True, "said": tk.RULES_AGAIN}
+    assert keep_gate.levels([row])["r1"] == "local" and said not in json.dumps(row)
+    # Its level comes back with its records.
+    mp.sync_briefs(rows=[row], cap=0)
+    assert keep_gate.label_level(row) == "local"
+    _extract(_mail("m9", conv="c1"), "See you at nine.")
+    mp.sync_briefs(rows=[row], cap=0)
+    assert keep_gate.levels([row])["r1"] == "full"
+
+
+@pytest.mark.parametrize("switch, on", [("off", False), ("shadow", False), ("enforce", True)])
+def test_with_no_record_left_the_click_promises_and_takes_nothing_more(two, monkeypatch, switch, on):
+    """With the mail gate off no brief is written, so there is no later
+    change to wait for. An opened thread keeps the words of its rows."""
+    tk.show("c1", True)
+    row = {"id": "r1", "conversation_id": "c1", "thread_brief": mp.thread_brief("c1")}
+    before = json.dumps(row)
+    monkeypatch.setattr(ledger, "get_open_entries", lambda: [row])
+    monkeypatch.setattr(ledger, "set_metadata", lambda rid, **kw: row.update(kw))
+    (rl.store_dir() / mp.EXTRACTIONS).unlink()
+    mp._INDEX_CACHE.update(mtime=None, index=None)
+    _write_cfg(two, mail=switch)
+    if on:      # its records go between the click and the brief
+        tk._briefs("c1", True)
+    else:
+        assert tk.show("c1", False) == {"ok": True, "said": tk.RULES_AGAIN}
+    assert json.dumps(row) == before
+
+
 def test_a_row_that_cannot_be_written_now_loses_nothing(two, monkeypatch):
     monkeypatch.setattr(ledger, "get_open_entries", lambda: (_ for _ in ()).throw(OSError("busy")))
     out = tk.show("c1", True)

@@ -213,13 +213,14 @@ make_user(){
 install_tree(){
     # The gate's code: the committed GATE_PATHS of this repo, owned by
     # root. A link in it could lead the gate to code another user can
-    # change, so a tree with a link is refused.
+    # change, so a tree with a link is refused. The cat takes what a Mac's
+    # tar leaves unread at the end, which would end git with an error.
     local new commit
     new="$(mktemp -d /opt/ea-gate.new.XXXXXX)" || die "Could not make a directory in /opt."
     commit="$(sudo -u "$REAL_USER" git -C "$SRC" rev-parse --short HEAD)"
     # shellcheck disable=SC2086
     if ! sudo -u "$REAL_USER" git -C "$SRC" archive HEAD $GATE_PATHS \
-            | tar -x --no-same-owner --no-same-permissions -C "$new"; then
+            | { tar -x --no-same-owner --no-same-permissions -C "$new" && cat >/dev/null; }; then
         rm -rf "$new"; die "Could not read the repo's committed tree."
     fi
     if [ -n "$(find "$new" -type l -print -quit)" ]; then

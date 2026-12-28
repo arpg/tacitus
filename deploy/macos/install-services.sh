@@ -205,11 +205,13 @@ else
 fi
 
 echo "[services] 1/7  owner-owned code tree at $LIVE (git archive of $REPO_DIR HEAD)"
-# export_head DIR: the owner's HEAD into DIR (an empty directory).
+# export_head DIR: the owner's HEAD into DIR (an empty directory). The cat
+# takes what a Mac's tar leaves unread at the end, which would end git with
+# an error.
 export_head() {
     ( set -o pipefail
       sudo -u "$OWNER" git -C "$REPO_DIR" -c tar.umask=022 archive --format=tar HEAD \
-          | tar -x -C "$1" -f - )
+          | { tar -x -C "$1" -f - && cat >/dev/null; } )
 }
 # The update channel decides the tree's shape (docs/updates.md), as in
 # deploy/harden-permissions.sh.

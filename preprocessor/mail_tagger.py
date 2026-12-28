@@ -158,7 +158,7 @@ TICK_BATCHES = 4
 UNREAD = "unread"
 # What the tagger, the keep check and the plugin triggers read of a waiting
 # message: a listing's fields, and the folder it is in now.
-WAIT_FIELDS = ("id", "subject", "from", "toRecipients", "ccRecipients", "receivedDateTime",
+WAIT_FIELDS = ("id", "subject", "from", "toRecipients", "ccRecipients", "bccRecipients", "receivedDateTime",
                "sentDateTime", "bodyPreview", "hasAttachments", "conversationId", "flag", "isRead",
                "importance", "categories", "isDraft", "parentFolderId")
 RECENT_TTL = timedelta(days=7)
