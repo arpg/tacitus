@@ -1020,13 +1020,14 @@ each call (below, "Not claimed").
 `google_calendar_client.py create-event` is not denied, on purpose (the
 owner's decision). It is the EA-Managed auto-hold carve-out described
 under Layer 5. Both the shim and the owner-side mediator enforce
-`--calendar-id == EA-Managed` and no attendees. The verb structurally
-cannot invite anyone: `create_event()` takes no attendee parameter. This
-is pinned by `tests/test_gcal_ea_managed_writes.py`. Every other Google
+`--calendar-id == EA-Managed` and no attendees. The client checks again:
+without a button's approval, `create_event` and `_patch_event` refuse any
+guest. `tests/test_gcal_ea_managed_writes.py` pins this. Every other Google
 calendar stays GATED for the resident. On the owner side, the client
 itself requires a one-time `create_google_event`, `update_google_event` or
 `delete_google_event` token for such a calendar. Only the Create,
-Reschedule or Delete button mints that token. The carve-out refuses any
+Reschedule or Delete button mints that token, and it holds for exactly
+the guests on the card (`event_guests.confirm_key`). The carve-out refuses any
 request that carries `--confirm-token`. The library functions check again
 on their own (`create_event`, `_patch_event`, `_remove_event`). A write to
 any calendar other than EA-Managed needs a process-local approval. The CLI
