@@ -6,6 +6,7 @@ the one turn that reads each.
 
 Moved from ea-chat-bot.py with every body unchanged (docs/dev/bot-split.md).
 """
+import dataclasses
 import json
 import logging
 import re
@@ -28,7 +29,7 @@ from preprocessor.chatbot.close_cards import (
     CLOSE_PROPOSAL_CHECK_S, _home_push, _ledger_cli, _one_list, _proposal_mail_links,
 )
 from preprocessor.chatbot.drafts import (
-    DRAFT_NOT_THERE, _LEDGER_OPEN_STATUSES, _draft_confirmation_state, _load_draft_confirms,
+    _LEDGER_OPEN_STATUSES, _draft_confirmation_state, _load_draft_confirms,
     _mark_draft_confirmation, _replace_buttons_with_status,
 )
 
@@ -246,7 +247,7 @@ def _reply_state(row: dict, linked: dict) -> tuple[str, str]:
     if draft_id:
         shown = _draft_confirmation_state(draft_id)
         record = _load_draft_confirms().get(draft_id) or {}
-        if shown in ("live", "sending"):
+        if shown in ("live", "sending", "deleting"):
             return "card", draft_id
         if shown == "consumed" and record.get("sent") is True:
             return "sent", draft_id
@@ -814,10 +815,19 @@ def _reply_mail_line(out: dict, left: list[dict]) -> str:
     return ""
 
 
-def _reply_not_needed(rid: str, row: dict, channel: str, card_id: str) -> None:
+def _reply_not_needed(rid: str, row: dict, channel: str, card_id: str, batch: str) -> None:
     """No reply needed on a Replies row card: the card says what
-    _reply_close_no_reply did."""
-    _ok, line = _reply_close_no_reply(rid, row)
+    _reply_close_no_reply did. When it did nothing, the row's card is drawn
+    again in place with its buttons and why."""
+    ok, line = _reply_close_no_reply(rid, row)
+    if not ok:
+        try:
+            card = _reply_row_card(batch, row, _reply_state(row, _reply_linked_drafts())[0])
+            card = dataclasses.replace(card, failed=line.removeprefix(":warning: "))
+            if FRONTEND.update_card(_card_ref(channel, card_id), card):
+                return
+        except Exception as e:
+            log.warning(f"Replies row {rid}: its card was not drawn again: {e}")
     _replace_buttons_with_status(channel, card_id, line)
 
 
@@ -827,41 +837,42 @@ def _reply_close_no_reply(rid: str, row: dict,
     then close the row and the thread's other reply rows on the owner's
     click (`note` is the closing note), which archives the mail. Returns
     (closed, the line that says where the mail is). The Replies card's No
-    reply needed and Home's (_home_not_needed) run it."""
+    reply needed and Home's (_home_not_needed) run it. A draft that is not
+    deleted stops it: the row, its card and the mail stay as they are."""
     _state, draft_id = _reply_state(row, _reply_linked_drafts())
     tail = ""
     if draft_id:
-        rc, why = _handled_delete_draft(draft_id)
-        if rc == 3:
-            return False, ":warning: Nothing was done: its draft is being sent now."
-        deleted = "" if why else " The draft is deleted."
-        if rc == 0 and why in ("", DRAFT_NOT_THERE):
-            shown = _load_draft_confirms().get(draft_id) or {}
-            if shown.get("status") == "live" and shown.get("channel") and shown.get("message_ts"):
-                try:
-                    _replace_buttons_with_status(
-                        shown["channel"], shown["message_ts"],
-                        f":white_check_mark: {REPLY_NO_REPLY}.{deleted}")
-                except Exception as e:
-                    log.warning(f"retiring the Send card of ...{draft_id[-12:]} failed: {e}")
-            _mark_draft_confirmation(draft_id, "retired")
-            tail = deleted
-        else:
+        shown = _load_draft_confirms().get(draft_id) or {}
+        rc, why = _handled_delete_draft(draft_id, *_draft_home(draft_id, shown))
+        if rc != 0:
             log.warning(f"no reply needed: delete-draft failed for {rid}: {why}")
-            tail = f" Its draft is not deleted ({why})."
+            return False, f":warning: {why}"
+        tail = "" if why else " The draft is deleted."
+        shown = _load_draft_confirms().get(draft_id) or {}
+        # Still `deleting`, the delete's own claim: `was` is what its card was.
+        was = shown.get("was") if shown.get("status") == "deleting" else shown.get("status")
+        if was == "live" and shown.get("channel") and shown.get("message_ts"):
+            try:
+                _replace_buttons_with_status(
+                    shown["channel"], shown["message_ts"],
+                    f":white_check_mark: {REPLY_NO_REPLY}.{tail}")
+            except Exception as e:
+                log.warning(f"retiring the Send card of ...{draft_id[-12:]} failed: {e}")
+        _mark_draft_confirmation(draft_id, "retired")
     out = _ledger_cli("close", "--id", rid, "--signal", "user_handled", "--note", note)
     if out.get("action") != "closed":
-        return False, f":warning: Nothing was done. Try again in a minute.{tail}"
+        return False, (":warning: The draft is deleted, but this item is still open. Try again in a "
+                       "minute." if tail else ":warning: Nothing was done. Try again in a minute.")
     out, left = _reply_close_thread(rid, str(row.get("conversation_id") or ""), out, note)
     return True, (f":white_check_mark: {REPLY_NO_REPLY}. It is off your list.{tail}"
                   f"{_reply_mail_line(out, left)}")
 
 
-def _reply_no_reply(rid: str, row: dict, channel: str, card_id: str) -> None:
+def _reply_no_reply(rid: str, row: dict, channel: str, card_id: str, batch: str) -> None:
     """No reply needed, pressed or typed on a row card (a line that says
     only that, ledger.no_reply_line): the row closes in the background."""
     _replace_buttons_with_status(channel, card_id, f":hourglass_flowing_sand: {REPLY_NO_REPLY}...")
-    threading.Thread(target=_reply_not_needed, args=(rid, row, channel, card_id),
+    threading.Thread(target=_reply_not_needed, args=(rid, row, channel, card_id, batch),
                      daemon=True).start()
 
 
@@ -869,11 +880,11 @@ def _reply_no_reply(rid: str, row: dict, channel: str, card_id: str) -> None:
 def handle_reply_not_needed(ev: "_chat.ActionEvent"):
     if not _verify_button_user(ev):
         return
-    rid, _batch, row = _reply_click(ev)
+    rid, batch, row = _reply_click(ev)
     if row is None:
         _replace_buttons_with_status(ev.card.channel, ev.card.id, REPLY_ROW_GONE)
         return
-    _reply_no_reply(rid, row, ev.card.channel, ev.card.id)
+    _reply_no_reply(rid, row, ev.card.channel, ev.card.id, batch)
 
 
 def _replaced_card_line(head: str, where) -> str:
@@ -893,16 +904,32 @@ def _replaced_card_line(head: str, where) -> str:
     return f"{head} Its new Send card: " + (f"<{link}|open it>." if link else f"it is in {_CARDS_HERE}.")
 
 
+def _draft_home(draft_id: str, known: dict) -> tuple[str, str]:
+    """(mail system, Gmail account) of a draft: what `known` says (its
+    card's value or its registry row), else its registry row, else the draft
+    journal. A Gmail draft of no known account has the account ""."""
+    row = _load_draft_confirms().get(draft_id) or {}
+    system = known.get("email_system") or row.get("email_system") or ""
+    acct = known.get("gmail_email") or row.get("gmail_email") or ""
+    if not system or (system == "gmail" and not acct):
+        of, found = _draft_events.system_of(_draft_events.read_since(0), draft_id)
+        system, acct = system or of, acct or found
+    return system, acct if system == "gmail" else ""
+
+
+def _reply_draft_account(draft_id: str, known: dict) -> tuple[str, str]:
+    """_draft_home, with the account the bot drafts in for a Gmail draft of
+    no known account."""
+    system, acct = _draft_home(draft_id, known)
+    return system, acct or ((_GMAIL_ACCOUNT or "") if system == "gmail" else "")
+
+
 def _reply_new_send_card(draft_id: str, channel: str, thread_ts: str | None) -> bool:
     """A new Send card for a draft whose card closed (the 48-hour window, a
     Cancel). False when the draft cannot be read: it is gone. A draft the
     registry still knows keeps the conversation it came from."""
     shown = _load_draft_confirms().get(draft_id) or {}
-    system, acct = shown.get("email_system") or "", shown.get("gmail_email") or ""
-    if not system:
-        system, acct = _draft_events.system_of(_draft_events.read_since(0), draft_id)
-    if system == "gmail" and not acct:
-        acct = _GMAIL_ACCOUNT
+    system, acct = _reply_draft_account(draft_id, shown)
     if shown.get("ea_channel"):
         channel, thread_ts = shown["ea_channel"], shown.get("thread_ts")
     card, err = _build_send_confirmation(channel, thread_ts, draft_id, system, acct)
@@ -1699,7 +1726,7 @@ def handle_reply_draft(ev: "_chat.ActionEvent"):
         return
     from preprocessor.ledger import no_reply_line
     if no_reply_line(getattr(ev, "text", "")):
-        _reply_no_reply(_rid, row, channel, card_id)
+        _reply_no_reply(_rid, row, channel, card_id, _batch)
         return
     thread = getattr(ev.card, "thread_key", "") or card_id
     state, draft_id = _reply_state(row, _reply_linked_drafts())

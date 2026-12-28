@@ -3725,7 +3725,12 @@ bullet below about one list off holds only in shadow mode.
   Home's Later): the day control starts three days on, and its button
   says the day; Slack shows a date picker named Later; a thumbs down with
   no day is three days on. No reply needed deletes the row's draft and
-  closes the row and the thread's other reply rows (`user_handled`). A
+  closes the row and the thread's other reply rows (`user_handled`). The
+  draft is deleted in the mail program it is in, Outlook or its Gmail
+  account; when that program does not say that it deleted it, nothing
+  closes, and the card keeps its buttons and says why (`fail_card` for a
+  Send card). While the delete runs, no press sends the draft (the row of
+  its Send card is `deleting`). A
   line typed on the card that says only that no reply is needed ("No
   email necessary", "no reply needed", "don't reply": `ledger.no_reply_line`,
   the whole line in a fixed form, never part of a longer line or a

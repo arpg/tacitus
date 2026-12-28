@@ -7,11 +7,13 @@ path; the mail tools refuse a non-plain id option whoever runs them; an
 owner-side draft edit outside the CLI holds the draft lock; and the
 Handled button closes nothing while the draft it deletes is still there.
 Nothing here reaches the network."""
+import contextlib
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import types
 from pathlib import Path
 
@@ -157,12 +159,27 @@ def test_the_bot_refuses_a_deferred_send_with_a_non_plain_draft_id():
 
 # ── the Handled button ─────────────────────────────────────────────────
 
-def _handled_delete(draft_id):
-    ns = {"SCRIPT_DIR": ROOT, "json": json, "re": __import__("re")}
-    parts = ["HANDLED_DELETE_TIMEOUT_S = 120", bot_source.defs("_ERROR_URL_RE", "DRAFT_NOT_THERE"),
-             _fn_src("_handled_delete_draft")]
+def _handled_ns(confirms=None, **more):
+    """No reply needed with the bot's own registry functions over `confirms`."""
+    rows = confirms if confirms is not None else {}
+    ns = _bot_ns(**{"subprocess": subprocess, "threading": __import__("threading"), "time": time,
+                    "_load_draft_confirms": lambda: json.loads(json.dumps(rows)),
+                    "_save_draft_confirms": rows.update, "_draft_confirm_lock": contextlib.nullcontext(),
+                    "MAX_CONFIRM_AGE_HOURS": 48, "_reply_scheduled": lambda d: ("", ""), "_GMAIL_ACCOUNT": "",
+                    "_draft_events": types.SimpleNamespace(read_since=lambda n: [], system_of=de.system_of),
+                    "log": __import__("logging").getLogger("t"),
+                    "app": types.SimpleNamespace(action=lambda name: lambda fn: fn), **more})
+    parts = ["HANDLED_DELETE_TIMEOUT_S = 120", bot_source.defs("_ERROR_URL_RE", "_wait_for_delete"),
+             bot_source.defs("_claim_draft_for_send", "_move_draft_row"), _fn_src("_draft_confirmation_state"),
+             _fn_src("_mail_client_name"), bot_source.defs("_ERROR_LIMITED", "_plain_error"),
+             bot_source.defs("_draft_home", "_reply_draft_account"), _fn_src("_draft_account"),
+             bot_source.defs("_only_gmail", "handle_draft_handled")]
     exec(compile("\n".join(parts), "ea-chat-bot.py", "exec"), ns)
-    return ns["_handled_delete_draft"](draft_id)
+    return ns
+
+
+def _handled_delete(*args):
+    return _handled_ns()["_handled_delete_draft"](*args)
 
 
 @pytest.mark.parametrize("rc,ok", [(0, True), (3, False), (1, False)])
@@ -171,7 +188,7 @@ def test_handled_delete_reports_a_busy_lock_as_failure(rc, ok, monkeypatch):
 
     def fake_run(cmd, **kw):
         seen["timeout"] = kw.get("timeout")
-        return subprocess.CompletedProcess(cmd, rc, "{}", "")
+        return subprocess.CompletedProcess(cmd, rc, "" if rc else '{"status": "deleted"}', "")
     monkeypatch.setattr(subprocess, "run", fake_run)
     got, why = _handled_delete(PLAIN)
     assert (got == 0) is ok
@@ -181,23 +198,231 @@ def test_handled_delete_reports_a_busy_lock_as_failure(rc, ok, monkeypatch):
     assert seen["timeout"] > draft_lock.WAIT_S + 30
 
 
-@pytest.mark.parametrize("said,why", [
-    ('{"status": "deleted"}', ""),
-    ('{"status": "refused", "error": "could not read the message: 404 Client Error: Not Found for url: '
-     'https://example.org/x"}', "it is not there"),
-    ('{"status": "refused", "error": "could not read the message: 503 Server Error"}', "it could not be read"),
-    ('{"status": "refused", "error": "not a draft: this verb changes drafts only"}',
-     "it is not a draft any more")])
-def test_handled_delete_says_when_it_deleted_nothing(said, why, monkeypatch):
-    """The verb exits 0 when it refuses."""
-    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, said, ""))
-    assert _handled_delete(PLAIN) == (0, why)
+GMAIL = "sam@example.org"
+AGAIN = "Try again in a minute, or delete it in {}."
+
+
+@pytest.mark.parametrize("args,cmd", [
+    ((PLAIN,), ["graph_actions.py", "delete-draft", "--message-id", PLAIN]),
+    ((PLAIN, "outlook", ""), ["graph_actions.py", "delete-draft", "--message-id", PLAIN]),
+    (("r-1234", "gmail", GMAIL), ["mail_actions.py", "delete-draft", "--provider", "gmail",
+                                  "--account", GMAIL, "--draft-id", "r-1234"])])
+def test_handled_deletes_in_the_mail_program_the_draft_is_in(args, cmd, monkeypatch):
+    ran = []
+    monkeypatch.setattr(subprocess, "run", lambda c, **kw: (
+        ran.append(c), subprocess.CompletedProcess(c, 0, '{"status": "deleted"}', ""))[1])
+    assert _handled_delete(*args) == (0, "")
+    assert ran == [["python3", str(ROOT / "preprocessor" / cmd[0]), *cmd[1:]]]
+
+
+def test_a_gmail_draft_of_no_known_account_is_not_asked_for(monkeypatch):
+    """Another account's "not found" would be no proof."""
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("a verb ran"))
+    rc, why = _handled_delete("r-1234", "gmail", "")
+    assert rc and why.startswith("Nothing was done:") and "Gmail" in why and "Outlook" not in why
+
+
+@pytest.mark.parametrize("said,accounts,want", [
+    ({"status": "deleted"}, [GMAIL, "kim@example.org"], (0, "")),
+    ({"error": "Gmail API error: 404 Not Found"}, [GMAIL], (0, "it is not there")),
+    ({"error": "Gmail API error: 404 Not Found"}, [GMAIL, "kim@example.org"],
+     (1, "Nothing was done: I do not know which Gmail account this draft is in. Delete it in Gmail."))])
+def test_a_guessed_gmail_account_is_no_proof_that_the_draft_is_gone(said, accounts, want, monkeypatch):
+    """With no known account the verb asks the one the bot drafts in. Its
+    "not found" counts only when there is no other account."""
+    import preprocessor.institution as institution
+    ran, rows = [], {"r-1234": {"status": "live", "posted_at": time.time()}}
+    monkeypatch.setattr(institution, "own_gmail_accounts", lambda *a: accounts)
+    monkeypatch.setattr(subprocess, "run", lambda c, **kw: (
+        ran.append(c), subprocess.CompletedProcess(c, 0, json.dumps(said), ""))[1])
+    ns = _handled_ns(rows, _GMAIL_ACCOUNT=GMAIL)
+    home = ns["_draft_home"]("r-1234", {"email_system": "gmail"})
+    assert home == ("gmail", "")
+    assert ns["_reply_draft_account"]("r-1234", {"email_system": "gmail"}) == ("gmail", GMAIL)
+    assert ns["_handled_delete_draft"]("r-1234", *home) == want
+    assert [c[c.index("--account") + 1] for c in ran] == [GMAIL]
+    assert rows["r-1234"]["status"] == ("live" if want[0] else "deleting")
+
+
+def test_a_card_that_names_no_mail_program_is_looked_up():
+    """The draft's row, then the draft journal; both presses of No reply
+    needed ask the same function."""
+    journal = types.SimpleNamespace(
+        read_since=lambda n: [], system_of=lambda evs, d: ("gmail", GMAIL) if d == "r-2" else ("outlook", ""))
+    ns = _handled_ns({"r-1": {"email_system": "gmail", "gmail_email": "kim@example.org"}}, _draft_events=journal)
+    for card, want in (({"draft_id": "r-1"}, ("gmail", "kim@example.org")),
+                       ({"draft_id": "r-1", "email_system": "gmail"}, ("gmail", "kim@example.org")),
+                       ({"draft_id": "r-2"}, ("gmail", GMAIL)), ({"draft_id": PLAIN}, ("outlook", ""))):
+        assert ns["_draft_home"](card["draft_id"], card) == ns["_draft_account"](card) == want
+    for name in ("handle_draft_handled", "_reply_close_no_reply"):
+        assert "_draft_home(draft_id, " in _fn_src(name)
+
+
+@pytest.mark.parametrize("system,rc,said,want", [
+    ("outlook", 0, {"status": "refused", "error": "could not read the message: 404 Client Error: Not Found for "
+                    "url: https://example.org/x"}, (0, "it is not there")),
+    ("gmail", 1, {"error": "Gmail API error: <HttpError 404 when requesting https://example.org/x returned "
+                  '"Requested entity was not found.">'}, (0, "it is not there")),
+    ("outlook", 0, {"status": "refused", "error": "not a draft: this verb changes drafts only"},
+     (1, "Nothing was done: it is not a draft any more, so it may have been sent. Look in Outlook.")),
+    ("outlook", 0, {"status": "refused", "error": "could not read the message: 503 Server Error"},
+     (1, "Outlook did not answer, so the draft may still be there. Nothing else was done. " + AGAIN.format("Outlook"))),
+    ("gmail", 1, {"error": "Gmail API error: <HttpError 403 when requesting https://example.org/drafts/r404 "
+                  'returned "Rate Limit Exceeded">'},
+     (1, "Nothing was done: the draft was not deleted (Gmail is limiting requests for now). " + AGAIN.format("Gmail"))),
+    ("gmail", 1, {"error": f"No Gmail credentials for {GMAIL}"},
+     (1, "Nothing was done: the draft was not deleted (the Gmail sign-in needs you). " + AGAIN.format("Gmail"))),
+    ("outlook", 0, [{"status": "deleted"}],
+     (1, "Outlook did not answer, so the draft may still be there. Nothing else was done. " + AGAIN.format("Outlook"))),
+    ("gmail", 0, {}, (1, "Gmail did not answer, so the draft may still be there. Nothing else was done. "
+                      + AGAIN.format("Gmail")))])
+def test_handled_delete_says_when_it_deleted_nothing(system, rc, said, want, monkeypatch):
+    """Outlook's verb exits 0 when it refuses. Only a clear "deleted" is a
+    delete, and only a draft that is not there lets the owner finish."""
+    monkeypatch.setattr(subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, rc, json.dumps(said), ""))
+    assert _handled_delete(PLAIN, system, GMAIL) == want
+
+
+def test_handled_delete_with_no_answer_claims_nothing(monkeypatch):
+    def late(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, 1)
+    monkeypatch.setattr(subprocess, "run", late)
+    rc, why = _handled_delete(PLAIN, "gmail", GMAIL)
+    assert rc == 1 and why.startswith("Gmail did not answer, so the draft may still be there.")
+
+
+@pytest.mark.parametrize("draft_id,row,queued,why", [
+    ("", {}, "", "Nothing was done: this card names no draft."),
+    ("r-1", {"status": "sending"}, "", "Nothing was done: the draft is being sent now."),
+    ("r-1", {"status": "deleting"}, "", "The draft is being deleted now. One moment."),
+    ("r-1", {"status": "consumed", "sent": True}, "", "Nothing was done: this reply was already scheduled or sent."),
+    ("r-1", {"status": "consumed"}, "scheduled", "Nothing was done: this reply was already scheduled or sent.")])
+def test_no_reply_needed_deletes_no_draft_that_a_send_has(draft_id, row, queued, why, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("a verb ran"))
+    rows = {"r-1": dict(row, posted_at=time.time())}
+    before = json.dumps(rows)
+    ns = _handled_ns(rows, _reply_scheduled=lambda d: (queued, ""))
+    rc, said = ns["_handled_delete_draft"](draft_id, "gmail", GMAIL)
+    assert rc and said == why and json.dumps(rows) == before
+
+
+GLASS = "hourglass_flowing_sand"
+
+
+def _press_real(monkeypatch, answer, during):
+    """No reply needed pressed on a live Send card, with the bot's own
+    registry and handlers. `during(press, rows)` runs while the delete is
+    on its way: (what happened, in order; the draft's row after it)."""
+    did, rows = [], {"r-1": {"status": "live", "posted_at": time.time(), "message_ts": "m1"}}
+
+    class Now:
+        def __init__(self, target=None, daemon=None):
+            self.start = target
+    ns = _handled_ns(
+        rows, _verify_button_user=lambda ev: True, _reject_if_stale_confirmation=lambda *a: False,
+        _card_value=lambda ev: ev.value, _card_ref=lambda ch, mid: mid,
+        _execute_send=lambda *a, **k: did.append("sent"),
+        FRONTEND=types.SimpleNamespace(
+            fail_card=lambda ref, text: did.append(("failed", text)) or True,
+            react=lambda ch, mid, name: did.append(("on", name)),
+            unreact=lambda ch, mid, name: did.append(("off", name)), post=lambda **k: did.append("post")),
+        _replace_buttons_with_status=lambda ch, mid, text: did.append(("status", text)),
+        _close_ledger_for_draft=lambda *a, **k: did.append("closed"),
+        _mark_draft_confirmation=lambda d, st: rows[d].update(status=st),
+        _with_closed=lambda text, closed: text)
+    ns["threading"] = types.SimpleNamespace(Thread=Now)
+    for name in ("handle_approve_send", "handle_approve_schedule_send", "handle_cancel_send", "handle_sent_myself"):
+        exec(compile(_fn_src(name), "ea-chat-bot.py", "exec"), ns)
+
+    def press(name):
+        ns[name](types.SimpleNamespace(user_id="U1", card=types.SimpleNamespace(channel="C1", id="m1"), value={
+            "thread_ts": "1.0", "draft_id": "r-1", "email_system": "gmail", "gmail_email": GMAIL,
+            "send_after": "2099-01-01T09:00"}))
+
+    def run(cmd, **kw):
+        assert "delete" not in did, "a second verb ran"
+        did.append("delete")
+        during(press, rows)
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(answer), "")
+    monkeypatch.setattr(subprocess, "run", run)
+    press("handle_draft_handled")
+    return did, rows["r-1"]
+
+
+@pytest.mark.parametrize("answer,end,after", [
+    ({"status": "deleted"}, ["closed", ("status", ":white_check_mark: No reply needed. The draft is deleted.")],
+     "retired"),
+    ({"error": "No Gmail credentials"}, [("failed", "Nothing was done: the draft was not deleted (the Gmail sign-in "
+                                          "needs you). " + AGAIN.format("Gmail"))], "live")])
+def test_nothing_sends_a_draft_while_it_is_being_deleted(answer, end, after, monkeypatch):
+    """Every other press on the card during the delete, a second No reply
+    needed too, says that it is under way and does nothing. Only a delete
+    that fails gives Send back."""
+    others = ("handle_approve_send", "handle_approve_schedule_send", "handle_cancel_send", "handle_sent_myself",
+              "handle_draft_handled")
+    did, row = _press_real(monkeypatch, answer, lambda press, rows: [press(name) for name in others])
+    assert did == [("on", GLASS), "delete", *[("failed", "The draft is being deleted now. One moment.")] * len(others),
+                   ("off", GLASS), *end]
+    assert row["status"] == after
+
+
+def test_a_reply_that_went_out_during_the_delete_keeps_its_sent_card(monkeypatch):
+    did, row = _press_real(monkeypatch, {"error": "404 Not Found"},
+                           lambda press, rows: rows["r-1"].update(status="consumed", sent=True))
+    assert did == [("on", GLASS), "delete", ("off", GLASS),
+                   ("failed", "Nothing was done: this reply was already scheduled or sent.")]
+    assert row["status"] == "consumed" and row["sent"] is True
+
+
+def _press_handled(got, *, keeps_cards=True, value=None):
+    """A press of No reply needed on a Gmail draft's Send card whose delete
+    gives `got`: what the bot did, in order."""
+    did = []
+
+    class Now:
+        def __init__(self, target=None, daemon=None):
+            self.start = target
+    fe = types.SimpleNamespace(
+        react=lambda *a: None, unreact=lambda *a: None,
+        fail_card=lambda ref, text: did.append(("failed", ref, text)) or keeps_cards,
+        post=lambda **k: did.append(("post", k["thread_ts"], k["text"])))
+    ns = _handled_ns(
+        FRONTEND=fe, _GMAIL_ACCOUNT="", _verify_button_user=lambda ev: True,
+        _card_value=lambda ev: ev.value, _card_ref=lambda ch, mid: mid,
+        _replace_buttons_with_status=lambda ch, mid, text: did.append(("status", mid, text)),
+        _mark_draft_confirmation=lambda d, st: did.append(("marked", d, st)),
+        _close_ledger_for_draft=lambda *a, **k: did.append(("closed", a[3])),
+        _with_closed=lambda text, closed: text)
+    ns["threading"] = types.SimpleNamespace(Thread=Now)
+    ns["_handled_delete_draft"] = lambda *a: (did.append(("delete", *a)), got)[1]
+    exec(compile(_fn_src("handle_draft_handled"), "ea-chat-bot.py", "exec"), ns)
+    ns["handle_draft_handled"](types.SimpleNamespace(
+        value={"thread_ts": "1.0", "draft_id": "r-1", "email_system": "gmail", "gmail_email": GMAIL, **(value or {})},
+        card=types.SimpleNamespace(channel="C1", id="m1")))
+    return did
+
+
+@pytest.mark.parametrize("keeps_cards", [True, False])
+def test_a_delete_that_fails_leaves_the_send_card_and_the_row(keeps_cards):
+    why = "Nothing was done: the draft was not deleted (the Gmail sign-in needs you)."
+    did = _press_handled((1, why), keeps_cards=keeps_cards)
+    assert did == [("delete", "r-1", "gmail", GMAIL), ("failed", "m1", why)] + (
+        [] if keeps_cards else [("post", "m1", f":warning: {why}")])
+
+
+@pytest.mark.parametrize("why,line", [
+    ("", ":white_check_mark: No reply needed. The draft is deleted."),
+    ("it is not there", ":white_check_mark: No reply needed.")])
+def test_handled_says_deleted_only_of_a_draft_it_deleted(why, line):
+    assert _press_handled((0, why)) == [
+        ("delete", "r-1", "gmail", GMAIL), ("marked", "r-1", "retired"), ("closed", "r-1"), ("status", "m1", line)]
 
 
 def test_handled_closes_and_archives_only_after_the_delete():
     body = _fn_src("handle_draft_handled")
     assert "timeout=20, cwd=str(SCRIPT_DIR))" not in body.split("archive-conversation")[0]
-    i_del = body.index("_handled_delete_draft(draft_id)")
+    i_del = body.index("_handled_delete_draft(draft_id, system, account)")
     i_fail = body.index("if rc != 0:")
     i_ret = body.index("return", i_fail)
     i_close = body.index("_close_ledger_for_draft(")
