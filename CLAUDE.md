@@ -295,8 +295,8 @@ clicks a button. You CANNOT call them:
 - `create-event`. Write `~/.ea/state/pending-event.json`
   (`"ledger_ids"`: the rows it is for); the bot posts a `:lock:` Create
   card. An Outlook event with no attendees is created at once, no
-  card. For a Google calendar add `"calendar": "<account>"` and no
-  attendees; the update and delete files take the same key.
+  card. For a Google calendar add `"calendar": "<account>"`; it takes
+  attendees too. The update and delete files take the same key.
 - `update-event` (write `pending-event-update.json`), `delete-event`
   (write `pending-event-delete.json`)
 - `schedule-send`: write `~/.ea/state/pending-schedule-send.json`. Never
