@@ -1,4 +1,4 @@
-<!-- scheduling-rules.md sha256:369bd9560b113026 -->
+<!-- scheduling-rules.md sha256:78ba364186f6d4df -->
 <!-- The on-prem arm's whole scheduling prompt (remote_sched_prompt.compose)
 and, with ea-config.json scheduling_digest on, the digest a hosted
 scheduling turn carries in place of scheduling-rules.md. Lines between
