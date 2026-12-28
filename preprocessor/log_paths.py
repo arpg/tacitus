@@ -20,6 +20,7 @@ the private state does.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 try:
@@ -43,6 +44,18 @@ def owner_log_dir() -> Path:
 def owner_log(name: str) -> Path:
     """Path to a named owner log in the owner-private directory."""
     return owner_log_dir() / name
+
+
+def sentinel_dir() -> Path:
+    """Where the sentinel keeps its own state and results.json, which the
+    status light reads: in the owner's home, outside every space ea-bot can
+    write. In Docker the home belongs to one container and is not kept, so
+    it is the owner-private volume, which the bot's container shares. A
+    process that names its private directory (EA_PRIVATE_DIR, as every test
+    does) keeps it there too, and never touches the install's own."""
+    if os.environ.get("EA_CONTAINER") == "docker" or os.environ.get("EA_PRIVATE_DIR"):
+        return owner_trust.private_dir() / "sentinel"
+    return Path.home() / ".local" / "state" / "ea-sentinel"
 
 
 # The bot's own log. An install that already has `slack-bot.log` keeps

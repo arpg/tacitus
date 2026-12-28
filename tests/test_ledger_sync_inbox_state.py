@@ -334,15 +334,24 @@ def test_check_reports_unresolvable_rows_instead_of_closing(monkeypatch, capsys)
 
 def test_check_skips_rows_parked_for_the_future(monkeypatch, capsys):
     """Belt and braces with test_ledger_sync_snooze: a parked row must not
-    even be handed to Graph, let alone closed."""
+    even be handed to Graph, let alone closed. The run asks for the inbox
+    alone, which needs the sign-in the sentinel reads of in its line."""
     _add_row("e-parked", msg_id="M-GONE", conv_id="CONV-P",
              status="follow_up", follow_up_after="2099-01-01")
     graph = FakeGraph(messages={})
     _use(monkeypatch, graph)
     out = _run_check(capsys)
     assert out == {"checked": 0, "closed": 0}, out
-    assert graph.calls == [], graph.calls
+    assert graph.calls == ["/me/mailFolders/inbox"], graph.calls
     assert _row("e-parked")[0] == "follow_up"
+
+
+def test_check_with_no_rows_names_a_lost_sign_in(monkeypatch, capsys):
+    """An empty ledger hides nothing: the line says that no token came."""
+    graph = FakeGraph()
+    monkeypatch.setattr(graph, "get_folder", lambda name: (_ for _ in ()).throw(RuntimeError("no token")))
+    _use(monkeypatch, graph)
+    assert _run_check(capsys) == {"error": "Could not get inbox folder: no token"}
 
 
 def test_check_co_closes_siblings_on_a_real_archive(monkeypatch, capsys):

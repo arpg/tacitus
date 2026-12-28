@@ -117,7 +117,8 @@ def test_every_profile_gets_the_briefings_and_maintenance():
                      "ledger_sync.py check", "closure_scrubber.py check",
                      "calendar_reconciler.py --apply", "style_profiles.py sync",
                      "quiet_hours.py flush", f"python3 {CODE}/scripts/persistence-digest.py",
-                     f"python3 {CODE}/preprocessor/closure_labels.py collect --report"):
+                     f"python3 {CODE}/preprocessor/closure_labels.py collect --report",
+                     f"python3 {CODE}/preprocessor/sentinel.py check"):
             assert must in text, (profile, must)
         for job in jobs:
             assert f" {CODE}/" in job, job
@@ -282,6 +283,21 @@ def test_extra_lines_only_from_an_owner_only_file():
     text = _render("reviewer", ea, extra)
     assert "mail_tagger.py tick" not in text
     assert "# WARN" in text and "writable by no one else" in text
+
+
+def test_the_health_check_is_not_written_beside_the_owners_own_line():
+    """The scheduler writes the schedule at each start. The owner's extra
+    line for the health check takes the place of the table's, unless the
+    line is a comment or its file is one the scheduler does not take."""
+    ea = _ea_dir({"profile": "assistant"})
+    extra = ea / "crontab.extra"
+    own = "*/20 * * * *  python3 /opt/ea-system/preprocessor/sentinel.py check"
+    table = f"9-59/10 * * * *  python3 {CODE}/preprocessor/sentinel.py check >> {LOGS}/sentinel.log 2>&1"
+    for text, mode, want in ((own, 0o600, [own]), ("# " + own, 0o600, [table]), (own, 0o666, [table])):
+        extra.write_text(text + "\n")
+        extra.chmod(mode)
+        jobs = _jobs(_render("assistant", ea, extra))
+        assert [j for j in jobs if "sentinel.py" in j] == want
 
 
 def test_main_reads_the_profile_from_the_config():

@@ -603,6 +603,7 @@ class GmailBackend:
         key = (name or "").strip().lower()
         if key not in WELL_KNOWN:
             raise LookupError(f"no well-known Gmail folder named {name!r}")
+        self._svc()     # as Outlook's: no answer without a sign-in
         return {"id": WELL_KNOWN[key]}
 
     def get_message_fields(self, message_id: str, fields, *, deadline=None) -> dict:

@@ -86,6 +86,16 @@ def test_default_push_carries_no_report_text(priv):
     assert req.get_header("Authorization") is None
 
 
+def test_a_health_alert_without_its_text_says_its_note(priv):
+    _write(priv, **GOOD)
+    op = Opener()
+    pn.push("health-check", "ea-chat-bot.service is failed", note="found a problem", opener=op)
+    assert op.reqs[0].data == b"found a problem"
+    _write(priv, **GOOD, include_text=True)
+    pn.push("health-check", "ea-chat-bot.service is failed", note="found a problem", opener=op)
+    assert op.reqs[1].data == b"ea-chat-bot.service is failed"
+
+
 def test_include_text_sends_the_report_cut_to_the_limit(priv, monkeypatch):
     _write(priv, **GOOD, include_text=True, click="https://board.example.org/")
     monkeypatch.setenv(pn.TOKEN_NAME, "tok-123")
