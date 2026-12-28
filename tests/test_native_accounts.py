@@ -482,6 +482,110 @@ def test_get_message_finds_the_inbox_copy(mail):
     assert e.value.code == "not-found"
 
 
+# ── a read that did not happen ───────────────────────────────────────
+
+THREAD = na.conversation_handle("root-1@example.org")
+READS = {
+    "list": lambda mail: mail.list_folder_messages("inbox")[0],
+    "window": lambda mail: mail.get_messages("inbox"),
+    "search": lambda mail: mail.search_messages("budget")[0],
+    "thread": lambda mail: mail.get_conversation_messages(THREAD)[0],
+    "message": lambda mail: [mail.get_message_full(na.message_handle("reply-3@example.org"))],
+}
+
+
+@pytest.mark.parametrize("read", READS.values(), ids=list(READS))
+def test_a_mailbox_that_was_not_read_is_an_error_and_never_an_empty_answer(mail, fake, read):
+    assert read(mail)
+    for code in ("internal", "timeout", "permission-denied"):
+        fake.failing = {("Work", "Inbox"): code}
+        with pytest.raises(na.NativeError) as e:
+            read(mail)
+        assert e.value.code == code and not e.value.detail.get("absent")
+    fake.failing, spent = {}, []
+    fake.sleep, fake.delays = spent.append, {("Work", "Inbox"): 30}
+    assert read(mail) and spent == [30]
+    fake.delays = {("Work", "Inbox"): 500}
+    with pytest.raises(na.NativeError) as e:
+        read(mail)
+    assert e.value.code == "timeout" and sum(spent) <= 30 + na.MAIL_TIMEOUT_S
+
+
+def test_an_absent_message_is_told_from_one_that_was_not_looked_for(mail, fake):
+    gone = na.message_handle("gone@example.org")
+    with pytest.raises(na.NativeError) as e:
+        mail.get_message_full(gone)
+    assert e.value.code == "not-found" and e.value.detail == {"absent": True}
+    del fake.accounts["Work"]["mailboxes"]["Archive"]       # renamed in Mail since setup
+    for call in (lambda: mail.get_message_full(gone),
+                 lambda: mail.create_reply(gone, "Thanks.", conversation_id=THREAD)):
+        with pytest.raises(na.NativeError) as e:
+            call()
+        assert e.value.code == "not-found" and e.value.detail == {} and "Archive" in str(e.value)
+
+
+def test_mail_without_a_message_id_is_left_out_and_counted(mail, fake, capsys):
+    root = "<root-1@example.org>"
+    for mid in ("", "<>", "<" + "x" * 400 + "@example.org>"):
+        fake.add_message("Work", "Inbox", mid, "Budget secret", "Pat <pat@example.net>", to=[ME],
+                         date="2026-10-24T09:00:00Z", references=root)
+    for name, read in READS.items():
+        msgs = read(mail)
+        assert msgs and not [m for m in msgs if m["subject"] == "Budget secret"], name
+        assert all(len(m["id"]) > len("nm_") for m in msgs)
+        err = capsys.readouterr().err
+        assert err == ("" if name == "message" else "native mail: 3 message(s) left out, no usable Message-ID\n"), name
+    for make in (na.message_handle, na.conversation_handle):
+        for empty in ("", "<>", None):
+            with pytest.raises(ValueError):
+                make(empty)
+    for read, bare in ((mail.get_message_full, "nm_"), (mail.get_conversation_messages, "nt_")):
+        with pytest.raises(na.NativeError) as e:
+            read(bare)
+        assert e.value.code == "bad-request"
+
+
+def test_a_reference_too_long_for_a_handle_does_not_end_the_read(mail, fake):
+    long = "<" + "x" * 400 + "@example.org>"
+    fake.add_message("Work", "Inbox", "<long-6@example.org>", "Plans", "Pat <pat@example.net>", to=[ME],
+                     date="2026-10-24T09:00:00Z", references=f"{long} <root-1@example.org>")
+    fake.add_message("Work", "Inbox", "<long-7@example.org>", "Plans", "Pat <pat@example.net>", to=[ME],
+                     date="2026-10-24T10:00:00Z", references=long, in_reply_to=long)
+    last, first = mail.list_folder_messages("inbox")[0][:2]
+    assert first["conversationId"] == THREAD
+    assert last["conversationId"] == na.conversation_handle("long-7@example.org")
+
+
+def test_two_different_messages_with_one_message_id_are_found_as_neither(mail, fake):
+    wanted = na.message_handle("reply-3@example.org")
+    copy = {"date": "2026-10-21T09:00:00Z", "to": [ME]}
+    fake.add_message("Work", "Archive", "<reply-3@example.org>", "Re: Budget review",
+                     "Alex Doe <alex@example.org>", **copy)
+    assert mail.get_message_full(wanted)["mailbox"]["role"] == "inbox"      # copies that agree are one
+    fake.add_message("Work", "Archive", "<reply-3@example.org>", "Re: Budget review",
+                     "Pat <pat@example.net>", **copy)
+    before = len(_drafts(fake))
+    for call in (lambda: mail.get_message_full(wanted), lambda: mail.archive_message(wanted),
+                 lambda: mail.create_reply(wanted, "Thanks.", conversation_id=THREAD)):
+        with pytest.raises(na.NativeError) as e:
+            call()
+        assert e.value.code == "not-found" and e.value.detail == {"ambiguous": True}
+    assert len(_drafts(fake)) == before and "move-message" not in fake.calls
+
+
+def test_the_fake_lists_ids_as_the_app_does(fake):
+    helper = na.NativeHelper(fake)
+    box = {"account": "Work", "mailbox": "Inbox"}
+    res = helper.call("list-messages", {**box, "detail": "ids", "top": 1})
+    assert res["has_more"] is True and [set(m) for m in res["messages"]] == [
+        {"account", "mailbox", "local_id", "message_id", "date_received", "read", "flagged"}]
+    later = helper.call("list-messages", {**box, "detail": "ids", "since": "2026-10-21T09:00:00Z"})
+    assert [m["message_id"] for m in later["messages"]] == ["other-4@example.org"]      # later, not equal
+    with pytest.raises(na.NativeError) as e:
+        helper.call("list-messages", {**box, "detail": "bodies"})
+    assert e.value.code == "bad-request"
+
+
 # ── one command, one time limit ──────────────────────────────────────
 
 class SlowHelper:
