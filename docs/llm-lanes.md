@@ -1620,16 +1620,18 @@ use `fetch_url.py`). The documented picture, not yet an observed one:
 the resident network policy is the way to observe it.
 
 Deploy: `bash deploy/enable-tool-gateway.sh` installs it as the owner's
-systemd user service (no root). The resident reaches it only after
-`sudo bash deploy/enable-resident-netpolicy.sh` is run once more: the
+systemd user service (no root); with no systemd (a Mac, Docker) the
+script stops with one line and changes nothing. The resident reaches it
+only after `sudo bash deploy/enable-resident-netpolicy.sh` is run once more: the
 policy renders `tool_gateway.PORT` as its `gateway` allowlist entry.
 Until then it serves owner processes only. The deploy hook
 (`.githooks/post-commit`) restarts the service when a commit changes any
 `preprocessor/*.py` file and the service is running, then checks it with
 the `status` verb and prints one line; a failed restart, no answer, or a
 hook run with no user bus is a warning, never a failed deploy. The
-updater (`scripts/update.py`) restarts the bot and the mediator only: on
-an install it manages, restart the gateway by hand after an update
+updater (`scripts/update.py`, `restart_user_units`) restarts the gateway
+and the dashboard too, each one that runs as a user service on Linux. When
+a restart fails, it says so and names the command
 (`systemctl --user restart ea-tool-gateway`).
 
 **The backstop** (`sched_agent.backstop_review`, `withdraw_writes`).
