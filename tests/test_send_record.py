@@ -228,7 +228,7 @@ def test_each_send_path_writes_the_record():
     assert ok.index('_note_draft_sent(draft_id, "button", current.get("body", ""))') \
         < ok.index("_close_ledger_for_draft(")
     sweep = _fn_src("_reconcile_vanished_drafts")
-    assert '_note_draft_sent(draft_id, "mail_program", sent.get("text"), sent.get("sent_at", ""))' in sweep
+    assert '_note_draft_sent(draft_id, "button" if unsure else "mail_program",' in sweep
     told = _fn_src("handle_sent_myself")
     assert 'if not still_draft:\n        try:\n            _note_draft_sent(draft_id, "told", None, sent_at)' in told
     for poster in ("_post_send_confirmation", "_post_schedule_send_confirmation"):

@@ -40,6 +40,7 @@ import argparse
 import ast
 import functools
 import base64
+import contextlib
 import copy
 import io
 import json
@@ -911,8 +912,8 @@ class _GoogleOnce:
                 conn, _ = self._sock.accept()
             except OSError:
                 return
-            with conn:
-                conn.settimeout(5)
+            with conn, contextlib.suppress(OSError):     # opened again, and nothing asked
+                conn.settimeout(2)
                 got = b""
                 while b"{}" not in got and (part := conn.recv(65536)):
                     got += part
