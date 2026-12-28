@@ -165,6 +165,7 @@ mark is the organizer's. The solver and the `[auto]` mirrors ask the same
 function (`preprocessor/event_time.py`), so an event that costs no time has
 no mirror, and every answer (free time in the briefing, offered times, the
 check of a named time) agrees. An EA hold and a tentative event stay busy.
+A level on the title (`p0 ...`) has no effect on an event that costs no time.
 
 ### Informational events (`[note]`)
 

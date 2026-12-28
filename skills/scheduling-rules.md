@@ -209,6 +209,7 @@ Two more marker classes appear on calendars and both are normal:
 - **A timed event shown as free, or that the user declined,** never blocks
   a slot and has no mirror. An invite from someone else that the user
   accepted blocks also when it came marked as free. The solver applies this.
+  A `p0` or other level on the title does not change it.
 
 ### Conversational proposals
 

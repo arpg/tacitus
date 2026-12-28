@@ -1024,6 +1024,28 @@ def test_the_google_client_says_when_an_event_is_shown_as_free():
     assert len(se._build_busy_intervals([busy])) == 1
 
 
+def test_both_google_readers_give_one_answer():
+    """An install with calendar.backend google reads the primary calendar
+    through the backend, and through the client when the account is listed
+    in scheduling-preferences.json too."""
+    import google_calendar_backend as gcb
+    me = "jo.ambrose4@example.com"
+    for own, answer, shown, busy in ((True, "declined", "opaque", False), (True, "accepted", "opaque", True),
+                                     (True, "needsAction", "opaque", True), (True, "accepted", "transparent", False),
+                                     (False, "declined", "opaque", False), (False, "accepted", "transparent", True)):
+        item = {"id": "e1", "summary": "Weekly", "transparency": shown,
+                "organizer": {"email": me if own else "kit@example.com", "self": own},
+                "attendees": [{"email": me, "self": True, "responseStatus": answer}],
+                "start": {"dateTime": "2026-10-05T10:00:00-06:00"}, "end": {"dateTime": "2026-10-05T11:00:00-06:00"}}
+        service = MagicMock()
+        service.events.return_value.list.return_value.execute.return_value = {"items": [item]}
+        with patch.object(se.gcal, "_build_service", return_value=service):
+            by_client = se.gcal.get_events(me)
+        by_backend = gcb.GoogleCalendarBackend(me, service=service).get_calendar_view()
+        for events in (by_client, by_backend):
+            assert len(events) == 1 and bool(se._build_busy_intervals(events)) is busy, (own, answer, events)
+
+
 # --- the [auto] mirror decides what a real event costs ------------------------
 
 def _mirror(level_title, key, start, end):
