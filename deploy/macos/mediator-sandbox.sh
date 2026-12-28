@@ -23,7 +23,8 @@
 #     environment, settings or gate state (PRIVATE_READONLY): the services'
 #     env files, the chat, mail account and update settings, the plugin
 #     lock and its policy, the card and confirmation stores, the record of
-#     the owner's words, the web chat's store and keys;
+#     the owner's words, the web chat's store and keys. The directory
+#     itself stays the owner's: only what is in it is written;
 #   * the owner's own temporary and cache folders (`getconf
 #     DARWIN_USER_TEMP_DIR` and `DARWIN_USER_CACHE_DIR`);
 #   * /dev (the terminal, /dev/null), which Linux leaves writable too.
@@ -220,6 +221,7 @@ mediator_sandbox_profile() {
     (subpath "/dev"))
 (deny file-write*
 $(_sbpl_paths "$owner/.ea-private" "$PRIVATE_READONLY"))
+(deny file-write* (literal $(_sbpl_quote "$owner/.ea-private")))
 (deny file-read* file-write*
 $(_sbpl_paths "$owner" "$HIDDEN"))
 (deny network-outbound (remote unix-socket))

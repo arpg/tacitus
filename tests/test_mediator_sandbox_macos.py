@@ -109,6 +109,18 @@ def test_what_services_outside_the_sandbox_trust_is_read_only_to_the_mediator():
         assert any(w == m.rstrip("/*") or (m.endswith("*") and w.startswith(m[:-1])) for m in mac), w
 
 
+def test_the_settings_folder_itself_is_read_only_to_the_mediator():
+    """The owner-private folder itself is the owner's, as on Linux. The rule
+    names the folder alone and comes after the one that opens the write
+    roots: what is in the folder keeps the rules above."""
+    prof = _profile()
+    rule = f'(deny file-write* (literal "{OWNER}/.ea-private"))\n'
+    assert prof.count(rule) == 1
+    after = prof[prof.index(rule):]
+    assert "allow file-write" not in after
+    assert prof.index(f'(subpath "{OWNER}/.ea-private")') < prof.index(rule)
+
+
 def _lists() -> tuple[list[str], list[str]]:
     """(the Linux unit's read-only names, the macOS profile's entries)."""
     linux, mac = (re.search(r'^PRIVATE_READONLY="([^"]*)"', sh.read_text(), re.M).group(1)
@@ -537,6 +549,10 @@ def test_an_installed_profile_is_compared_with_the_one_the_code_writes_now(monke
         assert not doctor._launchd_sandbox_current(str(prof)), name
         prof.write_text(older + f'; (literal "{home}/.ea-private/{name}")\n')
         assert not doctor._launchd_sandbox_current(str(prof)), name
+    folder = f'(deny file-write* (literal "{home}/.ea-private"))\n'
+    assert folder in now
+    prof.write_text(now.replace(folder, ""))
+    assert not doctor._launchd_sandbox_current(str(prof)), "the settings folder's own rule"
     prof.write_text("")
     assert not doctor._launchd_sandbox_current(str(prof))
     assert not doctor._launchd_sandbox_current(str(tmp_path / "none.sb"))
