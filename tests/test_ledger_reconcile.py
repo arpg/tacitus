@@ -265,12 +265,13 @@ def test_a_kept_row_reaches_the_judge_with_no_note_or_last_action(priv, db):
     assert kept["thread"]["kept"] is True and "badge office" not in json.dumps(items)
     other = next(i for i in items if i["title"].startswith("Reply to Lee"))
     assert "kept" not in other
-    # When the check cannot run, every row from mail goes as counts.
+    # When the check cannot run, every row from mail or with a
+    # person's address goes as counts.
     import keep_gate
     real = keep_gate.levels
     keep_gate.levels = lambda rows, records=None, **k: real(rows, records=lambda r: 1 / 0)
     try:
-        assert lr.kept_rows(rows, mp.load_index()) == {"badge-form"}
+        assert lr.kept_rows(rows, mp.load_index()) == {"badge-form", "reply-lee-seminar"}
     finally:
         keep_gate.levels = real
 
@@ -534,3 +535,18 @@ def test_a_due_date_that_passed_reads_the_row_again(priv, db):
     assert lr.row_changed(dict(row, deadline=due), t1, now=t1 + timedelta(days=2), **kw) == "date"
     assert lr.row_changed(row, None, now=t1, **kw) == "first"
     assert lr.row_changed(row, t1, now=t1, **dict(kw, events=None)) == "ledger"
+
+
+@pytest.mark.parametrize("state, code", [("paused", 0), ("owner-paused", 0), ("unreadable", 1)])
+def test_a_pause_holds_the_whole_night(priv, monkeypatch, capsys, state, code):
+    """No row is read, by the reconcile or by the housekeeping, and nothing
+    is stored as judged, so the first night after the pause reads them."""
+    import ea_config
+    import row_housekeeping
+    ran = []
+    monkeypatch.setattr(lr, "run", lambda **kw: ran.append("reconcile") or {"rows": 0})
+    monkeypatch.setattr(row_housekeeping, "night", lambda: ran.append("housekeeping"))
+    monkeypatch.setattr(ea_config, "scheduled_pause", lambda: (state, "the line."))
+    assert lr.main(["run"]) == code
+    assert ran == [] and capsys.readouterr().out == "ledger_reconcile: the line.\n"
+    assert not (priv / "remote-llm" / lr.RUNS).exists()

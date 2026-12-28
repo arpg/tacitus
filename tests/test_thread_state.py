@@ -1665,6 +1665,20 @@ def test_the_route_follows_the_table_and_each_model_answers_on_its_own(routing, 
     assert wts.model_answer("prompt") is None
 
 
+def test_in_a_pause_no_model_judges_a_conversation(routing, monkeypatch):
+    """The rules alone set the states; the engine asks on the first tick after."""
+    asked = []
+    monkeypatch.setattr(rl, "chat", lambda messages, **kw: asked.append(kw) or {"content": GOOD})
+    monkeypatch.setattr(wts, "HOSTED", lambda prompt: asked.append(prompt) or "[]")
+    for state in ("paused", "owner-paused", "unreadable"):
+        monkeypatch.setattr(ea_config, "scheduled_pause", lambda state=state: (state, "the line."))
+        for value in ("local", "auto", "hosted"):
+            routing(value, LOCAL)
+            assert wts.route() == "off" and "off" in ts.ROUTES
+            assert wts.model_answer("prompt") is None and wts.hosted_answer("batch") is None
+    assert asked == []
+
+
 def test_a_kept_conversation_goes_to_the_local_model_whatever_the_route(routing, monkeypatch):
     calls = []
     monkeypatch.setattr(rl, "chat", lambda messages, **kw: calls.append(kw) or {"content": GOOD})

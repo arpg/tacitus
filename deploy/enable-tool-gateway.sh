@@ -39,6 +39,7 @@ ylw(){ printf '\033[33m%s\033[0m\n' "$*"; }
 fail(){ red "FAIL: $*"; exit 1; }
 
 [ "$(id -u)" != 0 ] || fail "run as the owner, not root"
+command -v systemctl >/dev/null || fail "no systemd here (macOS and Docker have no tool gateway service yet)"
 
 status(){
   systemctl --user --no-pager status ea-tool-gateway.service 2>&1 | head -5

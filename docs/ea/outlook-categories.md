@@ -77,7 +77,9 @@ minutes at most, also when the message is out of the tick's listing. While
 the mailbox takes no tag at all, waiting mail costs one model call at a
 time. A message whose tags cannot be written about 180 times keeps no tag,
 and `backfill` still takes it.
-Mail kept from hosted models waits for the local model in the same way
+While the assistant is paused, no model is asked: new mail waits in the
+same list, for as long as the pause lasts, and the first tick after it
+sorts that mail. Mail kept from hosted models waits for the local model in the same way
 and never goes to a hosted one. The same
 tick lists Sent Items since the last tick and, for every conversation
 the user wrote in, replaces `needs-reply` and `scheduling` on the

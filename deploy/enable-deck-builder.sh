@@ -55,6 +55,8 @@ ylw(){ printf '\033[33m%s\033[0m\n' "$*"; }
 fail(){ red "FAIL: $*"; exit 1; }
 need_root(){ [ "$(id -u)" = 0 ] || fail "run as root:  sudo bash $0 ${1:-}"; }
 
+[ "$(uname -s)" != Darwin ] || fail "the deck builder runs on Linux only"
+
 # The figure library: ~/presentations/library-index is a symlink chain that
 # ends in a directory the owner keeps elsewhere; mount its parent.
 lib_src(){

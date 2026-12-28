@@ -603,6 +603,11 @@ def main(argv=None) -> int:
     if not a.dry_run and not active():
         print("row_housekeeping: off (remote_llm.py set housekeeping nightly)", file=sys.stderr)
         return EXIT_OFF
+    if not a.dry_run:
+        import ea_config
+        stop = ea_config.pause_exit("row_housekeeping")
+        if stop is not None:
+            return stop
     rec = run(dry_run=a.dry_run, limit=a.limit)
     if not a.dry_run:
         remote_llm.append(RUNS, stored(rec))

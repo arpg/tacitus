@@ -315,6 +315,13 @@ class ChatFrontend(ABC):
     def replace_card_with_status(self, ref: MessageRef, text: str) -> bool:
         """Replace a card's actions with a final status line."""
 
+    def fail_card(self, ref: MessageRef, text: str) -> bool:
+        """Draw a posted card again as it is, with `text` as the press that
+        did nothing (ConfirmationCard.failed): its buttons stay. False when
+        the platform keeps no copy of a card, or the card gave way to a
+        status line; the caller then posts the line."""
+        return False
+
     @abstractmethod
     def message_posted_at(self, ref: MessageRef) -> float | None:
         """Epoch seconds when the message was posted, None when unknown."""

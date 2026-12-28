@@ -204,6 +204,15 @@ def test_a_person_of_the_row_on_the_keep_list_counts(two):
         {"ok": False, "said": tk.WHY["row"]}
 
 
+def test_a_person_of_the_row_that_a_rule_keeps_counts(two):
+    """The row stays private under the rule, so no button promises more."""
+    row = {"id": "r1", "conversation_id": "c1", "from_email": LEE}
+    assert tk.state("c1", row)["can"] is True
+    _rules({"text": "Lee's mail stays private.", "match": f"person:{LEE}", "level": "local"})
+    assert tk.state("c1")["can"] is True
+    assert tk.show("c1", True, row) == {"ok": False, "said": tk.WHY["rule"]}
+
+
 def test_files_of_an_applicant_stay_private_in_an_opened_thread(two):
     pr.open_thread("c1")
     dec = mp.decision_of(mp.load_index()["by_id"]["m1"])

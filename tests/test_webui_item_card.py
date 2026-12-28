@@ -104,6 +104,29 @@ def text_of(page) -> str:
     return page.evaluate("document.body.innerText")
 
 
+def test_a_press_that_did_nothing_gives_the_card_and_its_row_back(app):
+    """The delete of No reply needed failed: the card says why, its buttons
+    stay, and its row on Home stops saying Working."""
+    from playwright.sync_api import expect
+    state: dict = {}
+    page, stub, errors = item_app(app, (1187, 857), state)
+    send = drafted(page, stub, state)
+    card = opened(page, "reply:response-r1")
+    stub.acted = lambda *a: None
+    stub.change_was, stub.change = stub.change, lambda *a, **k: None    # the bot has not answered yet
+    card.locator("button[data-action='approve_send']").click()
+    row = page.locator(".h-block[data-ref='reply:response-r1']")
+    expect(row.locator(".st-working")).to_have_count(1)
+    page.wait_for_timeout(400)      # past the stub's own answer
+    stub.change = stub.change_was
+    said = "Nothing was done: the draft was not deleted (Gmail did not answer)."
+    stub.change(send, "card", card=dict(send["card"], failed=said))
+    expect(card.locator(".answer-failed")).to_have_text(said)
+    expect(card.locator("button[data-action='approve_send']")).to_be_enabled()
+    expect(row.locator(".st-working")).to_have_count(0)
+    assert not errors, errors
+
+
 @pytest.mark.parametrize("size", SIZES, ids=SIZE_IDS)
 def test_a_reply_that_waits_for_send_shows_its_card_in_the_item_whatever_list_the_app_holds(app, size):
     """The owner's report: a reply he opened turns into its Send card while
