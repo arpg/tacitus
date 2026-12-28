@@ -632,6 +632,14 @@ def test_a_yes_in_an_offered_window_carries_the_start_it_names_in_a_window(reply
     assert (got, slots[0]["start"] if slots else None) == (kind, start)
 
 
+@pytest.mark.parametrize("reply", ["Tuesday works.", "4 PM or 5:30 PM works.", "4 PM might work. 5:30 PM might work."])
+def test_two_times_of_one_day_are_one_day_in_the_owners_zone(reply):
+    """5:30 PM in Denver is the next day in UTC."""
+    local = ["2026-12-01T16:00:00-07:00", "2026-12-01T17:30:00-07:00"]
+    utc = ["2026-12-01T23:00:00Z", "2026-12-02T00:30:00Z"]
+    assert [st.classify_reply(reply, [{"start": s} for s in o], today=NEAR_DAY, tz=TZ)[0] for o in (local, utc)] == ["none", "none"]
+
+
 @pytest.mark.parametrize("reply", ["Tuesday after 9 AM works.", "Tuesday works, only on Zoom."])
 def test_a_yes_that_leaves_two_times_of_one_day_leaves_both_open(reply):
     offered = st.times_in("Hi Morgan, would Tue Dec 1 at 9:30 AM or Tue Dec 1 at 2:15 PM MT work? Kit", today=NEAR_DAY, tz=TZ)

@@ -267,7 +267,7 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
     if what == "instead" and not doubts:
         return "counter", [], []
     both = invite_offer.open_times(own, offered, at, zone) if what == "several" else []
-    if any(t.get("limit") or t.get("how") for t in both) or len({_dt(t["start"]).date() for t in both}) > 1:
+    if any(t.get("limit") or t.get("how") for t in both) or len({_dt(t["start"]).astimezone(zone).date() for t in both}) > 1:
         return "several", both, []
     if doubts and (what != "took" or any(_same_instant(slot["start"], d["start"]) for d in doubts)):
         return "unsure", doubts, []
