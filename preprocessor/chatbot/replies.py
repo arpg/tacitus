@@ -1020,9 +1020,10 @@ def _reply_draft_prompt(row: dict, answer: str = "", words: str = "",
 
 def _reply_keep_level(row: dict) -> str:
     """The row's keep level for a Draft turn (keep_gate.levels: what the
-    row says, and for a row from mail the owner's mail records too). A row
-    from mail reads `local` when the check cannot run."""
-    from_mail = bool(row.get("conversation_id") or row.get("message_id"))
+    row says, and for a row from mail or with a sender the owner's mail
+    records and privacy rules too). Such a row reads `local` when the
+    check cannot run."""
+    from_mail = bool(row.get("conversation_id") or row.get("message_id") or row.get("from"))
     try:
         import keep_gate  # noqa: PLC0415  (preprocessor/ on sys.path)
         if not from_mail:

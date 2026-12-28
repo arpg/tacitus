@@ -265,12 +265,13 @@ def test_a_kept_row_reaches_the_judge_with_no_note_or_last_action(priv, db):
     assert kept["thread"]["kept"] is True and "badge office" not in json.dumps(items)
     other = next(i for i in items if i["title"].startswith("Reply to Lee"))
     assert "kept" not in other
-    # When the check cannot run, every row from mail goes as counts.
+    # When the check cannot run, every row from mail or with a
+    # person's address goes as counts.
     import keep_gate
     real = keep_gate.levels
     keep_gate.levels = lambda rows, records=None, **k: real(rows, records=lambda r: 1 / 0)
     try:
-        assert lr.kept_rows(rows, mp.load_index()) == {"badge-form"}
+        assert lr.kept_rows(rows, mp.load_index()) == {"badge-form", "reply-lee-seminar"}
     finally:
         keep_gate.levels = real
 
