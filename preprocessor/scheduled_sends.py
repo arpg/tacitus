@@ -32,7 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import ledger as ledger_mod
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 SENDS_FILE = EA_DIR / "state" / "scheduled-sends.json"
 
 # ── Approval credential ──────────────────────────────────────────────

@@ -65,7 +65,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owner_trust as _owner_trust  # noqa: E402
 import resident_io as _resident_io  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 STAGED_FILE = EA_DIR / "state" / "owner-staged.jsonl"
 LOG_FILE = "owner-staged.jsonl"           # in the owner-private directory
 SCRIPTS = {"preferences": "preferences.py", "onboarding": "onboarding.py", "autonomy": "autonomy_tiers.py",

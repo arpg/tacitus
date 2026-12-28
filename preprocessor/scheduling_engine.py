@@ -50,8 +50,9 @@ import google_calendar_client as gcal
 import availability
 import resident_io as _rio
 from sched_render import label_options
+import owner_trust as _owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 PREFS_FILE = EA_DIR / "config" / "scheduling-preferences.json"
 DECISIONS_FILE = EA_DIR / "state" / "scheduling-decisions.json"
 

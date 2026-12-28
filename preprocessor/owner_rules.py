@@ -94,7 +94,7 @@ except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import resident_io as _resident_io
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 STAGED_FILE = EA_DIR / "state" / "owner-rules-staged.jsonl"
 RECORD_NAME = "owner-rules.json"
 VERSION = 1

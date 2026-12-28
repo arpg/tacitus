@@ -265,7 +265,7 @@ def _api_base() -> str:
     return GRAPH_URL
 
 # Persistent token cache location
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 CACHE_FILE = EA_DIR / "auth" / "msal_token_cache.json"
 
 

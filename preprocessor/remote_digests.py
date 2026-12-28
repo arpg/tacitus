@@ -86,7 +86,7 @@ REPO = Path(__file__).resolve().parent.parent
 RUN_AGENT = REPO / "run-agent.sh"
 # A skill of the academic pack (packs.skill_path).
 ADMISSIONS_SKILL = _packs.skill_path("admissions-digest")
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 REPORT_DIR = EA_DIR / "state" / "reports"
 
 AGENTS = ("list-digest", "admissions-digest")

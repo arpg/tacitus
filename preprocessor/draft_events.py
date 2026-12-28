@@ -91,7 +91,7 @@ try:
 except ImportError:                      # pragma: no cover - non-POSIX
     fcntl = None
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 JOURNAL = EA_DIR / "state" / "draft-events.jsonl"
 MAX_BYTES = 256 * 1024
 

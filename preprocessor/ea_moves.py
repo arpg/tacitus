@@ -33,7 +33,7 @@ _INBOX_NAMES = ("inbox",)
 def journal_path() -> Path:
     if _owner_trust.is_owner_process():
         return _owner_trust.private_dir() / JOURNAL_NAME
-    return Path(os.environ.get("EA_DIR", str(Path.home() / ".ea"))) / "state" / JOURNAL_NAME
+    return _owner_trust.ea_dir() / "state" / JOURNAL_NAME
 
 
 def _now() -> str:

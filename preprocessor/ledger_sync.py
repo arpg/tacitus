@@ -113,7 +113,6 @@ Usage:
 
 import argparse
 import json
-import os
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -125,7 +124,7 @@ import closure  # noqa: E402
 import ea_moves  # noqa: E402
 import owner_trust as _owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 AUTONOMY_FILE = EA_DIR / "config" / "autonomy-tiers.json"
 
 # Inbox states a candidate row can be in. ARCHIVED is the ONLY one that

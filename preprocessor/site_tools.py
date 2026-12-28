@@ -82,13 +82,15 @@ try:
 except ModuleNotFoundError:  # imported as preprocessor.<module>
     from preprocessor import release_packages  # noqa: F401
 try:
+    import owner_trust as _owner_trust
     import publish_gate as _gate
     import safe_git as _sg
 except ModuleNotFoundError:  # imported as preprocessor.site_tools
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import publish_gate as _gate
     from preprocessor import safe_git as _sg
 
-EA_DIR = Path(os.environ.get("EA_DIR") or (Path.home() / ".ea")).resolve()
+EA_DIR = Path(os.environ.get("EA_DIR") or _owner_trust.default_ea_dir()).resolve()
 GITHUB_DEFAULTS = {"bot_login": "", "bot_email": "", "bot_token_dir": "",
                    "doc_review": {"repo": "", "owner_login": ""}, "sites": {}}
 

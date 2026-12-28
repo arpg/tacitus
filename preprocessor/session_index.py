@@ -42,8 +42,9 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
+import owner_trust as _owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 CLAUDE_HOME = Path(os.environ.get("EA_CLAUDE_HOME", str(Path.home() / ".claude")))
 HISTORY = CLAUDE_HOME / "history.jsonl"
 from session_registry import LANES, ea_bot_home, lane_dir, project_dir_name  # noqa: E402
