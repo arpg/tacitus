@@ -33,6 +33,8 @@ NO_REPORT = "I updated the ledger and everything is in order."
 LIMIT = "You've hit your usage limit. Upgrade to Pro or try again at 5:05 PM."
 CAP = ("You hit your spend cap set by the owner of your workspace. "
        "Ask an owner to increase your spend cap to continue.")
+NO_CREDITS = ("Your workspace is out of credits. Add credits to continue.",
+              "Your workspace is out of credits. Ask your workspace owner to refill in order to continue.")
 
 # A fake codex or claude: call N reads its prompt from stdin, keeps it with
 # its arguments, and answers with replies/<name>/N (the last one repeats).
@@ -264,13 +266,20 @@ def test_a_usage_limit_gives_one_plain_line_and_no_second_run(lane):
     assert not list((ln.root / "log").glob(".codex-lane.*"))
 
 
-def test_a_spending_cap_says_who_can_raise_it_and_gets_no_second_run(lane):
+@pytest.mark.parametrize("chat,settings", [
+    ("web", "You can also pick Claude in Settings, under Models. "),
+    ("slack", ""),      # Slack has no Settings page
+])
+def test_a_spending_cap_says_who_can_raise_it_and_gets_no_second_run(lane, chat, settings):
     ln = lane(ON_CODEX)
+    block = ln.private / "chat.json"
+    block.write_text(json.dumps({"frontend": chat}))
+    block.chmod(0o600)
     ln.answers("codex", "!" + CAP)
     got = ln.run(codex=True)
     assert got["post"] == (":warning: morning-briefing did not finish. The Codex workspace has reached its spending "
                            "cap. The owner of that workspace can raise it. After that, ask for it again in chat. "
-                           "You can also pick Claude in Settings, under Models. The next scheduled run also tries again.")
+                           f"{settings}The next scheduled run also tries again.")
     assert len(ln.calls("codex")) == 1 and ln.calls("claude") == []
     assert CAP not in got["post"] and CAP in got["log"]
 
@@ -389,6 +398,8 @@ def test_a_report_that_names_a_limit_is_a_report(lane):
     ("codex turn failed: " + CAP, hf.LIMIT),
     ("You hit your spend cap set in your workspace. Increase your spend cap to continue.", hf.LIMIT),
     ("Your workspace has reached its monthly spending cap.", hf.LIMIT),
+    ("codex turn failed: " + NO_CREDITS[0], hf.LIMIT),
+    ("codex turn failed: " + NO_CREDITS[1], hf.LIMIT),
     ("codex turn failed: could not read notes on the spend cap", hf.OTHER),
     ("codex turn failed: exceeded retry limit, last status: 429 Too Many Requests", hf.BUSY),
     ("Rate limit reached for organization on tokens per min (TPM). Please try again in 11.054s.", hf.BUSY),
@@ -413,9 +424,24 @@ def test_the_programs_error_has_a_kind_and_never_shows(error, kind):
     assert "\n" not in line and len(line) < 220 and (not error or error not in line)
 
 
-def test_only_a_spending_cap_gets_the_words_for_one():
-    assert hf.at_cap(CAP) and "limit" not in hf.ended(CAP, "Codex")
-    assert not hf.at_cap(LIMIT) and "Wait until the limit resets" in hf.ended(LIMIT, "Codex")
+def test_only_a_workspace_that_its_owner_must_help_gets_the_words_for_one():
+    cap = ":warning: The Codex workspace has reached its spending cap. The owner of that workspace can raise it. "
+    assert hf.ended(CAP, "Codex").startswith(cap + "After that, ask again.")
+    for error in NO_CREDITS:
+        assert hf.ended(error, "Codex").startswith(
+            ":warning: The Codex workspace is out of credits. The owner of that workspace can add more. "
+            "After that, ask again.")
+    for error in (LIMIT, "Your credit balance is too low", "You're out of credits until 5pm"):
+        assert not any(hf.workspace_spent(error)) and "Wait until the limit resets" in hf.ended(error, "Codex")
+
+
+def test_the_line_for_a_cap_comes_out_when_the_set_up_cannot_be_read(monkeypatch):
+    import model_routing
+
+    def unread(_model):
+        raise model_routing.SetUpUnread("no answer")
+    monkeypatch.setattr(model_routing, "is_set_up", unread)
+    assert hf.ended(CAP, "Codex").endswith("can raise it. After that, ask again.")
 
 
 def test_the_time_is_said_for_a_limit_alone():

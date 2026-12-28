@@ -629,6 +629,7 @@ LOOKED = [{"type": "turn.started"}, _script("started")] + [
                            TOOLS + "google_calendar_client.py get-events --help"), 2)
     for state in ("started", "completed")
 ] + [_script(), {"type": "turn.failed", "error": {"message": CAP}}]
+END = LOOKED[-1]
 AT_CAP = ":warning: The Codex workspace has reached its spending cap. The owner of that workspace can raise it."
 
 
@@ -651,8 +652,14 @@ def test_with_codex_alone_a_turn_at_the_spending_cap_says_what_to_do(computer, m
     _step("command_execution", "started", 9, command=TOOLS + "ledger.py add --type task"),
     _step("command_execution", "completed", 9, command="touch /home/ea-bot/notes/new.md"),
     _step("file_change", "completed", 9),
-    _step("mcp_tool_call", "started", 9, server="a-server", tool="exec"),
+    _step("mcp_tool_call", "completed", 9, server="a-server", tool="exec"),
+    _step("collab_tool_call", "completed", 9, tool="spawn_agent"),
+    _step("a_kind_of_item_with_no_name_here", "completed", 9),
     _script("completed", "a_tool_with_no_name_here", 9),
+    _script("completed", "image_generation", 9),
+    _script("completed", "local_shell", 9),
+    # Codex lost events, so a change can be among them
+    _step("error", "completed", 9, message="in-process app-server event stream lagged; dropped 3 events"),
 ])
 def test_one_change_among_the_reads_ends_the_turn_on_codex(computer, monkeypatch, step):
     computer.set("claude", "codex")
@@ -665,18 +672,25 @@ READ = {"command": "cat notes.md", "aggregated_output": "ok"}
 
 
 @pytest.mark.parametrize("events,started", [
-    # cut off in the script: a call in it may have begun with no item yet
-    ([_script("started")], True),
-    (LOOKED[:-2], True),
-    ([_script("started"), _script(), _script("started", "wait", 2)], True),
+    # the turn ended in the script: a call in it may have begun with no item yet
+    ([_script("started"), END], True),
+    ([*LOOKED[:-2], END], True),
+    ([_script("started"), _script("updated"), END], True),
+    ([_script("started"), _script(), _script("started", "wait", 2), END], True),
     # the script went on in the background, and its command still runs
-    ([_script("started"), _step("command_execution", "started", **READ), _script()], True),
+    ([_script("started"), _step("command_execution", "started", **READ), _script(), END], True),
     ([_script("started"), _step("command_execution", "started", **READ), _script(),
-      _script("completed", "wait", 3), _step("command_execution", **READ)], False),
+      _script("completed", "wait", 3), _step("command_execution", **READ), END], False),
+    # no end of the turn: a script whose own item is done can still run
+    (LOOKED[:-1], True),
+    ([*LOOKED, {"type": "turn.started"}], True),
+    ([*LOOKED[:-1], {"type": "turn.completed"}], False),
+    # a notice that is no loss of events
+    ([*LOOKED[:-1], _step("error", message="model rerouted"), END], False),
     # no script at all: the command is the whole call
     ([_step("command_execution", "started", **READ)], False),
 ])
-def test_a_script_that_is_still_open_counts_as_started_work(events, started):
+def test_a_script_that_may_still_run_counts_as_started_work(events, started):
     watch = hosted_failure.Watch()
     for ev in events:
         watch(ev)

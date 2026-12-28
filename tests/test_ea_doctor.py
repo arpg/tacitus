@@ -286,7 +286,8 @@ def test_probe_codex_runs_the_named_script_and_says_what_it_answered():
         capped.write_text("import sys; print('You hit your spend cap set by the owner of your workspace.', "
                           "file=sys.stderr); sys.exit(1)\n")
         at_cap = probe(capped)
-        assert at_cap["status"] == "WARN" and at_cap["fix"].startswith("the owner of the workspace can raise its cap")
+        assert at_cap["status"] == "WARN"
+        assert at_cap["fix"] == "the workspace has reached its spending cap; its owner can raise it. Then probe again"
         # without the flag the probe does not run; in --ci mode neither
         for args in (("--json",), ("--json", "--ci", "--probe-codex")):
             r = _run(*args, ea_dir=d, env_extra={"EA_CODEX_CLI": str(good)})

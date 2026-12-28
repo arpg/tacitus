@@ -238,7 +238,8 @@ when the model is set up, and 3 with a plain line when it is not.
 A chat turn has started work when it ran a command that is not a known
 read, changed a file or used a tool the bot does not know
 (`hosted_failure.Watch`). The script that Codex makes its calls from
-counts by the calls in it, or when the turn ends while it runs. Such a turn is never run again on another model,
+counts by the calls in it, or when it may still run at the end (a time-out,
+a crash). Such a turn is never run again on another model,
 on any install. Antigravity turns have the same rule.
 
 **Which model a chat turn runs on**, listed from strongest to
