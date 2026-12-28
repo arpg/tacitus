@@ -454,6 +454,19 @@ def test_a_hold_or_another_meeting_at_that_time_still_stages(monkeypatch):
     assert [c[0] for c in calls].count("get-event") == 1
 
 
+def test_a_meeting_at_that_time_counts_only_while_it_costs_time(monkeypatch):
+    monkeypatch.setattr(sp._sa, "live_write", lambda action, args, job, **kw: ({"status": "staged"}, action))
+    intent = dict(INTENT, mode="invite", offered_times=["2026-11-06T09:00:00"], subject="Intro call")
+    for found, answer in ((True, {"show_as": "free", "my_response": "accepted"}),
+                          (False, {"show_as": "free", "my_response": "organizer"}),
+                          (False, {"show_as": "busy", "my_response": "declined"})):
+        rec = sp.run("Send the calendar invite to Sol", messages=INVITE_THREAD, today=TODAY, user=USER,
+                     prompts=PROMPTS, llm=_llm(intent, PICK),
+                     runner=_calendar([_cal_event("e1", "Ashcombe intro", **answer)]),
+                     live=True, job={"run_id": "r1"}, record=False)
+        assert ("existing" in rec) is found, answer
+
+
 def test_an_unreadable_calendar_stages_as_before(monkeypatch):
     monkeypatch.setattr(sp._sa, "live_write", lambda action, args, job, **kw: ({"status": "staged"}, action))
     intent = dict(INTENT, mode="invite", offered_times=["2026-11-06T09:00:00"], subject="Intro call")

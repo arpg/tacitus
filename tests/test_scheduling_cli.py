@@ -819,6 +819,47 @@ def test_a_timed_event_of_two_days_leaves_no_option_on_its_days():
                 assert bool(conflicts) is not free, (where, when, conflicts)
 
 
+def test_a_free_or_declined_hour_is_free_in_every_answer():
+    """The offered times, the check of a named time, the user's own events
+    beside other people's and the briefing's free time agree. Only an invite
+    from someone else that the user accepted costs its hour though it shows
+    as free."""
+    def graph(shown, response, **kw):
+        return dict(outlook_event("Panel", *hour), showAs=shown, isOrganizer=response == "organizer",
+                    responseStatus={"response": response}, **kw)
+
+    def google(shown, response, own=False):
+        return dict(google_event("Panel", *hour), transparency=shown, response_status=response, organizer_self=own)
+
+    hour = (_mt(2026, 7, 21, 10), _mt(2026, 7, 21, 11))
+    for busy, ev in ((False, graph("free", "organizer")),
+                     (False, graph("free", "notResponded")),
+                     (False, graph("free", "tentativelyAccepted")),
+                     (False, graph("busy", "declined")),
+                     (True, graph("free", "accepted")),
+                     (True, graph("tentative", "tentativelyAccepted")),
+                     (True, graph("tentative", "organizer", categories=["EA Hold"])),
+                     (False, google("transparent", "accepted", own=True)),
+                     (False, google("transparent", "")),
+                     (False, google("opaque", "declined")),
+                     (True, google("transparent", "accepted")),
+                     (True, google("opaque", "needsAction"))):
+        where = {"google_events" if "transparency" in ev else "outlook_events": [ev]}
+        with _patched_engine(**where):
+            offered = _run_propose_meeting({"attendees": [], "duration": 60, "num_options": 200,
+                                            "earliest_date": "2026-07-21", "latest_date": "2026-07-21"})
+            named = _run_validate_draft(["2026-07-21T10:00:00-06:00"], 60)
+            beside = _run_check_attendees("kit@example.com", "2026-07-21T10:00:00-06:00",
+                                          "2026-07-21T11:00:00-06:00")
+            free = se.compute_free_slots([ev], [], start=_mt(2026, 7, 21, 0), end=_mt(2026, 7, 22, 0))
+        got = {"offered": "2026-07-21T10:00" not in {o["start"][:16] for o in offered["options"]},
+               "named": any(i["type"] == "conflict" for i in named["issues"]),
+               "beside": "Panel" in json.dumps(beside),
+               "briefing": not any(datetime.fromisoformat(s["start"]) <= hour[0]
+                                   and datetime.fromisoformat(s["end"]) >= hour[1] for s in free["slots"])}
+        assert got == dict.fromkeys(got, busy), ev
+
+
 def test_a_week_under_one_long_event_is_named():
     """'On call' from Monday to Monday, with no mirror: the no_options answer
     and the briefing's closed days say which event it is. A day that it only
