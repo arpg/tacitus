@@ -5538,7 +5538,9 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
     from the other side clears it. `kept` marks a thread whose text stays
     on the machine or at facts: there is nothing to write a reply from.
     Each entry carries what a writer needs, since most of these rows are
-    cut from the briefing's slice."""
+    cut from the briefing's slice, and everyone who asked on the row, for
+    the keep check (keep_gate.people)."""
+    import keep_gate
     if today is None:
         today = datetime.now(zone).date() if zone else datetime.now().astimezone().date()
     ladder = reply_ladder()
@@ -5573,6 +5575,7 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
                   for m in (brief.get("messages") or [])[-3:] if isinstance(m, dict)]
         same_sender = target["from"].lower() == str(o.get("from_email") or "").lower()
         out.append({
+            **keep_gate.people(o, sender=target["from"]),
             "id": o.get("id") or "", "description": o.get("description") or "",
             "type": o.get("type") or "", "conversation_id": conv,
             "message_id": target["message_id"], "from": target["from"],

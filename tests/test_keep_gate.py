@@ -202,6 +202,46 @@ def test_the_stored_rules_reach_every_lane_with_no_mail_read(store, monkeypatch)
     assert keep_gate.refusal([rows[0]]) == keep_gate.KEPT_REFUSAL and keep_gate.refusal([rows[1]]) == ""
 
 
+def test_a_rule_joins_the_record_of_the_mail_and_never_replaces_it(store):
+    """The record keeps this thread at facts (applicant mail under the
+    rules of the case). No rule for a person opens what it keeps; a
+    stricter one still lowers it."""
+    import privacy_rules as pr
+    rec = {"key": "k-1", "id": "m-1", "conversation_id": "c-1", "status": "ok", "from": "sam@example.org",
+           "subject": "Your group",
+           "keep_facts": {"topic": True, "participants": ["sam@example.org"]}, "result": {}}
+    cfg = rl.config()
+
+    def level(item, kept_at, *rules):
+        given = [{"id": f"r{i}", "match": m, "value": v, "level": lv} for i, (m, v, lv) in enumerate(rules)]
+        topic = {"id": "t", "match": "topic", "value": "admissions", "level": kept_at}
+        ctx = pr.build_context(cfg, rules=[*given, topic], own_convs=(), engaged=(), user={ME})
+        index = {"by_id": {"m-1": rec}, "by_conv": {"c-1": [rec]}}
+        return keep_gate.levels([{"id": "row", "source_message_id": "m-1", **item}],
+                                records=(cfg, index, ctx), strict=True)["row"]
+    for kept_at in ("facts", "summary"):
+        assert level({}, kept_at) == kept_at
+        assert level({"from_email": KIM}, kept_at) == kept_at, "no rule names the sender"
+        for opened in ("full", "summary"):
+            assert level({"from_email": KIM}, kept_at, ("person", KIM, opened)) == kept_at
+        for rule in (("person", KIM), ("domain", "example.net")):
+            assert level({"from_email": KIM}, kept_at, (*rule, "local")) == "local"
+    assert level({"from_email": KIM}, "summary", ("person", KIM, "facts")) == "facts"
+
+
+def test_a_cut_copy_of_an_item_keeps_its_people(store):
+    """A candidate, a hand-off and a reply-queue entry hold a few of the
+    item's fields: people() is the part the check needs."""
+    for item in ({"from_email": KIM}, {"from_email": LEE, "cc": [{"address": KIM}]}, {"from_email": LEE, "to": KIM},
+                 {"from_email": LEE, "metadata": json.dumps({"earlier_senders": [KIM]})}):
+        assert _level(keep_gate.people(item), ("person", KIM, "local")) == "local", item
+        assert _level(keep_gate.people(item)) == "full"
+    # The copy names another sender: the item's own reads as an earlier one.
+    assert keep_gate.people({"from_email": KIM}, sender=LEE) == {"from": LEE, "earlier_senders": [KIM]}
+    assert keep_gate.people({"from_email": KIM}, sender=KIM) == {"from": KIM}
+    assert keep_gate.people({"title": "Water the plants"}) == {}
+
+
 def test_the_check_fails_closed(monkeypatch):
     def broken():
         raise OSError("store locked")

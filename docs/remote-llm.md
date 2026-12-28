@@ -618,10 +618,12 @@ in the store raises the keep list, which only the owner-private config
 changes. The first-week questions ask once about applicant mail
 (`applicant-mail`: 1 nothing, 2 facts only, 3 summary, the default).
 
-A rule for a person or a domain holds for items on the list too. An item
-gets the level that mail from its sender, with the same people copied,
-would get, also when no record of its mail is stored
-(`keep_gate.rules_level`). The user's own addresses count for nothing
+A rule for a person or a domain also decides about an item on the list
+before a hosted model works it with no owner asking (docs/llm-lanes.md
+2.3). There the item gets the level that mail from its sender, with the
+same people copied, would get, also when no record of its mail is stored
+(`keep_gate.rules_level`). A copy of an item that is cut to a few fields
+carries its people along for that check (`keep_gate.people`). The user's own addresses count for nothing
 there, and the stricter of the rule and the record applies.
 
 Only what the user did lifts applicant mail (`privacy_rules.OWNER_ACTS`).

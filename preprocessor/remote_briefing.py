@@ -1134,7 +1134,8 @@ def _escalation(cand: dict, pick: dict, now: datetime) -> dict:
             "subject": _clean(cand.get("title"), 160), "from_name": _clean(cand.get("who"), 80),
             "why": _clean(pick.get("why"), 300), "task": _clean(pick.get("task"), 400),
             "brief": cand.get("brief") if isinstance(cand.get("brief"), dict) else None,
-            "keep_level": cand.get("keep_level") or "",
+            # The queue's check and the bot's ask the privacy rules again.
+            "keep_level": cand.get("keep_level") or "", **keep_gate.people(cand),
             # The owner's word on the thread as the hosted turn may have it
             # (item_context.word_line): his words, or what he did; the
             # assistant's note only where the item's level lets it go.
@@ -1199,7 +1200,8 @@ def backlog_candidates(b: dict) -> dict[str, dict]:
                        if not m.get("own") and m.get("gist")), "")
         out[f"Q{len(out) + 1}"] = {
             "kind": "backlog", "title": e.get("description") or e.get("subject") or "(no subject)",
-            "who": e.get("from_name") or e.get("from") or "", "from": e.get("from") or "",
+            "who": e.get("from_name") or e.get("from") or "", **keep_gate.people(e),
+            "from": e.get("from") or "",
             "message_id": e.get("message_id") or "", "conversation_id": e.get("conversation_id") or "",
             "ledger_id": e["id"], "summary": latest or e.get("notes") or "",
             "ask": e.get("ask") or "", "people": e.get("people") or [],

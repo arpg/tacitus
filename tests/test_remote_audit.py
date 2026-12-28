@@ -194,3 +194,104 @@ def test_a_row_kept_by_its_brief_or_the_records_is_never_handed_off(priv):
     # The planner is told which items stay on the owner's own model.
     items = ra._prompt_items(c)
     assert next(i for i in items if i["ref"] == ref["row-review"]).get("kept") is True
+
+
+KIM = "kim@lab.example.net"
+
+
+@pytest.fixture
+def rule(priv, tmp_path, monkeypatch):
+    """Store one privacy rule as the owner's store holds it, with no record
+    of any mail; the hand-off queue is a temporary file."""
+    import preferences as prefs
+    import privacy_rules as pr
+    import resident_io
+    queue = tmp_path / "remote-escalations.json"
+    monkeypatch.setattr(rb, "ESCALATIONS", queue)
+    monkeypatch.setattr(resident_io, "read_text", lambda p: queue.read_text() if queue.exists() else None)
+
+    def put(match, level):
+        data = {"version": 1, "rules": [], "calibration": []}
+        pr.seed(data)
+        prefs.add_rule(data, kind="instruction", scopes=["privacy"], text="This mail stays private.", quote="x",
+                       source="chat", match=match, level=level, date_str="2026-03-01")
+        pr.change(lambda d: d.update(rules=data["rules"]))
+        pr.reset()
+    pr.reset()
+    put.queue = queue
+    yield put
+    pr.reset()
+
+
+@pytest.mark.parametrize("match", [f"person:{KIM}", "domain:lab.example.net", "domain:example.net"])
+@pytest.mark.parametrize("level", ["local", "facts"])
+def test_an_item_a_privacy_rule_keeps_is_never_handed_off(rule, match, level):
+    """No record of the mail: the rule alone keeps the row, the row she
+    asked on before and the dropped thread. The planner is told, the post
+    says no title of them, and the queue holds the ordinary ones."""
+    rows = [{"id": "row-kim", "description": "Kim's grant plan", "status": "open", "type": "task",
+             "from_email": KIM, "from_name": "K. D.", "conversation_id": "CONV-KIM"},
+            {"id": "row-before", "description": "Shared grant plan", "status": "open", "type": "task",
+             "from_email": "lee@example.org", "earlier_senders": [KIM], "conversation_id": "CONV-BEFORE"},
+            {"id": "row-lee", "description": "Seminar room", "status": "open", "type": "task",
+             "from_email": "lee@example.org", "from_name": "Lee", "conversation_id": "CONV-LEE"},
+            {"id": "row-trip", "description": "Kim's trip", "status": "open", "type": "reimbursement",
+             "from_email": KIM, "last_action": "receipts from Kim"}]
+    b = {"new_dropped_threads": [{"conversation_id": "CONV-DROP", "subject": "Kim's lab visit", "from": KIM,
+                                  "from_name": "K. D.", "body_preview": "Could you come?"}]}
+    refs = {v["conversation_id"]: r for r, v in ra.candidates(rows, b, today=NOW.date()).items()}
+    asked = {}
+
+    def chat(messages, **kw):
+        asked.update({i["ref"]: i for i in json.loads(messages[1]["content"])["items"]})
+        return {"critical": [], "important": [{"ref": refs["CONV-DROP"], "why": "Kim waits."}], "patterns": [],
+                "handoffs": [{"ref": refs[c], "why": "w", "task": f"Look at {c}"} for c in picks]}, {}
+
+    def go():
+        return ra.run(b, run_id="r", now=NOW, rows=rows, closed=[], closure=CLOSURE, chat=chat,
+                      audit=lambda *a, **k: {})[0]
+    picks = ["CONV-KIM", "CONV-BEFORE", "CONV-LEE"]
+    rule(match, level)
+    text = go()
+    assert [e["conversation_id"] for e in json.loads(rule.queue.read_text())] == ["CONV-LEE"]
+    picks = ["CONV-DROP"]
+    text += go()
+    assert [e["conversation_id"] for e in json.loads(rule.queue.read_text())] == ["CONV-LEE"]
+    assert {c for c, r in refs.items() if asked[r].get("kept")} == {"CONV-KIM", "CONV-BEFORE", "CONV-DROP", ""}
+    assert "Seminar room" in text
+    for words in ("Kim's grant", "Kim's trip", "receipts from Kim", "Look at CONV-KIM", "Kim waits") + \
+            (() if level == "facts" else ("K. D.", "Kim's lab visit")):
+        assert words not in text, words
+
+
+def test_a_rule_made_after_the_audit_holds_for_the_waiting_hand_off(rule):
+    """The bot asks again when it takes the queue: the hand-off names the
+    item's people, so a rule from the minutes between counts."""
+    import keep_gate
+    b = {"new_dropped_threads": [{"conversation_id": "CONV-DROP", "subject": "Visit", "from": KIM}]}
+    rows = [{"id": "row-a", "status": "open", "from_email": "lee@example.org", "earlier_senders": [KIM],
+             "conversation_id": "CONV-A"}, {"id": "row-b", "status": "open", "from_email": "lee@example.org",
+                                            "conversation_id": "CONV-B"}]
+    cands = keep_gate.annotate(ra.candidates(rows, b, today=NOW.date()).values())
+    waiting = [rb._escalation(c, {"why": "w", "task": "t"}, NOW) for c in cands]
+    assert len(keep_gate.split_handoffs([dict(e) for e in waiting])[0]) == 3
+    rule(f"person:{KIM}", "local")
+    ok, kept = keep_gate.split_handoffs([dict(e) for e in waiting])
+    assert [e["conversation_id"] for e in ok] == ["CONV-B"] and len(kept) == 2
+
+
+def test_the_completed_list_holds_the_rule_too(rule, tmp_path, monkeypatch):
+    """The list of closed rows names no person, so the whole rows are asked."""
+    import ledger
+    monkeypatch.setattr(ledger, "DB_PATH", tmp_path / "ledger.db")
+    monkeypatch.setattr(ledger, "_derive_conversation_id", lambda mid: "")
+    for rid, sender, meta in (("row-kim", KIM, {}), ("row-lee", "lee@example.org", {}),
+                              ("row-label", "sam@example.org", {"kept_from_frontier": "keep list"})):
+        ledger.add_entry(rid, "task", f"Plan of {rid}", from_email=sender, deadline="2026-03-20", metadata=meta)
+    db = ledger._get_db()
+    db.execute("UPDATE ledger SET status = 'completed', closed_at = updated_at")
+    db.commit()
+    db.close()
+    rule(f"person:{KIM}", "local")
+    assert {r["id"]: r["keep_level"] for r in ra._closed()} == \
+        {"row-kim": "local", "row-lee": "full", "row-label": "facts"}

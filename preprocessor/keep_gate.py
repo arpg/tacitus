@@ -21,6 +21,7 @@ Replies card's rows, and the pre-send review's packet.
     stricter(*levels)    the strictest of them
     levels(items)        {key: level}: the strictest of what each item
                          says and what the mail's records say
+    people(item)         the fields a cut copy of an item needs for them
     annotate(items)      the same, written onto each item as `keep_level`
     may_hand_off(level)  True at `summary` and `full`
     split_handoffs(items)  (the ones a hosted model may take, the rest)
@@ -214,6 +215,19 @@ def _copied(item: dict) -> list[str]:
 
 def _addresses(item: dict) -> list[str]:
     return _earlier(item) + _senders(item) + _copied(item)
+
+
+def people(item: dict, *, sender: str = "") -> dict:
+    """The fields that name an item's people, for a copy that is cut to
+    other fields (a lane's candidate, a hand-off, a reply-queue entry), so
+    the check gives the copy the level it gives the item. `sender` is the
+    one the copy names as its sender, when that is not the item's own: the
+    others who asked then read as earlier ones."""
+    senders = _senders(item)
+    first = sender.strip().lower() or (senders[0] if senders else "")
+    before = [a for a in dict.fromkeys(_earlier(item) + senders) if a != first]
+    return {**({"from": first} if first else {}), **({_EARLIER_KEY: before} if before else {}),
+            **{k: item[k] for k in _LIST_KEYS if item.get(k)}}
 
 
 def _name(item: dict) -> str:
