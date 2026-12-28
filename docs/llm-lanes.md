@@ -474,8 +474,10 @@ the weekly audit's lists hold the same rule. One check
 decides it for every path (`preprocessor/keep_gate.py`): the strictest of
 what the item, its metadata and its thread brief say (a keep label alone
 reads `facts`), the level of the thread's records and of the message's
-own, and `local` for anyone on the keep list among its addresses. When the
-records cannot be read, every item from mail reads `local`. The remote
+own, `local` for anyone on the keep list among its addresses, and the level
+the privacy rules give its people (`keep_gate.rules_level`), with a record
+of the mail or without one. When the records cannot be read, every item
+from mail, or with a person's address on it, reads `local`. The remote
 briefing's candidates and reply queue, the weekly audit's hand-offs, the
 queue's merge and the bot's tick, `create-reply` for a scheduled run
 (`draft_gate.cron_refusal`, rule 5: never at `local`; at `facts` only the
