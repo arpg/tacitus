@@ -150,6 +150,25 @@ Error codes: `bad-request`, `unknown-verb`, `permission-denied`,
 targets a different id, a different version, or exceeds 16 MB is a
 `protocol` fault.
 
+**A mailbox that was not read is an error, never an empty list.** `mail.js`
+reads the ids and the dates of a mailbox in one Apple event each. When one of
+them fails, the whole request fails. Mail that gives no answer in time (Apple
+event error -1712) is `timeout`, and an event that macOS refuses (-1743) is
+`permission-denied`. When the two lists differ in length, the mailbox changed
+between the events: both are read once more, and a second difference is
+`internal`. An empty mailbox answers an empty list.
+
+`list-messages` takes a `detail`. `full` is the whole record, read message by
+message. `ids` uses only reads of the whole mailbox at once, so a large one
+fits: `account`, `mailbox`, `local_id`, `message_id`, `date_received`, `read`
+and `flagged`, and no sender, subject, recipient, header or text. Any other
+value is `bad-request`.
+
+`get-message` reads every mailbox it is given. `message` is null when none of
+them holds the message, and a mailbox that Mail does not have is `not-found`.
+The client raises `not-found` for both, with `detail["absent"]` only when
+every mailbox was read. Nothing may take a message for gone without it.
+
 The transport adds `"wait"` to the request: the seconds its sender waits,
 counted from the moment the file is placed. The helper does not work past
 it. A request without one counts as 60 seconds, for Mail 110. A command
@@ -294,7 +313,7 @@ calendars, whatever mail account is picked there, and says so.
 
 | Graph | Native | Note |
 |---|---|---|
-| message `id` (changes on every folder move) | `nm_` + base64url of the RFC 5322 Message-ID | Stable across moves, so `ledger_sync`'s id healing never fires. The same Message-ID in two mailboxes (Gmail's INBOX and All Mail) is one message; the inbox copy wins. |
+| message `id` (changes on every folder move) | `nm_` + base64url of the RFC 5322 Message-ID | Stable across moves, so `ledger_sync`'s id healing never fires. The same Message-ID in two mailboxes (Gmail's INBOX and All Mail) is one message when sender, sent date and subject agree; the inbox copy wins. When they do not agree, `get-message` says `ambiguous` and the client raises `not-found` with `detail["ambiguous"]`: neither message is taken. |
 | `conversationId` | `nt_` + base64url of the thread's root Message-ID: the first id in References, else In-Reply-To, else the message's own | A reply that carries neither header starts its own thread. A thread read finds every message whose headers name the root (`find-thread`), then keeps those whose own root it is. |
 | draft id | `nd_` + a random hex id, in the owner-private draft registry | Mail keeps no editable draft. An edit saves a new Mail draft and deletes the old one; the handle and the approval fingerprint stay with the registry. |
 | event id | `ne_` + base64url of the EventKit identifier and, for an occurrence, its date | Every occurrence shares the identifier [S11]. |
@@ -302,8 +321,10 @@ calendars, whatever mail account is picked there, and says so.
 | categories | none | Mail has no categories (see the table below). |
 
 Every handle is a plain mail id (`mail_mediation.is_plain_id`), so the
-mediator's id checks apply unchanged. A Message-ID longer than about 380
-bytes has no handle and raises a `ValueError`. Such ids are rare.
+mediator's id checks apply unchanged. A message with no Message-ID, or with
+one longer than about 380 bytes, has no handle. It is left out of every read,
+and the log gets one line with the count, without a subject or an address.
+Such messages are rare. An id that long in References names no thread.
 
 ## Verb mapping
 
@@ -1270,9 +1291,10 @@ and the build order below puts it last for that reason.
   when a request finds it closed (the person chose this backend at setup;
   the probe, which is a guest, never does without a yes).
 - **Identity.** The Message-ID is the only stable id, and the sender
-  wrote it. A message without one has no handle and is skipped; the
-  doctor counts them. The same message in two mailboxes (Gmail's Inbox
-  and All Mail) is one message when sender, date and size agree too; two
+  wrote it. A message without one has no handle and is skipped; each
+  read logs how many. The same message in two mailboxes (Gmail's Inbox
+  and All Mail) is one message when sender, sent date and subject agree
+  too; two
   different messages with one Message-ID resolve to neither ("The row
   key").
 
@@ -1341,7 +1363,7 @@ Mac" is what only a person at a Mac with real accounts can prove.
 |---|---|---|---|
 | 0 | The probe (built; [dev/mac-accounts-probe.md](dev/mac-accounts-probe.md)) | masking and the report against a made-up Mac; the hand-over to Terminal with stand-ins; on the test Mac: the empty case, the SSH case, the start time | a contributor's report with an Exchange account: account type, mailbox names, bulk-read times, Message-ID form, threading headers, the prompt texts |
 | 1 | RFC ids beside rows, the resolver, `thread_keys.py check` (built); `shadow` with the closure corpus | intake fills the side table on Graph and Gmail fixtures; the grep test that no join reads it; a duplicate Message-ID resolves to `ambiguous`; `check` is bounded and writes nothing | the owner runs `check` and `shadow` on the Outlook mailbox (read-only; counts) |
-| 2 | The helper as a product part: an app that only reads, its own sandbox, the queue checks (built); the build on GitHub, the install and the update of it (built; the first record is still to come, issue #990) | CI's macOS job builds it, runs `version` and `status`, and checks that the profile refuses a write outside the queue and its own folder, any network, any program but `osascript`; that it does not start unconfined; that a verb that changes something, a link and a file with a second name are refused; an app exchanged for another under a launch agent, and a dead one exchanged back; the recorded app fetched, checked and started | no Gatekeeper warning; the prompts name Tacitus; a changed app asks again and the same app does not (First tests, items 1 to 4) |
+| 2 | The helper as a product part: an app that only reads, its own sandbox, the queue checks (built); the build on GitHub, the install and the update of it (built) | CI's macOS job builds it, runs `version` and `status`, and checks that the profile refuses a write outside the queue and its own folder, any network, any program but `osascript`; that it does not start unconfined; that a verb that changes something, a link and a file with a second name are refused; an app exchanged for another under a launch agent, and a dead one exchanged back; the recorded app fetched, checked and started | no Gatekeeper warning; the prompts name Tacitus; a changed app asks again and the same app does not (First tests, items 1 to 4) |
 | 3 | Calendar read through the seam (built): `macos` in `accounts.WIRED` for calendars, turned on by hand | `CALENDAR_CONTRACT` against the fake; the solver skips non-blocking calendars; doctor rows | Exchange, Google and iCloud calendars, recurring and all-day events (items 5 and 6). The first thing a Mac user sees work. |
 | 4 | Mail read: the mail contract and the readers' reads, with the time budgets | `tests/test_accounts.py` (it prints what the native client lacks) passes for `macos`; the budgets with a slow fake | a large inbox: every read inside its budget, Mail still usable meanwhile (items 8 to 12) |
 | 5 | Setup: the scope file from the picks (issue #862), the account list through the helper (issue #861, option B), the helper installed before the accounts step | setup against the fake helper; the install check on the test Mac to the accounts step | a new Mac, from install to a first briefing, with a throwaway account |
@@ -1423,7 +1445,9 @@ are complete.
 7. `create-event` on each source; which support `tentative`.
 8. `mail-status` and `list-mailboxes`: the real mailbox names per account
    kind (`ROLE_DEFAULTS`).
-9. `list-messages` on a large inbox: time for the bulk id and date reads.
+9. `list-messages` on a large inbox: time for the bulk id and date reads,
+   and for detail `ids`. A window or a search that matches nothing answers
+   an empty list, not an error.
 10. Mail's `message id` property: with or without angle brackets;
     `messages.byId()` works.
 11. `search-messages`: nested `_and` / `_or` in `whose`; the cost of
