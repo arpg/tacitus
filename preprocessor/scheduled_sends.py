@@ -664,11 +664,6 @@ def _check_pass() -> dict:
                                 f"It stays queued and is tried again.")
                     remaining.append(entry)
                     continue
-                sent_count += 1
-                note_sent(entry)     # Home says so on a row the send leaves open
-                # Update ledger
-                _update_ledger(entry.get("ledger_id", ""), description, draft_id, entry)
-                # Silent - next morning briefing will report it
             except Exception as e:
                 attempts = int(entry.get("attempts") or 0) + 1
                 entry["attempts"] = attempts
@@ -700,6 +695,26 @@ def _check_pass() -> dict:
                             f"(attempt {attempts}/{MAX_SEND_ATTEMPTS}): "
                             f"{description} - {e}")
                 remaining.append(entry)  # Keep it for retry
+            else:
+                # The mail is out. No error from here on is a send that
+                # failed, and the entry never goes back in the queue.
+                sent_count += 1
+                try:
+                    note_sent(entry)     # Home says so on a row the send leaves open
+                    _update_ledger(entry.get("ledger_id", ""), description, draft_id, entry)
+                    # Silent - next morning briefing will report it
+                except Exception as e:
+                    print(f"scheduled send {draft_id[-30:]} went out; ledger not updated: "
+                          f"{type(e).__name__}: {e}", file=sys.stderr)
+                    try:
+                        _post_slack(f":warning: Your scheduled mail was sent: {description}. "
+                                    f"Your list was not updated, so the item for this mail may "
+                                    f"still be open. If it is done, close it.")
+                    except Exception as post_error:
+                        # The pass goes on to _save_sends, which takes the
+                        # sent entry out of the queue.
+                        print(f"notice not posted: {type(post_error).__name__}: {post_error}",
+                              file=sys.stderr)
         else:
             remaining.append(entry)
 
