@@ -93,7 +93,7 @@ BOT_FNS = (
     "_quietly", "_post_result", "_clicked_card", "_card_value", "_verify_button_user",
     "_reject_if_stale_confirmation", "handle_approve_send", "handle_cancel_send", "_execute_send",
     "_recard_changed_draft", "_recard_in_place", "_refresh_send_confirmation",
-    "_reconfirm_updated_drafts", "_journal_update_times",
+    "_reconfirm_updated_drafts", "_journal_update_times", "_card_says", "_move_draft_row", "_tell_lost_press",
 )
 
 
@@ -209,6 +209,7 @@ def bot(tmp_path):
               "_post_ownerless_refusal": lambda ev: None, "SCRIPT_DIR": ROOT, "posts": posts}
         for name in BOT_FNS:
             exec(compile(_fn_body(name), f"ea-chat-bot.py[{name}]", "exec"), ns)
+        exec(bot_source.defs("_SEND_UNSURE", "_SEND_UNSURE"), ns)
         # the handlers the bot registers with @app.action, on this front end
         fe.registry.action("approve_send")(ns["handle_approve_send"])
         fe.registry.action("cancel_send")(ns["handle_cancel_send"])
@@ -359,6 +360,29 @@ def test_a_second_tap_and_a_changed_draft_send_nothing(bot):
     # a tap on the settled card is refused by the store
     with pytest.raises(Exception):
         fe.web_action(channel, card_id, "approve_send")
+
+
+def test_a_send_cut_off_by_a_restart_gets_its_words(bot):
+    """The bot stops while the send runs. The card says "Sending..." and the
+    record stays claimed, so the check can find the press and say that its
+    result is not known, on the card and in the conversation."""
+    ns, fe, mail = bot.make()
+    key = _ask(fe)
+    channel, card_id = ns["_post_send_confirmation"]("main", key, DRAFT)
+
+    def cut_off(cmd, **kw):
+        if cmd[2] == "send-draft":
+            raise SystemExit
+        return mail.run(cmd, **kw)
+    with patch("subprocess.run", side_effect=cut_off), pytest.raises(SystemExit):
+        _press(ns, fe, channel, card_id)
+    row = ns["_load_draft_confirms"]()[DRAFT]
+    assert row["status"] == "sending" and "ending" in fe.store.message(channel, card_id)["text"]
+    ns["_tell_lost_press"](DRAFT, row, time.time())
+    after = ns["_load_draft_confirms"]()[DRAFT]
+    assert (after["status"], after["unsure"], after["unsure_at"]) == ("retired", True, row["status_at"])
+    said = [r["text"] for r in _thread(fe, "main", key)]
+    assert any("may have gone out" in t for t in said) and not any("ending..." in t for t in said)
 
 
 def test_cancel_and_a_revision_change_the_same_card(bot):
