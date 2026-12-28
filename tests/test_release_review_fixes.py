@@ -533,7 +533,11 @@ class _ModalFrontend:
 
 
 def _account_fn():
-    return _bot_function("_draft_account", {"_GMAIL_ACCOUNT": "me@example.test"})
+    from preprocessor import draft_events
+    ns = {"_GMAIL_ACCOUNT": "me@example.test", "_load_draft_confirms": dict,
+          "_draft_events": types.SimpleNamespace(read_since=lambda n: [], system_of=draft_events.system_of)}
+    exec(bot_source.defs("_draft_home", "_reply_draft_account"), ns)
+    return _bot_function("_draft_account", ns)
 
 
 def test_edit_opens_a_gmail_draft_too():
@@ -710,7 +714,7 @@ def _sent_myself(monkeypatch, *, unsent: bool, owner_sent: str = "", system: str
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: out["ran"].append(cmd)
                         or types.SimpleNamespace(stdout="{}", returncode=0, stderr=""))
     ev = types.SimpleNamespace(card=types.SimpleNamespace(channel="dm", id="1.1"))
-    ns = {"_verify_button_user": lambda ev: True,
+    ns = {"_verify_button_user": lambda ev: True, "_wait_for_delete": lambda *a: False,
           "_card_value": lambda ev: {"thread_ts": "t1", "draft_id": "d1", "conversation_id": "c1",
                                      "ea_channel": "main", "email_system": system},
           "_draft_account": _account_fn(), "_draft_still_unsent": lambda *a: unsent,

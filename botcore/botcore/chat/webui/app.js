@@ -1657,6 +1657,7 @@ function reqNews(m) {
   const pressed = S.pressed.get(m.id), ref = pressed || S.homeOpen, x = ref && S.homeCards.get(ref);
   const busy = m.kind === 'status' && /^\s*:hourglass/.test(m.text || ''); // thread_state.outcome's `busy`: Tacitus acts on the press
   if (pressed && !liveCard(m) && !busy) { S.pressed.delete(m.id); hold(ref, true, m); } // answered: the row leaves with its line
+  if (pressed && liveCard(m) && m.card.failed) { S.pressed.delete(m.id); S.homeActed.delete(ref); renderThreads(); } // it did nothing: the row waits again
   if (!x || !x.req || x.req.id !== m.id || x.req.channel !== m.channel || (m.updated_at || 0) < (x.req.updated_at || 0)) { if (pressed) drawItem(ref); return; }
   x.req = { ...x.req, ...m, waiting: liveCard(m), working: busy };
   const kept = reqOf(`${hashFor(m.channel, x.req.thread_key)}/${enc(m.id)}`); // the list's copy too, its lines kept

@@ -66,7 +66,8 @@ web chat's store. This module gives it what only the EA has:
       model), `auto` (set to auto, with a local model: the local model, and
       Claude for the threads left when it does not answer) or `hosted` (set
       to hosted, or no local model set up: `local` with no endpoint reads
-      hosted, as the table reads it everywhere).
+      hosted, as the table reads it everywhere). `off` while the assistant
+      is paused.
 
   model_answer(prompt)
       the local model's text for one thread, on the local and auto routes:
@@ -274,8 +275,16 @@ def _context_shadow(rows: list[dict], db_path: Path | None = None) -> None:
 
 def route() -> str:
     """Which model judges now: `local`, `auto` (the local model, then
-    Claude for what it leaves when it does not answer) or `hosted`. The
-    engine reads it once a tick."""
+    Claude for what it leaves when it does not answer), `hosted`, or `off`
+    while the assistant is paused: the rules alone set the states then, and
+    the first tick after it asks for the threads they left open. The engine
+    reads it once a tick."""
+    try:
+        import ea_config
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import ea_config
+    if ea_config.scheduled_pause()[0] != "running":
+        return "off"
     value = _routing.value(TASK)
     if value == "hosted" or not _routing.local_ready(_remote.config()):
         return "hosted"

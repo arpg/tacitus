@@ -45,7 +45,7 @@ _PS = None
 # the raw text.
 _ERROR_LIMITED = ("429", "throttl", "too many requests", "rate limit")
 _ERROR_SIGNED_OUT = ("401", "unauthori", "invalidauthenticationtoken", "sign in again",
-                     "invalid_grant")
+                     "invalid_grant", "no gmail credentials")
 _ERROR_NO_ANSWER = ("timeout", "timed out", " 500", " 502", " 503", " 504",
                     "unavailable", "connection", "mediator", "expecting value")
 

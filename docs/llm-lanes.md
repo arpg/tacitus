@@ -474,8 +474,10 @@ the weekly audit's lists hold the same rule. One check
 decides it for every path (`preprocessor/keep_gate.py`): the strictest of
 what the item, its metadata and its thread brief say (a keep label alone
 reads `facts`), the level of the thread's records and of the message's
-own, and `local` for anyone on the keep list among its addresses. When the
-records cannot be read, every item from mail reads `local`. The remote
+own, `local` for anyone on the keep list among its addresses, and the level
+the privacy rules give its people (`keep_gate.rules_level`), with a record
+of the mail or without one. When the records cannot be read, every item
+from mail, or with a person's address on it, reads `local`. The remote
 briefing's candidates and reply queue, the weekly audit's hand-offs, the
 queue's merge and the bot's tick, `create-reply` for a scheduled run
 (`draft_gate.cron_refusal`, rule 5: never at `local`; at `facts` only the
@@ -1620,16 +1622,18 @@ use `fetch_url.py`). The documented picture, not yet an observed one:
 the resident network policy is the way to observe it.
 
 Deploy: `bash deploy/enable-tool-gateway.sh` installs it as the owner's
-systemd user service (no root). The resident reaches it only after
-`sudo bash deploy/enable-resident-netpolicy.sh` is run once more: the
+systemd user service (no root); with no systemd (a Mac, Docker) the
+script stops with one line and changes nothing. The resident reaches it
+only after `sudo bash deploy/enable-resident-netpolicy.sh` is run once more: the
 policy renders `tool_gateway.PORT` as its `gateway` allowlist entry.
 Until then it serves owner processes only. The deploy hook
 (`.githooks/post-commit`) restarts the service when a commit changes any
 `preprocessor/*.py` file and the service is running, then checks it with
 the `status` verb and prints one line; a failed restart, no answer, or a
 hook run with no user bus is a warning, never a failed deploy. The
-updater (`scripts/update.py`) restarts the bot and the mediator only: on
-an install it manages, restart the gateway by hand after an update
+updater (`scripts/update.py`, `restart_user_units`) restarts the gateway
+and the dashboard too, each one that runs as a user service on Linux. When
+a restart fails, it says so and names the command
 (`systemctl --user restart ea-tool-gateway`).
 
 **The backstop** (`sched_agent.backstop_review`, `withdraw_writes`).

@@ -886,8 +886,10 @@ from preprocessor.chatbot import drafts as _drafts_part  # noqa: E402
 from preprocessor.chatbot.drafts import (  # noqa: E402,F401
     _DRAFT_CONFIRMS, _draft_confirm_lock, _DRAFT_CONFIRM_RETENTION_S, _load_draft_confirms,
     _save_draft_confirms, _owner_draft_rows, _note_draft_confirmation, _hold_drafted,
-    _set_draft_fingerprint, _mark_draft_confirmation, _claim_draft_for_send, _move_draft_row,
+    _set_draft_fingerprint, _mark_draft_confirmation, _claim_draft_for_send,
+    _claim_draft_for_delete, _move_draft_row,
     _note_draft_sent, _ERROR_URL_RE, _ERROR_ID_RE, _send_error_is_missing, DRAFT_NOT_THERE,
+    DRAFT_BEING_DELETED, _handled_failed, _wait_for_delete,
     _retire_deleted_drafts,
     _retire_confirmation_message, _draft_confirmation_state, _journal_update_times,
     _surface_run_drafts, _reconfirm_updated_drafts, _repost_send_confirmation,
@@ -972,7 +974,8 @@ from preprocessor.chatbot.replies import (  # noqa: E402,F401
     HOME_SETTLED, _LAST_HOME_SETTLE, _settle_for_home, _reply_click, handle_review_replies,
     handle_reply_skip, REPLY_NOT_NEEDED_NOTE, _reply_close_thread, _reply_mail_line,
     _reply_not_needed, _reply_close_no_reply, _reply_no_reply, handle_reply_not_needed,
-    _replaced_card_line, _reply_new_send_card, _reply_draft_prompt, _reply_keep_level,
+    _replaced_card_line, _draft_home, _reply_draft_account, _reply_new_send_card, _reply_draft_prompt,
+    _reply_keep_level,
     _reply_kept_context, _reply_owner_said, _work_about, _TURN_ITEMS, _TURN_ITEMS_MAX,
     _turn_items, _note_turn_items, _dispatch_reply_draft, REPLY_WRITING, REPLY_STILL,
     _REPLY_TURNS, _REPLY_TURNS_LOCK, _REPLY_CLAIMED, REPLY_STILL_S, REPLY_REFRESH_S,
@@ -1126,7 +1129,7 @@ from preprocessor.chatbot import draft_edit as _draft_edit_part  # noqa: E402
 from preprocessor.chatbot.draft_edit import (  # noqa: E402,F401
     _toggle_quoted, handle_show_quoted, handle_hide_quoted, handle_edit_draft,
     handle_edit_draft_submit, _draft_account, _apply_draft_edit, HANDLED_DELETE_TIMEOUT_S,
-    _handled_delete_draft, handle_draft_handled,
+    _only_gmail, _run_delete_draft, _handled_delete_draft, handle_draft_handled,
 )
 
 

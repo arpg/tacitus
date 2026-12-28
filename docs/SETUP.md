@@ -1913,8 +1913,13 @@ adapter per institution.
 own checks and reports ([docs/webchat.md](webchat.md#debug-mode)). The web chat's `web` block and
 `diagnostics` count only in the owner-private `chat.json`. The web chat's Settings and
 `chat_notify.py debug on|off` write that file. The operational toggles: `ea_enabled` (the master
-pause: cron agents exit at once and the bot answers "EA is paused"; token refresh and ledger sync
-continue; the assistant's own account can write this file, so for a pause only you can lift run `python3 preprocessor/policy_switches.py pause`, and `resume` to lift it, which also starts a new file when this one is damaged; while a damaged file hides the pause, no scheduled run starts and chat answers nothing). `log_level` (`EA_DEBUG` overrides to DEBUG and does not turn on debug mode in the chat;
+pause: no scheduled job asks a model, hosted or your own, and the bot answers "EA is paused".
+Agent runs exit at once. A job that is already running when you pause finishes first. New mail
+waits for its tags, the nightly list check waits for the next night, and the monthly style report
+comes with the first weekly style refresh after the pause.
+Work that needs no model continues: token refresh, ledger sync, the health check, and the removal
+of old draft texts. A plugin's own scheduled code (`ea-plugin.py run-owner`) continues too, because
+it starts no assistant turn. The assistant's own account can write this file, so for a pause only you can lift run `python3 preprocessor/policy_switches.py pause`, and `resume` to lift it, which also starts a new file when this one is damaged; while a damaged file hides the pause, no scheduled run starts and chat answers nothing). `log_level` (`EA_DEBUG` overrides to DEBUG and does not turn on debug mode in the chat;
 the bot needs a restart for this one). `quiet_hours` and `travel_mode`. `admissions_filter`.
 `mail_gate`. `priority_alerts.mode`, which controls what new mail breaks through as a priority
 alert: `"people"` (the default: mail from someone in `vip_senders.txt` and mail you flagged),
@@ -2237,7 +2242,7 @@ empty key, it stops with one line naming that key:
 
 ### Deck hosting
 
-`assistant` and `collaborator` only, and optional. The core carries only the hosting
+`assistant` and `collaborator` only, on Linux only, and optional. The core carries only the hosting
 boundary for a deck plugin: `sudo bash deploy/enable-deck-builder.sh`
 (`--status`, `--rollback`) bind-mounts your presentations workspace
 read-only under `/srv/ea/` (`root:ea 0750`), copies your node for ea-bot

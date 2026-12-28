@@ -782,6 +782,10 @@ class ShadowFrontend(ChatFrontend):
             self._mirror("card update", ref.channel, lambda: self.shadow.mirror_card(ref, card))
         return ok
 
+    def fail_card(self, ref: MessageRef, text: str) -> bool:
+        """On the primary alone: nobody presses a card in the shadow."""
+        return self.primary.fail_card(ref, text)
+
     def replace_card_with_status(self, ref: MessageRef, text: str) -> bool:
         ok = self.primary.replace_card_with_status(ref, text)
         if ok:

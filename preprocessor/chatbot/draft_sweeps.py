@@ -282,6 +282,11 @@ def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) ->
     for draft_id, entry in _load_draft_confirms().items():
         system, status = entry.get("email_system") or "outlook", entry.get("status")
         age = now - float(entry.get("status_at") or 0)
+        if status == "deleting" and age >= PRESS_LOST_S:
+            # The bot stopped during No reply needed. The row is as it was
+            # before the press; the next look sees whether the draft is gone.
+            _move_draft_row(draft_id, entry, now, status=entry.get("was") or "retired")
+            continue
         if not entry.get("message_ts"):
             continue
         if status == "sending" and age >= PRESS_LOST_S:

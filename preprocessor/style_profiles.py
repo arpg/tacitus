@@ -1038,6 +1038,17 @@ def cmd_sync(args) -> int:
     return 0
 
 
+def _held_report() -> int:
+    """The monthly report a pause held is made after the weekly sync
+    (style_analysis.run_held); the exit code."""
+    try:
+        import style_analysis
+        return style_analysis.run_held()
+    except Exception as exc:
+        print(f"style_profiles: the held style report was not made: {str(exc)[:160]}", file=sys.stderr)
+        return 1
+
+
 def cmd_get(args):
     """What every lane reads: the database's profile, which holds no text
     of mail kept from hosted models (the module's doc)."""
@@ -1086,8 +1097,11 @@ def main(argv: list[str] | None = None) -> int:
         mail_mediation.forward_or_none("style_profiles", argv)
     ap = build_parser()
     args = ap.parse_args(argv)
-    mail_mediation.check_child_parse(ap, args)  # the verb the mediator checked
-    return args.fn(args) or 0
+    asked = mail_mediation.check_child_parse(ap, args)  # the verb the mediator checked
+    rc = args.fn(args) or 0
+    if args.fn is cmd_sync and not asked and _owner():
+        rc = _held_report() or rc
+    return rc
 
 
 if __name__ == "__main__":

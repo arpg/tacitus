@@ -618,6 +618,14 @@ in the store raises the keep list, which only the owner-private config
 changes. The first-week questions ask once about applicant mail
 (`applicant-mail`: 1 nothing, 2 facts only, 3 summary, the default).
 
+A rule for a person or a domain also decides about an item on the list
+before a hosted model works it with no owner asking (docs/llm-lanes.md
+2.3). There the item gets the level that mail from its sender, with the
+same people copied, would get, also when no record of its mail is stored
+(`keep_gate.rules_level`). A copy of an item that is cut to a few fields
+carries its people along for that check (`keep_gate.people`). The user's own addresses count for nothing
+there, and the stricter of the rule and the record applies.
+
 Only what the user did lifts applicant mail (`privacy_rules.OWNER_ACTS`).
 What the sender chose lifts nothing: a sentence that says the message
 answers the user, a sentence that introduces a student, a colleague on
@@ -696,10 +704,10 @@ one with no item on Home or no mail left.
   wrote or quotes it, also from `summary` once the user has answered. The
   files on it stay local.
 - *What stays.* The keep list and a rule that keeps a person or a domain,
-  for a person whose words a message quotes too, a message the user's own
-  model held back, and a row written from mail held back. The item then
-  has no button, and one line says which of them keeps the thread, with no
-  name.
+  for a person whose words a message quotes or whom the row names too, a
+  message the user's own model held back, and a row written from mail held
+  back. The item then has no button, and one line says which of them keeps
+  the thread, with no name.
 - *Private again.* The thread gets the level its rules give it now, and
   the line after the tap says it: private, the headers alone, a summary,
   or still open when no rule keeps it.

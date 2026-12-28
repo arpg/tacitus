@@ -56,6 +56,8 @@ _reply_draft_carded = None
 # have no button at all.
 #   live     — buttons are up; an update must NOT post a duplicate
 #   sending  - a press claimed it and has no result yet
+#   deleting - No reply needed claimed it: its draft is being deleted, and
+#              no press sends it. `was` is the status a failed delete gives back
 #   retired  — buttons were replaced but the draft is still pending
 #              (Cancel, stale rejection, a failed send) -> repost on update
 #   consumed — sent, scheduled or deleted -> never repost; that draft id
@@ -281,6 +283,25 @@ def _claim_draft_for_send(draft_id: str) -> dict | None:
         return dict(entry)
 
 
+def _claim_draft_for_delete(draft_id: str) -> dict | None:
+    """Atomically move a draft's row to `deleting` for No reply needed, and
+    return a copy of it; None when a send has it, when it went out, or when
+    another press is deleting it. While it is `deleting`, Send has nothing
+    to claim. A delete that fails gives the status in `was` back
+    (_move_draft_row). A draft with no row gets one, so a second press
+    finds the first."""
+    if not draft_id:
+        return None
+    with _draft_confirm_lock:
+        data = _load_draft_confirms()
+        entry = data.setdefault(draft_id, {"posted_at": time.time(), "status": "retired"})
+        if entry.get("status") in ("sending", "deleting") or entry.get("sent") is True:
+            return None
+        entry.update(was=entry.get("status") or "retired", status="deleting", status_at=time.time())
+        _save_draft_confirms(data)
+        return dict(entry)
+
+
 def _move_draft_row(draft_id: str, seen: dict, now: float, **changes) -> bool:
     """Atomically change a registry row that is still as `seen` read it:
     True for the one caller that changed it. A row that a press, a new card,
@@ -344,6 +365,30 @@ def _send_error_is_missing(error) -> bool:
 # What _handled_delete_draft says of a draft that was not there to delete.
 DRAFT_NOT_THERE = "it is not there"
 
+DRAFT_BEING_DELETED = "The draft is being deleted now. One moment."
+
+
+def _handled_failed(channel: str, card_id: str, why: str) -> None:
+    """A press that did nothing: the Send card keeps its buttons and says
+    why. A front end that cannot draw a posted card again gets the line
+    under the card."""
+    try:
+        if FRONTEND.fail_card(_card_ref(channel, card_id), why):
+            return
+    except Exception as e:
+        log.warning(f"handled: the card was not drawn again: {e}")
+    FRONTEND.post(channel=channel, thread_ts=card_id, text=f":warning: {why}")
+
+
+def _wait_for_delete(draft_id: str, channel: str, card_id: str) -> bool:
+    """True when No reply needed is deleting the draft now: a press on its
+    card does nothing and says so. The card keeps its buttons, for a delete
+    that fails."""
+    if _draft_confirmation_state(draft_id) != "deleting":
+        return False
+    _handled_failed(channel, card_id, DRAFT_BEING_DELETED)
+    return True
+
 
 def _retire_deleted_drafts(deleted_ids, label: str) -> int:
     """A draft deleted after its block was posted (a rewrite that replaced
@@ -393,7 +438,7 @@ def _retire_confirmation_message(channel: str, message_ts: str) -> None:
 
 
 def _draft_confirmation_state(draft_id: str) -> str:
-    """"live", "retired", "consumed", or "" when the draft is unknown.
+    """The row's status ("live", "retired", ...), or "" when the draft is unknown.
 
     A block older than the click window is dead however it is recorded —
     the buttons refuse the click (_reject_if_stale_confirmation)."""
@@ -516,8 +561,8 @@ def _reconfirm_updated_drafts(channel: str, thread_ts: str | None,
                 log.info(f"Draft revised ({label}): ...{draft_id[-12:]} — repost "
                          f"failed, live :lock: block {'re-rendered' if refreshed else 'kept as it was'}")
             continue
-        if state == "consumed":
-            log.info(f"Draft updated after send ({label}): "
+        if state in ("consumed", "deleting"):
+            log.info(f"Draft updated after it was {'sent' if state == 'consumed' else 'let go'} ({label}): "
                      f"...{draft_id[-12:]} — no confirmation reposted")
             continue
         log.info(f"Draft updated with no live confirmation ({label}): "

@@ -997,6 +997,28 @@ def test_a_card_click_dispatches_an_action_with_the_stored_value(fe):
     assert owner(fe, "POST", path, {"action_id": "approve_send"})[0] == 400
 
 
+def test_a_press_that_did_nothing_keeps_the_card_and_its_buttons(fe):
+    """fail_card draws the stored card again with the line, as a `card`
+    event; the same press works again. A card that gave way to its status
+    line stays that line."""
+    got, ev = catcher(fe)
+    ref = fe.post_card("dm", card())
+    before = fe.store.message("dm", ref.id)
+    seq = fe.store.max_event_seq()
+    assert fe.fail_card(ref, "Nothing was done: Gmail did not answer.")
+    after = fe.store.message("dm", ref.id)
+    assert after["kind"] == "card" and after["updated_at"] > before["updated_at"]
+    assert after["card"] == {**before["card"], "failed": "Nothing was done: Gmail did not answer."}
+    assert fe.store.max_event_seq() == seq + 1
+    assert owner(fe, "POST", f"/api/cards/dm/{ref.id}/actions", {"action_id": "approve_send"})[0] == 200
+    assert ev.wait(5) and got[0].value == {"token": "t-1"}
+    fe.replace_card_with_status(ref, "Sent")
+    assert fe.fail_card(ref, "Nothing was done.") is False
+    now = fe.store.message("dm", ref.id)
+    assert (now["kind"], now["text"]) == ("status", "Sent")
+    assert fe.fail_card(MessageRef("dm", "w999", "w999"), "x") is False
+
+
 def test_a_click_that_needs_the_owners_device_gets_the_request_then_goes_with_the_answer(fe):
     """With a passkey installed for the Graph gate, the host's hook answers
     a Send with the request to sign: 428 and nothing dispatched. The click
