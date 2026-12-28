@@ -1601,7 +1601,7 @@ def test_a_message_typed_to_action_requests_starts_a_conversation_in_ask_tacitus
     assert (msg.channel, msg.thread_key, msg.msg_id, msg.is_dm, msg.is_reply) == \
         ("main", row["thread_key"], row["id"], False, True)
     assert [m["id"] for m in fe.store.thread("dm", req.thread_key)] == [req.id]  # the request holds no words
-    assert wf.is_conversation("main", "message", "bot", opener["text"], True)  # Recent finds it
+    assert ("main", row["thread_key"]) in [(t["channel"], t["thread_key"]) for t in fe.store.recent()["threads"]]
     assert owner(fe, "POST", "/api/channels/dm/messages", {"text": "make it shorter",
                  "thread_key": req.thread_key, "nonce": "n-1"})[2] == body  # a retry: the same row
     assert len(fe.store.thread("main", row["thread_key"])) == 2
@@ -2036,7 +2036,7 @@ def test_needs_lists_what_waits_on_the_owner_needs_you_first(fe, monkeypatch):
     status, _h, body = owner(fe, "GET", "/api/needs")
     got = json.loads(body)["threads"]
     # n2 and w2 wait in Action requests, which the bot opened: they are its, not Needs you's;
-    # w1 waits on the other side, so the one rule (activity.waits_on_you) leaves it out
+    # w1 waits on the other side, so the one rule leaves it out
     assert status == 200 and [r["text"] for r in got] == ["n1"]
     first = got[0]
     assert first["channel"] == "main" and first["channel_name"] == "ea" and first["state"] == "needs_you"
@@ -2113,7 +2113,7 @@ def _say(f, ch, text, key=None):
     return f.store.add_message(ch, mid=None, thread_key=key, author="owner", kind="message", text=text)
 
 
-def test_recent_lists_the_latest_conversations_of_every_place_newest_first(fe):
+def test_recent_lists_what_the_owner_wrote_in_newest_own_act_first(fe):
     fe.create_private_room("ea-trip")
     fe.create_private_room("ea-old")
     rooms = {c["name"]: c["id"] for c in fe.store.channels()}
@@ -2123,69 +2123,39 @@ def test_recent_lists_the_latest_conversations_of_every_place_newest_first(fe):
     _say(fe, rooms["ea-old"], "o")
     fe.archive(rooms["ea-old"])
     _say(fe, "dm", "d")  # typed in the DM before it took taps only: a conversation
-    fe.post("main", "a2", thread_ts=a["thread_key"])  # a reply makes `a` the newest
+    fe.post("main", "a2", thread_ts=a["thread_key"])  # the assistant's reply moves nothing
     before = owner(fe, "GET", "/api/channels")[2]
     out = _recent(fe)
-    assert [t["text"] for t in out["threads"]] == ["a", "d", "r", "s"]  # the archived room's left out
-    first = out["threads"][0]
-    assert (first["channel"], first["channel_name"], first["reply_count"], first["unread"],
-            first["state"]) == ("main", "ea", 1, 1, "none")
+    assert [t["text"] for t in out["threads"]] == ["d", "r", "s", "a"]  # the archived room's left out
+    first = out["threads"][-1]
+    assert (first["channel"], first["reply_count"], first["state"]) == ("main", 1, "none")
     assert "needs_tap" not in first
     assert first["last_at"] == fe.store.thread("main", a["thread_key"])[-1]["posted_at"]
-    assert [t["text"] for t in _recent(fe, "?limit=2")["threads"]] == ["a", "d"]
+    assert [t["text"] for t in _recent(fe, "?limit=2")["threads"]] == ["d", "r"]
     for bad in ("0", "51", "x"):
         assert owner(fe, "GET", f"/api/recent?limit={bad}")[0] == 400
     assert owner(fe, "GET", "/api/channels")[2] == before  # a read of the list reads no conversation
     assert call(fe, "GET", "/api/recent")[0] == 401
 
 
-def test_recent_holds_conversations_only_never_a_request(fe):
-    """Recent lists a thread the owner wrote in and a briefing the bot
-    opened. A card's thread (waiting or answered, read or unread, the owner
-    typing in it too), a notice the bot opened, a pointer, a thread in
-    Action requests the bot opened, a digest and a muted place's stay out."""
-    waiting = fe.post_card("dm", card())
-    answered = fe.post_card("dm", card(title="Create the review meeting?"))
-    fe.replace_card_with_status(answered, ":white_check_mark: Created.")
-    _say(fe, "dm", "make it shorter", waiting.thread_key)  # typed under a card, from an older app
+def test_recent_never_holds_what_only_the_assistant_wrote(fe):
+    """A card, a notice, a briefing and a digest stay out until the owner
+    writes there; a muted room's thread he wrote in is in."""
+    fe.post_card("dm", card())
     alert = fe.post("dm", "Your flight leaves at nine.")
-    _say(fe, "dm", "thanks", alert.thread_key)  # a notice the owner answered in the DM: still not one
     notice = fe.post("main", "The calendar check found no clash.")
-    brief = fe.post("main", "*Morning briefing*\n\nTwo meetings today.")
-    talk = _say(fe, "main", "Reply to the lab and say Tuesday works.")
-    fe.post("main", ":lock: The Send button for this draft is in Action requests: [open it](#/dm/x/y)",
-            thread_ts=talk["thread_key"])
+    fe.post("main", "*Morning briefing*\n\nTwo meetings today.")
     fe.store.upsert_channel("digests", "Mail digests", "digest")  # a digest place starts muted
     fe.post("digests", "a digest")
+    assert _recent(fe)["threads"] == []
     fe.create_private_room("ea-quiet")
     quiet = next(c["id"] for c in fe.store.channels() if c["name"] == "ea-quiet")
-    _say(fe, quiet, "a muted room's talk")
+    talk = _say(fe, quiet, "a muted room's talk")
     fe.store.set_channel(quiet, muted=True)
-    got = [(t["channel"], t["thread_key"]) for t in _recent(fe)["threads"]]
-    assert got == [("main", talk["thread_key"]), ("main", brief.thread_key)]
-    fe.store.mark_thread_read("dm", waiting.thread_key)  # read or unread, a card stays out
-    assert ("dm", waiting.thread_key) not in [(t["channel"], t["thread_key"]) for t in _recent(fe)["threads"]]
-    _say(fe, "main", "Good.", notice.thread_key)  # the owner writes in the notice: now it is one
-    assert _recent(fe)["threads"][0]["thread_key"] == notice.thread_key
-
-
-@pytest.mark.parametrize("kind,first_kind,author,text,owner_in,want", [
-    ("main", "message", "owner", "hi", True, True),
-    ("sched", "message", "bot", "Finding a time.", True, True),
-    ("room", "message", "bot", "*Morning briefing*\n\nx", False, False),  # a slice: not until answered
-    ("room", "message", "bot", "*Radar quote and 2 more*\n\nx", True, True),
-    ("sched", "message", "bot", "Morning briefing", False, False),
-    ("main", "message", "bot", "Afternoon update: two items", False, True),
-    ("main", "message", "bot", "A notice", False, False),
-    ("main", "card", "bot", "", True, False),
-    ("main", "status", "bot", "Sent.", True, False),
-    ("dm", "message", "owner", "quick ask", True, True),
-    ("dm", "message", "bot", "Your flight", True, False),
-    ("dm", "card", "bot", "", True, False),
-    ("digest", "message", "bot", "Morning briefing", False, False),
-])
-def test_is_conversation_is_the_rule_of_recent(kind, first_kind, author, text, owner_in, want):
-    assert wf.is_conversation(kind, first_kind, author, text, owner_in) is want
+    _say(fe, "dm", "thanks", alert.thread_key)
+    _say(fe, "main", "Good.", notice.thread_key)
+    assert [t["thread_key"] for t in _recent(fe)["threads"]] == \
+        [notice.thread_key, alert.thread_key, talk["thread_key"]]
 
 
 def test_recent_leaves_out_the_health_room_in_either_mode(tmp_path):
@@ -2214,7 +2184,7 @@ def test_recent_leaves_out_the_health_room_in_either_mode(tmp_path):
 
 def test_recent_is_one_snapshot_the_same_on_every_device(fe):
     """Two devices that ask with no event in between get the same answer,
-    and its counts are the channel rows' counts at the same as_of."""
+    at the channel rows' as_of; the assistant's reply moves nothing."""
     a = fe.post("main", "a")
     _say(fe, "main", "a1", a.thread_key)
     _say(fe, "dm", "b")
@@ -2222,14 +2192,9 @@ def test_recent_is_one_snapshot_the_same_on_every_device(fe):
     assert first == second and first["as_of"] == fe.store.max_event_seq()
     fe.post("main", "a2", thread_ts=a.thread_key)
     third = _recent(fe)
-    assert third["as_of"] > first["as_of"] and third["threads"][0]["thread_key"] == a.thread_key
+    assert third["as_of"] > first["as_of"] and [t["text"] for t in third["threads"]] == ["b", "a"]
     rows = {r["id"]: r for r in json.loads(owner(fe, "GET", "/api/channels")[2])}
     assert rows["main"]["as_of"] == third["as_of"]
-    for t in third["threads"]:
-        assert t["unread"] == rows[t["channel"]]["unread_threads"].get(t["thread_key"], 0)
-    read = json.loads(owner(fe, "POST", f"/api/channels/main/threads/{a.thread_key}/read", {})[2])
-    after = _recent(fe)
-    assert after["as_of"] >= read["as_of"] and after["threads"][0]["unread"] == 0
 
 
 def test_the_owner_s_names_title_recent_threads_needs_and_search(fe):

@@ -3,11 +3,11 @@ side: GET /api/everything pages the threads of every conversation the
 owner has (the EA channel's and each room's that is not archived, a muted
 one too, and Scheduling's that wait on the owner; never the DM's, the
 digests' or a hidden room's) in a channel's order, each row as a
-channel's thread rows are, with Active now beside the first page: what
-waits on the owner, and what a channel's order buries (a thread begun
-before the last day with a reply in it). The first page of a store with
-fifty rooms and ten thousand threads reads in well under 100 ms, walking
-the messages from the newest back. Made-up data only."""
+channel's thread rows are. And Recent (GET /api/recent): the
+conversations the owner worked in, his newest own act first. In a store
+with fifty rooms and ten thousand threads the first page reads in well
+under 100 ms, walking the messages from the newest back, and Recent in a
+few ms from its own indexes. Made-up data only."""
 from __future__ import annotations
 
 import json
@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / "botcore"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from botcore.chat.cards import CardAction, ConfirmationCard  # noqa: E402
+from botcore.chat.thread_state import OWNER_REASONS  # noqa: E402
 from botcore.chat.web_frontend import WebFrontend, WebStore  # noqa: E402
 
 WEBUI = ROOT / "botcore" / "botcore" / "chat" / "webui"
@@ -75,10 +76,9 @@ def test_everything_holds_every_conversation_and_scheduling_only_where_it_waits(
 
 
 def test_scheduling_rows_and_the_needs_list_count_what_waits_on_the_owner(tmp_path):
-    """One rule (activity.waits_on_you): a needs_you thread on the stale
-    shelf is not a Scheduling row on Everything, and /api/needs lists the
-    same threads Active now lists as waiting on the owner by state."""
-    from botcore.chat import activity as act
+    """One rule: a needs_you thread on the stale shelf is not a Scheduling
+    row on Everything, and /api/needs lists the same threads Everything
+    shows as waiting on the owner by state."""
     fe = _fe(tmp_path)
     s, now = fe.store, time.time()
     fresh = _say(s, "sched", "Which time works?", now - 3600, author="bot")
@@ -97,7 +97,7 @@ def test_scheduling_rows_and_the_needs_list_count_what_waits_on_the_owner(tmp_pa
     sched_rows = {r["thread_key"] for r in out["threads"] if r["channel"] == "sched"}
     assert sched_rows == {fresh["thread_key"]}                        # the stale one is off Everything
     waits = {(r["channel"], r["thread_key"]) for r in out["threads"]
-             if act.waits_on_you(live_card=bool(r["waiting"]), state=r["state"], stale=bool(r["stale"]))}
+             if r["waiting"] or (r["state"] == "needs_you" and not r["stale"])}
     listed = {(r["channel"], r["thread_key"]) for r in s.needs(waits_on_you=True)}
     assert listed == waits and len(listed) == 2                       # the count equals the rows it points to
     assert (("main", stale_main["thread_key"]) not in listed) and (("r1", side["thread_key"]) not in listed)
@@ -112,80 +112,80 @@ def test_everything_pages_in_a_channel_s_order(tmp_path):
     first = s.everything(3)
     assert [r["text"] for r in first["threads"]] == ["Ask 06", "Ask 05", "Ask 04"]
     second = s.everything(3, min(r["seq"] for r in first["threads"]))
-    assert [r["text"] for r in second["threads"]] == ["Ask 03", "Ask 02", "Ask 01"] and second["active"] == []
+    assert [r["text"] for r in second["threads"]] == ["Ask 03", "Ask 02", "Ask 01"]
     last = s.everything(3, min(r["seq"] for r in second["threads"]))
     assert [r["text"] for r in last["threads"]] == ["Ask 00"]
 
 
-def test_active_now_holds_what_waits_and_what_the_order_buries(tmp_path):
+def _recent(s, **kw):
+    return [(r["channel"], r["thread_key"]) for r in s.recent(**kw)["threads"]]
+
+
+def _at(m):
+    return (m["channel"], m["thread_key"])
+
+
+def test_recent_holds_what_the_owner_wrote_in_newest_own_act_first(tmp_path):
+    """Every place but an archived one, the digests and a hidden room; the
+    DM only where the owner typed. What the assistant writes adds nothing
+    and moves nothing, and a Done keeps the conversation."""
+    s, now = _fe(tmp_path).store, time.time()
+    old = _say(s, "r1", "Collect the buoy readings.", now - 30 * DAY)
+    ask = _say(s, "main", "What is on Thursday?", now - 5000)
+    move = _say(s, "r2", "Book the van.", now - 4000)  # a muted room counts
+    times = _say(s, "sched", "Finding a time with the panel.", now - 9000, author="bot")
+    _say(s, "sched", "Any day but Friday.", now - 3000, key=times["thread_key"])
+    typed = _say(s, "dm", "Is the form signed?", now - 2000)
+    _say(s, "dm", "A card's note.", now - 1900, author="bot")
+    _say(s, "r3", "An archived room's note.", now - 1800)
+    _say(s, "r4", "Look at the log.", now - 1700)
+    _say(s, "dig", "A word on this digest.", now - 1600)
+    _say(s, "r1", "A notice.", now - 1500, author="bot")
+    gone = _say(s, "r1", "Sent by mistake.", now - 1400)
+    s.owner_remove("r1", gone["id"])
+    _say(s, "main", "Thursday is free.", now - 100, key=ask["thread_key"], author="bot")  # his reply moves no one up
+    want = [_at(typed), _at(times), _at(move), _at(ask), _at(old)]
+    assert _recent(s, hidden={"r4"}) == want
+    _say(s, "r1", "One buoy is still silent.", now - 50, key=old["thread_key"])
+    assert _recent(s, hidden={"r4"}) == [_at(old), *want[:-1]]  # an old thread, first at once
+    s.set_thread_state("r1", old["thread_key"], "done", "owner", "", judged_seq=99)
+    out = s.recent(2, hidden={"r4"})
+    assert [_at(r) for r in out["threads"]] == [_at(old), _at(typed)] and out["as_of"] == s.max_event_seq()
+    row = out["threads"][0]
+    assert row["state"] == "done" and row["reply_count"] == 1 and row["last"]["author"] == "owner"
+
+
+def test_recent_takes_in_a_press_and_an_answer_and_tells_every_open_app(tmp_path):
     fe = _fe(tmp_path)
     s, now = fe.store, time.time()
-    old = _say(s, "r1", "Collect the buoy readings.", now - 3 * DAY)
-    _say(s, "r1", "One buoy sent nothing since Monday.", now - 1200, key=old["thread_key"], author="bot")
-    new = _say(s, "r2", "Draft the call for talks.", now - 5 * 3600)
-    _say(s, "r2", "The draft is ready.", now - 5 * 3600 + 60, key=new["thread_key"], author="bot")  # at the foot already
-    hour = _say(s, "r1", "Draft the abstract.", now - 3600)
-    reply = _say(s, "r1", "Which venue is it for?", now - 3540, key=hour["thread_key"], author="bot")
-    s.set_thread_state("r1", hour["thread_key"], "needs_you", "rule", "A question waits.", judged_seq=reply["seq"])
-    shelf = _say(s, "main", "An old question.", now - 20 * DAY)
-    s.set_thread_state("main", shelf["thread_key"], "needs_you", "model", "", judged_seq=shelf["seq"])
-    assert s.thread_state("main", shelf["thread_key"])["stale"] == 1  # on the shelf: Still open on Home, not active
-    stale_reply = _say(s, "main", "Long ago.", now - 30 * DAY)
-    _say(s, "main", "Also long ago.", now - 29 * DAY, key=stale_reply["thread_key"], author="bot")
-    active = [(r["channel"], r["thread_key"]) for r in s.everything()["active"]]
-    assert active == [("r1", hour["thread_key"]), ("r1", old["thread_key"])]  # what waits first, then what a reply woke
+    mine = _say(s, "main", "What is on Thursday?", now - 500)
+    asked = _say(s, "r1", "Shall I order the part?", now - 400, author="bot")
+    card = fe.post_card("r2", ConfirmationCard(kind="event", title=":lock: Create this event?", body="Thursday 10:00.",
+                                               actions=[CardAction("create", "Create", {"t": 1}, "primary", "create")]),
+                        thread_ts=_say(s, "r2", "An invite to send.", now - 300, author="bot")["thread_key"])
+    assert _recent(s) == [_at(mine)]
+    s.set_thread_state("r1", asked["thread_key"], "needs_you", "rule", "A question waits.", judged_seq=asked["seq"])
+    assert _recent(s) == [_at(mine)]  # a rule's state is not his act
+    seen = s.max_event_seq()
+    fe.web_set_state("r1", asked["thread_key"], "done")
+    assert _recent(s) == [_at(asked), _at(mine)]
+    pressed = s.message("r2", card.id)
+    fe.web_action("r2", pressed["id"], "create", {"t": 1})
+    assert _recent(s) == [_at(pressed), _at(asked), _at(mine)]
+    acted = [json.loads(p) for _seq, typ, p in s.events_since(seen) if typ == "acted"]
+    assert acted == [{"channel": c, "thread_key": k} for c, k in (_at(asked), _at(pressed))]
 
 
-def _keys(s):
-    return {(r["channel"], r["thread_key"]) for r in s.everything()["active"]}
-
-
-def _old(s, ch, text, reply, state=None, by="bot", kind="message", now=None):
-    """A thread begun two days ago with one reply an hour ago."""
-    now = now or time.time()
-    top = _say(s, ch, text, now - 2 * DAY)
-    got = s.add_message(ch, mid=None, thread_key=top["thread_key"], author=by, kind=kind, text=reply,
-                        posted_at=now - 3600)
-    if state:
-        s.set_thread_state(ch, top["thread_key"], state, "rule", "", judged_seq=got["seq"])
-    return (ch, top["thread_key"])
-
-
-def test_a_finished_thread_with_a_recent_message_is_not_active(tmp_path):
-    """The owner's own act or an answered card's line last, or a done state,
-    settles a thread: a recent message in it does not list it."""
-    s = _fe(tmp_path).store
-    done = _old(s, "r1", "Send the form.", ":white_check_mark: Sent.", state="done", kind="status")
-    answered = _old(s, "r1", "Approve the quote.", ":white_check_mark: Sent.", kind="status")
-    owner_last = _old(s, "r1", "Plan the trip.", "Thanks, that settles it.", by="owner")
-    closed = _old(s, "r1", "Order the part.", "The part is ordered.", state="done")
-    assert not _keys(s) & {done, answered, owner_last, closed}
-
-
-def test_a_needs_you_thread_an_open_one_the_assistant_answered_last_and_a_running_turn_are_active(tmp_path):
-    s = _fe(tmp_path).store
-    needs = _old(s, "r1", "Pick a date.", "Which date?", state="needs_you")
-    open_ = _old(s, "r1", "Collect the readings.", "One buoy is silent.")
-    running = _old(s, "r1", "Write the summary.", "Working on it.", state="working")
-    assert {needs, open_, running} <= _keys(s)
-
-
-def test_a_stale_needs_you_thread_that_is_settled_is_not_active(tmp_path):
-    s = _fe(tmp_path).store
-    top = _say(s, "r1", "Old question.", time.time() - 20 * DAY)
-    s.set_thread_state("r1", top["thread_key"], "needs_you", "model", "", judged_seq=top["seq"])
-    assert s.thread_state("r1", top["thread_key"])["stale"] == 1
-    assert ("r1", top["thread_key"]) not in _keys(s)
-
-
-def test_the_rule_is_the_one_in_activity_and_its_status_line_carries_the_outcome(tmp_path):
-    from botcore.chat import activity
-    s = _fe(tmp_path).store
-    ans = _old(s, "r1", "Approve it.", ":white_check_mark: Sent.", kind="status")
-    row = next(j for j in s.threads("r1", 50) if j["thread_key"] == ans[1])
-    assert row["last"]["outcome"] == "acted"
-    assert not activity.is_active(live_card=False, state="none", stale=False, replies=1, last_author="bot",
-                                  last_kind="status", last_outcome="acted", moved_at=1e9, began_at=1e9 - 2 * DAY, now=1e9 + 60)
+def test_a_store_from_before_keeps_the_answers_the_owner_set(tmp_path):
+    fe = _fe(tmp_path)
+    s, now = fe.store, time.time()
+    his, rule = (_say(s, "r1", t, now - 900, author="bot") for t in ("Shall I order it?", "A notice."))
+    s.set_thread_state("r1", his["thread_key"], "done", "owner", OWNER_REASONS["done"], judged_seq=his["seq"])
+    s.set_thread_state("r1", rule["thread_key"], "done", "rule", "Settled.", judged_seq=rule["seq"])
+    with s._lock, s._conn:
+        s._conn.execute("DROP TABLE owner_acts")
+    again = WebStore(s.path)
+    assert _recent(again) == [_at(his)]
 
 
 def test_the_route_answers_the_list_with_the_health_room_left_out_even_in_debug_mode(tmp_path):
@@ -207,7 +207,7 @@ def test_the_route_answers_the_list_with_the_health_room_left_out_even_in_debug_
         status, _h, body = owner(fe, "GET", "/api/everything?limit=10")
         assert status == 200, body
         out = json.loads(body)
-        assert [r["channel"] for r in out["threads"]] == ["r9", "main"] and out["active"] == [] and out["as_of"] > 0
+        assert [r["channel"] for r in out["threads"]] == ["r9", "main"] and out["as_of"] > 0
         rows = {r["id"]: r for r in json.loads(owner(fe, "GET", "/api/channels")[2])}
         assert rows["r8"].get("diagnostic") is True and not rows["r8"].get("hidden") and "diagnostic" not in rows["r9"]
         status, _h, body = owner(fe, "GET", "/api/everything?limit=0")
@@ -253,7 +253,7 @@ def _big_store(path: Path) -> WebStore:
     return WebStore(path)
 
 
-def test_the_first_page_of_a_large_store_reads_in_well_under_100_ms(tmp_path):
+def test_the_first_page_and_recent_of_a_large_store_read_fast(tmp_path):
     s = _big_store(tmp_path / "webchat.sqlite")
     assert s._one("SELECT COUNT(DISTINCT channel || ' ' || thread_key) AS n FROM messages")["n"] == 10000
     times = []
@@ -261,7 +261,7 @@ def test_the_first_page_of_a_large_store_reads_in_well_under_100_ms(tmp_path):
         t = time.perf_counter()
         out = s.everything(50)
         times.append(time.perf_counter() - t)
-    assert len(out["threads"]) == 50 and out["active"]
+    assert len(out["threads"]) == 50
     assert statistics.median(times) < 0.1, times
     # The page's own statement walks messages by seq, newest first, with no sort of its own.
     said = []
@@ -271,3 +271,22 @@ def test_the_first_page_of_a_large_store_reads_in_well_under_100_ms(tmp_path):
     page = next(q for q in said if "o.seq < m.seq" in q)
     plan = " | ".join(r["detail"] for r in s._all("EXPLAIN QUERY PLAN " + page))
     assert "TEMP B-TREE" not in plan and "SEARCH m USING INTEGER PRIMARY KEY" in plan and "messages_thread" in plan, plan
+    # Recent walks its two indexes from the newest act back and stops at its last row.
+    conn = sqlite3.connect(s.path)
+    conn.execute("INSERT INTO owner_acts SELECT channel, thread_key, MAX(posted_at) FROM messages GROUP BY 1, 2")
+    conn.commit()
+    conn.close()
+    times, said = [], []
+    for _ in range(7):
+        t = time.perf_counter()
+        out = s.recent(20)
+        times.append(time.perf_counter() - t)
+    assert len(out["threads"]) == 20 and statistics.median(times) < 0.05, times
+    s._conn.set_trace_callback(said.append)
+    s.recent(20)
+    s._conn.set_trace_callback(None)
+    for q, index in ((next(q for q in said if "1 AS said" in q), "messages_owner"),
+                     (next(q for q in said if "0 AS said" in q), "owner_acts_at")):
+        plan = " | ".join(r["detail"] for r in s._all("EXPLAIN QUERY PLAN " + q))
+        assert "TEMP B-TREE" not in plan and index in plan, plan
+    print(f"recent: {statistics.median(times) * 1000:.1f} ms")
