@@ -475,6 +475,9 @@ Attendee types:
   the options inside their working hours (9:00 to 17:00 local, or
   `"hours":["10:00","16:00"]`), so a UK colleague is never offered 10 PM
 - An attendee can be BOTH internal and have stated availability constraints
+- `--earliest-date <YYYY-MM-DD>` starts the search on that day. Use it when
+  no earlier time will do ("not before the 12th", "after I am back");
+  `--days-ahead` then counts from there
 - An open proposal returns separate windows; offered times (an attendee
   with `availability`) and `--num-options 999` list every feasible
   quarter-hour start inside the window
