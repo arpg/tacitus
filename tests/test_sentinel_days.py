@@ -131,4 +131,5 @@ def test_the_owners_claude_turned_away_waits_for_the_first_day_then_is_one_alert
     day_one = MONDAY + timedelta(hours=sentinel.FIRST_DAY_H)
     assert w.run(day_one) == []
     said = w.run(day_one + timedelta(hours=30))
-    assert len(said) == 2 and all("your own Claude" in text for _, text in said)
+    words = "Claude cannot sort your mail on this Mac" if kind == "mac" else "your own Claude"
+    assert len(said) == 2 and all(words in text for _, text in said)
