@@ -224,6 +224,42 @@ def test_a_reply_owed_says_who_asked_what_and_how_long_it_waited():
         plain(w)
 
 
+MENTIONED = [{"name": "Morgan", "role": "applicant"}]
+
+
+KIM = {"from_name": "Kim Example", "from_email": "kim@other.example.org"}
+LEE = {"from": "lee@other.example.org", "from_name": ""}
+
+
+@pytest.mark.parametrize("kind, reply, row, who", [
+    ("reply", None, {"from_email": "kim@other.example.org"}, "kim@other.example.org"),
+    ("reply", {"from": "lee@other.example.org", "people": MENTIONED}, {}, "lee@other.example.org"),
+    ("reply", {"people": MENTIONED}, {}, ""),
+    ("reply", None, {}, ""),
+    # another person than the row's wrote last: the reply goes to them
+    ("reply", LEE, KIM, "lee@other.example.org"),
+    ("question", LEE, KIM, "lee@other.example.org"),
+    # a to-do is still the row's
+    ("item", LEE, KIM, "Kim Example"),
+    ("reply", {**LEE, "from": "Kim@other.example.org"}, KIM, "Kim Example"),
+    # one address missing: nothing says it is another person
+    ("reply", None, KIM, "Kim Example"),
+    ("reply", {"from": ""}, KIM, "Kim Example"),
+    ("reply", LEE, {"from_name": "Kim Example"}, "Kim Example"),
+])
+def test_an_item_never_names_a_person_the_mail_only_mentions(kind, reply, row, who):
+    f = I.Found(item={"kind": kind}, reply=reply, row={**row, "thread_brief": {"people": MENTIONED}})
+    assert I._who(f) == who
+
+
+def test_a_reply_with_no_sender_says_them_not_a_person_the_mail_mentions():
+    src = F.sources()
+    src.replies[1].update(from_name="", people=MENTIONED)
+    src.rows["response-r2"].update(from_name="")
+    src.rows["response-r2"]["thread_brief"]["people"] = MENTIONED
+    assert I.item(src, "reply:response-r2")["brief"]["what"] == "A reply you owe them."
+
+
 def test_what_tacitus_would_do_next_is_chosen_from_the_record_never_made_up():
     src = F.sources()
     it = I.item(src, "reply:response-r1")  # they ask to meet, and offered no times
