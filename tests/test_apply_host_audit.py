@@ -51,6 +51,7 @@ def _gate_host(tmp_path, fix, commit):
     def run(*args):
         return subprocess.run(["bash", str(script), *args], capture_output=True, text=True, env=env,
                               stdin=subprocess.DEVNULL)
+    run.env, run.owner = env, owner
     return run, log
 
 
@@ -78,6 +79,19 @@ def test_a_git_checkout_still_runs_the_gate_script(tmp_path, option, fix):
     assert [ln for ln in _logged(log) if ln.startswith("gate")] and "enable-graph-gate: done" in r.stdout
 
 
+def test_the_updaters_history_lets_a_tree_with_no_git_data_run_the_gate_script(tmp_path):
+    run, log = _gate_host(tmp_path, GATE_LINES[1][1], commit=False)
+    live = Path(run.env["EA_LIVE_DIR"])
+    live.rename(live.with_name("release"))
+    live.symlink_to("release")
+    assert "Steps to run" not in run("--plan").stdout, "no history here yet"
+    (run.owner / ".ea-private" / "update" / "tacitus.git").mkdir(parents=True)
+    r = run("--plan")
+    assert "enable-graph-gate: " in r.stdout.split("Steps to run", 1)[1], r.stdout + r.stderr
+    r = run()
+    assert r.returncode == 0 and "enable-graph-gate: done" in r.stdout, r.stdout + r.stderr
+
+
 def test_the_gate_script_refuses_such_a_tree_first_and_names_the_same_command(tmp_path):
     """preflight, run alone: no package is installed before the check."""
     src = (ROOT / "deploy" / "enable-graph-gate.sh").read_text()
@@ -90,9 +104,10 @@ def test_the_gate_script_refuses_such_a_tree_first_and_names_the_same_command(tm
     _sh(fake / "uname", "echo Linux\n")
     _sh(fake / "sudo", "exit 128\n")
     for option in ("", "--update"):
-        r = subprocess.run(["bash", "-c", 'die(){ echo "$*"; exit 1; }; say(){ :; }\n' + body + "\npreflight"],
+        r = subprocess.run(["bash", "-c", 'die(){ echo "$*"; exit 1; }; say(){ :; }\n' + 'gate_source(){ :; }\n' + body + "\npreflight"],
                            capture_output=True, text=True,
-                           env={"PATH": host_tools.stub_path(fake), "SRC": "/opt/ea-system", "REAL_USER": "owner",
+                           env={"PATH": host_tools.stub_path(fake), "SRC": "/opt/ea-system",
+                                "GATE_REPO": "/opt/ea-system", "GATE_REF": "HEAD", "REAL_USER": "owner",
                                 "PY": str(fake / "python"), "ASKED": option})
         assert r.returncode == 1 and "Nothing was changed." in r.stdout, r.stdout + r.stderr
         assert r.stdout.strip().endswith(
@@ -102,12 +117,14 @@ def test_the_gate_script_refuses_such_a_tree_first_and_names_the_same_command(tm
 
 def test_the_owner_steps_page_says_what_the_root_step_does_with_the_gate():
     """docs/security-owner-steps.md: the gate's install command names your
-    git checkout, and no sentence says that step 1 fails on the gate."""
+    git checkout on an install you deploy yourself, and no sentence says
+    that step 1 fails on the gate."""
     raw = (ROOT / "docs" / "security-owner-steps.md").read_text()
     assert not re.search(r"^(<{7}|={7}$|>{7})", raw, re.M), "a merge conflict is left in the page"
     page = " ".join(raw.split())
     assert page.count("sudo bash <your git checkout>/deploy/enable-graph-gate.sh --update") >= 2
-    assert not re.search(r"/opt/ea-system/deploy/enable-graph-gate\.sh( --update|`)", page)
+    assert page.count("sudo bash /opt/ea-system/deploy/enable-graph-gate.sh --update") == 2
+    assert "It runs step 4 too on an install that updates itself." in page
     for old in ("failed: enable-graph-gate", "cannot do step 4", "it stops with no change when step 1"):
         assert old not in page, old
     assert "it prints that step's command for you to run from your git checkout" in page

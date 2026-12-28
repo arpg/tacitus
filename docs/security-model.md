@@ -2020,7 +2020,7 @@ then `--update` when the audit says its list differs
   holds a copy of the committed `preprocessor/` and `botcore/` that root owns. It runs on the system
   Python with root's packages only (`python3 -I`). A deploy does not touch it. A change to the gate
   or its list reaches it only by `enable-graph-gate.sh --update`, run with sudo. The boundary audit
-  warns when the installed copy differs from the repo's HEAD.
+  warns when the installed copy differs from the version that is live.
 - **How a request gets out.** `graph_client` sends each request to the gate on a local socket
   (`graph_gate_client.py`). It has no token. Its `authenticate()` raises. The gate serves only the
   owner's uid, which it checks from the socket's peer credentials. So the resident still goes

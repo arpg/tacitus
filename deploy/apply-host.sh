@@ -41,7 +41,8 @@
 # check already passes is not run. What it cannot fix itself it prints, with
 # the audit's own instructions. Each script it runs also works on its own.
 # The Graph gate's script installs from a git commit, so from a tree with no
-# git data (/opt/ea-system) it is one of those: a command for your checkout.
+# git data (/opt/ea-system) it is one of those, a command for your checkout,
+# unless the updater keeps the history of its releases here.
 set -uo pipefail
 
 REAL_USER="${SUDO_USER:-}"
@@ -639,10 +640,15 @@ FOUND='$2 == s {l = $3; sub(/:.*/, "", l); print pre ($5 != "" ? l ": " $5 : $3)
 # the audit's fix.
 BY_HAND='{print "  " $1 ": " $3; if ($5 != "") print "      found: " $5; if ($4 != "") print "      fix: " $4}'
 
-# The Graph gate's script installs the commit of the tree it stands in, and
-# both deploys leave the git data out of /opt/ea-system. This is the script's
-# own first check. It runs as you, and root looks for no other tree.
-holds_gate_commit(){ as_owner git -C "$CODE" cat-file -e HEAD:preprocessor/graph_gate.py 2>/dev/null; }
+# The Graph gate's script installs the live release's commit where
+# $LIVE is the updater's link (its gate_source), and else the commit of the
+# tree it stands in; both deploys leave the git data out of /opt/ea-system.
+# This is the script's own first check, short: it runs as you, and root looks
+# for no other tree.
+holds_gate_commit(){
+  if [ -L "$LIVE" ] && as_owner test -d "$PRIV/update/tacitus.git"; then return 0; fi
+  as_owner git -C "$CODE" cat-file -e HEAD:preprocessor/graph_gate.py 2>/dev/null
+}
 # The findings as they came, except from a tree without that commit: a line
 # for the gate's script is then one to do by hand, its fix run from your git
 # checkout.

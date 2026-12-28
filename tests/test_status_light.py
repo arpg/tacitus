@@ -10,6 +10,7 @@ fingerprint. Made-up data only; nothing here runs git."""
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 import os
 import sys
@@ -202,6 +203,12 @@ def test_a_mail_gate_behind_an_update_names_its_command(ctx):
     [c] = L.src_boundary(ctx)
     assert (c.level, c.push, c.title) == ("warn", False, "The mail gate needs its update")
     assert L.GATE_UPDATE in c.todo and "goes away by itself" in c.todo
+    assert "'s folder, run: " in c.todo
+    # A live tree that is the updater's link has the script to run, from any folder.
+    link = ctx.live.parent / "linked"
+    link.symlink_to(ctx.live)
+    [c] = L.src_boundary(dataclasses.replace(ctx, live=link))
+    assert f"run: sudo bash {link}/deploy/enable-graph-gate.sh --update . " in c.todo and "folder" not in c.todo
     # Any other finding beside it, or the same check failing, keeps the general words.
     for more in ([behind, "proc: hidepid|WARN|def"], [f"{L.GATE_BEHIND}|FAIL|abc"]):
         _write(ctx.boundary_file, {"fingerprint": more, "checked": iso(NOW)})

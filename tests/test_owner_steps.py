@@ -193,33 +193,37 @@ def test_the_gate_step_says_how_to_go_back_to_the_earlier_gate():
     doc = (REPO / "docs" / "security-owner-steps.md").read_text()
     step = _norm(doc[doc.index("## 4. The Graph gate"):].split("\n## ")[0])
     assert "`cat /opt/ea-gate/COMMIT`" in step
-    assert "git -C <your git checkout> worktree add <dir> <commit> sudo bash <dir>/deploy/enable-graph-gate.sh --update" in step
+    assert "git -C <your git checkout> worktree add <dir> <commit> sudo bash <dir>/deploy/enable-graph-gate.sh --update --from-checkout" in step
     assert "Never check out an older commit in the tree that deploys" in step
     script = (REPO / "deploy" / "enable-graph-gate.sh").read_text()
-    assert '"$new/COMMIT"' in script and 'git -C "$SRC" archive HEAD' in script
+    assert '"$new/COMMIT"' in script and 'git -C "$GATE_REPO" archive "$GATE_REF"' in script
 
 
 def test_the_docs_run_the_gate_script_from_opt_only_where_it_works_there():
-    """/opt/ea-system holds no git data, and the script's preflight refuses
-    such a tree. So the docs give a command from there only for an action
-    that has no preflight, and the update from the git checkout."""
+    """/opt/ea-system holds no git data, and the script's preflight takes the
+    code from the updater's history or refuses such a tree. So the docs give
+    a command from there only for an action that has no preflight, and for
+    the update beside the form from the git checkout."""
     script = (REPO / "deploy" / "enable-graph-gate.sh").read_text()
     bodies = dict(re.findall(r"^(\w+)\(\)\{\n(.*?)^\}", script, re.M | re.S))
     needs_git = {n for n, body in bodies.items() if re.search(r"\bpreflight\b", body)}
-    assert "update" in needs_git and "cat-file -e HEAD:" in bodies["preflight"]
+    assert "update" in needs_git and "gate_source\n" in bodies["preflight"]
     actions = {flag: call for flag, call in re.findall(r"^    (--[\w-]+)\) +(?:AUDIT_AFTER=1; )?(\w+)", script, re.M)}
     assert actions["--update"] == "update"
     seen = 0
     for page in (REPO / "docs").rglob("*.md"):
         for flag in re.findall(r"/opt/ea-system/deploy/enable-graph-gate\.sh\s*(--[\w-]+)?", page.read_text()):
             seen += 1
-            assert flag in actions and actions[flag] not in needs_git, (page.name, flag)
+            assert flag in actions, (page.name, flag)
+            both = page.name == "security-owner-steps.md" and flag == "--update"
+            assert both or actions[flag] not in needs_git, (page.name, flag)
     assert seen
     doc = (REPO / "docs" / "security-owner-steps.md").read_text()
     update = "sudo bash <your git checkout>/deploy/enable-graph-gate.sh --update"
     row = next(ln for ln in doc.splitlines() if ln.startswith("| [4. "))
     step = doc[doc.index("## 4. The Graph gate"):].split("\n## ")[0]
-    assert update in row and update in step.split("```")[1]
+    for command in (update, update.replace("<your git checkout>", "/opt/ea-system")):
+        assert command in row and command in step.split("```")[1]
 
 
 def test_the_summary_counts_the_steps_after_the_installer():
