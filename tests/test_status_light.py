@@ -186,11 +186,31 @@ def test_the_boundary_audit_fail_warn_and_clear(ctx):
     [c] = L.src_boundary(ctx)
     assert (c.level, c.push, c.title) == ("problem", True, "A safety check failed")
     assert "FAIL tokens: unreadable" in c.detail and "WARN proc: hidepid" in c.detail
+    # No Got it on a check: the card says what ends it.
+    assert c.todo.endswith("This goes away by itself once the check passes.") and c.notice is None
     _write(ctx.boundary_file, {"fingerprint": ["proc: hidepid|WARN|def"], "checked": iso(NOW)})
     [c] = L.src_boundary(ctx)
     assert (c.level, c.push) == ("warn", False)
+    assert c.todo.endswith("This goes away by itself once the check passes.")
     _write(ctx.boundary_file, {"fingerprint": [], "checked": iso(NOW)})
     assert L.src_boundary(ctx) == []
+
+
+def test_a_mail_gate_behind_an_update_names_its_command(ctx):
+    behind = f"{L.GATE_BEHIND}|WARN|abc"
+    _write(ctx.boundary_file, {"fingerprint": [behind], "checked": iso(NOW)})
+    [c] = L.src_boundary(ctx)
+    assert (c.level, c.push, c.title) == ("warn", False, "The mail gate needs its update")
+    assert L.GATE_UPDATE in c.todo and "goes away by itself" in c.todo
+    # Any other finding beside it, or the same check failing, keeps the general words.
+    for more in ([behind, "proc: hidepid|WARN|def"], [f"{L.GATE_BEHIND}|FAIL|abc"]):
+        _write(ctx.boundary_file, {"fingerprint": more, "checked": iso(NOW)})
+        [c] = L.src_boundary(ctx)
+        assert c.title.startswith("A safety check") and L.GATE_UPDATE not in c.todo
+    # The name and the command are the audit's own.
+    audit = (REPO / "scripts" / "boundary-audit.py").read_text()
+    assert f'name = "{L.GATE_BEHIND}"' in audit and 'GATE_FIX + " --update"' in audit
+    assert f'GATE_FIX = "{L.GATE_UPDATE.removesuffix(" --update")}"' in audit
 
 
 def test_a_plugin_is_off_while_the_bots_own_check_finds_it_changed(ctx):
