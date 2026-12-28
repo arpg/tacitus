@@ -19,7 +19,7 @@ from preprocessor.chatbot.turn_prompt import _draft_events
 from preprocessor.chatbot.cards import (
     _card_ref, _card_summary, _mail_client_name, _post_card, _schedule_card, _send_card,
 )
-from preprocessor.chatbot.replies import _reply_taps_only
+from preprocessor.chatbot.replies import _reply_scheduled, _reply_taps_only
 from preprocessor.chatbot.send import _format_send_after
 from preprocessor.chatbot.drafts import (
     _ERROR_ID_RE, _ERROR_URL_RE, _draft_confirmation_state, _load_draft_confirms,
@@ -156,10 +156,12 @@ def _draft_read_failed_line(error, email_system: str = "outlook") -> str:
 
 def _unsure_warning(draft_id: str) -> str:
     """The line on a new card for a draft whose last send had no clear
-    answer (`unsure` on its registry row); '' for every other draft."""
+    answer (`unsure` on its registry row, or by the record of its scheduled
+    send); '' for every other draft."""
     return ((":warning: The last try to send this got no clear answer, so it may have gone "
              "out. Look in Sent first.")
-            if (_load_draft_confirms().get(draft_id) or {}).get("unsure") else "")
+            if (_load_draft_confirms().get(draft_id) or {}).get("unsure")
+            or _reply_scheduled(draft_id)[0] == "unsure" else "")
 
 
 def _build_send_confirmation(channel: str, thread_ts: str, draft_id: str,

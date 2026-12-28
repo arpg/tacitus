@@ -772,13 +772,15 @@ def test_a_new_card_after_an_unclear_send_says_to_look_in_sent_first():
     rows = {DRAFT: {"unsure": True}, "AAMkOther=": {}}
     ns = {"log": types.SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None),
           "_load_draft_confirms": lambda: rows,
+          "_reply_scheduled": lambda did: ("unsure" if did == "AAMkLate=" else "", ""),
           "_fetch_draft_body": lambda did, **k: {"to": "", "body": "b", "link_warning": "a link"},
           "_scheduling_preflight": lambda *a: "",
           "_send_card": lambda _ch, _th, _did, _draft, warning, *_a: warning}
     for name in ("_unsure_warning", "_build_send_confirmation"):
         exec(_fn_src(name), ns)
-    first, second = ns["_build_send_confirmation"]("C1", "T1", DRAFT)[0].split("\n")
-    assert "Look in Sent first" in first and second == "a link"
+    for draft in (DRAFT, "AAMkLate="):           # the second by its scheduled send
+        first, second = ns["_build_send_confirmation"]("C1", "T1", draft)[0].split("\n")
+        assert "Look in Sent first" in first and second == "a link"
     assert ns["_build_send_confirmation"]("C1", "T1", "AAMkOther=")[0] == "a link"
     assert "_unsure_warning(draft_id)" in _fn_src("_post_schedule_send_confirmation")
 

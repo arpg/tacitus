@@ -624,14 +624,14 @@ def _event_says(channel: str, thread_ts: str | None, card_channel: str, card_ts:
 
 
 def _event_failed(channel: str, thread_ts: str | None, card_channel: str, card_ts: str | None,
-                  done: str, error, event_data: dict, began: bool) -> bool:
+                  done: str, error, event_data: dict, began: bool) -> bool | None:
     """An event press that did not work, or that may have (`began`,
     _event_failed_line). The conversation is told too when it may have.
-    Returns False, its result."""
+    Returns its result: False, or None when the event may be there."""
     msg = _event_failed_line(done, error, event_data, began)
-    _event_says(channel, thread_ts, card_channel, card_ts, msg,
-                told=not card_ts or msg.startswith(":warning:"))
-    return False
+    unclear = msg.startswith(":warning:")
+    _event_says(channel, thread_ts, card_channel, card_ts, msg, told=not card_ts or unclear)
+    return None if unclear else False
 
 
 def _execute_event_create(channel: str, thread_ts: str, confirm_msg_ts: str | None,

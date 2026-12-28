@@ -145,6 +145,16 @@ def test_a_failed_create_falls_back_to_the_card_and_can_be_retried():
         assert len(created) == 1 and len(cards) == 1 and posts == []
         assert json.loads((Path(td) / "guestless-events.json").read_text()) == {}
 
+
+def test_a_create_with_no_clear_answer_gets_no_card_and_can_be_asked_for_again():
+    """The event may be there: a Create card would ask for a second one."""
+    with tempfile.TemporaryDirectory() as td:
+        ns, created, posts, cards = _ns(Path(td), create_ok=None)
+        for n in (1, 2):
+            ns["_post_staged_action"]("C1", "T1", {"action": "event_create", **_ev()})
+            assert len(created) == n and cards == [] and posts == []
+
+
 def test_with_the_option_off_a_guestless_event_gets_its_card():
     with tempfile.TemporaryDirectory() as td:
         ns, created, posts, cards = _ns(Path(td), enabled=False)

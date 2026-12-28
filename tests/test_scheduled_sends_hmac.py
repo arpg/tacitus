@@ -225,12 +225,16 @@ def test_a_send_with_no_answer_is_never_called_not_sent():
         S._save_sends([_entry(S.make_send_token(DRAFT, WHEN, FP))])
         with _fake_graph_client({"status": "unsure", "error": "no answer"}) as fake:
             assert _run_check()["remaining"] == 1
+            assert S.where_it_stands(DRAFT) == ("scheduled", WHEN)
 
             def gone(_id):
                 raise _Gone("404")
             fake.draft_fingerprint = gone
             assert _run_check() == {"checked": 1, "sent": 0, "refused": 1, "remaining": 0}
             assert len(fake.calls) == 1
+        assert S.where_it_stands(DRAFT) == ("unsure", ""), "Reply writes no second mail"
+        S.note_card(DRAFT, [])                      # a new Schedule click starts anew
+        assert S.where_it_stands(DRAFT) == ("", "")
         assert "may have gone out" in posts[0] and "probably went out" in posts[1]
         assert not any("nothing was sent" in p or "failed" in p for p in posts), posts
 
@@ -250,6 +254,17 @@ def test_a_send_given_up_says_what_is_known():
                     _run_check()
             assert S._load_sends() == [] and "GIVEN UP" in posts[-1] and words in posts[-1], posts
             assert ("nothing was sent" in posts[-1]) == (words == "nothing was sent")
+            assert S.where_it_stands(DRAFT) == ("unsure" if isinstance(result, dict) else "", "")
+
+
+def test_a_send_with_no_answer_that_then_goes_out_is_sent():
+    with _sandbox():
+        S._save_sends([_entry(S.make_send_token(DRAFT, WHEN, FP))])
+        with _fake_graph_client({"status": "unsure"}) as fake:
+            _run_check()
+            fake.result = {"status": "sent"}
+            assert _run_check()["sent"] == 1
+        assert S.where_it_stands(DRAFT) == ("sent", "")
 
 
 def test_check_refuses_a_forged_entry_even_before_the_key_exists():

@@ -206,7 +206,8 @@ def rows_signature(token: str, rows) -> str:
 # owner-private directory. `shown` is the rows the clicked card named
 # (note_card), wider than the signed list: they never close a row, they only
 # say on Home that the mail went. A send that went out adds `sent_at` (epoch)
-# and those `rows` (note_sent); the next click starts a new entry.
+# and those `rows` (note_sent), one that got no clear answer adds `unsure_at`
+# (note_unsure); the next click starts a new entry.
 PRESS_FILE = "scheduled-send-rows.json"
 PRESS_MAX = 500
 
@@ -288,16 +289,25 @@ def note_sent(entry: dict) -> bool:
     return _put_press(draft_id, {**press, "sent_at": time.time(), **({"rows": rows} if rows else {})})
 
 
+def note_unsure(draft_id: str) -> bool:
+    """Record that a send of this draft began and got no clear answer, so
+    it may have gone out, for where_it_stands: the entry leaves the queue
+    when the draft is gone or the tries end. Owner side. Never raises."""
+    return _put_press(draft_id, {**_presses().get(draft_id, {}), "unsure_at": time.time()})
+
+
 def where_it_stands(draft_id: str) -> tuple[str, str]:
     """("scheduled", its time as the queue has it) while the draft waits in
-    the queue, ("sent", "") once its scheduled send went out by the owner's
-    record (note_sent), else ("", ""). Raises when the queue cannot be read:
-    the caller then does not know that the draft is free."""
+    the queue; then, by the owner's record, ("sent", "") once its scheduled
+    send went out (note_sent) and ("unsure", "") when it may have
+    (note_unsure); else ("", ""). Raises when the queue cannot be read: the
+    caller then does not know that the draft is free."""
     if not _rio.looks_empty(SENDS_FILE):
         for entry in _load_sends():
             if entry["draft_id"] == draft_id:
                 return "scheduled", str(entry.get("send_after") or "")
-    return ("sent" if _presses().get(draft_id, {}).get("sent_at") else ""), ""
+    press = _presses().get(draft_id, {})
+    return ("sent" if press.get("sent_at") else "unsure" if press.get("unsure_at") else ""), ""
 
 
 def sent_rows() -> list[dict]:
@@ -655,6 +665,7 @@ def _check_pass() -> dict:
                     continue
                 if result.get("status") == "unsure":
                     entry["unsure"] = True
+                    note_unsure(draft_id)
                     raise RuntimeError(result.get("error") or "no answer")
                 if result.get("status") != "sent":
                     # A held draft lock or any other failure: nothing went

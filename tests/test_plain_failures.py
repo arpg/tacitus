@@ -98,7 +98,7 @@ def _event_code(name: str):
 
 
 def _press(verb: str, answer, calendar: str = "", token=None, *, card_fails=False,
-           posts=None, rows=None, rows_fail=False) -> tuple:
+           posts=None, posts_fail=False, rows=None, rows_fail=False) -> tuple:
     """Press an event card's button; `token` and `answer` run in place of
     the press's two steps, the confirmation and the calendar. The card is
     in D1, its conversation in C1: `posts` gets the lines posted there."""
@@ -110,6 +110,11 @@ def _press(verb: str, answer, calendar: str = "", token=None, *, card_fails=Fals
             raise RuntimeError("the chat server did not answer")
         said.append(text)
 
+    def in_conversation(**k):
+        posts.append((k["channel"], k["text"]))
+        if posts_fail:
+            raise RuntimeError("the chat server did not answer")
+
     def settle(*_a, **_k):
         if rows_fail:
             raise RuntimeError("the list did not answer")
@@ -117,7 +122,7 @@ def _press(verb: str, answer, calendar: str = "", token=None, *, card_fails=Fals
              _release_holds_under=lambda *a: None,
              _event_unchanged_since_card=lambda *a: (True, ""),
              _replace_buttons_with_status=on_card, _close_ledger_for_event=settle,
-             FRONTEND=types.SimpleNamespace(post=lambda **k: posts.append((k["channel"], k["text"]))))
+             FRONTEND=types.SimpleNamespace(post=in_conversation))
     ns["log"].exception = lambda *a, **k: None
     for name in ("_csv", "_quietly", "_post_result", "_card_short", "_with_closed", "_card_says",
                  "_event_says", "_event_failed", f"_execute_event_{verb}"):
@@ -150,7 +155,7 @@ def test_an_event_change_with_no_answer_may_have_been_made(verb, done, calendar)
     for answer in (_too_slow, _says(stderr=line),
                    _says(json.dumps({"status": "failed", "error": "timed out: the whole answer did not come in 45 seconds"})),
                    _says(json.dumps({"status": "failed", "error": "504 Server Error for url: https://example.org/404"}))):
-        assert _press(verb, answer, calendar) == (False, [
+        assert _press(verb, answer, calendar) == (None, [
             f":warning: I got no clear answer, so the event may have been {done}. "
             "Look in your calendar before you try again."])
 
@@ -164,10 +169,10 @@ def test_an_event_change_whose_answer_is_empty_or_unreadable_may_have_been_made(
     for stdout in ("", "\n", "Traceback: boom", "[]", "{}", '{"status": "event_',
                    '{"status": "failed", "error": "Expecting value: line 1 column 1 (char 0)"}'):
         posts = []
-        assert _press(verb, _says(stdout), posts=posts) == (False, [unclear]), stdout
+        assert _press(verb, _says(stdout), posts=posts) == (None, [unclear]), stdout
         assert posts == [("C1", unclear)], stdout
     posts = []
-    assert _press(verb, _says(), card_fails=True, posts=posts) == (False, [])
+    assert _press(verb, _says(), card_fails=True, posts=posts) == (None, [])
     assert posts == [("C1", unclear)], "a card that cannot change: the conversation says it once"
 
 
@@ -178,6 +183,9 @@ def test_an_error_after_a_good_answer_leaves_the_event_made(verb, done):
     assert _press(verb, good, card_fails=True, posts=posts) == (True, [])
     assert len(posts) == 1 and posts[0][0] == "C1", "the conversation still gets its line, once"
     assert posts[0][1].startswith(":white_check_mark: ") and done in posts[0][1]
+    posts = []
+    assert _press(verb, good, card_fails=True, posts=posts, posts_fail=True) == (True, [])
+    assert len(posts) == 1 and done in posts[0][1], "a line that cannot be posted changes no outcome"
     ok, said = _press(verb, good, rows={"bound": ["task-1"]}, rows_fail=True)
     assert ok is True and len(said) == 1 and done in said[0]
 

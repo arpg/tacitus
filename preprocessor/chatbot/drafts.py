@@ -333,6 +333,10 @@ def _send_error_is_missing(error) -> bool:
                                   "requested entity was not found"))
 
 
+# What _handled_delete_draft says of a draft that was not there to delete.
+DRAFT_NOT_THERE = "it is not there"
+
+
 def _retire_deleted_drafts(deleted_ids, label: str) -> int:
     """A draft deleted after its block was posted (a rewrite that replaced
     it, a Cancel from the model's side) leaves a live Send button behind
