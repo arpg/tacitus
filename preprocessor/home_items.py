@@ -287,7 +287,7 @@ NOT_NOW_SAID = f"Not now. {_brand.assistant()} will not ask about this project a
 # on the opened item alone, with the line the app asks before it acts.
 SHOW = {"id": "show", "label": f"Show this thread to {_brand.assistant()}"}
 SHOW_CONFIRM = ("{names} can then read this thread like your other mail, new messages in it too. "
-                "Your other private threads stay private.{files} You can undo this here while the item is on Home.")
+                "Your other private threads stay private.{files} You can undo this here, or later in Settings, Models, on your own network.")
 SHOW_FILES = " Files from applicants stay private too."
 UNSHOW = {"id": "unshow", "label": "Keep it private again", "style": "plain"}
 SHOW_KINDS = ("reply", "question", "item", "proposal", "conversation")  # Keep it private again: any kind
@@ -719,12 +719,13 @@ def _since_words(ts: float | None, src) -> str:
 
 
 def _who(f: Found) -> str:
-    reply, row, thread = f.reply or {}, f.row or {}, _thread(f)
-    name = reply.get("from_name") or row.get("from_name")
-    if not name:
-        people = reply.get("people") or thread.get("people") or []
-        first = people[0] if people and isinstance(people[0], dict) else {}
-        name = first.get("name")
+    """Who wrote: the sender's name, else the address, else "". Never one of
+    the thread brief's `people`, since the mail may only name them. A reply
+    owed to another writer than the row's takes no name from the row."""
+    reply, row = f.reply or {}, f.row or {}
+    a, b = (str(x.get(k) or "").lower() for x, k in ((reply, "from"), (row, "from_email")))
+    other = f.item.get("kind") in ("reply", "question") and a and b and a != b
+    name = reply.get("from_name") or ("" if other else row.get("from_name"))
     return _plain(name or reply.get("from") or row.get("from_email"), 60)
 
 

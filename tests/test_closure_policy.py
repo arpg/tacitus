@@ -463,7 +463,7 @@ def test_graph_client_records_every_move(monkeypatch):
             return {"Id": "new-id", "ConversationId": "conv-1"}
     monkeypatch.setattr(graph_client, "_api_base", lambda: "https://x")
     monkeypatch.setattr(graph_client, "_headers", lambda: {})
-    monkeypatch.setattr(graph_client.requests, "post", lambda *a, **k: Resp())
+    monkeypatch.setattr(graph_client, "_direct", lambda *a, **k: Resp())
     import ea_moves
     monkeypatch.setattr(ea_moves, "record", lambda *a: seen.append(a))
     graph_client.graph_post("/me/messages/old-id/move", {"destinationId": "archive"})

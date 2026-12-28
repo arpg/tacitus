@@ -814,25 +814,26 @@ const passSet = async (value) => {
   } catch { /* not kept */ }
 };
 
-// A passkey answers only on the address it was made for (docs/webchat.md, A passkey for Send). The addresses of the
-// gate's passkeys come with /api/me and with each request to sign; on any other address of the app (the relay's copy,
-// the hosted copy) a Send card says where the passkey works and opens the same card there, and nothing is signed or
-// sent here. A day pass is this address's own, so it never stands in for a passkey of another.
+// A passkey answers only on the address it was made for (docs/webchat.md, A passkey for Send). /api/me brings the
+// addresses the bot remembers, which can be old or wrong, so they add a hint beside Send and never take it away. The
+// gate's request to sign, the answer to a tap, says where the passkeys work now: when it names no key of this address,
+// the card says where and opens itself there, and nothing is signed or sent here. A day pass is this address's own.
 const PROOF_ACTS = new Set(['approve_send', 'approve_schedule_send', 'approve_bulk_send']);
 Object.assign(S, { keyOrigins: null });
 const hostOf = (o) => { try { return new URL(o).host; } catch { return String(o || ''); } };
 const keysAway = () => (S.keyOrigins && S.keyOrigins.length && !S.keyOrigins.includes(location.origin) ? S.keyOrigins : null);
-const appAt = (origin) => (((S.me && S.me.passkeys) || []).find((p) => p.origin === origin) || {}).app || `${origin}/`;
+const appAt = (origin) => ((S.me && S.me.apps) || []).find((a) => new URL(a).origin === origin) || `${origin}/`; // the app's address there, its path included
 const cardHash = (msg) => `#/${enc(msg.channel)}/${enc(msg.thread_key || msg.id)}/${enc(msg.id)}`;
 const thereLink = (msg, origin, label = 'Open this there') => h('a', { class: 'btn primary card-there', href: `${appAt(origin)}${cardHash(msg)}`,
   target: '_blank', rel: 'noopener' }, label);
-// The card's way to the passkey's address: one line, Open this there, and after a tap the way to a passkey here too.
+// Beside Send: before a tap one hint, with no link; after the gate's answer the way to the passkey's address.
 function awayPart(msg, origins, tapped) {
-  const there = origins[0], line = tapped
-    ? `Your passkey works at ${hostOf(there)}. This window is at ${location.host}. Your draft is safe; nothing was sent.`
-    : `Sending needs your passkey, which works at ${hostOf(there)}.`;
-  return h('div', { class: 'card-away', role: tapped ? 'alert' : 'note' }, h('p', {}, line), h('div', { class: 'card-actions' }, thereLink(msg, there),
-    tapped ? h('button', { type: 'button', class: 'btn plain small', onclick: () => passkeyHere() }, 'Use a passkey on this address too') : null));
+  const there = origins[0];
+  if (!tapped) return h('div', { class: 'card-away', role: 'note' }, h('p', {}, `Your passkey was made at ${hostOf(there)}. Send may ask you to go there.`));
+  return h('div', { class: 'card-away', role: 'alert' }, h('p', {},
+    `Your passkey works at ${hostOf(there)}. This window is at ${location.host}. Your draft is safe; nothing was sent.`),
+  h('div', { class: 'card-actions' }, thereLink(msg, there),
+    h('button', { type: 'button', class: 'btn plain small', onclick: () => passkeyHere() }, 'Use a passkey on this address too')));
 }
 // Settings at its passkey row, with what a passkey here takes.
 function passkeyHere() {
@@ -845,7 +846,7 @@ function passkeyHere() {
 
 // The device signs the gate's request for a send (Face ID, a finger, the
 // device's code). Only a passkey made on this address can answer: the
-// caller checks the address first (keysAway).
+// caller reads the request's own addresses first (away, in act).
 async function passkeySign(ask) {
   const mine = (ask.keys || []).filter((k) => k.origin === location.origin);
   if (!mine.length) throw Object.assign(new Error('not on this address'), { away: true });
@@ -879,7 +880,10 @@ async function act(msg, body, box) {
     let r;
     const away = (ask) => { // the passkeys are for another address: say where, sign and send nothing
       S.keyOrigins = [...new Set((ask.keys || []).map((k) => k.origin).filter(Boolean))];
-      if (!keysAway()) return false;
+      if (!keysAway()) { // this address: no card keeps the hint
+        document.querySelectorAll('.card-away').forEach((x) => x.remove());
+        return false;
+      }
       note.textContent = '';
       S.cardSaid.set(msg.id, { at: msg.updated_at, text: '', away: true });
       box.querySelector('.card-away')?.remove();
@@ -888,7 +892,6 @@ async function act(msg, body, box) {
       return true;
     };
     try {
-      if (box.proofAsk && away(box.proofAsk)) return;
       r = await post(box.proofAsk ? { ...body, proof: await passkeySign(box.proofAsk) } : body);
     } catch (e) {
       if (e.status !== 428 || !e.proof) throw e;
@@ -1162,10 +1165,8 @@ function renderCard(msg) {
   // origin) sees the buttons but cannot press them.
   const locked = Boolean(row.firstChild && S.me && S.me.card_actions === false);
   if (locked) row.querySelectorAll('button, select, input').forEach((c) => { c.disabled = true; });
-  // The passkeys are for another address: its Send is not offered here, and the card opens there (awayPart).
-  const proofBtn = !locked && keysAway() && acts.some((a) => PROOF_ACTS.has(a.id)) ? row.querySelectorAll('[data-action]') : [];
-  [...proofBtn].filter((b) => PROOF_ACTS.has(b.dataset.action)).forEach((b) => { b.disabled = true; b.title = 'Sending needs your passkey'; });
-  if (proofBtn.length) box.append(awayPart(msg, keysAway(), Boolean(saidOf(msg).away)));
+  // The passkeys are known for another address: a line under the buttons, and Send stays (awayPart).
+  if (!locked && keysAway() && acts.some((a) => PROOF_ACTS.has(a.id))) box.append(awayPart(msg, keysAway(), Boolean(saidOf(msg).away)));
   box.append(h('div', { class: 'card-note', 'aria-live': 'polite' }, locked ? noCards() : saidOf(msg).text || null));
   box.proofAsk = saidOf(msg).ask || null;
   if (c.footer) box.append(cardText(c.footer, 'card-footer'));
@@ -5199,6 +5200,29 @@ function drawSignins(d) {
     m.step ? h('p', { class: 's-step' }, h('code', {}, m.step), h('button', { type: 'button', class: 'btn small', onclick: () => copyText(m.step) }, 'Copy')) : null)));
 }
 
+// The private mail threads the owner opened, each with the button of its Home item that takes it back (/settings/opened):
+// shown only while there is one, or to say what the last one's button did.
+function drawOpened(d, said = '') {
+  const list = d.threads || [];
+  $('opened').hidden = !list.length && !said;
+  $('op-list').replaceChildren(...list.map((t) => h('li', {}, h('span', { class: 's-name' }, t.title),
+    h('p', {}, `${t.who ? `${t.who}. ` : ''}${t.at ? `Opened ${new Date(t.at * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })}.` : ''}`),
+    h('button', { type: 'button', class: 'btn small', 'aria-label': `${d.label}: ${t.title}`, onclick: () => keepAgain(t.id) }, d.label))));
+  $('op-note').textContent = said;
+}
+async function keepAgain(id) {
+  $('op-list').querySelectorAll('button').forEach((el) => { el.disabled = true; }); // one at a time: each answer is the whole list
+  try {
+    const got = await call('POST', '/settings/opened', { unshow: id });
+    S.homeStale = true;
+    drawOpened(got, keepAgain.said = got.said);
+  } catch (e) {
+    $('op-note').textContent = keepAgain.said = `Not changed: ${e.message}`;
+    $('op-list').querySelectorAll('button').forEach((el) => { el.disabled = false; });
+  }
+  $('settings-back').focus({ preventScroll: true }); // the button is gone, or was off for a moment
+}
+
 // The light looked again and found a change, so Settings > Models, where it is open, reads the sign-ins again.
 function signinsAgain() {
   const box = $('settings');
@@ -5235,9 +5259,9 @@ const PAGES = { menu: ['settings-menu', 'Settings'], notify: ['notify-settings',
 // public half for the gate with one command, and the row says which.
 function passkeyRow(d) {
   $('passkey-row').hidden = !d.gate;
-  // Where each installed passkey works (the host alone): a device on another address sees at a glance why it is refused.
+  // Where the passkeys were made (the host alone), as the bot remembers it: the gate says it anew at each send.
   const hosts = [...new Set((d.origins || []).map(hostOf))], here = (d.origins || []).includes(location.origin);
-  const at = hosts.length ? ` It works at ${hosts.join(', ')}${here ? '' : `, not at ${location.host}`}.` : '';
+  const at = hosts.length ? ` Made at ${hosts.join(', ')}${here ? '' : `; this is ${location.host}`}.` : '';
   $('passkey-detail').textContent = d.unusable
     ? `Not working: the passkey file on your computer cannot be used, so Send can be refused. To see what to do, run there: ${d.status_command}`
     : d.pending
@@ -5336,6 +5360,13 @@ async function settingsPage(page, again = false) {
   const reads = [call('GET', '/settings/routing').then(draw(drawRouting)).catch(failed('simple-note'))];
   if (((S.me && S.me.settings) || []).includes('signin')) {
     reads.push(call('GET', '/settings/signin').then(draw(drawSignins), () => { if (settingsPage.run === run) $('signins').hidden = true; }));
+  }
+  if (!again) { $('opened').hidden = true; $('op-list').replaceChildren(); keepAgain.said = ''; }
+  if (((S.me && S.me.settings) || []).includes('opened')) {
+    reads.push(call('GET', '/settings/opened').then(draw((d) => drawOpened(d, keepAgain.said)), (e) => {
+      if (settingsPage.run === run) $('opened').hidden = e.status === 403; // a device that may not press the button
+      failed('op-note', 'the list')(e);
+    }));
   }
   await Promise.all(reads);
 }
@@ -6371,7 +6402,7 @@ async function boot() {
   try {
     await pickTransport();
     S.me = await call('GET', '/me');
-    if (Array.isArray(S.me.passkeys) && S.me.passkeys.length) S.keyOrigins = S.me.passkeys.map((k) => k.origin); // where Send works (keysAway)
+    if (Array.isArray(S.me.passkeys) && S.me.passkeys.length) S.keyOrigins = S.me.passkeys.map((k) => k.origin); // what the bot remembers (keysAway)
     useBrand(S.me.brand); // a bot from before the brand sends none, and the names stay the engine's
     flushDiag().catch(() => {}); // what this browser saw while it could not connect
     // A copy of the app from the relay runs the chat only once its code checks.

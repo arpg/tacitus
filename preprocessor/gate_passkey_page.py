@@ -100,7 +100,10 @@ def request_from(body: Any, now: float) -> dict:
 
 def _origin_only(value) -> str:
     """`scheme://host[:port]` of an https origin, else ""."""
-    parts = urlsplit(str(value or ""))
+    try:
+        parts = urlsplit(str(value or ""))
+    except ValueError:      # not an address at all
+        return ""
     if parts.scheme != "https" or not parts.hostname or parts.path not in ("", "/") or parts.query or parts.username:
         return ""
     return f"https://{parts.netloc.lower()}"
@@ -130,10 +133,10 @@ def origins() -> list[str]:
     try:
         if not gate.needs_proof():
             return []
-        doc = json.loads((owner_trust.private_dir() / ORIGINS).read_text())
-    except Exception:
+        got = json.loads((owner_trust.private_dir() / ORIGINS).read_text())["origins"]
+        return [o for o in map(_origin_only, got) if o]
+    except Exception:       # a damaged record is no record
         return []
-    return [o for o in (_origin_only(x) for x in doc.get("origins") or []) if o] if isinstance(doc, dict) else []
 
 
 # -- a tap on Send --------------------------------------------------------------

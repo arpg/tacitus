@@ -588,6 +588,9 @@ def _check_pass() -> dict:
                     _post_slack(f":warning: Scheduled send token rejected: {description}: {result.get('error', 'unknown')}")
                     remaining.append(entry)
                     continue
+                if result.get("status") == "unsure":
+                    entry["unsure"] = True
+                    raise RuntimeError(result.get("error") or "no answer")
                 if result.get("status") != "sent":
                     # A held draft lock or any other failure: nothing went
                     # out, so the entry stays queued for the next run.
@@ -603,14 +606,31 @@ def _check_pass() -> dict:
             except Exception as e:
                 attempts = int(entry.get("attempts") or 0) + 1
                 entry["attempts"] = attempts
-                if attempts >= MAX_SEND_ATTEMPTS:
+                unsure = entry.get("unsure") is True
+                gone = getattr(getattr(e, "response", None), "status_code", None) == 404
+                if unsure and gone:
+                    # An earlier pass sent it and heard no answer.
                     refused_count += 1
                     _post_slack(
-                        f":red_circle: Scheduled send GIVEN UP after "
-                        f"{attempts} attempts: {description} - {e}. The draft "
-                        f"is still in Outlook; nothing was sent.")
+                        f":warning: Scheduled send: {description}. Outlook gave no "
+                        f"answer to the send, and the draft is not there any more, "
+                        f"so it probably went out. Look in Sent to be sure.")
                     continue
-                _post_slack(f":warning: Scheduled send failed "
+                if attempts >= MAX_SEND_ATTEMPTS:
+                    refused_count += 1
+                    if unsure:
+                        end = "It may have gone out: look in Sent before you send it again."
+                    elif gone:
+                        end = "The draft is not in Outlook any more: it was sent or deleted."
+                    else:
+                        end = "The draft is still in Outlook; nothing was sent."
+                    _post_slack(
+                        f":red_circle: Scheduled send GIVEN UP after "
+                        f"{attempts} attempts: {description} - {e}. {end}")
+                    continue
+                what = ("has no answer from Outlook, so it may have gone out; it is checked again"
+                        if unsure else "failed")
+                _post_slack(f":warning: Scheduled send {what} "
                             f"(attempt {attempts}/{MAX_SEND_ATTEMPTS}): "
                             f"{description} - {e}")
                 remaining.append(entry)  # Keep it for retry

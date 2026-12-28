@@ -468,7 +468,7 @@ subset and escapes everything else; it never injects HTML from text.
 
 | Verb | Path | Body / result |
 |---|---|---|
-| GET | `/api/me` | `{"owner": "...", "bot": "...", "public_url": ..., "push": bool, "relay": bool, "card_actions": bool, "owner_routes": "all" \| "handoff" \| "none", "handoff": bool, "bundle": "<hash>", "rooms": bool, "claude": bool, "settings": ["notify", "routing"]}`; `owner_routes` is which device routes this request reaches (`"all"` in the owner's own web chat, `"handoff"` through the relay from an approved phone paired on the bot's own origin, `"none"` from any other device; `docs/webchat-relay.md`, the relayed owner routes), `handoff` whether "A computer" works from here now; `bundle` is the bundle hash the bot signs now, "" when it signs none (Code integrity); `rooms` whether the install's mode opens project rooms (the collaborator mode; the app shows its New room button only then); `claude` whether Claude is set up on the computer (the app shows a conversation's Claude button only then); `settings` names the settings pages the host registered; `light` whether the bot runs the status light (Status light); `home` whether it runs Home (Home); `brand` the names the app shows, `{"product", "assistant", "engine", "powered_by", "manifest"}`, with `manifest` the branded web manifest's name or null (docs/brand.md) |
+| GET | `/api/me` | `{"owner": "...", "bot": "...", "public_url": ..., "push": bool, "relay": bool, "card_actions": bool, "owner_routes": "all" \| "handoff" \| "none", "handoff": bool, "bundle": "<hash>", "rooms": bool, "claude": bool, "settings": ["notify", "routing"]}`; `owner_routes` is which device routes this request reaches (`"all"` in the owner's own web chat, `"handoff"` through the relay from an approved phone paired on the bot's own origin, `"none"` from any other device; `docs/webchat-relay.md`, the relayed owner routes), `handoff` whether "A computer" works from here now; `bundle` is the bundle hash the bot signs now, "" when it signs none (Code integrity); `rooms` whether the install's mode opens project rooms (the collaborator mode; the app shows its New room button only then); `claude` whether Claude is set up on the computer (the app shows a conversation's Claude button only then); `settings` names the settings pages the host registered; `light` whether the bot runs the status light (Status light); `home` whether it runs Home (Home); `apps` the app's address at each origin it runs at, and `passkeys` where the passkeys for Send were made (A passkey for Send); `brand` the names the app shows, `{"product", "assistant", "engine", "powered_by", "manifest"}`, with `manifest` the branded web manifest's name or null (docs/brand.md) |
 | GET | `/manifest.sig.json` | the signed manifest of the app's files, without auth (Code integrity); 404 when the bot signs none |
 | GET | `/api/bundle` | the same document, for the owner: the route the relay reaches |
 | GET | `/api/app/{file}` | a file that the signed manifest names, its bytes as on disk (`headers.json` as the bot writes it), as an attachment with the sandbox policy and the type of its name; 404 for any other name. A phone off the tailnet, or on the relay's origin, takes a new release here, through the relay (Code integrity) |
@@ -513,7 +513,7 @@ subset and escapes everything else; it never injects HTML from text.
 | POST | `/api/relay/approve` | `{"device", "cards"?}` → `{"ok": true}`: let a waiting device in, and set whether a relay-origin or hosted device may press card buttons (`cards`, default false; approving again changes it); 400 for a `cards` that is not true or false, 404 for an unknown device. Through the relay, only for a device whose handoff this same phone started (403 otherwise), with a DM notice to the owner |
 | POST | `/api/relay/revoke` | `{"device"}` → `{"ok": true}`: its sessions and streams end, its push subscriptions go; 404 for an unknown device. Through the relay, only a computer the asking phone added with a code (403 otherwise: other devices are removed in the owner's own web chat) |
 | GET | `/api/relay/status` | `{"enabled": bool, ...}`: the relay client's state (`connected`, `install_id`, `bot_public`, `client_key`, `sign_public`, `devices`, `pending`, ...), how a phone can pair (`pair_own`, `pair_relay`, and `bundle`, the bundle hash or null), and `handoff` (a code for a computer would work now) with `hosted_app` (where that computer opens the app, "" when off) |
-| GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"briefing", "answers"}`, `answers` `"thread"` or `"home"`; for `week` (This week, only read; Home, This week): `{"lines": [...], "patterns": [...]}`; for `transcripts` (Meeting transcripts, docs/transcripts.md): `{"folders": [{"path", "problem"}], "auto_import": bool, "max"}`; 404 for a page the host did not register |
+| GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"briefing", "answers"}`, `answers` `"thread"` or `"home"`; for `week` (This week, only read; Home, This week): `{"lines": [...], "patterns": [...]}`; for `transcripts` (Meeting transcripts, docs/transcripts.md): `{"folders": [{"path", "problem"}], "auto_import": bool, "max"}`; for `opened` (Models, the private threads the owner opened): `{"threads": [{"id", "title", "who", "at"}], "label"}`; 404 for a page the host did not register |
 | POST | `/api/settings/{name}` | for `routing`, `{"tasks": {"<task>": "local" \| "hosted" \| "auto"}}`, or the pick at the top alone, `{"hosted_default": "claude" \| "codex"}`, → the page's data with `"saved": true`; the bot writes the owner-private `routing.json`, never `ea-config.json`. 400 with the reason for an unknown task or value or a value under a floor. For `notify`, the keys to change, any of `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}` → the page's data with `"saved": true`; the bot merges them over the web block's `notify_push` in the owner-private `chat.json` (every other key kept, mode 0600; `preprocessor/web_notify_settings.py`) and pushes by them at once. 400 with the reason for an unknown key, a switch that is not true or false, another `quiet`, an empty body, or a process that is not the owner's. For `debug`, `{"on": bool}` → `{"on": bool, "saved": true}`; the bot writes the chat block's `diagnostics` into the owner-private `chat.json` the same way and sends the health room's row with its `hidden` mark as a `channel` event; 400 "Debug mode takes on or off." for any other body. For `home`, any of `{"tone": "breezy" \| "dry" \| "facts", "push": "gentle" \| "plain" \| "push", "briefing": "home" \| "post", "answers": "thread" \| "home", "evening": "short" \| "whole"}` → the page's data with `"saved": true`, written as the web block's `home` the same way (`"answers": "requests"` from an older copy of the app saves as `"home"`); 400 with the reason for anything else. For `transcripts`, one change, `{"add": "<folder>"}`, `{"remove": "<folder>"}` or `{"auto": bool}` → the page's data with `"saved": true`, applied in the bot's process as the owner's shell would (`transcript_watch.WebSettings`); 400 with the folder check's own sentence ("That is a hidden folder. ...").  Every page: 403 for a relayed request (settings change only in the owner's own web chat) |
 | GET | `/api/home?tz=<zone>` | Today as the app draws it (Home): `{"as_of", "stale_after", "date", "day", "heading", "left": [item] (the one list, in its order), "held": [item] (Open, not now), "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "calendar": [{"title", "start", "end", "all_day", "past"}], "reports": [{"kind", "title", "text", "at"}] (where the briefing goes to Home alone), "sky", "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "again": {"n", "file", "button"} \| null, "next": {"n", "file", "button", "copied"} \| null, "wait", "copied", "sheet": {"line", "copy", "close"}, "not_today", "started"} \| null}` (the commute card, The commute: a line's `file` is its text in the web store, fetched and copied for the Claude app; null where it does not show, and for a device that may not open its text); an item is `{"id", "ref", "kind": "request" \| "reply" \| "item" \| ..., "label", "title", "detail", "why", "why_kind", "urgency", "due", "fire", "href"? \| "ask"?, "project"?, "after"?, "acts"?}`. Every word is the bot's; the app draws them. `tz` is the device's IANA zone (another is ignored); an older copy's `checkin` and `full` change nothing. Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
 | GET | `/api/status` | `{"level": "ok" \| "warn" \| "problem", "line", "conditions": [{"id", "level", "title", "line", "todo", "todo_away"?, "since", "until"?, "action"?, "read"}], "history": [{"key", "id", "level": "ok" \| "warn" \| "problem" \| "info", "title", "line", "since", "until": null \| t, "how": "" \| "fixed" \| "read" \| "event", "changes": [{"at", "what": "back" \| "changed", "level", "title"}], "details"?}], "news", "as_of", "details": bool}`: the status light (Status light); `details` says whether this device may open a condition's details; 404 where the bot runs no light |
@@ -1518,7 +1518,8 @@ opened, a closed one too, has Keep it private again
 thread"). The bot decides again at the tap whether the thread may open,
 the answer carries the item at its new level, and a step of the deeper
 briefing never runs either choice. Where the keep list or a rule keeps the
-thread, one line says so in place of the button. When the keep check cannot run,
+thread, one line says so in place of the button. Settings, Models lists the
+opened threads with the same button ("Private mail you opened"). When the keep check cannot run,
 every item from mail reads `local`. The folded briefing is the post's own
 text, whose kept lines are already fixed.
 
@@ -3498,25 +3499,33 @@ signature. A pass that is wrong or over is answered `428` with
 request it already has. A scheduled send says `"pass_ok": false`.
 
 A passkey belongs to the address it was made on (a passkey a password
-manager syncs to another device still answers only there). The bot keeps
-the addresses its gate's last request to sign named (`keys[].origin`,
-origins only: the owner-private `gate-passkey-origins.json`,
-`gate_passkey_page.origins`), and `/api/me` carries them as `passkeys`:
-`[{"origin", "app"}]`, with the app's address at each one (public_url on
-the bot's own origin, the relay's copy or the hosted copy on theirs). On
-any other address the app knows before a tap: a Send, Schedule or Send all
-card says "Sending needs your passkey, which works at <host>." under its
-buttons, its Send is not offered, and Open this there opens the same card
-at that address (`#/<place>/<thread>/<card>` there), where the same passkey
-answers. A tap that learns it from the `428` (no `/api/me` word yet) says
-"Your passkey works at <host>. This window is at <host>. Your draft is
-safe; nothing was sent." with Open this there and, smaller, Use a passkey
-on this address too (Settings at its passkey row: a tap there, then the
-one command on the computer). Nothing is signed or sent for another
-address, and a day pass is its address's own. Settings' passkey row names
-where each installed passkey works. When the gate cannot use its passkey
-file, the row says so with the command that tells what to do, and a tap
-makes no new passkey.
+manager syncs to another device still answers only there). Only the gate
+knows where its passkeys work now, and it says so in its request to sign
+(`keys[].origin`), the answer to a tap. So Send stays on every Send,
+Schedule and Send all card and can be tapped on every address of the app.
+
+When the request names no passkey of this address, nothing is signed or
+sent. That card says "Your passkey works at <host>. This window is at
+<host>. Your draft is safe; nothing was sent." with Open this there, which
+opens the same card at that address (`#/<place>/<thread>/<card>` there,
+under the app's own path: `/api/me`'s `apps` has the app's address at each
+origin it runs at, from public_url, the relay's copy and the hosted copy),
+and, smaller, Use a passkey on this address too (Settings at its passkey
+row: a tap there, then the one command on the computer). Send stays there
+too: a second tap asks the gate again. A day pass is its address's own.
+
+Before a tap the app has only what the bot remembers: the addresses of the
+gate's last request to sign (origins only: the owner-private
+`gate-passkey-origins.json`, `gate_passkey_page.origins`), which `/api/me`
+carries as `passkeys`: `[{"origin"}]` (an address where this app is not
+known to run is left out). The record can be old: a passkey installed or
+removed since the last request, or an address that changed. A damaged file
+reads as empty. So it only adds a hint beside Send on another address,
+with no link: "Your passkey was made at <host>. Send may ask you to go
+there." When a request to sign names this address, the hint leaves every
+card at once. Settings' passkey row names the remembered addresses.
+When the gate cannot use its passkey file, the row says so with the
+command that tells what to do, and a tap makes no new passkey.
 
 **One address per install.** A passkey, a day pass, the service worker and
 the installed app are each their origin's, so the bot answers a browser's
@@ -4382,7 +4391,19 @@ model stays where it is. With exactly one of the two set up (`ready` in
 `simple.choices`), a line names the one that does the work in place of
 the choice, whatever the switch says, and no control on the page offers a
 model that is not set up. The choice appears by itself once a second one
-is ("The models set up on this computer" in docs/model-routing.md). While
+is ("The models set up on this computer" in docs/model-routing.md).
+Under it, "Private mail you opened" shows while the owner has opened a
+kept mail thread to the hosted models (`opened_threads.WebSettings`,
+`/api/settings/opened`, registered beside Home's page). Each row has the
+subject and the other person as Home shows them (never one that the mail
+only names), the day he opened it and Keep it private again, which calls the
+hook of Home's own button (`Hooks.show`). A thread that a rule keeps on the
+machine all the same reads "A kept message", and one with no records and no
+item left "A mail conversation"; both have the button. A list that cannot be
+read says why in its place. The page asks no mail service and no model,
+cannot open a thread, and answers only a request that may press a card's
+buttons. Models shows on the owner's own network alone, so away from home
+the button is on the Home item only. While
 custom settings are on (`simple.custom`: a task on the owner's own model
 now, a task set apart, or with no switch set a task the tiers block puts
 on the other model), `simple.custom_line` says so in one line with Open

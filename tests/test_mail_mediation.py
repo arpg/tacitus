@@ -1639,6 +1639,73 @@ def test_poll_filler_is_mediated_and_forwards_unless_it_is_the_worker():
             os.environ["EA_POLL_DIRECT"] = direct
 
 
+def test_an_answer_no_caller_took_is_removed_after_an_hour(monkeypatch):
+    import time
+    with tempfile.TemporaryDirectory() as td:
+        tmp = _setup(td)
+        mm = _mediator(tmp)
+        old = time.time() - mm.ANSWER_KEPT_S - 60
+        rid = "1700000000000-41-0a1b2c3d"
+
+        def put(name, at=old):
+            (M.QUEUE / name).write_text("{}")
+            os.utime(M.QUEUE / name, (at, at))
+        put(f"resp-{rid}.json")
+        put("resp-1700000000000-ping-0a1b2c3d4e5f.json")
+        put("resp-1700000000000-audit-0a1b2c3d4e5f.json")
+        kept = [f"req-{rid}.json", f"resp-{rid}.json.bak", "resp-notes.json", f"x-resp-{rid}.json"]
+        for name in kept:
+            put(name)
+        waited_for = "resp-1700000000001-42-0a1b2c3d.json"
+        put(waited_for, time.time() - 1200)               # longer than any caller waits
+        outside = tmp / "outside.json"
+        outside.write_text("{}")
+        os.utime(outside, (old, old))
+        link, folder = "resp-1700000000002-43-0a1b2c3d.json", "resp-1700000000003-44-0a1b2c3d.json"
+        (M.QUEUE / link).symlink_to(outside)
+        os.utime(M.QUEUE / link, (old, old), follow_symlinks=False)
+        (M.QUEUE / folder).mkdir()
+        os.utime(M.QUEUE / folder, (old, old))
+        mm._drop_old_answers()
+        assert sorted(os.listdir(M.QUEUE)) == sorted([*kept, waited_for, link, folder])
+        assert outside.exists() and "OLD-ANSWERS-REMOVED 3" in mm.AUDIT.read_text()
+
+        # A queue that is a link is not gone into, and the mediator goes on.
+        elsewhere = tmp / "elsewhere"
+        elsewhere.mkdir()
+        M.QUEUE.rename(elsewhere / "queue")
+        M.QUEUE.symlink_to(elsewhere / "queue")
+        os.utime(elsewhere / "queue" / waited_for, (old, old))
+        mm._drop_old_answers()
+        assert (elsewhere / "queue" / waited_for).exists() and "OLD-ANSWERS-ERR" in mm.AUDIT.read_text()
+
+
+def test_the_mediator_removes_old_answers_at_start_and_each_hour(monkeypatch):
+    with tempfile.TemporaryDirectory() as td:
+        mm = _mediator(_setup(td))
+        clock, swept = [0.0], []
+
+        class Done(Exception):
+            pass
+
+        def sleep(_s):
+            clock[0] += 600
+            if clock[0] > 7200:
+                raise Done
+        monkeypatch.setattr(mm, "time", types.SimpleNamespace(
+            monotonic=lambda: clock[0], sleep=sleep, time=lambda: 0.0, strftime=lambda *_a: ""))
+        monkeypatch.setattr(mm, "_drop_old_answers", lambda: swept.append(clock[0]))
+        monkeypatch.setattr(mm.first_process, "split", lambda: None)
+        monkeypatch.setattr(mm, "_stop_on_sigterm", lambda: None)
+        monkeypatch.setattr(mm, "_audit", lambda *_a: None)
+        monkeypatch.setattr(sys, "argv", ["mail_mediator.py"])
+        try:
+            mm.main()
+        except Done:
+            pass
+        assert swept == [0.0, 3600.0, 7200.0]
+
+
 if __name__ == "__main__":
     import pytest
 

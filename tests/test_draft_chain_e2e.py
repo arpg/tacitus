@@ -141,7 +141,7 @@ def _reconfirm_helpers(tmp: Path):
     posted = []
     logged = []
     ns = {
-        "json": json, "os": __import__("os"), "time": time, "_atomic": _atomic,
+        "json": json, "os": __import__("os"), "re": re, "time": time, "_atomic": _atomic,
         "threading": __import__("threading"),
         "datetime": datetime, "timezone": timezone,
         "EA_DIR": tmp,

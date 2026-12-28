@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -214,7 +215,7 @@ def _registry_ns(td):
         import atomic_io as _atomic
     except ModuleNotFoundError:
         from preprocessor import atomic_io as _atomic
-    ns = {"json": json, "os": os, "time": time, "_atomic": _atomic, "threading": threading,
+    ns = {"json": json, "re": re, "os": os, "time": time, "_atomic": _atomic, "threading": threading,
           "EA_DIR": Path(td), "MAX_CONFIRM_AGE_HOURS": 48, "log": QUIET,
           "_private_state": lambda name: Path(td) / "state" / name}
     (Path(td) / "state").mkdir(exist_ok=True)
