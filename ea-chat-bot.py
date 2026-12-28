@@ -886,8 +886,8 @@ from preprocessor.chatbot import drafts as _drafts_part  # noqa: E402
 from preprocessor.chatbot.drafts import (  # noqa: E402,F401
     _DRAFT_CONFIRMS, _draft_confirm_lock, _DRAFT_CONFIRM_RETENTION_S, _load_draft_confirms,
     _save_draft_confirms, _owner_draft_rows, _note_draft_confirmation, _hold_drafted,
-    _set_draft_fingerprint, _mark_draft_confirmation, _claim_draft_for_send, _send_unsettled,
-    _claim_settled_draft, _note_draft_sent, _ERROR_URL_RE, _ERROR_ID_RE, _send_error_is_missing, _retire_deleted_drafts,
+    _set_draft_fingerprint, _mark_draft_confirmation, _claim_draft_for_send, _move_draft_row,
+    _note_draft_sent, _ERROR_URL_RE, _ERROR_ID_RE, _send_error_is_missing, _retire_deleted_drafts,
     _retire_confirmation_message, _draft_confirmation_state, _journal_update_times,
     _surface_run_drafts, _reconfirm_updated_drafts, _repost_send_confirmation,
     _replace_buttons_with_status, _LEDGER_OPEN_STATUSES, _close_ledger_row, _with_closed,
@@ -904,7 +904,7 @@ from preprocessor.chatbot.drafts import (  # noqa: E402,F401
 from preprocessor.chatbot import send as _send_part  # noqa: E402
 from preprocessor.chatbot.send import (  # noqa: E402,F401
     _CHANGED_DRAFT_NOTE, _CHANGED_IN_PLACE_NOTE, _recard_in_place, _recard_changed_draft,
-    _SEND_UNSURE, _execute_send, _format_send_after, _execute_schedule_send, _csv, _execute_event_create,
+    _SEND_UNSURE, _card_says, _execute_send, _format_send_after, _execute_schedule_send, _csv, _execute_event_create,
     _verify_button_user, _OWNERLESS_NOTICE_S, _ownerless_notice_at, _OWNERLESS_NOTICE,
     _post_ownerless_refusal, _clicked_card, _card_value, _gate_proof, MAX_CONFIRM_AGE_HOURS,
     _reject_if_stale_confirmation, handle_approve_send, handle_cancel_send,
@@ -1372,6 +1372,7 @@ from preprocessor.chatbot import draft_sweeps as _draft_sweeps_part  # noqa: E40
 from preprocessor.chatbot.draft_sweeps import (  # noqa: E402,F401
     LATE_DRAFT_WINDOW_S, _RECENT_RESIDENT_COMPLETIONS, _LATE_DRAFTS_SEEN, ORPHAN_DRAFT_GRACE_S,
     _SWEEP_JOURNAL_START, _SWEEP_LAST_PASS, _note_resident_completion, _anchor_owns,
+    PRESS_LOST_S, UNSURE_LOOK_S, _SCHEDULE_UNSURE, _tell_lost_press,
     VANISHED_DRAFT_CHECK_S, VANISHED_STALE_CHECK_S, VANISHED_DELETE_GRACE_S, VANISHED_SYSTEMS,
     SENT_TEXT_CHARS, _LAST_VANISHED_CHECK, _DRAFT_GONE_SINCE, _graph_json, _gmail_json,
     _draft_states, _utc_text, _owner_sent_message, _owner_sent_in_thread, _vanished_draft_outcome,

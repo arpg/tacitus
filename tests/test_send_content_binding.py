@@ -628,6 +628,7 @@ def _fn_src(name: str) -> str:
 class _Recorder:
     def __init__(self):
         self.statuses, self.cards, self.posts, self.marks = [], [], [], []
+        self.unsure_at: list = []      # when each unclear send began
         self.rows: dict = {}          # the record of the Send cards
 
 
@@ -666,8 +667,12 @@ def _click_ns(current_fp: str, send_status: str = "sent", body: str = "b"):
                "send-gmail-draft": {"status": send_status}}[verb]
         return types.SimpleNamespace(stdout=json.dumps(out), stderr="", returncode=0)
 
+    def mark(did, status, unsure_at=None):
+        rec.marks.append(f"{status}, unsure" if unsure_at else status)
+        rec.unsure_at += [unsure_at] if unsure_at else []
+
     ns = {
-        "json": json, "SCRIPT_DIR": ROOT, "CHANNEL_ID": "C1",
+        "json": json, "time": time, "SCRIPT_DIR": ROOT, "CHANNEL_ID": "C1",
         "log": types.SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None,
                                      error=lambda *a, **k: None,
                                      exception=lambda *a, **k: None),
@@ -676,8 +681,7 @@ def _click_ns(current_fp: str, send_status: str = "sent", body: str = "b"):
         "_fetch_draft_body": lambda did, **kw: {"to": "pat@example.org", "subject": "Re: x",
                                                 "body": body, "fingerprint": current_fp},
         "_load_draft_confirms": lambda: rec.rows,
-        "_mark_draft_confirmation": lambda did, status, unsure=False: rec.marks.append(
-            "unsure" if unsure else status),
+        "_mark_draft_confirmation": mark,
         "_post_send_confirmation": lambda *a, **k: rec.cards.append(("send", a, k)),
         "_post_schedule_send_confirmation": lambda *a, **k: rec.cards.append(("schedule", a)),
         "_close_ledger_for_draft": lambda *a, **k: None,
@@ -748,9 +752,11 @@ def test_a_send_with_no_answer_is_not_called_not_sent():
                     # The words of a time-out are the command, a made-up 404 and 429 in it.
                     raise subprocess.TimeoutExpired([*cmd, "404 not found 429"], 30)
                 return run(cmd, **k)
+            pressed = time.time()
             assert _click(ns, slow, "sha256:aa", **kw) is False
             said = rec.statuses[-1][1]
-            assert rec.marks == ["live" if stops_at == "before it" else "unsure"]
+            assert rec.marks == ["live" if stops_at == "before it" else "retired, unsure"]
+            assert all(pressed <= at <= time.time() for at in rec.unsure_at)
             in_thread = [(p["channel"], p["text"]) for p in rec.posts]
             assert in_thread == ([] if stops_at == "before it" else [("C1", said)])
             if stops_at == "before it":
@@ -798,7 +804,7 @@ def test_a_second_press_on_a_draft_that_is_gone_does_not_say_what_the_first_did(
     """The first press had no clear answer; the draft is gone at the second."""
     for gone_at in ("the read", "the send"):
         ns, rec, _calls, run = _click_ns("sha256:aa")
-        rec.rows[DRAFT] = {"unsure": True}
+        rec.rows[DRAFT] = {"unsure": "closed", "unsure_at": 5.0}
         if gone_at == "the read":
             ns["_fetch_draft_body"] = lambda did, **kw: {"error": "404 Client Error: Not Found"}
 
@@ -808,7 +814,8 @@ def test_a_second_press_on_a_draft_that_is_gone_does_not_say_what_the_first_did(
                 got.stdout = json.dumps({"status": "error", "error": "404 Client Error: Not Found"})
             return got
         assert _click(ns, answers, "sha256:aa") is False
-        assert "may have gone out" in rec.statuses[-1][1] and rec.marks == ["unsure"], gone_at
+        assert "may have gone out" in rec.statuses[-1][1] and rec.marks == ["retired, unsure"], gone_at
+        assert rec.unsure_at == [5.0], "the mail is looked for since the press that may have sent it"
 
 
 def test_an_error_after_the_mail_went_does_not_unsay_it():
@@ -824,6 +831,28 @@ def test_an_error_after_the_mail_went_does_not_unsay_it():
         assert rec.marks == ["consumed"], step
         assert rec.statuses[-1][1].startswith(":white_check_mark: Sent."), step
         assert not any("may have gone out" in p["text"] for p in rec.posts), step
+
+
+def test_an_outcome_its_card_does_not_show_is_said_in_the_conversation():
+    """The card's update can fail (the store is locked, the front end is
+    away): the outcome is the same, the conversation says it, and what
+    follows a send still runs."""
+    for status, says, mark in (("sent", ":white_check_mark: Sent.", "consumed"),
+                               ("unsure", "may have gone out", "retired, unsure"),
+                               ("error", ":x: Not sent", "live")):
+        ns, rec, _calls, run = _click_ns("sha256:aa", send_status=status)
+        ran = []
+
+        def fails(*_a, **_k):
+            raise RuntimeError("locked")
+        ns["_replace_buttons_with_status"] = fails
+        for step in ("_file_admissions_after_send", "_hold_offered_times", "_offer_invite"):
+            ns[step] = lambda *a, _step=step, **k: ran.append(_step)
+        assert _click(ns, run, "sha256:aa") is (status == "sent")
+        assert rec.marks == [mark]
+        (post,) = rec.posts
+        assert post["channel"] == "C1" and says in post["text"], status
+        assert len(ran) == (3 if status == "sent" else 0)
 
 
 def test_a_send_that_stops_before_it_began_says_so():
@@ -926,7 +955,7 @@ class _GoogleOnce:
         self._sock.close()
 
 
-def _gmail_send_to(port: int, refresh=None) -> dict:
+def _gmail_send_to(port: int, refresh=None, timeout: float = 60) -> dict:
     """_checked_send with the real request object, against that port."""
     import google_auth_httplib2
     from googleapiclient.http import HttpRequest, build_http
@@ -937,6 +966,7 @@ def _gmail_send_to(port: int, refresh=None) -> dict:
         headers["authorization"] = "Bearer made-up"
     http = google_auth_httplib2.AuthorizedHttp(
         types.SimpleNamespace(before_request=before_request), http=build_http())
+    http.timeout = timeout
     fake, once = FakeGmail(), gm._send_once
     drafts = fake.drafts
 
@@ -969,6 +999,19 @@ def test_one_press_asks_gmail_once_when_the_connection_is_cut():
             assert google.posts == 1
         finally:
             google.close()
+
+
+def test_a_gmail_send_stops_waiting_for_an_answer():
+    import socket
+    import threading
+    got = []
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        port = silent.getsockname()[1]
+        press = threading.Thread(target=lambda: got.append(_gmail_send_to(port, timeout=0.3)),
+                                 daemon=True)
+        press.start()
+        press.join(15)
+    assert [r["status"] for r in got] == ["unsure"]
 
 
 def test_a_gmail_send_that_never_left_is_not_sent():
@@ -1035,14 +1078,35 @@ def test_an_unclear_send_stays_marked_until_a_known_send(tmp_path):
     def row():
         return ns["_load_draft_confirms"]()[DRAFT]
     ns["_note_draft_confirmation"](DRAFT, "DM1", "111.1", "C1", "T1")
-    ns["_mark_draft_confirmation"](DRAFT, "live", unsure=True)
-    ns["_mark_draft_confirmation"](DRAFT, "live")
-    assert row()["unsure"] is True and row()["status"] == "live"
+    ns["_mark_draft_confirmation"](DRAFT, "retired", unsure_at=5.0)
+    assert (row()["unsure"], row()["unsure_at"], row()["status"]) == (True, 5.0, "retired")
     ns["_note_draft_confirmation"](DRAFT, "DM1", "222.2", "C1", "T1")
     assert row()["unsure"] is True and row()["message_ts"] == "222.2"    # a new card warns
+    assert row()["unsure_at"] == 5.0 < row()["posted_at"], "and the press keeps its time"
+    ns["_mark_draft_confirmation"](DRAFT, "live")                        # a second press, refused
+    assert row()["unsure"] == "closed" and row()["unsure_at"] == 5.0     # a next card still warns
     with patch.object(send_record, "note", lambda *a, **k: None):
         ns["_note_draft_sent"](DRAFT, "mail_program")
-    assert "unsure" not in row()
+    assert not {"unsure", "unsure_at"} & set(row())
+
+
+def test_a_press_holds_its_row_until_it_has_a_result(tmp_path):
+    """The card's "Sending..." is no result: the row stays claimed, so a
+    second press waits and a press that is cut off is found. Cancel on a
+    card after an unclear send ends the look for its mail."""
+    ns = _registry_ns(tmp_path)
+    exec(_fn_src("_retire_confirmation_message"), ns)
+
+    def row():
+        return ns["_load_draft_confirms"]()[DRAFT]
+    ns["_note_draft_confirmation"](DRAFT, "DM1", "111.1", "C1", "T1")
+    assert ns["_claim_draft_for_send"](DRAFT)
+    ns["_retire_confirmation_message"]("DM1", "111.1")
+    assert row()["status"] == "sending" and ns["_claim_draft_for_send"](DRAFT) is None
+    ns["_mark_draft_confirmation"](DRAFT, "retired", unsure_at=5.0)
+    ns["_note_draft_confirmation"](DRAFT, "DM1", "222.2", "C1", "T1")
+    ns["_retire_confirmation_message"]("DM1", "222.2")                   # Cancel
+    assert (row()["status"], row()["unsure"]) == ("retired", "closed")
 
 
 # ---------------------------------------------------------------------------

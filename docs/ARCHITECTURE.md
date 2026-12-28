@@ -2691,12 +2691,16 @@ block was posted (then the same ledger close, filing and offer holds as
 Send); "Deleted in Outlook" once the draft has
 been gone three minutes with no such mail, since Sent Items can trail a
 send. When a press of Send had no clear answer (`unsure` on the row), the
-check reads the row too although its card is closed: a sent mail it finds
-turns the card to "Sent" and closes the rows, and with none found the card
-keeps saying that the mail may have gone out, never that it was deleted. A
-new Send card for that draft carries a warning line. The row moves from
-live to consumed in one claim, so a Send click in the same moment and the
-check never both act. A send from the mail
+check reads the row too, for a day, although its card is closed: a mail
+sent since that press (`unsure_at`) turns the card to "Sent" and closes the
+rows, and with none found the card keeps saying that the mail may have gone
+out, never that it was deleted. A new Send card for that draft keeps the
+time of that press and carries a warning line. Cancel ends the look. A
+press that has no result after three minutes (the row is still `sending`,
+as after a restart of the bot) counts as one with no clear answer: the card
+and the conversation say so. The check settles a row only while it is as
+the check read it, so a click in the same moment and the check never both
+act. A send from the mail
 program settles its card about a minute after it leaves Drafts.
 
 **The send record** (`preprocessor/send_record.py`) keeps one line per
