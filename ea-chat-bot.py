@@ -538,7 +538,7 @@ from preprocessor.chatbot.cards import (  # noqa: E402,F401
     _event_values, _EVENT_LINE_CHARS, _EVENT_FIELD_CHARS, _EVENT_MAX_FIELDS, _EVENT_MAX_LINES,
     _show_link_targets, _card_csv_list, _person_text, _people_text, _event_text_lines,
     _people_lines, _event_card_fits, _card_short, _withhold_event_approval, _event_card,
-    _attendee_change, _event_head_fields, _event_update_card, _event_delete_card,
+    _attendee_change, _card_guests, _event_head_fields, _event_update_card, _event_delete_card,
     _ROOM_PICKER_FOOTER, _room_picker_card, _post_card, _card_ref,
 )
 
