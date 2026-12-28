@@ -454,9 +454,12 @@ RESIDENT_CONFIG=$("$OWNER_IO" read "$EA_DIR/config/ea-config.json" 2>/dev/null |
 HAS_WEBCHAT=$(printf '%s' "$RESIDENT_CONFIG" | python3 "$SCRIPT_DIR/scripts/install/install_plan.py" webchat \
     --private-dir "${EA_PRIVATE_DIR:-$OWNER_PRIVATE_DIR}" 2>/dev/null || echo 0)
 
+# The crontab there is now goes along: a health check line of your own,
+# outside this script's block, stays, and the block then gets no second one.
 if ! CRONTAB_ENTRIES=$(python3 "$SCRIPT_DIR/scripts/install/install_plan.py" cron --profile "$PROFILE" \
         --code "$CODE_DIR" --log-dir "$OWNER_LOG_DIR" --reports "$REPORT_SCHEDULE" \
-        --chat "$HAS_CHAT" --drafting "$HAS_DRAFTING" --webchat "$HAS_WEBCHAT"); then
+        --chat "$HAS_CHAT" --drafting "$HAS_DRAFTING" --webchat "$HAS_WEBCHAT" \
+        --crontab - <<<"$(crontab -l 2>/dev/null || true)"); then
     echo "scripts/install/setup.sh: could not write the cron lines (scripts/install/install_plan.py cron failed; its message is above)." >&2
     exit 1
 fi

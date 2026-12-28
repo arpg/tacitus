@@ -979,6 +979,7 @@ def test_changes_go_to_the_log_and_a_failure_to_the_status_light(tmp_path, monke
     # the file is one the sentinel counts
     import sentinel
     monkeypatch.setattr(sentinel, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(sentinel, "_bootstrap", lambda *a, **k: 0.0)   # no new install, whose first day is quiet
     ok, detail = sentinel.check_recent_failures()
     assert ok is False and record.name in detail
 

@@ -12,7 +12,8 @@ its mode):
     reports.schedule (weekdays, daily, or none, which leaves them to a run
     by hand), the ledger sync, the closure scrubber, the calendar
     reconciler, the persistence digest, the preferences digest, the
-    outbound review, the nightly closure labels and the quiet-hours flush;
+    outbound review, the nightly closure labels, the quiet-hours flush and
+    the health check (left out when the owner's own extra lines run it);
   - while drafting is on: the weekly style sync and the monthly style run;
   - assistant and collaborator: the chat checks, the intraday intake and
     deferred sends, which need the chat platform, and the web chat's
@@ -248,10 +249,12 @@ def render(profile: str | None, code: Path, ea_dir: Path, log_dir: Path, extra: 
     schedule = ea_config.get_report_schedule(ea_dir / "config" / "ea-config.json")
     block, _where = install_plan.chat_source(private, text)
     admissions = cfg.get("admissions_filter")
+    own = extra_lines(extra)
     jobs = install_plan.wanted_jobs(
         reports=schedule, chat=ea_config.PROFILE_FEATURES[mode]["chat"], drafting=drafting,
         webchat=install_plan.webchat_runs(block),
-        admissions=isinstance(admissions, dict) and bool(admissions.get("enabled")))
+        admissions=isinstance(admissions, dict) and bool(admissions.get("enabled")),
+        own_lines="\n".join(own))
     lines = [f"# EA cron jobs for the {mode} mode. Written by deploy/docker/crontab.py",
              "# at scheduler start; edit ~/.ea-private/crontab.extra to add lines."]
     if not install_plan.REPORT_DAYS[schedule]:
@@ -260,7 +263,7 @@ def render(profile: str | None, code: Path, ea_dir: Path, log_dir: Path, extra: 
     lines += [job(j, code, log_dir) for j in jobs]
     lines += plugin_lines(ea_dir, code, log_dir, private)
     lines += owner_lines(ea_dir, code, log_dir, private)
-    lines += extra_lines(extra)
+    lines += own
     return "\n".join(lines) + "\n"
 
 
