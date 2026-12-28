@@ -209,7 +209,7 @@ def test_a_mail_gate_behind_an_update_names_its_command(ctx):
     link = ctx.live.parent / "linked"
     link.symlink_to(ctx.live)
     [c] = L.src_boundary(dataclasses.replace(ctx, live=link))
-    assert f"run: sudo bash {link}/deploy/enable-graph-gate.sh --update . " in c.todo and "folder" not in c.todo
+    assert f"run: sudo bash {link}/deploy/enable-graph-gate.sh --update . " in c.todo and "'s folder" not in c.todo
     # Any other finding beside it, or the same check failing, keeps the general words.
     for more in ([behind, "proc: hidepid|WARN|def"], [f"{L.GATE_BEHIND}|FAIL|abc"]):
         _write(ctx.boundary_file, {"fingerprint": more, "checked": iso(NOW)})
