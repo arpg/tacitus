@@ -1324,8 +1324,8 @@ function renderChannels() {
   document.body.classList.toggle('no-rooms', !all.length);
   const chips = chipOrder(lens, all).map((c) => chip(c, channelName(c), waitingIn(c), newIn(c.id), c === lens));
   const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
-  let room = 0, used = 0;
-  const fit = () => { room = row.clientWidth; used = every ? every.offsetWidth : 0;
+  let room = Infinity, used = 0;
+  const fit = () => { room = Math.min(room, row.clientWidth); used = every ? every.offsetWidth : 0;
     let full = false; // in order: a chip that does not fit ends the line, so a later one never takes an earlier one's place
     return room ? chips.filter((el) => { const w = (used ? gap : 0) + el.offsetWidth; if (full || used + w > room) { full = true; return false; } used += w; return true; }) : chips; };
   // One or two projects: their chips alone, unless the line cannot hold them; archived ones count, the explorer is where they wait.
@@ -1333,7 +1333,8 @@ function renderChannels() {
   const label = (left) => { $('all-rooms').textContent = left ? `Projects +${left}` : 'Projects';
     $('all-rooms').setAttribute('aria-label', left ? `Projects: ${left} more not shown` : 'Projects'); };
   let keep = [];
-  for (let pass = 0; pass < 3; pass++) { // Projects' count changes its width, and so the row's: fit again until they agree
+  label(0);
+  for (let pass = 0; pass < 3; pass++) { // Projects' count changes its width, and so the row's: fit again in the narrower one
     row.replaceChildren(...[every, ...chips].filter(Boolean));
     if (!pass) chips.forEach(wordFit); // a long name: its first words whole
     keep = fit();
@@ -1344,7 +1345,7 @@ function renderChannels() {
       keep.splice(0, keep.length, chips[0]);
     }
     label(all.length - keep.length);
-    if (row.clientWidth === room) break;
+    if (row.clientWidth >= room) break;
   }
   row.replaceChildren(...[every, ...keep.sort((a, b) => a.textContent.localeCompare(b.textContent))].filter(Boolean));
   const back = had && [...row.children].find((el) => el.getAttribute('href') === had);
