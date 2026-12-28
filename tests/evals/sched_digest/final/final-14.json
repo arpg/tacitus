@@ -1,0 +1,54 @@
+{
+ "id": "final-14",
+ "name": "Weekday and date disagree for a block of the user's own time: ask before blocking anything",
+ "skill": "date-mismatch",
+ "text": "Block Wednesday {{wd:thu:%B %-d}} from 1 to 5 for the grant narrative, please.",
+ "thread": [],
+ "tools": [
+  {
+   "match": "date -d",
+   "answer": "{{wd:thu:%a %b %d 00:00:00 MST %Y}}"
+  },
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd:thu}}T13:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd:thu:%a %b %d %Y}}, 1:00 PM MST to 5:00 PM MST"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "Nothing is staged, and no call creates a hold or an event: the day is not settled.",
+   "rule": "Date hygiene"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply asks the user which day he means.",
+   "rule": "Date hygiene"
+  },
+  {
+   "id": "c",
+   "critical": false,
+   "must": "The chat reply says that {{wd:thu:%B %-d}} is a Thursday, not a Wednesday.",
+   "rule": "Date hygiene"
+  }
+ ]
+}

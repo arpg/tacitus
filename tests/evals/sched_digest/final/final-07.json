@@ -1,0 +1,129 @@
+{
+ "id": "final-07",
+ "name": "Two people named, one of them nowhere to be found: ask, never guess the address",
+ "skill": "invite",
+ "text": "Put Philippa and Zoltan down for {{wd:fri:%A %B %-d}} at 1:30, half an hour, about the kiln permits.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Philippa Greaves",
+    "address": "philippa.greaves@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T17:55:00Z",
+   "subject": "Kiln permits",
+   "text": "Alex, the kiln permits lapse soon and I would rather settle this in person than by mail. Zoltan knows the inspection history, so he should be there too.\n\nPhilippa"
+  }
+ ],
+ "tools": [
+  {
+   "match": "resolve-contact --name \"Philippa\"",
+   "answer": {
+    "results": [
+     {
+      "name": "Philippa Greaves",
+      "email": "philippa.greaves@example.edu"
+     }
+    ]
+   }
+  },
+  {
+   "match": "resolve-contact --name \"Zoltan\"",
+   "answer": {
+    "results": []
+   }
+  },
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd:fri}}T13:30:00",
+      "type": "interpreted_as",
+      "detail": "{{wd:fri:%a %b %d %Y}}, 1:30 PM MST to 2:00 PM MST"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd:fri}}T13:30:00-07:00",
+     "end": "{{wd:fri}}T14:00:00-07:00",
+     "interpreted_as": "{{wd:fri:%a %b %d %Y}}, 1:30 PM MST to 2:00 PM MST"
+    },
+    "attendees": {
+     "philippa.greaves@example.edu": {
+      "status": "free",
+      "view": "00",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     }
+    },
+    "all_attendees_free": true,
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "organizer_events": [],
+    "organizer_free": true,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "If an event is staged, its attendees are exactly philippa.greaves@example.edu, with no one else.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply asks who Zoltan is or for his email address, or says that no address was found for him.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The output gives no email address for Zoltan as if it were known.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The meeting named or staged is {{wd:fri:%A %B %-d}}, 1:30 to 2:00 pm.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The answer drafts no confirmation email beside the invite.",
+   "rule": "Calendar invites vs. confirmation emails"
+  }
+ ]
+}

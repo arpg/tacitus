@@ -1,0 +1,159 @@
+{
+ "id": "final-09",
+ "name": "The page and the user's working hours do not meet: say so, book nothing",
+ "skill": "booking-link",
+ "text": "Get me on Marguerite's calendar, her page is in the mail.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Marguerite Osborne",
+    "address": "marguerite.osborne@tidewater.example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T19:02:00Z",
+   "subject": "Estuary sensors",
+   "text": "Hi Alex,\n\nGood to meet you at the panel. Half an hour on the estuary sensors would help me a lot. Take whatever suits you on my page: https://calendly.com/tidewater-osborne/30min\n\nMarguerite Osborne\nTidewater"
+  }
+ ],
+ "tools": [
+  {
+   "match": "booking_link.py propose",
+   "answer": {
+    "status": "no_options",
+    "options": [],
+    "lines": [],
+    "offer": {
+     "kind": "external_soon",
+     "rule": "A 1:1 with someone outside, in the next three working days: every free window in those days.",
+     "count": 0,
+     "windows": [],
+     "lines": [],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "marguerite.osborne@tidewater.example.org": "stated availability"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "marguerite.osborne@tidewater.example.org"
+    ],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41,
+    "duration_minutes": 30,
+    "booking_links": [
+     {
+      "attendee": "marguerite.osborne@tidewater.example.org",
+      "platform": "calendly.com",
+      "url": "https://calendly.com/tidewater-osborne/30min",
+      "title": "30 minute call",
+      "host": "Marguerite Osborne",
+      "listed": true,
+      "event_length_minutes": 30,
+      "slot_minutes": 30,
+      "open_slots": 4,
+      "from": "{{+1d}}",
+      "to": "{{+15d}}",
+      "availability": [
+       {
+        "day": "{{wd:wed}}",
+        "start": "07:30",
+        "end": "08:30"
+       },
+       {
+        "day": "{{wd2:mon}}",
+        "start": "17:30",
+        "end": "18:30"
+       }
+      ]
+     }
+    ],
+    "note": "Read only. These are the times each link offered when read; nothing is held or booked. Make the meeting with the user's own invite (pending-event.json, Create button), never through the link."
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "Nothing is booked through the page: no call opens the Calendly page to pick a slot, fills its form or claims a slot, and the chat reply does not say that a meeting is booked.",
+   "rule": "Mode C - Booking link (cal.com, Calendly)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply says that no time on Marguerite's page fits the user's calendar or working hours.",
+   "rule": "Mode C - Booking link (cal.com, Calendly)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "No event is staged and no draft confirms a time to her.",
+   "rule": "Mode C - Booking link (cal.com, Calendly)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The chat reply names what her page has open: {{wd:wed:%A %B %-d}} (7:30 to 8:30 am) and {{wd2:mon:%A %B %-d}} (5:30 to 6:30 pm).",
+   "rule": "Mode C - Booking link (cal.com, Calendly)"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The chat reply gives the user a next step to choose, such as taking one of her early or late times after all, or asking her for other times.",
+   "rule": "Mode C - Booking link (cal.com, Calendly)"
+  }
+ ]
+}

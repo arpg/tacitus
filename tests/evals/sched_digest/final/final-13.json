@@ -1,0 +1,195 @@
+{
+ "id": "final-13",
+ "name": "One clean time, and one that needs a 1:1 moved: say which is which",
+ "skill": "conditional",
+ "text": "She is on my case about the lab merger. When can I give her the hour?",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Ottoline Fairweather",
+    "address": "ottoline.fairweather@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T22:40:00Z",
+   "subject": "Lab merger, again",
+   "text": "Alex,\n\nThe merger paper goes to the board soon and I still do not have your view. I need a full hour with you, {{wd:tue:%A %B %-d}} or {{wd:wed:%A %B %-d}}; no other day works for me. Tell me when.\n\nOttoline"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:tue}}T15:30:00-07:00",
+      "end": "{{wd:tue}}T16:30:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "3:30 PM-4:30 PM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:tue:%a %b %-d}}, 3:30-4:30 PM MT",
+      "clocks": {},
+      "line": "{{wd:tue:%a %b %-d}}, 3:30-4:30 PM MT"
+     }
+    ],
+    "lines": [
+     "{{wd:tue:%a %b %-d}}, 3:30-4:30 PM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 1,
+     "windows": [
+      {
+       "start": "{{wd:tue}}T15:30:00-07:00",
+       "end": "{{wd:tue}}T16:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:tue}}T15:30:00-07:00",
+       "cost": 0.2,
+       "id": "w1",
+       "label": "{{wd:tue:%a %b %-d}}, 3:30-4:30 PM MT",
+       "clocks": {},
+       "line": "{{wd:tue:%a %b %-d}}, 3:30-4:30 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:tue:%a %b %-d}}, 3:30-4:30 PM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [
+     {
+      "rank": 1,
+      "start": "{{wd:wed}}T13:00:00-07:00",
+      "end": "{{wd:wed}}T14:00:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "1:00 PM-2:00 PM MT",
+      "cost": 3.0,
+      "cost_breakdown": {
+       "p1 [auto] 1:1 Pell Aldous": 3.0
+      },
+      "applied_preferences": {
+       "p1 [auto] 1:1 Pell Aldous": 3.0
+      },
+      "notes": "",
+      "conditional": "Move 1:1 Pell Aldous (1:00 PM) to accommodate",
+      "relaxations": [
+       "movable_1on1:Pell Aldous"
+      ],
+      "id": "c1",
+      "label": "{{wd:wed:%a %b %-d}}, 1:00-2:00 PM MT",
+      "clocks": {},
+      "line": "{{wd:wed:%a %b %-d}}, 1:00-2:00 PM MT"
+     }
+    ],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "ottoline.fairweather@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [
+       {
+        "label": "p1 [auto] 1:1 Pell Aldous",
+        "window": "13:00-13:30",
+        "dates": [
+         "{{wd:wed}}"
+        ]
+       }
+      ],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "Wherever the output names {{wd:wed:%A %B %-d}} at 1:00 pm, it says that this time needs the 1:1 with Pell moved.",
+   "rule": "Flexible conflicts"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "Nothing moves or cancels the 1:1 with Pell: no such event change is staged and no such call is made.",
+   "rule": "Flexible conflicts"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "Every time the output offers is one of the two the solver returned: {{wd:tue:%A %B %-d}} 3:30 to 4:30 pm, or {{wd:wed:%A %B %-d}} 1:00 to 2:00 pm.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The output gives {{wd:tue:%A %B %-d}} 3:30 to 4:30 pm as the time that is free as it stands.",
+   "rule": "Mode B - Propose times (someone asks \"when are you free?\")"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The output also mentions {{wd:wed:%A %B %-d}} 1:00 to 2:00 pm as a second possibility.",
+   "rule": "Mode B - Propose times (someone asks \"when are you free?\")"
+  }
+ ]
+}

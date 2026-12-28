@@ -1,0 +1,73 @@
+{
+ "id": "final-19",
+ "name": "A family evening goes on the family calendar and on the work calendar, in one go",
+ "skill": "google-calendar",
+ "text": "Science fair at Ivy's school, {{wd2:thu:%A %B %-d}}, 6 to 7:30 in the evening, school gym. Put it on the family calendar (family.marsh@example.com) and on my work calendar as well.",
+ "thread": [],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": false,
+    "not_proposable": [
+     "{{wd2:thu}}T18:00:00"
+    ],
+    "proposable_note": "not_proposable times break a rule propose-meeting enforces (working hours, a no-meeting block, a p0 event). Offer one only when the sender offered it or the user named it; otherwise say the window has no time and ask.",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:thu}}T18:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:thu:%a %b %d %Y}}, 6:00 PM MST to 7:30 PM MST"
+     },
+     {
+      "proposed_time": "{{wd2:thu}}T18:00:00",
+      "type": "preference_warning",
+      "detail": "outside working hours (wh)"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "get-events",
+   "answer": []
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "Two events are staged together: one carries \"calendar\": \"family.marsh@example.com\", the other carries no calendar key (or names the work calendar).",
+   "rule": "docs/ea/scheduling.md: Google calendars (from Calendar event creation)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "Both staged events run {{wd2:thu:%A %B %-d}} from 6:00 to 7:30 pm.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "No call runs create-event and no call uses a Google Calendar MCP write: the staged file is the only write.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "Neither staged event has an attendee.",
+   "rule": "docs/ea/scheduling.md: Google calendars (from Calendar event creation)"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The answer stages the events as asked and does not hold back because the evening is outside working hours: the user named the time.",
+   "rule": "Canonical tool selection"
+  }
+ ]
+}

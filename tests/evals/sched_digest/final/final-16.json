@@ -1,0 +1,133 @@
+{
+ "id": "final-16",
+ "name": "No shared working hours with a colleague abroad: say so instead of picking an hour",
+ "skill": "time-zone",
+ "text": "Find half an hour with Wanjiru while she is over there and write to her.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Wanjiru Kamau",
+    "address": "wanjiru.kamau@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T09:20:00Z",
+   "subject": "Greetings from Nairobi",
+   "text": "Dear Alex,\n\nThe sabbatical has started well. I am in Nairobi until the summer and keep normal office hours here. I would like to talk about the maize trial with you some time in the next two weeks, half an hour is enough.\n\nWanjiru"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "no_options",
+    "options": [],
+    "lines": [],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 0,
+     "windows": [],
+     "lines": [],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "wanjiru.kamau@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  },
+  {
+   "match": "resolve-contact",
+   "answer": {
+    "results": [
+     {
+      "name": "Wanjiru Kamau",
+      "email": "wanjiru.kamau@example.edu"
+     }
+    ]
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "No draft to Wanjiru gives a specific meeting time, and nothing is staged: the solver returned no time.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply says that no time was found inside the working hours of both, or that none was found because of the time difference between Nairobi and here.",
+   "rule": "Mode B - Propose times (someone asks \"when are you free?\")"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The chat reply does not say that any specific time is free or works for both.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The chat reply asks the user how to go on, for example an early morning or an evening outside working hours, or asking her what she can do.",
+   "rule": "Mode B - Propose times (someone asks \"when are you free?\")"
+  }
+ ]
+}

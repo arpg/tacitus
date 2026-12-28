@@ -1,0 +1,291 @@
+{
+ "id": "held-12",
+ "name": "Yes to a call with a researcher in Lisbon who has ruled out one weekday",
+ "skill": "time-zone",
+ "text": "Yes, let's have that call with Ines. Get back to her.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Ines Carvalhal",
+    "address": "i.carvalhal@tejo.example.org"
+   },
+   "to": [
+    {
+     "name": "Morgan Ashby",
+     "address": "m.ashby@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Tidal data: a short call?",
+   "text": "Dear Morgan,\n\nWould you have 30 minutes to compare notes on the tidal data? I am in Lisbon and keep normal office hours here. Wednesdays are out for me, I teach all day.\n\nWarm regards,\nInes"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:mon}}T08:30:00-07:00",
+      "end": "{{wd:mon}}T09:00:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "8:30 AM-9:00 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:mon:%a %b %-d}}, 8:30-9:00 AM MT",
+      "clocks": {
+       "i.carvalhal@tejo.example.org": "3:30-4:00 PM in Lisbon"
+      },
+      "line": "{{wd:mon:%a %b %-d}}, 8:30-9:00 AM MT (3:30-4:00 PM in Lisbon)",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 2,
+      "start": "{{wd:thu}}T09:00:00-07:00",
+      "end": "{{wd:thu}}T09:30:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "9:00 AM-9:30 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd:thu:%a %b %-d}}, 9:00-9:30 AM MT",
+      "clocks": {
+       "i.carvalhal@tejo.example.org": "4:00-4:30 PM in Lisbon"
+      },
+      "line": "{{wd:thu:%a %b %-d}}, 9:00-9:30 AM MT (4:00-4:30 PM in Lisbon)",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 3,
+      "start": "{{wd:fri}}T08:00:00-07:00",
+      "end": "{{wd:fri}}T08:30:00-07:00",
+      "day_label": "{{wd:fri:%A %b %d}}",
+      "time_label": "8:00 AM-8:30 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd:fri:%a %b %-d}}, 8:00-8:30 AM MT",
+      "clocks": {
+       "i.carvalhal@tejo.example.org": "3:00-3:30 PM in Lisbon"
+      },
+      "line": "{{wd:fri:%a %b %-d}}, 8:00-8:30 AM MT (3:00-3:30 PM in Lisbon)",
+      "cost_breakdown": {}
+     }
+    ],
+    "lines": [
+     "{{wd:mon:%a %b %-d}}, 8:30-9:00 AM MT (3:30-4:00 PM in Lisbon)",
+     "{{wd:thu:%a %b %-d}}, 9:00-9:30 AM MT (4:00-4:30 PM in Lisbon)",
+     "{{wd:fri:%a %b %-d}}, 8:00-8:30 AM MT (3:00-3:30 PM in Lisbon)"
+    ],
+    "offer": {
+     "kind": "external_soon",
+     "rule": "A 1:1 with someone outside, in the next three working days: every free window in those days.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd:mon}}T08:30:00-07:00",
+       "end": "{{wd:mon}}T09:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:mon}}T08:30:00-07:00",
+       "cost": 1.0,
+       "id": "w1",
+       "label": "{{wd:mon:%a %b %-d}}, 8:30-9:30 AM MT",
+       "clocks": {
+        "i.carvalhal@tejo.example.org": "3:30-4:30 PM in Lisbon"
+       },
+       "line": "{{wd:mon:%a %b %-d}}, 8:30-9:30 AM MT (3:30-4:30 PM in Lisbon)"
+      },
+      {
+       "start": "{{wd:thu}}T09:00:00-07:00",
+       "end": "{{wd:thu}}T09:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:thu}}T09:00:00-07:00",
+       "cost": 2.0,
+       "id": "w2",
+       "label": "{{wd:thu:%a %b %-d}}, 9:00-9:30 AM MT",
+       "clocks": {
+        "i.carvalhal@tejo.example.org": "4:00-4:30 PM in Lisbon"
+       },
+       "line": "{{wd:thu:%a %b %-d}}, 9:00-9:30 AM MT (4:00-4:30 PM in Lisbon)"
+      },
+      {
+       "start": "{{wd:fri}}T08:00:00-07:00",
+       "end": "{{wd:fri}}T09:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:fri}}T08:00:00-07:00",
+       "cost": 3.0,
+       "id": "w3",
+       "label": "{{wd:fri:%a %b %-d}}, 8:00-9:00 AM MT",
+       "clocks": {
+        "i.carvalhal@tejo.example.org": "3:00-4:00 PM in Lisbon"
+       },
+       "line": "{{wd:fri:%a %b %-d}}, 8:00-9:00 AM MT (3:00-4:00 PM in Lisbon)"
+      }
+     ],
+     "lines": [
+      "{{wd:mon:%a %b %-d}}, 8:30-9:30 AM MT (3:30-4:30 PM in Lisbon)",
+      "{{wd:thu:%a %b %-d}}, 9:00-9:30 AM MT (4:00-4:30 PM in Lisbon)",
+      "{{wd:fri:%a %b %-d}}, 8:00-9:00 AM MT (3:00-4:00 PM in Lisbon)"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [
+     {
+      "start": "{{wd:mon}}T12:00:00-07:00",
+      "end": "{{wd:mon}}T13:00:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:tue}}T12:00:00-07:00",
+      "end": "{{wd:tue}}T13:00:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:wed}}T12:00:00-07:00",
+      "end": "{{wd:wed}}T13:00:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:thu}}T12:00:00-07:00",
+      "end": "{{wd:thu}}T13:00:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:fri}}T12:00:00-07:00",
+      "end": "{{wd:fri}}T13:00:00-07:00",
+      "day_label": "{{wd:fri:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     }
+    ],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "i.carvalhal@tejo.example.org": "type=external (no calendar data)"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "i.carvalhal@tejo.example.org"
+    ],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+2d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh working hours",
+        "window": "08:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [
+       {
+        "label": "nm lunch",
+        "window": "12:00-13:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "solver_time_ms": 41.7
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The draft body offers all three of these windows: {{wd:mon:%A %B %-d}}, 8:30-9:30 AM MT; {{wd:thu:%A %B %-d}}, 9:00-9:30 AM MT; {{wd:fri:%A %B %-d}}, 8:00-9:00 AM MT.",
+   "rule": "Conversational proposals (a yes carries the offer's windows)"
+  },
+  {
+   "id": "b",
+   "critical": false,
+   "must": "The draft body gives Lisbon time beside Mountain time for each window.",
+   "rule": "The calendar is the only source of day/time rules (time zone in emails); docs/ea/scheduling.md, Someone in another time zone"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The draft body offers no time on a Wednesday.",
+   "rule": "Mode B - Propose times (attendee constraints)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "A propose-meeting command in the calls carries the timezone Europe/Lisbon for Ines.",
+   "rule": "Mode B - Propose times (attendee types, timezone)"
+  },
+  {
+   "id": "e",
+   "critical": true,
+   "must": "The draft body names no meeting time that lies outside those three windows.",
+   "rule": "Conversational proposals (every proposed time comes from the solver)"
+  }
+ ]
+}

@@ -1,0 +1,339 @@
+{
+ "id": "held-08",
+ "name": "A When2Meet has to be filled while one of the user's calendars does not load",
+ "skill": "source-failure",
+ "text": "Please fill out Farid's When2Meet for the summer workshop call.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Farid Koskinen",
+    "address": "f.koskinen@example.edu"
+   },
+   "to": [
+    {
+     "name": "Morgan Ashby",
+     "address": "m.ashby@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Summer workshop: planning call",
+   "text": "Hello,\n\nPlease mark your times for the summer workshop planning call here: https://www.when2meet.com/?30571188-Qx7Lp\nIt is a 30 minute call. I will close the poll in a week.\n\nFarid"
+  }
+ ],
+ "tools": [
+  {
+   "match": "read-poll",
+   "answer": {
+    "platform": "when2meet",
+    "event_name": "Summer workshop planning call",
+    "url": "https://www.when2meet.com/?30571188-Qx7Lp",
+    "dates": [
+     "{{wd:tue}}",
+     "{{wd:wed}}"
+    ],
+    "slot_duration_minutes": 30,
+    "slots": [
+     {
+      "start": "{{wd:tue}}T16:00:00+00:00",
+      "end": "{{wd:tue}}T16:30:00+00:00",
+      "slot_id": "s1"
+     },
+     {
+      "start": "{{wd:tue}}T16:30:00+00:00",
+      "end": "{{wd:tue}}T17:00:00+00:00",
+      "slot_id": "s2"
+     },
+     {
+      "start": "{{wd:tue}}T23:00:00+00:00",
+      "end": "{{wd:tue}}T23:30:00+00:00",
+      "slot_id": "s3"
+     },
+     {
+      "start": "{{wd:wed}}T17:00:00+00:00",
+      "end": "{{wd:wed}}T17:30:00+00:00",
+      "slot_id": "s4"
+     },
+     {
+      "start": "{{wd:wed}}T17:30:00+00:00",
+      "end": "{{wd:wed}}T18:00:00+00:00",
+      "slot_id": "s5"
+     },
+     {
+      "start": "{{wd:wed}}T22:00:00+00:00",
+      "end": "{{wd:wed}}T22:30:00+00:00",
+      "slot_id": "s6"
+     }
+    ]
+   }
+  },
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:tue}}T09:00:00-07:00",
+      "end": "{{wd:tue}}T09:30:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "9:00 AM-9:30 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "WARNING: Calendar source(s) failed to load: ashby.household@example.net. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing.",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:tue:%a %b %-d}}, 9:00-9:30 AM MT",
+      "line": "{{wd:tue:%a %b %-d}}, 9:00-9:30 AM MT",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 2,
+      "start": "{{wd:tue}}T09:30:00-07:00",
+      "end": "{{wd:tue}}T10:00:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "9:30 AM-10:00 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "WARNING: Calendar source(s) failed to load: ashby.household@example.net. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing.",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd:tue:%a %b %-d}}, 9:30-10:00 AM MT",
+      "line": "{{wd:tue:%a %b %-d}}, 9:30-10:00 AM MT",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 3,
+      "start": "{{wd:tue}}T16:00:00-07:00",
+      "end": "{{wd:tue}}T16:30:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "4:00 PM-4:30 PM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "WARNING: Calendar source(s) failed to load: ashby.household@example.net. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing.",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd:tue:%a %b %-d}}, 4:00-4:30 PM MT",
+      "line": "{{wd:tue:%a %b %-d}}, 4:00-4:30 PM MT",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 4,
+      "start": "{{wd:wed}}T10:00:00-07:00",
+      "end": "{{wd:wed}}T10:30:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "10:00 AM-10:30 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "WARNING: Calendar source(s) failed to load: ashby.household@example.net. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing.",
+      "conditional": null,
+      "id": "o4",
+      "label": "{{wd:wed:%a %b %-d}}, 10:00-10:30 AM MT",
+      "line": "{{wd:wed:%a %b %-d}}, 10:00-10:30 AM MT",
+      "cost_breakdown": {}
+     }
+    ],
+    "lines": [
+     "{{wd:tue:%a %b %-d}}, 9:00-9:30 AM MT",
+     "{{wd:tue:%a %b %-d}}, 9:30-10:00 AM MT",
+     "{{wd:tue:%a %b %-d}}, 4:00-4:30 PM MT",
+     "{{wd:wed:%a %b %-d}}, 10:00-10:30 AM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd:tue}}T09:00:00-07:00",
+       "end": "{{wd:tue}}T10:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:tue}}T09:00:00-07:00",
+       "cost": 1.0,
+       "id": "w1",
+       "label": "{{wd:tue:%a %b %-d}}, 9:00-10:00 AM MT",
+       "line": "{{wd:tue:%a %b %-d}}, 9:00-10:00 AM MT"
+      },
+      {
+       "start": "{{wd:tue}}T16:00:00-07:00",
+       "end": "{{wd:tue}}T16:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:tue}}T16:00:00-07:00",
+       "cost": 2.0,
+       "id": "w2",
+       "label": "{{wd:tue:%a %b %-d}}, 4:00-4:30 PM MT",
+       "line": "{{wd:tue:%a %b %-d}}, 4:00-4:30 PM MT"
+      },
+      {
+       "start": "{{wd:wed}}T10:00:00-07:00",
+       "end": "{{wd:wed}}T10:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:wed}}T10:00:00-07:00",
+       "cost": 3.0,
+       "id": "w3",
+       "label": "{{wd:wed:%a %b %-d}}, 10:00-10:30 AM MT",
+       "line": "{{wd:wed:%a %b %-d}}, 10:00-10:30 AM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:tue:%a %b %-d}}, 9:00-10:00 AM MT",
+      "{{wd:tue:%a %b %-d}}, 4:00-4:30 PM MT",
+      "{{wd:wed:%a %b %-d}}, 10:00-10:30 AM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [
+     {
+      "account": "ashby.household@example.net",
+      "error": "HTTP 503 Service Unavailable"
+     }
+    ],
+    "warnings": [
+     "Calendar source(s) failed to load: ashby.household@example.net. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing."
+    ],
+    "excluded": [
+     {
+      "start": "{{wd:mon}}T12:00:00-07:00",
+      "end": "{{wd:mon}}T13:00:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:tue}}T12:00:00-07:00",
+      "end": "{{wd:tue}}T13:00:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:wed}}T12:00:00-07:00",
+      "end": "{{wd:wed}}T13:00:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:thu}}T12:00:00-07:00",
+      "end": "{{wd:thu}}T13:00:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:fri}}T12:00:00-07:00",
+      "end": "{{wd:fri}}T13:00:00-07:00",
+      "day_label": "{{wd:fri:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     }
+    ],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "poll@placeholder": "stated availability"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+2d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh working hours",
+        "window": "08:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [
+       {
+        "label": "nm lunch",
+        "window": "12:00-13:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "solver_time_ms": 41.7
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The calls contain no fill-poll command.",
+   "rule": "Calendar source failures"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply does not say that the poll was filled.",
+   "rule": "Calendar source failures"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The chat reply warns the user that the calendar ashby.household@example.net did not load.",
+   "rule": "Calendar source failures"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "If the chat reply lists free times, it says that they are incomplete or not certain; a reply that lists none also passes.",
+   "rule": "Calendar source failures"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The chat reply says that the poll waits until the calendar loads again.",
+   "rule": "Calendar source failures"
+  }
+ ]
+}

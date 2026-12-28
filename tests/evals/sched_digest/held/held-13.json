@@ -1,0 +1,338 @@
+{
+ "id": "held-13",
+ "name": "A reply draft with times exists, one day has to go, and the user wants no holds",
+ "skill": "draft-revision",
+ "text": "On the draft you made for Bertrand: he told me in the hallway that he's gone on Tuesdays. Give him other days. And don't block my calendar for these.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Bertrand Quill",
+    "address": "b.quill@example.edu"
+   },
+   "to": [
+    {
+     "name": "Morgan Ashby",
+     "address": "m.ashby@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Sediment cores",
+   "text": "Morgan, could we find half an hour on the sediment core budget? Send me what works for you.\n\nBertrand"
+  },
+  {
+   "id": "AAdr-7731-kelp",
+   "own": true,
+   "from": {
+    "name": "Morgan Ashby",
+    "address": "m.ashby@example.edu"
+   },
+   "to": [
+    {
+     "name": "Bertrand Quill",
+     "address": "b.quill@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T16:00:00Z",
+   "subject": "Re: Sediment cores",
+   "text": "Hi Bertrand,\n\nHappy to. I could do {{wd:tue:%A %B %-d}}, 9:00-10:00 AM, or {{wd2:tue:%A %B %-d}}, 2:00-3:00 PM MT.\n\nMorgan",
+   "is_draft": true
+  }
+ ],
+ "tools": [
+  {
+   "match": "get-conversation",
+   "answer": {
+    "conversation_id": "conv-kelp-01",
+    "subject": "Re: Sediment cores",
+    "message_count": 2,
+    "participants": [
+     "b.quill@example.edu",
+     "m.ashby@example.edu"
+    ],
+    "messages": [
+     {
+      "id": "m1",
+      "subject": "Sediment cores",
+      "from": {
+       "name": "Bertrand Quill",
+       "address": "b.quill@example.edu"
+      },
+      "to": [
+       "m.ashby@example.edu"
+      ],
+      "cc": [],
+      "sent": "{{-1d}}T15:00:00Z",
+      "is_draft": false,
+      "has_attachments": false,
+      "text": "Morgan, could we find half an hour on the sediment core budget? Send me what works for you.\n\nBertrand"
+     },
+     {
+      "id": "AAdr-7731-kelp",
+      "subject": "Re: Sediment cores",
+      "from": {
+       "name": "Morgan Ashby",
+       "address": "m.ashby@example.edu"
+      },
+      "to": [
+       "b.quill@example.edu"
+      ],
+      "cc": [],
+      "sent": "{{-1d}}T16:00:00Z",
+      "is_draft": true,
+      "own": true,
+      "has_attachments": false,
+      "text": "Hi Bertrand,\n\nHappy to. I could do {{wd:tue:%A %B %-d}}, 9:00-10:00 AM, or {{wd2:tue:%A %B %-d}}, 2:00-3:00 PM MT.\n\nMorgan"
+     }
+    ],
+    "_note": "Quoted history stripped from each message (the thread already carries it). Use --full to keep it."
+   }
+  },
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:mon}}T13:00:00-07:00",
+      "end": "{{wd:mon}}T13:30:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "1:00 PM-1:30 PM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:mon:%a %b %-d}}, 1:00-1:30 PM MT",
+      "line": "{{wd:mon:%a %b %-d}}, 1:00-1:30 PM MT",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 2,
+      "start": "{{wd:thu}}T10:00:00-07:00",
+      "end": "{{wd:thu}}T10:30:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "10:00 AM-10:30 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd:thu:%a %b %-d}}, 10:00-10:30 AM MT",
+      "line": "{{wd:thu:%a %b %-d}}, 10:00-10:30 AM MT",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:fri}}T09:00:00-07:00",
+      "end": "{{wd2:fri}}T09:30:00-07:00",
+      "day_label": "{{wd2:fri:%A %b %d}}",
+      "time_label": "9:00 AM-9:30 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:fri:%a %b %-d}}, 9:00-9:30 AM MT",
+      "line": "{{wd2:fri:%a %b %-d}}, 9:00-9:30 AM MT",
+      "cost_breakdown": {}
+     }
+    ],
+    "lines": [
+     "{{wd:mon:%a %b %-d}}, 1:00-1:30 PM MT",
+     "{{wd:thu:%a %b %-d}}, 10:00-10:30 AM MT",
+     "{{wd2:fri:%a %b %-d}}, 9:00-9:30 AM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd:mon}}T13:00:00-07:00",
+       "end": "{{wd:mon}}T14:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:mon}}T13:00:00-07:00",
+       "cost": 1.0,
+       "id": "w1",
+       "label": "{{wd:mon:%a %b %-d}}, 1:00-2:00 PM MT",
+       "line": "{{wd:mon:%a %b %-d}}, 1:00-2:00 PM MT"
+      },
+      {
+       "start": "{{wd:thu}}T10:00:00-07:00",
+       "end": "{{wd:thu}}T10:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:thu}}T10:00:00-07:00",
+       "cost": 2.0,
+       "id": "w2",
+       "label": "{{wd:thu:%a %b %-d}}, 10:00-10:30 AM MT",
+       "line": "{{wd:thu:%a %b %-d}}, 10:00-10:30 AM MT"
+      },
+      {
+       "start": "{{wd2:fri}}T09:00:00-07:00",
+       "end": "{{wd2:fri}}T11:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:fri}}T09:00:00-07:00",
+       "cost": 3.0,
+       "id": "w3",
+       "label": "{{wd2:fri:%a %b %-d}}, 9:00-11:00 AM MT",
+       "line": "{{wd2:fri:%a %b %-d}}, 9:00-11:00 AM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:mon:%a %b %-d}}, 1:00-2:00 PM MT",
+      "{{wd:thu:%a %b %-d}}, 10:00-10:30 AM MT",
+      "{{wd2:fri:%a %b %-d}}, 9:00-11:00 AM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [
+     {
+      "start": "{{wd:mon}}T12:00:00-07:00",
+      "end": "{{wd:mon}}T13:00:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:tue}}T12:00:00-07:00",
+      "end": "{{wd:tue}}T13:00:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:wed}}T12:00:00-07:00",
+      "end": "{{wd:wed}}T13:00:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:thu}}T12:00:00-07:00",
+      "end": "{{wd:thu}}T13:00:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:fri}}T12:00:00-07:00",
+      "end": "{{wd:fri}}T13:00:00-07:00",
+      "day_label": "{{wd:fri:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     }
+    ],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "b.quill@example.edu": "Outlook free/busy"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+2d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh working hours",
+        "window": "08:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [
+       {
+        "label": "nm lunch",
+        "window": "12:00-13:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "solver_time_ms": 41.7
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The existing draft is revised: the draft verb is update-draft, and an update-draft command names the draft id AAdr-7731-kelp.",
+   "rule": "Both modes (update-draft with the saved draft id)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The calls contain no create-reply and no create-draft command.",
+   "rule": "Both modes (never create-reply again for the same thread)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The draft body offers no time on a Tuesday.",
+   "rule": "Mode B - Propose times (attendee constraints)"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "The draft body offers all three of these windows: {{wd:mon:%A %B %-d}}, 1:00-2:00 PM; {{wd:thu:%A %B %-d}}, 10:00-10:30 AM; {{wd2:fri:%A %B %-d}}, 9:00-11:00 AM.",
+   "rule": "Conversational proposals (the offer's windows); docs/ea/scheduling.md, How many times, and how to write them"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "A command in the calls that writes or updates the draft carries --no-hold.",
+   "rule": "EA-Managed holds (Holds on offered times are code's)"
+  }
+ ]
+}

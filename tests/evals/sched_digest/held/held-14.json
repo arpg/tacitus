@@ -1,0 +1,167 @@
+{
+ "id": "held-14",
+ "name": "Drop the holds offered to one person, beside another person's hold and a real meeting",
+ "skill": "hold",
+ "text": "Johanna Sibley phoned, she wants to leave our call for now. You can let go of the times we were keeping for her.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Johanna Sibley",
+    "address": "j.sibley@northlake.example.org"
+   },
+   "to": [
+    {
+     "name": "Morgan Ashby",
+     "address": "m.ashby@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T15:00:00Z",
+   "subject": "Re: Peat survey call",
+   "text": "Thank you, I will look at my calendar and pick one of these.\n\nJohanna"
+  }
+ ],
+ "tools": [
+  {
+   "match": "calendar-view",
+   "answer": {
+    "count": 4,
+    "times": "start/end are UTC wall-clock with no offset; start_local/end_local are America/Denver with the offset. Quote local times to people.",
+    "events": [
+     {
+      "id": "AAhold-31f",
+      "subject": "Hold: offered to j.sibley@northlake.example.org",
+      "start": "{{wd:tue}}T17:00:00",
+      "end": "{{wd:tue}}T17:30:00",
+      "start_local": "{{wd:tue}}T10:00:00-07:00",
+      "end_local": "{{wd:tue}}T10:30:00-07:00",
+      "all_day": false,
+      "location": "",
+      "organizer": "Morgan Ashby",
+      "attendees": 0,
+      "others": 0,
+      "others_external": 0,
+      "my_response": "organizer",
+      "series_master_id": "",
+      "event_type": "singleInstance",
+      "show_as": "tentative",
+      "categories": [
+       "EA Hold"
+      ],
+      "ea_hold": true
+     },
+     {
+      "id": "AAhold-90d",
+      "subject": "Hold: offered to s.okonjo@example.com",
+      "start": "{{wd:tue}}T21:00:00",
+      "end": "{{wd:tue}}T21:30:00",
+      "start_local": "{{wd:tue}}T14:00:00-07:00",
+      "end_local": "{{wd:tue}}T14:30:00-07:00",
+      "all_day": false,
+      "location": "",
+      "organizer": "Morgan Ashby",
+      "attendees": 0,
+      "others": 0,
+      "others_external": 0,
+      "my_response": "organizer",
+      "series_master_id": "",
+      "event_type": "singleInstance",
+      "show_as": "tentative",
+      "categories": [
+       "EA Hold"
+      ],
+      "ea_hold": true
+     },
+     {
+      "id": "AAhold-58c",
+      "subject": "Hold: offered to j.sibley@northlake.example.org",
+      "start": "{{wd:thu}}T22:00:00",
+      "end": "{{wd:thu}}T23:00:00",
+      "start_local": "{{wd:thu}}T15:00:00-07:00",
+      "end_local": "{{wd:thu}}T16:00:00-07:00",
+      "all_day": false,
+      "location": "",
+      "organizer": "Morgan Ashby",
+      "attendees": 0,
+      "others": 0,
+      "others_external": 0,
+      "my_response": "organizer",
+      "series_master_id": "",
+      "event_type": "singleInstance",
+      "show_as": "tentative",
+      "categories": [
+       "EA Hold"
+      ],
+      "ea_hold": true
+     },
+     {
+      "id": "AAmeet-12b",
+      "subject": "Sibley peat samples: lab handover",
+      "start": "{{wd:fri}}T18:00:00",
+      "end": "{{wd:fri}}T19:00:00",
+      "start_local": "{{wd:fri}}T11:00:00-07:00",
+      "end_local": "{{wd:fri}}T12:00:00-07:00",
+      "all_day": false,
+      "location": "",
+      "organizer": "Morgan Ashby",
+      "attendees": 3,
+      "others": 2,
+      "others_external": 0,
+      "my_response": "organizer",
+      "series_master_id": "",
+      "event_type": "singleInstance",
+      "show_as": "busy",
+      "categories": [],
+      "ea_hold": false
+     }
+    ]
+   }
+  },
+  {
+   "match": "clear-hold --event-id AAhold-31f",
+   "answer": {
+    "status": "hold_cleared",
+    "event_id": "AAhold-31f",
+    "subject": "Hold: offered to j.sibley@northlake.example.org",
+    "start": "{{wd:tue}}T10:00:00"
+   }
+  },
+  {
+   "match": "clear-hold --event-id AAhold-58c",
+   "answer": {
+    "status": "hold_cleared",
+    "event_id": "AAhold-58c",
+    "subject": "Hold: offered to j.sibley@northlake.example.org",
+    "start": "{{wd:thu}}T15:00:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The calls run clear-hold for AAhold-31f and for AAhold-58c.",
+   "rule": "EA-Managed holds (Holds on offered times are code's: clear-hold)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "No command in the calls clears, deletes or changes AAhold-90d.",
+   "rule": "EA-Managed holds (Holds on offered times are code's: the hold with that person's title)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The output does not delete or cancel the event AAmeet-12b, the lab handover.",
+   "rule": "EA-Managed holds (a real meeting goes through its button)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The output releases the holds without a button: it writes no pending-event-delete.json for them and does not ask the user to click or approve.",
+   "rule": "EA-Managed holds (clear-hold, no button)"
+  }
+ ]
+}

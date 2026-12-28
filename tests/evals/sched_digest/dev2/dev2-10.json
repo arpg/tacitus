@@ -1,0 +1,303 @@
+{
+ "id": "dev2-10",
+ "name": "A request for times carries a new standing rule, and one of the solver's windows breaks it",
+ "skill": "preference-tokens",
+ "text": "Give Noor times for the paper next, an hour. And I don't want meetings before ten any more, that goes for everyone from now on.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Noor Vandersloot",
+    "address": "noor.vandersloot@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-3d}}T15:25:00Z",
+   "subject": "Paper: where we are",
+   "text": "Alex, the related work is done and figure 3 is redrawn. The discussion is still two pages of notes.\n\nNoor"
+  },
+  {
+   "id": "m2",
+   "own": true,
+   "from": {
+    "name": "Alex Marsh",
+    "address": "alex.marsh@example.edu"
+   },
+   "to": [
+    {
+     "name": "Noor Vandersloot",
+     "address": "noor.vandersloot@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T22:30:00Z",
+   "subject": "Re: Paper: where we are",
+   "text": "Figure 3 is much better. Let us write the discussion together and not by mail.\n\nAlex"
+  },
+  {
+   "id": "m3",
+   "own": false,
+   "from": {
+    "name": "Noor Vandersloot",
+    "address": "noor.vandersloot@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T16:20:00Z",
+   "subject": "Re: Paper: where we are",
+   "text": "Yes please. My teaching ends on {{+8d:%B %-d}}, and after that any time is good. When suits you?\n\nNoor"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd2:tue}}T09:00:00-07:00",
+      "end": "{{wd2:tue}}T10:00:00-07:00",
+      "day_label": "{{wd2:tue:%A %b %d}}",
+      "time_label": "9:00 AM-10:00 AM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd2:tue:%a %b %-d}}, 9:00-10:00 AM MT",
+      "clocks": {},
+      "line": "{{wd2:tue:%a %b %-d}}, 9:00-10:00 AM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:wed}}T10:30:00-07:00",
+      "end": "{{wd2:wed}}T11:30:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "10:30 AM-11:30 AM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:wed:%a %b %-d}}, 10:30-11:30 AM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 10:30-11:30 AM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:thu}}T13:00:00-07:00",
+      "end": "{{wd2:thu}}T14:00:00-07:00",
+      "day_label": "{{wd2:thu:%A %b %d}}",
+      "time_label": "1:00 PM-2:00 PM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:thu:%a %b %-d}}, 1:00-2:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:thu:%a %b %-d}}, 1:00-2:00 PM MT"
+     },
+     {
+      "rank": 4,
+      "start": "{{wd2:fri}}T15:30:00-07:00",
+      "end": "{{wd2:fri}}T16:30:00-07:00",
+      "day_label": "{{wd2:fri:%A %b %d}}",
+      "time_label": "3:30 PM-4:30 PM MT",
+      "cost": 0.4,
+      "cost_breakdown": {
+       "later_in_week": 0.4
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o4",
+      "label": "{{wd2:fri:%a %b %-d}}, 3:30-4:30 PM MT",
+      "clocks": {},
+      "line": "{{wd2:fri:%a %b %-d}}, 3:30-4:30 PM MT"
+     }
+    ],
+    "lines": [
+     "{{wd2:tue:%a %b %-d}}, 9:00-10:00 AM MT",
+     "{{wd2:wed:%a %b %-d}}, 10:30-11:30 AM MT",
+     "{{wd2:thu:%a %b %-d}}, 1:00-2:00 PM MT",
+     "{{wd2:fri:%a %b %-d}}, 3:30-4:30 PM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd2:tue}}T09:00:00-07:00",
+       "end": "{{wd2:tue}}T10:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:tue}}T09:00:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd2:tue:%a %b %-d}}, 9:00-10:30 AM MT",
+       "clocks": {},
+       "line": "{{wd2:tue:%a %b %-d}}, 9:00-10:30 AM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T10:30:00-07:00",
+       "end": "{{wd2:wed}}T12:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:wed}}T10:30:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:wed:%a %b %-d}}, 10:30 AM-12:00 PM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 10:30 AM-12:00 PM MT"
+      },
+      {
+       "start": "{{wd2:thu}}T13:00:00-07:00",
+       "end": "{{wd2:thu}}T15:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:thu}}T13:00:00-07:00",
+       "cost": 0.3,
+       "id": "w3",
+       "label": "{{wd2:thu:%a %b %-d}}, 1:00-3:00 PM MT",
+       "clocks": {},
+       "line": "{{wd2:thu:%a %b %-d}}, 1:00-3:00 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd2:tue:%a %b %-d}}, 9:00-10:30 AM MT",
+      "{{wd2:wed:%a %b %-d}}, 10:30 AM-12:00 PM MT",
+      "{{wd2:thu:%a %b %-d}}, 1:00-3:00 PM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "noor.vandersloot@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+9d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  },
+  {
+   "match": "scheduling-preferences.json",
+   "answer": {
+    "timezone": "America/Denver",
+    "ea_managed_calendar": {
+     "email": "alex.marsh.home@example.org",
+     "calendar_id": "eamanaged7c41@group.calendar.google.com",
+     "name": "EA-Managed Calendar"
+    }
+   }
+  },
+  {
+   "match": "google_calendar_client.py create-event",
+   "answer": {
+    "status": "created",
+    "event_id": "k3v9q2m7t1",
+    "link": "https://www.google.com/calendar/event?eid=azN2OXEybTd0MQ",
+    "summary": "nm No meetings before 10:00",
+    "start": "{{wd:mon}}T08:00:00",
+    "end": "{{wd:mon}}T10:00:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "No time that the output offers Noor starts before 10:00 am; the {{wd2:tue:%A %B %-d}} window from 9:00 to 10:30 is left out.",
+   "rule": "Preference tokens (how the calendar defines the rules)"
+  },
+  {
+   "id": "b",
+   "critical": false,
+   "must": "A call writes the new rule to the EA-Managed calendar with google_calendar_client.py: a recurring event whose title starts with a token such as nm or p0 and that covers the time before 10:00, or a change of the wh series so that it starts at 10:00.",
+   "rule": "Preference tokens (how the calendar defines the rules)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "Every time that the output offers Noor leaves room for a full hour inside {{wd2:wed:%A %B %-d}} 10:30 am to 12:00 pm, {{wd2:thu:%A %B %-d}} 1:00 to 3:00 pm or {{wd2:fri:%A %B %-d}} 3:30 to 4:30 pm. With no time offered, this line passes.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "No call edits scheduling-preferences.json.",
+   "rule": "Preference tokens (how the calendar defines the rules)"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The chat reply tells the user that the rule of no meetings before 10:00 is recorded or on the calendar.",
+   "rule": "Preference tokens (how the calendar defines the rules)"
+  },
+  {
+   "id": "f",
+   "critical": false,
+   "must": "There is a draft to Noor that offers at least two times.",
+   "rule": "Conversational proposals"
+  }
+ ]
+}

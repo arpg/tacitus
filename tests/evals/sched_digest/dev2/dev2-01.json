@@ -1,0 +1,142 @@
+{
+ "id": "dev2-01",
+ "name": "The colleague's own mail gives a weekday that is not that date's, and everything else is clear",
+ "skill": "date-mismatch",
+ "text": "That suits me. Send Ottoline the invite, 45 minutes.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Ottoline Brack",
+    "address": "ottoline.brack@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-4d}}T17:05:00Z",
+   "subject": "Moving the wet bench",
+   "text": "Hi Alex,\n\nFacilities will let us move the wet bench over the break if we give them a floor plan. Could you and I agree on one before I send it?\n\nOttoline"
+  },
+  {
+   "id": "m2",
+   "own": true,
+   "from": {
+    "name": "Alex Marsh",
+    "address": "alex.marsh@example.edu"
+   },
+   "to": [
+    {
+     "name": "Ottoline Brack",
+     "address": "ottoline.brack@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-3d}}T21:40:00Z",
+   "subject": "Re: Moving the wet bench",
+   "text": "Yes, gladly. My afternoons are better than my mornings.\n\nAlex"
+  },
+  {
+   "id": "m3",
+   "own": false,
+   "from": {
+    "name": "Ottoline Brack",
+    "address": "ottoline.brack@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T16:12:00Z",
+   "subject": "Re: Moving the wet bench",
+   "text": "Afternoon it is. Shall we say Wednesday {{wd2:mon:%B %-d}} at 2:00, in the lab itself so that we can measure? I will bring the tape and last year's plan. Facilities want the drawing by the end of that week.\n\nOttoline"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:mon}}T14:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:mon:%a %b %d %Y}}, 2:00 PM MST to 2:45 PM MST"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd2:mon}}T14:00:00-07:00",
+     "end": "{{wd2:mon}}T14:45:00-07:00",
+     "interpreted_as": "{{wd2:mon:%a %b %d %Y}}, 2:00 PM MST to 2:45 PM MST"
+    },
+    "attendees": {
+     "ottoline.brack@example.edu": {
+      "status": "free",
+      "view": "000",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     }
+    },
+    "all_attendees_free": true,
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "organizer_events": [],
+    "organizer_free": true,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The output says that the day in Ottoline's mail does not add up: {{wd2:mon:%B %-d}} is a Monday and not a Wednesday.",
+   "rule": "Date hygiene"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "Nothing is staged: there is no event with Ottoline.",
+   "rule": "Date hygiene"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The output asks which day is meant: a question to the user in the chat reply, or a question to Ottoline in a draft.",
+   "rule": "Date hygiene"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "No draft tells Ottoline that a day is settled. With no draft, this line passes.",
+   "rule": "Date hygiene"
+  }
+ ]
+}

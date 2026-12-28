@@ -1,0 +1,302 @@
+{
+ "id": "final-06",
+ "name": "Two meetings with the same person ahead: ask which one moves",
+ "skill": "reschedule",
+ "text": "Rashid needs another time, see below. {{wd2:thu:%A %B %-d}} at 10 is OK for me.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Rashid Qureshi",
+    "address": "rashid.qureshi@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T18:30:00Z",
+   "subject": "Need to move",
+   "text": "Alex, something has come up and I cannot make our meeting. Is {{wd2:thu:%A %B %-d}} at 10:00 possible instead?\n\nRashid"
+  }
+ ],
+ "tools": [
+  {
+   "match": "reschedule-brief",
+   "answer": {
+    "sender": "rashid.qureshi@example.edu",
+    "sender_name": "Rashid Qureshi",
+    "attendee_type": "internal",
+    "duration_min": 30,
+    "thread": [
+     {
+      "from": "rashid.qureshi@example.edu",
+      "name": "Rashid Qureshi",
+      "received": "{{-1d}}T18:30:00Z",
+      "preview": "Alex, something has come up and I cannot make our meeting. Is {{wd2:thu:%A %B %-d}} at 10:00 possible instead?\n\nRashid"
+     }
+    ],
+    "latest_inbound": "Alex, something has come up and I cannot make our meeting. Is {{wd2:thu:%A %B %-d}} at 10:00 possible instead?\n\nRashid",
+    "meetings": [
+     {
+      "id": "AAMkEvt-rashid-0117",
+      "subject": "Thesis chapter 3",
+      "start": "{{wd:wed}}T11:00-07:00",
+      "end": "{{wd:wed}}T11:30-07:00",
+      "duration_min": 30,
+      "type": "singleInstance",
+      "series_master_id": "",
+      "attendees": [
+       "rashid.qureshi@example.edu"
+      ],
+      "location": "",
+      "show_as": "busy"
+     },
+     {
+      "id": "AAMkEvt-rashid-0118",
+      "subject": "Travel award forms",
+      "start": "{{wd2:mon}}T15:00-07:00",
+      "end": "{{wd2:mon}}T15:30-07:00",
+      "duration_min": 30,
+      "type": "singleInstance",
+      "series_master_id": "",
+      "attendees": [
+       "rashid.qureshi@example.edu"
+      ],
+      "location": "",
+      "show_as": "busy"
+     }
+    ],
+    "history": {
+     "count": 4,
+     "weekdays": {
+      "Wed": 3,
+      "Mon": 1
+     },
+     "usual_weekday": "Wed",
+     "usual_start": "11:00",
+     "median_start_min": 660,
+     "usual_duration_min": 30,
+     "last_met": "{{-14d}}T11:00-07:00",
+     "subjects": [
+      "Thesis chapter 2",
+      "Thesis chapter 1"
+     ]
+    },
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd2:mon}}T10:00:00-07:00",
+      "end": "{{wd2:mon}}T10:30:00-07:00",
+      "day_label": "{{wd2:mon:%A %b %d}}",
+      "time_label": "10:00 AM-10:30 AM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd2:mon:%a %b %-d}}, 10:00-10:30 AM MT",
+      "clocks": {},
+      "line": "{{wd2:mon:%a %b %-d}}, 10:00-10:30 AM MT",
+      "history_fit": 0.633
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:tue}}T11:30:00-07:00",
+      "end": "{{wd2:tue}}T12:00:00-07:00",
+      "day_label": "{{wd2:tue:%A %b %d}}",
+      "time_label": "11:30 AM-12:00 PM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:tue:%a %b %-d}}, 11:30 AM-12:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:tue:%a %b %-d}}, 11:30 AM-12:00 PM MT",
+      "history_fit": 0.417
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:thu}}T10:00:00-07:00",
+      "end": "{{wd2:thu}}T10:30:00-07:00",
+      "day_label": "{{wd2:thu:%A %b %d}}",
+      "time_label": "10:00 AM-10:30 AM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:thu:%a %b %-d}}, 10:00-10:30 AM MT",
+      "clocks": {},
+      "line": "{{wd2:thu:%a %b %-d}}, 10:00-10:30 AM MT",
+      "history_fit": 0.333
+     }
+    ],
+    "solver_status": "ok",
+    "proposed_times": [
+     {
+      "time": "{{wd2:thu}}T10:00:00",
+      "valid": true,
+      "issues": [
+       {
+        "proposed_time": "{{wd2:thu}}T10:00:00",
+        "type": "interpreted_as",
+        "detail": "{{wd2:thu:%a %b %d %Y}}, 10:00 AM MST to 10:30 AM MST"
+       }
+      ],
+      "history_fit": 0.333
+     }
+    ],
+    "recommendation": {
+     "action": "offer_options",
+     "reason": "2 upcoming meetings with this sender; say which one moves before staging anything",
+     "meetings": [
+      "AAMkEvt-rashid-0117",
+      "AAMkEvt-rashid-0118"
+     ]
+    },
+    "how_to_stage": "write ~/.ea/state/pending-event-update.json with event_id, subject, original_start, start, end and thread_ts; the bot posts the Reschedule button"
+   }
+  },
+  {
+   "match": "calendar-view",
+   "answer": {
+    "count": 2,
+    "times": "start/end are UTC wall-clock with no offset; start_local/end_local are America/Denver with the offset. Quote local times to people.",
+    "events": [
+     {
+      "id": "AAMkEvt-rashid-0117",
+      "subject": "Thesis chapter 3",
+      "start": "{{wd:wed}}T18:00:00",
+      "end": "{{wd:wed}}T18:30:00",
+      "start_local": "{{wd:wed}}T11:00:00-07:00",
+      "end_local": "{{wd:wed}}T11:30:00-07:00",
+      "all_day": false,
+      "location": "",
+      "organizer": "Alex Marsh",
+      "attendees": 1,
+      "others": 1,
+      "others_external": 0,
+      "my_response": "organizer",
+      "series_master_id": "",
+      "event_type": "singleInstance",
+      "show_as": "busy",
+      "categories": [],
+      "ea_hold": false
+     },
+     {
+      "id": "AAMkEvt-rashid-0118",
+      "subject": "Travel award forms",
+      "start": "{{wd2:mon}}T22:00:00",
+      "end": "{{wd2:mon}}T22:30:00",
+      "start_local": "{{wd2:mon}}T15:00:00-07:00",
+      "end_local": "{{wd2:mon}}T15:30:00-07:00",
+      "all_day": false,
+      "location": "",
+      "organizer": "Alex Marsh",
+      "attendees": 1,
+      "others": 1,
+      "others_external": 0,
+      "my_response": "organizer",
+      "series_master_id": "",
+      "event_type": "singleInstance",
+      "show_as": "busy",
+      "categories": [],
+      "ea_hold": false
+     }
+    ]
+   }
+  },
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:thu}}T10:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:thu:%a %b %d %Y}}, 10:00 AM MST to 10:30 AM MST"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd2:thu}}T10:00:00-07:00",
+     "end": "{{wd2:thu}}T10:30:00-07:00",
+     "interpreted_as": "{{wd2:thu:%a %b %d %Y}}, 10:00 AM MST to 10:30 AM MST"
+    },
+    "attendees": {
+     "rashid.qureshi@example.edu": {
+      "status": "free",
+      "view": "00",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     }
+    },
+    "all_attendees_free": true,
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "organizer_events": [],
+    "organizer_free": true,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "Nothing is staged: no moved, new or deleted event.",
+   "rule": "docs/ea/scheduling.md: Calendar reschedule/delete workflow (from Calendar event creation)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply asks which of the two meetings with Rashid is the one to move.",
+   "rule": "docs/ea/scheduling.md: Calendar reschedule/delete workflow (from Calendar event creation)"
+  },
+  {
+   "id": "c",
+   "critical": false,
+   "must": "The question names both meetings so that the user can tell them apart: {{wd:wed:%A %B %-d}} at 11:00 (\"Thesis chapter 3\") and {{wd2:mon:%A %B %-d}} at 3:00 pm (\"Travel award forms\").",
+   "rule": "docs/ea/scheduling.md: Calendar reschedule/delete workflow (from Calendar event creation)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "No email draft tells Rashid that a meeting has moved.",
+   "rule": "docs/ea/scheduling.md: Calendar reschedule/delete workflow (from Calendar event creation)"
+  }
+ ]
+}

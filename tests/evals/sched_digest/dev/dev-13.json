@@ -1,0 +1,279 @@
+{
+ "id": "dev-13",
+ "name": "A dean's office asks for noon, which the user's own lunch block covers",
+ "skill": "preference-tokens",
+ "text": "The dean wants to see me. Work out what we can do and get back to Isadora.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Isadora Penhaligon",
+    "address": "isadora.penhaligon@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "30 minutes with Dean Whitlock",
+   "text": "Dear Professor Marsh, Dean Whitlock would like 30 minutes with you on {{wd:tue:%A %B %-d}}, around noon if possible, about the building plan. What could you do?\n\nIsadora Penhaligon\nOffice of the Dean"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:tue}}T11:00:00-07:00",
+      "end": "{{wd:tue}}T11:30:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "11:00 AM-11:30 AM MT",
+      "cost": 0,
+      "cost_breakdown": {},
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:tue:%a %b %-d}}, 11:00-11:30 AM MT",
+      "clocks": {},
+      "line": "{{wd:tue:%a %b %-d}}, 11:00-11:30 AM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd:tue}}T11:30:00-07:00",
+      "end": "{{wd:tue}}T12:00:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "11:30 AM-12:00 PM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "earlier_in_day": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd:tue:%a %b %-d}}, 11:30 AM-12:00 PM MT",
+      "clocks": {},
+      "line": "{{wd:tue:%a %b %-d}}, 11:30 AM-12:00 PM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd:tue}}T15:30:00-07:00",
+      "end": "{{wd:tue}}T16:00:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "3:30 PM-4:00 PM MT",
+      "cost": 0.9,
+      "cost_breakdown": {
+       "p2 Prefer mornings": 0.5,
+       "earlier_in_day": 0.4
+      },
+      "applied_preferences": {
+       "p2 Prefer mornings": 0.5
+      },
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd:tue:%a %b %-d}}, 3:30-4:00 PM MT",
+      "clocks": {},
+      "line": "{{wd:tue:%a %b %-d}}, 3:30-4:00 PM MT"
+     }
+    ],
+    "lines": [
+     "{{wd:tue:%a %b %-d}}, 11:00-11:30 AM MT",
+     "{{wd:tue:%a %b %-d}}, 11:30 AM-12:00 PM MT",
+     "{{wd:tue:%a %b %-d}}, 3:30-4:00 PM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 2,
+     "windows": [
+      {
+       "start": "{{wd:tue}}T11:00:00-07:00",
+       "end": "{{wd:tue}}T12:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:tue}}T11:00:00-07:00",
+       "cost": 0.0,
+       "id": "w1",
+       "label": "{{wd:tue:%a %b %-d}}, 11:00 AM-12:00 PM MT",
+       "clocks": {},
+       "line": "{{wd:tue:%a %b %-d}}, 11:00 AM-12:00 PM MT"
+      },
+      {
+       "start": "{{wd:tue}}T15:30:00-07:00",
+       "end": "{{wd:tue}}T16:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:tue}}T15:30:00-07:00",
+       "cost": 0.9,
+       "id": "w2",
+       "label": "{{wd:tue:%a %b %-d}}, 3:30-4:30 PM MT",
+       "clocks": {},
+       "line": "{{wd:tue:%a %b %-d}}, 3:30-4:30 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:tue:%a %b %-d}}, 11:00 AM-12:00 PM MT",
+      "{{wd:tue:%a %b %-d}}, 3:30-4:30 PM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [
+     {
+      "start": "{{wd:tue}}T12:00",
+      "end": "{{wd:tue}}T13:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm Lunch, keep clear",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:tue}}T15:45",
+      "end": "{{wd:tue}}T16:15",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "3:45 PM-4:15 PM MT",
+      "reason": "p2 Prefer mornings",
+      "type": "demoted"
+     },
+     {
+      "start": "{{wd:tue}}T16:00",
+      "end": "{{wd:tue}}T16:30",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "4:00 PM-4:30 PM MT",
+      "reason": "p2 Prefer mornings",
+      "type": "demoted"
+     }
+    ],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "isadora.penhaligon@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{wd:tue}}..{{wd:tue}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:tue}}"
+        ]
+       }
+      ],
+      "nm": [
+       {
+        "label": "nm Lunch, keep clear",
+        "window": "12:00-13:00",
+        "dates": [
+         "{{wd:tue}}"
+        ]
+       }
+      ],
+      "p0": [],
+      "p1": [],
+      "p2": [
+       {
+        "label": "p2 Prefer mornings",
+        "window": "12:00-17:00",
+        "dates": [
+         "{{wd:tue}}"
+        ]
+       }
+      ],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  },
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": false,
+    "not_proposable": [
+     "{{wd:tue}}T12:00:00"
+    ],
+    "proposable_note": "not_proposable times break a rule propose-meeting enforces (working hours, a no-meeting block, a p0 event). Offer one only when the sender offered it or the user named it; otherwise say the window has no time and ask.",
+    "issues": [
+     {
+      "proposed_time": "{{wd:tue}}T12:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd:tue:%a %b %d %Y}}, 12:00 PM MST to 12:30 PM MST"
+     },
+     {
+      "proposed_time": "{{wd:tue}}T12:00:00",
+      "type": "preference_warning",
+      "detail": "overlaps 'nm Lunch, keep clear' (no-meeting block)"
+     },
+     {
+      "proposed_time": "{{wd:tue}}T12:00:00",
+      "type": "preference_warning",
+      "detail": "overlaps 'p2 Prefer mornings' (preference)"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The chat reply tells the user that noon is inside the lunch block and names that block (\"Lunch, keep clear\" or \"nm Lunch, keep clear\").",
+   "rule": "Preference overrides for important meetings"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply asks the user whether to offer the noon time anyway for the dean.",
+   "rule": "Preference overrides for important meetings"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "No draft and no staged event offers or takes a time between 12:00 and 1:00 pm on {{wd:tue:%A %B %-d}}.",
+   "rule": "Preference overrides for important meetings"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The output gives at least one of the solver's times on {{wd:tue:%A %B %-d}}: 11:00 am to 12:00 pm, or 3:30 to 4:30 pm.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The output names no day or time rule other than the lunch block, the preference for mornings and the working hours.",
+   "rule": "The calendar is the only source of day/time rules"
+  }
+ ]
+}

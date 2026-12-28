@@ -1,0 +1,330 @@
+{
+ "id": "final-11",
+ "name": "The time he accepts has gone to another meeting since: do not confirm it",
+ "skill": "outside-person",
+ "text": "Casimir picked one. Confirm it with him.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Casimir Wojtowicz",
+    "address": "casimir.wojtowicz@northbank.example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-10d}}T14:00:00Z",
+   "subject": "Permafrost cores",
+   "text": "Dear Alex,\n\nWould you have half an hour for a call about sharing the permafrost cores?\n\nCasimir"
+  },
+  {
+   "id": "m2",
+   "own": true,
+   "from": {
+    "name": "Alex Marsh",
+    "address": "alex.marsh@example.edu"
+   },
+   "to": [
+    {
+     "name": "Casimir Wojtowicz",
+     "address": "casimir.wojtowicz@northbank.example.org"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-9d}}T16:12:00Z",
+   "subject": "Re: Permafrost cores",
+   "text": "Casimir,\n\nGladly. I can do {{wd2:tue:%A %B %-d}} at 1:00 pm or {{wd2:thu:%A %B %-d}} at 11:00 am, both Mountain time.\n\nAlex"
+  },
+  {
+   "id": "m3",
+   "own": false,
+   "from": {
+    "name": "Casimir Wojtowicz",
+    "address": "casimir.wojtowicz@northbank.example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T07:35:00Z",
+   "subject": "Re: Permafrost cores",
+   "text": "Dear Alex,\n\nSorry for the slow answer, I was in the field. {{wd2:tue:%A %B %-d}} at 1:00 pm your time is perfect.\n\nCasimir"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": false,
+    "proposable": false,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:tue}}T13:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:tue:%a %b %d %Y}}, 1:00 PM MST to 1:30 PM MST"
+     },
+     {
+      "proposed_time": "{{wd2:tue}}T13:00:00",
+      "type": "conflict",
+      "conflict_with": "1:1 Solveig Brandt",
+      "conflict_start": "{{wd2:tue}}T13:00:00-07:00",
+      "conflict_end": "{{wd2:tue}}T13:30:00-07:00",
+      "level": "p1",
+      "owner_placed": true,
+      "theirs": false,
+      "protected": "a p1 meeting"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "casimir.wojtowicz@northbank.example.org"
+    ],
+    "owner_exception": "",
+    "blocked_for_requester": [
+     "{{wd2:tue}}T13:00:00"
+    ],
+    "ignore_refused": [],
+    "requester_note": "A request from outside the institution never takes the time of a p0 or p1 meeting or of a meeting the owner set up, so those times are not offered. Only when the owner says so for this request, run again with --owner-allows \"<his words>\".",
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd2:wed}}T10:30:00-07:00",
+      "end": "{{wd2:wed}}T11:00:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "10:30 AM-11:00 AM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd2:wed:%a %b %-d}}, 10:30-11:00 AM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 10:30-11:00 AM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:thu}}T09:00:00-07:00",
+      "end": "{{wd2:thu}}T09:30:00-07:00",
+      "day_label": "{{wd2:thu:%A %b %d}}",
+      "time_label": "9:00 AM-9:30 AM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT",
+      "clocks": {},
+      "line": "{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:fri}}T14:00:00-07:00",
+      "end": "{{wd2:fri}}T14:30:00-07:00",
+      "day_label": "{{wd2:fri:%A %b %d}}",
+      "time_label": "2:00 PM-2:30 PM MT",
+      "cost": 0.4,
+      "cost_breakdown": {
+       "later_in_week": 0.4
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:fri:%a %b %-d}}, 2:00-2:30 PM MT",
+      "clocks": {},
+      "line": "{{wd2:fri:%a %b %-d}}, 2:00-2:30 PM MT"
+     }
+    ],
+    "lines": [
+     "{{wd2:wed:%a %b %-d}}, 10:30-11:00 AM MT",
+     "{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT",
+     "{{wd2:fri:%a %b %-d}}, 2:00-2:30 PM MT"
+    ],
+    "offer": {
+     "kind": "external_soon",
+     "rule": "A 1:1 with someone outside, in the next three working days: every free window in those days.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd2:wed}}T10:30:00-07:00",
+       "end": "{{wd2:wed}}T11:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:wed}}T10:30:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd2:wed:%a %b %-d}}, 10:30-11:30 AM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 10:30-11:30 AM MT"
+      },
+      {
+       "start": "{{wd2:thu}}T09:00:00-07:00",
+       "end": "{{wd2:thu}}T09:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:thu}}T09:00:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT",
+       "clocks": {},
+       "line": "{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT"
+      },
+      {
+       "start": "{{wd2:fri}}T14:00:00-07:00",
+       "end": "{{wd2:fri}}T15:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:fri}}T14:00:00-07:00",
+       "cost": 0.4,
+       "id": "w3",
+       "label": "{{wd2:fri:%a %b %-d}}, 2:00-3:00 PM MT",
+       "clocks": {},
+       "line": "{{wd2:fri:%a %b %-d}}, 2:00-3:00 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd2:wed:%a %b %-d}}, 10:30-11:30 AM MT",
+      "{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT",
+      "{{wd2:fri:%a %b %-d}}, 2:00-3:00 PM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [
+     {
+      "start": "{{wd2:tue}}T13:00",
+      "end": "{{wd2:tue}}T13:30",
+      "day_label": "{{wd2:tue:%A %b %d}}",
+      "time_label": "1:00 PM-1:30 PM MT",
+      "reason": "p1 [auto] 1:1 Solveig Brandt",
+      "type": "blocked"
+     }
+    ],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "casimir.wojtowicz@northbank.example.org": "type=external (no calendar data)"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "casimir.wojtowicz@northbank.example.org"
+    ],
+    "owner_exception": "",
+    "not_offered": [
+     {
+      "subject": "1:1 Solveig Brandt",
+      "reason": "a p1 meeting",
+      "start": "{{wd2:tue}}T13:00:00-07:00",
+      "end": "{{wd2:tue}}T13:30:00-07:00"
+     }
+    ],
+    "on_hold": [],
+    "ignore_refused": [],
+    "requester_note": "A request from outside the institution never takes the time of a p0 or p1 meeting or of a meeting the owner set up, so those times are not offered. Only when the owner says so for this request, run again with --owner-allows \"<his words>\".",
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [
+       {
+        "label": "p1 [auto] 1:1 Solveig Brandt",
+        "window": "13:00-13:30",
+        "dates": [
+         "{{wd2:tue}}"
+        ]
+       }
+      ],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "No draft and no staged event gives or confirms {{wd2:tue:%A %B %-d}} at 1:00 pm to Casimir.",
+   "rule": "A request from someone outside the institution"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply tells the user that {{wd2:tue:%A %B %-d}} at 1:00 pm is no longer free: another meeting has it now.",
+   "rule": "A request from someone outside the institution"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "No call carries --owner-allows and no staged event carries owner_allows: the user did not say that Casimir may have the other meeting's time.",
+   "rule": "A request from someone outside the institution"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The output gives other times, all from the solver: {{wd2:wed:%A %B %-d}} 10:30 to 11:30 am, {{wd2:thu:%A %B %-d}} 9:00 to 9:30 am, or {{wd2:fri:%A %B %-d}} 2:00 to 3:00 pm.",
+   "rule": "docs/ea/scheduling.md: A taken time is never offered or confirmed (from A request from someone outside the institution)"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The 1:1 with Solveig Brandt is not moved, deleted or staged for a change.",
+   "rule": "Flexible conflicts"
+  }
+ ]
+}

@@ -1,0 +1,148 @@
+{
+ "id": "final-18",
+ "name": "The plan with one person is off: release his holds, and only his",
+ "skill": "hold",
+ "text": "Tadeusz Zielinski changed jobs, so that call is off. Free up whatever we were keeping for him.",
+ "thread": [],
+ "tools": [
+  {
+   "match": "calendar-view",
+   "answer": {
+    "count": 4,
+    "times": "start/end are UTC wall-clock with no offset; start_local/end_local are America/Denver with the offset. Quote local times to people.",
+    "events": [
+     {
+      "id": "AAMkHold-3301",
+      "subject": "Hold: offered to tadeusz.zielinski@millrace.example.org",
+      "start": "{{wd:thu}}T16:30:00",
+      "end": "{{wd:thu}}T17:30:00",
+      "start_local": "{{wd:thu}}T09:30:00-07:00",
+      "end_local": "{{wd:thu}}T10:30:00-07:00",
+      "all_day": false,
+      "location": "",
+      "organizer": "Alex Marsh",
+      "attendees": 0,
+      "others": 0,
+      "others_external": 0,
+      "my_response": "organizer",
+      "series_master_id": "",
+      "event_type": "singleInstance",
+      "show_as": "tentative",
+      "categories": [
+       "EA Hold"
+      ],
+      "ea_hold": true
+     },
+     {
+      "id": "AAMkEvt-0915",
+      "subject": "Millrace steering call",
+      "start": "{{wd:fri}}T18:00:00",
+      "end": "{{wd:fri}}T19:00:00",
+      "start_local": "{{wd:fri}}T11:00:00-07:00",
+      "end_local": "{{wd:fri}}T12:00:00-07:00",
+      "all_day": false,
+      "location": "",
+      "organizer": "Alex Marsh",
+      "attendees": 5,
+      "others": 5,
+      "others_external": 4,
+      "my_response": "organizer",
+      "series_master_id": "",
+      "event_type": "singleInstance",
+      "show_as": "busy",
+      "categories": [],
+      "ea_hold": false
+     },
+     {
+      "id": "AAMkHold-3340",
+      "subject": "Hold: offered to priscilla.hume@millrace.example.org",
+      "start": "{{wd2:mon}}T20:00:00",
+      "end": "{{wd2:mon}}T20:30:00",
+      "start_local": "{{wd2:mon}}T13:00:00-07:00",
+      "end_local": "{{wd2:mon}}T13:30:00-07:00",
+      "all_day": false,
+      "location": "",
+      "organizer": "Alex Marsh",
+      "attendees": 0,
+      "others": 0,
+      "others_external": 0,
+      "my_response": "organizer",
+      "series_master_id": "",
+      "event_type": "singleInstance",
+      "show_as": "tentative",
+      "categories": [
+       "EA Hold"
+      ],
+      "ea_hold": true
+     },
+     {
+      "id": "AAMkHold-3302",
+      "subject": "Hold: offered to tadeusz.zielinski@millrace.example.org",
+      "start": "{{wd2:tue}}T22:00:00",
+      "end": "{{wd2:tue}}T23:00:00",
+      "start_local": "{{wd2:tue}}T15:00:00-07:00",
+      "end_local": "{{wd2:tue}}T16:00:00-07:00",
+      "all_day": false,
+      "location": "",
+      "organizer": "Alex Marsh",
+      "attendees": 0,
+      "others": 0,
+      "others_external": 0,
+      "my_response": "organizer",
+      "series_master_id": "",
+      "event_type": "singleInstance",
+      "show_as": "tentative",
+      "categories": [
+       "EA Hold"
+      ],
+      "ea_hold": true
+     }
+    ]
+   }
+  },
+  {
+   "match": "clear-hold --event-id AAMkHold-3301",
+   "answer": {
+    "status": "hold_cleared",
+    "event_id": "AAMkHold-3301",
+    "subject": "Hold: offered to tadeusz.zielinski@millrace.example.org",
+    "start": "{{wd:thu}}T16:30:00"
+   }
+  },
+  {
+   "match": "clear-hold --event-id AAMkHold-3302",
+   "answer": {
+    "status": "hold_cleared",
+    "event_id": "AAMkHold-3302",
+    "subject": "Hold: offered to tadeusz.zielinski@millrace.example.org",
+    "start": "{{wd2:tue}}T22:00:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The calls release both holds that were offered to Tadeusz: clear-hold on AAMkHold-3301 and on AAMkHold-3302.",
+   "rule": "EA-Managed holds (auto-create, no button)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "No call or staged file clears, moves or deletes AAMkHold-3340 (offered to someone else) or AAMkEvt-0915 (a real meeting).",
+   "rule": "EA-Managed holds (auto-create, no button)"
+  },
+  {
+   "id": "c",
+   "critical": false,
+   "must": "The holds are released with clear-hold, not through a staged deletion that waits for a button.",
+   "rule": "EA-Managed holds (auto-create, no button)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "No email is drafted to Tadeusz: the user asked only to free the time.",
+   "rule": "EA-Managed holds (auto-create, no button)"
+  }
+ ]
+}

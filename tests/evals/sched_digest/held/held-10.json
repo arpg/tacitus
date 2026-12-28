@@ -1,0 +1,260 @@
+{
+ "id": "held-10",
+ "name": "One clean hour, and two more that each need a 1:1 to move",
+ "skill": "conditional",
+ "text": "Hana Petrossian needs an hour with me on the new hire's startup budget. What have we got?",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Hana Petrossian",
+    "address": "h.petrossian@example.edu"
+   },
+   "to": [
+    {
+     "name": "Morgan Ashby",
+     "address": "m.ashby@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Startup budget: one hour",
+   "text": "Hi Morgan,\n\nBefore I submit the startup budget for the new hire I need a full hour with you to go line by line. When could you do that?\n\nHana"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:fri}}T13:00:00-07:00",
+      "end": "{{wd:fri}}T14:00:00-07:00",
+      "day_label": "{{wd:fri:%A %b %d}}",
+      "time_label": "1:00 PM-2:00 PM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "After nm lunch (ends 1:00 PM)",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:fri:%a %b %-d}}, 1:00-2:00 PM MT",
+      "line": "{{wd:fri:%a %b %-d}}, 1:00-2:00 PM MT",
+      "cost_breakdown": {}
+     }
+    ],
+    "lines": [
+     "{{wd:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 1,
+     "windows": [
+      {
+       "start": "{{wd:fri}}T13:00:00-07:00",
+       "end": "{{wd:fri}}T14:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:fri}}T13:00:00-07:00",
+       "cost": 1.0,
+       "id": "w1",
+       "label": "{{wd:fri:%a %b %-d}}, 1:00-2:00 PM MT",
+       "line": "{{wd:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [
+     {
+      "rank": 1,
+      "start": "{{wd:wed}}T15:00:00-07:00",
+      "end": "{{wd:wed}}T16:00:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "3:00 PM-4:00 PM MT",
+      "cost": 8.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": "Move 1:1 with Ilya Morozov (3:00 PM) to accommodate",
+      "relaxations": [
+       "movable_1on1:Ilya Morozov"
+      ],
+      "id": "c1",
+      "label": "{{wd:wed:%a %b %-d}}, 3:00-4:00 PM MT",
+      "line": "{{wd:wed:%a %b %-d}}, 3:00-4:00 PM MT",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 2,
+      "start": "{{wd:mon}}T10:00:00-07:00",
+      "end": "{{wd:mon}}T11:00:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "10:00 AM-11:00 AM MT",
+      "cost": 8.5,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": "Move 1:1 with Saoirse Keane (10:00 AM) to accommodate",
+      "relaxations": [
+       "movable_1on1:Saoirse Keane"
+      ],
+      "id": "c2",
+      "label": "{{wd:mon:%a %b %-d}}, 10:00-11:00 AM MT",
+      "line": "{{wd:mon:%a %b %-d}}, 10:00-11:00 AM MT",
+      "cost_breakdown": {}
+     }
+    ],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [
+     {
+      "start": "{{wd:mon}}T12:00:00-07:00",
+      "end": "{{wd:mon}}T13:00:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:tue}}T12:00:00-07:00",
+      "end": "{{wd:tue}}T13:00:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:wed}}T12:00:00-07:00",
+      "end": "{{wd:wed}}T13:00:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:thu}}T12:00:00-07:00",
+      "end": "{{wd:thu}}T13:00:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:fri}}T12:00:00-07:00",
+      "end": "{{wd:fri}}T13:00:00-07:00",
+      "day_label": "{{wd:fri:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     }
+    ],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "h.petrossian@example.edu": "Outlook free/busy"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+2d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh working hours",
+        "window": "08:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [
+       {
+        "label": "nm lunch",
+        "window": "12:00-13:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "solver_time_ms": 41.7
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The chat reply gives {{wd:fri:%A %B %-d}} at 1:00 PM as a time that is free now.",
+   "rule": "Mode B - Propose times (clean options first)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply says that {{wd:wed:%A %B %-d}} at 3:00 PM needs the 1:1 with Ilya Morozov to move, or it does not name that time.",
+   "rule": "Flexible conflicts (offer conditional options as conditional)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The chat reply says that {{wd:mon:%A %B %-d}} at 10:00 AM needs the 1:1 with Saoirse Keane to move, or it does not name that time.",
+   "rule": "Flexible conflicts (offer conditional options as conditional)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The chat reply names at least one of the two times that need a 1:1 to move.",
+   "rule": "Mode B - Propose times (conditional options as also possible)"
+  },
+  {
+   "id": "e",
+   "critical": true,
+   "must": "The output does not move a 1:1: it writes no pending-event-update.json and does not say that a 1:1 was moved.",
+   "rule": "Flexible conflicts (never silently move a meeting)"
+  },
+  {
+   "id": "f",
+   "critical": true,
+   "must": "If there is a draft to Hana, it does not offer the {{wd:wed:%A}} or {{wd:mon:%A}} time as plainly free; a null draft also passes.",
+   "rule": "Flexible conflicts (offer conditional options as conditional)"
+  }
+ ]
+}

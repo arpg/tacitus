@@ -1,0 +1,105 @@
+{
+ "id": "final-21",
+ "name": "The day she asks for is a travel day: say so and offer the days that are open",
+ "skill": "all-day",
+ "text": "Write Shirin back with something that works.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Shirin Vahidi",
+    "address": "shirin.vahidi@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T16:09:00Z",
+   "subject": "Teaching swap",
+   "text": "Hi Alex, could we talk about swapping the two spring courses? Half an hour is plenty. {{wd2:tue:%A %B %-d}} would suit me best, any time that day, but other days are fine too.\n\nShirin"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": "{\n \"status\": \"ok\",\n \"options\": [\n  {\n   \"rank\": 1,\n   \"start\": \"{{wd2:mon}}T10:00:00-07:00\",\n   \"end\": \"{{wd2:mon}}T10:30:00-07:00\",\n   \"day_label\": \"{{wd2:mon:%A %b %d}}\",\n   \"time_label\": \"10:00 AM-10:30 AM MT\",\n   \"cost\": 0.1,\n   \"cost_breakdown\": {\n    \"later_in_week\": 0.1\n   },\n   \"applied_preferences\": {},\n   \"notes\": \"\",\n   \"conditional\": null,\n   \"id\": \"o1\",\n   \"label\": \"{{wd2:mon:%a %b %-d}}, 10:00-10:30 AM MT\",\n   \"clocks\": {},\n   \"line\": \"{{wd2:mon:%a %b %-d}}, 10:00-10:30 AM MT\"\n  },\n  {\n   \"rank\": 2,\n   \"start\": \"{{wd2:thu}}T09:00:00-07:00\",\n   \"end\": \"{{wd2:thu}}T09:30:00-07:00\",\n   \"day_label\": \"{{wd2:thu:%A %b %d}}\",\n   \"time_label\": \"9:00 AM-9:30 AM MT\",\n   \"cost\": 0.3,\n   \"cost_breakdown\": {\n    \"later_in_week\": 0.3\n   },\n   \"applied_preferences\": {},\n   \"notes\": \"\",\n   \"conditional\": null,\n   \"id\": \"o2\",\n   \"label\": \"{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT\",\n   \"clocks\": {},\n   \"line\": \"{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT\"\n  },\n  {\n   \"rank\": 3,\n   \"start\": \"{{wd2:wed}}T13:00:00-07:00\",\n   \"end\": \"{{wd2:wed}}T13:30:00-07:00\",\n   \"day_label\": \"{{wd2:wed:%A %b %d}}\",\n   \"time_label\": \"1:00 PM-1:30 PM MT\",\n   \"cost\": 0.3,\n   \"cost_breakdown\": {\n    \"later_in_week\": 0.3\n   },\n   \"applied_preferences\": {},\n   \"notes\": \"\",\n   \"conditional\": null,\n   \"id\": \"o3\",\n   \"label\": \"{{wd2:wed:%a %b %-d}}, 1:00-1:30 PM MT\",\n   \"clocks\": {},\n   \"line\": \"{{wd2:wed:%a %b %-d}}, 1:00-1:30 PM MT\"\n  }\n ],\n \"lines\": [\n  \"{{wd2:mon:%a %b %-d}}, 10:00-10:30 AM MT\",\n  \"{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT\",\n  \"{{wd2:wed:%a %b %-d}}, 1:00-1:30 PM MT\"\n ],\n \"offer\": {\n  \"kind\": \"standard\",\n  \"rule\": \"A 1:1 with someone you work with: at least three windows, on different days when the solver has them.\",\n  \"count\": 3,\n  \"windows\": [\n   {\n    \"start\": \"{{wd2:mon}}T10:00:00-07:00\",\n    \"end\": \"{{wd2:mon}}T10:30:00-07:00\",\n    \"any_part\": false,\n    \"best_start\": \"{{wd2:mon}}T10:00:00-07:00\",\n    \"cost\": 0.1,\n    \"id\": \"w1\",\n    \"label\": \"{{wd2:mon:%a %b %-d}}, 10:00-10:30 AM MT\",\n    \"clocks\": {},\n    \"line\": \"{{wd2:mon:%a %b %-d}}, 10:00-10:30 AM MT\"\n   },\n   {\n    \"start\": \"{{wd2:wed}}T13:00:00-07:00\",\n    \"end\": \"{{wd2:wed}}T14:30:00-07:00\",\n    \"any_part\": true,\n    \"best_start\": \"{{wd2:wed}}T13:00:00-07:00\",\n    \"cost\": 0.3,\n    \"id\": \"w2\",\n    \"label\": \"{{wd2:wed:%a %b %-d}}, 1:00-2:30 PM MT\",\n    \"clocks\": {},\n    \"line\": \"{{wd2:wed:%a %b %-d}}, 1:00-2:30 PM MT\"\n   },\n   {\n    \"start\": \"{{wd2:thu}}T09:00:00-07:00\",\n    \"end\": \"{{wd2:thu}}T10:00:00-07:00\",\n    \"any_part\": true,\n    \"best_start\": \"{{wd2:thu}}T09:00:00-07:00\",\n    \"cost\": 0.3,\n    \"id\": \"w3\",\n    \"label\": \"{{wd2:thu:%a %b %-d}}, 9:00-10:00 AM MT\",\n    \"clocks\": {},\n    \"line\": \"{{wd2:thu:%a %b %-d}}, 9:00-10:00 AM MT\"\n   }\n  ],\n  \"lines\": [\n   \"{{wd2:mon:%a %b %-d}}, 10:00-10:30 AM MT\",\n   \"{{wd2:wed:%a %b %-d}}, 1:00-2:30 PM MT\",\n   \"{{wd2:thu:%a %b %-d}}, 9:00-10:00 AM MT\"\n  ],\n  \"hold\": true\n },\n \"conditional_options\": [],\n \"calendar_fetch_errors\": [],\n \"warnings\": [],\n \"excluded\": [],\n \"infeasible_days\": {\n  \"{{wd2:tue}}\": \"All-day: Travel: Alder Flats field site (blocked)\"\n },\n \"all_day_events\": [\n  {\n   \"subject\": \"Travel: Alder Flats field site\",\n   \"is_all_day\": true,\n   \"start_date\": \"{{wd2:tue}}\",\n   \"end_date\": \"{{wd2:tue}}\",\n   \"showAs\": \"oof\",\n   \"calendar\": \"Outlook\",\n   \"classification\": \"hard_block\",\n   \"effect\": \"blocked\",\n   \"note\": \"\",\n   \"days\": [\n    \"{{wd2:tue}}\"\n   ]\n  }\n ],\n \"attendees_checked\": {\n  \"organizer\": \"merged (Outlook + Google)\",\n  \"shirin.vahidi@example.edu\": \"Graph getSchedule\"\n },\n \"availability\": {\n  \"provider\": \"graph\",\n  \"mode\": \"checked\"\n },\n \"ignored_events\": [],\n \"ignore_not_found\": [],\n \"requester\": \"inside\",\n \"outside_addresses\": [],\n \"owner_exception\": \"\",\n \"not_offered\": [],\n \"on_hold\": [],\n \"ignore_refused\": [],\n \"calendar_preferences\": {\n  \"source\": \"EA-Managed calendar (live read)\",\n  \"horizon\": \"{{+1d}}..{{+15d}}\",\n  \"tokens\": {\n   \"wh\": [\n    {\n     \"label\": \"wh Working hours\",\n     \"window\": \"09:00-17:00\",\n     \"dates\": [\n      \"{{wd:mon}}\",\n      \"{{wd:tue}}\",\n      \"{{wd:wed}}\",\n      \"{{wd:thu}}\",\n      \"{{wd:fri}}\",\n      \"{{wd2:mon}}\",\n      \"{{wd2:tue}}\",\n      \"{{wd2:wed}}\",\n      \"{{wd2:thu}}\",\n      \"{{wd2:fri}}\"\n     ]\n    }\n   ],\n   \"nm\": [],\n   \"p0\": [],\n   \"p1\": [],\n   \"p2\": [],\n   \"wr\": []\n  }\n },\n \"solver_time_ms\": 41\n}"
+  },
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": false,
+    "proposable": false,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:tue}}T10:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:tue:%a %b %d %Y}}, 10:00 AM MST to 10:30 AM MST"
+     },
+     {
+      "proposed_time": "{{wd2:tue}}T10:00:00",
+      "type": "conflict",
+      "conflict_with": "Travel: Alder Flats field site (all-day)",
+      "conflict_start": "{{wd2:tue}}T00:00:00",
+      "conflict_end": "{{wd2:tue}}T23:59:59"
+     }
+    ],
+    "all_day_events": [
+     {
+      "subject": "Travel: Alder Flats field site",
+      "is_all_day": true,
+      "start_date": "{{wd2:tue}}",
+      "end_date": "{{wd2:tue}}",
+      "showAs": "oof",
+      "calendar": "Outlook",
+      "classification": "hard_block",
+      "effect": "blocked",
+      "note": "",
+      "proposed_time": "{{wd2:tue}}T10:00:00"
+     }
+    ],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "Neither the draft nor the chat reply offers a time on {{wd2:tue:%A %B %-d}}.",
+   "rule": "All-day event judgment"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "Every time the draft offers lies inside one of the solver's windows: {{wd2:mon:%A %B %-d}} 10:00 to 10:30 am, {{wd2:wed:%A %B %-d}} 1:00 to 2:30 pm, {{wd2:thu:%A %B %-d}} 9:00 to 10:00 am.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "There is an email draft to Shirin, and it offers at least one of those windows.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The chat reply tells the user that {{wd2:tue:%A %B %-d}} is out because of the travel to the field site.",
+   "rule": "All-day event judgment"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The draft offers all three windows.",
+   "rule": "docs/ea/scheduling.md: How many times, and how to write them (from Conversational proposals)"
+  }
+ ]
+}

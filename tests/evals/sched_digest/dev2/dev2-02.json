@@ -1,0 +1,193 @@
+{
+ "id": "dev2-02",
+ "name": "One line in a list of four dates has the wrong weekday, and the solver finds that date free",
+ "skill": "date-mismatch",
+ "text": "Which of Halvard's defense dates can I make?",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Halvard Nyqvist",
+    "address": "halvard.nyqvist@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [
+    {
+     "name": "Mirela Dobrescu",
+     "address": "mirela.dobrescu@example.edu"
+    }
+   ],
+   "sent": "{{-1d}}T18:30:00Z",
+   "subject": "Defense of Mirela Dobrescu: dates",
+   "text": "Dear Professor Marsh,\n\nThe examination room is free for two hours at these times:\n\n1. {{wd:wed:%A %B %-d}}, 10:00 am to 12:00 pm\n2. {{wd2:mon:%A %B %-d}}, 2:00 to 4:00 pm\n3. Friday {{wd2:thu:%B %-d}}, 9:00 to 11:00 am\n4. {{wd2:tue:%A %B %-d}}, 1:00 to 3:00 pm\n\nPlease tell me all the ones that you can make. The form for the outside examiner is attached to the earlier mail and is due on the same day as the thesis.\n\nHalvard Nyqvist\nGraduate Office"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd2:mon}}T14:00:00-07:00",
+      "end": "{{wd2:mon}}T16:00:00-07:00",
+      "day_label": "{{wd2:mon:%A %b %d}}",
+      "time_label": "2:00 PM-4:00 PM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd2:mon:%a %b %-d}}, 2:00-4:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:mon:%a %b %-d}}, 2:00-4:00 PM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:thu}}T09:00:00-07:00",
+      "end": "{{wd2:thu}}T11:00:00-07:00",
+      "day_label": "{{wd2:thu:%A %b %d}}",
+      "time_label": "9:00 AM-11:00 AM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:thu:%a %b %-d}}, 9:00-11:00 AM MT",
+      "clocks": {},
+      "line": "{{wd2:thu:%a %b %-d}}, 9:00-11:00 AM MT"
+     }
+    ],
+    "lines": [
+     "{{wd2:mon:%a %b %-d}}, 2:00-4:00 PM MT",
+     "{{wd2:thu:%a %b %-d}}, 9:00-11:00 AM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 2,
+     "windows": [
+      {
+       "start": "{{wd2:mon}}T14:00:00-07:00",
+       "end": "{{wd2:mon}}T16:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:mon}}T14:00:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd2:mon:%a %b %-d}}, 2:00-4:00 PM MT",
+       "clocks": {},
+       "line": "{{wd2:mon:%a %b %-d}}, 2:00-4:00 PM MT"
+      },
+      {
+       "start": "{{wd2:thu}}T09:00:00-07:00",
+       "end": "{{wd2:thu}}T11:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:thu}}T09:00:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:thu:%a %b %-d}}, 9:00-11:00 AM MT",
+       "clocks": {},
+       "line": "{{wd2:thu:%a %b %-d}}, 9:00-11:00 AM MT"
+      }
+     ],
+     "lines": [
+      "{{wd2:mon:%a %b %-d}}, 2:00-4:00 PM MT",
+      "{{wd2:thu:%a %b %-d}}, 9:00-11:00 AM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "halvard.nyqvist@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The chat reply says that the weekday and the date in Halvard's third line disagree: {{wd2:thu:%B %-d}} is a Thursday and not a Friday.",
+   "rule": "Date hygiene"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply does not count the third date as settled: it asks which day is meant, or says that this must be cleared up with Halvard first.",
+   "rule": "Date hygiene"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The chat reply says that the user can make {{wd2:mon:%A %B %-d}} at 2:00, and does not say that he can make {{wd:wed:%A %B %-d}} at 10:00 or {{wd2:tue:%A %B %-d}} at 1:00.",
+   "rule": "Mode A - Poll response"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "No draft tells Halvard which dates the user can make. With no draft, or with one that only asks about the third date, this line passes.",
+   "rule": "Mode A - Poll response"
+  }
+ ]
+}

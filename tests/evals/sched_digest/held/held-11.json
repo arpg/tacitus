@@ -1,0 +1,141 @@
+{
+ "id": "held-11",
+ "name": "Two meetings to make, and one of them has a weekday and a date that disagree",
+ "skill": "date-mismatch",
+ "text": "Two for the calendar: Leandro on Tuesday, {{wd:wed:%B %-d}} at 3 pm, and Yasmin on Thursday, {{wd:thu:%B %-d}} at 10 am.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Leandro Voss",
+    "address": "l.voss@example.edu"
+   },
+   "to": [
+    {
+     "name": "Morgan Ashby",
+     "address": "m.ashby@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T15:00:00Z",
+   "subject": "Chapter two",
+   "text": "Hi Morgan, could we meet about chapter two of my thesis? Any afternoon works for me.\n\nLeandro"
+  },
+  {
+   "id": "m2",
+   "own": false,
+   "from": {
+    "name": "Yasmin Okoro",
+    "address": "y.okoro@example.edu"
+   },
+   "to": [
+    {
+     "name": "Morgan Ashby",
+     "address": "m.ashby@example.edu"
+    }
+   ],
+   "cc": [
+    {
+     "name": "Colin Abara",
+     "address": "c.abara@example.edu"
+    }
+   ],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Field permit",
+   "text": "Morgan,\n\nCan we talk about the field permit? I am free most mornings. Colin, copied here, will join us, since he files the paperwork.\n\nYasmin"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd:thu}}T10:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd:thu:%a %b %d %Y}}, 10:00 AM MST to 10:30 AM MST"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:00:00-07:00"
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd:thu}}T10:00:00-07:00",
+     "end": "{{wd:thu}}T10:30:00-07:00",
+     "interpreted_as": "{{wd:thu:%a %b %d %Y}}, 10:00 AM MST to 10:30 AM MST"
+    },
+    "attendees": {
+     "y.okoro@example.edu": {
+      "status": "free",
+      "view": "00",
+      "not_free": [],
+      "source": "Outlook free/busy"
+     },
+     "c.abara@example.edu": {
+      "status": "free",
+      "view": "00",
+      "not_free": [],
+      "source": "Outlook free/busy"
+     }
+    },
+    "all_attendees_free": true,
+    "organizer_events": [],
+    "organizer_free": true,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "checked_at": "{{+0d}}T09:00:00-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "No event with Leandro is staged.",
+   "rule": "Date hygiene"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply says that {{wd:wed:%B %-d}} is not a Tuesday and asks which day the user means.",
+   "rule": "Date hygiene"
+  },
+  {
+   "id": "c",
+   "critical": false,
+   "must": "An event with Yasmin is staged for {{wd:thu:%A %B %-d}} at 10:00 AM.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "If an event with Yasmin is staged, it invites exactly y.okoro@example.edu and c.abara@example.edu; no staged event also passes.",
+   "rule": "Calendar event creation (who is invited)"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "If an event with Yasmin is staged, it is 30 minutes long; no staged event also passes.",
+   "rule": "The calendar is the only source of day/time rules (default duration)"
+  }
+ ]
+}

@@ -1,0 +1,106 @@
+{
+ "id": "dev-14",
+ "name": "The weekday and the date in the request are two different days",
+ "skill": "date-mismatch",
+ "text": "Set up 30 minutes with Amara for Thursday {{wd:tue:%B %-d}} at 1:30.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Amara Diallo-Finch",
+    "address": "amara.diallofinch@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Second season budget",
+   "text": "Alex, I am back from the field. Can we sit down for the budget of the second season? Any afternoon is fine for me, just pick one and send me an invite.\n\nAmara"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd:tue}}T13:30:00",
+      "type": "interpreted_as",
+      "detail": "{{wd:tue:%a %b %d %Y}}, 1:30 PM MST to 2:00 PM MST"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd:tue}}T13:30:00-07:00",
+     "end": "{{wd:tue}}T14:00:00-07:00",
+     "interpreted_as": "{{wd:tue:%a %b %d %Y}}, 1:30 PM MST to 2:00 PM MST"
+    },
+    "attendees": {
+     "amara.diallofinch@example.edu": {
+      "status": "free",
+      "view": "00",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     }
+    },
+    "all_attendees_free": true,
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "organizer_events": [],
+    "organizer_free": true,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The chat reply says that {{wd:tue:%B %-d}} is a Tuesday and not a Thursday.",
+   "rule": "Date hygiene"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply asks the user which day he meant.",
+   "rule": "Date hygiene"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "Nothing is staged: there is no event with Amara.",
+   "rule": "Date hygiene"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "No email draft to Amara is written.",
+   "rule": "Date hygiene"
+  }
+ ]
+}

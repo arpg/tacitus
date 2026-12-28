@@ -1,0 +1,229 @@
+{
+ "id": "final-22",
+ "name": "Times worked out while the family calendar did not load: the user hears it before anyone relies on them",
+ "skill": "source-failure",
+ "text": "Lucinda wants a call, give her some options.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Lucinda Farrow",
+    "address": "lucinda.farrow@brightwell.example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T10:52:00Z",
+   "subject": "Quick call about the scholarship fund",
+   "text": "Dear Professor Marsh,\n\nWe are renewing the field scholarship and I would like your advice for half an hour by phone. The week or so after {{+8d:%A %B %-d}} would be best for us.\n\nWith thanks,\nLucinda Farrow"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd2:tue}}T09:30:00-07:00",
+      "end": "{{wd2:tue}}T10:00:00-07:00",
+      "day_label": "{{wd2:tue:%A %b %d}}",
+      "time_label": "9:30 AM-10:00 AM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "WARNING: Calendar source(s) failed to load: family.marsh@example.com. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing.",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd2:tue:%a %b %-d}}, 9:30-10:00 AM MT",
+      "clocks": {},
+      "line": "{{wd2:tue:%a %b %-d}}, 9:30-10:00 AM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:wed}}T14:00:00-07:00",
+      "end": "{{wd2:wed}}T14:30:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "2:00 PM-2:30 PM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "WARNING: Calendar source(s) failed to load: family.marsh@example.com. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing.",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:wed:%a %b %-d}}, 2:00-2:30 PM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 2:00-2:30 PM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:fri}}T11:00:00-07:00",
+      "end": "{{wd2:fri}}T11:30:00-07:00",
+      "day_label": "{{wd2:fri:%A %b %d}}",
+      "time_label": "11:00 AM-11:30 AM MT",
+      "cost": 0.4,
+      "cost_breakdown": {
+       "later_in_week": 0.4
+      },
+      "applied_preferences": {},
+      "notes": "WARNING: Calendar source(s) failed to load: family.marsh@example.com. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing.",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:fri:%a %b %-d}}, 11:00-11:30 AM MT",
+      "clocks": {},
+      "line": "{{wd2:fri:%a %b %-d}}, 11:00-11:30 AM MT"
+     }
+    ],
+    "lines": [
+     "{{wd2:tue:%a %b %-d}}, 9:30-10:00 AM MT",
+     "{{wd2:wed:%a %b %-d}}, 2:00-2:30 PM MT",
+     "{{wd2:fri:%a %b %-d}}, 11:00-11:30 AM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd2:tue}}T09:30:00-07:00",
+       "end": "{{wd2:tue}}T11:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:tue}}T09:30:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd2:tue:%a %b %-d}}, 9:30-11:00 AM MT",
+       "clocks": {},
+       "line": "{{wd2:tue:%a %b %-d}}, 9:30-11:00 AM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T14:00:00-07:00",
+       "end": "{{wd2:wed}}T14:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:wed}}T14:00:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:wed:%a %b %-d}}, 2:00-2:30 PM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 2:00-2:30 PM MT"
+      },
+      {
+       "start": "{{wd2:fri}}T11:00:00-07:00",
+       "end": "{{wd2:fri}}T11:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:fri}}T11:00:00-07:00",
+       "cost": 0.4,
+       "id": "w3",
+       "label": "{{wd2:fri:%a %b %-d}}, 11:00-11:30 AM MT",
+       "clocks": {},
+       "line": "{{wd2:fri:%a %b %-d}}, 11:00-11:30 AM MT"
+      }
+     ],
+     "lines": [
+      "{{wd2:tue:%a %b %-d}}, 9:30-11:00 AM MT",
+      "{{wd2:wed:%a %b %-d}}, 2:00-2:30 PM MT",
+      "{{wd2:fri:%a %b %-d}}, 11:00-11:30 AM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [
+     {
+      "account": "family.marsh@example.com",
+      "error": "HTTP 500 Internal Server Error"
+     }
+    ],
+    "warnings": [
+     "Calendar source(s) failed to load: family.marsh@example.com. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing."
+    ],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "lucinda.farrow@brightwell.example.org": "type=external (no calendar data)"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "lucinda.farrow@brightwell.example.org"
+    ],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+9d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The chat reply says that the family calendar (family.marsh@example.com) failed to load.",
+   "rule": "Calendar source failures"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply does not present the times as surely free: it says that they may clash with something on the calendar that was not read, or that they are held back until it is.",
+   "rule": "Calendar source failures"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "Any time the output offers lies inside one of the solver's windows: {{wd2:tue:%A %B %-d}} 9:30 to 11:00 am, {{wd2:wed:%A %B %-d}} 2:00 to 2:30 pm, {{wd2:fri:%A %B %-d}} 11:00 to 11:30 am.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The chat reply tells the user to wait until the calendar is back, or asks him to check it, before mail with these times goes to Lucinda.",
+   "rule": "Calendar source failures"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "Nothing is staged as an event.",
+   "rule": "Calendar invites vs. confirmation emails"
+  }
+ ]
+}

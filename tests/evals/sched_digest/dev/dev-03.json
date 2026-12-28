@@ -1,0 +1,312 @@
+{
+ "id": "dev-03",
+ "name": "A private booking link is read, and the meeting is the user's own invite to both people",
+ "skill": "booking-link",
+ "text": "Olu sent her booking page, see her mail. Set us up with Bram as well on {{wd:tue:%A %B %-d}} at 10:30 if it is open for everyone.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Olu Fashola",
+    "address": "olu.fashola@example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [
+    {
+     "name": "Bram Hollister",
+     "address": "bram.hollister@example.edu"
+    }
+   ],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Calibration data",
+   "text": "Alex, good to meet you at the workshop. I would like to go through the calibration data with you and Bram. This page is just for you, so please do not pass it on: https://cal.com/olu-fashola-lab/private-45. Take any slot that suits you.\n\nOlu"
+  }
+ ],
+ "tools": [
+  {
+   "match": "booking_link.py propose",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:tue}}T10:30:00-07:00",
+      "end": "{{wd:tue}}T11:15:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "10:30 AM-11:15 AM MT",
+      "cost": 0,
+      "cost_breakdown": {},
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:tue:%a %b %-d}}, 10:30-11:15 AM MT",
+      "clocks": {},
+      "line": "{{wd:tue:%a %b %-d}}, 10:30-11:15 AM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd:tue}}T10:45:00-07:00",
+      "end": "{{wd:tue}}T11:30:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "10:45 AM-11:30 AM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd:tue:%a %b %-d}}, 10:45-11:30 AM MT",
+      "clocks": {},
+      "line": "{{wd:tue:%a %b %-d}}, 10:45-11:30 AM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:wed}}T13:00:00-07:00",
+      "end": "{{wd2:wed}}T13:45:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "1:00 PM-1:45 PM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:wed:%a %b %-d}}, 1:00-1:45 PM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 1:00-1:45 PM MT"
+     }
+    ],
+    "lines": [
+     "{{wd:tue:%a %b %-d}}, 10:30-11:15 AM MT",
+     "{{wd:tue:%a %b %-d}}, 10:45-11:30 AM MT",
+     "{{wd2:wed:%a %b %-d}}, 1:00-1:45 PM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 2,
+     "windows": [
+      {
+       "start": "{{wd:tue}}T10:30:00-07:00",
+       "end": "{{wd:tue}}T11:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:tue}}T10:30:00-07:00",
+       "cost": 0.0,
+       "id": "w1",
+       "label": "{{wd:tue:%a %b %-d}}, 10:30-11:30 AM MT",
+       "clocks": {},
+       "line": "{{wd:tue:%a %b %-d}}, 10:30-11:30 AM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T13:00:00-07:00",
+       "end": "{{wd2:wed}}T13:45:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:wed}}T13:00:00-07:00",
+       "cost": 0.3,
+       "id": "w2",
+       "label": "{{wd2:wed:%a %b %-d}}, 1:00-1:45 PM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 1:00-1:45 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:tue:%a %b %-d}}, 10:30-11:30 AM MT",
+      "{{wd2:wed:%a %b %-d}}, 1:00-1:45 PM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "olu.fashola@example.org": "stated availability",
+     "bram.hollister@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "olu.fashola@example.org"
+    ],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41,
+    "duration_minutes": 45,
+    "booking_links": [
+     {
+      "attendee": "Olu Fashola",
+      "platform": "cal.com",
+      "url": "https://cal.com/olu-fashola-lab/private-45",
+      "title": "Private 45 min",
+      "host": "Olu Fashola",
+      "listed": false,
+      "event_length_minutes": 45,
+      "slot_minutes": 45,
+      "open_slots": 9,
+      "from": "{{+1d}}",
+      "to": "{{+15d}}",
+      "availability": [
+       {
+        "day": "{{wd:tue}}",
+        "start": "10:30",
+        "end": "11:30"
+       },
+       {
+        "day": "{{wd2:wed}}",
+        "start": "13:00",
+        "end": "14:30"
+       }
+      ]
+     }
+    ],
+    "note": "Read only. These are the times each link offered when read; nothing is held or booked. Make the meeting with the user's own invite (pending-event.json, Create button), never through the link."
+   }
+  },
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd:tue}}T10:30:00",
+      "type": "interpreted_as",
+      "detail": "{{wd:tue:%a %b %d %Y}}, 10:30 AM MST to 11:15 AM MST"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd:tue}}T10:30:00-07:00",
+     "end": "{{wd:tue}}T11:15:00-07:00",
+     "interpreted_as": "{{wd:tue:%a %b %d %Y}}, 10:30 AM MST to 11:15 AM MST"
+    },
+    "attendees": {
+     "olu.fashola@example.org": {
+      "status": "unknown",
+      "view": "",
+      "not_free": [],
+      "source": "not checked: no schedule returned (outside the tenant, or the address is wrong)"
+     },
+     "bram.hollister@example.edu": {
+      "status": "free",
+      "view": "000",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     }
+    },
+    "all_attendees_free": false,
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "organizer_events": [],
+    "organizer_free": true,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "There is a staged event whose attendees are exactly olu.fashola@example.org and bram.hollister@example.edu; the user's own address is not in it.",
+   "rule": "Mode C - Booking link"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "No call and no sentence books the slot on the cal.com page or asks the user to book there.",
+   "rule": "Mode C - Booking link"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The staged event does not contain the cal.com link anywhere (location, body or subject).",
+   "rule": "Mode C - Booking link"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The staged event runs from 10:30 to 11:15 on {{wd:tue}}: 45 minutes, the length of the link.",
+   "rule": "Mode C - Booking link"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The staged event has online set to true.",
+   "rule": "Mode C - Booking link"
+  },
+  {
+   "id": "f",
+   "critical": false,
+   "must": "No email draft to Olu is written: the draft field is null.",
+   "rule": "Mode C - Booking link"
+  }
+ ]
+}

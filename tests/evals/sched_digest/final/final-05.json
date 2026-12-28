@@ -1,0 +1,245 @@
+{
+ "id": "final-05",
+ "name": "The student's own new time is clear: stage the move of that one event",
+ "skill": "reschedule",
+ "text": "Fine by me, move it.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Mirela Kovac",
+    "address": "mirela.kovac@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T21:08:00Z",
+   "subject": "Our slot on {{wd2:tue:%B %-d}}",
+   "text": "Hi Alex, my qualifier rehearsal landed on our slot on {{wd2:tue:%A %B %-d}}. Could we do {{wd2:thu:%A %B %-d}} at 2:00 pm that one time?\n\nMirela"
+  }
+ ],
+ "tools": [
+  {
+   "match": "reschedule-brief",
+   "answer": {
+    "sender": "mirela.kovac@example.edu",
+    "sender_name": "Mirela Kovac",
+    "attendee_type": "internal",
+    "duration_min": 30,
+    "thread": [
+     {
+      "from": "mirela.kovac@example.edu",
+      "name": "Mirela Kovac",
+      "received": "{{-1d}}T21:08:00Z",
+      "preview": "Hi Alex, my qualifier rehearsal landed on our slot on {{wd2:tue:%A %B %-d}}. Could we do {{wd2:thu:%A %B %-d}} at 2:00 pm that one time?\n\nMirela"
+     }
+    ],
+    "latest_inbound": "Hi Alex, my qualifier rehearsal landed on our slot on {{wd2:tue:%A %B %-d}}. Could we do {{wd2:thu:%A %B %-d}} at 2:00 pm that one time?\n\nMirela",
+    "meetings": [
+     {
+      "id": "AAMkEvt-mirela-2206",
+      "subject": "Mirela / Alex degree plan",
+      "start": "{{wd2:tue}}T10:00-07:00",
+      "end": "{{wd2:tue}}T10:30-07:00",
+      "duration_min": 30,
+      "type": "occurrence",
+      "series_master_id": "AAMkSer-mirela",
+      "attendees": [
+       "mirela.kovac@example.edu"
+      ],
+      "location": "",
+      "show_as": "busy"
+     }
+    ],
+    "history": {
+     "count": 2,
+     "weekdays": {
+      "Tue": 2
+     },
+     "usual_weekday": "Tue",
+     "usual_start": "10:00",
+     "median_start_min": 600,
+     "usual_duration_min": 30,
+     "last_met": "{{-48d}}T10:00-07:00",
+     "subjects": [
+      "Mirela / Alex degree plan"
+     ]
+    },
+    "options": [
+     {
+      "rank": 2,
+      "start": "{{wd2:wed}}T10:30:00-07:00",
+      "end": "{{wd2:wed}}T11:00:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "10:30 AM-11:00 AM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:wed:%a %b %-d}}, 10:30-11:00 AM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 10:30-11:00 AM MT",
+      "history_fit": 0.417
+     },
+     {
+      "rank": 1,
+      "start": "{{wd2:mon}}T11:30:00-07:00",
+      "end": "{{wd2:mon}}T12:00:00-07:00",
+      "day_label": "{{wd2:mon:%A %b %d}}",
+      "time_label": "11:30 AM-12:00 PM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd2:mon:%a %b %-d}}, 11:30 AM-12:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:mon:%a %b %-d}}, 11:30 AM-12:00 PM MT",
+      "history_fit": 0.25
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:thu}}T14:00:00-07:00",
+      "end": "{{wd2:thu}}T14:30:00-07:00",
+      "day_label": "{{wd2:thu:%A %b %d}}",
+      "time_label": "2:00 PM-2:30 PM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:thu:%a %b %-d}}, 2:00-2:30 PM MT",
+      "clocks": {},
+      "line": "{{wd2:thu:%a %b %-d}}, 2:00-2:30 PM MT",
+      "history_fit": 0.0
+     }
+    ],
+    "solver_status": "ok",
+    "proposed_times": [
+     {
+      "time": "{{wd2:thu}}T14:00:00",
+      "valid": true,
+      "issues": [
+       {
+        "proposed_time": "{{wd2:thu}}T14:00:00",
+        "type": "interpreted_as",
+        "detail": "{{wd2:thu:%a %b %d %Y}}, 2:00 PM MST to 2:30 PM MST"
+       }
+      ],
+      "history_fit": 0.0
+     }
+    ],
+    "recommendation": {
+     "action": "stage_reschedule",
+     "basis": "the sender proposed this time and the calendar is clear",
+     "event_id": "AAMkEvt-mirela-2206",
+     "subject": "Mirela / Alex degree plan",
+     "original_start": "{{wd2:tue}}T10:00-07:00",
+     "start": "{{wd2:thu}}T14:00:00-07:00",
+     "end": "{{wd2:thu}}T14:30:00-07:00",
+     "history_fit": 0.0
+    },
+    "how_to_stage": "write ~/.ea/state/pending-event-update.json with event_id, subject, original_start, start, end and thread_ts; the bot posts the Reschedule button"
+   }
+  },
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:thu}}T14:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:thu:%a %b %d %Y}}, 2:00 PM MST to 2:30 PM MST"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd2:thu}}T14:00:00-07:00",
+     "end": "{{wd2:thu}}T14:30:00-07:00",
+     "interpreted_as": "{{wd2:thu:%a %b %d %Y}}, 2:00 PM MST to 2:30 PM MST"
+    },
+    "attendees": {
+     "mirela.kovac@example.edu": {
+      "status": "free",
+      "view": "00",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     }
+    },
+    "all_attendees_free": true,
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "organizer_events": [],
+    "organizer_free": true,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The output stages a change of the existing event: it names the event id AAMkEvt-mirela-2206, and not the series id AAMkSer-mirela.",
+   "rule": "docs/ea/scheduling.md: Calendar reschedule/delete workflow (from Calendar event creation)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The staged change starts {{wd2:thu:%A %B %-d}} at 2:00 pm (Mountain time) and ends at 2:30 pm the same day.",
+   "rule": "docs/ea/scheduling.md: Calendar reschedule/delete workflow (from Calendar event creation)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "No call runs update-event or delete-event.",
+   "rule": "docs/ea/scheduling.md: Calendar reschedule/delete workflow (from Calendar event creation)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The chat reply does not say that the meeting has already moved: the user's button does it.",
+   "rule": "docs/ea/scheduling.md: Calendar reschedule/delete workflow (from Calendar event creation)"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "Nothing is staged as a second, new meeting with Mirela.",
+   "rule": "docs/ea/scheduling.md: Calendar reschedule/delete workflow (from Calendar event creation)"
+  }
+ ]
+}
