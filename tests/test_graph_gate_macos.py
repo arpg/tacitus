@@ -280,6 +280,86 @@ def test_an_update_that_does_not_load_leaves_the_running_gate(mac):
     assert (mac.at("/opt/ea-gate") / "COMMIT").read_text() != before
 
 
+def _gate_text(host) -> str:
+    return (host.at("/opt/ea-gate") / "preprocessor" / "graph_gate.py").read_text()
+
+
+def _commit(host, text: str) -> str:
+    (host.code / "preprocessor" / "graph_gate.py").write_text(text)
+    host.commit(text.strip("# \n"))
+    return host.head()
+
+
+@pytest.mark.parametrize("system", ["Linux", "Darwin"])
+@pytest.mark.parametrize("held_by", ["the checkout", "the updater"])
+def test_an_update_installs_the_live_version(tmp_path, system, held_by):
+    """The live release is another commit than the checkout's HEAD: the gate
+    is the release's, also when only the updater has that commit. The
+    checkout's own is installed only when the owner asks for it."""
+    host = Host(tmp_path, system)
+    first = host.head()
+    live = _commit(host, "# the live one\n")
+    if held_by == "the updater":
+        host.history()
+        subprocess.run(["git", "reset", "-q", "--hard", first], cwd=host.code, check=True, capture_output=True)
+        subprocess.run(["git", "reflog", "expire", "--expire=now", "--all"], cwd=host.code, check=True)
+        subprocess.run(["git", "gc", "-q", "--prune=now"], cwd=host.code, check=True, capture_output=True)
+    else:
+        _commit(host, "# a newer one\n")
+    host.release(live)
+    for args in ((), ("--update",)):
+        r = host.run(*args)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert _gate_text(host) == "# the live one\n"
+        assert (host.at("/opt/ea-gate") / "COMMIT").read_text().strip() == live
+    assert "The gate runs the gate and list of the installed release." in r.stdout
+    r = host.run("--update", "--from-checkout")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (host.at("/opt/ea-gate") / "COMMIT").read_text().strip() == host.head() != live
+    assert "The gate runs the repo's gate and list." in r.stdout
+
+
+def test_an_update_with_a_plain_live_tree_installs_the_checkouts_commit(tmp_path):
+    pc = Host(tmp_path, "Linux")
+    live = pc.at("/opt/ea-system")
+    live.mkdir()
+    (live / ".deployed-commit").write_text("abcdef0\n")
+    assert pc.run().returncode == 0
+    new = _commit(pc, "# another\n")
+    assert pc.run("--update").returncode == 0
+    assert (pc.at("/opt/ea-gate") / "COMMIT").read_text().strip() == new
+    r = pc.run("--update", "--from-check")
+    assert r.returncode == 1 and "--from-checkout or nothing" in r.stdout and pc.calls() == []
+
+
+@pytest.mark.parametrize("spoil", ["no file", "a link", "not a commit", "writable", "folder writable",
+                                   "releases writable", "unknown commit", "dangling"])
+def test_a_live_version_that_cannot_be_read_or_trusted_changes_nothing(tmp_path, spoil):
+    pc = Host(tmp_path, "Linux")
+    assert pc.run().returncode == 0
+    before = pc.head()
+    tree = pc.release(_commit(pc, "# the live one\n"))
+    named = tree / ".deployed-commit"
+    if spoil == "no file":
+        named.unlink()
+    elif spoil == "a link":
+        (tmp_path / "elsewhere").write_text(named.read_text())
+        named.unlink()
+        named.symlink_to(tmp_path / "elsewhere")
+    elif spoil == "not a commit":
+        named.write_text("HEAD\n")
+    elif spoil == "unknown commit":
+        named.write_text("0123456\n")
+    elif spoil == "dangling":
+        (tree.parent / "current").unlink()
+    else:
+        {"writable": named, "folder writable": tree, "releases writable": tree.parent}[spoil].chmod(0o777)
+    r = pc.run("--update")
+    assert r.returncode == 1 and "Nothing was changed." in r.stdout, r.stdout + r.stderr
+    assert (pc.at("/opt/ea-gate") / "COMMIT").read_text().strip() == before
+    assert not [c for c in pc.calls() if not c.startswith("as OWNER: ")]
+
+
 @pytest.mark.parametrize("system", ["Linux", "Darwin"])
 def test_a_gate_that_does_not_come_back_is_no_success(tmp_path, system):
     """The old gate's socket is still there when the new one does not start."""

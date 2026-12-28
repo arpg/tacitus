@@ -114,6 +114,7 @@ class Host:
                 for path in ("/var/lib/ea-keys", "/opt/ea-gate", "/etc/ea-gate", "/var/log/ea-gate",
                              "/etc/systemd/system/"):
                     text = text.replace(path, f"{self.root}{path}")
+                text = self._swap(text, "LIVE=/opt/ea-system\n", f"LIVE={self.root}/opt/ea-system\n")
                 text = self._swap(text, "SOCKET=/run/", f"SOCKET={self.root}/run/")
                 text = text.replace("</dev/tty", f'<"{self.state}/typed"')
             elif rel == "deploy/macos/graph-gate.sh":
@@ -140,6 +141,29 @@ class Host:
         for args in (["init", "-q"], ["add", "-A"],
                      ["-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", message]):
             subprocess.run(["git", *args], cwd=self.code, env=env, check=True, capture_output=True)
+
+    def head(self) -> str:
+        return subprocess.run(["git", "rev-parse", "--short=7", "HEAD"], cwd=self.code, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def release(self, commit: str) -> Path:
+        """The live tree is the updater's link to a release of `commit`."""
+        opt = self.at("/opt")
+        tree = opt / "ea-system.releases" / "v1.2.3"
+        tree.mkdir(parents=True)
+        (tree / ".deployed-commit").write_text(commit + "\n")
+        (tree.parent / "current").symlink_to("v1.2.3")
+        (opt / "ea-system").symlink_to("ea-system.releases/current")
+        for path, mode in ((opt, 0o755), (tree.parent, 0o755), (tree, 0o755), (tree / ".deployed-commit", 0o644)):
+            path.chmod(mode)
+        return tree
+
+    def history(self) -> Path:
+        """The updater's own copy of the history, as the checkout has it now."""
+        cache = self.owner / ".ea-private" / "update" / "tacitus.git"
+        cache.parent.mkdir(parents=True)
+        subprocess.run(["git", "clone", "-q", "--bare", str(self.code), str(cache)], check=True, capture_output=True)
+        return cache
 
     def _python(self) -> None:
         # The gate's Python: it answers for the gate (its socket decides if
