@@ -2,7 +2,11 @@
 line of the user's own mail, and the people late in a long address line, in
 each reader and each record. Made-up people and domains only; nothing
 reaches the network or the real private dir."""
+import copy
 import json
+import shutil
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -11,15 +15,20 @@ from test_keep_levels import COLLEAGUE, ME, _extract, _rules, env  # noqa: F401
 from test_keep_whole_text import (  # noqa: F401
     CHAT, NEW, OLD, _fresh, _level, _mail, _shows, lane, mode)
 
+import address_lines
 import admissions_filter as af
+import draft_backtest
 import gmail_backend as gb
 import gmail_client as gc
 import graph_actions as ga
 import graph_client
 import keep_gate
+import mail_actions
 import mail_gate
 import mail_privacy as mp
 import mail_tagger as mt
+import mail_tuning
+import native_accounts as na
 import plugin_mail as pm
 import privacy_rules as pr
 import remote_llm as rl
@@ -127,11 +136,101 @@ def test_a_gmail_read_of_it_is_closed(env, monkeypatch, rules, who):  # noqa: F8
 
     def levels(hidden):
         monkeypatch.setattr(gc, "_get_service", lambda email: _Gmail(_gmail(hidden)))
-        rows = [gc.search_messages(ME, "slides")[0], gc.get_thread(ME, "c1")["messages"][0]]
+        rows = [gc.search_messages(ME, "slides")[0], gc.get_message(ME, "m1"), gc.get_thread(ME, "c1")["messages"][0]]
         shapes = [mp._gmail_row(r) for r in rows] + [gb.to_message(_gmail(hidden), full_body=True)]
         return [mp.row_decision(r, mp.load_index(), cfg)[1]["level"] for r in shapes]
     assert set(levels("")) == {"full"}
     assert set(levels(who)) == {"local"}
+
+
+# ── an address line, however it is written ────────────────────────────
+
+LINES = ["{0} <{0}>", "Lee <{0}>,", "Pat <pat@x.example.org>; Lee <{0}>", "Pat [TEAM] <pat@x.example.org>, Lee <{0}>",
+         "Pat (one, two) <pat@x.example.org>, Lee <{0}>", '"Pat <pat@x.example.org>, Lee <{0}>',
+         "Pat <pat@x.example.org>, Lee <{0}>", '"{0} for the team" <team@x.example.org>', "Team: {0};"]
+
+
+def _line(name, value, read, shaped=False):
+    """The level of a Gmail message with `value` on its `name` line, as the
+    reader `read` gives it."""
+    msg = _gmail("")
+    heads = [h for h in msg["payload"]["headers"] if h["name"] != name]
+    values = value if isinstance(value, list) else [value]
+    msg["payload"]["headers"] = heads + [{"name": name, "value": v} for v in values]
+    gc._get_service = lambda email: _Gmail(msg)      # put back by the caller's monkeypatch
+    if read == "tick":
+        row = gb.to_message(msg, full_body=True)
+    else:
+        row = {"search": lambda: gc.search_messages(ME, "slides")[0], "get-message": lambda: gc.get_message(ME, "m1"),
+               "get-thread": lambda: gc.get_thread(ME, "c1")["messages"][0]}[read]()
+        row = mp._gmail_row(mail_actions._shape_message(copy.deepcopy(row), "gmail") if shaped else row)
+    return mp.row_decision(row, mp.load_index(), rl.config())[1]["level"]
+
+
+@pytest.mark.parametrize("line", LINES, ids=[str(n) for n in range(len(LINES))])
+@pytest.mark.parametrize("name", ["To", "Cc", "Bcc", "From"])
+def test_everyone_an_address_line_names_counts(env, monkeypatch, name, line):  # noqa: F811
+    monkeypatch.setattr(gc, "_get_service", None)
+    for rules, who in CASES:
+        _rules(*rules)
+        for read, shaped in (("tick", False), ("search", False), ("get-message", False), ("get-thread", False),
+                             ("search", True), ("get-message", True)):
+            assert _line(name, line.format(COLLEAGUE), read, shaped) == "full", (read, shaped)
+            assert _line(name, line.format(who), read, shaped) == "local", (read, shaped, who)
+
+
+@pytest.mark.parametrize("name", ["To", "Cc", "Bcc"])
+@pytest.mark.parametrize("read", ["tick", "search", "get-message", "get-thread"])
+def test_a_line_that_a_message_repeats_counts_whole(env, monkeypatch, name, read):  # noqa: F811
+    monkeypatch.setattr(gc, "_get_service", None)
+    for values in ([LEE, COLLEAGUE], [COLLEAGUE, LEE]):
+        assert _line(name, values, read) == "local"
+
+
+def test_a_line_gives_each_person_one_time():
+    assert address_lines.people(None) == address_lines.people("undisclosed-recipients:;") == []
+    assert address_lines.people(f"Neil <o'neil@x.example.org>, Kim <{KIM}>, {KIM.upper()}") == [
+        ("Neil", "o'neil@x.example.org"), ("Kim", KIM), ("", KIM.upper())]
+    assert address_lines.people(f"'{KIM}' <{KIM}>, Kim <{KIM.upper()}>;") == [("", KIM.upper())]
+    assert address_lines.sender(f"Kim <{KIM}>") == ("Kim", KIM, [])
+    assert address_lines.sender("") == ("", "", []) and address_lines.sender("Kim") == ("", "Kim", [])
+
+
+@pytest.mark.parametrize("line", ["to", "cc", "bcc", "sender"])
+def test_a_mac_message_of_it_is_closed(env, line):  # noqa: F811
+    def level(who):
+        rec = {"message_id": "m1@example.org", "account": "Home", "mailbox": "Sent", "sender": f"Me <{ME}>",
+               "to": [{"name": "", "address": COLLEAGUE}], "content": NEW, "date_sent": "2026-11-02T09:00:00Z"}
+        rec[line] = f"{who} <{who}>" if line == "sender" else [{"name": "", "address": who}]
+        return _facts(na.graph_message(rec, role="sent", full=True), own=line != "sender")[1]["level"]
+    assert (level(COLLEAGUE), level(LEE)) == ("full", "local")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_the_mac_helper_reads_the_line():
+    src = Path(__file__).resolve().parents[1] / "deploy/macos/tacitus-native/app/mail.js"
+    js = (f"const fs = require('fs'), vm = require('vm'); const c = vm.createContext({{ObjC: {{import() {{}}}}, Application: () => ({{}})}});"
+          f"vm.runInContext(fs.readFileSync({json.dumps(str(src))}, 'utf8'), c);"
+          "const who = a => () => [{name: () => 'Lee', address: () => a}];"
+          "const rec = c.record({toRecipients: who('to'), ccRecipients: who('cc'), bccRecipients: who('bcc')}, '', '');"
+          "process.stdout.write(JSON.stringify([rec.to, rec.cc, rec.bcc]));")
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert [p[0]["address"] for p in json.loads(r.stdout)] == ["to", "cc", "bcc"]
+
+
+@pytest.mark.parametrize("who, held", [(LEE, True), (COLLEAGUE, False)])
+def test_a_past_draft_of_its_thread_is_not_given_to_a_hosted_model(env, monkeypatch, who, held):  # noqa: F811
+    monkeypatch.setattr(rl, "read", lambda name: [{"draft_id": "d1", "conversation_id": "c1", "claude_body": NEW,
+                                                     "missing_files": []}])
+    monkeypatch.setattr(rl, "purge", lambda names: None)
+    items = []
+    monkeypatch.setattr(rl, "append", lambda name, item: items.append(item))
+    monkeypatch.setattr(draft_backtest, "_captured", dict)
+    monkeypatch.setattr(draft_backtest, "_keep", lambda: None)
+    monkeypatch.setattr(mail_tuning, "conversation", lambda graph, cid: [_own(who)])
+    draft_backtest.build(graph=object(), log=lambda *a: None)
+    assert bool(items[0].get("keep_from_frontier")) == held
 
 
 def test_every_reader_asks_for_the_line():

@@ -75,7 +75,6 @@ import json
 import os
 import random
 import re
-import string
 import struct
 import subprocess
 import sys
@@ -86,6 +85,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import address_lines  # noqa: E402
 import admissions_filter  # noqa: E402
 import owner_trust as _owner_trust  # noqa: E402
 import packs as _packs  # noqa: E402
@@ -241,24 +241,7 @@ Fields:
 - work: other work the user is asked to deliver by a date, that is not a letter. kind: review (he is asked to review or referee a paper, a proposal, a contract or a draft and return a report or a score; not when he is the editor who picks the reviewers, not when the notice is addressed to another reviewer, not reviews of his own paper), form (a form, a survey, a signature or a registration he must complete and submit), report (a document he owes: a progress or annual report, a section, slides, a budget). role: request, reminder (still due), confirmation (a service says it was received, submitted or completed), none. counterpart: who asks (<<record.counterpart>>), "" when unclear. part: what to return when there is more than one thing, else "". item: the item's own id (<<record.item>>), "" when none. due: YYYY-MM-DD, "" when none. For anything else fill kind none, role none and "". A letter goes in letter, never here.""").replace("{domain_words}", _DOMAIN_WORDS)
 
 _ADDR = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-_ADDR_LOCAL = string.ascii_letters + string.digits + "._%+-"
-_ADDR_DOMAIN = re.compile(r"[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-
-
-def _addresses(text: str) -> list[str]:
-    """_ADDR.findall(text), read outward from each @ sign, so the time is
-    in proportion to the text whatever a sender wrote."""
-    out, pos = [], 0
-    at = text.find("@")
-    while at >= 0:
-        local = text[pos:at]
-        start = pos + len(local.rstrip(_ADDR_LOCAL))
-        m = _ADDR_DOMAIN.match(text, at + 1) if start < at else None
-        if m:
-            out.append(text[start:m.end()])
-        pos = m.end() if m else at + 1
-        at = text.find("@", pos)
-    return out
+_addresses = address_lines.find     # _ADDR.findall(text), in time linear in the text
 
 
 # ── small helpers ─────────────────────────────────────────────────────
@@ -2074,18 +2057,21 @@ def _gmail_row(m: dict) -> dict:
     shape the keep checks read: `from` as an address and a name, `to` and
     `cc` as address lists, `id`, `conversation_id` and `received`, and no
     text field outside _TEXT_KEYS."""
-    from email.utils import getaddresses, parseaddr, parsedate_to_datetime
+    from email.utils import parsedate_to_datetime
     out = {k: v for k, v in m.items() if k not in GMAIL_TEXT_KEYS}
-    frm = m.get("from")
+    frm, others = m.get("from"), []
     if isinstance(frm, str):
-        name, addr = parseaddr(frm)
-        out["from"] = {"address": (addr or frm).strip().lower(),
-                       "name": str(m.get("from_name") or name or "")}
-    for k in ("to", "cc", "bcc"):
+        shown = str(m.get("from_name") or "")
+        name, addr, others = address_lines.sender(frm, shown)
+        out["from"] = {"address": (addr or frm).strip().lower(), "name": shown or name}
+    for k in address_lines.LINES:
         if isinstance(m.get(k), str):
-            out[k] = [a.strip().lower() for _n, a in getaddresses([m[k]]) if a]
+            out[k] = [a.strip().lower() for _n, a in address_lines.people(m[k])]
+    if others:
+        out["bcc"] = [*(out.get("bcc") or []), *(a.lower() for a in others)]
     if out.get("bcc"):
-        # a draft's hidden recipients count as people on the message
+        # a draft's hidden recipients count as people on the message, and so
+        # do the addresses beside the sender's on the From line
         out["participants"] = list(out["bcc"])
     out["id"] = str(m.get("id") or m.get("message_id") or "")
     out["conversation_id"] = str(m.get("conversation_id") or m.get("thread_id") or "")

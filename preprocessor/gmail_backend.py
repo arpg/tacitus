@@ -30,7 +30,8 @@ Each message is a dict in Graph's shape, built from one users.messages.get
     toRecipients          the To header, one entry per address
     ccRecipients          the Cc header, one entry per address
     bccRecipients         the Bcc header, which Gmail keeps on sent mail
-                          and drafts
+                          and drafts, and any address beside the sender's on
+                          the From line
     receivedDateTime      internalDate (milliseconds) as ISO 8601 UTC, "Z"
     sentDateTime          the Date header in UTC, else internalDate
     importance            the Importance or X-Priority header ("high" for
@@ -145,7 +146,7 @@ import json
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from email.utils import getaddresses, parseaddr, parsedate_to_datetime
+from email.utils import parsedate_to_datetime
 
 try:
     import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
@@ -154,10 +155,12 @@ except ModuleNotFoundError:  # imported as preprocessor.<module>
 import requests
 
 try:
+    import address_lines
     import own_mail
 except ModuleNotFoundError as e:
-    if e.name != "own_mail":
+    if e.name not in ("address_lines", "own_mail"):
         raise
+    from preprocessor import address_lines
     from preprocessor import own_mail
 
 INBOX, SENT, DRAFT, TRASH, SPAM, ARCHIVE = "INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "ARCHIVE"
@@ -261,7 +264,7 @@ def _headers(payload: dict) -> dict:
         name = str(h.get("name") or "").lower()
         if name and name not in out:
             out[name] = str(h.get("value") or "")
-    return out
+    return {**out, **{k: address_lines.joined(payload["headers"], k) for k in address_lines.LINES if k in out}}
 
 
 def _address(name: str, addr: str) -> dict:
@@ -269,12 +272,12 @@ def _address(name: str, addr: str) -> dict:
 
 
 def _one(value: str) -> dict:
-    name, addr = parseaddr(value or "")
+    name, addr, _others = address_lines.sender(value)
     return _address(name, addr)
 
 
 def _many(value: str) -> list:
-    return [_address(n, a) for n, a in getaddresses([value]) if a] if value else []
+    return [_address(n, a) for n, a in address_lines.people(value)]
 
 
 def _importance(h: dict) -> str:
@@ -330,7 +333,10 @@ def to_message(msg: dict, user_labels: dict | None = None, full_body: bool = Fal
         "sender": _one(h["sender"]) if h.get("sender") else frm,
         "toRecipients": _many(h.get("to", "")),
         "ccRecipients": _many(h.get("cc", "")),
-        "bccRecipients": _many(h.get("bcc", "")),
+        # An address beside the sender's on the From line is a person on the
+        # message too: the keep rules read everyone on these lines.
+        "bccRecipients": (_many(h.get("bcc", ""))
+                          + [_address("", a) for a in address_lines.sender(h.get("from", ""))[2]]),
         "receivedDateTime": received,
         "sentDateTime": _iso_header(h.get("date", "")) or received,
         "importance": _importance(h),
