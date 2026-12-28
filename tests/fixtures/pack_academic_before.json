@@ -594,16 +594,16 @@
  },
  "scheduling": {
   "prompts/CLAUDE-scheduling-remote.md": {
-   "chars": 12694,
-   "sha256": "98154679e6466a4173c8c3b6249062c5a57646289be7dc5aff408e7af7d04b28"
+   "chars": 15048,
+   "sha256": "ab79d50d0010ddc750fad20181a3c3bf1985d4771fa443eabd2212d950258cd0"
   },
   "prompts/CLAUDE-scheduling.md": {
    "chars": 9610,
    "sha256": "90a7217ad223310c583d750882cf93ebe005c6e4291a331925f1faea3a0f9350"
   },
   "skills/scheduling-rules.md": {
-   "chars": 40089,
-   "sha256": "78facf050609edab7ac39c9dda4de9ccd4bc6b06bfb938042160837a037a49b1"
+   "chars": 40275,
+   "sha256": "3d625b7f6ca1871309e743352c201a016861a564035a389a0341c10605295969"
   }
  },
  "tagger": {

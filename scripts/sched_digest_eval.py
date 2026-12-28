@@ -83,6 +83,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
 sys.path.insert(0, str(REPO / "tests" / "release"))
 
+import claude_cli  # noqa: E402
 import remote_sched_prompt as rsp  # noqa: E402
 
 RELEASE_CASES = REPO / "tests" / "release" / "cases" / "scheduling"
@@ -686,7 +687,7 @@ def made_up_install():
         cfg.mkdir(parents=True)
         (Path(td) / "private").mkdir(mode=0o700)
         (cfg / "user-profile.json").write_text((REPO / "tests/evals/config/user-profile.json").read_text())
-        (cfg / "scheduling-preferences.json").write_text('{"timezone": "America/Denver"}')
+        (cfg / "scheduling-preferences.json").write_text((REPO / "tests/evals/config/scheduling-preferences.json").read_text())
         os.environ.update(EA_DIR=str(Path(td) / "ea"), EA_PRIVATE_DIR=str(Path(td) / "private"))
         try:
             yield
@@ -717,7 +718,7 @@ def isolated_claude(prompt: str, model: str, folder: Path, *, project: bool = Tr
     cmd = ["claude", "-p", "--model", model, "--output-format", "json",
            "--setting-sources", "project" if project else "", "--disable-slash-commands",
            "--mcp-config", '{"mcpServers":{}}', "--strict-mcp-config",
-           "--no-session-persistence", "--tools", "", "--permission-mode", "dontAsk"]
+           "--no-session-persistence", "--tools", "", *claude_cli.permission_flags()]
     if effort:
         cmd += ["--effort", effort]
     out = {"text": "", "error": "", "limit": None, "cost_usd": None, "tokens": {}}

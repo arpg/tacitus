@@ -114,7 +114,7 @@ where an id is asked for. Never retype a long id.
    `applied_preferences` ("your 'p2 Prefer mornings' band"). The tokens:
    `wh` working hours and `nm`/`p0` are hard, `p1`/`p2` only rank a time
    lower, `wr` is information.
-   Someone hard to reschedule (a dean, a sponsor, an outside contact) wants
+   Someone hard to reschedule (a senior leader, a sponsor, an outside contact) wants
    a time that is in `excluded` under `nm` or `p0`: always ask the user
    whether to offer it anyway, and quote the block's title as the solver
    gives it ("2:30 is in your 'nm Focus, no meetings' block. Offer it anyway?").
@@ -206,7 +206,7 @@ pending-event-delete.json with "event_id".
 <!-- hosted only -->
 <!-- covers: "After every scheduling interaction" -->
 Once the user has settled a conflict or overridden a preference, log it once:
-  python3 /home/ea-bot/ea-system/preprocessor/scheduling_engine.py log-decision --event "<what gave way>" --action <moved|kept|cancelled|overrode_lunch|overrode_friday|overrode_hours> --for "<the meeting>" --contact <address> --contact-type <external|dean|student|colleague> --comment "<their words>"
+  python3 /home/ea-bot/ea-system/preprocessor/scheduling_engine.py log-decision --event "<what gave way>" --action <moved|kept|cancelled|overrode_lunch|overrode_friday|overrode_hours> --for "<the meeting>" --contact <address> --contact-type <external|colleague> --comment "<their words>"
 
 ## The full rules file
 
