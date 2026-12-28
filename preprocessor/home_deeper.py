@@ -2128,11 +2128,11 @@ def step(fe, ref: str, step_id: str, item: dict | None = None, *, row: dict | No
 def prewarm(fe, left: list[dict] | None) -> int:
     """Start the deeper briefing of the first PREWARM_TOP items of "Left for
     you" ahead of a tap, only where it runs on the owner's own model (never
-    a hosted plan), within PREWARM_DAILY and the day's cap. Returns how
-    many it started. Never raises."""
+    a hosted plan) and nothing is paused, within PREWARM_DAILY and the day's
+    cap. Returns how many it started. Never raises."""
     n = 0
     try:
-        if not local_ready():
+        if not local_ready() or _mod("ea_config").scheduled_pause()[0] != "running":
             return 0
         for x in (left or [])[:PREWARM_TOP]:
             ref = str(x.get("ref") or x.get("id") or "")
