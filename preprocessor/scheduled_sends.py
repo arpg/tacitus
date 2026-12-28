@@ -695,9 +695,15 @@ def _check_pass() -> dict:
                 except Exception as e:
                     print(f"scheduled send {draft_id[-30:]} went out; ledger not updated: "
                           f"{type(e).__name__}: {e}", file=sys.stderr)
-                    _post_slack(f":warning: Your scheduled mail was sent: {description}. "
-                                f"Your list was not updated, so the item for this mail may "
-                                f"still be open. If it is done, close it.")
+                    try:
+                        _post_slack(f":warning: Your scheduled mail was sent: {description}. "
+                                    f"Your list was not updated, so the item for this mail may "
+                                    f"still be open. If it is done, close it.")
+                    except Exception as post_error:
+                        # The pass goes on to _save_sends, which takes the
+                        # sent entry out of the queue.
+                        print(f"notice not posted: {type(post_error).__name__}: {post_error}",
+                              file=sys.stderr)
         else:
             remaining.append(entry)
 

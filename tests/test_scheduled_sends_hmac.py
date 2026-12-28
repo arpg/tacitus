@@ -316,6 +316,19 @@ def test_a_ledger_fault_after_the_send_is_a_list_not_updated(monkeypatch, capsys
         assert not any(w in post.lower() for w in ("not sent", "nothing was sent", "failed", "given up")), post
         assert "database is locked" in capsys.readouterr().err
 
+        # The notice fails too: the pass still ends, with the same queue.
+        def no_chat(text):
+            raise RuntimeError("chat settings refused")
+
+        monkeypatch.setattr(S, "_post_slack", no_chat)
+        S._save_sends([_entry(S.make_send_token(d, WHEN, FP), draft_id=d) for d in (DRAFT, second)])
+        with _fake_graph_client() as fake:
+            assert _run_check() == {"checked": 2, "sent": 2, "refused": 0, "remaining": 0}
+            assert S._load_sends() == []
+        assert [c[0] for c in fake.calls] == [DRAFT, second]
+        err = capsys.readouterr().err
+        assert "database is locked" in err and "chat settings refused" in err
+
 
 def test_check_drops_a_draft_whose_content_changed_after_approval():
     """update-draft, attach-file and remove-attachment are SAFE verbs: a
