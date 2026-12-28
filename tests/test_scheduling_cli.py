@@ -1173,6 +1173,24 @@ def test_check_attendees_window_across_the_fall_back_reads_to_its_end():
                                   "end": "2026-11-02T10:00:00-07:00"}]
 
 
+def test_review_patterns_counts_an_override_logged_by_its_action_alone():
+    """The short scheduling rules log `--action overrode_lunch` with no
+    `--override`; both forms are one count."""
+    rows = []
+    parser = se.build_parser()
+    with patch.object(se, "_append_decision", rows.append), patch.object(se, "_load_decisions", lambda: rows):
+        for more in (["--action", "overrode_lunch"], ["--action", "overrode_lunch", "--override", "lunch"],
+                     ["--action", "overrode_lunch"], ["--action", "moved"]):
+            with redirect_stdout(io.StringIO()):
+                se.cmd_log_decision(parser.parse_args(
+                    ["log-decision", "--event", "Lunch", "--contact", "bo@example.org", *more]))
+        with redirect_stdout(io.StringIO()) as buf:
+            se.cmd_review_patterns(None)
+    suggested = {s["type"]: s for s in json.loads(buf.getvalue())["suggestions"]}
+    assert suggested["update_preference"]["reason"] == "Overrode lunch 3 times"
+    assert suggested["add_vip"]["overrides"] == ["lunch"] * 3
+
+
 # ---------------------------------------------------------------------------
 # Standalone runner
 # ---------------------------------------------------------------------------

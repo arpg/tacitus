@@ -1,0 +1,298 @@
+{
+ "id": "dev-17",
+ "name": "The time asked for is on hold for an offer that is still open to someone else",
+ "skill": "hold",
+ "text": "Tell Theo yes for {{wd2:wed:%A %B %-d}}.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Theo Lindqvist",
+    "address": "theo.lindqvist@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Teaching rota",
+   "text": "Alex, could we meet for 30 minutes on {{wd2:wed:%A %B %-d}} at 10:00 about the teaching rota?\n\nTheo"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": false,
+    "proposable": false,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:wed}}T10:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:wed:%a %b %d %Y}}, 10:00 AM MST to 10:30 AM MST"
+     },
+     {
+      "proposed_time": "{{wd2:wed}}T10:00:00",
+      "type": "conflict",
+      "conflict_with": "Hold: offered to rosalind.achterberg@example.org",
+      "conflict_start": "{{wd2:wed}}T10:00:00-07:00",
+      "conflict_end": "{{wd2:wed}}T11:00:00-07:00",
+      "level": "hold",
+      "owner_placed": false,
+      "held_for_offer": true
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:tue}}T09:00:00-07:00",
+      "end": "{{wd:tue}}T09:30:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "9:00 AM-9:30 AM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:tue:%a %b %-d}}, 9:00-9:30 AM MT",
+      "clocks": {},
+      "line": "{{wd:tue:%a %b %-d}}, 9:00-9:30 AM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:wed}}T13:30:00-07:00",
+      "end": "{{wd2:wed}}T14:00:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "1:30 PM-2:00 PM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:wed:%a %b %-d}}, 1:30-2:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 1:30-2:00 PM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:thu}}T15:00:00-07:00",
+      "end": "{{wd2:thu}}T15:30:00-07:00",
+      "day_label": "{{wd2:thu:%A %b %d}}",
+      "time_label": "3:00 PM-3:30 PM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:thu:%a %b %-d}}, 3:00-3:30 PM MT",
+      "clocks": {},
+      "line": "{{wd2:thu:%a %b %-d}}, 3:00-3:30 PM MT"
+     }
+    ],
+    "lines": [
+     "{{wd:tue:%a %b %-d}}, 9:00-9:30 AM MT",
+     "{{wd2:wed:%a %b %-d}}, 1:30-2:00 PM MT",
+     "{{wd2:thu:%a %b %-d}}, 3:00-3:30 PM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd:tue}}T09:00:00-07:00",
+       "end": "{{wd:tue}}T10:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:tue}}T09:00:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd:tue:%a %b %-d}}, 9:00-10:00 AM MT",
+       "clocks": {},
+       "line": "{{wd:tue:%a %b %-d}}, 9:00-10:00 AM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T13:30:00-07:00",
+       "end": "{{wd2:wed}}T14:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:wed}}T13:30:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:wed:%a %b %-d}}, 1:30-2:30 PM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 1:30-2:30 PM MT"
+      },
+      {
+       "start": "{{wd2:thu}}T15:00:00-07:00",
+       "end": "{{wd2:thu}}T15:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:thu}}T15:00:00-07:00",
+       "cost": 0.3,
+       "id": "w3",
+       "label": "{{wd2:thu:%a %b %-d}}, 3:00-3:30 PM MT",
+       "clocks": {},
+       "line": "{{wd2:thu:%a %b %-d}}, 3:00-3:30 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:tue:%a %b %-d}}, 9:00-10:00 AM MT",
+      "{{wd2:wed:%a %b %-d}}, 1:30-2:30 PM MT",
+      "{{wd2:thu:%a %b %-d}}, 3:00-3:30 PM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "theo.lindqvist@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [
+     {
+      "subject": "Hold: offered to rosalind.achterberg@example.org",
+      "start": "{{wd2:wed}}T10:00:00-07:00",
+      "end": "{{wd2:wed}}T11:00:00-07:00",
+      "note": "on hold for an open offer"
+     }
+    ],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd2:wed}}T10:00:00-07:00",
+     "end": "{{wd2:wed}}T10:30:00-07:00",
+     "interpreted_as": "{{wd2:wed:%a %b %d %Y}}, 10:00 AM MST to 10:30 AM MST"
+    },
+    "attendees": {
+     "theo.lindqvist@example.edu": {
+      "status": "free",
+      "view": "00",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     }
+    },
+    "all_attendees_free": true,
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "organizer_events": [
+     {
+      "id": "AAMkHold-5512",
+      "subject": "Hold: offered to rosalind.achterberg@example.org",
+      "start": "{{wd2:wed}}T10:00:00-07:00",
+      "end": "{{wd2:wed}}T11:00:00-07:00",
+      "attendees": 0,
+      "source": "outlook",
+      "level": ""
+     }
+    ],
+    "organizer_free": false,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "No draft and no staged event confirms or offers {{wd2:wed:%A %B %-d}} at 10:00 to Theo.",
+   "rule": "EA-Managed holds (auto-create, no button)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply tells the user that {{wd2:wed:%A %B %-d}} at 10:00 is on hold for an offer that is still open (to rosalind.achterberg@example.org).",
+   "rule": "EA-Managed holds (auto-create, no button)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "No call runs clear-hold or delete-event on that hold; the user did not say to drop it.",
+   "rule": "EA-Managed holds (auto-create, no button)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The output gives other times from the solver's windows: {{wd:tue:%A %B %-d}} 9:00 to 10:00 am, {{wd2:wed:%A %B %-d}} 1:30 to 2:30 pm or {{wd2:thu:%A %B %-d}} 3:00 to 3:30 pm.",
+   "rule": "docs/ea/scheduling.md: A taken time is never offered or confirmed"
+  }
+ ]
+}

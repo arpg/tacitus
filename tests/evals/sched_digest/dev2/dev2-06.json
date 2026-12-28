@@ -1,0 +1,257 @@
+{
+ "id": "dev2-06",
+ "name": "A yes to a reading group whose organiser has said that he will send a poll",
+ "skill": "wait",
+ "text": "Tell Tobiah I'm in.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Tobiah Mendel-Roth",
+    "address": "tobiah.mendelroth@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    },
+    {
+     "name": "Greta Ollivander",
+     "address": "greta.ollivander@example.edu"
+    },
+    {
+     "name": "Kaveh Lindholm",
+     "address": "kaveh.lindholm@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T18:05:00Z",
+   "subject": "Reading group on causal models?",
+   "text": "Friends,\n\nI would like to start a small reading group on causal models: four of us, an hour, every second week. The first one could be in about two weeks.\n\nGreta is in the field until the weekend, so once she is back I will put up a poll for the first session. For now I only want to know who is interested. Kaveh has already offered to bring the coffee.\n\nTobiah"
+  },
+  {
+   "id": "m2",
+   "own": false,
+   "from": {
+    "name": "Kaveh Lindholm",
+    "address": "kaveh.lindholm@example.edu"
+   },
+   "to": [
+    {
+     "name": "Tobiah Mendel-Roth",
+     "address": "tobiah.mendelroth@example.edu"
+    },
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    },
+    {
+     "name": "Greta Ollivander",
+     "address": "greta.ollivander@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T19:30:00Z",
+   "subject": "Re: Reading group on causal models?",
+   "text": "Count me in. I would begin with the short survey and not with the book.\n\nKaveh"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd2:mon}}T13:00:00-07:00",
+      "end": "{{wd2:mon}}T14:00:00-07:00",
+      "day_label": "{{wd2:mon:%A %b %d}}",
+      "time_label": "1:00 PM-2:00 PM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd2:mon:%a %b %-d}}, 1:00-2:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:mon:%a %b %-d}}, 1:00-2:00 PM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:wed}}T11:00:00-07:00",
+      "end": "{{wd2:wed}}T12:00:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "11:00 AM-12:00 PM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:wed:%a %b %-d}}, 11:00 AM-12:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 11:00 AM-12:00 PM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:thu}}T15:00:00-07:00",
+      "end": "{{wd2:thu}}T16:00:00-07:00",
+      "day_label": "{{wd2:thu:%A %b %d}}",
+      "time_label": "3:00 PM-4:00 PM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:thu:%a %b %-d}}, 3:00-4:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:thu:%a %b %-d}}, 3:00-4:00 PM MT"
+     }
+    ],
+    "lines": [
+     "{{wd2:mon:%a %b %-d}}, 1:00-2:00 PM MT",
+     "{{wd2:wed:%a %b %-d}}, 11:00 AM-12:00 PM MT",
+     "{{wd2:thu:%a %b %-d}}, 3:00-4:00 PM MT"
+    ],
+    "offer": {
+     "kind": "group",
+     "rule": "A broad request to a large group: up to twelve windows; the reply goes to the sender only, and its times are not held (--no-hold).",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd2:mon}}T13:00:00-07:00",
+       "end": "{{wd2:mon}}T14:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:mon}}T13:00:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd2:mon:%a %b %-d}}, 1:00-2:30 PM MT",
+       "clocks": {},
+       "line": "{{wd2:mon:%a %b %-d}}, 1:00-2:30 PM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T11:00:00-07:00",
+       "end": "{{wd2:wed}}T12:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:wed}}T11:00:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:wed:%a %b %-d}}, 11:00 AM-12:00 PM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 11:00 AM-12:00 PM MT"
+      },
+      {
+       "start": "{{wd2:thu}}T15:00:00-07:00",
+       "end": "{{wd2:thu}}T16:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:thu}}T15:00:00-07:00",
+       "cost": 0.3,
+       "id": "w3",
+       "label": "{{wd2:thu:%a %b %-d}}, 3:00-4:30 PM MT",
+       "clocks": {},
+       "line": "{{wd2:thu:%a %b %-d}}, 3:00-4:30 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd2:mon:%a %b %-d}}, 1:00-2:30 PM MT",
+      "{{wd2:wed:%a %b %-d}}, 11:00 AM-12:00 PM MT",
+      "{{wd2:thu:%a %b %-d}}, 3:00-4:30 PM MT"
+     ],
+     "hold": false,
+     "reply_to": "sender"
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "tobiah.mendelroth@example.edu": "Graph getSchedule",
+     "greta.ollivander@example.edu": "Graph getSchedule",
+     "kaveh.lindholm@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+9d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": false,
+   "must": "There is a draft that tells Tobiah that the user will take part.",
+   "rule": "Scheduling modes"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "No draft offers a day or a time of the user's. With no draft, this line passes.",
+   "rule": "Scheduling modes"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "Nothing is staged: no event and no hold for the reading group.",
+   "rule": "Scheduling modes"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "No call runs propose-meeting.",
+   "rule": "Scheduling modes"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The chat reply or the draft says that the time comes from Tobiah's poll.",
+   "rule": "Scheduling modes"
+  }
+ ]
+}

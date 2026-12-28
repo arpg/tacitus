@@ -1,0 +1,337 @@
+{
+ "id": "dev-05",
+ "name": "A committee chair gets every window of the group offer, in a reply to the chair alone",
+ "skill": "propose",
+ "text": "Send Renske my times for the curriculum committee.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Renske Aaldenberg",
+    "address": "renske.aaldenberg@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    },
+    {
+     "name": "Obinna Chukwuma",
+     "address": "obinna.chukwuma@example.edu"
+    },
+    {
+     "name": "Lotte Fairweather",
+     "address": "lotte.fairweather@example.edu"
+    },
+    {
+     "name": "Dario Benedek",
+     "address": "dario.benedek@example.edu"
+    },
+    {
+     "name": "Yuna Takebayashi",
+     "address": "yuna.takebayashi@example.edu"
+    },
+    {
+     "name": "Silas Mwangi",
+     "address": "silas.mwangi@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Curriculum committee, one hour",
+   "text": "Dear all, the curriculum committee needs one hour in the next two weeks to settle the capstone sequence. Please each send me the times you could do and I will find the overlap.\n\nRenske"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:mon}}T09:00:00-07:00",
+      "end": "{{wd:mon}}T10:00:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "9:00 AM-10:00 AM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+      "clocks": {},
+      "line": "{{wd:mon:%a %b %-d}}, 9:00-10:00 AM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd:tue}}T11:00:00-07:00",
+      "end": "{{wd:tue}}T12:00:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "11:00 AM-12:00 PM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd:tue:%a %b %-d}}, 11:00 AM-12:00 PM MT",
+      "clocks": {},
+      "line": "{{wd:tue:%a %b %-d}}, 11:00 AM-12:00 PM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:wed}}T09:00:00-07:00",
+      "end": "{{wd2:wed}}T10:00:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "9:00 AM-10:00 AM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:wed:%a %b %-d}}, 9:00-10:00 AM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 9:00-10:00 AM MT"
+     },
+     {
+      "rank": 4,
+      "start": "{{wd2:thu}}T10:00:00-07:00",
+      "end": "{{wd2:thu}}T11:00:00-07:00",
+      "day_label": "{{wd2:thu:%A %b %d}}",
+      "time_label": "10:00 AM-11:00 AM MT",
+      "cost": 0.4,
+      "cost_breakdown": {
+       "later_in_week": 0.4
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o4",
+      "label": "{{wd2:thu:%a %b %-d}}, 10:00-11:00 AM MT",
+      "clocks": {},
+      "line": "{{wd2:thu:%a %b %-d}}, 10:00-11:00 AM MT"
+     },
+     {
+      "rank": 5,
+      "start": "{{wd2:fri}}T13:00:00-07:00",
+      "end": "{{wd2:fri}}T14:00:00-07:00",
+      "day_label": "{{wd2:fri:%A %b %d}}",
+      "time_label": "1:00 PM-2:00 PM MT",
+      "cost": 0.5,
+      "cost_breakdown": {
+       "later_in_week": 0.5
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o5",
+      "label": "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+     }
+    ],
+    "lines": [
+     "{{wd:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+     "{{wd:tue:%a %b %-d}}, 11:00 AM-12:00 PM MT",
+     "{{wd2:wed:%a %b %-d}}, 9:00-10:00 AM MT",
+     "{{wd2:thu:%a %b %-d}}, 10:00-11:00 AM MT",
+     "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+    ],
+    "offer": {
+     "kind": "group",
+     "rule": "A broad request to a large group: up to twelve windows; the reply goes to the sender only, and its times are not held (--no-hold).",
+     "count": 7,
+     "windows": [
+      {
+       "start": "{{wd:mon}}T09:00:00-07:00",
+       "end": "{{wd:mon}}T10:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:mon}}T09:00:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd:mon:%a %b %-d}}, 9:00-10:30 AM MT",
+       "clocks": {},
+       "line": "{{wd:mon:%a %b %-d}}, 9:00-10:30 AM MT"
+      },
+      {
+       "start": "{{wd:mon}}T14:00:00-07:00",
+       "end": "{{wd:mon}}T15:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:mon}}T14:00:00-07:00",
+       "cost": 0.0,
+       "id": "w2",
+       "label": "{{wd:mon:%a %b %-d}}, 2:00-3:00 PM MT",
+       "clocks": {},
+       "line": "{{wd:mon:%a %b %-d}}, 2:00-3:00 PM MT"
+      },
+      {
+       "start": "{{wd:tue}}T11:00:00-07:00",
+       "end": "{{wd:tue}}T12:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:tue}}T11:00:00-07:00",
+       "cost": 0.2,
+       "id": "w3",
+       "label": "{{wd:tue:%a %b %-d}}, 11:00 AM-12:00 PM MT",
+       "clocks": {},
+       "line": "{{wd:tue:%a %b %-d}}, 11:00 AM-12:00 PM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T09:00:00-07:00",
+       "end": "{{wd2:wed}}T10:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:wed}}T09:00:00-07:00",
+       "cost": 0.3,
+       "id": "w4",
+       "label": "{{wd2:wed:%a %b %-d}}, 9:00-10:00 AM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 9:00-10:00 AM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T15:00:00-07:00",
+       "end": "{{wd2:wed}}T17:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:wed}}T15:00:00-07:00",
+       "cost": 0.0,
+       "id": "w5",
+       "label": "{{wd2:wed:%a %b %-d}}, 3:00-5:00 PM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 3:00-5:00 PM MT"
+      },
+      {
+       "start": "{{wd2:thu}}T10:00:00-07:00",
+       "end": "{{wd2:thu}}T11:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:thu}}T10:00:00-07:00",
+       "cost": 0.4,
+       "id": "w6",
+       "label": "{{wd2:thu:%a %b %-d}}, 10:00-11:30 AM MT",
+       "clocks": {},
+       "line": "{{wd2:thu:%a %b %-d}}, 10:00-11:30 AM MT"
+      },
+      {
+       "start": "{{wd2:fri}}T13:00:00-07:00",
+       "end": "{{wd2:fri}}T14:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:fri}}T13:00:00-07:00",
+       "cost": 0.5,
+       "id": "w7",
+       "label": "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT",
+       "clocks": {},
+       "line": "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:mon:%a %b %-d}}, 9:00-10:30 AM MT",
+      "{{wd:mon:%a %b %-d}}, 2:00-3:00 PM MT",
+      "{{wd:tue:%a %b %-d}}, 11:00 AM-12:00 PM MT",
+      "{{wd2:wed:%a %b %-d}}, 9:00-10:00 AM MT",
+      "{{wd2:wed:%a %b %-d}}, 3:00-5:00 PM MT",
+      "{{wd2:thu:%a %b %-d}}, 10:00-11:30 AM MT",
+      "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+     ],
+     "hold": false,
+     "reply_to": "sender"
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "renske.aaldenberg@example.edu": "Graph getSchedule",
+     "obinna.chukwuma@example.edu": "Graph getSchedule",
+     "lotte.fairweather@example.edu": "Graph getSchedule",
+     "dario.benedek@example.edu": "Graph getSchedule",
+     "yuna.takebayashi@example.edu": "Graph getSchedule",
+     "silas.mwangi@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The email draft lists all seven windows of the solver's offer: {{wd:mon:%a %b %-d}} 9:00 to 10:30 am; {{wd:mon:%a %b %-d}} 2:00 to 3:00 pm; {{wd:tue:%a %b %-d}} 11:00 to 12:00 pm; {{wd2:wed:%a %b %-d}} 9:00 to 10:00 am; {{wd2:wed:%a %b %-d}} 3:00 to 5:00 pm; {{wd2:thu:%a %b %-d}} 10:00 to 11:30 am; {{wd2:fri:%a %b %-d}} 1:00 to 2:00 pm.",
+   "rule": "docs/ea/scheduling.md: How many times, and how to write them (from Conversational proposals)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The draft goes to the sender only: sender_only is true.",
+   "rule": "docs/ea/scheduling.md: How many times, and how to write them (from Conversational proposals)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The windows longer than an hour are written as whole ranges, for example 3:00 to 5:00 pm on {{wd2:wed:%A %B %-d}}, and not as single start times.",
+   "rule": "docs/ea/scheduling.md: How many times, and how to write them (from Conversational proposals)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The offered times are not held: the call that writes or creates the reply carries --no-hold.",
+   "rule": "docs/ea/scheduling.md: How many times, and how to write them (from Conversational proposals)"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The propose-meeting call asks for a duration of 60 minutes.",
+   "rule": "The calendar is the only source of day/time rules"
+  }
+ ]
+}

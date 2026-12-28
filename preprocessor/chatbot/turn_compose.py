@@ -171,7 +171,7 @@ def _turn_prompt(st, *, channel, thread_ts, msg_ts, user_msg, user_id, is_thread
         briefing_ids = []
         sched_named: list = []
         scheduling_context = _build_scheduling_context(needed_modules, named=sched_named,
-                                                       hosted=arm != "remote")
+                                                       on_claude=_routing.is_base(arm))
         staged_guide = _read_file_safe(SCRIPT_DIR / "docs" / "ea" / "scheduling.md")
         try:
             from preprocessor import preferences as _prefs
@@ -221,7 +221,7 @@ def _turn_prompt(st, *, channel, thread_ts, msg_ts, user_msg, user_id, is_thread
             redo_instructions = (instructions, _instructions_block(_build_claude_md(needed_modules)))
         sched_named = []
         scheduling_context = _build_scheduling_context(needed_modules, named=sched_named,
-                                                       hosted=arm != "remote")
+                                                       on_claude=_routing.is_base(arm))
         briefing_extract, briefing_ids = _load_briefing_extract(user_msg, msg_ts)
 
         # This prompt always runs with CLAUDE.md (loaded from the tree,

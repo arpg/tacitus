@@ -219,6 +219,12 @@ def test_build_attendees_attaches_windows_and_types():
     assert [l["attendee"] for l in links] == ["Gus", "Gale"]
 
 
+def test_an_answer_says_to_read_the_link_again_before_staging():
+    """The windows are those of the moment of the read; the choice may come
+    a day later, after someone else booked one."""
+    assert "read the link again before you stage" in bl.NOTE
+
+
 def test_explicit_duration_wins():
     cal, saved = _patched({("gus", "60min"): [(13, 13, 0)]})
     try:

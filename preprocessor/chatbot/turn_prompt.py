@@ -654,12 +654,13 @@ def _scheduling_digest_on() -> bool:
 
 
 def _build_scheduling_context(needed_modules: set[str], named: list | None = None,
-                              hosted: bool = True) -> str:
+                              on_claude: bool = True) -> str:
     """Return scheduling rules + preferences if the scheduling module is
-    needed. With the digest setting on, a hosted turn's rules are the
-    digest and a line naming the full file (remote_sched_prompt.hosted_rules),
-    while the digest's stamp matches the rules file; the full file
-    otherwise. `named`, a list, gets ("skill:scheduling-rules.md", text) or
+    needed. With the digest setting on, a turn on Claude (`on_claude`) has
+    the digest and a line naming the full file for its rules
+    (remote_sched_prompt.hosted_rules), while the digest's stamp matches the
+    rules file; the full file otherwise. Codex always gets the full file: it
+    makes more mistakes with the digest (docs/llm-lanes.md). `named`, a list, gets ("skill:scheduling-rules.md", text) or
     ("scheduling_digest", text), and ("scheduling_preferences", text) (the
     prompt's size record)."""
     if "scheduling" not in needed_modules:
@@ -668,7 +669,7 @@ def _build_scheduling_context(needed_modules: set[str], named: list | None = Non
     sched_prefs = _resident_text(EA_DIR / "config" / "scheduling-preferences.json") or ""
     parts = []
     pick = {"mode": "full"}
-    if sched_rules and hosted and _scheduling_digest_on():
+    if sched_rules and on_claude and _scheduling_digest_on():
         try:
             from preprocessor import remote_sched_prompt as _rsp
             pick = _rsp.hosted_rules(

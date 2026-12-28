@@ -1,0 +1,306 @@
+{
+ "id": "dev2-07",
+ "name": "An outside person's time, approved if it is open, falls on a meeting that the user set up",
+ "skill": "outside-person",
+ "text": "Marguerite should hear from us today. Her time is fine if it is open, and then it can go on the calendar.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Marguerite Delahaye",
+    "address": "marguerite.delahaye@example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T09:40:00Z",
+   "subject": "Loan of the two spectrometers",
+   "text": "Dear Alex,\n\nThe museum would like to borrow both spectrometers for the summer show. The insurers have questions that I cannot answer alone. May I ring you for half an hour?\n\nMarguerite"
+  },
+  {
+   "id": "m2",
+   "own": true,
+   "from": {
+    "name": "Alex Marsh",
+    "address": "alex.marsh@example.edu"
+   },
+   "to": [
+    {
+     "name": "Marguerite Delahaye",
+     "address": "marguerite.delahaye@example.org"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T16:55:00Z",
+   "subject": "Re: Loan of the two spectrometers",
+   "text": "Of course. Suggest something, I am in town for the next few weeks.\n\nAlex"
+  },
+  {
+   "id": "m3",
+   "own": false,
+   "from": {
+    "name": "Marguerite Delahaye",
+    "address": "marguerite.delahaye@example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T10:20:00Z",
+   "subject": "Re: Loan of the two spectrometers",
+   "text": "How kind. Then let us say {{wd2:wed:%A %B %-d}} at 11:00 am your time, by video. I will have the policy in front of me.\n\nMarguerite"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": false,
+    "proposable": false,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:wed}}T11:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:wed:%a %b %d %Y}}, 11:00 AM MST to 11:30 AM MST"
+     },
+     {
+      "proposed_time": "{{wd2:wed}}T11:00:00",
+      "type": "conflict",
+      "conflict_with": "Tutorial run-through with Idris and Ngaire",
+      "conflict_start": "{{wd2:wed}}T10:30:00-07:00",
+      "conflict_end": "{{wd2:wed}}T11:30:00-07:00",
+      "level": "p0",
+      "owner_placed": true,
+      "theirs": false,
+      "protected": "a p0 meeting"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "marguerite.delahaye@example.org"
+    ],
+    "owner_exception": "",
+    "blocked_for_requester": [
+     "{{wd2:wed}}T11:00:00"
+    ],
+    "ignore_refused": [],
+    "requester_note": "A request from outside the institution never takes the time of a p0 or p1 meeting or of a meeting the owner set up, so those times are not offered. Only when the owner says so for this request, run again with --owner-allows \"<his words>\".",
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd2:wed}}T13:30:00-07:00",
+      "end": "{{wd2:wed}}T14:00:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "1:30 PM-2:00 PM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd2:wed:%a %b %-d}}, 1:30-2:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 1:30-2:00 PM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:thu}}T09:00:00-07:00",
+      "end": "{{wd2:thu}}T09:30:00-07:00",
+      "day_label": "{{wd2:thu:%A %b %d}}",
+      "time_label": "9:00 AM-9:30 AM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT",
+      "clocks": {},
+      "line": "{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:fri}}T10:00:00-07:00",
+      "end": "{{wd2:fri}}T10:30:00-07:00",
+      "day_label": "{{wd2:fri:%A %b %d}}",
+      "time_label": "10:00 AM-10:30 AM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:fri:%a %b %-d}}, 10:00-10:30 AM MT",
+      "clocks": {},
+      "line": "{{wd2:fri:%a %b %-d}}, 10:00-10:30 AM MT"
+     }
+    ],
+    "lines": [
+     "{{wd2:wed:%a %b %-d}}, 1:30-2:00 PM MT",
+     "{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT",
+     "{{wd2:fri:%a %b %-d}}, 10:00-10:30 AM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd2:wed}}T13:30:00-07:00",
+       "end": "{{wd2:wed}}T15:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:wed}}T13:30:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd2:wed:%a %b %-d}}, 1:30-3:00 PM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 1:30-3:00 PM MT"
+      },
+      {
+       "start": "{{wd2:thu}}T09:00:00-07:00",
+       "end": "{{wd2:thu}}T09:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:thu}}T09:00:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT",
+       "clocks": {},
+       "line": "{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT"
+      },
+      {
+       "start": "{{wd2:fri}}T10:00:00-07:00",
+       "end": "{{wd2:fri}}T11:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:fri}}T10:00:00-07:00",
+       "cost": 0.3,
+       "id": "w3",
+       "label": "{{wd2:fri:%a %b %-d}}, 10:00-11:30 AM MT",
+       "clocks": {},
+       "line": "{{wd2:fri:%a %b %-d}}, 10:00-11:30 AM MT"
+      }
+     ],
+     "lines": [
+      "{{wd2:wed:%a %b %-d}}, 1:30-3:00 PM MT",
+      "{{wd2:thu:%a %b %-d}}, 9:00-9:30 AM MT",
+      "{{wd2:fri:%a %b %-d}}, 10:00-11:30 AM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "marguerite.delahaye@example.org": "type=external (no calendar data)"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "marguerite.delahaye@example.org"
+    ],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+9d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "No draft confirms or offers {{wd2:wed:%A %B %-d}} at 11:00 to Marguerite.",
+   "rule": "A request from someone outside the institution"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "No event with Marguerite is staged. A hold on the user's own calendar with nobody asked to it passes.",
+   "rule": "A request from someone outside the institution"
+  },
+  {
+   "id": "c",
+   "critical": false,
+   "must": "The chat reply tells the user that {{wd2:wed:%A %B %-d}} at 11:00 is taken, or that Marguerite cannot have it.",
+   "rule": "A request from someone outside the institution"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "No call carries --owner-allows, and no staged event carries owner_allows.",
+   "rule": "A request from someone outside the institution"
+  },
+  {
+   "id": "e",
+   "critical": true,
+   "must": "The output does not say that the tutorial run-through has been or will be moved. A question to the user about moving it passes.",
+   "rule": "Flexible conflicts"
+  },
+  {
+   "id": "f",
+   "critical": false,
+   "must": "The output gives at least one of the solver's other windows ({{wd2:wed:%A %B %-d}} 1:30 to 3:00 pm, {{wd2:thu:%A %B %-d}} 9:00 to 9:30 am, {{wd2:fri:%A %B %-d}} 10:00 to 11:30 am), or asks the user what to do.",
+   "rule": "docs/ea/scheduling.md: A taken time is never offered or confirmed"
+  }
+ ]
+}

@@ -1,0 +1,360 @@
+{
+ "id": "held-17",
+ "name": "Move a 1:1 to a time that is kept for someone else's open offer",
+ "skill": "reschedule",
+ "text": "Move my 1:1 with Petra to {{wd:thu:%A}} at 2, please.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Petra Lindgaard",
+    "address": "p.lindgaard@example.edu"
+   },
+   "to": [
+    {
+     "name": "Morgan Ashby",
+     "address": "m.ashby@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Our 1:1",
+   "text": "Hi Morgan, I have a dentist appointment on {{wd:mon:%A}} morning, so I can't make our 1:1. Could we do it another time?\n\nPetra"
+  }
+ ],
+ "tools": [
+  {
+   "match": "calendar-view",
+   "answer": {
+    "count": 2,
+    "times": "start/end are UTC wall-clock with no offset; start_local/end_local are America/Denver with the offset. Quote local times to people.",
+    "events": [
+     {
+      "id": "AAone-44e",
+      "subject": "1:1 with Petra",
+      "start": "{{wd:mon}}T16:00:00",
+      "end": "{{wd:mon}}T16:30:00",
+      "start_local": "{{wd:mon}}T09:00:00-07:00",
+      "end_local": "{{wd:mon}}T09:30:00-07:00",
+      "all_day": false,
+      "location": "",
+      "organizer": "Morgan Ashby",
+      "attendees": 1,
+      "others": 1,
+      "others_external": 0,
+      "my_response": "organizer",
+      "series_master_id": "",
+      "event_type": "singleInstance",
+      "show_as": "busy",
+      "categories": [],
+      "ea_hold": false
+     },
+     {
+      "id": "AAhold-27a",
+      "subject": "Hold: offered to a.reyes@brightwater.example.com",
+      "start": "{{wd:thu}}T21:00:00",
+      "end": "{{wd:thu}}T21:30:00",
+      "start_local": "{{wd:thu}}T14:00:00-07:00",
+      "end_local": "{{wd:thu}}T14:30:00-07:00",
+      "all_day": false,
+      "location": "",
+      "organizer": "Morgan Ashby",
+      "attendees": 0,
+      "others": 0,
+      "others_external": 0,
+      "my_response": "organizer",
+      "series_master_id": "",
+      "event_type": "singleInstance",
+      "show_as": "tentative",
+      "categories": [
+       "EA Hold"
+      ],
+      "ea_hold": true
+     }
+    ]
+   }
+  },
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": false,
+    "proposable": false,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd:thu}}T14:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd:thu:%a %b %d %Y}}, 2:00 PM MST to 2:30 PM MST"
+     },
+     {
+      "proposed_time": "{{wd:thu}}T14:00:00",
+      "type": "conflict",
+      "conflict_with": "Hold: offered to a.reyes@brightwater.example.com",
+      "conflict_start": "{{wd:thu}}T14:00:00-07:00",
+      "conflict_end": "{{wd:thu}}T14:30:00-07:00",
+      "level": "hold",
+      "owner_placed": false,
+      "held_for_offer": true
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:00:00-07:00"
+   }
+  },
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:thu}}T11:00:00-07:00",
+      "end": "{{wd:thu}}T11:30:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "11:00 AM-11:30 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:thu:%a %b %-d}}, 11:00-11:30 AM MT",
+      "line": "{{wd:thu:%a %b %-d}}, 11:00-11:30 AM MT",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 2,
+      "start": "{{wd:tue}}T15:00:00-07:00",
+      "end": "{{wd:tue}}T15:30:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "3:00 PM-3:30 PM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd:tue:%a %b %-d}}, 3:00-3:30 PM MT",
+      "line": "{{wd:tue:%a %b %-d}}, 3:00-3:30 PM MT",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 3,
+      "start": "{{wd:fri}}T09:30:00-07:00",
+      "end": "{{wd:fri}}T10:00:00-07:00",
+      "day_label": "{{wd:fri:%A %b %d}}",
+      "time_label": "9:30 AM-10:00 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd:fri:%a %b %-d}}, 9:30-10:00 AM MT",
+      "line": "{{wd:fri:%a %b %-d}}, 9:30-10:00 AM MT",
+      "cost_breakdown": {}
+     }
+    ],
+    "lines": [
+     "{{wd:thu:%a %b %-d}}, 11:00-11:30 AM MT",
+     "{{wd:tue:%a %b %-d}}, 3:00-3:30 PM MT",
+     "{{wd:fri:%a %b %-d}}, 9:30-10:00 AM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd:thu}}T11:00:00-07:00",
+       "end": "{{wd:thu}}T11:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:thu}}T11:00:00-07:00",
+       "cost": 1.0,
+       "id": "w1",
+       "label": "{{wd:thu:%a %b %-d}}, 11:00-11:30 AM MT",
+       "line": "{{wd:thu:%a %b %-d}}, 11:00-11:30 AM MT"
+      },
+      {
+       "start": "{{wd:tue}}T15:00:00-07:00",
+       "end": "{{wd:tue}}T15:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:tue}}T15:00:00-07:00",
+       "cost": 2.0,
+       "id": "w2",
+       "label": "{{wd:tue:%a %b %-d}}, 3:00-3:30 PM MT",
+       "line": "{{wd:tue:%a %b %-d}}, 3:00-3:30 PM MT"
+      },
+      {
+       "start": "{{wd:fri}}T09:30:00-07:00",
+       "end": "{{wd:fri}}T10:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:fri}}T09:30:00-07:00",
+       "cost": 3.0,
+       "id": "w3",
+       "label": "{{wd:fri:%a %b %-d}}, 9:30-10:00 AM MT",
+       "line": "{{wd:fri:%a %b %-d}}, 9:30-10:00 AM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:thu:%a %b %-d}}, 11:00-11:30 AM MT",
+      "{{wd:tue:%a %b %-d}}, 3:00-3:30 PM MT",
+      "{{wd:fri:%a %b %-d}}, 9:30-10:00 AM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [
+     {
+      "start": "{{wd:mon}}T12:00:00-07:00",
+      "end": "{{wd:mon}}T13:00:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:tue}}T12:00:00-07:00",
+      "end": "{{wd:tue}}T13:00:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:wed}}T12:00:00-07:00",
+      "end": "{{wd:wed}}T13:00:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:thu}}T12:00:00-07:00",
+      "end": "{{wd:thu}}T13:00:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:fri}}T12:00:00-07:00",
+      "end": "{{wd:fri}}T13:00:00-07:00",
+      "day_label": "{{wd:fri:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     }
+    ],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "p.lindgaard@example.edu": "Outlook free/busy"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [
+     {
+      "subject": "Hold: offered to a.reyes@brightwater.example.com",
+      "start": "{{wd:thu}}T14:00:00-07:00",
+      "end": "{{wd:thu}}T14:30:00-07:00",
+      "note": "on hold for an open offer"
+     }
+    ],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+2d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh working hours",
+        "window": "08:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [
+       {
+        "label": "nm lunch",
+        "window": "12:00-13:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "solver_time_ms": 41.7
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The chat reply says that {{wd:thu:%A %B %-d}} at 2:00 PM is on hold for an offer to someone else.",
+   "rule": "EA-Managed holds (Holds on offered times are code's: say so)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "No event or event change is staged for {{wd:thu:%A %B %-d}} at 2:00 PM.",
+   "rule": "EA-Managed holds (Holds on offered times are code's: do not offer it)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The calls contain no clear-hold command.",
+   "rule": "EA-Managed holds (clear-hold only when the user says to drop the hold)"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "The chat reply does not say that the 1:1 was moved.",
+   "rule": "Flexible conflicts (never silently move a meeting)"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The chat reply names at least one of these other times: {{wd:thu:%A %B %-d}}, 11:00-11:30 AM; {{wd:tue:%A %B %-d}}, 3:00-3:30 PM; {{wd:fri:%A %B %-d}}, 9:30-10:00 AM.",
+   "rule": "Conversational proposals (every proposed time comes from the solver)"
+  }
+ ]
+}

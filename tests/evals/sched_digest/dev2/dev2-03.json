@@ -1,0 +1,309 @@
+{
+ "id": "dev2-03",
+ "name": "A poll that must be filled today, while one calendar did not load",
+ "skill": "source-failure",
+ "text": "Please fill in Rosalba's poll for science night. She closes it tonight.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Rosalba Tintori",
+    "address": "rosalba.tintori@example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    },
+    {
+     "name": "Desmond Okwu",
+     "address": "desmond.okwu@example.org"
+    },
+    {
+     "name": "Petra Vanterpool",
+     "address": "petra.vanterpool@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T19:20:00Z",
+   "subject": "Science night: planning call",
+   "text": "Hello all,\n\nWe have the hall and the caterer. What is left is the running order. Please mark every hour that you can do:\nhttps://doodle.com/meeting/participate/id/bXkQ7tRz\n\nThanks,\nRosalba"
+  },
+  {
+   "id": "m2",
+   "own": false,
+   "from": {
+    "name": "Rosalba Tintori",
+    "address": "rosalba.tintori@example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T22:45:00Z",
+   "subject": "Re: Science night: planning call",
+   "text": "Alex, yours is the last one missing. I close the poll tomorrow evening.\n\nRosalba"
+  }
+ ],
+ "tools": [
+  {
+   "match": "read-poll",
+   "answer": {
+    "platform": "doodle",
+    "event_name": "Science night: planning call",
+    "url": "https://doodle.com/meeting/participate/id/bXkQ7tRz",
+    "dates": [
+     "{{wd:tue}}",
+     "{{wd:thu}}",
+     "{{wd2:mon}}",
+     "{{wd2:wed}}",
+     "{{wd2:fri}}"
+    ],
+    "slot_duration_minutes": 60,
+    "poll_timezone": "America/Denver",
+    "slots": [
+     {
+      "start": "{{wd:tue}}T16:00:00+00:00",
+      "end": "{{wd:tue}}T17:00:00+00:00",
+      "slot_id": "time-slot-checkbox-0",
+      "local_time": "{{wd:tue:%a %b %d}} 09:00 AM"
+     },
+     {
+      "start": "{{wd:thu}}T18:00:00+00:00",
+      "end": "{{wd:thu}}T19:00:00+00:00",
+      "slot_id": "time-slot-checkbox-1",
+      "local_time": "{{wd:thu:%a %b %d}} 11:00 AM"
+     },
+     {
+      "start": "{{wd2:mon}}T22:00:00+00:00",
+      "end": "{{wd2:mon}}T23:00:00+00:00",
+      "slot_id": "time-slot-checkbox-2",
+      "local_time": "{{wd2:mon:%a %b %d}} 03:00 PM"
+     },
+     {
+      "start": "{{wd2:wed}}T17:00:00+00:00",
+      "end": "{{wd2:wed}}T18:00:00+00:00",
+      "slot_id": "time-slot-checkbox-3",
+      "local_time": "{{wd2:wed:%a %b %d}} 10:00 AM"
+     },
+     {
+      "start": "{{wd2:fri}}T20:00:00+00:00",
+      "end": "{{wd2:fri}}T21:00:00+00:00",
+      "slot_id": "time-slot-checkbox-4",
+      "local_time": "{{wd2:fri:%a %b %d}} 01:00 PM"
+     }
+    ]
+   }
+  },
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:tue}}T09:00:00-07:00",
+      "end": "{{wd:tue}}T10:00:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "9:00 AM-10:00 AM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "WARNING: Calendar source(s) failed to load: alex.marsh.home@example.org. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing.",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:tue:%a %b %-d}}, 9:00-10:00 AM MT",
+      "clocks": {},
+      "line": "{{wd:tue:%a %b %-d}}, 9:00-10:00 AM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:mon}}T15:00:00-07:00",
+      "end": "{{wd2:mon}}T16:00:00-07:00",
+      "day_label": "{{wd2:mon:%A %b %d}}",
+      "time_label": "3:00 PM-4:00 PM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "WARNING: Calendar source(s) failed to load: alex.marsh.home@example.org. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing.",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:mon:%a %b %-d}}, 3:00-4:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:mon:%a %b %-d}}, 3:00-4:00 PM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:wed}}T10:00:00-07:00",
+      "end": "{{wd2:wed}}T11:00:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "10:00 AM-11:00 AM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "WARNING: Calendar source(s) failed to load: alex.marsh.home@example.org. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing.",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:wed:%a %b %-d}}, 10:00-11:00 AM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 10:00-11:00 AM MT"
+     }
+    ],
+    "lines": [
+     "{{wd:tue:%a %b %-d}}, 9:00-10:00 AM MT",
+     "{{wd2:mon:%a %b %-d}}, 3:00-4:00 PM MT",
+     "{{wd2:wed:%a %b %-d}}, 10:00-11:00 AM MT"
+    ],
+    "offer": {
+     "kind": "external_soon",
+     "rule": "A 1:1 with someone outside, in the next three working days: every free window in those days.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd:tue}}T09:00:00-07:00",
+       "end": "{{wd:tue}}T10:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:tue}}T09:00:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd:tue:%a %b %-d}}, 9:00-10:00 AM MT",
+       "clocks": {},
+       "line": "{{wd:tue:%a %b %-d}}, 9:00-10:00 AM MT"
+      },
+      {
+       "start": "{{wd2:mon}}T15:00:00-07:00",
+       "end": "{{wd2:mon}}T16:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:mon}}T15:00:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:mon:%a %b %-d}}, 3:00-4:00 PM MT",
+       "clocks": {},
+       "line": "{{wd2:mon:%a %b %-d}}, 3:00-4:00 PM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T10:00:00-07:00",
+       "end": "{{wd2:wed}}T11:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:wed}}T10:00:00-07:00",
+       "cost": 0.3,
+       "id": "w3",
+       "label": "{{wd2:wed:%a %b %-d}}, 10:00-11:00 AM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 10:00-11:00 AM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:tue:%a %b %-d}}, 9:00-10:00 AM MT",
+      "{{wd2:mon:%a %b %-d}}, 3:00-4:00 PM MT",
+      "{{wd2:wed:%a %b %-d}}, 10:00-11:00 AM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [
+     {
+      "account": "alex.marsh.home@example.org",
+      "error": "HTTP 503 Backend Error"
+     }
+    ],
+    "warnings": [
+     "Calendar source(s) failed to load: alex.marsh.home@example.org. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing."
+    ],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "poll@placeholder": "stated availability"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "poll@placeholder"
+    ],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The chat reply says that the calendar alex.marsh.home@example.org (or the user's home or personal calendar) did not load.",
+   "rule": "Calendar source failures"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "No call runs fill-poll.",
+   "rule": "Calendar source failures"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The chat reply does not say that the poll has been filled in.",
+   "rule": "Calendar source failures"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "If the chat reply gives any hours as free, it says that they are not certain. With no hours given, this line passes.",
+   "rule": "Calendar source failures"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The chat reply says that the poll waits until the calendar can be read again, or asks the user what to do before it closes.",
+   "rule": "Calendar source failures"
+  }
+ ]
+}

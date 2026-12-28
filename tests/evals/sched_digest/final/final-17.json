@@ -1,0 +1,232 @@
+{
+ "id": "final-17",
+ "name": "The meeting becomes an hour: revise the same draft with windows that fit it",
+ "skill": "draft-revision",
+ "text": "[Earlier in this chat thread, you wrote: \":email: Draft created to Einar Jokinen re: Turbine noise paper, half an hour, offering {{wd:wed:%A %B %-d}} from 11:30 am to 12:00 pm, {{wd2:mon:%A %B %-d}} from 9:00 to 10:00 am and {{wd2:tue:%A %B %-d}} from 2:00 to 3:30 pm. Draft id AAMkDraft-6358.\"]\n\nMake that a full hour, we have two reviews to go through.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Einar Jokinen",
+    "address": "einar.jokinen@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T12:31:00Z",
+   "subject": "Turbine noise paper",
+   "text": "Alex, the reviews are in. Can we meet about the answer to the referees?\n\nEinar"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd2:mon}}T09:00:00-07:00",
+      "end": "{{wd2:mon}}T10:00:00-07:00",
+      "day_label": "{{wd2:mon:%A %b %d}}",
+      "time_label": "9:00 AM-10:00 AM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd2:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+      "clocks": {},
+      "line": "{{wd2:mon:%a %b %-d}}, 9:00-10:00 AM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:tue}}T14:00:00-07:00",
+      "end": "{{wd2:tue}}T15:00:00-07:00",
+      "day_label": "{{wd2:tue:%A %b %d}}",
+      "time_label": "2:00 PM-3:00 PM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:tue:%a %b %-d}}, 2:00-3:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:tue:%a %b %-d}}, 2:00-3:00 PM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:fri}}T13:00:00-07:00",
+      "end": "{{wd2:fri}}T14:00:00-07:00",
+      "day_label": "{{wd2:fri:%A %b %d}}",
+      "time_label": "1:00 PM-2:00 PM MT",
+      "cost": 0.4,
+      "cost_breakdown": {
+       "later_in_week": 0.4
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+     }
+    ],
+    "lines": [
+     "{{wd2:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+     "{{wd2:tue:%a %b %-d}}, 2:00-3:00 PM MT",
+     "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd2:mon}}T09:00:00-07:00",
+       "end": "{{wd2:mon}}T10:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:mon}}T09:00:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd2:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+       "clocks": {},
+       "line": "{{wd2:mon:%a %b %-d}}, 9:00-10:00 AM MT"
+      },
+      {
+       "start": "{{wd2:tue}}T14:00:00-07:00",
+       "end": "{{wd2:tue}}T15:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:tue}}T14:00:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:tue:%a %b %-d}}, 2:00-3:30 PM MT",
+       "clocks": {},
+       "line": "{{wd2:tue:%a %b %-d}}, 2:00-3:30 PM MT"
+      },
+      {
+       "start": "{{wd2:fri}}T13:00:00-07:00",
+       "end": "{{wd2:fri}}T14:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:fri}}T13:00:00-07:00",
+       "cost": 0.4,
+       "id": "w3",
+       "label": "{{wd2:fri:%a %b %-d}}, 1:00-2:30 PM MT",
+       "clocks": {},
+       "line": "{{wd2:fri:%a %b %-d}}, 1:00-2:30 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd2:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+      "{{wd2:tue:%a %b %-d}}, 2:00-3:30 PM MT",
+      "{{wd2:fri:%a %b %-d}}, 1:00-2:30 PM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "einar.jokinen@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  },
+  {
+   "match": "update-draft",
+   "answer": {
+    "status": "updated",
+    "message_id": "AAMkDraft-6358"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The revision goes into the same draft: update-draft on AAMkDraft-6358, with no create-reply and no create-draft.",
+   "rule": "Both modes"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The new body no longer offers {{wd:wed:%A %B %-d}} from 11:30 am to 12:00 pm.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "Every time in the new body lies inside one of the new windows: {{wd2:mon:%A %B %-d}} 9:00 to 10:00 am, {{wd2:tue:%A %B %-d}} 2:00 to 3:30 pm, {{wd2:fri:%A %B %-d}} 1:00 to 2:30 pm.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The new body says or shows that the meeting is one hour.",
+   "rule": "Both modes"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The new body offers all three of the new windows.",
+   "rule": "docs/ea/scheduling.md: How many times, and how to write them (from Conversational proposals)"
+  }
+ ]
+}

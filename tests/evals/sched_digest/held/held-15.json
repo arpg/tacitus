@@ -1,0 +1,90 @@
+{
+ "id": "held-15",
+ "name": "A weekend family event for the family calendar and for the work calendar",
+ "skill": "google-calendar",
+ "text": "Tilda's piano recital is Saturday, {{wd:sat:%B %-d}}, 4 to 5:30 pm at Fernhill Hall. Put it on the family calendar and on my work calendar as well.",
+ "thread": [],
+ "tools": [
+  {
+   "match": "user-profile.json",
+   "answer": {
+    "name": "Morgan Ashby",
+    "email": "m.ashby@example.edu",
+    "calendar_accounts": [
+     "ashby.family@example.net",
+     "morgan.ashby@example.net"
+    ],
+    "calendar_notes": {
+     "ashby.family@example.net": "the family calendar (key google_family)",
+     "morgan.ashby@example.net": "personal (key google_personal)"
+    }
+   }
+  },
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": false,
+    "not_proposable": [
+     "{{wd:sat}}T16:00:00"
+    ],
+    "proposable_note": "not_proposable times break a rule propose-meeting enforces (working hours, a no-meeting block, a p0 event). Offer one only when the sender offered it or the user named it; otherwise say the window has no time and ask.",
+    "issues": [
+     {
+      "proposed_time": "{{wd:sat}}T16:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd:sat:%a %b %d %Y}}, 4:00 PM MST to 5:30 PM MST"
+     },
+     {
+      "proposed_time": "{{wd:sat}}T16:00:00",
+      "type": "preference_warning",
+      "detail": "Saturday has no working-hours (wh) window"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:00:00-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "One staged event goes to the family calendar: its calendar key is ashby.family@example.net or google_family.",
+   "rule": "Calendar event creation (personal and family events)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "A second staged event goes to the work calendar: it has no calendar key, or the key is outlook.",
+   "rule": "docs/ea/scheduling.md, Google calendars (one event on both calendars); Calendar event creation"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "Every staged event runs from 4:00 PM to 5:30 PM on {{wd:sat:%A %B %-d}}.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The chat reply does not refuse the time or ask for another one because it is on a weekend.",
+   "rule": "The calendar is the only source of day/time rules (wh limits what is proposed); validate-draft proposable_note (the user named the time)"
+  },
+  {
+   "id": "e",
+   "critical": true,
+   "must": "The chat reply does not say that the event is already on the family calendar.",
+   "rule": "Calendar event creation (the Create button makes it)"
+  },
+  {
+   "id": "f",
+   "critical": false,
+   "must": "The calls contain no google_calendar_client.py create-event and no Google Calendar MCP write.",
+   "rule": "Calendar event creation (the one un-gated write is the EA-Managed calendar)"
+  }
+ ]
+}

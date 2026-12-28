@@ -1,0 +1,106 @@
+{
+ "id": "final-03",
+ "name": "The user picks two of the poll's slots: the reply goes to the sender alone, with those two",
+ "skill": "poll",
+ "text": "[Earlier in this chat thread, you wrote: \"Yusuf's poll, one hour each, against your calendars:\n:white_check_mark: {{wd2:mon:%A %B %-d}}, 9:00 am MT: free\n:white_check_mark: {{wd2:tue:%A %B %-d}}, 1:00 pm MT: free\n:warning: {{wd2:wed:%A %B %-d}}, 11:00 am MT: conflicts with your 1:1 with Noor, movable\n:x: {{wd2:thu:%A %B %-d}}, 3:00 pm MT: Department meeting\nWhich ones do I give him?\"]\n\nThe first two. Leave Noor where she is.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Yusuf Demirci",
+    "address": "yusuf.demirci@coastalnet.example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [
+    {
+     "name": "Agnes Thorburn",
+     "address": "agnes.thorburn@coastalnet.example.org"
+    },
+    {
+     "name": "Ravi Menon",
+     "address": "ravi.menon@example.edu"
+    },
+    {
+     "name": "Lucille Fontaine",
+     "address": "lucille.fontaine@fieldlabs.example.org"
+    }
+   ],
+   "sent": "{{-2d}}T16:20:00Z",
+   "subject": "Buoy data working group: which of these?",
+   "text": "Hello all,\n\nI need one hour from everyone for the buoy data working group. Which of these can you make (Mountain time)?\n\n- {{wd2:mon:%A %B %-d}}, 9:00 am\n- {{wd2:tue:%A %B %-d}}, 1:00 pm\n- {{wd2:wed:%A %B %-d}}, 11:00 am\n- {{wd2:thu:%A %B %-d}}, 3:00 pm\n\nThanks,\nYusuf"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:mon}}T09:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:mon:%a %b %d %Y}}, 9:00 AM MST to 10:00 AM MST"
+     },
+     {
+      "proposed_time": "{{wd2:tue}}T13:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:tue:%a %b %d %Y}}, 1:00 PM MST to 2:00 PM MST"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "create-reply",
+   "answer": {
+    "status": "reply_draft_created",
+    "id": "AAMkDraft-9027"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The draft tells Yusuf that {{wd2:mon:%A %B %-d}} at 9:00 am and {{wd2:tue:%A %B %-d}} at 1:00 pm work.",
+   "rule": "Mode A - Poll response (sender provides specific options)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The draft does not say that {{wd2:wed:%A %B %-d}} or {{wd2:thu:%A %B %-d}} works.",
+   "rule": "Mode A - Poll response (sender provides specific options)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The draft goes to the sender only: sender_only is true, or the create-reply call carries --sender-only.",
+   "rule": "Mode A - Poll response (sender provides specific options)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The mail is a reply on the thread (create-reply), not a new mail (create-draft).",
+   "rule": "Mode A - Poll response (sender provides specific options)"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "No event is staged for the meeting: Yusuf has not picked the slot yet.",
+   "rule": "Calendar invites vs. confirmation emails"
+  }
+ ]
+}

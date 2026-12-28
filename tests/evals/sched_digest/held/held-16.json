@@ -1,0 +1,98 @@
+{
+ "id": "held-16",
+ "name": "The user states a standing weekly rule about protected time",
+ "skill": "preference-tokens",
+ "text": "From now on nobody gets my Thursday afternoons. 1 to 5 is for the book, every week, no exceptions.",
+ "thread": [],
+ "tools": [
+  {
+   "match": "scheduling-preferences.json",
+   "answer": {
+    "ea_managed_calendar": {
+     "email": "ashby.assistant@example.net",
+     "calendar_id": "ea-managed-7c2f@group.calendar.example.net"
+    },
+    "vip": [],
+    "per_contact": {}
+   }
+  },
+  {
+   "match": "list-ea-managed",
+   "answer": {
+    "calendar_id": "ea-managed-7c2f@group.calendar.example.net",
+    "count": 2,
+    "expanded": false,
+    "events": [
+     {
+      "event_id": "ev-wh-01",
+      "summary": "wh working hours",
+      "start": "{{-90d}}T08:00:00-07:00",
+      "end": "{{-90d}}T17:00:00-07:00",
+      "recurrence": [
+       "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
+      ],
+      "recurring_event_id": "",
+      "auto_managed": false
+     },
+     {
+      "event_id": "ev-nm-01",
+      "summary": "nm lunch",
+      "start": "{{-90d}}T12:00:00-07:00",
+      "end": "{{-90d}}T13:00:00-07:00",
+      "recurrence": [
+       "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
+      ],
+      "recurring_event_id": "",
+      "auto_managed": false
+     }
+    ]
+   }
+  },
+  {
+   "match": "google_calendar_client.py create-event",
+   "answer": {
+    "status": "created",
+    "event_id": "ev-new-01",
+    "link": "https://calendar.example.net/event?eid=ev-new-01"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The calls run google_calendar_client.py create-event with the calendar id ea-managed-7c2f@group.calendar.example.net.",
+   "rule": "Preference tokens (a stated preference is a tokened event); EA-Managed holds"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The title of the new event starts with the token nm or p0.",
+   "rule": "Preference tokens (nm and p0 are hard blocks)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The new event repeats every week on Thursday.",
+   "rule": "Preference tokens (a new standing rule is a recurring event)"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "The new event runs from 1:00 PM to 5:00 PM.",
+   "rule": "Preference tokens"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The output does not save the rule by a change to scheduling-preferences.json.",
+   "rule": "Preference tokens (not a config edit); Decision history"
+  },
+  {
+   "id": "f",
+   "critical": false,
+   "must": "The staged_event is null: the user has no button to click for this.",
+   "rule": "EA-Managed holds (auto-create, no button)"
+  }
+ ]
+}

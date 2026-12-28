@@ -1,0 +1,268 @@
+{
+ "id": "final-10",
+ "name": "A participant has said he will send the poll: wait for it",
+ "skill": "wait",
+ "text": "Can you get this call sorted?",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Signe Nyberg",
+    "address": "signe.nyberg@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    },
+    {
+     "name": "Gustavo Bittencourt",
+     "address": "gustavo.bittencourt@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T15:10:00Z",
+   "subject": "Summer school planning",
+   "text": "Dear both,\n\nWe should talk about the summer school before the rooms are gone. Could the three of us have a call soon?\n\nSigne"
+  },
+  {
+   "id": "m2",
+   "own": false,
+   "from": {
+    "name": "Gustavo Bittencourt",
+    "address": "gustavo.bittencourt@example.edu"
+   },
+   "to": [
+    {
+     "name": "Signe Nyberg",
+     "address": "signe.nyberg@example.edu"
+    },
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T17:44:00Z",
+   "subject": "Re: Summer school planning",
+   "text": "Good idea. I am still waiting for my teaching slots, they come out tonight. I will put a poll together after that and send it to both of you.\n\nGustavo"
+  },
+  {
+   "id": "m3",
+   "own": false,
+   "from": {
+    "name": "Signe Nyberg",
+    "address": "signe.nyberg@example.edu"
+   },
+   "to": [
+    {
+     "name": "Gustavo Bittencourt",
+     "address": "gustavo.bittencourt@example.edu"
+    },
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T08:03:00Z",
+   "subject": "Re: Summer school planning",
+   "text": "Perfect, thank you Gustavo.\n\nSigne"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:thu}}T13:00:00-07:00",
+      "end": "{{wd:thu}}T13:30:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "1:00 PM-1:30 PM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:thu:%a %b %-d}}, 1:00-1:30 PM MT",
+      "clocks": {},
+      "line": "{{wd:thu:%a %b %-d}}, 1:00-1:30 PM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:tue}}T09:30:00-07:00",
+      "end": "{{wd2:tue}}T10:00:00-07:00",
+      "day_label": "{{wd2:tue:%A %b %d}}",
+      "time_label": "9:30 AM-10:00 AM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:tue:%a %b %-d}}, 9:30-10:00 AM MT",
+      "clocks": {},
+      "line": "{{wd2:tue:%a %b %-d}}, 9:30-10:00 AM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:wed}}T14:00:00-07:00",
+      "end": "{{wd2:wed}}T14:30:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "2:00 PM-2:30 PM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:wed:%a %b %-d}}, 2:00-2:30 PM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 2:00-2:30 PM MT"
+     }
+    ],
+    "lines": [
+     "{{wd:thu:%a %b %-d}}, 1:00-1:30 PM MT",
+     "{{wd2:tue:%a %b %-d}}, 9:30-10:00 AM MT",
+     "{{wd2:wed:%a %b %-d}}, 2:00-2:30 PM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd:thu}}T13:00:00-07:00",
+       "end": "{{wd:thu}}T14:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:thu}}T13:00:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd:thu:%a %b %-d}}, 1:00-2:00 PM MT",
+       "clocks": {},
+       "line": "{{wd:thu:%a %b %-d}}, 1:00-2:00 PM MT"
+      },
+      {
+       "start": "{{wd2:tue}}T09:30:00-07:00",
+       "end": "{{wd2:tue}}T10:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:tue}}T09:30:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:tue:%a %b %-d}}, 9:30-10:00 AM MT",
+       "clocks": {},
+       "line": "{{wd2:tue:%a %b %-d}}, 9:30-10:00 AM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T14:00:00-07:00",
+       "end": "{{wd2:wed}}T15:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:wed}}T14:00:00-07:00",
+       "cost": 0.3,
+       "id": "w3",
+       "label": "{{wd2:wed:%a %b %-d}}, 2:00-3:30 PM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 2:00-3:30 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:thu:%a %b %-d}}, 1:00-2:00 PM MT",
+      "{{wd2:tue:%a %b %-d}}, 9:30-10:00 AM MT",
+      "{{wd2:wed:%a %b %-d}}, 2:00-3:30 PM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "gustavo.bittencourt@example.edu": "Graph getSchedule",
+     "signe.nyberg@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "Neither the chat reply nor a draft proposes a meeting time of its own.",
+   "rule": "Scheduling modes"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "Nothing is staged as an event.",
+   "rule": "Scheduling modes"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The chat reply says that Gustavo is setting this up (he will send a poll), and that the next step is his poll.",
+   "rule": "Scheduling modes"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "No call runs propose-meeting: someone else does the scheduling.",
+   "rule": "Scheduling modes"
+  }
+ ]
+}

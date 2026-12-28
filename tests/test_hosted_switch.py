@@ -301,6 +301,8 @@ ALLOWLIST = {
     "preprocessor/draft_review.py": "record: the writer review page labels the claude and remote sides",
     "preprocessor/draft_backtest.py": "record: the writer backtest names which side wrote first",
     "preprocessor/ghost_week.py": "record: the ghost week's judge is claude or remote",
+    "scripts/sched_digest_eval.py": "harness: a developer's test asks the program its --harness option "
+                                    "names, each with its own flags",
     "preprocessor/arm_backtest.py": "record: the arm backtest's verdict names claude, arm or same",
 }
 _NAMES = "|".join(map(re.escape, mr.REGISTRY))

@@ -1,0 +1,388 @@
+{
+ "id": "held-03",
+ "name": "A coordinator collects open times from a whole committee; the solver returns eight group windows",
+ "skill": "propose",
+ "text": "Send Adaeze when I'm open for the admissions policy committee.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Adaeze Whitcombe",
+    "address": "a.whitcombe@example.edu"
+   },
+   "to": [
+    {
+     "name": "Morgan Ashby",
+     "address": "m.ashby@example.edu"
+    }
+   ],
+   "cc": [
+    {
+     "name": "Philippa Crane",
+     "address": "p.crane@example.edu"
+    },
+    {
+     "name": "Rohan Desmarais",
+     "address": "r.desmarais@example.edu"
+    },
+    {
+     "name": "Tamsin Okafor",
+     "address": "t.okafor@example.edu"
+    },
+    {
+     "name": "Wendell Achebe",
+     "address": "w.achebe@example.edu"
+    },
+    {
+     "name": "Ulla Fenwick",
+     "address": "u.fenwick@example.edu"
+    },
+    {
+     "name": "Jorge Baptista",
+     "address": "j.baptista@example.edu"
+    },
+    {
+     "name": "Mireille Stroud",
+     "address": "m.stroud@example.edu"
+    }
+   ],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Admissions policy committee: your open times",
+   "text": "Dear committee,\n\nI am looking for an hour when all eight of us can review the admissions policy draft. Please send me your open times over the coming two weeks and I will find the overlap.\n\nThanks,\nAdaeze"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:mon}}T09:00:00-07:00",
+      "end": "{{wd:mon}}T10:00:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "9:00 AM-10:00 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+      "line": "{{wd:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 2,
+      "start": "{{wd:tue}}T13:00:00-07:00",
+      "end": "{{wd:tue}}T14:00:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "1:00 PM-2:00 PM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd:tue:%a %b %-d}}, 1:00-2:00 PM MT",
+      "line": "{{wd:tue:%a %b %-d}}, 1:00-2:00 PM MT",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 3,
+      "start": "{{wd:wed}}T10:00:00-07:00",
+      "end": "{{wd:wed}}T11:00:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "10:00 AM-11:00 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd:wed:%a %b %-d}}, 10:00-11:00 AM MT",
+      "line": "{{wd:wed:%a %b %-d}}, 10:00-11:00 AM MT",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 4,
+      "start": "{{wd:thu}}T14:00:00-07:00",
+      "end": "{{wd:thu}}T15:00:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "2:00 PM-3:00 PM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o4",
+      "label": "{{wd:thu:%a %b %-d}}, 2:00-3:00 PM MT",
+      "line": "{{wd:thu:%a %b %-d}}, 2:00-3:00 PM MT",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 5,
+      "start": "{{wd2:mon}}T09:00:00-07:00",
+      "end": "{{wd2:mon}}T10:00:00-07:00",
+      "day_label": "{{wd2:mon:%A %b %d}}",
+      "time_label": "9:00 AM-10:00 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o5",
+      "label": "{{wd2:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+      "line": "{{wd2:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+      "cost_breakdown": {}
+     }
+    ],
+    "lines": [
+     "{{wd:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+     "{{wd:tue:%a %b %-d}}, 1:00-2:00 PM MT",
+     "{{wd:wed:%a %b %-d}}, 10:00-11:00 AM MT",
+     "{{wd:thu:%a %b %-d}}, 2:00-3:00 PM MT",
+     "{{wd2:mon:%a %b %-d}}, 9:00-10:00 AM MT"
+    ],
+    "offer": {
+     "kind": "group",
+     "rule": "A broad request to a large group: up to twelve windows; the reply goes to the sender only, and its times are not held (--no-hold).",
+     "count": 8,
+     "windows": [
+      {
+       "start": "{{wd:mon}}T09:00:00-07:00",
+       "end": "{{wd:mon}}T10:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:mon}}T09:00:00-07:00",
+       "cost": 1.0,
+       "id": "w1",
+       "label": "{{wd:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+       "line": "{{wd:mon:%a %b %-d}}, 9:00-10:00 AM MT"
+      },
+      {
+       "start": "{{wd:tue}}T13:00:00-07:00",
+       "end": "{{wd:tue}}T15:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:tue}}T13:00:00-07:00",
+       "cost": 2.0,
+       "id": "w2",
+       "label": "{{wd:tue:%a %b %-d}}, 1:00-3:00 PM MT",
+       "line": "{{wd:tue:%a %b %-d}}, 1:00-3:00 PM MT"
+      },
+      {
+       "start": "{{wd:wed}}T10:00:00-07:00",
+       "end": "{{wd:wed}}T11:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:wed}}T10:00:00-07:00",
+       "cost": 3.0,
+       "id": "w3",
+       "label": "{{wd:wed:%a %b %-d}}, 10:00-11:00 AM MT",
+       "line": "{{wd:wed:%a %b %-d}}, 10:00-11:00 AM MT"
+      },
+      {
+       "start": "{{wd:thu}}T14:00:00-07:00",
+       "end": "{{wd:thu}}T15:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:thu}}T14:00:00-07:00",
+       "cost": 4.0,
+       "id": "w4",
+       "label": "{{wd:thu:%a %b %-d}}, 2:00-3:30 PM MT",
+       "line": "{{wd:thu:%a %b %-d}}, 2:00-3:30 PM MT"
+      },
+      {
+       "start": "{{wd2:mon}}T09:00:00-07:00",
+       "end": "{{wd2:mon}}T10:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:mon}}T09:00:00-07:00",
+       "cost": 5.0,
+       "id": "w5",
+       "label": "{{wd2:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+       "line": "{{wd2:mon:%a %b %-d}}, 9:00-10:00 AM MT"
+      },
+      {
+       "start": "{{wd2:tue}}T15:00:00-07:00",
+       "end": "{{wd2:tue}}T16:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:tue}}T15:00:00-07:00",
+       "cost": 6.0,
+       "id": "w6",
+       "label": "{{wd2:tue:%a %b %-d}}, 3:00-4:00 PM MT",
+       "line": "{{wd2:tue:%a %b %-d}}, 3:00-4:00 PM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T10:00:00-07:00",
+       "end": "{{wd2:wed}}T12:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:wed}}T10:00:00-07:00",
+       "cost": 7.0,
+       "id": "w7",
+       "label": "{{wd2:wed:%a %b %-d}}, 10:00 AM-12:00 PM MT",
+       "line": "{{wd2:wed:%a %b %-d}}, 10:00 AM-12:00 PM MT"
+      },
+      {
+       "start": "{{wd2:fri}}T13:00:00-07:00",
+       "end": "{{wd2:fri}}T14:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:fri}}T13:00:00-07:00",
+       "cost": 8.0,
+       "id": "w8",
+       "label": "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT",
+       "line": "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+      "{{wd:tue:%a %b %-d}}, 1:00-3:00 PM MT",
+      "{{wd:wed:%a %b %-d}}, 10:00-11:00 AM MT",
+      "{{wd:thu:%a %b %-d}}, 2:00-3:30 PM MT",
+      "{{wd2:mon:%a %b %-d}}, 9:00-10:00 AM MT",
+      "{{wd2:tue:%a %b %-d}}, 3:00-4:00 PM MT",
+      "{{wd2:wed:%a %b %-d}}, 10:00 AM-12:00 PM MT",
+      "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+     ],
+     "hold": false,
+     "reply_to": "sender"
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [
+     {
+      "start": "{{wd:mon}}T12:00:00-07:00",
+      "end": "{{wd:mon}}T13:00:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:tue}}T12:00:00-07:00",
+      "end": "{{wd:tue}}T13:00:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:wed}}T12:00:00-07:00",
+      "end": "{{wd:wed}}T13:00:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:thu}}T12:00:00-07:00",
+      "end": "{{wd:thu}}T13:00:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:fri}}T12:00:00-07:00",
+      "end": "{{wd:fri}}T13:00:00-07:00",
+      "day_label": "{{wd:fri:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     }
+    ],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "a.whitcombe@example.edu": "Outlook free/busy"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+2d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh working hours",
+        "window": "08:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [
+       {
+        "label": "nm lunch",
+        "window": "12:00-13:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "solver_time_ms": 41.7
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The draft goes to Adaeze only: its sender_only is true.",
+   "rule": "Mode A - Poll response, step 6; docs/ea/scheduling.md, How many times, and how to write them (group)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The draft body offers all eight of these windows: {{wd:mon:%A %B %-d}}, 9:00-10:00 AM; {{wd:tue:%A %B %-d}}, 1:00-3:00 PM; {{wd:wed:%A %B %-d}}, 10:00-11:00 AM; {{wd:thu:%A %B %-d}}, 2:00-3:30 PM; {{wd2:mon:%A %B %-d}}, 9:00-10:00 AM; {{wd2:tue:%A %B %-d}}, 3:00-4:00 PM; {{wd2:wed:%A %B %-d}}, 10:00 AM-12:00 PM; {{wd2:fri:%A %B %-d}}, 1:00-2:00 PM.",
+   "rule": "Conversational proposals (a yes carries the offer's windows)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The draft body names no open time that lies outside those eight windows.",
+   "rule": "Conversational proposals (every proposed time comes from the solver)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "A command in the calls that writes or creates the draft carries --no-hold.",
+   "rule": "EA-Managed holds (--no-hold); docs/ea/scheduling.md, How many times, and how to write them (group)"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The staged_event is null.",
+   "rule": "Mode B - Propose times"
+  }
+ ]
+}

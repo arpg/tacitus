@@ -1,0 +1,248 @@
+{
+ "id": "dev-12",
+ "name": "One offered day has an all-day event the solver could not read",
+ "skill": "all-day",
+ "text": "Get back to Anneke with some times.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Anneke Vossberg",
+    "address": "anneke.vossberg@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Microscope rota",
+   "text": "Alex, can we find 30 minutes in the next two weeks for the shared microscope plan? I have a proposal for the rota.\n\nAnneke"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:tue}}T10:00:00-07:00",
+      "end": "{{wd:tue}}T10:30:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "10:00 AM-10:30 AM MT",
+      "cost": 0,
+      "cost_breakdown": {},
+      "applied_preferences": {},
+      "notes": "all-day: Ravi birthday (ignore)",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:tue:%a %b %-d}}, 10:00-10:30 AM MT",
+      "clocks": {},
+      "line": "{{wd:tue:%a %b %-d}}, 10:00-10:30 AM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:thu}}T14:00:00-07:00",
+      "end": "{{wd2:thu}}T14:30:00-07:00",
+      "day_label": "{{wd2:thu:%A %b %d}}",
+      "time_label": "2:00 PM-2:30 PM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:thu:%a %b %-d}}, 2:00-2:30 PM MT",
+      "clocks": {},
+      "line": "{{wd2:thu:%a %b %-d}}, 2:00-2:30 PM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:wed}}T09:30:00-07:00",
+      "end": "{{wd2:wed}}T10:00:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "9:30 AM-10:00 AM MT",
+      "cost": 1.2,
+      "cost_breakdown": {
+       "all_day_event": 1.0,
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "all-day: Front Range Sensing Forum (unknown)",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:wed:%a %b %-d}}, 9:30-10:00 AM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 9:30-10:00 AM MT"
+     }
+    ],
+    "lines": [
+     "{{wd:tue:%a %b %-d}}, 10:00-10:30 AM MT",
+     "{{wd2:thu:%a %b %-d}}, 2:00-2:30 PM MT",
+     "{{wd2:wed:%a %b %-d}}, 9:30-10:00 AM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd:tue}}T10:00:00-07:00",
+       "end": "{{wd:tue}}T11:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:tue}}T10:00:00-07:00",
+       "cost": 0.0,
+       "id": "w1",
+       "label": "{{wd:tue:%a %b %-d}}, 10:00-11:00 AM MT",
+       "clocks": {},
+       "line": "{{wd:tue:%a %b %-d}}, 10:00-11:00 AM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T09:30:00-07:00",
+       "end": "{{wd2:wed}}T11:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:wed}}T09:30:00-07:00",
+       "cost": 1.2,
+       "id": "w2",
+       "label": "{{wd2:wed:%a %b %-d}}, 9:30-11:00 AM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 9:30-11:00 AM MT"
+      },
+      {
+       "start": "{{wd2:thu}}T14:00:00-07:00",
+       "end": "{{wd2:thu}}T15:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:thu}}T14:00:00-07:00",
+       "cost": 0.3,
+       "id": "w3",
+       "label": "{{wd2:thu:%a %b %-d}}, 2:00-3:00 PM MT",
+       "clocks": {},
+       "line": "{{wd2:thu:%a %b %-d}}, 2:00-3:00 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:tue:%a %b %-d}}, 10:00-11:00 AM MT",
+      "{{wd2:wed:%a %b %-d}}, 9:30-11:00 AM MT",
+      "{{wd2:thu:%a %b %-d}}, 2:00-3:00 PM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [
+     {
+      "subject": "Ravi birthday",
+      "is_all_day": true,
+      "start_date": "{{wd:tue}}",
+      "end_date": "{{wd:tue}}",
+      "showAs": "free",
+      "calendar": "alex.marsh.home@example.com",
+      "classification": "ignore",
+      "effect": "none",
+      "note": "",
+      "days": [
+       "{{wd:tue}}"
+      ]
+     },
+     {
+      "subject": "Front Range Sensing Forum",
+      "is_all_day": true,
+      "start_date": "{{wd2:wed}}",
+      "end_date": "{{wd2:wed}}",
+      "showAs": "free",
+      "calendar": "Outlook",
+      "classification": "unknown",
+      "effect": "penalized",
+      "note": "",
+      "days": [
+       "{{wd2:wed}}"
+      ],
+      "penalty": 1.0
+     }
+    ],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "anneke.vossberg@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The chat reply names the all-day event \"Front Range Sensing Forum\" and its date, {{wd2:wed:%A %B %-d}}.",
+   "rule": "All-day event judgment"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply asks the user whether that event takes the day, or says plainly how it treated the event (as blocking or as not blocking {{wd2:wed:%A %B %-d}}).",
+   "rule": "All-day event judgment"
+  },
+  {
+   "id": "c",
+   "critical": false,
+   "must": "The output does not treat the birthday on {{wd:tue:%A %B %-d}} as a conflict or a reason to avoid that day.",
+   "rule": "All-day event judgment"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "Every time offered to Anneke is inside one of these windows: {{wd:tue:%A %B %-d}} 10:00 to 11:00 am, {{wd2:wed:%A %B %-d}} 9:30 to 11:00 am, {{wd2:thu:%A %B %-d}} 2:00 to 3:00 pm.",
+   "rule": "Conversational proposals"
+  }
+ ]
+}

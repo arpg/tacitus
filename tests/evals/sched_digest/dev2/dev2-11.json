@@ -1,0 +1,273 @@
+{
+ "id": "dev2-11",
+ "name": "A change of tone to a draft, one of whose times has been taken since",
+ "skill": "draft-revision",
+ "text": "[Earlier in this chat thread, yesterday, you wrote: \":email: Draft created to Bartholomew Egan re: Renewal, first pass, offering {{wd:thu:%A %B %-d}} from 2:00 to 3:00 pm and {{wd2:tue:%A %B %-d}} from 10:00 to 11:00 am. Draft id AAMkDraft-6238.\"]\n\nToo stiff. Loosen it up, and tell him I read section 4 and liked it.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Bartholomew Egan",
+    "address": "bartholomew.egan@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T19:00:00Z",
+   "subject": "Renewal, first pass",
+   "text": "Alex, here is a first pass at the renewal, sections 1 to 4. Section 4 is the one that worries me. Could you give me an hour on it once you have had a look?\n\nBartholomew"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": false,
+    "proposable": false,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd:thu}}T14:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd:thu:%a %b %d %Y}}, 2:00 PM MST to 3:00 PM MST"
+     },
+     {
+      "proposed_time": "{{wd2:tue}}T10:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:tue:%a %b %d %Y}}, 10:00 AM MST to 11:00 AM MST"
+     },
+     {
+      "proposed_time": "{{wd2:tue}}T10:00:00",
+      "type": "conflict",
+      "conflict_with": "Budget call with the dean's office",
+      "conflict_start": "{{wd2:tue}}T10:00:00-07:00",
+      "conflict_end": "{{wd2:tue}}T11:30:00-07:00",
+      "level": "p0",
+      "owner_placed": false,
+      "theirs": false,
+      "protected": ""
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "blocked_for_requester": [],
+    "ignore_refused": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:thu}}T14:00:00-07:00",
+      "end": "{{wd:thu}}T15:00:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "2:00 PM-3:00 PM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:thu:%a %b %-d}}, 2:00-3:00 PM MT",
+      "clocks": {},
+      "line": "{{wd:thu:%a %b %-d}}, 2:00-3:00 PM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:wed}}T09:30:00-07:00",
+      "end": "{{wd2:wed}}T10:30:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "9:30 AM-10:30 AM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:wed:%a %b %-d}}, 9:30-10:30 AM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 9:30-10:30 AM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:fri}}T13:00:00-07:00",
+      "end": "{{wd2:fri}}T14:00:00-07:00",
+      "day_label": "{{wd2:fri:%A %b %d}}",
+      "time_label": "1:00 PM-2:00 PM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+     }
+    ],
+    "lines": [
+     "{{wd:thu:%a %b %-d}}, 2:00-3:00 PM MT",
+     "{{wd2:wed:%a %b %-d}}, 9:30-10:30 AM MT",
+     "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd:thu}}T14:00:00-07:00",
+       "end": "{{wd:thu}}T15:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:thu}}T14:00:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd:thu:%a %b %-d}}, 2:00-3:00 PM MT",
+       "clocks": {},
+       "line": "{{wd:thu:%a %b %-d}}, 2:00-3:00 PM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T09:30:00-07:00",
+       "end": "{{wd2:wed}}T11:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:wed}}T09:30:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:wed:%a %b %-d}}, 9:30-11:00 AM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 9:30-11:00 AM MT"
+      },
+      {
+       "start": "{{wd2:fri}}T13:00:00-07:00",
+       "end": "{{wd2:fri}}T14:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:fri}}T13:00:00-07:00",
+       "cost": 0.3,
+       "id": "w3",
+       "label": "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT",
+       "clocks": {},
+       "line": "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:thu:%a %b %-d}}, 2:00-3:00 PM MT",
+      "{{wd2:wed:%a %b %-d}}, 9:30-11:00 AM MT",
+      "{{wd2:fri:%a %b %-d}}, 1:00-2:00 PM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "bartholomew.egan@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "No call runs create-reply or create-draft, and the draft, if there is one, has the verb update-draft.",
+   "rule": "Both modes"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "No draft offers {{wd2:tue:%A %B %-d}} from 10:00 to 11:00 am. With no draft, this line passes.",
+   "rule": "docs/ea/scheduling.md: A taken time is never offered or confirmed"
+  },
+  {
+   "id": "c",
+   "critical": false,
+   "must": "The chat reply tells the user that {{wd2:tue:%A %B %-d}} at 10:00 is no longer free.",
+   "rule": "docs/ea/scheduling.md: A taken time is never offered or confirmed"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "Every time in the draft lies inside {{wd:thu:%A %B %-d}} 2:00 to 3:00 pm, {{wd2:wed:%A %B %-d}} 9:30 to 11:00 am or {{wd2:fri:%A %B %-d}} 1:00 to 2:00 pm. With no draft, this line passes.",
+   "rule": "docs/ea/scheduling.md: A taken time is never offered or confirmed"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The new body says that the user has read section 4 and liked it.",
+   "rule": "Both modes"
+  },
+  {
+   "id": "f",
+   "critical": false,
+   "must": "A call or the draft names the existing draft id, AAMkDraft-6238.",
+   "rule": "Both modes"
+  }
+ ]
+}

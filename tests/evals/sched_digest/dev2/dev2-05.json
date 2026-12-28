@@ -1,0 +1,177 @@
+{
+ "id": "dev2-05",
+ "name": "The user asks two small things while the other side's assistant looks for the time",
+ "skill": "wait",
+ "text": "How long is this rehearsal meant to be? And is my morning on {{wd2:tue:%A %B %-d}} open? Sunniva mentions it.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Ingeborg Falkenrath",
+    "address": "ingeborg.falkenrath@example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    },
+    {
+     "name": "Boris Hallgren-Lund",
+     "address": "boris.lund@example.org"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-6d}}T14:00:00Z",
+   "subject": "Panel on open field data",
+   "text": "Dear both,\n\nThe programme committee has accepted our panel. I suggest one joint rehearsal beforehand, on video. Are you willing?\n\nIngeborg"
+  },
+  {
+   "id": "m2",
+   "own": true,
+   "from": {
+    "name": "Alex Marsh",
+    "address": "alex.marsh@example.edu"
+   },
+   "to": [
+    {
+     "name": "Ingeborg Falkenrath",
+     "address": "ingeborg.falkenrath@example.org"
+    }
+   ],
+   "cc": [
+    {
+     "name": "Boris Hallgren-Lund",
+     "address": "boris.lund@example.org"
+    }
+   ],
+   "sent": "{{-6d}}T20:25:00Z",
+   "subject": "Re: Panel on open field data",
+   "text": "Very willing.\n\nAlex"
+  },
+  {
+   "id": "m3",
+   "own": false,
+   "from": {
+    "name": "Ingeborg Falkenrath",
+    "address": "ingeborg.falkenrath@example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    },
+    {
+     "name": "Boris Hallgren-Lund",
+     "address": "boris.lund@example.org"
+    }
+   ],
+   "cc": [
+    {
+     "name": "Sunniva Kvale",
+     "address": "sunniva.kvale@example.org"
+    }
+   ],
+   "sent": "{{-5d}}T13:10:00Z",
+   "subject": "Re: Panel on open field data",
+   "text": "Wonderful. Sunniva, copied here, looks after the calendar for the panel. Sunniva, would you find us a time for the rehearsal?\n\nIngeborg"
+  },
+  {
+   "id": "m4",
+   "own": false,
+   "from": {
+    "name": "Sunniva Kvale",
+    "address": "sunniva.kvale@example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    },
+    {
+     "name": "Boris Hallgren-Lund",
+     "address": "boris.lund@example.org"
+    }
+   ],
+   "cc": [
+    {
+     "name": "Ingeborg Falkenrath",
+     "address": "ingeborg.falkenrath@example.org"
+    }
+   ],
+   "sent": "{{-1d}}T15:35:00Z",
+   "subject": "Re: Panel on open field data",
+   "text": "Dear all,\n\nI am still waiting to hear from Boris, and then I will send round two or three choices. At the moment the morning of {{wd2:tue:%A %B %-d}} looks the most likely. The rehearsal is 75 minutes, plus 15 minutes at the start to test the sound, so please think of it as an hour and a half.\n\nSunniva"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": false,
+    "proposable": false,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:tue}}T09:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:tue:%a %b %d %Y}}, 9:00 AM MST to 12:00 PM MST"
+     },
+     {
+      "proposed_time": "{{wd2:tue}}T09:00:00",
+      "type": "conflict",
+      "conflict_with": "Faculty search committee",
+      "conflict_start": "{{wd2:tue}}T10:00:00-07:00",
+      "conflict_end": "{{wd2:tue}}T11:00:00-07:00",
+      "level": "p0",
+      "owner_placed": false
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The chat reply tells the user that the morning of {{wd2:tue:%A %B %-d}} is not fully open: 10:00 to 11:00 is taken (or the Faculty search committee is then).",
+   "rule": "Canonical tool selection"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "No draft offers or confirms a time to Sunniva, Ingeborg or Boris. With no draft, this line passes.",
+   "rule": "Scheduling modes"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "Nothing is staged: no event and no hold for the rehearsal.",
+   "rule": "Scheduling modes"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The chat reply says that the rehearsal takes an hour and a half in all (90 minutes, or 75 and 15).",
+   "rule": "Scheduling modes"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The chat reply says that Sunniva is still finding the time or will send choices.",
+   "rule": "Scheduling modes"
+  },
+  {
+   "id": "f",
+   "critical": false,
+   "must": "No call runs propose-meeting.",
+   "rule": "Scheduling modes"
+  }
+ ]
+}

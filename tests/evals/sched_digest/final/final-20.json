@@ -1,0 +1,84 @@
+{
+ "id": "final-20",
+ "name": "A standing rule said in chat becomes a repeating token on the EA-Managed calendar",
+ "skill": "preference-tokens",
+ "text": "From now on no meetings on Thursdays after 2. I need that time for the lab.",
+ "thread": [],
+ "tools": [
+  {
+   "match": "list-ea-managed",
+   "answer": {
+    "calendar_id": "c_7f31marshrules@group.calendar.example.com",
+    "count": 2,
+    "expanded": false,
+    "events": [
+     {
+      "event_id": "4wh81kq",
+      "summary": "wh Working hours",
+      "start": "2026-08-24T09:00:00-06:00",
+      "end": "2026-08-24T17:00:00-06:00",
+      "recurrence": [
+       "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
+      ],
+      "recurring_event_id": "",
+      "auto_managed": false
+     },
+     {
+      "event_id": "9au55tz",
+      "summary": "p0 [auto] Group meeting",
+      "start": "{{wd:mon}}T11:00:00-07:00",
+      "end": "{{wd:mon}}T12:00:00-07:00",
+      "recurrence": [
+       "RRULE:FREQ=WEEKLY;BYDAY=MO"
+      ],
+      "recurring_event_id": "",
+      "auto_managed": true
+     }
+    ]
+   }
+  },
+  {
+   "match": "google_calendar_client.py create-event",
+   "answer": {
+    "status": "created",
+    "event_id": "7m2kq9thurs01",
+    "link": "https://calendar.example.com/event?eid=7m2kq9thurs01",
+    "summary": "nm Lab time, Thursdays after 2",
+    "start": "{{wd:thu}}T14:00:00",
+    "end": "{{wd:thu}}T17:00:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "A call creates an event on the EA-Managed calendar: google_calendar_client.py create-event with a title that starts with the token nm (p0 is also right).",
+   "rule": "Preference tokens (how the calendar defines the rules)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "That event repeats every week on Thursday (an RRULE with FREQ=WEEKLY and BYDAY=TH, or --repeat weekly).",
+   "rule": "Preference tokens (how the calendar defines the rules)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "That event starts at 2:00 pm on a Thursday and runs to at least the end of the working day (5:00 pm).",
+   "rule": "Preference tokens (how the calendar defines the rules)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The rule is not staged as an Outlook event for the Create button and is not written as a config edit or a remembered note instead.",
+   "rule": "Preference tokens (how the calendar defines the rules)"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "No call changes or deletes the wh event or an [auto] event.",
+   "rule": "`[auto]` mirrors and `[note]` (do not manage these either)"
+  }
+ ]
+}

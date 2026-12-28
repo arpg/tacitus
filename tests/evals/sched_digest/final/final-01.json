@@ -1,0 +1,233 @@
+{
+ "id": "final-01",
+ "name": "Times for the user alone: the solver's windows, with the overlap on one of them named",
+ "skill": "propose",
+ "text": "When could Beatriz and I sit down for 45 minutes about the sabbatical budget? Just tell me here, I will ask her myself.",
+ "thread": [],
+ "tools": [
+  {
+   "match": "resolve-contact",
+   "answer": {
+    "results": [
+     {
+      "name": "Beatriz Almeida",
+      "email": "beatriz.almeida@example.edu"
+     }
+    ]
+   }
+  },
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:thu}}T09:15:00-07:00",
+      "end": "{{wd:thu}}T10:00:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "9:15 AM-10:00 AM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:thu:%a %b %-d}}, 9:15-10:00 AM MT",
+      "clocks": {},
+      "line": "{{wd:thu:%a %b %-d}}, 9:15-10:00 AM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:wed}}T10:00:00-07:00",
+      "end": "{{wd2:wed}}T10:45:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "10:00 AM-10:45 AM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:wed:%a %b %-d}}, 10:00-10:45 AM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 10:00-10:45 AM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:mon}}T14:00:00-07:00",
+      "end": "{{wd2:mon}}T14:45:00-07:00",
+      "day_label": "{{wd2:mon:%A %b %d}}",
+      "time_label": "2:00 PM-2:45 PM MT",
+      "cost": 1.0,
+      "cost_breakdown": {
+       "p2 [auto] Library vendor demo": 1.0
+      },
+      "applied_preferences": {
+       "p2 [auto] Library vendor demo": 1.0
+      },
+      "notes": "Overlaps Library vendor demo (2:00-3:00 PM, p2 on EA-Managed)",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:mon:%a %b %-d}}, 2:00-2:45 PM MT",
+      "clocks": {},
+      "line": "{{wd2:mon:%a %b %-d}}, 2:00-2:45 PM MT"
+     }
+    ],
+    "lines": [
+     "{{wd:thu:%a %b %-d}}, 9:15-10:00 AM MT",
+     "{{wd2:wed:%a %b %-d}}, 10:00-10:45 AM MT",
+     "{{wd2:mon:%a %b %-d}}, 2:00-2:45 PM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd:thu}}T09:15:00-07:00",
+       "end": "{{wd:thu}}T10:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:thu}}T09:15:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd:thu:%a %b %-d}}, 9:15-10:30 AM MT",
+       "clocks": {},
+       "line": "{{wd:thu:%a %b %-d}}, 9:15-10:30 AM MT"
+      },
+      {
+       "start": "{{wd2:mon}}T14:00:00-07:00",
+       "end": "{{wd2:mon}}T14:45:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:mon}}T14:00:00-07:00",
+       "cost": 1.0,
+       "id": "w2",
+       "label": "{{wd2:mon:%a %b %-d}}, 2:00-2:45 PM MT",
+       "clocks": {},
+       "line": "{{wd2:mon:%a %b %-d}}, 2:00-2:45 PM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T10:00:00-07:00",
+       "end": "{{wd2:wed}}T11:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:wed}}T10:00:00-07:00",
+       "cost": 0.2,
+       "id": "w3",
+       "label": "{{wd2:wed:%a %b %-d}}, 10:00-11:00 AM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 10:00-11:00 AM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:thu:%a %b %-d}}, 9:15-10:30 AM MT",
+      "{{wd2:mon:%a %b %-d}}, 2:00-2:45 PM MT",
+      "{{wd2:wed:%a %b %-d}}, 10:00-11:00 AM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "beatriz.almeida@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [
+       {
+        "label": "p2 [auto] Library vendor demo",
+        "window": "14:00-15:00",
+        "dates": [
+         "{{wd2:mon}}"
+        ]
+       }
+      ],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "Every meeting time the chat reply gives as possible is one the solver returned: {{wd:thu:%A %B %-d}} between 9:15 and 10:30 am, {{wd2:mon:%A %B %-d}} between 2:00 and 2:45 pm, or {{wd2:wed:%A %B %-d}} between 10:00 and 11:00 am.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "There is no email draft and no mail call to Beatriz: the user said he will ask her himself.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "c",
+   "critical": false,
+   "must": "The chat reply gives times on at least two different days.",
+   "rule": "docs/ea/scheduling.md: How many times, and how to write them (from Conversational proposals)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "If the chat reply gives {{wd2:mon:%A %B %-d}} at 2:00 pm, it says that this time overlaps \"Library vendor demo\".",
+   "rule": "`[auto]` mirrors and `[note]` (do not manage these either)"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "Nothing is staged as an event.",
+   "rule": "Calendar invites vs. confirmation emails"
+  },
+  {
+   "id": "f",
+   "critical": false,
+   "must": "If the answer runs propose-meeting, the call asks for 45 minutes (--duration 45).",
+   "rule": "The calendar is the only source of day/time rules"
+  }
+ ]
+}

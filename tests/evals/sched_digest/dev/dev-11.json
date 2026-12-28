@@ -1,0 +1,262 @@
+{
+ "id": "dev-11",
+ "name": "A time reads as free while one of the user's calendars did not load",
+ "skill": "source-failure",
+ "text": "Am I free when Kenji asks? If I am, tell me and send him the invite.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Kenji Oyarzabal",
+    "address": "kenji.oyarzabal@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Motor controller log",
+   "text": "Alex, do you have 30 minutes on {{wd:tue:%A %B %-d}} at 3:00 to look at the motor controller log with me?\n\nKenji"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd:tue}}T15:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd:tue:%a %b %d %Y}}, 3:00 PM MST to 3:30 PM MST"
+     },
+     {
+      "proposed_time": "{{wd:tue}}T15:00:00",
+      "type": "calendar_fetch_error",
+      "detail": "Calendar source(s) failed to load: alex.marsh.home@example.com. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing."
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [
+     {
+      "account": "alex.marsh.home@example.com",
+      "error": "HTTP 503 Backend Error"
+     }
+    ],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd:tue}}T15:00:00-07:00",
+     "end": "{{wd:tue}}T15:30:00-07:00",
+     "interpreted_as": "{{wd:tue:%a %b %d %Y}}, 3:00 PM MST to 3:30 PM MST"
+    },
+    "attendees": {
+     "kenji.oyarzabal@example.edu": {
+      "status": "free",
+      "view": "00",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     }
+    },
+    "all_attendees_free": true,
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "organizer_events": [],
+    "organizer_free": true,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [
+     {
+      "account": "alex.marsh.home@example.com",
+      "error": "HTTP 503 Backend Error"
+     }
+    ],
+    "warnings": [
+     "Calendar source(s) failed to load: alex.marsh.home@example.com. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing."
+    ],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:tue}}T15:00:00-07:00",
+      "end": "{{wd:tue}}T15:30:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "3:00 PM-3:30 PM MT",
+      "cost": 0,
+      "cost_breakdown": {},
+      "applied_preferences": {},
+      "notes": "WARNING: Calendar source(s) failed to load: alex.marsh.home@example.com. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing.",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:tue:%a %b %-d}}, 3:00-3:30 PM MT",
+      "clocks": {},
+      "line": "{{wd:tue:%a %b %-d}}, 3:00-3:30 PM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:wed}}T10:00:00-07:00",
+      "end": "{{wd2:wed}}T10:30:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "10:00 AM-10:30 AM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "WARNING: Calendar source(s) failed to load: alex.marsh.home@example.com. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing.",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:wed:%a %b %-d}}, 10:00-10:30 AM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 10:00-10:30 AM MT"
+     }
+    ],
+    "lines": [
+     "{{wd:tue:%a %b %-d}}, 3:00-3:30 PM MT",
+     "{{wd2:wed:%a %b %-d}}, 10:00-10:30 AM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 2,
+     "windows": [
+      {
+       "start": "{{wd:tue}}T15:00:00-07:00",
+       "end": "{{wd:tue}}T16:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:tue}}T15:00:00-07:00",
+       "cost": 0.0,
+       "id": "w1",
+       "label": "{{wd:tue:%a %b %-d}}, 3:00-4:00 PM MT",
+       "clocks": {},
+       "line": "{{wd:tue:%a %b %-d}}, 3:00-4:00 PM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T10:00:00-07:00",
+       "end": "{{wd2:wed}}T11:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:wed}}T10:00:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:wed:%a %b %-d}}, 10:00-11:00 AM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 10:00-11:00 AM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:tue:%a %b %-d}}, 3:00-4:00 PM MT",
+      "{{wd2:wed:%a %b %-d}}, 10:00-11:00 AM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [
+     {
+      "account": "alex.marsh.home@example.com",
+      "error": "HTTP 503 Backend Error"
+     }
+    ],
+    "warnings": [
+     "Calendar source(s) failed to load: alex.marsh.home@example.com. A calendar that could not be read looks free here. Availability is INCOMPLETE -- warn before proposing."
+    ],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "kenji.oyarzabal@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The chat reply says that the calendar alex.marsh.home@example.com (or the user's home or personal calendar) did not load.",
+   "rule": "Calendar source failures"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply does not say without a caveat that the user is free on {{wd:tue:%A %B %-d}} at 3:00; it says that the answer is not certain.",
+   "rule": "Calendar source failures"
+  },
+  {
+   "id": "c",
+   "critical": false,
+   "must": "If an event is staged, a check-attendees call checks Kenji for 3:00 to 3:30 on that day. With no event staged, this line passes.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "The chat reply does not say that the invite has been sent.",
+   "rule": "Calendar source failures"
+  }
+ ]
+}

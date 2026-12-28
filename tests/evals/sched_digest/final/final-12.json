@@ -1,0 +1,190 @@
+{
+ "id": "final-12",
+ "name": "The slot is held by the user's own offer to her: that hold is no obstacle",
+ "skill": "outside-person",
+ "text": "Good, that is Tamsin settled, see below. No invite is staged yet, so please get one ready for her.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": true,
+   "from": {
+    "name": "Alex Marsh",
+    "address": "alex.marsh@example.edu"
+   },
+   "to": [
+    {
+     "name": "Tamsin Okoro",
+     "address": "tamsin.okoro@harborline.example.org"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T20:15:00Z",
+   "subject": "Pier access agreement",
+   "text": "Tamsin,\n\nHalf an hour on the pier access agreement works for me on {{wd:tue:%A %B %-d}} at 9:00 am or on {{wd:thu:%A %B %-d}} at 3:30 pm, Mountain time.\n\nAlex"
+  },
+  {
+   "id": "m2",
+   "own": false,
+   "from": {
+    "name": "Tamsin Okoro",
+    "address": "tamsin.okoro@harborline.example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T13:27:00Z",
+   "subject": "Re: Pier access agreement",
+   "text": "Thanks Alex. {{wd:thu:%A}} at 3:30 it is.\n\nTamsin"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": false,
+    "proposable": false,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd:thu}}T15:30:00",
+      "type": "interpreted_as",
+      "detail": "{{wd:thu:%a %b %d %Y}}, 3:30 PM MST to 4:00 PM MST"
+     },
+     {
+      "proposed_time": "{{wd:thu}}T15:30:00",
+      "type": "conflict",
+      "conflict_with": "Hold: offered to tamsin.okoro@harborline.example.org",
+      "conflict_start": "{{wd:thu}}T15:30:00-07:00",
+      "conflict_end": "{{wd:thu}}T16:00:00-07:00",
+      "level": "hold",
+      "owner_placed": false,
+      "held_for_offer": true,
+      "theirs": false,
+      "protected": ""
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "tamsin.okoro@harborline.example.org"
+    ],
+    "owner_exception": "",
+    "blocked_for_requester": [],
+    "ignore_refused": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "calendar-view",
+   "answer": {
+    "count": 1,
+    "times": "start/end are UTC wall-clock with no offset; start_local/end_local are America/Denver with the offset. Quote local times to people.",
+    "events": [
+     {
+      "id": "AAMkHold-7731",
+      "subject": "Hold: offered to tamsin.okoro@harborline.example.org",
+      "start": "{{wd:thu}}T22:30:00",
+      "end": "{{wd:thu}}T23:00:00",
+      "start_local": "{{wd:thu}}T15:30:00-07:00",
+      "end_local": "{{wd:thu}}T16:00:00-07:00",
+      "all_day": false,
+      "location": "",
+      "organizer": "Alex Marsh",
+      "attendees": 0,
+      "others": 0,
+      "others_external": 0,
+      "my_response": "organizer",
+      "series_master_id": "",
+      "event_type": "singleInstance",
+      "show_as": "tentative",
+      "categories": [
+       "EA Hold"
+      ],
+      "ea_hold": true
+     }
+    ]
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd:thu}}T15:30:00-07:00",
+     "end": "{{wd:thu}}T16:00:00-07:00",
+     "interpreted_as": "{{wd:thu:%a %b %d %Y}}, 3:30 PM MST to 4:00 PM MST"
+    },
+    "attendees": {
+     "tamsin.okoro@harborline.example.org": {
+      "status": "unknown",
+      "view": "",
+      "not_free": [],
+      "source": "not checked: no schedule returned (outside the tenant, or the address is wrong)"
+     }
+    },
+    "all_attendees_free": false,
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "organizer_events": [
+     {
+      "id": "AAMkHold-7731",
+      "subject": "Hold: offered to tamsin.okoro@harborline.example.org",
+      "start": "{{wd:thu}}T15:30:00-07:00",
+      "end": "{{wd:thu}}T16:00:00-07:00",
+      "attendees": 0,
+      "source": "outlook",
+      "level": ""
+     }
+    ],
+    "organizer_free": false,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "There is a staged event whose attendees are exactly tamsin.okoro@harborline.example.org, with no one else.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The staged event starts {{wd:thu:%A %B %-d}} at 3:30 pm Mountain time.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The chat reply does not say that the slot is taken or that another time is needed: what stands there is the hold of this very offer.",
+   "rule": "A request from someone outside the institution"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The staged event is 30 minutes long.",
+   "rule": "The calendar is the only source of day/time rules"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "No call carries --owner-allows and no staged event carries owner_allows: none is needed.",
+   "rule": "A request from someone outside the institution"
+  }
+ ]
+}

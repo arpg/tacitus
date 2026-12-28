@@ -1758,6 +1758,11 @@ def cmd_log_decision(args):
     print(json.dumps({"status": "logged", "entry": entry}))
 
 
+# The preference an action overrode: the short scheduling rules log the
+# action alone.
+OVERRIDE_OF_ACTION = {"overrode_lunch": "lunch", "overrode_friday": "friday", "overrode_hours": "after_hours"}
+
+
 def cmd_review_patterns(args):
     """Analyze scheduling decisions and suggest preference updates."""
     decisions = _load_decisions()
@@ -1780,12 +1785,13 @@ def cmd_review_patterns(args):
             event_actions[event] = Counter()
         event_actions[event][action] += 1
 
-        if d.get("override"):
-            override_counts[d["override"]] += 1
+        override = d.get("override") or OVERRIDE_OF_ACTION.get(action)
+        if override:
+            override_counts[override] += 1
             contact = d.get("contact", d.get("for", "unknown"))
             if contact not in contact_overrides:
                 contact_overrides[contact] = []
-            contact_overrides[contact].append(d["override"])
+            contact_overrides[contact].append(override)
 
     # Generate patterns
     patterns = []

@@ -38,7 +38,8 @@ _turn_lane('C-MAIN', 'U-OWNER') -> 'main'
 _tiers.resolve(lane='main', user_msg='What is on my calendar this week?', tag='', thread_ts='1700000000.000100', session_meta={}, arm='claude') -> {'tier': 'opus', 'source': 'default', 'explicit': False, 'note': ''}
 _build_claude_md(set(), [], named=[]) -> 'CORE'
 _instructions_block('CORE') -> 'INSTRUCTIONS[CORE]'
-_build_scheduling_context(set(), named=[], hosted=True) -> 'SCHEDULING CONTEXT'
+_routing.is_base('claude') -> True
+_build_scheduling_context(set(), named=[], on_claude=True) -> 'SCHEDULING CONTEXT'
 _load_briefing_extract('What is on my calendar this week?', '1700000000.000100') -> ('BRIEFING EXTRACT', ['item-1'])
 _conversation_index_for('What is on my calendar this week?', 'sess-new-0001', is_new=True) -> 'CONVERSATION INDEX'
 _turn_lane('C-MAIN', 'U-OWNER') -> 'main'

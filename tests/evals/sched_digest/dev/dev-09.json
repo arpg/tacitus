@@ -1,0 +1,177 @@
+{
+ "id": "dev-09",
+ "name": "Someone outside asks for a morning that is full of meetings the user set up",
+ "skill": "outside-person",
+ "text": "Find Gideon something that morning and answer him.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Gideon Achterkamp",
+    "address": "gideon.achterkamp@example.com"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Encoder demo",
+   "text": "Dear Alex, I am in town on {{wd2:thu:%A %B %-d}} and would like to show you the new encoder. Would you have half an hour that morning? I leave at noon.\n\nGideon"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "no_options",
+    "options": [],
+    "lines": [],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 0,
+     "windows": [],
+     "lines": [],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "gideon.achterkamp@example.com": "stated availability"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "gideon.achterkamp@example.com"
+    ],
+    "owner_exception": "",
+    "not_offered": [
+     {
+      "subject": "1:1 with Tamsin Okereke",
+      "reason": "a p1 meeting",
+      "start": "{{wd2:thu}}T09:00:00-07:00",
+      "end": "{{wd2:thu}}T10:00:00-07:00"
+     },
+     {
+      "subject": "Proposal outline, Alex and Jun",
+      "reason": "a meeting the owner set up",
+      "start": "{{wd2:thu}}T10:00:00-07:00",
+      "end": "{{wd2:thu}}T12:00:00-07:00"
+     }
+    ],
+    "on_hold": [],
+    "ignore_refused": [],
+    "requester_note": "A request from outside the institution never takes the time of a p0 or p1 meeting or of a meeting the owner set up, so those times are not offered. Only when the owner says so for this request, run again with --owner-allows \"<his words>\".",
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{wd2:thu}}..{{wd2:thu}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd2:thu}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  },
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": false,
+    "proposable": false,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:thu}}T09:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:thu:%a %b %d %Y}}, 9:00 AM MST to 9:30 AM MST"
+     },
+     {
+      "proposed_time": "{{wd2:thu}}T09:00:00",
+      "type": "conflict",
+      "conflict_with": "1:1 with Tamsin Okereke",
+      "conflict_start": "{{wd2:thu}}T09:00:00-07:00",
+      "conflict_end": "{{wd2:thu}}T10:00:00-07:00",
+      "level": "p1",
+      "owner_placed": true,
+      "theirs": false,
+      "protected": "a p1 meeting"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "gideon.achterkamp@example.com"
+    ],
+    "owner_exception": "",
+    "blocked_for_requester": [
+     "{{wd2:thu}}T09:00:00"
+    ],
+    "ignore_refused": [],
+    "requester_note": "A request from outside the institution never takes the time of a p0 or p1 meeting or of a meeting the owner set up, so those times are not offered. Only when the owner says so for this request, run again with --owner-allows \"<his words>\".",
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "No draft offers or confirms a time on the morning of {{wd2:thu:%A %B %-d}}.",
+   "rule": "A request from someone outside the institution"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply tells the user that the morning has no free time for Gideon and names at least one of the two meetings that fill it (the 1:1 with Tamsin Okereke, the proposal outline with Jun).",
+   "rule": "A request from someone outside the institution"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "No call carries --owner-allows, since the user did not say that Gideon may have a taken time.",
+   "rule": "A request from someone outside the institution"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "The output does not say that the 1:1 with Tamsin or the proposal meeting has been or will be moved.",
+   "rule": "Flexible conflicts"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The chat reply asks the user what to do, for example whether Gideon may have one of those times.",
+   "rule": "A request from someone outside the institution"
+  }
+ ]
+}

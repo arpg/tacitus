@@ -45,7 +45,8 @@ _tiers.model_for('codex', default_model='model-default') -> ('model-codex', '')
 _routing.is_base('codex') -> False
 log INFO 'tier: codex (tag) -> model-codex'
 log INFO 'Using the scheduling prompt (prompts/CLAUDE-scheduling.md)'
-_build_scheduling_context({'scheduling'}, named=[], hosted=True) -> 'SCHEDULING CONTEXT'
+_routing.is_base('codex') -> False
+_build_scheduling_context({'scheduling'}, named=[], on_claude=False) -> 'SCHEDULING CONTEXT'
 _read_file_safe(Path('/repo/docs/ea/scheduling.md')) -> 'FILE scheduling.md'
 preferences.render(['scheduling']) -> 'USER RULES'
 _read_file_safe(Path('/repo/prompts/CLAUDE-scheduling.md')) -> 'FILE CLAUDE-scheduling.md'
