@@ -1429,7 +1429,9 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             at = _sts._dt(r.get("received")) or datetime.now(timezone.utc)
             if _io.refuses(words.get(r["message_id"], ""), pick, at, _sts._tz()):
                 continue  # their own words say no to it: no acceptance
-            if _io.off_our_clock(words.get(r["message_id"], ""), False, _sts._tz(), at):
+            if _io.hour_open(words.get(r["message_id"], ""), pick, at, _sts._tz()):
+                r["handoff"] = "They named a time you offered, but not with a plain yes."
+            elif _io.off_our_clock(words.get(r["message_id"], ""), False, _sts._tz(), at):
                 r["handoff"] = "They named the time on another clock."
             elif _io.another_hour(words.get(r["message_id"], ""), pick, offer["times"], at, _sts._tz()):
                 r["handoff"] = "They named a time you did not offer."

@@ -405,7 +405,8 @@ your time" from you name no time that Tacitus can place, so it offers no
 invite for them. The same holds for "Times are in my time zone" from
 them. "2 PM ET" is placed. A zone that stands once beside a list counts
 for each time of the list that has no zone of its own: "Tue Dec 1 at 2
-PM or 4 PM ET" is 2 PM ET and 4 PM ET. An offer on both clocks counts on
+PM or 4 PM ET" is 2 PM ET and 4 PM ET. A line under another, a semicolon
+and "Times are in ET" make a list too. An offer on both clocks counts on
 yours, for each of its times: "2 PM (4 PM your time) or 10 AM (12 PM
 your time)" from you is 2 PM and 10 AM. A place that Tacitus does not
 know, beside a time you write, is your own clock. When you offer times
@@ -426,13 +427,24 @@ No answer is lost. A scheduling thread opens and reads the answer when
 it names a date and clock you offered and leaves a doubt, says yes to a
 day or a clock of one offered time with a doubt, takes more than one of
 your times ("Tuesday or Wednesday works", "Either works for me"), names
-another date and clock, or says yes to a clock you did not offer
-("Tuesday and Wednesday after 3 PM work"). No Create card appears for
-these. When the local model reads a plain yes and their words name
-another hour ("4 PM works", "2:15 PM works, but 4 PM is better"), the
-thread opens too. Mail that Tacitus keeps away from hosted models opens
-no thread: the reason goes on its item in your list. Any other answer
-stays in your mail as an ordinary message.
+another date and clock ("Thu Dec 3 at 1 PM", "Thu Dec 3 after 1 PM"),
+asks for your date with a limit ("Could we do Tue Dec 1 after 2 PM?"), or
+says yes to a clock you did not offer ("Tuesday and Wednesday after 3 PM
+work"). No Create card appears for these. When the local model reads a
+plain yes and their words name another hour or day ("4 PM works", "2:15
+PM works, but 4 PM is better", "Let's do Wednesday") or say no yes to
+the hour ("2:15 is a bit late"), the thread opens too. "Both work, let's
+do Tuesday" takes Tuesday.
+
+A yes to the day alone, beside an hour that can be on that day, opens a
+thread and no card: "Tuesday works! I can come at 4 PM" is another hour,
+and "Tuesday works. My flight leaves at 6 PM" is not, but code cannot
+tell them apart. A yes that names your hour ("Tuesday at 2:15 works, my
+flight leaves at 6 PM") gets its card.
+
+Mail that Tacitus keeps away from hosted models opens no thread: the
+reason goes on its item in your list. Any other answer stays in your
+mail as an ordinary message.
 
 An answer that takes an offered window leaves the start to your
 confirming reply: "see you Tuesday at 2:30 PM" puts the invite at 2:30 PM.
@@ -446,7 +458,10 @@ a no, a question or a time on their clock, only a reply that names one of
 your times does.
 
 The hour of a limit is no start. "Tuesday after 3 PM works" from them and
-"see you Tuesday" from you give no invite for 3 PM.
+"see you Tuesday" from you give no invite for 3 PM; "see you Tuesday at
+3:30 PM" does. When they ask for "Tue Dec 1 at 2 PM or after 4 PM", only
+a reply that names 2 PM gets the invite for it. "From 2 PM for an hour"
+and "from 2 until 3 PM" name a start.
 
 A short yes takes no hour that nobody agreed on. When they refuse 2:15
 PM, or name another hour ("Tuesday at 4 works"), "see you Tuesday" gets

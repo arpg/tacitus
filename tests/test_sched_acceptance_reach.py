@@ -266,6 +266,14 @@ def test_a_limit_around_the_offered_time_opens_a_thread_with_no_record(monkeypat
     ("Tuesday at 4 PM works. That works for me.", None), ("4 works better for me.", None),
     ("Tuesday works great. 2:15 PM is impossible.", None), ("Tuesday works great. 2:15 PM it is.", TUE), ("Tuesday works. I will call you at 2:15 PM.", TUE), ("Tuesday works. Can I swing by at 4 PM?", None), ("Tuesday works! I can come at 4 PM.", None),
     ("Tuesday works. Can I stop by at 4 PM?", None), ("Works for me (3:15 PM Central).", TUE), ("Let me know if I can stop by Thursday at 4 PM.", None),
+    # no yes to the one time: the record's yes stages nothing
+    ("2:15 PM is impossible for me.", None), ("2:15 PM is impossible, sorry.", None), ("2:15 is a bit late for me.", None),
+    ("How about 4?", None), ("I can make 4.", None), ("Neither works, sorry.", None), ("Wednesday works better for me.", None),
+    ("Let's do Wednesday.", None), ("Tue Dec 1 until 2:30 PM works.", None), ("Tue Dec 1 before 2:30 PM works.", None),
+    ("I can only do Tue Dec 1 after 2 PM.", None), ("Tue Dec 1 after 2 PM is out for me.", None),
+    ("Can we do Wednesday instead?", None), ("I can do Wednesday.", None), ("Wednesday doesn't work for me, so keep our time.", TUE),
+    ("That works! See you then. I'm away Wednesday.", TUE),
+    ("Works for me, I'll send the draft on Monday.", TUE), ("Neither of us needs parking, see you then.", TUE),
     ("2:15 works, I have a call at 4 PM", TUE), ("Works for me. My number is 303 555 0100", TUE), ("That works, thanks!", TUE)])
 def test_a_record_stages_no_card_beside_another_hour_in_the_answer(monkeypatch, reply, card):
     [found] = _detect(monkeypatch, reply, "Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit", record=("confirmation", TUE))
@@ -955,3 +963,22 @@ def test_the_window_they_took_goes_to_the_thread(store):
                    staged=[], offers={}, read=_calendar([]))
     assert out[0]["window"] == "Tue Dec 1, 1:00-4:00 PM MT" and "acceptance" not in out[0]
     assert out[0]["handoff"].startswith("They took the Tue Dec 1, 1:00-4:00 PM MT window")
+
+
+@pytest.mark.parametrize("offers", [("Hi Morgan, would Tue Dec 1 at 2:15 pm MT work? Kit",), (OFFER,)])
+@pytest.mark.parametrize("reply", [
+    "How about Thu Dec 3 after 1 PM?", "Could we do Thu Dec 3 after 1 PM instead?", "I'm free Thu Dec 3 after 1 PM.",
+    "I'm only free Tue Dec 1 after 3 PM.", "Could we make it Tue Dec 1 after 3 PM?", "Neither works, but I'm free Thu Dec 3 from 1 PM.",
+    "Would Thursday, December 3 before 11 AM be possible?", "I could do Thu Dec 3 by 9 AM.", "Let's do Thu Dec 3 starting at 1 PM.",
+    "I can't do Thu Dec 3 before 1 PM.", "I can't do Tue Dec 1 after 2 PM.", "Could we do Tue Dec 1 before 2:30 PM?"])
+def test_another_day_or_hour_with_a_limit_opens_a_thread(monkeypatch, offers, reply):
+    """No record read it: the limit alone says that they answered."""
+    [found] = _detect(monkeypatch, reply, *offers)
+    assert found["handoff"] == "They named a time you did not offer." and found["acceptance"]["event"] is None
+
+
+@pytest.mark.parametrize("reply", [
+    "Could we do Tue Dec 1 after 2 PM?", "I can only do Tue Dec 1 after 2 PM.", "Tue Dec 1 at 2:15 PM might work. Thu Dec 3 after 1 PM is better."])
+def test_a_limit_with_the_offered_time_inside_opens_a_thread(monkeypatch, reply):
+    [found] = _detect(monkeypatch, reply, OFFER)
+    assert found["handoff"] == "They named a time you offered, but not with a plain yes." and found["acceptance"]["event"] is None

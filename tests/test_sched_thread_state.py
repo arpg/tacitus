@@ -879,13 +879,29 @@ def test_a_curly_apostrophe_says_no_as_a_straight_one_does():
 
 @pytest.mark.parametrize("reply", [
     "Tuesday or Wednesday works.", "Tuesday and Wednesday both work.", "Both work for me.", "Either works for me.", "Either works.",
-    "Tue Dec 1 or Wed Dec 2 works.", "Both of those times are fine."])
+    "Tue Dec 1 or Wed Dec 2 works.", "Both of those times are fine.", "Both dates work for me.", "Both should work.",
+    "Either should be fine.", "Any of those work.", "All of those work for me.", "I could do either one.", "I'm free for both.",
+    "I'm available both times.", "Both look good.", "Both work, though I'd prefer Tuesday."])
 def test_an_answer_that_takes_both_times_leaves_both_open(reply):
     kind, slots, others = st.classify_reply(reply, st.times_in(NEAR, today=NEAR_DAY, tz=TZ), today=NEAR_DAY, tz=TZ)
     assert (kind, [s["start"] for s in slots], others) == ("several", [NEAR_TUE, NEAR_WED], [])
 
 
+@pytest.mark.parametrize("reply, start", [
+    ("Both work. Let's do Tuesday.", NEAR_TUE), ("Both work. See you Tuesday!", NEAR_TUE), ("Either is fine. Let's go with Tuesday.", NEAR_TUE),
+    ("Both work for me, so let's do Tuesday at 2:15 PM.", NEAR_TUE), ("Either works for me. Let's say Wednesday at 10:15.", NEAR_WED),
+    # both ways to meet, and one time
+    ("Tuesday works for me. Zoom or in person, either works.", NEAR_TUE), ("Tuesday works. For the format, either is fine.", NEAR_TUE),
+    ("Tuesday works for me. My office or yours, both are fine.", NEAR_TUE),
+    ("Wednesday works for me. Coffee or lunch, either is good.", NEAR_WED)])
+def test_the_one_time_they_choose_counts_beside_a_yes_to_both(reply, start):
+    assert _near(reply) == ("accepted", start)
+
+
 @pytest.mark.parametrize("reply", [
+    "I'm not free for either.", "Both times don't work.", "Both would be no good.", "Both work. Never mind, sorry.",
+    "Both work, but let me check my calendar first.", "Both dates work for me if we can use Zoom.",
+    "Tuesday or Wednesday morning works.",
     "Neither works for me.", "Either might work.", "Does either work for you?", "Both are hard, sorry.", "Both of us can come.",
     "Tuesday or Wednesday before noon works", "Tuesday or Thursday works.", "Either way works for me."])
 def test_an_answer_that_does_not_take_both_times_names_none(reply):
@@ -895,6 +911,32 @@ def test_an_answer_that_does_not_take_both_times_names_none(reply):
 @pytest.mark.parametrize("reply, want", [
     ("Tue Dec 1 after 2 PM works.", ("unsure", NEAR_TUE)), ("Tue Dec 1 after 3 PM works.", ("counter", None)),
     ("Tue Dec 1 until 4 PM works.", ("unsure", NEAR_TUE)), ("Tue Dec 1 at 2:15 PM works, I must leave by 4 PM.", ("accepted", NEAR_TUE)),
-    ("Tuesday at 4 PM works. That works for me.", ("counter", None)), ("4 PM works.", ("counter", None))])
+    ("Tuesday at 4 PM works. That works for me.", ("counter", None)), ("4 PM works.", ("counter", None)),
+    ("Tuesday works, but my flight on Thu Dec 3 boards after 1 PM.", ("counter", None)),
+    ("Tuesday works. I can't do Thu Dec 3 after 1 PM.", ("accepted", NEAR_TUE)),
+    ("Tue Dec 1 at 2:15 PM or Thu Dec 3 at 1 PM works.", ("counter", None)),
+    # the offered meeting must end inside it
+    ("Tue Dec 1 until 2:30 PM works.", ("counter", None)), ("Tue Dec 1 before 2:30 PM works.", ("counter", None)),
+    ("Tue Dec 1 before 2:45 PM works.", ("unsure", NEAR_TUE)), ("Tuesday before 2:30 PM works.", ("counter", None))])
 def test_the_clock_of_a_limit_is_no_time_they_propose(reply, want):
     assert _near(reply) == want
+
+
+@pytest.mark.parametrize("reply, card", [
+    # a word about the place says nothing of the hour
+    ("Tuesday works. 2:15 PM in my office.", True), ("Tuesday works. 2:15 PM on Zoom.", True), ("Tuesday works. 2:15 PM MT in Room 230.", True),
+    ("Tuesday works. 2:15 PM is noted.", True), ("Tuesday works. 2:15 PM please.", True), ("Tuesday works. 2:15 is on my calendar.", True),
+    ("Tuesday works! 2:15 PM, Zoom link to follow.", True), ("Tuesday it is. 2:15 PM in the main lobby.", True),
+    ("Tuesday works. 2:15 PM is a bit late.", False), ("Tuesday works. 2:15 PM's tight.", False), ("Tuesday works. 2:15 PM MT is hard.", False),
+    # another clock beside a yes to the day may be their hour: a person reads it
+    ("Tuesday works. I have class at 3:30 PM.", False), ("Tuesday works. My flight leaves at 6 PM.", False)])
+@pytest.mark.parametrize("offer", [NEAR, "Would Tue Dec 1 at 2:15 PM work?"])
+def test_what_they_say_of_the_hour_after_a_yes_to_the_day(offer, reply, card):
+    kind, slots, _ = st.classify_reply(reply, st.times_in(offer, today=NEAR_DAY, tz=TZ), today=NEAR_DAY, tz=TZ)
+    assert (kind, slots[0]["start"]) == ("accepted" if card else "unsure", NEAR_TUE)
+
+
+def test_a_bare_hour_that_is_the_offered_one_is_no_other_hour():
+    for reply in ("Tuesday works, I can make 2.", "Tuesday works, how about 2."):
+        assert st.classify_reply(reply, st.times_in("Would Tue Dec 1 at 2 PM work?", today=NEAR_DAY, tz=TZ),
+                                 today=NEAR_DAY, tz=TZ)[0] == "accepted", reply

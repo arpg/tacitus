@@ -415,6 +415,34 @@ def test_a_limit_from_them_alone_offers_no_start_and_a_range_does():
     assert _answered("Great, see you Tuesday!", "Tuesday between 2 and 4 PM works.", offer="") == "2026-11-24T14:00:00-07:00"
 
 
+@pytest.mark.parametrize("their, hour", [
+    ("Could we meet Tue Dec 1 at 2 PM or after 4 PM?", 14), ("Could we meet Tue Dec 1 at 10 AM or after 3 PM?", 10),
+    ("Could we meet Tue Dec 1 at 11 AM or before 9 AM?", 11)])
+def test_a_time_beside_a_limit_is_the_start_when_he_names_it(their, hour):
+    """His yes to the day may mean either; the hour of the limit is none."""
+    for own in ("Great, see you Tuesday!", "That works, see you then!", "Tuesday works for me.", "Yes, that works. Wednesday I fly out."):
+        assert _answered(own, their, offer="") is None
+    assert _answered(f"See you Tuesday at {hour % 12 or 12} {'PM' if hour > 11 else 'AM'}!", their, offer="") == f"2026-12-01T{hour}:00:00-07:00"
+
+
+@pytest.mark.parametrize("their", [
+    "Could we meet Tue Dec 1 from 2 PM for an hour?", "Could we meet Tue Dec 1, starting at 2 PM, for 45 minutes?",
+    "Are you free Tue Dec 1 from 2 until 3 PM?", "Are you free Tue Dec 1 from 2:00pm till 3:00pm?",
+    "Are you free Tue Dec 1 at 2 PM? I am in class after 4 PM.", "Are you free Tue Dec 1 at 2 PM, as my class starts after 3 PM?"])
+def test_a_start_with_a_length_or_an_end_is_a_start(their):
+    for own in ("See you Tuesday at 2 PM!", "Great, see you Tuesday!", "Tue Dec 1 at 2 PM works for me."):
+        assert _answered(own, their, offer="") == "2026-12-01T14:00:00-07:00"
+
+
+@pytest.mark.parametrize("own, start", [
+    ("See you Tuesday at 2 PM!", "2026-12-01T14:00:00-07:00"), ("Tue Dec 1 at 2 PM works for me.", "2026-12-01T14:00:00-07:00"),
+    ("See you Tuesday at 3 PM!", "2026-12-01T15:00:00-07:00"), ("Great, see you Tuesday!", None), ("See you Tuesday at 1 PM!", None),
+    ("See you Thursday at 3 PM!", None)])
+@pytest.mark.parametrize("their", ["Are you free Tue Dec 1 starting at 2 PM?", "Are you free Tue Dec 1 after 2 PM?"])
+def test_his_hour_inside_their_limit_is_on_the_day_of_it(their, own, start):
+    assert _answered(own, their, offer="") == start
+
+
 @pytest.mark.parametrize("their", ["4 PM works.", "Tuesday at 4 PM works. That works for me.", "2:15 PM works, but 4 PM is better."])
 def test_a_records_yes_beside_another_hour_offers_no_invite(their):
     assert _answered("Great, see you then!", their, record=True, offer="Would Tue Dec 1 at 2:15 PM MT work?") is None
@@ -967,3 +995,18 @@ def test_the_sweep_retires_cards_through_the_status_line():
         assert rec["lines"] == [("DM", "m-1", "Sent.\n:zzz: No invite was sent.")]
     finally:
         real.sweep = orig
+
+
+@pytest.mark.parametrize("own, their", [
+    ("See you Tuesday at 4 PM!", "I can't do Tue Dec 1 after 3 PM."), ("See you next Tuesday at 3 PM!", "Are you free Tue Dec 8 after 2 PM?"),
+    ("See you Tuesday at 3 PM!", "Tue Dec 1 is out. Are you free Tue Dec 8 after 2 PM?"),
+    # a zone written once at the end of a list
+    ("See you Tuesday at 2 PM!", "Would Tue Dec 1 at 2 PM or 4 PM ET work?")])
+def test_no_invite_for_an_hour_that_is_not_plainly_theirs(own, their):
+    assert _answered(own, their, offer="") is None
+
+
+def test_the_records_hour_of_a_limit_is_no_start():
+    theirs = _msg(SAM, "Are you free Tuesday after 2 PM?", "2026-12-04T17:00:00Z")
+    rec = {"scheduling": "proposes-times", "offered_times": ["2026-12-08T14:00"], "last_inbound": theirs["sent"]}
+    assert "event" not in _plan("Great, see you Tuesday!", theirs, record=rec)

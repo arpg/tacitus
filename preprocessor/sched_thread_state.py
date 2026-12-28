@@ -263,7 +263,7 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
         return "accepted", picks, others
     if len(picks) > 1 or (len(doubts) > 1 and not picks):
         return "several", picks or doubts, others
-    if others:
+    if others or (not doubts and invite_offer.other_limit(own, offered, at, zone)):
         return "counter", [], others
     what, slot = invite_offer.taken(own, offered, at, zone) if offered and own.strip() else ("none", None)
     if what == "instead" and not doubts:
@@ -274,7 +274,9 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
     if doubts and (what != "took" or any(_same_instant(slot["start"], d["start"]) for d in doubts)):
         return "unsure", doubts, []
     if slot is None:
-        return "none", [], []
+        # "Could we do Tue Dec 1 after 2 PM?": a question, with his 2:15 PM inside
+        held = invite_offer.in_limits(own, offered, at, zone)
+        return ("counter" if held == [] else "unsure" if held else "none"), held or [], []
     # "Tuesday is great but 2:15 PM is hard.", "Tuesday works! I can come at 4 PM."
     if what == "took" and not slot.get("end") and (invite_offer.hour_open(own, slot, at, zone) or (
             not invite_offer._names_clock(own, slot, zone) and invite_offer.another_hour(own, slot, offered, at, zone))):
