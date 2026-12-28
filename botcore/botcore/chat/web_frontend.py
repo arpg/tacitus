@@ -421,8 +421,10 @@ DEFAULT_BIND = "127.0.0.1"
 DEFAULT_PORT = 8470
 DEFAULT_BASE = "/chat"
 
-# Seconds between the comment lines that keep an idle event stream open.
+# Seconds between the pings that keep an idle event stream open.
 PING_S = 20.0
+# An event and not a comment, so the page hears it and knows its stream lives.
+PING = b"event: ping\ndata: {}\n\n"
 # How often an idle event stream checks that its client is still there: a
 # client that left frees its connection slot within this, not at the ping.
 GONE_CHECK_S = 1.0
@@ -3228,6 +3230,21 @@ class WebStore:
             self._emit(event, channel, mid, out)
             return out
         return self._transaction(run)
+
+    def fail_card(self, channel: str, mid: str, text: str) -> dict | None:
+        """Set `failed` on a card that still has its buttons, in one
+        transaction, with a `card` event: the message JSON. None, with
+        nothing written, when the message is no card any more."""
+        done = []
+
+        def change(row: sqlite3.Row) -> dict | None:
+            card = _loads(row["card"])
+            if row["kind"] != "card" or row["deleted_at"] is not None or not isinstance(card, dict):
+                return None
+            done.append(True)
+            return {"card": json.dumps({**card, "failed": text}), "updated_at": time.time()}
+        out = self._owner_write(channel, mid, "card", change)
+        return out if done else None
 
     # the owner's own edits, removals and reactions (the web app's)
 
@@ -6083,6 +6100,10 @@ class WebFrontend(ChatFrontend):
                                          text=self._card_text(card),
                                          card=self._card_json(card)) is not None
 
+    def fail_card(self, ref: MessageRef, text: str) -> bool:
+        ref = self._canon_ref(ref)
+        return self.store.fail_card(ref.channel, ref.id, self._out(text)) is not None
+
     def replace_card_with_status(self, ref: MessageRef, text: str) -> bool:
         """The row becomes a `status` row; its text is the core's status line
         as written, which the app renders as card text. A card that settles
@@ -7181,7 +7202,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     sys_version = ""
     server: _Server
     # Socket reads and writes; a stalled client is dropped. An event
-    # stream writes a comment every ping_s seconds, well inside it.
+    # stream writes a ping every ping_s seconds, well inside it.
     timeout = HANDLER_TIMEOUT_S
 
     def log_message(self, fmt: str, *args: Any) -> None:
@@ -8627,7 +8648,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _events(self, query: dict) -> None:
         """The event stream: replay after Last-Event-ID (or ?since=), then
-        live events, with a comment line every ping_s seconds. A client that
+        live events, with a `ping` event every ping_s seconds. A client that
         closed its end is noticed within GONE_CHECK_S, so streams opened and
         dropped fast (by a relayed device, say) do not hold the connection
         slots until the next ping."""
@@ -8653,7 +8674,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("X-Accel-Buffering", "no")
             self._common_headers()
             self.end_headers()
-            self.wfile.write(b"retry: 3000\n\n")
+            self.wfile.write(b"retry: 3000\n\n" + PING)
             # Live events count from the subscription, not from now: a
             # client that acts once it reads the first line must not have
             # its event fall before a later watermark and be skipped.
@@ -8682,7 +8703,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     if self._client_gone():
                         break
                     if time.monotonic() >= next_ping:
-                        self.wfile.write(b": ping\n\n")
+                        self.wfile.write(PING)
                         self.wfile.flush()
                         next_ping = time.monotonic() + fe.ping_s
                     continue

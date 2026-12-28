@@ -396,3 +396,16 @@ def test_status_and_report_cli(priv, monkeypatch, capsys):
     assert gw.main(["report", "--part", "mail"]) == 0
     out = capsys.readouterr().out
     assert "mail: day" in out and "NOT ENOUGH DATA" in out and "Record quality, mail" in out
+
+
+@pytest.mark.parametrize("state, code", [("paused", 0), ("unreadable", 1)])
+def test_a_pause_holds_the_judge_and_not_the_purge(priv, monkeypatch, capsys, state, code):
+    import ea_config
+    graded, purged = [], []
+    monkeypatch.setattr(gw._owner_trust, "is_owner_process", lambda: True)
+    monkeypatch.setattr(gw, "grade_mail", lambda **kw: graded.append(kw) or {})
+    monkeypatch.setattr(gw, "purge_raw", lambda **kw: purged.append(kw) or 0)
+    monkeypatch.setattr(ea_config, "scheduled_pause", lambda: (state, "the line."))
+    assert gw.main(["grade", "--part", "mail"]) == code
+    assert graded == [] and purged == [{"older_than_days": gw.RAW_TTL_DAYS}]
+    assert capsys.readouterr().out == "ghost_week grade: the line.\n"

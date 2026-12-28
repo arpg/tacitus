@@ -114,7 +114,7 @@ def candidates(rows: list[dict], b: dict, *, today: date) -> dict[str, dict]:
         out[f"L{n}"] = {
             "kind": "ledger", "ledger_id": o.get("id") or "",
             "title": o.get("description") or o.get("id") or "",
-            "who": o.get("from_name") or o.get("from_email") or "",
+            "who": o.get("from_name") or o.get("from_email") or "", **keep_gate.people(o),
             "status": o.get("status") or "open", "type": o.get("type") or "",
             "due": due.isoformat() if due else "",
             "days_left": (due - today).days if due else None,
@@ -138,7 +138,7 @@ def candidates(rows: list[dict], b: dict, *, today: date) -> dict[str, dict]:
         rec = t.get("remote_record") or {}
         out[f"D{n}"] = {
             "kind": "dropped", "ledger_id": "", "title": t.get("subject") or "(no subject)",
-            "who": t.get("from_name") or t.get("from") or "", "status": "dropped",
+            "who": t.get("from_name") or t.get("from") or "", **keep_gate.people(t), "status": "dropped",
             "due": rec.get("deadline") or "", "days_left": None,
             "days_stale": t.get("days_stale"), "summary": t.get("body_preview") or "",
             "ask": rec.get("ask") or "", "conversation_id": conv,
@@ -152,6 +152,15 @@ def candidates(rows: list[dict], b: dict, *, today: date) -> dict[str, dict]:
         c.update(status="open", days_left=(due - today).days if due else None)
         out[f"C{n}"] = c
     return out
+
+
+def _closed(keep_records=None) -> list[dict]:
+    """The rows closed in the last seven days, each with the keep level of
+    its whole row: the list itself holds no label and no person."""
+    found = _ledger.get_recently_closed(7)
+    whole = _ledger.records([r["id"] for r in found], (), naming=False)["rows"]
+    at = keep_gate.levels(whole.values(), records=keep_records)
+    return [{**r, "keep_level": at.get(r["id"], "local")} for r in found]
 
 
 def _closure_numbers() -> dict:
@@ -424,8 +433,10 @@ def run(briefing: dict, *, run_id: str, dry_run: bool = False, now: datetime | N
     now = now or datetime.now(timezone.utc)
     t0 = time.monotonic()
     today = now.astimezone().date()
-    rows = rows if rows is not None else _ledger.get_open_entries()
-    closed = closed if closed is not None else _ledger.get_recently_closed(7)
+    # Every list of the post reads the rows' levels, the reimbursements too.
+    rows = keep_gate.annotate([dict(o) for o in (rows if rows is not None else _ledger.get_open_entries())],
+                              records=keep_records)
+    closed = closed if closed is not None else _closed(keep_records)
     closure = closure if closure is not None else _closure_numbers()
     cands = candidates(rows, briefing, today=today)
     keep_gate.annotate(cands.values(), records=keep_records)

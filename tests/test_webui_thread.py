@@ -439,6 +439,43 @@ def test_a_dropped_stream_resumes_from_the_last_event(app):
     assert not [e for e in errors if "EventSource" not in e and "503" not in e], errors
 
 
+def test_a_stream_that_died_without_a_word_is_opened_again(app):
+    """2026-12-28: the page's stream was dead for 17 minutes and nothing said
+    so; a pressed Send card never showed "Sent" until a reload."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = app(setup=lambda s: setattr(s, "ping_s", 0.2))
+    open_thread(page, "Draft a reply")
+    expect(page.locator("#live.on")).to_be_attached()
+    tk = stub.messages[0]["thread_key"]
+    page.evaluate("() => { Object.assign(connect, { quiet: 1500, look: 100 }); connect(); }")
+    wait_for(lambda: len(stub.streams) >= 2)
+    expect(page.locator("#live.on")).to_be_attached()
+    page.wait_for_timeout(2000)
+    wait_for(lambda: len(stub.streams), equals=2)  # a live, quiet stream is left alone
+    stub.freeze_streams()
+    stub.emit_bot(W.MAIN, "Said while the stream was dead", thread_key=tk)
+    expect(page.locator("#messages .msg:has-text('Said while the stream was dead')")).to_be_visible()
+    expect(page.locator("#live.on")).to_be_attached()
+    wait_for(lambda: len(stub.streams), equals=3)
+    assert not errors, errors
+
+
+def test_a_press_on_a_dead_stream_finds_out_at_once(app):
+    from playwright.sync_api import expect
+    page, stub, errors = app()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    expect(page.locator("#live.on")).to_be_attached()
+    wait_for(lambda: page.evaluate("Boolean(S.es && S.es.expect)"))
+    page.evaluate("connect.answer = 300")
+    n = len(stub.streams)
+    stub.freeze_streams()
+    page.evaluate("S.es.expect()")  # what a pressed card calls (act)
+    wait_for(lambda: len(stub.streams) == n + 1)
+    expect(page.locator("#live.on")).to_be_attached()
+    assert not errors, errors
+
+
 def test_a_routine_reopen_reads_reconnecting_and_only_a_long_drop_not_connected(app):
     """A stream the host drops and that opens again within the grace (a
     restart of the bot) reads "Reconnecting on your own network..." in the

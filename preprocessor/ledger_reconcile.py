@@ -1129,6 +1129,13 @@ def main(argv=None) -> int:
         print(json.dumps({"active": active(), "last": runs[-1] if runs else None}, indent=2,
                          default=str))
         return 0
+    if not a.dry_run:
+        # The pause holds the whole night, the housekeeping too. A row that
+        # changes meanwhile is read on the first night after it (row_changed).
+        import ea_config
+        stop = ea_config.pause_exit("ledger_reconcile")
+        if stop is not None:
+            return stop
     on = active()
     if not on:
         print("ledger_reconcile: off (reconcile switch, or mail not enforced)", file=sys.stderr)

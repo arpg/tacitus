@@ -590,6 +590,7 @@ def test_the_draft_turns_keep_level_asks_the_shared_check(monkeypatch):
     level = ns["_reply_keep_level"]
     assert level({"id": "r1"}) == "full" and level({"id": "r1", "kept": True}) == "facts"
     assert level({"id": "r1", "conversation_id": "c1"}) == "local", "a row from mail asks the records"
+    assert level({"id": "r1", "from": "kim@example.net"}) == "local", "a row with a sender asks the rules"
 
     def broken(rows, key):
         raise RuntimeError("records unreadable")

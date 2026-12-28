@@ -186,7 +186,7 @@ const DIRECT = {
   },
   events(since, sink) {
     const es = new EventSource(apiUrl('/events') + (since ? `?since=${since}` : ''));
-    EVENT_TYPES.forEach((t) => es.addEventListener(t, (ev) => sink.event(t, ev.lastEventId, ev.data)));
+    ['ping', ...EVENT_TYPES].forEach((t) => es.addEventListener(t, (ev) => sink.event(t, ev.lastEventId, ev.data)));
     let gone = null; // the host has not answered since this timer was set
     es.addEventListener('open', () => { clearTimeout(gone); gone = null; sink.open(); });
     // A dropped connection reconnects by itself with Last-Event-ID; a
@@ -914,6 +914,7 @@ async function act(msg, body, box) {
     }
     if (r && r.pass) passSet(r.pass);
     say(`Received. The card updates when ${B.assistant} answers.`);
+    if (S.es && S.es.expect) S.es.expect(); // its answer comes by the stream
     if (ref) hold(ref, false); // its row shows Working until the answer, then leaves (reqNews; an answer first holds)
     // A button that opens a window (Edit) answers it here once Tacitus has it.
     const w = r && r.trigger ? await call('GET', `/modals/${enc(r.trigger)}`) : null;
@@ -1655,6 +1656,7 @@ function reqNews(m) {
   const pressed = S.pressed.get(m.id), ref = pressed || S.homeOpen, x = ref && S.homeCards.get(ref);
   const busy = m.kind === 'status' && /^\s*:hourglass/.test(m.text || ''); // thread_state.outcome's `busy`: Tacitus acts on the press
   if (pressed && !liveCard(m) && !busy) { S.pressed.delete(m.id); hold(ref, true, m); } // answered: the row leaves with its line
+  if (pressed && liveCard(m) && m.card.failed) { S.pressed.delete(m.id); S.homeActed.delete(ref); renderThreads(); } // it did nothing: the row waits again
   if (!x || !x.req || x.req.id !== m.id || x.req.channel !== m.channel || (m.updated_at || 0) < (x.req.updated_at || 0)) { if (pressed) drawItem(ref); return; }
   x.req = { ...x.req, ...m, waiting: liveCard(m), working: busy };
   const kept = reqOf(`${hashFor(m.channel, x.req.thread_key)}/${enc(m.id)}`); // the list's copy too, its lines kept
@@ -2372,7 +2374,8 @@ function itemBody(it, o = {}) {
   // A request's card shows in its item's thread: its Send or Create with the card's own route, in place of Open it (with
   // a conversation, under it: reqPart), also one that lives in a conversation.
   const r = x && reqFor(x, it), c = r ? { ...x, choices: (x.choices || []).filter((ch) => ch.id !== 'open') } : x;
-  const none = Boolean(c && !(c.choices || []).length), said = S.homeSaid.get(ref) || {};
+  const none = Boolean(c && !(c.choices || []).length), told = S.homeSaid.get(ref) || {};
+  const said = r && told.goto ? {} : told; // the card is here: no link to it
   const top = S.homeTop.ref === ref && S.homeTop.top, d = (x && x.deeper) || {}, mail = x && x.mail;
   const deep = x ? part('deeper', [d, step && [m.id, m.mode], cardsOff(), S.showDetails], deeperPart(it, d, step && m)) : null;
   return [mail ? part('mail', [mail], h('details', { class: 'card-quoted' }, h('summary', {}, mail.label),
@@ -2917,24 +2920,36 @@ setLive.grace = 10000;
 
 // The event stream on the transport in use; `ready` settles once it opens.
 // A stream that ends for good reconnects from here, with ?since= (or the
-// relay's `open` frame) naming the last event seen.
+// relay's `open` frame) naming the last event seen. A connection can also die
+// with no error (a laptop that slept, a changed network): the bot's `ping`
+// every 20 s says the stream lives, and one that says nothing for
+// connect.quiet, or for connect.answer after a pressed card (expect), is
+// opened again. An older bot sends no ping: its open stream is not watched.
 function connect() {
   if (S.es) S.es.close();
   if (!S.downAt) setLive('wait');
-  let opened;
+  let opened, heard = Date.now(), watched = true;
   const handle = { ready: new Promise((resolve) => { opened = resolve; }) };
+  const lost = () => { if (S.es === handle && watched) { handle.close(); setLive('down'); reconnect(handle); } };
+  handle.check = () => { if (Date.now() - heard > connect.quiet) lost(); };
+  handle.expect = () => { const at = Date.now(); setTimeout(() => { if (heard < at) lost(); }, connect.answer); };
+  const watch = setInterval(handle.check, connect.look);
   const es = T.events(S.lastSeq, {
-    open: () => { S.retry = 0; setLive('on'); opened(); loadLight(); if (S.ready) { resync(); recount(); homeSoon(); tapSoon(); } },
-    event: onEvent,
+    open: () => { heard = Date.now(); watched = false; S.retry = 0; setLive('on'); opened(); loadLight(); if (S.ready) { resync(); recount(); homeSoon(); tapSoon(); } },
+    event: (type, id, raw) => { heard = Date.now(); if (type === 'ping') watched = true; else onEvent(type, id, raw); },
     down: (closed) => {
+      heard = Date.now(); watched = true;
       setLive('down');
+      if (closed) clearInterval(watch);
       if (closed) setTimeout(() => reconnect(handle), Math.min(30000, 1000 * 2 ** S.retry++));
     },
   });
-  handle.close = es.close;
+  handle.close = () => { clearInterval(watch); es.close(); };
   S.es = handle;
   return handle;
 }
+Object.assign(connect, { quiet: 45000, look: 5000, answer: 5000 });
+const checkStream = () => { if (!document.hidden && S.es && S.es.check) S.es.check(); };
 
 // The stream is back after a drop (a deploy restarts the bot): the open
 // place is read again, so what the stream missed in between shows now.
@@ -2949,7 +2964,8 @@ async function reconnect(handle) {
   if (S.es !== handle) return;
   try {
     await pickTransport();
-    const me = await call('GET', '/me');
+    const me = await Promise.race([call('GET', '/me'), // on a dead connection it may never answer
+      new Promise((_, no) => { setTimeout(() => no(new Error('no answer')), 15000); })]);
     claudeShown(me);
     if (relayCopy() && !(await checkBundle())) {
       // the copy is being replaced or refused: look again, never stop here
@@ -6610,6 +6626,8 @@ async function init() {
   pathEvents();
   $('app-update-go').addEventListener('click', () => location.reload());
   document.addEventListener('visibilitychange', closeWhenHidden);
+  document.addEventListener('visibilitychange', checkStream);
+  window.addEventListener('online', checkStream);
   // A phone back on the screen looks for a release made while it was away.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || Date.now() - S.lookedAt < LOOK_MS) return;

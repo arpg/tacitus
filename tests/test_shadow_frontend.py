@@ -185,6 +185,12 @@ def test_cards_and_their_status_land_on_both_sides():
     assert primary.updates[-1] == {"ref": cref, "card": card2}
     assert shadow.rows[("D_OWNER", cref.id)]["card"] is card2
 
+    # A press that did nothing: the primary's own answer, and no mirror.
+    assert fe.fail_card(cref, "Nothing was done.") is False
+    primary.fail_card = lambda ref, text: (ref, text) == (cref, "Nothing was done.")
+    assert fe.fail_card(cref, "Nothing was done.") is True
+    assert shadow.rows[("D_OWNER", cref.id)]["card"] is card2
+
     assert fe.replace_card_with_status(cref, ":white_check_mark: *Sent*")
     assert primary.updates[-1] == {"ref": cref, "status": ":white_check_mark: *Sent*"}
     row = shadow.rows[("D_OWNER", cref.id)]

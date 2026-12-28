@@ -78,7 +78,7 @@ def _bot(queue: list | None, *, confirms: dict | None = None, journal: list | No
                + bot_source.block("# Where the Replies card's own lines say", "def _toggle_quoted("))
     from preprocessor import chat as _chat
     calls: dict = {"cards": [], "threads": [], "status": [], "cli": [], "turns": [], "posts": [],
-                   "send_cards": [], "deleted": [], "marked": [], "actions": [], "sessions": []}
+                   "send_cards": [], "deleted": [], "deleted_in": [], "marked": [], "actions": [], "sessions": []}
     confirms = confirms if confirms is not None else {}
     store: dict = {}
     retired: set = set()
@@ -151,7 +151,10 @@ def _bot(queue: list | None, *, confirms: dict | None = None, journal: list | No
           "_load_draft_confirms": lambda: confirms,
           "_mark_draft_confirmation": lambda did, st: calls["marked"].append((did, st)),
           "DRAFT_NOT_THERE": "it is not there",
-          "_handled_delete_draft": lambda did: (calls["deleted"].append(did), (0, ""))[1],
+          "_handled_delete_draft": lambda did, system="outlook", acct="": (
+              calls["deleted"].append(did), calls["deleted_in"].append((system, acct)), (0, ""))[2],
+          "_card_ref": lambda ch, mid: types.SimpleNamespace(channel=ch, id=mid),
+          "dataclasses": __import__("dataclasses"),
           "_build_send_confirmation": lambda ch, th, did, system="outlook", acct="":
               (object(), None) if not did.startswith("gone") else (None, "not found"),
           "_post_send_confirmation": post_send,
@@ -786,6 +789,13 @@ def test_not_needed_deletes_the_draft_and_closes_the_row():
     ns, calls = _bot([row], confirms=confirms)
     _tick(ns)
     confirms["d-live"]["status"] = "live"                         # a Send card came up since
+    plain = ns["_handled_delete_draft"]
+
+    def delete(did, *where):                                      # the row while the draft is deleted
+        confirms[did].update(status="deleting", was=confirms[did]["status"])
+        assert ns["_reply_state"](row, {})[0] == "card"
+        return plain(did, *where)
+    ns["_handled_delete_draft"] = delete
     ns["handle_reply_not_needed"](_ev(calls["cards"][0].actions[2].value))
     assert calls["deleted"] == ["d-live"] and calls["marked"] == [("d-live", "retired")]
     assert calls["cli"][-1] == ("close", "--id", "response-pat", "--signal", "user_handled",
@@ -873,14 +883,22 @@ def test_not_needed_that_does_not_close_says_so():
     assert not [a for a in calls["cli"] if a[0] == "search"]
 
 
+def test_not_needed_that_deletes_the_draft_and_does_not_close_says_both():
+    row = _q("pat", 6, queued={"outcome": "drafted", "draft_id": "d-old"})
+    calls = _not_needed(row, closes={"response-pat": {"ok": False, "action": "refused"}})
+    assert calls["deleted"] == ["d-old"]
+    assert calls["status"][-1][1] == (
+        ":warning: The draft is deleted, but this item is still open. Try again in a minute.")
+
+
 def test_not_needed_changes_nothing_while_the_draft_is_being_sent():
     row = _q("pat", 6, queued={"outcome": "drafted", "draft_id": "d-old"})
     ns, calls = _bot([row])
-    ns["_handled_delete_draft"] = lambda did: (3, "sending")
+    ns["_handled_delete_draft"] = lambda *a: (3, "Nothing was done: the draft is being sent now.")
     _tick(ns)
     ns["handle_reply_not_needed"](_ev(calls["cards"][0].actions[2].value))
     assert not [a for a in calls["cli"] if a[0] == "close"]
-    assert calls["status"][-1][1].startswith(":warning: Nothing was done: its draft is being sent now")
+    assert calls["status"][-1][1].startswith(":warning: Nothing was done: the draft is being sent now")
 
 
 def test_a_click_on_a_thread_that_no_longer_waits_does_nothing():
@@ -1789,24 +1807,52 @@ def test_draft_on_a_thread_he_answered_himself_posts_no_send_card():
         assert len(calls["turns"]) == 1 and calls["send_cards"] == []
 
 
-def test_not_needed_says_when_the_draft_is_not_deleted():
-    """Also for a finished draft (a cancelled schedule). Only a draft that is
-    not there needs no word."""
-    for (rc, why), status, tail in (
-            ((1, "the delete failed with exit 1"), "consumed", " Its draft is not deleted (the delete failed with exit 1)."),
-            ((0, "it could not be read"), "consumed", " Its draft is not deleted (it could not be read)."),
-            ((0, "it could not be read"), "live", " Its draft is not deleted (it could not be read)."),
+def test_not_needed_changes_nothing_when_the_draft_is_not_deleted():
+    """Also for a finished draft (a cancelled schedule). A draft that is not
+    there lets him finish, with no word of a delete."""
+    why = "Nothing was done: the draft was not deleted (the Gmail sign-in needs you)."
+    for (rc, said), status, tail in (
+            ((1, why), "consumed", None), ((1, why), "live", None),
             ((0, "it is not there"), "consumed", ""), ((0, "it is not there"), "live", ""),
             ((0, ""), "consumed", " The draft is deleted.")):
         ns, calls = _home_bot([_q("ana", 3, queued={"outcome": "drafted", "draft_id": "d-kept"})],
                               confirms={"d-kept": {"status": status, "channel": "dm", "message_ts": "s1"}})
-        ns["_handled_delete_draft"] = lambda _did: (rc, why)
+        ns["_handled_delete_draft"] = lambda *_a: (rc, said)
         got = ns["_home_not_needed"]("response-ana", "x")
+        if tail is None:
+            assert got == {"ok": False, "said": f":warning: {why}"}
+            assert not [a for a in calls["cli"] if a[0] == "close"]
+            assert calls["marked"] == calls["status"] == []       # its Send card stays while the draft does
+            continue
         assert got["ok"] and got["said"] == f":white_check_mark: No reply needed. It is off your list.{tail}"
-        kept = "not deleted" in tail
-        assert calls["marked"] == ([] if kept else [("d-kept", "retired")])
-        # Its Send card stays while the draft does.
-        assert [ts for ts, _text in calls["status"]] == (["s1"] if status == "live" and not kept else [])
+        assert calls["marked"] == [("d-kept", "retired")]
+        assert [ts for ts, _text in calls["status"]] == (["s1"] if status == "live" else [])
+
+
+def test_not_needed_deletes_the_draft_in_its_own_mail_program():
+    """The draft's program and account come from its Send card's record, else
+    from the draft journal."""
+    gmail = {"status": "retired", "email_system": "gmail", "gmail_email": "sam@example.org"}
+    for confirms, where in (({"d-1": gmail}, ("gmail", "sam@example.org")),
+                            ({"d-1": {"status": "retired", "email_system": "outlook"}}, ("outlook", "")),
+                            ({}, ("gmail", "kim@example.org"))):
+        ns, calls = _home_bot([_q("ana", 3, queued={"outcome": "drafted", "draft_id": "d-1"})], confirms=confirms)
+        ns["_draft_events"].system_of = lambda events, did: ("gmail", "kim@example.org")
+        assert ns["_home_not_needed"]("response-ana", "x")["ok"]
+        assert calls["deleted_in"] == [where]
+
+
+def test_a_reply_card_whose_draft_was_not_deleted_keeps_its_buttons():
+    ns, calls, fe, _turns = _web([_q("lee", 3, queued={"outcome": "drafted", "draft_id": "d-1"})],
+                         confirms={"d-1": {"status": "retired"}})
+    fe.update_card = lambda ref, card: fe.updates.append((ref.id, card)) or True
+    ns["_handled_delete_draft"] = lambda *_a: (1, "Nothing was done: the draft was not deleted (x).")
+    ns["handle_reply_not_needed"](_ev(VALUE, "m7"))
+    ((mid, card),) = fe.updates
+    assert mid == "m7" and card.failed == "Nothing was done: the draft was not deleted (x)."
+    assert [a.id for a in card.actions] == ["reply_draft", "reply_skip", "reply_not_needed"]
+    assert not [a for a in calls["cli"] if a[0] == "close"]
+    assert [text for _ts, text in calls["status"]] == [":hourglass_flowing_sand: No reply needed..."]
 
 
 def test_home_not_needed_is_the_replies_cards_not_needed_with_homes_note():

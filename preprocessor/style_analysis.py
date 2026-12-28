@@ -23,6 +23,14 @@ editable rather than buried in this file:
 
     {"chair@example.edu": "leadership/peers", ...}
 
+A pause (ea_config.scheduled_pause) holds the run, since its readers are
+models: the resident, and the owner's own model for the kept pairs. A paused
+run makes no report. It takes the texts of a finished cycle out of the saved
+reports and removes the draft copies that are too old, which needs no model,
+and notes that the run is owed (HELD_RUN). The first weekly `style_profiles.py
+sync` after the pause makes the owed run (run_held). The copies a paused run
+leaves are those since the last report, so that run still pairs them.
+
 Mail kept from hosted models. The report folder is resident space and the
 resident's hosted session reads the report, so no text of mail kept below
 full goes into it. The monthly run is an owner process (the cron) and asks
@@ -99,6 +107,8 @@ VIEW_PURPOSE = "review"
 CHECKED_KEY = "keep_checked"
 # The local model's notes on the last run's kept pairs, owner-private.
 KEPT_NOTES = "style-analysis-kept.json"
+# A run with --dispatch that a pause held, owner-private: when it was due.
+HELD_RUN = "style-analysis-held.json"
 # How many kept pairs the local model reads (as many as most_edited holds),
 # how much of each text, and how many notes are kept.
 KEPT_PAIRS_READ = 5
@@ -879,7 +889,52 @@ def harvest_edits(msgs: list, keep=None) -> dict:
     return summary
 
 
+def _held_run() -> Path:
+    return _owner_trust.private_dir() / HELD_RUN
+
+
+def _paused_run(args) -> None:
+    """The part of a run that a pause does not hold (the module's doc)."""
+    if args.dispatch:
+        try:
+            _owner_trust.write_owner_file(_held_run(), json.dumps({
+                "due": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}), mode=0o600)
+        except Exception as exc:
+            print(f"  the held run was not noted: {str(exc)[:160]}", file=sys.stderr)
+    keep = keep_decision()
+    if keep is not None:
+        try:
+            msgs = json.loads(Path(args.corpus).read_text(encoding="utf-8")) if args.corpus else fetch(args.days)
+        except Exception as exc:    # the pairs are then judged with what they hold
+            print(f"  Sent Items was not read: {str(exc)[:160]}", file=sys.stderr)
+            msgs = []
+        print(json.dumps({"swept": sweep(keep, msgs)}))
+    import draft_capture
+    draft_capture.purge()
+
+
+def run_held() -> int:
+    """Make the run a pause held, once nothing is paused; the exit code.
+    Called by the weekly `style_profiles.py sync`. The note goes when the
+    report is saved, so a run that fails before that is tried again a week
+    later. A report that is saved and not delivered is not measured again, as
+    in a month with no pause: a second run would compare it with itself and
+    has its draft pairs no more. `show` prints it."""
+    if not _held_run().exists():
+        return 0
+    import ea_config
+    stop = ea_config.pause_exit("style_analysis")
+    if stop is not None:
+        return stop
+    return cmd_run(argparse.Namespace(days=DEFAULT_DAYS, dispatch=True, corpus=None, own_domain=None))
+
+
 def cmd_run(args) -> int:
+    import ea_config
+    stop = ea_config.pause_exit("style_analysis")
+    if stop is not None:
+        _paused_run(args)
+        return stop
     if args.corpus:
         msgs = json.loads(Path(args.corpus).read_text(encoding="utf-8"))
     else:
@@ -912,6 +967,7 @@ def cmd_run(args) -> int:
         result["swept"] = swept
     if args.dispatch:
         result["delivery"] = dispatch(path, digest)
+        _held_run().unlink(missing_ok=True)
     else:
         print(digest, file=sys.stderr)
     print(json.dumps(result))

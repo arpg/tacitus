@@ -1071,10 +1071,9 @@ def main(argv=None, *, execv=None) -> int:
         return 2
     if not a.dry_run:
         import ea_config
-        state, line = ea_config.scheduled_pause()
-        if state != "running":
-            print(f"{a.cmd}: {line}")
-            return 1 if state == "unreadable" else 0
+        stop = ea_config.pause_exit(a.cmd)
+        if stop is not None:
+            return stop
     if a.cmd == "list-digest":
         return run_list_digest(dry_run=a.dry_run, cfg=cfg)
     return run_admissions_digest(dry_run=a.dry_run, cfg=cfg)

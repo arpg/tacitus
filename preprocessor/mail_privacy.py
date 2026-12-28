@@ -5774,6 +5774,12 @@ def main(argv=None) -> int:
         return 2
     t0 = time.monotonic()
     if a.cmd == "tick":
+        # The clock stays where it is, so the first tick after the pause
+        # lists the mail that came in it.
+        import ea_config
+        stop = ea_config.pause_exit("mail_privacy tick")
+        if stop is not None:
+            return stop
         res = tick()
     elif a.cmd == "backfill":
         res = backfill(a.days)

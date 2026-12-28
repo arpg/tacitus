@@ -21,6 +21,7 @@ Replies card's rows, and the pre-send review's packet.
     stricter(*levels)    the strictest of them
     levels(items)        {key: level}: the strictest of what each item
                          says and what the mail's records say
+    people(item)         the fields a cut copy of an item needs for them
     annotate(items)      the same, written onto each item as `keep_level`
     may_hand_off(level)  True at `summary` and `full`
     split_handoffs(items)  (the ones a hosted model may take, the rest)
@@ -33,12 +34,13 @@ in plain words (privacy_rules.PLAIN), the same on its thread brief
 (`kept_from_frontier`, or the older `kept_from_claude`) on any of them.
 A label with no level beside it reads `facts`, as does a reply-queue
 entry's `kept`. What the records say: the strictest level among the thread's
-records and the message's own (mail_privacy), and `local` for anyone on
-the keep list among the item's addresses, the people who asked on a row
-before the one it names now included. When those cannot be read,
-every item from mail (one with a conversation or message id) reads
-`local`. The records live in the owner's private store, so every caller
-is an owner process.
+records and the message's own (mail_privacy). The people the item names
+count too, with a record or without one, and the ones who asked on a row
+before the one it names now with them: `local` for anyone on the keep
+list, and the level the privacy rules give mail from them (rules_level).
+When those cannot be read, every item from mail (one with a conversation
+or message id, or a person's address) reads `local`. The records live in
+the owner's private store, so every caller is an owner process.
 """
 from __future__ import annotations
 
@@ -58,6 +60,7 @@ LABELS = ("kept_from_frontier", "kept_from_claude")
 _FROM_PLAIN = {v: k for k, v in privacy_rules.PLAIN.items()}
 _ADDRESS_KEYS = ("from", "from_email", "sender")
 _LIST_KEYS = ("to", "cc", "bcc")
+_NAME_KEYS = ("from_name", "who")
 # Who asked on a row before the person it names now (preprocess's reopen).
 _EARLIER_KEY = "earlier_senders"
 
@@ -185,25 +188,81 @@ def _ids(item: dict) -> tuple[str, str]:
 
 def _from_mail(item: dict) -> bool:
     conv, mid = _ids(item)
-    return bool(conv or mid)
+    return bool(conv or mid or _addresses(item))
+
+
+def _found(value) -> list[str]:
+    """The mail addresses in one field, lowercase."""
+    if isinstance(value, dict):
+        value = value.get("address") or (value.get("emailAddress") or {}).get("address")
+    if not isinstance(value, str) or "@" not in value:
+        return []
+    return [a.lower() for a in privacy_rules._ADDR.findall(value) or [value.strip()]]
+
+
+def _earlier(item: dict) -> list[str]:
+    return [a for obj in (item, _meta(item)) for v in obj.get(_EARLIER_KEY) or [] for a in _found(v)]
+
+
+def _senders(item: dict) -> list[str]:
+    return [a for k in _ADDRESS_KEYS for a in _found(item.get(k))]
+
+
+def _copied(item: dict) -> list[str]:
+    lines = [item.get(k) or [] for k in _LIST_KEYS]
+    return [a for vs in lines for v in ([vs] if isinstance(vs, (str, dict)) else vs) for a in _found(v)]
 
 
 def _addresses(item: dict) -> list[str]:
-    out = [a for obj in (item, _meta(item)) for a in obj.get(_EARLIER_KEY) or []
-           if isinstance(a, str) and "@" in a]
+    return _earlier(item) + _senders(item) + _copied(item)
+
+
+def people(item: dict, *, sender: str | None = None) -> dict:
+    """The fields that name an item's people, for a copy that is cut to
+    other fields (a lane's candidate, a hand-off, a reply-queue entry), so
+    the check gives the copy the level it gives the item. `sender` is the
+    one a copy names as its sender ('' for none) where it does not take the
+    item's own: the others who asked then read as earlier ones."""
+    senders = _senders(item)
+    first = sender.strip().lower() if sender is not None else (senders[0] if senders else "")
+    before = [a for a in dict.fromkeys(_earlier(item) + senders) if a != first]
+    return {**({"from": first} if first else {}), **({_EARLIER_KEY: before} if before else {}),
+            **{k: item[k] for k in _LIST_KEYS if item.get(k)}}
+
+
+def _name(item: dict) -> str:
+    """The sender's name as the item gives it, or ''."""
+    for k in _NAME_KEYS:
+        if isinstance(item.get(k), str) and item[k].strip():
+            return item[k]
     for k in _ADDRESS_KEYS:
         v = item.get(k)
         if isinstance(v, dict):
-            v = v.get("address") or (v.get("emailAddress") or {}).get("address")
-        if isinstance(v, str) and "@" in v:
-            out.append(v)
-    for k in _LIST_KEYS:
-        for v in item.get(k) or []:
-            if isinstance(v, dict):
-                v = v.get("address") or (v.get("emailAddress") or {}).get("address")
-            if isinstance(v, str) and "@" in v:
-                out.append(v)
-    return out
+            v = v.get("name") or (v.get("emailAddress") or {}).get("name")
+            if isinstance(v, str) and v.strip():
+                return v
+    return ""
+
+
+def rules_level(item: dict, cfg: dict, ctx: dict) -> str:
+    """The level the privacy rules give the people an item names, as they
+    give it to a message (privacy_rules.decide): each person who asked is
+    its sender, and the ones on its To and Cc lines are copied on it. The
+    user's own addresses count for nothing. `full` where no keep level is
+    in force (model_routing.keeps_mail). No mail and no record is read."""
+    import model_routing
+    if not model_routing.keeps_mail(cfg):
+        return "full"
+    user = ctx.get("user") or ()
+    earlier, senders, copied = ([a for a in found if a not in user]
+                                for found in (_earlier(item), _senders(item), _copied(item)))
+    level = "full"
+    for sender, name in [(a, "") for a in earlier] + [(a, _name(item)) for a in senders or [""]]:
+        people = [a for a in (sender, *copied) if a]
+        if people or name:
+            level = privacy_rules.stricter(level, privacy_rules.decide(
+                {"participants": people}, sender=sender, name=name, ctx=ctx)["level"])
+    return level
 
 
 def _records():
@@ -228,6 +287,8 @@ def _record_level(item: dict, cfg: dict, index: dict, ctx: dict) -> str:
         level = privacy_rules.stricter(level, mail_privacy.level_of(rec, index=index, ctx=ctx))
     if any(remote_llm.keep_reason(a, cfg) for a in _addresses(item)):
         level = "local"
+    if level != "local":
+        level = privacy_rules.stricter(level, rules_level(item, cfg, ctx))
     if ctx.get("unread") and _from_mail(item):
         # Nobody can say whom the rules name, so mail with no record yet is
         # as kept as mail with one (privacy_rules.decide).

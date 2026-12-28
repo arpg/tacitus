@@ -99,6 +99,8 @@ def state(conv: str, row: dict | None = None) -> dict:
         kept = [_kind(d) for d in after if d["level"] != "full"]
         if any(remote_llm.keep_reason(a, cfg) for a in keep_gate._addresses(row or {})):
             kept.append("list")
+        elif keep_gate.rules_level(row or {}, cfg, ctx) != "full":
+            kept.append("rule")
         if mail_privacy.kept_label(row) or mail_privacy.kept_label(keep_gate._meta(row or {})):
             kept.append("row")  # it would stay kept
         out["files"] = any(d["files_kept"] for d in after)

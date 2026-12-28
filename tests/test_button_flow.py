@@ -705,6 +705,22 @@ def test_a_press_that_was_cut_off_says_that_its_result_is_not_known():
     assert confirms["dLater"]["status"] == "retired" and "unsure" not in confirms["dLater"]
 
 
+def test_a_delete_that_was_cut_off_gives_the_draft_back():
+    """The bot stopped during No reply needed: Send works again, and a draft
+    that did go is then found gone. A delete that may still run is left alone."""
+    at = POSTED + 600
+    confirms = {"dA": _live("1", "cA", status="deleting", was="live", status_at=at),
+                "dB": _live("", "cB", status="deleting", was="retired", status_at=at)}
+    ns, rec = _vanished_ns(confirms, states=dict.fromkeys(confirms, "draft"))
+    lost = at + ns["PRESS_LOST_S"]
+    ns["_reconcile_vanished_drafts"](force=True, now=lost - 1)
+    assert {r["status"] for r in confirms.values()} == {"deleting"} and rec["reads"] == []
+    ns["_reconcile_vanished_drafts"](force=True, now=lost)
+    assert (confirms["dA"]["status"], confirms["dB"]["status"]) == ("live", "retired")
+    ns["_reconcile_vanished_drafts"](force=True, now=lost + 60)
+    assert "dA" in rec["reads"][0] and "dB" not in rec["reads"][0] and rec["lines"] == []
+
+
 def test_the_mail_of_an_unclear_send_is_not_looked_for_after_cancel_or_a_day():
     confirms = {"dCancelled": _unclear("1", "c1", unsure="closed"), "dOld": _unclear("2", "c2")}
     ns, rec = _vanished_ns(confirms, states=dict.fromkeys(confirms, "gone"))

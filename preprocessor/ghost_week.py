@@ -1271,6 +1271,13 @@ def main(argv=None) -> int:
                 for ln in summary_lines((p,)):
                     print("  " + ln)
     elif a.cmd == "grade":
+        # The reads wait for a judge after the pause, for as long as their raw
+        # files may be kept: those leave on time, paused or not.
+        import ea_config
+        stop = ea_config.pause_exit("ghost_week grade")
+        if stop is not None:
+            purge_raw(older_than_days=RAW_TTL_DAYS)
+            return stop
         out = {}
         if a.part in ("mail", "both"):
             out["mail"] = grade_mail(cap=a.cap or MAIL_GRADE_CAP, judge=a.judge)
