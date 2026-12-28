@@ -186,7 +186,7 @@ conversation off the shelf. Each time a mark changes, one `thread_state`
 event is emitted. A write of the state does the same for its own row
 (`thread_state.is_stale`). The threads rows, the needs rows, the POST's
 answer and every `thread_state` event carry `stale`. The app shows a stale
-state with a muted sticker. Today and Active now do not list it (The app).
+state with a muted sticker. Today does not list it (The app).
 The sticker still counts its days from `state_at`. The conversation's own
 age is the row's `last_at`, or `state_at` when `state_by` is `owner`. The
 app has this value in every row.
@@ -473,7 +473,7 @@ at once by the header's Done never lands as Not done.
 ## API (under `base_path`, owner-only like the rest)
 
 - `GET /api/channels/<id>/threads` (the existing threads route) rows gain `state`, `state_by`, `state_reason`, `state_at` and `stale`; a thread with no state row has `"state": "none"`, `state_by` and `state_at` null, `state_reason` "" and `stale` false.
-- `GET /api/needs` -> `{"threads": [...]}`: every thread whose state is `needs_you` and not stale (`activity.waits_on_you`; a stale one is on the shelf, and `waiting` is the other side's move), in channels that are not archived, less one the owner put aside (`aside`), each row as the threads route gives it plus `channel` and `channel_name`, newest first (by `last_at`). The state engine and Today read the whole set in the store (`WebStore.needs`), not this route. Cap 200. One query; it moves no read mark (the app does not call it: Today lists what waits, and this route is for the relay). `needs` is a reserved channel id: the store refuses a channel with it.
+- `GET /api/needs` -> `{"threads": [...]}`: every thread whose state is `needs_you` and not stale (a stale one is on the shelf, and `waiting` is the other side's move), in channels that are not archived, less one the owner put aside (`aside`), each row as the threads route gives it plus `channel` and `channel_name`, newest first (by `last_at`). The state engine and Today read the whole set in the store (`WebStore.needs`), not this route. Cap 200. One query; it moves no read mark (the app does not call it: Today lists what waits, and this route is for the relay). `needs` is a reserved channel id: the store refuses a channel with it.
 - `POST /api/threads/<channel>/<thread_key>/state` (both parts URL-encoded) body `{"state": "done" | "needs_you" | "waiting"}` -> the thread's row as the threads route gives it, with `channel_name`; `state_by` becomes `owner`. Only those three are settable (400 for anything else, 404 for an unknown channel or thread; a message id names its thread). Through the relay this is a chat action, allowed for an approved device at "chat" (it changes no mail and sends nothing); a device kept off the card buttons may still take it.
 - SSE event `thread_state`: `{"channel", "thread_key", "state", "by", "reason", "at", "stale", "tap", "aside"}` on every change (`aside`: put aside with Not done, `thread_state.put_aside`), and whenever a state's stale mark changes (on or off the shelf).
 
@@ -498,8 +498,7 @@ A needs row is the same as a threads row, with `"channel_name": "dm"`.
   attribute and is read by screen readers.
 - **What waits on the owner** is on Today, one ranked list from `/api/home` (docs/webchat.md,
   Today); the app makes no read of `/api/needs` and draws no Needs you list, "This week" part or
-  "Older" shelf. Everything's Active now counts the threads that wait on the owner (a card that
-  acts, or `needs_you` that is not stale) and narrows the list to them. A conversation folded at
+  "Older" shelf. A conversation folded at
   Today's foot (Still open) has one button, "Done with the N conversations". This button asks once
   and then posts `done` to the state route for each conversation, one at a time.
 - **A stale sticker** is muted (no accent, no amber) and says how long the state has waited: "Needs
@@ -532,7 +531,7 @@ page. The bot side changed it in the following ways:
   shows that 78% of the owner conversations open at 24 hours never settle, and
   13 of 16 live cards were 9 to 32 days old. The `stale` flag is set on the
   rows and the events, marked by the tick past 7 days. The app shows the muted
-  sticker with its age and counts the fresh ones only (Active now).
+  sticker with its age.
 - **The nudge** after 24 hours (the `nudges` table): one line, sent once, never
   read by the rules or the model.
 - **The stale age is the conversation's, not the state's.** The first eval
