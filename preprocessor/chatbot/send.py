@@ -226,16 +226,24 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
     def _refused(msg: str) -> bool:
         return _press_refused(channel, thread_ts, confirm_channel, confirm_msg_ts, draft_id, msg)
 
-    def _went_before(error) -> float:
-        """The draft is gone and an earlier press had no clear answer: when
-        that press, which may have sent it, began; else 0."""
+    def _gone_since(error) -> float:
+        """0 unless the error says that the draft is not there: it was sent
+        or deleted, and nothing says which. Then the time from which its mail
+        can be in Sent: an earlier press with no clear answer, else the time
+        its card went up (the owner can send it from the mail program)."""
+        if not _send_error_is_missing(str(error)):
+            return 0.0
         row = _load_draft_confirms().get(draft_id) or {}
-        return (float(row.get("unsure_at") or 0)
-                if row.get("unsure") and _send_error_is_missing(str(error)) else 0.0)
+        return float((row.get("unsure") and row.get("unsure_at"))
+                     or row.get("posted_at") or began or time.time())
     try:
         current = _fetch_draft_body(draft_id, email_system=email_system,
                                     gmail_email=gmail_email)
         if "error" in current:
+            gone = _gone_since(current["error"])
+            if gone:
+                log.warning(f"Send of draft ...{draft_id[-12:]}: it is not there any more")
+                return _unclear(gone)
             raise RuntimeError(f"could not read the draft: {current['error']}")
         if not fingerprint or current.get("fingerprint") != fingerprint:
             _mark_draft_confirmation(draft_id, "retired")
@@ -398,17 +406,10 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
             return True
         else:
             error_msg = send_data.get("errors", send_data.get("error", "Unknown error"))
-            earlier = _went_before(error_msg)
-            if send_data.get("status") == "unsure" or earlier:
+            gone = _gone_since(error_msg)
+            if send_data.get("status") == "unsure" or gone:
                 log.error(f"Send with no clear answer: {error_msg}")
-                return _unclear(earlier or began)
-            if _send_error_is_missing(error_msg):
-                # The draft is gone because a click a moment ago already sent
-                # it. Treat this as the terminal success it is, not a failure.
-                _mark_draft_confirmation(draft_id, "consumed")
-                log.info(f"Send no-op: draft ...{draft_id[-12:]} already gone (sent)")
-                _card_says(confirm_channel, confirm_msg_ts, ":white_check_mark: Already sent.")
-                return True
+                return _unclear(gone or began)
             log.error(f"Send failed: {error_msg}")
             return _refused(f":x: Not sent: {_plain_error(error_msg, _mail_client_name(email_system))}. "
                             "Ask me to try again.")
@@ -417,9 +418,8 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
         log.exception("Send execution failed")
         if sent:
             return True
-        earlier = _went_before(e)
-        if began or earlier:
-            return _unclear(earlier or began)
+        if began:
+            return _unclear(_gone_since(e) or began)
         return _refused(f":x: Not sent: {_plain_error(e, _mail_client_name(email_system))}. "
                         "Ask me to try again.")
 
@@ -608,6 +608,32 @@ def _csv(value) -> str:
     return "" if value is None else str(value)
 
 
+def _event_says(channel: str, thread_ts: str | None, card_channel: str, card_ts: str | None,
+                msg: str, *, told: bool = True) -> None:
+    """The outcome of a Create, Reschedule or Delete press, on its card and,
+    with `told`, in the conversation that asked for it (_post_result). A
+    card that cannot show it leaves it to the conversation. Never raises:
+    a line that is not shown does not change what the calendar did."""
+    shown = _card_says(card_channel, card_ts, msg)
+    if not told and (shown or not card_ts):
+        return
+    try:
+        _post_result(channel, thread_ts, card_channel, shown, msg)
+    except Exception as e:
+        log.warning(f"the conversation does not show an event's outcome: {e}")
+
+
+def _event_failed(channel: str, thread_ts: str | None, card_channel: str, card_ts: str | None,
+                  done: str, error, event_data: dict, began: bool) -> bool | None:
+    """An event press that did not work, or that may have (`began`,
+    _event_failed_line). The conversation is told too when it may have.
+    Returns its result: False, or None when the event may be there."""
+    msg = _event_failed_line(done, error, event_data, began)
+    unclear = msg.startswith(":warning:")
+    _event_says(channel, thread_ts, card_channel, card_ts, msg, told=not card_ts or unclear)
+    return None if unclear else False
+
+
 def _execute_event_create(channel: str, thread_ts: str, confirm_msg_ts: str | None,
                           event_data: dict, *, dm_channel: str | None = None,
                           announce: bool = True):
@@ -702,12 +728,12 @@ def _execute_event_create(channel: str, thread_ts: str, confirm_msg_ts: str | No
             msg = f":white_check_mark: Calendar event created{where}: {subject}"
             if rows:
                 closed: list = []
-                _close_ledger_for_event(channel, thread_ts, rows, announced=closed)
-                msg = _with_closed(msg, closed)
-            if confirm_msg_ts:
-                _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
-            if announce:
-                _post_result(channel, thread_ts, confirm_channel, confirm_msg_ts, msg)
+                try:
+                    _close_ledger_for_event(channel, thread_ts, rows, announced=closed)
+                    msg = _with_closed(msg, closed)
+                except Exception as e:
+                    log.warning(f"the rows of a created event were not settled: {e}")
+            _event_says(channel, thread_ts, confirm_channel, confirm_msg_ts, msg, told=announce)
             # NO staging-file cleanup here. The file that fed THIS button
             # was claimed and removed when the button was posted; anything
             # at that path now is a DIFFERENT, unconsumed staging write.
@@ -715,21 +741,13 @@ def _execute_event_create(channel: str, thread_ts: str, confirm_msg_ts: str | No
             # renamed.
             return True
         else:
-            msg = _event_failed_line("created", data.get("error", ""), event_data, began)
-            if confirm_msg_ts:
-                _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
-            else:
-                FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
-            return False
+            return _event_failed(channel, thread_ts, confirm_channel, confirm_msg_ts,
+                                 "created", data.get("error", ""), event_data, began)
 
     except Exception as e:
         log.exception("Event creation failed")
-        msg = _event_failed_line("created", e, event_data, began)
-        if confirm_msg_ts:
-            _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
-        else:
-            FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
-        return False
+        return _event_failed(channel, thread_ts, confirm_channel, confirm_msg_ts,
+                             "created", e, event_data, began)
 
 
 def _verify_button_user(ev: "_chat.ActionEvent") -> bool:
@@ -880,13 +898,13 @@ def handle_approve_send(ev: "_chat.ActionEvent"):
     # the draft already sending or sent and is refused, so nothing sends twice.
     claimed = _claim_draft_for_send(draft_id)
     if claimed is None:
-        state = _draft_confirmation_state(draft_id)
-        note = {"consumed": ":white_check_mark: Already sent.",
+        state, row = _draft_confirmation_state(draft_id), _load_draft_confirms().get(draft_id) or {}
+        note = {"consumed": ":white_check_mark: Already sent." if row.get("sent") is True else None,
                 "sending": ":hourglass_flowing_sand: Already sending; one moment.",
                 "retired": ":no_entry_sign: Not sent: this card was cancelled or replaced. Ask me "
                            "for a new Send card if you still want to send it."}.get(
-            state, ":information_source: This draft has its answer. Nothing was done.")
-        if state == "retired" and (_load_draft_confirms().get(draft_id) or {}).get("unsure") is True:
+            state) or ":information_source: This draft has its answer. Nothing was done."
+        if state == "retired" and row.get("unsure") is True:
             note = _SEND_UNSURE
         try:
             _replace_buttons_with_status(dm_channel, message_ts, note)

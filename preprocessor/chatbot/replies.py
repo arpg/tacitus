@@ -23,12 +23,12 @@ from preprocessor.chatbot.turn_prompt import _body_file_path, _draft_events, _ow
 from preprocessor.chatbot.cards import _card_ref, _post_card
 from preprocessor.chatbot.private_state import _private_state
 from preprocessor.chatbot.cases import _load_case_cards, _press_value, _save_case_cards
-from preprocessor.chatbot.send import _verify_button_user
+from preprocessor.chatbot.send import _format_send_after, _verify_button_user
 from preprocessor.chatbot.close_cards import (
     CLOSE_PROPOSAL_CHECK_S, _home_push, _ledger_cli, _one_list, _proposal_mail_links,
 )
 from preprocessor.chatbot.drafts import (
-    _LEDGER_OPEN_STATUSES, _draft_confirmation_state, _load_draft_confirms,
+    DRAFT_NOT_THERE, _LEDGER_OPEN_STATUSES, _draft_confirmation_state, _load_draft_confirms,
     _mark_draft_confirmation, _replace_buttons_with_status,
 )
 
@@ -222,12 +222,20 @@ def _reply_linked_drafts() -> dict:
     return out
 
 
+# Where a reply stands (_reply_state) that no Replies card asks about.
+_REPLY_NOT_ASKED = ("card", "sent", "scheduled", "unsure")
+
+
 def _reply_state(row: dict, linked: dict) -> tuple[str, str]:
     """(where the reply stands, its draft id): `card` (a Send card is
-    live), `sent`, `draft` (a draft exists, its Send card closed),
+    live), `sent` (known to have gone out), `scheduled` (it waits in the
+    send queue), `unsure` (its last send got no clear answer, so it may
+    have gone out), `draft` (a draft exists, its Send card closed),
     `decision` (a run asked the owner a question), `meeting`, `none`. The
     draft is the one a run recorded for this message (`queued`), else one
-    the journal links to the row and that is no older than the message."""
+    the journal links to the row and that is no older than the message.
+    `meeting` and `none` name a finished draft that neither went out nor
+    waits: it was deleted, or its scheduled send was cancelled."""
     queued = row.get("queued") if isinstance(row.get("queued"), dict) else {}
     draft_id = str(queued.get("draft_id") or "")
     if not draft_id:
@@ -236,13 +244,48 @@ def _reply_state(row: dict, linked: dict) -> tuple[str, str]:
             draft_id = did
     if draft_id:
         shown = _draft_confirmation_state(draft_id)
-        return {"live": "card", "sending": "card", "consumed": "sent"}.get(shown, "draft"), draft_id
+        record = _load_draft_confirms().get(draft_id) or {}
+        if shown in ("live", "sending"):
+            return "card", draft_id
+        if shown == "consumed" and record.get("sent") is True:
+            return "sent", draft_id
+        queued_as = _reply_scheduled(draft_id)[0] or ("unsure" if record.get("unsure") else "")
+        if queued_as or shown != "consumed":
+            return queued_as or "draft", draft_id
     if queued.get("outcome") == "decision":
         return "decision", ""
     # remote_briefing._meeting: the thread record's call, never the row's type.
     if (row.get("scheduling") or "none") not in ("", "none") or row.get("state") == "scheduling":
-        return "meeting", ""
-    return "none", ""
+        return "meeting", draft_id
+    return "none", draft_id
+
+
+def _reply_scheduled(draft_id: str) -> tuple[str, str]:
+    """scheduled_sends.where_it_stands. A queue that cannot be read counts
+    as `scheduled`, with no time: no second reply is written while the first
+    may still wait there."""
+    try:
+        from preprocessor import scheduled_sends as _sends
+        return _sends.where_it_stands(draft_id)
+    except Exception as e:
+        log.warning(f"the send queue cannot be read for ...{draft_id[-12:]}: {e}")
+        return "scheduled", ""
+
+
+def _reply_scheduled_line(draft_id: str) -> str:
+    """What Reply says of a reply that waits in the send queue. The time is
+    the queue's, a file the assistant can write: only a real one is shown."""
+    at = _reply_scheduled(draft_id)[1]
+    when = _format_send_after(at)
+    if not at or when == at:
+        return "The reply may be scheduled to go out later. Nothing was done."
+    return f"The reply is scheduled for {when}. Nothing was done."
+
+
+# What Reply says of a reply whose last send got no clear answer and whose
+# draft is not there: a second one is not written on a tap.
+REPLY_UNSURE_LINE = ("The reply may have gone out. Look in Sent before you write another. If it "
+                     "is not there, ask me in the chat for a new one.")
 
 
 def _reply_choices(row: dict) -> list[str]:
@@ -556,7 +599,7 @@ def _post_reply_queue(force: bool = False) -> int:
     rows = [r for r in rows if not _reply_left(r)]
     linked = _reply_linked_drafts()
     states = [(r, _reply_state(r, linked)[0]) for r in rows]
-    todo = [(r, s) for r, s in states if s not in ("card", "sent")]
+    todo = [(r, s) for r, s in states if s not in _REPLY_NOT_ASKED]
     ready = sum(1 for _r, s in states if s == "card")
     if home:
         # One list: each reply that waits is a Home item with the card's
@@ -664,7 +707,7 @@ def handle_review_replies(ev: "_chat.ActionEvent"):
     linked = _reply_linked_drafts()
     todo = [(queue[rid], _reply_state(queue[rid], linked)[0]) for rid in named
             if rid in queue and not _reply_left(queue[rid])]
-    todo = [(r, s) for r, s in todo if s not in ("card", "sent")]
+    todo = [(r, s) for r, s in todo if s not in _REPLY_NOT_ASKED]
     if not todo:
         _replace_buttons_with_status(ev.card.channel, ev.card.id,
                                      ":information_source: Nothing is left on this card. Each "
@@ -789,17 +832,18 @@ def _reply_close_no_reply(rid: str, row: dict,
         rc, why = _handled_delete_draft(draft_id)
         if rc == 3:
             return False, ":warning: Nothing was done: its draft is being sent now."
-        if rc == 0:
+        deleted = "" if why else " The draft is deleted."
+        if rc == 0 and why in ("", DRAFT_NOT_THERE):
             shown = _load_draft_confirms().get(draft_id) or {}
             if shown.get("status") == "live" and shown.get("channel") and shown.get("message_ts"):
                 try:
                     _replace_buttons_with_status(
                         shown["channel"], shown["message_ts"],
-                        f":white_check_mark: {REPLY_NO_REPLY}. The draft is deleted.")
+                        f":white_check_mark: {REPLY_NO_REPLY}.{deleted}")
                 except Exception as e:
                     log.warning(f"retiring the Send card of ...{draft_id[-12:]} failed: {e}")
             _mark_draft_confirmation(draft_id, "retired")
-            tail = " The draft is deleted."
+            tail = deleted
         else:
             log.warning(f"no reply needed: delete-draft failed for {rid}: {why}")
             tail = f" Its draft is not deleted ({why})."
@@ -1639,9 +1683,10 @@ def handle_reply_discuss(ev: "_chat.ActionEvent"):
 @app.action("reply_draft")
 def handle_reply_draft(ev: "_chat.ActionEvent"):
     """Draft, or New Send card when the row's draft exists. A draft
-    that is gone gets a new one. The line the owner added to the click
-    (ActionEvent.text) is what the reply must say; a line that says only
-    that no reply is needed (ledger.no_reply_line) is No reply needed."""
+    that is gone gets a new one, unless the reply may have gone out. The
+    line the owner added to the click (ActionEvent.text) is what the reply
+    must say; a line that says only that no reply is needed
+    (ledger.no_reply_line) is No reply needed."""
     if not _verify_button_user(ev):
         return
     _rid, _batch, row = _reply_click(ev)
@@ -1655,17 +1700,22 @@ def handle_reply_draft(ev: "_chat.ActionEvent"):
         return
     thread = getattr(ev.card, "thread_key", "") or card_id
     state, draft_id = _reply_state(row, _reply_linked_drafts())
-    if state in ("card", "sent"):
+    if state in ("card", "sent", "scheduled"):
         _replace_buttons_with_status(
             channel, card_id,
             f":lock: Its Send card is up in {_CARDS_HERE}." if state == "card"
-            else ":information_source: The reply went out. Nothing was done.")
+            else ":information_source: The reply went out. Nothing was done." if state == "sent"
+            else f":information_source: {_reply_scheduled_line(draft_id)}")
         return
-    if state == "draft" and _reply_new_send_card(draft_id, channel, thread):
+    words = _chat.action_text(getattr(ev, "text", ""))
+    if draft_id and (state in ("draft", "unsure") or not words) \
+            and _reply_new_send_card(draft_id, channel, thread):
         _replace_buttons_with_status(channel, card_id,
                                      f":lock: The new Send card is in {_CARDS_HERE}.")
         return
-    words = _chat.action_text(getattr(ev, "text", ""))
+    if state == "unsure":
+        _replace_buttons_with_status(channel, card_id, f":warning: {REPLY_UNSURE_LINE}")
+        return
     if _reply_taps_only():
         # Action requests takes no typing: a decision is drafted from an
         # answer (the answer control sends one), never a question first.
@@ -1754,12 +1804,17 @@ def _home_draft(rid: str, words: str = "", answer: str = "") -> dict:
         return {"ok": False, "said": f"Its Send card is already in {_CARDS_HERE}."}
     if state == "sent":
         return {"ok": False, "said": "The reply already went out. Nothing was done."}
+    if state == "scheduled":
+        return {"ok": False, "said": _reply_scheduled_line(draft_id)}
     if answer and (state != "decision" or answer not in _reply_choices(row)):
         return {"ok": False, "said": "That answer is not offered any more. Nothing was done."}
     if state == "decision" and not (answer or words):
         return {"ok": False, "said": "Choose an answer first."}
-    if state == "draft" and not (answer or words) and _reply_new_send_card(draft_id, dm, None):
+    if draft_id and (state == "unsure" or not (answer or words)) \
+            and _reply_new_send_card(draft_id, dm, None):
         return {"ok": True, "said": f"Its draft was ready. The new Send card is in {_CARDS_HERE}."}
+    if state == "unsure":
+        return {"ok": False, "said": REPLY_UNSURE_LINE}
     progress = _HOME_TURNS.get(rid, "")
     if (progress and _reply_running(progress)) or not _reply_claim(rid):
         return {"ok": False, "said": "This reply is being written already."}
