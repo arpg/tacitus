@@ -31,6 +31,8 @@ import hosted_failure as hf  # noqa: E402
 GOOD = ":sunny: *Morning Briefing*\n:dart: 1. Answer the camera-ready form.\n"
 NO_REPORT = "I updated the ledger and everything is in order."
 LIMIT = "You've hit your usage limit. Upgrade to Pro or try again at 5:05 PM."
+CAP = ("You hit your spend cap set by the owner of your workspace. "
+       "Ask an owner to increase your spend cap to continue.")
 
 # A fake codex or claude: call N reads its prompt from stdin, keeps it with
 # its arguments, and answers with replies/<name>/N (the last one repeats).
@@ -262,6 +264,17 @@ def test_a_usage_limit_gives_one_plain_line_and_no_second_run(lane):
     assert not list((ln.root / "log").glob(".codex-lane.*"))
 
 
+def test_a_spending_cap_says_who_can_raise_it_and_gets_no_second_run(lane):
+    ln = lane(ON_CODEX)
+    ln.answers("codex", "!" + CAP)
+    got = ln.run(codex=True)
+    assert got["post"] == (":warning: morning-briefing did not finish. The Codex workspace has reached its spending "
+                           "cap. The owner of that workspace can raise it. After that, ask for it again in chat. "
+                           "You can also pick Claude in Settings, under Models. The next scheduled run also tries again.")
+    assert len(ln.calls("codex")) == 1 and ln.calls("claude") == []
+    assert CAP not in got["post"] and CAP in got["log"]
+
+
 @pytest.mark.parametrize("error", [
     "Rate limit reached for organization on tokens per min (TPM). Please try again in 11.054s.",
     "exceeded retry limit, last status: 429 Too Many Requests",
@@ -373,6 +386,10 @@ def test_a_report_that_names_a_limit_is_a_report(lane):
 
 @pytest.mark.parametrize("error,kind", [
     (LIMIT, hf.LIMIT),
+    ("codex turn failed: " + CAP, hf.LIMIT),
+    ("You hit your spend cap set in your workspace. Increase your spend cap to continue.", hf.LIMIT),
+    ("Your workspace has reached its monthly spending cap.", hf.LIMIT),
+    ("codex turn failed: could not read notes on the spend cap", hf.OTHER),
     ("codex turn failed: exceeded retry limit, last status: 429 Too Many Requests", hf.BUSY),
     ("Rate limit reached for organization on tokens per min (TPM). Please try again in 11.054s.", hf.BUSY),
     ("429 Too Many Requests: usage_limit_reached", hf.LIMIT),
@@ -394,6 +411,11 @@ def test_the_programs_error_has_a_kind_and_never_shows(error, kind):
     assert hf.kind(error) == kind
     line = hf.ended(error, "Codex")
     assert "\n" not in line and len(line) < 220 and (not error or error not in line)
+
+
+def test_only_a_spending_cap_gets_the_words_for_one():
+    assert hf.at_cap(CAP) and "limit" not in hf.ended(CAP, "Codex")
+    assert not hf.at_cap(LIMIT) and "Wait until the limit resets" in hf.ended(LIMIT, "Codex")
 
 
 def test_the_time_is_said_for_a_limit_alone():

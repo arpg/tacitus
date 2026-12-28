@@ -33,6 +33,8 @@ from preprocessor.chatbot import arms, context_export as ce  # noqa: E402
 
 ANSWER = '{"tags": {"1": ["fyi"]}}'
 LIMIT = "You have hit your usage limit"
+CAP = ("You hit your spend cap set by the owner of your workspace. "
+       "Ask an owner to increase your spend cap to continue.")
 FAKE = """#!/bin/sh
 echo {name} >> "{log}"
 cat > /dev/null
@@ -606,6 +608,79 @@ def test_a_codex_turn_that_only_read_may_be_taken_over(monkeypatch):
     cr, rec = _codex_turn(monkeypatch, [_command("cat notes.md"), {"type": "item.completed",
                                                                   "item": {"type": "reasoning"}}])
     assert cr is None and not rec["started_work"]
+
+
+# A turn that looked things up and then met the workspace's spending cap, as
+# Codex reports it: the script it makes its calls from is an item of its own.
+
+def _script(state="completed", tool="exec", n=1):
+    return {"type": f"item.{state}", "item": {"id": f"item_{n}", "type": "tool_call", "tool": tool}}
+
+
+def _step(what, state="completed", n=2, **more):
+    return {"type": f"item.{state}", "item": {"id": f"item_{n}", "type": what, **more}}
+
+
+TOOLS = "python3 /home/ea-bot/ea-system/preprocessor/"
+LOOKED = [{"type": "turn.started"}, _script("started")] + [
+    _step("command_execution", state, n, command=c, aggregated_output="ok")
+    for n, c in enumerate(("rg -n lunch /home/ea-bot/notes", "rg -n travel /home/ea-bot/notes",
+                           TOOLS + "ledger.py list --status open",
+                           TOOLS + "google_calendar_client.py get-events --help"), 2)
+    for state in ("started", "completed")
+] + [_script(), {"type": "turn.failed", "error": {"message": CAP}}]
+AT_CAP = ":warning: The Codex workspace has reached its spending cap. The owner of that workspace can raise it."
+
+
+def test_claude_takes_a_turn_that_only_looked_things_up_before_the_spending_cap(computer, monkeypatch):
+    computer.set("claude", "codex")
+    cr, rec = _codex_turn(monkeypatch, LOOKED, CAP)
+    assert cr is None and not rec["started_work"]
+    assert arms._hosted_fallback_notice(rec["harness_error"]) == AT_CAP + " The bot tried Claude as a fallback."
+
+
+def test_with_codex_alone_a_turn_at_the_spending_cap_says_what_to_do(computer, monkeypatch):
+    computer.set("codex")
+    cr, rec = _codex_turn(monkeypatch, LOOKED, CAP)
+    assert cr is None and mr.fallback("codex") == "", "no model takes the turn over"
+    ended = arms._ended_turn("codex", rec).output
+    assert ended == (AT_CAP + " After that, ask again. You can also add Claude on the computer that runs the bot.")
+
+
+@pytest.mark.parametrize("step", [
+    _step("command_execution", "started", 9, command=TOOLS + "ledger.py add --type task"),
+    _step("command_execution", "completed", 9, command="touch /home/ea-bot/notes/new.md"),
+    _step("file_change", "completed", 9),
+    _step("mcp_tool_call", "started", 9, server="a-server", tool="exec"),
+    _script("completed", "a_tool_with_no_name_here", 9),
+])
+def test_one_change_among_the_reads_ends_the_turn_on_codex(computer, monkeypatch, step):
+    computer.set("claude", "codex")
+    cr, rec = _codex_turn(monkeypatch, [*LOOKED[:-2], step, *LOOKED[-2:]], CAP)
+    assert rec["started_work"]
+    assert cr.output == AT_CAP + " It had already started the work. Check any cards below before retrying."
+
+
+READ = {"command": "cat notes.md", "aggregated_output": "ok"}
+
+
+@pytest.mark.parametrize("events,started", [
+    # cut off in the script: a call in it may have begun with no item yet
+    ([_script("started")], True),
+    (LOOKED[:-2], True),
+    ([_script("started"), _script(), _script("started", "wait", 2)], True),
+    # the script went on in the background, and its command still runs
+    ([_script("started"), _step("command_execution", "started", **READ), _script()], True),
+    ([_script("started"), _step("command_execution", "started", **READ), _script(),
+      _script("completed", "wait", 3), _step("command_execution", **READ)], False),
+    # no script at all: the command is the whole call
+    ([_step("command_execution", "started", **READ)], False),
+])
+def test_a_script_that_is_still_open_counts_as_started_work(events, started):
+    watch = hosted_failure.Watch()
+    for ev in events:
+        watch(ev)
+    assert watch.started_work is started
 
 
 # ── a scheduled run (run-agent.sh) ────────────────────────────────────

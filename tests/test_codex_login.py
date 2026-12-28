@@ -95,6 +95,7 @@ def test_the_owners_new_sign_in_ends_it_too(owner, tmp_path):
 
 @pytest.mark.parametrize("error", [
     "You've hit your usage limit. Try again at 5:05 PM.",
+    "You hit your spend cap set by the owner of your workspace.",
     "exceeded retry limit, last status: 429 Too Many Requests",
     "codex timed out after 600s",
     "stream disconnected before completion",
