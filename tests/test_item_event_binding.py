@@ -179,7 +179,8 @@ def _create_ns(settled: list):
     ns.update(_remote_llm_note=lambda *a: ns["notes"].append(a), _release_holds_under=lambda *a: None,
               _replace_buttons_with_status=lambda ch, ts, text: ns.setdefault("status", []).append(text),
               _event_failed_line=lambda done, e, *a: f"Not {done}: {e}")
-    for name in ("_csv", "_quietly", "_post_result", "_card_short", "_with_closed", "_execute_event_create"):
+    for name in ("_csv", "_quietly", "_post_result", "_card_short", "_with_closed", "_card_says",
+                 "_event_says", "_event_failed", "_execute_event_create"):
         exec(compile(bot_source.defs(name, name), "ea-chat-bot.py[block]", "exec"), ns)
 
     def settle(channel, thread_ts, rows, *, announced=None):

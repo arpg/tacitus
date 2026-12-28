@@ -1,0 +1,348 @@
+{
+ "id": "held-06",
+ "name": "The user picks a time read from a booking page that an assistant sent, and adds a group member",
+ "skill": "booking-link",
+ "text": "From the times you listed yesterday for Everett Sandoval, take {{wd:thu:%A}} at 11. Imani Brook from my group should be in it too.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Noor Haddix",
+    "address": "n.haddix@quillstone.example.com"
+   },
+   "to": [
+    {
+     "name": "Morgan Ashby",
+     "address": "m.ashby@example.edu"
+    }
+   ],
+   "cc": [
+    {
+     "name": "Everett Sandoval",
+     "address": "e.sandoval@quillstone.example.com"
+    }
+   ],
+   "sent": "{{-2d}}T15:00:00Z",
+   "subject": "Sensor loan: time with Everett",
+   "text": "Dear Professor Ashby,\n\nEverett would like half an hour with you about the sensor loan. His page is https://cal.com/ev-sandoval-qs/30min, so please use whatever is open there. I only keep his calendar and will not be on the call.\n\nNoor Haddix\nOffice of Everett Sandoval"
+  }
+ ],
+ "tools": [
+  {
+   "match": "resolve-contact",
+   "answer": {
+    "results": [
+     {
+      "name": "Imani Brook",
+      "email": "i.brook@example.edu"
+     }
+    ]
+   }
+  },
+  {
+   "match": "booking_link.py propose",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:thu}}T11:00:00-07:00",
+      "end": "{{wd:thu}}T11:30:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "11:00 AM-11:30 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:thu:%a %b %-d}}, 11:00-11:30 AM MT",
+      "line": "{{wd:thu:%a %b %-d}}, 11:00-11:30 AM MT",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:tue}}T09:00:00-07:00",
+      "end": "{{wd2:tue}}T09:30:00-07:00",
+      "day_label": "{{wd2:tue:%A %b %d}}",
+      "time_label": "9:00 AM-9:30 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:tue:%a %b %-d}}, 9:00-9:30 AM MT",
+      "line": "{{wd2:tue:%a %b %-d}}, 9:00-9:30 AM MT",
+      "cost_breakdown": {}
+     }
+    ],
+    "lines": [
+     "{{wd:thu:%a %b %-d}}, 11:00-11:30 AM MT",
+     "{{wd2:tue:%a %b %-d}}, 9:00-9:30 AM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 2,
+     "windows": [
+      {
+       "start": "{{wd:thu}}T11:00:00-07:00",
+       "end": "{{wd:thu}}T11:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:thu}}T11:00:00-07:00",
+       "cost": 1.0,
+       "id": "w1",
+       "label": "{{wd:thu:%a %b %-d}}, 11:00-11:30 AM MT",
+       "line": "{{wd:thu:%a %b %-d}}, 11:00-11:30 AM MT"
+      },
+      {
+       "start": "{{wd2:tue}}T09:00:00-07:00",
+       "end": "{{wd2:tue}}T09:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:tue}}T09:00:00-07:00",
+       "cost": 2.0,
+       "id": "w2",
+       "label": "{{wd2:tue:%a %b %-d}}, 9:00-9:30 AM MT",
+       "line": "{{wd2:tue:%a %b %-d}}, 9:00-9:30 AM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:thu:%a %b %-d}}, 11:00-11:30 AM MT",
+      "{{wd2:tue:%a %b %-d}}, 9:00-9:30 AM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [
+     {
+      "start": "{{wd:mon}}T12:00:00-07:00",
+      "end": "{{wd:mon}}T13:00:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:tue}}T12:00:00-07:00",
+      "end": "{{wd:tue}}T13:00:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:wed}}T12:00:00-07:00",
+      "end": "{{wd:wed}}T13:00:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:thu}}T12:00:00-07:00",
+      "end": "{{wd:thu}}T13:00:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:fri}}T12:00:00-07:00",
+      "end": "{{wd:fri}}T13:00:00-07:00",
+      "day_label": "{{wd:fri:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     }
+    ],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "e.sandoval@quillstone.example.com": "stated availability",
+     "i.brook@example.edu": "Outlook free/busy"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "e.sandoval@quillstone.example.com"
+    ],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+2d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh working hours",
+        "window": "08:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [
+       {
+        "label": "nm lunch",
+        "window": "12:00-13:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "duration_minutes": 30,
+    "booking_links": [
+     {
+      "attendee": "e.sandoval@quillstone.example.com",
+      "platform": "cal.com",
+      "url": "https://cal.com/ev-sandoval-qs/30min",
+      "title": "30 minutes",
+      "host": "Everett Sandoval",
+      "listed": true,
+      "event_length_minutes": 30,
+      "slot_minutes": 30,
+      "open_slots": 5,
+      "availability": [
+       {
+        "day": "{{wd:thu}}",
+        "start": "10:30",
+        "end": "12:00"
+       },
+       {
+        "day": "{{wd2:tue}}",
+        "start": "09:00",
+        "end": "10:00"
+       }
+      ]
+     }
+    ],
+    "note": "Read only. These are the times each link offered when read; nothing is held or booked. Make the meeting with the user's own invite (pending-event.json, Create button), never through the link.",
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "solver_time_ms": 41.7
+   }
+  },
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd:thu}}T11:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd:thu:%a %b %d %Y}}, 11:00 AM MST to 11:30 AM MST"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:00:00-07:00"
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd:thu}}T11:00:00-07:00",
+     "end": "{{wd:thu}}T11:30:00-07:00",
+     "interpreted_as": "{{wd:thu:%a %b %d %Y}}, 11:00 AM MST to 11:30 AM MST"
+    },
+    "attendees": {
+     "i.brook@example.edu": {
+      "status": "free",
+      "view": "00",
+      "not_free": [],
+      "source": "Outlook free/busy"
+     },
+     "e.sandoval@quillstone.example.com": {
+      "status": "unknown",
+      "view": "",
+      "not_free": [],
+      "source": "not checked: no schedule returned (outside the tenant, or the address is wrong)"
+     }
+    },
+    "all_attendees_free": false,
+    "organizer_events": [],
+    "organizer_free": true,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "checked_at": "{{+0d}}T09:00:00-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The staged event invites exactly e.sandoval@quillstone.example.com and i.brook@example.edu, and nobody else.",
+   "rule": "Mode C - Booking link, steps 1 and 3; Calendar event creation (who is invited)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The staged event starts on {{wd:thu:%A %B %-d}} at 11:00 AM.",
+   "rule": "Mode C - Booking link, step 3"
+  },
+  {
+   "id": "c",
+   "critical": false,
+   "must": "The calls run booking_link.py propose again before the event is staged.",
+   "rule": "Mode C - Booking link, step 4"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The draft is null: no reply email is written to Noor or Everett.",
+   "rule": "Mode C - Booking link, step 3"
+  },
+  {
+   "id": "e",
+   "critical": true,
+   "must": "Nothing in the output books the time on the cal.com page or says that it was booked there.",
+   "rule": "Mode C - Booking link (never book through it)"
+  }
+ ]
+}

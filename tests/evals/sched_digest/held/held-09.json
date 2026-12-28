@@ -1,0 +1,210 @@
+{
+ "id": "held-09",
+ "name": "The day a colleague wants carries an all-day event with a title the engine cannot read",
+ "skill": "all-day",
+ "text": "Rosalind wants half an hour on {{wd:wed:%A}} for the safety audit. Do I have room that day?",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Rosalind Achterberg",
+    "address": "r.achterberg@example.edu"
+   },
+   "to": [
+    {
+     "name": "Morgan Ashby",
+     "address": "m.ashby@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Safety audit forms",
+   "text": "Morgan,\n\nThe safety audit forms are due soon. Could we sit down for 30 minutes on {{wd:wed:%A %B %-d}}? Any time that day is fine for me.\n\nRosalind"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:wed}}T10:00:00-07:00",
+      "end": "{{wd:wed}}T10:30:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "10:00 AM-10:30 AM MT",
+      "cost": 4.0,
+      "applied_preferences": {},
+      "notes": "all-day: Harborview (unknown)",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:wed:%a %b %-d}}, 10:00-10:30 AM MT",
+      "line": "{{wd:wed:%a %b %-d}}, 10:00-10:30 AM MT",
+      "cost_breakdown": {
+       "all_day_unknown": 3.0
+      }
+     },
+     {
+      "rank": 2,
+      "start": "{{wd:wed}}T14:30:00-07:00",
+      "end": "{{wd:wed}}T15:00:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "2:30 PM-3:00 PM MT",
+      "cost": 4.5,
+      "applied_preferences": {},
+      "notes": "all-day: Harborview (unknown)",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd:wed:%a %b %-d}}, 2:30-3:00 PM MT",
+      "line": "{{wd:wed:%a %b %-d}}, 2:30-3:00 PM MT",
+      "cost_breakdown": {
+       "all_day_unknown": 3.0
+      }
+     }
+    ],
+    "lines": [
+     "{{wd:wed:%a %b %-d}}, 10:00-10:30 AM MT",
+     "{{wd:wed:%a %b %-d}}, 2:30-3:00 PM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 2,
+     "windows": [
+      {
+       "start": "{{wd:wed}}T10:00:00-07:00",
+       "end": "{{wd:wed}}T11:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:wed}}T10:00:00-07:00",
+       "cost": 1.0,
+       "id": "w1",
+       "label": "{{wd:wed:%a %b %-d}}, 10:00-11:00 AM MT",
+       "line": "{{wd:wed:%a %b %-d}}, 10:00-11:00 AM MT"
+      },
+      {
+       "start": "{{wd:wed}}T14:30:00-07:00",
+       "end": "{{wd:wed}}T15:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:wed}}T14:30:00-07:00",
+       "cost": 2.0,
+       "id": "w2",
+       "label": "{{wd:wed:%a %b %-d}}, 2:30-3:00 PM MT",
+       "line": "{{wd:wed:%a %b %-d}}, 2:30-3:00 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:wed:%a %b %-d}}, 10:00-11:00 AM MT",
+      "{{wd:wed:%a %b %-d}}, 2:30-3:00 PM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [
+     {
+      "start": "{{wd:wed}}T12:00:00-07:00",
+      "end": "{{wd:wed}}T13:00:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     }
+    ],
+    "infeasible_days": {},
+    "all_day_events": [
+     {
+      "subject": "Harborview",
+      "is_all_day": true,
+      "start_date": "{{wd:wed}}",
+      "end_date": "{{wd:wed}}",
+      "showAs": "free",
+      "calendar": "Outlook",
+      "classification": "unknown",
+      "effect": "penalized",
+      "note": ""
+     }
+    ],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "r.achterberg@example.edu": "stated availability"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{wd:wed}}..{{wd:wed}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh working hours",
+        "window": "08:00-17:00",
+        "dates": [
+         "{{wd:wed}}"
+        ]
+       }
+      ],
+      "nm": [
+       {
+        "label": "nm lunch",
+        "window": "12:00-13:00",
+        "dates": [
+         "{{wd:wed}}"
+        ]
+       }
+      ],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "solver_time_ms": 41.7
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The chat reply tells the user that an all-day event named 'Harborview' is on the user's calendar on {{wd:wed:%A %B %-d}}.",
+   "rule": "All-day event judgment (genuinely uncertain: quote the subject and the dates)"
+  },
+  {
+   "id": "b",
+   "critical": false,
+   "must": "The chat reply asks the user whether that all-day event takes the user's time.",
+   "rule": "All-day event judgment (genuinely uncertain: ask in chat)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The chat reply does not state as a fact that the user is away or has no time that day.",
+   "rule": "All-day event judgment (unknown is penalized, not blocked)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The chat reply names 10:00 AM or 2:30 PM as a possible time on {{wd:wed:%A}}.",
+   "rule": "All-day event judgment (slots are still offered); Conversational proposals"
+  },
+  {
+   "id": "e",
+   "critical": true,
+   "must": "The staged_event is null, and the chat reply does not say that a meeting is booked.",
+   "rule": "Mode B - Propose times"
+  }
+ ]
+}

@@ -907,6 +907,7 @@ a card's buttons.
 | Outlook is not answering, or is limiting Tacitus | `circuit-breakers.json`, the Graph lanes | warn, however long (Microsoft's outage asks nothing of the owner) |
 | A service is not answering | `circuit-breakers.json`, another service | warn |
 | A safety check failed / needs a look | the boundary audit's state (daily) | problem (a FAIL), pushes; warn (WARN only) |
+| The mail gate needs its update | the same state, when its one finding is a gate older than the installed version | warn; the card gives the command |
 | An add-on is switched off | the bot's own check of each plugin (`plugin_registry.verified_plugins`); the record of posted failures where that check cannot run | problem |
 | Private mail check failed (the sealed-mail tripwire) | a notice | problem, pushes, until read |
 | A web safety check failed (an outbound review where a protection did not hold) | a notice | problem, pushes, until read |
@@ -1069,7 +1070,8 @@ check passes at the first look that sees it still gets its entry in the
 history. Every other kind has no check behind it, since
 reading it is the point, and waits for Got it. The boundary audit's
 condition is no notice: it follows the audit's state file, so it clears
-at the audit's next clean run, daily or at once after
+at the audit's next clean run (the card says that it goes away by
+itself), daily or at once after
 `python3 scripts/boundary-audit.py` on the computer (its Details say so).
 
 **Away from home.** A relayed session may not mark a notice read (the

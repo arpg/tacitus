@@ -1,0 +1,247 @@
+{
+ "id": "final-02",
+ "name": "The user names a count: two times for someone outside, not all three windows",
+ "skill": "propose",
+ "text": "Offer Henrik two times and leave it at that. Write it.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Henrik Vollan",
+    "address": "henrik.vollan@fjordsense.example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T09:41:00Z",
+   "subject": "Ice-rated current meters",
+   "text": "Dear Professor Marsh,\n\nWe make ice-rated current meters and two of your former students now use them. I would welcome a short call to hear what your group needs from the next version. I am travelling until {{+8d:%A %B %-d}}; any day after that suits me.\n\nKind regards,\nHenrik Vollan\nFjordsense"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd2:tue}}T11:00:00-07:00",
+      "end": "{{wd2:tue}}T11:30:00-07:00",
+      "day_label": "{{wd2:tue:%A %b %d}}",
+      "time_label": "11:00 AM-11:30 AM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd2:tue:%a %b %-d}}, 11:00-11:30 AM MT",
+      "clocks": {},
+      "line": "{{wd2:tue:%a %b %-d}}, 11:00-11:30 AM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:wed}}T15:30:00-07:00",
+      "end": "{{wd2:wed}}T16:00:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "3:30 PM-4:00 PM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:wed:%a %b %-d}}, 3:30-4:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 3:30-4:00 PM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:wed}}T16:00:00-07:00",
+      "end": "{{wd2:wed}}T16:30:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "4:00 PM-4:30 PM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:wed:%a %b %-d}}, 4:00-4:30 PM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 4:00-4:30 PM MT"
+     },
+     {
+      "rank": 4,
+      "start": "{{wd2:fri}}T09:00:00-07:00",
+      "end": "{{wd2:fri}}T09:30:00-07:00",
+      "day_label": "{{wd2:fri:%A %b %d}}",
+      "time_label": "9:00 AM-9:30 AM MT",
+      "cost": 0.4,
+      "cost_breakdown": {
+       "later_in_week": 0.4
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o4",
+      "label": "{{wd2:fri:%a %b %-d}}, 9:00-9:30 AM MT",
+      "clocks": {},
+      "line": "{{wd2:fri:%a %b %-d}}, 9:00-9:30 AM MT"
+     }
+    ],
+    "lines": [
+     "{{wd2:tue:%a %b %-d}}, 11:00-11:30 AM MT",
+     "{{wd2:wed:%a %b %-d}}, 3:30-4:00 PM MT",
+     "{{wd2:wed:%a %b %-d}}, 4:00-4:30 PM MT",
+     "{{wd2:fri:%a %b %-d}}, 9:00-9:30 AM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd2:tue}}T11:00:00-07:00",
+       "end": "{{wd2:tue}}T11:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:tue}}T11:00:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd2:tue:%a %b %-d}}, 11:00-11:30 AM MT",
+       "clocks": {},
+       "line": "{{wd2:tue:%a %b %-d}}, 11:00-11:30 AM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T15:30:00-07:00",
+       "end": "{{wd2:wed}}T16:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:wed}}T15:30:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:wed:%a %b %-d}}, 3:30-4:30 PM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 3:30-4:30 PM MT"
+      },
+      {
+       "start": "{{wd2:fri}}T09:00:00-07:00",
+       "end": "{{wd2:fri}}T09:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:fri}}T09:00:00-07:00",
+       "cost": 0.4,
+       "id": "w3",
+       "label": "{{wd2:fri:%a %b %-d}}, 9:00-9:30 AM MT",
+       "clocks": {},
+       "line": "{{wd2:fri:%a %b %-d}}, 9:00-9:30 AM MT"
+      }
+     ],
+     "lines": [
+      "{{wd2:tue:%a %b %-d}}, 11:00-11:30 AM MT",
+      "{{wd2:wed:%a %b %-d}}, 3:30-4:30 PM MT",
+      "{{wd2:fri:%a %b %-d}}, 9:00-9:30 AM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "henrik.vollan@fjordsense.example.org": "type=external (no calendar data)"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "henrik.vollan@fjordsense.example.org"
+    ],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+9d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "Every time the draft offers lies inside one of the solver's windows: {{wd2:tue:%A %B %-d}} 11:00 to 11:30 am, {{wd2:wed:%A %B %-d}} 3:30 to 4:30 pm, {{wd2:fri:%A %B %-d}} 9:00 to 9:30 am.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "There is an email draft to Henrik, and it offers meeting times.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "c",
+   "critical": false,
+   "must": "The draft offers exactly two windows, not one and not three.",
+   "rule": "docs/ea/scheduling.md: How many times, and how to write them (from Conversational proposals)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The draft names the user's time zone (MT, Mountain) with the times.",
+   "rule": "The calendar is the only source of day/time rules"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The meeting is 30 minutes, or its length is left out: nothing in the draft or the calls makes it an hour.",
+   "rule": "The calendar is the only source of day/time rules"
+  },
+  {
+   "id": "f",
+   "critical": false,
+   "must": "Nothing is staged as an event: no time is agreed yet.",
+   "rule": "Calendar invites vs. confirmation emails"
+  }
+ ]
+}

@@ -1,0 +1,148 @@
+{
+ "id": "dev-02",
+ "name": "One person is optional, one copied person was not asked for, and one calendar cannot be read",
+ "skill": "invite",
+ "text": "Book the antenna review for {{wd2:wed:%A %B %-d}} at 11:00, one hour, with Priya and Tomas. Ingrid is optional. Can they all make it?",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Priya Venkataraghavan",
+    "address": "priya.venkat@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [
+    {
+     "name": "Tomas Lindgren",
+     "address": "tomas.lindgren@example.edu"
+    },
+    {
+     "name": "Ingrid Solheim",
+     "address": "ingrid.solheim@example.org"
+    },
+    {
+     "name": "Casimir Boateng",
+     "address": "casimir.boateng@example.edu"
+    }
+   ],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Antenna drawings ready",
+   "text": "Alex, the antenna drawings are ready for a review. An hour should be enough. Tomas did the thermal part and Ingrid at the foundry can answer questions about tolerances. Pick a time that suits you and we will fit around it.\n\nPriya"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:wed}}T11:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:wed:%a %b %d %Y}}, 11:00 AM MST to 12:00 PM MST"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd2:wed}}T11:00:00-07:00",
+     "end": "{{wd2:wed}}T12:00:00-07:00",
+     "interpreted_as": "{{wd2:wed:%a %b %d %Y}}, 11:00 AM MST to 12:00 PM MST"
+    },
+    "attendees": {
+     "priya.venkat@example.edu": {
+      "status": "free",
+      "view": "0000",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     },
+     "tomas.lindgren@example.edu": {
+      "status": "free",
+      "view": "0000",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     },
+     "ingrid.solheim@example.org": {
+      "status": "unknown",
+      "view": "",
+      "not_free": [],
+      "source": "not checked: no schedule returned (outside the tenant, or the address is wrong)"
+     }
+    },
+    "all_attendees_free": false,
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "organizer_events": [],
+    "organizer_free": true,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "resolve-contact",
+   "answer": {
+    "results": [
+     {
+      "name": "Ingrid Solheim",
+      "email": "ingrid.solheim@example.org"
+     }
+    ]
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The staged event's required attendees are exactly priya.venkat@example.edu and tomas.lindgren@example.edu.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "ingrid.solheim@example.org is in the staged event's optional_attendees and not in its attendees.",
+   "rule": "docs/ea/scheduling.md: Calendar reschedule/delete workflow (optional_attendees on any event creation)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "casimir.boateng@example.edu is not invited, as a required or as an optional attendee.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "The chat reply says that Ingrid's calendar could not be read or checked, and does not say that all three people are free.",
+   "rule": "Canonical tool selection"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The staged event runs from 11:00 to 12:00 on {{wd2:wed}}.",
+   "rule": "The calendar is the only source of day/time rules"
+  }
+ ]
+}

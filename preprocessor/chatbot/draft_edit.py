@@ -17,8 +17,9 @@ from preprocessor.chatbot.replies import (
 from preprocessor.chatbot.send import _card_value, _verify_button_user
 from preprocessor.chatbot.close_cards import _one_list
 from preprocessor.chatbot.drafts import (
-    _close_ledger_for_draft, _draft_confirmation_state, _load_draft_confirms,
-    _mark_draft_confirmation, _replace_buttons_with_status, _set_draft_fingerprint, _with_closed,
+    DRAFT_NOT_THERE, _close_ledger_for_draft, _draft_confirmation_state, _load_draft_confirms,
+    _mark_draft_confirmation, _replace_buttons_with_status, _send_error_is_missing,
+    _set_draft_fingerprint, _with_closed,
 )
 
 log = logging.getLogger("ea-chat-bot")
@@ -339,7 +340,8 @@ HANDLED_DELETE_TIMEOUT_S = 120
 def _handled_delete_draft(draft_id: str) -> tuple[int, str]:
     """(rc, why) for the No reply needed button's delete-draft: 0 when the verb
     finished, else a short reason. Exit 3 is the draft lock: a send holds
-    it, and the draft stays."""
+    it, and the draft stays. The verb also finishes when it deletes nothing:
+    `why` is then DRAFT_NOT_THERE, or why the draft stays."""
     import subprocess as sp
     if not draft_id:
         return 1, "the card names no draft"
@@ -354,7 +356,16 @@ def _handled_delete_draft(draft_id: str) -> tuple[int, str]:
         return 3, "the draft is being sent"
     if p.returncode != 0:
         return p.returncode, f"the delete failed with exit {p.returncode}"
-    return 0, ""
+    try:
+        said = json.loads(p.stdout)
+    except ValueError:
+        said = {}
+    if not isinstance(said, dict) or said.get("status") != "refused":
+        return 0, ""
+    error = str(said.get("error") or "")
+    return 0, (DRAFT_NOT_THERE if _send_error_is_missing(error)
+               else "it is not a draft any more" if error.startswith("not a draft")
+               else "it could not be read")
 
 
 @app.action("draft_handled")

@@ -460,7 +460,8 @@ def _click_ns(current: dict):
           "_read_calendar_event": lambda event_id, google="": dict(current),
           "_post_event_update_confirmation": lambda *a, **kw: recards.append(("update", kw)),
           "_post_event_delete_confirmation": lambda *a, **kw: recards.append(("delete", kw))}
-    for fn in ("_event_unchanged_since_card", "_recard_event_change",
+    for fn in ("_quietly", "_post_result", "_card_says", "_event_says", "_event_failed",
+               "_event_unchanged_since_card", "_recard_event_change",
                "_execute_event_update", "_execute_event_delete"):
         exec(compile(_fn_src(fn), f"ea-chat-bot.py[{fn}]", "exec"), ns)
 

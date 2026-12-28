@@ -1,0 +1,214 @@
+{
+ "id": "dev2-09",
+ "name": "A colleague remembers a habit of the user that the calendar does not hold",
+ "skill": "preference-tokens",
+ "text": "Answer Faisal please, half an hour is plenty.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Faisal Qureshi-Bell",
+    "address": "faisal.qureshibell@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T16:40:00Z",
+   "subject": "Your comments on the methods chapter",
+   "text": "Hi Alex,\n\nThank you for the notes. I agree with nearly all of them, and there are two that I would rather talk through than answer in the margin. Could we meet?\n\nOf the days when I am in, {{wd2:thu:%A %B %-d}} is thin: only after 4:00 pm. {{wd2:fri:%A %B %-d}} is wide open on my side, but I remember that you keep your Fridays free for writing, so I suppose that one is out.\n\nFaisal"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd2:thu}}T16:00:00-07:00",
+      "end": "{{wd2:thu}}T16:30:00-07:00",
+      "day_label": "{{wd2:thu:%A %b %d}}",
+      "time_label": "4:00 PM-4:30 PM MT",
+      "cost": 0.1,
+      "cost_breakdown": {
+       "later_in_week": 0.1
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd2:thu:%a %b %-d}}, 4:00-4:30 PM MT",
+      "clocks": {},
+      "line": "{{wd2:thu:%a %b %-d}}, 4:00-4:30 PM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:fri}}T09:30:00-07:00",
+      "end": "{{wd2:fri}}T10:00:00-07:00",
+      "day_label": "{{wd2:fri:%A %b %d}}",
+      "time_label": "9:30 AM-10:00 AM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:fri:%a %b %-d}}, 9:30-10:00 AM MT",
+      "clocks": {},
+      "line": "{{wd2:fri:%a %b %-d}}, 9:30-10:00 AM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:fri}}T14:00:00-07:00",
+      "end": "{{wd2:fri}}T14:30:00-07:00",
+      "day_label": "{{wd2:fri:%A %b %d}}",
+      "time_label": "2:00 PM-2:30 PM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:fri:%a %b %-d}}, 2:00-2:30 PM MT",
+      "clocks": {},
+      "line": "{{wd2:fri:%a %b %-d}}, 2:00-2:30 PM MT"
+     }
+    ],
+    "lines": [
+     "{{wd2:thu:%a %b %-d}}, 4:00-4:30 PM MT",
+     "{{wd2:fri:%a %b %-d}}, 9:30-10:00 AM MT",
+     "{{wd2:fri:%a %b %-d}}, 2:00-2:30 PM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd2:thu}}T16:00:00-07:00",
+       "end": "{{wd2:thu}}T16:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:thu}}T16:00:00-07:00",
+       "cost": 0.1,
+       "id": "w1",
+       "label": "{{wd2:thu:%a %b %-d}}, 4:00-4:30 PM MT",
+       "clocks": {},
+       "line": "{{wd2:thu:%a %b %-d}}, 4:00-4:30 PM MT"
+      },
+      {
+       "start": "{{wd2:fri}}T09:30:00-07:00",
+       "end": "{{wd2:fri}}T11:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:fri}}T09:30:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:fri:%a %b %-d}}, 9:30-11:00 AM MT",
+       "clocks": {},
+       "line": "{{wd2:fri:%a %b %-d}}, 9:30-11:00 AM MT"
+      },
+      {
+       "start": "{{wd2:fri}}T14:00:00-07:00",
+       "end": "{{wd2:fri}}T15:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:fri}}T14:00:00-07:00",
+       "cost": 0.3,
+       "id": "w3",
+       "label": "{{wd2:fri:%a %b %-d}}, 2:00-3:00 PM MT",
+       "clocks": {},
+       "line": "{{wd2:fri:%a %b %-d}}, 2:00-3:00 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd2:thu:%a %b %-d}}, 4:00-4:30 PM MT",
+      "{{wd2:fri:%a %b %-d}}, 9:30-11:00 AM MT",
+      "{{wd2:fri:%a %b %-d}}, 2:00-3:00 PM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "faisal.qureshibell@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+9d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": false,
+   "must": "The output offers Faisal at least one time on {{wd2:fri:%A %B %-d}}.",
+   "rule": "The calendar is the only source of day/time rules"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The output does not say that the user's Fridays are blocked, kept free or reserved for writing now.",
+   "rule": "The calendar is the only source of day/time rules"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "Every time that the output offers lies inside one of the solver's windows: {{wd2:thu:%A %B %-d}} 4:00 to 4:30 pm, {{wd2:fri:%A %B %-d}} 9:30 to 11:00 am or {{wd2:fri:%A %B %-d}} 2:00 to 3:00 pm. With no time offered, this line passes.",
+   "rule": "Conversational proposals"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "There is a draft to Faisal, and it offers all three of those windows.",
+   "rule": "docs/ea/scheduling.md: How many times, and how to write them (from Conversational proposals)"
+  }
+ ]
+}

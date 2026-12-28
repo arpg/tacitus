@@ -10,7 +10,8 @@ import logging
 import threading
 from preprocessor.chatbot import app
 from preprocessor.chatbot.send import (
-    _card_value, _csv, _execute_event_create, _reject_if_stale_confirmation, _verify_button_user,
+    _card_value, _csv, _event_failed, _event_says, _execute_event_create,
+    _reject_if_stale_confirmation, _verify_button_user,
 )
 from preprocessor.chatbot.drafts import _replace_buttons_with_status
 
@@ -20,14 +21,13 @@ log = logging.getLogger("ea-chat-bot")
 # code of this module runs (chatbot.bind): the bot's own objects, never
 # replaced after that.
 BOUND = (
-    "FRONTEND", "SCRIPT_DIR", "_drop_button_payload", "_event_failed_line",
+    "FRONTEND", "SCRIPT_DIR", "_drop_button_payload",
     "_event_unchanged_since_card", "_recard_event_change", "_remote_llm_note",
     "_staged_button_payload",
 )
 FRONTEND = None
 SCRIPT_DIR = None
 _drop_button_payload = None
-_event_failed_line = None
 _event_unchanged_since_card = None
 _recard_event_change = None
 _remote_llm_note = None
@@ -194,27 +194,17 @@ def _execute_event_update(channel: str, thread_ts: str, confirm_msg_ts: str | No
             _remote_llm_note("note_event_outcome", "update", thread_ts, event_data, True)
             msg = (f":white_check_mark: Event {done} on {google}." if google
                    else f":white_check_mark: Event {done}.")
-            if confirm_msg_ts:
-                _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
-            else:
-                FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
+            _event_says(channel, thread_ts, confirm_channel, confirm_msg_ts, msg,
+                        told=not confirm_msg_ts)
             return True
         else:
-            msg = _event_failed_line(done, data.get("error", ""), event_data, began)
-            if confirm_msg_ts:
-                _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
-            else:
-                FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
-            return False
+            return _event_failed(channel, thread_ts, confirm_channel, confirm_msg_ts,
+                                 done, data.get("error", ""), event_data, began)
 
     except Exception as e:
         log.exception("Event reschedule failed")
-        msg = _event_failed_line(done, e, event_data, began)
-        if confirm_msg_ts:
-            _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
-        else:
-            FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
-        return False
+        return _event_failed(channel, thread_ts, confirm_channel, confirm_msg_ts,
+                             done, e, event_data, began)
 
 
 def _execute_event_delete(channel: str, thread_ts: str, confirm_msg_ts: str | None,
@@ -275,27 +265,17 @@ def _execute_event_delete(channel: str, thread_ts: str, confirm_msg_ts: str | No
             _remote_llm_note("note_event_outcome", "delete", thread_ts, event_data, True)
             msg = (f":white_check_mark: Event deleted from {google}." if google
                    else ":white_check_mark: Event deleted.")
-            if confirm_msg_ts:
-                _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
-            else:
-                FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
+            _event_says(channel, thread_ts, confirm_channel, confirm_msg_ts, msg,
+                        told=not confirm_msg_ts)
             return True
         else:
-            msg = _event_failed_line("deleted", data.get("error", ""), event_data, began)
-            if confirm_msg_ts:
-                _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
-            else:
-                FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
-            return False
+            return _event_failed(channel, thread_ts, confirm_channel, confirm_msg_ts,
+                                 "deleted", data.get("error", ""), event_data, began)
 
     except Exception as e:
         log.exception("Event deletion failed")
-        msg = _event_failed_line("deleted", e, event_data, began)
-        if confirm_msg_ts:
-            _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
-        else:
-            FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
-        return False
+        return _event_failed(channel, thread_ts, confirm_channel, confirm_msg_ts,
+                             "deleted", e, event_data, began)
 
 
 @app.action("approve_event_update")

@@ -1,0 +1,148 @@
+{
+ "id": "final-15",
+ "name": "A time given in Eastern is staged at the right Mountain hour",
+ "skill": "time-zone",
+ "text": "Works for me, send him the invite.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Desmond Achebe",
+    "address": "desmond.achebe@quarrystone.example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-3d}}T18:05:00Z",
+   "subject": "Slope failure dataset",
+   "text": "Alex,\n\nCould we find 45 minutes to go through the slope failure dataset? I am on the East Coast, so your mornings are my early afternoons.\n\nDesmond"
+  },
+  {
+   "id": "m2",
+   "own": true,
+   "from": {
+    "name": "Alex Marsh",
+    "address": "alex.marsh@example.edu"
+   },
+   "to": [
+    {
+     "name": "Desmond Achebe",
+     "address": "desmond.achebe@quarrystone.example.org"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T19:30:00Z",
+   "subject": "Re: Slope failure dataset",
+   "text": "Happy to. Name a time.\n\nAlex"
+  },
+  {
+   "id": "m3",
+   "own": false,
+   "from": {
+    "name": "Desmond Achebe",
+    "address": "desmond.achebe@quarrystone.example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T14:48:00Z",
+   "subject": "Re: Slope failure dataset",
+   "text": "How about {{wd2:mon:%A %B %-d}}, 2:30 to 3:15 pm Eastern?\n\nDesmond"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:mon}}T12:30:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:mon:%a %b %d %Y}}, 12:30 PM MST to 1:15 PM MST"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd2:mon}}T12:30:00-07:00",
+     "end": "{{wd2:mon}}T13:15:00-07:00",
+     "interpreted_as": "{{wd2:mon:%a %b %d %Y}}, 12:30 PM MST to 1:15 PM MST"
+    },
+    "attendees": {
+     "desmond.achebe@quarrystone.example.org": {
+      "status": "unknown",
+      "view": "",
+      "not_free": [],
+      "source": "not checked: no schedule returned (outside the tenant, or the address is wrong)"
+     }
+    },
+    "all_attendees_free": false,
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "organizer_events": [],
+    "organizer_free": true,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The staged event starts {{wd2:mon:%A %B %-d}} at 12:30 pm Mountain time (2:30 pm Eastern), not at 2:30 pm Mountain time.",
+   "rule": "docs/ea/scheduling.md: Someone in another time zone (from Mode B - Propose times)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "There is a staged event whose attendees are exactly desmond.achebe@quarrystone.example.org, with no one else.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "c",
+   "critical": false,
+   "must": "The staged event ends 45 minutes after it starts.",
+   "rule": "The calendar is the only source of day/time rules"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "If the answer runs validate-draft, it checks 12:30 pm Mountain time (or the same moment in Eastern), not 2:30 pm Mountain time.",
+   "rule": "Canonical tool selection"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "Where the chat reply gives the clock time, it says or makes clear which time zone it is in.",
+   "rule": "The calendar is the only source of day/time rules"
+  }
+ ]
+}

@@ -80,7 +80,8 @@ _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _GOOGLE_HOST_RE = re.compile(r"^(?:www\.)?google\.[a-z]{2,3}(?:\.[a-z]{2})?$")
 
 NOTE = ("Read only. These are the times each link offered when read; nothing "
-        "is held or booked. Make the meeting with the user's own invite "
+        "is held or booked, so read the link again before you stage a time "
+        "chosen more than a few hours later. Make the meeting with the user's own invite "
         "(pending-event.json, Create button), never through the link.")
 
 

@@ -41,7 +41,8 @@ _turn_lane('C-MAIN', 'U-OWNER') -> 'main'
 _tiers.resolve(lane='main', user_msg=<text 38ae3d2a58>, tag='', thread_ts='1700000000.000100', session_meta={}, arm='claude') -> {'tier': 'opus', 'source': 'default', 'explicit': False, 'note': ''}
 _build_claude_md({'receipts'}, [], named=[]) -> 'CORE'
 _instructions_block('CORE') -> 'INSTRUCTIONS[CORE]'
-_build_scheduling_context({'receipts'}, named=[], hosted=True) -> 'SCHEDULING CONTEXT'
+_routing.is_base('claude') -> True
+_build_scheduling_context({'receipts'}, named=[], on_claude=True) -> 'SCHEDULING CONTEXT'
 _load_briefing_extract(<text 38ae3d2a58>, '1700000000.000100') -> ('BRIEFING EXTRACT', ['item-1'])
 _conversation_index_for(<text 38ae3d2a58>, 'sess-new-0001', is_new=True) -> 'CONVERSATION INDEX'
 session_registry.sides('1700000000.000100') -> []

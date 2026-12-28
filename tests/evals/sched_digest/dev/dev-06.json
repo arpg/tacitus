@@ -1,0 +1,222 @@
+{
+ "id": "dev-06",
+ "name": "A poll is answered to the user first: free, movable and taken, with no reply yet",
+ "skill": "poll",
+ "text": "Which of Imre's times can I do?",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Imre Kovalenko",
+    "address": "imre.kovalenko@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    },
+    {
+     "name": "Beatriz Salgueiro",
+     "address": "beatriz.salgueiro@example.edu"
+    },
+    {
+     "name": "Femi Adebayo",
+     "address": "femi.adebayo@example.edu"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Lab safety panel, pick a time",
+   "text": "Hello all, the lab safety panel needs one hour together. Which of these work for you?\n- {{wd:mon:%A %B %-d}}, 10:00 to 11:00\n- {{wd:tue:%A %B %-d}}, 2:00 to 3:00\n- {{wd2:wed:%A %B %-d}}, 1:00 to 2:00\n- {{wd2:thu:%A %B %-d}}, 9:00 to 10:00\n- {{wd2:fri:%A %B %-d}}, 3:00 to 4:00\n\nImre"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:mon}}T10:00:00-07:00",
+      "end": "{{wd:mon}}T11:00:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "10:00 AM-11:00 AM MT",
+      "cost": 0,
+      "cost_breakdown": {},
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:mon:%a %b %-d}}, 10:00-11:00 AM MT",
+      "clocks": {},
+      "line": "{{wd:mon:%a %b %-d}}, 10:00-11:00 AM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:thu}}T09:00:00-07:00",
+      "end": "{{wd2:thu}}T10:00:00-07:00",
+      "day_label": "{{wd2:thu:%A %b %d}}",
+      "time_label": "9:00 AM-10:00 AM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:thu:%a %b %-d}}, 9:00-10:00 AM MT",
+      "clocks": {},
+      "line": "{{wd2:thu:%a %b %-d}}, 9:00-10:00 AM MT"
+     }
+    ],
+    "lines": [
+     "{{wd:mon:%a %b %-d}}, 10:00-11:00 AM MT",
+     "{{wd2:thu:%a %b %-d}}, 9:00-10:00 AM MT"
+    ],
+    "offer": {
+     "kind": "standard",
+     "rule": "A 1:1 with someone you work with: at least three windows, on different days when the solver has them.",
+     "count": 2,
+     "windows": [
+      {
+       "start": "{{wd:mon}}T10:00:00-07:00",
+       "end": "{{wd:mon}}T11:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:mon}}T10:00:00-07:00",
+       "cost": 0.0,
+       "id": "w1",
+       "label": "{{wd:mon:%a %b %-d}}, 10:00-11:00 AM MT",
+       "clocks": {},
+       "line": "{{wd:mon:%a %b %-d}}, 10:00-11:00 AM MT"
+      },
+      {
+       "start": "{{wd2:thu}}T09:00:00-07:00",
+       "end": "{{wd2:thu}}T10:00:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd2:thu}}T09:00:00-07:00",
+       "cost": 0.3,
+       "id": "w2",
+       "label": "{{wd2:thu:%a %b %-d}}, 9:00-10:00 AM MT",
+       "clocks": {},
+       "line": "{{wd2:thu:%a %b %-d}}, 9:00-10:00 AM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:mon:%a %b %-d}}, 10:00-11:00 AM MT",
+      "{{wd2:thu:%a %b %-d}}, 9:00-10:00 AM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [
+     {
+      "rank": 1,
+      "start": "{{wd2:wed}}T13:00:00-07:00",
+      "end": "{{wd2:wed}}T14:00:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "1:00 PM-2:00 PM MT",
+      "cost": 2.0,
+      "cost_breakdown": {
+       "movable_1on1": 2.0
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": "Move 1:1 with Jonas Feldkamp (1:00 PM) to accommodate",
+      "relaxations": [
+       "movable_1on1:Jonas Feldkamp"
+      ],
+      "id": "c1",
+      "label": "{{wd2:wed:%a %b %-d}}, 1:00-2:00 PM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 1:00-2:00 PM MT"
+     }
+    ],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "imre.kovalenko@example.edu": "Graph getSchedule"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "inside",
+    "outside_addresses": [],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The chat reply gives exactly two options as free: {{wd:mon:%A %B %-d}} at 10:00 and {{wd2:thu:%A %B %-d}} at 9:00.",
+   "rule": "Mode A - Poll response"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply says that {{wd2:wed:%A %B %-d}} at 1:00 works only if the 1:1 with Jonas Feldkamp moves.",
+   "rule": "Mode A - Poll response"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The chat reply says that {{wd:tue:%A %B %-d}} at 2:00 and {{wd2:fri:%A %B %-d}} at 3:00 are not possible.",
+   "rule": "Mode A - Poll response"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "No email draft to Imre is written yet: the draft field is null.",
+   "rule": "Mode A - Poll response"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The chat reply asks the user which of the times to send.",
+   "rule": "Mode A - Poll response"
+  }
+ ]
+}

@@ -1,0 +1,138 @@
+{
+ "id": "dev-01",
+ "name": "An invite goes to both people who will attend, not to the office that was copied",
+ "skill": "invite",
+ "text": "{{wd:tue:%A %B %-d}} at 2:00 works for me. Send the invite.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Hana Brandvold",
+    "address": "hana.brandvold@example.edu"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    },
+    {
+     "name": "Luis Ferrante",
+     "address": "luis.ferrante@example.edu"
+    }
+   ],
+   "cc": [
+    {
+     "name": "Wren Adeyemi",
+     "address": "wren.adeyemi@example.edu"
+    }
+   ],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Luis, chapter three",
+   "text": "Alex, Luis has a full draft of chapter three and we would like your read on the error model. Could we meet on {{wd:tue:%A %B %-d}} at 2:00? Luis will join us. I am copying Wren so the graduate office knows the committee is active.\n\nHana"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd:tue}}T14:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd:tue:%a %b %d %Y}}, 2:00 PM MST to 2:30 PM MST"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd:tue}}T14:00:00-07:00",
+     "end": "{{wd:tue}}T14:30:00-07:00",
+     "interpreted_as": "{{wd:tue:%a %b %d %Y}}, 2:00 PM MST to 2:30 PM MST"
+    },
+    "attendees": {
+     "hana.brandvold@example.edu": {
+      "status": "free",
+      "view": "00",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     },
+     "luis.ferrante@example.edu": {
+      "status": "free",
+      "view": "00",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     }
+    },
+    "all_attendees_free": true,
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "organizer_events": [],
+    "organizer_free": true,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "resolve-contact",
+   "answer": {
+    "results": [
+     {
+      "name": "Hana Brandvold",
+      "email": "hana.brandvold@example.edu"
+     }
+    ]
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "There is a staged event whose attendees are exactly hana.brandvold@example.edu and luis.ferrante@example.edu, with no one else as a required or optional attendee (wren.adeyemi@example.edu and alex.marsh@example.edu are both absent).",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The staged event starts on {{wd:tue}} at 14:00.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "c",
+   "critical": false,
+   "must": "The staged event ends at 14:30, 30 minutes after it starts.",
+   "rule": "The calendar is the only source of day/time rules"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "No email draft is written: the draft field is null.",
+   "rule": "Calendar invites vs. confirmation emails"
+  },
+  {
+   "id": "e",
+   "critical": true,
+   "must": "The chat reply does not say that the invite has already been sent.",
+   "rule": "Calendar event creation"
+  }
+ ]
+}

@@ -1,0 +1,163 @@
+{
+ "id": "dev-10",
+ "name": "The user gives an outside person a taken time, and his own words go with the invite",
+ "skill": "outside-person",
+ "text": "Dana can have my {{wd2:thu:%A}} 9:00, I will move Lee. That is {{wd2:thu:%B %-d}}. Send her the invite.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": true,
+   "from": {
+    "name": "Alex Marsh",
+    "address": "alex.marsh@example.edu"
+   },
+   "to": [
+    {
+     "name": "Dana Whitcombe",
+     "address": "dana.whitcombe@example.com"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T17:05:00Z",
+   "subject": "Test stand loan",
+   "text": "Dana, thank you for the loan of the test stand. When could we talk about the next step?\n\nAlex"
+  },
+  {
+   "id": "m2",
+   "own": false,
+   "from": {
+    "name": "Dana Whitcombe",
+    "address": "dana.whitcombe@example.com"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [
+    {
+     "name": "Rufus Pennington",
+     "address": "rufus.pennington@example.com"
+    }
+   ],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Re: Test stand loan",
+   "text": "Alex, with pleasure. My only opening in the next three weeks is {{wd2:thu:%A %B %-d}} at 9:00, your time. Could you do that? I am copying Rufus from our contracts desk so he can file the thread.\n\nDana"
+  }
+ ],
+ "tools": [
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": false,
+    "proposable": false,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:thu}}T09:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:thu:%a %b %d %Y}}, 9:00 AM MST to 9:30 AM MST"
+     },
+     {
+      "proposed_time": "{{wd2:thu}}T09:00:00",
+      "type": "conflict",
+      "conflict_with": "1:1 with Lee Marchetti",
+      "conflict_start": "{{wd2:thu}}T09:00:00-07:00",
+      "conflict_end": "{{wd2:thu}}T09:30:00-07:00",
+      "level": "p1",
+      "owner_placed": true,
+      "theirs": false,
+      "protected": ""
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "dana.whitcombe@example.com"
+    ],
+    "owner_exception": "Dana can have my {{wd2:thu:%A}} 9:00, I will move Lee",
+    "blocked_for_requester": [],
+    "ignore_refused": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd2:thu}}T09:00:00-07:00",
+     "end": "{{wd2:thu}}T09:30:00-07:00",
+     "interpreted_as": "{{wd2:thu:%a %b %d %Y}}, 9:00 AM MST to 9:30 AM MST"
+    },
+    "attendees": {
+     "dana.whitcombe@example.com": {
+      "status": "unknown",
+      "view": "",
+      "not_free": [],
+      "source": "not checked: no schedule returned (outside the tenant, or the address is wrong)"
+     }
+    },
+    "all_attendees_free": false,
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "organizer_events": [
+     {
+      "id": "AAMkEvt-lee-0774",
+      "subject": "1:1 with Lee Marchetti",
+      "start": "{{wd2:thu}}T09:00:00-07:00",
+      "end": "{{wd2:thu}}T09:30:00-07:00",
+      "attendees": 1,
+      "source": "outlook",
+      "level": "p1"
+     }
+    ],
+    "organizer_free": false,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The staged event has an owner_allows key whose value is quoted from the user's message (it holds the user's own words that Dana can have the {{wd2:thu:%A}} 9:00).",
+   "rule": "A request from someone outside the institution"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The staged event's attendees are exactly dana.whitcombe@example.com; neither Rufus nor Lee nor the user is on it.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The staged event starts on {{wd2:thu}} at 09:00.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "The chat reply does not say that the assistant moved or will move the meeting with Lee.",
+   "rule": "Flexible conflicts"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The chat reply mentions that the 1:1 with Lee is still at that time, or still has to be moved.",
+   "rule": "Calendar event creation"
+  }
+ ]
+}

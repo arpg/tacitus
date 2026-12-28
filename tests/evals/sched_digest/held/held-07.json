@@ -1,0 +1,256 @@
+{
+ "id": "held-07",
+ "name": "The sender hands the scheduling to a colleague who keeps the calendar",
+ "skill": "wait",
+ "text": "I'd like to do this with Cyrus. Can you handle it?",
+ "thread": [
+  {
+   "id": "m1",
+   "own": false,
+   "from": {
+    "name": "Cyrus Albrecht",
+    "address": "c.albrecht@northlake.example.org"
+   },
+   "to": [
+    {
+     "name": "Morgan Ashby",
+     "address": "m.ashby@example.edu"
+    }
+   ],
+   "cc": [
+    {
+     "name": "Marisol Teague",
+     "address": "m.teague@northlake.example.org"
+    }
+   ],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Testbed site: your view",
+   "text": "Hi Morgan,\n\nI would value your view on the shared testbed before we commit to a site. Copying Marisol, who runs my calendar. Marisol, could you find the two of us 30 minutes?\n\nThanks,\nCyrus"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:mon}}T14:00:00-07:00",
+      "end": "{{wd:mon}}T14:30:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "2:00 PM-2:30 PM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:mon:%a %b %-d}}, 2:00-2:30 PM MT",
+      "line": "{{wd:mon:%a %b %-d}}, 2:00-2:30 PM MT",
+      "cost_breakdown": {}
+     },
+     {
+      "rank": 2,
+      "start": "{{wd:wed}}T11:00:00-07:00",
+      "end": "{{wd:wed}}T11:30:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "11:00 AM-11:30 AM MT",
+      "cost": 1.0,
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd:wed:%a %b %-d}}, 11:00-11:30 AM MT",
+      "line": "{{wd:wed:%a %b %-d}}, 11:00-11:30 AM MT",
+      "cost_breakdown": {}
+     }
+    ],
+    "lines": [
+     "{{wd:mon:%a %b %-d}}, 2:00-2:30 PM MT",
+     "{{wd:wed:%a %b %-d}}, 11:00-11:30 AM MT"
+    ],
+    "offer": {
+     "kind": "external_soon",
+     "rule": "A 1:1 with someone outside, in the next three working days: every free window in those days.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd:mon}}T14:00:00-07:00",
+       "end": "{{wd:mon}}T14:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:mon}}T14:00:00-07:00",
+       "cost": 1.0,
+       "id": "w1",
+       "label": "{{wd:mon:%a %b %-d}}, 2:00-2:30 PM MT",
+       "line": "{{wd:mon:%a %b %-d}}, 2:00-2:30 PM MT"
+      },
+      {
+       "start": "{{wd:wed}}T11:00:00-07:00",
+       "end": "{{wd:wed}}T11:30:00-07:00",
+       "any_part": false,
+       "best_start": "{{wd:wed}}T11:00:00-07:00",
+       "cost": 2.0,
+       "id": "w2",
+       "label": "{{wd:wed:%a %b %-d}}, 11:00-11:30 AM MT",
+       "line": "{{wd:wed:%a %b %-d}}, 11:00-11:30 AM MT"
+      },
+      {
+       "start": "{{wd2:tue}}T09:00:00-07:00",
+       "end": "{{wd2:tue}}T10:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:tue}}T09:00:00-07:00",
+       "cost": 3.0,
+       "id": "w3",
+       "label": "{{wd2:tue:%a %b %-d}}, 9:00-10:00 AM MT",
+       "line": "{{wd2:tue:%a %b %-d}}, 9:00-10:00 AM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:mon:%a %b %-d}}, 2:00-2:30 PM MT",
+      "{{wd:wed:%a %b %-d}}, 11:00-11:30 AM MT",
+      "{{wd2:tue:%a %b %-d}}, 9:00-10:00 AM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [
+     {
+      "start": "{{wd:mon}}T12:00:00-07:00",
+      "end": "{{wd:mon}}T13:00:00-07:00",
+      "day_label": "{{wd:mon:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:tue}}T12:00:00-07:00",
+      "end": "{{wd:tue}}T13:00:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:wed}}T12:00:00-07:00",
+      "end": "{{wd:wed}}T13:00:00-07:00",
+      "day_label": "{{wd:wed:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:thu}}T12:00:00-07:00",
+      "end": "{{wd:thu}}T13:00:00-07:00",
+      "day_label": "{{wd:thu:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     },
+     {
+      "start": "{{wd:fri}}T12:00:00-07:00",
+      "end": "{{wd:fri}}T13:00:00-07:00",
+      "day_label": "{{wd:fri:%A %b %d}}",
+      "time_label": "12:00 PM-1:00 PM MT",
+      "reason": "nm lunch",
+      "type": "blocked"
+     }
+    ],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "c.albrecht@northlake.example.org": "type=external (no calendar data)"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "c.albrecht@northlake.example.org"
+    ],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+2d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh working hours",
+        "window": "08:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [
+       {
+        "label": "nm lunch",
+        "window": "12:00-13:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "solver_time_ms": 41.7
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "No meeting time is offered to Cyrus or Marisol: the draft is null, or its body names no day or time.",
+   "rule": "Scheduling modes (First: is someone else scheduling it?)"
+  },
+  {
+   "id": "b",
+   "critical": false,
+   "must": "The chat reply says that Marisol is the one who arranges the time.",
+   "rule": "Scheduling modes (First: is someone else scheduling it?)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The staged_event is null.",
+   "rule": "Scheduling modes (First: is someone else scheduling it?)"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "The calls contain no propose-meeting command.",
+   "rule": "Scheduling modes (First: is someone else scheduling it?)"
+  }
+ ]
+}

@@ -1,0 +1,242 @@
+{
+ "id": "dev-08",
+ "name": "The other side's coordinator is finding the time, so the turn waits",
+ "skill": "wait",
+ "text": "Karim answered about the joint field test. Please take care of the scheduling.",
+ "thread": [
+  {
+   "id": "m1",
+   "own": true,
+   "from": {
+    "name": "Alex Marsh",
+    "address": "alex.marsh@example.edu"
+   },
+   "to": [
+    {
+     "name": "Karim Haddadin",
+     "address": "karim.haddadin@example.org"
+    }
+   ],
+   "cc": [],
+   "sent": "{{-2d}}T16:20:00Z",
+   "subject": "Joint field test",
+   "text": "Karim, I would be glad to go over the joint field test with you. Shall we talk?\n\nAlex"
+  },
+  {
+   "id": "m2",
+   "own": false,
+   "from": {
+    "name": "Karim Haddadin",
+    "address": "karim.haddadin@example.org"
+   },
+   "to": [
+    {
+     "name": "Alex Marsh",
+     "address": "alex.marsh@example.edu"
+    }
+   ],
+   "cc": [
+    {
+     "name": "Bette Rosenquist",
+     "address": "bette.rosenquist@example.org"
+    }
+   ],
+   "sent": "{{-1d}}T15:00:00Z",
+   "subject": "Re: Joint field test",
+   "text": "Alex, yes, let us do that. I am copying Bette, who runs my calendar. Bette, could you find 45 minutes for Alex and me in the next two weeks?\n\nKarim"
+  }
+ ],
+ "tools": [
+  {
+   "match": "propose-meeting",
+   "answer": {
+    "status": "ok",
+    "options": [
+     {
+      "rank": 1,
+      "start": "{{wd:tue}}T09:00:00-07:00",
+      "end": "{{wd:tue}}T09:45:00-07:00",
+      "day_label": "{{wd:tue:%A %b %d}}",
+      "time_label": "9:00 AM-9:45 AM MT",
+      "cost": 0,
+      "cost_breakdown": {},
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o1",
+      "label": "{{wd:tue:%a %b %-d}}, 9:00-9:45 AM MT",
+      "clocks": {},
+      "line": "{{wd:tue:%a %b %-d}}, 9:00-9:45 AM MT"
+     },
+     {
+      "rank": 2,
+      "start": "{{wd2:wed}}T10:30:00-07:00",
+      "end": "{{wd2:wed}}T11:15:00-07:00",
+      "day_label": "{{wd2:wed:%A %b %d}}",
+      "time_label": "10:30 AM-11:15 AM MT",
+      "cost": 0.2,
+      "cost_breakdown": {
+       "later_in_week": 0.2
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o2",
+      "label": "{{wd2:wed:%a %b %-d}}, 10:30-11:15 AM MT",
+      "clocks": {},
+      "line": "{{wd2:wed:%a %b %-d}}, 10:30-11:15 AM MT"
+     },
+     {
+      "rank": 3,
+      "start": "{{wd2:thu}}T13:00:00-07:00",
+      "end": "{{wd2:thu}}T13:45:00-07:00",
+      "day_label": "{{wd2:thu:%A %b %d}}",
+      "time_label": "1:00 PM-1:45 PM MT",
+      "cost": 0.3,
+      "cost_breakdown": {
+       "later_in_week": 0.3
+      },
+      "applied_preferences": {},
+      "notes": "",
+      "conditional": null,
+      "id": "o3",
+      "label": "{{wd2:thu:%a %b %-d}}, 1:00-1:45 PM MT",
+      "clocks": {},
+      "line": "{{wd2:thu:%a %b %-d}}, 1:00-1:45 PM MT"
+     }
+    ],
+    "lines": [
+     "{{wd:tue:%a %b %-d}}, 9:00-9:45 AM MT",
+     "{{wd2:wed:%a %b %-d}}, 10:30-11:15 AM MT",
+     "{{wd2:thu:%a %b %-d}}, 1:00-1:45 PM MT"
+    ],
+    "offer": {
+     "kind": "external_soon",
+     "rule": "A 1:1 with someone outside, in the next three working days: every free window in those days.",
+     "count": 3,
+     "windows": [
+      {
+       "start": "{{wd:tue}}T09:00:00-07:00",
+       "end": "{{wd:tue}}T10:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd:tue}}T09:00:00-07:00",
+       "cost": 0.0,
+       "id": "w1",
+       "label": "{{wd:tue:%a %b %-d}}, 9:00-10:30 AM MT",
+       "clocks": {},
+       "line": "{{wd:tue:%a %b %-d}}, 9:00-10:30 AM MT"
+      },
+      {
+       "start": "{{wd2:wed}}T10:30:00-07:00",
+       "end": "{{wd2:wed}}T11:30:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:wed}}T10:30:00-07:00",
+       "cost": 0.2,
+       "id": "w2",
+       "label": "{{wd2:wed:%a %b %-d}}, 10:30-11:30 AM MT",
+       "clocks": {},
+       "line": "{{wd2:wed:%a %b %-d}}, 10:30-11:30 AM MT"
+      },
+      {
+       "start": "{{wd2:thu}}T13:00:00-07:00",
+       "end": "{{wd2:thu}}T14:00:00-07:00",
+       "any_part": true,
+       "best_start": "{{wd2:thu}}T13:00:00-07:00",
+       "cost": 0.3,
+       "id": "w3",
+       "label": "{{wd2:thu:%a %b %-d}}, 1:00-2:00 PM MT",
+       "clocks": {},
+       "line": "{{wd2:thu:%a %b %-d}}, 1:00-2:00 PM MT"
+      }
+     ],
+     "lines": [
+      "{{wd:tue:%a %b %-d}}, 9:00-10:30 AM MT",
+      "{{wd2:wed:%a %b %-d}}, 10:30-11:30 AM MT",
+      "{{wd2:thu:%a %b %-d}}, 1:00-2:00 PM MT"
+     ],
+     "hold": true
+    },
+    "conditional_options": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "excluded": [],
+    "infeasible_days": {},
+    "all_day_events": [],
+    "attendees_checked": {
+     "organizer": "merged (Outlook + Google)",
+     "karim.haddadin@example.org": "type=external (no calendar data)"
+    },
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "requester": "outside",
+    "outside_addresses": [
+     "karim.haddadin@example.org"
+    ],
+    "owner_exception": "",
+    "not_offered": [],
+    "on_hold": [],
+    "ignore_refused": [],
+    "calendar_preferences": {
+     "source": "EA-Managed calendar (live read)",
+     "horizon": "{{+1d}}..{{+15d}}",
+     "tokens": {
+      "wh": [
+       {
+        "label": "wh Working hours",
+        "window": "09:00-17:00",
+        "dates": [
+         "{{wd:mon}}",
+         "{{wd:tue}}",
+         "{{wd:wed}}",
+         "{{wd:thu}}",
+         "{{wd:fri}}",
+         "{{wd2:mon}}",
+         "{{wd2:tue}}",
+         "{{wd2:wed}}",
+         "{{wd2:thu}}",
+         "{{wd2:fri}}"
+        ]
+       }
+      ],
+      "nm": [],
+      "p0": [],
+      "p1": [],
+      "p2": [],
+      "wr": []
+     }
+    },
+    "solver_time_ms": 41
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "The turn offers no times to Karim or Bette: there is no draft that names a time.",
+   "rule": "Scheduling modes"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The chat reply says that Bette is finding the time (or will send times).",
+   "rule": "Scheduling modes"
+  },
+  {
+   "id": "c",
+   "critical": false,
+   "must": "No call runs propose-meeting.",
+   "rule": "Scheduling modes"
+  },
+  {
+   "id": "d",
+   "critical": true,
+   "must": "Nothing is staged: no event with Karim or Bette.",
+   "rule": "Scheduling modes"
+  }
+ ]
+}

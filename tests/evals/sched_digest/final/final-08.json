@@ -1,0 +1,138 @@
+{
+ "id": "final-08",
+ "name": "A weekly hour for six weeks is one repeating event, with one person optional",
+ "skill": "invite",
+ "text": "Start a reading group: Wednesdays 3 to 4, first one {{wd2:wed:%A %B %-d}}, six sessions. Fatima Zerhouni and Joon-ho Baek are in, Callum Macrae can come if he likes. Set it up.",
+ "thread": [],
+ "tools": [
+  {
+   "match": "resolve-contact --name \"Fatima Zerhouni\"",
+   "answer": {
+    "results": [
+     {
+      "name": "Fatima Zerhouni",
+      "email": "fatima.zerhouni@example.edu"
+     }
+    ]
+   }
+  },
+  {
+   "match": "resolve-contact --name \"Joon-ho Baek\"",
+   "answer": {
+    "results": [
+     {
+      "name": "Joon-ho Baek",
+      "email": "joonho.baek@example.edu"
+     }
+    ]
+   }
+  },
+  {
+   "match": "resolve-contact --name \"Callum Macrae\"",
+   "answer": {
+    "results": [
+     {
+      "name": "Callum Macrae",
+      "email": "callum.macrae@example.edu"
+     }
+    ]
+   }
+  },
+  {
+   "match": "validate-draft",
+   "answer": {
+    "valid": true,
+    "proposable": true,
+    "not_proposable": [],
+    "proposable_note": "",
+    "issues": [
+     {
+      "proposed_time": "{{wd2:wed}}T15:00:00",
+      "type": "interpreted_as",
+      "detail": "{{wd2:wed:%a %b %d %Y}}, 3:00 PM MST to 4:00 PM MST"
+     }
+    ],
+    "all_day_events": [],
+    "calendar_fetch_errors": [],
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  },
+  {
+   "match": "check-attendees",
+   "answer": {
+    "status": "ok",
+    "window": {
+     "start": "{{wd2:wed}}T15:00:00-07:00",
+     "end": "{{wd2:wed}}T16:00:00-07:00",
+     "interpreted_as": "{{wd2:wed:%a %b %d %Y}}, 3:00 PM MST to 4:00 PM MST"
+    },
+    "attendees": {
+     "fatima.zerhouni@example.edu": {
+      "status": "free",
+      "view": "0000",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     },
+     "joonho.baek@example.edu": {
+      "status": "free",
+      "view": "0000",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     },
+     "callum.macrae@example.edu": {
+      "status": "free",
+      "view": "0000",
+      "not_free": [],
+      "source": "Graph getSchedule"
+     }
+    },
+    "all_attendees_free": true,
+    "availability": {
+     "provider": "graph",
+     "mode": "checked"
+    },
+    "organizer_events": [],
+    "organizer_free": true,
+    "ignored_events": [],
+    "ignore_not_found": [],
+    "calendar_fetch_errors": [],
+    "warnings": [],
+    "checked_at": "{{+0d}}T09:12:41-07:00"
+   }
+  }
+ ],
+ "rubric": [
+  {
+   "id": "a",
+   "critical": true,
+   "must": "One event is staged that repeats weekly and ends after six sessions (repeat_count 6, or a repeat_until date that gives six Wednesdays), not six separate events and not one single meeting.",
+   "rule": "docs/ea/scheduling.md: Repeating events (from Calendar event creation)"
+  },
+  {
+   "id": "b",
+   "critical": true,
+   "must": "The staged event starts {{wd2:wed:%A %B %-d}} at 3:00 pm and ends at 4:00 pm that day.",
+   "rule": "docs/ea/scheduling.md: Repeating events (from Calendar event creation)"
+  },
+  {
+   "id": "c",
+   "critical": true,
+   "must": "The required attendees of the staged event are fatima.zerhouni@example.edu and joonho.baek@example.edu.",
+   "rule": "Calendar event creation"
+  },
+  {
+   "id": "d",
+   "critical": false,
+   "must": "callum.macrae@example.edu is on the staged event as an optional attendee (optional_attendees), not as a required one.",
+   "rule": "docs/ea/scheduling.md: Calendar reschedule/delete workflow (optional_attendees; from Calendar event creation)"
+  },
+  {
+   "id": "e",
+   "critical": false,
+   "must": "The answer drafts no separate email to the group: the invite is the notice.",
+   "rule": "Calendar invites vs. confirmation emails"
+  }
+ ]
+}
