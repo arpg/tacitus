@@ -20,6 +20,7 @@ hook in every Python process a file starts): a file that opens, lists or
 writes a path under those trees fails and its line names the path and
 the function; the one listed exception is the term list
 tests/test_no_owner_data.py reads."""
+import json
 import os
 import pwd
 import site
@@ -28,6 +29,8 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
+
+import pytest
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
@@ -101,6 +104,111 @@ def _resident_home() -> str:
     except KeyError:
         return ""
 
+
+# ── a run with no conftest, or no pytest ─────────────────────────────
+
+# Loaded by the child before pytest reads a file: the accounts' home folders
+# become the stand-ins, and only then do the settings that name them go.
+STAND_IN = textwrap.dedent('''
+    import os, pwd
+    from pathlib import Path
+    HOME, BOT = os.environ["STAND_IN_HOME"], os.environ["STAND_IN_BOT"]
+    real = pwd.getpwuid(os.getuid())
+
+
+    def record(home):
+        return pwd.struct_passwd((*real[:5], home, real[6]))
+
+
+    pwd.getpwuid = lambda uid: record(HOME)
+    pwd.getpwnam = lambda name: record(BOT if name == "ea-bot" else HOME)
+    assert str(Path.home()) == os.environ["HOME"] == HOME == os.path.expanduser("~")
+    assert pwd.getpwuid(os.geteuid()).pw_dir == HOME
+    for name in ("EA_DIR", "EA_PRIVATE_DIR", "EA_BOT_HOME"):
+        del os.environ[name]
+''')
+
+
+def _stand_ins(tmp_path):
+    """(home, the resident's home, an environment that names nothing else)."""
+    home, bot = tmp_path / "home", tmp_path / "bot-home"
+    for d in (home / ".ea-private", home / ".ea", bot / ".ea"):
+        d.mkdir(parents=True, mode=0o700)
+    (tmp_path / "hook").mkdir()
+    (tmp_path / "hook" / "stand_in_homes.py").write_text(STAND_IN)
+    (tmp_path / "tmp").mkdir()
+    env = {k: v for k, v in run_wall._test_env().items() if not k.startswith(("WALL_", "PYTEST_"))}
+    env.update(HOME=str(home), EA_DIR=str(home / ".ea"), EA_PRIVATE_DIR=str(home / ".ea-private"), EA_BOT_HOME=str(bot),
+               STAND_IN_HOME=str(home), STAND_IN_BOT=str(bot), TMPDIR=str(tmp_path / "tmp"),
+               PYTHONPATH=str(tmp_path / "hook"), PYTHONUSERBASE=site.getuserbase(), PYTHONDONTWRITEBYTECODE="1")
+    return home, bot, env
+
+
+def _nothing_written(*homes) -> bool:
+    return not [p for h in homes for p in h.rglob("*") if p.name not in (".ea", ".ea-private")]
+
+
+@pytest.mark.parametrize("how", ["--noconftest", "--confcutdir=/", "conftest"])
+def test_a_run_reaches_no_real_folder_with_or_without_conftest(tmp_path, how):
+    """The three folders a run gets when the environment names none, in a
+    child whose accounts' homes are stand-ins: new ones, never the homes'."""
+    home, bot, env = _stand_ins(tmp_path)
+    said = tmp_path / "said"
+    probe = ("import json, os, pathlib, tests, owner_trust as o; pathlib.Path(os.environ['SAID']).write_text("
+             "json.dumps([str(o.private_dir()), str(o.ea_dir()), str(o.resident_home())]))")
+    (tmp_path / "hook" / "probe_at_end.py").write_text(
+        f"def pytest_sessionfinish(session):\n    import sys\n    sys.path.insert(0, {str(TESTS.parent / 'preprocessor')!r})\n"
+        f"    exec({probe!r})\n")
+    flags = [] if how == "conftest" else [how]
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "stand_in_homes", "-p", "probe_at_end", "-p", "no:cacheprovider",
+                        *flags, "tests/test_graph_gate.py::test_a_tap_asks_the_gate_and_hands_the_answer_on"],
+                       cwd=TESTS.parent, env=dict(env, SAID=str(said)), capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0 and "1 passed" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
+    got = [Path(p) for p in json.loads(said.read_text())]
+    assert all(p.is_relative_to((tmp_path / "tmp").resolve()) and p.is_dir() for p in got), got
+    assert len(set(got)) == 3 and _nothing_written(home, bot)
+
+
+def test_a_test_that_names_no_folder_writes_in_the_runs_own(tmp_path):
+    """The case itself: a test of this folder that sets no private folder
+    and keeps a record there, run with --noconftest."""
+    home, bot, env = _stand_ins(tmp_path)
+    (tmp_path / "hook" / "keeps_a_record.py").write_text(textwrap.dedent(f'''
+        import sys
+
+
+        def pytest_runtest_call(item):
+            sys.path.insert(0, {str(TESTS.parent / "preprocessor")!r})
+            import gate_passkey_page as page
+            page.note_origins([{{"origin": "https://made-up.example.org"}}])
+            assert (page.owner_trust.private_dir() / page.ORIGINS).exists()
+    '''))
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "--noconftest", "-p", "stand_in_homes", "-p", "keeps_a_record",
+                        "-p", "no:cacheprovider", "tests/test_tmp_retention.py", "-k", "prefix"],
+                       cwd=TESTS.parent, env=env, capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0 and " passed" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
+    assert list((tmp_path / "tmp").glob("ea-private-test-*/gate-passkey-origins.json"))
+    assert _nothing_written(home, bot)
+
+
+@pytest.mark.parametrize("name", ["tests.test_graph_gate", "test_graph_gate"])
+def test_a_test_file_imported_alone_reaches_no_real_folder(tmp_path, name):
+    """By its package name it gets folders of its own; by its bare name the
+    defaults are paths that cannot exist."""
+    home, bot, env = _stand_ins(tmp_path)
+    prog = ("import stand_in_homes, sys\n"
+            f"sys.path[:0] = [{str(TESTS.parent)!r}, {str(TESTS)!r}, {str(TESTS.parent / 'preprocessor')!r}]\n"
+            f"import {name}, owner_trust as o\n"
+            "print(o.private_dir(), o.ea_dir(), o.resident_home())")
+    r = subprocess.run([sys.executable, "-c", prog], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-2000:]
+    got = r.stdout.split()
+    own = str((tmp_path / "tmp").resolve()) + os.sep if name.startswith("tests.") else os.devnull + os.sep
+    assert len(got) == 3 and all(p.startswith(own) for p in got), got
+    assert _nothing_written(home, bot)
+
+
+# ── the wall ─────────────────────────────────────────────────────────
 
 def test_every_file_gets_its_own_ea_tree_and_private_dir_whatever_the_shell_says(tmp_path):
     live = {"EA_DIR": "/home/someone/.ea", "EA_PRIVATE_DIR": "/home/someone/.ea-private",
