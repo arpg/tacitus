@@ -18,13 +18,18 @@ def _guard() -> str:
     return SHELL[start:end]
 
 
+def _env(home: Path) -> dict:
+    return {"PATH": host_tools.stub_path(base="/usr/bin:/bin"), "EA_BOT_HOME": str(home),
+            "EA_DIR": str(home / ".ea"), "EA_PRIVATE_DIR": str(home.parent / "private")}
+
+
 def _run_guard(where: Path, home: Path) -> subprocess.CompletedProcess:
     scripts = where / "scripts"
     scripts.mkdir(parents=True)
     script = scripts / "guard.sh"
     script.write_text("set -euo pipefail\n" + _guard() + 'echo "code=$CODE_DIR"\n')
     return subprocess.run(["bash", str(script)], capture_output=True, text=True,
-                          env={"PATH": host_tools.stub_path(base="/usr/bin:/bin"), "EA_BOT_HOME": str(home)})
+                          env=_env(home))
 
 
 def test_the_shell_refuses_to_run_from_ea_bots_tree(tmp_path):
@@ -50,7 +55,7 @@ def test_a_link_into_ea_bots_tree_is_resolved_first(tmp_path):
     scripts.mkdir()
     (scripts / "guard.sh").write_text("set -euo pipefail\n" + _guard())
     r = subprocess.run(["bash", str(link / "scripts" / "guard.sh")], capture_output=True,
-                       text=True, env={"PATH": host_tools.stub_path(base="/usr/bin:/bin"), "EA_BOT_HOME": str(home)})
+                       text=True, env=_env(home))
     assert r.returncode == 1
 
 
@@ -68,7 +73,8 @@ def _resident_path(tmp_path: Path, system: str) -> str:
     r = subprocess.run(["bash", "-c", f"set -euo pipefail\n{choose}\nX={line.strip()[5:-2]}\necho \"$X\""],
                        capture_output=True, text=True,
                        env={"PATH": host_tools.stub_path(fake, base="/usr/bin:/bin"),
-                            "CODE_DIR": str(tmp_path), "EA_BOT_HOME": "/made/up/home"})
+                            "CODE_DIR": str(tmp_path), "EA_BOT_HOME": "/made/up/home",
+                            "EA_DIR": str(tmp_path / "ea"), "EA_PRIVATE_DIR": str(tmp_path / "private")})
     assert r.returncode == 0, r.stderr
     return r.stdout.strip()
 

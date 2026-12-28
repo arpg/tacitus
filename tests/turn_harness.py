@@ -704,7 +704,8 @@ def import_bot(prepare=None):
         prepare(home / ".ea-private")
     env = {"HOME": str(home), "SLACK_BOT_TOKEN": "xoxb-test", "SLACK_APP_TOKEN": "xapp-test",
            "EA_SLACK_CHANNEL_NAME": "assistant-test", "EA_SLACK_CHANNEL_ID": "C00000TEST",
-           "EA_PRIVATE_DIR": str(home / ".ea-private"), "CLAUDE_BIN": "/bin/false"}
+           "EA_PRIVATE_DIR": str(home / ".ea-private"), "EA_DIR": str(home / ".ea"),
+           "EA_BOT_HOME": str(resident), "CLAUDE_BIN": "/bin/false"}
     saved = {k: os.environ.get(k) for k in list(env) + ["EA_ISOLATION_MODE"]}
     real_getpwnam = pwd.getpwnam
 

@@ -65,7 +65,8 @@ def _python_and_paths(tmp_path, system: str, venv: str = "") -> list[str]:
     script = "set -euo pipefail\n" + choose + 'echo "$EA_BOT_PYTHON3"\n' + "".join(f"echo {p}\n" for p in paths)
     r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
                        env={"PATH": host_tools.stub_path(fake, base="/usr/bin:/bin"), "PYTHON3": sys.executable,
-                            "SCRIPT_DIR": str(tree), "EA_BOT_HOME": str(home), "EA_BOT_SCRIPT_DIR": str(tree)})
+                            "SCRIPT_DIR": str(tree), "EA_BOT_HOME": str(home), "EA_BOT_SCRIPT_DIR": str(tree),
+                            "EA_DIR": str(home / ".ea"), "EA_PRIVATE_DIR": str(base / "private")})
     assert r.returncode == 0, r.stderr
     return r.stdout.replace(str(home), "~").splitlines()
 
@@ -484,7 +485,8 @@ def test_the_runner_reports_a_ledger_refusal_in_its_own_words(tmp_path):
                   + f"printf '%s' {json.dumps(during)} >> \"$LOG_FILE\"\nledger_refusal_check {arg}\n")
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
                            env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "CALLS": str(calls),
-                                "EA_PRIVATE_DIR": str(private)})
+                                "EA_PRIVATE_DIR": str(private), "EA_DIR": str(tmp_path / "ea"),
+                                "EA_BOT_HOME": str(tmp_path / "bot")})
         assert r.returncode == 0, r.stderr
         return r.stdout, calls.read_text()
     line = f"{h.REFUSED_MARK} a ledger write is outside the access\n"
