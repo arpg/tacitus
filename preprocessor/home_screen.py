@@ -1071,12 +1071,14 @@ def on_hold(src: Sources) -> list[dict]:
     return out[:_setting("home.held_max", HELD_MAX)]
 
 
+PRIORITIES = {"high": "High priority", "medium": "Medium priority", "low": "Low priority", "": "No priority yet"}
+
+
 def ledger_list(src: Sources, shown: list[dict] = ()) -> list[dict]:
-    """Every open row of the owner's ("All open items", folded under the list): his
-    own, then what waits on others, then what he put off; in each by date,
-    the undated newest first. Made from the row alone (_row_item). `shown`:
-    the items Home lists, whose ref a row they stand for takes, so it opens
-    the same item. `state` is you, others or later; `note` its date and who."""
+    """Every open row of the owner's ("All open items", folded under the
+    list), in groups: his own by priority, what waits on others, what he put
+    off; the newest first in each. Made from the row alone (_row_item). `shown`: the items Home lists, whose ref a row they
+    stand for takes, so it opens the same item. `when` is its date, short."""
     led, today, rows, it = _ledger(), _today(src), src.rows or {}, _items()
     by_lid = {x["_lid"]: x["id"] for x in reversed(shown) if x.get("_lid")}
     by_conv = {x["_conv"]: x["id"] for x in shown if x.get("_conv") and not x.get("_lid")}  # a card
@@ -1086,19 +1088,21 @@ def ledger_list(src: Sources, shown: list[dict] = ()) -> list[dict]:
             continue
         x = _row_item(src, lid, row)
         off = led.group_put_off(row, rows, today)
-        x["state"] = "later" if off else "others" if led.waits_on_others(row) else "you"
+        level = str(row.get("priority") or "").lower()
+        level = level if level in PRIORITIES else ""
+        rank, x["group"] = ((5, "Put off") if off
+                            else (4, "Waiting on others") if led.waits_on_others(row)
+                            else (list(PRIORITIES).index(level), PRIORITIES[level]))
+        x["level"] = level
         back, day = it._date_of(led.parked_until(row, today)) if off else None, it._date_of(led.row_date(row))
-        title = x["title"].removeprefix("Needs response: ")
-        asked, x["title"] = "Needs response" if title != x["title"] else "", title
-        x["note"] = " · ".join(w for w in (asked,
-            f"Comes back {it._when(back, today)}" if back else it._due_words(day, today).rstrip("."),
-            "" if x.get("kept") else _plain(row.get("from_name"), 60)) if w)
+        d = back or day
+        x["late"] = bool(d and d < today)
+        x["when"] = f"{'back ' if back else ''}{d.strftime('%b')} {d.day}" if d else ""
+        x["title"] = x["title"].removeprefix("Needs response: ")
         x["id"] = by_lid.get(lid) or (by_conv.get(x["_conv"]) if x["_conv"] else "") or x["id"]
-        x["_new"] = str(row.get("date_identified") or row.get("created_at") or "")
-        out.append(x)
-    out.sort(key=lambda x: x["_new"], reverse=True)
-    out.sort(key=lambda x: (("you", "others", "later").index(x["state"]), x["due"] or float("inf")))
-    return out
+        out.append((rank, str(row.get("date_identified") or ""), x))
+    out.sort(key=lambda o: o[1], reverse=True)
+    return [x for *_, x in sorted(out, key=lambda o: o[0])]
 
 
 # Find or ask: how far back a closed row is found, the most of them read,

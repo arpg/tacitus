@@ -1161,8 +1161,8 @@ button.h-row { min-height: 44px; border: 0; background: none; } .h-done .h-body 
 .h-commute li { display: grid; gap: 6px; justify-items: start; } .h-commute li + li { padding-top: 14px; border-top: 1px solid var(--border); }
 .h-commute .btn { min-height: 44px; font-size: 15px; } .h-commute > .btn.plain { margin: 6px 0 -6px -14px; }
 .h-done ul, .h-cal ul, .h-read ul, .h-every ul { list-style: none; margin: 0; padding: 0; }
-.h-done li, .h-cal li, .h-read li, .h-every li { border-top: 1px solid var(--border); }
-.h-done li:first-child, .h-cal li:first-child, .h-read li:first-child, .h-every li:first-child { border-top: 0; }
+.h-done li, .h-cal li, .h-read li { border-top: 1px solid var(--border); }
+.h-done li:first-child, .h-cal li:first-child, .h-read li:first-child { border-top: 0; }
 .h-read .h-row { grid-template-columns: minmax(0, 1fr) auto; } .h-read .unread .h-title { font-weight: 700; }
 .h-read-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; } .h-read-head h2 { margin: 0; }
 .h-read-menu { width: 28px; height: 28px; margin: -6px -4px -6px 0; color: var(--muted); font-size: 18px; line-height: 1; }
@@ -1171,7 +1171,16 @@ button.h-row { min-height: 44px; border: 0; background: none; } .h-done .h-body 
 .h-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding: 8px 0;
   color: inherit; text-decoration: none; }
 a.h-row { color: var(--accent); }
-.h-every h3 { margin: 12px 0 0; } .h-every .h-row { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+/* All open items: a line each under its group's bar; the dot carries the priority's colour, the bar its word. */
+.h-every section + section { margin-top: 14px; }
+.h-every h3 { display: flex; justify-content: space-between; margin: 0 0 2px; padding: 3px 8px; border-radius: 6px; background: var(--border); font-size: 13px; }
+.h-every h3 span { color: var(--muted); font-weight: 400; }
+.h-every .h-row { grid-template-columns: 10px minmax(0, 1fr) auto; gap: 6px; padding: 3px 8px; border-radius: 6px; color: inherit; font-size: 14px; }
+.h-every .h-row:hover { background: var(--hover); }
+.h-every .h-row .h-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-decoration: none; font-weight: 400; }
+.h-num { color: var(--muted); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.p-high .h-num { color: var(--u-overdue); } .p-medium .h-num { color: var(--warn-text); }
+.h-every time { color: var(--muted); font-size: 13px; white-space: nowrap; } .h-every time.late { color: var(--u-overdue); }
 a.h-row .h-title { text-decoration: underline; text-underline-offset: 2px; }
 .h-done time, .h-cal time { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .h-by { padding: 0 8px; border-radius: 999px; background: var(--hover); color: var(--text); font-size: 12px; font-weight: 700; }

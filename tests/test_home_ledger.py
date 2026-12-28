@@ -1,5 +1,5 @@
 """The All open items fold of Today (docs/webchat.md, Home): every open row, once,
-in three parts, each opening its item."""
+in its group, each opening its item."""
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -23,15 +23,20 @@ def _src():
     return src
 
 
-def test_the_ledger_lists_every_open_row_once_in_its_part():
-    book = H.build(_src())["ledger"]
+def test_the_ledger_lists_every_open_row_once_in_its_group():
+    src = _src()
+    src.rows["deadline-w1"].update(priority="high")
+    src.rows["task-s2"].update(priority="low")
+    src.rows["wait-1"].update(priority="low")
+    book = H.build(src)["ledger"]
     by = {x["ref"].split(":", 1)[1]: x for x in book}
-    assert set(by) == set(_src().rows) - {"plug-1"} and len(book) == len(by)
-    assert by["wait-1"]["state"] == "others" and by["wait-1"]["note"] == "Lee Example"
-    assert by["task-later"]["state"] == "later" and by["task-later"]["note"].startswith("Comes back ")
-    assert by["deadline-w1"]["state"] == "you" and by["deadline-w1"]["note"] == "Due tomorrow · Jo Rivera"
-    assert [x["state"] for x in book] == sorted((x["state"] for x in book), key=("you", "others", "later").index)
-    assert "Secret" not in str(by["kept-1"]) and by["kept-1"]["note"] == ""
+    assert set(by) == set(src.rows) - {"plug-1"} and len(book) == len(by)
+    assert list(dict.fromkeys(x["group"] for x in book)) == [
+        "High priority", "Low priority", "No priority yet", "Waiting on others", "Put off"]
+    assert (by["deadline-w1"]["level"], by["deadline-w1"]["late"]) == ("high", False)
+    assert by["deadline-w1"]["when"] and by["task-later"]["when"].startswith("back ")
+    assert by["response-r1"]["title"] == "Seminar date"
+    assert "Secret" not in str(by["kept-1"])
 
 
 def test_a_row_only_the_ledger_lists_opens_as_an_item():

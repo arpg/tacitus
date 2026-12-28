@@ -2075,12 +2075,15 @@ function renderHome(box) {
   if (first) { S.namedShown = true; first.scrollIntoView({ block: 'center' }); }
 }
 
-// All open items: every open row of the ledger, on the list above or not, in its three parts. A row is a link to its item.
-const PARTS_OPEN = [['you', 'Yours'], ['others', 'Waiting on others'], ['later', 'Put off']];
-const openPart = (list) => PARTS_OPEN.map(([state, name]) => [name, list.filter((it) => it.state === state)]).filter(([, its]) => its.length)
-  .flatMap(([name, its]) => [h('h3', { class: 'h-label' }, `${name} (${its.length})`), h('ul', { 'aria-label': name }, its.map((it) => h('li', {},
-    h('a', { class: 'h-row', href: itemHash(refOf(it)), onclick: (e) => { e.preventDefault(); openItem(refOf(it)); } },
-      h('span', { class: 'h-title' }, it.title), it.note ? h('span', { class: 'h-reason' }, it.note) : null))))]);
+// All open items: every open row of the ledger, on the list above or not, a line each in the bot's groups, its dot in
+// its priority's colour. A row is a link to its item.
+const openPart = (list) => [...new Set(list.map((it) => it.group))].map((name) => {
+  const its = list.filter((it) => it.group === name);
+  return h('section', {}, h('h3', {}, name, h('span', {}, String(its.length))), h('ul', { 'aria-label': name }, its.map((it) => h('li', {},
+    h('a', { class: `h-row p-${it.level || 'none'}`, href: itemHash(refOf(it)), title: it.title, onclick: (e) => { e.preventDefault(); openItem(refOf(it)); } },
+      h('span', { class: 'h-num', 'aria-hidden': 'true' }, '•'), h('span', { class: 'h-title' }, it.title),
+      it.when ? h('time', { class: it.late ? 'late' : null }, it.late ? `Overdue ${it.when}` : it.when) : null)))));
+});
 
 // An item is a project's when it names the room's project (or the room's own name), or it is a topic of the room.
 const keyOf = (t) => fold(t).replace(/[^\p{L}\p{N}]+/gu, '');
