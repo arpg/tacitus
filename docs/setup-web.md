@@ -91,12 +91,13 @@ computer knows, from `scripts/install/setup_accounts.py`, a row to add one as ki
 account whose mail is read when two or more are ticked, then the app registration values of an
 Outlook account; never a sign-in. On a Mac whose Mail and Calendar were not read, a button posts
 `POST /api/accounts/mac`, which lets macOS ask on the Mac's screen and returns the list again),
-`drive` (the Google accounts the Drive reader signs in, never the sign-in itself), `reimbursement`,
-`vip`, `push`. A phase that asks this install nothing is left out. Each screen shows its reason
+`sorting` (whether to sort new mail as it comes in, yes by default; left out where sorting cannot work,
+which docs/SETUP.md lists), `drive` (the Google accounts the Drive reader signs in, never the sign-in
+itself), `reimbursement`, `vip`, `push`. A phase that asks this install nothing is left out. Each screen shows its reason
 under the intro ("Why this step"). Each question shows its reason above its help. Each remaining
 command on the last screen shows why it is needed. Next posts the phase. An error shows under its
 field. The mode, the kind of work (the pack: only `academic` is asked the academic styles and the
-letter-upload tier) and the chat platform decide what the later screens ask. The page reads the
+letter-upload tier), the chat platform and the mailbox decide what the later screens ask. The page reads the
 phases again after each change. The last screen runs the `state` phase, then the doctor
 (`scripts/ea-doctor.py --json`), and shows its checklist as green, amber and red rows, with each
 fix, and the commands that are left. The page is phone first. It follows the system's dark or light
@@ -104,9 +105,9 @@ theme. It is three files: `setup_web/index.html`, `setup.js`, `setup.css`.
 
 The page opens on the first run with only the questions the install cannot work without
 (`first_run` in `setup_questions.py`). These are: the mode and the notice, the name and
-the work address, the time zone, the chat and its address, and your accounts with the
-Outlook sign-in's values. They appear in `profile`, `identity`, `scheduling`, `chat`
-and `auth`. Each other question carries `later`, which says where it is asked instead:
+the work address, the time zone, the chat and its address, your accounts with the
+Outlook sign-in's values, and whether to sort new mail. They appear in `profile`, `identity`, `scheduling`, `chat`,
+`auth` and `sorting`. Each other question carries `later`, which says where it is asked instead:
 a first-week question (`config/onboarding-questions.json`), its first use, or on
 request ("settings"). The page shows that line under the question. A first-run screen
 posts its first-run answers. The later ones take their defaults. When the last screen

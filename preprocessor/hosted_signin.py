@@ -1562,6 +1562,11 @@ def _claude_row() -> dict:
     if not (bad or soon):
         known = all(ok for ok, _ends in states.values())
         return {"ok": True if known else None, "words": "Signed in." if known else "I could not check the sign-in."}
+    if bad == [cl.OWNER] and cl.no_sign_in_sorts():
+        other = "pick Codex below, or " if _other_ready("codex", "claude") else ""
+        return {"ok": False, "words": "Claude cannot sort your mail on a Mac: a scheduled job cannot open its sign-in. "
+                                      f"To end this, {other}turn mail sorting off at the computer:",
+                "step": cl.SORTING_STEP}
     if bad:
         said = "Signed out." if cl.ASSISTANT in bad else "Signed out for sorting your mail."
         if bad == [cl.OWNER] and cl.owner_refused():

@@ -506,6 +506,33 @@ Gmail labels of the same names. An applicant's mail moves to the label
 `admissions-inquiries`. A posted digest leaves the inbox. Changing
 labels needs one more Google permission, `gmail.modify`.
 
+**Sort new mail as it comes in.** Setup asks this once, after the accounts.
+Yes is the default. The tagger then puts labels on each new message
+(categories in Outlook), such as `needs-reply`. It moves and deletes nothing.
+It uses your Claude or Codex plan, or your own model if you have one. Mail
+that you keep from Claude and Codex never goes to them. The answer is
+`mail_tagger.enabled` in `ea-config.json`, and the schedule has the tagger's
+line while it is true.
+
+Setup does not ask where sorting cannot work, and in a terminal one line says
+why:
+
+- The mailbox takes no labels: Gmail without label changes, or Apple Mail.
+- A reviewer install writes no drafts.
+- On a Mac, Claude is the one that would sort. Claude Code keeps your sign-in
+  in the keychain, which a scheduled job cannot open. Codex can sort, or a
+  model of your own. With Codex set up: `python3 preprocessor/model_routing.py
+  set-hosted codex --task tagging`.
+
+Where sorting is on, setup always asks, so that you can turn it off. An update
+never asks and never turns it on. On an install that has made a briefing or a
+ledger without it, the default is no. To change it later:
+
+```bash
+python3 scripts/install/user_init.py --phase sorting
+./scripts/install/setup.sh --install-cron
+```
+
 **Label changes at the first sign-in.** A new Gmail install answers one
 more question, `gmail-labels` ("Let the assistant change your Gmail
 labels?", yes by default). A yes puts `--labels` on the Gmail sign-in.
@@ -1173,8 +1200,8 @@ You sign in to Codex twice, both times with your own ChatGPT account.
 
 1. **In your own account on this computer:** `codex login`. On a computer without a
    screen, use `codex login --device-auth`: it shows a link and a code for the browser of
-   your phone or another computer. This Codex sorts your mail, so the text of the mail
-   that it sorts stays with your account.
+   your phone or another computer. This Codex can sort your mail, so the text of the
+   mail that it sorts stays with your account.
 2. **For ea-bot:** `bash deploy/enable-codex.sh`, in a terminal in the checkout, after
    the root step has made ea-bot's account (in Claude Code, with a `!` in front). This
    Codex answers you in the chat and does the scheduled work. It is separate, so it
@@ -1187,8 +1214,8 @@ that Codex's own sandbox keeps a command in its folder and off the network. When
 does not, the step installs nothing and stops before the sign-in
 ([docs/codex-harness.md](codex-harness.md), "On a Mac").
 
-In Docker, setup asks for ea-bot's sign-in first. It then offers yours, which sorts your
-mail and which you can leave out ([docker.md](docker.md#mail-sorting), Mail sorting).
+In Docker, setup asks for ea-bot's sign-in first. It then offers yours, which can sort
+your mail and which you can leave out ([docker.md](docker.md#mail-sorting), Mail sorting).
 
 ### When a Codex sign-in ends
 
@@ -1510,6 +1537,11 @@ same entries (see docs/docker.md, "Modes and cron jobs"):
 # token, the closure labels): a snapshot each night in
 # ~/.ea-private/backups/webchat, seven days kept (Web chat, Backups).
 33 3 * * *         /opt/ea-system/scripts/webchat-backup.sh >> ~/.ea-private/logs/webchat-backup.log 2>&1
+
+# ---- with mail sorting on (every mode, "mail_tagger": {"enabled": true}) ----
+# Puts Outlook categories or Gmail labels on new mail
+# (docs/ea/outlook-categories.md). Setup asks whether you want it.
+1-59/2 * * * *     python3 /opt/ea-system/preprocessor/mail_tagger.py tick >> ~/.ea-private/logs/mail-tagger.log 2>&1
 ```
 
 `./run-agent.sh morning-briefing --now` runs the briefing by hand at any hour (`--now`
@@ -1541,7 +1573,8 @@ its old block once, except for the admissions digest line.
 An hourly update does not change the crontab. When a new version adds a line,
 such as the health check, run `./scripts/install/setup.sh --install-cron` once.
 If a line outside the markers already runs the health check
-(`sentinel.py check`), setup keeps it and writes no second one.
+(`sentinel.py check`) or the mail sorting (`mail_tagger.py tick`), setup
+keeps it and writes no second one.
 
 On an install that keeps a `crontab.master`, add lines to the master and
 run `crontab <master>`. The sentinel's `crontab_drift` check compares the
@@ -1848,8 +1881,8 @@ agent running the install.
 `scripts/install/setup.sh` copies every template in `config/` to `~/.ea/config/`. It
 skips files that already exist. `python3 scripts/install/user_init.py` fills the same
 files from a terminal form. The form has these phases: `identity`, `scheduling`,
-`inbox`, `autonomy`, `groups`, `deadlines`, `style`, `auth`, `drive`, `tone`,
-`reimbursement`, `vip`, `push`, `state`. Use `--phase <name>` to rerun one phase. Use
+`inbox`, `autonomy`, `groups`, `deadlines`, `style`, `auth`, `sorting`, `drive`,
+`tone`, `reimbursement`, `vip`, `push`, `state`. Use `--phase <name>` to rerun one phase. Use
 `--update` to show current values. Use `--answers FILE` to run without a terminal.
 `tests/validate_config.py` names any placeholder left in the files. After the service
 account exists, the directory belongs to ea-bot. Owner tools write it through
@@ -2510,7 +2543,8 @@ builder) is the normal state of a new install.
   auth login`. Where that Claude sorts your mail, the sentinel's
   `owner_claude_login` and the status light say when Anthropic turned its
   last run away. After a sign-in at the computer, both change once mail is
-  sorted again.
+  sorted again. On a Mac a new sign-in does not help there, so both name Codex
+  or `user_init.py --phase sorting`, which turns sorting off.
 - **The Codex sign-in has ended** (the doctor's `ea-bot: Codex login` or
   `your Codex login`, the sentinel's `ea_bot_codex_login` or
   `owner_codex_login`, or the status light's "Codex sign-in needs you"):

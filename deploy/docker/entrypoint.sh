@@ -289,7 +289,7 @@ SETUP_SECRET_KEYS='["graph-client-secret", "slack-bot-token", "slack-app-token",
 # ea-bot's config, so it runs after the mail sign-in: setup_tone_phase),
 # push (the owner's: push.json is owner-private), summary (prints).
 # state runs after the chat questions, since it carries the chat block.
-SETUP_PHASES="identity scheduling inbox autonomy groups deadlines style reimbursement vip"
+SETUP_PHASES="identity scheduling inbox autonomy groups deadlines style sorting reimbursement vip"
 SETUP_PROFILE=""
 # The two chat modes ask for the chat; the reviewer has none.
 setup_has_chat() {

@@ -328,9 +328,9 @@
       return;
     }
     const saved = (r.data.saved || []).map((p) => p.split('/').pop());
-    // The profile, the kind of work and the chat platform decide what the
-    // later screens ask.
-    if (!(await load({ phases: ['profile', 'identity', 'chat'].includes(ph.id) }))) return;
+    // The profile, the kind of work, the chat platform and the mailbox
+    // decide what the later screens ask.
+    if (!(await load({ phases: ['profile', 'identity', 'chat', 'auth'].includes(ph.id) }))) return;
     status([saved.length ? `Saved ${saved.join(', ')}.` : 'Saved.', ...r.data.damaged, ...r.data.kept].join(' '));
     const id = ph.id;
     S.idx = list().findIndex((p) => p.id === id) + 1;

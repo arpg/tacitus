@@ -179,9 +179,10 @@ say("gone")
 def owner_binary() -> str:
     """This user's own Claude Code, '' without one: the one that the mail
     tagger runs (mail_tagger._claude_cmd)."""
-    exe = shutil.which(os.environ.get("EA_CLAUDE_BIN") or "claude")
+    named = os.environ.get("EA_CLAUDE_BIN")
+    exe = shutil.which(named or "claude")
     near = Path.home() / ".local" / "bin" / "claude"
-    return os.path.abspath(exe) if exe else str(near) if near.exists() else ""
+    return os.path.abspath(exe) if exe else str(near) if not named and near.exists() else ""
 
 
 def _as(account: str) -> tuple[list[str], dict | None]:
@@ -354,6 +355,17 @@ def sign_in_command(account: str, exe: str = "") -> str:
     home = codex_harness.BOT_HOME
     return "cd / && " + shlex.join(["sudo", "-u", codex_harness.RESIDENT, "env", f"HOME={home}",
                                     exe or f"{home}/.local/bin/claude", "auth", "login"])
+
+
+# Turns mail sorting on or off (user_init.phase_sorting).
+SORTING_STEP = "python3 scripts/install/user_init.py --phase sorting"
+
+
+def no_sign_in_sorts() -> bool:
+    """A Mac, where a new sign-in of the owner's does not bring mail sorting
+    back: Claude Code keeps it in the keychain, which a job on the schedule
+    cannot open (docs/macos-claude-binary.md)."""
+    return sys.platform == "darwin" and not in_docker()
 
 
 def token_place(account: str) -> str:

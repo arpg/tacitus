@@ -804,6 +804,16 @@ def test_a_lost_claude_that_sorts_the_mail_alerts_with_the_step(codex_sign_in, m
     assert sentinel.check_ea_bot_login()[0] and sentinel.check_owner_codex_login()[0], "one alert, not two"
 
 
+def test_on_a_mac_a_lost_claude_that_sorts_the_mail_names_a_step_that_helps(codex_sign_in, monkeypatch):
+    """A new sign-in goes to the keychain, which no scheduled job can open."""
+    monkeypatch.delenv("EA_CONTAINER", raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    codex_sign_in.update({"up": ["claude"], "sorts": False, "claude_sorts": True, "claude_refused": True})
+    ok, detail = sentinel.check_owner_claude_login()
+    assert not ok and "auth login" not in detail
+    assert "set-hosted codex --task tagging" in detail and detail.endswith("user_init.py --phase sorting")
+
+
 def test_a_claude_that_sorts_no_mail_alerts_nobody(codex_sign_in):
     """Mail sorting is off, or a local model or Codex does it."""
     codex_sign_in.update({"up": ["claude", "codex"], "claude_refused": True})

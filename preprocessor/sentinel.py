@@ -1207,6 +1207,10 @@ def check_owner_claude_login() -> tuple[bool, str]:
         return (True, "the owner's own Claude has no work here; check does not apply")
     if not cl.owner_refused():
         return (True, "no run of the owner's own Claude was turned away for its sign-in")
+    if cl.no_sign_in_sorts():
+        return (False, "Claude cannot sort your mail on this Mac: its sign-in is in the keychain, which a scheduled "
+                       "job cannot open; fix: if Codex is set up, python3 preprocessor/model_routing.py set-hosted "
+                       f"codex --task tagging; else turn mail sorting off: {cl.SORTING_STEP}")
     return (False, "your own Claude, which sorts your mail, is signed out (the last run was turned away for "
                    "its sign-in; after a new sign-in this ends once mail is sorted again); "
                    f"fix: {cl.sign_in_command(cl.OWNER)}")

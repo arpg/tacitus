@@ -126,7 +126,8 @@ Then, in order:
    <phase>` for `identity` (your name, email, role and the institution
    block: domains, the safety-rail domain, the video platform and your
    meeting link), `scheduling`, `inbox`, `autonomy`, `groups`,
-   `deadlines`, `style`, `reimbursement` and `vip`, then `state`. Each
+   `deadlines`, `style`, `sorting` ([Mail sorting](#mail-sorting)),
+   `reimbursement` and `vip`, then `state`. Each
    writes one file under `~/.ea/config/`, mode 0640. Enter takes the
    default; a value still equal to the config template's placeholder
    (`Your Name`, the example role) is never offered as one. `tone` comes
@@ -412,14 +413,20 @@ other. When it ends, Settings, Models says that you are signed out for sorting
 your mail and gives the command. The mail that came in the meantime waits.
 Settings changes back once that mail is sorted.
 
-**Turn it on.** Mail sorting is off until you do this:
+**Turn it on or off.** Setup asks whether to sort new mail as it comes in. Yes is
+the default. It puts labels on each new message (categories in Outlook) and
+moves or deletes nothing. The answer is `mail_tagger.enabled` in
+`~/.ea/config/ea-config.json`. The scheduler has the job while it is `true`. An
+update never turns it on. To change it later, answer the question again and
+restart the scheduler:
 
-1. In `~/.ea/config/ea-config.json`, set `"mail_tagger": {"enabled": true}`.
-2. Add this line to `crontab.extra` ([Modes and cron jobs](#modes-and-cron-jobs)):
+```bash
+docker compose run --rm agent python3 /home/ea-bot/ea-system/scripts/install/user_init.py --phase sorting
+docker compose restart scheduler
+```
 
-   ```
-   */2 * * * *  python3 /opt/ea-system/preprocessor/mail_tagger.py tick >> $HOME/.ea-private/logs/mail-tagger.log 2>&1
-   ```
+A `mail_tagger.py tick` line of your own in `crontab.extra` stays, and the
+scheduler then adds no second one.
 
 ## Config
 
@@ -467,7 +474,7 @@ this split.
   ```
 
   The phases are `identity`, `scheduling`, `inbox`, `autonomy`, `groups`, `deadlines`,
-  `style`, `reimbursement`, `vip`, `state` and `summary`. The `push` phase runs as the
+  `style`, `sorting`, `reimbursement`, `vip`, `state` and `summary`. The `push` phase runs as the
   owner, using `owner` in place of `agent`
   (`/opt/ea-system/scripts/install/user_init.py`). The `auth` phase does not run inside
   the container. It signs in as the user that runs it, so running it as ea-bot would
@@ -587,6 +594,8 @@ in `scripts/install/install_plan.py` defines these lines. SETUP.md, under
   runs. The `chat.json` in the `ea-private` volume names it. The snapshots stay in that volume, so
   they guard against a damaged store, not a lost volume. Copy the volume itself elsewhere to guard
   against a lost volume.
+- **Mail sorting:** every two minutes, when `mail_tagger.enabled` in `ea-config.json` is `true`
+  ([Mail sorting](#mail-sorting)).
 - **Admissions filter and digest:** when `ea-config.json` enables `admissions_filter`. A host
   install adds these two by hand.
 - **Plugins:** one line per schedule of each plugin in `~/.ea/plugins/`. A v1 plugin's own

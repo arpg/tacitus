@@ -167,7 +167,8 @@ def test_the_row_warns_some_days_before_the_login_ends(row, place, monkeypatch):
     got = row(ends=soon.isoformat())
     assert "action" not in got and got["step"] == f"bash {C.TOKEN_SCRIPT}"
     got = row(out=(O,))
-    assert got["words"].startswith("Signed out for sorting your mail.") and got["step"] == "claude auth login"
+    assert "Claude cannot sort your mail on a Mac" in got["words"] and got["step"] == C.SORTING_STEP
+    assert "Codex" not in got["words"] and "pick Codex below" in row("claude", "codex", out=(O,))["words"]
 
 
 def test_the_switch_to_codex_is_named_only_where_codex_is_set_up(row):

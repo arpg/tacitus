@@ -45,14 +45,18 @@ Which jobs a mode gets:
     the deferred sends (the Schedule button);
   - the chat modes where the web chat runs (frontend or shadow web): its
     nightly backup;
+  - with mail sorting on (mail_tagger.enabled, setup's question): the mail
+    tagger, which is left out where a line of the owner's own already
+    runs it;
   - the admissions filter and digest: the Docker schedule writes them
     while the switch is on; setup.sh leaves them to a hand (docs/SETUP.md),
     since an install that has them keeps them outside its fenced block.
 
     python3 scripts/install/install_plan.py cron --profile P --code DIR --log-dir DIR
         [--reports weekdays|daily|none] [--chat 0|1] [--drafting 0|1] [--webchat 0|1]
-        [--crontab -]
+        [--sorting 0|1] [--crontab -]
     python3 scripts/install/install_plan.py webchat --private-dir DIR < ea-config.json
+    python3 scripts/install/install_plan.py sorting < ea-config.json
     python3 scripts/install/install_plan.py requirements --private-dir DIR
         [--profile P] [--config FILE|-]
     python3 scripts/install/install_plan.py missing FILE...
@@ -60,8 +64,9 @@ Which jobs a mode gets:
 `cron` prints setup.sh's block, without the plugins and the fence
 (`--crontab -` reads the crontab there is now on stdin, so a job that a
 line outside the fence runs is not written twice);
-`webchat` prints 1 when the web chat runs, else 0; `requirements` prints
-the requirement files to install, one path a line (`--config -` reads
+`webchat` prints 1 when the web chat runs, else 0; `sorting` prints 1 when
+mail sorting is on, else 0; `requirements` prints the requirement files to
+install, one path a line (`--config -` reads
 ea-config.json on stdin); `missing` prints each package the files name
 that is not installed, and exits 1 when one is. Standard library only
 (ea_config from preprocessor/ for the mode), so install.sh can run it
@@ -90,8 +95,9 @@ EVERY = "every mode"
 CHAT = "the chat modes"
 DRAFTING = "drafting on"
 WEBCHAT = "the web chat"
+SORTING = "the mail sorting switch"
 ADMISSIONS = "the admissions switch"
-NEEDS = (EVERY, CHAT, DRAFTING, WEBCHAT, ADMISSIONS)
+NEEDS = (EVERY, CHAT, DRAFTING, WEBCHAT, SORTING, ADMISSIONS)
 
 # setup.sh's block headings, in its order.
 CHECKS = "checks"
@@ -185,6 +191,10 @@ JOBS = (
         "The web chat's own data (the store, its uploads, the relay key, the pairing\n"
         "token, the closure labels): a snapshot each night in ~/.ea-private/backups/webchat,\n"
         "seven days kept (docs/SETUP.md, 'Web chat', Backups)"),
+    Job("1-59/2 * * * *", "python3 {code}/preprocessor/mail_tagger.py tick", "mail-tagger.log",
+        SORTING, MAINTENANCE,
+        "Mail sorting: every 2 minutes, puts Outlook categories or Gmail labels on new\n"
+        "mail (mail_tagger.enabled in ea-config.json; docs/ea/outlook-categories.md)"),
     Job("20 4 * * 1", "python3 {code}/preprocessor/style_profiles.py sync --days 21",
         "style-profiles.log", DRAFTING, MAINTENANCE,
         "Weekly: refresh the per-contact writing-style profiles from sent mail"),
@@ -200,13 +210,13 @@ JOBS = (
 
 
 def wanted(needs: str, *, chat: bool, drafting: bool, webchat: bool,
-           admissions: bool = False) -> bool:
+           sorting: bool = False, admissions: bool = False) -> bool:
     """Whether a job that needs `needs` is written for an install with
     these features."""
     if needs not in NEEDS:
         raise ValueError(f"unknown need {needs!r}")
     return {EVERY: True, CHAT: chat, DRAFTING: drafting, WEBCHAT: chat and webchat,
-            ADMISSIONS: admissions}[needs]
+            SORTING: sorting, ADMISSIONS: admissions}[needs]
 
 
 def report_jobs(reports: str) -> list[Job]:
@@ -222,13 +232,21 @@ def report_jobs(reports: str) -> list[Job]:
 CRON_BEGIN = "# >>> EA System setup.sh (begin: setup.sh replaces everything to the end line)"
 CRON_END = "# <<< EA System setup.sh (end)"
 
-# A schedule line that runs the health check, wherever its code is: not a
-# comment, not a line that runs it only when the computer starts, and not
-# another program or another verb with a name like it.
-HEALTH_CHECK = re.compile(
-    r"""^(?![ \t]*(?:\#|@reboot\b))(?:(?![ \t]\#).)*?
-        (?:[ \t/"']sentinel\.py["']?|[ \t]-m[ \t]+(?:preprocessor\.)?sentinel)
-        [ \t]+check(?![\w.-])""", re.M | re.X)
+def _runs(module: str, verb: str) -> re.Pattern:
+    """A schedule line that runs preprocessor/`module`.py with `verb`,
+    wherever its code is: not a comment, not a line that runs it only when
+    the computer starts, and not another program or another verb with a
+    name like it."""
+    return re.compile(
+        rf"""^(?![ \t]*(?:\#|@reboot\b))(?:(?![ \t]\#).)*?
+            (?:[ \t/"']{module}\.py["']?|[ \t]-m[ \t]+(?:preprocessor\.)?{module})
+            [ \t]+{verb}(?![\w.-])""", re.M | re.X)
+
+
+HEALTH_CHECK = _runs("sentinel", "check")
+MAIL_SORTING = _runs("mail_tagger", "tick")
+# The table's jobs that a line of the owner's own can already run.
+OWN_LINE = (HEALTH_CHECK, MAIL_SORTING)
 
 
 def outside_block(crontab: str) -> str:
@@ -249,16 +267,16 @@ def outside_block(crontab: str) -> str:
 
 
 def wanted_jobs(*, reports: str, chat: bool, drafting: bool, webchat: bool,
-                admissions: bool = False, own_lines: str = "") -> list[Job]:
+                sorting: bool = False, admissions: bool = False, own_lines: str = "") -> list[Job]:
     """Every job an install with these features gets, reports first, in
     the table's order. `own_lines` are the owner's own cron lines,
-    outside the installer's: when one runs the health check, the table's
-    is left out."""
-    own_check = bool(HEALTH_CHECK.search(own_lines))
+    outside the installer's: when one runs the health check or the mail
+    sorting, the table's is left out."""
+    own = [runs for runs in OWN_LINE if runs.search(own_lines)]
     return report_jobs(reports) + [
         j for j in JOBS if wanted(j.needs, chat=chat, drafting=drafting, webchat=webchat,
-                                  admissions=admissions)
-        and not (own_check and HEALTH_CHECK.search(j.command))]
+                                  sorting=sorting, admissions=admissions)
+        and not any(runs.search(j.command) for runs in own)]
 
 
 def command(job: Job, code) -> str:
@@ -278,7 +296,7 @@ RULE = "# " + "=" * 54
 
 
 def setup_block(*, profile: str, code, log_dir, reports: str, chat: bool, drafting: bool,
-                webchat: bool, own_lines: str = "") -> str:
+                webchat: bool, sorting: bool = False, own_lines: str = "") -> str:
     """The lines setup.sh installs between its fence lines, before the
     plugins: a heading per part, a comment above each line. Admissions
     lines are never among them."""
@@ -291,7 +309,7 @@ def setup_block(*, profile: str, code, log_dir, reports: str, chat: bool, drafti
         return out
 
     mine = wanted_jobs(reports=reports, chat=chat, drafting=drafting, webchat=webchat,
-                       own_lines=own_lines)
+                       sorting=sorting, own_lines=own_lines)
     out = ["", RULE, f"# EA System -- Preprocessor (zero Claude tokens), profile: {profile}", RULE]
     out += block(j for j in mine if j.section == CHECKS)
     out += ["# The preprocessor runs inside each run-agent.sh job below, so it has no",
@@ -352,6 +370,14 @@ def webchat_runs(block) -> bool:
     """The web chat runs: the chat block names it as the frontend or as the
     shadow beside it."""
     return isinstance(block, dict) and "web" in (block.get("frontend"), block.get("shadow"))
+
+
+def sorting_on(cfg) -> bool:
+    """Mail sorting is on in this ea-config.json (a dict): only a literal
+    true turns it on, as the tagger itself reads it
+    (ea_config.mail_tagger_enabled)."""
+    block = cfg.get("mail_tagger") if isinstance(cfg, dict) else None
+    return isinstance(block, dict) and block.get("enabled") is True
 
 
 # ── the Python packages ──────────────────────────────────────────────
@@ -590,9 +616,11 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--chat", type=_flag, default=False)
     c.add_argument("--drafting", type=_flag, default=True)
     c.add_argument("--webchat", type=_flag, default=False)
+    c.add_argument("--sorting", type=_flag, default=False)
     c.add_argument("--crontab", choices=["-"], help="read the crontab there is now on stdin")
     w = sub.add_parser("webchat", help="1 when the web chat runs (ea-config.json on stdin)")
     w.add_argument("--private-dir", required=True)
+    sub.add_parser("sorting", help="1 when mail sorting is on (ea-config.json on stdin)")
     r = sub.add_parser("requirements", help="the requirement files to install, one a line")
     r.add_argument("--private-dir", required=True)
     r.add_argument("--profile", default=None)
@@ -604,7 +632,15 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "cron":
         print(setup_block(profile=a.profile, code=a.code, log_dir=a.log_dir, reports=a.reports,
                           chat=a.chat, drafting=a.drafting, webchat=a.webchat,
+                          sorting=a.sorting,
                           own_lines=outside_block(sys.stdin.read()) if a.crontab else ""))
+        return 0
+    if a.cmd == "sorting":
+        try:
+            cfg = json.loads(sys.stdin.read())
+        except (ValueError, RecursionError):
+            cfg = None
+        print(1 if sorting_on(cfg) else 0)
         return 0
     if a.cmd == "requirements":
         text = None

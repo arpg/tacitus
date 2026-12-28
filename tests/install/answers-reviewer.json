@@ -47,6 +47,7 @@
   "graph-tenant-id": "",
   "graph-sign-in-now": false,
   "google-calendar-now": false,
+  "mail-sorting": true,
 
   "drive-accounts": ["pat.example@example.edu"],
   "google-drive-now": false,

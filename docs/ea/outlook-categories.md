@@ -48,8 +48,8 @@ ledger row closes, the state tag becomes `fyi`.
 ## The tagger
 
 `preprocessor/mail_tagger.py tick` runs from the owner's crontab every
-two minutes (`mail_tagger.enabled` in ea-config.json; `model` names the
-CLI model, `haiku` by default). A tick lists the inbox since the last
+two minutes while `mail_tagger.enabled` in ea-config.json is `true`
+(setup asks; `model` names the CLI model, `haiku` by default). A tick lists the inbox since the last
 tick, sends the rows without `auto-tagged` to the model in one
 tool-less call, validates every answer against the vocabulary above and
 PATCHes the categories; a message the answer leaves out, or gives no

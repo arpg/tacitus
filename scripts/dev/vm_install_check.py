@@ -825,7 +825,7 @@ def step_setup_mode(run, step):
 
 
 SETUP_PHASES = ["identity", "scheduling", "inbox", "autonomy", "groups", "deadlines", "style", "chat",
-                "auth", "drive", "reimbursement", "vip", "state"]
+                "auth", "sorting", "drive", "reimbursement", "vip", "state"]
 
 
 def step_setup_questions(run, step):

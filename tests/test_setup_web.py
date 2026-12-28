@@ -39,6 +39,14 @@ DOCTOR_CI = [sys.executable, str(ROOT / "scripts" / "ea-doctor.py"), "--json", "
 PROFILE_ANSWERS = {"profile": "reviewer", "acknowledged": True}
 
 
+@pytest.fixture(autouse=True)
+def _mail_can_be_sorted(monkeypatch):
+    """The mail sorting question is not asked on a Mac where Claude would
+    sort (test_setup_mail_sorting.py has that case). Here it is asked on
+    every computer."""
+    monkeypatch.setattr(user_init, "mac_claude_sorts", lambda: False)
+
+
 class Client:
     """Raw HTTP to one server, every header under the test's control."""
 
@@ -167,10 +175,10 @@ def test_the_terminal_walks_the_same_questions(monkeypatch, tmp_path):
     # auth phase that follows asks no Slack token; the file's work-kind
     # answer is the pack the later phases follow
     ctx = {"profile": "assistant", "chat": "web", "ex": {}, "files": {},
-           "detected_timezone": "America/Denver", "pack": raw["work-kind"]}
+           "detected_timezone": "America/Denver", "pack": raw["work-kind"], "sorting_ask": True}
     want: set = set()
     for pid in ("identity", "scheduling", "inbox", "autonomy", "groups", "deadlines", "style",
-                "chat", "auth", "drive", "tone", "reimbursement", "vip", "push"):
+                "chat", "auth", "sorting", "drive", "tone", "reimbursement", "vip", "push"):
         _values, errors = Q.resolve(pid, raw, ctx, "terminal", used=want)
         assert not errors, (pid, errors)
     assert used - {"answer-the-first-week-preference-questions-now"} == want
@@ -689,6 +697,9 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     page.check("input[name=f-graph-auth-method][value=skip]")
     expect(page.locator('[data-key="graph-client-id"]')).to_be_hidden()
     expect(page.locator('[data-key="slack-bot-token"]')).to_have_count(0)
+    page.click("#next")
+    expect(page.locator("#title")).to_have_text("Mail sorting")
+    expect(page.locator("input[name=f-mail-sorting]")).to_be_checked()
     expect(page.locator("#next")).to_have_text("Finish")
     page.click("#next")
     expect(page.locator("#finish h1")).to_be_visible()
@@ -708,6 +719,7 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     assert json.loads((cfg / "preprocessor-config.json").read_text())["stale_thread_days"] == 3
     tiers = json.loads((cfg / "autonomy-tiers.json").read_text())["task_tiers"]
     assert tiers["draft_email_response"]["tier"] == "ask-first"
+    assert json.loads((cfg / "ea-config.json").read_text())["mail_tagger"] == {"enabled": True}
     assert json.loads((cfg / "group-senders.json").read_text()) == {}
     # A contact's settings given in chat: the Autonomy screen says they stay.
     held = json.loads((cfg / "autonomy-tiers.json").read_text())
@@ -728,6 +740,8 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
         if title == "Group lists":
             expect(page.locator("#status")).to_contain_text("The settings for 1 contact stay as they are.")
     page.check("input[name=f-graph-auth-method][value=skip]")
+    page.click("#next")
+    expect(page.locator("#title")).to_have_text("Mail sorting")
     page.click("#next")
     expect(page.locator("#title")).to_have_text("Google Drive")
     expect(page.locator('[data-key="drive-accounts"] .later')).to_contain_text("connect Google Drive")
@@ -879,7 +893,7 @@ def test_the_first_run_asks_about_eight_questions_and_names_where_the_rest_go(tm
                      "graph-auth-method", "graph-client-id", "graph-tenant-id",
                      "graph-redirect-uri", "graph-client-secret", "graph-sign-in-now",
                      "google-calendar-now", "slack-bot-token", "slack-app-token",
-                     "slack-channel-id", "slack-channel-name-env", "slack-owner-id"]
+                     "slack-channel-id", "slack-channel-name-env", "slack-owner-id", "mail-sorting"]
     import json as _json
     bank = {row["id"] for row in _json.loads(Q.ONBOARDING_BANK.read_text())["questions"]}
     keys = {q["key"] for q in Q._all_questions()}
@@ -901,7 +915,7 @@ def test_the_first_run_asks_about_eight_questions_and_names_where_the_rest_go(tm
     asked = [q["key"] for ph in Q.describe(ctx) if ph["first_run"] for q in ph["questions"]
              if not q.get("later") and not q.get("when")]
     assert asked == ["profile", "acknowledged", "full-name", "work-email", "work-kind",
-                     "timezone", "chat-platform", "accounts"], asked
+                     "timezone", "chat-platform", "accounts", "mail-sorting"], asked
 
 
 def test_the_first_run_finishes_with_a_complete_config(start, tmp_path):

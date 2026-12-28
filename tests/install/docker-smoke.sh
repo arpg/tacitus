@@ -228,11 +228,12 @@ smoke_owner_logins() {
 }
 
 # What setup printed names the command of the second sign-in, in its own
-# words and in the doctor's row at its end.
+# words and in the doctor's row at its end (a warning has its command on the
+# line under it).
 names_owner_login() {
     local cmd="docker compose run --rm owner $3"
     grep -qF "    $cmd" "$1" || fail "setup does not name the command of the second $2 sign-in"
-    grep -E "^\\[.*$2: sorting mail" "$1" | grep -qF "$cmd" \
+    grep -E -A1 "^\\[.*$2: sorting mail" "$1" | grep -qF "$cmd" \
         || fail "the doctor does not name the command of the second $2 sign-in"
 }
 

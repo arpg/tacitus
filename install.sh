@@ -622,8 +622,8 @@ harness_words() {
     uses codex || return 0
     heading "You sign in to Codex twice"
     say "  Both times you use your own ChatGPT account."
-    say "  - Once in your own account on this computer. This Codex sorts your mail, so"
-    say "    the text of your mail stays with your account."
+    say "  - Once in your own account on this computer. This Codex can sort your"
+    say "    mail, so the text of your mail stays with your account."
     say "  - Once for $PRODUCT, which has an account of its own on this computer. That"
     say "    Codex answers you in the chat and does the scheduled work. It is separate,"
     say "    so it cannot open your files or use your sign-in."

@@ -528,8 +528,9 @@ def remember_sender(state: dict, addr: str, cats: list[str], now: datetime) -> N
 
 
 def _claude_cmd() -> list[str]:
-    exe = os.environ.get("EA_CLAUDE_BIN") or "claude"
-    return [exe]
+    """The owner's Claude Code. A schedule's PATH does not have ~/.local/bin,
+    where its installer puts it, so owner_binary looks there too."""
+    return [claude_login.owner_binary() or os.environ.get("EA_CLAUDE_BIN") or "claude"]
 
 
 def _remote_mode() -> bool:

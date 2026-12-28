@@ -63,7 +63,7 @@ AUTH_DIR = EA_DIR / "auth"
 
 ALL_PHASES = [
     "profile", "identity", "scheduling", "inbox", "autonomy", "groups",
-    "deadlines", "style", "chat", "auth", "drive", "tone", "reimbursement",
+    "deadlines", "style", "chat", "auth", "sorting", "drive", "tone", "reimbursement",
     "vip", "preferences", "push", "state", "summary",
 ]
 
@@ -737,6 +737,8 @@ def context(chat: str | None = None, load: bool = True, tz=None, ask_mac: bool =
            False, or None when none was asked);
     gmail_labels_ask: whether a Gmail install's first sign-in asks for
            label changes (gmail_labels_asked);
+    sorting_ask, sorting_why, sorting_default, sorting_scheduled: whether
+           mail sorting is asked, and what Enter answers (sorting_facts);
     recorded_pack: the pack the install chose (preprocessor/packs.py), or
            None;
     archive_completes: archive-as-completion as the tiers have it, whether
@@ -786,6 +788,7 @@ def context(chat: str | None = None, load: bool = True, tz=None, ask_mac: bool =
         "recorded_gmail_labels": mail.get("labels") if isinstance(mail.get("labels"), bool)
         else None,
         "gmail_labels_ask": gmail_labels_asked(str(mail.get("account") or "")),
+        **sorting_facts(cfg),
         "recorded_outlook": mail.get("backend", "graph") == "graph"
         or cal.get("backend", "graph") == "graph",
         "found_accounts": _once(lambda: found.found(ea_dir, ask_mac=ask_mac)),
@@ -842,6 +845,93 @@ def gmail_token_file(account: str) -> Path:
     named here without its Google imports."""
     safe = account.replace("@", "_at_").replace(".", "_")
     return AUTH_DIR / f"google_token_{safe}_gmail.json"
+
+
+def gmail_takes_labels(mail: dict) -> bool:
+    """Whether the Gmail account may change labels: setup recorded a yes to
+    it (mail.labels), or the sign-in that is there has the permission, which
+    the person can add to it later. A sign-in this account cannot read says
+    nothing."""
+    if mail.get("labels") is True:
+        return True
+    try:
+        scopes = json.loads(gmail_token_file(str(mail.get("account") or "")).read_text()).get("scopes") or []
+    except (OSError, ValueError, AttributeError):
+        return False
+    return "https://www.googleapis.com/auth/gmail.modify" in (scopes.split() if isinstance(scopes, str) else scopes)
+
+
+def mac_claude_sorts() -> bool:
+    """On a Mac, whether Claude is the one that would sort the mail. Claude
+    Code keeps the person's sign-in in the keychain, which a job on the
+    schedule cannot open (docs/macos-claude-binary.md). Which model sorts is
+    the routing table's word once a model is set up; before that, the answer
+    given to install.sh."""
+    if sys.platform != "darwin":
+        return False
+    _ea_config()  # puts preprocessor/ on the path
+    try:
+        import mail_tagger
+        import model_routing
+        if mail_tagger._remote_mode():
+            return False
+        if model_routing.set_up_marks():
+            return model_routing.harness_of(model_routing.hosted_model("tagging")) == "claude"
+    except Exception:  # a record nobody can read names no other model
+        return True
+    picked = owner_steps.recorded_models()
+    return picked != ("codex",) and not (len(picked) > 1 and owner_steps.recorded_harness() == "codex")
+
+
+def no_sorting_why(cfg: dict) -> str:
+    """Why new mail cannot be sorted here, in words for the person; '' when
+    it can. The mailbox must take labels: Outlook does, and Gmail with the
+    label permission. A reviewer that only reads changes nothing."""
+    mail = cfg.get("mail") if isinstance(cfg.get("mail"), dict) else {}
+    backend = mail.get("backend", "graph")
+    if not _ea_config().drafting_on(cfg, _ea_config().resolve_profile(cfg)[1]):
+        return "this setup only reads your mail, so it puts no labels on it."
+    if backend == "gmail" and not gmail_takes_labels(mail):
+        return ("your Gmail sign-in does not allow label changes. To allow them: python3 "
+                f"preprocessor/gmail_client.py setup --email {mail.get('account') or '<you>'} --labels")
+    if backend not in ("graph", "gmail"):
+        return "it needs Outlook or Gmail, and your mail is read from this Mac."
+    if mac_claude_sorts():
+        return ("on a Mac, Claude cannot do it. Your Claude sign-in is in the keychain, which a scheduled job "
+                "cannot open. Codex can, or a model of your own. If you have Codex set up: python3 "
+                "preprocessor/model_routing.py set-hosted codex --task tagging")
+    return ""
+
+
+def install_at_work() -> bool:
+    """The install has run: it has made a briefing or a ledger. A file that
+    is there and closed to this login counts."""
+    for name in ("briefing-latest.json", "obligations-ledger.db"):
+        try:
+            os.stat(STATE_DIR / name)
+            return True
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            return True
+    return False
+
+
+def sorting_facts(cfg: dict) -> dict:
+    """What the mail sorting question needs (mail_tagger.py).
+
+    sorting_why: no_sorting_why. sorting_ask: asked where nothing stands
+    against it, and always where sorting is on, so that it can be turned
+    off. sorting_default: what ea-config.json records, else yes, and no on
+    an install at work: it worked without it, so Enter leaves it that way.
+    sorting_scheduled: the schedule may be written already, so it follows a
+    new answer only after a step of its own (write_sorting)."""
+    tagger = cfg.get("mail_tagger") if isinstance(cfg.get("mail_tagger"), dict) else {}
+    now = tagger.get("enabled") if isinstance(tagger.get("enabled"), bool) else None
+    works, why = install_at_work(), no_sorting_why(cfg)
+    return {"sorting_ask": now is True or not why, "sorting_why": why,
+            "sorting_default": not works if now is None else now,
+            "sorting_scheduled": works or now is not None}
 
 
 def gmail_labels_asked(account: str = "") -> bool:
@@ -1643,7 +1733,8 @@ def write_gmail_choice(account: str, labels: bool | None = None,
     google_calendar_client.py --setup asks for. `labels`, the answer to
     gmail-labels when it was asked, goes into ea-config.json's mail block
     only: it shapes the sign-in line the setup page and the doctor print,
-    and no sign-in reads it. With `calendar` "graph" (an Outlook account
+    and no sign-in reads it. Not asked, the same account keeps the answer
+    it has. With `calendar` "graph" (an Outlook account
     picked beside the Gmail one) the calendar view and colleagues'
     free/busy are Outlook's, and the Gmail calendar counts beside them. A
     calendar read from this Mac stays so (kept_mac_calendar)."""
@@ -1654,6 +1745,9 @@ def write_gmail_choice(account: str, labels: bool | None = None,
     choice = {"mail": {"backend": "gmail", "account": account}, "calendar": mac or cal}
     path = CONFIG_DIR / "ea-config.json"
     data = load_existing("ea-config.json") if present(path) else template_values("ea-config.json")
+    had = data.get("mail") if isinstance(data.get("mail"), dict) else {}
+    if labels is None and str(had.get("account") or "").strip().lower() == account:
+        labels = had.get("labels")
     data.update({k: dict(v) for k, v in choice.items()})
     if data["calendar"]["backend"] == "graph":
         data["calendar"] = {"backend": "graph"}
@@ -1917,6 +2011,23 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
         merge_env_file(EA_DIR / ".env", env_data, mode=0o640)
 
 
+def write_sorting(values: dict, ctx: dict) -> None:
+    """The answer as mail_tagger.enabled in ea-config.json; the file's other
+    keys stay. The schedule carries the job while it is true
+    (install_plan.py). Not asked, nothing is written."""
+    on = values.get("mail-sorting")
+    if not isinstance(on, bool):
+        return
+    path = CONFIG_DIR / "ea-config.json"
+    data = load_existing("ea-config.json") if present(path) else template_values("ea-config.json")
+    kept = data.get("mail_tagger") if isinstance(data.get("mail_tagger"), dict) else {}
+    data["mail_tagger"] = {**kept, "enabled": on}
+    save_config("ea-config.json", data)
+    if ctx.get("sorting_scheduled") and (on or ctx["sorting_default"]):
+        print(("  To start it now: " if on else "  It has stopped. To take it off the schedule too: ")
+              + "./scripts/install/setup.sh --install-cron, or in Docker: docker compose restart scheduler.")
+
+
 def write_drive(values: dict, ctx: dict, sign_in: bool = False) -> dict:
     """The accounts the Drive reader signs in, as `drive_accounts` in
     user-profile.json; the file's other keys stay. With `sign_in` (the
@@ -2109,7 +2220,7 @@ def apply_phase(pid: str, values: dict, ctx: dict, inbox: dict | None = None):
         "profile": write_profile, "identity": write_identity,
         "scheduling": write_scheduling, "inbox": write_inbox,
         "groups": write_groups, "deadlines": write_deadlines, "style": write_style,
-        "chat": write_chat, "auth": write_auth, "drive": write_drive,
+        "chat": write_chat, "auth": write_auth, "sorting": write_sorting, "drive": write_drive,
         "reimbursement": write_reimbursement, "vip": write_vip,
         "push": write_push,
     }[pid]
@@ -2201,6 +2312,18 @@ def phase_auth(ctx: dict):
         ANSWERS = Q.upgrade_answers(ANSWERS, ctx)
     print_intro("auth", ctx)
     write_auth(ask_phase("auth", ctx), ctx, sign_in=True)
+
+
+def phase_sorting(ctx: dict) -> None:
+    """Whether new mail is sorted. The accounts phase may have just written
+    which mailbox is read, so the facts are read again. Where sorting
+    cannot work, one line says why."""
+    ctx.update(sorting_facts(load_existing("ea-config.json")))
+    if ctx["sorting_why"]:
+        print(f"  Mail sorting: {ctx['sorting_why']}")
+    if ctx["sorting_ask"]:
+        print_intro("sorting", ctx)
+        write_sorting(ask_phase("sorting", ctx), ctx)
 
 
 def phase_drive(ctx: dict):
@@ -2693,6 +2816,7 @@ def main():
             "style": lambda: phase_response_style(ctx),
             "chat": lambda: phase_chat(ctx),
             "auth": lambda: phase_auth(ctx),
+            "sorting": lambda: phase_sorting(ctx),
             "drive": lambda: phase_drive(ctx),
             "tone": lambda: phase_tone(args.out, ctx),
             "reimbursement": lambda: phase_reimbursement(ctx),
@@ -2734,6 +2858,7 @@ def main():
         phase_scheduling(ctx)
         phase_chat(ctx)
         phase_auth(ctx)
+        phase_sorting(ctx)
         written = write_later_defaults(ctx)
         if written:
             print(f"  Defaults written for: {', '.join(written)}.")
@@ -2749,6 +2874,7 @@ def main():
         phase_response_style(ctx)
         phase_chat(ctx)
         phase_auth(ctx)
+        phase_sorting(ctx)
         phase_drive(ctx)
         phase_tone(ctx=ctx)
         phase_reimbursement(ctx)

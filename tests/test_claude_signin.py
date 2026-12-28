@@ -136,16 +136,14 @@ def test_a_new_sign_in_that_no_kept_token_hides_ends_the_lost_one(place, monkeyp
     assert C.owner_refused() is not ended
 
 
-@pytest.mark.parametrize("kind", ["linux", "darwin"])
-def test_after_a_sign_in_at_the_computer_settings_says_when_the_row_changes(place, monkeypatch, kind):
+def test_after_a_sign_in_at_the_computer_settings_says_when_the_row_changes(place):
     """The record of the refused run stays until the next one, so the row
     does not only ask for the step that the person has done."""
-    monkeypatch.setattr(sys, "platform", kind)
     C.note_owner("Not logged in. Please run /login")
     assert C.state(O)[0] is True, "the new login is in place"
     row = H._claude_row()
     assert "After you sign in, this changes once mail is sorted again." in row["words"]
-    assert row.get("step") == (None if kind == "linux" else "claude auth login")
+    assert "step" not in row
     C.note_owner("")
     assert H._claude_row() == {"ok": True, "words": "Signed in."}
     (place.homes[O] / ".claude" / "login.json").unlink()

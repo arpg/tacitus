@@ -27,6 +27,14 @@ def _no_pip(monkeypatch):
     monkeypatch.setattr(user_init.install_plan, "pip_run", lambda cmd: 0)
 
 
+@pytest.fixture(autouse=True)
+def _mail_can_be_sorted(monkeypatch):
+    """The mail sorting question is not asked on a Mac where Claude would
+    sort (test_setup_mail_sorting.py has that case). Here it is asked on
+    every computer."""
+    monkeypatch.setattr(user_init, "mac_claude_sorts", lambda: False)
+
+
 ANSWERS = {
     "Full name": "Test User",
     "Primary work email": "test@example.edu",

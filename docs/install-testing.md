@@ -77,7 +77,7 @@ with nothing read from the terminal:
 1. The config, from `tests/install/answers-reviewer.json`:
    `python3 scripts/install/user_init.py --answers <file> --phase <phase>` for each
    config phase (`identity`, `scheduling`, `inbox`, `autonomy`, `groups`,
-   `deadlines`, `style`, `auth`, `reimbursement`, `vip`, `push`,
+   `deadlines`, `style`, `auth`, `sorting`, `reimbursement`, `vip`, `push`,
    `state`). `tone` reads sent mail and `summary` only prints, so neither
    runs. `auth` writes the Graph keys for the device-code flow and skips
    the sign-in.
@@ -183,6 +183,7 @@ setup page reads too. The keys, by phase:
 | style | `style-default`, `style-internal`, `style-external-academic`, `style-student` (the last two on the academic pack only) |
 | chat | `chat-platform` (`web`, `slack`, or `1`-`2`; only on `assistant` and `collaborator`; the web chat is the default), `web-chat-host` (this machine's tailnet name; `public_url` becomes `https://<host>:8444/chat`), `web-chat-login` (the owner's Tailscale login); the two web keys only with `web` |
 | auth | `accounts` (the accounts picked, a list of `kind:address`: `outlook:you@example.edu`, `gmail:you@gmail.com`; Outlook's address may be left out, `outlook:`; the default is the choice an earlier setup recorded, else the work address, as Outlook unless its domain is Gmail's: [Your accounts](SETUP.md#your-accounts)), `mail-account` (whose mail is read, one of the picks; asked with two or more, the first pick by default), the old `mail-source` (`outlook` or `gmail`) and `gmail-account` (still read, as the one pick they name, when `accounts` is absent), `gmail-labels` (a new Gmail install whose Google client may ask for label changes; yes puts `--labels` on the Gmail sign-in) and `gmail-sign-in-now` (when Gmail holds the mail), the Graph keys below only with an Outlook pick: `graph-auth-method` (`1`-`4`, or `confidential`, `device_code`, `interactive`, `skip`), `graph-client-id`, `graph-tenant-id`, `graph-redirect-uri`, `graph-client-secret`, `graph-sign-in-now`, `google-calendar-now`, `slack-bot-token`, `slack-app-token`, `slack-channel-id`, `slack-channel-name-env`, `slack-owner-id` (the Slack keys only in a chat mode with Slack as the chat; the secrets go to `~/.ea-private/secrets.env`) |
+| sorting | `mail-sorting` (yes or no, yes by default, no on an install that has already made a briefing or a ledger without it; `mail_tagger.enabled` in `ea-config.json`); asked with Outlook, or with Gmail and label changes, not of a `reviewer` that writes no drafts, and not on a Mac where Claude would sort (its sign-in is in the keychain); always asked where sorting is on |
 | drive | `drive-accounts` (the Google accounts the Drive reader signs in; `drive_accounts` in `user-profile.json`), `google-drive-now` (the sign-in, terminal only, asked when accounts are listed) |
 | tone | `style-analysis-now` |
 | reimbursement | `reimbursement-configure`, `reimbursement-first-name`, `reimbursement-last-name`, `reimbursement-email`, `reimbursement-affiliation`, `reimbursement-form-url` |

@@ -1559,6 +1559,33 @@ def test_an_answer_ends_the_record_of_a_refused_run(monkeypatch, tmp_path):
     assert noted == ["", ""]
 
 
+def test_a_schedule_finds_the_claude_in_the_owners_home(monkeypatch, tmp_path):
+    """Cron's PATH has no ~/.local/bin, where Claude Code's installer puts it."""
+    import claude_cli
+    import hosted_text
+    import model_routing
+    exe = tmp_path / ".local" / "bin" / "claude"
+    exe.parent.mkdir(parents=True)
+    said = json.dumps({"is_error": False, "result": '{"tags": {"0": {"categories": []}}}', "total_cost_usd": 0.01})
+    exe.write_text(f"#!/bin/sh\ncat >/dev/null\necho '{said}'\n")
+    exe.chmod(0o755)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.delenv("EA_CLAUDE_BIN", raising=False)
+    monkeypatch.setattr(mt, "_remote_mode", lambda: False)
+    monkeypatch.setattr(mt, "_owner_state_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosted_text, "model_for", lambda task: model_routing.BASE)
+    monkeypatch.setattr(model_routing, "need_set_up", lambda *a: None)
+    verdicts, usage = mt.ask_model("p", "haiku")
+    assert verdicts == {"0": {"categories": []}} and "failed" not in usage
+    asked = []
+    monkeypatch.setattr(claude_cli, "_auth_status", asked.append)
+    claude_cli.owner_signed_in()
+    assert asked == [str(exe)], "the sign-in is asked of the same program"
+    monkeypatch.setenv("EA_CLAUDE_BIN", "/opt/made-up/claude")
+    assert mt._claude_cmd() == ["/opt/made-up/claude"], "a program the owner named is the only one"
+
+
 def test_a_missing_program_is_no_answer(monkeypatch, tmp_path):
     import hosted_text
     import model_routing

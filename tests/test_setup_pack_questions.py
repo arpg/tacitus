@@ -18,6 +18,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "install"))
 sys.path.insert(0, str(ROOT / "preprocessor"))
@@ -33,6 +35,14 @@ ACADEMIC_ONLY = ("style-external-academic", "style-student",
 DEFAULTS = {"style-external-academic": "Professional, slightly more formal. Include timezone.",
             "style-student": "Warm, brief.",
             "tier-upload-letter-of-recommendation": "do-and-tell"}
+
+
+@pytest.fixture(autouse=True)
+def _mail_can_be_sorted(monkeypatch):
+    """The mail sorting question is not asked on a Mac where Claude would
+    sort (test_setup_mail_sorting.py has that case). Here it is asked on
+    every computer."""
+    monkeypatch.setattr(user_init, "mac_claude_sorts", lambda: False)
 
 
 def _answers(kind: str) -> dict:
