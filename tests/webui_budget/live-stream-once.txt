@@ -1,1 +1,1 @@
-+10  a live stream is opened again by one chain of tries, a press is timed from when it went, and an item's "Drafting" line does not come back after its Send card
++11  a live stream is opened again by one chain of tries (a return takes over from one that hangs), a press is timed from when it went, and an item's "Drafting" line does not come back after its Send card

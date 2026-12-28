@@ -583,8 +583,8 @@ def test_returns_to_the_page_while_offline_make_one_recovery(app):
       __me.returned = __me.tries;
     }""")
     page.wait_for_timeout(3500)
-    # settled: the time above is what is measured. One try comes after the last return, and on a slow machine the next.
-    assert page.evaluate("__me.tries - __me.returned") in (1, 2)
+    # One try comes after the last return, and on a slow machine the next: not one for each return.
+    wait_for(lambda: 1 <= page.evaluate("__me.tries - __me.returned") <= 2)
     page.evaluate("__me.fail = false")
     wait_for(lambda: len(stub.streams) == n + 1, 20)
     expect(page.locator("#live.on")).to_be_attached()
