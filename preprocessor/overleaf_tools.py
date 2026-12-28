@@ -60,15 +60,17 @@ from contextlib import contextmanager
 from pathlib import Path
 
 try:
+    import owner_trust as _owner_trust
     import publish_gate as _gate
     import safe_git as _sg
 except ModuleNotFoundError:  # imported as preprocessor.overleaf_tools
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import publish_gate as _gate
     from preprocessor import safe_git as _sg
 
 OVERLEAF_GIT = "https://git.overleaf.com"
 PROJECT_URL = "https://www.overleaf.com/project/"
-EA_DIR = Path(os.environ.get("EA_DIR") or (Path.home() / ".ea")).resolve()
+EA_DIR = Path(os.environ.get("EA_DIR") or _owner_trust.default_ea_dir()).resolve()
 GITHUB_DEFAULTS = {"bot_login": "", "bot_email": "", "bot_token_dir": "",
                    "doc_review": {"repo": "", "owner_login": ""}, "sites": {}}
 

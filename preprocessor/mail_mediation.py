@@ -66,7 +66,12 @@ import time
 import uuid
 from pathlib import Path
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+try:
+    import owner_trust as _owner_trust
+except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
+
+EA_DIR = _owner_trust.ea_dir()
 QUEUE = EA_DIR / "state" / "mail-queue"
 CONFIG = EA_DIR / "config" / "ea-config.json"
 

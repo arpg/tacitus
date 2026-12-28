@@ -96,7 +96,7 @@ import role_vocabulary as _vocab  # noqa: E402
 import claude_cli  # noqa: E402
 import privacy_rules  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 EA_BOT_HOME = _owner_trust.resident_home("ea-bot")
 REPO = Path(__file__).resolve().parent.parent
 

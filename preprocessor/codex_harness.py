@@ -80,7 +80,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 RESIDENT = owner_trust.resident_user()
 BOT_HOME = owner_trust.resident_home()
 BOT_TREE = Path(os.environ.get("EA_BOT_SCRIPT_DIR", str(BOT_HOME / "ea-system")))
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = owner_trust.ea_dir()
 
 STORE = "codex-ghost"
 TURNS = f"{STORE}/turns.jsonl"

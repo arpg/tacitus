@@ -100,12 +100,14 @@ from pathlib import Path
 from typing import Optional
 
 try:
+    import owner_trust as _ot
     import release_packages  # noqa: F401  (this release's pinned packages first, docs/updates.md)
 except ModuleNotFoundError:  # imported as preprocessor.<module>
+    from preprocessor import owner_trust as _ot
     from preprocessor import release_packages  # noqa: F401
 import requests
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _ot.ea_dir()
 WEBHOOKS_FILE = EA_DIR / "config" / "slack_webhooks.json"
 
 # Multi-post split marker. When this string appears in the text passed

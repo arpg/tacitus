@@ -190,12 +190,17 @@ def private_dir() -> Path:
     return Path(os.environ.get("EA_PRIVATE_DIR") or default_private_dir())
 
 
+def default_ea_dir() -> Path:
+    """`~/.ea`: the default for EA_DIR, shared by every module that needs
+    the EA tree. For a test file run by hand with no tree named
+    (hand_run_test) it is NO_EA_DIR."""
+    return Path(NO_EA_DIR) if hand_run_test() else Path.home() / ".ea"
+
+
 def ea_dir() -> Path:
     """The EA tree this process uses (EA_DIR, default ~/.ea), read at call
     time so it follows the environment."""
-    if "EA_DIR" not in os.environ and hand_run_test():
-        return Path(NO_EA_DIR)
-    return Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+    return Path(os.environ["EA_DIR"]) if "EA_DIR" in os.environ else default_ea_dir()
 
 
 def install_ea_dir() -> Path:

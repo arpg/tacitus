@@ -68,7 +68,7 @@ import owner_trust as _owner_trust  # noqa: E402
 import resident_io as _rio  # noqa: E402
 import user_tz as _user_tz  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 # Shared with scheduling_engine (log-decision) and read by the resident, so it
 # stays in resident space and is rewritten with the resident's access.
 DECISIONS_FILE = EA_DIR / "state" / "scheduling-decisions.json"

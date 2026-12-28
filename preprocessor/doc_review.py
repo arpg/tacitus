@@ -61,9 +61,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 try:
+    import owner_trust as _owner_trust
     import brand as _brand
     import safe_git as _sg
 except ModuleNotFoundError:  # imported as preprocessor.doc_review
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import brand as _brand
     from preprocessor import safe_git as _sg
 
@@ -72,7 +74,7 @@ DOC_DIR = "docs"
 API = "https://api.github.com"
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$")
 THREAD_KEY_RE = re.compile(r"^[^\s\]]{1,400}$")
-EA_DIR = Path(os.environ.get("EA_DIR") or (Path.home() / ".ea")).resolve()
+EA_DIR = Path(os.environ.get("EA_DIR") or _owner_trust.default_ea_dir()).resolve()
 GITHUB_DEFAULTS = {"bot_login": "", "bot_email": "", "bot_token_dir": "",
                    "doc_review": {"repo": "", "owner_login": ""}, "sites": {}}
 

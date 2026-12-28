@@ -107,6 +107,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import remote_llm  # noqa: E402
+import owner_trust as _owner_trust  # noqa: E402
 
 LEVELS = ("local", "facts", "summary", "full")
 RANK = {lvl: i for i, lvl in enumerate(LEVELS)}
@@ -308,13 +309,13 @@ def rule_privacy(rule: dict) -> dict | None:
 def prefs_path() -> Path:
     """The preferences store as the EA_DIR of this call names it: where the
     privacy rules lived before the owner store (adopt() reads it once)."""
-    ea = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+    ea = _owner_trust.ea_dir()
     return ea / "config" / "preferences.json"
 
 
 def view_path() -> Path:
     """The owner's copy of the rules for display, in the EA tree's state."""
-    ea = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+    ea = _owner_trust.ea_dir()
     return ea / "state" / VIEW_FILE
 
 

@@ -79,8 +79,9 @@ sys.path.insert(0, str(REPO / "preprocessor"))
 
 import closure_harness as ch  # noqa: E402  (where the real corpus lives)
 import closure_metrics as cm  # noqa: E402  (signal_of, reused not reimplemented)
+import owner_trust  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = owner_trust.ea_dir()
 SCRUBBER_LOG = EA_DIR / "logs" / "closure-scrubber.log"
 MISSED_LOG = EA_DIR / "logs" / "missed-closures.log"
 VETO_STATE = EA_DIR / "state" / "closure-scrubber-vetoes.json"

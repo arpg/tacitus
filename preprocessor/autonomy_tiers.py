@@ -46,7 +46,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import owner_trust as _owner_trust  # noqa: E402
 import resident_io as _resident_io  # noqa: E402
 
-EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+EA_DIR = _owner_trust.ea_dir()
 TIERS_FILE = EA_DIR / "config" / "autonomy-tiers.json"
 STORE_NAME = "autonomy-tiers.json"
 STORE_LOCK = ".autonomy-tiers.lock"

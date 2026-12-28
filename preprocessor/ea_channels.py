@@ -43,17 +43,18 @@ resident_io.update_text, which locks the same file a resident writer locks.
 from __future__ import annotations
 
 import json
-import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
 
 try:
+    import owner_trust as _owner_trust
     import resident_io as _rio
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import resident_io as _rio
 
-EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
+EA_DIR = _owner_trust.ea_dir()
 REGISTRY = EA_DIR / "config" / "ea-channels.json"
 NAME_PREFIX = "ea-"
 SESSION_PREFIX = "tmp-"
