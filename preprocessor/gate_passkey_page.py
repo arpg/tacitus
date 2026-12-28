@@ -10,8 +10,9 @@ gate. A process of the owner's user can write a request and cannot
 install one.
 
 GET   {"gate": the gate is installed, "passkeys": how many keys the gate
-       has, "origins": the addresses they are for, as far as known,
-       "pending": {"code", "at"} or None, "challenge", "user", "command"}
+       has, "unusable": its passkey file is there and cannot be used, "origins": the addresses they are for, as far as known,
+       "pending": {"code", "at"} or None, "challenge", "user", "command",
+       "status_command": says what to do about a file that cannot be used}
 POST  {"id", "public_key", "alg", "client_data_json", "rp_id"} from
       navigator.credentials.create: kept as the request; the answer is
       GET's.
@@ -47,6 +48,7 @@ PENDING = "gate-passkey-pending.json"
 # passkey for Send). Never a key, an id or anything a proof is made of.
 ORIGINS = "gate-passkey-origins.json"
 COMMAND = "sudo bash deploy/enable-graph-gate.sh --passkey"
+STATUS_COMMAND = "sudo bash deploy/enable-graph-gate.sh --status"
 ES256 = -7
 
 
@@ -229,11 +231,12 @@ class PasskeySettings:
         info = gate.info(fresh=True) if on else {}
         held = read_pending()
         owner = str(getattr(self.fe, "owner_id", "") or "owner")
-        return {"gate": on, "passkeys": int(info.get("passkeys") or 0), "origins": origins() if on else [],
+        return {"gate": on, "passkeys": int(info.get("passkeys") or 0),
+                "unusable": bool(info.get("passkeys_unusable")), "origins": origins() if on else [],
                 "pending": {"code": passkey.code_of(held["public_key"]), "at": held.get("at")} if held else None,
                 "challenge": passkey.b64u(os.urandom(32)),
                 "user": {"id": passkey.b64u(hashlib.sha256(owner.encode()).digest()[:16]), "name": owner[:64]},
-                "command": COMMAND}
+                "command": COMMAND, "status_command": STATUS_COMMAND}
 
     def save(self, body: Any, who: dict | None = None) -> dict:
         if not gate.on():

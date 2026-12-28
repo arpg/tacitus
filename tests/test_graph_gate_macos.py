@@ -639,6 +639,13 @@ def test_the_doctor_names_where_a_macs_gate_says_why(tmp_path, monkeypatch):
     doctor.check_auth(tmp_path, env={})
     ((detail, fix),) = [(d, f) for n, d, f in rows if n == "auth: graph sign-in (the Graph gate)"]
     assert "could not renew it: made up" in detail and "--status" in fix      # and no word to sign in again
+    monkeypatch.setattr(graph_gate_client, "info", lambda fresh=False: {
+        "ok": True, "signed_in": True, "mode": "enforce", "passkeys_unusable": True})
+    failed = []
+    monkeypatch.setattr(doctor, "fail", lambda name, detail="", fix="", **k: failed.append((name, detail, fix)))
+    doctor.check_auth(tmp_path, env={})
+    ((detail, fix),) = [(d, f) for n, d, f in failed if n == "auth: graph sign-in (the Graph gate)"]
+    assert "passkey file cannot be used" in detail and "--status" in fix
 
 
 # -- Linux -------------------------------------------------------------------------------

@@ -2050,7 +2050,8 @@ then `--update` when the audit says its list differs
     the request's code and address, asks the owner to compare the code with the one the app shows,
     and writes the public half to `/etc/ea-gate/passkeys.json` (root's file, read by the gate). No
     process of the owner's user can write that file. None has the private half, which never leaves
-    the device.
+    the device. A file that is there and cannot be used does not count as
+    no passkey: the gate refuses each send, and `--status` says what to do.
   - *A send.* A tap on Send, Schedule, or Send all in the web app is first answered 428 with a
     challenge. The gate made this challenge for exactly the drafts of that card and the content
     fingerprints the card showed. The device signs it (a face, a finger, the device's code). The app

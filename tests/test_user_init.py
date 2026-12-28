@@ -4,6 +4,7 @@ offered."""
 import builtins
 import json
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -718,6 +719,7 @@ def test_an_account_added_after_the_root_step_is_written_as_the_resident(monkeyp
     monkeypatch.setattr(resident_io, "_owner_check", lambda: False)
     user_init.write_auth(dict(values), ctx)
     assert asked == {}, "before the root step"
+    monkeypatch.setattr(resident_io, "_availability", lambda: False)   # no sudo in a test
     monkeypatch.setattr(resident_io, "_owner_check", lambda: True)
     monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: tmp_path / "other")
     user_init.write_auth(dict(values), ctx)
@@ -765,6 +767,7 @@ def test_settings_this_login_cannot_read_are_never_written_over(monkeypatch, tmp
                         lambda path, text, mode: asked.append(Path(path).name) or True)
     monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: tree)
     monkeypatch.setattr(resident_io, "_owner_check", lambda: True)
+    monkeypatch.setattr(resident_io, "_availability", lambda: False)   # no sudo in a test
     shut = [home] if closed == "tree" else list(kept)
     for path in shut:
         path.chmod(0)
@@ -790,6 +793,87 @@ def test_settings_this_login_cannot_read_are_never_written_over(monkeypatch, tmp
     assert asked == ["group-senders.json"]
 
 
+READERS = {
+    "group-senders.json": lambda: user_init.load_existing("group-senders.json"),
+    "ea-config.json": lambda: user_init.close_damaged("ea-config.json"),
+    "user-profile.json": lambda: user_init.save_config("user-profile.json", {}),
+    "vip_senders.txt": lambda: user_init.write_vip({"vip-addresses": ["b@example.org"]}),
+    ".env": lambda: user_init.merge_env_file(user_init.EA_DIR / ".env", {"NEW": "1"}),
+    "autonomy-tiers.json": lambda: user_init.archive_default(),
+}
+
+
+@pytest.mark.parametrize("name", READERS)
+def test_after_the_root_step_settings_are_read_as_the_resident(monkeypatch, tmp_path, name):
+    """What a phase puts back into the resident's tree is what the resident
+    can read: each read goes through resident_io, and one it refuses stops
+    the phase with nothing written. On a tree of this account's own the
+    phases read the file themselves."""
+    import owner_trust
+    import resident_io
+    cfg = _tree(monkeypatch, tmp_path)
+    path = cfg.parent / name if name == ".env" else cfg / name
+    text = "A=1\n" if name in (".env", "vip_senders.txt") else '{"a": 1}'
+    path.write_text(text)
+    asked, wrote, real = [], [], resident_io.read_bytes
+    monkeypatch.setattr(resident_io, "read_bytes", lambda p: asked.append(Path(p).name) or real(p))
+    monkeypatch.setattr(resident_io, "replace_text", lambda p, *a, **k: wrote.append(Path(p).name) or True)
+    monkeypatch.setattr(resident_io, "replace_bytes", lambda p, *a, **k: wrote.append(Path(p).name) or True)
+    monkeypatch.setattr(resident_io, "_availability", lambda: False)   # no sudo in a test
+    monkeypatch.setattr(owner_trust, "install_ea_dir", lambda: cfg.parent)
+    monkeypatch.setattr(resident_io, "_owner_check", lambda: False)
+    READERS[name]()
+    assert asked == wrote == []
+    path.write_text(text)
+    monkeypatch.setattr(resident_io, "_owner_check", lambda: True)
+    READERS[name]()
+    assert set(asked) == {name} and set(wrote) <= {name}
+    wrote.clear()
+    elsewhere = tmp_path / "elsewhere"
+    path.rename(elsewhere)
+    path.symlink_to(elsewhere)
+    for data in (text, "{damaged"):
+        elsewhere.write_text(data)
+        with pytest.raises(SystemExit, match="left it as it is") as stop:
+            READERS[name]()
+        assert str(path) in str(stop.value) and wrote == [] and path.is_symlink()
+
+
+@pytest.fixture
+def no_wait():
+    """A read that waits fails its test after 20 seconds."""
+    def late(*_):
+        raise RuntimeError("the read waits")
+
+    held = signal.signal(signal.SIGALRM, late)
+    signal.alarm(20)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, held)
+
+
+@pytest.mark.parametrize("name", READERS)
+def test_a_setting_that_is_no_plain_file_stops_the_phase(monkeypatch, tmp_path, no_wait, name):
+    """The open does not wait: a phase stops at once and names the file."""
+    cfg = _tree(monkeypatch, tmp_path)
+    path = cfg.parent / name if name == ".env" else cfg / name
+    os.mkfifo(path)
+    with pytest.raises(SystemExit, match="is not a plain file.*left it as it is") as stop:
+        READERS[name]()
+    assert str(path) in str(stop.value) and path.is_fifo()
+
+
+@pytest.mark.parametrize("read", [lambda: user_init.merge_env_file(user_init.EA_DIR / ".env", {"NEW": "1"}),
+                                  lambda: user_init.recorded_graph_method(), lambda: user_init.read_vips()])
+def test_a_text_file_that_is_not_utf8_stops_the_phase(monkeypatch, tmp_path, read):
+    cfg = _tree(monkeypatch, tmp_path)
+    for path in (cfg.parent / ".env", cfg / "vip_senders.txt"):
+        path.write_bytes(b"A=caf\xe9\n")
+    with pytest.raises(SystemExit, match=r"not UTF-8 text \(byte 6\).*Correct that character"):
+        read()
+    assert (cfg.parent / ".env").read_bytes() == b"A=caf\xe9\n"
+
+
 # ── a damaged settings file ──────────────────────────────────────────
 
 def _tree(monkeypatch, tmp_path) -> Path:
@@ -808,7 +892,7 @@ def _kept(cfg: Path, name: str) -> list[Path]:
 
 
 @pytest.mark.parametrize("held", [b'{"ea_managed_calendar": {"calendar_id": "made-up"}, "timezone": "UTC"',
-                                  b'{"timezone": "caf\xe9"}', b'["a list"]'])
+                                  b'{"timezone": "caf\xe9"}', b'["a list"]', b"[" * 200000])
 def test_a_damaged_file_is_kept_beside_the_new_one(monkeypatch, tmp_path, capsys, held):
     """A phase that saves a settings file it cannot parse leaves the old
     text on disk, at no wider a mode, and says so once."""
@@ -851,8 +935,12 @@ def test_a_damaged_file_that_cannot_be_copied_is_not_replaced(monkeypatch, tmp_p
     path = cfg / "group-senders.json"
     path.write_text("{damaged")
 
-    def full(*a, **k):
-        raise OSError(28, "No space left on device")
+    real = os.open
+
+    def full(p, flags, *a, **k):
+        if flags & os.O_CREAT:
+            raise OSError(28, "No space left on device")
+        return real(p, flags, *a, **k)
 
     with monkeypatch.context() as m:
         m.setattr(user_init.os, "open", full)
@@ -892,7 +980,7 @@ def test_after_the_root_step_a_damaged_file_is_copied_as_the_resident(monkeypatc
     assert os.listdir(cfg) == [path.name], "this process itself writes nothing there"
     wrote.clear()
     readable["yes"] = False
-    with pytest.raises(SystemExit, match="was not replaced"):
+    with pytest.raises(SystemExit, match="left it as it is"):
         user_init.save_config(path.name, {})
     readable["yes"] = True
     monkeypatch.setattr(resident_io, "replace_bytes", lambda *a, **k: False)

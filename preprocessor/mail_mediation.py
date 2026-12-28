@@ -41,6 +41,7 @@ the ea-bot euid:
 3. ``MEDIATOR_UNIT`` exists          -> mediate. The systemd unit lives in
    root-owned ``/etc/systemd/system``; ea-bot can neither create nor remove it,
    so its presence is un-forgeable evidence that this host runs mediation.
+   In Docker, which has no unit, the containers' own EA_MAIL_MEDIATION is it.
    An unreadable/malformed/absent config CANNOT turn that off (fail closed): if
    the mediator is down, SAFE verbs time out. A mail outage is the accepted
    failure mode; an open gate is not.
@@ -1113,6 +1114,15 @@ def _is_resident() -> bool:
         return False
 
 
+def _mediator_installed() -> bool:
+    """Evidence of mediation that is not the resident's to write: the
+    service's unit or, in Docker, which has no unit, the setting compose.yaml
+    gives every container (on, unless EA_MAIL_MEDIATION is 0). The image's
+    sudo rule keeps it for a process started as the resident."""
+    return MEDIATOR_UNIT.exists() or (os.environ.get("EA_CONTAINER") == "docker"
+                                      and os.environ.get("EA_MAIL_MEDIATION") != "0")
+
+
 def mediation_active_for_resident() -> bool:
     """Is the resident mediated on this host? Answerable from EITHER side.
 
@@ -1123,7 +1133,7 @@ def mediation_active_for_resident() -> bool:
     """
     if _trusted_off_switch():
         return False
-    if MEDIATOR_UNIT.exists():
+    if _mediator_installed():
         return True             # installed -> mediate, whatever the config says
     return _config_state() is True
 

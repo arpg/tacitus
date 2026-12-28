@@ -783,6 +783,37 @@ def test_with_a_passkey_the_callers_word_does_not_send():
     assert ask(g, "POST", SEND, json={}, confirm=WORD)["refused"]
 
 
+@pytest.mark.parametrize("text", ["", "{half", "[]", "{}", '{"keys": null}', '{"keys": [{"id": "x"}]}', "[" * 200000],
+                         ids=str.__len__)
+def test_a_passkey_file_that_cannot_be_used_sends_nothing(text):
+    """It does not count as no passkey installed. Reads go on."""
+    g, up, lines, _phone = proofed()
+    g._passkeys = lambda: pk.load_keys(text)
+    got = ask(g, "POST", SEND, json={}, confirm=WORD)
+    assert got["refused"] and "passkey file cannot be used" in got["why"] and up.calls == []
+    assert lines[-1]["verdict"] == "refused" and lines[-1]["proof"] == "unknown"
+    info = g.handle({"op": "info"}, (1000, 1))
+    assert info["passkeys"] == 0 and info["passkeys_unusable"] is True
+    got = g.handle({"op": "challenge", "items": [{"id": "AAA=", "fingerprint": "f1"}]}, (1000, 1))
+    assert "passkey file cannot be used" in got["why"]
+    assert not ask(g, "GET", f"{G}/me/messages/AAA=").get("refused")
+    g.mode = gate_mod.OBSERVE
+    ask(g, "POST", SEND, json={}, confirm=WORD)
+    assert [c["method"] for c in up.calls][-1] == "POST"
+    assert [l["verdict"] for l in lines if l.get("proof") == "unknown" and "verdict" in l] == ["refused", "observed"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+def test_the_gate_tells_no_passkey_file_from_one_it_cannot_open(tmp_path):
+    path = tmp_path / "passkeys.json"
+    assert gate_mod.read_passkeys(str(path)) == []
+    path.write_text(json.dumps({"keys": []}))
+    assert gate_mod.read_passkeys(str(path)) == []
+    path.chmod(0)
+    with pytest.raises(OSError):
+        gate_mod.read_passkeys(str(path))
+
+
 def test_a_ticket_is_for_one_draft_and_one_content():
     g, up, _, phone = proofed()
     tap(g, phone, [{"id": "AAA=", "fingerprint": "f1"}])
