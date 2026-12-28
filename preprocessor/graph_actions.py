@@ -1076,6 +1076,13 @@ def _addrs(msg: dict, key: str) -> list:
             if (r.get("emailAddress") or {}).get("address")]
 
 
+def _hidden(msg: dict) -> dict:
+    """{"bcc": addresses} of the user's own message that has some, else {}:
+    the keep rules read everyone on a message (privacy_rules.participants)."""
+    bcc = _addrs(msg, "bccRecipients")
+    return {"bcc": bcc} if bcc else {}
+
+
 def _whole_score(m: dict, shown: str) -> dict:
     """What a row that shows a part of its message's text says of the rest
     (admissions_filter.whole_score)."""
@@ -1133,6 +1140,7 @@ def cmd_get_conversation(args):
             "from": sender,
             "to": _addrs(m, "toRecipients"),
             "cc": _addrs(m, "ccRecipients"),
+            **_hidden(m),
             "sent": m.get("receivedDateTime") or m.get("sentDateTime", ""),
             "is_draft": bool(m.get("isDraft")),
             **_sent_copy(m, own_addrs),
@@ -1281,6 +1289,7 @@ def cmd_get_message(args):
         "from": msg.get("from", {}).get("emailAddress", {}),
         "to": [r.get("emailAddress", {}) for r in msg.get("toRecipients", [])],
         "cc": [r.get("emailAddress", {}) for r in msg.get("ccRecipients", [])],
+        **_hidden(msg),
         "received": msg.get("receivedDateTime"),
         "body": msg.get("body", {}).get("content", ""),
         "body_type": msg.get("body", {}).get("contentType", ""),
@@ -1836,6 +1845,7 @@ def cmd_search_mail(args):
             "conversation_id": m.get("conversationId", ""),
             "to": _addrs(m, "toRecipients"),
             "cc": _addrs(m, "ccRecipients"),
+            **_hidden(m),
             "preview": m.get("bodyPreview", "")[:300],
         })
 
@@ -1925,6 +1935,7 @@ def cmd_list_mail(args):
                    for r in (m.get("toRecipients") or [])],
             "cc": [(r.get("emailAddress") or {}).get("address", "")
                    for r in (m.get("ccRecipients") or [])],
+            **_hidden(m),
             "preview": m.get("bodyPreview", "")[:300],
         })
     print(json.dumps(output, indent=2))

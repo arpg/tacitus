@@ -61,10 +61,11 @@ from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from email.utils import getaddresses, parseaddr
+from email.utils import parseaddr
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import address_lines  # noqa: E402
 
 PROTOCOL_VERSION = 1
 SCOPE_FILE = "native-accounts.json"
@@ -678,7 +679,7 @@ def graph_message(rec: dict, *, role: str = "", full: bool = False) -> dict:
     """A helper message record as the Graph message fields graph_client
     selects (MAIL_FIELDS, and `body` when full). Mail has no categories;
     `parentFolderId` is "<account>/<mailbox>"."""
-    name, address = parseaddr(rec.get("sender") or "")
+    name, address, others = address_lines.sender(rec.get("sender"))
     mid = bare_message_id(rec.get("message_id"))
     content = str(rec.get("content") or "")
     preview = str(rec.get("preview") or content)[:255]
@@ -690,6 +691,7 @@ def graph_message(rec: dict, *, role: str = "", full: bool = False) -> dict:
         "from": _addr(name, address),
         "toRecipients": _recipients(rec.get("to")),
         "ccRecipients": _recipients(rec.get("cc")),
+        "bccRecipients": _recipients(rec.get("bcc")) + [_addr("", a) for a in others],
         "receivedDateTime": _graph_time(rec.get("date_received")),
         "sentDateTime": _graph_time(rec.get("date_sent")),
         "bodyPreview": " ".join(preview.split())[:255],

@@ -357,8 +357,9 @@ def test_the_mail_question_asks_the_gates_own_decision_for_the_assistant_account
     assert {c[2] for c in calls} == {"assistant-made-up"}
     calls.clear()
     monkeypatch.setattr(mp, "_FILE_THREADS", {})
-    _ask_with_files(change=lambda msgs: msgs[1].update(bccRecipients=[{"emailAddress": {"address": OFFICER}}]))
-    assert {c[2] for c in calls} == {""}
+    out, asked = _ask_with_files(change=lambda msgs: msgs[1].update(
+        bccRecipients=[{"emailAddress": {"address": OFFICER}}]))
+    assert out["error"] == mail_ask.LOCAL_REFUSAL and not asked and calls == []
 
 
 def test_a_mail_question_about_a_thread_that_quotes_a_kept_person_reads_no_file(env, monkeypatch):

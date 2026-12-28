@@ -275,7 +275,7 @@ class Gate:
         import mail_privacy
         msg = self.msgs.get(item.get("message_id") or item.get("id") or "") or {}
         people = ([mail_privacy._addr(msg.get("from"))] + mail_privacy._addrs(msg.get("toRecipients"))
-                  + mail_privacy._addrs(msg.get("ccRecipients")))
+                  + mail_privacy._addrs(msg.get("ccRecipients")) + mail_privacy._addrs(msg.get("bccRecipients")))
         frm = item.get("from")
         people.append(frm if isinstance(frm, str) else mail_privacy._addr(frm))
         return any(remote_llm.keep_reason(a, self.cfg) for a in people if a)

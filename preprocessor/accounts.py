@@ -89,8 +89,8 @@ same list as data; tests/test_accounts.py checks each backend against it.
 
 A *message* is a dict in Graph's camelCase shape with at least `id`,
 `conversationId`, `subject`, `bodyPreview`, `from` and `sender`
-(`{"emailAddress": {"address", "name"}}`), `toRecipients` and
-`ccRecipients` (lists of the same), `receivedDateTime` and
+(`{"emailAddress": {"address", "name"}}`), `toRecipients`,
+`ccRecipients` and `bccRecipients` (lists of the same), `receivedDateTime` and
 `sentDateTime` (ISO 8601, UTC), `importance`, `isRead`, `isDraft`,
 `hasAttachments`, `categories` and `flag` (`{"flagStatus"}`), newest
 first; `body` (`{"contentType", "content"}`) as well when the full body

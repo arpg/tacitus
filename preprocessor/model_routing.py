@@ -979,9 +979,10 @@ def local_ready(cfg: dict) -> bool:
 
 def keeps_mail(cfg: dict) -> bool:
     """The keep levels of mail are in force: with a local model set up, and
-    while the file that says so cannot be read (remote_llm.config,
-    `keep_unread`)."""
-    return local_ready(cfg) or bool(cfg.get("keep_unread"))
+    while the file that says so cannot be read, or names one that cannot be
+    used beside a keep list (remote_llm.config, `keep_unread` and
+    `keep_held`)."""
+    return local_ready(cfg) or bool(cfg.get("keep_unread") or cfg.get("keep_held"))
 
 
 def keep_listed(cfg: dict) -> bool:

@@ -24,7 +24,7 @@
 # Usage:
 #   owner-io.sh check PATH            print "owner" or "shared", a tab, the path used
 #   owner-io.sh read PATH             copy the regular file PATH to stdout
-#   owner-io.sh write PATH            copy stdin to PATH
+#   owner-io.sh write PATH            copy stdin to PATH, a new or a regular file
 #   owner-io.sh mkdir PATH            mkdir -p PATH
 #   owner-io.sh touch PATH            touch PATH
 #   owner-io.sh rm PATH               rm -f PATH (the entry, never a link target)
@@ -352,6 +352,10 @@ do_read() {
     fi
 }
 
+# Copy stdin to a new name or a regular file: anything else at the name is
+# refused, never opened.
+_WRITE='if [ -e "$1" ] && ! [ -f "$1" ]; then echo "owner-io: $1 is not a regular file" >&2; exit 1; fi; exec cat > "$1"'
+
 # Blank when absent, the content when readable, one stderr line otherwise.
 read_if_present() {
     if [ -e "$1" ] || [ -L "$1" ]; then
@@ -374,9 +378,9 @@ case "$cmd" in
         [ $# -eq 2 ] || usage
         where check "$2" || exit 1
         if [ "$KIND" = owner ]; then
-            cat > "$WHERE"
+            sh -c "$_WRITE" sh "$WHERE"
         else
-            as_bot sh -c 'umask 002 && exec cat > "$1"' sh "$WHERE"
+            as_bot sh -c "umask 002 && $_WRITE" sh "$WHERE"
         fi ;;
     mkdir)
         [ $# -eq 2 ] || usage

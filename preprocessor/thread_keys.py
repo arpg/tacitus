@@ -123,7 +123,7 @@ import ledger  # noqa: E402
 # and never written.
 FIELDS = ("id", "conversationId", "parentFolderId", "from", "receivedDateTime",
           "internetMessageId", "internetMessageHeaders",
-          "toRecipients", "ccRecipients", "subject", "body")
+          "toRecipients", "ccRecipients", "bccRecipients", "subject", "body")
 # Lines intake fills in one run, and the seconds it may spend on them.
 FILL_PER_RUN = 8
 FILL_SECONDS = 20.0
