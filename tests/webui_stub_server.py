@@ -26,8 +26,9 @@ answers it with the bot's receipts (`intake`), recorded in `intakes`.
 `emit_bot` (or POST /_stub/emit) posts a bot message from outside, and
 `--tick N` posts one every N seconds. `drop_streams` closes the open
 streams (and can refuse the next ones); `streams` records how each stream
-request asked to resume. `--pair-token T` makes every API route answer
-401 until the browser pairs with T. `relay_pairing=True` runs a relay that
+request asked to resume and the last event it `sent`. `--pair-token T`
+makes every API route answer 401 until the browser pairs with T.
+`relay_pairing=True` runs a relay that
 pairs only through its own copy of the app (a bot with no public_url, on
 this machine): /api/me says `relay`, `pairs` records each pairing,
 `devices` are the paired devices "Add a device" lists, and `approvals`
@@ -2490,7 +2491,8 @@ class Handler(BaseHTTPRequestHandler):
         header = self.headers.get("Last-Event-ID")
         last = header or q.get("since", [""])[0]
         with s.cond:
-            s.streams.append({"last_event_id": header, "since": q.get("since", [None])[0]})
+            stream = {"last_event_id": header, "since": q.get("since", [None])[0], "sent": 0}
+            s.streams.append(stream)
             refuse = s.refuse_streams > 0
             s.refuse_streams -= refuse
             sent = int(last) if str(last).isdigit() else s.eseq
@@ -2518,6 +2520,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(f"id: {seq}\nevent: {typ}\ndata: {json.dumps(data)}\n\n".encode())
                     sent = seq
                 self.wfile.flush()
+                stream["sent"] = sent
         except (BrokenPipeError, ConnectionResetError):
             return
 
