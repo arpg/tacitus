@@ -352,6 +352,7 @@ def _poster_ns(draft=None, dm="D-OWNER"):
             {"to": "eli@example.edu", "cc": "", "subject": "Re: TTX",
              "body": "Numbers Friday.", "conversation_id": "C1"}),
         "_scheduling_preflight": lambda body, *a, **k: "",
+        "_unsure_warning": lambda draft_id: "",
         "_resolve_dm_channel": lambda: dm,
         "_note_draft_confirmation": lambda *a, **k: noted.append(a),
         # per-run tally and the DM pointer are side effects outside this test

@@ -14,11 +14,10 @@ from preprocessor import mail_links as _mail_links
 from preprocessor.chatbot.turns import _resident_dispatch_live
 from preprocessor.chatbot.cards import _SENT_SEEN_SYSTEMS, _card_ref, _mail_client_name
 from preprocessor.chatbot.send_cards import _post_new_draft
-from preprocessor.chatbot.send import MAX_CONFIRM_AGE_HOURS
+from preprocessor.chatbot.send import MAX_CONFIRM_AGE_HOURS, _SEND_UNSURE, _card_says
 from preprocessor.chatbot.drafts import (
-    _claim_settled_draft, _close_ledger_for_draft, _file_admissions_after_send,
-    _load_draft_confirms, _note_draft_sent, _replace_buttons_with_status, _retire_deleted_drafts,
-    _with_closed,
+    _close_ledger_for_draft, _file_admissions_after_send, _load_draft_confirms, _move_draft_row,
+    _note_draft_sent, _post_result, _retire_deleted_drafts, _with_closed,
 )
 
 log = logging.getLogger("ea-chat-bot")
@@ -88,6 +87,13 @@ VANISHED_STALE_CHECK_S = 300
 # Sent Items can trail the send, so it counts as deleted only once it has
 # been gone this long, never on the first pass that misses it.
 VANISHED_DELETE_GRACE_S = 180
+# A press of Send or Schedule with no result after this long was cut off:
+# longer than the time limits of its steps together.
+PRESS_LOST_S = 180
+# How long the sent mail of a send with no clear answer is looked for.
+UNSURE_LOOK_S = 24 * 3600
+_SCHEDULE_UNSURE = (":warning: I was cut off, so I do not know if this mail is scheduled. "
+                    "Ask me which mails are scheduled before you try again.")
 # The mail systems whose drafts this check reads, the ones whose Send card
 # carries no "Done: I sent it" (_sends_seen).
 VANISHED_SYSTEMS = _SENT_SEEN_SYSTEMS
@@ -223,6 +229,22 @@ def _vanished_draft_outcome(draft_id: str, conversation_id: str, posted_at: floa
     return "deleted", {}
 
 
+def _tell_lost_press(draft_id: str, entry: dict, now: float) -> None:
+    """A press of Send or Schedule that never got a result (the bot stopped
+    while it ran): its card and its conversation say that the result is not
+    known. After a Send, the check then looks for the sent mail."""
+    channel, ts = entry.get("channel") or "", entry["message_ts"]
+    actions = (_CARDS.by_ref(channel, ts) or {}).get("actions") or {}
+    text, marks = _SEND_UNSURE, {"unsure": True, "unsure_at": entry["status_at"]}
+    if "approve_schedule_send" in actions:
+        text, marks = _SCHEDULE_UNSURE, {}
+    if not _move_draft_row(draft_id, entry, now, status="retired", **marks):
+        return          # its result came in this moment
+    log.warning(f"the press on the card of draft ...{draft_id[-12:]} was cut off with no result")
+    _post_result(entry.get("ea_channel") or CHANNEL_ID, entry.get("thread_ts"), channel,
+                 _card_says(channel, ts, text), text)
+
+
 def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) -> int:
     """Router tick: a live Send card whose draft left Drafts outside the
     card (sent from the mail program, or deleted there) would keep a button
@@ -233,7 +255,13 @@ def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) ->
     applicant thread is filed, the times it offered are held, and the
     send record gets its line (_note_draft_sent, the sent text against
     the drafted body). Outlook and Gmail (VANISHED_SYSTEMS). Returns the
-    count settled."""
+    count settled.
+
+    A press that was cut off gets its line first (_tell_lost_press). A
+    closed card whose send had no clear answer (`unsure`) is read too, for
+    UNSURE_LOOK_S: a mail sent since that press settles it the same way,
+    and the conversation that was told "may have gone out" is told that it
+    went. With none found the card keeps those words."""
     now = time.time() if now is None else now
     fresh_due = force or now - _LAST_VANISHED_CHECK[0] >= VANISHED_DRAFT_CHECK_S
     stale_due = force or now - _LAST_VANISHED_CHECK[1] >= VANISHED_STALE_CHECK_S
@@ -246,9 +274,16 @@ def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) ->
     window = MAX_CONFIRM_AGE_HOURS * 3600
     live = []
     for draft_id, entry in _load_draft_confirms().items():
-        system = entry.get("email_system") or "outlook"
-        if entry.get("status") != "live" or not entry.get("message_ts") \
-                or system not in VANISHED_SYSTEMS:
+        system, status = entry.get("email_system") or "outlook", entry.get("status")
+        age = now - float(entry.get("status_at") or 0)
+        if not entry.get("message_ts"):
+            continue
+        if status == "sending" and age >= PRESS_LOST_S:
+            _tell_lost_press(draft_id, entry, now)
+            continue
+        looked_for = status == "live" or (
+            status == "retired" and entry.get("unsure") is True and age <= UNSURE_LOOK_S)
+        if not looked_for or system not in VANISHED_SYSTEMS:
             continue
         fresh = now - float(entry.get("posted_at") or 0) <= window
         if fresh_due if fresh else stale_due:
@@ -267,26 +302,34 @@ def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) ->
         value = next((a.get("value") or {} for a in (row.get("actions") or {}).values()
                       if isinstance(a, dict)), {})
         conv = value.get("conversation_id") or ""
-        posted_at = float(entry.get("posted_at") or 0)
+        unsure = bool(entry.get("unsure"))
+        # After an unclear send, only a mail sent since that press is its mail.
+        since = float((unsure and entry.get("unsure_at")) or entry.get("posted_at") or 0)
         try:
-            outcome, sent = _vanished_draft_outcome(draft_id, conv, posted_at,
+            outcome, sent = _vanished_draft_outcome(draft_id, conv, since,
                                                     system=system, acct=acct, now=now)
         except Exception as e:
             log.debug(f"vanished-draft check failed for ...{draft_id[-12:]}: {e}")
             continue
         if not outcome:
             continue
-        if not _claim_settled_draft(draft_id):
+        # A send that is still not found is never `consumed`, which says sent.
+        if not _move_draft_row(draft_id, entry, now, **(
+                {"status": "retired", "unsure": "closed"} if unsure and outcome != "sent"
+                else {"status": "consumed"})):
             continue        # a click took it since the read
         client = _mail_client_name(system)
-        text = (f":incoming_envelope: Sent from {client}." if outcome == "sent"
+        text = (":white_check_mark: Sent." if outcome == "sent" and unsure
+                else f":incoming_envelope: Sent from {client}." if outcome == "sent"
+                else _SEND_UNSURE if unsure
                 else f":wastebasket: Deleted in {client}; not sent.")
         log.info(f"Draft ...{draft_id[-12:]} left Drafts outside its block ({outcome}); "
                  f"retiring the block")
         closed: list = []
         ea_channel = entry.get("ea_channel") or CHANNEL_ID
         if outcome == "sent":
-            _note_draft_sent(draft_id, "mail_program", sent.get("text"), sent.get("sent_at", ""))
+            _note_draft_sent(draft_id, "button" if unsure else "mail_program",
+                             sent.get("text"), sent.get("sent_at", ""))
             try:
                 _close_ledger_for_draft(ea_channel, entry.get("thread_ts") or "", conv, draft_id,
                                         how="gmail_send" if system == "gmail" else "outlook_send",
@@ -300,13 +343,15 @@ def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) ->
             else:
                 _file_admissions_after_send(conv)
                 _hold_offered_times(conv, channel=ea_channel, thread_ts=entry.get("thread_ts") or "",
-                                    since=posted_at, draft_id=draft_id)
+                                    since=since, draft_id=draft_id)
         card_channel = entry.get("channel") or ""
-        try:
-            _replace_buttons_with_status(card_channel, entry["message_ts"],
-                                         _with_closed(text, closed))
-        except Exception as e:
-            log.warning(f"retiring block for ...{draft_id[-12:]} failed: {e}")
+        shown = _card_says(card_channel, entry["message_ts"], _with_closed(text, closed))
+        if unsure and outcome != "sent":
+            retired += 1
+            continue        # the owner still has to look: the card stays where it is
+        if unsure:
+            _post_result(ea_channel, entry.get("thread_ts"), card_channel, shown,
+                         _with_closed(text, closed))
         # Settled outside the card: the owner may never have opened it, and
         # an edit leaves it unread. File it where it is out of the Inbox.
         try:
