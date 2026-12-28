@@ -5575,7 +5575,6 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
                   for m in (brief.get("messages") or [])[-3:] if isinstance(m, dict)]
         same_sender = target["from"].lower() == str(o.get("from_email") or "").lower()
         out.append({
-            **keep_gate.people(o, sender=target["from"]),
             "id": o.get("id") or "", "description": o.get("description") or "",
             "type": o.get("type") or "", "conversation_id": conv,
             "message_id": target["message_id"], "from": target["from"],
@@ -5600,7 +5599,8 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
             # What the owner already decided on this thread (owner_decisions),
             # when a caller read it (with_owner_decisions): a reply that goes
             # against it is never drafted (draft_gate).
-            **({"owner_said": o["owner_said"]} if o.get("owner_said") else {})})
+            **({"owner_said": o["owner_said"]} if o.get("owner_said") else {}),
+            **keep_gate.people(o, sender=target["from"]), "from": target["from"]})
     out.sort(key=lambda e: (-e["age_days"], e["id"]))
     for e in out:
         e["total"] = len(out)

@@ -217,14 +217,14 @@ def _addresses(item: dict) -> list[str]:
     return _earlier(item) + _senders(item) + _copied(item)
 
 
-def people(item: dict, *, sender: str = "") -> dict:
+def people(item: dict, *, sender: str | None = None) -> dict:
     """The fields that name an item's people, for a copy that is cut to
     other fields (a lane's candidate, a hand-off, a reply-queue entry), so
     the check gives the copy the level it gives the item. `sender` is the
-    one the copy names as its sender, when that is not the item's own: the
-    others who asked then read as earlier ones."""
+    one a copy names as its sender ('' for none) where it does not take the
+    item's own: the others who asked then read as earlier ones."""
     senders = _senders(item)
-    first = sender.strip().lower() or (senders[0] if senders else "")
+    first = sender.strip().lower() if sender is not None else (senders[0] if senders else "")
     before = [a for a in dict.fromkeys(_earlier(item) + senders) if a != first]
     return {**({"from": first} if first else {}), **({_EARLIER_KEY: before} if before else {}),
             **{k: item[k] for k in _LIST_KEYS if item.get(k)}}

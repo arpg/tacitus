@@ -239,6 +239,7 @@ def test_a_cut_copy_of_an_item_keeps_its_people(store):
     # The copy names another sender: the item's own reads as an earlier one.
     assert keep_gate.people({"from_email": KIM}, sender=LEE) == {"from": LEE, "earlier_senders": [KIM]}
     assert keep_gate.people({"from_email": KIM}, sender=KIM) == {"from": KIM}
+    assert keep_gate.people({"from_email": KIM}, sender="") == {"earlier_senders": [KIM]}
     assert keep_gate.people({"title": "Water the plants"}) == {}
 
 
