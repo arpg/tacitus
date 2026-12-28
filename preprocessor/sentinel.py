@@ -462,7 +462,7 @@ def _bot_state() -> tuple[bool | None, str]:
     kind = sentinel_host.kind()
     if kind == "docker":
         since = _load_json(_running_file()).get("since")        # when this computer started or woke (_note_run)
-        state, detail = sentinel_host.container_bot(since if _number(since) else 0)
+        state, detail = sentinel_host.container_bot(max(since if _number(since) else 0, _bootstrap("bot_looked_ts")))
         if (state is False and _bootstrap("bot_seen_ts", stamp=False) is None
                 and _marker_system_age_hours() < FIRST_DAY_H):
             return None, "the bot's container has not answered yet on this install"
@@ -1213,15 +1213,17 @@ def check_owner_claude_login() -> tuple[bool, str]:
 
 
 def _claude_spare() -> bool:
-    """No work waits for Claude: every task that a hosted model can be
-    chosen for is set to another one, no scheduled plugin has its post
+    """No work waits for ea-bot's Claude: every task that a hosted model can
+    be chosen for is set to another one, no scheduled plugin has its post
     written by Claude, and the Codex that does the work is signed in as far
-    as anyone knows. False when that cannot be read."""
+    as anyone knows. Mail sorting runs on the owner's own Claude
+    (check_owner_claude_login). False when that cannot be read."""
     try:
         import codex_login as cl
         import model_routing as mr
         import plugin_registry
-        return (all(mr.harness_of(mr.hosted_model(t)) != "claude" for t in mr.TASKS if t not in mr.TURN_TASKS)
+        return (all(mr.harness_of(mr.hosted_model(t)) != "claude" for t in mr.TASKS
+                    if t not in (*mr.TURN_TASKS, "tagging"))
                 and not plugin_registry.claude_writes()
                 and _is_here("codex") and cl.state(cl.ASSISTANT) not in (cl.SIGNED_OUT, cl.REFUSED))
     except Exception:
@@ -1230,17 +1232,14 @@ def _claude_spare() -> bool:
 
 def check_ea_bot_login() -> tuple[bool, str]:
     """ea-bot's Claude sign-in, where Claude is set up; where that cannot
-    be read, it is looked at."""
+    be read, it is looked at. A lost one that no work needs is on the status
+    light alone (_alerts)."""
     up = _models_watched()
     if up is not None and "claude" not in up:
         return (True, "Claude is not set up here; check does not apply")
     ok, detail = _claude_login()
     if ok or not up or not _claude_spare():
         return (ok, detail)
-    import claude_login as cl
-    if cl.refused(cl.ASSISTANT) and _ea_bot_logged_in() is not False:
-        # Only an answer ends a refusal, and no run is there to give one.
-        return (True, f"the last run of ea-bot's Claude was turned away for its sign-in, and {CLAUDE_SPARE}")
     return (False, f"{detail}; {CLAUDE_SPARE}")
 
 
@@ -1261,8 +1260,8 @@ def _claude_login() -> tuple[bool, str]:
         old = "renew it with scripts/install/ea-bot-token.sh, or " + old
     if cl.refused(cl.ASSISTANT):
         return (False, "the last run of ea-bot's Claude was turned away for its sign-in (a stored token "
-                       "that the server refuses still reads as logged in to `claude auth status`; after a "
-                       "new sign-in at the computer this ends with the next answer); fix: " + old + step)
+                       "that the server refuses still reads as logged in to `claude auth status`); fix: "
+                       + old + step)
     logged_in = _ea_bot_logged_in()
     if logged_in is True:
         return (True, "ea-bot Claude login present (claude auth status)")
@@ -1582,17 +1581,15 @@ def _post_alert(text: str) -> bool:
     return False
 
 
-def _light_words(check: str, detail: str = "") -> tuple[str, str] | None:
-    """The status light's title and sentence for a check (status_light.
-    SENTINEL_WORDS); None for one it has no words for, or when the light
-    cannot be read: an alert goes out without them."""
+def _light_words(check: str, detail: str = "") -> tuple[str, str]:
+    """The title and the sentence for a check (status_light.alert_words). An
+    alert goes out also when the light's words cannot be read."""
     try:
         import status_light
-        if check in status_light.SENTINEL_WORDS:
-            return status_light._sentinel_words(check, detail)[1:3]
+        return status_light.alert_words(check, detail)
     except Exception:  # noqa: BLE001
-        pass
-    return None
+        import brand
+        return f"{brand.product()} needs a look", ""
 
 
 def _alert_text(failing: list[dict]) -> str:
@@ -1603,21 +1600,16 @@ def _alert_text(failing: list[dict]) -> str:
     lines = []
     for r in failing:
         detail = " ".join(str(r["detail"]).split())
-        words = _light_words(r["check"], detail)
-        lines += [f":rotating_light: *{words[0]}*: {words[1]}", detail] if words else [f":rotating_light: {detail}"]
+        title, line = _light_words(r["check"], detail)
+        lines += [f":rotating_light: *{title}*" + (f": {line}" if line else ""), detail]
     lines.append(f"_From {brand.product()}'s health check. It says this once a day while it lasts, "
-                 "and tells you when it is over._")
+                 "and tells you when all is well again._")
     return "\n".join(lines)
-
-
-# The titles of the checks that the light asks for itself (status_light.SENTINEL_NOISE).
-_OWN_TITLES = {"pause_readable": "The pause setting cannot be read",
-               "privacy_readable": "Your privacy rules cannot be read"}
 
 
 def _recovery_text(checks: set[str]) -> str:
     import brand
-    titles = sorted({(_light_words(check) or (_OWN_TITLES.get(check, "A check failed"),))[0] for check in checks})
+    titles = sorted({_light_words(check)[0] for check in checks})
     return f":white_check_mark: *{brand.product()} is well again.* This is over: {', '.join(titles)}."
 
 
@@ -1636,7 +1628,14 @@ def _push_alert(text: str, note: str = "found a problem with itself. Look at the
 
 
 def _load_state() -> dict:
-    return _load_json(STATE_FILE)
+    """What the last run left. A key that ends in ":day" was kept for a
+    refused sign-in found in the bot's log, which claude_login records now:
+    it is no problem that could end, so no recovery is told for it."""
+    state = _load_json(STATE_FILE)
+    for field in ("fingerprint", "was"):
+        if ":day" in (keys := str(state.get(field) or "")):
+            state[field] = ",".join(key for key in keys.split(",") if not key.endswith(":day"))
+    return state
 
 
 def _save_state(state: dict) -> bool:
@@ -1775,6 +1774,13 @@ def run_checks() -> list[dict]:
     return results
 
 
+def _alerts(row: dict) -> bool:
+    """A failing check is told, unless it is a lost Claude that no work
+    needs: nobody has to repair that one, so its alert would come each day
+    for ever. The status light keeps a warning for it."""
+    return not row["ok"] and CLAUDE_SPARE not in row["detail"]
+
+
 def _only_run() -> object:
     """The lock one run holds to its end (keep the answer); None while
     another run has it, so two schedules never give one alert twice. With no
@@ -1818,7 +1824,7 @@ def cmd_check(as_json: bool, force_alert: bool) -> int:
     results = run_checks()
     write_results(results)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    failing = [r for r in results if not r["ok"]]
+    failing = [r for r in results if _alerts(r)]
     # A new problem alerts at once; one that went away beside others does not.
     # A run that fails while a sign-in is lost is the same fault, told already.
     keys = sorted(key for r in failing for key in _problem_keys(r["check"], r["detail"]))

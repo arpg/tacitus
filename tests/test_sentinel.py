@@ -816,7 +816,7 @@ def test_a_claude_that_sorts_no_mail_alerts_nobody(codex_sign_in):
         assert sentinel.check_owner_claude_login() == (True, "Claude is not set up here; check does not apply")
 
 
-def test_a_lost_claude_stops_nothing_only_where_no_work_needs_it(codex_sign_in):
+def test_a_lost_claude_stops_nothing_only_where_no_work_needs_it(codex_sign_in, monkeypatch):
     import codex_login as cl
     codex_sign_in.update({"up": ["claude", "codex"], "claude": False})
     ok, detail = sentinel.check_ea_bot_login()
@@ -827,22 +827,10 @@ def test_a_lost_claude_stops_nothing_only_where_no_work_needs_it(codex_sign_in):
         ok, detail = sentinel.check_ea_bot_login()
         assert not ok and sentinel.CLAUDE_SPARE not in detail, needs
         codex_sign_in.update(was)
-
-
-def test_a_refused_claude_that_no_work_needs_gives_no_alert(codex_sign_in, monkeypatch):
-    """No run is there to end the refusal, so the alert would be for ever."""
-    import claude_login
-    monkeypatch.setattr(claude_login, "refused", lambda account: account == claude_login.ASSISTANT)
-    codex_sign_in.update({"up": ["claude", "codex"], "claude": False})
-    says = {"it": True}
-    monkeypatch.setattr(sentinel, "_ea_bot_logged_in", lambda: says["it"])
-    for says["it"] in (True, None):
-        ok, detail = sentinel.check_ea_bot_login()
-        assert ok and sentinel.CLAUDE_SPARE in detail
-    codex_sign_in["chat"] = "claude"
-    assert not sentinel.check_ea_bot_login()[0], "Claude has work"
-    codex_sign_in["chat"], says["it"] = "codex", False
-    assert not sentinel.check_ea_bot_login()[0], "the program itself says that it is signed out"
+    import model_routing
+    for task, spare in (("tagging", True), ("review", False), ("thread_state", False)):
+        monkeypatch.setattr(model_routing, "hosted_model", lambda t, **kw: "claude" if t == task else "codex")
+        assert (sentinel.CLAUDE_SPARE in sentinel.check_ea_bot_login()[1]) is spare, task
 
 
 def test_a_turn_that_met_a_refused_token_alerts_though_the_cli_says_logged_in(monkeypatch):
@@ -1022,10 +1010,10 @@ def test_an_alert_has_the_lights_words_first_and_the_detail_on_one_line(monkeypa
         {"check": "crontab_drift", "detail": "the crontab differs"}]).splitlines()
     assert said[:3] == [f":rotating_light: *{title}*: {line}",
                         "ea-chat-bot is failed; fix: sudo systemctl restart ea-chat-bot",
-                        ":rotating_light: the crontab differs"]
-    assert brand.product() in said[3] and "SENTINEL" not in "\n".join(said)
+                        ":rotating_light: *The schedule was changed*"]
+    assert said[3] == "the crontab differs" and brand.product() in said[4] and "SENTINEL" not in "\n".join(said)
     monkeypatch.setitem(sys.modules, "status_light", None)
-    assert ":rotating_light: down" in sentinel._alert_text([{"check": "service_active", "detail": "down"}]), \
+    assert "needs a look*\ndown\n" in sentinel._alert_text([{"check": "service_active", "detail": "down"}]), \
         "words that cannot be read stop no alert"
 
 
@@ -1318,6 +1306,7 @@ class _Install:
         self.kind, self.down, self.disabled, self.calls = kind, set(), set(), []
         self.units = {"ea-mail-mediator"} | ({"ea-chat-bot"} if chat else set())
         self.log_in = {m: None for m in models}       # nobody signed in yet
+        self.login_ends = None      # when the Claude logins end, where the program says it
         self.crontab = install_plan.setup_block(profile="x", code="/opt/ea-system", log_dir=tmp / "logs",
                                                 reports="weekdays", chat=chat, drafting=True, webchat=web)
         _setup(tmp)
@@ -1338,7 +1327,8 @@ class _Install:
         mp.setattr(sentinel, "_models_watched", lambda: list(models))
         mp.setattr(sentinel, "_claude_spare", lambda: False)
         mp.setattr(sentinel, "_claude_covers", lambda account: False)
-        mp.setattr(claude_login, "status", lambda account: {"loggedIn": self.log_in["claude"]})
+        mp.setattr(claude_login, "status", lambda account: {
+            "loggedIn": self.log_in["claude"], "loginExpiresAt": self.login_ends})
         mp.setattr(codex_login, "owner_used", lambda: "codex" in models)
         mp.setattr(codex_login, "state", lambda account: {
             None: codex_login.UNKNOWN, True: codex_login.SIGNED_IN, False: codex_login.SIGNED_OUT,
@@ -1392,7 +1382,8 @@ class _Install:
     def in_use(self):
         """Two weeks later: every job ran, and every sign-in was made."""
         long_ago = time.time() - 14 * 86400
-        sentinel.BOOTSTRAP_FILE.write_text(json.dumps({"marker_first_seen_ts": long_ago, "bot_seen_ts": long_ago}))
+        sentinel.BOOTSTRAP_FILE.write_text(json.dumps(dict.fromkeys(
+            ("marker_first_seen_ts", "bot_seen_ts", "bot_looked_ts"), long_ago)))
         (sentinel.STATE_FILE.parent / "running.json").write_text(json.dumps({"last": time.time(), "since": long_ago}))
         self.log_in = dict.fromkeys(self.log_in, True)
         now = datetime.now(timezone.utc).isoformat()
@@ -1470,7 +1461,7 @@ def test_slack_alone_in_docker_is_judged_by_the_time_the_bot_writes(install):
         sentinel.owner_trust.write_owner_file(alive, text)
 
     said = lambda: next(r for r in sentinel.run_checks() if r["check"] == "service_active")  # noqa: E731
-    assert said()["ok"], "a bot that never wrote is still starting"
+    assert said()["ok"], "a bot that never wrote on a new install is still starting"
     wrote(str(int(time.time()) - 3600))
     assert said()["ok"], "the first day"
     sentinel_host.note_bot_alive()
@@ -1483,6 +1474,8 @@ def test_slack_alone_in_docker_is_judged_by_the_time_the_bot_writes(install):
     wrote(str(int(time.time()) - 16 * 60))
     row = said()
     assert not row["ok"] and row["detail"].endswith("docker compose restart bot")
+    wrote(str(int(time.time()) + 3600))
+    assert not said()["ok"], "a time ahead of the clock is no time"
     for text in ("", "soon <@here>", "nan", "9" * 5000, "{}"):
         wrote(text)
         ok, detail = sentinel_host.container_bot()

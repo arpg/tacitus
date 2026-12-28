@@ -24,6 +24,7 @@ BOT_HOST = "bot"        # the bot's service name in compose.yaml
 TIMEOUT_S = 10
 ALIVE_FILE = "bot-alive"        # in the owner's private folder, which the containers share
 ALIVE_MAX_S = 15 * 60
+AHEAD_S = 5 * 60        # a time further ahead of the clock than this is none
 
 
 def kind() -> str:
@@ -113,16 +114,19 @@ def note_bot_alive() -> None:
 def _bot_alive(awake_since: float) -> tuple[bool | None, str]:
     """The bot by the time it wrote last (note_bot_alive), read as a number
     and nothing else. A computer that slept or was off since then gives the
-    bot its time from `awake_since` on."""
+    bot its time from `awake_since` on, and so does a check that looks for
+    the first time: a bot that never wrote is a stopped one after that."""
     import owner_trust
     try:
         at = int(owner_trust.read_owner_file(owner_trust.private_dir() / ALIVE_FILE))
     except FileNotFoundError:
-        return None, f"the bot has written no time yet; {NOT_HERE}"
+        at = 0
     except (OSError, ValueError, owner_trust.OwnerTrustError) as e:
         return None, f"check skipped (the bot's time cannot be read: {type(e).__name__})"
-    if time.time() - max(at, awake_since) <= ALIVE_MAX_S:
-        return True, "the bot's container runs"
+    now = time.time()
+    at, awake_since = (t if t <= now + AHEAD_S else 0 for t in (at, awake_since))
+    if now - max(at, awake_since) <= ALIVE_MAX_S:
+        return (True, "the bot's container runs") if at else (None, "the bot has written no time yet")
     return False, f"the bot's container has said nothing for over {ALIVE_MAX_S // 60} minutes"
 
 

@@ -169,6 +169,8 @@ as_you() {
 PY="$OWNER_HOME/.local/share/ea-system/bin/python3"
 [[ -x "$PY" ]] || PY=python3
 routing() { as_you "$PY" "$CODE/preprocessor/model_routing.py" "$@"; }
+# The token answered, so the record of a refused sign-in is over.
+[[ -z "$OWNER_HOME" ]] || as_you "$PY" "$CODE/preprocessor/claude_login.py" answered >/dev/null 2>&1 || true
 # Claude beside Codex. With both picked and Claude to do the work, Claude
 # takes the work now that it can. In every other case the AI that does the
 # work now goes on doing it, until you pick the other one. A record that

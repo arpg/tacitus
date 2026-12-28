@@ -1090,11 +1090,34 @@ def test_a_refused_token_reads_as_signed_out_until_a_sign_in_from_the_chat(row, 
     _lost(place)
     assert row()["words"] == "Signed out."
     monkeypatch.setattr(H, "available", lambda *a: (False, ""))
-    assert row()["words"] == ("Signed out. After you sign in, this changes with the next answer. "
-                              "Sign in again at the computer:")
+    assert row()["words"] == "Signed out. Sign in again at the computer:"
     monkeypatch.setattr(C, "settle", lambda account: ("ok", "none"))
     H._settle(H.PROVIDERS["claude"], A, {})
     assert row()["ok"] is True
+
+
+def test_a_new_login_at_the_computer_ends_a_refusal_without_a_run(place):
+    login = place.homes[A] / ".claude" / "login.json"
+
+    def signed_in(ends):
+        login.write_text(json.dumps({**OLD, "ends": ends}))
+
+    for was, new in (("2036-07-01T09:00:00Z", "2036-07-10T09:00:00Z"), (None, "2036-07-10T09:00:00Z")):
+        signed_in(was)
+        for account in (A, O):
+            C.note(account, "API Error: 401")
+        assert C.refused(A) and C.state(A)[0] is False, "the login that was turned away"
+        signed_in(new)
+        assert not C.refused(A) and C.state(A)[0] is True and C.owner_refused()
+        signed_in(None)
+        assert C.refused(A), "a token that has no end tells nothing"
+    login.unlink()
+    assert C.refused(A), "signed out"
+    signed_in("2036-07-10T09:00:00Z")
+    C.note(A, "API Error: 401")
+    assert C.refused(A), "the new login is turned away too"
+    assert place.notes("turn") == [] and "example.test" not in (place.private / "logs" / C.RECORD).read_text()
+    assert C.main(["answered"]) == 0 and not C.refused(A) and C.owner_refused()
 
 
 def test_the_words_are_plain(place):

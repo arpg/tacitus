@@ -409,6 +409,19 @@ def test_a_login_that_does_not_work_records_nothing(tmp_path):
     assert (home / ".local/share/ea-system/models").read_text() == "codex\n"
 
 
+@pytest.mark.parametrize("works", [True, False])
+def test_a_new_token_that_answers_ends_a_refused_sign_in(tmp_path, works):
+    script, env, home, bot = _token(tmp_path, codex=False, claude=True, bad="false" if works else "true")
+    bot.chmod(0o777)       # as another account's home: no scratch tree of the owner's
+    record = home / ".ea-private" / "logs" / "claude-runs.json"
+    record.parent.mkdir(mode=0o700)
+    record.write_text('{"assistant": {"refused": "2026-06-01T09:00:00Z"}, "owner": {"refused": "2026-06-01T09:00:00Z"}}')
+    record.chmod(0o600)
+    rc, out = _on_a_terminal(script, env, TOKEN + "\n")
+    assert (rc == 0) is works, out
+    assert sorted(json.loads(record.read_text())) == (["owner"] if works else ["assistant", "owner"])
+
+
 def test_a_download_that_fails_says_what_to_do_and_changes_nothing(tmp_path):
     script, env, _home, bot = _token(tmp_path, models="codex", download=False)
     rc, out = _on_a_terminal(script, env, TOKEN + "\n")

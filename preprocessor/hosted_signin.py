@@ -1529,10 +1529,9 @@ def _codex_row() -> dict:
     return {"ok": False, "words": said + " Sign in again at the computer:", "step": cl.sign_in_command(account)}
 
 
-# What ends the record of a run that was turned away, for a person who has
-# signed in at the computer since.
+# What ends the record of an owner's run that was turned away, for a person
+# who has signed in at the computer since.
 _ONCE_SORTED = " After you sign in, this changes once mail is sorted again."
-_ONCE_ANSWERED = " After you sign in, this changes with the next answer."
 
 
 def _owner_row(login) -> dict:
@@ -1573,8 +1572,6 @@ def _claude_row() -> dict:
         said += " Codex is set up here too: pick it below to use it now."
     if any(available("claude", a)[0] for a in bad or soon):
         return {"ok": False, "words": said, "action": {"label": "Sign in again", "say": words("claude")}}
-    if cl.ASSISTANT in bad and cl.refused(cl.ASSISTANT):
-        said += _ONCE_ANSWERED
     return {"ok": False, "words": said + " Sign in again at the computer:",
             "step": cl.sign_in_command((bad or soon)[0])}
 

@@ -2503,9 +2503,9 @@ builder) is the normal state of a new install.
   (`docs/macos-claude-binary.md`). It works on Linux too. A stored token
   the server refuses reads as logged in to `claude auth status` and fails
   every run with a 401: the bot's reply and the sentinel name it from the
-  first one, and the sentinel says so once a day until a run answers or you
-  sign in from the chat. After a sign-in at the computer, send the assistant
-  one message, and it ends. Your own Claude Code's login is separate:
+  first one, and the sentinel says so once a day until you sign in again,
+  from the chat or at the computer, or until a run answers. Your own Claude
+  Code's login is separate:
   `claude auth login`, or in Docker `docker compose run --rm owner claude
   auth login`. Where that Claude sorts your mail, the sentinel's
   `owner_claude_login` and the status light say when Anthropic turned its
