@@ -1695,7 +1695,7 @@ there: it answers a request through its queue, and a PDF read from inside
 the profile gives the text and the confinement of a read outside it. It denies reads and writes of the owner's credential stores:
 the keychains, `~/.ssh`, `~/.gnupg`, browser profiles, and cloud and developer
 tool logins. It denies launchd job creation, preference writes, Apple Events, the
-keychain's services, and starting `launchctl`, `osascript`, `open`, `defaults` or
+keychain's services, mounts and the system's services that make them, and starting `launchctl`, `osascript`, `open`, `defaults` or
 `security`. Your session is out of reach as on Linux (#941): a connect to
 a unix socket is refused except the system's own in `/private/var/run` and
 those in the mediator's own places (your key agents and terminal

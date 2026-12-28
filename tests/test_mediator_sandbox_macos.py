@@ -121,6 +121,17 @@ def test_the_settings_folder_itself_is_read_only_to_the_mediator():
     assert prof.index(f'(subpath "{OWNER}/.ea-private")') < prof.index(rule)
 
 
+def test_the_mediator_mounts_nothing_on_macos():
+    """A mount is refused to the mediator itself, and the system's services
+    that make one are out of its reach."""
+    prof = _profile()
+    assert "\n(deny file-mount file-mount-update file-unmount)\n" in prof
+    services = prof[prof.index("(deny mach-lookup"):prof.index("(deny process-exec")]
+    for name in ("com.apple.DiskArbitration.", "com.apple.diskimages", "com.apple.storagekitd",
+                 "com.apple.filesystems.fskitd", "com.apple.fskit.", "com.apple.netauth."):
+        assert f'(global-name-prefix "{name}")' in services, name
+
+
 def _lists() -> tuple[list[str], list[str]]:
     """(the Linux unit's read-only names, the macOS profile's entries)."""
     linux, mac = (re.search(r'^PRIVATE_READONLY="([^"]*)"', sh.read_text(), re.M).group(1)

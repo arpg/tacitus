@@ -1072,3 +1072,45 @@ def test_on_macos_the_settings_folder_stays_in_its_place(tmp_path):
     after = priv.stat()
     assert (after.st_ino, after.st_mode) == (before.st_ino, before.st_mode)
     assert (priv / "chat.json").read_text() == "{}\n"
+
+
+# Whether this process may mount, and which services it finds. argv: a
+# folder, then the names. A folder it could mount on is left as it was.
+_MAC_MOUNT = r"""
+import ctypes, errno, json, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+folder, port, out = os.fsencode(sys.argv[1]), ctypes.c_uint.in_dll(libc, "bootstrap_port"), {}
+if libc.mount(b"devfs", folder, 0, None):
+    out["mount"] = errno.errorcode.get(ctypes.get_errno())
+else:
+    out["mount"] = "ok"
+    libc.unmount(folder, 0)
+out["found"] = [n for n in sys.argv[2:] if libc.bootstrap_look_up(port, n.encode(), ctypes.byref(ctypes.c_uint())) == 0]
+print(json.dumps(out))
+"""
+
+
+@needs_sandbox_exec
+def test_on_macos_the_mediator_mounts_nothing(tmp_path):
+    """A mount on the owner's folders, or on one of the mediator's own, is
+    refused under the profile, and so is each service of the system that
+    makes one; the same calls work outside it."""
+    priv, _run = _mac_world(tmp_path)
+    (priv / "commute").mkdir()
+    services = ["com.apple.DiskArbitration.diskarbitrationd", "com.apple.storagekitd", "com.apple.filesystems.fskitd",
+                "com.apple.fskit.fskit_helper", "com.apple.diskimagesiod.xpc", "com.apple.netauth.sys.auth"]
+    log = "com.apple.system.logger"
+
+    def ask(folder: Path, *box: str) -> dict:
+        r = subprocess.run([*box, sys.executable, "-c", _MAC_MOUNT, str(folder), log, *services],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        print(f"\n{'sandboxed' if box else 'free'}, {folder.name}: {r.stdout.strip()}")
+        return json.loads(r.stdout)
+
+    free = ask(priv)
+    assert free["mount"] == "ok" and log in free["found"] and services[0] in free["found"], free
+    box = ("/usr/bin/sandbox-exec", "-f", str(priv.parent.parent / "mediator.sb"))
+    for folder in (priv, priv / "commute", priv.parent, priv.parent / ".ea-mediator-staging"):
+        assert ask(folder, *box) == {"mount": "EPERM", "found": [log]}, folder
+    assert (priv / "chat.json").read_text() == "{}\n"

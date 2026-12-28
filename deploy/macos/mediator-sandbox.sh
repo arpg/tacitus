@@ -32,7 +32,9 @@
 # keychains, ~/.ssh, ~/.gnupg, browser profiles, cloud and developer tool
 # logins, the owner's own Claude login. Nor may it create a launchd job,
 # write a preference, send an Apple Event, reach the keychain's services
-# or start launchctl, osascript, open, defaults or security. Its network
+# or start launchctl, osascript, open, defaults or security. It mounts and
+# unmounts nothing, and does not reach the system's services that do: a
+# rule on a path does not hold for what such a service does. Its network
 # stays open, as the Linux unit's: a profile names a remote address only as
 # localhost or any, so the hosts it calls cannot be listed.
 #
@@ -231,13 +233,17 @@ $(_sbpl_paths "$owner" "$HIDDEN"))
 (allow process-info-listpids)
 (allow process-info-rusage)
 (deny job-creation)
+(deny file-mount file-mount-update file-unmount)
 (deny user-preference-write)
 (deny appleevent-send)
 (deny mach-lookup
     (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.cfprefsd.agent")
     (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc")
     (global-name "com.apple.security.agent") (global-name "com.apple.security.authhost")
-    (global-name "com.apple.coreservices.appleevents"))
+    (global-name "com.apple.coreservices.appleevents")
+    (global-name-prefix "com.apple.DiskArbitration.") (global-name-prefix "com.apple.diskimages")
+    (global-name-prefix "com.apple.storagekitd") (global-name-prefix "com.apple.filesystems.fskitd")
+    (global-name-prefix "com.apple.fskit.") (global-name-prefix "com.apple.netauth."))
 (deny process-exec
     (literal "/bin/launchctl") (literal "/usr/bin/osascript") (literal "/usr/bin/osacompile")
     (literal "/usr/bin/automator") (literal "/usr/bin/open") (literal "/usr/bin/defaults")
