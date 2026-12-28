@@ -156,7 +156,15 @@ them fails, the whole request fails. Mail that gives no answer in time (Apple
 event error -1712) is `timeout`, and an event that macOS refuses (-1743) is
 `permission-denied`. When the two lists differ in length, the mailbox changed
 between the events: both are read once more, and a second difference is
-`internal`. An empty mailbox answers an empty list.
+`internal`. An empty mailbox answers an empty list. A request that names no
+mailbox is `bad-request`, and a scope without an account is `out-of-scope`.
+
+The same holds for one message. When Mail does not answer for its
+Message-ID, sender, recipients, subject, dates or headers, the request fails:
+a blank there would take the message out of its thread. A message that has
+left its mailbox since it was listed is skipped. When every message found is
+gone, the answer is `internal`. A flag, an attachment name or a text that
+Mail does not give is blank.
 
 `list-messages` takes a `detail`. `full` is the whole record, read message by
 message. `ids` uses only reads of the whole mailbox at once, so a large one
@@ -166,8 +174,10 @@ value is `bad-request`.
 
 `get-message` reads every mailbox it is given. `message` is null when none of
 them holds the message, and a mailbox that Mail does not have is `not-found`.
-The client raises `not-found` for both, with `detail["absent"]` only when
-every mailbox was read. Nothing may take a message for gone without it.
+The client asks for the inbox, archive, sent and drafts mailboxes first. When
+none holds the message, it asks for the deleted mail and for the other
+mailboxes in `search`. It raises `not-found` with `detail["absent"]` only when
+every one of them was read. Nothing may take a message for gone without it.
 
 The transport adds `"wait"` to the request: the seconds its sender waits,
 counted from the moment the file is placed. The helper does not work past
@@ -232,7 +242,8 @@ python3 preprocessor/native_accounts.py calendars   # every calendar EventKit se
   `addresses` (the owner's own addresses; replies leave them out),
   `mailboxes` (the role names `inbox`, `sentitems`, `archive`, `drafts`,
   `deleteditems` when the defaults are wrong), `search` (the mailboxes a
-  search reads). `search_days` sets the time limit for a search and a
+  search reads; a message is looked for there too). A name that Mail does
+  not have fails the doctor's row for the account. `search_days` sets the time limit for a search and a
   thread read; `search_body` lets a search read message bodies (slow on a
   large mailbox).
 - `calendar.calendars[]`: `id` (EventKit's identifier), `title`,
@@ -336,7 +347,7 @@ the fake), **design** (specified here, not yet built), **partial**,
 |---|---|---|---|
 | `search-mail` | SAFE | `search-messages`: subject and sender, the body within `search_days`, over the scope's mailboxes | built; a scan in Mail, not a server index, so slower |
 | `list-mail` | SAFE | `list-messages`, newest first, ids and dates in one Apple event per mailbox | built |
-| `get-message` | SAFE | `get-message` by Message-ID in role order | built |
+| `get-message` | SAFE | `get-message` by Message-ID in role order, then the other mailboxes of the scope | built |
 | `get-conversation` | SAFE | `find-thread` on the root Message-ID, then the root filter | built; quote stripping reuses graph_actions at wiring time |
 | `create-draft` | SAFE | `save-draft` (new outgoing message, saved to the account's Drafts) | built (Mail behaviour to verify) |
 | `create-reply` | SAFE | `save-draft` with Mail's `reply` command (threading headers), recipients set by the EA (reply-all minus the owner) | built (Mail behaviour to verify) |
@@ -1296,7 +1307,8 @@ and the build order below puts it last for that reason.
   read logs how many. The same message in two mailboxes (Gmail's Inbox
   and All Mail) is one message when sender, sent date and subject agree
   too; two different messages with one Message-ID resolve to neither
-  ("The row key").
+  ("The row key"). Mail that comes both directly and through a list that
+  tags the subject is such a pair: the person opens it in Mail.
 
 EventKit is the strong half: a real framework, quick, and reliable. Its
 two holes are invitations and other people's free/busy.
@@ -1449,7 +1461,10 @@ are complete.
    and for detail `ids`. A window or a search that matches nothing answers
    an empty list, not an error.
 10. Mail's `message id` property: with or without angle brackets;
-    `messages.byId()` works.
+    `messages.byId()` works. The headers, dates and recipients of a draft, a
+    sent message and a message not yet downloaded answer a value: an error
+    there ends the read of the whole mailbox. `list-mailboxes` names the
+    account's own mailbox for deleted mail.
 11. `search-messages`: nested `_and` / `_or` in `whose`; the cost of
     `content contains`.
 12. `find-thread`: the cost of `allHeaders contains` over 90 days.

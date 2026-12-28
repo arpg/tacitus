@@ -80,12 +80,15 @@ function mailbox(acct, name) {
 }
 
 function boxesOf(list) {
-  return (list || []).map(b => ({account: b.account, mailbox: b.mailbox,
-                                 box: mailbox(account(b.account), b.mailbox)}));
+  if (!list || list.length === 0) throw fail('bad-request', 'the request names no mailbox');
+  return list.map(b => ({account: b.account, mailbox: b.mailbox,
+                         box: mailbox(account(b.account), b.mailbox)}));
 }
 
+// The names below `box`, an account first and then its mailboxes. An account
+// that does not answer is an error; a mailbox may have none below it.
 function mailboxNames(box, prefix, depth, out) {
-  safe(() => box.mailboxes(), []).forEach(child => {
+  (prefix ? safe(() => box.mailboxes(), []) : box.mailboxes()).forEach(child => {
     const name = prefix ? prefix + '/' + child.name() : child.name();
     out.push(name);
     if (depth > 0) mailboxNames(child, name, depth - 1, out);
@@ -112,34 +115,27 @@ function address(r) {
   return {name: safe(() => r.name(), ''), address: safe(() => r.address(), '')};
 }
 
-// A message's Message-ID, '' for one that has none or that left the mailbox
-// after it was listed. Any other failure ends the request: the client drops a
-// message without a Message-ID.
-function messageIdOf(m) {
+// True for a message that is not in its mailbox any more.
+function hasLeft(m) {
   try {
-    return bare(m.messageId());
+    m.messageId();
+    return false;
   } catch (e) {
-    if (GONE.includes(e.errorNumber)) return '';
-    throw e;
+    return GONE.includes(e.errorNumber);
   }
 }
 
+// One message, or null when it has left its mailbox since it was listed. What
+// says which message it is, who wrote it to whom, when, and in which thread is
+// read last and without safe(): a blank there would put the message in another
+// thread or at the end of the list.
 function record(m, acctName, boxName, full) {
   const rec = {
     account: acctName,
     mailbox: boxName,
     local_id: safe(() => m.id(), 0),
-    message_id: messageIdOf(m),
-    subject: safe(() => m.subject(), ''),
-    sender: safe(() => m.sender(), ''),
-    to: safe(() => m.toRecipients().map(address), []),
-    cc: safe(() => m.ccRecipients().map(address), []),
-    bcc: safe(() => m.bccRecipients().map(address), []),
-    date_received: iso(safe(() => m.dateReceived(), null)),
-    date_sent: iso(safe(() => m.dateSent(), null)),
     read: safe(() => m.readStatus(), false),
     flagged: safe(() => m.flaggedStatus(), false),
-    headers: headerMap(safe(() => m.allHeaders(), '')),
     attachments: safe(() => m.mailAttachments().map(a => ({
       name: safe(() => a.name(), ''),
       mime: safe(() => a.mimeType(), ''),
@@ -148,7 +144,30 @@ function record(m, acctName, boxName, full) {
     })), []),
   };
   if (full) rec.content = String(safe(() => m.content(), ''));
+  try {
+    rec.message_id = bare(m.messageId());
+    rec.subject = m.subject() || '';
+    rec.sender = m.sender() || '';
+    rec.to = (m.toRecipients() || []).map(address);
+    rec.cc = (m.ccRecipients() || []).map(address);
+    rec.bcc = (m.bccRecipients() || []).map(address);
+    rec.date_received = iso(m.dateReceived());
+    rec.date_sent = iso(m.dateSent());
+    rec.headers = headerMap(m.allHeaders());
+  } catch (e) {
+    if (GONE.includes(e.errorNumber) && hasLeft(m)) return null;
+    throw e;
+  }
   return rec;
+}
+
+// The records of the messages a read has found, each {m, account, mailbox}.
+// One that has left since then is not in them. When not one is still there,
+// Mail does not answer for its own messages, which is no empty mailbox.
+function records(found, full) {
+  const out = found.map(f => record(f.m, f.account, f.mailbox, full)).filter(rec => rec !== null);
+  if (found.length > 0 && out.length === 0) throw fail('internal', 'Mail found messages and then gave none of them');
+  return out;
 }
 
 // Every message of a collection with the properties named, one Apple event
@@ -225,7 +244,8 @@ function listMessages(args) {
   const withBody = !!args.preview;
   return {
     // VERIFY: Mail's message element takes the by-id reference form.
-    messages: pick.rows.map(row => record(box.messages.byId(row.id), args.account, args.mailbox, withBody)),
+    messages: records(pick.rows.map(row => (
+      {m: box.messages.byId(row.id), account: args.account, mailbox: args.mailbox})), withBody),
     has_more: pick.more,
   };
 }
@@ -245,8 +265,8 @@ function searchMessages(args) {
   });
   const pick = newest(hits, args.top || 25);
   return {
-    messages: pick.rows.map(h =>
-      record(h.b.box.messages.byId(h.id), h.b.account, h.b.mailbox, !!args.preview)),
+    messages: records(pick.rows.map(h => (
+      {m: h.b.box.messages.byId(h.id), account: h.b.account, mailbox: h.b.mailbox})), !!args.preview),
     has_more: pick.more,
   };
 }
@@ -260,12 +280,12 @@ function findIn(list, messageId) {
   if (!id) throw fail('bad-request', 'get-message needs a Message-ID');
   const found = [];
   boxesOf(list).forEach(b => {
-    b.box.messages.whose({messageId: id})().forEach(m => found.push({b: b, m: m}));
+    b.box.messages.whose({messageId: id})().forEach(m => found.push({m: m, account: b.account, mailbox: b.mailbox}));
   });
   if (found.length === 0) return null;
   const said = found.length < 2 ? [] :
     found.map(f => JSON.stringify([f.m.sender(), iso(f.m.dateSent()), f.m.subject()]));
-  return {b: found[0].b, m: found[0].m, ambiguous: said.some(s => s !== said[0])};
+  return {first: found[0], ambiguous: said.some(s => s !== said[0])};
 }
 
 // `message` is null when every mailbox named was read and none holds it. A
@@ -273,7 +293,7 @@ function findIn(list, messageId) {
 function getMessage(args) {
   const hit = findIn(args.mailboxes, args.message_id);
   if (!hit) return {message: null};
-  const out = {message: record(hit.m, hit.b.account, hit.b.mailbox, args.full !== false)};
+  const out = {message: records([hit.first], args.full !== false)[0]};
   if (hit.ambiguous) out.ambiguous = true;
   return out;
 }
@@ -289,9 +309,9 @@ function findThread(args) {
   boxesOf(args.mailboxes).forEach(b => {
     let test = {allHeaders: {_contains: root}};
     if (from) test = {_and: [{dateReceived: {_greaterThan: from}}, test]};
-    b.box.messages.whose(test)().forEach(m => out.push(record(m, b.account, b.mailbox, true)));
+    b.box.messages.whose(test)().forEach(m => out.push({m: m, account: b.account, mailbox: b.mailbox}));
   });
-  return {messages: out};
+  return {messages: records(out, true)};
 }
 
 const VERBS = {

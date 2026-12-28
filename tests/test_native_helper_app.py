@@ -108,15 +108,17 @@ const out = {};
 # One Mail account "Work" with the mailboxes a test puts in `boxes`, each a
 # list of messages. `events` names every property read, `broken` the ones that
 # fail: {'<mailbox>.<property>': <Apple event error number>}, a list property
-# as '<mailbox>.*<property>'. `shorter` drops the last item from that many
-# reads of a list of dates.
+# as '<mailbox>.*<property>', the messages that a test on the mailbox finds as
+# '<mailbox>.*', the message with the id 1 as '#1', one property of it as
+# '#1.<property>'. `shorter` drops the last item from that many reads of a list
+# of dates.
 _MAILBOXES = """
 const boxes = {}, broken = {}, events = [];
 let shorter = 0;
 Mail.running = () => true;
-function read(box, name, value) {
+function read(box, name, value, one) {
   events.push(name);
-  const error = broken[box + '.' + name];
+  const error = broken[one] || broken[one + '.' + name] || broken[box + '.' + name];
   if (error !== undefined) throw Object.assign(new Error('Mail got an error'), {errorNumber: error});
   return value;
 }
@@ -125,7 +127,7 @@ const usual = {id: 0, messageId: null, subject: 'Lunch', sender: 'Sam <sam@examp
                dateReceived: null, dateSent: '2026-10-20T10:00:00Z', readStatus: false, flaggedStatus: false};
 function message(box, given) {
   const out = {};
-  Object.keys(given).forEach(name => { out[name] = () => read(box, name, given[name]); });
+  Object.keys(given).forEach(name => { out[name] = () => read(box, name, given[name], '#' + given.id); });
   return out;
 }
 function matches(m, test) {
@@ -138,7 +140,7 @@ function matches(m, test) {
 }
 function collection(box, given) {
   const rows = given.map(m => ({...usual, ...m}));
-  const all = () => rows.map(m => message(box, m));
+  const all = () => read(box, '*', rows.map(m => message(box, m)));
   ['id', 'messageId', 'dateReceived', 'readStatus', 'flaggedStatus'].forEach(name => {
     all[name] = () => {
       const values = read(box, '*' + name, rows.map(m => m[name]));
@@ -149,8 +151,10 @@ function collection(box, given) {
   all.byId = id => message(box, rows.find(m => m.id === id));
   return all;
 }
-const work = {name: () => 'Work', mailboxes: {byName: name => ({
-  name: () => read(name, 'name', boxes[name] ? name : missing()), messages: collection(name, boxes[name] || [])})}};
+const nested = name => ({name: () => name, mailboxes: () => read(name, 'mailboxes', [])});
+const work = {name: () => 'Work', mailboxes: () => read('Work', 'mailboxes', Object.keys(boxes).map(nested))};
+work.mailboxes.byName = name => ({
+  name: () => read(name, 'name', boxes[name] ? name : missing()), messages: collection(name, boxes[name] || [])});
 function missing() { throw Object.assign(new Error("Can't get object."), {errorNumber: -1728}); }
 Mail.accounts = {whose: test => () => (test.name === 'Work' ? [work] : [])};
 const named = (...names) => names.map(n => ({account: 'Work', mailbox: n}));
@@ -206,16 +210,12 @@ for (const [name, run] of Object.entries(reads)) {
     }
     delete broken['Inbox.' + list];
   }
+  // Mail that reads nothing at all: every list fails in the same way.
+  const lists = ['*id', '*messageId', '*dateReceived', '*readStatus', '*flaggedStatus'].map(list => 'Inbox.' + list);
+  lists.forEach(list => { broken[list] = -10000; });
+  out[name + ' nothing'] = run();
+  lists.forEach(list => { delete broken[list]; });
 }
-// One message of the list that Mail does not answer for, and one that is gone.
-for (const [why, number] of [['other', -10000], ['timeout', -1712], ['gone', -1728]]) {
-  broken['Inbox.messageId'] = number;
-  out['message ' + why] = reads.full();
-}
-delete broken['Inbox.messageId'];
-broken['Inbox.subject'] = -1712;
-out['message subject'] = reads.full();
-delete broken['Inbox.subject'];
 out.empty = ask('list-messages', {account: 'Work', mailbox: 'Empty', detail: 'full'});
 out.unmatched = ask('search-messages', {mailboxes: named('Inbox'), query: 'Dinner'});
 out.unknown = ask('list-messages', {account: 'Work', mailbox: 'Nowhere'});
@@ -228,11 +228,87 @@ out['slow name'] = reads.full();
             assert _error(out[f"{name} other {column}"]) == "internal"
             assert _error(out[f"{name} timeout {column}"]) == "timeout"
             assert _error(out[f"{name} refused {column}"]) == "permission-denied"
-    assert _error(out["message other"]) == "internal"
-    assert _error(out["message timeout"]) == _error(out["message subject"]) == "timeout"
-    assert [m["message_id"] for m in out["message gone"]["result"]["messages"]] == [""]
+        assert _error(out[f"{name} nothing"]) == "internal"
     assert out["empty"] == out["unmatched"] == {"ok": True, "result": {"messages": [], "has_more": False}}
     assert _error(out["unknown"]) == "not-found" and _error(out["slow name"]) == "timeout"
+
+
+def test_a_lookup_that_mail_did_not_do_is_an_error_and_never_no_message():
+    out = _node(_JS + _MAILBOXES + """
+boxes.Inbox = [{id: 1, messageId: 'one@example.org', dateReceived: '2026-10-20T10:00:00Z'}];
+boxes.Empty = [];
+const reads = {
+  message: list => ask('get-message', {mailboxes: list, message_id: 'one@example.org'}),
+  thread: list => ask('find-thread', {mailboxes: list, root: 'one@example.org'}),
+  search: list => ask('search-messages', {mailboxes: list, query: 'Lunch'}),
+};
+for (const [name, run] of Object.entries(reads)) {
+  out[name + ' no mailbox'] = run([]);
+  for (const number of [-10000, -1712]) {
+    broken['Empty.*'] = broken['Empty.*id'] = number;
+    out[name + number] = run(named('Inbox', 'Empty'));
+  }
+}
+out.boxes = ask('list-mailboxes', {account: 'Work'});
+broken['Inbox.mailboxes'] = -10000;       // a mailbox with none below it
+out['no nested'] = ask('list-mailboxes', {account: 'Work'});
+broken['Work.mailboxes'] = -10000;
+out['boxes unread'] = ask('list-mailboxes', {account: 'Work'});
+""")
+    for name in ("message", "thread", "search"):
+        assert _error(out[name + "-10000"]) == "internal" and _error(out[name + "-1712"]) == "timeout", name
+        assert _error(out[name + " no mailbox"]) == "bad-request", name
+    assert out["boxes"] == out["no nested"] == {"ok": True, "result": {"mailboxes": ["Empty", "Inbox"]}}
+    assert _error(out["boxes unread"]) == "internal"
+
+
+def test_a_message_that_mail_does_not_answer_for_is_not_given_with_blanks():
+    """A blank in what says who wrote a message, when and in which thread
+    would take it out of its thread. A message that has left is skipped."""
+    out = _node(_JS + _MAILBOXES + """
+const reply = {allHeaders: 'References: <root@example.org>\\r\\n', dateReceived: '2026-10-20T10:00:00Z'};
+boxes.Inbox = [{...reply, id: 1, messageId: 'one@example.org'}, {...reply, id: 2, messageId: 'two@example.org'}];
+const reads = {
+  list: () => ask('list-messages', inbox()),
+  search: () => ask('search-messages', {mailboxes: named('Inbox'), query: 'Lunch'}),
+  thread: () => ask('find-thread', {mailboxes: named('Inbox'), root: 'root@example.org'}),
+  message: () => ask('get-message', {mailboxes: named('Inbox'), message_id: 'one@example.org'}),
+};
+for (const [name, run] of Object.entries(reads)) {
+  out[name] = run();
+  for (const what of ['messageId', 'allHeaders', 'dateReceived', 'dateSent', 'sender', 'subject', 'toRecipients']) {
+    for (const number of [-10000, -600, -1712]) {
+      broken['Inbox.' + what] = number;
+      out[[name, what, number]] = run();
+    }
+    delete broken['Inbox.' + what];
+  }
+  broken['#1.allHeaders'] = -1728;        // the message is still there
+  out[name + ' no headers'] = run();
+  delete broken['#1.allHeaders'];
+  broken['Inbox.mailAttachments'] = broken['Inbox.flaggedStatus'] = -10000;
+  out[name + ' details'] = run();
+  delete broken['Inbox.mailAttachments'];
+  delete broken['Inbox.flaggedStatus'];
+  broken['#1'] = -1728;
+  out[name + ' one left'] = run();
+  broken['#2'] = -1728;
+  out[name + ' none left'] = run();
+  delete broken['#1'];
+  delete broken['#2'];
+}
+""")
+    for name in ("list", "search", "thread", "message"):
+        for what in ("messageId", "allHeaders", "dateReceived", "dateSent", "sender", "subject", "toRecipients"):
+            for number, code in ((-10000, "internal"), (-600, "internal"), (-1712, "timeout")):
+                assert _error(out[f"{name},{what},{number}"]) == code, (name, what, number)
+        assert _error(out[name + " no headers"]) == _error(out[name + " none left"]) == "internal", name
+        assert out[name + " details"] == out[name], name
+    for name in ("list", "search", "thread"):
+        assert [m["message_id"] for m in out[name]["result"]["messages"]] == ["one@example.org", "two@example.org"]
+        assert out[name]["result"]["messages"][0]["headers"]["references"] == "<root@example.org>"
+        assert [m["message_id"] for m in out[name + " one left"]["result"]["messages"]] == ["two@example.org"]
+    assert _error(out["message one left"]) == "internal"        # found, so it is not absent
 
 
 def test_lists_of_different_lengths_are_read_once_more():
@@ -389,8 +465,11 @@ def test_the_helper_and_the_sender_agree_on_the_limits():
     assert max(limits) + margin < native_app.OLD_WAIT_S
     said = re.search(r"a search in Mail takes up to (\d+) seconds", (ROOT / "scripts" / "native_app.py").read_text())
     assert float(said.group(1)) == max(limits)
+    fake = na.FakeNativeHelper
+    assert (fake.LIMIT_S, fake.SEARCH_LIMIT_S, fake.MARGIN_S) == (
+        _number("mailLimit"), _number("mailSearchLimit"), margin)
     searches = _swift("Mail.swift").split("let mailSearches: Set<String> = [", 1)[1].split("]", 1)[0]
-    assert set(re.findall(r'"([a-z-]+)"', searches)) == {"search-messages", "find-thread"}
+    assert set(re.findall(r'"([a-z-]+)"', searches)) == fake.SEARCHES == {"search-messages", "find-thread"}
 
 
 def test_only_request_access_puts_up_the_prompt_for_mail():

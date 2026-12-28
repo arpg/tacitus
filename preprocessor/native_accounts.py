@@ -516,7 +516,10 @@ class NativeScope:
         """(account, mailbox name, role or "") for a folder argument: a role
         name (inbox, sentitems, ...) in every account, a mailbox name in
         the accounts whose scope lists it, or None for every searchable
-        mailbox. A folder in no account's scope is refused."""
+        mailbox. A folder in no account's scope is refused, and so is any
+        folder of a scope without an account: nothing was read there."""
+        if not self.accounts:
+            raise NativeError("out-of-scope", "the scope names no Mail account")
         out = []
         if folder is None:
             for a in self.accounts:
@@ -525,12 +528,13 @@ class NativeScope:
             return out
         key = str(folder).strip()
         if key.lower() in ROLES:
-            return [(a, a.mailboxes[key.lower()], key.lower()) for a in self.accounts
-                    if a.mailboxes.get(key.lower())]
-        for a in self.accounts:
-            for name in a.search:
-                if name.lower() == key.lower():
-                    out.append((a, name, _role_of(a, name)))
+            out = [(a, a.mailboxes[key.lower()], key.lower()) for a in self.accounts
+                   if a.mailboxes.get(key.lower())]
+        else:
+            for a in self.accounts:
+                for name in a.search:
+                    if name.lower() == key.lower():
+                        out.append((a, name, _role_of(a, name)))
         if not out:
             raise NativeError("out-of-scope", f"no mailbox named {folder!r} is in the EA's scope")
         return out
@@ -916,6 +920,19 @@ class NativeMailClient:
             for a in self.scope.accounts:
                 if a.mailboxes.get(role):
                     out.append({"account": a.name, "mailbox": a.mailboxes[role], "role": role})
+        if not out:
+            raise NativeError("out-of-scope", "the scope names no mailbox to look in")
+        return out
+
+    def _other_boxes(self, asked: list[dict]) -> list[dict]:
+        """The mailboxes of the scope that are not in `asked`: the deleted
+        mail, and what a search reads beyond the roles."""
+        seen, out = {(b["account"], b["mailbox"]) for b in asked}, []
+        for a in self.scope.accounts:
+            for name in [a.mailboxes.get("deleteditems"), *a.search]:
+                if name and (a.name, name) not in seen:
+                    seen.add((a.name, name))
+                    out.append({"account": a.name, "mailbox": name, "role": _role_of(a, name)})
         return out
 
     def _one(self, boxes: list[dict], message_id: str, *, full: bool) -> dict | None:
@@ -932,17 +949,21 @@ class NativeMailClient:
             raise NativeError("internal", "the message moved while it was read")
         return rec or None
 
+    @time_limit()
     def _find(self, message_handle_: str, *, full: bool = True) -> tuple[dict, str]:
         """(record, role) of a message by its handle, from the first mailbox
-        in LOOKUP_ORDER that holds it. `detail["absent"]` of a not-found says
-        that every mailbox was read and none holds it. Without it the message
-        may exist: it is ambiguous, or a mailbox of the scope is not in Mail."""
+        in LOOKUP_ORDER that holds it, else from the other mailboxes of the
+        scope. `detail["absent"]` of a not-found says that every mailbox of
+        the scope was read and none holds it. Without it the message may
+        exist: it is ambiguous, or a mailbox of the scope is not in Mail."""
         try:
             mid = message_id_of(message_handle_)
         except ValueError:
             raise NativeError("bad-request", "not a native message id") from None
         boxes = self._lookup_boxes()
         rec = self._one(boxes, mid, full=full)
+        if rec is None and (others := self._other_boxes(boxes)):
+            boxes, rec = others, self._one(others, mid, full=full)
         if rec is None:
             raise NativeError("not-found", "no mailbox in the scope holds that message", {"absent": True})
         role = next((b["role"] for b in boxes if b["account"] == rec.get("account")
@@ -1678,7 +1699,14 @@ class FakeNativeHelper:
     `failing[(account, mailbox)] = code` makes each read of that mailbox's
     messages fail, and `delays[(account, mailbox)] = seconds` makes it slow.
     `sleep` spends that time, so a test can put a clock of its own there; a
-    read that outlasts the request's wait is a timeout."""
+    read that outlasts what the app gives mail.js is a timeout."""
+
+    # mailLimit, mailSearchLimit, mailSearches and answerMargin of
+    # app/Mail.swift; tests/test_native_helper_app.py holds them equal.
+    LIMIT_S = 90.0
+    SEARCH_LIMIT_S = 105.0
+    SEARCHES = frozenset({"search-messages", "find-thread"})
+    MARGIN_S = 3.0
 
     def __init__(self, read_only: bool = False):
         self.read_only = read_only
@@ -1693,7 +1721,7 @@ class FakeNativeHelper:
         self.failing: dict[tuple[str, str], str] = {}
         self.delays: dict[tuple[str, str], float] = {}
         self.sleep = time.sleep
-        self._left = MAIL_TIMEOUT_S
+        self._left = self.LIMIT_S
         self._n = 0
 
     # fixtures
@@ -1740,7 +1768,8 @@ class FakeNativeHelper:
     def __call__(self, req: dict) -> bytes:
         req = json.loads(encode_request(req))
         self.calls.append(req["verb"])
-        self._left = wait_for(req)
+        self._left = max(0.0, min(self.SEARCH_LIMIT_S if req["verb"] in self.SEARCHES else self.LIMIT_S,
+                                  wait_for(req) - self.MARGIN_S))
         resp = {"v": PROTOCOL_VERSION, "id": req["id"]}
         try:
             handler = getattr(self, "_v_" + req["verb"].replace("-", "_"), None)
@@ -1850,6 +1879,12 @@ class FakeNativeHelper:
             raise NativeError("not-found", f"no mailbox {mailbox} in {account}")
         return acct["mailboxes"][mailbox]
 
+    @staticmethod
+    def _named(args) -> list:
+        if not args.get("mailboxes"):
+            raise NativeError("bad-request", "the request names no mailbox")
+        return args["mailboxes"]
+
     def _messages(self, account, mailbox, since=None) -> list:
         """What one read of a mailbox's messages gives: those received later
         than `since`, as the app's `_greaterThan`."""
@@ -1905,7 +1940,7 @@ class FakeNativeHelper:
         if not q:
             raise NativeError("bad-request", "search-messages needs a query")
         hits = []
-        for b in args.get("mailboxes") or []:
+        for b in self._named(args):
             for r in self._messages(b["account"], b["mailbox"], args.get("since")):
                 text = [r["subject"], r["sender"]] + ([r["content"]] if args.get("body") else [])
                 if any(q in str(t).lower() for t in text):
@@ -1917,7 +1952,7 @@ class FakeNativeHelper:
         mid = bare_message_id(args.get("message_id"))
         if not mid:
             raise NativeError("bad-request", "get-message needs a Message-ID")
-        hits = [r for b in args.get("mailboxes") or []
+        hits = [r for b in self._named(args)
                 for r in self._messages(b["account"], b["mailbox"]) if r["message_id"] == mid]
         if not hits:
             return {"message": None}
@@ -1931,7 +1966,7 @@ class FakeNativeHelper:
         if not root:
             raise NativeError("bad-request", "find-thread needs a root")
         hits = []
-        for b in args.get("mailboxes") or []:
+        for b in self._named(args):
             for r in self._messages(b["account"], b["mailbox"], args.get("since")):
                 headers = " ".join(str(v) for v in r["headers"].values())
                 if r["message_id"] == root or root in headers:
@@ -2102,8 +2137,7 @@ def doctor_rows(*, config_path=None, scope: NativeScope | None = None, scope_fil
                         "System Settings > Internet Accounts: turn on Mail for the account")
                     continue
                 boxes = set(helper.call("list-mailboxes", {"account": acct.name}).get("mailboxes") or [])
-                missing = sorted({m for m in acct.mailboxes.values() if m not in boxes}
-                                 - {acct.mailboxes.get("deleteditems")})
+                missing = sorted({m for m in [*acct.mailboxes.values(), *acct.search] if m and m not in boxes})
                 row("FAIL" if missing else "PASS", f"native accounts: Mail account {acct.name}",
                     f"missing mailboxes: {', '.join(missing)}" if missing else "mailboxes found",
                     "name the account's mailboxes in the scope file" if missing else "")
