@@ -50,6 +50,7 @@ LEGACY_LABEL_FILES = {
     "deploy/macos/deploy.sh",
     "deploy/macos/graph-gate.sh",
     "deploy/macos/install-services.sh",
+    "deploy/macos/tool-gateway.sh",
 }
 # Tests that spell a name only to assert it is absent from the product.
 # The second test below checks each still carries its hit, so a stale

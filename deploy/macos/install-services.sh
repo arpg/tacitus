@@ -107,6 +107,7 @@ done
 BOT=$LABEL_PREFIX.ea-chat-bot
 MED=$LABEL_PREFIX.ea-mail-mediator
 UPD=$LABEL_PREFIX.tacitus-update
+GW=$LABEL_PREFIX.ea-tool-gateway   # optional: deploy/macos/tool-gateway.sh writes it
 
 plist_of() { echo "/Library/LaunchDaemons/$1.plist"; }
 log_of()   { echo "$PRIV/logs/$1.launchd.log"; }
@@ -122,7 +123,7 @@ job_line() {   # one line of state for a job
 
 status() {
     echo "== jobs"
-    for j in "$BOT" "$MED" "$UPD"; do printf '  %-32s %s\n' "$j" "$(job_line "$j")"; done
+    for j in "$BOT" "$MED" "$UPD" "$GW"; do printf '  %-32s %s\n' "$j" "$(job_line "$j")"; done
     echo "== code"
     echo "  live:  $(cat "$LIVE/.version" 2>/dev/null || true) $(cat "$LIVE/.deployed-commit" 2>/dev/null || echo none)  ($LIVE)"
     echo "  repo:  $(sudo -u "$OWNER" git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || echo ?)  ($REPO_DIR)"
@@ -145,7 +146,7 @@ while [ $# -gt 0 ]; do
 done
 if [ "${1:-}" = --status ]; then status; exit 0; fi
 if [ "${1:-}" = --remove ]; then
-    for j in "$BOT" "$MED" "$UPD"; do
+    for j in "$BOT" "$MED" "$UPD" "$GW"; do
         launchctl bootout "system/$j" 2>/dev/null || true
         rm -f "$(plist_of "$j")"
     done

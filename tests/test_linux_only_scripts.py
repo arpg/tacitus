@@ -1,5 +1,6 @@
 """The services with a Linux form only stop on a Mac with one plain line,
-before they change anything.
+before they change anything. The tool gateway has a Mac form of its own
+(tests/test_tool_gateway_macos.py); its Linux opening is held here.
 
 Each script's opening, up to its first function that does work, runs in a
 made-up host: a PATH of stubs with no systemctl and no getent, a uname that
@@ -52,7 +53,7 @@ def _open(tmp_path, script, option, *, system):
 
 
 @pytest.mark.parametrize("option", [[], ["--status"], ["--rollback"]], ids=["enable", "status", "rollback"])
-@pytest.mark.parametrize("script", OPENING)
+@pytest.mark.parametrize("script", ["enable-dashboard.sh", "enable-deck-builder.sh"])
 def test_a_mac_gets_one_line_and_no_change(tmp_path, script, option):
     r, unchanged = _open(tmp_path, script, option, system="Darwin")
     lines = (r.stdout + r.stderr).splitlines()
