@@ -725,17 +725,17 @@ def test_a_scheduled_teams_read_is_refused_when_its_check_fails(env, monkeypatch
     monkeypatch.setattr(plugin_registry, "verb_aliases", lambda t: {"get-teams-dms": ("chat-reader", "recent")})
     boom = RuntimeError("no answer")
     assert mp.teams_read(tool, verb)
-    got = mail_mediator._gate_error(tool, verb, "cron-morning-1", boom, [verb])
+    got = mail_mediator._gate_error(tool, verb, "cron-morning-1", boom)
     assert got.endswith("refused for a cron lane.")
     # another verb of a plugin is no Teams read
-    assert mail_mediator._gate_error("plugin:chat-reader", "status", "cron-morning-1", boom, ["status"]) == ""
+    assert mail_mediator._gate_error("plugin:chat-reader", "status", "cron-morning-1", boom) == ""
     _config(env, mail="off")
-    assert mail_mediator._gate_error(tool, verb, "cron-morning-1", boom, [verb]) == ""
+    assert mail_mediator._gate_error(tool, verb, "cron-morning-1", boom) == ""
 
 
 def test_a_teams_read_is_refused_when_nothing_can_say_what_it_reads(env, monkeypatch):
     def fail(*a):
         raise RuntimeError("no answer")
     monkeypatch.setattr(mp, "teams_read", fail)
-    got = mail_mediator._gate_error("plugin:teams-dms", "get-teams-dms", "cron-morning-1", RuntimeError("x"), [])
+    got = mail_mediator._gate_error("plugin:teams-dms", "get-teams-dms", "cron-morning-1", RuntimeError("x"))
     assert got.endswith("refused for a cron lane.")

@@ -28,7 +28,8 @@ run's proof from item_context.run_turn):
 
 A chat turn the owner started, with his `chat_reads` at `full`, reads
 every level as full. The strictest level of any message read is the level
-of the answer. A cron lane's question about a kept thread is refused
+of the answer. When it cannot be decided, any other turn is refused
+(mail_mediation.NOT_SHOWN). A cron lane's question about a kept thread is refused
 before it runs (mail_privacy.release_precheck). Exit 0 with an answer, 1
 with an error.
 """
@@ -42,6 +43,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mail_mediation  # noqa: E402
 import packs as _packs  # noqa: E402
 import remote_llm  # noqa: E402
 
@@ -257,7 +259,14 @@ def ask(question: str, *, message_id: str = "", conversation_id: str = "", graph
     except Exception as e:
         return _err(f"Could not read the mail: {str(e)[:200]}")
     msgs = [m for m in msgs if not m.get("isDraft")] or msgs
-    dec = decide(msgs, conv, cfg=cfg)
+    try:
+        dec = decide(msgs, conv, cfg=cfg)
+    except Exception:
+        # Not checked: a turn that reads everything in full goes on, and
+        # the files count as kept.
+        if read_level("local") != "full":
+            return _err(mail_mediation.NOT_SHOWN.format(what="mail was"))
+        dec = {"level": "local", "reason": "", "files_kept": True}
     level = dec["level"]
     read = read_level(level)
     if read == "local":

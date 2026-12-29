@@ -99,6 +99,12 @@ RESIDENT_USER = "ea-bot"
 POLL_S = 0.35
 TIMEOUT_S = 150  # ea-bot side: how long to wait for the owner-side service to answer
 
+# What a chat turn is told of a read that the privacy check did not decide
+# (mail_mediator._not_shown, mail_ask.ask). The user reads it, so it is one
+# plain sentence, and it keeps the assistant from reporting mail as missing.
+NOT_SHOWN = ("The {what} not shown, because the privacy check did not run; this does not mean that "
+             "anything is missing, and asking again usually works.")
+
 # ---- verb classification (validated against a month of production logs) ----
 SAFE = {
     "graph_actions": {
