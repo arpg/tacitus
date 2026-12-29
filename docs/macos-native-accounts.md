@@ -244,8 +244,8 @@ python3 preprocessor/native_accounts.py calendars   # every calendar EventKit se
   `mailboxes` (the role names `inbox`, `sentitems`, `archive`, `drafts`,
   `deleteditems` when the defaults are wrong), `search` (the mailboxes a
   search reads; a message is looked for there too). A name that Mail does
-  not have fails the doctor's row for the account. `search_days` sets the time limit for a search and a
-  thread read; `search_body` lets a search read message bodies (slow on a
+  not have fails the doctor's row for the account. `search_days` sets the time window of a search and of
+  the first read of a thread; `search_body` lets a search read message bodies (slow on a
   large mailbox).
 - `calendar.calendars[]`: `id` (EventKit's identifier), `title`,
   `blocking` (a family calendar is context, not busy time), `write`.
@@ -392,17 +392,20 @@ reads of the helper:
 |---|---|
 | `get_messages`, `get_sent_full`, `list_folder_ids`, `get_list_mail` | one `list-messages` per account. The start of the text costs a read of each message, so only a read with a window has a `bodyPreview`. |
 | `get_entire_inbox` | the inbox of the search window with previews, then the whole inbox without |
-| `get_message_fields` for the folder and the read state | an `ids` listing of each mailbox, kept for 60 seconds and shared by every row that asks. The first mailbox that holds the Message-ID answers, in the order above. |
+| `get_message_fields` for the folder and the read state | an `ids` listing of each mailbox, kept for 60 seconds and shared by every row that asks. The first mailbox that holds the Message-ID answers, in the order above. "None holds it" is said only from listings made in one pass, so a message that moved after an earlier listing is not taken for gone. |
 | `get_message_fields` for other fields, `find_rfc_message` | `get-message` |
-| the conversation reads | `find-thread`, over the inbox, sent, drafts and archive mailboxes for a thread that is shown, over every mailbox for a thread's fields. It covers the scope's `search_days`. |
-| `get_flagged`, `get_sent_page` | an `ids` listing, then `get-message` for each message on it. Many flagged messages take long and can end in a timeout. |
-| `list_messages_from` | `search-messages`, then an exact match of the address |
+| the conversation reads | `find-thread`, over the inbox, sent, drafts and archive mailboxes for a thread that is shown, over every mailbox for a thread's fields. It covers the scope's `search_days`, and mail of any age when the thread's root message is not in that window (item 12 of the First tests measures the cost). |
+| `get_flagged`, `get_sent_page` | an `ids` listing, then `get-message` for each message on it. Messages that share a Message-ID (mail that came direct and through a list) are read with `find-thread`, each one. Many flagged messages take long and can end in a timeout. |
+| `list_messages_from` | `search-messages`, then an exact match of the address, and a larger search when other mail took the place |
+| `conversation_to_check` | `find-thread` over every mailbox of the scope, for mail of any age: the thread as the keep rules read it |
 
 - A 404 (`gmail_backend.NotFound`) says that every mailbox of the scope was
   read and none holds the message. A mailbox that does not answer raises, and
   the failure is kept for the same 60 seconds.
 - Each read has one time limit, however many requests it makes. A read that
-  runs out of time raises; it never returns the part it has.
+  runs out of time raises; it never returns the part it has. One read may:
+  `get_conversation_messages`, which shows a thread, gives what it read and
+  says that the thread is truncated.
 - `lastModifiedDateTime` is left out, since Mail keeps none, and
   `get_inbox_index` raises `unsupported`, since a bulk listing names no
   thread. `ledger_sync` then asks row by row.
@@ -1588,7 +1591,9 @@ are complete.
     account's own mailbox for deleted mail.
 11. `search-messages`: nested `_and` / `_or` in `whose`; the cost of
     `content contains`.
-12. `find-thread`: the cost of `allHeaders contains` over 90 days.
+12. `find-thread`: the cost of `allHeaders contains` over 90 days, and over
+    the whole of a large mailbox (a thread whose root message is older, or is
+    not in the scope).
 13. `save-draft`: `save()` or `close` with saving; which Drafts mailbox;
     the Message-ID is readable; whether Mail adds a signature.
 14. `Mail.reply` with `openingWindow: false` returns an outgoing message,

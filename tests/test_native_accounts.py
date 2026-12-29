@@ -589,15 +589,21 @@ def test_mail_without_a_message_id_is_left_out_and_counted(mail, fake, capsys):
     for mid in ("", "<>", "<" + "x" * 400 + "@example.org>"):
         fake.add_message("Work", "Inbox", mid, "Budget secret", "Pat <pat@example.net>", to=[ME],
                          date="2026-10-24T09:00:00Z", references=root)
-    counted = set()
+    counted, whole = set(), ("folder thread", "thread fields")
+    for name in whole:      # they answer "is any of it in the inbox": a part is no answer
+        with pytest.raises(na.NativeError):
+            READS[name](mail)
+    capsys.readouterr()
     for name, read in READS.items():
+        if name in whole:
+            continue
         msgs = read(mail)
         assert msgs and not [m for m in msgs if m.get("subject") == "Budget secret"], name
         assert all(len(m["id"]) > len("nm_") for m in msgs)
         err = capsys.readouterr().err
         assert err in ("", "native mail: 3 message(s) left out, no usable Message-ID\n"), name
         counted |= {name} if err else set()
-    assert counted == {"list", "window", "search", "thread", "ids", "folder thread", "thread fields"}
+    assert counted == {"list", "window", "search", "thread", "ids"}
     for make in (na.message_handle, na.conversation_handle):
         for empty in ("", "<>", None):
             with pytest.raises(ValueError):
@@ -721,10 +727,49 @@ def test_where_a_message_is_costs_one_listing_of_each_mailbox(mail, fake, monkey
     fake.calls.clear()
     assert {mail.get_message_fields(h, ("parentFolderId",))["parentFolderId"] for h in many} == {"inbox"}
     assert _status(lambda: mail.get_message_fields(GONE, ("isRead",))) == 404
-    assert fake.calls == ["list-messages"] * 5
+    assert _status(lambda: mail.get_message_fields(GONE, ("isRead",))) == 404
+    # the inbox; the other four, which do not have it; one pass that says "gone"
+    assert fake.calls == ["list-messages"] * 10
     fake.accounts["Work"]["mailboxes"]["Archive"].append(fake.accounts["Work"]["mailboxes"]["Inbox"].pop())
     clock[0] += na.HELD_S
     assert mail.get_message_fields(many[-1], ("parentFolderId",)) == {"parentFolderId": "archive"}
+
+
+def test_a_message_that_moves_between_two_listings_is_not_gone(mail, fake):
+    boxes = fake.accounts["Work"]["mailboxes"]
+    assert mail.get_message_fields(REPLY, ("parentFolderId",)) == {"parentFolderId": "inbox"}
+    old = na.message_handle("old-5@example.org")
+    boxes["Inbox"].append({**boxes["Archive"].pop(), "mailbox": "Inbox"})
+    assert mail.get_message_fields(old, ("parentFolderId",)) == {"parentFolderId": "inbox"}
+
+
+def test_a_message_that_cannot_be_told_from_another_is_never_gone(mail, fake):
+    """A 404 lets a caller close work, so it stands for "gone" alone."""
+    fake.add_message("Work", "Inbox", "<reply-3@example.org>", "Another", "Eve <eve@example.net>")
+    with pytest.raises(na.NativeError) as e:
+        mail.get_message_fields(REPLY, ("subject",))
+    assert e.value.detail == {"ambiguous": True}
+    del fake.accounts["Work"]["mailboxes"]["Archive"]
+    for fields in (("subject",), ("parentFolderId",)):
+        mail._held_by.clear()
+        with pytest.raises(na.NativeError) as e:
+            mail.get_message_fields(GONE, fields)
+        assert not e.value.detail.get("absent")
+
+
+def test_a_listing_says_what_is_read_and_which_thread_it_is_in(mail, fake):
+    fake.accounts["Work"]["mailboxes"]["Inbox"][0]["read"] = True
+    root = na.message_handle("root-1@example.org")
+    assert mail.get_message_fields(root, ("isRead",)) == {"isRead": True}
+    assert mail.get_message_fields(REPLY, ("isRead",)) == {"isRead": False}
+    rows = {r["id"]: r["conversationId"] for r in mail.list_folder_ids("inbox", "2026-01-01T00:00:00Z")}
+    assert rows[root] == rows[REPLY] == THREAD
+    # one id twice, and one of them not read: there is mail to read
+    fake.add_message("Work", "Inbox", "<root-1@example.org>", "Another", "Eve <eve@example.net>", read=False)
+    fake.add_message("Work", "Inbox", "<reply-3@example.org>", "Another", "Eve <eve@example.net>", read=True)
+    mail._held_by.clear()
+    assert mail.get_message_fields(root, ("isRead",)) == mail.get_message_fields(REPLY, ("isRead",)) == \
+        {"isRead": False}
 
 
 def test_a_mailbox_that_does_not_answer_is_never_a_message_that_is_gone(mail, fake):
@@ -767,6 +812,73 @@ def test_a_threads_fields_cover_the_deleted_mail_and_an_unknown_thread_has_none(
         [rows[0]["id"], rows[2]["id"]]
     msgs, cut = mail.get_conversation_messages(THREAD, top=2, with_attachments=True)
     assert [m["id"] for m in msgs] == [rows[1]["id"], rows[2]["id"]] and cut is True
+
+
+OLD_ROOT = "<spring-1@example.org>"
+OLD_THREAD = na.conversation_handle("spring-1@example.org")
+
+
+@pytest.fixture
+def old_thread(fake):
+    """A thread whose first message is older than search_days: that one is in
+    the inbox, and the new reply was archived."""
+    fake.add_message("Work", "Inbox", OLD_ROOT, "Site visit", "Kim <kim@example.org>",
+                     date="2026-03-02T09:00:00Z", content="Can you come?")
+    fake.add_message("Work", "Archive", "<spring-2@example.org>", "Re: Site visit", "Kim <kim@example.org>",
+                     date="2026-10-20T09:00:00Z", content="Any news?", references=OLD_ROOT)
+    return [na.message_handle("spring-1@example.org"), na.message_handle("spring-2@example.org")]
+
+
+def test_a_thread_that_began_before_the_window_is_read_whole(mail, fake, old_thread, monkeypatch):
+    import ledger_sync as ls
+    msgs, cut = mail.get_conversation_messages(OLD_THREAD)
+    assert [m["id"] for m in msgs] == old_thread and cut is False
+    assert [m["id"] for m in mail.get_conversation_fields(OLD_THREAD, ("id",))] == old_thread
+    assert [m["id"] for m in mail.get_folder_conversation("inbox", OLD_THREAD, ("id",))] == old_thread[:1]
+    monkeypatch.setattr(ls, "_GRAPH", mail)
+    assert ls._conversation_inbox_state(OLD_THREAD, "inbox") == (ls.IN_INBOX, old_thread[0])
+    # a thread that began in the window costs one request
+    fake.calls.clear()
+    mail.get_conversation_messages(THREAD)
+    assert fake.calls == ["find-thread"]
+
+
+def test_a_thread_that_could_not_be_read_whole_says_so(slow, old_thread, monkeypatch):
+    import ledger_sync as ls
+    mail, helper = slow(10, na.MAIL_TIMEOUT_S)
+    msgs, cut = mail.get_conversation_messages(OLD_THREAD)
+    assert [m["id"] for m in msgs] == old_thread[1:] and cut is True
+    for read in (lambda: mail.get_conversation_fields(OLD_THREAD, ("id",)),
+                 lambda: mail.get_folder_conversation("archive", OLD_THREAD, ("id",))):
+        helper.takes = [10, na.MAIL_TIMEOUT_S]
+        with pytest.raises(na.NativeError) as e:
+            read()
+        assert e.value.code == "timeout"
+    helper.takes = [10, na.MAIL_TIMEOUT_S]
+    monkeypatch.setattr(ls, "_GRAPH", mail)
+    assert ls._conversation_inbox_state(OLD_THREAD, "inbox") == (ls.UNKNOWN, None)
+
+
+def test_a_thread_with_a_message_that_has_no_id_is_not_whole(mail, fake):
+    fake.add_message("Work", "Inbox", "", "Re: Budget review", "Alex Doe <alex@example.org>",
+                     date="2026-10-22T09:00:00Z", references="<root-1@example.org>")
+    msgs, cut = mail.get_conversation_messages(THREAD)
+    assert len(msgs) == 3 and cut is True
+    with pytest.raises(na.NativeError):
+        mail.get_conversation_fields(THREAD, ("id",))
+
+
+def test_the_check_of_a_file_reads_the_whole_thread(mail, fake, old_thread):
+    import mail_privacy
+    fake.add_message("Work", "Deleted Items", "<spring-3@example.org>", "Re: Site visit", "Kim <kim@example.org>",
+                     date="2026-10-21T09:00:00Z", content="Thanks.", references=OLD_ROOT)
+    fake.add_message("Work", "Inbox", "<spring-2@example.org>", "[List] Re: Site visit", "Kim <kim@example.org>",
+                     date="2026-10-20T09:05:00Z", content="Any news? (list)", references=OLD_ROOT)
+    msgs = mail_privacy._thread_to_check(OLD_THREAD, mail, lane="chat", deadline=na.time.monotonic() + 20)
+    assert [m["body"]["content"] for m in msgs] == ["Can you come?", "Any news?", "Any news? (list)", "Thanks."]
+    fake.add_message("Work", "Inbox", "", "Re: Site visit", "Kim <kim@example.org>", references=OLD_ROOT)
+    with pytest.raises(RuntimeError):
+        mail_privacy._thread_to_check(OLD_THREAD, mail)
 
 
 def test_the_start_of_the_text_is_asked_for_only_in_a_window(mail, fake):
@@ -841,6 +953,10 @@ def test_the_newest_mail_of_one_address_and_one_message_by_its_rfc_id(mail, fake
     fake.add_message("Work", "Inbox", "<about-7@example.org>", "alex@example.org", "Kim <kim@example.org>")
     rows = mail.list_messages_from("Alex@example.org", ("id", "from"), top=5)
     assert [r["id"] for r in rows] == [REPLY, na.message_handle("root-1@example.org")]
+    for n in range(3):      # newer, and they fill a search for two
+        fake.add_message("Work", "Inbox", f"<about-{n}@example.org>", "alex@example.org", "Kim <kim@example.org>",
+                         date="2026-10-24T09:00:00Z")
+    assert [r["id"] for r in mail.list_messages_from("alex@example.org", ("id",), top=1)] == [REPLY]
     (hit,), more = mail.find_rfc_message("<reply-3@example.org>")
     assert more is False and hit["size"] is None and hit["parentFolderId"] == "inbox"
     assert hit["conversationId"] == THREAD and hit["internetMessageId"] == "<reply-3@example.org>"
@@ -875,6 +991,21 @@ def test_flagged_mail_of_every_mailbox_is_listed_once(mail, fake):
     mail._held_by.clear()
     with pytest.raises(na.NativeError):
         mail.get_flagged()
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_a_flagged_message_that_came_twice_is_listed(mail, fake, first):
+    """Direct and through a list: one Message-ID, two subjects, one flag."""
+    for subject, flagged in [("Workshop", first), ("[List] Workshop", not first)]:
+        fake.add_message("Work", "Inbox", "<both-1@example.org>", subject, "Kim <kim@example.org>",
+                         date="2026-10-22T09:00:00Z", flagged=flagged)
+    assert [m["subject"] for m in mail.get_flagged()] == ["Workshop" if first else "[List] Workshop"]
+
+
+def test_a_flagged_message_in_a_mailbox_of_no_role_is_listed(mail, fake):
+    fake.add_message("Work", "Deleted Items", "<bin-1@example.org>", "In the bin", "Kim <kim@example.org>",
+                     flagged=True)
+    assert [m["subject"] for m in mail.get_flagged()] == ["In the bin"]
 
 
 def test_a_missing_scope_is_a_failed_read_and_not_a_failed_import(priv, monkeypatch, fake):

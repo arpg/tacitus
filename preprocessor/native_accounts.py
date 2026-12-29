@@ -998,17 +998,22 @@ class NativeMailClient(_Scoped):
         msgs.sort(key=_sort_key, reverse=True)
         return msgs[:top], more or len(msgs) > top
 
+    @time_limit()
     def list_messages_from(self, address: str, fields, top: int = 50) -> list:
-        """The newest messages from one address, in any mailbox of the scope."""
+        """The newest messages from one address, in any mailbox of the scope.
+        The search also finds mail with the address in its subject, so it
+        asks for more while that takes the place of the mail asked for."""
         fields = _gmail()._field_list(fields)
-        boxes = self._every_box()
-        recs, _ = self._ask("search-messages", {
-            "query": address, "since": None, "top": top, "body": False,
-            "preview": bool({"body", "bodyPreview"} & set(fields))}, boxes)
-        msgs = [m for m in _dedupe(self._shaped(recs, boxes, full=True))
-                if m["from"]["emailAddress"]["address"].lower() == address.strip().lower()]
+        boxes, ask, more, msgs = self._every_box(), top, True, []
+        while more and len(msgs) < top:
+            recs, more = self._ask("search-messages", {
+                "query": address, "since": None, "top": ask, "body": False,
+                "preview": bool({"body", "bodyPreview"} & set(fields))}, boxes)
+            msgs = [m for m in _dedupe(self._shaped(recs, boxes, full=True))
+                    if m["from"]["emailAddress"]["address"].lower() == address.strip().lower()]
+            ask *= 4
         msgs.sort(key=_sort_key, reverse=True)
-        return [_gmail()._pick(m, fields) for m in msgs]
+        return [_gmail()._pick(m, fields) for m in msgs[:top]]
 
     def _lookup_boxes(self) -> list[dict]:
         out = []
@@ -1086,14 +1091,21 @@ class NativeMailClient(_Scoped):
         return [r for r in rows if bare_message_id(r.get("message_id"))]
 
     def _held(self, box: dict) -> dict:
-        """{Message-ID: its row} of one mailbox, kept for HELD_S. A failure is
-        kept as long: ledger_sync asks once per row, and a mailbox that does
-        not answer would cost each of them the whole wait."""
+        """{Message-ID: its row} of one mailbox, kept for HELD_S. Messages
+        that share an id are one row: flagged when one of them is, read when
+        all are, with the date of the oldest. A failure is kept as long:
+        ledger_sync asks once per row, and a mailbox that does not answer
+        would cost each of them the whole wait."""
         key = (box["account"], box["mailbox"])
         until, held = self._held_by.get(key, (0.0, None))
         if held is None or time.monotonic() >= until:
             try:
-                held = {bare_message_id(r["message_id"]): r for r in self._ids(box)}
+                held = {}
+                for r in self._ids(box):
+                    had = held.setdefault(bare_message_id(r["message_id"]), dict(r))
+                    had["read"] = had["read"] and r["read"]
+                    had["flagged"] = had["flagged"] or r["flagged"]
+                    had["date_received"] = min(had["date_received"] or "", r["date_received"] or "")
             except NativeError as e:
                 held = e
             self._held_by[key] = (time.monotonic() + HELD_S, held)
@@ -1105,17 +1117,25 @@ class NativeMailClient(_Scoped):
         """Where a message is, without a read of the message: the first
         mailbox in the order _find asks in. Two messages of one mailbox with
         one Message-ID are in that mailbox both (mail that came direct and
-        through a list)."""
+        through a list). Listings of different ages do not say that a message
+        is gone: it can move after the first of them. So that answer comes from
+        listings made in one pass, and serves for HELD_S."""
         try:
             mid = message_id_of(message_id)
         except ValueError:
             raise NativeError("bad-request", "not a native message id") from None
-        for b in self._every_box():
-            row = self._held(b).get(mid)
-            if row:
-                return {"id": message_id, "isRead": bool(row.get("read")),
-                        "parentFolderId": folder_id(b["account"], b["mailbox"], b["role"])}
-        raise NativeError("not-found", "no mailbox in the scope holds that message", {"absent": True})
+        while True:
+            one_pass, start = not self._held_by, time.monotonic()
+            for b in self._every_box():
+                row = self._held(b).get(mid)
+                if row:
+                    return {"id": message_id, "isRead": bool(row.get("read")),
+                            "parentFolderId": folder_id(b["account"], b["mailbox"], b["role"])}
+            if one_pass:
+                self._held_by["one pass",] = (start + HELD_S, {})
+            if start < self._held_by.get(("one pass",), (0.0, {}))[0]:
+                raise NativeError("not-found", "no mailbox in the scope holds that message", {"absent": True})
+            self._held_by.clear()
 
     def get_folder(self, name: str) -> dict:
         """{"id"} of a folder, the `parentFolderId` of the mail in it: one id
@@ -1161,19 +1181,38 @@ class NativeMailClient(_Scoped):
                 raise
         return [{**self._message(rec, role), "size": None}], False
 
-    def _thread(self, conversation_id: str, boxes: list[dict]) -> list:
-        """The messages of one thread in `boxes`, oldest first, with bodies.
-        Mail has no conversation index: the helper finds the messages whose
-        headers name the thread's root Message-ID, and this keeps those whose
-        own root is that id."""
+    def _thread_in(self, conversation_id: str, boxes: list[dict], since: str | None) -> tuple[list, bool]:
+        """(messages of one thread in `boxes`, oldest first and with bodies;
+        whether one was left out). Mail has no conversation index: the helper
+        finds the messages whose headers name the thread's root Message-ID,
+        and this keeps those whose own root is that id."""
         try:
             root = root_of(conversation_id)
         except ValueError:
             raise NativeError("bad-request", "not a native conversation id") from None
-        recs, _ = self._ask("find-thread", {"root": root, "since": self._since(self.scope.search_days)}, boxes)
-        msgs = _dedupe(self._shaped([r for r in recs if thread_root(r) == root], boxes, full=True))
-        msgs.sort(key=_sort_key)
-        return msgs
+        recs = [r for r in self._ask("find-thread", {"root": root, "since": since}, boxes)[0]
+                if thread_root(r) == root]
+        msgs = self._shaped(recs, boxes, full=True)
+        return sorted(msgs, key=_sort_key), len(msgs) < len(recs)
+
+    @time_limit()
+    def _thread(self, conversation_id: str, boxes: list[dict], *, part: bool = False) -> tuple[list, bool]:
+        """(the messages of one thread, one of each id; whether some are
+        missing). The search window is read first, since all of a mailbox can
+        take long. A thread whose root message is not in it can be older, so
+        it is read again without a window. A thread that was not read whole
+        raises; with `part` it gives what was read."""
+        msgs, cut = self._thread_in(conversation_id, boxes, self._since(self.scope.search_days))
+        if message_handle(root_of(conversation_id)) not in {m["id"] for m in msgs}:
+            try:
+                msgs, cut = self._thread_in(conversation_id, boxes, None)
+            except NativeError as e:
+                if not (part and msgs and e.code == "timeout"):
+                    raise
+                cut = True
+        if cut and not part:
+            raise NativeError("protocol", "a message of the thread has no usable Message-ID")
+        return sorted(_dedupe(msgs), key=_sort_key), cut
 
     def get_conversation_messages(self, conversation_id: str, top: int = 50,
                                   include_drafts: bool = False, with_attachments: bool = False):
@@ -1181,10 +1220,18 @@ class NativeMailClient(_Scoped):
         inbox, sent and archive (and drafts) mailboxes in scope. Each names
         its files, with or without `with_attachments`: that costs no request
         here. Returns (messages, truncated)."""
-        msgs = [m for m in self._thread(conversation_id, self._lookup_boxes())
-                if include_drafts or not m["isDraft"]]
+        msgs, cut = self._thread(conversation_id, self._lookup_boxes(), part=True)
+        msgs = [m for m in msgs if include_drafts or not m["isDraft"]]
         top = max(1, int(top))
-        return msgs[-top:], len(msgs) > top
+        return msgs[-top:], cut or len(msgs) > top
+
+    def conversation_to_check(self, conversation_id: str, *, lane: str | None = None,
+                              deadline: float | None = None) -> tuple[list, bool]:
+        """A thread as the mail gate reads it before it hands over a file of
+        it: (messages, truncated) of every mailbox of the scope, of any age,
+        drafts and each message that shares an id included."""
+        with _until(deadline):
+            return self._thread_in(conversation_id, self._every_box(), None)
 
     def get_conversation_fields(self, conversation_id: str, fields, top: int = 25) -> list:
         """The named fields of a thread's newest messages, in any mailbox of
@@ -1192,14 +1239,14 @@ class NativeMailClient(_Scoped):
         fields = _gmail()._field_list(fields)
         if set(fields) <= {"lastModifiedDateTime"}:
             return []       # Mail keeps none, so there is nothing to ask for
-        msgs = self._thread(conversation_id, self._every_box())
+        msgs, _ = self._thread(conversation_id, self._every_box())
         return [_gmail()._pick(m, fields) for m in msgs[-max(1, int(top)):]]
 
     def list_conversation_messages(self, conversation_id: str, fields, top: int = 50) -> list:
         return self.get_conversation_fields(conversation_id, fields, top)
 
     def get_folder_conversation(self, folder: str, conversation_id: str, fields, top: int = 50) -> list:
-        msgs = self._thread(conversation_id, self._boxes(folder))
+        msgs, _ = self._thread(conversation_id, self._boxes(folder))
         return [_gmail()._pick(m, fields) for m in msgs[-max(1, int(top)):]]
 
     def conversation_latest_message(self, conversation_id: str) -> dict | None:
@@ -1225,22 +1272,30 @@ class NativeMailClient(_Scoped):
     def get_sent_full(self, since: str) -> list:
         return self._list("sentitems", since=since, full=True)[0]
 
-    def _each(self, found: list[tuple[dict, str]]) -> list:
-        """The messages a listing named by (mailbox, Message-ID), with bodies.
-        One that has left the mailbox since then, or that shares its id with
-        another message there, is left out, and the log gets how many."""
-        recs = []
-        for box, mid in found:
+    def _each(self, found: list[tuple[list[dict], str, str]], *, flagged: bool = False) -> list:
+        """The messages a listing named by (mailboxes, Message-ID, date of the
+        oldest), with bodies. Messages that share an id are each read, and
+        with `flagged` those of them that are. One that has left its mailbox
+        since then is left out, and the log gets how many."""
+        recs, left = [], 0
+        for boxes, mid, oldest in found:
             try:
-                recs.append(self._one([box], mid, full=True))
+                got = [self._one(boxes, mid, full=True)]
             except NativeError as e:
                 if not e.detail.get("ambiguous"):
                     raise
-                recs.append(None)
-        if recs.count(None):
-            print(f"native mail: {recs.count(None)} listed message(s) left out, moved or not told apart",
-                  file=sys.stderr)
-        return self._shaped([r for r in recs if r], [b for b, _ in found], full=True)
+                since, copies = None, {}
+                if start := _graph_time(oldest):
+                    since = _iso_utc(datetime.fromisoformat(start.replace("Z", "+00:00")) - timedelta(seconds=1))
+                for r in self._ask("find-thread", {"root": mid, "since": since}, boxes)[0]:
+                    if bare_message_id(r.get("message_id")) == mid and (r.get("flagged") or not flagged):
+                        copies.setdefault((r.get("sender"), r.get("date_sent"), r.get("subject")), r)
+                got = list(copies.values())
+            recs += [r for r in got if r]
+            left += not any(got)
+        if left:
+            print(f"native mail: {left} listed message(s) left out, no longer there", file=sys.stderr)
+        return self._shaped(recs, [b for boxes, _, _ in found for b in boxes], full=True)
 
     @time_limit()
     def get_sent_page(self, since: str, fields, top: int, cursor=None) -> tuple:
@@ -1249,7 +1304,10 @@ class NativeMailClient(_Scoped):
         if not cursor or self._sent_page is None:
             rows = [(_graph_time(r.get("date_received")), i, b, bare_message_id(r["message_id"]))
                     for b in self._boxes("sentitems") for i, r in enumerate(self._ids(b, since))]
-            self._sent_page = [(b, mid) for _, _, b, mid in sorted(rows, key=lambda r: r[:2])]
+            page: dict[tuple, tuple] = {}
+            for when, _, b, mid in sorted(rows, key=lambda r: r[:2]):
+                page.setdefault((b["account"], b["mailbox"], mid), ([b], mid, when))
+            self._sent_page = list(page.values())
         at, top = int(cursor or 0), max(1, int(top))
         msgs = self._each(self._sent_page[at:at + top])
         more = at + top < len(self._sent_page)
@@ -1258,12 +1316,14 @@ class NativeMailClient(_Scoped):
     @time_limit()
     def get_flagged(self) -> list:
         """The flagged messages of every mailbox in the scope, newest first."""
-        found: dict[str, dict] = {}
+        found: dict[str, tuple[list[dict], str, str]] = {}
         for b in self._every_box():
             for mid, row in self._held(b).items():
-                if row.get("flagged"):
-                    found.setdefault(mid, b)
-        msgs = self._each([(b, mid) for mid, b in found.items()])
+                if row["flagged"]:
+                    when = row["date_received"] or ""
+                    boxes, _, oldest = found.get(mid, ([], mid, when))
+                    found[mid] = (boxes + [b], mid, min(oldest, when))
+        msgs = self._each(list(found.values()), flagged=True)
         msgs.sort(key=_sort_key, reverse=True)
         return msgs
 
