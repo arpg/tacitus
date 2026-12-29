@@ -332,11 +332,24 @@ def test_the_mac_script_is_valid_javascript():
     assert r.returncode == 0, r.stderr
 
 
-def test_the_mac_row_is_picked_once_the_seam_reads_it(tmp_path, monkeypatch):
-    """#520 adds macos to accounts.WIRED; the same row, picked on the same
-    screen, then writes the macos choice to both copies."""
+def test_setup_does_not_offer_this_macs_mail_though_the_seam_reads_it(monkeypatch):
+    """The mail on this Mac is chosen by hand (docs/macos-native-accounts.md):
+    the row stays 'Not yet', and no pick or added account takes it."""
+    assert accounts.is_wired("mail", "macos")
+    monkeypatch.setitem(A.KINDS, "mac", {**A.KINDS["mac"], "platforms": (sys.platform, "darwin")})
+    assert not A.pickable("mac", "darwin")
+    row = {"rows": [{"address": ICLOUD, "kinds": ["mac"], "where": ["Mail"]}]}
+    option, = A.options(row, "darwin")
+    assert option["pickable"] is False and option["note"].startswith("Not yet")
+    assert A.picks_problem([f"mac:{ICLOUD}"], "darwin").startswith("Not yet")
+    assert "mac" not in [k["value"] for k in Q.account_offer({"found_accounts": row})["kinds"]]
+
+
+def test_the_mac_row_is_picked_once_setup_offers_it(tmp_path, monkeypatch):
+    """With "mac" out of NOT_YET the same row, picked on the same screen,
+    writes the macos choice to both copies."""
     assert not A.pickable("mac", "darwin") and not A.pickable("mac", "linux")
-    monkeypatch.setitem(accounts.WIRED, "mail", ("graph", "gmail", "macos"))
+    monkeypatch.delitem(A.NOT_YET, "mac")
     assert A.pickable("mac", "darwin") and not A.pickable("mac", "linux")
     monkeypatch.setitem(A.KINDS, "mac", {**A.KINDS["mac"], "platforms": (sys.platform,)})
     assert A.picks_problem([f"mac:{ICLOUD}"]) is None

@@ -1972,8 +1972,8 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
             print("  Config saved. Sign in later with:")
             print("    python3 preprocessor/graph_client.py")
     if values.get("mail-source") == "mac":
-        # This Mac's own Mail and Calendar (once preprocessor/accounts.py
-        # reads them: setup_accounts.pickable); the scope file names what
+        # This Mac's own Mail and Calendar (once setup
+        # offers them: setup_accounts.pickable); the scope file names what
         # they may read (docs/macos-native-accounts.md).
         write_backend_choice({"mail": {"backend": "macos", "account": ""},
                               "calendar": mac_calendar

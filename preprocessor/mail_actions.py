@@ -574,11 +574,12 @@ def _attachment_source(provider: str, acct: str | None, message_id: str):
     if provider == "gmail":
         import gmail_client
         return gmail_client.attachment_source(acct, message_id)
-    import graph_client
+    import graph_actions
+    client = graph_actions.mail_client()
     try:
-        atts = graph_client.get_attachment_list(message_id)
+        atts = client.get_attachment_list(message_id)
     except Exception as e:
-        return [], None, f"Could not list the attachments: {str(e)[:200]}"
+        return [], None, f"Could not list the attachments: {graph_actions.read_error(client, e)[:200]}"
     rows = [mail_images.shape({"attachment_id": a.get("id") or "", "name": a.get("name") or "",
                                "content_type": a.get("contentType") or "",
                                "size": a.get("size") or 0, "is_inline": bool(a.get("isInline")),
@@ -587,9 +588,10 @@ def _attachment_source(provider: str, acct: str | None, message_id: str):
 
     def fetch(row):
         try:
-            return graph_client.download_attachment(message_id, row["attachment_id"])
+            return client.download_attachment(message_id, row["attachment_id"])
         except Exception as e:
-            return {"error": f"Could not fetch {row.get('name') or 'the attachment'}: {str(e)[:200]}"}
+            return {"error": f"Could not fetch {row.get('name') or 'the attachment'}: "
+                             f"{graph_actions.read_error(client, e)[:200]}"}
     return rows, fetch, ""
 
 
