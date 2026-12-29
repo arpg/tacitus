@@ -18,7 +18,7 @@ STUBS = """set -o pipefail
 sudo() { shift 2; "$@"; }
 git() { dd if=/dev/zero bs=1000 count=400 2>/dev/null; }
 tar() { head -c 512 >/dev/null; return %d; }
-new=/x; EXPORT=/x; REPO_ROOT=/x; REPO_DIR=/x; REPO_HEAD=x; SRC=/x; GATE_PATHS=x; REAL_USER=x; OWNER=x
+new=/x; EXPORT=/x; REPO_ROOT=/x; REPO_DIR=/x; REPO_HEAD=x; GATE_REPO=/x; GATE_REF=x; GATE_PATHS=x; REAL_USER=x; OWNER=x
 """
 
 

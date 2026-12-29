@@ -643,10 +643,14 @@ def src_boundary(ctx: Ctx) -> list[Condition]:
                           "boundary", detail, push=True)]
     if [n for _s, n in rows] == [GATE_BEHIND]:
         name = _brand.product()
+        where, command = f"On {name}'s computer, in {name}'s folder", GATE_UPDATE
+        if os.path.islink(ctx.live):
+            # The release's own script, which runs from any folder.
+            where, command = f"On {name}'s computer", GATE_UPDATE.replace("deploy/", f"{ctx.live}/deploy/")
         return [Condition("boundary", "warn", "The mail gate needs its update",
-                          f"{name} was updated, and the part that guards your mail still runs the version before. "
+                          f"The part that guards your mail is another version than the rest of {name}. "
                           "Your mail stays guarded.",
-                          f"On {name}'s computer, in {name}'s folder, run: {GATE_UPDATE} . {ASK} "
+                          f"{where}, run: {command} . {ASK} "
                           "This goes away by itself after that.",
                           "boundary", detail)]
     return [Condition("boundary", "warn", "A safety check needs a look",

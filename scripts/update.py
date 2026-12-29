@@ -781,9 +781,10 @@ def export_tree(repo: Path, commit: str, dest: Path, tag: str = "") -> Path:
         shutil.rmtree(dest, ignore_errors=True)
         raise UpdateError(f"export of {commit[:12]} failed: {err.strip()[:200]}"
                           f"{untar.stderr.decode(errors='replace').strip()[:200]}")
-    if tag:
-        (dest / ".version").write_text(tag + "\n")
-    (dest / ".deployed-commit").write_text(commit[:7] + "\n")
+    names = {".deployed-commit": commit[:7], **({".version": tag} if tag else {})}
+    for name, text in names.items():
+        (dest / name).write_text(text + "\n")
+        os.chmod(dest / name, 0o644)   # whatever the umask of a run by hand
     os.chmod(dest, 0o750)
     gid = _ea_gid()
     if gid >= 0:
@@ -2262,6 +2263,26 @@ def _chown_tree(top: Path, uid: int, gid: int) -> None:
     os.chown(top, uid, gid, follow_symlinks=False)
 
 
+def _close_tree(top: Path) -> None:
+    """Take group and other write from every file and folder under `top`,
+    itself too: a release is its owner's alone to change. Root runs this in
+    a tree the owner holds, so no link is followed on the way."""
+    def close(fd: int) -> None:
+        mode = stat.S_IMODE(os.fstat(fd).st_mode)
+        if mode & 0o022:
+            os.fchmod(fd, mode & ~0o022)
+    for _path, _dirs, files, at in os.fwalk(top, follow_symlinks=False):
+        close(at)
+        for n in files:
+            st = os.stat(n, dir_fd=at, follow_symlinks=False)
+            if stat.S_ISREG(st.st_mode) and st.st_mode & 0o022:
+                fd = os.open(n, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=at)
+                try:
+                    close(fd)
+                finally:
+                    os.close(fd)
+
+
 def _label_for(tree: Path) -> str:
     inst = us.installed(tree)
     if inst["version"]:
@@ -2321,6 +2342,7 @@ def layout(live: Path, owner: str, seed: Path | None = None, releases: Path | No
         cur = link_target(releases, "current")
         if not cur or not (releases / cur).is_dir():
             raise UpdateError(f"{releases}/current names no release")
+        _close_tree(releases / cur)
         return (f"{live} is already the release layout (current: {cur})"
                 + _pin_from_release(releases / cur, private, pw.pw_uid, pw.pw_gid))
     if live.exists() and not live.is_dir():
@@ -2337,6 +2359,7 @@ def layout(live: Path, owner: str, seed: Path | None = None, releases: Path | No
     shutil.move(str(src), str(dest))
     if am_root:
         _chown_tree(dest, pw.pw_uid, gid)
+    _close_tree(dest)
     os.chmod(dest, 0o750)
     switch(releases, dest.name)
     if am_root:

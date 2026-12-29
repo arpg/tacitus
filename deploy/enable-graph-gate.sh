@@ -12,7 +12,8 @@
 #     sudo bash deploy/enable-graph-gate.sh              # install, in observe mode (again: repair, the mode stays)
 #     sudo bash deploy/enable-graph-gate.sh --enforce    # refuse what the list refuses
 #     sudo bash deploy/enable-graph-gate.sh --observe    # back to observe mode
-#     sudo bash deploy/enable-graph-gate.sh --update     # install the repo's gate and list again
+#     sudo bash deploy/enable-graph-gate.sh --update     # install the live version's gate and list again
+#     sudo bash deploy/enable-graph-gate.sh --update --from-checkout   # this checkout's commit instead (to step back)
 #     sudo bash deploy/enable-graph-gate.sh --sign-in    # a new Microsoft sign-in, as the gate, at this terminal
 #     sudo bash deploy/enable-graph-gate.sh --chat-sign-in on|off   # let the chat sign the gate in again (off by default)
 #     sudo bash deploy/enable-graph-gate.sh --passkey    # install the passkey you made in the web app (Settings)
@@ -27,7 +28,7 @@
 #
 # A normal deploy needs no sudo after this. Only a change to the gate or
 # its list does (--update); the daily boundary audit says when the
-# installed gate differs from the repo's.
+# installed gate differs from the live version's.
 #
 # The order protects the mail: the token files are copied to the gate
 # first, the gate must answer "signed in" to the owner, and only then are
@@ -80,6 +81,12 @@ TOKENS="msal_token_cache.json msal_tokens.json"
 GATE_PATHS="preprocessor botcore"
 ROOT_GROUP=root
 PY_QUIET=""
+# The commit install_tree takes the code from, and the repository that holds
+# it: this checkout's HEAD, or the live release's commit (gate_source).
+LIVE=/opt/ea-system
+GATE_REPO="$SRC"
+GATE_REF=HEAD
+FROM_CHECKOUT=""
 # Where a gate that does not start says why.
 GATE_WHY="journalctl -u ea-graph-gate"
 # The sign-in: where its link opens, and what opens it (none: Python's own).
@@ -188,11 +195,41 @@ status(){
     fi
 }
 
+live_commit(){
+    # The commit of the release that $LIVE links to, as the updater wrote it.
+    # Nothing on the way to it may be another user's, or open to one.
+    local tree loose commit
+    tree="$(cd -P -- "$LIVE" 2>/dev/null && pwd -P)" || return 1
+    loose="$(find "$(dirname "$LIVE")" "$LIVE" "$(dirname "$tree")" "$tree" "$tree/.deployed-commit" -prune \
+        \( \( ! -user 0 ! -user "$REAL_UID" \) -o \( ! -type l \( -perm -020 -o -perm -002 \) \) \) -print 2>&1)"
+    [ -z "$loose" ] && [ ! -L "$tree/.deployed-commit" ] || return 1
+    commit="$(sudo -u "$REAL_USER" cat "$tree/.deployed-commit" 2>/dev/null)" || return 1
+    case "$commit" in *[!0-9a-f]*) return 1 ;; esac
+    [ "${#commit}" -ge 7 ] && printf '%s\n' "$commit"
+}
+
+gate_source(){
+    # Where $LIVE is the updater's link to a release, the gate is that
+    # release's, as the daily audit compares it (scripts/boundary-audit.py,
+    # _reference): its commit, from this checkout or from the updater's own
+    # copy of the history. Else this checkout's HEAD.
+    local repo
+    [ -L "$LIVE" ] && [ -z "$FROM_CHECKOUT" ] || return 0
+    GATE_REF="$(live_commit)" \
+        || die "$LIVE does not name its version in files that only you and root can change. Nothing was changed. See what is wrong: sudo bash $LIVE/deploy/apply-host.sh"
+    for repo in "$SRC" "$REAL_HOME/.ea-private/update/tacitus.git"; do
+        sudo -u "$REAL_USER" git -C "$repo" cat-file -e "$GATE_REF:preprocessor/graph_gate.py" 2>/dev/null \
+            && { GATE_REPO="$repo"; return 0; }
+    done
+    die "No git history here holds the live version ($GATE_REF). Nothing was changed. Get it first, as yourself: python3 $LIVE/scripts/update.py check  Then run this again${ASKED:+ with $ASKED}, from your git checkout if it still says this."
+}
+
 preflight(){
     host_ready
+    gate_source
     # install_tree takes the code from this commit. /opt/ea-system is a copy
     # with no git data.
-    sudo -u "$REAL_USER" git -C "$SRC" cat-file -e HEAD:preprocessor/graph_gate.py 2>/dev/null \
+    sudo -u "$REAL_USER" git -C "$GATE_REPO" cat-file -e "$GATE_REF:preprocessor/graph_gate.py" 2>/dev/null \
         || die "$SRC holds no git commit with the gate's code. Nothing was changed. Run the script from your git checkout: sudo bash <your git checkout>/deploy/enable-graph-gate.sh${ASKED:+ $ASKED}"
     packages_ready
 }
@@ -211,15 +248,15 @@ make_user(){
 }
 
 install_tree(){
-    # The gate's code: the committed GATE_PATHS of this repo, owned by
+    # The gate's code: the committed GATE_PATHS (gate_source), owned by
     # root. A link in it could lead the gate to code another user can
     # change, so a tree with a link is refused. The cat takes what a Mac's
     # tar leaves unread at the end, which would end git with an error.
     local new commit
     new="$(mktemp -d /opt/ea-gate.new.XXXXXX)" || die "Could not make a directory in /opt."
-    commit="$(sudo -u "$REAL_USER" git -C "$SRC" rev-parse --short HEAD)"
+    commit="$(sudo -u "$REAL_USER" git -C "$GATE_REPO" rev-parse --short "$GATE_REF")"
     # shellcheck disable=SC2086
-    if ! sudo -u "$REAL_USER" git -C "$SRC" archive HEAD $GATE_PATHS \
+    if ! sudo -u "$REAL_USER" git -C "$GATE_REPO" archive "$GATE_REF" $GATE_PATHS \
             | { tar -x --no-same-owner --no-same-permissions -C "$new" && cat >/dev/null; }; then
         rm -rf "$new"; die "Could not read the repo's committed tree."
     fi
@@ -401,14 +438,19 @@ set_mode(){
 }
 
 update(){
-    # Safe to run again: each run installs the committed tree and restarts
-    # the gate; its settings (gate.env) stay as they are. A gate that
-    # answers with its sign-in gone is updated all the same.
-    need_root; preflight
+    # Safe to run again: each run installs the live version's tree and
+    # restarts the gate; its settings (gate.env) stay as they are. A gate
+    # that answers with its sign-in gone is updated all the same. $1:
+    # nothing, or --from-checkout, this checkout's commit as an owner who
+    # steps back asks for it.
+    need_root
+    case "${1:-}" in "") ;; --from-checkout) FROM_CHECKOUT=1 ;; *) die "After --update, say --from-checkout or nothing." ;; esac
+    preflight
     [ -e "$MARKER" ] || die "The Graph gate is not installed."
     install_tree
     restart_gate && answers || die "The gate did not come back. See: $GATE_WHY"
-    grn "The gate runs the repo's gate and list."
+    if [ "$GATE_REF" = HEAD ]; then grn "The gate runs the repo's gate and list."
+    else grn "The gate runs the gate and list of the installed release."; fi
     if ! signed_in; then
         say "Its Microsoft sign-in is gone. Sign in here: sudo bash deploy/enable-graph-gate.sh --sign-in"
     fi
@@ -589,7 +631,7 @@ case "${1:-}" in
                  if [ -e "$MARKER" ]; then set_mode enforce; else enable enforce; fi ;;
     --observe)   AUDIT_AFTER=1
                  if [ -e "$MARKER" ]; then set_mode observe; else enable observe; fi ;;
-    --update)    AUDIT_AFTER=1; update ;;
+    --update)    AUDIT_AFTER=1; update "${2:-}" ;;
     --sign-in)   AUDIT_AFTER=1; sign_in ;;
     --chat-sign-in) chat_sign_in "${2:-}" ;;
     --passkey)   passkey_add ;;
