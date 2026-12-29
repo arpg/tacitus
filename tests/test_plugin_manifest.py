@@ -160,6 +160,16 @@ def test_the_digest_follows_every_capability():
     assert PM.capability_digest(PM.capability_summary(changed)) == base
 
 
+def test_the_same_capabilities_are_compared_as_strictly_as_the_digest():
+    norm, _ = PM.load(FIX / "example-notes")
+    old = PM.capability_summary(norm)
+    new = copy.deepcopy(old)
+    new["mail_rules"]["a_rule_of_later"] = []
+    assert PM.same_capabilities(old, new)
+    # 1 and true are equal in Python and are not the same capability
+    assert not PM.same_capabilities({**old, "ledger_types": {"x": 1}}, {**new, "ledger_types": {"x": True}})
+
+
 def test_consent_text_and_who_needs_it():
     agent, _ = PM.load(FIX / "example-notes")
     owner, _ = PM.load(FIX / "example-chat-reader")

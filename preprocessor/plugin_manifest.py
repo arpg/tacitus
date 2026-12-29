@@ -765,8 +765,9 @@ def same_capabilities(old: dict, new: dict) -> bool:
     """Whether two summaries ask for the same. A mail rule with no value adds
     nothing, so an empty one equals a missing one: a manifest stored before
     this code knew a rule has no key for it. Nothing else is left out."""
-    def asked(summary: dict) -> dict:
-        return {**summary, "mail_rules": {k: v for k, v in summary["mail_rules"].items() if v}}
+    def asked(summary: dict) -> str:
+        return capability_digest({**summary, "mail_rules": {
+            k: v for k, v in summary["mail_rules"].items() if v}})
     return asked(old) == asked(new)
 
 
