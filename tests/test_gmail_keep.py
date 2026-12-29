@@ -231,7 +231,7 @@ def test_every_other_mediated_tool_that_reaches_gmail_is_gated_too(env):
     assert served("graph_actions", "get-gmail-draft", argv, CRON, draft) == (None, mp.KEPT_REFUSAL)
     import mail_mediator
     boom = RuntimeError("the rules did not load")
-    assert mail_mediator._gate_error("graph_actions", "get-gmail-draft", CRON, boom, argv).startswith(
+    assert mail_mediator._gate_error("graph_actions", "get-gmail-draft", CRON, boom).startswith(
         "The mail gate failed")
 
 
@@ -525,9 +525,10 @@ def test_a_read_the_gate_cannot_parse_is_refused_for_a_cron_lane(env):
     assert mp.release_filter(*GET, CRON, err) == (err, "")
     import mail_mediator
     boom = RuntimeError("the rules did not load")
-    assert mail_mediator._gate_error(*GET[:2], CRON, boom, GET[2]).startswith("The mail gate failed")
-    assert mail_mediator._gate_error(*GET[:2], CHAT, boom, GET[2]) == ""
-    assert mail_mediator._gate_error("gmail_client", "list-drafts", CRON, boom, ["list-drafts"]) == ""
+    assert mail_mediator._gate_error(*GET[:2], CRON, boom).startswith("The mail gate failed")
+    # a chat turn is refused too: nobody can say that the message is not kept
+    assert mail_mediator._gate_error(*GET[:2], CHAT, boom) == mail_mediator.NOT_SHOWN.format(what="mail was")
+    assert mail_mediator._gate_error("gmail_client", "list-drafts", CRON, boom) == ""
 
 
 # ── the files of kept mail ────────────────────────────────────────────

@@ -385,18 +385,17 @@ def test_a_failed_check_is_not_remembered_as_an_answer(env, monkeypatch):
 
 def test_the_mediator_refuses_a_file_read_when_the_gate_fails(env):
     boom = RuntimeError("the rules did not load")
-    outlook, gmail = ["--provider", "outlook"], ["--provider", "gmail"]
-    for tool, verb, argv in ((*READS[0], []), (*READS[1], []), (*READS[2], outlook), (*READS[2], gmail),
-                             ("gmail_client", "download-attachment", [])):
+    for tool, verb in (*READS, ("gmail_client", "download-attachment")):
         for run in LANES:
-            assert mail_mediator._gate_error(tool, verb, run, boom, [verb, *argv]).startswith(
-                "The mail gate failed"), (tool, verb, run)
+            assert mail_mediator._gate_error(tool, verb, run, boom) == failed(run), (tool, verb, run)
     assert {(t, v) for t, v in mail_mediator.FILE_READS if t == "graph_actions"} == \
         {("graph_actions", v) for v in mp.FILE_VERBS if v != "describe-attachment"}
-    # a chat turn's other reads go on as before
-    assert mail_mediator._gate_error("graph_actions", "get-message", CHAT, boom, ["get-message"]) == ""
+    # a chat turn's read of the text is refused with its files: a check that
+    # did not run says of neither that it may be shown
+    assert mail_mediator._gate_error("graph_actions", "get-message", CHAT, boom) == \
+        mail_mediator.NOT_SHOWN.format(what="mail was")
     config(env, mail="off")
-    assert mail_mediator._gate_error(*READS[0], CHAT, boom, []) == ""
+    assert mail_mediator._gate_error(*READS[0], CHAT, boom) == ""
 
 
 # ── what stays as it was, and what a check costs ──────────────────────
@@ -1024,6 +1023,13 @@ DOWNLOADS = (("graph_actions", "download-attachment", []), ("gmail_client", "dow
              ("mail_actions", "describe-attachment", ["--provider", "gmail"]))
 
 
+def failed(run, why="the rules did not load"):
+    """The refusal of a file read when the gate itself fails: a chat turn
+    gets the sentence for the person, a scheduled lane the reason."""
+    return (mail_mediator.NOT_SHOWN.format(what="file was") if run == CHAT
+            else f"The mail gate failed ({why}); refused for a cron lane.")
+
+
 def released(tmp_path, tool, verb, argv, run, data=b"%PDF-1.7", dest="/x/slides.pdf", **said):
     staged = tmp_path / "staged"
     staged.write_bytes(data)
@@ -1062,7 +1068,7 @@ def test_a_downloaded_file_the_gate_cannot_look_at_is_refused(env, tmp_path, mon
     monkeypatch.setattr(mp, "is_mail_file", lambda *a, **k: (_ for _ in ()).throw(ValueError("made up")))
     for tool, verb, argv in DOWNLOADS:
         for run in LANES:
-            assert released(tmp_path, tool, verb, argv, run).startswith("The mail gate failed"), (tool, run)
+            assert released(tmp_path, tool, verb, argv, run) == failed(run, "made up"), (tool, run)
 
 
 def test_a_download_says_what_the_gate_needs_about_the_file(tmp_path, monkeypatch, capsys):

@@ -1225,8 +1225,20 @@ thread when a lane acts on it or the user asks in a room or thread.
   `release_filter`). Every lane, a cron lane or a bot run (a room, a
   thread, the DM, on Claude or Codex), gets a kept message as its level's
   view and is refused the files of a kept message; a turn the owner typed
-  reads both in full unless `chat_reads` is `off`. An error while checking
-  a cron lane's read refuses it.
+  reads both in full unless `chat_reads` is `off`.
+- **When the check itself does not run.** With the mail gate on, a read of
+  mail or of a message's files that was not checked is refused in every
+  lane, on Outlook, Gmail and a Mac's mail (`mail_mediator._gate_error`,
+  which knows these verbs without the gate). A chat turn, on Claude or
+  Codex, gets one sentence to pass on: the mail was not shown because the
+  privacy check did not run, this does not mean that anything is missing,
+  and asking again usually works. The mediator's log has the reason. A
+  chat turn the owner typed with `chat_reads` at `full` still gets the text
+  of its mail when the gate gives no answer at all: his registry of live
+  turns and his setting show it, not the gate. A thread he opened with the
+  button is no exception, since only the gate can say whether another rule
+  keeps mail in it. A draft, a flag or any other write goes on, and with
+  the mail gate off nothing is refused.
 - **The files of an Outlook message.** Before a file is handed over
   (`download-attachment`, `scan-attachments`, `read-attachment`,
   `describe-attachment`, and the letter lane's own fetch), the mediator

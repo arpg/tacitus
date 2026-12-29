@@ -38,6 +38,7 @@ import item_context as ic  # noqa: E402
 import item_work  # noqa: E402
 import keep_gate  # noqa: E402
 import ledger  # noqa: E402
+import mail_mediator  # noqa: E402
 import mail_privacy as mp  # noqa: E402
 import owner_trust  # noqa: E402
 import privacy_rules as pr  # noqa: E402
@@ -285,6 +286,98 @@ def test_each_kept_read_is_recorded_with_the_proof_and_what_was_read(owner, monk
              [(i["keep"], i["view"]) for i in kw["items"]]) for rule, kw in got] == [
         ("mail_read", TYPED, True, "full", [("local", "full")]),
         ("mail_read", TAP, False, "off", [("local", "fixed line")])]
+
+
+# ── the mediator's reads when the check itself does not run ──────────
+
+NOT_SHOWN = mail_mediator.NOT_SHOWN.format(what="mail was")
+READ = ("graph_actions", "get-message", ["get-message", "--message-id", "m1"])
+
+
+def _boom(*a, **k):
+    raise RuntimeError("made up")
+
+
+def _broken(monkeypatch):
+    """No question to the mail gate gets an answer."""
+    for name in ("release_precheck", "release_filter", "release_files", "run_turn", "reads_full"):
+        monkeypatch.setattr(mp, name, _boom)
+
+
+def test_every_read_the_gate_checks_is_known_without_it():
+    """mail_mediator's own table (Outlook, Gmail and a Mac's mail, which the
+    Outlook verbs read) is the gate's, so a gate that does not load is asked
+    nothing; and no verb that changes something is in it."""
+    import mail_mediation as M
+    known = mail_mediator.MAIL_READS | mail_mediator.FILE_READS
+    verbs = known | {(t, v) for t in mail_mediator.TOOLS for v in M.SAFE.get(t, ())}
+    gated = {(t, v) for t, v in verbs
+             if any(mp.gated_read(t, v, [v, "--provider", p]) for p in ("outlook", "gmail"))}
+    assert known == gated | {mp.ASK_VERB}
+    assert all(M.is_read(t, v) for t, v in mail_mediator.MAIL_READS)
+
+
+@pytest.mark.parametrize("mode", ["sealed", "enforce"])
+def test_a_chat_read_that_was_not_checked_is_refused(owner, monkeypatch, capsys, mode):
+    _sealed(owner, mail=mode)
+    _setting(owner, "full")
+    _broken(monkeypatch)
+    for run in (TAP, FORGED, OLD, ""):
+        for tool, verb in sorted(mail_mediator.MAIL_READS):
+            assert mail_mediator._gate_precheck(tool, verb, [verb], run) == NOT_SHOWN, (tool, verb, run)
+        assert mail_mediator._gate_filter(*READ, run, "RAW TEXT") == ("", NOT_SHOWN)
+        assert mail_mediator._gate_error("graph_actions", "get-teams-chats", run, "x").startswith(
+            "The Teams chats were not shown, ")
+    # one plain sentence for the person; the reason is in the log
+    assert "privacy check did not run" in NOT_SHOWN and "asking again usually works" in NOT_SHOWN
+    assert "not mean that anything is missing" in NOT_SHOWN and "made up" not in NOT_SHOWN
+    assert "read not checked: graph_actions get-message: made up" in capsys.readouterr().err
+    assert mail_mediator._gate_precheck(*READ, "cron-morning-20261130") == \
+        "The mail gate failed (made up); refused for a cron lane."
+    # a verb that writes, or that reads no mail, goes on
+    for verb in ("create-draft", "create-reply", "mark-read", "calendar-view", "list-folders"):
+        assert mail_mediator._gate_precheck("graph_actions", verb, [verb], TAP) == ""
+
+
+def test_a_failure_inside_the_gate_reads_the_same_to_a_chat_turn(owner, monkeypatch):
+    monkeypatch.setattr(mp, "load_index", _boom)
+    raw = _raw(_kept_mail(owner)[0], "conv3")
+    assert mail_mediator._gate_filter(*READ, TAP, raw) == ("", NOT_SHOWN)
+    out, refusal = mail_mediator._gate_filter(*READ, "cron-morning-20261130", raw)
+    assert out == "" and refusal.startswith(mail_mediator.UNCHECKED)
+
+
+def test_a_turn_he_opened_his_mail_in_full_to_reads_on(owner, monkeypatch):
+    """The proof is the owner's registry and setting, never the gate."""
+    _broken(monkeypatch)
+    assert mail_mediator._gate_precheck(*READ, TYPED) == ""
+    assert mail_mediator._gate_filter(*READ, TYPED, "RAW TEXT") == ("RAW TEXT", "")
+    # the files of a message are refused in every turn
+    assert mail_mediator._gate_error("graph_actions", "download-attachment", TYPED, "x").startswith(
+        "The file was not shown, ")
+    _setting(owner, "off")
+    assert mail_mediator._gate_precheck(*READ, TYPED) == NOT_SHOWN
+    _setting(owner, "full")
+    monkeypatch.setattr(ic, "run_turn", _boom)
+    assert mail_mediator._gate_precheck(*READ, TYPED) == NOT_SHOWN
+
+
+def test_an_opened_thread_does_not_stand_in_for_the_check(owner, monkeypatch):
+    """Opening a thread lifts one rule; another may keep mail in it."""
+    pr.open_thread("conv3", True)
+    _broken(monkeypatch)
+    argv = ["get-conversation", "--conversation-id", "conv3"]
+    assert mail_mediator._gate_precheck("graph_actions", argv[0], argv, TAP) == NOT_SHOWN
+
+
+def test_with_nothing_kept_a_check_that_fails_stops_no_read(owner, monkeypatch):
+    """No model on the machine: the switch is off, or there is no file."""
+    _broken(monkeypatch)
+    _sealed(owner, mail="off")
+    assert mail_mediator._gate_precheck(*READ, TAP) == ""
+    (owner / rl.CONFIG_FILE).unlink()
+    assert mail_mediator._gate_precheck(*READ, TAP) == ""
+    assert mail_mediator._gate_filter(*READ, "cron-morning-20261130", "RAW TEXT") == ("RAW TEXT", "")
 
 
 # ── the bot's prefetch and inbox presearch ───────────────────────────

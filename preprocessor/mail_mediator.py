@@ -1144,14 +1144,13 @@ def _ghost_body(argv) -> str:
 def _gate_precheck(tool, verb, argv, run_id) -> str:
     """The mail gate's refusal for a cron lane's read of a kept thread and
     for any lane's read of a kept message's files
-    (mail_privacy.release_precheck); '' to let the read run. An error with
-    the mail switch at enforce refuses a cron lane's read, and a read of
-    files in every lane."""
+    (mail_privacy.release_precheck); '' to let the read run. An error
+    refuses the read (_gate_error)."""
     try:
         import mail_privacy
         return mail_privacy.release_precheck(tool, verb, list(argv), run_id)
     except Exception as e:
-        return _gate_error(tool, verb, run_id, e, argv)
+        return _gate_error(tool, verb, run_id, e)
 
 
 def _caller_gone_at(sent) -> float:
@@ -1174,11 +1173,17 @@ def _waits_on_model(tool, verb, argv) -> bool:
 
 
 def _gate_filter(tool, verb, argv, run_id, out, decided=None):
+    """(what the lane gets, or the refusal) of a read that ran
+    (mail_privacy.release_filter). A read the gate could not check is
+    refused in a chat turn with the sentence of _gate_error."""
     try:
         import mail_privacy
-        return mail_privacy.release_filter(tool, verb, list(argv), run_id, out, decided)
+        out, refusal = mail_privacy.release_filter(tool, verb, list(argv), run_id, out, decided)
+        if refusal.startswith(UNCHECKED) and not str(run_id or "").startswith("cron-"):
+            refusal = _not_shown(tool, verb, refusal)
+        return out, refusal
     except Exception as e:
-        refusal = _gate_error(tool, verb, run_id, e, argv)
+        refusal = _gate_error(tool, verb, run_id, e)
         return ("", refusal) if refusal else (out, "")
 
 
@@ -1193,7 +1198,7 @@ def _gate_files(tool, verb, argv, run_id, out, deliveries) -> str:
         import mail_privacy
         return mail_privacy.release_files(tool, verb, list(argv), run_id, out, deliveries)
     except Exception as e:
-        return _gate_error(tool, verb, run_id, e, argv)
+        return _gate_error(tool, verb, run_id, e)
 
 
 # The verbs that hand over a file of a message, on either provider, by the
@@ -1203,23 +1208,58 @@ FILE_READS = {(t, v) for t, verbs in {
     "graph_actions": ("download-attachment", "scan-attachments"),
     "gmail_client": ("download-attachment",),
     "mail_actions": ("describe-attachment",)}.items() for v in verbs}
+# The verbs that hand over mail, for the same case (mail_privacy.gated_read,
+# and a question about mail). No verb that writes is here: its refusal would
+# come after the write.
+MAIL_READS = {(t, v) for t, verbs in {
+    "graph_actions": ("get-message", "get-conversation", "search-mail", "list-mail", "get-attachments",
+                      "get-gmail-draft"),
+    "gmail_client": ("search", "get-message", "get-thread", "get-draft", "list-attachments"),
+    "mail_actions": ("search", "get-message", "get-draft", "ask")}.items() for v in verbs}
 # The verbs that read Teams chats, for the same case (mail_privacy.teams_read).
 TEAMS_READS = ("get-teams-chats", "get-teams-dms")
+# How mail_privacy's own refusal of a read it could not check starts.
+UNCHECKED = "The mail gate could not check this read"
+# What a chat turn is told instead: the user reads it, so it is one plain
+# sentence, and it keeps the assistant from reporting the mail as missing.
+NOT_SHOWN = ("The {what} not shown, because the privacy check did not run; this does not mean that "
+             "anything is missing, and asking again usually works.")
 
 
-def _gate_error(tool, verb, run_id, e, argv=()) -> str:
-    files = (tool, verb) in FILE_READS
-    cron = str(run_id or "").startswith("cron-")
-    gmail, chats = False, verb in TEAMS_READS
+def _not_shown(tool, verb, why) -> str:
+    """The sentence for a chat turn's read that was not checked; the reason
+    goes to the log."""
+    print(f"mail_mediator: read not checked: {tool} {verb}: {str(why)[:160]}", file=sys.stderr)
+    return NOT_SHOWN.format(what="file was" if (tool, verb) in FILE_READS else
+                            "mail was" if (tool, verb) in MAIL_READS else "Teams chats were")
+
+
+def _reads_in_full(run_id) -> bool:
+    """Whether the owner opened his mail in full to this turn, from the
+    owner's own registry and setting (item_context.run_turn), with nothing
+    of the gate that failed. False when that cannot be read."""
+    try:
+        import item_context
+        return item_context.reads("local", turn=item_context.run_turn(run_id)) == "full"
+    except Exception:
+        return False
+
+
+def _gate_error(tool, verb, run_id, e) -> str:
+    """The refusal of a read of mail, of a message's files or of Teams chats
+    when the gate itself fails, in every lane; '' for any other verb, with
+    the mail switch off (nothing is kept then), and for mail and chats in a
+    turn the owner opened his mail in full to. A thread he opened
+    (thread_keep) is no exception: only the gate can say whether another
+    rule still keeps mail in it."""
+    files, cron = (tool, verb) in FILE_READS, str(run_id or "").startswith("cron-")
+    chats = verb in TEAMS_READS
     try:
         import mail_privacy
         chats = bool(mail_privacy.teams_read(tool, verb))
-        # A Gmail read is gated as its Outlook twin is (mail_privacy.gmail_read).
-        gmail = bool(mail_privacy.gmail_read(tool, verb, list(argv)))
-        tool, verb = mail_privacy.as_graph_read(tool, verb, list(argv))
     except Exception:
         pass
-    if not files and (not cron or not (gmail or chats or tool == "graph_actions")):
+    if not (files or chats or (tool, verb) in MAIL_READS or (cron and tool == "graph_actions")):
         return ""
     try:
         import remote_llm
@@ -1227,7 +1267,9 @@ def _gate_error(tool, verb, run_id, e, argv=()) -> str:
             return ""
     except Exception:
         pass
-    return f"The mail gate failed ({str(e)[:100]}); refused{' for a cron lane' if cron else ''}."
+    if cron:
+        return f"The mail gate failed ({str(e)[:100]}); refused for a cron lane."
+    return "" if not files and _reads_in_full(run_id) else _not_shown(tool, verb, e)
 
 
 def _note_release(tool, verb, argv, run_id, out, model="", decided=None):
