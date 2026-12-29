@@ -1731,12 +1731,12 @@ MAC_APP_S = 20
 MAC_ANSWER_S = 90
 
 
-def install_mac_app() -> None:
+def install_mac_app() -> str:
     """Put the Tacitus app that reads Mail and Calendar on this Mac
-    (scripts/native_app.py), for the person who runs setup. A failure says
-    why and does not stop setup."""
+    (scripts/native_app.py), for the person who runs setup. A failure does
+    not stop setup: the sentence that says why, else ""."""
     if sys.platform != "darwin":
-        return
+        return ""
     import contextlib
     import io
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -1748,49 +1748,73 @@ def install_mac_app() -> None:
             failed = native_app.main(["install"])
     except (Exception, SystemExit) as e:  # noqa: BLE001 - setup goes on without it
         failed = str(e) or type(e).__name__
-    if failed:
-        print("  The Tacitus app is not on this Mac yet" + (f": {failed}." if isinstance(failed, str) else "."))
+    if not failed:
+        return ""
+    return "The Tacitus app is not on this Mac yet" + (f": {failed}." if isinstance(failed, str) else ".")
 
 
-def write_mac_scope(picks: list) -> bool:
-    """Name the picked accounts of this Mac's Mail, their mailboxes and
-    their calendars in the scope file (native_accounts.fill_scope), and say
-    what is read. False when no picked account is in it, so that the choice
-    of where the mail is read stays as it was."""
+def write_mac_scope(picks: list, calendars: bool = True) -> tuple[bool, list[str]]:
+    """Name the picked accounts of this Mac's Mail, their mailboxes and,
+    with `calendars`, their calendars in the scope file
+    (native_accounts.fill_scope). (True, what is read and what is not), or
+    (False, why) when no picked account can be read, so that the choice of
+    where the mail is read stays as it was."""
     if not _accounts().is_wired("mail", "macos"):
-        return False
+        return False, ["This Mac's Mail cannot be read yet. Pick another account."]
     import native_accounts as na
     wanted = {a for k, a in picks if k == "mac"}
-    install_mac_app()
+    app = install_mac_app()
     helper = na.helper_for_services(timeout=MAC_APP_S)
     try:
-        na.request_access(helper, seconds=MAC_ANSWER_S, contacts=False)
+        na.request_access(helper, seconds=MAC_ANSWER_S, contacts=False, calendar=calendars)
     except na.NativeError:
         pass  # with no answer the scope names no calendar, and the last step says what to run
     mail = Q.accounts_source().mac_read().get("mail") or {}
-    listed = [a for a in mail.get("accounts") or [] if isinstance(a, dict) and a.get("enabled") is not False]
-    picked = []
+    listed = [a for a in mail.get("accounts") or [] if isinstance(a, dict)]
+    said, picked = [app] if app else [], []
     for acct in listed:
         addresses = {str(a).strip().lower() for a in acct.get("addresses") or []}
+        if acct.get("enabled") is False:
+            continue
         if not addresses:
-            print(f"  {acct.get('name') or 'One account'} in Mail has no address, so it is not read.")
+            said.append(f"{acct.get('name') or 'One account'} in Mail has no address, so it is not read.")
         elif addresses & wanted:
             picked.append(acct)
     try:
-        out = na.fill_scope(picked, helper)
+        out = na.fill_scope(picked, helper, listed=listed or None, calendars=calendars)
     except ValueError as e:
-        print(f"  Your choice was not saved, and nothing was changed. {e}")
-        return False
-    for name in out["left_out"]:
-        print(f"  Mail has two accounts named {name}. Give each its own name in Mail, then run setup again.")
-    missing = wanted - out["scope"].addresses()
-    if missing and not out["left_out"]:
-        print(f"  Not found in Mail: {', '.join(sorted(missing))}. Open Mail, check that the account is there, "
-              "then run setup again.")
-    if missing == wanted:
-        return False
-    print(f"  {na.scope_line(out['scope'])}")
-    return True
+        return False, [f"Your choice was not saved. {e}"]
+    unread = {a for x in out["left_out"] for a in x["addresses"]}
+    missing = wanted - out["scope"].addresses() - unread
+    why = na.fill_lines(out)
+    if missing:
+        why.append(f"Not found in Mail: {', '.join(sorted(missing))}. Open Mail, check that the account is there, "
+                   "then try again.")
+    if not wanted - missing - unread:
+        return False, [*said, *why]
+    others = [a.addresses[0] for a in out["scope"].accounts if not wanted & {x.lower() for x in a.addresses}]
+    if others:
+        why.append(f"Still on the list of what is read, though you did not pick it: {', '.join(others)}. To stop "
+                   f"that, take it out of {na.scope_path()} (docs/macos-native-accounts.md, 'The scope file').")
+    return True, [*said, *why, na.scope_line(out["scope"], calendars)]
+
+
+def mac_reads() -> list[str]:
+    """What the owner's copy of the choice reads on this Mac: mail, calendar."""
+    doc = _accounts().owner_choice()[0] or {}
+    return [k for k in ("mail", "calendar") if (doc.get(k) or {}).get("backend") == "macos"]
+
+
+def off_mac_lines(before: list[str], mail: str, calendar: str) -> list[str]:
+    """One sentence for what was read on this Mac (`before`) and now comes
+    from `mail` and `calendar`, the accounts picked; [] when nothing moved."""
+    now = {k: {"mail": mail, "calendar": calendar}[k] for k in before if k not in mac_reads()}
+    if not now:
+        return []
+    source = f"from {next(iter(now.values()))}" if len(set(now.values())) == 1 else \
+        " and ".join(f"from {v} ({k})" for k, v in now.items())
+    return [f"Your {' and '.join(now)} {'come' if len(now) > 1 else 'comes'} {source} now, and no longer from "
+            "this Mac. To go back: docs/macos-native-accounts.md, 'Read the mail on this Mac'."]
 
 
 def write_gmail_choice(account: str, labels: bool | None = None,
@@ -1848,11 +1872,12 @@ def write_gmail_choice(account: str, labels: bool | None = None,
     return data
 
 
-def write_other_accounts(picks: list, gmail: str, mail_kind: str) -> None:
+def write_other_accounts(picks: list, gmail: str, mail_kind: str, mac_saved: bool = True) -> None:
     """The accounts picked beside the one whose mail is read: each Google
     account's calendar counts toward free time and its address is yours
     (gmail_accounts); an Outlook account or one of this Mac's that is not
-    the work address is yours too (alt_emails). With the mail in Outlook and another account
+    the work address is yours too (alt_emails), unless the Mac's choice was
+    not saved (`mac_saved`). With the mail in Outlook and another account
     picked, or a choice an earlier setup recorded that read mail or the
     calendar elsewhere, or a record of that choice that cannot be read,
     Outlook's choice goes into both copies, so the
@@ -1867,7 +1892,7 @@ def write_other_accounts(picks: list, gmail: str, mail_kind: str) -> None:
             add_google_calendar(addr)
             add_gmail_account_to_profile(addr)
             print(f"  The calendar of {addr} counts toward your free time.")
-        elif addr != work:
+        elif addr != work and (kind != "mac" or mac_saved):
             add_gmail_account_to_profile(addr, key="alt_emails")
     if mail_kind != "outlook":
         return
@@ -1966,7 +1991,7 @@ SLACK_ENV = (("slack-channel-id", "EA_SLACK_CHANNEL_ID"),
              ("slack-owner-id", "EA_SLACK_OWNER_ID"))
 
 
-def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
+def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> list[str]:
     """The Graph settings into ~/.ea/.env and the client secret into the
     owner-private secrets.env, never into ~/.ea (ea-bot space once the
     service account exists); the Slack ids into ~/.ea/.env (0640) and the
@@ -1978,7 +2003,12 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
     of the Graph settings. Both: the Graph settings and the choice in both
     copies (write_backend_choice), which names the account whose mail is
     read; each Google account's calendar counts toward free time, and the
-    calendar view is Outlook's while an Outlook account is picked."""
+    calendar view is Outlook's while an Outlook account is picked.
+
+    Returns what the person must know about this Mac's mail and calendar,
+    which the setup page shows. When no account of this Mac's Mail can be
+    read, the page stays on the question (AnswerError, with nothing
+    written) and the terminal says why and goes on."""
     AUTH_DIR.mkdir(parents=True, exist_ok=True)
     mac_calendar = kept_mac_calendar()
     if _accounts().unreadable_line(owner=True):
@@ -1990,6 +2020,19 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
     picks = auth_picks(values)
     gmail_mail = values.get("mail-source") == "gmail"
     outlook = any(k == "outlook" for k, _a in picks)
+    on_mac, mac_saved, told = mac_reads(), False, []
+
+    def tell(lines) -> None:
+        for line in lines:
+            print(f"  {line}")
+        told.extend(lines)
+    if values.get("mail-source") == "mac":
+        # The scope file first: a stop here leaves no backend without one.
+        mac_saved, lines = write_mac_scope(picks, calendars=bool(mac_calendar) or not outlook)
+        if not mac_saved and not sign_in:
+            raise AnswerError({"accounts": " ".join(lines)})
+        tell(lines + ([] if mac_saved else ["Where your mail is read stays as it was. Run setup again when "
+                                            "this is put right."]))
     method = values.get("graph-auth-method") if outlook else None
     gmail = values["gmail-account"].strip().lower() if gmail_mail else ""
     if gmail_mail:
@@ -2042,19 +2085,19 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
         else:
             print("  Config saved. Sign in later with:")
             print("    python3 preprocessor/graph_client.py")
-    if values.get("mail-source") == "mac" and write_mac_scope(picks):
-        # The scope file first: a stop here leaves no backend without one.
+    if mac_saved:
         write_backend_choice({"mail": {"backend": "macos", "account": ""},
                               "calendar": mac_calendar
                               or {"backend": "graph" if outlook else "macos", "account": ""}},
                              "graph" if outlook else "none")
     elif values.get("mail-source") != "mac" and any(k == "mac" for k, _a in picks):
-        print("  Not read: " + ", ".join(a for k, a in picks if k == "mac")
-              + ". This Mac's Mail is read only when it is the account that holds your mail.")
-    write_other_accounts(picks, gmail, values.get("mail-source") or "outlook")
+        tell(["Not read: " + ", ".join(a for k, a in picks if k == "mac")
+              + ". This Mac's Mail is read only when it is the account that holds your mail."])
+    write_other_accounts(picks, gmail, values.get("mail-source") or "outlook", mac_saved)
     if mac_calendar:
-        print("  Your calendar is still read from Calendar on this Mac. To change that: "
-              "docs/macos-native-accounts.md, 'To go back'.")
+        tell(["Your calendar is still read from Calendar on this Mac. To change that: "
+              "docs/macos-native-accounts.md, 'To go back'."])
+    tell(off_mac_lines(on_mac, gmail or "Outlook", "Outlook" if outlook or not gmail else gmail))
 
     if sign_in and outlook and not gmail_mail:
         if values.get("google-calendar-now"):
@@ -2063,12 +2106,12 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
             print("  Skipped.")
 
     if not has_chat(ctx):
-        return  # no chat platform in the reviewer mode: no chat credentials to ask
+        return told  # no chat platform in the reviewer mode: no chat credentials to ask
     if ctx.get("chat") == "web":
         print("\n  --- Web chat ---\n")
         print("  The web chat needs no token: the bot serves it and writes its own pairing")
         print("  token beside its store in the owner-private directory.")
-        return
+        return told
     # The tokens go in the owner-private secrets.env; the ids in ~/.ea/.env
     # (mode 640, non-secret), as docs/SETUP.md 'The Slack environment files' says.
     secrets = {name: values[key] for key, name in SLACK_SECRETS
@@ -2079,6 +2122,7 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
         merge_env_file(private_secrets_file(), secrets)
     if env_data:
         merge_env_file(EA_DIR / ".env", env_data, mode=0o640)
+    return told
 
 
 def write_sorting(values: dict, ctx: dict) -> None:

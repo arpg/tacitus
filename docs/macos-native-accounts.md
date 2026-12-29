@@ -235,19 +235,33 @@ Setup writes it from the accounts of this Mac's Mail that a person picks.
 Each gets the usual mailbox names of its kind, and the calendars of that
 account that the person can write to, which count as busy time and are never
 written. A read-only calendar (a colleague's, holidays, a subscription) is
-left out. An account with no address, or with the name of another account in
-the file, is left out and named on the screen. When the app gives no answer,
-the file names no calendar, and one command adds them:
+left out. With an Outlook account picked beside it, the calendar is Outlook's
+and the file gets none of the Mac's. When the app gives no answer, the file
+names no calendar, and one command adds them:
 
 ```bash
 python3 preprocessor/native_accounts.py fill-scope
 ```
 
 It asks for the permissions, then adds what is missing for the accounts in
-the file. Neither setup nor this command changes or removes what is there: a
-mailbox, a setting or a calendar written by hand stays, and an account that
-has a calendar in the file gets no other. A file that cannot be read is left
-as it is.
+the file. Neither setup nor this command removes what is there: a mailbox, a
+setting or a calendar written by hand stays, and an account that has a
+calendar in the file gets no other. Setup adds calendars only for an account
+that is new in the file, or when the file names no calendar at all; the
+command adds them for each account that has none. A file that cannot be read
+is left as it is.
+
+Mail finds an account by its name. An account is therefore left out, with the
+reason on the screen, when it has no address, when another account in Mail has
+the same name (one that is turned off counts too), or when the file has that
+name for another address. The name is the one thing that changes in the file:
+an account that was renamed in Mail, found by its address, gets its new name
+there. When no picked account can be read, the setup page stays on the
+question, and where the mail is read does not change.
+
+An account that a later run of setup does not pick stays in the file and is
+still read; setup says so. To stop that, delete its entry in `mail.accounts`,
+and its calendars in `calendar.calendars`.
 
 To write it by hand, start from
 `deploy/macos/tacitus-native/native-accounts.example.json` and what the Mac
@@ -400,8 +414,9 @@ rules as on Outlook, whatever `ea-config.json` says.
 
 **To go back,** run step 4 with `--mail graph` or `--mail gmail --mail-account
 <address>`, and write the same in `ea-config.json`; or run setup again and
-pick Outlook or Gmail, which takes the calendar too. The scope file stays and
-is not used. A row that came from Mail
+pick Outlook or Gmail, which takes the calendar too and says so. While setup
+does not offer the Mac, Enter at its accounts question does the same. The
+scope file stays and is not used. A row that came from Mail
 keeps the id it has there, so its thread is not found on the other account.
 
 ## Identities

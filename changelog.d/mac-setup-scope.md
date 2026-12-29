@@ -7,4 +7,7 @@
 - **One command names your Mac's calendars.** For mail read through this
   Mac's Mail, `python3 preprocessor/native_accounts.py fill-scope` asks for
   the permission and adds the calendars of the accounts you chose. What you
-  wrote in that file stays.
+  wrote in that file stays. An account you renamed in Mail is found again.
+- **Setup says when it takes your mail off this Mac.** Setup run again with
+  Outlook or Gmail picked says that your mail and calendar no longer come
+  from the Mac, in the terminal and on the setup page.

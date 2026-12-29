@@ -465,6 +465,10 @@ def test_mail_from_the_mac_beside_an_outlook_calendar(tmp_path, monkeypatch, mac
     _pick(ea, picks, **{"mail-account": picks[0]}, **GRAPH)
     assert _backends(tmp_path, ea) == ("macos", "graph", "graph")
     assert A.default_picks(ea) == picks
+    # The calendar is Outlook's: the Mac's is not asked for, named or offered.
+    assert not na.load_scope().calendars and "list-calendars" not in mac.calls
+    step = _last_step(ea)
+    assert step["text"] == f"May be read from this Mac: the mail of {ICLOUD}." and step["commands"] == []
 
 
 def test_with_no_answer_from_the_app_the_last_screen_names_one_command(tmp_path, monkeypatch, mac):
@@ -492,34 +496,92 @@ def test_a_second_run_keeps_what_was_written_by_hand(tmp_path, monkeypatch, mac)
     assert json.loads(path.read_text()) == doc and _backends(tmp_path, ea)[0] == "macos"
 
 
-@pytest.mark.parametrize("why", ["unreadable", "not in Mail", "same name", "not wired"])
+KIM = "kim@icloud.example"
+
+
+@pytest.mark.parametrize("why", ["unreadable", "not in Mail", "same name", "another's name", "not wired"])
 def test_no_account_named_leaves_the_choice_as_it_was(tmp_path, monkeypatch, mac, why):
+    """The page stays on the question with the reason, and writes nothing;
+    the terminal says the same and goes on."""
     ea = _ea(tmp_path, monkeypatch)
     accounts.write_owner_choice({"mail": {"backend": "graph"}, "calendar": {"backend": "graph"}})
-    before = _files(tmp_path / "private")
     path = tmp_path / "private" / na.SCOPE_FILE
-    picks, want = [f"mac:{ICLOUD}"], ""
+    picks, want = [f"mac:{ICLOUD}"], "cannot be read yet"
     if why == "unreadable":
         path.write_text("{broken")
         path.chmod(0o600)
-        before, want = _files(tmp_path / "private"), "nothing was changed"
+        want = "Your choice was not saved."
     elif why == "not in Mail":
         mac.mail, want = [], f"Not found in Mail: {ICLOUD}. Open Mail"
     elif why == "same name":
+        mac.mail.append({**_mail_account("iCloud", "iCloud", [KIM]), "enabled": False})
+        want = "two accounts named iCloud"
+    elif why == "another's name":
         _pick(ea, picks)
         accounts.write_owner_choice({"mail": {"backend": "graph"}, "calendar": {"backend": "graph"}})
-        before = _files(tmp_path / "private")
-        mac.mail = [_mail_account("iCloud", "iCloud", ["kim@icloud.example"])]
-        picks, want = ["mac:kim@icloud.example"], "two accounts named iCloud"
-    values = {"accounts": picks, "mail-source": "mac"}
-    if why == "not wired":
+        mac.mail = [_mail_account("iCloud", "iCloud", [KIM])]
+        picks, want = [f"mac:{KIM}"], f"Another account named iCloud was chosen before: {ICLOUD}."
+    else:
         monkeypatch.setattr(accounts, "is_wired", lambda kind, backend: backend != "macos")
+    before = _files(tmp_path / "private")
+    profile = (ea / "config" / "user-profile.json").read_bytes()
+    values = {"accounts": picks, "mail-source": "mac"}
     user_init.use_ea_dir(ea)
+    ctx = user_init.context(load=False, tz="America/Denver")
+    with pytest.raises(user_init.AnswerError) as e:
+        user_init.write_auth(values, ctx)
+    assert want in e.value.errors["accounts"]
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
-        user_init.write_auth(values, user_init.context(load=False, tz="America/Denver"))
-    assert want in " ".join(said.getvalue().split())
+        user_init.write_auth(values, ctx, sign_in=True)
+    assert want in said.getvalue() and "Where your mail is read stays as it was." in said.getvalue()
     assert _files(tmp_path / "private") == before
+    assert (ea / "config" / "user-profile.json").read_bytes() == profile, "no address of an account not saved"
+
+
+def test_one_account_that_is_not_there_does_not_stop_the_others(tmp_path, monkeypatch, mac):
+    ea = _ea(tmp_path, monkeypatch)
+    mac.mail[2]["enabled"] = False
+    picks = [f"mac:{WORK}", f"mac:{ICLOUD}"]
+    said = _pick(ea, picks, **{"mail-account": picks[0]})
+    assert f"Not found in Mail: {ICLOUD}." in said and _backends(tmp_path, ea)[0] == "macos"
+    assert [a.name for a in na.load_scope().accounts] == ["Work"], "one turned off in Mail is not named"
+
+
+def test_setup_asks_for_mail_and_the_calendar_and_not_for_contacts(tmp_path, monkeypatch, mac):
+    mac.permissions.update(calendar="not-determined", contacts="not-determined", mail="not-determined")
+    _pick(_ea(tmp_path, monkeypatch), [f"mac:{ICLOUD}"])
+    assert mac.permissions == {"calendar": "authorized", "contacts": "not-determined", "mail": "authorized"}
+
+
+@pytest.mark.parametrize("pick, answers, source", [
+    (f"outlook:{WORK}", GRAPH, "Outlook"), (f"gmail:{HOME_GMAIL}", {}, HOME_GMAIL)])
+def test_a_pick_that_takes_the_mail_off_the_mac_says_so(tmp_path, monkeypatch, mac, pick, answers, source):
+    """With the choice closed, Enter takes the work address, not the Mac."""
+    ea = _ea(tmp_path, monkeypatch)
+    _pick(ea, [f"mac:{ICLOUD}"])
+    monkeypatch.setitem(A.NOT_YET, "mac", "Not yet.")
+    assert A.default_picks(ea) == [f"outlook:{WORK}"]
+    line = f"Your mail and calendar come from {source} now, and no longer from this Mac."
+    assert line in _pick(ea, [pick], **answers)
+    assert "no longer from this Mac" not in _pick(ea, [pick], **answers), "said once"
+
+
+def test_a_calendar_that_moves_alone_is_said_alone(tmp_path, monkeypatch, mac):
+    ea = _ea(tmp_path, monkeypatch)
+    _pick(ea, [f"mac:{ICLOUD}"])
+    picks = [f"mac:{ICLOUD}", f"outlook:{WORK}"]
+    said = _pick(ea, picks, **{"mail-account": picks[0]}, **GRAPH)
+    assert "Your calendar comes from Outlook now, and no longer from this Mac." in said
+
+
+def test_an_account_left_out_later_is_named_with_the_way_to_remove_it(tmp_path, monkeypatch, mac):
+    ea = _ea(tmp_path, monkeypatch)
+    picks = [f"mac:{ICLOUD}", f"mac:{WORK}"]
+    assert "Still on the list" not in _pick(ea, picks, **{"mail-account": picks[0]})
+    said = _pick(ea, [f"mac:{ICLOUD}"])
+    assert f"Still on the list of what is read, though you did not pick it: {WORK}." in said
+    assert f"take it out of {na.scope_path()}" in said
 
 
 def test_the_scope_is_written_before_the_choice(tmp_path, monkeypatch, mac):
@@ -932,6 +994,58 @@ def test_the_accounts_screen_in_a_phone_browser(browser, tmp_path, monkeypatch):
         assert "robin@partner.example" in prof["alt_emails"]
         assert not errors, errors
     finally:
+        ctx.close()
+        srv.shutdown()
+
+
+def test_the_page_says_what_was_done_with_this_macs_mail(browser, tmp_path, monkeypatch, mac):
+    """A pick that cannot be read stays on the screen with the reason; one
+    that can goes on, and the page says what is read."""
+    from playwright.sync_api import expect
+    ea = _ea(tmp_path, monkeypatch)
+    monkeypatch.setenv("HOME", str(_home(tmp_path)))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    (ea / "config" / "ea-config.json").write_text(json.dumps(
+        {"profile": "reviewer", "acknowledged": {"responsibility": "2026-01-01"}}))
+    asked, answered = threading.Event(), threading.Event()
+
+    def app():
+        asked.set()
+        assert answered.wait(30)
+        return ""
+    monkeypatch.setattr(user_init, "install_mac_app", app)
+    srv = setup_web.make_server(ea, port=0, token="t" * 40, tz="America/Denver",
+                                doctor_argv=[sys.executable, str(ROOT / "scripts" / "ea-doctor.py"),
+                                             "--json", "--ci"])
+    threading.Thread(target=setup_web.serve, args=(srv,), daemon=True).start()
+    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    page = ctx.new_page()
+    try:
+        page.goto(srv.url)
+        for title in ("Mode", "You", "Scheduling"):
+            expect(page.locator("#title")).to_have_text(title)
+            page.click("#next")
+        expect(page.locator("#title")).to_have_text("Your accounts")
+        page.select_option("#f-accounts-kind", "mac")
+        page.fill("#f-accounts-add", ICLOUD)
+        for box in page.locator('[data-key="accounts"] input[type=checkbox]:checked').all():
+            box.uncheck()
+        gone, mac.mail[2:3] = mac.mail[2], []
+        page.click("#next")
+        expect(page.locator("#status")).to_contain_text("answer it on this Mac's screen")
+        assert asked.wait(30)
+        answered.set()
+        expect(page.locator("#f-accounts-err")).to_contain_text(f"Not found in Mail: {ICLOUD}.")
+        expect(page.locator("#title")).to_have_text("Your accounts")
+        assert not accounts.owner_file().exists()
+        mac.mail.append(gone)
+        page.click("#next")
+        expect(page.locator("#finish h1")).to_be_visible()
+        expect(page.locator("#status")).to_be_visible()
+        expect(page.locator("#status")).to_contain_text(f"the mail of {ICLOUD}, and 1 calendar.")
+        assert accounts.owner_choice()[0]["mail"]["backend"] == "macos"
+    finally:
+        answered.set()
         ctx.close()
         srv.shutdown()
 

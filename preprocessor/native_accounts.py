@@ -662,48 +662,88 @@ def _own_calendars(calendars: list[dict], names: set[str]) -> list[dict]:
             and c.get("writable") and c.get("source_type") not in ("subscribed", "birthdays")]
 
 
-def scope_doc(mail_accounts: list[dict], calendars: list[dict], have: dict | None = None) -> dict:
-    """The scope file's JSON: `have`, the file as it is, plus `mail_accounts`
-    ({"name", "type", "server", "addresses"}, and "mailboxes" when the
-    helper listed them) and their own calendars from `calendars` (the
-    helper's list-calendars), read and never written.
+def _lower(addresses) -> set[str]:
+    return {str(a).strip().lower() for a in addresses or [] if str(a).strip()}
 
-    What `have` says stays as it is. An account it has already (by address)
-    gets a mailbox only for a role it does not name, and calendars only when
-    none of its calendars is there. An account whose name another account in
-    the scope has is left out: Mail finds an account by its name. ValueError
-    when the result is not a scope."""
+
+def _name_in_mail(row: dict, listed: list[dict]) -> str:
+    """The name Mail has for the account of `row`, an entry of the scope
+    file: the entry's own name, or the new one when the account was renamed
+    (no account of the old name has its address, and one of another name
+    has). "" when the old name is another account's now."""
+    mine, name = _lower(row["addresses"]), str(row["name"]).strip()
+    same = [_lower(a.get("addresses")) for a in listed if str(a.get("name") or "").strip() == name]
+    if not listed or any(not theirs or theirs & mine for theirs in same):
+        return name
+    now = {str(a.get("name") or "").strip() for a in listed if _lower(a.get("addresses")) & mine}
+    return now.pop() if len(now) == 1 else "" if same else name
+
+
+def scope_doc(mail_accounts: list[dict], calendars: list[dict], have: dict | None = None,
+              listed: list[dict] | None = None, fill: bool = False) -> tuple[dict, list[dict]]:
+    """(the scope file's JSON, the accounts left out). The JSON is `have`,
+    the file as it is, plus `mail_accounts` ({"name", "type", "server",
+    "addresses"}, and "mailboxes" when the helper listed them) and their own
+    calendars from `calendars` (the helper's list-calendars), read and never
+    written. `listed` is every account Mail has, also one that is turned off
+    or not chosen: Mail finds an account by its name alone, so one whose name
+    another account has is left out, with its calendars. Each account left
+    out is {"addresses", "why"}, a sentence for the person.
+
+    What `have` says stays as it is, but for the name of an account that was
+    renamed in Mail. An account it has already (by address) gets a mailbox
+    only for a role it does not name, and calendars only when the file names
+    none at all, or with `fill` when it names none of that account.
+    ValueError when the result is not a scope."""
     doc = copy.deepcopy(have or {})
+    listed = listed or []
     mail = doc["mail"] = dict(doc.get("mail") or {})
     rows = mail["accounts"] = list(mail.get("accounts") or [])
     cal = doc.get("calendar") or {}
     named = {str(c.get("id")) for c in cal.get("calendars") or []}
-    new = []
+    names = [str(a.get("name") or "").strip() for a in listed]
+    new, left_out = [], []
     for acct in mail_accounts:
         name = str(acct.get("name") or "").strip()
         addresses = [str(a).strip() for a in acct.get("addresses") or [] if str(a).strip()]
-        lower = {a.lower() for a in addresses}
+        lower = _lower(addresses)
         if not name or not addresses:
             continue
-        row = next((r for r in rows if lower & {str(a).strip().lower() for a in r["addresses"]}), None)
-        if row is None:
-            if any(str(r["name"]).strip() == name for r in rows):
-                continue
+        row = next((r for r in rows if lower & _lower(r["addresses"])), None)
+        if row:
+            name = _name_in_mail(row, listed)
+        other = next((r for r in rows if r is not row and str(r["name"]).strip() == name), None)
+        why = ""
+        if not name:
+            why = (f"The account named {row['name']} in Mail is not {row['addresses'][0]} any more. Mail is read "
+                   "by the name of the account, so give that one another name in Mail.")
+        elif names.count(name) > 1:
+            why = f"Mail has two accounts named {name}. Give each its own name in Mail, then try again."
+        elif other:
+            why = (f"Another account named {name} was chosen before: {other['addresses'][0]}. Give "
+                   f"{addresses[0]} its own name in Mail, then try again.")
+        if why:
+            left_out.append({"addresses": lower, "why": why})
+            continue
+        known = row is not None
+        if not known:
             row = {"name": name, "kind": account_kind(acct.get("type"), acct.get("server")),
                    "addresses": addresses}
             rows.append(row)
+        elif str(row["name"]).strip() != name:
+            row["name"] = name
         kind = str(row.get("kind") or "imap").strip().lower()
         boxes = usual_mailboxes(kind, acct.get("mailboxes") or [])
         if set(boxes) - set(row.get("mailboxes") or {}):
             row["mailboxes"] = {**boxes, **(row.get("mailboxes") or {})}
         mine = _own_calendars(calendars, lower | {name.lower()})
-        if not named & {c["id"] for c in mine}:
+        if (fill or not known or not named) and not named & {c["id"] for c in mine}:
             new += [{"id": c["id"], "title": str(c.get("title") or c["id"]), "blocking": True, "write": False}
                     for c in mine]
     if new:
         doc["calendar"] = {**cal, "calendars": [*(cal.get("calendars") or []), *new]}
     scope_from_dict(doc)
-    return doc
+    return doc, left_out
 
 
 def _scope_on_disk(path: Path) -> dict | None:
@@ -720,14 +760,16 @@ def _scope_on_disk(path: Path) -> dict | None:
         raise ValueError(f"{path} cannot be used: {str(e)[:160]}") from None
 
 
-def fill_scope(picked: list[dict] | None = None, helper: NativeHelper | None = None, path=None) -> dict:
+def fill_scope(picked: list[dict] | None = None, helper: NativeHelper | None = None, path=None,
+               listed: list[dict] | None = None, calendars: bool = True) -> dict:
     """Add `picked` (Mail accounts, as scope_doc takes them; None: the ones
-    in the scope file) to the scope file, with the mailboxes and calendars
-    that `helper` names. With no answer from it, no calendar is added and
-    the mailboxes are the defaults. Returns {"scope": the scope now,
-    "accounts", "calendars": the names added, "left_out": the picked ones
-    that are not in it}. ValueError, with nothing written, when the file
-    there cannot be used."""
+    in the scope file) to the scope file, with the mailboxes and, with
+    `calendars`, the calendars that `helper` names. `listed` is every account
+    Mail has (None: the helper's mail-status). With no answer from the
+    helper, no calendar is added and the mailboxes are the defaults. Returns
+    {"scope": the scope now, "calendars": the titles added, "renamed": (old,
+    new) names, "left_out": scope_doc's}. ValueError, with nothing written,
+    when the file there cannot be used."""
     from owner_trust import OwnerTrustError, write_owner_file
     path = Path(path) if path else scope_path()
     have = _scope_on_disk(path)
@@ -748,10 +790,13 @@ def fill_scope(picked: list[dict] | None = None, helper: NativeHelper | None = N
             silent = e.code in ("timeout", "protocol", "internal")
             return {}
 
-    calendars = ask("list-calendars").get("calendars") or []
+    found = (ask("list-calendars").get("calendars") or []) if calendars else []
+    if listed is None:
+        listed = ask("mail-status").get("accounts") or []
     for acct in targets:
-        acct["mailboxes"] = ask("list-mailboxes", {"account": acct.get("name")}).get("mailboxes") or []
-    doc = scope_doc(targets, calendars, have)
+        name = (picked is None and _name_in_mail(acct, listed)) or acct.get("name")
+        acct["mailboxes"] = ask("list-mailboxes", {"account": name}).get("mailboxes") or []
+    doc, left_out = scope_doc(targets, found, have, listed, fill=picked is None)
     scope = scope_from_dict(doc)
     if scope != before:
         try:
@@ -759,11 +804,19 @@ def fill_scope(picked: list[dict] | None = None, helper: NativeHelper | None = N
             write_owner_file(path, json.dumps(doc, indent=2, ensure_ascii=False) + "\n", mode=0o600)
         except (OwnerTrustError, OSError) as e:
             raise ValueError(f"{path} cannot be written: {str(e)[:160]}") from None
-    old, inside = {a.name for a in before.accounts}, scope.addresses()
-    return {"scope": scope, "accounts": [a.name for a in scope.accounts if a.name not in old],
+    return {"scope": scope, "left_out": left_out,
             "calendars": [c["title"] for cid, c in scope.calendars.items() if cid not in before.calendars],
-            "left_out": [str(a.get("name") or "") for a in targets
-                         if not inside & {str(x).strip().lower() for x in a.get("addresses") or []}]}
+            "renamed": [(old.name, now.name) for old, now in zip(before.accounts, scope.accounts)
+                        if old.name != now.name]}
+
+
+def calendars_from_mac() -> bool:
+    """Whether the scope's calendars are read: not when the owner's copy of
+    the choice reads the mail on this Mac and the calendar elsewhere."""
+    import accounts
+    choice = accounts.owner_choice()[0] or {}
+    return not ((choice.get("mail") or {}).get("backend") == "macos"
+                and (choice.get("calendar") or {}).get("backend") != "macos")
 
 
 def backends(config_path=None, scope: NativeScope | None = None) -> dict:
@@ -2723,13 +2776,14 @@ def _cli_helper(timeout: float | None = None) -> NativeHelper:
     return helper_for_services(timeout)
 
 
-def request_access(helper: NativeHelper, seconds: float = 300, contacts: bool = True) -> dict:
-    """Ask for the permissions (without `contacts`, Calendars and Mail only)
-    and wait for the person. The agent answers `waiting` while a prompt is
+def request_access(helper: NativeHelper, seconds: float = 300, contacts: bool = True,
+                   calendar: bool = True) -> dict:
+    """Ask for the permission to read Mail, and for `contacts` and `calendar`
+    too, and wait for the person. The agent answers `waiting` while a prompt is
     on the screen, so that it can serve other requests in between."""
     deadline = time.monotonic() + seconds
     while True:
-        out = helper.call("request-access", {"calendar": True, "contacts": contacts, "mail": True})
+        out = helper.call("request-access", {"calendar": calendar, "contacts": contacts, "mail": True})
         if not out.get("waiting") or time.monotonic() >= deadline:
             return out
 
@@ -2747,25 +2801,31 @@ def _fill_scope_command() -> int:
         if not have.accounts:
             print("No account of this Mac's Mail has been chosen yet.", file=sys.stderr)
             return 1
-        helper = _cli_helper()
+        helper, calendars = _cli_helper(), calendars_from_mac()
         print("If macOS asks whether Tacitus may read your calendars or mail, answer on this Mac's screen.",
               flush=True)
         try:
-            request_access(helper, contacts=have.contacts)
+            request_access(helper, contacts=have.contacts, calendar=calendars)
             perms = helper.call("status").get("permissions") or {}
         except NativeError as e:
             print(f"The Tacitus app gave no answer ({e.code}). Put it on this Mac with "
                   "python3 scripts/native_app.py install, then run this again.", file=sys.stderr)
             return 1
-        out = fill_scope(helper=helper)
+        out = fill_scope(helper=helper, calendars=calendars)
     except ValueError as e:
         print(f"Nothing was changed. {e}", file=sys.stderr)
         return 1
     if out["calendars"]:
         print(f"Added: {', '.join(out['calendars'])}.")
-    print(scope_line(out["scope"]))
+    for line in fill_lines(out):
+        print(line)
+    print(scope_line(out["scope"], calendars))
+    if calendars and perms.get("calendar") == "authorized" and not out["scope"].calendars:
+        print("No calendar on this Mac goes with these accounts. To see all of them: "
+              "python3 preprocessor/native_accounts.py calendars. To add one by hand: "
+              "docs/macos-native-accounts.md, 'The scope file'.")
     todo = []
-    for what in ("mail", "calendar"):
+    for what in ("mail", "calendar") if calendars else ("mail",):
         if perms.get(what) == "mail-not-running":
             todo.append("Mail is closed: open it")
         elif perms.get(what) == "not-determined":
@@ -2777,10 +2837,19 @@ def _fill_scope_command() -> int:
     return 1 if todo else 0
 
 
-def scope_line(scope: NativeScope) -> str:
-    """What the scope lets the assistant read, for the person."""
+def fill_lines(out: dict) -> list[str]:
+    """What fill_scope left out or renamed, for the person."""
+    return [x["why"] for x in out["left_out"]] + \
+        [f"{old} is named {new} in Mail now, and is read under that name." for old, new in out["renamed"]]
+
+
+def scope_line(scope: NativeScope, calendars: bool = True) -> str:
+    """What the scope lets the assistant read, for the person; without
+    `calendars`, which come from elsewhere, the mail alone."""
     who = ", ".join(a.addresses[0] for a in scope.accounts)
     n = len(scope.calendars)
+    if not calendars:
+        return f"May be read from this Mac: the mail of {who}."
     return f"May be read from this Mac: the mail of {who}, and " + \
         ("no calendar yet." if not n else "1 calendar." if n == 1 else f"{n} calendars.")
 
