@@ -438,7 +438,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         saved = [m.group(1) for m in map(_SAVED.match, lines) if m]
         self._json(200, {"ok": True, "saved": saved,
                          "damaged": [ln for ln in lines if _DAMAGED.match(ln)],
-                         "kept": [ln for ln in lines if _KEPT.match(ln)],
+                         # write_auth returns what to say about this Mac's mail.
+                         "kept": [ln for ln in lines if _KEPT.match(ln)] + (result if pid == "auth" else []),
                          "notes": [ln for ln in lines if not _SAVED.match(ln)]})
 
     def _doctor(self) -> None:

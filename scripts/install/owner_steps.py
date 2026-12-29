@@ -479,6 +479,18 @@ def page_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None,
                        "text": "To add Claude later, run: bash scripts/install/ea-bot-token.sh",
                        "commands": [], "owner": False, **{f: False for f in FLAGS}})
     accounts = Q.accounts_source()
+    scope = accounts.mac_scope() if platform == "darwin" else None
+    if scope and scope.accounts:
+        import native_accounts
+        here = native_accounts.calendars_from_mac()
+        fill = here and not scope.calendars
+        out.append({"id": "mac-accounts", "title": "What is read from this Mac",
+                    "why": "You chose the mail in this Mac's Mail app.",
+                    "text": native_accounts.scope_line(scope, here)
+                    + (" To add your calendars, run the line below on this Mac and answer yes when macOS asks."
+                       if fill else ""),
+                    "commands": ["python3 preprocessor/native_accounts.py fill-scope"] if fill else [],
+                    "owner": False, **{f: False for f in FLAGS}})
     if platform == "darwin" and accounts.MAC_ASKED:
         out.append({"id": "mac-permission", "title": "Remove the Mail and Calendar permission when you no longer want it",
                     "why": "Setup asked macOS to let the app it runs in read Mail's and Calendar's accounts, and "

@@ -57,10 +57,12 @@ and why before macOS asks (mac_before), and after setup where to remove
 the permission (mac_removal). Mail is never opened: with Mail
 closed, nothing is read from it.
 
-The kind "mac" (this Mac's own Mail and Calendar, for an account such as
-iCloud that only they read) is a row like the others. It cannot be picked
-while it is in NOT_YET, and its rows say why; a person can switch it on by
-hand (docs/macos-native-accounts.md, "Read the mail on this Mac").
+The kind "mac" is this Mac's own Mail and Calendar: the only way to an
+account such as iCloud, and a second way to an Exchange or Google account
+that Mail has. It cannot be picked while it is in NOT_YET, and its rows say
+why; a person can switch it on by hand (docs/macos-native-accounts.md, "Read
+the mail on this Mac"). What a pick of it lets the assistant read goes into
+that Mac's scope file (user_init.write_mac_scope).
 """
 from __future__ import annotations
 
@@ -99,10 +101,10 @@ KINDS: dict[str, dict] = {
               "hint": "a Google account", "mail": "gmail", "calendar": "google"},
     "mac": {"label": "This Mac's Mail and Calendar", "short": "this Mac's Mail",
             "hint": "an account only this Mac's Mail and Calendar read, such as iCloud",
+            "note": "Reads your mail and calendar. It cannot write or send mail yet.",
             "mail": "macos", "calendar": "macos", "platforms": ("darwin",)},
 }
-NOT_YET = {"mac": "Not yet: the assistant cannot read mail through this Mac's Mail app yet "
-                  "(issue #520). Pick the account's Outlook or Gmail form when it has one."}
+NOT_YET = {"mac": "Not yet: reading mail through this Mac's Mail is being tested."}
 
 # Webmail domains, by the kind that holds them.
 DOMAIN_KIND = {
@@ -361,15 +363,15 @@ class Rows:
 
     def done(self) -> list[dict]:
         """The rows: a kind a source named wins over a guess (a work address
-        that Mail lists as Exchange is Outlook only), and Outlook or Gmail
-        wins over this Mac's own Mail; the work address first, then the
-        signed-in ones, then the rest as found."""
+        that Mail lists as Exchange is not offered as Gmail), and Outlook or
+        Gmail wins over this Mac's own Mail unless Mail has the account; the
+        work address first, then the signed-in ones, then the rest as found."""
         out = []
         for row in self.rows.values():
             kinds = row["kinds"]
             if row.get("_named"):
                 kinds = [k for k in kinds if k in row["_named"]] or kinds
-            if any(k in ("outlook", "gmail") for k in kinds):
+            if any(k in ("outlook", "gmail") for k in kinds) and "mac" not in row.get("_named", ()):
                 kinds = [k for k in kinds if k != "mac"]
             row = {k: v for k, v in row.items() if not k.startswith("_")}
             row["kinds"] = [k for k in KINDS if k in kinds]
@@ -633,15 +635,17 @@ def mac_read(ask: bool = False, run=None, now=None) -> dict:
 def mac_rows(rows: Rows, doc: dict) -> None:
     """Each Mail account and each calendar account, with the kind that reads
     it: Exchange is Outlook, a Google server is Gmail, and an account only
-    the Mac's own apps read (iCloud, another mail server) is this Mac's."""
+    the Mac's own apps read (iCloud, another mail server) is this Mac's. An
+    account in Mail can be read through this Mac's Mail too."""
     mail = doc.get("mail") if isinstance(doc.get("mail"), dict) else {}
     for acct in mail.get("accounts") or []:
         if not isinstance(acct, dict) or acct.get("enabled") is False:
             continue
         kind, where = _mail_kind(str(acct.get("type") or ""), str(acct.get("server") or ""))
         for addr in _strings(acct.get("addresses")):
-            rows.add(addr, [kind], where)
+            rows.add(addr, [kind, "mac"], where)
             rows.name(addr, kind)
+            rows.name(addr, "mac")
     cal = doc.get("calendar") if isinstance(doc.get("calendar"), dict) else {}
     for src in cal.get("sources") or []:
         title = str(src.get("title") or "") if isinstance(src, dict) else ""
@@ -731,16 +735,38 @@ def found(ea_dir=None, *, home=None, platform: str | None = None, ask_mac: bool 
 
 def options(found_doc: dict, platform: str | None = None) -> list[dict]:
     """The list's options, one per address and kind: {"value": "kind:address",
-    "kind", "address", "label", "where", "pickable", "note"}."""
+    "kind", "address", "label", "where", "pickable", "note"}. This Mac's
+    Mail is named as a second way where the address has another kind too."""
     out = []
     for row in found_doc.get("rows") or []:
         for kind in row["kinds"]:
             ok = pickable(kind, platform)
+            label = "Read it through this Mac's Mail" if kind == "mac" and len(row["kinds"]) > 1 \
+                else KINDS[kind]["label"]
             out.append({"value": f"{kind}:{row['address']}", "kind": kind, "address": row["address"],
-                        "label": f"{KINDS[kind]['label']}: {row['address']}",
+                        "label": f"{label}: {row['address']}",
                         "where": ", ".join(row["where"]), "pickable": ok,
-                        "note": "" if ok else NOT_YET.get(kind, "Not read on this computer.")})
+                        "note": KINDS[kind].get("note", "") if ok else NOT_YET.get(kind, "Not read on this computer.")})
     return out
+
+
+def option_text(o: dict) -> str:
+    """One option on one line at the terminal."""
+    return o["label"] + (f" ({o['where']})" if o["where"] else "") + (f". {o['note']}" if o["note"] else "")
+
+
+def mac_scope():
+    """What the assistant may read through this Mac's Mail and Calendar
+    (native_accounts.NativeScope), while the owner's copy of the choice says
+    the mail comes from there; None when it does not or cannot be read."""
+    try:
+        doc, _err = _accounts_module().owner_choice()
+        if ((doc or {}).get("mail") or {}).get("backend") != "macos":
+            return None
+        import native_accounts
+        return native_accounts.load_scope()
+    except Exception:  # noqa: BLE001 - the doctor says what is wrong with either file
+        return None
 
 
 def default_picks(ea_dir=None, mx=None) -> list[str]:
@@ -758,6 +784,10 @@ def default_picks(ea_dir=None, mx=None) -> list[str]:
         if cal.get("backend") == "graph":
             picks.append(f"outlook:{work}")
         return picks
+    scope = mac_scope() if pickable("mac") else None
+    if scope and scope.accounts:
+        return [f"mac:{a.addresses[0].lower()}" for a in scope.accounts] + \
+            ([f"outlook:{work}"] if cal.get("backend") == "graph" else [])
     kind = classify(work) or (work_kind(work, mx)[0] if work else "")
     return [f"{kind or 'outlook'}:{work}"]
 
@@ -841,10 +871,10 @@ def render(doc: dict, defaults: list[str]) -> str:
     for o in opts:
         if o["pickable"]:
             n += 1
-            lines.append(f"  {n}) {o['label']}" + (f" ({o['where']})" if o["where"] else ""))
+            lines.append(f"  {n}) {option_text(o)}")
     for o in opts:
         if not o["pickable"]:
-            lines.append(f"  -  {o['label']} ({o['where']}). {o['note']}")
+            lines.append(f"  -  {option_text(o)}")
     if n == 0:
         lines.append("  (none found)")
     lines.append("Default: " + ", ".join(defaults))

@@ -319,7 +319,7 @@
     for (const n of $('fields').querySelectorAll('.invalid')) n.classList.remove('invalid');
     $('phase-error').hidden = true;
     busy(true);
-    status('Saving...');
+    status([answers['mail-account'] || answers.accounts || ''].flat().some((a) => a.startsWith('mac:')) ? "Saving. If macOS asks a question, answer it on this Mac's screen..." : 'Saving...');
     const r = await api('POST', 'answers', { phase: ph.id, answers });
     busy(false);
     if (!r.ok) {
