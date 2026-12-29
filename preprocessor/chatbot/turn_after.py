@@ -167,17 +167,22 @@ def _turn_after(st, *, channel, thread_ts, msg_ts, user_msg, user_id, is_thread_
     if live_cr is not None and hosted_turn_rec is not None:
         tier_name = _tiers.tier_of_model(run_model)
     footer_backstop = (pipeline_turn or {}).get("backstop") if live_cr is not None else arm_backstop
+    # A turn the on-prem model was given and did not answer (its gateway or
+    # its server is down) says so beside the model that did.
+    tier_note = tier_pick.get("note", "") or (
+        "no-answer" if remote_turn is not None and remote_turn.get("arm", "remote") == "remote"
+        and arm_fallback in ("error", "timeout", "empty") else "")
     # The footer shows the plan of the harness the tier ran on (Codex's
     # for a Codex turn); the local model has none, so its time alone.
     usage_footer = _record_invocation(
         run_model, elapsed, cr.stderr, cost_usd=cr.cost_usd, usage=cr.usage,
-        label=f"{_brand.assistant()} · " + _tiers.label(tier_name, backstop=footer_backstop, note=tier_pick.get("note", "")),
+        label=f"{_brand.assistant()} · " + _tiers.label(tier_name, backstop=footer_backstop, note=tier_note),
         provider=_routing.harness_of(tier_name))
     _note_answer(msg_ts, response)
     response = st.hosted_notice + response + usage_footer
     _tiers.note_turn(tier=tier_name, source=tier_pick.get("source", ""), lane=_turn_lane(channel, user_id),
                      model=run_model, channel=channel, thread_ts=thread_ts,
-                     note=tier_pick.get("note", ""), elapsed_s=elapsed)
+                     note=tier_note, elapsed_s=elapsed)
 
     # Log to dispatch instrumentation
     try:

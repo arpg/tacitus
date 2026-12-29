@@ -402,6 +402,8 @@ def label(tier: str, *, backstop: dict | None = None, note: str = "") -> str:
         text += " (Fable budget spent)"
     elif note == "no-local":
         text += " (no local model set up)"
+    elif note == "no-answer":
+        text += " (your own model did not answer)"
     elif note == _routing.LOCAL_CHAT_FLOOR:
         text += " (your own model: not yet)"
     elif note == "not-set-up":

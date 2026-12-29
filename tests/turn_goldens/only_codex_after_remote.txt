@@ -88,12 +88,12 @@ style_guard.strip_em_dashes('Codex redid it.') -> ('Codex redid it.', 0)
 _scrub_turn_reply('C-MAIN', 'Codex redid it.') -> 'Codex redid it.'
 _tiers.tier_of_model('model-codex') -> 'opus'
 _brand.assistant() -> 'Tacitus'
-_tiers.label('opus', backstop=None, note='') -> 'opus'
+_tiers.label('opus', backstop=None, note='no-answer') -> 'opus (no-answer)'
 _routing.harness_of('opus') -> 'claude'
-_record_invocation('model-codex', 3.0, '', cost_usd=0.0, usage=<result 2>.usage, label='Tacitus · opus', provider='claude') -> <text 32a6dad9d6>
+_record_invocation('model-codex', 3.0, '', cost_usd=0.0, usage=<result 2>.usage, label='Tacitus · opus (no-answer)', provider='claude') -> <text 32a6dad9d6>
 _note_answer('1700000000.000100', 'Codex redid it.') -> None
 _turn_lane('C-MAIN', 'U-OWNER') -> 'main'
-_tiers.note_turn(tier='opus', source='default', lane='main', model='model-codex', channel='C-MAIN', thread_ts='1700000000.000100', note='', elapsed_s=3.0) -> None
+_tiers.note_turn(tier='opus', source='default', lane='main', model='model-codex', channel='C-MAIN', thread_ts='1700000000.000100', note='no-answer', elapsed_s=3.0) -> None
 prompt_logic._extract_entities('What is on my calendar this week?') -> {'entity-a'}
 _staged_exists('pending-event.json', 'tok-1') -> False
 _staged_exists('pending-event-update.json', 'tok-1') -> False
