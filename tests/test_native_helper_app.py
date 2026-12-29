@@ -424,6 +424,15 @@ def test_the_profile_denies_what_a_reader_does_not_need():
         assert f'(global-name "com.apple.{name}")' in rules, name
 
 
+def test_the_helper_mounts_nothing_as_the_mediator_does():
+    """The mount operations and the services that mount, the same as in the
+    mediator's profile."""
+    mounts = (r"\(deny file-mount [^)]*\)", r'\(global-name-prefix "[^"]+"\)')
+    ours, theirs = ([re.findall(rule, text) for rule in mounts] for text in (
+        _swift("Sandbox.swift"), (ROOT / "deploy" / "macos" / "mediator-sandbox.sh").read_text()))
+    assert ours == theirs and len(ours[0]) == 1 and len(ours[1]) == 6
+
+
 def test_the_app_confines_itself_before_it_serves():
     serve = _swift("Queue.swift").split("func serve(queue: String)", 1)[1]
     steps = [serve.index(x) for x in ("ownerHome()", "privateFolder(queue)", "privateFolder(\"\\(home)/",

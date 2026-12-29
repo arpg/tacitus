@@ -442,15 +442,17 @@ def test_the_contract_names_every_client_call_of_intake_and_ledger_sync():
     assert cal <= set(accounts.CALENDAR_CONTRACT), cal - set(accounts.CALENDAR_CONTRACT)
 
 
-def test_the_other_clients_gaps_are_reported():
-    """What the native and Gmail clients lack, for the next step's list.
-    Reported as a warning; it fails nothing."""
-    import gmail_client
+@pytest.mark.parametrize("contract", ["MAIL_CONTRACT", "READER_CONTRACT"])
+def test_the_mac_mail_client_meets_the_contract(contract):
     import native_accounts
+    client = native_accounts.NativeMailClient.__new__(native_accounts.NativeMailClient)
+    assert contract_gaps(client, getattr(accounts, contract)) == {}
+
+
+def test_the_other_clients_gaps_are_reported():
+    """What gmail_client lacks. Reported as a warning; it fails nothing."""
+    import gmail_client
     report = {
-        "native_accounts.NativeMailClient": contract_gaps(
-            native_accounts.NativeMailClient.__new__(native_accounts.NativeMailClient),
-            accounts.MAIL_CONTRACT),
         "gmail_client (mail)": contract_gaps(gmail_client, accounts.MAIL_CONTRACT),
     }
     text = json.dumps(report, indent=1, sort_keys=True)

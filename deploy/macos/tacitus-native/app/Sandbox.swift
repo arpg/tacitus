@@ -128,13 +128,20 @@ func helperProfile(home: String, writable: [String]) -> String {
     (allow process-exec (literal "/usr/bin/osascript"))
     (deny lsopen)
     (deny job-creation)
+    (deny file-mount file-mount-update file-unmount)
     (deny user-preference-write)
     (deny mach-lookup
         (global-name "com.apple.nsurlsessiond")
         (global-name "com.apple.SecurityServer")
         (global-name "com.apple.securityd.xpc")
         (global-name "com.apple.security.agent")
-        (global-name "com.apple.security.authhost"))
+        (global-name "com.apple.security.authhost")
+        (global-name-prefix "com.apple.DiskArbitration.")
+        (global-name-prefix "com.apple.diskimages")
+        (global-name-prefix "com.apple.storagekitd")
+        (global-name-prefix "com.apple.filesystems.fskitd")
+        (global-name-prefix "com.apple.fskit.")
+        (global-name-prefix "com.apple.netauth."))
     """
 }
 

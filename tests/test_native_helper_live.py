@@ -251,7 +251,7 @@ def test_each_way_out_is_open_without_the_profile_and_refused_under_it(probe):
     free, held = probe("open"), probe("confined")
     assert free["connect tcp"] in ("ECONNREFUSED", "ok") and held["connect tcp"] == "EPERM"
     for way in ("connect unix", "write home", "write tmp", "write temp folder", "move out of the queue",
-                "list keychains"):
+                "list keychains", "mount"):
         assert free[way] == "ok" and held[way] == "EPERM", way
     for way in ("write queue", "write helper folder", "write null", "list home"):
         assert free[way] == held[way] == "ok", way
@@ -264,7 +264,7 @@ def test_each_way_out_is_open_without_the_profile_and_refused_under_it(probe):
     assert free["osascript writes home"] == "exit 0: true" and held["osascript writes home"] == "exit 0: false"
     # The keychain, downloads in the background, other apps, launchd.
     assert free["keychain secret"] == "made-up" and held["keychain secret"].startswith("error ")
-    for way in ("keychain service", "download service"):
+    for way in ("keychain service", "download service", "disk service"):
         assert free[way] == "0" and held[way] == "1100", way
     for way in ("open apps", "make launchd jobs"):
         assert free[way] == "allowed" and held[way] == "denied", way

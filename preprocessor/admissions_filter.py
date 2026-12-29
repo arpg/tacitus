@@ -884,6 +884,10 @@ def sweep(*, days: int = SWEEP_DAYS, dry_run: bool = False, graph=None,
     message."""
     now = now or _now()
     graph = graph or _default_graph()
+    if getattr(graph, "read_only", False) is True:      # Mail on a Mac: no folder, no move
+        print("admissions_filter: the mail on this Mac cannot be sorted yet; no mail was moved", file=sys.stderr)
+        return {"moved": [], "restored": [], "checked": 0,
+                **({"would_move": []} if dry_run else {})}
     closer = closer or close_auto_rows
     state = load_state(state_path)
     if inbox is None:

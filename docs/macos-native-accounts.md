@@ -175,7 +175,7 @@ value is `bad-request`.
 
 `get-message` reads every mailbox it is given. `message` is null when none of
 them holds the message, and a mailbox that Mail does not have is `not-found`.
-The client asks for the inbox, archive, sent and drafts mailboxes first. When
+The client asks for the inbox, sent, drafts and archive mailboxes first. When
 none holds the message, it asks for the deleted mail and for the other
 mailboxes in `search`. It raises `not-found` with `detail["absent"]` only when
 every one of them was read. Nothing may take a message for gone without it.
@@ -244,8 +244,8 @@ python3 preprocessor/native_accounts.py calendars   # every calendar EventKit se
   `mailboxes` (the role names `inbox`, `sentitems`, `archive`, `drafts`,
   `deleteditems` when the defaults are wrong), `search` (the mailboxes a
   search reads; a message is looked for there too). A name that Mail does
-  not have fails the doctor's row for the account. `search_days` sets the time limit for a search and a
-  thread read; `search_body` lets a search read message bodies (slow on a
+  not have fails the doctor's row for the account. `search_days` sets the time window of a search and of
+  the first read of a thread; `search_body` lets a search read message bodies (slow on a
   large mailbox).
 - `calendar.calendars[]`: `id` (EventKit's identifier), `title`,
   `blocking` (a family calendar is context, not busy time), `write`.
@@ -329,7 +329,8 @@ calendars, whatever mail account is picked there, and says so.
 | `conversationId` | `nt_` + base64url of the thread's root Message-ID: the first id in References, else In-Reply-To, else the message's own | A reply that carries neither header starts its own thread. A thread read finds every message whose headers name the root (`find-thread`), then keeps those whose own root it is. |
 | draft id | `nd_` + a random hex id, in the owner-private draft registry | Mail keeps no editable draft. An edit saves a new Mail draft and deletes the old one; the handle and the approval fingerprint stay with the registry. |
 | event id | `ne_` + base64url of the EventKit identifier and, for an occurrence, its date | Every occurrence shares the identifier [S11]. |
-| folder | a role (`inbox`, `sentitems`, ...) mapped per account | `parentFolderId` reads `<account>/<mailbox>`. |
+| folder | a role (`inbox`, `sentitems`, ...) mapped per account | `parentFolderId` is the role, one id for every account in the scope, so mail in two inboxes compares equal to one inbox id. For a mailbox without a role it is `<account>/<mailbox>`. `get_folder` gives the same ids. |
+| `sent_copy` | on mail in a Sent mailbox: true when From is an address of the scope | A copy in any other mailbox never carries it, whatever its headers say. When one message id is in Sent and elsewhere, a thread shows the owner's sent copy. |
 | categories | none | Mail has no categories (see the table below). |
 
 Every handle is a plain mail id (`mail_mediation.is_plain_id`), so the
@@ -356,11 +357,12 @@ the fake), **design** (specified here, not yet built), **partial**,
 | `delete-draft` | SAFE | `delete-draft` in the account's Drafts only | built |
 | `preflight-check`, `draft-snapshot` | SAFE / bot | the registry entry is the draft's content | design (port `graph_client.preflight_check`'s rules) |
 | `attach-file`, `remove-attachment` | SAFE | the registry's attachment list, then a re-save | design (Mail's attachment element to verify) |
-| `get-attachments`, `download-attachment` (`scan-attachments` runs as the resident through these two) | SAFE | Mail's `mail attachment` element and `save` | design; an attachment Mail has not downloaded is a limit |
+| `get-attachments` | SAFE | the files a `get-message` record names: name, type and size | client built; the id is the file's place in the message |
+| `download-attachment` (`scan-attachments` runs as the resident through these two) | SAFE | Mail's `mail attachment` element and `save` | design; the client answers `unsupported` and says that the file opens in Mail |
 | `archive-message` | SAFE | `move-message` to the account's archive mailbox | built |
 | `archive-conversation` | SAFE | one move per message of the thread | design |
 | `mark-read` | SAFE | `set-flags` | helper built, client design |
-| `set-categories` | SAFE | none on the server | **gap**: Mail has no categories. Options: Mail's seven flag colours, or EA labels in the owner-private store, visible only to Tacitus. The tagger's categories become local. |
+| `set-categories` | SAFE | none on the server | **gap**: Mail has no categories. Options: Mail's seven flag colours, or EA labels in the owner-private store, visible only to Tacitus. The tagger's categories become local. Until then `set_categories`, `ensure_folder` and `move_message` raise `MacMailReadOnly`. |
 | `snooze-message`, `wake-snoozed` | SAFE | Mail flag, move to archive, the same `snoozed-messages.json` | emulated: Mail flags carry no due date |
 | `create-todo` | SAFE | EventKit reminders (a fourth prompt) | design, optional |
 | `resolve-contact` | SAFE | Contacts framework (`native_accounts.resolve_contact`) | partial: the People API's ranking by recent contact is lost |
@@ -380,6 +382,39 @@ the fake), **design** (specified here, not yet built), **partial**,
 read like any other account. The EA-Managed calendar is whichever
 calendar the scope names.
 
+### The reads of the scheduled jobs
+
+`NativeMailClient` meets `accounts.MAIL_CONTRACT` and `READER_CONTRACT`.
+Mail has no server that answers these reads, so each is made of the four mail
+reads of the helper:
+
+| Contract reads | Made of |
+|---|---|
+| `get_messages`, `get_sent_full`, `list_folder_ids`, `get_list_mail` | one `list-messages` per account. The start of the text costs a read of each message, so only a read with a window has a `bodyPreview`. |
+| `get_entire_inbox` | the inbox of the search window with previews, then the whole inbox without |
+| `get_message_fields` for the folder and the read state | an `ids` listing of each mailbox, kept for 60 seconds and shared by every row that asks. The first mailbox that holds the Message-ID answers, in the order above. "None holds it" is said only from listings made in one pass, so a message that moved after an earlier listing is not taken for gone. |
+| `get_message_fields` for other fields, `find_rfc_message` | `get-message` |
+| the conversation reads | `find-thread`, over the inbox, sent, drafts and archive mailboxes for a thread that is shown, over every mailbox for a thread's fields. It covers the scope's `search_days`, and mail of any age when the thread's root message is not in that window (item 12 of the First tests measures the cost). |
+| `get_flagged`, `get_sent_page` | an `ids` listing, then `get-message` for each message on it. Messages that share a Message-ID (mail that came direct and through a list) are read with `find-thread`, each one. Many flagged messages take long and can end in a timeout. |
+| `list_messages_from` | `search-messages`, then an exact match of the address, and a larger search when other mail took the place |
+| `conversation_to_check` | `find-thread` over every mailbox of the scope, for mail of any age: the thread as the keep rules read it |
+
+- A 404 (`gmail_backend.NotFound`) says that every mailbox of the scope was
+  read and none holds the message. A mailbox that does not answer raises, and
+  the failure is kept for the same 60 seconds.
+- Each read has one time limit, however many requests it makes. A read that
+  runs out of time raises; it never returns the part it has. One read may:
+  `get_conversation_messages`, which shows a thread, gives what it read and
+  says that the thread is truncated.
+- `lastModifiedDateTime` is left out, since Mail keeps none, and
+  `get_inbox_index` raises `unsupported`, since a bulk listing names no
+  thread. `ledger_sync` then asks row by row.
+- The client has `read_only` set. The tagger, the admissions filter and the
+  list digest skip the step that would sort or move mail, and say so in one
+  line of their log.
+- `failure_line` says in plain words why the mail was not read. It ends by
+  saying that nothing is known to be missing or answered.
+
 ## What the closure scrubber and ledger_sync read
 
 | Signal | Graph input today | Native input | Difference |
@@ -389,7 +424,7 @@ calendar the scope names.
 | `inbound_ack`, `confirmation_email`, `project_member_completion` | inbox (14 days) | inbox mailboxes | Same fields. |
 | `calendar_event_match` | calendarView (30 days) | EventKit | Same shape. |
 | `meeting_response_sent` | "Accepted:" subjects in Sent | the owner's own participant status on the event (`isCurrentUser`, `participantStatus`) | Calendar answers an Exchange invite through the server and a Google invite through Google, so the answer may never be in Sent. EventKit's status is the better signal; design: synthesize the same records from events whose own status changed. |
-| `ledger_sync` in inbox / archived | `parentFolderId` against the inbox id; re-resolve by `conversationId` on a 404 | `get-message` across roles: inbox, archive, not found (UNKNOWN) | Message-IDs do not change on a move, so a stale id is rare. `ea_moves` records the native client's moves the same way (wiring step). |
+| `ledger_sync` in inbox / archived | `parentFolderId` against the inbox id; re-resolve by `conversationId` on a 404 | the 60-second listing of each mailbox: in the inbox, elsewhere, not found or not read (both UNKNOWN) | Message-IDs do not change on a move, so a stale id is rare. `ea_moves` records the native client's moves the same way (wiring step). |
 
 ## Permissions and first run
 
@@ -1063,12 +1098,16 @@ no request. `Sandbox.swift` has the profile:
 (allow process-exec (literal "/usr/bin/osascript"))
 (deny lsopen)                           ; opens no other app
 (deny job-creation)                     ; and leaves no job behind
+(deny file-mount file-mount-update file-unmount)
 (deny user-preference-write)
 (deny mach-lookup                       ; downloads and the keychain
     (global-name "com.apple.nsurlsessiond")
     (global-name "com.apple.SecurityServer")
     ...)
 ```
+
+The helper mounts and unmounts nothing, and the services of the system that
+do are out of its reach.
 
 `call` in an owner's shell gets the same profile with no folder to write
 in. The profile limits what can leave and what can change. It does not
@@ -1448,7 +1487,7 @@ Mac" is what only a person at a Mac with real accounts can prove.
 | 1 | RFC ids beside rows, the resolver, `thread_keys.py check` (built) | intake fills the side table on Graph and Gmail fixtures; the grep test that no join reads it; a duplicate Message-ID resolves to `ambiguous`; `check` is bounded and writes nothing | the owner runs `check` on the Outlook mailbox (read-only; counts) |
 | 2 | The helper as a product part: an app that only reads, its own sandbox, the queue checks (built); the build on GitHub, the install and the update of it (built; `helper.json` has the record of the first build) | CI's macOS job builds it, runs `version` and `status`, and checks that the profile refuses a write outside the queue and its own folder, any network, any program but `osascript`; that it does not start unconfined; that a verb that changes something, a link and a file with a second name are refused; an app exchanged for another under a launch agent, and a dead one exchanged back; the recorded app fetched, checked and started | no Gatekeeper warning; the prompts name Tacitus; a changed app asks again and the same app does not (First tests, items 1 to 4) |
 | 3 | Calendar read through the seam (built): `macos` in `accounts.WIRED` for calendars, turned on by hand | `CALENDAR_CONTRACT` against the fake; the solver skips non-blocking calendars; doctor rows | Exchange, Google and iCloud calendars, recurring and all-day events (items 5 and 6). The first thing a Mac user sees work. |
-| 4 | Mail read: the mail contract and the readers' reads, with the time budgets, and the resolver on the Mac's handles | `tests/test_accounts.py` (it prints what the native client lacks) passes for `macos`; the budgets with a slow fake | a large inbox: every read inside its budget, Mail still usable meanwhile (items 8 to 12) |
+| 4 | Mail read: the mail contract and the readers' reads, with the time budgets (built; `macos` is not in `accounts.WIRED` for mail), and the resolver on the Mac's handles | `tests/test_accounts.py` holds the native client to both contracts; the budgets with a slow fake | a large inbox: every read inside its budget, Mail still usable meanwhile (items 8 to 12) |
 | 5 | Setup: the scope file from the picks (issue #862), the account list through the helper (issue #861, option B), the helper installed before the accounts step. After it, a nightly test Mac: a fresh install that reads made-up accounts, with an on-premises model under a key of its own, one call at a time, at night | setup against the fake helper; the install check on the test Mac to the accounts step | a new Mac, from install to a first briefing, with a throwaway account |
 | 6 | Closure on this backend: first `thread_keys.py shadow`, the closure corpus replayed under the provider's join and the root join; then sent and archive joins on the thread root, the empty-cache fallback join and its closing rule, the meeting answer from the event's status, `ledger_sync`'s states | the closure corpus replayed through the fake native client; a duplicate Message-ID and a forged References chain close nothing; a stranger's message that names a row's root is no evidence on the fallback join | the owner runs `shadow` on the Outlook mailbox (read-only; counts); a week in shadow on a contributor's Mac, verdicts compared by hand |
 | 7 | Drafts: new, reply, edit, delete, the pre-send check | the draft registry and the fingerprints against the fake; a healed reply target is never a message from someone who was not on the thread | Mail's real behaviour: Drafts mailbox, signature, threading, the server's copy (items 13, 14, 16) |
@@ -1552,7 +1591,9 @@ are complete.
     account's own mailbox for deleted mail.
 11. `search-messages`: nested `_and` / `_or` in `whose`; the cost of
     `content contains`.
-12. `find-thread`: the cost of `allHeaders contains` over 90 days.
+12. `find-thread`: the cost of `allHeaders contains` over 90 days, and over
+    the whole of a large mailbox (a thread whose root message is older, or is
+    not in the scope).
 13. `save-draft`: `save()` or `close` with saving; which Drafts mailbox;
     the Message-ID is readable; whether Mail adds a signature.
 14. `Mail.reply` with `openingWindow: false` returns an outgoing message,
