@@ -2492,12 +2492,24 @@ def _gmail_message(message_id: str, account: str = "") -> dict:
     return data
 
 
+def _gmail_draft_message(draft_id: str, account: str) -> str:
+    """The id of the message a Gmail draft is now; '' for no draft id."""
+    if not draft_id:
+        return ""
+    data = _gmail_cli("gmail_client.py", ["get-draft", "--email", account or _gmail_default_account(),
+                                          "--draft-id", draft_id])
+    if not data.get("message_id"):
+        raise RuntimeError("the draft could not be read")
+    return str(data["message_id"])
+
+
 def _gmail_precheck(verb: str, tool: str, argv: list, run_id: str) -> str:
     """'' or the refusal for a Gmail read of a message's files, decided
     before it runs, as release_precheck decides the Outlook twin: no lane
     downloads a file of a message kept below full, a cron lane reads
     nothing of a message kept on the machine, and its list of files goes
-    to the owner's own turn alone (_fixed_line).
+    to the owner's own turn alone (_fixed_line). The mediator asks about a
+    draft's files too, by its --draft-id (mail_mediator._names_as_count).
     The message is no more open than its thread, which is read here too.
     A message or thread read is decided after it ran, from its own rows
     and its thread (release_filter)."""
@@ -2507,10 +2519,10 @@ def _gmail_precheck(verb: str, tool: str, argv: list, run_id: str) -> str:
     if not cron and reads_full(run_turn(run_id)):
         return ""
     try:
-        mid = _flag_value(argv, "--message-id")
+        account = _flag_value(argv, "--email" if tool == "gmail_client" else "--account")
+        mid = _flag_value(argv, "--message-id") or _gmail_draft_message(_flag_value(argv, "--draft-id"), account)
         if not mid:
             return ""  # the verb's own parser refuses it
-        account = _flag_value(argv, "--email" if tool == "gmail_client" else "--account")
         cfg, index = remote_llm.config(), load_index()
         ctx = keep_context(cfg)
         message = _gmail_message(mid, account)

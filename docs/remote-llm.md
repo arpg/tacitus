@@ -1247,7 +1247,13 @@ thread when a lane acts on it or the user asks in a room or thread.
   passes the same check in a cron lane and in a turn the user did not
   type, and is refused for a message kept on the machine; at `facts` and
   `summary`, and in a turn he typed, the file names are part of what the
-  lane reads. A turn the user typed with
+  lane reads. An error refuses the list too, so a thread that cannot be
+  checked gives no list in those lanes, though no message of it is kept.
+  The rule does not depend on the model the turn runs on: the mediator
+  cannot prove that model. The draft verbs can name files in their answer
+  (a Gmail forward, a file taken off a draft, a Gmail draft's preflight).
+  Where the list is refused, they give the number of files with no names
+  (`mail_mediator._names_as_count`). A turn the user typed with
   `chat_reads` at `full` gets the files with no check.
 - **A file that is itself mail.** A saved message (`.eml`, `.msg`,
   `winmail.dat`, a mailbox) has people and text of its own, which the

@@ -18,6 +18,7 @@ import zipfile
 import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -486,6 +487,47 @@ def test_a_list_of_files_that_cannot_be_checked_is_refused(env, monkeypatch):
     assert read("m1", CHAT, verb="get-attachments").startswith(CANNOT)
     config(env, mail="off")
     assert read("m1", CHAT, verb="get-attachments") == ""
+
+
+def test_a_removal_that_names_a_drafts_files_follows_the_list(env, monkeypatch, capsys):
+    """Its answer lists the draft's files, by an error or as what is left.
+    A run that gets no list of them gets their number."""
+    typed = item_context.OwnerTurn("msg-1", "typed-1", "off", item_context._SEAL)
+    monkeypatch.setattr(mp, "run_turn", lambda run: typed if run == "typed-1" else None)
+    mailbox(monkeypatch, msg("m1", "c1", KEPT), msg("m2", "c2", PLAIN),
+            msg("d1", "c1", ME, isDraft=True), msg("d2", "c2", ME, isDraft=True))
+    monkeypatch.setattr(ga, "_not_a_draft", lambda mid: "")
+    monkeypatch.setattr(ga.graph, "get_attachments", lambda mid: [
+        {"id": "a1", "name": "made-up-plan.pdf"}, {"id": "a2", "name": "budget.pdf"}])
+    monkeypatch.setattr(ga.graph, "graph_delete", lambda path: None)
+    monkeypatch.setattr(ga._draft_events, "record", lambda *a, **k: None)
+
+    def remove(draft, run, name):
+        ga.cmd_remove_attachment(SimpleNamespace(message_id=draft, attachment_id=None, name=name))
+        said = capsys.readouterr().out
+        return json.loads(said), json.loads(mail_mediator._names_as_count(
+            "graph_actions", "remove-attachment", ["remove-attachment", "--message-id", draft, "--name", name],
+            run, said))
+    for run in (CHAT, CRON):
+        said, out = remove("d1", run, "none.pdf")
+        assert out == {"error": said["error"], "attachments": 2, "_note": mail_mediator.FILE_COUNT_NOTE}
+        said, out = remove("d1", run, "budget.pdf")
+        assert out == {**said, "remaining": 1, "_note": mail_mediator.FILE_COUNT_NOTE}
+    for draft, run in (("d1", "typed-1"), ("d2", CHAT), ("d2", CRON)):
+        said, out = remove(draft, run, "none.pdf")
+        assert out == said and "made-up-plan.pdf" in out["attachments"]
+
+
+@pytest.mark.parametrize("tool,verb", sorted(mail_mediator.LIST_READS))
+def test_a_list_of_files_is_refused_when_the_gate_fails(env, monkeypatch, tool, verb):
+    def boom(*a):
+        raise RuntimeError("the rules did not load")
+    monkeypatch.setattr(mp, "release_precheck", boom)
+    argv = [verb, "--message-id", "m1"]
+    for run in LANES:
+        assert mail_mediator._gate_precheck(tool, verb, argv, run).startswith("The mail gate failed")
+    config(env, mail="off")
+    assert mail_mediator._gate_precheck(tool, verb, argv, CHAT) == ""
 
 
 def test_the_owners_own_processes_ask_the_same_question(env, monkeypatch):
