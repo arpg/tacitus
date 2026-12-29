@@ -13,7 +13,6 @@ import re
 import socket
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -295,12 +294,6 @@ def test_the_doctor_warns_of_a_service_file_that_is_not_roots_or_runs_other_code
 
 # ── the real gateway ──────────────────────────────────────────────────
 
-def _free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def _ask(port, headers):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
@@ -316,23 +309,17 @@ def test_the_real_gateway_wants_its_token_and_listens_on_this_computer_only(tmp_
         d.mkdir(mode=0o700)
     (priv / "remote-llm.json").write_text(json.dumps(ENDPOINT))
     (priv / "remote-llm.json").chmod(0o600)
-    port = _free_port()
     env = {"HOME": str(home), "EA_DIR": str(ea), "EA_PRIVATE_DIR": str(priv), "EA_BOT_HOME": str(tmp_path / "bot"),
            "PATH": os.environ["PATH"], "PYTHONUNBUFFERED": "1"}
     # The owner check asks for an install's folders, which a test has not.
+    # The server takes a free port itself and says which.
     start = ("import sys; sys.path.insert(0, sys.argv.pop(1)); import remote_llm; remote_llm._owner = lambda: True; "
-             "import tool_gateway; sys.exit(tool_gateway.main(sys.argv[1:]))")
-    p = subprocess.Popen([sys.executable, "-c", start, str(ROOT / "preprocessor"), "serve", "--port", str(port)],
-                         env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+             "import tool_gateway; srv = tool_gateway.make_server(0); print(srv.server_address[1]); srv.serve_forever()")
+    p = subprocess.Popen([sys.executable, "-c", start, str(ROOT / "preprocessor")],
+                         env=env, stdout=subprocess.PIPE, text=True)
     try:
-        for _ in range(100):
-            try:
-                status = _ask(port, {})
-                break
-            except OSError:
-                assert p.poll() is None, p.stdout.read()
-                time.sleep(0.1)
-        assert status == 401
+        port = int(p.stdout.readline())
+        assert _ask(port, {}) == 401
         assert _ask(port, {"Authorization": "Bearer made-up"}) == 401
         files = [f for f in priv.rglob("*") if f.is_file() and "token" in f.name]
         assert len(files) == 1 and files[0].stat().st_mode & 0o077 == 0

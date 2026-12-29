@@ -175,6 +175,8 @@ RESETTING = {"run-plugin.sh", "scripts/ea-resident-inner.sh", "scripts/ea-bot-sh
              "deploy/enable-codex.sh", "deploy/harden-permissions.sh",
              "deploy/install-overleaf-token.sh", "deploy/macos/install-services.sh",
              "deploy/enable-graph-gate.sh", "deploy/macos/graph-gate.sh",
+             # As the owner: the gateway's own status verb.
+             "deploy/macos/tool-gateway.sh",
              "deploy/apply-host.sh", "deploy/apply-host-macos.sh",
              # It prints the PDF reader's wrapper, which starts the child with env -i.
              "deploy/macos/mediator-sandbox.sh"}
