@@ -6,15 +6,18 @@ stay with the mail, and ordinary Gmail mail comes back as the Gmail verb
 printed it. Made-up people and domains only; nothing reaches the network,
 the local model or the real private dir."""
 import ast
+import base64
 import json
 import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
+import item_context  # noqa: E402
 import owner_trust  # noqa: E402
 import remote_llm as rl  # noqa: E402
 import mail_mediation as M  # noqa: E402
@@ -555,10 +558,17 @@ def test_the_files_of_kept_gmail_mail_stay_with_the_mail(env, monkeypatch):
         assert pre(tool, verb, "g3", CRON) == mp.GMAIL_FILES_REFUSAL
         assert pre(tool, verb, "g4", CHAT) == "" and pre(tool, verb, "g4", CRON) == ""
     assert all(a == OWN_ACCOUNT for _m, a in asked)
-    # the list of files is a fact: a cron lane gets none of a message kept on the machine
+    # the list of files is a fact: only the owner's own turn gets that of a message kept on the machine
     assert pre("gmail_client", "list-attachments", "g1", CRON) == mp.KEPT_REFUSAL
-    assert pre("gmail_client", "list-attachments", "g1", CHAT) == ""
-    assert pre("gmail_client", "list-attachments", "g3", CRON) == ""
+    assert pre("gmail_client", "list-attachments", "g1", CHAT) == mp.GMAIL_FILES_REFUSAL
+    for run in (CHAT, CRON):
+        assert pre("gmail_client", "list-attachments", "g3", run) == ""
+        assert pre("gmail_client", "list-attachments", "g4", run) == ""
+    with monkeypatch.context() as m:
+        for reads in ("off", "full"):
+            turn = item_context.OwnerTurn("msg-1", CHAT, reads, item_context._SEAL)
+            m.setattr(mp, "run_turn", lambda run, turn=turn: turn if run == CHAT else None)
+            assert pre("gmail_client", "list-attachments", "g1", CHAT) == ""
     # a message or thread read is decided from its own rows, after it ran: no second fetch
     asked.clear()
     assert mp.release_precheck(*GET[:2], GET[2], CRON) == "" and asked == []
@@ -570,6 +580,97 @@ def test_the_files_of_kept_gmail_mail_stay_with_the_mail(env, monkeypatch):
     # with the gate off the read runs unchecked, and nothing is fetched for it
     _write_cfg(env, mail="off")
     assert pre("gmail_client", "download-attachment", "g1", CRON) == ""
+
+
+class _Drafts:
+    """The Gmail API as the draft verbs use it: one draft with one file."""
+
+    def __init__(self):
+        from email.message import EmailMessage
+        mime = EmailMessage()
+        mime["Subject"] = "The site visit"
+        mime.set_content("See the file.")
+        mime.add_attachment(b"x", maintype="application", subtype="pdf", filename="made-up-plan.pdf")
+        self.raw = base64.urlsafe_b64encode(mime.as_bytes()).decode()
+
+    def users(self):
+        return self
+
+    drafts = users
+
+    def get(self, **kw):
+        return self
+
+    create = update = get
+
+    def execute(self):
+        return {"id": "d1", "message": {"id": "g1", "threadId": "t1", "raw": self.raw}}
+
+
+def _answers(monkeypatch, tool, verb, argv, run, printed, rc=0):
+    """What the mediator answers a run with when the verb prints `printed`."""
+    import mail_mediator as med
+    got = []
+    monkeypatch.setattr(med, "_respond", lambda rid, out, err, code: got.append((out, code)))
+    for name in ("_audit", "_cleanup", "_note_release"):
+        monkeypatch.setattr(med, name, lambda *a: None)
+    monkeypatch.setattr(med.subprocess, "run", lambda *a, **k: SimpleNamespace(
+        stdout=json.dumps(printed), stderr="", returncode=rc))
+    med._execute("rid1", tool, verb, [verb, *argv], run, [verb, *argv], None, [], [], "/nonexistent")
+    return json.loads(got[-1][0]), got[-1][1]
+
+
+@pytest.mark.parametrize("tool", ["gmail_client", "mail_actions"])
+def test_a_draft_verb_gives_the_number_of_files_the_run_gets_no_list_of(env, monkeypatch, tool):
+    """The answer of a forward, of a removal and of a draft's preflight can
+    name files. The run that is refused the list gets a number there."""
+    import gmail_client as gc
+    named = {"attachments": [{"filename": "made-up-plan.pdf"}]}
+    row, box = {}, _Drafts()
+    monkeypatch.setattr(gc, "_get_service", lambda *a, **k: box)
+    monkeypatch.setattr(gc, "get_message", lambda *a: {**row, **named})
+    monkeypatch.setattr(gc, "get_thread", lambda *a: {"messages": [{**row, **named}, {**row, **named}]})
+    monkeypatch.setattr(gc, "get_draft", lambda *a: {"to": ME, "subject": "S", "body": "x",
+                                                     "attachments": ["made-up-plan.pdf"]})
+    asked = []
+    monkeypatch.setattr(mp, "_gmail_message", lambda mid, account="": asked.append((mid, account)) or unified(
+        mid, frm=row["sender"]))
+    monkeypatch.setattr(mp, "_gmail_cli", lambda script, argv, timeout=0: {"message_id": "g1"})
+    turn = item_context.OwnerTurn("msg-1", "typed-1", "off", item_context._SEAL)
+    monkeypatch.setattr(mp, "run_turn", lambda run: turn if run == "typed-1" else None)
+    where = ["--email", OWN_ACCOUNT] if tool == "gmail_client" else ["--provider", "gmail", "--account", OWN_ACCOUNT]
+
+    def calls():
+        yield ("create-forward", ["--message-id", "g1"],
+               gc.create_forward(OWN_ACCOUNT, "g1", [ME], "See below."), 0)
+        yield "preflight-check", ["--draft-id", "d1"], gc.preflight_check(OWN_ACCOUNT, "d1"), 0
+        if tool == "gmail_client":
+            yield "remove-attachment", ["--draft-id", "d1"], gc.remove_attachment(OWN_ACCOUNT, "d1", "none.pdf"), 1
+    for sender, run, open_ in ((KEPT, CHAT, False), (KEPT, CRON, False), (KEPT, "typed-1", True),
+                               (PLAIN, CHAT, True), (PLAIN, CRON, True), (FACTS, CHAT, True)):
+        row.update(gmail(frm=sender), sender=sender)
+        for verb, argv, printed, rc in calls():
+            assert "made-up-plan.pdf" in json.dumps(printed), verb
+            out, code = _answers(monkeypatch, tool, verb, [*where, *argv], run, printed, rc)
+            assert code == rc
+            if open_:
+                assert out == printed, (sender, run, verb)
+                continue
+            assert "made-up-plan" not in json.dumps(out) and "a number" in out["_note"], (run, verb)
+            if verb == "create-forward":
+                assert out["attachments_not_carried"] == 2 and out["draft_id"] == "d1"
+            elif verb == "preflight-check":
+                assert out["draft_summary"]["attachments"] == 1 and out["ok"] == printed["ok"]
+            else:
+                assert out["attachments"] == 1 and out["error"] == printed["error"]
+    assert set(asked) == {("g1", OWN_ACCOUNT)}
+    # a mailbox that cannot be read gives the number too, and with the gate off nothing is asked
+    row.update(gmail(frm=PLAIN), sender=PLAIN)
+    call = ("create-forward", [*where, "--message-id", "g1"], CHAT, gc.create_forward(OWN_ACCOUNT, "g1", [ME], "See."))
+    monkeypatch.setattr(mp, "_gmail_message", lambda *a: (_ for _ in ()).throw(OSError("down")))
+    assert _answers(monkeypatch, tool, *call)[0]["attachments_not_carried"] == 2
+    _write_cfg(env, mail="off")
+    assert _answers(monkeypatch, tool, *call)[0] == call[-1]
 
 
 def test_the_owners_typed_turn_reads_the_files_too(env, monkeypatch):

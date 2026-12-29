@@ -408,6 +408,10 @@ def test_a_turn_he_opened_his_mail_in_full_to_reads_on(owner, monkeypatch):
     # the files of a message are refused in every turn
     assert mail_mediator._gate_error("graph_actions", "download-attachment", TYPED, "x").startswith(
         "The file was not shown, ")
+    # and so is the list of them
+    for tool, verb in sorted(mail_mediator.LIST_READS):
+        assert mail_mediator._gate_precheck(tool, verb, [verb], TYPED) == NOT_SHOWN
+        assert mail_mediator._gate_filter(tool, verb, [verb], TYPED, '["made-up.pdf"]') == ("", NOT_SHOWN)
     _setting(owner, "off")
     assert mail_mediator._gate_precheck(*READ, TYPED) == NOT_SHOWN
     _setting(owner, "full")

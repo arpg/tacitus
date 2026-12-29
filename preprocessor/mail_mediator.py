@@ -934,6 +934,8 @@ def _execute(rid, tool, verb, argv, run_id, child_argv, stage_dir, deliveries, r
                 out, err_txt, rc = "", _refusal(refusal, run_id), 2
                 deliveries = []
                 _audit(tool, verb, "REFUSED-KEPT")
+        # An error can name the files too, so this holds at every exit code.
+        out = _names_as_count(tool, verb, argv, run_id, out)
         errors = _deliver(deliveries)
         # The child reported the staging path it read/wrote; the caller asked
         # for its own path, and that is what now holds the bytes.
@@ -1143,8 +1145,8 @@ def _ghost_body(argv) -> str:
 
 def _gate_precheck(tool, verb, argv, run_id) -> str:
     """The mail gate's refusal for a cron lane's read of a kept thread and
-    for any lane's read of a kept message's files
-    (mail_privacy.release_precheck); '' to let the read run. An error
+    for any lane's read of a kept message's files, or a lane's own list of
+    them (mail_privacy.release_precheck); '' to let the read run. An error
     refuses the read (_gate_error), and so does one inside the gate
     (_unchecked)."""
     try:
@@ -1211,6 +1213,8 @@ FILE_READS = {(t, v) for t, verbs in {
     "graph_actions": ("download-attachment", "scan-attachments"),
     "gmail_client": ("download-attachment",),
     "mail_actions": ("describe-attachment",)}.items() for v in verbs}
+# The verbs that list the files of a message, for the same case.
+LIST_READS = {("graph_actions", "get-attachments"), ("gmail_client", "list-attachments")}
 # The verbs that hand over mail, for the same case (mail_privacy.gated_read,
 # and a question about mail). No verb that writes is here: its refusal would
 # come after the write.
@@ -1253,10 +1257,12 @@ def _reads_in_full(run_id) -> bool:
 def _unchecked(tool, verb, run_id, why) -> str:
     """The refusal of a gated read that was not checked: `why` for a
     scheduled lane, the plain sentence for a chat turn, and '' for mail and
-    chats in a turn the owner opened his mail in full to."""
+    chats in a turn the owner opened his mail in full to. A message's files
+    and the list of them stay refused there too."""
     if str(run_id or "").startswith("cron-"):
         return str(why)
-    return "" if (tool, verb) not in FILE_READS and _reads_in_full(run_id) else _not_shown(tool, verb, why)
+    files = (tool, verb) in FILE_READS | LIST_READS
+    return "" if not files and _reads_in_full(run_id) else _not_shown(tool, verb, why)
 
 
 def _as_it_ran(tool, verb, run_id, out) -> str:
@@ -1272,6 +1278,50 @@ def _as_it_ran(tool, verb, run_id, out) -> str:
         data = {"_note": AS_IT_RAN_NOTE, **data}
     elif isinstance(data, list):
         data.append({"_note": AS_IT_RAN_NOTE})
+    return json.dumps(data, indent=2)
+
+
+# The draft verbs whose answer can name the files of the message or draft
+# they are given, and the keys the names are under.
+DRAFT_FILE_LISTS = {("graph_actions", "remove-attachment"),
+                    ("gmail_client", "create-forward"), ("gmail_client", "remove-attachment"),
+                    ("gmail_client", "preflight-check"),
+                    ("mail_actions", "create-forward"), ("mail_actions", "preflight-check")}
+FILE_NAME_KEYS = ("attachments", "attachments_not_carried", "remaining")
+FILE_COUNT_NOTE = ("The files are given as a number: their names stay on the user's machine "
+                   "(keep_from_frontier). The user sees them in the mail program.")
+
+
+def _names_as_count(tool, verb, argv, run_id, out) -> str:
+    """A draft verb's answer (DRAFT_FILE_LISTS) with the number of files in
+    place of their names, where this run is refused the list of the same
+    message's files (_gate_precheck). The verb has run by then, so its
+    answer still says what it did."""
+    if (tool, verb) not in DRAFT_FILE_LISTS:
+        return out
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return out
+    if not isinstance(data, dict):
+        return out
+    summary = data.get("draft_summary")
+    named = [(box, k) for box in (data, summary if isinstance(summary, dict) else {})
+             for k in FILE_NAME_KEYS if box.get(k)]
+    if not named:
+        return out
+    if tool == "graph_actions":
+        refusal = _gate_precheck(tool, "get-attachments", argv, run_id)
+    else:   # gmail_client names the account --email, mail_actions --account
+        argv = [str(a).replace("--account", "--email", 1) if str(a).startswith("--account") else a
+                for a in argv]
+        refusal = _gate_precheck("gmail_client", "list-attachments", argv, run_id)
+    if not refusal:
+        return out
+    for box, k in named:
+        box[k] = len(box[k]) if isinstance(box[k], list) else 1
+    data["_note"] = FILE_COUNT_NOTE
+    _audit(tool, verb, "NAMES-KEPT")
     return json.dumps(data, indent=2)
 
 
