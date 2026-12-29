@@ -917,7 +917,8 @@ class NativeMailClient(_Scoped):
     def _shaped(self, recs: list, boxes: list[dict], *, full: bool = False) -> list:
         """The records of one read of `boxes` as Graph messages. A message
         without a Message-ID that makes a handle is left out: it could not be
-        told from another one. The log gets how many, and nothing about them."""
+        told from another one. stderr says how many, and nothing about them: a
+        verb's caller sees it beside the list, a scheduled run in its log."""
         roles = {(b["account"], b["mailbox"]): b["role"] for b in boxes}
         out, skipped = [], 0
         for r in recs:
@@ -928,7 +929,8 @@ class NativeMailClient(_Scoped):
                 continue
             out.append(self._message(r, roles.get((r.get("account"), r.get("mailbox")), ""), full=full))
         if skipped:
-            print(f"native mail: {skipped} message(s) left out, no usable Message-ID", file=sys.stderr)
+            print(f"Not in this list: {skipped} message(s) in Mail that have no id to tell them apart.",
+                  file=sys.stderr)
         return out
 
     def _ask(self, verb: str, args: dict, boxes: list[dict] | None = None) -> tuple[list, bool]:
