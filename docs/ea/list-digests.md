@@ -13,7 +13,8 @@ link with `fetch_url.py`, checks eligibility and deadlines, and posts a
 ranked shortlist (a funding newsletter). The install overlay names the
 lists this install digests.
 Either way the email is then archived, silently when nothing was worth
-posting. The skill is mechanism only: every topical judgment (the user's
+posting. Mail on a Mac takes no archive: there the digest stays in the
+inbox and is judged once. The skill is mechanism only: every topical judgment (the user's
 quoted standing instructions, such as which kinds of items are worth a
 summary and which never are, their interests, skip categories,
 eligibility, and a calibration log of past runs) is a rule in

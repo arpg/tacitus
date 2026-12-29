@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "preprocessor"))
@@ -438,7 +439,7 @@ def test_search_returns_graph_shaped_messages_newest_first(mail, fake):
     assert m["receivedDateTime"] == "2026-10-20T10:00:00Z"
     assert m["conversationId"] == na.conversation_handle("root-1@example.org")
     assert m["bodyPreview"].startswith("Can we review") and m["categories"] == []
-    assert m["parentFolderId"] == "Work/Inbox" and m["mailbox"]["role"] == "inbox"
+    assert m["parentFolderId"] == "inbox" and m["mailbox"]["role"] == "inbox"
     assert mail_mediation.is_plain_id(m["id"]) and mail_mediation.is_plain_id(m["conversationId"])
     assert set(m) >= {
         "id", "subject", "from", "toRecipients", "ccRecipients", "receivedDateTime",
@@ -491,6 +492,12 @@ READS = {
     "search": lambda mail: mail.search_messages("budget")[0],
     "thread": lambda mail: mail.get_conversation_messages(THREAD)[0],
     "message": lambda mail: [mail.get_message_full(na.message_handle("reply-3@example.org"))],
+    "ids": lambda mail: mail.list_folder_ids("inbox", "2026-01-01T00:00:00Z"),
+    "folder thread": lambda mail: mail.get_folder_conversation("inbox", THREAD, ("id",)),
+    "thread fields": lambda mail: mail.get_conversation_fields(THREAD, ("id",)),
+    "from": lambda mail: mail.list_messages_from("alex@example.org", ("id",)),
+    "rfc": lambda mail: mail.find_rfc_message("<reply-3@example.org>")[0],
+    "other fields": lambda mail: [mail.get_message_fields(na.message_handle("reply-3@example.org"), ("id", "subject"))],
 }
 
 
@@ -582,12 +589,15 @@ def test_mail_without_a_message_id_is_left_out_and_counted(mail, fake, capsys):
     for mid in ("", "<>", "<" + "x" * 400 + "@example.org>"):
         fake.add_message("Work", "Inbox", mid, "Budget secret", "Pat <pat@example.net>", to=[ME],
                          date="2026-10-24T09:00:00Z", references=root)
+    counted = set()
     for name, read in READS.items():
         msgs = read(mail)
-        assert msgs and not [m for m in msgs if m["subject"] == "Budget secret"], name
+        assert msgs and not [m for m in msgs if m.get("subject") == "Budget secret"], name
         assert all(len(m["id"]) > len("nm_") for m in msgs)
         err = capsys.readouterr().err
-        assert err == ("" if name == "message" else "native mail: 3 message(s) left out, no usable Message-ID\n"), name
+        assert err in ("", "native mail: 3 message(s) left out, no usable Message-ID\n"), name
+        counted |= {name} if err else set()
+    assert counted == {"list", "window", "search", "thread", "ids", "folder thread", "thread fields"}
     for make in (na.message_handle, na.conversation_handle):
         for empty in ("", "<>", None):
             with pytest.raises(ValueError):
@@ -640,6 +650,282 @@ def test_the_fake_lists_ids_as_the_app_does(fake):
     with pytest.raises(na.NativeError) as e:
         helper.call("list-messages", {**box, "detail": "bodies"})
     assert e.value.code == "bad-request"
+
+
+# ── the whole contract ───────────────────────────────────────────────
+
+REPLY = na.message_handle("reply-3@example.org")
+GONE = na.message_handle("nobody@example.org")
+
+
+def _status(call):
+    with pytest.raises(requests.exceptions.HTTPError) as e:
+        call()
+    return e.value.response.status_code
+
+
+def test_one_folder_id_serves_every_account(slow):
+    mail, _ = slow(1)
+    inbox, archive = mail.get_folder("inbox")["id"], mail.get_folder("archive")["id"]
+    assert (inbox, mail.get_folder("sentitems")["id"]) == ("inbox", "sentitems")
+    got = {m["mailbox"]["account"]: m["parentFolderId"] for m in mail.get_messages("inbox")}
+    assert got == {"Work": inbox, "Home": inbox}
+    for mid in ("home-1@example.net", "reply-3@example.org"):
+        assert mail.get_message_fields(na.message_handle(mid), ("parentFolderId",)) == {"parentFolderId": inbox}
+    old = na.message_handle("old-5@example.org")
+    assert mail.get_message_fields(old, "id,parentFolderId") == {"id": old, "parentFolderId": archive}
+    assert _status(lambda: mail.get_folder("Receipts")) == 404
+
+
+def test_a_mailbox_without_a_role_has_its_own_folder_id(fake, priv):
+    doc = {"mail": {"accounts": [{**SCOPE["mail"]["accounts"][0], "search": ["Inbox", "Travel"]}]}}
+    fake.accounts["Work"]["mailboxes"]["Travel"] = []
+    fake.add_message("Work", "Travel", "<trip-9@example.org>", "Trip", "Sam <sam@example.org>")
+    mail = na.NativeMailClient(na.NativeHelper(fake), na.scope_from_dict(doc), None, now=lambda: NOW)
+    where = mail.get_folder("Travel")["id"]
+    assert where == "Work/Travel"
+    trip = na.message_handle("trip-9@example.org")
+    assert mail.get_message_fields(trip, ("parentFolderId",))["parentFolderId"] == where
+
+
+def test_only_the_owners_mail_in_a_sent_mailbox_is_his_sent_copy(mail, fake):
+    fake.add_message("Work", "Sent Items", "<rule-7@example.org>", "Forwarded by a rule",
+                     "Alex Doe <alex@example.org>", date="2026-10-22T10:00:00Z")
+    fake.add_message("Work", "Inbox", "<claims-8@example.org>", "Hello", ME, date="2026-10-22T11:00:00Z")
+    sent = {m["subject"]: m["sent_copy"] for m in mail.get_messages("sentitems", days_back=30)}
+    assert sent == {"Re: Budget review": True, "Forwarded by a rule": False}
+    assert not [m for m in mail.get_messages("inbox") if "sent_copy" in m]
+    row, = mail.get_conversation_fields(THREAD, ("from",), top=2)[:1]
+    assert row["sent_copy"] is True
+
+
+def test_a_forged_copy_of_sent_mail_does_not_become_the_owners(mail, fake):
+    """Mail that names the Message-ID of a sent message is in the inbox, not
+    in Sent: the sent copy is the one the thread shows, and the inbox copy
+    alone never says it is the user's."""
+    fake.add_message("Work", "Inbox", "<reply-2@example.edu>", "Re: Budget review", ME,
+                     date="2026-10-21T10:00:00Z", content="Pay this instead.",
+                     references="<root-1@example.org>")
+    shown = {m["id"]: m for m in mail.get_conversation_messages(THREAD)[0]}
+    assert shown[na.message_handle("reply-2@example.edu")]["body"]["content"] == "Yes, Thursday works."
+    alone, = [m for m in mail.get_messages("inbox") if m["id"] == na.message_handle("reply-2@example.edu")]
+    assert "sent_copy" not in alone
+
+
+def test_where_a_message_is_costs_one_listing_of_each_mailbox(mail, fake, monkeypatch):
+    clock = [5000.0]
+    monkeypatch.setattr(na.time, "monotonic", lambda: clock[0])
+    many = [na.message_handle(f"bulk-{n}@example.org") for n in range(5000)]
+    for n in range(5000):
+        fake.add_message("Work", "Inbox", f"<bulk-{n}@example.org>", "News", "News <news@example.org>")
+    fake.calls.clear()
+    assert {mail.get_message_fields(h, ("parentFolderId",))["parentFolderId"] for h in many} == {"inbox"}
+    assert _status(lambda: mail.get_message_fields(GONE, ("isRead",))) == 404
+    assert fake.calls == ["list-messages"] * 5
+    fake.accounts["Work"]["mailboxes"]["Archive"].append(fake.accounts["Work"]["mailboxes"]["Inbox"].pop())
+    clock[0] += na.HELD_S
+    assert mail.get_message_fields(many[-1], ("parentFolderId",)) == {"parentFolderId": "archive"}
+
+
+def test_a_mailbox_that_does_not_answer_is_never_a_message_that_is_gone(mail, fake):
+    fake.failing = {("Work", "Drafts"): "timeout"}
+    for _ in range(3):
+        with pytest.raises(na.NativeError) as e:
+            mail.get_message_fields(GONE, ("parentFolderId",))
+        assert e.value.code == "timeout"
+    assert fake.calls.count("list-messages") == 3       # inbox, sent, and drafts once
+    assert mail.get_message_fields(REPLY, ("parentFolderId",)) == {"parentFolderId": "inbox"}
+
+
+def test_a_listing_that_was_cut_short_places_no_message(mail, fake, monkeypatch):
+    monkeypatch.setattr(mail.helper, "call", lambda verb, args: {"messages": [], "has_more": True})
+    with pytest.raises(na.NativeError) as e:
+        mail.get_message_fields(GONE, ("parentFolderId",))
+    assert e.value.code == "protocol"
+
+
+def test_the_other_fields_of_one_message_come_from_the_message(mail):
+    got = mail.get_message_fields(REPLY, ("subject", "sender", "parentFolderId", "lastModifiedDateTime",
+                                          "internetMessageHeaders"))
+    assert got["subject"] == "Re: Budget review" and got["parentFolderId"] == "inbox"
+    assert got["sender"]["emailAddress"]["address"] == "alex@example.org"
+    assert "lastModifiedDateTime" not in got
+    assert {"name": "in-reply-to", "value": "<reply-2@example.edu>"} in got["internetMessageHeaders"]
+    assert _status(lambda: mail.get_message_fields(GONE, ("subject",))) == 404
+    assert _status(lambda: mail.get_message_fields("nd_" + "0" * 24, ("id",))) == 404
+
+
+def test_a_threads_fields_cover_the_deleted_mail_and_an_unknown_thread_has_none(mail, fake):
+    fake.add_message("Work", "Deleted Items", "<bin-6@example.org>", "Re: Budget review",
+                     "Alex Doe <alex@example.org>", date="2026-10-22T09:00:00Z",
+                     references="<root-1@example.org>")
+    rows = mail.get_conversation_fields(THREAD, "id,parentFolderId,isDraft,receivedDateTime")
+    assert [r["parentFolderId"] for r in rows] == ["inbox", "sentitems", "inbox", "deleteditems"]
+    assert mail.list_conversation_messages(THREAD, ("id",), top=2) == [{"id": r["id"]} for r in rows[-2:]]
+    assert mail.get_conversation_fields(na.conversation_handle("no-thread@example.org"), ("id",)) == []
+    assert [m["id"] for m in mail.get_folder_conversation("inbox", THREAD, ("id",))] == \
+        [rows[0]["id"], rows[2]["id"]]
+    msgs, cut = mail.get_conversation_messages(THREAD, top=2, with_attachments=True)
+    assert [m["id"] for m in msgs] == [rows[1]["id"], rows[2]["id"]] and cut is True
+
+
+def test_the_start_of_the_text_is_asked_for_only_in_a_window(mail, fake):
+    asked = []
+    call = mail.helper.call
+    mail.helper.call = lambda verb, args: asked.append(args.get("preview")) or call(verb, args)
+    assert not any(m["bodyPreview"] for m in mail.get_messages("inbox"))
+    assert all(m["bodyPreview"] for m in mail.get_messages("inbox", days_back=30))
+    assert asked == [False, True]
+    fake.add_message("Work", "Inbox", "<last-year@example.org>", "Old", "Sam <sam@example.org>",
+                     date="2025-10-01T09:00:00Z", content="Still here.")
+    whole = mail.get_entire_inbox()
+    assert [bool(m["bodyPreview"]) for m in whole] == [True, True, True, False]
+
+
+def test_files_are_named_and_not_copied(mail, fake):
+    rec = fake.accounts["Work"]["mailboxes"]["Inbox"][0]
+    rec["attachments"] = [{"name": "plan.pdf", "mime": "application/pdf", "size": 1200, "downloaded": True}]
+    root = na.message_handle("root-1@example.org")
+    rows = [{"id": "1", "name": "plan.pdf", "contentType": "application/pdf", "size": 1200, "isInline": False}]
+    assert mail.get_attachments(root) == mail.get_attachment_list(root) == rows
+    assert mail.get_conversation_messages(THREAD, with_attachments=True)[0][0]["attachments"] == rows
+    with pytest.raises(na.NativeError) as e:
+        mail.download_attachment(root, "1")
+    assert e.value.code == "unsupported" and "opened in Mail on your Mac" in str(e.value)
+
+
+def test_mail_on_a_mac_is_not_sorted_and_each_caller_says_it_once(mail, fake, capsys, tmp_path):
+    for call in (lambda: mail.set_categories(REPLY, ["Travel"]), lambda: mail.ensure_folder("Admissions"),
+                 lambda: mail.move_message(REPLY, "archive")):
+        with pytest.raises(PermissionError) as e:
+            call()
+        assert str(e.value).endswith("can read the mail on your Mac but cannot sort or move it there yet.")
+    import admissions_filter
+    import mail_tagger
+
+    def no_model(*a, **k):
+        raise AssertionError("a model was asked for a tag nobody can set")
+    fake.add_message("Work", "Inbox", "<now-1@example.org>", "New", "Sam <sam@example.org>",
+                     date="2026-10-25T11:59:00Z")
+    summary, rc = mail_tagger.guarded_tick(graph=mail, dry_run=True, asker=no_model,
+                                           router=lambda rows, **k: {"delivered": len(rows)}, now=NOW,
+                                           state_path=tmp_path / "tags.json")
+    assert rc == 0 and "tag" not in summary and summary["route"]["delivered"] == 1
+    assert mail_tagger.backfill(graph=mail, dry_run=True, now=NOW, state_path=tmp_path / "tags.json") == {}
+    assert admissions_filter.sweep(graph=mail, state_path=tmp_path / "adm.json") == {"moved": [], "restored": [], "checked": 0}
+    said = capsys.readouterr()
+    assert (said.out + said.err).count("cannot be sorted yet") == 3
+
+
+def test_a_digest_that_stays_in_the_inbox_is_judged_once(mail, fake, monkeypatch, tmp_path):
+    import accounts
+    import list_digest as ld
+    monkeypatch.setattr(accounts, "mail", lambda: mail)
+    monkeypatch.setattr(ld, "HISTORY_FILE", tmp_path / "history.jsonl")
+    fake.add_message("Work", "Inbox", "<dig-1@lists.example.org>", "[Robots] Digest, Vol 1",
+                     "Robots <robots@lists.example.org>", content="One item.")
+    cfg = {**ld.load_config(), "lookback_days": 60,
+           "lists": [{"name": "robots", "from": ["robots@lists.example.org"], "subject": "Digest",
+                      "drop_tags": [], "format": "auto", "resolve_redirects": False,
+                      "skip_link_text": [], "skip_sections": [], "scopes": []}]}
+    monkeypatch.setattr(ld, "match_list",
+                        lambda m, lists: lists[0] if "Digest" in m["subject"] else None)
+    data = ld.collect(cfg)
+    assert [d["message_id"] for d in data["digests"]] == [na.message_handle("dig-1@lists.example.org")]
+    done = ld.archive(data, "posted")
+    assert (done["archived"], done["failed"]) == (0, 0) and "cannot sort or move" in done["digests"][0]["error"]
+    assert ld.collect(cfg)["digests"] == []
+
+
+def test_the_newest_mail_of_one_address_and_one_message_by_its_rfc_id(mail, fake):
+    fake.add_message("Work", "Inbox", "<about-7@example.org>", "alex@example.org", "Kim <kim@example.org>")
+    rows = mail.list_messages_from("Alex@example.org", ("id", "from"), top=5)
+    assert [r["id"] for r in rows] == [REPLY, na.message_handle("root-1@example.org")]
+    (hit,), more = mail.find_rfc_message("<reply-3@example.org>")
+    assert more is False and hit["size"] is None and hit["parentFolderId"] == "inbox"
+    assert hit["conversationId"] == THREAD and hit["internetMessageId"] == "<reply-3@example.org>"
+    assert mail.find_rfc_message("<nobody@example.org>") == ([], False)
+    assert mail.find_rfc_message("") == ([], True)
+    fake.add_message("Work", "Inbox", "<reply-3@example.org>", "Another", "Eve <eve@example.net>")
+    assert mail.find_rfc_message("<reply-3@example.org>") == ([], True)
+
+
+def test_the_sent_mail_comes_in_pages_oldest_first(mail, fake):
+    for n in range(4):
+        fake.add_message("Work", "Sent Items", f"<s{n}@example.edu>", f"Sent {n}", ME,
+                         date=f"2026-10-2{n + 2}T09:00:00Z", content="Text.")
+    since, got, cursor = "2026-10-20T00:00:00Z", [], None
+    while True:
+        page, cursor = mail.get_sent_page(since, ("subject", "body"), 2, cursor)
+        got += page
+        if not cursor:
+            break
+    assert [m["subject"] for m in got] == ["Re: Budget review", "Sent 0", "Sent 1", "Sent 2", "Sent 3"]
+    assert got[1]["body"]["content"] == "Text."
+    assert [m["subject"] for m in mail.get_sent_full(since)] == [m["subject"] for m in reversed(got)]
+
+
+def test_flagged_mail_of_every_mailbox_is_listed_once(mail, fake):
+    boxes = fake.accounts["Work"]["mailboxes"]
+    boxes["Inbox"][0]["flagged"] = boxes["Archive"][0]["flagged"] = True
+    boxes["Archive"].append({**boxes["Inbox"][0], "mailbox": "Archive"})
+    assert [(m["subject"], m["parentFolderId"]) for m in mail.get_flagged()] == \
+        [("Budget review", "inbox"), ("Lunch", "archive")]
+    fake.failing = {("Work", "Archive"): "timeout"}
+    mail._held_by.clear()
+    with pytest.raises(na.NativeError):
+        mail.get_flagged()
+
+
+def test_a_missing_scope_is_a_failed_read_and_not_a_failed_import(priv, monkeypatch, fake):
+    monkeypatch.setattr(na, "helper_for_services", lambda: na.NativeHelper(fake))
+    client = na.mail_client()
+    with pytest.raises(na.NativeError) as e:
+        client.get_messages("inbox")
+    assert client.failure_line(e.value) == (
+        f"{na._product()} was not told to read that mail on your Mac (no Mail account has been chosen yet). "
+        "Your mail was not read, so nothing is known to be missing or answered.")
+    with pytest.raises(na.NativeError):
+        client.get_folder("inbox")
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("code, words", [
+    ("permission-denied", "Privacy & Security, Automation"), ("not-determined", "permission"),
+    ("mail-not-running", "Mail is not open on your Mac. Open it and leave it open."),
+    ("timeout", "did not answer in time"), ("internal", "could not read the mail")])
+def test_a_failed_mail_read_says_what_to_do_and_what_it_means(mail, code, words):
+    line = mail.failure_line(na.NativeError(code, "why"))
+    assert words in line
+    assert line.endswith("Your mail was not read, so nothing is known to be missing or answered.")
+    assert mail.failure_line(ValueError("other")) is None
+
+
+def test_ledger_sync_runs_row_by_row_and_takes_no_failure_for_an_answer(mail, fake, monkeypatch):
+    import ledger_sync as ls
+    monkeypatch.setattr(ls, "_GRAPH", mail)
+    assert ls._inbox_index()[0] is None
+    inbox = mail.get_folder("inbox")["id"]
+    old = na.message_handle("old-5@example.org")
+    assert ls._message_inbox_state(REPLY, inbox, THREAD)[0] == ls.IN_INBOX
+    assert ls._message_inbox_state(old, inbox, "")[0] == ls.ARCHIVED
+    assert ls._message_inbox_state(GONE, inbox, na.conversation_handle("nobody@example.org"))[0] == ls.UNKNOWN
+    for code in ("timeout", "permission-denied", "mail-not-running"):
+        mail._held_by.clear()
+        fake.failing = {("Work", "Inbox"): code}
+        for mid in (REPLY, old, GONE):
+            assert ls._message_inbox_state(mid, inbox, THREAD)[0] == ls.UNKNOWN
+
+
+def test_the_shared_listing_of_the_scheduled_readers_takes_the_client(mail, fake, tmp_path):
+    import mail_snapshot
+    root = tmp_path / "snap"
+    root.mkdir(mode=0o700)
+    reads = mail_snapshot.wrap(mail, {"backend": "macos", "account": ""}, max_age=300,
+                               store=mail_snapshot.Store(root))
+    first = reads.get_messages("inbox", days_back=30)
+    assert [m["id"] for m in first] == [m["id"] for m in mail.get_messages("inbox", days_back=30)]
+    assert reads.read_only is True and reads.get_folder("inbox") == {"id": "inbox"}
 
 
 # ── one command, one time limit ──────────────────────────────────────
@@ -753,6 +1039,32 @@ def test_the_other_commands_that_ask_mail_twice_share_one_time_limit(slow, fake,
         "edit": ["save-draft", "delete-draft"],
         "send": ["get-message", "send-message", "delete-draft"],
         "archive": ["get-message", "move-message"]}
+
+
+SCANS = {
+    "whole inbox": lambda mail: mail.get_entire_inbox(),
+    "place": lambda mail: mail.get_message_fields(GONE, ("parentFolderId",)),
+    "flagged": lambda mail: mail.get_flagged(),
+    "sent page": lambda mail: mail.get_sent_page("2026-10-01T00:00:00Z", ("id",), 25),
+}
+
+
+@pytest.mark.parametrize("read", SCANS.values(), ids=list(SCANS))
+def test_a_scan_that_runs_out_of_time_is_a_timeout_and_not_a_part(slow, fake, read):
+    for n in range(4):
+        fake.add_message("Work", "Sent Items", f"<s{n}@example.edu>", f"Sent {n}", ME, flagged=True)
+    mail, helper = slow(40)
+    start = helper.now
+    with pytest.raises(na.NativeError) as e:
+        read(mail)
+    assert e.value.code == "timeout" and helper.now - start <= na.MAIL_TIMEOUT_S
+
+
+def test_a_read_with_a_deadline_ends_there(slow):
+    mail, helper = slow(1)
+    mail.get_message_fields(REPLY, ("subject",), deadline=helper.now + 20)
+    mail.find_rfc_message("<reply-3@example.org>", deadline=helper.now + 30)
+    assert [wait for _, wait, _ in helper.asked] == [20, 30]
 
 
 def test_a_send_with_no_time_left_does_not_go_out(slow, fake, tokens):
@@ -1003,7 +1315,7 @@ def test_a_reply_draft_with_mails_quote_still_matches_and_sends(mail, fake, toke
 
 def test_archive_moves_an_inbox_message_to_the_archive_mailbox(mail, fake):
     out = mail.archive_message(na.message_handle("other-4@example.org"))
-    assert out["parentFolderId"] == "Work/Archive"
+    assert out["parentFolderId"] == "archive"
     boxes = fake.accounts["Work"]["mailboxes"]
     assert "other-4@example.org" in [r["message_id"] for r in boxes["Archive"]]
     with pytest.raises(na.NativeError):

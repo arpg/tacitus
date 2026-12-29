@@ -933,9 +933,12 @@ def collect(cfg: dict | None = None, inbox: list | None = None,
         out["errors"].append("no lists configured in list-digests.json")
         return out
 
+    judged = set()
     if inbox is None or fetch_full is None:
         import accounts
         graph = accounts.mail()
+        if getattr(graph, "read_only", False) is True:
+            judged = _judged()
         if inbox is None:
             # Outlook: the inbox window. Gmail: the window's mail from the
             # lists' senders or with a list's address in its List-Id.
@@ -943,7 +946,7 @@ def collect(cfg: dict | None = None, inbox: list | None = None,
         if fetch_full is None:
             fetch_full = graph.get_message_full
 
-    matched = [(m, lst) for m in inbox if (lst := match_list(m, lists))]
+    matched = [(m, lst) for m in inbox if m.get("id") not in judged and (lst := match_list(m, lists))]
     matched.sort(key=lambda p: p[0].get("receivedDateTime", ""))
     for msg, lst in matched:
         try:
@@ -968,9 +971,22 @@ def _append_history(rec: dict) -> None:
     _rio.append_text(HISTORY_FILE, json.dumps(rec) + "\n")
 
 
+def _judged() -> set:
+    """The message ids the history names. A digest that no program can archive
+    (Mail on a Mac) stays in the inbox, and this keeps it out of the next run."""
+    ids = set()
+    for line in (_rio.read_text(HISTORY_FILE) or "").splitlines():
+        try:
+            ids.add(json.loads(line).get("message_id"))
+        except (ValueError, AttributeError):
+            continue
+    return ids - {None}
+
+
 def archive(data: dict, disposition: str, mover=None) -> dict:
     """Move every digest in `data` to Archive and log one history line per
-    digest. Returns a summary; `failed` > 0 means at least one stayed."""
+    digest. Returns a summary; `failed` > 0 means at least one stayed that
+    another try can move."""
     if mover is None:
         import accounts
         graph = accounts.mail()
@@ -987,7 +1003,7 @@ def archive(data: dict, disposition: str, mover=None) -> dict:
             mover(mid)
         except Exception as e:
             ok, err = False, str(e)[:300]
-            failed += 1
+            failed += getattr(e, "read_only", False) is not True
         rec = {
             "ts": now,
             "list": d.get("list"),
@@ -1003,7 +1019,7 @@ def archive(data: dict, disposition: str, mover=None) -> dict:
         }
         _append_history(rec)
         rows.append(rec)
-    return {"archived": len(rows) - failed, "failed": failed,
+    return {"archived": sum(r["archived"] for r in rows), "failed": failed,
             "disposition": disposition, "digests": rows}
 
 

@@ -1227,6 +1227,7 @@ def tick(*, dry_run: bool = False, graph=None, now: datetime | None = None,
     triggers run. With `paused` no model is asked (the module docstring)."""
     now = now or _now()
     graph = graph or _default_graph()
+    tag = tag and not _no_tags(graph)
     state = load_state(state_path)
 
     def since(last: str) -> datetime:
@@ -1334,6 +1335,15 @@ def _one_run(state_path: Path | None = None):
 BUSY_LINE = "another run of the tagger still works"
 
 
+def _no_tags(graph) -> bool:
+    """Whether the mailbox takes no category (Mail on a Mac), said in one
+    line: a model is not asked for a tag that has no place to go."""
+    if getattr(graph, "read_only", False) is not True:
+        return False
+    print(f"{_iso(_now())} mail_tagger: the mail on this Mac cannot be sorted yet; no mail was tagged")
+    return True
+
+
 def guarded_tick(*, dry_run: bool = False, tag: bool = True, graph=None,
                  backoff=None, **kw) -> tuple[dict | None, int]:
     """tick() behind the throttle backoff: (summary, 0) for a tick that ran;
@@ -1398,6 +1408,8 @@ def backfill(*, days: int = 30, dry_run: bool = False, graph=None,
 def _backfill(days: int, dry_run: bool, graph, now, state_path, log_path) -> dict:
     now = now or _now()
     graph = graph or _default_graph()
+    if _no_tags(graph):
+        return {}
     state = load_state(state_path)
     rows = graph.get_messages("inbox", days_back=days)
     rows = [r for r in rows if not is_tagged(r)]

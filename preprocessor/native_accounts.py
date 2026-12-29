@@ -156,8 +156,11 @@ ROLE_DEFAULTS = {
 }
 ROLES = ("inbox", "sentitems", "archive", "drafts", "deleteditems")
 # The order a message id is looked up in: the copy in an inbox is the one
-# a reply or an archive acts on.
-LOOKUP_ORDER = ("inbox", "archive", "sentitems", "drafts")
+# a reply or an archive acts on, and a Gmail archive (All Mail) holds the
+# sent mail and the drafts too, so it comes after them.
+LOOKUP_ORDER = ("inbox", "sentitems", "drafts", "archive")
+# How long the client keeps what one listing of a mailbox said it holds.
+HELD_S = 60.0
 
 # EventKit availability -> Graph showAs.
 SHOW_AS = {"busy": "busy", "free": "free", "tentative": "tentative",
@@ -182,6 +185,16 @@ class NativeError(RuntimeError):
         self.code = code if code in ERROR_CODES else "internal"
         self.detail = detail or {}
         super().__init__(f"{self.code}: {message}")
+
+
+class MacMailReadOnly(PermissionError):
+    """A change to the mail on this Mac that is not a draft: a category, a
+    folder, a move. `read_only` tells a caller that no try will do better."""
+
+    read_only = True
+
+    def __init__(self):
+        super().__init__(f"{_product()} can read the mail on your Mac but cannot sort or move it there yet.")
 
 
 # ── the protocol ─────────────────────────────────────────────────────
@@ -519,7 +532,7 @@ class NativeScope:
         mailbox. A folder in no account's scope is refused, and so is any
         folder of a scope without an account: nothing was read there."""
         if not self.accounts:
-            raise NativeError("out-of-scope", "the scope names no Mail account")
+            raise NativeError("out-of-scope", "no Mail account has been chosen yet")
         out = []
         if folder is None:
             for a in self.accounts:
@@ -683,11 +696,24 @@ def _recipients(rows) -> list:
             if (r or {}).get("address")]
 
 
+def folder_id(account: str, mailbox: str, role: str) -> str:
+    """The `parentFolderId` of a mailbox: its role, the same in every account,
+    else "<account>/<mailbox>"."""
+    return role or f"{account}/{mailbox}"
+
+
+def attachment_rows(rec: dict) -> list:
+    """A record's files as Graph's attachment fields. The id is the file's
+    place in the message: Mail gives none that a script can rely on."""
+    return [{"id": str(n), "name": a.get("name", ""), "contentType": a.get("mime", ""),
+             "size": a.get("size", 0), "isInline": False}
+            for n, a in enumerate(rec.get("attachments") or [], 1)]
+
+
 def graph_message(rec: dict, *, role: str = "", full: bool = False) -> dict:
     """A helper message record as the Graph message fields graph_client
-    selects (MAIL_FIELDS, and `body` when full). Mail has no categories;
-    `parentFolderId` is "<account>/<mailbox>". A record whose Message-ID
-    makes no handle raises ValueError."""
+    selects (MAIL_FIELDS, and `body` when full). Mail has no categories. A
+    record whose Message-ID makes no handle raises ValueError."""
     name, address, others = address_lines.sender(rec.get("sender"))
     mid = bare_message_id(rec.get("message_id"))
     content = str(rec.get("content") or "")
@@ -698,6 +724,7 @@ def graph_message(rec: dict, *, role: str = "", full: bool = False) -> dict:
         "conversationId": conversation_handle(thread_root(rec)),
         "subject": rec.get("subject") or "",
         "from": _addr(name, address),
+        "sender": _addr(name, address),
         "toRecipients": _recipients(rec.get("to")),
         "ccRecipients": _recipients(rec.get("cc")),
         "bccRecipients": _recipients(rec.get("bcc")) + [_addr("", a) for a in others],
@@ -711,14 +738,15 @@ def graph_message(rec: dict, *, role: str = "", full: bool = False) -> dict:
         "importance": "normal",
         "categories": [],
         "isDraft": role == "drafts",
-        "parentFolderId": f"{rec.get('account', '')}/{rec.get('mailbox', '')}",
+        "parentFolderId": folder_id(rec.get("account", ""), rec.get("mailbox", ""), role),
         "mailbox": {"account": rec.get("account", ""), "name": rec.get("mailbox", ""),
                     "role": role},
     }
     if full:
         out["body"] = {"contentType": "Text", "content": content}
-        out["attachments"] = [{"name": a.get("name", ""), "contentType": a.get("mime", ""),
-                               "size": a.get("size", 0)} for a in rec.get("attachments") or []]
+        out["attachments"] = attachment_rows(rec)
+        out["internetMessageHeaders"] = [{"name": n, "value": v}
+                                         for n, v in (rec.get("headers") or {}).items() if v]
     return out
 
 
@@ -819,11 +847,33 @@ def _draft_lock(message_id: str):
     return draft_lock.hold([message_id])
 
 
+class _Scoped:
+    """A client's `scope`: the NativeScope it was given, or the one a function
+    loads at the first read. A module that takes its client at import meets a
+    missing scope as a failed read."""
+
+    _what = ""      # what the owner chooses in it, for a failure's words
+
+    @property
+    def scope(self) -> NativeScope:
+        if callable(self._scope):
+            try:
+                self._scope = self._scope()
+            except FileNotFoundError:
+                raise NativeError("out-of-scope", f"no {self._what} has been chosen yet") from None
+            except Exception as e:
+                raise NativeError("out-of-scope", f"the list of {self._what}s to read is damaged "
+                                  f"({type(e).__name__})") from None
+        return self._scope
+
+
 # ── mail ─────────────────────────────────────────────────────────────
 
-class NativeMailClient:
-    """Mail.app through the helper, in graph_client's shapes.
+class NativeMailClient(_Scoped):
+    """Mail.app through the helper, in graph_client's shapes: the mail
+    contract and the readers' reads of accounts.py, and drafts.
 
+    `scope` is a NativeScope or a function that loads one at the first read.
     `approve(token, action, identifier, fingerprint)` is the token check of
     a gated call (default: graph_client's); `is_resident()` says whether
     this process is the resident's (default: by euid); `lock(draft_id)` is
@@ -833,10 +883,18 @@ class NativeMailClient:
     that runs out it raises `timeout`: a part of the mail is never returned
     as if it were all of it."""
 
-    def __init__(self, helper: NativeHelper, scope: NativeScope, drafts: DraftRegistry, *,
+    _what = "Mail account"
+
+    # The mail cannot be sorted or moved: a reader whose work ends in a
+    # category or a move does not start it.
+    read_only = True
+
+    def __init__(self, helper: NativeHelper, scope, drafts: DraftRegistry, *,
                  approve=None, is_resident=None, lock=None, now=None):
         self.helper = helper
-        self.scope = scope
+        self._scope = scope
+        self._held_by: dict[tuple, tuple] = {}      # _held
+        self._sent_page: list | None = None         # get_sent_page
         self.drafts = drafts
         self._approve = approve or _default_approve
         self._is_resident = is_resident or _resident_euid
@@ -848,11 +906,19 @@ class NativeMailClient:
     def _since(self, days) -> str | None:
         return None if days is None else _iso_utc(self._now() - timedelta(days=days))
 
-    @staticmethod
-    def _shaped(recs: list, roles: dict, *, full: bool = False) -> list:
-        """The records of one read as Graph messages. A message without a
-        Message-ID that makes a handle is left out: it could not be told from
-        another one. The log gets how many, and nothing about them."""
+    def _message(self, rec: dict, role: str, *, full: bool = False) -> dict:
+        """graph_message, and for mail in a Sent mailbox own_mail's
+        `sent_copy`: whether it is from an address of the scope."""
+        m = graph_message(rec, role=role, full=full)
+        if role == "sentitems":
+            m["sent_copy"] = m["from"]["emailAddress"]["address"].lower() in self.scope.addresses()
+        return m
+
+    def _shaped(self, recs: list, boxes: list[dict], *, full: bool = False) -> list:
+        """The records of one read of `boxes` as Graph messages. A message
+        without a Message-ID that makes a handle is left out: it could not be
+        told from another one. The log gets how many, and nothing about them."""
+        roles = {(b["account"], b["mailbox"]): b["role"] for b in boxes}
         out, skipped = [], 0
         for r in recs:
             try:
@@ -860,41 +926,61 @@ class NativeMailClient:
             except ValueError:
                 skipped += 1
                 continue
-            out.append(graph_message(r, role=roles.get((r.get("account"), r.get("mailbox")), ""), full=full))
+            out.append(self._message(r, roles.get((r.get("account"), r.get("mailbox")), ""), full=full))
         if skipped:
             print(f"native mail: {skipped} message(s) left out, no usable Message-ID", file=sys.stderr)
         return out
 
+    def _ask(self, verb: str, args: dict, boxes: list[dict] | None = None) -> tuple[list, bool]:
+        """(records, has_more) of one read. An answer without a list is a
+        failed read, not an empty mailbox."""
+        if boxes is not None:
+            args = {"mailboxes": [{"account": b["account"], "mailbox": b["mailbox"]} for b in boxes], **args}
+        res = self.helper.call(verb, args)
+        if not isinstance(res.get("messages"), list):
+            raise NativeError("protocol", "the helper gave no list of messages")
+        return res["messages"], bool(res.get("has_more"))
+
+    def _boxes(self, folder: str | None) -> list[dict]:
+        return [{"account": a.name, "mailbox": m, "role": r} for a, m, r in self.scope.boxes(folder)]
+
     @time_limit()
+    def _list(self, folder: str, *, since: str | None = None, top: int | None = None,
+              preview: bool = True, full: bool = False) -> tuple[list, bool]:
+        """(messages newest first, has_more) of one folder across the accounts
+        in scope. Mail gives the start of a text only by a read of the whole
+        text, one message at a time: without `preview` there is none."""
+        recs, more, boxes = [], False, self._boxes(folder)
+        for b in boxes:
+            got, cut = self._ask("list-messages", {
+                "account": b["account"], "mailbox": b["mailbox"], "since": since, "top": top,
+                "detail": "full", "preview": preview or full})
+            recs, more = recs + got, more or cut
+        out = self._shaped(recs, boxes, full=full)
+        out.sort(key=_sort_key, reverse=True)
+        return out, more
+
     def list_folder_messages(self, folder: str = "inbox", top: int = 25,
                              order_by: str = "receivedDateTime", since: str | None = None):
         """Newest-first page of one folder across the accounts in scope.
         Returns (messages, has_more), as graph_client does."""
-        recs, more, roles = [], False, {}
-        for acct, mbox, role in self.scope.boxes(folder):
-            roles[acct.name, mbox] = role
-            res = self.helper.call("list-messages", {
-                "account": acct.name, "mailbox": mbox, "since": since, "top": top,
-                "detail": "full", "preview": True})
-            more = more or bool(res.get("has_more"))
-            recs += res.get("messages") or []
-        out = self._shaped(recs, roles)
-        out.sort(key=_sort_key, reverse=True)
+        out, more = self._list(folder, since=since, top=top)
         return out[:top], more or len(out) > top
 
-    @time_limit()
     def get_messages(self, folder: str = "inbox", days_back: int | None = None,
                      unread_only: bool = False, full_body: bool = False) -> list:
-        recs, roles = [], {}
-        for acct, mbox, role in self.scope.boxes(folder):
-            roles[acct.name, mbox] = role
-            res = self.helper.call("list-messages", {
-                "account": acct.name, "mailbox": mbox, "since": self._since(days_back),
-                "top": None, "detail": "full", "preview": full_body})
-            recs += res.get("messages") or []
-        out = self._shaped(recs, roles, full=full_body)
-        if unread_only:
-            out = [m for m in out if not m["isRead"]]
+        """A folder's mail, newest first. Without a window it has no
+        `bodyPreview`."""
+        out, _ = self._list(folder, since=self._since(days_back), full=full_body,
+                            preview=days_back is not None)
+        return [m for m in out if not (unread_only and m["isRead"])]
+
+    @time_limit()
+    def get_entire_inbox(self, **kwargs) -> list:
+        """Every message in the inbox. The mail of the scope's search window
+        has its `bodyPreview`; for older mail it is blank."""
+        recent = self.get_messages("inbox", days_back=self.scope.search_days, **kwargs)
+        out = _dedupe(recent + self.get_messages("inbox", **kwargs))
         out.sort(key=_sort_key, reverse=True)
         return out
 
@@ -904,19 +990,29 @@ class NativeMailClient:
     def search_messages(self, query: str, top: int = 25, folder: str | None = None):
         """Subject and sender (and the body, when the scope allows) within
         the scope's search window. Returns (messages, has_more)."""
-        boxes = self.scope.boxes(folder)
-        res = self.helper.call("search-messages", {
-            "mailboxes": [{"account": a.name, "mailbox": m} for a, m, _ in boxes],
+        boxes = self._boxes(folder)
+        recs, more = self._ask("search-messages", {
             "query": str(query), "since": self._since(self.scope.search_days),
-            "top": top, "body": self.scope.search_body, "preview": True})
-        roles = {(a.name, m): r for a, m, r in boxes}
-        msgs = _dedupe(self._shaped(res.get("messages") or [], roles))
+            "top": top, "body": self.scope.search_body, "preview": True}, boxes)
+        msgs = _dedupe(self._shaped(recs, boxes))
         msgs.sort(key=_sort_key, reverse=True)
-        return msgs[:top], bool(res.get("has_more")) or len(msgs) > top
+        return msgs[:top], more or len(msgs) > top
 
-    def _lookup_boxes(self, roles=LOOKUP_ORDER) -> list[dict]:
+    def list_messages_from(self, address: str, fields, top: int = 50) -> list:
+        """The newest messages from one address, in any mailbox of the scope."""
+        fields = _gmail()._field_list(fields)
+        boxes = self._every_box()
+        recs, _ = self._ask("search-messages", {
+            "query": address, "since": None, "top": top, "body": False,
+            "preview": bool({"body", "bodyPreview"} & set(fields))}, boxes)
+        msgs = [m for m in _dedupe(self._shaped(recs, boxes, full=True))
+                if m["from"]["emailAddress"]["address"].lower() == address.strip().lower()]
+        msgs.sort(key=_sort_key, reverse=True)
+        return [_gmail()._pick(m, fields) for m in msgs]
+
+    def _lookup_boxes(self) -> list[dict]:
         out = []
-        for role in roles:
+        for role in LOOKUP_ORDER:
             for a in self.scope.accounts:
                 if a.mailboxes.get(role):
                     out.append({"account": a.name, "mailbox": a.mailboxes[role], "role": role})
@@ -934,6 +1030,10 @@ class NativeMailClient:
                     seen.add((a.name, name))
                     out.append({"account": a.name, "mailbox": name, "role": _role_of(a, name)})
         return out
+
+    def _every_box(self) -> list[dict]:
+        boxes = self._lookup_boxes()
+        return boxes + self._other_boxes(boxes)
 
     def _one(self, boxes: list[dict], message_id: str, *, full: bool) -> dict | None:
         """The one message with that Message-ID in the mailboxes named, or
@@ -974,31 +1074,133 @@ class NativeMailClient:
         if str(message_id).startswith("nd_"):
             return self._draft_message(message_id)
         rec, role = self._find(message_id)
-        return graph_message(rec, role=role, full=True)
+        return self._message(rec, role, full=True)
 
-    def get_conversation_messages(self, conversation_id: str, top: int = 50,
-                                  include_drafts: bool = False):
-        """Every message of one thread, oldest first, from the inbox, sent,
-        archive (and drafts) mailboxes in scope. Mail has no conversation
-        index: the helper finds the messages whose headers name the thread's
-        root Message-ID, and this keeps those whose own root is that id.
-        Returns (messages, truncated)."""
+    def _ids(self, box: dict, since: str | None = None) -> list[dict]:
+        """What one mailbox holds, by Message-ID: one request, whatever its
+        size. A part of it is no answer: what it leaves out would read as gone."""
+        rows, more = self._ask("list-messages", {"account": box["account"], "mailbox": box["mailbox"],
+                                              "since": since, "top": None, "detail": "ids"})
+        if more:
+            raise NativeError("protocol", "the helper listed only a part of a mailbox")
+        return [r for r in rows if bare_message_id(r.get("message_id"))]
+
+    def _held(self, box: dict) -> dict:
+        """{Message-ID: its row} of one mailbox, kept for HELD_S. A failure is
+        kept as long: ledger_sync asks once per row, and a mailbox that does
+        not answer would cost each of them the whole wait."""
+        key = (box["account"], box["mailbox"])
+        until, held = self._held_by.get(key, (0.0, None))
+        if held is None or time.monotonic() >= until:
+            try:
+                held = {bare_message_id(r["message_id"]): r for r in self._ids(box)}
+            except NativeError as e:
+                held = e
+            self._held_by[key] = (time.monotonic() + HELD_S, held)
+        if isinstance(held, NativeError):
+            raise held
+        return held
+
+    def _place(self, message_id: str) -> dict:
+        """Where a message is, without a read of the message: the first
+        mailbox in the order _find asks in. Two messages of one mailbox with
+        one Message-ID are in that mailbox both (mail that came direct and
+        through a list)."""
+        try:
+            mid = message_id_of(message_id)
+        except ValueError:
+            raise NativeError("bad-request", "not a native message id") from None
+        for b in self._every_box():
+            row = self._held(b).get(mid)
+            if row:
+                return {"id": message_id, "isRead": bool(row.get("read")),
+                        "parentFolderId": folder_id(b["account"], b["mailbox"], b["role"])}
+        raise NativeError("not-found", "no mailbox in the scope holds that message", {"absent": True})
+
+    def get_folder(self, name: str) -> dict:
+        """{"id"} of a folder, the `parentFolderId` of the mail in it: one id
+        for a role, whichever account the mail is in."""
+        try:
+            b = self._boxes(name)[0]
+        except NativeError:
+            if not self.scope.accounts:
+                raise
+            raise _gmail().NotFound(f"the folder {name!r}") from None
+        return {"id": folder_id(b["account"], b["mailbox"], b["role"])}
+
+    def get_message_fields(self, message_id: str, fields, *, deadline: float | None = None) -> dict:
+        """The named fields of one message. Where it is and whether it is read
+        come from the listings of the mailboxes. The HTTPError with status 404
+        says that every mailbox of the scope was read and none holds it. Mail
+        keeps no lastModifiedDateTime. `deadline` is a time.monotonic() value."""
+        fields = _gmail()._field_list(fields)
+        listed = {"id", "parentFolderId", "isRead", "lastModifiedDateTime"}
+        with _until(deadline):
+            try:
+                draft = str(message_id).startswith("nd_")
+                m = (self._place if set(fields) <= listed and not draft else self.get_message_full)(message_id)
+            except NativeError as e:
+                if e.detail.get("absent"):
+                    raise _gmail().NotFound("the message") from None
+                raise
+        return _gmail()._pick(m, fields)
+
+    def find_rfc_message(self, rfc_id: str, top: int = 3, *, deadline: float | None = None) -> tuple:
+        """(messages, more) for one Message-ID, in any mailbox of the scope.
+        Two different messages with it are no match, and `more` says so."""
+        try:
+            handle = message_handle(rfc_id)
+        except ValueError:
+            return [], True
+        with _until(deadline):
+            try:
+                rec, role = self._find(handle, full=False)
+            except NativeError as e:
+                if e.detail.get("absent") or e.detail.get("ambiguous"):
+                    return [], bool(e.detail.get("ambiguous"))
+                raise
+        return [{**self._message(rec, role), "size": None}], False
+
+    def _thread(self, conversation_id: str, boxes: list[dict]) -> list:
+        """The messages of one thread in `boxes`, oldest first, with bodies.
+        Mail has no conversation index: the helper finds the messages whose
+        headers name the thread's root Message-ID, and this keeps those whose
+        own root is that id."""
         try:
             root = root_of(conversation_id)
         except ValueError:
             raise NativeError("bad-request", "not a native conversation id") from None
-        roles = LOOKUP_ORDER if include_drafts else LOOKUP_ORDER[:3]
-        boxes = self._lookup_boxes(roles)
-        res = self.helper.call("find-thread", {
-            "mailboxes": [{"account": b["account"], "mailbox": b["mailbox"]} for b in boxes],
-            "root": root, "since": self._since(self.scope.search_days)})
-        role_of = {(b["account"], b["mailbox"]): b["role"] for b in boxes}
-        recs = [r for r in res.get("messages") or [] if thread_root(r) == root]
-        msgs = _dedupe(self._shaped(recs, role_of, full=True))
-        if not include_drafts:
-            msgs = [m for m in msgs if not m["isDraft"]]
+        recs, _ = self._ask("find-thread", {"root": root, "since": self._since(self.scope.search_days)}, boxes)
+        msgs = _dedupe(self._shaped([r for r in recs if thread_root(r) == root], boxes, full=True))
         msgs.sort(key=_sort_key)
-        return msgs[:max(1, int(top))], len(msgs) > max(1, int(top))
+        return msgs
+
+    def get_conversation_messages(self, conversation_id: str, top: int = 50,
+                                  include_drafts: bool = False, with_attachments: bool = False):
+        """The newest `top` messages of one thread, oldest first, from the
+        inbox, sent and archive (and drafts) mailboxes in scope. Each names
+        its files, with or without `with_attachments`: that costs no request
+        here. Returns (messages, truncated)."""
+        msgs = [m for m in self._thread(conversation_id, self._lookup_boxes())
+                if include_drafts or not m["isDraft"]]
+        top = max(1, int(top))
+        return msgs[-top:], len(msgs) > top
+
+    def get_conversation_fields(self, conversation_id: str, fields, top: int = 25) -> list:
+        """The named fields of a thread's newest messages, in any mailbox of
+        the scope, the deleted mail too."""
+        fields = _gmail()._field_list(fields)
+        if set(fields) <= {"lastModifiedDateTime"}:
+            return []       # Mail keeps none, so there is nothing to ask for
+        msgs = self._thread(conversation_id, self._every_box())
+        return [_gmail()._pick(m, fields) for m in msgs[-max(1, int(top)):]]
+
+    def list_conversation_messages(self, conversation_id: str, fields, top: int = 50) -> list:
+        return self.get_conversation_fields(conversation_id, fields, top)
+
+    def get_folder_conversation(self, folder: str, conversation_id: str, fields, top: int = 50) -> list:
+        msgs = self._thread(conversation_id, self._boxes(folder))
+        return [_gmail()._pick(m, fields) for m in msgs[-max(1, int(top)):]]
 
     def conversation_latest_message(self, conversation_id: str) -> dict | None:
         msgs, _ = self.get_conversation_messages(conversation_id, top=100)
@@ -1010,6 +1212,100 @@ class NativeMailClient:
                 "recipients": sorted({addr(r) for r in m["toRecipients"] + m["ccRecipients"]
                                       if addr(r)})}
 
+    def list_folder_ids(self, folder: str, since: str, order_by: str = "receivedDateTime") -> list:
+        """`id` and `conversationId` of every message since a time. A thread
+        is named in the headers, so the messages are read, without their text."""
+        return [_gmail()._pick(m, ("id", "conversationId"))
+                for m in self._list(folder, since=since, preview=False)[0]]
+
+    def get_list_mail(self, lists, days_back: int) -> list:
+        """The inbox of the window: list_digest.match_list decides."""
+        return self.get_messages("inbox", days_back=days_back)
+
+    def get_sent_full(self, since: str) -> list:
+        return self._list("sentitems", since=since, full=True)[0]
+
+    def _each(self, found: list[tuple[dict, str]]) -> list:
+        """The messages a listing named by (mailbox, Message-ID), with bodies.
+        One that has left the mailbox since then, or that shares its id with
+        another message there, is left out, and the log gets how many."""
+        recs = []
+        for box, mid in found:
+            try:
+                recs.append(self._one([box], mid, full=True))
+            except NativeError as e:
+                if not e.detail.get("ambiguous"):
+                    raise
+                recs.append(None)
+        if recs.count(None):
+            print(f"native mail: {recs.count(None)} listed message(s) left out, moved or not told apart",
+                  file=sys.stderr)
+        return self._shaped([r for r in recs if r], [b for b, _ in found], full=True)
+
+    @time_limit()
+    def get_sent_page(self, since: str, fields, top: int, cursor=None) -> tuple:
+        """(messages oldest first, next cursor or None). The first page lists
+        the Sent mailboxes by id; each page reads its own messages."""
+        if not cursor or self._sent_page is None:
+            rows = [(_graph_time(r.get("date_received")), i, b, bare_message_id(r["message_id"]))
+                    for b in self._boxes("sentitems") for i, r in enumerate(self._ids(b, since))]
+            self._sent_page = [(b, mid) for _, _, b, mid in sorted(rows, key=lambda r: r[:2])]
+        at, top = int(cursor or 0), max(1, int(top))
+        msgs = self._each(self._sent_page[at:at + top])
+        more = at + top < len(self._sent_page)
+        return [_gmail()._pick(m, fields) for m in msgs], str(at + top) if more else None
+
+    @time_limit()
+    def get_flagged(self) -> list:
+        """The flagged messages of every mailbox in the scope, newest first."""
+        found: dict[str, dict] = {}
+        for b in self._every_box():
+            for mid, row in self._held(b).items():
+                if row.get("flagged"):
+                    found.setdefault(mid, b)
+        msgs = self._each([(b, mid) for mid, b in found.items()])
+        msgs.sort(key=_sort_key, reverse=True)
+        return msgs
+
+    def get_attachments(self, message_id: str) -> list:
+        """What files a message has, without what is in them."""
+        return attachment_rows(self._find(message_id, full=False)[0])
+
+    get_attachment_list = get_attachments
+
+    def download_attachment(self, message_id: str, attachment_id: str) -> bytes:
+        raise NativeError("unsupported", "This file can be opened in Mail on your Mac. "
+                          f"{_product()} cannot copy it from there yet.")
+
+    # what Mail has no part for
+
+    def get_inbox_index(self) -> dict:
+        """Refused: Mail gives no thread with a bulk listing, and ledger_sync
+        needs one. It asks row by row, which costs one listing per mailbox
+        (_held)."""
+        raise NativeError("unsupported", "Mail has no list of the inbox by thread")
+
+    def get_todo_lists(self) -> list:
+        return []
+
+    def get_graph_teams_chats(self, days_back: int = 1) -> None:
+        return None
+
+    def throttled_calls(self) -> int:
+        return 0
+
+    def failure_line(self, exc) -> str | None:
+        return mail_not_read_line(exc)
+
+    def set_categories(self, message_id: str, categories) -> dict:
+        raise MacMailReadOnly()
+
+    def ensure_folder(self, name: str) -> str:
+        raise MacMailReadOnly()
+
+    def move_message(self, message_id: str, destination: str) -> dict:
+        raise MacMailReadOnly()
+
     # drafts
 
     def _account_for(self, rec: dict | None) -> MailAccount:
@@ -1018,7 +1314,7 @@ class NativeMailClient:
                 if a.name == rec.get("account"):
                     return a
         if not self.scope.accounts:
-            raise NativeError("out-of-scope", "the scope names no Mail account")
+            raise NativeError("out-of-scope", "no Mail account has been chosen yet")
         return self.scope.accounts[0]
 
     def _save_to_mail(self, entry: dict) -> str:
@@ -1054,7 +1350,7 @@ class NativeMailClient:
     def _draft_message(self, handle: str) -> dict:
         entry = self.drafts.get(handle)
         if entry is None:
-            raise NativeError("not-found", "no EA draft has that id")
+            raise NativeError("not-found", "no EA draft has that id", {"absent": True})
         return {
             "id": handle, "isDraft": True, "subject": entry["subject"],
             "from": _addr("", entry["sender"]),
@@ -1063,7 +1359,7 @@ class NativeMailClient:
             "conversationId": entry.get("conversation_id", ""),
             "internetMessageId": f"<{entry.get('mail_message_id', '')}>",
             "hasAttachments": bool(entry.get("attachments")),
-            "parentFolderId": f"{entry['account']}/{self.scope.account(entry['account']).mailboxes['drafts']}",
+            "parentFolderId": "drafts",
         }
 
     @time_limit()
@@ -1266,7 +1562,20 @@ class NativeMailClient:
                             conversation_handle(thread_root(rec)))
         except Exception:
             pass
-        return {"id": message_id, "parentFolderId": f"{acct.name}/{acct.mailboxes['archive']}"}
+        self._held_by.clear()
+        return {"id": message_id, "parentFolderId": "archive"}
+
+
+def _gmail():
+    """gmail_backend, for the parts of the seam that are not Gmail's own: the
+    404 of a message that is gone and the choice of fields."""
+    import gmail_backend
+    return gmail_backend
+
+
+def _until(deadline: float | None):
+    """A time_limit that ends at a time.monotonic() value too."""
+    return time_limit() if deadline is None else time_limit(min(MAIL_TIMEOUT_S, deadline - time.monotonic()))
 
 
 def _unique(items) -> list:
@@ -1280,15 +1589,18 @@ def _unique(items) -> list:
 
 
 def _dedupe(msgs: list) -> list:
-    """One copy per message id; the copy whose role comes first in
-    LOOKUP_ORDER wins (a Gmail message shows in INBOX and in All Mail)."""
-    rank = {r: i for i, r in enumerate(LOOKUP_ORDER)}
+    """One copy per message id. The owner's own sent copy wins: only his
+    mailbox puts one there, and mail he sends to himself is in the inbox too.
+    Then the copy whose role comes first in LOOKUP_ORDER (a Gmail message
+    shows in INBOX and in All Mail)."""
+    def rank(m):
+        role = m["mailbox"]["role"]
+        return not m.get("sent_copy"), LOOKUP_ORDER.index(role) if role in LOOKUP_ORDER else 9
     best: dict[str, dict] = {}
     for m in msgs:
-        key = m["id"]
-        cur = best.get(key)
-        if cur is None or rank.get(m["mailbox"]["role"], 9) < rank.get(cur["mailbox"]["role"], 9):
-            best[key] = m
+        cur = best.get(m["id"])
+        if cur is None or rank(m) < rank(cur):
+            best[m["id"]] = m
     return list(best.values())
 
 
@@ -1400,6 +1712,17 @@ _NOT_READ = {
                 "and that you are logged in."),
 }
 _NOT_READ_ELSE = "{product} could not read the calendars on your Mac ({why})."
+_MAIL_NOT_READ = {
+    "permission-denied": ("The Mac does not let {product} read your mail. On the Mac, open System "
+                          "Settings, Privacy & Security, Automation, and turn on Mail under {product}."),
+    "not-determined": ("{product} still needs your permission to read the mail on your Mac. On the Mac, "
+                       "open Mail, then answer the question about {product} and Mail."),
+    "mail-not-running": "Mail is not open on your Mac. Open it and leave it open.",
+    "timeout": ("Mail on your Mac did not answer in time. Check that the Mac is awake, that you are "
+                "logged in and that Mail is open."),
+    "out-of-scope": "{product} was not told to read that mail on your Mac ({why}).",
+}
+_MAIL_NOT_READ_ELSE = "{product} could not read the mail on your Mac ({why})."
 NO_WRITES = ("{product} can read the calendars on your Mac but cannot add, move or delete events "
              "there. Make the change in the Calendar app.")
 
@@ -1416,11 +1739,20 @@ def not_read_line(exc) -> str | None:
     """One plain sentence or two for a NativeError of a calendar read, else
     None. It ends with what the failure means: the times are not known, so
     none is free."""
+    return _line(exc, _NOT_READ, _NOT_READ_ELSE, "Your calendar was not read, so no time can be called free.")
+
+
+def mail_not_read_line(exc) -> str | None:
+    """not_read_line for a read of the mail: what was not read says nothing."""
+    return _line(exc, _MAIL_NOT_READ, _MAIL_NOT_READ_ELSE,
+                 "Your mail was not read, so nothing is known to be missing or answered.")
+
+
+def _line(exc, lines: dict, other: str, means: str) -> str | None:
     if not isinstance(exc, NativeError):
         return None
     why = str(exc).split(": ", 1)[-1][:200]
-    line = _NOT_READ.get(exc.code, _NOT_READ_ELSE).format(product=_product(), why=why)
-    return f"{line} Your calendar was not read, so no time can be called free."
+    return f"{lines.get(exc.code, other).format(product=_product(), why=why)} {means}"
 
 
 def no_writes_line() -> str:
@@ -1428,7 +1760,7 @@ def no_writes_line() -> str:
     return NO_WRITES.format(product=_product())
 
 
-class NativeCalendarClient:
+class NativeCalendarClient(_Scoped):
     """EventKit through the helper, in graph_client's shapes. EventKit
     reads attendees but cannot add them, and reads no one else's free/busy;
     those calls answer "unsupported" rather than doing less than asked.
@@ -1437,6 +1769,8 @@ class NativeCalendarClient:
     A calendar that cannot be read raises a NativeError and never reads as
     empty: no scope file, no calendar in it, a calendar that is no longer on
     the Mac, a permission that is not given, no answer in time."""
+
+    _what = "calendar"
 
     # get_schedule_detail answers only for the calendars on this Mac; the
     # solver asks the availability provider for other people.
@@ -1447,18 +1781,6 @@ class NativeCalendarClient:
         self._scope = scope
         self._approve = approve or _default_approve
         self._now = now or (lambda: datetime.now(timezone.utc))
-
-    @property
-    def scope(self) -> NativeScope:
-        if callable(self._scope):
-            try:
-                self._scope = self._scope()
-            except FileNotFoundError:
-                raise NativeError("out-of-scope", "no calendar has been chosen yet") from None
-            except Exception as e:
-                raise NativeError("out-of-scope", "the list of calendars to read is damaged "
-                                  f"({type(e).__name__})") from None
-        return self._scope
 
     def can_read(self, email: str) -> bool:
         """True for an address whose calendar is on this Mac: the owner's
@@ -2167,9 +2489,10 @@ def helper_for_services(timeout: float | None = None) -> NativeHelper:
 
 
 def mail_client() -> NativeMailClient:
-    """The Mail client graph_actions uses on a macos mail backend."""
+    """The Mail client graph_actions uses on a macos mail backend. The scope
+    is read at the first call, as calendar_client does."""
     from owner_trust import private_dir
-    return NativeMailClient(helper_for_services(), load_scope(),
+    return NativeMailClient(helper_for_services(), load_scope,
                             DraftRegistry(private_dir() / DRAFTS_FILE))
 
 
