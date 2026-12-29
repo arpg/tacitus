@@ -234,7 +234,8 @@ WRITERS = [
     W("ledger", lambda m, p: m.guarded_connect(p).close(), name="state/obligations-ledger.db", owner_seam="_is_owner"),
     W("chat_outbox", lambda m, p: m._deadletter(p.parent, _staged(p.parent / "job-1.json"), None), name="outbox/failed"),
     # atomic_io
-    W("quiet_hours", lambda m, p: m.due_local("tripwire", m.local_hour()), attr="LAST_RUN_FILE"),
+    # One clock read: the hour and the check must name the same moment.
+    W("quiet_hours", lambda m, p, now=datetime.now(timezone.utc): m.due_local("tripwire", m.local_hour(now), now), attr="LAST_RUN_FILE"),
     W("graph_actions", lambda m, p: m._write_state_json(p, {"k": 1}, mode=0o664), name="state/pending-confirmations.json"),
     W("graph_actions", lambda m, p: m._save_snoozes(p, [{"k": 1}]), name="state/snoozed-messages.json"),
     W("scheduled_sends", lambda m, p: m._save_sends([{"draft_id": "d1"}]), attr="SENDS_FILE"),
