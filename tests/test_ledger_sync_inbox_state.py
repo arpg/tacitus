@@ -628,7 +628,11 @@ def test_a_reply_and_then_an_archive_close_a_row_for_mail_that_owes_work(monkeyp
 
 
 def test_an_archive_alone_is_put_to_him_on_a_row_for_mail_that_owes_work(monkeypatch, capsys):
-    _work_row(monkeypatch, [_msg("M-W", ARCHIVE_ID, received="2026-08-20T10:00:00Z")])
+    """The sender wrote twice, and he never did."""
+    _work_row(monkeypatch, [
+        _msg("M-W", ARCHIVE_ID, received="2026-08-20T10:00:00Z"),
+        dict(_msg("M-MORE", ARCHIVE_ID, received="2026-08-20T11:00:00Z"),
+             sentDateTime="2026-08-20T11:00:00Z")])
     out = _run_check(capsys)
     assert out["closed"] == 0 and out["proposed"] == [WORK_ROW], out
     assert _status(WORK_ROW) == "open"

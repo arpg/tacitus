@@ -80,12 +80,12 @@ def mail(fake, choose, tmp_path, monkeypatch):
 
 
 def _row(rid="response-1", description="Kim Roe asks for the budget", *, conv=THREAD, sender=KIM,
-         kind="response_needed", meta=None, at=29):
+         kind="response_needed", meta=None, at=29, source=ASK):
     db = ledger._get_db()
     db.execute("INSERT INTO ledger (id, type, status, description, from_email, from_name, source_message_id, "
                "conversation_id, date_identified, last_action, notes, metadata, created_at, updated_at) "
-               "VALUES (?, ?, 'open', ?, ?, '', '', ?, ?, '', '', ?, ?, ?)",
-               (rid, kind, description, sender, conv, _ago(at), json.dumps(meta or {}), _ago(at), _ago(at)))
+               "VALUES (?, ?, 'open', ?, ?, '', ?, ?, ?, '', '', ?, ?, ?)",
+               (rid, kind, description, sender, source, conv, _ago(at), json.dumps(meta or {}), _ago(at), _ago(at)))
     db.commit()
     db.close()
 
@@ -108,6 +108,19 @@ def _check(capsys):
     return {c["id"]: (c["action"], c["reason"].split(" ", 1)[0]) for c in got["closures"]}
 
 
+def _archive_all(fake):
+    boxes = fake.accounts["Work"]["mailboxes"]
+    boxes["Archive"] += [{**m, "mailbox": "Archive"} for m in boxes["Inbox"]]
+    boxes["Inbox"].clear()
+
+
+def _sync(mail, capsys):
+    """What one run of ledger_sync says, with the mailboxes listed anew."""
+    mail._held_by.clear()
+    ls.cmd_check(argparse.Namespace())
+    return json.loads(capsys.readouterr().out)
+
+
 CLOSED = {"response-1": ("closed", "user_replied_outlook")}
 
 
@@ -124,8 +137,7 @@ def test_the_users_reply_closes_the_row_from_whichever_account(mail, fake, capsy
 
 def test_an_archived_conversation_is_still_joined(mail, fake, capsys):
     _row()
-    boxes = fake.accounts["Work"]["mailboxes"]
-    boxes["Archive"].append({**boxes["Inbox"].pop(), "mailbox": "Archive"})
+    _archive_all(fake)
     _reply(fake)
     assert _check(capsys) == CLOSED
 
@@ -162,6 +174,16 @@ def test_a_renewed_row_takes_only_the_users_own_answer(mail, fake, capsys):
     _reply(fake, hours=7)
     assert signal() == closure.NEW_ASK_REPLY
     assert _check(capsys)["response-1"][1] == closure.NEW_ASK_REPLY
+
+
+def test_a_message_that_names_the_user_never_answers_the_newer_ask(mail, fake, capsys):
+    """He answered, Kim wrote again, and then a message came that only says
+    it is from him."""
+    _row(meta=_renewed(10))
+    _reply(fake, hours=9)
+    _reply(fake, mailbox="Inbox", sender=f"Kim Roe <{KIM}>", mid="<more-5@partner.example.org>", to=[ME], hours=8)
+    _reply(fake, mailbox="Inbox", mid="<says-6@other.example.org>", hours=7)
+    assert _check(capsys) == {"response-1": ("proposed", "user_replied_outlook")}
 
 
 # ── what other people send ────────────────────────────────────────────
@@ -220,6 +242,56 @@ def test_a_message_id_that_two_messages_carry_closes_nothing(mail, fake):
     with pytest.raises(na.NativeError) as e:
         mail.get_message_fields(ASK, ("subject",))
     assert e.value.detail == {"ambiguous": True}
+
+
+TASK = "task-abcdefghijkl"
+EVE = "eve@other.example.org"
+
+
+@pytest.mark.parametrize("mailbox, sender", [("Sent Items", ME), ("Inbox", EVE), ("Deleted Items", EVE)])
+def test_a_row_whose_mail_is_in_no_mailbox_is_left_alone(mail, fake, capsys, mailbox, sender):
+    """The inbox can be empty while Mail downloads an account again. Another
+    message of the thread, his own or a stranger's, is not the row's mail."""
+    _row()
+    assert _sync(mail, capsys)["closed"] == 0
+    fake.accounts["Work"]["mailboxes"]["Inbox"].clear()
+    _reply(fake, mailbox=mailbox, sender=sender)
+    got = _sync(mail, capsys)
+    row = ledger.get_entry("response-1")
+    assert (got["closed"], got["unresolved"], row["status"], row["source_message_id"]) == (0, 1, "open", ASK)
+    assert "healed_message_ids" not in got
+
+
+@pytest.mark.parametrize("sender, to, closed", [
+    (ME, KIM, 1), (HOME, KIM, 1), (ME, EVE, 0), ("alias@other.example", KIM, 0), (None, None, 0)])
+def test_a_reply_and_an_archive_close_the_work_only_when_the_asker_got_the_reply(
+        mail, fake, capsys, sender, to, closed):
+    """Kim's mail is archived. The user answered Kim, or only someone else
+    who wrote in the thread, or nobody."""
+    _row(TASK, kind="task")
+    _reply(fake, mailbox="Inbox", sender=EVE, mid="<too-6@other.example.org>", to=[ME], hours=22)
+    _reply(fake, mailbox="Inbox", sender=KIM, mid="<more-5@partner.example.org>", to=[ME], hours=21)
+    if sender:
+        _reply(fake, sender=sender, to=[to])
+    assert _sync(mail, capsys)["closed"] == 0
+    _archive_all(fake)
+    got = _sync(mail, capsys)
+    assert got["closed"] == closed and got.get("proposed", []) == ([] if closed else [TASK])
+    assert ledger.get_entry(TASK)["status"] == ("completed" if closed else "open")
+
+
+# ── a choice that cannot be read ──────────────────────────────────────
+
+def test_an_acknowledgement_asks_when_the_choice_of_mail_cannot_be_read(choose):
+    row = {"id": "deadline-1", "type": "deadline", "status": "open", "description": "Submit the budget",
+           "closes_on": "submission"}
+    ack = "inbound_ack:submission-ack"
+    choose("graph")
+    assert closure.tier(ack, row) == closure.DECISIVE
+    accounts.owner_file().write_text("{")
+    with pytest.raises(accounts.AccountsUnreadable):
+        accounts.configured("mail")
+    assert closure.tier(ack, row) == closure.PROPOSAL
 
 
 # ── the other two mailboxes ───────────────────────────────────────────

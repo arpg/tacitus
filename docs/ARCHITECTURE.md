@@ -4687,7 +4687,9 @@ or put in front of the user. Every closer names a signal and calls
 On a Mac's own mail an acknowledgement is a proposal on every row and is
 never promoted (`closure.on_macs_mail`). The user's reply there is the copy in
 a Sent mailbox (`sent_copy`), not a message whose sender line names him
-(`closure_scrubber._by_the_user`).
+(`closure_scrubber._by_the_user`). `ledger_sync` counts that copy with his
+archive only when it went to the row's sender, and leaves a row alone when no
+mailbox holds its mail.
 
 A model lane's word is a claim until it is checked. A chat turn's
 `close --user-said "<words>"` leaves the row open with the claim
