@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
+import item_context  # noqa: E402
 import owner_trust  # noqa: E402
 import remote_llm as rl  # noqa: E402
 import mail_mediation as M  # noqa: E402
@@ -554,10 +555,17 @@ def test_the_files_of_kept_gmail_mail_stay_with_the_mail(env, monkeypatch):
         assert pre(tool, verb, "g3", CRON) == mp.GMAIL_FILES_REFUSAL
         assert pre(tool, verb, "g4", CHAT) == "" and pre(tool, verb, "g4", CRON) == ""
     assert all(a == OWN_ACCOUNT for _m, a in asked)
-    # the list of files is a fact: a cron lane gets none of a message kept on the machine
+    # the list of files is a fact: only the owner's own turn gets that of a message kept on the machine
     assert pre("gmail_client", "list-attachments", "g1", CRON) == mp.KEPT_REFUSAL
-    assert pre("gmail_client", "list-attachments", "g1", CHAT) == ""
-    assert pre("gmail_client", "list-attachments", "g3", CRON) == ""
+    assert pre("gmail_client", "list-attachments", "g1", CHAT) == mp.GMAIL_FILES_REFUSAL
+    for run in (CHAT, CRON):
+        assert pre("gmail_client", "list-attachments", "g3", run) == ""
+        assert pre("gmail_client", "list-attachments", "g4", run) == ""
+    with monkeypatch.context() as m:
+        for reads in ("off", "full"):
+            turn = item_context.OwnerTurn("msg-1", CHAT, reads, item_context._SEAL)
+            m.setattr(mp, "run_turn", lambda run, turn=turn: turn if run == CHAT else None)
+            assert pre("gmail_client", "list-attachments", "g1", CHAT) == ""
     # a message or thread read is decided from its own rows, after it ran: no second fetch
     asked.clear()
     assert mp.release_precheck(*GET[:2], GET[2], CRON) == "" and asked == []

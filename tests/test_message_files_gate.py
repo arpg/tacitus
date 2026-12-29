@@ -27,6 +27,7 @@ import admissions_filter as af  # noqa: E402
 import file_check_mail  # noqa: E402
 import graph_actions as ga  # noqa: E402
 import graph_client  # noqa: E402
+import item_context  # noqa: E402
 import mail_gate as mg  # noqa: E402
 import mail_mediator  # noqa: E402
 import mail_privacy as mp  # noqa: E402
@@ -93,10 +94,16 @@ def record(mid, conv, frm, **more):
 def in_full(address):
     """The owner's rule: this person's mail is read in full. The files of
     applicant mail stay on the machine at every level."""
+    levels({address: "full"})
+
+
+def levels(people):
+    """The owner's rules, one for each person: {address: keep level}."""
     data = {"version": 1, "rules": [], "calibration": []}
     pr.seed(data)
-    prefs.add_rule(data, kind="instruction", scopes=["privacy"], text="A normal correspondent.", quote="x",
-                   source="chat", match=f"person:{address}", level="full", date_str="2026-11-01")
+    for address, level in people.items():
+        prefs.add_rule(data, kind="instruction", scopes=["privacy"], text=f"A made-up rule: {level}.", quote="x",
+                       source="chat", match=f"person:{address}", level=level, date_str="2026-11-01")
     pr.change(lambda d: d.update(rules=data["rules"]))
     pr.reset()
 
@@ -448,7 +455,37 @@ def test_a_new_message_in_a_held_thread_is_read_before_its_files(env, monkeypatc
 def test_a_cron_lane_gets_no_list_of_the_files_kept_on_the_machine(env, monkeypatch):
     mailbox(monkeypatch, msg("m1", "c1", KEPT), msg("m2", "c2", PLAIN))
     assert read("m1", CRON, verb="get-attachments") == mp.KEPT_REFUSAL
-    assert read("m2", CRON, verb="get-attachments") == "" == read("m1", CHAT, verb="get-attachments")
+    assert read("m2", CRON, verb="get-attachments") == ""
+
+
+@pytest.mark.parametrize("reads", ["off", "full"])
+def test_the_list_of_files_follows_what_the_turn_reads_of_the_message(env, monkeypatch, reads):
+    """The owner's own turn gets the file names with the record. A run he
+    did not start gets a fixed line for a message kept on the machine, and
+    the same of its files."""
+    typed, listing = "typed-1", {"verb": "get-attachments"}
+    turn = item_context.OwnerTurn("msg-1", typed, reads, item_context._SEAL)
+    monkeypatch.setattr(mp, "run_turn", lambda run: turn if run == typed else None)
+    levels({"facts@partner.example.org": "facts", "summary@partner.example.org": "summary"})
+    box = mailbox(monkeypatch, msg("m1", "c1", KEPT), msg("m2", "c2", PLAIN),
+                  msg("m3", "c3", "facts@partner.example.org"), msg("m4", "c4", "summary@partner.example.org"))
+    assert [read(m, typed, **listing) for m in ("m1", "m2", "m3", "m4")] == [""] * 4 and box.calls == []
+    assert read("m1", CHAT, **listing) == mp.FILES_REFUSAL
+    assert [read(m, CHAT, **listing) for m in ("m2", "m3", "m4")] == [""] * 3
+
+
+def test_a_thread_the_owner_opened_lists_its_files(env, monkeypatch):
+    mailbox(monkeypatch, msg("m1", "c1", text=APPLY))
+    assert read("m1", CHAT, verb="get-attachments") == mp.FILES_REFUSAL
+    pr.open_thread("c1")
+    assert [read("m1", run, verb="get-attachments") for run in (CHAT, CRON)] == ["", ""]
+
+
+def test_a_list_of_files_that_cannot_be_checked_is_refused(env, monkeypatch):
+    mailbox(monkeypatch, msg("m1", "c1"), fail=OSError("made-up outage"))
+    assert read("m1", CHAT, verb="get-attachments").startswith(CANNOT)
+    config(env, mail="off")
+    assert read("m1", CHAT, verb="get-attachments") == ""
 
 
 def test_the_owners_own_processes_ask_the_same_question(env, monkeypatch):

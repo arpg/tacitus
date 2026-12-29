@@ -2495,8 +2495,9 @@ def _gmail_message(message_id: str, account: str = "") -> dict:
 def _gmail_precheck(verb: str, tool: str, argv: list, run_id: str) -> str:
     """'' or the refusal for a Gmail read of a message's files, decided
     before it runs, as release_precheck decides the Outlook twin: no lane
-    downloads a file of a message kept below full, and a cron lane reads
-    nothing of a message kept on the machine, its list of files included.
+    downloads a file of a message kept below full, a cron lane reads
+    nothing of a message kept on the machine, and its list of files goes
+    to the owner's own turn alone (_fixed_line).
     The message is no more open than its thread, which is read here too.
     A message or thread read is decided after it ran, from its own rows
     and its thread (release_filter)."""
@@ -2523,6 +2524,8 @@ def _gmail_precheck(verb: str, tool: str, argv: list, run_id: str) -> str:
     if cron and dec["level"] == "local":
         return KEPT_REFUSAL
     if verb in FILE_VERBS and (dec["level"] != "full" or dec.get("files_kept")):
+        return GMAIL_FILES_REFUSAL
+    if verb == "get-attachments" and dec["level"] == "local" and _fixed_line(run_id):
         return GMAIL_FILES_REFUSAL
     return ""
 
@@ -2863,6 +2866,13 @@ def reads_full(turn) -> bool:
     return turn is not None and _read("local", turn) == "full"
 
 
+def _fixed_line(run_id: str) -> bool:
+    """This run reads no more than the fixed line of a message kept on the
+    machine: a lane on its own. The names of its files are in the record,
+    which the owner's own turn gets, and not in the fixed line."""
+    return _read("local", run_turn(run_id)) == "local"
+
+
 def served(level: str, *, mode: str, cron: bool = False, turn=None) -> str:
     """What a read hands a hosted lane of a message kept at `level`
     (item_context.VIEWS): `full` the text, `summary` the record, `facts`,
@@ -3094,8 +3104,10 @@ def release_precheck(tool: str, verb: str, argv: list, run_id: str) -> str:
     the files of a kept message (FILE_VERBS). A question about mail
     (mail_actions ask) is a read of its message or thread here. A read of
     a message's files is decided from the message itself and its thread,
-    on Outlook (file_decision) and on Gmail (_gmail_precheck), and a cron
-    lane's list of them too; it is refused when that cannot be done. The
+    on Outlook (file_decision) and on Gmail (_gmail_precheck), and so is
+    the list of them for a lane on its own (_fixed_line), which gets none
+    for a message kept on the machine. It is refused when that cannot be
+    done. A chat turn the owner started gets the list with no check. The
     owner's own typed turn that reads his mail in full gets the files with
     no check."""
     gmail = gmail_read(tool, verb, argv)
@@ -3106,7 +3118,8 @@ def release_precheck(tool: str, verb: str, argv: list, run_id: str) -> str:
                                        else "get-message")
     tool, verb = as_graph_read(tool, verb, argv)
     cron = _cron_lane(run_id)
-    if tool != "graph_actions" or verb not in RELEASE_VERBS or not (cron or verb in FILE_VERBS):
+    if tool != "graph_actions" or verb not in RELEASE_VERBS or not (
+            cron or verb in FILE_VERBS or (verb == "get-attachments" and _fixed_line(run_id))):
         return ""
     if not remote_llm.enforcing("mail"):
         return ""
@@ -3139,7 +3152,9 @@ def release_precheck(tool: str, verb: str, argv: list, run_id: str) -> str:
                 f"{' for a cron lane' if cron else ''}.")
     if files:
         return FILES_REFUSAL if dec["files_kept"] else ""
-    return KEPT_REFUSAL if dec["level"] == "local" else ""
+    if dec["level"] != "local":
+        return ""
+    return KEPT_REFUSAL if cron else FILES_REFUSAL
 
 
 # ── a file that is itself mail ────────────────────────────────────────

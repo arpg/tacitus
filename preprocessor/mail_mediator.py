@@ -1143,8 +1143,8 @@ def _ghost_body(argv) -> str:
 
 def _gate_precheck(tool, verb, argv, run_id) -> str:
     """The mail gate's refusal for a cron lane's read of a kept thread and
-    for any lane's read of a kept message's files
-    (mail_privacy.release_precheck); '' to let the read run. An error with
+    for any lane's read of a kept message's files, or a lane's own list of
+    them (mail_privacy.release_precheck); '' to let the read run. An error with
     the mail switch at enforce refuses a cron lane's read, and a read of
     files in every lane."""
     try:
