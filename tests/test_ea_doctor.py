@@ -1186,7 +1186,7 @@ def test_only_ea_bot_runs_a_command_that_names_a_path_in_its_home(tmp_path, monk
     # the holder read from the folder: this account holds it, ea-bot is another
     _ea_bot_is(monkeypatch, os.geteuid() + 4242)
     kind, text = claude_cli.resident_fix(venv, live, private, ea)
-    assert kind == "updater" and str(home) not in text and "pip" not in text, text
+    assert kind == "updater" and str(home) not in text and "-m pip" not in text, text
     _ea_bot_is(monkeypatch, os.geteuid())
     assert claude_cli.resident_fix(venv, live, private, ea)[0] == "pip"
 

@@ -60,9 +60,12 @@ if __name__ == "__main__":
     import plugin_verbs as _plugin_verbs
     _plugin_verbs.forward_alias("graph_actions", sys.argv[1:])
     # On a Gmail install a mail verb answers with its Gmail twin, or why it
-    # has none, before the call leaves (mail_routes.py).
+    # has none, before the call leaves; on a Mac's own mail a verb that does
+    # more than read is refused (mail_routes.py).
     import mail_routes as _mail_routes
     _mail_routes.refuse_on_gmail(sys.argv[1:])
+    _mail_routes.refuse_on_mac(_mail_routes._verb(sys.argv[1:]),
+                               gmail=any(a.split("=", 1)[0] == "--email" for a in sys.argv[1:]))
     # A verb that reads a sender's file runs here, as the caller, in every
     # case: it fetches through this tool's mediated reads and parses the
     # file in this process, never where the token is (attachment_reads.py).
@@ -131,11 +134,22 @@ def _plain_throttle_exit():
         sys.exit(THROTTLED_EXIT)
 
 
+def _routes():
+    try:
+        import mail_routes
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import mail_routes
+    return mail_routes
+
+
 def run_verb(args) -> None:
     """Run a parsed verb the way the entry point does: the body resolved,
     retry notes to the owner's log, and a throttled mailbox as
     THROTTLED_EXIT with one plain line on stderr. mail_actions.py runs an
-    Outlook verb through this in process, so its callers see the same."""
+    Outlook verb through this in process, so its callers see the same. A
+    verb that does not run on a Mac's own mail ends here, by this process's
+    own record of the choice, before anything is read or approved."""
+    _routes().refuse_on_mac(getattr(args, "command", "") or "", gmail=bool(getattr(args, "email", "")))
     _resolve_body(args)
     # Retry and throttle notes go to a log file: stderr carries the one
     # plain line a throttled verb ends with.
@@ -504,7 +518,7 @@ def _sent_copy(m: dict, own_addrs) -> dict:
     it (own_mail.py); `own` beside it is the sender line alone."""
     if not _own_mail.from_line_names(m, own_addrs):
         return {}
-    return {_own_mail.SENT_COPY: _own_mail.sent_by_user(m, own_addrs, graph)}
+    return {_own_mail.SENT_COPY: _own_mail.sent_by_user(m, own_addrs, mail_client())}
 
 
 def _conversation_drafts(conversation_id: str) -> list:
@@ -1098,13 +1112,14 @@ def cmd_get_conversation(args):
 
     One Graph call, in place of a search-mail plus one get-message per hit.
     """
+    client = mail_client()
     try:
-        msgs, truncated = graph.get_conversation_messages(
+        msgs, truncated = client.get_conversation_messages(
             args.conversation_id, top=args.top,
             include_drafts=args.include_drafts, with_attachments=True)
     except Exception as e:
         print(json.dumps({
-            "error": f"Could not fetch conversation: {e}",
+            "error": f"Could not fetch conversation: {read_error(client, e)}",
             "conversation_id": args.conversation_id,
         }, indent=2))
         return
@@ -1277,11 +1292,12 @@ def cmd_draft_states(args):
 
 
 def cmd_get_message(args):
+    client = mail_client()
     try:
-        msg = graph.get_message_full(args.message_id)
+        msg = client.get_message_full(args.message_id)
     except Exception as e:
         print(json.dumps({
-            "error": f"Could not fetch message: {e}",
+            "error": f"Could not fetch message: {read_error(client, e)}",
             "message_id": args.message_id,
         }, indent=2))
         return
@@ -1360,9 +1376,17 @@ def _event_client():
     return acc.calendar() if acc.configured("calendar") == "macos" else graph
 
 
-def _event_read_error(client, exc) -> str:
-    """What a failed read of the calendar says: the backend's own sentence
-    when it has one."""
+def mail_client():
+    """Where the mail reads read: the client for the mail on this Mac when
+    that is the install's mail, else Graph, on the pattern of
+    _event_client."""
+    acc = _accounts()
+    return acc.mail() if acc.configured("mail") == "macos" else graph
+
+
+def read_error(client, exc) -> str:
+    """What a failed read of the mail or the calendar says: the backend's
+    own sentence when it has one."""
     line = client.failure_line(exc) if client is not graph else None
     return line or str(exc)
 
@@ -1402,7 +1426,7 @@ def cmd_calendar_view(args):
     try:
         events = client.get_calendar_view(**window)
     except Exception as e:
-        line = _event_read_error(client, e) if client is not graph else ""
+        line = read_error(client, e) if client is not graph else ""
         if not line:
             raise
         # An error and a failed exit, never an empty list: a calendar that
@@ -1759,7 +1783,7 @@ def cmd_get_event(args):
         result = client.get_event(args.event_id)
         print(json.dumps(result, indent=2))
     except Exception as e:
-        print(json.dumps({"error": _event_read_error(client, e), "event_id": args.event_id}, indent=2))
+        print(json.dumps({"error": read_error(client, e), "event_id": args.event_id}, indent=2))
 
 
 def cmd_clear_hold(args):
@@ -1830,11 +1854,17 @@ def cmd_search_mail(args):
     # --folder scopes the search to one folder (inbox, drafts, sentitems,
     # ... or one the user made): Graph's $search on that folder, its whole
     # history and the bodies too, not its subfolders.
+    client = mail_client()
     try:
-        results, has_more = graph.search_messages(args.query, top=args.top,
-                                                  folder=getattr(args, "folder", None))
+        results, has_more = client.search_messages(args.query, top=args.top,
+                                                   folder=getattr(args, "folder", None))
     except LookupError as e:
         print(json.dumps({"error": str(e)}, indent=2))
+        return
+    except Exception as e:
+        if client is graph:
+            raise
+        print(json.dumps({"error": read_error(client, e)}, indent=2))
         return
     output = []
     own_addrs = _user_addresses()
@@ -1916,12 +1946,13 @@ def cmd_list_mail(args):
 
     order_by = ("sentDateTime" if args.folder.lower() in _SENT_ORDER_FOLDERS
                 else "receivedDateTime")
+    client = mail_client()
     try:
-        results, has_more = graph.list_folder_messages(
+        results, has_more = client.list_folder_messages(
             args.folder, top=args.top, order_by=order_by, since=since)
     except Exception as e:
         print(json.dumps({
-            "error": f"Could not list folder {args.folder!r}: {e}",
+            "error": f"Could not list folder {args.folder!r}: {read_error(client, e)}",
             "hint": "Folder is a well-known name (inbox, sentitems, drafts, "
                     "archive, deleteditems, junkemail), a folder's own name "
                     "(admissions-inquiries) or a folder id.",
@@ -1983,16 +2014,24 @@ def message_attachments(msg: dict) -> tuple[list[dict], str]:
     html = body.get("content", "") if (body.get("contentType") or "").lower() == "html" else ""
     if not msg.get("id") or not (msg.get("hasAttachments") or _mail_images.has_cid_images(html)):
         return [], ""
+    client = mail_client()
     try:
-        atts = graph.get_attachment_list(msg["id"])
+        atts = client.get_attachment_list(msg["id"])
     except Exception as e:
-        return [], f"attachments not listed: {str(e)[:120]}"
+        return [], f"attachments not listed: {read_error(client, e)[:120 if client is graph else 400]}"
     return [{k: v for k, v in attachment_row(a).items() if k != "content_id"}
             for a in atts], ""
 
 
 def cmd_get_attachments(args):
-    attachments = graph.get_attachments(args.message_id)
+    client = mail_client()
+    try:
+        attachments = client.get_attachments(args.message_id)
+    except Exception as e:
+        if client is graph:
+            raise
+        print(json.dumps({"error": read_error(client, e)}, indent=2))
+        return
     output = [attachment_row(a) for a in attachments]
     print(json.dumps(output, indent=2))
 
@@ -2034,8 +2073,16 @@ def cmd_download_attachment(args):
     Pick the attachment by --attachment-id (exact) or --name-pattern
     (substring match on the attachment's filename, case-insensitive).
     Errors if zero or multiple matches, so skills can rely on
-    deterministic behavior.
+    deterministic behavior. A file of the mail on this Mac is not copied:
+    the answer says to open it in Mail.
     """
+    client = mail_client()
+    if client is not graph:
+        try:
+            client.download_attachment(args.message_id, args.attachment_id or "")
+        except Exception as e:
+            print(json.dumps({"error": read_error(client, e)}))
+        sys.exit(1)
     full = _attachment_by_id(args.message_id, args.attachment_id) if args.attachment_id else None
     if full is not None:
         _save_attachment(args.output, full, full.get("name"))
@@ -2401,6 +2448,11 @@ def wake_snoozed_emails() -> dict:
     snooze_file = ea_dir / "state" / "snoozed-messages.json"
 
     if not snooze_file.exists():
+        return {"woken": 0, "descriptions": [], "remaining": 0}
+
+    # A snooze is a move in Outlook: its record waits while the mail is this
+    # Mac's own, and no failed attempt is counted against it.
+    if _accounts().configured("mail") == "macos":
         return {"woken": 0, "descriptions": [], "remaining": 0}
 
     today = date.today()

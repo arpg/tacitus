@@ -58,10 +58,9 @@ the permission (mac_removal). Mail is never opened: with Mail
 closed, nothing is read from it.
 
 The kind "mac" (this Mac's own Mail and Calendar, for an account such as
-iCloud that only they read) is a row like the others. It can be picked
-once preprocessor/accounts.py reads the macos backend (WIRED, issue #520);
-until then its rows say why they cannot be picked, and nothing else changes
-when it is wired.
+iCloud that only they read) is a row like the others. It cannot be picked
+while it is in NOT_YET, and its rows say why; a person can switch it on by
+hand (docs/macos-native-accounts.md, "Read the mail on this Mac").
 """
 from __future__ import annotations
 
@@ -158,9 +157,9 @@ def on_platform(kind: str, platform: str | None = None) -> bool:
 
 def pickable(kind: str, platform: str | None = None) -> bool:
     """True when an account of this kind can be picked: the kind is known,
-    belongs on this platform, and preprocessor/accounts.py reads its mail
-    backend (WIRED)."""
-    if kind not in KINDS or not on_platform(kind, platform):
+    belongs on this platform, setup offers it (NOT_YET), and
+    preprocessor/accounts.py reads its mail backend (WIRED)."""
+    if kind not in KINDS or kind in NOT_YET or not on_platform(kind, platform):
         return False
     try:
         return bool(_accounts_module().is_wired("mail", KINDS[kind]["mail"]))

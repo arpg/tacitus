@@ -309,11 +309,15 @@ def _has_table(conn) -> bool:
 
 def _primary() -> tuple[str, str]:
     """(provider, account) of the mail client this process reads: "gmail"
-    and its account, else "graph" and ""."""
+    and its account, "macos" and "" for the mail on this Mac, else "graph"
+    and ""."""
     try:
         import accounts
-        if accounts.configured("mail") == "gmail":
+        backend = accounts.configured("mail")
+        if backend == "gmail":
             return "gmail", accounts.account("mail")
+        if backend == "macos":
+            return "macos", ""
     except Exception:
         pass
     return "graph", ""

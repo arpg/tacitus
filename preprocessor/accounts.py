@@ -41,10 +41,17 @@ never takes it for an empty one. A resident process under mail mediation
 gets the PermissionError here too, since the app answers only the owner's
 processes.
 
-A value that is not wired (`macos` for mail) gives the `graph` client, and
-the doctor fails it with a sentence that says what is wired
-(`unwired_message`). A value outside
-the known choices reads as the default, as ea_config.get_backends reads it.
+For mail `macos`, accounts.mail() returns a native_accounts.NativeMailClient
+over the same app, which reads the Mail accounts that file names. It only
+reads: a verb that would write, send or move mail is refused
+(mail_routes.mac_refusal), and graph_client makes no request for mail there
+(graph_client.MailIsOnThisMac), so a caller that holds that module by name
+never reads or changes an Outlook mailbox in its place.
+
+A value with no client (not in WIRED) gives the `graph` client, and the
+doctor fails it with a sentence that says what is wired (`unwired_message`).
+A value outside the known choices reads as the default, as
+ea_config.get_backends reads it.
 
 Where the choice is read
 ------------------------
@@ -297,7 +304,7 @@ CALENDAR_CONTRACT = {
 # The backends each setting can name (ea_config.BACKEND_CHOICES) and the
 # ones wired to a client.
 KNOWN = {"mail": ("graph", "gmail", "macos"), "calendar": ("graph", "google", "macos")}
-WIRED = {"mail": ("graph", "gmail"), "calendar": ("graph", "google", "macos")}
+WIRED = {"mail": ("graph", "gmail", "macos"), "calendar": ("graph", "google", "macos")}
 DEFAULT = "graph"
 
 
@@ -336,6 +343,12 @@ def _google_calendar():
     return _mod("google_calendar_backend").GoogleCalendarBackend(account("calendar"))
 
 
+def _macos_mail():
+    """The mail on this Mac, through the app the owner's processes reach."""
+    _refuse_resident("Mac Mail")
+    return _mod("native_accounts").mail_client()
+
+
 def _macos_calendar():
     """The calendars on this Mac, through the app the owner's processes
     reach."""
@@ -343,7 +356,7 @@ def _macos_calendar():
     return _mod("native_accounts").calendar_client()
 
 
-_CLIENTS = {"mail": {"graph": _graph, "gmail": _gmail},
+_CLIENTS = {"mail": {"graph": _graph, "gmail": _gmail, "macos": _macos_mail},
             "calendar": {"graph": _graph, "google": _google_calendar, "macos": _macos_calendar}}
 
 

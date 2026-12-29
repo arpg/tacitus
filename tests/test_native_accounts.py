@@ -601,7 +601,7 @@ def test_mail_without_a_message_id_is_left_out_and_counted(mail, fake, capsys):
         assert msgs and not [m for m in msgs if m.get("subject") == "Budget secret"], name
         assert all(len(m["id"]) > len("nm_") for m in msgs)
         err = capsys.readouterr().err
-        assert err in ("", "native mail: 3 message(s) left out, no usable Message-ID\n"), name
+        assert err in ("", "Not in this list: 3 message(s) in Mail that have no id to tell them apart.\n"), name
         counted |= {name} if err else set()
     assert counted == {"list", "window", "search", "thread", "ids"}
     for make in (na.message_handle, na.conversation_handle):

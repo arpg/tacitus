@@ -1453,11 +1453,49 @@ def _direct(method: str, url: str, *, timeout: float = 30, **kw):
         return getattr(web, method.lower())(url, timeout=timeout, **kw)
 
 
+class MailIsOnThisMac(RuntimeError):
+    """A request for the Outlook mailbox on an install whose mail is this
+    Mac's own (accounts.py, mail.backend "macos")."""
+    plain_line = True       # one sentence, printed with no traceback (plain_errors.py)
+
+
+# What a request may reach on such an install: the account itself, its
+# calendars and its working hours. Every other path is mail, or a part of
+# the account that goes with it (contacts, To Do).
+_NOT_MAIL = re.compile(
+    r"/(me|users/[^/]+|users\('[^']*'\))"
+    r"(/(calendar|calendars|calendarview|calendargroups|events|findmeetingtimes|mailboxsettings)(/.*)?)?",
+    re.I)
+
+
+def _refuse_mail_on_a_mac(url: str) -> None:
+    """Raise MailIsOnThisMac for a request that is not the calendar's when
+    this process reads its mail from the Mac. Every request but the Teams
+    chats' comes through _http, so a caller that holds this module by name
+    cannot read or change another mailbox than the one the owner chose. The
+    Graph gate's own process has no accounts.py and holds no choice."""
+    path = url.split("?", 1)[0]
+    for base in (GRAPH_URL, OUTLOOK_REST_URL):
+        path = path[len(base):] if path.startswith(base) else path
+    if _NOT_MAIL.fullmatch(path):
+        return
+    try:
+        import accounts
+    except ModuleNotFoundError:
+        try:
+            from preprocessor import accounts
+        except ModuleNotFoundError:
+            return
+    if accounts.configured("mail") == "macos":
+        raise MailIsOnThisMac("Your mail is read from the Mail app on this Mac, so Outlook was not asked.")
+
+
 def _http(method: str, url: str, **kw):
     """One request to the Graph or Outlook API: through the Graph gate when
     it is installed (the gate holds the token and checks the request
     against its list), else straight to Microsoft with this process's own
     token."""
+    _refuse_mail_on_a_mac(url)
     if _gate.on():
         return _gate.request(method, url, **kw)
     return _direct(method, url, **kw)
