@@ -1716,8 +1716,14 @@ def queue_scheduling(found: list, gate) -> tuple[list, int]:
     already leaves first, with no row and no thread
     (sched_acceptance.quiet_existing).
     With no scheduling channel no thread opens and no card is posted, so
-    nothing is staged and the requests register as before."""
+    nothing is staged and the requests register as before. A request that a
+    rule the user stated keeps private, with no local model to work on it,
+    gets its row alone: no model turn takes it (mail_gate.Gate.held_level)."""
     items = lane_scheduling(found, gate)
+    private = [s for s in items if s.get("keep_level")] if getattr(gate, "levels", None) is not None else []
+    for s in private:
+        s.pop("acceptance", None)
+    items = [s for s in items if s not in private]
     if not sched_channel_configured():
         items = [{k: v for k, v in s.items() if k != "acceptance"} for s in items if not s.get("kept")]
     else:
@@ -1735,7 +1741,8 @@ def queue_scheduling(found: list, gate) -> tuple[list, int]:
         for s in new:
             s.pop("acceptance", None)
         new = [s for s in new if not s.get("kept")]
-    return new, write_proactive_queue(new)
+    queued = write_proactive_queue(new)
+    return new + register_new_scheduling_requests(private), queued
 
 
 def sched_channel_configured(chat: dict | None = None) -> bool:
@@ -2787,7 +2794,7 @@ def update_ledger_from_analysis(
             "status": "open", "description": f"Dropped thread: {thread['subject']}",
             "from_email": thread["from"], "source_message_id": thread["message_id"],
             "conversation_id": thread.get("conversation_id", ""), "last_action": "",
-            "notes": thread["body_preview"][:200],
+            "notes": (thread.get("body_preview") or "")[:200],
         }, by="detector:dropped-thread", verb="intake", people=_row_people(thread), skip=THREAD_ROW_SKIPS)
 
     for finding in travel_findings:

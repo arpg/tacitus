@@ -2196,7 +2196,7 @@ from preprocessor.chatbot.sched_dialogue import (  # noqa: E402,F401
     _proactive_followup_prompt, _EMAIL_IN_TEXT, _hold_offered_times, _release_holds_under,
     _LAST_OFFER_HOLD_SWEEP, OFFER_HOLD_SWEEP_S, _sweep_offer_holds, _LAST_INVITE_SWEEP,
     INVITE_SWEEP_S, _invite_hooks, _offer_invite, handle_send_invite, _sweep_invite_offers,
-    _scheduling_proactive_tick, scheduling_proactive_loop,
+    _sched_private, _scheduling_proactive_tick, scheduling_proactive_loop,
 )
 
 

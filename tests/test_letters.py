@@ -579,7 +579,7 @@ def test_a_kept_case_names_no_one_where_a_hosted_model_reads(conn):
     c = letters.case(conn, out["case"])
     assert c["keep_level"] == "local"
     line = letters.summary_line(c)
-    assert "Jamie" not in line and line.startswith("Letter (kept on your own model)")
+    assert "Jamie" not in line and line.startswith("Letter (kept private)")
     v = letters.view(c)
     assert v["person_name"] == "" and all("name" not in d and "link" not in d for d in v["destinations"])
     row = _row(conn, c["destinations"][0]["ledger_id"])

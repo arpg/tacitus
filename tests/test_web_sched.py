@@ -165,7 +165,7 @@ def test_shadow_mode_keeps_the_primary_scheduling_channel(tmp_path):
 
 BOT_FNS = (
     "_sched_seen", "_sched_mark_seen", "_sched_save_seen", "_untrusted_field",
-    "_sched_owner_word", "_sched_word_note", "_booked_look", "_proactive_scheduling_prompt", "_proactive_followup_prompt", "_scheduling_proactive_tick",
+    "_sched_owner_word", "_sched_word_note", "_booked_look", "_proactive_scheduling_prompt", "_proactive_followup_prompt", "_sched_private", "_scheduling_proactive_tick",
     "_turn_lane", "_core_room_names", "_core_channel", "_owner_dm_channels",
     "_owner_destination", "_thread_channel", "_web_thread_channel", "_delivery_channel",
     "_staged_route", "_owner_card_channel", "_cards_in_thread", "_card_home", "_post_dm_breadcrumb",
@@ -277,6 +277,41 @@ def test_a_scheduling_request_opens_a_conversation_in_scheduling(bot, monkeypatc
     assert (channel, thread3, user_id, is_reply) == ("sched", thread, "proactive-scheduler", True)
     assert "[Proactive scheduling follow-up" in prompt
     assert json.loads(ns["SCHED_PROACTIVE_SEEN"].read_text())[CONV]["messages"] == ["m-1", "m-2"]
+
+
+@pytest.mark.parametrize("rule", ["person", "topic", ""])
+def test_a_request_queued_before_a_privacy_rule_opens_no_thread(bot, monkeypatch, tmp_path, rule):
+    """The queue holds a request for hours, so a rule stated since holds for
+    it: nothing is posted and no turn gets a prompt. Without one it opens as
+    before, and the next request in the queue still does."""
+    from test_keep_levels import _rules
+    import privacy_rules as pr
+    import preferences
+    import remote_llm
+    ns, fe, queue = bot
+    private = tmp_path / "rules"
+    private.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(private))
+    monkeypatch.setattr(preferences, "PREFS_FILE", private / "preferences.json")
+    monkeypatch.setattr(remote_llm, "_owner", lambda: True)
+    pr.reset()
+    received = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    asks = {"conversation_id": CONV, "message_id": "m-1", "source_message_id": "m-1", "from_name": "Dana Example",
+            "from": "dana@example.org", "subject": "Prospective PhD student: meet next week?", "kind": "new",
+            "received": received}
+    assert _queue(monkeypatch, queue, asks) == 1
+    _rules(*({"person": [{"text": "Keep Dana private.", "match": "person:dana@example.org", "level": "local"}],
+              "topic": [{"text": "Keep applicants private.", "match": "topic", "level": "local"}]}.get(rule, [])))
+    ns["_scheduling_proactive_tick"]()
+    said = json.dumps([fe.store.thread("sched", t["thread_key"]) for t in fe.store.threads("sched", 10)])
+    assert ("Dana" in said, len(_Thread.started)) == ((False, 0) if rule else (True, 1))
+    if rule:
+        assert _queue(monkeypatch, queue, {**asks, "conversation_id": "c-lee", "message_id": "m-2",
+                                           "source_message_id": "m-2", "from_name": "Lee Example",
+                                           "from": "lee@example.net", "subject": "Lunch?"}) >= 1
+        ns["_scheduling_proactive_tick"]()
+        assert len(_Thread.started) == 1 and "Lee Example" in _Thread.started[0][3]
+        assert "Dana" not in _Thread.started[0][3]
 
 
 def test_the_create_card_lands_in_the_dm_with_a_pointer_in_scheduling(bot):

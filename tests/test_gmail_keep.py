@@ -671,12 +671,14 @@ def test_a_draft_verb_gives_the_number_of_files_the_run_gets_no_list_of(env, mon
             else:
                 assert out["attachments"] == 1 and out["error"] == printed["error"]
     assert set(asked) == {("g1", OWN_ACCOUNT)}
-    # a mailbox that cannot be read gives the number too, and with the gate off nothing is asked
+    # a mailbox that cannot be read gives the number too, and with the gate off and no rule of his nothing is asked
     row.update(gmail(frm=PLAIN), sender=PLAIN)
     call = ("create-forward", [*where, "--message-id", "g1"], CHAT, gc.create_forward(OWN_ACCOUNT, "g1", [ME], "See."))
     monkeypatch.setattr(mp, "_gmail_message", lambda *a: (_ for _ in ()).throw(OSError("down")))
     assert _answers(monkeypatch, tool, *call)[0]["attachments_not_carried"] == 2
     _write_cfg(env, mail="off")
+    assert _answers(monkeypatch, tool, *call)[0]["attachments_not_carried"] == 2      # his rule for Pat holds
+    pr.change(lambda s: s.update(rules=[r for r in s["rules"] if r["id"] in pr.DEFAULT_IDS]))
     assert _answers(monkeypatch, tool, *call)[0] == call[-1]
 
 

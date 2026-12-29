@@ -220,7 +220,7 @@ def _made_fields(w: Want) -> dict:
         desc = k.head(who) if k is not None else f"{w.kind} for {who}"
     else:
         desc = (k.kept_row_words if k is not None else "") or \
-            f"{k.noun if k is not None else w.kind} request (kept on your own model)"
+            f"{k.noun if k is not None else w.kind} request (kept private)"
         meta["keep_level"] = level
     if _closed(w):
         meta["closed_by"] = {"signal": _close_signal(w), "actor": BACKFILL_ACTOR, "tier": "decisive",

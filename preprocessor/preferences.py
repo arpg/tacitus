@@ -77,6 +77,8 @@ Usage:
         --level local, facts, summary or full)
     preferences.py calibrate --scope newsletters:rio-bulletin --note "..." [--date D]
     preferences.py retire --id ID [--note "..."] [--quote "<the user's words>"]
+    preferences.py repair --quote "<the user's words>"
+        (puts back privacy rules that cannot be read: privacy_rules.repair)
     preferences.py show --id ID
     preferences.py settings [--json]
     preferences.py set-setting --key KEY --value VALUE --quote "<the user's words>"
@@ -1519,6 +1521,20 @@ def _cmd_retire(args, argv: list | None = None) -> int:
     return 0
 
 
+def _cmd_repair(args, argv: list | None = None) -> int:
+    pr = _privacy_rules()
+    if not pr.owner():
+        if not " ".join((args.quote or "").split()):
+            print(json.dumps({"error": "the privacy rules are put back only on the user's own words: "
+                                       "add --quote \"<their words>\""}))
+            return 2
+        return _stage_privacy(argv or [])
+    rules = pr.repair()
+    pr.relabel()
+    print(json.dumps({"repaired": len(rules), "rules": [r["text"][:120] for r in rules[:5]]}, ensure_ascii=False))
+    return 0
+
+
 def with_privacy(data: dict, defaults: bool = False) -> dict:
     """The store with its privacy rules replaced by the privacy store's
     (the owner's copy outside an owner process): a privacy rule left in
@@ -1824,6 +1840,8 @@ def main(argv=None) -> int:
     p.add_argument("--id", required=True)
     p.add_argument("--note")
     p.add_argument("--quote", help="the user's exact words; required to withdraw a privacy rule")
+    p = sub.add_parser("repair", help="put back privacy rules that cannot be read", allow_abbrev=False)
+    p.add_argument("--quote", help="the user's exact words")
     p = sub.add_parser("show", allow_abbrev=False)
     p.add_argument("--id", required=True)
     p = sub.add_parser("digest", help="rules added/retired since the last digest", allow_abbrev=False)
@@ -1846,12 +1864,12 @@ def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     args = ap.parse_args(argv)
     handler = {"render": _cmd_render, "list": _cmd_list, "add": _cmd_add,
-               "calibrate": _cmd_calibrate, "retire": _cmd_retire,
+               "calibrate": _cmd_calibrate, "retire": _cmd_retire, "repair": _cmd_repair,
                "show": _cmd_show, "digest": _cmd_digest, "settings": _cmd_settings,
                "set-setting": _cmd_set_setting, "reset-setting": _cmd_reset_setting,
                "apply-staged": _cmd_apply_staged}[args.cmd]
     try:
-        if args.cmd in ("add", "retire"):
+        if args.cmd in ("add", "retire", "repair"):
             return handler(args, argv)
         return handler(args)
     except OSError as e:

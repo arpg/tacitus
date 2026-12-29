@@ -162,7 +162,8 @@
 # (deploy/harden-permissions.sh); until then the boundary audit and the
 # doctor say the profile in place is from an older list.
 PRIVATE_READONLY="bot.env secrets.env chat.json routing.json calendars.json profile.json policy.json
-autonomy-tiers.json owner-rules.json privacy-rules.json remote-llm.json apply-host-confirmed.json
+autonomy-tiers.json owner-rules.json privacy-rules.json privacy-rules-last.json remote-llm.json
+apply-host-confirmed.json
 button-payloads.json draft-confirmations.json pending-confirmations.json tool-gateway.token
 gate-passkey-origins.json plugins.lock.json plugins-policy.json plugins-staging plugin-backups
 plugin-integrity-alerts.json webchat.sqlite webchat.sqlite-wal webchat.sqlite-shm

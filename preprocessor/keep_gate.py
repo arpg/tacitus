@@ -302,9 +302,12 @@ def _records():
 
 def _record_level(item: dict, cfg: dict, index: dict, ctx: dict) -> str:
     import mail_privacy
+    import model_routing
     import remote_llm
     level = "full"
     conv, mid = _ids(item)
+    if not model_routing.keeps_mail(cfg) and privacy_rules.stated_holds():
+        ctx = privacy_rules.stated(ctx)   # the rules the user stated alone
     if conv:
         level = privacy_rules.stricter(level, mail_privacy.conversation_level(conv, index, ctx))
     rec = index["by_id"].get(mid) if mid else None
@@ -317,7 +320,6 @@ def _record_level(item: dict, cfg: dict, index: dict, ctx: dict) -> str:
     if ctx.get("unread") and _from_mail(item):
         # Nobody can say whom the rules name, so mail with no record yet is
         # as kept as mail with one (privacy_rules.decide).
-        import model_routing
         if model_routing.keeps_mail(cfg) or (ctx.get("rules_unread") and privacy_rules.stated_holds()):
             level = privacy_rules.stricter(level, "facts")
     return level

@@ -83,6 +83,7 @@ policy.json
 autonomy-tiers.json
 owner-rules.json
 privacy-rules.json
+privacy-rules-last.json
 remote-llm.json
 apply-host-confirmed.json
 button-payloads.json

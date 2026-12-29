@@ -82,6 +82,9 @@ def notify_scheduling_requests(scheduling_data: list, availability: list):
     for req in scheduling_data:
         if req.get("staged_event"):
             continue  # an accepted time: its thread and Create card come from the bot
+        if req.get("kept_note"):
+            post_to_chat(scheduling_channel_key(), f"📅 *Scheduling request*\n{req.get('description') or ''}")
+            continue
         slot_text = "\n".join(
             f"  • {s['day']}: {s['start'][11:16]} – {s['end'][11:16]}"
             for s in availability[:8]
@@ -125,7 +128,10 @@ def notify_priority_emails(priority_data: list):
 
     for email in priority_data:
         why = _alert_reason(email)
+        # Mail kept private comes as code's fixed line (item_context.entry_view).
         text = (
+            f"*New priority email*{': ' + why if why else ''}.\n{email.get('description') or ''}"
+        ) if email.get("kept_note") else (
             f"*New priority email*{': ' + why if why else ''}.\n"
             f"From: {email['from_name'] or email['from']}\n"
             f"Subject: {email['subject']}\n"

@@ -3991,17 +3991,28 @@ def _stated_levels(verb: str, data, index: dict, ctx: dict, gmail: dict | None =
     """{thread id: level} for a read checked by the stated rules alone:
     what its own rows say, and for one message the thread it is in, read
     owner-side, since no record holds the thread's level here. A failure
-    raises, which refuses the read."""
-    cfg = ctx["cfg"]
-    levels = _read_thread_levels(verb, data, index, cfg, ctx)
-    if gmail is not None:
-        return _gmail_checked_levels(verb, data, levels, gmail, index, cfg, ctx)
-    row = data if verb == "get-message" and isinstance(data, dict) else {}
-    conv = str(row.get("conversation_id") or "")
-    if row.get("id") and conv and levels.get(conv) != "local":
-        dec = file_decision(row["id"], conv=conv, index=index, cfg=cfg, ctx=ctx)
-        levels[conv] = privacy_rules.stricter(levels.get(conv, "full"), dec["level"])
-    return levels
+    raises, which refuses the read. The kept messages found are stored
+    (_store_closer), so a list or a row that shows another message of the
+    thread is no more open than the read."""
+    cfg, closer = ctx["cfg"], {}
+    if not ctx.get("unread"):
+        ctx["closer"] = closer
+    try:
+        levels = _read_thread_levels(verb, data, index, cfg, ctx)
+        if gmail is not None:
+            return _gmail_checked_levels(verb, data, levels, gmail, index, cfg, ctx)
+        row = data if verb == "get-message" and isinstance(data, dict) else {}
+        conv = str(row.get("conversation_id") or "")
+        if row.get("id") and conv and levels.get(conv) != "local":
+            dec = file_decision(row["id"], conv=conv, index=index, cfg=cfg, ctx=ctx)
+            levels[conv] = privacy_rules.stricter(levels.get(conv, "full"), dec["level"])
+        return levels
+    finally:
+        ctx.pop("closer", None)
+        try:
+            _store_closer(closer, cfg)
+        except Exception as e:
+            print(f"mail_privacy: a keep level was not stored: {str(e)[:120]}", file=sys.stderr)
 
 
 def _stated_view(verb: str, data, index: dict, ctx: dict) -> bool:

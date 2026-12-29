@@ -661,12 +661,19 @@ built-in rules hold a read back only with the mail gate on.
   list is decided from its own headers and preview and the other rows of the
   same thread there.
 - An item on the list shows its neutral line ("A kept message from Nov 17
-  needs you."). Its level comes from the people it names, since no record of
-  its mail exists.
+  needs you."). A read or a scheduled run that finds such mail stores its
+  level with its ids and no text (`mail_gate.Gate`), so the item, its
+  thread and a request that waits in the scheduling queue get it too.
+- Two limits. An applicant message whose first lines do not say what it is
+  gets its level when it is first read as a whole. A colleague's message in
+  a thread with a kept person counts as ordinary mail in a scheduled run
+  until a run or a read has seen the kept person in that thread.
 - The tagger leaves such mail out of the hosted call and marks it as seen,
   with no category. A plugin of the assistant's account does not get it.
 - When the user states such a rule in chat, the line that says it is saved
   says too that Tacitus does not read the text of that mail from then on.
+  With `chat_reads` at `full` it says that scheduled runs do not read it,
+  and that a chat still does when he asks.
 - An install with no stated rule pays one look at the store's time stamp per
   read, and its mail reads as it is.
 
@@ -686,9 +693,10 @@ cannot be read. A new rule that can match nobody is refused.
   on with no `endpoint` and `model` it can use, the gate reads `enforce`
   too. No pass over the mail runs while there is no model to read it.
   To run with no model of your own, set `mail` to `off`: mail then reads
-  as it does with no model set up, and the rules you stated still hold. Only a routing table that says `mail`
-  runs on `local` still holds the gate then, until it says `auto`. Capital
-  letters and spaces around the word do not matter.
+  as it does with no model set up, and the rules you stated still hold.
+  Only a routing table that says `mail` runs on `local` still holds the
+  gate then, until it says `auto`. Capital letters and spaces around the
+  word do not matter.
 - With the gate `off` and an `endpoint` written that cannot be used (it is
   not https, or there is no `model`), a keep list that names a domain or an
   address holds as it does with a model that works: the places that apply
@@ -697,18 +705,28 @@ cannot be read. A new rule that can match nobody is refused.
   With no `endpoint` written, the list keeps nothing back, as on an install
   with no model.
 - With the gate `off`, or with no model of your own, `privacy-rules.json`
-  that cannot be read holds mail and Teams chats as above. When the keep
-  list alone is damaged there and a model works, the places that apply the
-  rules on their own (sorting, digests, plugins, open items) hold mail to
-  its facts, and Teams chats are read as they are.
+  that cannot be read holds mail and Teams chats as above for a user who
+  stated a rule. `privacy-rules-last.json` beside it is the last copy that
+  could be read, and it tells whether he did. With no such copy, mail is
+  held. A user who never stated a rule reads his mail as it is.
+- The way back from chat is "repair my privacy rules", on the user's own
+  words alone (`preferences.py repair`, applied by `owner_staged.py`). It
+  puts the last good copy in place and names each rule it put back. The
+  damaged file stays as `privacy-rules-damaged.json`.
+- The tagger leaves mail it could not check without a mark, so it sorts it
+  once the rules can be read.
+- With the gate `off` and a model that works, a damaged keep list alone,
+  or damaged rules of a user who stated none, hold less: the places that apply the rules on their own (sorting,
+  digests, plugins, open items) hold mail to its facts, and Teams chats
+  are read as they are.
 - While mail is held back, the status light shows "Your privacy settings
   need a repair" and pushes it. The sentinel's `privacy_readable` check
   says the same line on Slack, where there is no light. `ea-doctor.py`
   names the file, or the entry, and the step. The doctor alone warns of a
   setting that starts with `keep_` and that no code reads, and of a keep
   list with no model of your own, which keeps nothing back.
-- Nothing is stored: levels are decided on each read, so mail reads as
-  before once the file is repaired.
+- No level is stored for mail held for this reason: mail reads as before
+  once the file is repaired.
 
 A file that is not there is a new install, and changes nothing. With no
 `privacy-rules.json` yet, the rules move into it once from the owner's

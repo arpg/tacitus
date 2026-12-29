@@ -28,7 +28,9 @@ the scheduling queue or the briefing file sees it:
 Bot runs (a room, a thread, the DM) pull single threads through the
 mediator; the mediator keeps local threads from the cron lanes and hands
 every lane a kept message at its level (mail_privacy.release_filter).
-Outside `enforce` every call passes its input through unchanged.
+Outside `enforce` every call passes its input through unchanged, except
+an item about mail that a rule the user stated keeps private: it passes as
+its facts, with its level and one line in place of the text (Gate._stated).
 """
 from __future__ import annotations
 
@@ -155,7 +157,11 @@ class Gate:
         self.index = {"by_id": {}, "by_conv": {}, "by_key": {}}
         self.user: set[str] = set()
         self.graph = graph
+        # {message or conversation id: keep level} where the rules the user
+        # stated hold alone (_stated), else None.
+        self.levels: dict[str, str] | None = None
         if not self.on:
+            self._stated(msgs)
             return
         try:
             import mail_privacy
@@ -169,6 +175,73 @@ class Gate:
             # Unread mail stays held; nothing raw goes through on an error.
             self.error = str(e)[:200]
             print(f"mail_gate: {self.error}", file=sys.stderr)
+
+    # ── the stated rules alone ───────────────────────────────────────
+
+    def _stated(self, msgs: list[dict]) -> None:
+        """With the mail switch off, the level the rules the user stated give
+        each fetched message and its thread, where he stated any
+        (mail_privacy.by_stated_rules); no model reads. What is found is
+        stored as a read's is (mail_privacy._store_closer), so a list, a row
+        and a later run that hold less of the mail decide the same. A message
+        whose check fails is kept."""
+        import mail_privacy
+        import privacy_rules
+        if not mail_privacy.by_stated_rules(self.cfg):
+            return
+        self.levels = {}
+        ctx: dict = {}
+        self.line = mail_privacy.private_line(ctx)
+        try:
+            self.index = mail_privacy.load_index()
+            ctx = mail_privacy.gate_context(self.cfg)
+            self.line = mail_privacy.private_line(ctx)
+            rows = ctx["read_rows"] = {}
+            ctx["closer"] = {}
+            for m in self.msgs.values():
+                rows.setdefault(m.get("conversationId") or "", []).append(m)
+        except Exception as e:
+            print(f"mail_gate: the privacy rules could not be asked, mail stays private: {str(e)[:120]}",
+                  file=sys.stderr)
+            self.levels = {m: "local" for m in self.msgs}
+            return
+        for mid, m in self.msgs.items():
+            conv = m.get("conversationId") or ""
+            try:
+                level = mail_privacy.row_decision(m, self.index, ctx["cfg"], ctx, conv=conv)[1]["level"]
+            except Exception:
+                level = "local"
+            for key in {mid, conv} - {""}:
+                self.levels[key] = privacy_rules.stricter(self.levels.get(key, "full"), level)
+        if not ctx.get("unread"):
+            try:
+                mail_privacy._store_closer(ctx["closer"], ctx["cfg"])
+            except Exception as e:
+                print(f"mail_gate: a keep level was not stored: {str(e)[:120]}", file=sys.stderr)
+
+    def held_level(self, item: dict) -> str:
+        """The level the stated rules give an item's message and thread; an
+        item about mail this run did not fetch is kept."""
+        import privacy_rules
+        ids = {item.get(k) for k in ("message_id", "id", "conversation_id", "conversationId")} - {None, ""}
+        found = [self.levels[i] for i in ids if i in self.levels]
+        return min(found, key=privacy_rules.rank, default="local")
+
+    def _stated_view(self, item: dict) -> dict:
+        """A detector's item where the stated rules hold alone: as it is, or
+        its facts with one line in place of its text. No summary of it
+        exists. Its level goes with it, so each list and lane cuts it to
+        what the level lets it show (item_context.entry_view)."""
+        import mail_privacy
+        import privacy_rules
+        level = self.held_level(item)
+        if level == "full":
+            return item
+        self.counts[f"kept_{level}"] += 1
+        view = mail_privacy.facts_view(_swap_previews(item, ""))
+        view.update({k: self.line for k in PREVIEW_KEYS if k in item} or {"body_preview": self.line},
+                    keep_level=level, kept_level=privacy_rules.plain(level))
+        return view
 
     # ── reading ──────────────────────────────────────────────────────
 
@@ -332,7 +405,7 @@ class Gate:
     def items(self, items: list[dict]) -> list[dict]:
         """A detector's output as the lanes may see it."""
         if not self.on:
-            return items
+            return items if self.levels is None else [self._stated_view(i) for i in items or []]
         out = []
         for it in items or []:
             cls, rec = self.classify(it)
@@ -382,7 +455,7 @@ class Gate:
         """Items that stay whatever the class (counts, thread lists): kept
         threads go, the rest lose their message text."""
         if not self.on:
-            return items
+            return items if self.levels is None else [self._stated_view(i) for i in items or []]
         out = []
         for it in items or []:
             cls, rec = self.classify(it)

@@ -739,12 +739,18 @@ def _set(graph, mid: str, cats: list[str]) -> None:
 
 # ── the passes ───────────────────────────────────────────────────────
 
+class _Unsure(set):
+    """The ids of mail kept because the rules could not be asked: nobody can
+    say yet which of it a rule names, so none of it is done with."""
+
+
 def kept_ids(msgs: list[dict], cfg: dict | None = None) -> set[str]:
     """The ids of the messages kept from hosted models (keep level below
     full, privacy_rules.py: the keep list, applicant mail, a rule of the
     user's), from the closest of each one's record and its headers and preview.
     With no local model set up the rules the user stated count alone
-    (privacy_rules.stated), and with none of them every lane reads all mail."""
+    (privacy_rules.stated), and with none of them every lane reads all mail.
+    While the rules cannot be asked every id comes back, as _Unsure."""
     try:
         import remote_llm
         import model_routing
@@ -765,12 +771,12 @@ def kept_ids(msgs: list[dict], cfg: dict | None = None) -> set[str]:
             if mail_privacy.text_decision(rec, m, m.get("bodyPreview") or "", cfg,
                                           index=index, ctx=ctx)["level"] != "full":
                 out.add(m.get("id"))
-        return out
+        return _Unsure(out) if ctx.get("rules_unread") else out
     except Exception as e:
         # A keep check that fails keeps every message from the hosted model.
         print(f"mail_tagger: keep check failed, no hosted call this pass: {str(e)[:120]}",
               file=sys.stderr)
-        return {m.get("id") for m in msgs}
+        return _Unsure(m.get("id") for m in msgs)
 
 
 def _no_local_tagger() -> bool:
@@ -972,7 +978,8 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
     models (kept_ids) goes to the local model (`local_asker`, ask_remote)
     in a batch of its own, never to the hosted one; when the local model
     fails on it WAIT_TRIES times, or none is set up, it gets the marker
-    alone and counts as kept_skipped.
+    alone and counts as kept_skipped. With none set up, mail kept because
+    the rules could not be asked (_Unsure) waits untagged.
     With `wait` (a tick), mail with no answer waits in the state and one
     pass asks for TICK_BATCHES batches at most (the module docstring);
     without it (a backfill, which a person runs again) the pass takes all
@@ -1034,8 +1041,15 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
                       ("local", [m for m in todo if m["id"] in kept])):
         local = who == "local"
         if local and part and local_asker is None and not paused and _no_local_tagger():
+            # The marker alone is for good, so mail kept only because the
+            # rules could not be asked waits for a pass that can ask them.
             for m in part:
-                kept_skipped += put(m, [MARKER], {"kept": True})
+                if not isinstance(kept, _Unsure):
+                    kept_skipped += put(m, [MARKER], {"kept": True})
+                elif wait:
+                    _wait(state, m, who, now, counts=False)
+                else:
+                    held += 1
             continue
         size = _batch_size(state, who) if wait else BATCH_CAP
         batches = _batches(part, waiting, size)

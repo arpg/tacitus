@@ -152,7 +152,8 @@ python3 /home/ea-bot/ea-system/preprocessor/preferences.py add \
 Tell them the rule you recorded. A reaction to a run ("you missed X")
 is a calibration line: `preferences.py calibrate --scope <scope> --note
 "..."`. `list --scope <scope>` shows the rules; `retire --id <id>`
-withdraws one. Never encode a topical preference in a skill file or a
+withdraws one. "Repair my privacy rules": `repair --quote "<their
+words>"`. Never encode a topical preference in a skill file or a
 ledger note: the skill is mechanism, the store is judgment. Sender and
 subject suppressions live here too.
 

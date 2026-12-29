@@ -414,13 +414,13 @@ KEPT_LEVELS = ("local", "facts")
 
 def kept(case: dict) -> bool:
     """The case's mail is kept from hosted models (letters.py keep_level):
-    its names, files and text stay on the owner's own model."""
+    no hosted model gets its names, files or text."""
     return (case.get("keep_level") or "full") in KEPT_LEVELS
 
 
 def _refuse_kept(case: dict) -> None:
     if kept(case):
-        raise LetterError("this case is kept on the owner's own model: a hosted model does not read its "
+        raise LetterError("this case is kept private: a hosted model does not read its "
                           "files or write its letter. Tell the owner it waits for them.")
 
 
@@ -674,7 +674,7 @@ def _write_reply_brief(case: dict, what: str, say: list[str], know: list[str]) -
 
 def _no_reply_why(case: dict) -> str:
     if kept(case):
-        return "the case is kept on your own model, so I do not write to them"
+        return "the case is kept private, so I do not write to them"
     if not case.get("person_email"):
         return "the request has no address to answer"
     return ""
@@ -852,7 +852,7 @@ def answer(case_id, choice: str, *, dest: str = "", text: str = "", actor: str =
                 return {"ok": True, "said": f"{yes}{have} Nothing to ask for, so no email."}
             if kept(case):
                 return {"ok": True, "said": f"{yes}{have} Still missing: {_join(plan['asks'])}. "
-                                            "This case stays on your own model, so ask them yourself."}
+                                            "This case is kept private, so ask them yourself."}
             return {"ok": True,
                     "said": f"{yes}{have} I will draft a short ask for {_join(plan['asks'])}.",
                     **turn("The owner chose Yes, ask for materials. Run letters_work.py decide "
@@ -877,7 +877,7 @@ def answer(case_id, choice: str, *, dest: str = "", text: str = "", actor: str =
                            "draft; it waits for the owner's Send. Never send it.")}
         if choice == "draft":
             if kept(case):
-                return {"ok": True, "said": "This case stays on your own model. I do not draft its letter."}
+                return {"ok": True, "said": "This case is kept private. I do not draft its letter."}
             ask = f" The owner said: \"{text}\"." if text else ""
             return {"ok": True, "said": "I will draft the letter. You get it back as a file to read.",
                     **turn(f"The owner asked for the letter draft.{ask} Run letters_work.py brief "

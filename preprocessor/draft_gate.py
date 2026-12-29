@@ -403,8 +403,8 @@ def check(item: dict, says: str = "", *, own=(), unasked: bool = False) -> dict 
     question = f"They ask: {_clip(ask, 140)}" if ask else f"Your answer on {title}"
     if item.get("keep_level") == "local":
         # Rule 5: no scheduled run drafts on a thread kept on the machine.
-        return {"rule": "kept", "why": "kept on your own model", "choices": [],
-                "line": f"Reply needs you (kept on your own model): {question}"}
+        return {"rule": "kept", "why": "you keep the thread private", "choices": [],
+                "line": f"Reply needs you (kept private): {question}"}
     there = item.get("elsewhere")
     if unasked and isinstance(there, dict) and there.get("conversation_ids"):
         # Rule 8: he wrote to them since, in another thread.

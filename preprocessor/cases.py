@@ -1348,7 +1348,7 @@ def _new_row(conn, case_row, part_name: str, due: str, *, conversation_id: str =
             desc = f"{k.head(who)}: {part_name or k.part_noun}"
         else:
             # A kept case's row names no one: hosted lanes read the ledger.
-            desc = k.kept_row_words or f"{k.noun} request (kept on your own model)"
+            desc = k.kept_row_words or f"{k.noun} request (kept private)"
             meta["keep_level"] = level
         skip = NEW_ROW_SKIPS
         room = _room()

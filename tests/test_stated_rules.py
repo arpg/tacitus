@@ -3,6 +3,8 @@ model, and with the mail switch off. Such mail is refused to a hosted model
 with one plain sentence, in chat, in a scheduled run and in the lists, and
 an install with no stated rule reads mail as it did. Made-up people and
 domains only; nothing reaches the network or the real private dir."""
+import contextlib
+import io
 import json
 from datetime import timezone
 from types import SimpleNamespace
@@ -15,6 +17,9 @@ from test_keep_whole_text import CHAT, WHOLE, _mail, lane  # noqa: F401
 import test_keep_whole_text as W
 
 import accounts
+import context_export
+import draft_owner
+import email_writer
 import home_items as I
 import keep_gate
 import ledger
@@ -23,10 +28,13 @@ import mail_privacy as mp
 import mail_tagger as mt
 import model_routing as mr
 import owner_staged
+import owner_trust
 import plugin_mail
+import preferences
 import preprocess
 import privacy_rules as pr
 import remote_llm as rl
+import sched_agent
 import thread_keep as tk
 
 CRON = "cron-morning-20261130"
@@ -137,13 +145,50 @@ def test_his_own_typed_turn_reads_as_his_setting_says(env, lane, monkeypatch):  
 @pytest.mark.parametrize("run", [CHAT, CRON])
 def test_the_files_of_kept_mail_are_refused(alone, monkeypatch, run):
     _rules(PAT_FACTS)
-    box = W.Mailbox(_mail("m1"), _mail("m2", frm=LEE, conv="c2", body="Lunch at noon?"))
+    box = W.Mailbox(_mail("m1"), _mail("m2", frm=LEE, conv="c2", body="Lunch at noon?"),
+                    _mail("m3", frm=ARMY, conv="c3", body="Hello."), _mail("m4", frm=LEE, conv="c4", body=WHOLE))
     monkeypatch.setattr(mp, "_default_graph", lambda: box)
 
     def pre(mid):
         return mp.release_precheck("graph_actions", "download-attachment", ["download-attachment", "--message-id", mid], run)
-    assert pre("m1") == FILES_SAID and pre("m2") == ""
+    assert pre("m1") == FILES_SAID and pre("m2") == pre("m3") == pre("m4") == ""
     assert not mp.message_files_reach_resident("m1", graph=box) and mp.message_files_reach_resident("m2", graph=box)
+
+
+def test_the_files_of_kept_gmail_are_refused(alone, monkeypatch):
+    _rules(PAT_FACTS)
+    box = {"g1": gmail("g1", "t1", frm=COLLEAGUE), "g2": gmail("g2", "t2", frm=LEE)}
+    monkeypatch.setattr(mp, "_gmail_message", lambda mid, account: box[mid])
+    monkeypatch.setattr(mp, "_gmail_thread", lambda t, account, timeout=0: {
+        "messages": [m for m in box.values() if m["thread_id"] == t]})
+    monkeypatch.setattr(mp, "_gmail_default_account", lambda: ME)
+    for run in (CHAT, CRON):
+        said = [mp.release_precheck("gmail_client", "download-attachment",
+                                    ["download-attachment", "--email", ME, "--message-id", mid], run) for mid in box]
+        assert said == [FILES_SAID, ""]
+
+
+def test_a_saved_message_among_the_files_is_not_handed_over(alone, tmp_path):
+    """It carries people and text of its own, which no check of the message
+    it came with has seen."""
+    saved, plain = tmp_path / "a", tmp_path / "b"
+    saved.write_bytes(f"From: Pat Doe <{COLLEAGUE}>\r\nTo: {ME}\r\nSubject: Monday\r\n\r\nSlides.".encode())
+    plain.write_bytes(b"Lunch at noon?")
+    argv = ["download-attachment", "--message-id", "m2"]
+
+    def after(path, name):
+        return mp.release_files("graph_actions", "download-attachment", argv, CHAT, json.dumps({"name": name}),
+                                [(str(path), name)])
+    _rules()
+    assert after(saved, "note.eml") == ""
+    _rules(PAT)
+    assert after(saved, "note.eml") == mp.MAIL_FILE_REFUSAL and after(plain, "note.txt") == ""
+
+
+def test_a_read_whose_check_fails_is_refused_while_a_rule_holds(alone):
+    _rules(PAT)
+    assert "refused" in mail_mediator._gate_error("graph_actions", "get-message", CRON, RuntimeError("x"), [])
+    assert "refused" in mail_mediator._gate_error("graph_actions", "download-attachment", CHAT, RuntimeError("x"), [])
 
 
 def test_gmail_is_held_to_the_same_rules(alone, monkeypatch):
@@ -203,6 +248,34 @@ def test_the_lists_keep_a_neutral_line_for_kept_mail(alone):
     assert keep_gate.refusal(ROWS[:1]) == keep_gate.STATED_REFUSAL and keep_gate.refusal(ROWS[1:]) == ""
 
 
+def test_what_a_rule_he_withdrew_left_behind_opens_with_it(bare, lane):  # noqa: F811
+    """The record of a read says that a thread is applicant mail. It keeps
+    the thread only as long as his rule does: the built-in one is not in force."""
+    _rules(APPLY)
+    lane.use(_mail("m1", frm=LEE, body=WHOLE))
+    assert lane.read("get-message", "m1")["body"] == SAID
+    row = {"id": "row", "from_email": LEE, "conversation_id": "c1", "source_message_id": "m1", "summary": "Reply"}
+    assert keep_gate.levels([row]) == {"row": "local"}
+    _rules(PAT)
+    assert keep_gate.levels([row]) == {"row": "full"}
+
+
+def test_the_rules_for_people_are_the_stated_ones_alone_whoever_asks(bare):
+    _rules(PAT)
+    cfg = rl.config()
+    whole = {**mp.keep_context(cfg), "cfg": {**cfg, rl.KEEP_KEY: {"domains": ["army.mil"], "addresses": []}},
+             "keep": {"domains": ["army.mil"], "addresses": []}}
+    assert [keep_gate.rules_level({"from_email": a}, cfg, whole) for a in (COLLEAGUE, ARMY)] == ["local", "full"]
+
+
+def test_a_row_of_mail_that_names_nobody_is_kept_while_the_rules_cannot_be_read(alone):
+    _damage(alone)
+    assert keep_gate.levels([{"id": "row", "conversation_id": "c9", "summary": "Reply"}]) != {"row": "full"}
+    _damage(alone, rule=None)
+    held = "facts" if mr.keeps_mail(rl.config()) else "full"     # a model that sorts goes by all the rules
+    assert keep_gate.levels([{"id": "row", "conversation_id": "c9", "summary": "Reply"}]) == {"row": held}
+
+
 def test_the_line_names_the_mail_app_there_is(alone, monkeypatch):
     monkeypatch.setattr(accounts, "configured", lambda kind: "gmail")
     f = I.Found(item={"kind": "task"}, keep="local", conv="c1", lid="row-pat")
@@ -256,6 +329,120 @@ def test_with_no_model_of_his_own_kept_mail_is_marked_and_never_sent(bare, monke
     assert model.calls == [] and not state["waiting"]
 
 
+@pytest.mark.parametrize("unsure", ["the rules", "the check"])
+def test_mail_waits_while_the_rules_cannot_be_asked_and_is_sorted_after(bare, monkeypatch, tmp_path, unsure):
+    """The marker is for good, so a pass that cannot ask the rules sets
+    none: the next pass that can sorts the mail as on any day."""
+    from test_mail_tagger import NOW, VOCAB, FakeGraph, Model, _msg
+    monkeypatch.setattr(mt, "_hosted_tagger", lambda: True)
+    _rules(PAT)
+    store = (bare / pr.STORE_FILE).read_bytes()
+    g, model, state = FakeGraph(), Model(), mt._empty_state()
+
+    def tick():
+        pr.reset()
+        return mt.tag_messages([_msg(0)], graph=g, state=state, dry_run=False, now=NOW, vocab=VOCAB, asker=model,
+                               wait=True, log_path=tmp_path / "log.jsonl")
+    with monkeypatch.context() as m:
+        if unsure == "the rules":
+            owner_trust.write_owner_file(bare / pr.STORE_FILE, b"{", mode=0o600)
+        else:
+            m.setattr(mp, "load_index", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no store")))
+        assert tick()["kept_skipped"] == 0
+    assert g.patches == [] and model.calls == [] and "m0" in state["waiting"]
+    owner_trust.write_owner_file(bare / pr.STORE_FILE, store, mode=0o600)
+    tick()
+    assert len(model.calls) == 1 and [mid for mid, _cats in g.patches] == ["/me/messages/m0"]
+    assert not state["waiting"]
+
+
+# ── what the assistant's own programs hand to a hosted model ──────────
+
+ARMY = "someone@army.mil"      # the keep list of the test's settings names it
+ASKS = "I am seeking PhD positions in your lab."
+
+
+def _draft(to):
+    return {"id": "d1", "conversationId": "c9", "isDraft": True, "subject": "Monday",
+            "toRecipients": [{"emailAddress": {"address": to}}], "body": {"contentType": "text", "content": "Fine."}}
+
+
+def test_mail_the_bot_reads_ahead_for_a_turn_is_checked(alone):
+    _rules(PAT)
+
+    def ahead(frm, body):
+        row = {"id": "m1", "from": {"name": "X", "address": frm}, "subject": "Monday", "received": "2026-11-02T10:00:00Z", "text": body}
+        return json.dumps(mp.read_view("get-conversation", {"conversation_id": "c1", "messages": [row]}))
+    assert SAID in ahead(COLLEAGUE, "PURPLE") and "PURPLE" not in ahead(COLLEAGUE, "PURPLE")
+    assert "GREEN" in ahead(ARMY, "GREEN") and ASKS in ahead(LEE, ASKS)
+    assert "PURPLE" not in json.dumps(sched_agent._lane_view("get-conversation", {"conversation_id": "c1", "messages": [
+        {"id": "m1", "from": {"name": "Pat", "address": COLLEAGUE}, "text": "PURPLE"}]}))
+
+
+def test_messages_a_run_hands_on_are_checked(alone):
+    _rules(PAT)
+    kept, plain = mp.messages_view([_mail("m1"), _mail("m2", frm=LEE, conv="c2", body="Lunch at noon?")])
+    assert plain is None and kept["text"] == SAID and "slides" not in json.dumps(kept)
+
+
+def test_a_draft_to_a_kept_person_stays_with_the_owner(alone):
+    _rules(PAT)
+    assert not draft_owner.lane_sees_text(_draft(COLLEAGUE))
+    assert draft_owner.lane_sees_text(_draft(ARMY)) and draft_owner.lane_sees_text(_draft(LEE))
+    _rules()
+    assert draft_owner.lane_sees_text(_draft(COLLEAGUE))
+
+
+def test_the_writer_keeps_the_body_of_a_letter_to_a_kept_person(alone):
+    _rules(PAT)
+
+    def private(to):
+        route = email_writer.Route(to=to, subject="Monday", owner_full=False)
+        route.decide()
+        return route.private()
+    assert private(COLLEAGUE) and not private(ARMY) and not private(LEE)
+    _rules()
+    assert not email_writer._gate_on() and not private(COLLEAGUE)
+
+
+def test_the_check_of_a_scheduling_turn_gets_no_text_to_a_kept_person(alone):
+    _rules(PAT)
+
+    def shown(to, conv):
+        turn = {"writes": [{"tool": "create-draft", "result": "ok", "executed": True, "conversation_id": conv,
+                            "args": {"to": to, "subject": "Monday", "body": "PURPLE"}}]}
+        return "".join(sched_agent._backstop_writes({}, turn, []))
+    assert "PURPLE" not in shown(COLLEAGUE, "c1") and "PURPLE" in shown(LEE, "c3")
+    if not mr.keeps_mail(rl.config()):
+        assert "PURPLE" in shown(ARMY, "c2")
+    _rules()
+    assert "PURPLE" in shown(COLLEAGUE, "c1")
+
+
+def test_an_export_leaves_out_the_row_of_mail_it_could_not_read(alone):
+    manifest = {"emails": [], "emails_unread": ["m1"],
+                "ledger_entries": [{"id": "r1", "description": "PURPLE", "source_message_id": "m1"}]}
+    _rules(PAT)
+    assert "PURPLE" not in json.dumps(context_export.hosted_manifest(manifest, {}))
+    _rules()
+    assert "PURPLE" in json.dumps(context_export.hosted_manifest(manifest, {}))
+
+
+@pytest.mark.parametrize("frm, text", [(ARMY, "Hello."), (LEE, ASKS)])
+def test_a_person_rule_turns_on_no_built_in_rule_anywhere(bare, frm, text):
+    """With no local model the keep list and the rule for applicant mail stay
+    off, in each part that asks the rules on its own."""
+    _rules(PAT)
+    msg = {**_mail("m9", frm=frm, conv="c9", body=text), "bodyPreview": text, "body_preview": text}
+    item = {"id": "r9", "message_id": "m9", "conversation_id": "c9", "from_email": frm, "summary": text}
+    assert keep_gate.levels([item]) == {"r9": "full"}
+    assert plugin_mail._kept(msg, rl.config()) == "" and mt.kept_ids([msg]) == set()
+    got = preprocess.keep_admissions_digest({"digests": [{"from": frm, "name": "X", "messages": [
+        {"message_id": "m9", "conversation_id": "c9", "subject": "Hello", "text": text}]}]})
+    assert got["digests"][0]["messages"][0] == {"message_id": "m9", "conversation_id": "c9", "subject": "Hello",
+                                                "text": text}
+
+
 # ── opening one thread, and what he is told ───────────────────────────
 
 @pytest.mark.parametrize("model", ["claude", "codex"])
@@ -298,6 +485,10 @@ def test_the_answer_to_a_stated_rule_is_true_there(bare, monkeypatch):
     assert said.endswith("I do not read the text of that mail from now on. Open it in your mail app.")
     # a rule that opens mail promises nothing, and with a local model the gate has its own record
     assert "from now on" not in _saved({**PAT, "level": "full"})
+    # his own choice that a chat he types reads all mail stands, and the answer says so
+    _write_cfg(bare, mail="off", chat_reads="full")
+    assert _saved(PAT).endswith("My scheduled runs do not read that mail from now on. "
+                                "I still read it when you ask me in chat.")
     _write_cfg(bare)
     assert "from now on" not in _saved(PAT)
 
@@ -334,7 +525,6 @@ def test_the_answer_is_held_and_follows_a_new_rule_at_once(bare, monkeypatch):
     data = json.loads((bare / pr.STORE_FILE).read_text())
     prefs.add_rule(data, kind="instruction", scopes=["privacy"], text=PAT["text"], quote="x", source="chat",
                    match=PAT["match"], level="local", date_str="2026-11-01")
-    import owner_trust
     owner_trust.write_owner_file(bare / pr.STORE_FILE, json.dumps(data).encode(), mode=0o600)  # another process
     assert pr.stated_holds()
 
@@ -349,11 +539,100 @@ def test_a_rule_he_withdrew_holds_no_more(alone, lane):  # noqa: F811
     assert "slides for Monday" in json.dumps(lane.read("get-message", "m1"))
 
 
+@pytest.mark.parametrize("match", ["person:" + COLLEAGUE, "name:Pat Doe", "domain:partner.example.org", "topic",
+                                   "attachments"])
+def test_each_kind_of_rule_he_can_state_counts(bare, match):
+    _rules({**PAT, "match": match})
+    assert pr.stated_holds()
+
+
 def test_rules_that_cannot_be_read_hold_mail_and_say_so(alone, lane):  # noqa: F811
-    import owner_trust
+    """With no copy of them that can be read, nobody can say that he stated none."""
     owner_trust.write_owner_file(alone / pr.STORE_FILE, b"{", mode=0o600)
     pr.reset()
     lane.use(_mail())
     got = lane.read("get-message", "m1")
     assert got["body"] == "This mail is private while your privacy rules cannot be read: open it in your mail app."
     assert "your privacy rules cannot be read" in pr.repairs()[0]
+    assert 'type "repair my privacy rules" in chat' in pr.repairs()[0]
+
+
+def _damage(home, *, rule=PAT):
+    """His rules (none for None), read once, then a store that cannot be read."""
+    (home / pr.STORE_FILE).unlink(missing_ok=True)
+    _rules(*([rule] if rule else []))
+    assert pr.stated_holds() == bool(rule)
+    owner_trust.write_owner_file(home / pr.STORE_FILE, b"{", mode=0o600)
+    pr.reset()
+
+
+def test_a_damaged_store_shuts_nobody_out_who_never_stated_a_rule(alone, lane):  # noqa: F811
+    lane.use(_mail())
+    _damage(alone, rule=None)
+    assert not pr.stated_holds()
+    assert "slides for Monday" in json.dumps(lane.read("get-message", "m1"))
+    assert "slides for Monday" in json.dumps(lane.read("get-message", "m1", run=CRON))
+    _damage(alone)
+    assert lane.read("get-message", "m1")["body"].startswith("This mail is private while")
+
+
+def test_an_entry_of_his_that_cannot_be_read_counts(alone):
+    data = _rules()
+    data["rules"].append({"id": "p-9", "scopes": ["privacy"], "text": "Keep Pat close.", "status": "active",
+                          "privacy": {"match": "person", "value": ""}})
+    owner_trust.write_owner_file(alone / pr.STORE_FILE, json.dumps(data).encode(), mode=0o600)
+    pr.reset()
+    assert pr.unreadable() and pr.stated_holds()
+
+
+def test_a_rule_still_in_the_old_store_counts(bare):
+    old = {"rules": [{"id": "p-9", "kind": "instruction", "scopes": ["privacy"], "text": PAT["text"],
+                      "date": "2026-11-02", "status": "active",
+                      "privacy": {"match": "person", "value": COLLEAGUE, "level": "local"}}]}
+    pr.prefs_path().parent.mkdir(parents=True, exist_ok=True)
+    pr.prefs_path().write_text(json.dumps(old))
+    pr.reset()
+    assert not (bare / pr.STORE_FILE).exists() and pr.stated_holds()
+
+
+@pytest.mark.parametrize("damage", ["file", "entry"])
+def test_he_puts_his_rules_back_from_chat(alone, lane, monkeypatch, damage):  # noqa: F811
+    lane.use(_mail())
+    if damage == "file":
+        _damage(alone)
+    else:
+        data = _rules(PAT, {**PAT, "text": "Keep Lee private.", "match": f"person:{LEE}"})
+        assert pr.stated_holds()
+        for r in data["rules"]:
+            if r["text"] == PAT["text"]:
+                r["privacy"] = {"match": "person"}
+        owner_trust.write_owner_file(alone / pr.STORE_FILE, json.dumps(data).encode(), mode=0o600)
+        pr.reset()
+        assert pr.unreadable()
+    broken = (alone / pr.STORE_FILE).read_bytes()
+    monkeypatch.setattr(pr, "relabel", lambda *a, **k: None)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert preferences.main(["repair", "--quote", pr.REPAIR_WORDS]) in (0, None)
+    pr.reset()
+    assert pr.repairs() == [] and lane.read("get-message", "m1")["body"] == SAID
+    assert (alone / pr.DAMAGED_FILE).read_bytes() == broken
+    said = owner_staged._applied_line({"tool": "preferences", "argv": ["repair"], "output": out.getvalue(),
+                                       "stdout": out.getvalue()})
+    assert "can be read again" in said and PAT["text"] in said and ("Keep Lee" in said) == (damage == "entry")
+    # rules that can all be read stay as they are
+    before = (alone / pr.STORE_FILE).read_bytes()
+    pr.repair()
+    assert (alone / pr.STORE_FILE).read_bytes() == before
+
+
+def test_only_his_own_words_put_the_rules_back(alone, monkeypatch, capsys):
+    """A program of the assistant's account stages it, and the owner's
+    process takes it only when his message says it."""
+    _damage(alone)
+    assert ("preferences", "repair") in [(t, v) for t, vs in owner_staged.VERBS.items() for v in vs]
+    assert owner_staged._subject_words("preferences", ["repair", "--quote", "x"]) == ["privacy"]
+    monkeypatch.setattr(pr, "owner", lambda: False)
+    assert preferences.main(["repair"]) == 2 and "own words" in capsys.readouterr().out
+    with pytest.raises(PermissionError):
+        pr.repair()

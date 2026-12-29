@@ -278,7 +278,13 @@ def test_a_refused_first_rule_leaves_preferences_that_can_be_read(env, monkeypat
     assert _level(PAT) == "full" and pr.repairs() == []
 
 
-@pytest.mark.parametrize("entry", [None, "keep Pat close", {**ENTRY, "scopes": "privacy"}, {**ENTRY, "scopes": ["mail"]},
+@pytest.mark.parametrize("entry", [None, "x", 7])
+def test_an_old_entry_that_is_no_rule_at_all_stays_behind(env, entry):
+    _old_rules(env, rules=[entry, {**ENTRY, "id": "p-2"}])
+    assert _level(PAT) != "full" and pr.unreadable() == [] and pr.repairs() == []
+
+
+@pytest.mark.parametrize("entry", [{**ENTRY, "scopes": "privacy"}, {**ENTRY, "scopes": ["mail"]},
                                    {**ENTRY, "privacy": "local"}])
 def test_an_old_rule_that_cannot_be_read_moves_as_it_is(env, entry):
     _old_rules(env, rules=[{"id": "p-1", "scopes": ["mail"], "text": "Short notes."}, entry])
