@@ -188,7 +188,9 @@ def test_a_saved_message_among_the_files_is_not_handed_over(alone, tmp_path):
 def test_a_read_whose_check_fails_is_refused_while_a_rule_holds(alone):
     _rules(PAT)
     assert "refused" in mail_mediator._gate_error("graph_actions", "get-message", CRON, RuntimeError("x"))
-    assert "refused" in mail_mediator._gate_error("graph_actions", "download-attachment", CHAT, RuntimeError("x"))
+    for verb, what in (("download-attachment", "file was"), ("get-message", "mail was")):
+        got = mail_mediator._gate_error("graph_actions", verb, CHAT, RuntimeError("x"))
+        assert got == mail_mediator.NOT_SHOWN.format(what=what)
 
 
 def test_gmail_is_held_to_the_same_rules(alone, monkeypatch):
