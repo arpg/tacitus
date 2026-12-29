@@ -326,7 +326,8 @@ conversation is about (`web_thread_state.about`, through
   that keeps mail on its own machine (a local model is set up) it reads
   as `local` and goes the same way: a turn he started may have restated
   kept mail in it without naming the mail. On an install with
-  no local model nothing is kept, and it goes as before.
+  no local model it goes to the hosted call: a rule the user stated keeps
+  the text of that mail out of every turn, so the conversation holds none.
 - In the hosted call each linked row goes at its item's view (a kept
   row: its type, status and date and the fixed line, never its last
   action), and a card's title at its own items' level (a kept card:

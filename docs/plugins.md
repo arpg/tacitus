@@ -452,9 +452,9 @@ Items.
   the owner's queue on each delivery. An owner-zone plugin reads the
   owner's queue directly.
 - Mail with an address on the `keep_from_frontier` list never goes to an
-  agent-zone plugin. When a local model is set up, mail kept at a level
-  below full (applicant mail, or mail kept by a rule of the user's; see
-  `privacy_rules.py`) also never goes to an agent-zone plugin.
+  agent-zone plugin. Mail that a rule the user stated keeps below full
+  never goes there either, and with a local model set up neither does
+  applicant mail (`privacy_rules.py`).
 - When the mail switch `sealed` is set, an agent-zone plugin's copy has
   no body. `delivered()` reads the body through `get-message`, which is
   sealed like any lane's read.

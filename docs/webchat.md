@@ -1507,7 +1507,8 @@ from frontier models") shows there as the post shows it: in code's fixed
 words alone (`keep_gate.kept_line`). At `local` that is the message's
 date ("A kept message from Nov 17 needs you. Open it in Outlook."), at
 `facts` also its sender and subject as the headers give them; Open in
-Outlook looks up its thread's link when pressed. Every item Home lists
+Outlook looks up its thread's link when pressed. On a Gmail or a Mac mail
+install the line says "your mail app", with no button. Every item Home lists
 gets its level from one shared check (`home_screen.mark_keep`, on
 `keep_gate.levels`): the replies owed, the open rows behind the ranking,
 the rows closed today, and each request by the rows and thread its card
@@ -1525,7 +1526,8 @@ opened, a closed one too, has Keep it private again
 thread"). The bot decides again at the tap whether the thread may open,
 the answer carries the item at its new level, and a step of the deeper
 briefing never runs either choice. Where the keep list or a rule keeps the
-thread, one line says so in place of the button. Settings, Models lists the
+thread, one line says so in place of the button; with no local model it says how
+to end that rule in chat too. Settings, Models lists the
 opened threads with the same button ("Private mail you opened"). When the keep check cannot run,
 every item from mail reads `local`. The folded briefing is the post's own
 text, whose kept lines are already fixed.
