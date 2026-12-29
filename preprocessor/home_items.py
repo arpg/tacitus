@@ -29,9 +29,10 @@ The choices, by kind:
   request    Open it in Action requests (Send and Create stay there)
   closed     Not done (a row closed today)
   answered   Open it in Action requests
-  kept       Open in Outlook (a kept request: Open it in Action requests),
-             Show this thread to Tacitus (keep_choice); Keep it private
-             again on any item of a thread the owner opened
+  kept       Open in Outlook where that is his mail (a kept request: Open
+             it in Action requests), Show this thread to Tacitus
+             (keep_choice); Keep it private again on any item of a thread
+             the owner opened
   room       Open a room, Not now (a new project with no room, room_offers)
 
 What each choice runs is the machinery that already does it:
@@ -1360,6 +1361,15 @@ def _calendar_only_read() -> bool:
     return bool(accounts.calendar_write_refusal(owner=True))
 
 
+def _in_outlook() -> bool:
+    """The user's mail opens in Outlook; another mailbox has no link to open."""
+    try:
+        import keep_gate
+    except ModuleNotFoundError:
+        from preprocessor import keep_gate
+    return keep_gate.mail_app() == "Outlook"
+
+
 def meeting_tap(f: Found, src) -> str:
     """One list: the fixed note the opened item offers for its meeting:
     "times" (Reply with times) where the thread's record asks to meet, the
@@ -1553,7 +1563,7 @@ def _choices(f: Found, src) -> list[dict]:
         return ([dict(DONE, style="primary"), dict(NOT_DONE)] if acts else []) + \
             ([] if f.keep or note else [dict(ASK)])
     if f.keep:  # keep_gate's line alone: open it in Outlook, or settle it here
-        return ([dict(OUTLOOK)] if f.conv else []) + \
+        return ([dict(OUTLOOK)] if f.conv and _in_outlook() else []) + \
             ([dict(DONE), later_choice(today)] if acts else [])
     if kind in ("reply", "question") and _writing(f):
         # its reply is being written: its Send card comes next
