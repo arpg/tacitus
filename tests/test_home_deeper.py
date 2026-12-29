@@ -251,7 +251,7 @@ def test_a_kept_item_with_no_local_model_shows_the_quick_briefing_alone(env):
     got = D.start(fe, item["ref"], item, row=make_row())
     assert got["state"] == "unavailable" and calls == {"local": [], "hosted": []}
     st = D.state(fe, item["ref"], item, row=make_row())
-    assert st["state"] == "unavailable" and "own model" in st["note"]
+    assert st["state"] == "unavailable" and "no model of your own" in st["note"]
     plain(st["note"])
     # a bare `kept: true` is kept too
     assert D.start(fe, item["ref"], dict(ITEM, kept=True), row=make_row())["state"] == "unavailable"

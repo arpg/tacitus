@@ -265,7 +265,6 @@ def hosted_manifest(manifest: dict, held: dict) -> dict:
     import item_context
     import keep_gate
     import mail_privacy
-    import remote_llm
     emails = manifest.get("emails") or []
     views = mail_privacy.messages_view([held.get(e["id"]) or {"id": e["id"], "receivedDateTime": e.get("date")}
                                         for e in emails])
@@ -290,7 +289,7 @@ def hosted_manifest(manifest: dict, held: dict) -> dict:
     try:
         if mail_privacy.rules_unread():
             raise RuntimeError("the keep rules cannot be read")
-        unread = set(manifest.get("emails_unread") or []) if remote_llm.enforcing("mail") else set()
+        unread = set(manifest.get("emails_unread") or []) if mail_privacy.gate_on() else set()
         levels = []
         for row in rows:
             mail = {row.get("source_message_id"), row.get("conversation_id")} - {None, ""}

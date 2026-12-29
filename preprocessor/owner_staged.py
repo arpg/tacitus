@@ -683,7 +683,23 @@ def _applied_line(rec: dict) -> str:
     if tool == "preferences" and (rec.get("argv") or [""])[0] == "retire":
         return f":lock: Withdrawn: {(out.get('retired') or {}).get('text') or _what(rec)}"
     rule = out.get("added") or out.get("recorded") or {}
-    return f":lock: Saved your privacy rule: {rule.get('text') or _what(rec)}"
+    return f":lock: Saved your privacy rule: {rule.get('text') or _what(rec)}{_no_summary(rule)}"
+
+
+def _no_summary(rule: dict) -> str:
+    """What a rule that keeps mail does where no model of the user's own
+    works on that mail: no summary of it is made. '' anywhere else."""
+    try:
+        import mail_privacy
+        import privacy_rules
+        import remote_llm
+        level = str((privacy_rules.rule_privacy(rule) or {}).get("level") or "full")
+        if level == "full" or not mail_privacy.by_stated_rules() or remote_llm.config().get("chat_reads") == "full":
+            return ""
+        return "\nI do not read the text of that mail from now on. Open it in your mail app."
+    except Exception as e:
+        print(f"owner_staged: the rule's effect could not be told: {str(e)[:120]}", file=sys.stderr)
+        return ""
 
 
 _WHY = {"no words": "It did not carry your own words.",

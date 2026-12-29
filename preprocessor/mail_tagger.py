@@ -743,17 +743,22 @@ def kept_ids(msgs: list[dict], cfg: dict | None = None) -> set[str]:
     """The ids of the messages kept from hosted models (keep level below
     full, privacy_rules.py: the keep list, applicant mail, a rule of the
     user's), from the closest of each one's record and its headers and preview.
-    Empty with no local model set up: the keep list lives in the local
-    model's config, and with none every lane reads all mail."""
+    With no local model set up the rules the user stated count alone
+    (privacy_rules.stated), and with none of them every lane reads all mail."""
     try:
         import remote_llm
         import model_routing
         cfg = cfg if cfg is not None else remote_llm.config()
-        if not model_routing.keeps_mail(cfg):
+        import privacy_rules
+        alone = not model_routing.keeps_mail(cfg)
+        if alone and not privacy_rules.stated_holds():
             return set()
         import mail_privacy
         index = mail_privacy.load_index()
         ctx = mail_privacy.keep_context(cfg)
+        if alone:
+            ctx = privacy_rules.stated(ctx)
+            cfg = ctx["cfg"]
         out = set()
         for m in msgs:
             rec = index["by_id"].get(m.get("id") or "")
@@ -766,6 +771,17 @@ def kept_ids(msgs: list[dict], cfg: dict | None = None) -> set[str]:
         print(f"mail_tagger: keep check failed, no hosted call this pass: {str(e)[:120]}",
               file=sys.stderr)
         return {m.get("id") for m in msgs}
+
+
+def _no_local_tagger() -> bool:
+    """True where no model of the user's own is set up to tag kept mail: it
+    then gets the marker alone at once, and waits for nobody."""
+    try:
+        import model_routing
+        import remote_llm
+        return not model_routing.keeps_mail(remote_llm.config())
+    except Exception:
+        return False
 
 
 def _hosted_tagger() -> bool:
@@ -955,8 +971,8 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
     When the tagger runs on a hosted model, a message kept from hosted
     models (kept_ids) goes to the local model (`local_asker`, ask_remote)
     in a batch of its own, never to the hosted one; when the local model
-    fails on it WAIT_TRIES times it gets the marker alone and counts as
-    kept_skipped.
+    fails on it WAIT_TRIES times, or none is set up, it gets the marker
+    alone and counts as kept_skipped.
     With `wait` (a tick), mail with no answer waits in the state and one
     pass asks for TICK_BATCHES batches at most (the module docstring);
     without it (a backfill, which a person runs again) the pass takes all
@@ -1017,6 +1033,10 @@ def tag_messages(msgs: list[dict], *, graph, state: dict, dry_run: bool,
     for who, part in (("hosted", [m for m in todo if m["id"] not in kept]),
                       ("local", [m for m in todo if m["id"] in kept])):
         local = who == "local"
+        if local and part and local_asker is None and not paused and _no_local_tagger():
+            for m in part:
+                kept_skipped += put(m, [MARKER], {"kept": True})
+            continue
         size = _batch_size(state, who) if wait else BATCH_CAP
         batches = _batches(part, waiting, size)
         asked, rest = batches, []

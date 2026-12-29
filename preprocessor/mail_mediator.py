@@ -1222,8 +1222,8 @@ def _gate_error(tool, verb, run_id, e, argv=()) -> str:
     if not files and (not cron or not (gmail or chats or tool == "graph_actions")):
         return ""
     try:
-        import remote_llm
-        if not remote_llm.enforcing("mail"):
+        import mail_privacy
+        if not mail_privacy.gate_on():
             return ""
     except Exception:
         pass

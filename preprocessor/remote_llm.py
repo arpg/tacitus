@@ -1719,17 +1719,19 @@ SWITCHES = {"mail": ("off", "shadow", "enforce", "ghost", "sealed"),
 # every other switch starts `off`. Never a default at read time: config()
 # reads a missing key, a damaged file and an unreadable one as `off`.
 FRESH_SWITCHES = {"chat_reads": "full"}
-# `chat_reads` limits a mail read only while the mail gate is on (mail_privacy
-# ._release returns every read as it is with the gate off), so no text may
-# name `set chat_reads off` as a protection without the gate and the keep list.
+# With the mail gate off `chat_reads` limits a read only of mail that a rule the
+# user stated keeps (mail_privacy._release), so no text may name `set chat_reads
+# off` as a protection of all kept mail without the gate and the keep list.
 FRESH_NOTE = ("note: on this new install, a chat message you type lets the assistant read any of your mail in "
-              "full. The mail gate starts off, and while it is off scheduled runs read any mail in full too. "
+              "full. The mail gate starts off, and while it is off scheduled runs read mail in full too, but "
+              "for what a privacy rule you state keeps back. "
               "To hold back the mail your keep list and privacy rules keep, run both: "
               "python3 preprocessor/remote_llm.py set mail enforce, and "
               "python3 preprocessor/remote_llm.py set chat_reads off. If a mailbox holds regulated data, read "
               "\"A mailbox with regulated data\" in docs/remote-llm.md before you connect it")
-GATE_OFF_NOTE = ("note: the mail gate is off, so every run still reads any mail in full. `chat_reads off` holds "
-                 "back the mail your keep list and privacy rules keep only while the gate is on; to turn it on, run: "
+GATE_OFF_NOTE = ("note: the mail gate is off, so every run still reads mail in full, but for what a privacy rule you "
+                 "stated keeps back. Your keep list and the rule for applicant mail hold only while the gate is on; "
+                 "to turn it on, run: "
                  "python3 preprocessor/remote_llm.py set mail enforce")
 
 

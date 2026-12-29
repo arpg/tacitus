@@ -223,15 +223,16 @@ def drop_claims(mediated: bool) -> None:
 
 
 def lane_sees_text(msg: dict) -> bool:
-    """Whether a lane that reads this draft gets its text: the mail gate is
-    not at a level that changes reads, or the draft reads `full`
+    """Whether a lane that reads this draft gets its text: no rule
+    holds mail back from it (mail_privacy.gate_on), or the draft reads `full`
     (draft_capture's keep decision). False when either cannot be told."""
     try:
-        import remote_llm
-        if remote_llm.mode("mail") not in ("enforce", "ghost", "sealed"):
+        import mail_privacy
+        if not mail_privacy.gate_on():
             return True
         import draft_capture
-        return draft_capture.keep_level(msg) == "full"
+        import style_profiles
+        return draft_capture.keep_level(msg, style_profiles._Keep(gate=True)) == "full"
     except Exception:
         return False
 

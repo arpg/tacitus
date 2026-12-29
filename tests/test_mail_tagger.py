@@ -374,6 +374,7 @@ def run(tmp_path, monkeypatch):
     ask_once(monkeypatch, mt._owner_trust)
     monkeypatch.setattr(mt, "_hosted_tagger", lambda: True)
     monkeypatch.setattr(mt, "kept_ids", lambda msgs, cfg=None: set())
+    monkeypatch.setattr(mt, "_no_local_tagger", lambda: False)
     routed = []
 
     def tick(box, model, at, **kw):

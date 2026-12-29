@@ -492,7 +492,7 @@ def kept_title(level: str, *, day: str = "", who: str = "", subject: str = "", d
     try:
         return _keep().kept_line(level, day=day, who=who, subject=subject, draft=draft)
     except Exception:
-        return "A kept message needs you. Open it in Outlook."
+        return "A kept message needs you. Open it in your mail app."
 
 
 def kept_name() -> str:

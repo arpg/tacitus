@@ -472,16 +472,20 @@ def test_with_the_mail_gate_off_the_light_says_what_is_still_held(env):
     _config(env, mail="off")
     _store(env, raw="{")
     assert (_tagger(), _plugin(), _digest(), _row()) == ({"m1"}, pr.UNREAD, "", "facts")
-    _said("your privacy rules cannot be read", LANES_HOLD)
-    assert "Teams" not in pr.doctor_row()[2]
+    # nobody can tell whom a rule of his names, so every read is held
+    _said("your privacy rules cannot be read", GATE_HOLDS)
     _store(env)
     _config(env, mail="off", keep_from_frontier=None)
     _said("your keep list cannot be read", LANES_HOLD)
-    # with no model of the owner's own, nothing is held and nothing is said
+    # with no model of the owner's own the keep list holds nothing back, and
+    # rules that can be read hold back the people they name alone
     _config(env, raw='{"mail": "off"}')
-    _store(env, raw="{")
     assert (_tagger(), _plugin(), _digest(), _row()) == (set(), "", "Lunch tomorrow?", "full")
     assert _light() == [] and pr.repairs() == []
+    # rules that cannot be read hold everything there too, and it is said
+    _store(env, raw="{")
+    assert (_tagger(), _plugin(), _digest(), _row()) == ({"m1"}, pr.UNREAD, "", "facts")
+    _said("your privacy rules cannot be read", GATE_HOLDS)
 
 
 def test_the_sentinel_says_it_where_there_is_no_light(env, monkeypatch, tmp_path):
@@ -729,7 +733,11 @@ def test_a_scheduled_teams_read_is_refused_when_its_check_fails(env, monkeypatch
     assert got.endswith("refused for a cron lane.")
     # another verb of a plugin is no Teams read
     assert mail_mediator._gate_error("plugin:chat-reader", "status", "cron-morning-1", boom, ["status"]) == ""
+    # with the gate off a rule the owner stated is still in force, and with none nothing is
     _config(env, mail="off")
+    assert mail_mediator._gate_error(tool, verb, "cron-morning-1", boom, [verb]).endswith("for a cron lane.")
+    owner_trust.write_owner_file(env / pr.STORE_FILE, b'{"version": 1, "rules": []}', mode=0o600)
+    _fresh()
     assert mail_mediator._gate_error(tool, verb, "cron-morning-1", boom, [verb]) == ""
 
 

@@ -3881,22 +3881,27 @@ def keep_admissions_digest(data: dict, cfg: dict | None = None, *, index: dict |
     up, each message kept from hosted models (privacy_rules.py: applicant
     mail is, by default) loses its text: a summary-level one carries the
     local model's record instead, a local or facts one nothing but its
-    subject, date and flags. With no local model the input is as before,
-    less the mark of its reader (WHOLE_SCORE)."""
+    subject, date and flags. With no local model only the rules the user
+    stated keep a message (privacy_rules.stated), and with none of them the
+    input is as it was read, less the mark of its reader (WHOLE_SCORE)."""
     import admissions_filter as af
     import remote_llm
     import model_routing
     cfg = cfg if cfg is not None else remote_llm.config()
-    if not model_routing.keeps_mail(cfg):
+    import privacy_rules
+    alone = not model_routing.keeps_mail(cfg)
+    if alone and not privacy_rules.stated_holds():
         for g in data.get("digests") or []:
             for m in g.get("messages") or []:
                 m.pop(af.WHOLE_SCORE, None)
         return data
     import mail_gate
     import mail_privacy
-    import privacy_rules
     index = index if index is not None else mail_privacy.load_index()
     ctx = ctx if ctx is not None else mail_privacy.keep_context(cfg)
+    if alone:
+        ctx = privacy_rules.stated(ctx)
+        cfg = ctx["cfg"]
     kept = 0
     for g in data.get("digests") or []:
         for m in g.get("messages") or []:

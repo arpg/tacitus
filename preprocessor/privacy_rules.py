@@ -63,6 +63,13 @@ The level comes from matchers checked in this order:
   attachments  the files on topic mail stay local at every level; a
                file is read only at full.
 
+With a local model and the mail switch on, every matcher above counts. The
+rules the user stated himself hold on every other install too (stated_holds):
+with no local model, or with the mail switch off, mail one of them keeps is
+decided by them alone (stated), the keep list and the built-in rules stay out
+of it, and a rule at `summary` holds at `facts`, since nobody writes a summary
+of the mail there.
+
 A Teams chat is held to the keep list and the person, name and domain
 rules (chat_decision), for every person in it.
 
@@ -844,6 +851,7 @@ def _store_mark():
 def reset() -> None:
     """Drop the cached context (a test, or a write that changes it)."""
     _CTX.update(at=0.0, ctx=None)
+    _STATED_HELD.update(at=0.0, holds=None)
 
 
 def _user_addresses() -> set[str]:
@@ -926,8 +934,55 @@ def build_context(cfg: dict | None = None, *, data: dict | None = None, rules: l
     if af_ctx is None:
         af_ctx = _admissions_context(user, engaged, own_convs)
     return {"cfg": cfg, "keep": remote_llm.keep_list(cfg), "rules": rules, "own_convs": own_convs,
-            "engaged": engaged, "user": user, "af": af_ctx,
+            "engaged": engaged, "user": user, "af": af_ctx, "rules_unread": unread,
             "unread": unread or bool(cfg.get("keep_unread")), "opened": opened}
+
+
+# ── the rules the user stated, on every install ───────────────────────
+
+# What a stated rule can match to keep mail back by itself: `engaged` only
+# loosens the topic rule, and `participant` is the keep list's.
+_STATED = (*PERSON_MATCHES, "topic", "attachments")
+_STATED_HELD: dict = {"at": 0.0, "holds": None, "store": None}
+
+
+def stated_holds() -> bool:
+    """True when a rule the user stated keeps mail back, so it is in force
+    with no local model and with the mail switch off. A store that cannot be
+    read, or an entry of it, counts: nobody can say whom it names. An
+    install with no such rule pays one look at the store's time stamp, and
+    no store is made for the answer. Owner process; False elsewhere, where
+    an item's own label says its level (mail_privacy.sync_levels)."""
+    if not owner():
+        return False
+    now, mark = time.monotonic(), _store_mark()
+    held = dict(_STATED_HELD)
+    if held["holds"] is not None and now - held["at"] < CTX_TTL_S and held["store"] == mark:
+        return held["holds"]
+    try:
+        data = read_store()
+        if data is None:
+            data = _owner_data() if _legacy() else {"rules": []}
+        holds = bool(data.get("unread") or unreadable(data)) or any(
+            not r["builtin"] and r["match"] in _STATED and r["level"] != "full" for r in effective(data))
+    except Exception as e:
+        print(f"privacy_rules: the rules in force are unreadable, mail is held: {str(e)[:120]}", file=sys.stderr)
+        return True
+    _STATED_HELD.update(at=now, holds=holds, store=_store_mark())
+    return holds
+
+
+def stated(ctx: dict) -> dict:
+    """The decision context with the user's stated rules alone (`stated`):
+    no keep list and no built-in rule, applicant mail only by a rule he
+    stated for it, and `facts` where a rule says `summary`."""
+    rules = [{**r, "level": "facts"} if r.get("level") == "summary" else r
+             for r in ctx.get("rules") or [] if not r.get("builtin")]
+    keep = {"domains": [], "addresses": [],
+            "admissions": any(r.get("match") in ("topic", "attachments") for r in rules)}
+    cfg = {**(ctx.get("cfg") or {}), remote_llm.KEEP_KEY: keep, "keep_unread": [], "keep_held": []}
+    return {**ctx, "cfg": cfg, "keep": keep, "rules": rules, "unread": bool(ctx.get("rules_unread")),
+            "stated": True, "quoted_levels": {}}
 
 
 def context(*, refresh: bool = False) -> dict:
@@ -1163,7 +1218,9 @@ def decide(facts: dict, *, sender: str = "", name: str = "", conv: str = "", own
         return {"level": level, "reason": reason if level != "full" else "", "rule": rule,
                 "files_kept": bool(files) or level != "full", "engaged": engaged}
 
-    listed = str(facts.get("listed") or "")
+    # The record names the keep list as it was read then; a decision by the
+    # stated rules alone does not count it.
+    listed = "" if ctx.get("stated") else str(facts.get("listed") or "")
     if not listed:
         for a in people:
             listed = remote_llm.keep_reason(a, ctx.get("cfg") or {})
@@ -1354,20 +1411,34 @@ def name_openers(data: dict | None = None) -> list[str]:
     return [r["id"] for r in effective(data) if r.get("match") == "name" and r.get("level") in OPEN_LEVELS]
 
 
+def _damaged() -> tuple[str, list[int]]:
+    """(the rules file that cannot be read, the numbers of its entries that
+    cannot be), ("", []) when all of it is read."""
+    try:
+        data = rules_data()
+        return str(data.get("unread") or ""), unreadable(data)
+    except Exception:
+        return str(store_path()), []
+
+
 def _holding(cfg: dict) -> str:
-    """What holds mail back while the rules cannot be read: `gate`, the mail
-    gate on every read; `lanes`, with the gate off, the places that apply
-    the rules on their own (model_routing.keeps_mail); '' when nothing does."""
+    """What holds mail back while the rules cannot be read: `gate`, every
+    read, by the mail gate or, with it off, because the user's own rules are
+    the ones that cannot be read (stated_holds); `lanes`, the places that
+    apply the rules on their own (model_routing.keeps_mail); '' when nothing
+    does."""
     import model_routing
-    return "gate" if remote_llm.enforcing("mail", cfg) else "lanes" if model_routing.keeps_mail(cfg) else ""
+    if remote_llm.enforcing("mail", cfg) or (stated_holds() and any(_damaged())):
+        return "gate"
+    return "lanes" if model_routing.keeps_mail(cfg) else ""
 
 
 def repairs(cfg: dict | None = None) -> list[str]:
     """What of the owner's rules, keep list and mail gate settings cannot be
     read, or names a model that cannot be used while the keep list holds for
     it, each with what it does until then and the step that repairs it;
-    [] when all is read, and when no mail is held back for it (no model of
-    the owner's own and the gate off). An entry is named by its number,
+    [] when all is read, and when no mail is held back for it (the rules are
+    read, with no model of the owner's own and the gate off). An entry is named by its number,
     never by its text."""
     cfg = cfg if cfg is not None else remote_llm.config()
     holding = _holding(cfg)
@@ -1376,11 +1447,7 @@ def repairs(cfg: dict | None = None) -> list[str]:
     held = ("mail is held to its facts and every Teams chat is kept" if holding == "gate" else
             "mail is held to its facts where it is sorted, summed up, listed or handed to a plugin")
     out = []
-    try:
-        data = rules_data()
-        lost, bad = data.get("unread"), unreadable(data)
-    except Exception:
-        lost, bad = store_path(), []
+    lost, bad = _damaged()
     if lost:
         out.append(f"your privacy rules cannot be read, so {held}: repair {lost}, "
                    "or put back a copy of it from your backup")
