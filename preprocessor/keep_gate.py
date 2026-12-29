@@ -76,6 +76,7 @@ KEPT_DECISION = ("Kept on your own model, so no hosted model works on it. It nee
                  "open it in Outlook.")
 # Why a scheduled lane may not draft on a kept thread (draft_gate).
 KEPT_REFUSAL = "the thread is kept on the owner's own model"
+STATED_REFUSAL = "the owner keeps the thread private"  # where no local model works on it
 # A kept item where a list names it in a few words (Also open, Looks done).
 KEPT_NAME = "A kept message"
 # Set by the remote briefing for its own create-reply: the body is the
@@ -104,6 +105,15 @@ def kept(level) -> bool:
     return level in ("local", "facts")
 
 
+def mail_app() -> str:
+    """Where the user opens a message himself, for a kept item's line."""
+    try:
+        import accounts
+        return "Outlook" if accounts.configured("mail") == "graph" else "your mail app"
+    except Exception:
+        return "your mail app"
+
+
 def kept_line(level: str, *, day: str = "", who: str = "", subject: str = "", link: str = "",
               draft: bool = False) -> str:
     """The whole line a channel that hosted turns read shows for an item
@@ -120,7 +130,7 @@ def kept_line(level: str, *, day: str = "", who: str = "", subject: str = "", li
     about = f": {subject}" if subject else ""
     if draft:
         return f"A reply to the kept message{frm}{on} is ready{about}."
-    opener = f"<{link}|Open it in Outlook>" if link else "Open it in Outlook"
+    opener = f"<{link}|Open it in {mail_app()}>" if link else f"Open it in {mail_app()}"
     return f"A kept message{frm}{on} needs you{about}. {opener}."
 
 
@@ -259,11 +269,15 @@ def rules_level(item: dict, cfg: dict, ctx: dict) -> str:
     """The level the privacy rules give the people an item names, as they
     give it to a message (privacy_rules.decide): each person who asked is
     its sender, and the ones on its To and Cc lines are copied on it. The
-    user's own addresses count for nothing. `full` where no keep level is
-    in force (model_routing.keeps_mail). No mail and no record is read."""
+    user's own addresses count for nothing. Where no keep level is in force
+    (model_routing.keeps_mail), the rules the user stated count alone, and
+    `full` with none (privacy_rules.stated_holds). No mail and no record is
+    read."""
     import model_routing
     if not model_routing.keeps_mail(cfg):
-        return "full"
+        if not privacy_rules.stated_holds():
+            return "full"
+        ctx = privacy_rules.stated(ctx)
     user = ctx.get("user") or ()
     earlier, senders, copied = ([a for a in found if a not in user]
                                 for found in (_earlier(item), _senders(item), _copied(item)))
@@ -288,9 +302,12 @@ def _records():
 
 def _record_level(item: dict, cfg: dict, index: dict, ctx: dict) -> str:
     import mail_privacy
+    import model_routing
     import remote_llm
     level = "full"
     conv, mid = _ids(item)
+    if not model_routing.keeps_mail(cfg) and privacy_rules.stated_holds():
+        ctx = privacy_rules.stated(ctx)   # the rules the user stated alone
     if conv:
         level = privacy_rules.stricter(level, mail_privacy.conversation_level(conv, index, ctx))
     rec = index["by_id"].get(mid) if mid else None
@@ -303,8 +320,7 @@ def _record_level(item: dict, cfg: dict, index: dict, ctx: dict) -> str:
     if ctx.get("unread") and _from_mail(item):
         # Nobody can say whom the rules name, so mail with no record yet is
         # as kept as mail with one (privacy_rules.decide).
-        import model_routing
-        if model_routing.keeps_mail(cfg):
+        if model_routing.keeps_mail(cfg) or (ctx.get("rules_unread") and privacy_rules.stated_holds()):
             level = privacy_rules.stricter(level, "facts")
     return level
 
@@ -439,7 +455,8 @@ def split_handoffs(items: Iterable[dict], *, records=None,
 def refusal(items: Iterable[dict] = (), *, conversation_id: str = "", records=None,
             local_writer: bool = False) -> str:
     """'' when a scheduled lane may draft on these rows and this thread,
-    else KEPT_REFUSAL: never at `local`; at `facts` only when the body is
+    else KEPT_REFUSAL (STATED_REFUSAL where the rules the user stated hold
+    alone): never at `local`; at `facts` only when the body is
     the local writer's (`local_writer`), never a hosted model's. Fails
     closed as levels() does."""
     pool = [i for i in items if isinstance(i, dict)]
@@ -449,5 +466,6 @@ def refusal(items: Iterable[dict] = (), *, conversation_id: str = "", records=No
         return ""
     level = stricter(*levels(pool, key=lambda i: str(id(i)), records=records).values())
     if level == "local" or (level == "facts" and not local_writer):
-        return KEPT_REFUSAL
+        import mail_privacy
+        return STATED_REFUSAL if mail_privacy.by_stated_rules() else KEPT_REFUSAL
     return ""

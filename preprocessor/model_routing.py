@@ -274,8 +274,10 @@ def keep_floor(pick: int = 0) -> str:
 # Under the row, what Hosted means for a task with no Claude-or-Codex
 # choice: (plain, technical).
 HOSTED_NOTES = {
-    "mail": ("On Claude or Codex: the model that does each task reads the whole message.",
-             "Hosted turns the mail gate off: the lanes, on Claude or Codex, read the mail itself."),
+    "mail": ("On Claude or Codex: the model that does each task reads the whole message. It gets none "
+             "of the mail that a rule of yours keeps private.",
+             "Hosted turns the mail gate off: the lanes, on Claude or Codex, read the mail itself, "
+             "less what a rule you stated keeps private."),
     "drafting": ("On Claude or Codex: the model that asks for the reply writes it.",
                  "Hosted turns the writer off: the turn's own model (Claude or Codex) writes the body."),
 }

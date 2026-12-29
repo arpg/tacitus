@@ -3260,8 +3260,10 @@ def check_privacy_rules():
         import privacy_rules
         cfg = remote_llm.config()
         if not model_routing.keeps_mail(cfg):
-            detail = "no local model set up: every lane reads mail as it is"
-            fixes = []
+            own = privacy_rules.stated_holds()
+            detail = ("no local model set up: mail that a rule of yours keeps stays private, and every lane reads "
+                      "the rest as it is" if own else "no local model set up: every lane reads mail as it is")
+            fixes = privacy_rules.repairs(cfg) if own else []
             if cfg.get("endpoint_unused"):
                 fixes.append("remote-llm.json names a model of your own that cannot be used: correct its endpoint "
                              "(https) and model (docs/remote-llm.md), or take them out")
@@ -3318,7 +3320,9 @@ def check_chat_reads():
     try:
         import remote_llm
         cfg = remote_llm.config()
+        import privacy_rules
         gate = remote_llm.enforcing("mail", cfg)
+        own = not gate and privacy_rules.stated_holds()
         full = cfg.get("chat_reads") == "full"
         handoff = cfg.get("handoff_reads") == "full"
     except Exception as e:
@@ -3329,7 +3333,9 @@ def check_chat_reads():
               " A file for the Claude app holds kept mail only as its keep level allows, and says what it left "
               f"out; an item you name and ask to include when you type the ask goes in {named}.")
     if not gate:
-        ok(name, "the mail gate is off: every lane reads mail as it is")
+        ok(name, "the mail gate is off: every lane reads mail as it is" if not own else
+           "the mail gate is off: mail that a rule of yours keeps stays private, and every lane reads the rest as it "
+           "is" + ("; a chat message you type lets that turn read all of it" if full else ""))
     elif full:
         ok(name, "a chat message you type lets that turn read any of your mail in full, kept mail too; "
                  "scheduled runs, plugins and button taps get what each keep level allows." + claude)

@@ -809,10 +809,12 @@ def owner_reads_full() -> bool:
 
 
 def _gate_on() -> bool:
-    """The mail gate changes what a lane reads (enforce, ghost, sealed).
-    A check that fails counts as on."""
+    """The mail gate changes what a lane reads (enforce, ghost, sealed), or
+    a rule the user stated does without it. A check that fails counts as
+    on."""
     try:
-        return remote_llm.enforcing("mail")
+        import mail_privacy
+        return mail_privacy.gate_on()
     except Exception:
         return True
 
@@ -893,7 +895,7 @@ class Route:
         if self._keep is None:
             try:
                 import style_profiles
-                self._keep = style_profiles._Keep()
+                self._keep = style_profiles._Keep(gate=True)
             except Exception:
                 return "local"
         return draft_capture.keep_level(msg, self._keep)

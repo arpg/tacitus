@@ -1327,9 +1327,9 @@ def _names_as_count(tool, verb, argv, run_id, out) -> str:
 
 def _gate_error(tool, verb, run_id, e) -> str:
     """The refusal of a read of mail, of a message's files or of Teams chats
-    when the gate itself fails, in every lane; '' for any other verb, with
-    the mail switch off (nothing is kept then), and for mail and chats in a
-    turn the owner opened his mail in full to. A thread he opened
+    when the gate itself fails, in every lane; '' for any other verb, where
+    nothing keeps mail back (mail_privacy.gate_on), and for mail and chats in
+    a turn the owner opened his mail in full to. A thread he opened
     (thread_keep) is no exception: only the gate can say whether another
     rule still keeps mail in it."""
     files, cron = (tool, verb) in FILE_READS, str(run_id or "").startswith("cron-")
@@ -1342,8 +1342,8 @@ def _gate_error(tool, verb, run_id, e) -> str:
     if not (files or chats or (tool, verb) in MAIL_READS or (cron and tool == "graph_actions")):
         return ""
     try:
-        import remote_llm
-        if not remote_llm.enforcing("mail"):
+        import mail_privacy
+        if not mail_privacy.gate_on():
             return ""
     except Exception:
         pass

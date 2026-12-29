@@ -2371,12 +2371,15 @@ you type lets the hosted model read any of your mail in full, mail you
 keep on this machine too. The same setting decides how much of a kept
 message goes into a file for the Claude app when you type an ask to
 include it. The mail gate stays off, and while it is off scheduled runs
-read any mail in full too.
+read any mail in full too, but for mail that a privacy rule you stated in
+chat keeps.
 
 `set chat_reads off` alone does not protect a mailbox with regulated data.
 It holds back only the mail your keep list and your privacy rules keep
-(applicant mail is one built-in rule), and only while the mail gate is on
-(`python3 preprocessor/remote_llm.py set mail enforce`). Before
+(applicant mail is one built-in rule). The keep list and the built-in rules
+hold a read back only while the mail gate is on
+(`python3 preprocessor/remote_llm.py set mail enforce`); a rule you stated
+holds without it. Before
 you connect such a mailbox, do each step in docs/remote-llm.md, "A mailbox
 with regulated data". The steps work after the root step
 (`sudo bash deploy/apply-host.sh`); before it, `init` and `set` refuse and

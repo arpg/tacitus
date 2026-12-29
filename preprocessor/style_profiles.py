@@ -380,9 +380,12 @@ class _Keep:
     """The keep decision for one write pass, in an owner process: the
     level of a sent message (mail_privacy.row_decision, the release
     filter's own) and of a contact as the keep list and the owner's rules
-    give it for that address alone. A decision that fails reads `local`."""
+    give it for that address alone. A decision that fails reads `local`.
+    With `gate` it decides as a check of a read does (mail_privacy.
+    gate_context): with the mail gate off, by the rules the user stated
+    alone."""
 
-    def __init__(self):
+    def __init__(self, gate: bool = False):
         # The rules cannot be read: every contact reads kept, for now.
         self.unread = False
         try:
@@ -390,7 +393,8 @@ class _Keep:
             import remote_llm
             self.mp, self.rl = mail_privacy, remote_llm
             self.cfg = remote_llm.config()
-            self.ctx = mail_privacy.keep_context(self.cfg)
+            self.ctx = (mail_privacy.gate_context if gate else mail_privacy.keep_context)(self.cfg)
+            self.cfg = self.ctx["cfg"] if gate else self.cfg
             self.unread = bool(self.ctx.get("unread"))
             self.index = None
             self.ok = True

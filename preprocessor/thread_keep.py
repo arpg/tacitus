@@ -23,6 +23,12 @@ from the records at hand (no mail read, no model), else by the next mail
 tick. Keep it private again writes the briefs of the thread's closed rows
 too, and with no record of the thread left a brief that says nothing, on the
 owner's machine alone.
+
+With no local model, or the mail switch off, the rules the owner stated hold
+alone (privacy_rules.stated_holds) and no record says what a thread holds.
+The button is the same there: where he stated a rule about applicant mail,
+the thread of the opened item is read from the mailbox, in this process, to
+see whether that rule keeps it.
 """
 from __future__ import annotations
 
@@ -37,6 +43,8 @@ WHY = {"list": "Your keep list keeps this thread private.",
        "many": "This thread quotes too many people to check each one, so it stays private.",
        "model": "Your own model held back part of this thread, so it stays private.",
        "row": "This item was written from private mail, so it stays private."}
+# How a rule he stated is taken back, where no other model reads the mail.
+END_RULE = " To end that rule, tell {assistant} in chat."
 # What the hosted models may read of the thread once it is kept again, by its level then.
 AGAIN = {"local": "Done. This thread is private again.",
          "facts": "Done. {names} can see only who wrote, when and the subject again.",
@@ -52,8 +60,8 @@ def _hosted() -> list[str]:
     """The names of the hosted models in use here; [] with none, or when
     mail is not kept from them at all."""
     import model_routing
-    import remote_llm
-    if not remote_llm.enforcing("mail"):
+    import mail_privacy
+    if not mail_privacy.gate_on():
         return []
     return [model_routing.MODEL_NAMES.get(m, m) for m in model_routing.set_up()]
 
@@ -87,6 +95,8 @@ def state(conv: str, row: dict | None = None) -> dict:
         import mail_privacy
         import remote_llm
         cfg, index, ctx = keep_gate._records()
+        if mail_privacy.by_stated_rules(cfg):
+            return _by_stated(conv, row or {}, index, privacy_rules.stated(ctx), _names(names))
         recs = index["by_conv"].get(conv) or []
         if not recs or ctx.get("unread"):
             return {}
@@ -112,6 +122,35 @@ def state(conv: str, row: dict | None = None) -> dict:
         return {}
 
 
+def _by_stated(conv: str, row: dict, index: dict, ctx: dict, names: str) -> dict:
+    """state() where the rules the owner stated hold alone. The mailbox is
+    read only where he stated a rule about applicant mail and has not opened
+    the thread; a read that fails raises, and nothing is offered."""
+    import brand
+    import keep_gate
+    import mail_privacy
+    if ctx.get("unread"):
+        return {}
+    opened = set(ctx.get("opened", ()))
+    stated = {r.get("match") for r in ctx["rules"] if r.get("level") != "full"}
+    out = {"open": conv in opened, "can": False, "why": "", "names": names, "files": "attachments" in stated}
+    if keep_gate.rules_level(row, ctx["cfg"], ctx) != "full":
+        return {**out, "why": WHY["rule"] + END_RULE.format(assistant=brand.assistant())}
+    if out["open"]:
+        return out
+    if "topic" not in stated:
+        return {}
+    mid = str(row.get("source_message_id") or "")
+
+    def level(ctx):
+        return mail_privacy.mailbox_level(conv, mid, index=index, ctx=ctx)
+    if level(ctx) == "full":
+        return {}
+    if level({**ctx, "opened": {*opened, conv}}) != "full":
+        return {**out, "why": WHY["rule"] + END_RULE.format(assistant=brand.assistant())}
+    return {**out, "can": True}
+
+
 def show(conv: str, on: bool, row: dict | None = None) -> dict:
     """The owner's click: open the thread `conv` to the hosted models, or
     (`on` False) keep it private again. {"ok", "said"}; a second click
@@ -135,8 +174,9 @@ def _again(conv: str, names: str) -> str:
     try:
         import keep_gate
         import mail_privacy
-        _cfg, index, ctx = keep_gate._records()
-        if not index["by_conv"].get(conv):  # no record is left, so nobody knows its level
+        cfg, index, ctx = keep_gate._records()
+        # no record is left, or the rules he stated hold alone: nobody knows its level
+        if not index["by_conv"].get(conv) or mail_privacy.by_stated_rules(cfg):
             return RULES_AGAIN
         level = mail_privacy.conversation_level(conv, index, ctx)
     except Exception as e:
@@ -169,6 +209,8 @@ def _briefs(conv: str, on: bool) -> bool:
         got = mail_privacy.sync_briefs(rows=rows + shut, cap=0, shut=not on)
         if got.get("errors"):
             return False
+        if mail_privacy.by_stated_rules():
+            return True     # no brief is made there, and the rows have their labels
         recs = keep_gate._records()
         level = mail_privacy.conversation_level(conv, recs[1], recs[2])
         if not on and not got.get("skipped") and not recs[1]["by_conv"].get(conv):

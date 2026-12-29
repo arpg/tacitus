@@ -577,9 +577,17 @@ def test_the_files_of_kept_gmail_mail_stay_with_the_mail(env, monkeypatch):
     for run in (CHAT, CRON):
         assert pre("gmail_client", "download-attachment", "g4", run).startswith(
             "The mail gate could not check this read")
-    # with the gate off the read runs unchecked, and nothing is fetched for it
+    # with the gate off a rule the owner stated is still checked, and the keep list is not
     _write_cfg(env, mail="off")
+    assert pre("gmail_client", "download-attachment", "g4", CRON).startswith("The mail gate could not check")
+    monkeypatch.setattr(mp, "_gmail_message", fetch)
     assert pre("gmail_client", "download-attachment", "g1", CRON) == ""
+    assert "private by a rule of yours" in pre("gmail_client", "download-attachment", "g3", CRON)
+    # with no such rule the read runs unchecked, and nothing is fetched for it
+    pr.change(lambda s: s.update(rules=[]))
+    pr.reset()
+    asked.clear()
+    assert pre("gmail_client", "download-attachment", "g3", CRON) == "" and asked == []
 
 
 class _Drafts:
@@ -664,12 +672,14 @@ def test_a_draft_verb_gives_the_number_of_files_the_run_gets_no_list_of(env, mon
             else:
                 assert out["attachments"] == 1 and out["error"] == printed["error"]
     assert set(asked) == {("g1", OWN_ACCOUNT)}
-    # a mailbox that cannot be read gives the number too, and with the gate off nothing is asked
+    # a mailbox that cannot be read gives the number too, and with the gate off and no rule of his nothing is asked
     row.update(gmail(frm=PLAIN), sender=PLAIN)
     call = ("create-forward", [*where, "--message-id", "g1"], CHAT, gc.create_forward(OWN_ACCOUNT, "g1", [ME], "See."))
     monkeypatch.setattr(mp, "_gmail_message", lambda *a: (_ for _ in ()).throw(OSError("down")))
     assert _answers(monkeypatch, tool, *call)[0]["attachments_not_carried"] == 2
     _write_cfg(env, mail="off")
+    assert _answers(monkeypatch, tool, *call)[0]["attachments_not_carried"] == 2      # his rule for Pat holds
+    pr.change(lambda s: s.update(rules=[r for r in s["rules"] if r["id"] in pr.DEFAULT_IDS]))
     assert _answers(monkeypatch, tool, *call)[0] == call[-1]
 
 
@@ -930,12 +940,15 @@ def test_a_gmail_thread_and_a_search_are_one_row_each(summary_rule):
 
 
 def test_with_the_gate_only_watching_a_gmail_read_is_counted_from_its_rows(summary_rule):
+    # The keep list holds nothing back there; a rule he stated does, at its facts.
     _write_cfg(summary_rule, mail="shadow")
+    rows = _log(*GET, CHAT, gmail(frm=KEPT))
+    assert (rows[-1]["provider"], rows[-1]["levels"], rows[-1]["read"]) == ("gmail", {"local": 1}, {"full": 1})
     rows = _log(*GET, CHAT, gmail(frm=SUMMARY))
-    assert (rows[-1]["provider"], rows[-1]["levels"], rows[-1]["read"]) == ("gmail", {"summary": 1}, {"full": 1})
-    assert ASKED == [] and MODEL["calls"] == []
+    assert (rows[-1]["levels"], rows[-1]["read"]) == ({"facts": 1}, {"facts": 1})
+    assert MODEL["calls"] == []
     _write_cfg(summary_rule, mail="off")
-    assert len(_log(*GET, CHAT, gmail(frm=SUMMARY))) == 1
+    assert len(_log(*GET, CHAT, gmail(frm=SUMMARY))) == 2
 
 
 def test_an_outlook_release_row_names_its_provider(env):

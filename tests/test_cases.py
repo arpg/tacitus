@@ -508,7 +508,7 @@ def test_a_kept_case_names_nothing_where_a_hosted_model_reads(conn):
     assert all(set(d) == {"id", "due", "own_due", "method", "state", "ledger_id", "delivered_at"}
                for d in v["parts"])
     assert cases.summary_line(c, today=date(2026, 11, 22)) == \
-        "Review (kept on your own model): report due Dec 1."
+        "Review (kept private): report due Dec 1."
 
 
 def test_the_version_changes_with_the_case_and_moves_follow_its_state(conn):

@@ -155,7 +155,7 @@ class Kind:
         return f"{self.noun} for {who}"
 
     def kept_head(self) -> str:
-        return f"{self.noun} (kept on your own model)"
+        return f"{self.noun} (kept private)"
 
     def moves(self) -> dict:
         """The state moves a part allows; every open state may also go to

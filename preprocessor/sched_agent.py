@@ -1673,8 +1673,8 @@ def _keep_levels():
     import keep_gate
     import mail_privacy
     import privacy_rules
-    cfg = _rl.config()
-    ctx = mail_privacy.keep_context(cfg)
+    ctx = mail_privacy.gate_context(_rl.config())
+    cfg = ctx["cfg"]
     records = keep_gate._records()
 
     def levels(thread: str, mid: str, addrs: list[str]) -> str:
@@ -1775,7 +1775,8 @@ def _backstop_writes(job: dict, turn: dict, results: list[dict]) -> list[str]:
     staged event reads as kept on the machine."""
     writes = turn.get("writes") or []
     try:
-        gate = _rl.mode("mail") in ("enforce", "ghost", "sealed")
+        import mail_privacy
+        gate = mail_privacy.gate_on()
     except Exception:
         gate = True
     levels = None

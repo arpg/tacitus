@@ -665,7 +665,9 @@ the thread or to the person: the engaged-person store, filled from sent
 mail; a sender the user moved back out of the admissions folder; a thread
 the user opened with its button, `preprocessor/thread_keep.py`; never the
 message's own words or its Cc line). The keep list in the
-owner-private config is a floor no stored rule raises. Applicant mail is `local` until the user writes back, then
+owner-private config is a floor no stored rule raises. With no local model, or the mail switch off, the rules the user stated hold
+alone (`privacy_rules.stated_holds`, `mail_privacy.gate_context`): a reader gets one fixed sentence in
+place of the text, and no model makes a summary (docs/remote-llm.md, "Rules with no local model"). Applicant mail is `local` until the user writes back, then
 `summary`, the owner's ceiling, so the ledger, the scheduling sweep and the
 thread brief track it. The files of kept mail, and of applicant mail at every
 level, reach no lane: the mediator decides each file read from the message

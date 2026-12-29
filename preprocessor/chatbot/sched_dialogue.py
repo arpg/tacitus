@@ -538,6 +538,29 @@ def _sweep_invite_offers() -> None:
     _io.sweep_cards(_invite_hooks())
 
 
+def _sched_private(req: dict) -> bool:
+    """Whether a rule the user stated keeps this request's mail private where
+    no local model works on it: no thread opens on it and no model turn takes
+    it. The queue holds a request for hours and a rule can be newer. A check
+    that fails says yes."""
+    try:
+        import keep_gate
+        import mail_privacy
+        import remote_llm
+        cfg = remote_llm.config()
+        if not mail_privacy.by_stated_rules(cfg):
+            return False
+        if keep_gate.kept(keep_gate.levels([req], key=lambda r: "it").get("it", "local")):
+            return True
+        # No record of the message says yet what a rule newer than the last
+        # look at the inbox makes of its words.
+        ctx = mail_privacy.gate_context(cfg)
+        return keep_gate.kept(mail_privacy.row_decision(req, mail_privacy.load_index(), cfg, ctx)[1]["level"])
+    except Exception as e:
+        log.warning(f"a scheduling request's privacy level was not read: {e}")
+        return True
+
+
 def _scheduling_proactive_tick():
     """One pass: open at most one new scheduling request as a channel
     dialogue, or carry one already open forward. One conversation is one
@@ -559,7 +582,7 @@ def _scheduling_proactive_tick():
     seen = _sched_seen()
     for req in reqs:
         cid = req.get("conversation_id") or req.get("source_message_id") or ""
-        if not cid:
+        if not cid or _sched_private(req):
             continue
         name = req.get("from_name") or req.get("from") or "someone"
         subject = req.get("subject", "(no subject)")

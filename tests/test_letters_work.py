@@ -164,7 +164,7 @@ def test_a_kept_case_gets_no_names_and_no_reply(ea):
     assert out["email"] == "none" and "next" not in out
     text = json.dumps(out)
     assert "Rowan" not in text and "Harbor" not in text and "example.org" not in text
-    assert "kept on your own model" in out["owner_line"]
+    assert "kept private" in out["owner_line"]
     for verb in (lambda: lw.brief(st, "lc-1", owner_said="draft it"),
                  lambda: lw.collect(st, "lc-1", ["MSG-REQ"])):
         with pytest.raises(lw.LetterError):

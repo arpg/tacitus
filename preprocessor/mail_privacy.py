@@ -821,6 +821,34 @@ def keep_context(cfg: dict | None = None) -> dict:
     return ctx
 
 
+def by_stated_rules(cfg: dict | None = None) -> bool:
+    """True when the mail gate is off and a rule the user stated keeps mail
+    back all the same (privacy_rules.stated_holds): no local model is set up
+    here, or the mail switch is off. No summary is made of such mail."""
+    return not remote_llm.enforcing("mail", cfg) and privacy_rules.stated_holds()
+
+
+def gate_on(cfg: dict | None = None) -> bool:
+    """Whether a read is checked before a hosted model gets it: the mail
+    gate is on, or a rule the user stated keeps mail back without it."""
+    return remote_llm.enforcing("mail", cfg) or privacy_rules.stated_holds()
+
+
+def gate_context(cfg: dict | None = None) -> dict:
+    """keep_context() for a check of a read: with the mail gate off, the
+    rules the user stated alone (privacy_rules.stated)."""
+    ctx = keep_context(cfg)
+    return privacy_rules.stated(ctx) if by_stated_rules(cfg) else ctx
+
+
+def private_line(ctx: dict, *, files: bool = False) -> str:
+    """What a hosted model gets in place of mail that a stated rule keeps
+    where no local model works on it: one sentence it can pass on."""
+    why = "while your privacy rules cannot be read" if ctx.get("unread") else "by a rule of yours"
+    return (f"The files on this mail are private {why}: open them in your mail app." if files else
+            f"This mail is private {why}: open it in your mail app.")
+
+
 def keep_decision(msg: dict, body: str, cfg: dict, *, own: bool = False,
                   ctx: dict | None = None, index: dict | None = None) -> tuple[dict, dict]:
     """(facts, decision) for one Graph-shaped message and its text: the
@@ -873,7 +901,7 @@ def decision_of(rec: dict | None, *, index: dict | None = None, ctx: dict | None
     engaged)."""
     if not rec:
         return dict(_FULL)
-    if rec.get("status") == "withheld":
+    if rec.get("status") == "withheld" and not (ctx or {}).get("stated"):
         return {"level": "local", "reason": kept_reason(rec) or "withheld", "rule": "",
                 "files_kept": True, "engaged": ""}
     facts = facts_of(rec)
@@ -945,7 +973,7 @@ def files_reach_resident(dec: dict | None, cfg: dict | None = None) -> bool:
     host with no sandbox run as that account only for such files
     (pdf_child.extract)."""
     try:
-        return not remote_llm.enforcing("mail", cfg) or not (dec or {}).get("files_kept", True)
+        return not gate_on(cfg) or not (dec or {}).get("files_kept", True)
     except Exception:
         return False
 
@@ -957,13 +985,14 @@ def message_files_reach_resident(message_id: str, *, conv: str = "", index: dict
     and its thread, read here, keep no file (file_decision). False on any
     error."""
     try:
-        if not remote_llm.enforcing("mail", cfg):
+        if not gate_on(cfg):
             return True
         if not message_id:
             return False
         cfg = cfg if cfg is not None else remote_llm.config()
         index = index if index is not None else load_index()
-        ctx = keep_context(cfg)
+        ctx = gate_context(cfg)
+        cfg = ctx["cfg"]
         rec = index["by_id"].get(message_id)
         if rec is not None and decision_of(rec, index=index, ctx=ctx)["files_kept"]:
             return False
@@ -2422,6 +2451,21 @@ def _gmail_thread_level(thread: dict, thread_id: str, index: dict, cfg: dict, ct
     return level
 
 
+def mailbox_level(conv: str, mid: str = "", *, index: dict, ctx: dict) -> str:
+    """The keep level of one thread, from its messages as they are in the
+    mailbox now and the people their text quotes. Raises when they cannot
+    be read."""
+    import accounts
+    cfg = ctx["cfg"]
+    if accounts.configured("mail") == "gmail":
+        return _gmail_thread_level(_gmail_thread(conv, _gmail_default_account()), conv, index, cfg, ctx)
+    if not mid:
+        mid = next((str(m["id"]) for m in _thread_to_check(conv, _default_graph()) if m.get("id")), "")
+        if not mid:
+            raise RuntimeError("the thread could not be read")
+    return file_decision(mid, conv=conv, index=index, cfg=cfg, ctx=ctx)["level"]
+
+
 def _gmail_default_account() -> str:
     try:
         import mail_actions
@@ -2513,7 +2557,7 @@ def _gmail_precheck(verb: str, tool: str, argv: list, run_id: str) -> str:
     The message is no more open than its thread, which is read here too.
     A message or thread read is decided after it ran, from its own rows
     and its thread (release_filter)."""
-    if verb not in ("get-attachments", "download-attachment") or not remote_llm.enforcing("mail"):
+    if verb not in ("get-attachments", "download-attachment") or not gate_on():
         return ""
     cron = _cron_lane(run_id)
     if not cron and reads_full(run_turn(run_id)):
@@ -2523,8 +2567,8 @@ def _gmail_precheck(verb: str, tool: str, argv: list, run_id: str) -> str:
         mid = _flag_value(argv, "--message-id") or _gmail_draft_message(_flag_value(argv, "--draft-id"), account)
         if not mid:
             return ""  # the verb's own parser refuses it
-        cfg, index = remote_llm.config(), load_index()
-        ctx = keep_context(cfg)
+        ctx, index = gate_context(remote_llm.config()), load_index()
+        cfg = ctx["cfg"]
         message = _gmail_message(mid, account)
         row = _gmail_row(message)
         levels = _gmail_checked_levels("get-message", row, {}, {
@@ -2534,11 +2578,11 @@ def _gmail_precheck(verb: str, tool: str, argv: list, run_id: str) -> str:
     except Exception as e:
         return f"The mail gate could not check this read ({str(e)[:120]}); refused."
     if cron and dec["level"] == "local":
-        return KEPT_REFUSAL
+        return private_line(ctx) if ctx.get("stated") else KEPT_REFUSAL
     if verb in FILE_VERBS and (dec["level"] != "full" or dec.get("files_kept")):
-        return GMAIL_FILES_REFUSAL
+        return private_line(ctx, files=True) if ctx.get("stated") else GMAIL_FILES_REFUSAL
     if verb == "get-attachments" and dec["level"] == "local" and _fixed_line(run_id):
-        return GMAIL_FILES_REFUSAL
+        return private_line(ctx, files=True) if ctx.get("stated") else GMAIL_FILES_REFUSAL
     return ""
 
 
@@ -2589,9 +2633,11 @@ def _note_gmail_release(verb: str, run_id: str, stdout: str, model: str,
     level and what the lane read of each. The levels are the ones the read
     itself decided (`decided`, which release_filter filled for this read);
     with the gate not enforcing, the ones the rows give in code, with no
-    thread read."""
+    thread read, and what was read of a row is what its own label says
+    (a rule the user stated keeps it there too)."""
     if verb not in SEAL_VERBS or not remote_llm.reading("mail"):
         return
+    shown: dict = {}
     if decided:
         by_thread, messages = dict(decided["levels"]), int(decided["messages"])
     else:
@@ -2608,7 +2654,9 @@ def _note_gmail_release(verb: str, run_id: str, stdout: str, model: str,
         for m in _row_ids(verb, data):
             key = conv or str(m.get("conversation_id") or "") or str(m.get("id") or "")
             if key in by_thread:
-                by_thread[key] = privacy_rules.stricter(by_thread[key], keep_gate.label_level(m))
+                label = keep_gate.label_level(m)
+                by_thread[key] = privacy_rules.stricter(by_thread[key], label)
+                shown[key] = privacy_rules.stricter(shown.get(key, "full"), label)
         messages = len(_row_ids(verb, data))
     enforced = remote_llm.enforcing("mail")
     mode = "enforce" if enforced else remote_llm.mode("mail")
@@ -2623,7 +2671,7 @@ def _note_gmail_release(verb: str, run_id: str, stdout: str, model: str,
         cls = "kept" if lvl == "local" else "unknown"
         classes[cls] = classes.get(cls, 0) + 1
         levels[lvl] = levels.get(lvl, 0) + 1
-        got = served(lvl, mode=mode, cron=cron, turn=turn) if enforced else "full"
+        got = served(lvl if enforced else shown.get(c, "full"), mode=mode, cron=cron, turn=turn)
         read[got] = read.get(got, 0) + 1
         items.append((c, lvl, got))
     rid = str(run_id or "")[:64]
@@ -3133,7 +3181,7 @@ def release_precheck(tool: str, verb: str, argv: list, run_id: str) -> str:
     if tool != "graph_actions" or verb not in RELEASE_VERBS or not (
             cron or verb in FILE_VERBS or (verb == "get-attachments" and _fixed_line(run_id))):
         return ""
-    if not remote_llm.enforcing("mail"):
+    if not gate_on():
         return ""
     files, listing = verb in FILE_VERBS, verb == "get-attachments"
     try:
@@ -3141,18 +3189,22 @@ def release_precheck(tool: str, verb: str, argv: list, run_id: str) -> str:
             return ""
         cfg, index = remote_llm.config(), load_index()
         ctx = privacy_rules.context()
+        kept_said, files_said = KEPT_REFUSAL, FILES_REFUSAL
+        if by_stated_rules(cfg):
+            ctx = privacy_rules.stated(ctx)
+            cfg, kept_said, files_said = ctx["cfg"], private_line(ctx), private_line(ctx, files=True)
         conv = _flag_value(argv, "--conversation-id")
         # a unified get-draft names its Outlook message as --draft-id
         mid = _flag_value(argv, "--message-id") or _flag_value(argv, "--draft-id")
         rec = index["by_id"].get(mid) if mid else None
         if files and rec is not None and decision_of(rec, index=index, ctx=ctx)["files_kept"]:
-            return FILES_REFUSAL
+            return files_said
         if cron:
             if rec is not None and _kept(rec, index=index, ctx=ctx):
-                return KEPT_REFUSAL
+                return kept_said
             conv = conv or (rec or {}).get("conversation_id", "")
             if conv and conversation_class(conv, index, ctx) == "kept":
-                return KEPT_REFUSAL
+                return kept_said
         if not (files or listing) or not mid:
             return ""  # with no message id the verb's own parser refuses it
         dec = file_decision(mid, index=index, cfg=cfg, ctx=ctx,
@@ -3163,10 +3215,10 @@ def release_precheck(tool: str, verb: str, argv: list, run_id: str) -> str:
         return (f"The mail gate could not check this read ({str(e)[:120]}); refused"
                 f"{' for a cron lane' if cron else ''}.")
     if files:
-        return FILES_REFUSAL if dec["files_kept"] else ""
+        return files_said if dec["files_kept"] else ""
     if dec["level"] != "local":
         return ""
-    return KEPT_REFUSAL if cron else FILES_REFUSAL
+    return kept_said if cron else files_said
 
 
 # ── a file that is itself mail ────────────────────────────────────────
@@ -3543,7 +3595,7 @@ def release_files(tool: str, verb: str, argv: list, run_id: str, stdout: str, fi
     mail in full, and so is an archive that cannot be looked through."""
     graph_tool, graph_verb = as_graph_read(tool, verb, argv)
     twin = gmail_read(tool, verb, argv) or (graph_verb if graph_tool == "graph_actions" else "")
-    if twin not in FILE_VERBS or not remote_llm.enforcing("mail"):
+    if twin not in FILE_VERBS or not gate_on():
         return ""
     if not _cron_lane(run_id) and reads_full(run_turn(run_id)):
         return ""
@@ -3786,13 +3838,14 @@ def chats_view(chats: list, *, full: bool = False) -> list[dict]:
     them, less `members`. Where a rule can hold a chat back,
     teams_directory adds what it knows by each person's directory id; an
     address or a name it finds goes to the decision alone, never into the
-    answer. It keeps nothing back with the mail switch off or in shadow, as
-    for mail, or with `full` (the owner's own turn, reads_full)."""
+    answer. With the mail switch off or in shadow the rules the user stated
+    keep a chat back and nothing else does, as for mail; with `full` (the
+    owner's own turn, reads_full) nothing does."""
     rows = [c for c in chats if isinstance(c, dict)]
-    ctx, gate = None, not full and remote_llm.enforcing("mail")
+    ctx, gate = None, not full and gate_on()
     if gate:
         try:
-            ctx = keep_context(remote_llm.config())
+            ctx = gate_context(remote_llm.config())
         except Exception as e:
             print(f"mail_privacy: the keep rules are unreadable, every Teams chat is kept: {str(e)[:120]}",
                   file=sys.stderr)
@@ -3834,7 +3887,7 @@ def _release_chats(run_id: str, stdout: str) -> tuple[str, str]:
     if not (stdout or "").strip():
         return stdout, ""
     full = reads_full(run_turn(run_id))
-    gate = not full and remote_llm.enforcing("mail")
+    gate = not full and gate_on()
     try:
         data = json.loads(stdout)
     except ValueError:
@@ -3864,7 +3917,7 @@ def _release_gmail(verb: str, argv: list, run_id: str, stdout: str,
     A file verb's output names no message text and was decided before it
     ran (_gmail_precheck). `decided` is filled only when the read is
     served."""
-    if verb not in SEAL_VERBS or not remote_llm.enforcing("mail") or not (stdout or "").strip():
+    if verb not in SEAL_VERBS or not gate_on() or not (stdout or "").strip():
         return stdout, ""
     try:
         original = json.loads(stdout)
@@ -3934,6 +3987,81 @@ def _read_levels(verb: str, data, index: dict, cfg: dict, ctx: dict, *, store: b
             print(f"mail_privacy: a closer keep level was not stored: {str(e)[:120]}", file=sys.stderr)
 
 
+def _stated_levels(verb: str, data, index: dict, ctx: dict, gmail: dict | None = None) -> dict:
+    """{thread id: level} for a read checked by the stated rules alone:
+    what its own rows say, and for one message the thread it is in, read
+    owner-side, since no record holds the thread's level here. A failure
+    raises, which refuses the read. The kept messages found are stored
+    (_store_closer), so a list or a row that shows another message of the
+    thread is no more open than the read."""
+    cfg, closer = ctx["cfg"], {}
+    if not ctx.get("unread"):
+        ctx["closer"] = closer
+    try:
+        levels = _read_thread_levels(verb, data, index, cfg, ctx)
+        if gmail is not None:
+            return _gmail_checked_levels(verb, data, levels, gmail, index, cfg, ctx)
+        row = data if verb == "get-message" and isinstance(data, dict) else {}
+        conv = str(row.get("conversation_id") or "")
+        if row.get("id") and conv and levels.get(conv) != "local":
+            dec = file_decision(row["id"], conv=conv, index=index, cfg=cfg, ctx=ctx)
+            levels[conv] = privacy_rules.stricter(levels.get(conv, "full"), dec["level"])
+        return levels
+    finally:
+        ctx.pop("closer", None)
+        try:
+            _store_closer(closer, cfg)
+        except Exception as e:
+            print(f"mail_privacy: a keep level was not stored: {str(e)[:120]}", file=sys.stderr)
+
+
+def _stated_view(verb: str, data, index: dict, ctx: dict) -> bool:
+    """Put private_line in place of what a stated rule keeps in this read,
+    in place; whether it kept anything. A row at `facts` keeps its headers.
+    No model reads it, and no summary of it exists."""
+    conv = str(data.get("conversation_id") or "") if isinstance(data, dict) else ""
+    decided = [(m, row_decision(m, index, ctx["cfg"], ctx, conv=conv)[1]["level"]) for m in _row_ids(verb, data)]
+    key = {"get-conversation": "text", "get-message": "body"}.get(verb, "preview")
+    for m, level in decided:
+        if level == "full":
+            continue
+        view = {**(facts_view(m) if level == "facts" else {k: m[k] for k in FIXED_KEYS if k in m}),
+                key: private_line(ctx), "kept_level": privacy_rules.plain(level)}
+        m.clear()
+        m.update(view)
+    return any(level != "full" for _m, level in decided)
+
+
+def _release_stated(verb: str, run_id: str, stdout: str, gmail: dict | None = None) -> tuple[str, str]:
+    """_release where the rules the user stated are all that is in force: a
+    cron lane loses a list's rows kept on the machine and is refused such a
+    message or thread; every other kept row says that it is private."""
+    if not (stdout or "").strip():
+        return stdout, ""
+    cron = _cron_lane(run_id)
+    try:
+        try:
+            data = json.loads(stdout)
+        except ValueError:
+            if cron:
+                raise
+            return stdout, ""   # an error text names no message to keep
+        index, ctx = load_index(), gate_context(remote_llm.config())
+        ctx["thread_levels"] = _stated_levels(verb, data, index, ctx, gmail)
+        out = stdout
+        if cron:
+            pruned, refusal = _prune_kept(data, index, ctx["cfg"], ctx=ctx, views=False)
+            if refusal:
+                return "", private_line(ctx)
+            if pruned is not data and pruned != data:
+                data, out = pruned, json.dumps(pruned, indent=2, default=str)
+        if verb in SEAL_VERBS and _stated_view(verb, data, index, ctx):
+            out = json.dumps(data, indent=2, default=str)
+        return out, ""
+    except Exception as e:
+        return "", f"The mail gate could not check this read ({str(e)[:120]}); refused."
+
+
 def _release(verb: str, argv: list, run_id: str, stdout: str, *, records: bool = True,
              gmail: dict | None = None) -> tuple[str, str]:
     """release_filter's rule for one read in graph_actions' shape. With
@@ -3946,6 +4074,8 @@ def _release(verb: str, argv: list, run_id: str, stdout: str, *, records: bool =
     the local model writes for this read alone (_transient_records)."""
     m = remote_llm.mode("mail")
     if m not in ("enforce", "ghost", "sealed"):
+        if privacy_rules.stated_holds() and (_cron_lane(run_id) or not reads_full(run_turn(run_id))):
+            return _release_stated(verb, run_id, stdout, gmail)
         return stdout, ""
     if not records:
         m = "enforce"
@@ -4047,7 +4177,13 @@ def _read_view(verb: str, data, *, turn=None):
     back as `remote_unread` where a record is due. The data, edited in
     place where the rule keeps something."""
     m = remote_llm.mode("mail")
-    if m not in ("enforce", "ghost", "sealed") or verb not in SEAL_VERBS or reads_full(turn):
+    if verb not in SEAL_VERBS or reads_full(turn):
+        return data
+    if m not in ("enforce", "ghost", "sealed"):
+        if privacy_rules.stated_holds():
+            index, ctx = load_index(), gate_context(remote_llm.config())
+            ctx["thread_levels"] = _read_thread_levels(verb, data, index, ctx["cfg"], ctx)
+            _stated_view(verb, data, index, ctx)
         return data
     index, cfg = load_index(), remote_llm.config()
     ctx = keep_context(cfg)
@@ -4064,9 +4200,10 @@ def _read_view(verb: str, data, *, turn=None):
 def rules_unread() -> bool:
     """True when the owner's keep rules cannot be read, so no level decided
     here is sure, with the mail gate on (privacy_rules.build_context); a
-    config that is there and damaged puts it on (remote_llm.config)."""
+    config that is there and damaged puts it on (remote_llm.config). With
+    the gate off, the rules alone count, which keep mail back without it."""
     cfg = remote_llm.config()
-    return remote_llm.enforcing("mail", cfg) and bool(keep_context(cfg).get("unread"))
+    return gate_on(cfg) and bool(gate_context(cfg).get("unread"))
 
 
 def messages_view(messages: list, *, turn=None) -> list:
@@ -4082,7 +4219,7 @@ def messages_view(messages: list, *, turn=None) -> list:
     try:
         if rules_unread():
             raise RuntimeError("the keep rules cannot be read")
-        if not remote_llm.enforcing("mail") or reads_full(turn):
+        if not gate_on() or reads_full(turn):
             return out
     except Exception as e:
         print(f"mail_privacy: mail is held back, the keep check failed: {str(e)[:120]}", file=sys.stderr)

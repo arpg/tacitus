@@ -61,7 +61,9 @@ out turns that feature off; nothing else breaks.
   An optional self-hosted model can process raw mail locally and pass a
   summary to the hosted model. With the mail gate on and the `chat_reads`
   setting off, I can use the keep list to exclude the text of messages
-  from selected domains and senders from hosted model processing.
+  from selected domains and senders from hosted model processing. With no
+  self-hosted model, a privacy rule that I state in chat does the same for
+  a person or a domain.
 - **The chat interface.** I talk to the EA in a web chat that the EA's
   own service serves from the same machine over my private network
   (Tailscale), or in Slack if I choose it.

@@ -352,8 +352,9 @@ def test_init_cli_round_trip(priv, capsys):
     assert rl.main(["set", "chat_reads", "off"]) == 0
     err = capsys.readouterr().err
     assert "the mail gate is off" in err
-    # the gate holds back what the privacy rules keep too, not the keep list alone
-    assert "your keep list and privacy rules keep" in err and "your keep list and privacy rules keep" in rl.FRESH_NOTE
+    # it names what still holds without the gate, and what the gate adds
+    assert "what a privacy rule you stated keeps back" in err and "Your keep list and the rule for applicant mail" in err
+    assert "your keep list and privacy rules keep" in rl.FRESH_NOTE and "privacy rule you state" in rl.FRESH_NOTE
     assert rl.main(["set", "mail", "enforce"]) == 0
     assert rl.main(["set", "chat_reads", "off"]) == 0
     assert capsys.readouterr().err == ""

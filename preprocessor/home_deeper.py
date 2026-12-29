@@ -154,7 +154,7 @@ SAY_MAX = 160
 LABEL_MAX = 60
 
 # What the owner reads, in plain words.
-NOTE_KEPT_NO_LOCAL = "This one stays on your own model, which is not set up. Open it in Outlook."
+NOTE_KEPT_NO_LOCAL = "This one is private, and no model of your own is set up to work on it. Open it in your mail app."
 NOTE_CAP = "You reached today's limit of {n} deeper briefings. They start again tomorrow."
 NOTE_BUSY = f"{_brand.assistant()} is busy with other briefings. Open this again in a minute."
 NOTE_FAILED = f"{_brand.assistant()} could not write this now. Open it again in a minute."

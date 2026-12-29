@@ -68,8 +68,9 @@ On a new install (no `remote-llm.json` yet) `init` sets two things: the
 email writer, and `chat_reads` at `full`, and it says so. With `full`, a
 chat message you type lets the hosted model read any of your mail in
 full, mail you keep on this machine too. The mail gate starts at `off`,
-and while it is off every run reads any mail in full, a scheduled run and
-a button tap too, whatever `chat_reads` says. When a mailbox holds
+and while it is off a scheduled run and a button tap read any mail in full
+too, but for the mail that a privacy rule you stated keeps ("Rules with no
+local model", below). When a mailbox holds
 restricted or regulated data, read the next section before you connect it.
 
 `init` over a file that is there keeps the reading that file has: a file
@@ -533,7 +534,9 @@ one that cannot be read all count as `off`, and no update adds the key.
 model whenever you ask in chat. For a read of mail, the table holds while
 the mail gate is on (`mail` at `enforce`, `ghost` or `sealed`, or the
 `mail` task `local`). With the gate off, as `init` leaves it, the mediator
-gives every run any mail in full with either setting. "A mailbox with
+gives every run any mail in full with either setting, but for the mail that
+a rule the user stated keeps ("Rules with no local model", below), which
+follows this table with one sentence in place of the record. "A mailbox with
 regulated data", above, lists what to set. The hosted Gmail connector does
 not follow this setting ("The hosted Gmail connector", below). Lanes that run on
 their own read the same with either setting. The work record notes, per
@@ -596,8 +599,9 @@ button: do not use it when a mailbox holds restricted or regulated data
 classified work, anything your institution's data policy keeps off outside
 services). The doctor names it on the chat-reads line.
 
-The gate applies under `enforce`, `ghost` and `sealed`; under `shadow` the
-levels only label. `mail_privacy.FACT_FIELDS` is the one list a `facts`
+The gate applies under `enforce`, `ghost` and `sealed`; under `off` and
+`shadow` only the rules the user stated hold a read back ("Rules with no
+local model", below), and the other levels only label. `mail_privacy.FACT_FIELDS` is the one list a `facts`
 view keeps. The release log counts reads by level and by the model of the
 turn (`EA_TURN_MODEL`, a name kept as data: the request comes from the
 resident, so nothing gates on it). `mail_privacy.py report` shows the
@@ -640,6 +644,43 @@ the sent mail of the mailbox the owner's mail tick reads: one sent from a
 second account, such as Gmail beside Outlook, does not lift the level. A
 record that still holds an older exemption of that kind reads `local` too.
 
+**Rules with no local model.** A rule the user stated holds on every
+install: with no model of his own, and with the `mail` switch at `off` or
+`shadow` (`privacy_rules.stated_holds`). It counts for a person, a name, a
+domain, applicant mail (`topic`) and its files. The keep list and the
+built-in rules hold a read back only with the mail gate on.
+
+- No summary of such mail exists, so a reader gets one sentence in place of
+  the text: "This mail is private by a rule of yours: open it in your mail
+  app." (`mail_privacy.private_line`). A rule at `local` leaves the ids and
+  the date. A rule at `facts` leaves the headers, and one at `summary` reads
+  as `facts`.
+- It holds for a message, a thread, a search, a list and the files, in
+  Outlook, Gmail and Mac mail, and for Teams chats. A scheduled run is
+  refused such a message and loses its row from a list. A chat turn the user
+  typed reads it in full only with `chat_reads` at `full`.
+- For one message the mail service reads the thread too, so a colleague's
+  message in a thread with a kept person is as private as that thread. A
+  thread that cannot be read refuses the read. A row of an Outlook search or
+  list is decided from its own headers and preview and the other rows of the
+  same thread there.
+- An item on the list shows its neutral line ("A kept message from Nov 17
+  needs you."). A read or a scheduled run that finds such mail stores its
+  level with its ids and no text (`mail_gate.Gate`), so the item, its
+  thread and a request that waits in the scheduling queue get it too.
+- Two limits. An applicant message whose first lines do not say what it is
+  gets its level when it is first read as a whole. A colleague's message in
+  a thread with a kept person counts as ordinary mail in a scheduled run
+  until a run or a read has seen the kept person in that thread.
+- The tagger leaves such mail out of the hosted call and marks it as seen,
+  with no category. A plugin of the assistant's account does not get it.
+- When the user states such a rule in chat, the line that says it is saved
+  says too that Tacitus does not read the text of that mail from then on.
+  With `chat_reads` at `full` it says that scheduled runs do not read it,
+  and that a chat still does when he asks.
+- An install with no stated rule pays one look at the store's time stamp per
+  read, and its mail reads as it is.
+
 **When the rules cannot be read.** Nobody can then say whom they name, so
 Tacitus keeps mail private and says so. It counts as such when
 `privacy-rules.json` is there and cannot be read or is not in its form,
@@ -656,9 +697,10 @@ cannot be read. A new rule that can match nobody is refused.
   on with no `endpoint` and `model` it can use, the gate reads `enforce`
   too. No pass over the mail runs while there is no model to read it.
   To run with no model of your own, set `mail` to `off`: mail then reads
-  as it does with no model set up. Only a routing table that says `mail`
-  runs on `local` still holds the gate then, until it says `auto`. Capital
-  letters and spaces around the word do not matter.
+  as it does with no model set up, and the rules you stated still hold.
+  Only a routing table that says `mail` runs on `local` still holds the
+  gate then, until it says `auto`. Capital letters and spaces around the
+  word do not matter.
 - With the gate `off` and an `endpoint` written that cannot be used (it is
   not https, or there is no `model`), a keep list that names a domain or an
   address holds as it does with a model that works: the places that apply
@@ -666,17 +708,29 @@ cannot be read. A new rule that can match nobody is refused.
   light and the doctor say so until the endpoint is corrected or taken out.
   With no `endpoint` written, the list keeps nothing back, as on an install
   with no model.
-- With the gate `off` and a model that works, the places that apply the
-  rules on their own (sorting, digests, plugins, open items) still hold
-  mail to its facts. Teams chats are read as they are.
+- With the gate `off`, or with no model of your own, `privacy-rules.json`
+  that cannot be read holds mail and Teams chats as above for a user who
+  stated a rule. `privacy-rules-last.json` beside it is the last copy that
+  could be read, and it tells whether he did. With no such copy, mail is
+  held. A user who never stated a rule reads his mail as it is.
+- The way back from chat is "repair my privacy rules", on the user's own
+  words alone (`preferences.py repair`, applied by `owner_staged.py`). It
+  puts the last good copy in place and names each rule it put back. The
+  damaged file stays as `privacy-rules-damaged.json`.
+- The tagger leaves mail it could not check without a mark, so it sorts it
+  once the rules can be read.
+- With the gate `off` and a model that works, a damaged keep list alone,
+  or damaged rules of a user who stated none, hold less: the places that apply the rules on their own (sorting,
+  digests, plugins, open items) hold mail to its facts, and Teams chats
+  are read as they are.
 - While mail is held back, the status light shows "Your privacy settings
   need a repair" and pushes it. The sentinel's `privacy_readable` check
   says the same line on Slack, where there is no light. `ea-doctor.py`
   names the file, or the entry, and the step. The doctor alone warns of a
   setting that starts with `keep_` and that no code reads, and of a keep
   list with no model of your own, which keeps nothing back.
-- Nothing is stored: levels are decided on each read, so mail reads as
-  before once the file is repaired.
+- No level is stored for mail held for this reason: mail reads as before
+  once the file is repaired.
 
 A file that is not there is a new install, and changes nothing. With no
 `privacy-rules.json` yet, the rules move into it once from the owner's
@@ -724,9 +778,14 @@ one with no item on Home or no mail left.
   closed rows too when it is private again. When a row still reads closer
   than its thread, the line after the tap says the item changes later, and
   a later mail tick writes it.
+- *With no local model.* Only a rule the user stated about applicant mail
+  gives the button there. No record of the thread exists, so the item asks
+  the mailbox for the thread when it opens. Where a rule for a person, a
+  name or a domain keeps the thread, the line says how to end that rule in
+  chat.
 - *When there is no button.* No hosted model is set up on this computer,
-  mail is not kept from hosted models (the `mail` switch), or the thread
-  has no record yet.
+  nothing keeps the thread's mail from them, or, with the mail gate on, the
+  thread has no record yet.
 
 **Mail the user sent.** A message is the user's own when his mailbox shows
 that he sent it, and never by its sender line alone (`own_mail.py`):
@@ -1230,9 +1289,9 @@ thread when a lane acts on it or the user asks in a room or thread.
   thread, the DM, on Claude or Codex), gets a kept message as its level's
   view and is refused the files of a kept message; a turn the owner typed
   reads both in full unless `chat_reads` is `off`.
-- **When the check itself does not run.** With the mail gate on, a read of
-  mail or of a message's files that was not checked is refused in every
-  lane, on Outlook, Gmail and a Mac's mail (`mail_mediator._gate_error`,
+- **When the check itself does not run.** With the mail gate on, or with a
+  rule the user stated, a read of mail or of a message's files that was not
+  checked is refused in every lane, on Outlook, Gmail and a Mac's mail (`mail_mediator._gate_error`,
   which knows these verbs without the gate). A chat turn, on Claude or
   Codex, gets one sentence to pass on: the mail was not shown because the
   privacy check did not run, this does not mean that anything is missing,
@@ -1244,7 +1303,7 @@ thread when a lane acts on it or the user asks in a room or thread.
   and the list of them, stay refused there. A thread he opened with the
   button is no exception, since only the gate can say whether another rule
   keeps mail in it. A draft, a flag or any other write goes on, and with
-  the mail gate off nothing is refused.
+  the mail gate off and no such rule nothing is refused.
 - **The files of an Outlook message.** Before a file is handed over
   (`download-attachment`, `scan-attachments`, `read-attachment`,
   `describe-attachment`, and the letter lane's own fetch), the mediator
@@ -1391,7 +1450,8 @@ thread when a lane acts on it or the user asks in a room or thread.
 **Teams chats.** The keep list and the person, name and domain rules hold
 for Teams chats too (`mail_privacy.chats_view`, on
 `privacy_rules.chat_decision`), wherever mail is gated (`mail` at
-`enforce`, `ghost` or `sealed`). One owner-side function serves the
+`enforce`, `ghost` or `sealed`); elsewhere the rules the user stated hold
+for them alone. One owner-side function serves the
 briefing data, the priority check and the mediator's release of
 `get-teams-chats` and of an owner plugin's `get-teams-dms`. A chat with
 anyone in it kept below full comes back as a fixed line: how many messages

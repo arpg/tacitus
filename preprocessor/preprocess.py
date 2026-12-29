@@ -1716,8 +1716,14 @@ def queue_scheduling(found: list, gate) -> tuple[list, int]:
     already leaves first, with no row and no thread
     (sched_acceptance.quiet_existing).
     With no scheduling channel no thread opens and no card is posted, so
-    nothing is staged and the requests register as before."""
+    nothing is staged and the requests register as before. A request that a
+    rule the user stated keeps private, with no local model to work on it,
+    gets its row alone: no model turn takes it (mail_gate.Gate.held_level)."""
     items = lane_scheduling(found, gate)
+    private = [s for s in items if s.get("keep_level")] if getattr(gate, "levels", None) is not None else []
+    for s in private:
+        s.pop("acceptance", None)
+    items = [s for s in items if s not in private]
     if not sched_channel_configured():
         items = [{k: v for k, v in s.items() if k != "acceptance"} for s in items if not s.get("kept")]
     else:
@@ -1735,7 +1741,8 @@ def queue_scheduling(found: list, gate) -> tuple[list, int]:
         for s in new:
             s.pop("acceptance", None)
         new = [s for s in new if not s.get("kept")]
-    return new, write_proactive_queue(new)
+    queued = write_proactive_queue(new)
+    return new + register_new_scheduling_requests(private), queued
 
 
 def sched_channel_configured(chat: dict | None = None) -> bool:
@@ -2787,7 +2794,7 @@ def update_ledger_from_analysis(
             "status": "open", "description": f"Dropped thread: {thread['subject']}",
             "from_email": thread["from"], "source_message_id": thread["message_id"],
             "conversation_id": thread.get("conversation_id", ""), "last_action": "",
-            "notes": thread["body_preview"][:200],
+            "notes": (thread.get("body_preview") or "")[:200],
         }, by="detector:dropped-thread", verb="intake", people=_row_people(thread), skip=THREAD_ROW_SKIPS)
 
     for finding in travel_findings:
@@ -3881,22 +3888,27 @@ def keep_admissions_digest(data: dict, cfg: dict | None = None, *, index: dict |
     up, each message kept from hosted models (privacy_rules.py: applicant
     mail is, by default) loses its text: a summary-level one carries the
     local model's record instead, a local or facts one nothing but its
-    subject, date and flags. With no local model the input is as before,
-    less the mark of its reader (WHOLE_SCORE)."""
+    subject, date and flags. With no local model only the rules the user
+    stated keep a message (privacy_rules.stated), and with none of them the
+    input is as it was read, less the mark of its reader (WHOLE_SCORE)."""
     import admissions_filter as af
     import remote_llm
     import model_routing
     cfg = cfg if cfg is not None else remote_llm.config()
-    if not model_routing.keeps_mail(cfg):
+    import privacy_rules
+    alone = not model_routing.keeps_mail(cfg)
+    if alone and not privacy_rules.stated_holds():
         for g in data.get("digests") or []:
             for m in g.get("messages") or []:
                 m.pop(af.WHOLE_SCORE, None)
         return data
     import mail_gate
     import mail_privacy
-    import privacy_rules
     index = index if index is not None else mail_privacy.load_index()
     ctx = ctx if ctx is not None else mail_privacy.keep_context(cfg)
+    if alone:
+        ctx = privacy_rules.stated(ctx)
+        cfg = ctx["cfg"]
     kept = 0
     for g in data.get("digests") or []:
         for m in g.get("messages") or []:

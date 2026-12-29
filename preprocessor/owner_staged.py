@@ -10,6 +10,7 @@ process that runs one of these verbs
 
     preferences.py add --scope privacy ... --quote "<the user's words>"
     preferences.py retire --id <a privacy rule> --quote "<the user's words>"
+    preferences.py repair --quote "<the user's words>"
     onboarding.py answer --id <a privacy question> --text "<the user's words>"
     autonomy_tiers.py promote --task <task> --tier <tier> [--contact <addr>] \\
         --quote "<the user's words>"
@@ -70,7 +71,7 @@ STAGED_FILE = EA_DIR / "state" / "owner-staged.jsonl"
 LOG_FILE = "owner-staged.jsonl"           # in the owner-private directory
 SCRIPTS = {"preferences": "preferences.py", "onboarding": "onboarding.py", "autonomy": "autonomy_tiers.py",
            "transcripts": "transcript_watch.py"}
-VERBS = {"preferences": ("add", "retire"), "onboarding": ("answer",), "autonomy": ("promote", "inbox-completion"),
+VERBS = {"preferences": ("add", "retire", "repair"), "onboarding": ("answer",), "autonomy": ("promote", "inbox-completion"),
          "transcripts": ("add-folder", "remove-folder", "auto")}
 MIN_WORDS = 3
 STALE_S = 3600
@@ -392,6 +393,8 @@ def _subject_words(tool: str, argv: list) -> list[str]:
         row = next((r for r in pr.rules_data().get("rules") or [] if r.get("id") == rid), None)
         row = row or next((d for d in pr.DEFAULTS if d["id"] == rid), None)
         return _matcher_words(pr.rule_privacy(row) if row else None)
+    if tool == "preferences" and verb == "repair":
+        return ["privacy"]
     return []
 
 
@@ -656,6 +659,8 @@ def _what(rec: dict) -> str:
                 + (f" for {who}" if who else ""))
     if tool == "preferences" and argv[:1] == ["retire"]:
         return f"withdraw the privacy rule {_option(argv, '--id')}"
+    if tool == "preferences" and argv[:1] == ["repair"]:
+        return "put your privacy rules back"
     if tool == "onboarding":
         return f"your answer \"{_option(argv, '--text')}\" to the question about applicant mail"
     return _option(argv, "--text") or "the privacy rule"
@@ -682,8 +687,32 @@ def _applied_line(rec: dict) -> str:
         return f":gear: Saved: {str(p.get('task') or '').replace('_', ' ')} is now {p.get('tier')}{who}."
     if tool == "preferences" and (rec.get("argv") or [""])[0] == "retire":
         return f":lock: Withdrawn: {(out.get('retired') or {}).get('text') or _what(rec)}"
+    if tool == "preferences" and (rec.get("argv") or [""])[0] == "repair":
+        rows, n = out.get("rules") or [], out.get("repaired") or 0
+        mine = "".join(f"\n- {t}" for t in rows) + (f"\n- and {n - len(rows)} more" if n > len(rows) else "")
+        return ":lock: Your privacy rules can be read again. " + (
+            f"These rules of yours are on:{mine}\nTell me if one is missing." if mine else
+            "No rule of yours is on. If you had one, tell me again whose mail to keep private.")
     rule = out.get("added") or out.get("recorded") or {}
-    return f":lock: Saved your privacy rule: {rule.get('text') or _what(rec)}"
+    return f":lock: Saved your privacy rule: {rule.get('text') or _what(rec)}{_no_summary(rule)}"
+
+
+def _no_summary(rule: dict) -> str:
+    """What a rule that keeps mail does where no model of the user's own
+    works on that mail: no summary of it is made. '' anywhere else."""
+    try:
+        import mail_privacy
+        import privacy_rules
+        import remote_llm
+        level = str((privacy_rules.rule_privacy(rule) or {}).get("level") or "full")
+        if level == "full" or not mail_privacy.by_stated_rules():
+            return ""
+        if remote_llm.config().get("chat_reads") == "full":
+            return "\nMy scheduled runs do not read that mail from now on. I still read it when you ask me in chat."
+        return "\nI do not read the text of that mail from now on. Open it in your mail app."
+    except Exception as e:
+        print(f"owner_staged: the rule's effect could not be told: {str(e)[:120]}", file=sys.stderr)
+        return ""
 
 
 _WHY = {"no words": "It did not carry your own words.",
@@ -696,6 +725,8 @@ _WHY = {"no words": "It did not carry your own words.",
 def _refused_line(rec: dict) -> str:
     why = str(rec.get("why") or "")
     text = _WHY.get(why) or (f"It was refused: {why[len('failed: '):]}" if why.startswith("failed: ") else why)
+    if rec.get("tool") == "preferences" and why.startswith("failed: ") and any(_privacy_rules()._damaged()):
+        text = f"Your privacy rules cannot be read. To put them back, type: {_privacy_rules().REPAIR_WORDS}"
     return f":lock: Not saved: {_what(rec)}. {text}"
 
 

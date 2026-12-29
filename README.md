@@ -152,7 +152,8 @@ machine besides the calls to your mail and calendar provider:
   that model reads the mail first, the hosted model works from its
   summaries, and a keep list holds the senders you name away from the
   hosted model, except in a chat message you type, unless `chat_reads`
-  is `off`.
+  is `off`. With no model of your own, you can still say in chat whose
+  mail stays private; the hosted model then does not read that mail.
 - **Notifications.** Each one is encrypted to your browser and goes
   through your browser's push service (Google, Apple, Mozilla or
   Microsoft), which cannot read it. A card's notification shows only the
