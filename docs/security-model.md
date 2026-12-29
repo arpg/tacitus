@@ -1687,15 +1687,15 @@ profile. The profile is `deploy/macos/mediator-sandbox.sh`, written by
 `deploy/macos/install-services.sh`. The profile allows everything by default and
 denies only what it names. It denies writes outside the same roots. It also
 denies writes to the owner's own temporary and cache folders, which macOS keeps
-per user, and to `/dev`. It denies reads of the same read-only owner-private
-files. These files are matched by path, so if an owner process rewrites one, it
-stays read-only. `tests/test_mediator_guard_live.py` shows this on a
+per user, and to `/dev`. It denies writes to the same read-only owner-private
+files, and a change to the owner-private folder itself. These files are
+matched by path, so if an owner process rewrites one, it stays read-only. `tests/test_mediator_guard_live.py` shows this on a
 GitHub-hosted Mac, and runs `mail_mediator.py` itself under the profile
 there: it answers a request through its queue, and a PDF read from inside
 the profile gives the text and the confinement of a read outside it. It denies reads and writes of the owner's credential stores:
 the keychains, `~/.ssh`, `~/.gnupg`, browser profiles, and cloud and developer
 tool logins. It denies launchd job creation, preference writes, Apple Events, the
-keychain's services, and starting `launchctl`, `osascript`, `open`, `defaults` or
+keychain's services, mounts and the system's services that make them, and starting `launchctl`, `osascript`, `open`, `defaults` or
 `security`. Your session is out of reach as on Linux (#941): a connect to
 a unix socket is refused except the system's own in `/private/var/run` and
 those in the mediator's own places (your key agents and terminal

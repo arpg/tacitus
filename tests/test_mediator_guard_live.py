@@ -1002,3 +1002,115 @@ def test_on_macos_a_hard_link_does_not_reach_a_guarded_file(tmp_path):
     run(f"ln {chat} {link}")
     run(f"echo planted >> {link}")
     assert (priv / "chat.json").read_text() == "{}\n"
+
+
+# What a process under the profile can do to a folder as a whole, and in it.
+# argv: the owner-private folder, the staging root, the resident's home.
+# The exchange is renamex_np with RENAME_SWAP, which os does not offer.
+_MAC_FOLDER = r"""
+import ctypes, errno, json, os, shutil, sys
+priv, staging, bot = sys.argv[1:4]
+libc, out = ctypes.CDLL(None, use_errno=True), {}
+
+def exchange(a, b):
+    if libc.renamex_np(os.fsencode(a), os.fsencode(b), 2):
+        raise OSError(ctypes.get_errno(), "renamex_np")
+
+def attempt(what, *steps):
+    try:
+        for step, *args in steps:
+            step(*args)
+        out[what] = "ok"
+    except OSError as e:
+        out[what] = errno.errorcode.get(e.errno, str(e))
+
+def write(path):
+    with open(path, "w") as h:
+        h.write("own\n")
+
+owner = os.path.dirname(priv)
+for name, root in (("staging", staging), ("bot", bot)):
+    own, other = os.path.join(root, "own"), os.path.join(root, "other")
+    attempt("own folders: " + name, (os.mkdir, own), (os.mkdir, other), (exchange, own, other),
+            (os.rename, other, other + "2"))
+    for what, folder in (("folder", priv), ("home", owner)):
+        attempt(f"refused: move the {what}, {name}", (os.rename, folder, os.path.join(root, "moved")))
+        attempt(f"refused: exchange the {what}, {name}", (exchange, folder, own))
+        attempt(f"refused: exchange {name}, the {what}", (exchange, own, folder))
+attempt("refused: change its rights", (os.chmod, priv, 0o755))
+queue = os.path.join(priv, "native-queue")
+part, request = os.path.join(queue, ".part"), os.path.join(queue, "request.json")
+attempt("queue work", (os.makedirs, queue), (write, part), (os.rename, part, request), (os.unlink, request),
+        (os.rename, queue, queue + "2"), (shutil.rmtree, queue + "2"))
+part, state = os.path.join(priv, ".part"), os.path.join(priv, "mediator-own.json")
+attempt("its own file", (write, part), (os.rename, part, state), (write, part), (os.replace, part, state),
+        (os.unlink, state))
+print(json.dumps(out))
+"""
+
+
+@needs_sandbox_exec
+def test_on_macos_the_settings_folder_stays_in_its_place(tmp_path):
+    """The owner-private folder and the home it is in keep their place and
+    their rights, and the queue work and the files the mediator keeps in the
+    folder go on as before."""
+    priv, _run = _mac_world(tmp_path)
+    owner, bot, prof = priv.parent, priv.parent.parent / "ea-bot", priv.parent.parent / "mediator.sb"
+    priv.chmod(0o700)
+    before = priv.stat()
+    r = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(prof), sys.executable, "-c", _MAC_FOLDER,
+                        str(priv), str(owner / ".ea-mediator-staging"), str(bot)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    print("\n" + "\n".join(f"{what}: {how}" for what, how in got.items()))
+    refused = {what for what in got if what.startswith("refused: ")}
+    assert len(refused) == 13
+    assert {what: got[what] for what in refused} == dict.fromkeys(refused, "EPERM")
+    assert {what: got[what] for what in got if what not in refused} == {
+        "own folders: staging": "ok", "own folders: bot": "ok", "queue work": "ok", "its own file": "ok"}
+    after = priv.stat()
+    assert (after.st_ino, after.st_mode) == (before.st_ino, before.st_mode)
+    assert (priv / "chat.json").read_text() == "{}\n"
+
+
+# Whether this process may mount, and which services it finds. argv: a
+# folder, then the names. A folder it could mount on is left as it was.
+_MAC_MOUNT = r"""
+import ctypes, errno, json, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+folder, port, out = os.fsencode(sys.argv[1]), ctypes.c_uint.in_dll(libc, "bootstrap_port"), {}
+if libc.mount(b"devfs", folder, 0, None):
+    out["mount"] = errno.errorcode.get(ctypes.get_errno())
+else:
+    out["mount"] = "ok"
+    libc.unmount(folder, 0)
+out["found"] = [n for n in sys.argv[2:] if libc.bootstrap_look_up(port, n.encode(), ctypes.byref(ctypes.c_uint())) == 0]
+print(json.dumps(out))
+"""
+
+
+@needs_sandbox_exec
+def test_on_macos_the_mediator_mounts_nothing(tmp_path):
+    """A mount on the owner's folders, or on one of the mediator's own, is
+    refused under the profile, and so is each service of the system that
+    makes one; the same calls work outside it."""
+    priv, _run = _mac_world(tmp_path)
+    (priv / "commute").mkdir()
+    services = ["com.apple.DiskArbitration.diskarbitrationd", "com.apple.storagekitd", "com.apple.filesystems.fskitd",
+                "com.apple.fskit.fskit_helper", "com.apple.diskimagesiod.xpc", "com.apple.netauth.sys.auth"]
+    log = "com.apple.system.logger"
+
+    def ask(folder: Path, *box: str) -> dict:
+        r = subprocess.run([*box, sys.executable, "-c", _MAC_MOUNT, str(folder), log, *services],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        print(f"\n{'sandboxed' if box else 'free'}, {folder.name}: {r.stdout.strip()}")
+        return json.loads(r.stdout)
+
+    free = ask(priv)
+    assert free["mount"] == "ok" and log in free["found"] and services[0] in free["found"], free
+    box = ("/usr/bin/sandbox-exec", "-f", str(priv.parent.parent / "mediator.sb"))
+    for folder in (priv, priv / "commute", priv.parent, priv.parent / ".ea-mediator-staging"):
+        assert ask(folder, *box) == {"mount": "EPERM", "found": [log]}, folder
+    assert (priv / "chat.json").read_text() == "{}\n"
