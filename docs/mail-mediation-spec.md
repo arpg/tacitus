@@ -89,7 +89,8 @@ ea-bot has no route to any of these.
   graph_actions loads its mail client) and makes `get-attachments`, then one `download-attachment`
   per PDF it reads, into a folder of its own there. `pdf_utils` reads the text as the resident. The
   gate meets each read as it met the old verb (the files of kept mail refused at the download, a
-  cron lane's kept thread at the listing; decided from the message and its thread,
+  thread kept on the machine at the listing, in a cron lane or a turn the owner did not type;
+  decided from the message and its thread,
   `mail_privacy.file_decision`; a file that is itself saved mail refused after the download and
   before delivery, `mail_privacy.release_files`; a chat turn the owner typed with `chat_reads` at
   `full` meets none of these refusals), and the hints are the owner-side scan's for the same
