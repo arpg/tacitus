@@ -3828,7 +3828,7 @@ def _release_chats(run_id: str, stdout: str) -> tuple[str, str]:
         return json.dumps({**data, "chats": view} if isinstance(data, dict) else view,
                           indent=2, default=str), ""
     except Exception as e:
-        return "", f"The keep rules could not check this Teams read ({str(e)[:120]}); refused."
+        return "", f"The mail gate could not check this read ({str(e)[:120]}); refused."
 
 
 def _release_gmail(verb: str, argv: list, run_id: str, stdout: str,

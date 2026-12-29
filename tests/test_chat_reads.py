@@ -334,7 +334,10 @@ def test_a_chat_read_that_was_not_checked_is_refused(owner, monkeypatch, capsys,
     assert "read not checked: graph_actions get-message: made up" in capsys.readouterr().err
     assert mail_mediator._gate_precheck(*READ, "cron-morning-20261130") == \
         "The mail gate failed (made up); refused for a cron lane."
-    # a verb that writes, or that reads no mail, goes on
+    # a scheduled lane's other Outlook verbs are refused too
+    assert mail_mediator._gate_precheck("graph_actions", "list-folders", ["list-folders"],
+                                        "cron-morning-20261130").endswith("refused for a cron lane.")
+    # in a chat turn a verb that writes, or that reads no mail, goes on
     for verb in ("create-draft", "create-reply", "mark-read", "calendar-view", "list-folders"):
         assert mail_mediator._gate_precheck("graph_actions", verb, [verb], TAP) == ""
 
@@ -345,6 +348,56 @@ def test_a_failure_inside_the_gate_reads_the_same_to_a_chat_turn(owner, monkeypa
     assert mail_mediator._gate_filter(*READ, TAP, raw) == ("", NOT_SHOWN)
     out, refusal = mail_mediator._gate_filter(*READ, "cron-morning-20261130", raw)
     assert out == "" and refusal.startswith(mail_mediator.UNCHECKED)
+
+
+@pytest.mark.parametrize("part", [(mp, "load_index"), (mp, "keep_context"), (mp, "row_decision"),
+                                  (pr, "context"), (mp, "release_filter")], ids=lambda p: p[1])
+def test_his_full_turn_reads_on_whatever_part_of_the_check_fails(owner, monkeypatch, part):
+    raw = _raw(_kept_mail(owner)[0], "conv3")
+    monkeypatch.setattr(*part, _boom)
+    out, refusal = mail_mediator._gate_filter(*READ, TYPED, raw)
+    got = json.loads(out)
+    # the read as it ran, with the note that nothing in it is marked
+    assert refusal == "" and got.pop("_note") == mail_mediator.AS_IT_RAN_NOTE
+    assert got == json.loads(raw)
+    rows, _refusal = mail_mediator._gate_filter("graph_actions", "search-mail", ["search-mail"], TYPED, f"[{raw}]")
+    assert json.loads(rows) == [json.loads(raw), {"_note": mail_mediator.AS_IT_RAN_NOTE}]
+    for run in (TAP, FORGED, OLD, ""):
+        assert mail_mediator._gate_filter(*READ, run, raw) == ("", NOT_SHOWN), run
+    _setting(owner, "off")
+    assert mail_mediator._gate_filter(*READ, TYPED, raw) == ("", NOT_SHOWN)
+
+
+def test_a_write_keeps_its_own_answer_when_the_check_fails(owner, monkeypatch):
+    _broken(monkeypatch)
+    for run in (TYPED, TAP):
+        assert mail_mediator._gate_filter("graph_actions", "create-draft", ["create-draft"], run,
+                                          '{"id": "d1"}') == ('{"id": "d1"}', "")
+
+
+@pytest.mark.parametrize("gone", [False, True], ids=["raises", "module-missing"])
+def test_a_mail_switch_that_cannot_be_read_lets_nothing_through(owner, monkeypatch, gone):
+    """What breaks the check can break the switch with it."""
+    _broken(monkeypatch)
+    monkeypatch.setattr(rl, "enforcing", _boom)
+    if gone:
+        for name in ("mail_privacy", "remote_llm"):
+            monkeypatch.setitem(sys.modules, name, None)
+    assert mail_mediator._gate_precheck(*READ, TAP) == NOT_SHOWN
+    assert mail_mediator._gate_filter(*READ, TAP, "RAW TEXT") == ("", NOT_SHOWN)
+    files = ("graph_actions", "download-attachment", ["download-attachment"])
+    assert mail_mediator._gate_precheck(*files, TYPED) == mail_mediator.NOT_SHOWN.format(what="file was")
+    assert mail_mediator._gate_precheck(*READ, "cron-morning-20261130").endswith("refused for a cron lane.")
+
+
+def test_a_teams_read_that_was_not_checked_reads_the_same(owner, monkeypatch):
+    raw = json.dumps({"chats": [{"topic": "made up"}]})
+    monkeypatch.setattr(mp, "chats_view", _boom)
+    argv = ("graph_actions", "get-teams-chats", ["get-teams-chats"])
+    assert mail_mediator._gate_filter(*argv, TAP, raw) == (
+        "", mail_mediator.NOT_SHOWN.format(what="Teams chats were"))
+    out, refusal = mail_mediator._gate_filter(*argv, TYPED, raw)
+    assert refusal == "" and json.loads(out)["chats"] == [{"topic": "made up"}]
 
 
 def test_a_turn_he_opened_his_mail_in_full_to_reads_on(owner, monkeypatch):

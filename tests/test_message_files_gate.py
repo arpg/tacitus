@@ -398,6 +398,32 @@ def test_the_mediator_refuses_a_file_read_when_the_gate_fails(env):
     assert mail_mediator._gate_error(*READS[0], CHAT, boom) == ""
 
 
+def _no_answer(*a, **k):
+    raise TimeoutError("Command '['made-up']' timed out after 5 seconds")
+
+
+@pytest.mark.parametrize("tool,verb,argv,what", [
+    ("graph_actions", "download-attachment", [], "file was"),
+    ("graph_actions", "scan-attachments", [], "file was"),
+    ("mail_actions", "describe-attachment", ["--provider", "outlook"], "file was"),
+    ("mail_actions", "describe-attachment", ["--provider", "gmail"], "file was"),
+    ("gmail_client", "download-attachment", [], "file was"),
+    ("gmail_client", "list-attachments", [], "mail was"),
+])
+def test_a_check_with_no_answer_is_told_in_plain_words(env, monkeypatch, tool, verb, argv, what):
+    """A mail server that does not answer in time is such a failure: a chat
+    turn gets the sentence and nothing of the error, a scheduled lane the
+    reason."""
+    of_provider = "_gmail_message" if tool == "gmail_client" or "gmail" in argv else "file_decision"
+    argv = [verb, *argv, "--message-id", "m1"]
+    for name in ("load_index", of_provider):
+        with monkeypatch.context() as m:
+            mailbox(m, msg())
+            m.setattr(mp, name, _no_answer)
+            assert mail_mediator._gate_precheck(tool, verb, argv, CHAT) == mail_mediator.NOT_SHOWN.format(what=what)
+            assert mail_mediator._gate_precheck(tool, verb, argv, CRON).startswith(CANNOT)
+
+
 # ── what stays as it was, and what a check costs ──────────────────────
 
 def test_the_owners_typed_turn_in_full_reads_files_with_no_check(env, monkeypatch):

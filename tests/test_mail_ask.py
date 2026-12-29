@@ -302,3 +302,23 @@ def test_a_cron_lane_asks_nothing_about_a_kept_thread(monkeypatch):
     # the answer is the local model's: the release filter leaves it as it is
     out = json.dumps({"question": "q", "answer": "a"})
     assert mp.release_filter("mail_actions", "ask", by_conv, "room-run-1", out) == (out, "")
+
+
+def test_a_question_whose_levels_cannot_be_decided_is_refused(env, monkeypatch):
+    """The model is not asked, and the person gets the plain sentence. A
+    turn that reads everything in full goes on, by the owner's own record
+    of it."""
+    def boom():
+        raise RuntimeError("made up")
+    monkeypatch.setattr(mp, "load_index", boom)
+    graph, chat = FakeGraph(_thread()), Chat("Lee's gap is about trusting one picture.")
+
+    def ask():
+        return mail_ask.ask("What gap?", conversation_id=CONV, graph=graph, chat=chat, cfg=rl.config())
+    refused = {"error": MM.NOT_SHOWN.format(what="mail was")}
+    monkeypatch.setenv("EA_RUN_ID", "cron-morning-1")
+    assert ask() == refused
+    _his_turn(env, monkeypatch, reads="off")
+    assert ask() == refused and chat.calls == []
+    _his_turn(env, monkeypatch, reads="full")
+    assert ask()["answer"].startswith("Lee's gap")

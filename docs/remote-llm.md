@@ -1232,12 +1232,13 @@ thread when a lane acts on it or the user asks in a room or thread.
   which knows these verbs without the gate). A chat turn, on Claude or
   Codex, gets one sentence to pass on: the mail was not shown because the
   privacy check did not run, this does not mean that anything is missing,
-  and asking again usually works. The mediator's log has the reason. A
-  chat turn the owner typed with `chat_reads` at `full` still gets the text
-  of its mail when the gate gives no answer at all: his registry of live
-  turns and his setting show it, not the gate. A thread he opened with the
-  button is no exception, since only the gate can say whether another rule
-  keeps mail in it. A draft, a flag or any other write goes on, and with
+  and asking again usually works. The mediator's log has the reason of a
+  read it refused. A chat turn the owner typed with `chat_reads` at `full`
+  still gets the text of its mail, with a note that kept mail can be in it
+  unmarked: his registry of live turns and his setting show that he opened
+  it, not the gate. The files of a message that the check did not decide
+  stay refused there. A thread he opened with the button is no exception,
+  since only the gate can say whether another rule keeps mail in it. A draft, a flag or any other write goes on, and with
   the mail gate off nothing is refused.
 - **The files of an Outlook message.** Before a file is handed over
   (`download-attachment`, `scan-attachments`, `read-attachment`,
