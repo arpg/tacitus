@@ -399,9 +399,10 @@ that is not on it is refused.
 
 **What waits, and what asks.** A send you approved on Outlook stays queued
 and says so once; it goes out if you go back to Outlook. An email that came
-back from a snooze date on Outlook stays where it is. Tacitus is not yet
-ready to close work by itself from an acknowledgement in this mail, such as
-"we have your submission", so it asks you first.
+back from a snooze date on Outlook stays where it is. Your own reply, in the
+Sent mailbox of any account you named, closes the work it answers. Mail does
+not show Tacitus who really sent a message. So an acknowledgement in this
+mail, such as "we have your submission", asks you first.
 
 **The Outlook mailbox is never read instead.** A Microsoft sign-in can stay
 for the calendar or for free/busy. `graph_client` then refuses every request
@@ -517,12 +518,12 @@ reads of the helper:
 
 | Signal | Graph input today | Native input | Difference |
 |---|---|---|---|
-| `user_replied_outlook` | Sent Items (14 days) by `conversationId`; Archive as a second sent source (`_split_archive`) | each account's sent and archive mailboxes, joined on the thread root | Same logic. Sent mail from the phone appears after Mail syncs. |
+| `user_replied_outlook` | Sent Items (14 days) by `conversationId`; Archive as a second sent source (`_split_archive`) | each account's Sent mailbox, joined on the thread root | Same logic. A message counts as the owner's only as the copy in a Sent mailbox from an address the scope file names (`sent_copy`), in a thread that is read as well (`_by_the_user`); a message in any other mailbox does not. Sent mail from the phone appears after Mail syncs. |
 | `user_replied_gmail` | Gmail `threadId` | the same thread root | Folds into the first signal: Gmail accounts in Mail join on References. |
-| `inbound_ack`, `confirmation_email`, `project_member_completion` | inbox (14 days) | inbox mailboxes | Same fields. An acknowledgement (`inbound_ack`) proposes here and never closes a row (`closure.on_macs_mail`). |
+| `inbound_ack`, `confirmation_email`, `project_member_completion` | inbox (14 days) | inbox mailboxes | Same fields. An acknowledgement (`inbound_ack`) proposes here and never closes a row (`closure.on_macs_mail`): the sender, the thread and the trace headers are text in the message, and Mail gives no verdict on them. |
 | `calendar_event_match` | calendarView (30 days) | EventKit | Same shape. |
-| `meeting_response_sent` | "Accepted:" subjects in Sent | the owner's own participant status on the event (`isCurrentUser`, `participantStatus`) | Calendar answers an Exchange invite through the server and a Google invite through Google, so the answer may never be in Sent. EventKit's status is the better signal; design: synthesize the same records from events whose own status changed. |
-| `ledger_sync` in inbox / archived | `parentFolderId` against the inbox id; re-resolve by `conversationId` on a 404 | the 60-second listing of each mailbox: in the inbox, elsewhere, not found or not read (both UNKNOWN) | Message-IDs do not change on a move, so a stale id is rare. `ea_moves` records the native client's moves the same way (wiring step). |
+| `meeting_response_sent` | "Accepted:" subjects in Sent | the same subjects in a Sent mailbox | Calendar answers an Exchange invite through the server and a Google invite through Google, so an answer given there may never be in Sent, and its row stays open. EventKit has the owner's own participant status, but the app's event record has no time of change, so nothing says when he answered and no record is made from it. |
+| `ledger_sync` in inbox / archived | `parentFolderId` against the inbox id; re-resolve by `conversationId` on a 404 | the 60-second listing of each mailbox: in the inbox, elsewhere, not found or not read (both UNKNOWN); an id that two messages carry is in the inbox while one of them is | Message-IDs do not change on a move, so a message that no mailbox of the scope holds is UNKNOWN: the thread is not asked for another one, and the row keeps its id and stays open. A reply followed by an archive (`replied_and_archived`) counts only when the sent copy went to the row's sender; else the archive proposes. `ea_moves` records the native client's moves the same way (wiring step). |
 
 ## Permissions and first run
 
@@ -1586,7 +1587,7 @@ Mac" is what only a person at a Mac with real accounts can prove.
 | 3 | Calendar read through the seam (built): `macos` in `accounts.WIRED` for calendars, turned on by hand | `CALENDAR_CONTRACT` against the fake; the solver skips non-blocking calendars; doctor rows | Exchange, Google and iCloud calendars, recurring and all-day events (items 5 and 6). The first thing a Mac user sees work. |
 | 4 | Mail read: the mail contract and the readers' reads, with the time budgets, turned on by hand (built), and the resolver on the Mac's handles | `tests/test_accounts.py` holds the native client to both contracts; the budgets with a slow fake; `tests/test_mac_mail.py`: each verb with a Graph client that fails the test when it is asked | a large inbox: every read inside its budget, Mail still usable meanwhile (items 8 to 12) |
 | 5 | Setup: the scope file from the picks and the helper installed with them (built; setup says "Not yet" to such a pick, issue #862), the account list through the helper (issue #861, option B). After it, a nightly test Mac: a fresh install that reads made-up accounts, with an on-premises model under a key of its own, one call at a time, at night | setup against the fake helper; the install check on the test Mac to the accounts step | a new Mac, from install to a first briefing, with a throwaway account |
-| 6 | Closure on this backend: first `thread_keys.py shadow`, the closure corpus replayed under the provider's join and the root join; then sent and archive joins on the thread root, the empty-cache fallback join and its closing rule, the meeting answer from the event's status, `ledger_sync`'s states | the closure corpus replayed through the fake native client; a duplicate Message-ID and a forged References chain close nothing; a stranger's message that names a row's root is no evidence on the fallback join | the owner runs `shadow` on the Outlook mailbox (read-only; counts); a week in shadow on a contributor's Mac, verdicts compared by hand |
+| 6 | Closure on this backend: the owner's reply and his answer to an invite from the Sent mailboxes, the thread root as the join, `ledger_sync`'s states (built); an acknowledgement asks. Open: the meeting answer from the event's status, which needs the event's time of change from the app; `thread_keys.py shadow` with the closure corpus replayed under both joins, and the empty-cache fallback join with its closing rule, which only the switch (slice 11) needs | `tests/test_native_closure.py`: made-up threads read through the fake helper; only the copy in a Sent mailbox is the owner's reply, a duplicate Message-ID and a read that failed close nothing | how soon a reply from the phone is in Sent and under which address; that the threading headers survive in each account kind; which mailbox holds the sent copy after an archive; whether an answer given in Calendar is in Sent; a week in shadow on a contributor's Mac, verdicts compared by hand |
 | 7 | Drafts: new, reply, edit, delete, the pre-send check | the draft registry and the fingerprints against the fake; a healed reply target is never a message from someone who was not on the thread | Mail's real behaviour: Drafts mailbox, signature, threading, the server's copy (items 13, 14, 16) |
 | 8 | Send behind the button, with the helper's own check of the approval ("The helper"), the look in Sent, scheduled send | the token check end to end, against the fake and the built app; a request with no token or a used one sends nothing, nor does a new token for a draft that went; a draft changed after the click is refused; a scheduled send whose queue entry or draft changed sends nothing; a send that never reaches Sent | a real send from each account kind, threading at the recipient (item 15) |
 | 9 | Inbox state: archive, mark read, snooze, local labels | the moves recorded for `ledger_sync`; the wake list | Archive per account kind, Gmail's All Mail (item 17) |
@@ -1594,8 +1595,9 @@ Mac" is what only a person at a Mac with real accounts can prove.
 | 11 | The switch, after the replay in slice 6: the check, the card, `backend_switch.py` with dry run and undo | a fixture ledger re-keyed against a fake Graph, and back | one real switch. It needs an account that is in Mail and has a Graph sign-in: a throwaway Microsoft 365 test tenant, since nothing of the owner's goes on a test Mac |
 
 **Built now.** Slices 0 to 4 are built. On a Mac, Tacitus can read the
-calendars and the mail when a person turns that on by hand. It sends and
-changes nothing there. The open work is issue #520.
+calendars and the mail when a person turns that on by hand, and a reply in
+Sent closes its row (slice 6, but for its open parts). It sends and changes
+nothing there. The open work is issue #520.
 
 **What starts when.** Slice 10 starts when items 1 to 6 of "First tests on
 a Mac" pass on a real Mac. Slices 7 and 9 start when items 8 to 14, 16 and 17 have an answer. Slice 8 comes after slice 7 and
