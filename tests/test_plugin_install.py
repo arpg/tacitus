@@ -179,6 +179,67 @@ def test_update_asks_again_when_capabilities_change_and_keeps_state(tmp_path, ct
     assert I.verify(ctx) == {"example-notes": []}
 
 
+def _as_an_older_core_stored_it(ctx, repo, edit=None):
+    """example-notes, installed by a core that did not know the letter rules."""
+    I.install(ctx, f"git:{repo}", accept=True, policy=NO_POLICY)
+    lock = json.loads(ctx.lock_path.read_text())
+    e = lock["plugins"]["example-notes"]
+    for key in ("letter_request_senders", "letter_confirm_senders"):
+        assert e["manifest"]["capabilities"]["mail_rules"].pop(key) == []
+    digest = I.PM.capability_digest(I.PM.capability_summary(e["manifest"]))
+    assert digest != e["capability_digest"]
+    e["capability_digest"] = digest
+    e["accepted"] = {"digest": digest, "at": "2026-01-02T03:04:05Z", "how": "accepted"}
+    if edit:
+        edit(e)
+    ctx.lock_path.write_text(json.dumps(lock))
+    R._LOCK_CACHE["key"] = None
+
+
+def test_a_rule_the_core_learned_since_is_no_new_capability(tmp_path, ctx):
+    repo = _repo(tmp_path, "example-notes")
+    _as_an_older_core_stored_it(ctx, repo)
+    assert len(R.managed_plugins(lock=ctx.lock_path)) == 1
+    (repo / "skill.md").write_text("# Skill: changed wording only\n")
+    _commit(repo)
+    e = I.update(ctx, "example-notes", policy=NO_POLICY)
+    assert not any("capabilities changed" in line for line in ctx.lines)
+    # the owner's consent keeps its date, and the plugin still runs
+    assert e["accepted"] == {"digest": e["capability_digest"], "at": "2026-01-02T03:04:05Z", "how": "accepted"}
+    R._LOCK_CACHE["key"] = None
+    assert len(R.managed_plugins(lock=ctx.lock_path)) == 1
+
+
+@pytest.mark.parametrize("change", [
+    lambda c: c["mail_rules"].update(letter_confirm_senders=["portal@letters.example.org"]),
+    lambda c: c["mail_rules"].pop("closure_exclude_senders"),
+    lambda c: c["chat"]["keywords"].append("another trigger"),
+    lambda c: c["network"].update(domains=[])])
+def test_a_real_change_asks_after_the_core_learned_a_rule(tmp_path, ctx, change):
+    repo = _repo(tmp_path, "example-notes")
+    _as_an_older_core_stored_it(ctx, repo)
+    before = ctx.lock_path.read_text()
+    raw = json.loads((repo / "plugin.json").read_text())
+    change(raw["capabilities"])
+    (repo / "plugin.json").write_text(json.dumps(raw))
+    _commit(repo)
+    with pytest.raises(I.PluginError) as e:
+        I.update(ctx, "example-notes", policy=NO_POLICY)
+    assert e.value.code == I.EXIT_CONSENT and ctx.lock_path.read_text() == before
+
+
+@pytest.mark.parametrize("edit", [
+    lambda e: e["accepted"].update(digest="0" * 64),
+    lambda e: e.pop("accepted"),
+    lambda e: e["manifest"]["capabilities"].pop("mail_rules")])
+def test_a_stored_manifest_that_was_not_accepted_vouches_for_nothing(tmp_path, ctx, edit):
+    repo = _repo(tmp_path, "example-notes")
+    _as_an_older_core_stored_it(ctx, repo, edit)
+    with pytest.raises(I.PluginError) as e:
+        I.update(ctx, "example-notes", policy=NO_POLICY)
+    assert e.value.code == I.EXIT_CONSENT
+
+
 def test_an_update_keeps_the_secrets_file(tmp_path, ctx):
     """The secrets file is in no release: the installed directory holds
     its one copy, and an update replaces that directory."""
