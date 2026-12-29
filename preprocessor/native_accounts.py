@@ -420,6 +420,8 @@ def bare_message_id(value: str) -> str:
 
 
 def _handle(prefix: str, value: str) -> str:
+    if not value:
+        raise ValueError(f"nothing to make a {prefix} handle from")
     h = prefix + _b64(value)
     if len(h) > _MAX_HANDLE:
         raise ValueError(f"a {prefix} handle would be longer than {_MAX_HANDLE} characters")
@@ -427,7 +429,7 @@ def _handle(prefix: str, value: str) -> str:
 
 
 def _unhandle(prefix: str, handle: str) -> str:
-    if not isinstance(handle, str) or not handle.startswith(prefix):
+    if not isinstance(handle, str) or not handle.startswith(prefix) or handle == prefix:
         raise ValueError(f"not a {prefix} handle")
     return _unb64(handle[len(prefix):])
 
@@ -464,12 +466,14 @@ def new_draft_handle() -> str:
 def thread_root(rec: dict) -> str:
     """The Message-ID a message's thread is named by: the first id in
     References (RFC 5322 keeps the first), else In-Reply-To, else its own.
-    A reply that carries neither header starts a thread of its own."""
+    A reply that carries neither header starts a thread of its own. An id too
+    long for a handle names no thread, so one sender's header cannot end a
+    read of the whole mailbox."""
     headers = rec.get("headers") or {}
     for name in ("references", "in-reply-to"):
-        ids = _MSGID_RE.findall(str(headers.get(name) or ""))
-        if ids:
-            return ids[0]
+        for mid in _MSGID_RE.findall(str(headers.get(name) or "")):
+            if len("nt_" + _b64(mid)) <= _MAX_HANDLE:
+                return mid
     return bare_message_id(rec.get("message_id"))
 
 
@@ -512,7 +516,10 @@ class NativeScope:
         """(account, mailbox name, role or "") for a folder argument: a role
         name (inbox, sentitems, ...) in every account, a mailbox name in
         the accounts whose scope lists it, or None for every searchable
-        mailbox. A folder in no account's scope is refused."""
+        mailbox. A folder in no account's scope is refused, and so is any
+        folder of a scope without an account: nothing was read there."""
+        if not self.accounts:
+            raise NativeError("out-of-scope", "the scope names no Mail account")
         out = []
         if folder is None:
             for a in self.accounts:
@@ -521,12 +528,13 @@ class NativeScope:
             return out
         key = str(folder).strip()
         if key.lower() in ROLES:
-            return [(a, a.mailboxes[key.lower()], key.lower()) for a in self.accounts
-                    if a.mailboxes.get(key.lower())]
-        for a in self.accounts:
-            for name in a.search:
-                if name.lower() == key.lower():
-                    out.append((a, name, _role_of(a, name)))
+            out = [(a, a.mailboxes[key.lower()], key.lower()) for a in self.accounts
+                   if a.mailboxes.get(key.lower())]
+        else:
+            for a in self.accounts:
+                for name in a.search:
+                    if name.lower() == key.lower():
+                        out.append((a, name, _role_of(a, name)))
         if not out:
             raise NativeError("out-of-scope", f"no mailbox named {folder!r} is in the EA's scope")
         return out
@@ -678,15 +686,16 @@ def _recipients(rows) -> list:
 def graph_message(rec: dict, *, role: str = "", full: bool = False) -> dict:
     """A helper message record as the Graph message fields graph_client
     selects (MAIL_FIELDS, and `body` when full). Mail has no categories;
-    `parentFolderId` is "<account>/<mailbox>"."""
+    `parentFolderId` is "<account>/<mailbox>". A record whose Message-ID
+    makes no handle raises ValueError."""
     name, address, others = address_lines.sender(rec.get("sender"))
     mid = bare_message_id(rec.get("message_id"))
     content = str(rec.get("content") or "")
     preview = str(rec.get("preview") or content)[:255]
     out = {
         "id": message_handle(mid),
-        "internetMessageId": f"<{mid}>" if mid else "",
-        "conversationId": conversation_handle(thread_root(rec)) if mid else "",
+        "internetMessageId": f"<{mid}>",
+        "conversationId": conversation_handle(thread_root(rec)),
         "subject": rec.get("subject") or "",
         "from": _addr(name, address),
         "toRecipients": _recipients(rec.get("to")),
@@ -839,30 +848,51 @@ class NativeMailClient:
     def _since(self, days) -> str | None:
         return None if days is None else _iso_utc(self._now() - timedelta(days=days))
 
+    @staticmethod
+    def _shaped(recs: list, roles: dict, *, full: bool = False) -> list:
+        """The records of one read as Graph messages. A message without a
+        Message-ID that makes a handle is left out: it could not be told from
+        another one. The log gets how many, and nothing about them."""
+        out, skipped = [], 0
+        for r in recs:
+            try:
+                message_handle(r.get("message_id"))
+            except ValueError:
+                skipped += 1
+                continue
+            out.append(graph_message(r, role=roles.get((r.get("account"), r.get("mailbox")), ""), full=full))
+        if skipped:
+            print(f"native mail: {skipped} message(s) left out, no usable Message-ID", file=sys.stderr)
+        return out
+
     @time_limit()
     def list_folder_messages(self, folder: str = "inbox", top: int = 25,
                              order_by: str = "receivedDateTime", since: str | None = None):
         """Newest-first page of one folder across the accounts in scope.
         Returns (messages, has_more), as graph_client does."""
-        out, more = [], False
+        recs, more, roles = [], False, {}
         for acct, mbox, role in self.scope.boxes(folder):
+            roles[acct.name, mbox] = role
             res = self.helper.call("list-messages", {
                 "account": acct.name, "mailbox": mbox, "since": since, "top": top,
                 "detail": "full", "preview": True})
             more = more or bool(res.get("has_more"))
-            out += [graph_message(r, role=role) for r in res.get("messages") or []]
+            recs += res.get("messages") or []
+        out = self._shaped(recs, roles)
         out.sort(key=_sort_key, reverse=True)
         return out[:top], more or len(out) > top
 
     @time_limit()
     def get_messages(self, folder: str = "inbox", days_back: int | None = None,
                      unread_only: bool = False, full_body: bool = False) -> list:
-        out = []
+        recs, roles = [], {}
         for acct, mbox, role in self.scope.boxes(folder):
+            roles[acct.name, mbox] = role
             res = self.helper.call("list-messages", {
                 "account": acct.name, "mailbox": mbox, "since": self._since(days_back),
                 "top": None, "detail": "full", "preview": full_body})
-            out += [graph_message(r, role=role, full=full_body) for r in res.get("messages") or []]
+            recs += res.get("messages") or []
+        out = self._shaped(recs, roles, full=full_body)
         if unread_only:
             out = [m for m in out if not m["isRead"]]
         out.sort(key=_sort_key, reverse=True)
@@ -880,9 +910,7 @@ class NativeMailClient:
             "query": str(query), "since": self._since(self.scope.search_days),
             "top": top, "body": self.scope.search_body, "preview": True})
         roles = {(a.name, m): r for a, m, r in boxes}
-        msgs = [graph_message(r, role=roles.get((r.get("account"), r.get("mailbox")), ""))
-                for r in res.get("messages") or []]
-        msgs = _dedupe(msgs)
+        msgs = _dedupe(self._shaped(res.get("messages") or [], roles))
         msgs.sort(key=_sort_key, reverse=True)
         return msgs[:top], bool(res.get("has_more")) or len(msgs) > top
 
@@ -892,22 +920,52 @@ class NativeMailClient:
             for a in self.scope.accounts:
                 if a.mailboxes.get(role):
                     out.append({"account": a.name, "mailbox": a.mailboxes[role], "role": role})
+        if not out:
+            raise NativeError("out-of-scope", "the scope names no mailbox to look in")
         return out
 
+    def _other_boxes(self, asked: list[dict]) -> list[dict]:
+        """The mailboxes of the scope that are not in `asked`: the deleted
+        mail, and what a search reads beyond the roles."""
+        seen, out = {(b["account"], b["mailbox"]) for b in asked}, []
+        for a in self.scope.accounts:
+            for name in [a.mailboxes.get("deleteditems"), *a.search]:
+                if name and (a.name, name) not in seen:
+                    seen.add((a.name, name))
+                    out.append({"account": a.name, "mailbox": name, "role": _role_of(a, name)})
+        return out
+
+    def _one(self, boxes: list[dict], message_id: str, *, full: bool) -> dict | None:
+        """The one message with that Message-ID in the mailboxes named, or
+        None when each was read and none holds it. Two different messages
+        with one Message-ID are neither: not-found, `detail["ambiguous"]`."""
+        res = self.helper.call("get-message", {
+            "mailboxes": [{"account": b["account"], "mailbox": b["mailbox"]} for b in boxes],
+            "message_id": message_id, "full": full})
+        if res.get("ambiguous"):
+            raise NativeError("not-found", "more than one message has that Message-ID", {"ambiguous": True})
+        rec = res.get("message")
+        if rec and not bare_message_id(rec.get("message_id")):
+            raise NativeError("internal", "the message moved while it was read")
+        return rec or None
+
+    @time_limit()
     def _find(self, message_handle_: str, *, full: bool = True) -> tuple[dict, str]:
         """(record, role) of a message by its handle, from the first mailbox
-        in LOOKUP_ORDER that holds it."""
+        in LOOKUP_ORDER that holds it, else from the other mailboxes of the
+        scope. `detail["absent"]` of a not-found says that every mailbox of
+        the scope was read and none holds it. Without it the message may
+        exist: it is ambiguous, or a mailbox of the scope is not in Mail."""
         try:
             mid = message_id_of(message_handle_)
         except ValueError:
             raise NativeError("bad-request", "not a native message id") from None
         boxes = self._lookup_boxes()
-        res = self.helper.call("get-message", {
-            "mailboxes": [{"account": b["account"], "mailbox": b["mailbox"]} for b in boxes],
-            "message_id": mid, "full": full})
-        rec = res.get("message")
-        if not rec:
-            raise NativeError("not-found", "no mailbox in the scope holds that message")
+        rec = self._one(boxes, mid, full=full)
+        if rec is None and (others := self._other_boxes(boxes)):
+            boxes, rec = others, self._one(others, mid, full=full)
+        if rec is None:
+            raise NativeError("not-found", "no mailbox in the scope holds that message", {"absent": True})
         role = next((b["role"] for b in boxes if b["account"] == rec.get("account")
                      and b["mailbox"] == rec.get("mailbox")), "")
         return rec, role
@@ -935,13 +993,8 @@ class NativeMailClient:
             "mailboxes": [{"account": b["account"], "mailbox": b["mailbox"]} for b in boxes],
             "root": root, "since": self._since(self.scope.search_days)})
         role_of = {(b["account"], b["mailbox"]): b["role"] for b in boxes}
-        msgs = []
-        for rec in res.get("messages") or []:
-            if thread_root(rec) != root:
-                continue
-            msgs.append(graph_message(rec, role=role_of.get((rec.get("account"),
-                                                             rec.get("mailbox")), ""), full=True))
-        msgs = _dedupe(msgs)
+        recs = [r for r in res.get("messages") or [] if thread_root(r) == root]
+        msgs = _dedupe(self._shaped(recs, role_of, full=True))
         if not include_drafts:
             msgs = [m for m in msgs if not m["isDraft"]]
         msgs.sort(key=_sort_key)
@@ -1029,7 +1082,7 @@ class NativeMailClient:
             try:
                 orig, role = self._find(reply_to_id, full=False)
             except NativeError as e:
-                if e.code != "not-found" or not conversation_id:
+                if not e.detail.get("absent") or not conversation_id:
                     raise
                 latest, _ = self.get_conversation_messages(conversation_id)
                 if not latest:
@@ -1116,15 +1169,8 @@ class NativeMailClient:
 
     def _mail_copy(self, entry: dict) -> dict | None:
         acct = self.scope.account(entry["account"])
-        try:
-            res = self.helper.call("get-message", {
-                "mailboxes": [{"account": acct.name, "mailbox": acct.mailboxes["drafts"]}],
-                "message_id": entry["mail_message_id"], "full": True})
-        except NativeError as e:
-            if e.code == "not-found":
-                return None
-            raise
-        return res.get("message")
+        return self._one([{"account": acct.name, "mailbox": acct.mailboxes["drafts"]}],
+                         entry["mail_message_id"], full=True)
 
     @staticmethod
     def _matches(entry: dict, rec: dict) -> bool:
@@ -1648,7 +1694,19 @@ class FakeNativeHelper:
     each request the way deploy/macos/tacitus-native/app does, refusals
     included. With `read_only` it refuses the verbs the app refuses; without,
     it also plays the changes and sends the app does not have. `calls` lists
-    every verb it was asked."""
+    every verb it was asked.
+
+    `failing[(account, mailbox)] = code` makes each read of that mailbox's
+    messages fail, and `delays[(account, mailbox)] = seconds` makes it slow.
+    `sleep` spends that time, so a test can put a clock of its own there; a
+    read that outlasts what the app gives mail.js is a timeout."""
+
+    # mailLimit, mailSearchLimit, mailSearches and answerMargin of
+    # app/Mail.swift; tests/test_native_helper_app.py holds them equal.
+    LIMIT_S = 90.0
+    SEARCH_LIMIT_S = 105.0
+    SEARCHES = frozenset({"search-messages", "find-thread"})
+    MARGIN_S = 3.0
 
     def __init__(self, read_only: bool = False):
         self.read_only = read_only
@@ -1660,6 +1718,10 @@ class FakeNativeHelper:
         self.contacts: list[dict] = []
         self.sent: list[dict] = []
         self.calls: list[str] = []
+        self.failing: dict[tuple[str, str], str] = {}
+        self.delays: dict[tuple[str, str], float] = {}
+        self.sleep = time.sleep
+        self._left = self.LIMIT_S
         self._n = 0
 
     # fixtures
@@ -1706,6 +1768,8 @@ class FakeNativeHelper:
     def __call__(self, req: dict) -> bytes:
         req = json.loads(encode_request(req))
         self.calls.append(req["verb"])
+        self._left = max(0.0, min(self.SEARCH_LIMIT_S if req["verb"] in self.SEARCHES else self.LIMIT_S,
+                                  wait_for(req) - self.MARGIN_S))
         resp = {"v": PROTOCOL_VERSION, "id": req["id"]}
         try:
             handler = getattr(self, "_v_" + req["verb"].replace("-", "_"), None)
@@ -1816,6 +1880,32 @@ class FakeNativeHelper:
         return acct["mailboxes"][mailbox]
 
     @staticmethod
+    def _named(args) -> list:
+        if not args.get("mailboxes"):
+            raise NativeError("bad-request", "the request names no mailbox")
+        return args["mailboxes"]
+
+    def _messages(self, account, mailbox, since=None) -> list:
+        """What one read of a mailbox's messages gives: those received later
+        than `since`, as the app's `_greaterThan`."""
+        recs = self._box(account, mailbox)
+        delay = self.delays.get((account, mailbox), 0)
+        if delay:
+            takes = min(delay, self._left)
+            self.sleep(takes)
+            self._left -= takes
+            if takes < delay:
+                raise NativeError("timeout", "Mail did not finish in time")
+        if (account, mailbox) in self.failing:
+            raise NativeError(self.failing[account, mailbox], "Mail did not read the mailbox")
+        after = _graph_time(since) if since else ""
+        return [r for r in recs if not after or _graph_time(r["date_received"]) > after]
+
+    @staticmethod
+    def _record(rec: dict, body: bool) -> dict:
+        return copy.deepcopy(rec if body else {k: v for k, v in rec.items() if k != "content"})
+
+    @staticmethod
     def _newest(recs, top):
         recs = sorted(recs, key=lambda r: r.get("date_received") or "", reverse=True)
         if top:
@@ -1835,38 +1925,49 @@ class FakeNativeHelper:
         return {"mailboxes": sorted(acct["mailboxes"])}
 
     def _v_list_messages(self, args):
-        box = self._box(args.get("account"), args.get("mailbox"))
-        since = _graph_time(args.get("since")) if args.get("since") else ""
-        recs = [r for r in box if not since or _graph_time(r["date_received"]) >= since]
-        msgs, more = self._newest(recs, args.get("top"))
-        return {"messages": copy.deepcopy(msgs), "has_more": more}
+        detail = args.get("detail", "full")
+        if detail not in ("full", "ids"):
+            raise NativeError("bad-request", f"list-messages has no detail {detail}")
+        msgs, more = self._newest(self._messages(args.get("account"), args.get("mailbox"), args.get("since")),
+                                  args.get("top"))
+        if detail == "ids":
+            keys = ("account", "mailbox", "local_id", "message_id", "date_received", "read", "flagged")
+            return {"messages": [{k: r[k] for k in keys} for r in msgs], "has_more": more}
+        return {"messages": [self._record(r, bool(args.get("preview"))) for r in msgs], "has_more": more}
 
     def _v_search_messages(self, args):
         q = str(args.get("query") or "").lower()
-        since = _graph_time(args.get("since")) if args.get("since") else ""
+        if not q:
+            raise NativeError("bad-request", "search-messages needs a query")
         hits = []
-        for b in args.get("mailboxes") or []:
-            for r in self._box(b["account"], b["mailbox"]):
+        for b in self._named(args):
+            for r in self._messages(b["account"], b["mailbox"], args.get("since")):
                 text = [r["subject"], r["sender"]] + ([r["content"]] if args.get("body") else [])
-                if any(q in str(t).lower() for t in text) and (
-                        not since or _graph_time(r["date_received"]) >= since):
+                if any(q in str(t).lower() for t in text):
                     hits.append(r)
-        msgs, more = self._newest(hits, args.get("top"))
-        return {"messages": copy.deepcopy(msgs), "has_more": more}
+        msgs, more = self._newest(hits, args.get("top") or 25)
+        return {"messages": [self._record(r, bool(args.get("preview"))) for r in msgs], "has_more": more}
 
     def _v_get_message(self, args):
         mid = bare_message_id(args.get("message_id"))
-        for b in args.get("mailboxes") or []:
-            for r in self._box(b["account"], b["mailbox"]):
-                if r["message_id"] == mid:
-                    return {"message": copy.deepcopy(r)}
-        raise NativeError("not-found", "no mailbox named holds that message")
+        if not mid:
+            raise NativeError("bad-request", "get-message needs a Message-ID")
+        hits = [r for b in self._named(args)
+                for r in self._messages(b["account"], b["mailbox"]) if r["message_id"] == mid]
+        if not hits:
+            return {"message": None}
+        out = {"message": self._record(hits[0], args.get("full") is not False)}
+        if len({(r["sender"], r["date_sent"], r["subject"]) for r in hits}) > 1:
+            out["ambiguous"] = True
+        return out
 
     def _v_find_thread(self, args):
         root = bare_message_id(args.get("root"))
+        if not root:
+            raise NativeError("bad-request", "find-thread needs a root")
         hits = []
-        for b in args.get("mailboxes") or []:
-            for r in self._box(b["account"], b["mailbox"]):
+        for b in self._named(args):
+            for r in self._messages(b["account"], b["mailbox"], args.get("since")):
                 headers = " ".join(str(v) for v in r["headers"].values())
                 if r["message_id"] == root or root in headers:
                     hits.append(copy.deepcopy(r))
@@ -1878,6 +1979,8 @@ class FakeNativeHelper:
         if args.get("reply_to"):
             ref = args["reply_to"]
             orig = self._v_get_message({"mailboxes": [ref], "message_id": ref["message_id"]})["message"]
+            if orig is None:
+                raise NativeError("not-found", "no mailbox named holds that message")
             irt = f"<{orig['message_id']}>"
             refs = " ".join(x for x in (orig["headers"].get("references", ""), irt) if x)
             content = f"{content}\n\nOn {orig['date_received']}, {orig['sender']} wrote:\n> " + \
@@ -2034,8 +2137,7 @@ def doctor_rows(*, config_path=None, scope: NativeScope | None = None, scope_fil
                         "System Settings > Internet Accounts: turn on Mail for the account")
                     continue
                 boxes = set(helper.call("list-mailboxes", {"account": acct.name}).get("mailboxes") or [])
-                missing = sorted({m for m in acct.mailboxes.values() if m not in boxes}
-                                 - {acct.mailboxes.get("deleteditems")})
+                missing = sorted({m for m in [*acct.mailboxes.values(), *acct.search] if m and m not in boxes})
                 row("FAIL" if missing else "PASS", f"native accounts: Mail account {acct.name}",
                     f"missing mailboxes: {', '.join(missing)}" if missing else "mailboxes found",
                     "name the account's mailboxes in the scope file" if missing else "")

@@ -151,6 +151,35 @@ targets a different id, a different version, or exceeds 16 MB is a
 `protocol` fault. The first gated verb adds two codes, here and in
 `native_accounts.ERROR_CODES`: `changed` and `already-sent` ("The helper").
 
+**A mailbox that was not read is an error, never an empty list.** `mail.js`
+reads the ids and the dates of a mailbox in one Apple event each. When one of
+them fails, the whole request fails. Mail that gives no answer in time (Apple
+event error -1712) is `timeout`, and an event that macOS refuses (-1743) is
+`permission-denied`. When the two lists differ in length, the mailbox changed
+between the events: both are read once more, and a second difference is
+`internal`. An empty mailbox answers an empty list. A request that names no
+mailbox is `bad-request`, and a scope without an account is `out-of-scope`.
+
+The same holds for one message. When Mail does not answer for its
+Message-ID, sender, recipients, subject, dates or headers, the request fails:
+a blank there would take the message out of its thread. A message that has
+left its mailbox since it was listed is skipped. When every message found is
+gone, the answer is `internal`. A flag, an attachment name or a text that
+Mail does not give is blank.
+
+`list-messages` takes a `detail`. `full` is the whole record, read message by
+message. `ids` uses only reads of the whole mailbox at once, so a large one
+fits: `account`, `mailbox`, `local_id`, `message_id`, `date_received`, `read`
+and `flagged`, and no sender, subject, recipient, header or text. Any other
+value is `bad-request`.
+
+`get-message` reads every mailbox it is given. `message` is null when none of
+them holds the message, and a mailbox that Mail does not have is `not-found`.
+The client asks for the inbox, archive, sent and drafts mailboxes first. When
+none holds the message, it asks for the deleted mail and for the other
+mailboxes in `search`. It raises `not-found` with `detail["absent"]` only when
+every one of them was read. Nothing may take a message for gone without it.
+
 The transport adds `"wait"` to the request: the seconds its sender waits,
 counted from the moment the file is placed. The helper does not work past
 it. A request without one counts as 60 seconds, for Mail 110. A command
@@ -214,7 +243,8 @@ python3 preprocessor/native_accounts.py calendars   # every calendar EventKit se
   `addresses` (the owner's own addresses; replies leave them out),
   `mailboxes` (the role names `inbox`, `sentitems`, `archive`, `drafts`,
   `deleteditems` when the defaults are wrong), `search` (the mailboxes a
-  search reads). `search_days` sets the time limit for a search and a
+  search reads; a message is looked for there too). A name that Mail does
+  not have fails the doctor's row for the account. `search_days` sets the time limit for a search and a
   thread read; `search_body` lets a search read message bodies (slow on a
   large mailbox).
 - `calendar.calendars[]`: `id` (EventKit's identifier), `title`,
@@ -295,7 +325,7 @@ calendars, whatever mail account is picked there, and says so.
 
 | Graph | Native | Note |
 |---|---|---|
-| message `id` (changes on every folder move) | `nm_` + base64url of the RFC 5322 Message-ID | Stable across moves, so `ledger_sync`'s id healing never fires. The same Message-ID in two mailboxes (Gmail's INBOX and All Mail) is one message; the inbox copy wins. |
+| message `id` (changes on every folder move) | `nm_` + base64url of the RFC 5322 Message-ID | Stable across moves, so `ledger_sync`'s id healing never fires. The same Message-ID in two mailboxes (Gmail's INBOX and All Mail) is one message when sender, sent date and subject agree; the inbox copy wins. When they do not agree, `get-message` says `ambiguous` and the client raises `not-found` with `detail["ambiguous"]`: neither message is taken. |
 | `conversationId` | `nt_` + base64url of the thread's root Message-ID: the first id in References, else In-Reply-To, else the message's own | A reply that carries neither header starts its own thread. A thread read finds every message whose headers name the root (`find-thread`), then keeps those whose own root it is. |
 | draft id | `nd_` + a random hex id, in the owner-private draft registry | Mail keeps no editable draft. An edit saves a new Mail draft and deletes the old one; the handle and the approval fingerprint stay with the registry. |
 | event id | `ne_` + base64url of the EventKit identifier and, for an occurrence, its date | Every occurrence shares the identifier [S11]. |
@@ -303,8 +333,10 @@ calendars, whatever mail account is picked there, and says so.
 | categories | none | Mail has no categories (see the table below). |
 
 Every handle is a plain mail id (`mail_mediation.is_plain_id`), so the
-mediator's id checks apply unchanged. A Message-ID longer than about 380
-bytes has no handle and raises a `ValueError`. Such ids are rare.
+mediator's id checks apply unchanged. A message with no Message-ID, or with
+one longer than about 380 bytes, has no handle. It is left out of every read,
+and the log gets one line with the count, without a subject or an address.
+Such messages are rare. An id that long in References names no thread.
 
 ## Verb mapping
 
@@ -316,7 +348,7 @@ the fake), **design** (specified here, not yet built), **partial**,
 |---|---|---|---|
 | `search-mail` | SAFE | `search-messages`: subject and sender, the body within `search_days`, over the scope's mailboxes | built; a scan in Mail, not a server index, so slower |
 | `list-mail` | SAFE | `list-messages`, newest first, ids and dates in one Apple event per mailbox | built |
-| `get-message` | SAFE | `get-message` by Message-ID in role order | built |
+| `get-message` | SAFE | `get-message` by Message-ID in role order, then the other mailboxes of the scope | built |
 | `get-conversation` | SAFE | `find-thread` on the root Message-ID, then the root filter | built; quote stripping reuses graph_actions at wiring time |
 | `create-draft` | SAFE | `save-draft` (new outgoing message, saved to the account's Drafts) | built (Mail behaviour to verify) |
 | `create-reply` | SAFE | `save-draft` with Mail's `reply` command (threading headers), recipients set by the EA (reply-all minus the owner) | built (Mail behaviour to verify) |
@@ -1322,7 +1354,8 @@ and the build order below puts it last for that reason.
   measurements. The gate: when the bulk read of a 20,000-message inbox
   takes more than ten seconds, the index runs hourly on this backend, not
   every tick, and searches keep to 30 days.
-- **Reliability.** An Apple event to a busy Mail times out (error -1712).
+- **Reliability.** An Apple event to a busy Mail times out (error -1712),
+  and the helper answers `timeout`.
   A password or certificate dialog in Mail blocks every script until the
   person answers it. After a macOS upgrade Mail rebuilds its store for
   minutes to hours. The scripting dictionary is no contract: Apple
@@ -1341,11 +1374,12 @@ and the build order below puts it last for that reason.
   when a request finds it closed (the person chose this backend at setup;
   the probe, which is a guest, never does without a yes).
 - **Identity.** The Message-ID is the only stable id, and the sender
-  wrote it. A message without one has no handle and is skipped; the
-  doctor counts them. The same message in two mailboxes (Gmail's Inbox
-  and All Mail) is one message when sender, date and size agree too; two
-  different messages with one Message-ID resolve to neither ("The row
-  key").
+  wrote it. A message without one has no handle and is skipped; each
+  read logs how many. The same message in two mailboxes (Gmail's Inbox
+  and All Mail) is one message when sender, sent date and subject agree
+  too; two different messages with one Message-ID resolve to neither
+  ("The row key"). Mail that comes both directly and through a list that
+  tags the subject is such a pair: the person opens it in Mail.
 
 EventKit is the strong half: a real framework, quick, and reliable. Its
 two holes are invitations and other people's free/busy.
@@ -1508,9 +1542,14 @@ are complete.
 7. `create-event` on each source; which support `tentative`.
 8. `mail-status` and `list-mailboxes`: the real mailbox names per account
    kind (`ROLE_DEFAULTS`).
-9. `list-messages` on a large inbox: time for the bulk id and date reads.
+9. `list-messages` on a large inbox: time for the bulk id and date reads,
+   and for detail `ids`. A window or a search that matches nothing answers
+   an empty list, not an error.
 10. Mail's `message id` property: with or without angle brackets;
-    `messages.byId()` works.
+    `messages.byId()` works. The headers, dates and recipients of a draft, a
+    sent message and a message not yet downloaded answer a value: an error
+    there ends the read of the whole mailbox. `list-mailboxes` names the
+    account's own mailbox for deleted mail.
 11. `search-messages`: nested `_and` / `_or` in `whose`; the cost of
     `content contains`.
 12. `find-thread`: the cost of `allHeaders contains` over 90 days.

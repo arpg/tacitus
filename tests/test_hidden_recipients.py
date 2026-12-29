@@ -217,7 +217,9 @@ def test_the_mac_helper_reads_the_line():
     js = (f"const fs = require('fs'), vm = require('vm'); const c = vm.createContext({{ObjC: {{import() {{}}}}, Application: () => ({{}})}});"
           f"vm.runInContext(fs.readFileSync({json.dumps(str(src))}, 'utf8'), c);"
           "const who = a => () => [{name: () => 'Lee', address: () => a}];"
-          "const rec = c.record({toRecipients: who('to'), ccRecipients: who('cc'), bccRecipients: who('bcc')}, '', '');"
+          "const none = () => null;"
+          "const rec = c.record({messageId: () => 'm1@example.org', subject: none, sender: none, allHeaders: none,"
+          "  dateReceived: none, dateSent: none, toRecipients: who('to'), ccRecipients: who('cc'), bccRecipients: who('bcc')}, '', '');"
           "process.stdout.write(JSON.stringify([rec.to, rec.cc, rec.bcc]));")
     r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr

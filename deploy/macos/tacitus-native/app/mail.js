@@ -29,11 +29,24 @@ function fail(code, message) {
   return e;
 }
 
+// The Apple event errors that say something about the read itself: Mail gave
+// no answer in time, macOS refused the event, the object asked for is gone.
+const TIMED_OUT = -1712;
+const REFUSED_EVENT = -1743;
+const GONE = [-1728, -1719];
+
+function unanswered(e) {
+  return e.errorNumber === TIMED_OUT || e.errorNumber === REFUSED_EVENT;
+}
+
+// One detail of a message that may be missing. A list of messages is never
+// read through this: a read that fails is not an empty mailbox.
 function safe(read, fallback) {
   try {
     const value = read();
     return value === undefined || value === null ? fallback : value;
   } catch (e) {
+    if (unanswered(e)) throw e;
     return fallback;
   }
 }
@@ -60,18 +73,22 @@ function mailbox(acct, name) {
   try {
     box.name();
   } catch (e) {
+    if (unanswered(e)) throw e;
     throw fail('not-found', 'no mailbox ' + name + ' in ' + acct.name());
   }
   return box;
 }
 
 function boxesOf(list) {
-  return (list || []).map(b => ({account: b.account, mailbox: b.mailbox,
-                                 box: mailbox(account(b.account), b.mailbox)}));
+  if (!list || list.length === 0) throw fail('bad-request', 'the request names no mailbox');
+  return list.map(b => ({account: b.account, mailbox: b.mailbox,
+                         box: mailbox(account(b.account), b.mailbox)}));
 }
 
+// The names below `box`, an account first and then its mailboxes. An account
+// that does not answer is an error; a mailbox may have none below it.
 function mailboxNames(box, prefix, depth, out) {
-  safe(() => box.mailboxes(), []).forEach(child => {
+  (prefix ? safe(() => box.mailboxes(), []) : box.mailboxes()).forEach(child => {
     const name = prefix ? prefix + '/' + child.name() : child.name();
     out.push(name);
     if (depth > 0) mailboxNames(child, name, depth - 1, out);
@@ -98,22 +115,27 @@ function address(r) {
   return {name: safe(() => r.name(), ''), address: safe(() => r.address(), '')};
 }
 
+// True for a message that is not in its mailbox any more.
+function hasLeft(m) {
+  try {
+    m.messageId();
+    return false;
+  } catch (e) {
+    return GONE.includes(e.errorNumber);
+  }
+}
+
+// One message, or null when it has left its mailbox since it was listed. What
+// says which message it is, who wrote it to whom, when, and in which thread is
+// read last and without safe(): a blank there would put the message in another
+// thread or at the end of the list.
 function record(m, acctName, boxName, full) {
   const rec = {
     account: acctName,
     mailbox: boxName,
     local_id: safe(() => m.id(), 0),
-    message_id: bare(safe(() => m.messageId(), '')),
-    subject: safe(() => m.subject(), ''),
-    sender: safe(() => m.sender(), ''),
-    to: safe(() => m.toRecipients().map(address), []),
-    cc: safe(() => m.ccRecipients().map(address), []),
-    bcc: safe(() => m.bccRecipients().map(address), []),
-    date_received: iso(safe(() => m.dateReceived(), null)),
-    date_sent: iso(safe(() => m.dateSent(), null)),
     read: safe(() => m.readStatus(), false),
     flagged: safe(() => m.flaggedStatus(), false),
-    headers: headerMap(safe(() => m.allHeaders(), '')),
     attachments: safe(() => m.mailAttachments().map(a => ({
       name: safe(() => a.name(), ''),
       mime: safe(() => a.mimeType(), ''),
@@ -122,27 +144,60 @@ function record(m, acctName, boxName, full) {
     })), []),
   };
   if (full) rec.content = String(safe(() => m.content(), ''));
+  try {
+    rec.message_id = bare(m.messageId());
+    rec.subject = m.subject() || '';
+    rec.sender = m.sender() || '';
+    rec.to = (m.toRecipients() || []).map(address);
+    rec.cc = (m.ccRecipients() || []).map(address);
+    rec.bcc = (m.bccRecipients() || []).map(address);
+    rec.date_received = iso(m.dateReceived());
+    rec.date_sent = iso(m.dateSent());
+    rec.headers = headerMap(m.allHeaders());
+  } catch (e) {
+    if (GONE.includes(e.errorNumber) && hasLeft(m)) return null;
+    throw e;
+  }
   return rec;
 }
 
-// The newest `top` of a collection. Ids and dates come in one Apple event
-// each for the whole collection; only the kept messages are read one by one.
-function newest(collection, top) {
-  const ids = safe(() => collection.id(), []);
-  const dates = safe(() => collection.dateReceived(), []);
-  const order = ids.map((id, i) => ({id: id, t: dates[i] ? new Date(dates[i]).getTime() : 0}))
-    .sort((a, b) => b.t - a.t);
+// The records of the messages a read has found, each {m, account, mailbox}.
+// One that has left since then is not in them. When not one is still there,
+// Mail does not answer for its own messages, which is no empty mailbox.
+function records(found, full) {
+  const out = found.map(f => record(f.m, f.account, f.mailbox, full)).filter(rec => rec !== null);
+  if (found.length > 0 && out.length === 0) throw fail('internal', 'Mail found messages and then gave none of them');
+  return out;
+}
+
+// Every message of a collection with the properties named, one Apple event
+// for each property. A read that fails ends the request. Mail can take in or
+// lose a message between two of the events, so lists of different lengths are
+// read once more.
+function bulk(collection, names) {
+  for (let tries = 0; tries < 2; tries++) {
+    const columns = names.map(name => collection[name]());
+    if (columns.every(c => c.length === columns[0].length)) {
+      return columns[0].map((_, i) => {
+        const row = {};
+        names.forEach((name, n) => { row[name] = columns[n][i]; });
+        return row;
+      });
+    }
+  }
+  throw fail('internal', 'the mailbox changed while it was read');
+}
+
+// The newest `top` rows of a bulk read that has the dates.
+function newest(rows, top) {
+  const time = row => (row.dateReceived ? new Date(row.dateReceived).getTime() : 0);
+  const order = rows.map(row => ({row: row, t: time(row)})).sort((a, b) => b.t - a.t);
   const kept = top ? order.slice(0, top) : order;
-  return {ids: kept.map(o => o.id), more: top ? order.length > top : false};
+  return {rows: kept.map(o => o.row), more: kept.length < order.length};
 }
 
 function since(args) {
   return args.since ? new Date(args.since) : null;
-}
-
-function byIds(box, ids) {
-  // VERIFY: Mail's message element takes the by-id reference form.
-  return ids.map(id => box.messages.byId(id));
 }
 
 // ── verbs ───────────────────────────────────────────────────────────
@@ -166,15 +221,31 @@ function listMailboxes(args) {
 }
 
 function listMessages(args) {
+  const detail = args.detail === undefined ? 'full' : args.detail;
+  if (detail !== 'full' && detail !== 'ids') throw fail('bad-request', 'list-messages has no detail ' + detail);
   const acct = account(args.account);
   const box = mailbox(acct, args.mailbox);
   const from = since(args);
   const collection = from ? box.messages.whose({dateReceived: {_greaterThan: from}}) : box.messages;
-  const pick = newest(collection, args.top || 0);
+  if (detail === 'ids') {
+    // Nothing here is read message by message, so a large mailbox fits.
+    const all = newest(bulk(collection, ['id', 'messageId', 'dateReceived', 'readStatus', 'flaggedStatus']),
+                       args.top || 0);
+    return {
+      messages: all.rows.map(row => ({
+        account: args.account, mailbox: args.mailbox, local_id: row.id, message_id: bare(row.messageId),
+        date_received: iso(row.dateReceived), read: !!row.readStatus, flagged: !!row.flaggedStatus,
+      })),
+      has_more: all.more,
+    };
+  }
+  const pick = newest(bulk(collection, ['id', 'dateReceived']), args.top || 0);
   // The body costs one read per message, so it comes only when asked for.
   const withBody = !!args.preview;
   return {
-    messages: byIds(box, pick.ids).map(m => record(m, args.account, args.mailbox, withBody)),
+    // VERIFY: Mail's message element takes the by-id reference form.
+    messages: records(pick.rows.map(row => (
+      {m: box.messages.byId(row.id), account: args.account, mailbox: args.mailbox})), withBody),
     has_more: pick.more,
   };
 }
@@ -189,33 +260,42 @@ function searchMessages(args) {
     if (args.body) any.push({content: {_contains: q}});
     let test = {_or: any};
     if (from) test = {_and: [{dateReceived: {_greaterThan: from}}, test]};
-    const collection = b.box.messages.whose(test);
-    const ids = safe(() => collection.id(), []);
-    const dates = safe(() => collection.dateReceived(), []);
-    ids.forEach((id, i) => hits.push({b: b, id: id, t: dates[i] ? new Date(dates[i]).getTime() : 0}));
+    bulk(b.box.messages.whose(test), ['id', 'dateReceived'])
+      .forEach(row => hits.push({b: b, id: row.id, dateReceived: row.dateReceived}));
   });
-  hits.sort((x, y) => y.t - x.t);
-  const top = args.top || 25;
+  const pick = newest(hits, args.top || 25);
   return {
-    messages: hits.slice(0, top).map(h =>
-      record(h.b.box.messages.byId(h.id), h.b.account, h.b.mailbox, !!args.preview)),
-    has_more: hits.length > top,
+    messages: records(pick.rows.map(h => (
+      {m: h.b.box.messages.byId(h.id), account: h.b.account, mailbox: h.b.mailbox})), !!args.preview),
+    has_more: pick.more,
   };
 }
 
+// The message with that Message-ID, from the first mailbox named that holds
+// it, or null when none does. The sender writes the Message-ID, so every
+// mailbox is read: copies that agree on sender, sent date and subject (Gmail's
+// Inbox and All Mail) are one message, and others make it ambiguous.
 function findIn(list, messageId) {
   const id = bare(messageId);
-  for (const b of boxesOf(list)) {
-    const found = b.box.messages.whose({messageId: id})();
-    if (found.length > 0) return {b: b, m: found[0]};
-  }
-  return null;
+  if (!id) throw fail('bad-request', 'get-message needs a Message-ID');
+  const found = [];
+  boxesOf(list).forEach(b => {
+    b.box.messages.whose({messageId: id})().forEach(m => found.push({m: m, account: b.account, mailbox: b.mailbox}));
+  });
+  if (found.length === 0) return null;
+  const said = found.length < 2 ? [] :
+    found.map(f => JSON.stringify([f.m.sender(), iso(f.m.dateSent()), f.m.subject()]));
+  return {first: found[0], ambiguous: said.some(s => s !== said[0])};
 }
 
+// `message` is null when every mailbox named was read and none holds it. A
+// mailbox that is not there is the error not-found.
 function getMessage(args) {
   const hit = findIn(args.mailboxes, args.message_id);
-  if (!hit) throw fail('not-found', 'no mailbox named holds that message');
-  return {message: record(hit.m, hit.b.account, hit.b.mailbox, args.full !== false)};
+  if (!hit) return {message: null};
+  const out = {message: records([hit.first], args.full !== false)[0]};
+  if (hit.ambiguous) out.ambiguous = true;
+  return out;
 }
 
 // Every message whose headers name the thread's root Message-ID (its own
@@ -229,9 +309,9 @@ function findThread(args) {
   boxesOf(args.mailboxes).forEach(b => {
     let test = {allHeaders: {_contains: root}};
     if (from) test = {_and: [{dateReceived: {_greaterThan: from}}, test]};
-    b.box.messages.whose(test)().forEach(m => out.push(record(m, b.account, b.mailbox, true)));
+    b.box.messages.whose(test)().forEach(m => out.push({m: m, account: b.account, mailbox: b.mailbox}));
   });
-  return {messages: out};
+  return {messages: records(out, true)};
 }
 
 const VERBS = {
@@ -271,7 +351,8 @@ function run(argv) {
     return JSON.stringify({ok: true, result: verb(request.args || {})});
   } catch (e) {
     let code = e.helperCode || 'internal';
-    if (e.errorNumber === -1743) code = 'permission-denied';
+    if (e.errorNumber === REFUSED_EVENT) code = 'permission-denied';
+    if (e.errorNumber === TIMED_OUT) code = 'timeout';
     return JSON.stringify({ok: false, error: {code: code, message: String(e.message || e)}});
   }
 }
