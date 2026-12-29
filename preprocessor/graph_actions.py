@@ -2331,7 +2331,9 @@ class UnsafeSnoozeId(ValueError):
 
 
 def _wake_one(entry: dict) -> None:
-    """Move one snoozed message back to the inbox. Raises on failure.
+    """Move one snoozed message back to the inbox. Raises on failure. The
+    sender the moved message names goes on the entry, for the keep check of
+    the list that shows it.
 
     Re-resolves a stale message id through the conversation first: every
     folder move rewrites the id, so the id stored at snooze time is dead the
@@ -2362,8 +2364,10 @@ def _wake_one(entry: dict) -> None:
                               {"flag": {"flagStatus": "notFlagged"}})
         except Exception:
             pass  # Flag clear is best-effort
-        graph.graph_post(f"/me/messages/{mid}/move",
-                         {"destinationId": "inbox"})
+        moved = graph.graph_post(f"/me/messages/{mid}/move",
+                                 {"destinationId": "inbox"})
+        sender = ((moved or {}).get("from") or {}).get("emailAddress") or {}
+        entry.update(from_email=sender.get("address") or "", from_name=sender.get("name") or "")
 
     try:
         _move(msg_id)
@@ -2385,7 +2389,8 @@ def wake_snoozed_emails() -> dict:
 
     Module function for use by preprocess.py and cmd_wake_snoozed.
     Returns {"woken": N, "descriptions": [...], "remaining": N} plus
-    "failed"/"escalated" when a due entry could not be moved.
+    "failed"/"escalated" when a due entry could not be moved, and "back",
+    the entries that were, each with its ids and sender.
 
     A failed move KEEPS the record: dropping it would delete the obligation
     while its mail stays in Archive.
@@ -2400,6 +2405,7 @@ def wake_snoozed_emails() -> dict:
 
     today = date.today()
     woken: list = []
+    back: list = []
     failed: list = []
     escalated: list = []
 
@@ -2443,6 +2449,7 @@ def wake_snoozed_emails() -> dict:
             entry.pop("wake_attempts", None)
             entry.pop("wake_error", None)
             woken.append(desc)
+            back.append({**entry, "description": desc})
         _save_snoozes(snooze_file, remaining)
         return remaining
 
@@ -2450,6 +2457,8 @@ def wake_snoozed_emails() -> dict:
 
     out = {"woken": len(woken), "descriptions": woken,
            "remaining": len(remaining)}
+    if back:
+        out["back"] = back
     if failed:
         out["failed"] = failed
     if escalated:
@@ -2462,6 +2471,7 @@ def wake_snoozed_emails() -> dict:
 def cmd_wake_snoozed(args):
     """CLI wrapper for wake_snoozed_emails."""
     result = wake_snoozed_emails()
+    result.pop("back", None)
     print(json.dumps(result))
 
 

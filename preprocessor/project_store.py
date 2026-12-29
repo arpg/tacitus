@@ -181,6 +181,9 @@ MIGRATIONS = [
     # entry moves with the file when the owner says it is in the wrong
     # project (move_file).
     "ALTER TABLE project_events ADD COLUMN file_id INTEGER",
+    # The level the owner's privacy rules give a filed message
+    # (label_filed_mail), as a ledger row carries it.
+    "ALTER TABLE project_messages ADD COLUMN rule_level TEXT DEFAULT ''",
 ]
 
 # The PARA distinction the status column cannot express. A project has an
@@ -756,6 +759,49 @@ def cmd_file_message(args) -> int:
     return _out({"ok": True, "action": "filed", "project": args.project})
 
 
+def label_filed_mail(rows: list[dict]) -> int:
+    """Write onto each message filed to a project the level the owner's
+    privacy rules, his keep list and the mail's records give it, as
+    mail_privacy.sync_levels does for the ledger's rows (`rows`, all of
+    them): build_pack goes by it. A message counts everyone who asked on
+    its thread, in the ledger and in the other filed messages, since a
+    thread filed as one entry names no sender. Returns the labels changed.
+    Owner process."""
+    import keep_gate
+    conn = _get_db(_ledger.DB_PATH)
+    try:
+        filed = [dict(r) for r in conn.execute(
+            "SELECT rowid AS id, message_id AS source_message_id, conversation_id, from_email, rule_level "
+            "FROM project_messages")]
+        asked: dict[str, set] = {}
+        for r in [*rows, *filed]:
+            if r.get("conversation_id"):
+                asked.setdefault(r["conversation_id"], set()).update(keep_gate._addresses(r))
+        for m in filed:
+            m["earlier_senders"] = sorted(asked.get(m["conversation_id"], ()))
+        changes = keep_gate.label_changes(filed)
+        conn.executemany("UPDATE project_messages SET rule_level=? WHERE rowid=?",
+                         [(level, rowid) for rowid, level in changes.items()])
+        conn.commit()
+        return len(changes)
+    finally:
+        conn.close()
+
+
+def _shown_mail(rows: list[dict]) -> list[dict]:
+    """A project's filed messages as this process may read them
+    (ledger.shown_kept): a kept one gives its day and direction, and its
+    sender and subject only where the rule lets this reader have them."""
+    import keep_gate
+    out = []
+    for m, s in zip(rows, _ledger.shown_kept(rows)):
+        if s is not m:
+            m = {**m, "subject": s.get("subject") or keep_gate.KEPT_NAME, "from_email": s.get("from_email") or "",
+                 "gist": "", "kept_level": s.get("kept_level", "")}
+        out.append({k: v for k, v in m.items() if k not in ("id", "rule_level")})
+    return out
+
+
 def cmd_journal(args) -> int:
     conn = _get_db()
     if not _project(conn, args.project):
@@ -1109,18 +1155,20 @@ def build_pack(pid: str, conn=None, max_messages: int = 8,
         if tone:
             p["tone"] = tone
     try:
-        open_items = [dict(r) for r in conn.execute(
+        rows = [dict(r) for r in conn.execute(
             "SELECT l.id, l.type, l.status, l.description, l.deadline, "
-            "l.last_action FROM project_ledger pl JOIN ledger l "
+            "l.last_action, l.metadata FROM project_ledger pl JOIN ledger l "
             "ON l.id=pl.ledger_id WHERE pl.project_id=? "
             "AND l.status NOT IN ('completed','closed')", (pid,))]
     except sqlite3.OperationalError:
-        open_items = []  # ledger table not created yet (fresh install)
-    messages = [dict(r) for r in conn.execute(
-        "SELECT subject, from_email, received, direction, gist "
+        rows = []  # ledger table not created yet (fresh install)
+    # A row kept from this reader by its privacy label shows no words.
+    open_items = _ledger.shown_kept([{k: v for k, v in r.items() if k != "metadata"} for r in rows], rows)
+    messages = _shown_mail([dict(r) for r in conn.execute(
+        "SELECT rowid AS id, subject, from_email, received, direction, gist, rule_level "
         "FROM project_messages WHERE project_id=? "
         "ORDER BY COALESCE(received, filed_at) DESC LIMIT ?",
-        (pid, max_messages))]
+        (pid, max_messages))])
     events = [dict(r) for r in conn.execute(
         "SELECT ts, kind, text FROM project_events WHERE project_id=? "
         "ORDER BY ts DESC, id DESC LIMIT ?", (pid, max_events))]
@@ -1170,7 +1218,7 @@ def build_pack(pid: str, conn=None, max_messages: int = 8,
         lines += ["", "Open ledger items:"]
         for o in open_items:
             dl = f" (due {o['deadline']})" if o.get("deadline") else ""
-            lines.append(f"- {o['id']}: {o['description'][:100]}{dl}")
+            lines.append(f"- {o['id']}: {(o.get('description') or '')[:100]}{dl}")
     if events:
         lines += ["", "Journal:"]
         for e in reversed(events):

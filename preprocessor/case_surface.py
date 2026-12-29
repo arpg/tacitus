@@ -1233,6 +1233,11 @@ def score(e: dict) -> tuple[int, str]:
     return 5, f"{noun} due in {n} days (not urgent yet)"
 
 
+def _kept_at(e: dict) -> dict:
+    """The keep level an entry carries, for the shorter entry made of it."""
+    return {k: e[k] for k in ("keep_level", "kept_level") if e.get(k) and e[k] != "full"}
+
+
 def apply_briefing(briefing: dict, view: dict, *, cap: int = 5, test=None) -> dict:
     """The briefing JSON with the cases in it: `letter_cases` (one entry
     per open letter case) and `work_cases` (every other kind), their
@@ -1255,12 +1260,12 @@ def apply_briefing(briefing: dict, view: dict, *, cap: int = 5, test=None) -> di
         if s >= 30:
             prefix = words(e.get("case_kind") or "letter").prefix
             top.append({"source": prefix, "title": e["line"][:100], "ref": f"{prefix}:{e['case']}",
-                        "counterparty": e.get("person") or "", "score": s, "reason": why})
+                        "counterparty": e.get("person") or "", "score": s, "reason": why, **_kept_at(e)})
     top.sort(key=lambda t: -int(t.get("score") or 0))
     briefing["today_top"], rest = top[:cap], top[cap:]
     if rest:
         briefing["everything_else"] = [{"source": t.get("source"), "title": str(t.get("title"))[:80],
-                                        "score": t.get("score")} for t in rest] \
+                                        "score": t.get("score"), **_kept_at(t)} for t in rest] \
             + list(briefing.get("everything_else") or [])
     every = list(view.get("cases") or [])
     done = list(view.get("finished") or [])

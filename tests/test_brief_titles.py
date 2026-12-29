@@ -28,7 +28,7 @@ def test_brief_title_cuts_on_a_word_and_marks_the_cut():
 
 def test_every_brief_width_goes_through_the_helper():
     src = (ROOT / "preprocessor" / "ledger.py").read_text()
-    assert 'brief_title(r["description"], 120)' in src and 'brief_title(r[1], 60)' in src
+    assert 'brief_title(r["description"], 120)' in src and 'brief_title(r["description"], 60)' in src
     assert '[:120]' not in src.split("def get_closed_entries_brief")[1].split("def _derive_conversation_id")[0]
     pre = (ROOT / "preprocessor" / "preprocess.py").read_text()
     assert '_title(ob.get("description"), 160)' in pre and '_title(ob.get("description"), 100)' in pre

@@ -555,7 +555,7 @@ def test_the_briefing_leaves_a_held_row_and_its_thread_out_of_every_list():
     run = src[src.index("def run_full_daily"):src.index("def run_scheduling_check")]
     cut = run.index("without_held(open_obligations")
     for use in ("build_today_top(", '"open_obligations": briefing_rows(open_obligations', '"reply_backlog":',
-                '"close_proposals": _close_proposals(open_obligations)'):
+                '"close_proposals": _mark_rows(_close_proposals(open_obligations))'):
         assert run.index(use) > cut, use
     assert '"open_obligations": len(all_open)' in run                         # the total still counts it
 

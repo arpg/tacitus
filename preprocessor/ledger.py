@@ -2147,6 +2147,8 @@ PATCH_STEPS = {
 # so no event. A quiet write changes only the key its reason names.
 QUIET = {
     "thread_brief": "the mail sync rewrites the thread's brief whenever its mail moves",
+    "rule_level": "the mail sync labels a row with the level the owner's privacy rules give "
+                  "it, and takes the label off when none holds it",
     "kept_received": "the kept-mail sync stamps the newest record of the thread it has read",
     "elsewhere": "the answered-elsewhere record's newest time, count and per-thread times move "
                  "with each further send in a thread it names; its start, its end and a new "
@@ -3196,7 +3198,7 @@ def cmd_update(args) -> int:
     db.close()
     if updated["status"] in OPEN_STATUSES and is_core_row(updated):
         _row_written(args.id, created=False)
-    out = {"ok": True, "action": "updated", "entry": _row_to_dict(updated)}
+    out = {"ok": True, "action": "updated", "entry": shown_kept([_row_to_dict(updated)])[0]}
     if isinstance(tie, dict):
         out["tied"] = _tied_line(tie)
     elif tie is DROP:
@@ -3798,7 +3800,7 @@ def cmd_close(args) -> int:
             out["why"] = res.get("why", "")
         updated = _read_row(db, args.id)
         db.close()
-        out["entry"] = _row_to_dict(updated)
+        out["entry"] = shown_kept([_row_to_dict(updated)])[0]
         return _output(out) or 0
     res = closure.settle(db, args.id, signal=signal, actor=actor, note=note,
                          evidence=evidence or None,
@@ -3844,7 +3846,7 @@ def cmd_close(args) -> int:
         out["why"] = res.get("why", "")
     updated = db.execute("SELECT * FROM ledger WHERE id = ?", (args.id,)).fetchone()
     db.close()
-    out["entry"] = _row_to_dict(updated)
+    out["entry"] = shown_kept([_row_to_dict(updated)])[0]
     return _output(out) or 0
 
 
@@ -3857,6 +3859,7 @@ ALL_PARTS = "all_parts"
 
 
 def _part_title(r) -> str:
+    r = shown_kept([_row_to_dict(r)])[0]
     return brief_title(str(_field(r, "description") or "") or str(_field(r, "id") or ""), 80)
 
 
@@ -4530,7 +4533,7 @@ def cmd_stats(args) -> int:
         {src_sql}
     """, src_params).fetchone()[0]
     upcoming_deadlines = db.execute(f"""
-        SELECT id, description, deadline FROM ledger
+        SELECT * FROM ledger
         WHERE status NOT IN ('completed','closed')
         AND deadline IS NOT NULL
         AND deadline >= date('now')
@@ -4538,6 +4541,7 @@ def cmd_stats(args) -> int:
         ORDER BY deadline LIMIT 5
     """, src_params).fetchall()
     db.close()
+    upcoming_deadlines = shown_kept([_row_to_dict(r) for r in upcoming_deadlines])
 
     _output({
         "total": total,
@@ -4545,7 +4549,7 @@ def cmd_stats(args) -> int:
         "open_by_type": {r[0]: r[1] for r in by_type},
         "stale_7_days": stale_7,
         "upcoming_deadlines": [
-            {"id": r[0], "description": brief_title(r[1], 60), "deadline": r[2]}
+            {"id": r["id"], "description": brief_title(r["description"], 60), "deadline": r["deadline"]}
             for r in upcoming_deadlines
         ],
     })
@@ -4596,10 +4600,20 @@ def get_open_entries(db_path: Path | None = None,
     return [_row_to_dict(r) for r in rows]
 
 
+def get_all_entries() -> list[dict]:
+    """Every row, open and closed, a plugin's too."""
+    conn = guarded_connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        return [_row_to_dict(r) for r in conn.execute("SELECT * FROM ledger")]
+    finally:
+        conn.close()
+
+
 def set_metadata(entry_id: str, db_path: Path | None = None, **fields) -> bool:
     """Merge fields into one row's metadata without touching updated_at,
     for owner-side writers (patch). False when the row is missing. A
-    refresh of one QUIET key (the thread brief, the kept-mail stamp) is
+    refresh of one QUIET key (the thread brief, the privacy label) is
     quiet; any other change is an event."""
     quiet = next(iter(fields)) if len(fields) == 1 and set(fields) <= QUIET_META else ""
     return _merge_meta(entry_id, db_path, fields, quiet=quiet)
@@ -5181,10 +5195,11 @@ def without_held(rows: list[dict], today=None) -> list[dict]:
 
 
 def shown_kept(entries: list[dict], rows: list[dict] | None = None) -> list[dict]:
-    """What a read verb prints (`get`, `list`, `search`, `dump`, and the
-    entries `reply-queue`, `claims`, `proposals` and `promoted` give about
-    rows, matched by `id` to their full `rows`), as the run that asked may
-    read it (item_context.entry_view, the chat-reads rule): in a resident
+    """What a verb prints (`get`, `list`, `search`, `dump`, the row
+    `update` and `close` answer with, a part's title, the next dates of
+    `stats`, and the entries `reply-queue`, `claims`, `proposals` and
+    `promoted` give about rows, matched by `id` to their full `rows`), as
+    the run that asked may read it (item_context.entry_view, the chat-reads rule): in a resident
     process an entry about a row kept below Summary reads at the level the
     rule gives this run, so a lane on its own gets its fixed line, dates
     and ids (or its facts) and a chat turn the owner started gets it as it

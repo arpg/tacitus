@@ -87,6 +87,25 @@ def test_a_due_snooze_is_woken_and_dropped():
         assert _snoozes(tmp) == []
 
 
+def test_a_woken_message_names_its_sender_for_the_keep_check(capsys):
+    """The briefing checks the message that came back against the owner's
+    privacy rules by its sender; the command prints the words it always
+    did."""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        g = FakeGraph()
+        g.graph_post = lambda endpoint, body: {"id": "M-2", "from": {"emailAddress": {
+            "address": "kim@lab.example.org", "name": "Kim Doe"}}}
+        ga = _ga(tmp, g)
+        _write(tmp, [_entry()])
+        [back] = ga.wake_snoozed_emails()["back"]
+        assert (back["from_email"], back["from_name"]) == ("kim@lab.example.org", "Kim Doe")
+        assert back["message_id"] == "M-DUE" and back["description"] == "Conference travel decision"
+        _write(tmp, [_entry()])
+        ga.cmd_wake_snoozed(types.SimpleNamespace())
+        assert set(json.loads(capsys.readouterr().out)) == {"woken", "descriptions", "remaining"}
+
+
 def test_a_future_snooze_is_left_alone():
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)

@@ -308,6 +308,7 @@ def split_replied_items(items: list, reply_index: dict, source: str) -> tuple:
                 "replied_at": replied_at,
                 "match": match,
                 "source": source,
+                **{k: it[k] for k in ("keep_level", "kept_level") if it.get(k)},
             })
         else:
             still_open.append(it)
@@ -543,6 +544,62 @@ def _mark_keep(rows: list) -> None:
             ob["kept_level"] = privacy_rules.plain(ob["keep_level"])
 
 
+def _mark_rows(entries: list, key: str = "id") -> list:
+    """The entries of a list that names ledger rows by a few of their
+    fields (closed lately, lapsed, looks done, merged), each with the keep
+    level of its whole row, as _mark_keep stamps it: such an entry holds no
+    label and no person of its own. `key` is the field with the row's id."""
+    import keep_gate
+    import privacy_rules
+    at = keep_gate.row_levels([e.get(key) for e in entries or []])
+    for e in entries or []:
+        level = keep_gate.stricter(e.get("keep_level") or "", at.get(str(e.get(key)), "local"))
+        if level != "full":
+            e.update(keep_level=level, kept_level=privacy_rules.plain(level))
+    return entries
+
+
+def _staged_drafts(msgs: list) -> list[dict]:
+    """The Drafts folder as the briefing lists it, each draft with the keep
+    level its thread and the people it goes to give it."""
+    out = [{"subject": m.get("subject", ""), "created": m.get("receivedDateTime", ""),
+            "conversation_id": m.get("conversationId", ""), "id": m.get("id", "")} for m in msgs]
+    held = [{"conversation_id": m.get("conversationId", ""), "source_message_id": m.get("id", ""),
+             "to": m.get("toRecipients") or [], "cc": m.get("ccRecipients") or []} for m in msgs]
+    _mark_keep(held)
+    for draft, h in zip(out, held):
+        draft.update({k: h[k] for k in ("keep_level", "kept_level") if h.get(k)})
+    return out
+
+
+def _woken(entries: list) -> list[dict]:
+    """The snoozed messages that came back, as the briefing lists them,
+    each with the keep level its mail, its sender and its ledger row give
+    it."""
+    out = [{k: e[k] for k in ("description", "message_id", "conversation_id", "ledger_id", "from_email", "from_name")
+            if e.get(k)} for e in entries]
+    _mark_keep(out)
+    _mark_rows([e for e in out if e.get("ledger_id")], "ledger_id")
+    return out
+
+
+def _mark_receipts(travel: list, inbox: list) -> list:
+    """The travel findings, each with the keep level of every receipt it
+    names (`receipt_levels`, in the order of `receipt_subjects`): a lane's
+    copy leaves out the subjects of the kept ones (item_context.
+    briefing_view)."""
+    ids = {i for f in travel for i in f.get("receipt_message_ids") or []}
+    if not ids:
+        return travel
+    import keep_gate
+    levels = keep_gate.levels([{**keep_gate.people(m), "from_name": keep_gate._name(m), "id": m["id"],
+                                "source_message_id": m["id"], "conversation_id": m.get("conversationId", "")}
+                               for m in inbox if m.get("id") in ids])
+    for f in travel:
+        f["receipt_levels"] = [levels.get(i, "local") for i in f.get("receipt_message_ids") or []]
+    return travel
+
+
 _CLOCK_TIME_RE = re.compile(
     r"\b(\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?))(?:\s*(?:MT|MDT|MST|ET|PT|CT))?", re.IGNORECASE)
 
@@ -617,7 +674,9 @@ def build_today_top(needs_resp: list, dropped: list, deadlines: list,
     vips = {v.lower() for v in (vip_senders or [])}
     scored = []
 
-    def add(source, title, ref, score, reasons, counterparty=""):
+    def add(it, source, title, ref, score, reasons, counterparty=""):
+        # The item's keep level goes with it: an entry here holds none of
+        # the fields the keep check reads.
         scored.append({
             "source": source,
             "title": title,
@@ -625,6 +684,7 @@ def build_today_top(needs_resp: list, dropped: list, deadlines: list,
             "counterparty": counterparty,
             "score": score,
             "reason": "; ".join(reasons),
+            **{k: it[k] for k in ("keep_level", "kept_level") if it.get(k)},
         })
 
     for it in needs_resp or []:
@@ -646,7 +706,7 @@ def build_today_top(needs_resp: list, dropped: list, deadlines: list,
             score += 10; reasons.append("already discussed in the EA channel")
         if not reasons:
             reasons.append("needs a reply")
-        add("needs_response", it.get("subject", ""), it.get("message_id", ""),
+        add(it, "needs_response", it.get("subject", ""), it.get("message_id", ""),
             score, reasons, it.get("from_name") or it.get("from", ""))
 
     for it in dropped or []:
@@ -659,7 +719,7 @@ def build_today_top(needs_resp: list, dropped: list, deadlines: list,
             reasons.append(f"stale {days}d")
         if it.get("user_is_cc_only"):
             score -= 20
-        add("dropped_thread", it.get("subject", ""), it.get("message_id", ""),
+        add(it, "dropped_thread", it.get("subject", ""), it.get("message_id", ""),
             score, reasons, it.get("from_name") or it.get("from", ""))
 
     for it in deadlines or []:
@@ -670,14 +730,14 @@ def build_today_top(needs_resp: list, dropped: list, deadlines: list,
             # the user's overdue work; keep it in the digest, out of the
             # queue.
             when = f" by {due:%b %-d}" if due else ""
-            add("deadline", it.get("subject", ""), it.get("message_id", ""),
+            add(it, "deadline", it.get("subject", ""), it.get("message_id", ""),
                 5, [f"your own ask{when}; answers owed to you"],
                 it.get("from_name") or it.get("from", ""))
             continue
         if it.get("answered_at"):
             # The user wrote in this thread after the reminder: its date
             # is history, and a row that carries the thread has its own.
-            add("deadline", it.get("subject", ""), it.get("message_id", ""),
+            add(it, "deadline", it.get("subject", ""), it.get("message_id", ""),
                 5, [f"you replied {str(it['answered_at'])[:10]}"],
                 it.get("from_name") or it.get("from", ""))
             continue
@@ -693,11 +753,11 @@ def build_today_top(needs_resp: list, dropped: list, deadlines: list,
                 reasons.append(f"due {due:%b %-d} (not urgent yet)")
         else:
             reasons.append(f"deadline: {it.get('deadline_text', '')[:40]}")
-        add("deadline", it.get("subject", ""), it.get("message_id", ""),
+        add(it, "deadline", it.get("subject", ""), it.get("message_id", ""),
             score, reasons, it.get("from_name") or it.get("from", ""))
 
     for it in rsvps or []:
-        add("rsvp", it.get("subject", ""), it.get("message_id", ""),
+        add(it, "rsvp", it.get("subject", ""), it.get("message_id", ""),
             20, ["RSVP pending"], it.get("from_name") or it.get("from", ""))
 
     # Obligation scoring reads the DATE, not the entry type. Proximity
@@ -805,14 +865,15 @@ def build_today_top(needs_resp: list, dropped: list, deadlines: list,
             reasons.append(f"open {stale}d without action")
         if not reasons:
             reasons.append("open obligation")
-        add("obligation", _title(ob.get("description"), 100), ob.get("id", ""),
+        add(ob, "obligation", _title(ob.get("description"), 100), ob.get("id", ""),
             score, reasons)
 
     scored.sort(key=lambda x: x["score"], reverse=True)
     today_top = [s for s in scored if s["score"] >= floor][:cap]
     top_refs = {s["ref"] for s in today_top}
     everything_else = [
-        {"source": s["source"], "title": s["title"][:80], "score": s["score"]}
+        {"source": s["source"], "title": s["title"][:80], "score": s["score"],
+         **{k: s[k] for k in ("keep_level", "kept_level") if s.get(k)}}
         for s in scored if s["ref"] not in top_refs
     ]
     return today_top, everything_else
@@ -3051,7 +3112,7 @@ def run_full_daily(force_full: bool = False) -> dict:
     all_needs_resp = gate.items(suppress_closed_conversations(
         detect_needs_response(inbox, sent), "needs_response"))
     all_scheduling = gate.items(detect_scheduling_requests(inbox, sent, gate=gate))
-    travel = detect_unreimbursed_travel(inbox, sent, calendar)
+    travel = _mark_receipts(detect_unreimbursed_travel(inbox, sent, calendar), inbox)
 
     # Filter to delta: only surface items never shown to the user before.
     # Once surfaced, it's in the obligations ledger — no need to repeat.
@@ -3118,6 +3179,9 @@ def run_full_daily(force_full: bool = False) -> dict:
     # Sent-reply cross-referencing: anything the user answered — in-thread
     # or via a fresh thread to the same person+subject — moves out of the
     # actionable lists and into handled_by_reply (briefed as one line).
+    # The keep levels go on first: an answered item holds no mail id.
+    _mark_keep(needs_resp_delta)
+    _mark_keep(dropped_delta)
     reply_index = build_sent_reply_index(sent)
     needs_resp_delta, handled_nr = split_replied_items(
         needs_resp_delta, reply_index, "needs_response")
@@ -3200,9 +3264,9 @@ def run_full_daily(force_full: bool = False) -> dict:
     # Wake snoozed emails (move back to inbox if due)
     try:
         import graph_actions as _graph_actions_mod
-        woken_snoozed = _graph_actions_mod.wake_snoozed_emails()
+        woken_snoozed = _woken(_graph_actions_mod.wake_snoozed_emails().get("back") or [])
     except Exception:
-        woken_snoozed = {"woken": 0, "descriptions": [], "remaining": 0}
+        woken_snoozed = []
 
     # Scheduled sends due today
     try:
@@ -3308,12 +3372,7 @@ def run_full_daily(force_full: bool = False) -> dict:
     try:
         _draft_msgs = graph.get_messages("drafts", days_back=90)
         drafts_read = True
-        staged_drafts = [{
-            "subject": m.get("subject", ""),
-            "created": m.get("receivedDateTime", ""),
-            "conversation_id": m.get("conversationId", ""),
-            "id": m.get("id", ""),
-        } for m in _draft_msgs]
+        staged_drafts = _staged_drafts(_draft_msgs)
         reconciled = reconcile_draft_claims(open_obligations, staged_drafts)
         if reconciled:
             print(f"  Draft-claim reconcile: annotated {reconciled} item(s) "
@@ -3366,6 +3425,8 @@ def run_full_daily(force_full: bool = False) -> dict:
     case_view = _case_view(open_obligations, mail=new_inbox)
     # Deterministic priority queue: ranking happens HERE, in code, so the
     # briefing leads with what needs doing instead of enumerating.
+    _mark_keep(deadlines)
+    _mark_keep(pending_rsvps)
     today_top, everything_else = build_today_top(
         *_case_surface.without(case_view, needs_resp_delta, dropped_delta, deadlines,
                                pending_rsvps, open_obligations), load_vip_senders())
@@ -3405,7 +3466,7 @@ def run_full_daily(force_full: bool = False) -> dict:
         # NEW entity-level aggregations this run (a shared ticket or
         # manuscript id folded sibling items together). Announce each in
         # one line so a false merge is caught by eyeballs, not silence.
-        "auto_merged": auto_merged[:10],
+        "auto_merged": _mark_rows(auto_merged[:10], "primary_id"),
         # Items surfaced to user for the first time (or re-surfaced on --rerun)
         "new_dropped_threads": dropped_delta[:15],
         "new_needs_response": needs_resp_delta[:50],
@@ -3446,15 +3507,15 @@ def run_full_daily(force_full: bool = False) -> dict:
              if isinstance(i, dict)}, lane="briefing_file", compact=True),
         # Rows closed this run because their date passed and their mail
         # asked nothing (ledger.close_lapsed): one "Quietly handled" line.
-        "lapsed": [r for r in lapsed if r["action"] == "closed"][:20],
+        "lapsed": _mark_rows([r for r in lapsed if r["action"] == "closed"][:20]),
         # Closed in the last 7 days. DO-NOT-SURFACE list: anything here is
         # settled — never brief it as open/pending, regardless of what
         # prior briefings or emails suggest.
-        "recently_closed": _ledger_mod.get_recently_closed(days=7)[:20],
+        "recently_closed": _mark_rows(_ledger_mod.get_recently_closed(days=7)[:20]),
         # Open rows that look done, waiting on the user's one-click confirm
         # (the bot posts the card). Never brief them as open asks, and never
         # as closed: one "Looks done?" line, each with its why.
-        "close_proposals": _close_proposals(open_obligations),
+        "close_proposals": _mark_rows(_close_proposals(open_obligations)),
         # The first-week question of the day, or None. The morning briefing
         # ends with it; the afternoon catchup ignores it.
         "onboarding_question": _onboarding_question(),
@@ -3478,7 +3539,7 @@ def run_full_daily(force_full: bool = False) -> dict:
         # --- Automated bookkeeping (no LLM tool calls needed) ---
         "resurrected_follow_ups": resurrected[:10],
         "stale_obligations": stale[:15],
-        "woken_snoozed": woken_snoozed.get("descriptions", []),
+        "woken_snoozed": woken_snoozed,
         "scheduled_sends_due_today": sends_due_today,
         # Recent Slack messages from user's EA channel (last 24h)
         "recent_chat_messages": chat_summary,
@@ -3731,7 +3792,7 @@ def run_full_weekly() -> dict:
     scheduling = gate.items(detect_scheduling_requests(inbox, sent, gate=gate))
     needs_resp = gate.items(suppress_closed_conversations(
         detect_needs_response(inbox, sent), "needs_response"))
-    travel = detect_unreimbursed_travel(inbox, sent, past_calendar)
+    travel = _mark_receipts(detect_unreimbursed_travel(inbox, sent, past_calendar), inbox)
     group_threads = gate.strip(detect_noisy_group_threads(inbox))
     deadlines = gate.items(detect_deadlines(inbox, sent))
     pending_rsvps = gate.items(detect_pending_rsvps(inbox))
@@ -3775,8 +3836,8 @@ def run_full_weekly() -> dict:
         # The wh windows by day: the owner's working hours.
         "work_hours": LAST_WORK_HOURS,
         "open_obligations": open_obligations,
-        "recently_closed": _ledger_mod.get_recently_closed(days=7)[:20],
-        "close_proposals": _close_proposals(open_obligations),
+        "recently_closed": _mark_rows(_ledger_mod.get_recently_closed(days=7)[:20]),
+        "close_proposals": _mark_rows(_close_proposals(open_obligations)),
         # The PARA pass: projects (horizon project) with no open items and
         # no activity for 30 days, for the audit to propose as dormant.
         "project_hygiene": _project_hygiene(),
@@ -3931,6 +3992,11 @@ if __name__ == "__main__":
                   file=sys.stderr)
             print("Retrying in 10s...", file=sys.stderr)
             time.sleep(10)
+
+    # The rows this run and the lanes since the last tick wrote get their
+    # privacy label before a lane reads the ledger.
+    import mail_privacy
+    mail_privacy.sync_levels()
 
     if args.output:
         # The whole data stays owner-private for the owner's own readers;
