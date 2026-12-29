@@ -453,13 +453,18 @@ def locate_thread(request: str, *, run_id: str, runner=None, llm=None, user: dic
     if not names:
         return "", {"why": "no name in the request",
                     "need": "Which email thread is this about? The request names no one."}
-    rows = []
+    rows, unread = [], ""
     for q in names[:3]:
         parsed, err = read_tool("search-mail", {"query": q, "top": 10}, run_id, runner)
         if isinstance(parsed, list):
             rows += parsed
+        elif isinstance(parsed, dict):
+            unread = unread or str(parsed.get("error") or "")
     convs = _conversation_rows(rows)
     who = ", ".join(names[:3])
+    if not convs and unread:
+        # The mail was not read, so no thread is known to be missing.
+        return "", {"why": "search-mail could not read the mail", "need": unread}
     if not convs:
         return "", {"why": f"search-mail found nothing for {names[:3]}",
                     "need": f"I found no email thread for {who}. Which thread is this about?"}

@@ -9,6 +9,8 @@ in the owner's process by the owner's own record of the choice. The client's
 own behaviour is in test_native_accounts.py. Made-up mail only."""
 import argparse
 import json
+import os
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -18,6 +20,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import accounts  # noqa: E402
+import closure  # noqa: E402
+import closure_policy  # noqa: E402
 import ea_config  # noqa: E402
 import graph_actions as ga  # noqa: E402
 import graph_client  # noqa: E402
@@ -28,6 +32,8 @@ import native_accounts as na  # noqa: E402
 import owner_trust  # noqa: E402
 import privacy_rules as pr  # noqa: E402
 import remote_llm as rl  # noqa: E402
+import sched_pipeline as sp  # noqa: E402
+import scheduled_sends as ss  # noqa: E402
 import thread_keys  # noqa: E402
 
 ME = "owner@example.edu"
@@ -175,10 +181,15 @@ def _verbs():
 ELSEWHERE = [v for v in _verbs() if v not in mail_routes.ON_MAC]
 
 
-def test_what_runs_on_a_mac_is_a_list_of_verbs_that_exist():
+def test_what_runs_on_a_mac_is_this_list():
+    """Written out, so a verb joins or leaves the list by a change here too."""
+    assert mail_routes.ON_MAC == {
+        "search-mail", "list-mail", "get-message", "get-conversation", "get-attachments",
+        "download-attachment", "scan-attachments",
+        "calendar-view", "get-event", "events-with", "check-tie", "create-event", "update-event",
+        "delete-event", "clear-hold",
+        "request-confirm", "get-gmail-draft", "send-gmail-draft"}
     assert mail_routes.ON_MAC <= set(_verbs())
-    assert {"create-draft", "create-reply", "create-forward", "update-draft", "send-draft",
-            "archive-message", "snooze-message", "set-categories", "mark-read"} <= set(ELSEWHERE)
 
 
 @pytest.mark.parametrize("verb", [*ELSEWHERE, "a-verb-added-later"])
@@ -221,6 +232,37 @@ def test_the_entry_point_refuses_from_the_callers_record(asked, private, monkeyp
     mail_routes.refuse_on_mac("draft-states", gmail=True)  # a Gmail account's drafts
 
 
+def test_the_command_itself_refuses_before_it_calls_the_mediator(private):
+    """The whole command, as the assistant runs it: this process mediates
+    its mail, and nothing is put in the mediator's queue."""
+    _resident_says("macos")
+    ea = ea_config.CONFIG_FILE.parent.parent
+    env = {**os.environ, "EA_DIR": str(ea), "EA_PRIVATE_DIR": str(private), "EA_FORCE_MEDIATE": "1"}
+    queue = ea / "state" / "mail-queue"
+    before = sorted(queue.rglob("*")) if queue.exists() else []
+    p = subprocess.run([sys.executable, str(ROOT / "preprocessor" / "graph_actions.py"), "get-teams-chats"],
+                       env=env, capture_output=True, text=True, timeout=60)
+    assert p.returncode == 2 and json.loads(p.stdout)["error"].endswith(REFUSED), p.stderr
+    assert (sorted(queue.rglob("*")) if queue.exists() else []) == before
+
+
+def test_the_residents_process_gets_no_client_for_the_macs_mail(private, monkeypatch):
+    _resident_says("macos")
+    monkeypatch.setattr(accounts, "is_owner", lambda: False)
+    monkeypatch.setenv("EA_FORCE_MEDIATE", "1")
+    monkeypatch.setattr(na, "mail_client", lambda: pytest.fail("a client was made"))
+    with pytest.raises(PermissionError, match="Mac Mail"):
+        accounts.mail()
+
+
+def test_whether_the_user_sent_a_message_is_asked_of_the_mac(mac, asked):
+    """A row with no answer of its own is checked against the Sent mailbox."""
+    row = {"from": {"emailAddress": {"address": ME}}, "parentFolderId": "sentitems"}
+    assert ga._sent_copy(row, {ME}) == {"sent_copy": True}
+    assert ga._sent_copy({**row, "parentFolderId": "inbox"}, {ME}) == {"sent_copy": False}
+    assert asked == []
+
+
 @pytest.mark.parametrize("backend", ["graph", "gmail"])
 def test_an_install_on_outlook_or_gmail_is_not_touched(private, monkeypatch, capsys, backend):
     monkeypatch.setattr(accounts, "is_owner", lambda: True)
@@ -258,13 +300,91 @@ def test_an_outlook_calendar_beside_the_macs_mail_is_still_read(mac, asked, path
     assert len(asked) == 1
 
 
-def test_a_snooze_from_before_waits(mac, asked, private, monkeypatch, tmp_path):
-    held = tmp_path / "snoozed.json"
-    held.write_text(json.dumps([{"message_id": "m", "wake_date": "2020-01-01"}]))
-    monkeypatch.setattr(ga, "SNOOZE_FILE", held, raising=False)
+def _outlook_choice():
+    accounts.write_owner_choice({"mail": {"backend": "graph", "account": ""},
+                                 "calendar": {"backend": "graph", "account": ""}})
+
+
+def test_a_snooze_from_before_waits(mac, asked, monkeypatch, tmp_path):
+    monkeypatch.setenv("EA_DIR", str(tmp_path))
+    held = tmp_path / "state" / "snoozed-messages.json"
+    held.parent.mkdir()
+    held.write_text(json.dumps([{"message_id": "m", "conversation_id": "c", "snooze_until": "2020-01-01",
+                                 "description": "Budget review"}]))
     before = held.read_bytes()
     assert ga.wake_snoozed_emails()["woken"] == 0
     assert held.read_bytes() == before and asked == []
+    _outlook_choice()   # the same file is due on Outlook, so the test reads the one the code reads
+    moved = []
+    monkeypatch.setattr(ga, "_wake_one", moved.append)
+    assert ga.wake_snoozed_emails()["woken"] == 1 and len(moved) == 1
+
+
+@pytest.fixture
+def queued(mac, monkeypatch, tmp_path):
+    """A send the user approved on Outlook, due now; (its queue, the notices)."""
+    said = []
+    key = tmp_path / "send.key"
+    key.write_bytes(b"0123456789abcdef0123456789abcdef")
+    key.chmod(0o600)
+    monkeypatch.setattr(ss, "HMAC_KEY_FILE", key)
+    monkeypatch.setattr(ss, "SENDS_FILE", tmp_path / "scheduled-sends.json")
+    monkeypatch.setattr(ss, "_post_slack", said.append)
+    entry = {"draft_id": "draft-1", "send_after": "2020-01-01T09:00", "description": "Note to Kim",
+             "ledger_id": "", "fingerprint": "sha256:" + "ab" * 32}
+    entry["confirm_token"] = ss.make_send_token(entry["draft_id"], entry["send_after"], entry["fingerprint"])
+    ss._save_sends([entry])
+    return said
+
+
+def test_a_send_from_before_waits_and_says_so_once(queued, asked, monkeypatch):
+    for _ in range(ss.MAX_SEND_ATTEMPTS + 2):
+        assert ss._check_pass()["remaining"] == 1
+    entry, = ss._load_sends()
+    assert not entry.get("attempts") and asked == []
+    assert len(queued) == 1 and "Mail on this Mac" in queued[0] and "sign" not in queued[0]
+    _outlook_choice()
+    sent = []
+    monkeypatch.setattr(graph_client, "draft_fingerprint", lambda _id: entry["fingerprint"])
+    monkeypatch.setattr(graph_client, "send_draft", lambda i, **kw: sent.append(i) or {"status": "sent"})
+    assert ss._check_pass()["sent"] == 1 and sent == ["draft-1"] and ss._load_sends() == []
+
+
+def test_a_send_waits_when_the_choice_of_mail_cannot_be_read(queued, asked, private):
+    path = next(p for p in private.iterdir() if p.name == accounts.OWNER_FILE)
+    path.write_text("{")
+    for _ in range(ss.MAX_SEND_ATTEMPTS + 2):
+        assert ss._check_pass()["remaining"] == 1
+    assert len(queued) == 1 and asked == []
+
+
+# ── the scheduling lane, and what may close a row ─────────────────────
+
+def test_the_scheduling_lane_says_that_the_mail_was_not_read(mac, fake, capsys):
+    def runner(cmd):
+        _code, got = _run(capsys, *cmd[cmd.index("search-mail"):])
+        return 0, json.dumps(got), ""
+    find = lambda: sp.locate_thread("Follow up with Kim", run_id="r", runner=runner,  # noqa: E731
+                                    user={"email": ME, "name": "Owner"}, prompts={})
+    assert find()[0]
+    fake.mail_running = False
+    cid, detail = find()
+    assert cid == "" and "Your mail was not read" in detail["need"] and "found no" not in detail["need"]
+
+
+@pytest.mark.parametrize("row", [
+    {"id": "s", "type": "deadline", "closes_on": "submission"}, {"id": "t", "type": "task"},
+    {"id": "p", "type": "task", "source": "plugin:made-up"}], ids=lambda r: r["id"])
+def test_an_acknowledgement_only_proposes_on_the_macs_mail(mac, monkeypatch, row):
+    signal = "inbound_ack:submission-ack"
+    monkeypatch.setattr(closure_policy, "state", lambda key: closure.PROMOTED)
+    assert closure.tier(signal, row) == closure.PROPOSAL
+    assert closure.hill_move(signal, row, "closure_scrubber", closure.PROPOSAL) == ""
+    _outlook_choice()
+    if row["id"] != "t":
+        assert closure.tier(signal, row) == closure.DECISIVE
+    else:
+        assert closure.hill_move(signal, row, "closure_scrubber", closure.PROPOSAL) == closure.PROMOTED
 
 
 # ── whose record of the choice counts ─────────────────────────────────
@@ -325,7 +445,10 @@ def test_kept_mail_stays_kept_on_every_read(gate, fake, asked, capsys, run, resi
             assert shown["kept_level"] and not refusal
     for verb in ("get-attachments", "download-attachment"):
         said = mp.release_precheck("graph_actions", verb, [verb, "--message-id", kept_id], run)
-        assert verb == "get-attachments" or said == mp.FILES_REFUSAL
+        if verb == "download-attachment":
+            assert said == mp.FILES_REFUSAL
+        elif run.startswith("cron-"):
+            assert said == mp.KEPT_REFUSAL
     assert asked == []
 
 

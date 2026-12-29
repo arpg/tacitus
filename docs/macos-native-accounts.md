@@ -364,6 +364,12 @@ before an approval is used, and changes nothing. The list in
 `preprocessor/mail_routes.py` (`ON_MAC`) names the commands that work; one
 that is not on it is refused.
 
+**What waits, and what asks.** A send you approved on Outlook stays queued
+and says so once; it goes out if you go back to Outlook. An email that came
+back from a snooze date on Outlook stays where it is. Tacitus is not yet
+ready to close work by itself from an acknowledgement in this mail, such as
+"we have your submission", so it asks you first.
+
 **The Outlook mailbox is never read instead.** A Microsoft sign-in can stay
 for the calendar or for free/busy. `graph_client` then refuses every request
 that is not for one of those, so a command that has no answer on the Mac
@@ -392,7 +398,7 @@ keeps the id it has there, so its thread is not found on the other account.
 Every handle is a plain mail id (`mail_mediation.is_plain_id`), so the
 mediator's id checks apply unchanged. A message with no Message-ID, or with
 one longer than about 380 bytes, has no handle. It is left out of every read,
-and the log gets one line with the count, without a subject or an address.
+and one line on stderr gives the count, without a subject or an address.
 Such messages are rare. An id that long in References names no thread.
 
 ## Verb mapping
@@ -477,7 +483,7 @@ reads of the helper:
 |---|---|---|---|
 | `user_replied_outlook` | Sent Items (14 days) by `conversationId`; Archive as a second sent source (`_split_archive`) | each account's sent and archive mailboxes, joined on the thread root | Same logic. Sent mail from the phone appears after Mail syncs. |
 | `user_replied_gmail` | Gmail `threadId` | the same thread root | Folds into the first signal: Gmail accounts in Mail join on References. |
-| `inbound_ack`, `confirmation_email`, `project_member_completion` | inbox (14 days) | inbox mailboxes | Same fields. |
+| `inbound_ack`, `confirmation_email`, `project_member_completion` | inbox (14 days) | inbox mailboxes | Same fields. An acknowledgement (`inbound_ack`) proposes here and never closes a row (`closure.on_macs_mail`). |
 | `calendar_event_match` | calendarView (30 days) | EventKit | Same shape. |
 | `meeting_response_sent` | "Accepted:" subjects in Sent | the owner's own participant status on the event (`isCurrentUser`, `participantStatus`) | Calendar answers an Exchange invite through the server and a Google invite through Google, so the answer may never be in Sent. EventKit's status is the better signal; design: synthesize the same records from events whose own status changed. |
 | `ledger_sync` in inbox / archived | `parentFolderId` against the inbox id; re-resolve by `conversationId` on a 404 | the 60-second listing of each mailbox: in the inbox, elsewhere, not found or not read (both UNKNOWN) | Message-IDs do not change on a move, so a stale id is rare. `ea_moves` records the native client's moves the same way (wiring step). |

@@ -584,6 +584,19 @@ def cmd_check(args):
 EMPTY_PASS = {"checked": 0, "sent": 0, "refused": 0, "remaining": 0}
 
 
+def _no_outlook() -> str:
+    """Why no queued draft can go out now, as plain sentences, or "": the
+    mail is read from Mail on this Mac, or the choice of mail cannot be
+    read. The drafts are in Outlook, which this process does not ask then."""
+    import accounts
+    try:
+        if accounts.configured("mail") != "macos":
+            return ""
+    except accounts.AccountsUnreadable as e:
+        return str(e)
+    return "Your mail is read from Mail on this Mac, and nothing can be sent from there yet."
+
+
 def _check_pass() -> dict:
     sends = _load_sends()
     now = datetime.now()
@@ -640,6 +653,16 @@ def _check_pass() -> dict:
                     f"{description}. No valid approval signature for draft "
                     f"{draft_id[:24]}. Nobody approved this send.")
                 continue
+            why = _no_outlook()
+            if why:
+                # Not a failed attempt: the approved send waits, said once.
+                if not entry.get("held"):
+                    entry["held"] = True
+                    _post_slack(f":warning: Scheduled send waits: {description}. {why} "
+                                f"It stays queued. If it is out of date, ask me to cancel it.")
+                remaining.append(entry)
+                continue
+            entry.pop("held", None)
             # Try to send
             try:
                 import graph_client as graph
