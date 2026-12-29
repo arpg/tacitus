@@ -2291,8 +2291,9 @@ starts it. Pass `--status` to see where it serves. Pass `--rollback` to
 remove it. The server writes the store through the `ea` group. A
 systemd user unit only has the groups that your user manager started
 with. If the install added you to `ea` after the user manager started,
-the script says so and names the restart. macOS and Docker have no
-dashboard service.
+the script says so and names the restart. The dashboard runs on Linux
+only. On a Mac and in Docker the script stops with one line and changes
+nothing. Use Home in the web app there.
 
 The dashboard binds to `EA_DASH_BIND` when that variable is set. Otherwise
 it binds to the Tailscale IP. Otherwise it binds to 127.0.0.1. It listens
@@ -2326,6 +2327,23 @@ Claude or Codex. The routing table
 ([docs/model-routing.md](model-routing.md)) determines which task runs
 on the model. The lanes the model can take are described in
 [docs/llm-lanes.md](llm-lanes.md).
+
+### Chat turns on your own model
+
+Your own model needs one more service before it can take a chat turn:
+the tool gateway. Name your model first (see "Remote writer" below).
+Chat turns on your own model also need Claude Code on the computer.
+
+```bash
+bash deploy/enable-tool-gateway.sh          # Linux: as your own user
+sudo bash deploy/enable-tool-gateway.sh     # Mac: from your own account
+sudo bash deploy/enable-resident-netpolicy.sh   # once, if the script asks for it
+```
+
+`--status` says if it runs. `--rollback` removes it (with `sudo` on a
+Mac). Only this computer can reach the gateway. Updates restart it. Without
+it, Claude or Codex answers instead, and the line under the answer says
+"(your own model did not answer)".
 
 ### Remote writer
 

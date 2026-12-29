@@ -36,6 +36,10 @@ Each lane then takes its Claude path:
 
 `tests/test_remote_off.py` checks each row.
 
+With a remote model set up and no answer from it (the tool gateway is not
+installed, or the model's server is down), a `local` chat turn goes to
+Claude or Codex, and the footer says "(your own model did not answer)".
+
 ### Any OpenAI-compatible endpoint
 
 The layer speaks the OpenAI chat-completions API. It works with:

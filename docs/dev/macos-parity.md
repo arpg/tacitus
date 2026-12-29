@@ -74,12 +74,13 @@ request that closed the gap.
 | The transcript folder | read as the owner | the same; a refused folder names Full Disk Access | test | |
 | The browser tools (Playwright) | as the resident | the same | test (no Chromium on the test Mac) | |
 | Codex does the work | `deploy/enable-codex.sh`; Codex's own sandbox (namespaces, seccomp) | the same step, in a Mac's form; Codex's own sandbox (Seatbelt), shown to hold before the sign-in and by the doctor (`preprocessor/codex_confined.py`) | test: with a throwaway account as ea-bot the step ran up to the sign-in's code, and a live turn ran against a stand-in for the model; its commands wrote only in the turn's folders and reached no address, name or program on the Mac; the check failed with the network opened, with a wide write folder in the settings and inside another sandbox; no Codex account, so no finished sign-in and no real turn | #1058 |
-| The tool gateway, the deck builder, the dashboard | systemd units, bind mounts, `/proc` | none; each enable script stops with one line and changes nothing | missing | #851 |
+| The tool gateway (optional; for an install with its own model) | a systemd user unit (`deploy/enable-tool-gateway.sh`) | the same script with its Mac part (`deploy/macos/tool-gateway.sh`): one root-owned LaunchDaemon that runs the deployed copy as the owner; the updater and the deploy restart it with no root step | proven with a stand-in for the model: it asks for its token and listens on 127.0.0.1 alone; ea-bot could not read the token file, end the process, write the service file or start and stop the job; a killed process came back; a second run changed nothing; `--rollback` removed it | #851 |
+| The deck builder, the project dashboard | systemd user units, bind mounts, `/proc` | none; each enable script stops with one line and changes nothing. Home in the web app does the dashboard's daily work | missing: they run on Linux only | |
 | The web chat relay | a public Linux host | not a Mac's | not applicable | |
 
 ## Counts
 
-Of the 39 rows: 19 proven, 13 test, 2 degraded, 4 missing, 1 not
+Of the 40 rows: 20 proven, 14 test, 2 degraded, 3 missing, 1 not
 applicable.
 
 ## How the test Mac showed it

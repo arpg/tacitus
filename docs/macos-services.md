@@ -46,6 +46,7 @@ determines the repository from its own location. The deployed copy has no
 | `~/.ea-private/logs/<label>.launchd.log` | owner 600 | each service's stdout and stderr |
 | `/etc/sudoers.d/ea-services` | root 440 | owner may run `launchctl kickstart -k` for these two labels only, and `ea-pdf-read` as the owner |
 | `/Library/LaunchDaemons/org.ea-system.tacitus-update.plist` | root:wheel 644 | with an update channel on: runs `/opt/ea-system/scripts/update.py run --jitter 900` as the owner every hour; output in `~/.ea-private/logs/update.log` ([updates.md](updates.md)) |
+| `/Library/LaunchDaemons/org.ea-system.ea-tool-gateway.plist` | root:wheel 644 | only with your own model, after `sudo bash deploy/enable-tool-gateway.sh`: runs `/opt/ea-system/preprocessor/tool_gateway.py` as the owner on 127.0.0.1; it holds no secret; `--rollback` removes it, and so does `--remove` here |
 
 On a new install, the labels start with `org.ea-system`. An install that
 was deployed under the legacy prefix keeps its original labels. The
