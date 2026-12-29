@@ -1796,6 +1796,253 @@ def test_doctor_script_runs_the_rows(tmp_path):
     assert names["native accounts (macOS)"]["status"] == "PASS"
 
 
+# ── the scope file from the accounts the person picked ───────────────
+
+CLOUD = "robin@icloud.example"
+PICKED_CLOUD = {"name": "iCloud", "type": "iCloud", "server": "p01-imap.mail.me.com", "addresses": [CLOUD]}
+PICKED_WORK = {"name": "Work", "type": "ews", "server": "mail.example.edu", "addresses": [ME]}
+
+
+@pytest.fixture
+def mac():
+    """A Mac whose Mail and Calendar have two accounts, each with calendars."""
+    f = na.FakeNativeHelper()
+    f.add_account("iCloud", [CLOUD], na.ROLE_DEFAULTS["icloud"].values(), kind="iCloud")
+    f.add_account("Work", [ME], na.ROLE_DEFAULTS["exchange"].values())
+    for cid, title, source, writable, kind in (
+            ("C-HOME", "Home", "iCloud", True, "caldav"), ("C-SHARED", "Kim's", "iCloud", False, "caldav"),
+            ("C-WORK", "Calendar", ME, True, "exchange"), ("C-HOL", "Holidays", "Work", False, "subscribed"),
+            ("C-BDAY", "Birthdays", "Other", False, "birthdays")):
+        f.add_calendar(cid, title, writable=writable, source_type=kind)
+        f.calendars[cid]["source"] = source
+    return f
+
+
+@pytest.mark.parametrize("type_, server, kind", [
+    ("iCloud", "", "icloud"), ("imap", "p01-imap.mail.me.com", "icloud"), ("ews", "mail.example.edu", "exchange"),
+    ("imap", "outlook.office365.com", "exchange"), ("imap", "imap.gmail.com", "gmail"),
+    ("imap", "imap.example.org", "imap"), ("pop", "notgmail.com.example.org", "imap")])
+def test_an_accounts_kind_comes_from_mails_type_and_server(type_, server, kind):
+    assert na.account_kind(type_, server) == kind
+
+
+def test_the_scope_names_the_picked_accounts_and_their_own_calendars(mac, priv):
+    out = na.fill_scope([PICKED_CLOUD], na.NativeHelper(mac))
+    path = priv / na.SCOPE_FILE
+    assert path.stat().st_mode & 0o777 == 0o600
+    scope = na.load_scope()
+    assert [(a.name, a.kind, a.addresses) for a in scope.accounts] == [("iCloud", "icloud", [CLOUD])]
+    assert scope.accounts[0].mailboxes == na.ROLE_DEFAULTS["icloud"]
+    assert scope.calendars == {"C-HOME": {"title": "Home", "blocking": True, "write": False}}
+    assert (out["calendars"], out["left_out"], out["renamed"]) == (["Home"], [], [])
+    assert na.scope_line(scope) == f"May be read from this Mac: the mail of {CLOUD}, and 1 calendar."
+
+
+def test_no_answer_from_the_helper_names_no_calendar_and_asks_once(priv):
+    asked = []
+
+    def dead(req):
+        asked.append(req["verb"])
+        raise na.NativeError("timeout", "no agent")
+    for helper in (None, na.NativeHelper(dead)):
+        out = na.fill_scope([PICKED_CLOUD, PICKED_WORK], helper)
+        assert not out["scope"].calendars and len(out["scope"].accounts) == 2
+    assert asked == ["list-calendars"]
+    assert na.scope_line(out["scope"]).endswith(", and no calendar yet.")
+
+
+def test_a_mailbox_is_taken_only_when_one_has_the_usual_name(mac, priv):
+    boxes = mac.accounts["Work"]["mailboxes"]
+    del boxes["Sent Items"], boxes["Deleted Items"], boxes["Archive"]
+    boxes.update({"Sent": [], "Trash": [], "Deleted Messages": []})
+    na.fill_scope([PICKED_WORK], na.NativeHelper(mac))
+    acct, = json.loads((priv / na.SCOPE_FILE).read_text())["mail"]["accounts"]
+    assert acct["mailboxes"] == {"sentitems": "Sent"}, "two names for the bin, none for the archive"
+    assert na.load_scope().accounts[0].search == ["Inbox", "Sent", "Archive"]
+
+
+def test_what_the_owner_wrote_in_the_scope_file_stays(mac, priv):
+    mine = {"backend": {"availability": "none"}, "note": "mine",
+            "mail": {"search_days": 30, "accounts": [
+                {"name": "Work", "kind": "exchange", "addresses": [ME.upper()], "search": ["Inbox"],
+                 "mailboxes": {"sentitems": "Projects"}}]},
+            "calendar": {"calendars": [{"id": "C-WORK", "title": "Calendar", "blocking": False}],
+                         "default": "C-WORK"}}
+    path = priv / na.SCOPE_FILE
+    path.write_text(json.dumps(mine))
+    path.chmod(0o600)
+    mac.add_calendar("C-WORK2", "Left out by hand")
+    mac.calendars["C-WORK2"]["source"] = "Work"
+    assert not na.fill_scope([PICKED_WORK], na.NativeHelper(mac))["calendars"]
+    assert json.loads(path.read_text()) == mine
+    na.fill_scope([PICKED_WORK, PICKED_CLOUD], na.NativeHelper(mac))
+    doc = json.loads(path.read_text())
+    assert doc["mail"]["accounts"][0] == mine["mail"]["accounts"][0] and doc["mail"]["search_days"] == 30
+    assert doc["calendar"]["calendars"][0] == mine["calendar"]["calendars"][0]
+    assert doc["calendar"]["default"] == "C-WORK" and doc["note"] == "mine" and doc["backend"] == mine["backend"]
+    assert [a["name"] for a in doc["mail"]["accounts"]] == ["Work", "iCloud"]
+    assert [c["id"] for c in doc["calendar"]["calendars"]] == ["C-WORK", "C-HOME"]
+
+
+KIM = "kim@icloud.example"
+TWIN = {**PICKED_CLOUD, "addresses": [KIM]}
+
+
+def test_a_mailbox_written_by_hand_wins_over_the_one_found(mac, priv):
+    """The bin is missing under its usual name, so one is found for it; the
+    one written by hand for another role stays."""
+    boxes = mac.accounts["Work"]["mailboxes"]
+    del boxes["Sent Items"], boxes["Deleted Items"]
+    boxes.update({"Sent": [], "Trash": []})
+    (priv / na.SCOPE_FILE).write_text(json.dumps({"mail": {"accounts": [
+        {"name": "Work", "kind": "exchange", "addresses": [ME], "mailboxes": {"sentitems": "By hand"}}]}}))
+    (priv / na.SCOPE_FILE).chmod(0o600)
+    na.fill_scope([PICKED_WORK], na.NativeHelper(mac))
+    acct, = json.loads((priv / na.SCOPE_FILE).read_text())["mail"]["accounts"]
+    assert acct["mailboxes"] == {"sentitems": "By hand", "deleteditems": "Trash"}
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_an_account_whose_name_another_one_in_mail_has_is_left_out(mac, priv, enabled):
+    """Mail finds an account by its name, so neither the mail nor the
+    calendars of the other one may come in under it."""
+    listed = [PICKED_CLOUD, {**TWIN, "enabled": enabled}]
+    out = na.fill_scope([PICKED_CLOUD], na.NativeHelper(mac), listed=listed)
+    assert out["scope"] == na.NativeScope() and not (priv / na.SCOPE_FILE).exists()
+    assert [x["addresses"] for x in out["left_out"]] == [{CLOUD}]
+    assert "two accounts named iCloud" in out["left_out"][0]["why"]
+    # One that is in the file already gets no calendar while the name is shared.
+    na.fill_scope([PICKED_CLOUD])
+    assert na.fill_scope([PICKED_CLOUD], na.NativeHelper(mac), listed=listed)["left_out"]
+    assert not na.load_scope().calendars
+
+
+def test_an_account_renamed_in_mail_is_read_under_its_new_name(mac, priv, monkeypatch, capsys):
+    na.fill_scope([PICKED_CLOUD])
+    now = {**PICKED_CLOUD, "name": "Private"}
+    out = na.fill_scope([now], na.NativeHelper(mac), listed=[now, PICKED_WORK])
+    assert out["renamed"] == [("iCloud", "Private")] and [a.name for a in out["scope"].accounts] == ["Private"]
+    # The command finds it by its address, and takes the calendars of the new name.
+    mac.accounts["Again"] = mac.accounts.pop("iCloud")
+    mac.calendars["C-HOME"]["source"] = "Again"
+    assert _fill_command(monkeypatch, mac) == 0
+    text = capsys.readouterr().out
+    assert "Private is named Again in Mail now" in text and "Added: Home." in text
+    assert [a.name for a in na.load_scope().accounts] == ["Again"]
+
+
+def test_an_account_put_in_the_place_of_another_is_named_for_what_it_is(mac, priv, monkeypatch, capsys):
+    na.fill_scope([PICKED_CLOUD])
+    before = (priv / na.SCOPE_FILE).read_bytes()
+    left, = na.fill_scope([TWIN], na.NativeHelper(mac), listed=[TWIN])["left_out"]
+    assert left["why"].startswith(f"Another account named iCloud was chosen before: {CLOUD}. Give {KIM} its own")
+    mac.accounts["iCloud"]["addresses"] = [KIM]
+    _fill_command(monkeypatch, mac)
+    out = capsys.readouterr().out
+    assert f"The account named iCloud in Mail is not {CLOUD} any more." in out and "Added" not in out
+    assert (priv / na.SCOPE_FILE).read_bytes() == before
+
+
+def test_calendars_come_in_once_for_an_account_in_the_file(mac, priv, monkeypatch):
+    """Setup run again adds the calendars of a new account only: those taken
+    out by hand stay out. The command adds them for an account with none."""
+    na.fill_scope([PICKED_CLOUD, PICKED_WORK], na.NativeHelper(mac))
+    path = priv / na.SCOPE_FILE
+    doc = json.loads(path.read_text())
+    doc["calendar"]["calendars"] = [c for c in doc["calendar"]["calendars"] if c["id"] == "C-HOME"]
+    path.write_text(json.dumps(doc))
+    assert na.fill_scope([PICKED_CLOUD, PICKED_WORK], na.NativeHelper(mac))["calendars"] == []
+    assert json.loads(path.read_text()) == doc
+    assert _fill_command(monkeypatch, mac) == 0
+    assert set(na.load_scope().calendars) == {"C-HOME", "C-WORK"}
+
+
+def test_fill_scope_says_when_no_calendar_goes_with_the_accounts(mac, priv, monkeypatch, capsys):
+    na.fill_scope([PICKED_CLOUD])
+    mac.calendars["C-HOME"]["source"] = "Elsewhere"
+    assert _fill_command(monkeypatch, mac) == 0
+    out = capsys.readouterr().out
+    assert "No calendar on this Mac goes with these accounts." in out and "native_accounts.py calendars" in out
+
+
+def test_with_the_calendar_elsewhere_fill_scope_leaves_the_macs_alone(mac, priv, monkeypatch, capsys):
+    import accounts
+    na.fill_scope([PICKED_CLOUD])
+    accounts.write_owner_choice({"mail": {"backend": "macos"}, "calendar": {"backend": "graph"}})
+    mac.permissions["calendar"] = "not-determined"
+    assert _fill_command(monkeypatch, mac) == 0
+    assert mac.permissions["calendar"] == "not-determined" and "list-calendars" not in mac.calls
+    assert f"May be read from this Mac: the mail of {CLOUD}.\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("text, mode", [("{broken", 0o600), ('{"mail": {"accounts": ["Work"]}}', 0o600),
+                                        ('{"mail": {"accounts": [{"name": "Work"}]}}', 0o600), ("{}", 0o666)])
+def test_a_scope_file_that_cannot_be_used_is_not_replaced(priv, text, mode):
+    path = priv / na.SCOPE_FILE
+    path.write_text(text)
+    path.chmod(mode)
+    with pytest.raises(ValueError, match="cannot be used"):
+        na.fill_scope([PICKED_CLOUD])
+    assert path.read_text() == text
+
+
+def _fill_command(monkeypatch, helper, owner=True):
+    import accounts
+    monkeypatch.setattr(accounts, "is_owner", lambda: owner)
+    monkeypatch.setattr(na, "_resident_euid", lambda: False)
+    monkeypatch.setattr(na, "_cli_helper", lambda timeout=None: na.NativeHelper(helper))
+    return na.main(["fill-scope"])
+
+
+def test_fill_scope_asks_and_then_names_the_calendars(mac, priv, monkeypatch, capsys):
+    assert _fill_command(monkeypatch, mac) == 1
+    assert "No account" in capsys.readouterr().err and not mac.calls
+    na.fill_scope([PICKED_CLOUD])
+    mac.permissions["calendar"] = mac.permissions["contacts"] = "not-determined"
+    assert _fill_command(monkeypatch, mac) == 0
+    out = capsys.readouterr().out
+    assert "Added: Home." in out and "and 1 calendar." in out
+    assert set(na.load_scope().calendars) == {"C-HOME"}
+    assert mac.permissions["contacts"] == "not-determined", "contacts are not used, so not asked for"
+    assert _fill_command(monkeypatch, mac) == 0
+    assert "Added" not in capsys.readouterr().out
+
+
+def test_fill_scope_says_what_is_missing(mac, priv, monkeypatch, capsys):
+    na.fill_scope([PICKED_CLOUD])
+    before = (priv / na.SCOPE_FILE).read_bytes()
+    mac.permissions["calendar"], mac.mail_running = "denied", False
+    assert _fill_command(monkeypatch, mac) == 1
+    out = capsys.readouterr().out
+    assert "Mail is closed: open it, then run this again." in out
+    assert "Privacy & Security > Calendars" in out and "no calendar yet" in out
+
+    def dead(req):
+        raise na.NativeError("internal", "no queue")
+    assert _fill_command(monkeypatch, dead) == 1
+    assert "native_app.py install" in capsys.readouterr().err
+    assert (priv / na.SCOPE_FILE).read_bytes() == before
+
+
+def test_fill_scope_is_refused_in_a_resident_process(mac, priv, monkeypatch, capsys):
+    na.fill_scope([PICKED_CLOUD])
+    before = (priv / na.SCOPE_FILE).read_bytes()
+    assert _fill_command(monkeypatch, mac, owner=False) == 2
+    monkeypatch.setattr(na, "_resident_euid", lambda: True)
+    assert na.main(["fill-scope"]) == 2
+    assert not mac.calls and (priv / na.SCOPE_FILE).read_bytes() == before
+    assert "as the owner" in capsys.readouterr().err
+
+
+def test_the_doctor_names_fill_scope_when_an_account_has_no_calendar(tmp_path, mac):
+    scope = na.scope_from_dict({"backend": {"mail": "macos", "calendar": "macos"},
+                                "mail": {"accounts": [{"name": "iCloud", "kind": "icloud", "addresses": [CLOUD]}]}})
+    kw = dict(config_path=tmp_path / "x.json", helper=na.NativeHelper(mac), platform="darwin",
+              owa_token=lambda: "t")
+    row = _rows(scope=scope, **kw)["native accounts: calendars"]
+    assert row["status"] == "FAIL" and row["fix"].endswith("native_accounts.py fill-scope")
+
+
 # ── the fake as the app answers ──────────────────────────────────────
 
 def test_the_read_only_fake_refuses_what_the_app_refuses():

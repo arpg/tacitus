@@ -125,4 +125,10 @@ if grep -qE '^preprocessor/(mail_mediat(ion|or)|mail_privacy|remote_llm)\.py$' <
     echo "[deploy] mediation code changed"
     restart "$MED"
 fi
+# The tool gateway, where one runs: any preprocessor/*.py, as on Linux. It is
+# the owner's own process, so its restart needs no grant.
+if grep -qE '^preprocessor/.*\.py$' <<<"$CHANGED"; then
+    out="$(/bin/bash "$REPO_ROOT/deploy/macos/tool-gateway.sh" --restart 2>&1)" || out="warning: ${out#FAIL: }"
+    [ -z "$out" ] || echo "[deploy] $out"
+fi
 echo "[deploy] done"

@@ -7,6 +7,9 @@
 #     bash deploy/enable-tool-gateway.sh --status   # is it up
 #     bash deploy/enable-tool-gateway.sh --rollback # stop + remove
 #
+# On a Mac it is a LaunchDaemon that runs as the owner: this script hands over
+# to deploy/macos/tool-gateway.sh, which wants sudo to install and to remove.
+#
 # The gateway gives the on-prem model tool calling on loopback: a harness
 # (Claude Code through ANTHROPIC_BASE_URL, opencode, Qwen Code) sends its
 # tool list, the gateway renders it into the model's own tool prompt and
@@ -38,8 +41,9 @@ grn(){ printf '\033[32m%s\033[0m\n' "$*"; }
 ylw(){ printf '\033[33m%s\033[0m\n' "$*"; }
 fail(){ red "FAIL: $*"; exit 1; }
 
+[ "$(uname -s)" != Darwin ] || exec /bin/bash "$SRC/deploy/macos/tool-gateway.sh" "$@"
 [ "$(id -u)" != 0 ] || fail "run as the owner, not root"
-command -v systemctl >/dev/null || fail "no systemd here (macOS and Docker have no tool gateway service yet)"
+command -v systemctl >/dev/null || fail "no systemd here (Docker has no tool gateway service)"
 
 status(){
   systemctl --user --no-pager status ea-tool-gateway.service 2>&1 | head -5

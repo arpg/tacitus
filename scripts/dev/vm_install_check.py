@@ -106,6 +106,7 @@ FAMILIES = {
             "/Library/LaunchDaemons/org.ea-system.ea-chat-bot.plist",
             "/Library/LaunchDaemons/org.ea-system.ea-mail-mediator.plist",
             "/Library/LaunchDaemons/org.ea-system.tacitus-update.plist",
+            "/Library/LaunchDaemons/org.ea-system.ea-tool-gateway.plist",
             "/etc/sudoers.d/ea-bot", "/etc/sudoers.d/ea-services",
             "/usr/local/libexec/ea-service-run.sh",
             # The root step's audit fixes on a Mac: ssh's drop-in, the

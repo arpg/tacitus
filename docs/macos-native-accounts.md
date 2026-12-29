@@ -4,16 +4,16 @@
   `calendar.backend` `macos` the briefing, the times Tacitus offers and
   the calendar commands read the calendars on the Mac, and with
   `mail.backend` `macos` the briefing and the mail commands read the mail in
-  Mail. Setup offers neither; "Read the calendars on this Mac" and "Read the
-  mail on this Mac" say how to turn them on by hand. Both are tested against
+  Mail. Setup lists them as "Not yet"; "Read the calendars on this Mac" and
+  "Read the mail on this Mac" say how to turn them on by hand. Both are tested against
   a fake helper; no real account has been read on a Mac. "Design for the native
   backend" below is the plan for the product; "First tests on a Mac" is
   the order to try the helper in. The helper is Tacitus.app, which only
   reads and runs in its own sandbox; CI builds it and runs it on a Mac
   with no account ("The helper"). GitHub builds the app that a Mac gets,
   and `scripts/native_app.py` puts it there and keeps it current ("The
-  build on GitHub", "The app on a Mac"). No step of the setup asks for it
-  yet.
+  build on GitHub", "The app on a Mac"). Setup runs it when an account of
+  this Mac's Mail is picked, which it does not offer yet.
 - **Asked for by:** a Mac user who wants Tacitus to use the accounts the
   Mac already has, the way Mail and Calendar do, instead of an Azure app
   registration and a Google Cloud OAuth project.
@@ -231,9 +231,41 @@ per request, for an owner shell. Its prompts would name Terminal.
 ## The scope file
 
 The scope file is `~/.ea-private/native-accounts.json` (owner, 0600).
-The example is
-`deploy/macos/tacitus-native/native-accounts.example.json`. Fill it from
-what the Mac has:
+Setup writes it from the accounts of this Mac's Mail that a person picks.
+Each gets the usual mailbox names of its kind, and the calendars of that
+account that the person can write to, which count as busy time and are never
+written. A read-only calendar (a colleague's, holidays, a subscription) is
+left out. With an Outlook account picked beside it, the calendar is Outlook's
+and the file gets none of the Mac's. When the app gives no answer, the file
+names no calendar, and one command adds them:
+
+```bash
+python3 preprocessor/native_accounts.py fill-scope
+```
+
+It asks for the permissions, then adds what is missing for the accounts in
+the file. Neither setup nor this command removes what is there: a mailbox, a
+setting or a calendar written by hand stays, and an account that has a
+calendar in the file gets no other. Setup adds calendars only for an account
+that is new in the file, or when the file names no calendar at all; the
+command adds them for each account that has none. A file that cannot be read
+is left as it is.
+
+Mail finds an account by its name. An account is therefore left out, with the
+reason on the screen, when it has no address, when another account in Mail has
+the same name (one that is turned off counts too), or when the file has that
+name for another address. The name is the one thing that changes in the file:
+an account that was renamed in Mail, found by its address, gets its new name
+there. When no picked account can be read, the setup page stays on the
+question, and where the mail is read does not change.
+
+An account that a later run of setup does not pick stays in the file and is
+still read; setup says so. To stop that, delete its entry in `mail.accounts`,
+and its calendars in `calendar.calendars`.
+
+To write it by hand, start from
+`deploy/macos/tacitus-native/native-accounts.example.json` and what the Mac
+has:
 
 ```bash
 python3 preprocessor/native_accounts.py accounts    # Mail accounts and their mailboxes
@@ -262,7 +294,7 @@ python3 preprocessor/native_accounts.py calendars   # every calendar EventKit se
 
 Tacitus reads the calendars that Calendar shows on this Mac. It cannot add,
 move or delete an event there. The mail is a choice of its own ("Read the
-mail on this Mac"). Setup does not offer this, so it is turned on by hand, as the owner, in this order:
+mail on this Mac"). Setup does not offer this yet, so it is turned on by hand, as the owner, in this order:
 
 1. Put the app on the Mac: `python3 scripts/native_app.py install`.
 2. Open Mail, then run `python3 preprocessor/native_accounts.py
@@ -321,12 +353,13 @@ with an id of its own, and the EA-Managed mirror gets each on its own.
 
 **To go back,** run step 5 with `--calendar graph` or `--calendar google`,
 and write the same in `ea-config.json`. Setup run again keeps the Mac's
-calendars, whatever mail account is picked there, and says so.
+calendars, whatever mail account is picked there, and says so. With the mail
+read from this Mac as well, an account picked there takes both.
 
 ## Read the mail on this Mac
 
 Tacitus reads the mail that Mail shows on this Mac. It cannot write, send,
-move or mark mail there. Setup does not offer this, so it is turned on by
+move or mark mail there. Setup does not offer this yet, so it is turned on by
 hand, as the owner, in this order:
 
 1. Do steps 1 and 2 of "Read the calendars on this Mac". Mail's permission
@@ -381,7 +414,10 @@ mediator, which reads the owner's copy of the choice and applies the same
 rules as on Outlook, whatever `ea-config.json` says.
 
 **To go back,** run step 4 with `--mail graph` or `--mail gmail --mail-account
-<address>`, and write the same in `ea-config.json`. A row that came from Mail
+<address>`, and write the same in `ea-config.json`; or run setup again and
+pick Outlook or Gmail, which takes the calendar too and says so. While setup
+does not offer the Mac, Enter at its accounts question does the same. The
+scope file stays and is not used. A row that came from Mail
 keeps the id it has there, so its thread is not found on the other account.
 
 ## Identities
@@ -1550,7 +1586,7 @@ Mac" is what only a person at a Mac with real accounts can prove.
 | 2 | The helper as a product part: an app that only reads, its own sandbox, the queue checks (built); the build on GitHub, the install and the update of it (built; `helper.json` has the record of the first build) | CI's macOS job builds it, runs `version` and `status`, and checks that the profile refuses a write outside the queue and its own folder, any network, any program but `osascript`; that it does not start unconfined; that a verb that changes something, a link and a file with a second name are refused; an app exchanged for another under a launch agent, and a dead one exchanged back; the recorded app fetched, checked and started | no Gatekeeper warning; the prompts name Tacitus; a changed app asks again and the same app does not (First tests, items 1 to 4) |
 | 3 | Calendar read through the seam (built): `macos` in `accounts.WIRED` for calendars, turned on by hand | `CALENDAR_CONTRACT` against the fake; the solver skips non-blocking calendars; doctor rows | Exchange, Google and iCloud calendars, recurring and all-day events (items 5 and 6). The first thing a Mac user sees work. |
 | 4 | Mail read: the mail contract and the readers' reads, with the time budgets, turned on by hand (built), and the resolver on the Mac's handles | `tests/test_accounts.py` holds the native client to both contracts; the budgets with a slow fake; `tests/test_mac_mail.py`: each verb with a Graph client that fails the test when it is asked | a large inbox: every read inside its budget, Mail still usable meanwhile (items 8 to 12) |
-| 5 | Setup: the scope file from the picks (issue #862), the account list through the helper (issue #861, option B), the helper installed before the accounts step. After it, a nightly test Mac: a fresh install that reads made-up accounts, with an on-premises model under a key of its own, one call at a time, at night | setup against the fake helper; the install check on the test Mac to the accounts step | a new Mac, from install to a first briefing, with a throwaway account |
+| 5 | Setup: the scope file from the picks and the helper installed with them (built; setup says "Not yet" to such a pick, issue #862), the account list through the helper (issue #861, option B). After it, a nightly test Mac: a fresh install that reads made-up accounts, with an on-premises model under a key of its own, one call at a time, at night | setup against the fake helper; the install check on the test Mac to the accounts step | a new Mac, from install to a first briefing, with a throwaway account |
 | 6 | Closure on this backend: the owner's reply and his answer to an invite from the Sent mailboxes, the thread root as the join, `ledger_sync`'s states (built); an acknowledgement asks. Open: the meeting answer from the event's status, which needs the event's time of change from the app; `thread_keys.py shadow` with the closure corpus replayed under both joins, and the empty-cache fallback join with its closing rule, which only the switch (slice 11) needs | `tests/test_native_closure.py`: made-up threads read through the fake helper; only the copy in a Sent mailbox is the owner's reply, a duplicate Message-ID and a read that failed close nothing | how soon a reply from the phone is in Sent and under which address; that the threading headers survive in each account kind; which mailbox holds the sent copy after an archive; whether an answer given in Calendar is in Sent; a week in shadow on a contributor's Mac, verdicts compared by hand |
 | 7 | Drafts: new, reply, edit, delete, the pre-send check | the draft registry and the fingerprints against the fake; a healed reply target is never a message from someone who was not on the thread | Mail's real behaviour: Drafts mailbox, signature, threading, the server's copy (items 13, 14, 16) |
 | 8 | Send behind the button, with the helper's own check of the approval ("The helper"), the look in Sent, scheduled send | the token check end to end, against the fake and the built app; a request with no token or a used one sends nothing, nor does a new token for a draft that went; a draft changed after the click is refused; a scheduled send whose queue entry or draft changed sends nothing; a send that never reaches Sent | a real send from each account kind, threading at the recipient (item 15) |

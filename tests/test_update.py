@@ -1937,6 +1937,20 @@ def test_user_units_restart_only_when_loaded_and_active(monkeypatch, tmp_path):
     assert len(warned) == 1 and "ea-dashboard" in warned[0] and "no user bus" in warned[0]
 
 
+@pytest.mark.parametrize("code,said,warned", [
+    (0, "", []),
+    (1, "FAIL: the tool gateway did not restart; run: made up\n", ["the tool gateway did not restart; run: made up"]),
+], ids=["restarted-or-absent", "failing"])
+def test_on_a_mac_the_gateways_own_script_restarts_it(monkeypatch, tmp_path, code, said, warned):
+    monkeypatch.setattr(update.sys, "platform", "darwin")
+    calls = []
+    monkeypatch.setattr(update.subprocess, "run", lambda cmd, **kw: calls.append(list(cmd))
+                        or subprocess.CompletedProcess(cmd, code, "", said))
+    assert update.Host(tmp_path).restart_user_units() == warned
+    assert calls == [["/bin/bash", str(REPO / "deploy/macos/tool-gateway.sh"), "--restart"]]
+    assert (REPO / "deploy/macos/tool-gateway.sh").is_file()
+
+
 def test_a_failed_user_unit_restart_is_a_warning(monkeypatch, tmp_path):
     monkeypatch.setattr(update.sys, "platform", "linux")
 
