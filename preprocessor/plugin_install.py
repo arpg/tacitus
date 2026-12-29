@@ -587,6 +587,17 @@ def run_tests(ctx: Context, core: Path, names=()) -> dict:
     return out
 
 
+def _accepted_covers(entry: dict, summary: dict) -> bool:
+    """Whether the owner's consent covers `summary` although the digests
+    differ: the stored manifest is the one accepted, and it asks for the same."""
+    try:
+        old = PM.capability_summary(entry["manifest"])
+        return (PM.capability_digest(old) == (entry.get("accepted") or {}).get("digest")
+                and PM.same_capabilities(old, summary))
+    except (AttributeError, KeyError, TypeError):
+        return False
+
+
 def update(ctx: Context, name: str, ref: str | None = None, accept: bool = False,
            policy: dict | None = None) -> dict:
     lock, entry = _locked(ctx, name)
@@ -606,7 +617,8 @@ def update(ctx: Context, name: str, ref: str | None = None, accept: bool = False
         digest = PM.capability_digest(summary)
         accepted = (entry.get("accepted") or {}).get("digest")
         how = (entry.get("accepted") or {}).get("how", "")
-        if digest != accepted:
+        asks = digest != accepted and not _accepted_covers(entry, summary)
+        if asks:
             ctx.out(f"{name}: the capabilities changed since they were accepted.")
             _show(ctx, name, url, commit, summary)
             how = consent(url, summary, accept, policy)
@@ -625,8 +637,10 @@ def update(ctx: Context, name: str, ref: str | None = None, accept: bool = False
         entry.update({"source": {"url": url, "ref": use_ref, "commit": commit},
                       "updated_at": _now(), "manifest": norm, "capability_digest": digest,
                       "files": files})
-        if digest != accepted:
+        if asks:
             entry["accepted"] = {"digest": digest, "at": _now(), "how": how}
+        elif digest != accepted:
+            entry["accepted"] = {**entry["accepted"], "digest": digest}
         lock["plugins"][name] = entry
         ctx.write_lock(lock)
         ctx.out(f"updated {name} to {commit[:12]}")

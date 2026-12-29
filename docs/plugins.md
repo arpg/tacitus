@@ -14,6 +14,8 @@ The design follows OpenClaw's plugin model, without its failure:
 - **Capability consent.** A plugin from a source that is not trusted does
   not install until the owner reads its capabilities and passes
   `--accept-capabilities`. An update that changes a capability asks again.
+  A capability that Tacitus knows now and the plugin does not use is no
+  change.
 - **Integrity checks.** The lock records the SHA-256 of every file. A
   changed, added or missing file fails `ea-plugin.py verify`, and an
   owner-zone plugin with a failed check does not run.
