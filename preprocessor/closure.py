@@ -250,10 +250,15 @@ LAPSE_SIGNALS = frozenset({"lapsed"})
 def on_macs_mail(signal: str) -> bool:
     """An acknowledgement received on a Mac's own mail. It asks the user on
     every row and closes none: tier() never calls it decisive and
-    hill_move() never promotes it. A choice of mail that cannot be read
-    counts as the Mac's."""
-    if not str(signal or "").startswith("inbound_ack"):
-        return False
+    hill_move() never promotes it. Mail shows no check of who sent a message,
+    so nothing there proves that a service wrote it."""
+    return str(signal or "").startswith("inbound_ack") and mail_is_the_macs()
+
+
+def mail_is_the_macs() -> bool:
+    """Whether the mail is the one Mail shows on this Mac: a thread there is
+    named by the messages themselves. A choice that cannot be read counts as
+    the Mac's."""
     try:
         import accounts
     except ModuleNotFoundError:  # imported as preprocessor.<mod>
