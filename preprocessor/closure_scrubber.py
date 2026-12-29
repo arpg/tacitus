@@ -977,6 +977,16 @@ def _since_close(entry: dict, msgs: list | None) -> list[dict]:
                    and not own_mail.automatic(m)), key=_msg_time)
 
 
+def _by_the_user(msgs: list | None, mine: set[str]) -> list | None:
+    """A thread's messages, on a Mac's own mail without those that only say
+    they are from the user: a From line is the sender's own text, and only
+    the copy in his Sent mailbox (own_mail.SENT_COPY) shows that he wrote.
+    Elsewhere, and for a thread that was not read, `msgs` as it is."""
+    if not msgs or not closure.mail_is_the_macs():
+        return msgs
+    return [m for m in msgs if m.get(own_mail.SENT_COPY) is True or _writer(m) not in mine]
+
+
 def _own_writers(sent: list | None) -> set[str]:
     """The user's addresses: his profile's, and each one a message in his
     Sent Items (`sent`) left from, which the profile may not name."""
@@ -1049,6 +1059,7 @@ def _user_replied_outlook(entry: dict, sent_conv_times: dict[str, str],
     renewed = thread_fetch is not None and bool(closure.renewed_at(entry))
     msgs = thread_fetch(cid) if renewed else None
     mine = _own_writers((sent_by_conv or {}).get(cid)) if renewed else set()
+    msgs = _by_the_user(msgs, mine)
     several = len(_writers_since_close(entry, msgs, mine)) > 1
     if sent_by_conv is not None:
         why = _forward_only_reason(entry, sent_by_conv.get(cid) or [], entry_date)
@@ -2547,6 +2558,10 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
         open_entries = ledger_mod.get_open_entries(db_path=db_path)
 
     archived_sent, archived_inbound = _split_archive(outlook_archive or [])
+    if closure.mail_is_the_macs():
+        # What his Sent mailbox shows as his, and nothing else (_by_the_user).
+        outlook_sent = [m for m in outlook_sent or [] if m.get(own_mail.SENT_COPY) is True]
+        archived_sent = []
     sent_all = (outlook_sent or []) + archived_sent
     inbound_all = (outlook_inbox or []) + archived_inbound
 
@@ -3154,7 +3169,7 @@ def cmd_new_ask_reply(args) -> int:
         fetch = thread_reader(graph)
         msgs = fetch(conv) if fetch else None
         mine = _own_writers(_sent_copies(graph, msgs))
-        at = answers_new_ask(entry, msgs, mine, sent_now=args.sent_now)
+        at = answers_new_ask(entry, _by_the_user(msgs, mine), mine, sent_now=args.sent_now)
         if at:
             out = {"signal": closure.NEW_ASK_REPLY, "sent": at}
     print(json.dumps(out))

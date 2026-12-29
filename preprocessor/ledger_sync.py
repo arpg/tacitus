@@ -20,7 +20,9 @@ Arbitration, three outcomes per row (only the first one closes):
             stored source_message_id if Outlook has rewritten it.
   UNKNOWN   the stored id is dead and the conversation cannot be
             re-resolved, or Graph errored -> defer and report. A row the
-            sync cannot adjudicate is never closed.
+            sync cannot adjudicate is never closed. On a Mac's own mail an
+            id names one message wherever it is moved, so an id that no
+            mailbox holds is UNKNOWN and the conversation is not asked.
 
 An archive closes the rows the inbox detectors write (ids starting
 response-, priority-, sched-, thread-: one row per mail that asks for
@@ -122,6 +124,7 @@ import release_packages  # noqa: E402,F401  (this release's pinned packages firs
 import ledger as ledger_mod
 import closure  # noqa: E402
 import ea_moves  # noqa: E402
+import own_mail  # noqa: E402
 import owner_trust as _owner_trust  # noqa: E402
 
 EA_DIR = _owner_trust.ea_dir()
@@ -180,7 +183,7 @@ CANDIDATE_WHERE = """
 
 CANDIDATE_SQL = f"""
     SELECT id, description, source_message_id, last_action, conversation_id,
-           created_at, metadata
+           created_at, metadata, from_email
     FROM ledger
     WHERE {CANDIDATE_WHERE}
 """
@@ -389,6 +392,10 @@ def _message_inbox_state(message_id: str, inbox_id: str,
         return (ARCHIVED, message_id, "")
     except req.exceptions.HTTPError as e:
         code = getattr(e.response, "status_code", None) if e.response is not None else None
+        if code == 404 and closure.mail_is_the_macs():
+            # A Message-ID stays the same on a move. What else is in the
+            # thread is another message, and its sender chose the thread.
+            return (UNKNOWN, None, "no mailbox that is read holds the mail")
         if code == 404:
             # The stored id is dead. It does NOT follow that the user
             # archived the mail: snooze and wake-snoozed both move the
@@ -496,20 +503,32 @@ def _sent_folder_id() -> str:
     return _SENT_FOLDER[0]
 
 
-def _user_wrote_after(message_id: str, conversation_id: str, created_at) -> str:
+def _went_to(m: dict, address: str) -> bool:
+    """Whether `m` is the user's sent copy of a message to `address`."""
+    to = {str(((p or {}).get("emailAddress") or {}).get("address") or "").strip().lower()
+          for f in ("toRecipients", "ccRecipients") for p in m.get(f) or []}
+    address = (address or "").strip().lower()
+    return m.get(own_mail.SENT_COPY) is True and bool(address) and address in to
+
+
+def _user_wrote_after(message_id: str, conversation_id: str, created_at, asker: str = "") -> str:
     """When the user last wrote in this row's thread after the row's mail
     arrived (a reply, a forward to whoever does the work), or "". The mail's
     own arrival is the clock, so a reply sent before intake made the row
     counts; when the mail cannot be found among the thread's messages the
-    row's creation is. "" also when Graph cannot say."""
+    row's creation is. "" also when Graph cannot say. On a Mac's own mail
+    anyone can put a message in the thread, so what counts there is a sent
+    copy (own_mail.SENT_COPY) that went to `asker`, the row's from_email."""
     if not conversation_id or "'" in conversation_id:
         return ""
     sent_id = _sent_folder_id()
     if not sent_id:
         return ""
+    macs = closure.mail_is_the_macs()
     try:
         found = _graph().get_conversation_fields(
-            conversation_id, ("id", "parentFolderId", "isDraft", "receivedDateTime", "sentDateTime"),
+            conversation_id, ("id", "parentFolderId", "isDraft", "receivedDateTime", "sentDateTime",
+                              *(("from", "toRecipients", "ccRecipients") if macs else ())),
             top=50)
     except Exception:
         return ""
@@ -521,7 +540,8 @@ def _user_wrote_after(message_id: str, conversation_id: str, created_at) -> str:
     if not since:
         return ""
     own = [m.get("sentDateTime") or "" for m in msgs
-           if m.get("parentFolderId") == sent_id and (m.get("sentDateTime") or "") > since]
+           if m.get("parentFolderId") == sent_id and (m.get("sentDateTime") or "") > since
+           and (not macs or _went_to(m, asker))]
     return max(own) if own else ""
 
 
@@ -1085,7 +1105,8 @@ def _judge(row, state: str, live_id, note: str, t: _Tally,
     elif not archive_closes(entry_id):
         # Mail that owes work: the archive counts with the user's
         # own message in the thread, and is a question without one.
-        wrote = _user_wrote_after(live_id or msg_id, conv_id_stored, row[5])
+        wrote = _user_wrote_after(live_id or msg_id, conv_id_stored, row[5],
+                                  (row[7] or "") if len(row) > 7 else "")
         if wrote:
             signal = "replied_and_archived"
             what = "user wrote in the thread and archived its mail"
