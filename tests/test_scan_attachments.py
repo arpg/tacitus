@@ -40,6 +40,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import attachment_reads as ar  # noqa: E402
 import file_check_mail  # noqa: E402
 import graph_actions as ga  # noqa: E402
+import item_context  # noqa: E402
 import mail_gate as mg  # noqa: E402
 import mail_mediation as MM  # noqa: E402
 import mail_mediator  # noqa: E402
@@ -408,8 +409,8 @@ def test_the_keep_levels_and_sealed_mail_hold_per_mode_and_lane(env, monkeypatch
 def test_the_owners_own_chat_turn_reads_the_files_of_kept_mail_as_before(env, monkeypatch):
     Mailbox(monkeypatch, WITH_PDFS)
     parser = Parser(monkeypatch)
-    monkeypatch.setattr(mp, "run_turn", lambda run_id: {"turn": run_id} if run_id == "own-turn-1" else None)
-    monkeypatch.setattr(mp, "reads_full", lambda turn: bool(turn))
+    turn = item_context.OwnerTurn("msg-1", "own-turn-1", "full", item_context._SEAL)
+    monkeypatch.setattr(mp, "run_turn", lambda run_id: turn if run_id == "own-turn-1" else None)
     for level in ("local", "summary", "fullkept"):
         old = _old_scan(MIDS[level], "own-turn-1")
         new, _med = _new_scan(MIDS[level], "own-turn-1", parser)
