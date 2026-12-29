@@ -187,8 +187,8 @@ def test_a_saved_message_among_the_files_is_not_handed_over(alone, tmp_path):
 
 def test_a_read_whose_check_fails_is_refused_while_a_rule_holds(alone):
     _rules(PAT)
-    assert "refused" in mail_mediator._gate_error("graph_actions", "get-message", CRON, RuntimeError("x"), [])
-    assert "refused" in mail_mediator._gate_error("graph_actions", "download-attachment", CHAT, RuntimeError("x"), [])
+    assert "refused" in mail_mediator._gate_error("graph_actions", "get-message", CRON, RuntimeError("x"))
+    assert "refused" in mail_mediator._gate_error("graph_actions", "download-attachment", CHAT, RuntimeError("x"))
 
 
 def test_gmail_is_held_to_the_same_rules(alone, monkeypatch):
@@ -507,7 +507,7 @@ def test_an_install_with_no_stated_rule_reads_as_it_did(alone, lane, monkeypatch
             assert mp.release_precheck(tool, "get-message", argv, run) == ""
             assert mp.release_filter(tool, "get-message", argv, run, raw) == (raw, "")
             assert mp.release_precheck(tool, "download-attachment", ["download-attachment", "--message-id", "m1"], run) == ""
-        assert mail_mediator._gate_error("graph_actions", "get-message", run, RuntimeError("x"), []) == ""
+        assert mail_mediator._gate_error("graph_actions", "get-message", run, RuntimeError("x")) == ""
     assert tk.state("c1", ROWS[0]) == {}
 
 
