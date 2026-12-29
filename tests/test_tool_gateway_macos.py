@@ -66,7 +66,7 @@ class Mac:
         head = f'#!/bin/bash\nS="{self.state}"\nlog(){{ echo "$*" >> "$S/log"; }}\n'
         return {
             "uname": "#!/bin/sh\necho Darwin\n",
-            "id": head + f'case "$*" in -u) cat "$S/uid" ;; -un) [ "$(cat "$S/uid")" = 0 ] && echo root || echo "{self.me}" ;;\n'
+            "id": head + f'case "$*" in -u) cat "$S/uid" ;; "-u "*) echo 501 ;; -un) [ "$(cat "$S/uid")" = 0 ] && echo root || echo "{self.me}" ;;\n'
                          '  "-gn "*) echo staff ;; *) exit 1 ;; esac\n',
             "dscl": head + f'case "$3" in "/Users/{self.me}") echo "NFSHomeDirectory: {self.owner}" ;;\n'
                            f'  /Users/ea-bot) echo "NFSHomeDirectory: {self.bot}" ;; *) exit 56 ;; esac\n',
@@ -116,6 +116,7 @@ def test_the_service_runs_the_deployed_gateway_as_the_owner_and_holds_no_secret(
     calls = mac.log.read_text()
     assert f"chown root:wheel {mac.plist}.tmp" in calls and f"chmod 644 {mac.plist}.tmp" in calls
     assert f"launchctl bootstrap system {mac.plist}" in calls
+    assert f"as {mac.me}" in calls.splitlines(), "its status is asked as the owner, never as root"
     assert re.search(rf"install -o {mac.me} -g staff -m 600 /dev/null \S+\.launchd\.log", calls)
     assert "next, once" not in r.stdout, "no network policy, so no step for it"
 
@@ -156,6 +157,13 @@ def test_a_gateway_that_does_not_answer_is_a_failure(mac):
     mac.set("mute")
     r = mac.run()
     assert r.returncode == 1 and "does not answer" in r.stderr
+
+
+def test_a_job_that_launchd_does_not_load_is_a_failure(mac):
+    mac.set("no-start")
+    r = mac.run()
+    assert r.returncode == 1 and "is NOT loaded" in r.stderr
+    assert "does not answer" not in r.stderr, "it stops there: no wait for a job that is not loaded"
 
 
 def test_status_needs_no_root_and_changes_nothing(mac):
@@ -232,6 +240,49 @@ def test_the_label_is_the_one_the_doctor_looks_for(mac, monkeypatch, legacy):
     assert launchd_labels.plist_path(launchd_labels.label("ea-tool-gateway")).is_file()
 
 
+# ── uninstall, reset and the deploy ───────────────────────────────────
+
+def test_an_uninstall_removes_the_gateways_service_too(mac):
+    assert mac.run().returncode == 0
+    text = (ROOT / "deploy/macos/install-services.sh").read_text()
+    for real, made_up in (("/Library/LaunchDaemons", mac.daemons), ("/usr/local/libexec", mac.base / "libexec"),
+                          ("/etc/sudoers.d", mac.base / "sudoers.d")):
+        assert real in text
+        text = text.replace(real, str(made_up))
+    (mac.code / "deploy/macos/install-services.sh").write_text(text)
+    (mac.code / ".git").mkdir()
+    mac.python.write_text("#!/bin/sh\nexit 0\n")   # it has the packages
+    r = mac.run("--remove", script="deploy/macos/install-services.sh")
+    assert r.returncode == 0, r.stderr
+    assert f"launchctl bootout system/{LABEL}" in mac.log.read_text() and list(mac.daemons.iterdir()) == []
+
+
+def test_the_reset_of_a_test_mac_looks_for_the_service_file(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts" / "dev"))
+    import vm_install_check
+    assert f"/Library/LaunchDaemons/{LABEL}.plist" in vm_install_check.FAMILIES["macos"]["owned_files"]
+
+
+@pytest.mark.parametrize("changed,code,said", [
+    ("preprocessor/made_up.py", 0, "[deploy] made-up line"),
+    ("preprocessor/made_up.py", 1, "[deploy] warning: made-up line"),
+    ("docs/made-up.md", 0, None)], ids=["restarted", "failed", "no-code-changed"])
+def test_a_deploy_restarts_the_gateway_and_never_stops_on_it(mac, changed, code, said):
+    text = (ROOT / "deploy/macos/deploy.sh").read_text()
+    start = '\nCHANGED="$(git -C '   # what follows the copy: the restarts
+    assert text.count(start) == 1
+    (mac.code / "deploy/macos/deploy.sh").write_text(
+        f'set -uo pipefail\nREPO_ROOT="{mac.code}" OLD_HEAD=a REPO_HEAD=b PRIV="{mac.priv}" BOT=made-up-bot MED=made-up-mediator\n'
+        f'red() {{ echo "$*"; }}\ngit() {{ echo "{changed}"; }}\n' + text[text.index(start):])
+    (mac.code / "deploy/macos/tool-gateway.sh").write_text(
+        f'echo "gateway $*" >> "{mac.log}"\necho "{"FAIL: " if code else ""}made-up line" >&2\nexit {code}\n')
+    r = mac.run(script="deploy/macos/deploy.sh")
+    assert r.returncode == 0 and r.stdout.splitlines()[-1] == "[deploy] done", r.stderr
+    asked = [ln for ln in mac.log.read_text().splitlines() if ln.startswith("gateway")]
+    assert asked == (["gateway --restart"] if said else [])
+    assert said is None or said in r.stdout.splitlines()
+
+
 # ── the doctor ────────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -265,31 +316,61 @@ def test_the_doctor_row_is_there_only_with_a_model_of_the_owners(doctor):
     assert level == "info" and name == f"service: {LABEL}" and "sudo bash deploy/enable-tool-gateway.sh" in detail
 
 
-@pytest.mark.parametrize("printed,level", [("\tpid = 4242\n", "ok"), ("\tstate = waiting\n", "warn"), (None, "warn")])
-def test_the_doctor_says_if_the_gateway_runs(doctor, monkeypatch, printed, level):
+def test_the_doctor_reaches_the_row_on_a_mac(doctor, monkeypatch):
     (doctor.priv / "remote-llm.json").write_text(json.dumps(ENDPOINT))
-    path = _plist(doctor)
-    st = os.stat_result((0o100644, 1, 1, 1, 0, 0, 1, 0, 0, 0))
-    real = Path.stat
+    monkeypatch.setattr(doctor.sys, "platform", "darwin")
+    monkeypatch.setattr(doctor, "check_launchd_services", lambda: None)
+    doctor.check_services()
+    assert [s[1] for s in doctor.said] == [f"service: {LABEL}"]
+
+
+def _stat(monkeypatch, path, uid=0, mode=0o100644):
+    st, real = os.stat_result((mode, 1, 1, 1, uid, 0, 1, 0, 0, 0)), Path.stat
     monkeypatch.setattr(Path, "stat", lambda self, **k: st if self == path else real(self, **k))
+
+
+UP = {"up": True, "port": 3070, "model": ENDPOINT["model"]}
+
+
+@pytest.mark.parametrize("printed,status,level,says", [
+    ("\tpid = 4242\n", UP, "ok", "it answers"),
+    ("\tpid = 4242\n", {"up": False, "port": 3070}, "warn", "does not answer"),
+    ("\tpid = 4242\n", {**UP, "model": "another-model"}, "warn", "not for the model"),
+    ("\tstate = waiting\n", None, "warn", "not running"),
+    (None, None, "warn", "not loaded")], ids=["up", "silent", "another-model", "waiting", "not-loaded"])
+def test_the_doctor_says_if_the_gateway_runs_and_answers(doctor, monkeypatch, printed, status, level, says):
+    monkeypatch.syspath_prepend(str(ROOT / "preprocessor"))
+    import remote_llm
+    import tool_gateway
+    (doctor.priv / "remote-llm.json").write_text(json.dumps(ENDPOINT))
+    _stat(monkeypatch, _plist(doctor))
+    monkeypatch.setattr(remote_llm, "config", lambda: dict(ENDPOINT))
+    monkeypatch.setattr(tool_gateway, "status", lambda: status)
     monkeypatch.setattr(doctor.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(
         cmd, 113 if printed is None else 0, printed or "", ""))
     doctor.check_launchd_tool_gateway()
-    assert [s[0] for s in doctor.said] == [level]
+    [(got, _, detail, *_)] = doctor.said
+    assert got == level and says in detail
 
 
-def test_the_doctor_warns_of_a_service_file_that_is_not_roots_or_runs_other_code(doctor, monkeypatch):
-    (doctor.priv / "remote-llm.json").write_text(json.dumps(ENDPOINT))
-    path = _plist(doctor)
-    monkeypatch.setattr(doctor.subprocess, "run", lambda *a, **k: pytest.fail("no need to ask launchd"))
-    if os.geteuid():
-        doctor.check_launchd_tool_gateway()
-    _plist(doctor, "/made/up/other.py")
-    st = os.stat_result((0o100644, 1, 1, 1, 0, 0, 1, 0, 0, 0))
-    real = Path.stat
-    monkeypatch.setattr(Path, "stat", lambda self, **k: st if self == path else real(self, **k))
+def test_the_doctor_names_the_removal_when_the_model_is_gone(doctor):
+    _plist(doctor)
     doctor.check_launchd_tool_gateway()
-    assert {s[0] for s in doctor.said} == {"warn"}
+    [(level, _, detail, fix)] = doctor.said
+    assert level == "warn" and "remote-llm.json is missing" in detail
+    assert "sudo bash deploy/enable-tool-gateway.sh --rollback" in fix
+
+
+@pytest.mark.parametrize("wrong", [{"uid": 501}, {"mode": 0o100664}, {"mode": 0o100646}, {"program": "/made/up/other.py"}],
+                         ids=["owner", "group-writes", "all-write", "program"])
+def test_the_doctor_warns_of_a_service_file_that_is_not_roots_alone_or_runs_other_code(doctor, monkeypatch, wrong):
+    (doctor.priv / "remote-llm.json").write_text(json.dumps(ENDPOINT))
+    monkeypatch.setattr(doctor.subprocess, "run", lambda *a, **k: pytest.fail("no need to ask launchd"))
+    path = _plist(doctor, wrong["program"]) if "program" in wrong else _plist(doctor)
+    _stat(monkeypatch, path, **{k: v for k, v in wrong.items() if k != "program"})
+    doctor.check_launchd_tool_gateway()
+    [(level, _, detail, *_)] = doctor.said
+    assert level == "warn" and "not root's alone" in detail
 
 
 # ── the real gateway ──────────────────────────────────────────────────
