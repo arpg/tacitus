@@ -83,7 +83,8 @@ ROLES = ("bot", "mediator")
 # The owner's long-running user units. Both run preprocessor/ from the live
 # tree (deploy/enable-tool-gateway.sh, deploy/enable-dashboard.sh), so they
 # too keep the release they started from until they restart. Neither is
-# part of the health gate: a failed restart is one warning.
+# part of the health gate: a failed restart is one warning. A Mac has the
+# gateway alone (deploy/macos/tool-gateway.sh).
 USER_UNITS = ("ea-tool-gateway", "ea-dashboard")
 IDLE_WAIT_S = 600
 IDLE_POLL_S = 5
@@ -1547,9 +1548,12 @@ class Host:
     def restart_user_units(self) -> list[str]:
         """Restart each of USER_UNITS that is loaded and active as a user
         unit; one that is absent or stopped is left alone. Returns the
-        warning lines (empty when all went well). macOS has neither unit."""
+        warning lines (empty when all went well). A Mac has the gateway
+        alone, as a LaunchDaemon: its script restarts it the same way."""
         if self.darwin:
-            return []
+            r = self._run("/bin/bash", str(HERE.parent / "deploy" / "macos" / "tool-gateway.sh"), "--restart")
+            said = r.stderr.strip().splitlines()
+            return [] if r.returncode == 0 else [(said[-1] if said else f"exit {r.returncode}").removeprefix("FAIL: ")]
         env = dict(os.environ)
         env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.geteuid()}")
 

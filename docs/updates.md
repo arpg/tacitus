@@ -351,7 +351,9 @@ appears.*
     loaded and active (`systemctl --user`, with `XDG_RUNTIME_DIR` set when
     unset). Both run `preprocessor/` from the live tree. An absent or
     stopped unit is left alone, and a failed restart is one warning line
-    in the update's status, never a rollback. macOS has neither unit.
+    in the update's status, never a rollback. On a Mac the gateway, where
+    one runs, restarts the same way (`deploy/macos/tool-gateway.sh
+    --restart`); a Mac has no dashboard.
 12. **Rollback**, when the gate fails: `current` goes back to the old
     release (with its own packages folder, untouched), the EA user's copy
     back to its old commit, the services restart again, and the version

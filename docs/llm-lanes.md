@@ -1641,8 +1641,13 @@ use `fetch_url.py`). The documented picture, not yet an observed one:
 the resident network policy is the way to observe it.
 
 Deploy: `bash deploy/enable-tool-gateway.sh` installs it as the owner's
-systemd user service (no root); with no systemd (a Mac, Docker) the
-script stops with one line and changes nothing. The resident reaches it
+systemd user service (no root). On a Mac the same script, run with
+`sudo`, hands over to `deploy/macos/tool-gateway.sh`: one root-owned
+LaunchDaemon that runs `/opt/ea-system`'s copy as the owner, with no
+secret in it. Docker has no form of it: the script stops with one line
+and changes nothing. With no gateway running, a turn on the `local` tier
+goes to the hosted model, whose footer says "(your own model did not
+answer)". The resident reaches it
 only after `sudo bash deploy/enable-resident-netpolicy.sh` is run once more: the
 policy renders `tool_gateway.PORT` as its `gateway` allowlist entry.
 Until then it serves owner processes only. The deploy hook
@@ -1653,7 +1658,10 @@ hook run with no user bus is a warning, never a failed deploy. The
 updater (`scripts/update.py`, `restart_user_units`) restarts the gateway
 and the dashboard too, each one that runs as a user service on Linux. When
 a restart fails, it says so and names the command
-(`systemctl --user restart ea-tool-gateway`).
+(`systemctl --user restart ea-tool-gateway`). On a Mac the updater and
+`deploy/macos/deploy.sh` run `tool-gateway.sh --restart`: the owner ends
+his own process, launchd starts it again from the new code, and the
+script waits for its answer. That needs no root and no sudo rule.
 
 **The backstop** (`sched_agent.backstop_review`, `withdraw_writes`).
 Every write a live scheduling turn makes (a draft, a staged event, an

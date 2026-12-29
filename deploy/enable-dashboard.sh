@@ -41,7 +41,7 @@ fail(){ red "FAIL: $*"; exit 1; }
 
 [ "$(id -u)" != 0 ] || fail "run as the owner, not root"
 [ "$(id -un)" != ea-bot ] || fail "run as the owner, not ea-bot"
-command -v systemctl >/dev/null || fail "no systemd here (macOS and Docker have no dashboard service yet)"
+command -v systemctl >/dev/null || fail "the project board runs on Linux only (not on macOS or in Docker); use Home in the web app"
 
 # The interpreter: the one the bot's unit runs, else the repo venv, else the
 # python3 install.sh chose, else the python3 on PATH (as harden-permissions.sh).

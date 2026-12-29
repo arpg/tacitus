@@ -2726,6 +2726,46 @@ def check_launchd_services():
                  if "mediator" in label else "the chat bot; not used by this profile")
 
 
+def check_launchd_tool_gateway():
+    """macOS: the optional tool gateway (deploy/enable-tool-gateway.sh), on an
+    install with a model of its own. It runs as the owner, so its service
+    file is root's and names the deployed code. launchd shows a process
+    between two failed starts too, so the gateway itself must answer."""
+    import launchd_labels
+    import owner_trust
+    import plistlib
+    has_model = (owner_trust.private_dir() / "remote-llm.json").exists()
+    label = launchd_labels.label("ea-tool-gateway")
+    path, name, fix = Path(LAUNCHD_PLIST.format(label)), f"service: {label}", "sudo bash deploy/enable-tool-gateway.sh"
+    if not path.exists():
+        if has_model:
+            info(name, f"not installed; optional: chat turns on your own model need it ({fix})")
+        return
+    if not has_model:
+        warn(name, "installed, but remote-llm.json is missing, so it has no model and cannot start",
+             f"put the file back, or remove the service: {fix} --rollback")
+        return
+    st = path.stat()
+    args = plistlib.loads(path.read_bytes()).get("ProgramArguments") or []
+    if st.st_uid != 0 or st.st_mode & 0o022 or args[1:2] != ["/opt/ea-system/preprocessor/tool_gateway.py"]:
+        warn(name, f"{path} is not root's alone, or does not run the code in /opt/ea-system", fix)
+        return
+    r = subprocess.run(["launchctl", "print", f"system/{label}"], capture_output=True, text=True)
+    pid = re.search(r"^\s*pid = (\d+)", r.stdout, re.M)
+    if r.returncode != 0 or not pid:
+        warn(name, "not running" if r.returncode == 0 else "not loaded", fix)
+        return
+    import remote_llm
+    import tool_gateway
+    said, again = tool_gateway.status(), "bash deploy/enable-tool-gateway.sh --restart"
+    if not said.get("up"):
+        warn(name, f"pid {pid.group(1)}, but it does not answer; its log: ~/.ea-private/logs/{label}.launchd.log", again)
+    elif said.get("model") != remote_llm.config().get("model"):
+        warn(name, f"port {said.get('port')} answers, but not for the model that remote-llm.json names", again)
+    else:
+        ok(name, f"pid {pid.group(1)}, and it answers")
+
+
 def _mediator_ping():
     import mediator_ping
     return mediator_ping.ping(timeout=10)
@@ -2883,6 +2923,7 @@ def check_launchd_netpolicy(job=None, state=None):
 def check_services():
     if sys.platform == "darwin":
         check_launchd_services()
+        check_launchd_tool_gateway()
         return
     if not shutil.which("systemctl"):
         warn("systemd", "not available", "docs/SETUP.md 'Services'")
