@@ -1785,6 +1785,8 @@ _MAIL_NOT_READ = {
 _MAIL_NOT_READ_ELSE = "{product} could not read the mail on your Mac ({why})."
 NO_WRITES = ("{product} can read the calendars on your Mac but cannot add, move or delete events "
              "there. Make the change in the Calendar app.")
+NO_MAIL_WRITES = ("{product} can read the mail on your Mac but cannot write, send or move mail there yet. "
+                  "Do it in Mail.")
 
 
 def _product() -> str:
@@ -1803,7 +1805,10 @@ def not_read_line(exc) -> str | None:
 
 
 def mail_not_read_line(exc) -> str | None:
-    """not_read_line for a read of the mail: what was not read says nothing."""
+    """not_read_line for a read of the mail: what was not read says nothing.
+    A thing Mail has no part for ("unsupported") says so in its own words."""
+    if isinstance(exc, NativeError) and exc.code == "unsupported":
+        return str(exc).split(": ", 1)[-1]
     return _line(exc, _MAIL_NOT_READ, _MAIL_NOT_READ_ELSE,
                  "Your mail was not read, so nothing is known to be missing or answered.")
 
@@ -1818,6 +1823,11 @@ def _line(exc, lines: dict, other: str, means: str) -> str | None:
 def no_writes_line() -> str:
     """The refusal of every change to a calendar on this Mac."""
     return NO_WRITES.format(product=_product())
+
+
+def no_mail_writes_line() -> str:
+    """The refusal of every mail verb that does more than read, on a Mac."""
+    return NO_MAIL_WRITES.format(product=_product())
 
 
 class NativeCalendarClient(_Scoped):
@@ -2510,6 +2520,9 @@ def doctor_rows(*, config_path=None, scope: NativeScope | None = None, scope_fil
                 "python3 preprocessor/native_accounts.py request-access, then answer the prompt")
         else:
             row("FAIL", name, state, _PERMISSION_FIX[what])
+    if "mail" in native and not scope.accounts:
+        row("FAIL", "native accounts: Mail accounts", "no Mail account in the scope: no mail is read",
+            "python3 preprocessor/native_accounts.py accounts, then name one in the scope file")
     if "mail" in native and perms.get("mail") == "authorized":
         try:
             have = {a["name"]: a for a in helper.call("mail-status").get("accounts") or []}
