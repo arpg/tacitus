@@ -1019,6 +1019,32 @@ def test_a_press_that_did_nothing_keeps_the_card_and_its_buttons(fe):
     assert fe.fail_card(MessageRef("dm", "w999", "w999"), "x") is False
 
 
+def test_a_press_sent_again_with_its_nonce_acts_once(fe):
+    """The app presses again when the restarting bot did not answer: a
+    press already taken gets its first answer and dispatches nothing."""
+    got, ev = catcher(fe)
+    ref = fe.post_card("dm", card())
+    path, body = f"/api/cards/dm/{ref.id}/actions", {"action_id": "approve_send", "nonce": "p-1"}
+    s1, _h, b1 = owner(fe, "POST", path, body)
+    assert s1 == 200 and ev.wait(5)
+    ev.clear()
+    s2, _h, b2 = owner(fe, "POST", path, body)
+    assert s2 == 200 and json.loads(b2) == json.loads(b1)
+    assert not ev.wait(1) and len(got) == 1
+    assert owner(fe, "POST", path, {**body, "nonce": 5})[0] == 400
+    # a refused choice on Home is asked again; one taken is not
+    acts = []
+
+    def act(*a):
+        acts.append(a)
+        return {"ok": len(acts) > 1, "said": "x"}, None
+    fe.home = type("Home", (), {"act": staticmethod(act)})()
+    choice = {"ref": "item:t1", "choice": "done", "nonce": "h-1"}
+    said = [json.loads(owner(fe, "POST", "/api/home/act", choice)[2])["ok"] for _ in range(3)]
+    assert said == [False, True, True]
+    assert len(acts) == 2
+
+
 def test_a_click_that_needs_the_owners_device_gets_the_request_then_goes_with_the_answer(fe):
     """With a passkey installed for the Graph gate, the host's hook answers
     a Send with the request to sign: 428 and nothing dispatched. The click

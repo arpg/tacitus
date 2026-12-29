@@ -227,3 +227,22 @@ def test_a_note_while_another_item_is_open_keeps_each_items_words(app):
     expect(page.locator("#item-text")).to_have_value("Ask Sam about the room")
     assert stub.note_presses == []
     assert not errors, errors
+
+
+def test_a_send_pressed_while_the_bot_restarts_goes_again_and_counts_once(app):
+    """The proxy answers 502 while a deploy restarts the bot: the press
+    waits and goes again with its nonce."""
+    from playwright.sync_api import expect
+    page, stub, errors, _state = list_app(app, SIZES[0])
+    pane = open_item(page, REF)
+    page.fill("#item-text", "Say Thursday March 12 works.")
+    page.click("#item-send")
+    wait_for(lambda: len(stub.note_presses), equals=1)
+    card = stub.note_answer(REF, "The draft says Thursday March 12 works.", card=SEND)
+    stub.refuse_posts = 2
+    pane.locator(f".msg[data-id='{card['id']}'] .card button[data-action='approve_send']").click()
+    expect(pane.get_by_text("Tacitus is not answering (a restart?). Trying again.").first).to_be_visible()
+    wait_for(lambda: [c["action_id"] for c in stub.clicks], equals=["approve_send"], timeout=15)
+    wait_for(lambda: stub.press_nonces[0] and [b["nonce"] for b in stub.refused_posts] == stub.press_nonces * 2)
+    expect(pane.get_by_text("Nothing was done")).to_have_count(0)
+    assert not [e for e in errors if "502" not in e], errors
