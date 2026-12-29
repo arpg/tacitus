@@ -286,6 +286,34 @@ def test_a_passkey_replaced_between_two_taps_sends_nothing(app):
     wait_for(lambda: page.evaluate("window.asked.length"), equals=2)      # none for the passkey of the other address
 
 
+def test_a_copy_of_the_card_that_comes_during_a_tap_does_not_take_its_words(app):
+    """The live stream can bring the card again, unchanged, while the device
+    asks (a stream that reconnects sends it twice). The card pressed stays, so
+    the words for the tap and the request to sign it kept are on screen."""
+    from playwright.sync_api import expect
+    page, stub, _errors = _open(app)
+    _device(page)
+    key = _made(page, stub)
+    stub.proof_ask = {"challenge": pk.b64u(b"n" * 32), "timeout_s": 300,
+                      "keys": [{"id": key["id"], "rp_id": "localhost", "origin": key["origin"]}]}
+    page.evaluate("""() => { const get = navigator.credentials.get.bind(navigator.credentials); let first = true;
+      navigator.credentials.get = (o) => { if (!first) return get(o); first = false;
+        return new Promise((_, no) => { window.dismiss = () => no(new DOMException('no', 'NotAllowedError')); }); }; }""")
+    page.evaluate("""() => { const was = ingest; window.copies = 0; ingest = (...a) => { was(...a); window.copies += 1; }; }""")
+    card, req = _send_card_req(page, stub)
+    send = card.locator("button[data-action='approve_send']")
+    send.click()
+    expect(card.locator(".card-note")).to_have_text("Confirm on this device...")
+    before = page.evaluate("window.copies")
+    with stub.cond:
+        stub._event("message", next(m for m in stub.messages if m["id"] == req["id"]))
+    wait_for(lambda: page.evaluate("window.copies") > before)
+    page.evaluate("window.dismiss()")
+    expect(card.locator(".card-note")).to_have_text("Nothing was sent. Tap again to confirm on this device.")
+    send.click()
+    wait_for(lambda: len(stub.clicks), equals=1)
+
+
 def test_settings_says_where_each_passkey_works(app):
     from playwright.sync_api import expect
     page, stub, _errors = app(settings=["routing", "notify", "passkey"], setup=lambda s: s.passkey.update(
