@@ -1835,7 +1835,7 @@ def test_the_scope_names_the_picked_accounts_and_their_own_calendars(mac, priv):
     assert scope.accounts[0].mailboxes == na.ROLE_DEFAULTS["icloud"]
     assert scope.calendars == {"C-HOME": {"title": "Home", "blocking": True, "write": False}}
     assert (out["accounts"], out["calendars"], out["left_out"]) == (["iCloud"], ["Home"], [])
-    assert na.scope_line(scope) == f"Read from this Mac: the mail of {CLOUD}, and 1 calendar."
+    assert na.scope_line(scope) == f"May be read from this Mac: the mail of {CLOUD}, and 1 calendar."
 
 
 def test_no_answer_from_the_helper_names_no_calendar_and_asks_once(priv):

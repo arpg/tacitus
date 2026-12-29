@@ -1010,10 +1010,10 @@ def ask_accounts(q: dict, label: str, default: list, ctx: dict) -> list:
         pickable = [o for o in offer["options"] if o["pickable"]]
         print("  Accounts this computer knows:")
         for n, o in enumerate(pickable, 1):
-            print(f"    {n}) {o['label']}" + (f" ({o['where']})" if o["where"] else ""))
+            print(f"    {n}) {Q.accounts_source().option_text(o)}")
         for o in offer["options"]:
             if not o["pickable"]:
-                print(f"    -  {o['label']} ({o['where']}). {o['note']}")
+                print(f"    -  {Q.accounts_source().option_text(o)}")
         if not pickable:
             print("    (none found)")
         can_ask = bool(offer.get("mac") and offer["mac"].get("can_ask"))
@@ -1711,15 +1711,86 @@ def add_google_calendar(account: str, key: str | None = None) -> None:
 
 def kept_mac_calendar() -> dict | None:
     """The calendar block to write again when the owner's copy reads the
-    calendars on this Mac, else None. That choice is made by hand (docs/
-    macos-native-accounts.md, "Read the calendars on this Mac") and the
-    accounts list has no row for it, so no pick there takes it back. Only
+    calendars on this Mac, and the mail from elsewhere, else None. That
+    choice is made by hand (docs/macos-native-accounts.md, "Read the
+    calendars on this Mac") and the accounts list has no row for it, so no
+    pick there takes it back. With the mail from this Mac too, both came
+    from one row, and another pick takes both. Only
     the owner's copy counts: the resident can write ea-config.json. A copy
     that cannot be read keeps nothing; write_auth says so."""
     doc, _err = _accounts().owner_choice()
-    if ((doc or {}).get("calendar") or {}).get("backend") != "macos":
+    backends = [((doc or {}).get(k) or {}).get("backend") for k in ("mail", "calendar")]
+    if backends[1] != "macos" or backends[0] == "macos":
         return None
     return {"backend": "macos", "account": ""}
+
+
+# Seconds one question to the Tacitus app on a Mac may take (it holds one
+# about a permission for 15), and that setup waits for the person's answer.
+MAC_APP_S = 20
+MAC_ANSWER_S = 90
+
+
+def install_mac_app() -> None:
+    """Put the Tacitus app that reads Mail and Calendar on this Mac
+    (scripts/native_app.py), for the person who runs setup. A failure says
+    why and does not stop setup."""
+    if sys.platform != "darwin":
+        return
+    import contextlib
+    import io
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    print("  Putting the Tacitus app, which reads your mail and calendar, on this Mac. macOS then asks "
+          "whether it may: answer on this Mac's screen.", flush=True)
+    try:
+        import native_app
+        with contextlib.redirect_stdout(io.StringIO()):  # its next steps are write_mac_scope's
+            failed = native_app.main(["install"])
+    except (Exception, SystemExit) as e:  # noqa: BLE001 - setup goes on without it
+        failed = str(e) or type(e).__name__
+    if failed:
+        print("  The Tacitus app is not on this Mac yet" + (f": {failed}." if isinstance(failed, str) else "."))
+
+
+def write_mac_scope(picks: list) -> bool:
+    """Name the picked accounts of this Mac's Mail, their mailboxes and
+    their calendars in the scope file (native_accounts.fill_scope), and say
+    what is read. False when no picked account is in it, so that the choice
+    of where the mail is read stays as it was."""
+    if not _accounts().is_wired("mail", "macos"):
+        return False
+    import native_accounts as na
+    wanted = {a for k, a in picks if k == "mac"}
+    install_mac_app()
+    helper = na.helper_for_services(timeout=MAC_APP_S)
+    try:
+        na.request_access(helper, seconds=MAC_ANSWER_S, contacts=False)
+    except na.NativeError:
+        pass  # with no answer the scope names no calendar, and the last step says what to run
+    mail = Q.accounts_source().mac_read().get("mail") or {}
+    listed = [a for a in mail.get("accounts") or [] if isinstance(a, dict) and a.get("enabled") is not False]
+    picked = []
+    for acct in listed:
+        addresses = {str(a).strip().lower() for a in acct.get("addresses") or []}
+        if not addresses:
+            print(f"  {acct.get('name') or 'One account'} in Mail has no address, so it is not read.")
+        elif addresses & wanted:
+            picked.append(acct)
+    try:
+        out = na.fill_scope(picked, helper)
+    except ValueError as e:
+        print(f"  Your choice was not saved, and nothing was changed. {e}")
+        return False
+    for name in out["left_out"]:
+        print(f"  Mail has two accounts named {name}. Give each its own name in Mail, then run setup again.")
+    missing = wanted - out["scope"].addresses()
+    if missing and not out["left_out"]:
+        print(f"  Not found in Mail: {', '.join(sorted(missing))}. Open Mail, check that the account is there, "
+              "then run setup again.")
+    if missing == wanted:
+        return False
+    print(f"  {na.scope_line(out['scope'])}")
+    return True
 
 
 def write_gmail_choice(account: str, labels: bool | None = None,
@@ -1780,8 +1851,8 @@ def write_gmail_choice(account: str, labels: bool | None = None,
 def write_other_accounts(picks: list, gmail: str, mail_kind: str) -> None:
     """The accounts picked beside the one whose mail is read: each Google
     account's calendar counts toward free time and its address is yours
-    (gmail_accounts); an Outlook account that is not the work address is
-    yours too (alt_emails). With the mail in Outlook and another account
+    (gmail_accounts); an Outlook account or one of this Mac's that is not
+    the work address is yours too (alt_emails). With the mail in Outlook and another account
     picked, or a choice an earlier setup recorded that read mail or the
     calendar elsewhere, or a record of that choice that cannot be read,
     Outlook's choice goes into both copies, so the
@@ -1796,7 +1867,7 @@ def write_other_accounts(picks: list, gmail: str, mail_kind: str) -> None:
             add_google_calendar(addr)
             add_gmail_account_to_profile(addr)
             print(f"  The calendar of {addr} counts toward your free time.")
-        elif kind == "outlook" and addr != work:
+        elif addr != work:
             add_gmail_account_to_profile(addr, key="alt_emails")
     if mail_kind != "outlook":
         return
@@ -1971,16 +2042,15 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
         else:
             print("  Config saved. Sign in later with:")
             print("    python3 preprocessor/graph_client.py")
-    if values.get("mail-source") == "mac":
-        # This Mac's own Mail and Calendar (once setup
-        # offers them: setup_accounts.pickable); the scope file names what
-        # they may read (docs/macos-native-accounts.md).
+    if values.get("mail-source") == "mac" and write_mac_scope(picks):
+        # The scope file first: a stop here leaves no backend without one.
         write_backend_choice({"mail": {"backend": "macos", "account": ""},
                               "calendar": mac_calendar
                               or {"backend": "graph" if outlook else "macos", "account": ""}},
                              "graph" if outlook else "none")
-        print("  Mail comes from this Mac's Mail. Name the accounts, mailboxes and calendars "
-              "it may read: docs/macos-native-accounts.md 'The scope file'.")
+    elif values.get("mail-source") != "mac" and any(k == "mac" for k, _a in picks):
+        print("  Not read: " + ", ".join(a for k, a in picks if k == "mac")
+              + ". This Mac's Mail is read only when it is the account that holds your mail.")
     write_other_accounts(picks, gmail, values.get("mail-source") or "outlook")
     if mac_calendar:
         print("  Your calendar is still read from Calendar on this Mac. To change that: "

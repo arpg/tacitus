@@ -429,8 +429,10 @@ offered once, in that kind. Its row says where that came from and how to add the
 other kind. A mail filter in front of the domain, a mixed answer, an error, no
 network or no resolver leave the address offered both ways. `EA_SETUP_MX=off`
 skips the query. An account only the Mac's own Mail and Calendar read (iCloud,
-another mail server) is listed as "This Mac's Mail and Calendar" and cannot be
-picked until the assistant reads mail through them
+another mail server) is listed as "This Mac's Mail and Calendar". An Exchange or
+Google account that Mail has is listed as Outlook or Gmail, and a second time as
+"Read it through this Mac's Mail". Neither of these two can be picked yet: reading
+mail through this Mac's Mail is being tested
 ([macos-native-accounts.md](macos-native-accounts.md)). Not listed? Add it as
 `kind:address`. A service that is neither: ask in Discussions.
 

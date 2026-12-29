@@ -2781,7 +2781,7 @@ def scope_line(scope: NativeScope) -> str:
     """What the scope lets the assistant read, for the person."""
     who = ", ".join(a.addresses[0] for a in scope.accounts)
     n = len(scope.calendars)
-    return f"Read from this Mac: the mail of {who}, and " + \
+    return f"May be read from this Mac: the mail of {who}, and " + \
         ("no calendar yet." if not n else "1 calendar." if n == 1 else f"{n} calendars.")
 
 
