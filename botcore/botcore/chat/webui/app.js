@@ -3119,10 +3119,10 @@ function ingest(m, created = true, seq = 0) {
       const old = x.author !== 'owner' && String(x.text || '').includes(`/${m.file.name}`) && S.nodes.get(x.id);
       if (old) { S.nodes.set(x.id, renderMsg(x)); old.replaceWith(S.nodes.get(x.id)); }
     }
-    const el = renderMsg(merged);
-    const old = S.nodes.get(m.id);
-    if (old) keepField($('messages'), () => old.replaceWith(el));
-    else {
+    const old = S.nodes.get(m.id); // a card on its way stays for a copy with no change: the words of its press go in it (act)
+    const el = old && old.matches(':has([data-acting])') && old.dataset.at === stamp(merged) ? old : renderMsg(merged);
+    if (old && old !== el) keepField($('messages'), () => old.replaceWith(el));
+    else if (!old) {
       if (!S.nodes.size) $('messages').replaceChildren();
       $('messages').append(el);
     }
