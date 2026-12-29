@@ -1284,8 +1284,17 @@ thread when a lane acts on it or the user asks in a room or thread.
   thread over 100 messages; it has 20 seconds, the reading included, runs under the Graph gate,
   and serves the thread's next files for one minute. A download by a
   file's id lists nothing first, so with a known thread it makes the same
-  number of requests as before the check. A cron lane's list of a
-  message's files passes the same check. A turn the user typed with
+  number of requests as before the check. The list of a message's files
+  passes the same check in a cron lane and in a turn the user did not
+  type, and is refused for a message kept on the machine; at `facts` and
+  `summary`, and in a turn he typed, the file names are part of what the
+  lane reads. An error refuses the list too, so a thread that cannot be
+  checked gives no list in those lanes, though no message of it is kept.
+  The rule does not depend on the model the turn runs on: the mediator
+  cannot prove that model. The draft verbs can name files in their answer
+  (a Gmail forward, a file taken off a draft, a Gmail draft's preflight).
+  Where the list is refused, they give the number of files with no names
+  (`mail_mediator._names_as_count`). A turn the user typed with
   `chat_reads` at `full` gets the files with no check.
 - **A file that is itself mail.** A saved message (`.eml`, `.msg`,
   `winmail.dat`, a mailbox) has people and text of its own, which the
@@ -1378,7 +1387,8 @@ thread when a lane acts on it or the user asks in a room or thread.
   kept message in its thread is not recognised. A turn that reads in
   full (`chat_reads`) asks for no thread.
 
-  The files of a kept Gmail message are refused before the read runs:
+  The files of a kept Gmail message, and the list of them where an
+  Outlook message's list is refused, are refused before the read runs:
   the mediator reads the message and its thread first to decide. A row
   at `full` comes back as the Gmail verb printed it, in every mode. This
   is the rule for every Gmail read the mail mediator runs. It is not the
