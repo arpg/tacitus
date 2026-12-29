@@ -490,18 +490,23 @@ rows (`keep_level`, `kept_level`) all use it. A kept item that needs more than a
 Needs you in those fixed words; the owner can still ask for it in a room
 or thread, where a chat turn gets its level's view.
 
-**An open ledger row carries the level the rules give it.** A scheduled run
+**A ledger row carries the level the rules give it.** A scheduled run
 reads the ledger itself, and it cannot read the owner's rules. So the
 owner's tick and each preprocess run (`mail_privacy.sync_levels`) check
-every open row against the rules, the keep list and the mail's record
-(`keep_gate.label_changes`) and write the level on the row as `rule_level`.
-The ledger's read verbs and a project's pack go by it
-(`ledger.shown_kept`). The label goes when no rule holds the row any more.
-While the rules cannot be read, a label only gets stricter. The step runs
-with the mail switch on or off, and a write is no activity on the item. A
-briefing list that names a row by a few of its fields (closed lately,
-looks done, lapsed, merged) is checked as the whole row
-(`keep_gate.row_levels`), and a row that cannot be read stays private.
+every row, open or closed, against the rules, the keep list and the mail's
+record (`keep_gate.label_changes`) and write the level on the row as
+`rule_level`. The mail filed to a project carries the same label
+(`project_store.label_filed_mail`). What the ledger's verbs print and a
+project's pack go by it (`ledger.shown_kept`). The label goes when no rule
+holds the row any more. While the rules cannot be read, or the check of one
+row fails, a label only gets stricter. The tick writes the labels before it
+reads mail, so they hold with the mail switch off and with the mailbox
+down, and a write is no activity on the item. A briefing list that names a
+row by a few of its fields (closed lately, looks done, lapsed, merged, a
+snoozed message that came back) is checked as the whole row
+(`keep_gate.row_levels`), and a row that cannot be read stays private. The
+owner's whole copy of the briefing keeps every word; what a rule holds is
+left out where a lane's copy is made (`item_context.briefing_view`).
 
 **A message kept on the machine that asks for something becomes a ledger row.** The
 lanes would otherwise never hear of it: the digest is the only place a

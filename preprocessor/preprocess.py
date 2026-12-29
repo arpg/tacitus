@@ -308,6 +308,7 @@ def split_replied_items(items: list, reply_index: dict, source: str) -> tuple:
                 "replied_at": replied_at,
                 "match": match,
                 "source": source,
+                **{k: it[k] for k in ("keep_level", "kept_level") if it.get(k)},
             })
         else:
             still_open.append(it)
@@ -571,9 +572,22 @@ def _staged_drafts(msgs: list) -> list[dict]:
     return out
 
 
-def _without_kept_subjects(travel: list, inbox: list) -> list:
-    """The travel findings less the subjects of receipts from mail kept
-    below Summary; the count and the ids stay."""
+def _woken(entries: list) -> list[dict]:
+    """The snoozed messages that came back, as the briefing lists them,
+    each with the keep level its mail, its sender and its ledger row give
+    it."""
+    out = [{k: e[k] for k in ("description", "message_id", "conversation_id", "ledger_id", "from_email", "from_name")
+            if e.get(k)} for e in entries]
+    _mark_keep(out)
+    _mark_rows([e for e in out if e.get("ledger_id")], "ledger_id")
+    return out
+
+
+def _mark_receipts(travel: list, inbox: list) -> list:
+    """The travel findings, each with the keep level of every receipt it
+    names (`receipt_levels`, in the order of `receipt_subjects`): a lane's
+    copy leaves out the subjects of the kept ones (item_context.
+    briefing_view)."""
     ids = {i for f in travel for i in f.get("receipt_message_ids") or []}
     if not ids:
         return travel
@@ -582,8 +596,7 @@ def _without_kept_subjects(travel: list, inbox: list) -> list:
                                 "source_message_id": m["id"], "conversation_id": m.get("conversationId", "")}
                                for m in inbox if m.get("id") in ids])
     for f in travel:
-        pairs = zip(f.get("receipt_message_ids") or [], f.get("receipt_subjects") or [])
-        f["receipt_subjects"] = [s for i, s in pairs if not keep_gate.kept(levels.get(i, "local"))]
+        f["receipt_levels"] = [levels.get(i, "local") for i in f.get("receipt_message_ids") or []]
     return travel
 
 
@@ -3099,7 +3112,7 @@ def run_full_daily(force_full: bool = False) -> dict:
     all_needs_resp = gate.items(suppress_closed_conversations(
         detect_needs_response(inbox, sent), "needs_response"))
     all_scheduling = gate.items(detect_scheduling_requests(inbox, sent, gate=gate))
-    travel = _without_kept_subjects(detect_unreimbursed_travel(inbox, sent, calendar), inbox)
+    travel = _mark_receipts(detect_unreimbursed_travel(inbox, sent, calendar), inbox)
 
     # Filter to delta: only surface items never shown to the user before.
     # Once surfaced, it's in the obligations ledger — no need to repeat.
@@ -3166,6 +3179,9 @@ def run_full_daily(force_full: bool = False) -> dict:
     # Sent-reply cross-referencing: anything the user answered — in-thread
     # or via a fresh thread to the same person+subject — moves out of the
     # actionable lists and into handled_by_reply (briefed as one line).
+    # The keep levels go on first: an answered item holds no mail id.
+    _mark_keep(needs_resp_delta)
+    _mark_keep(dropped_delta)
     reply_index = build_sent_reply_index(sent)
     needs_resp_delta, handled_nr = split_replied_items(
         needs_resp_delta, reply_index, "needs_response")
@@ -3248,9 +3264,9 @@ def run_full_daily(force_full: bool = False) -> dict:
     # Wake snoozed emails (move back to inbox if due)
     try:
         import graph_actions as _graph_actions_mod
-        woken_snoozed = _graph_actions_mod.wake_snoozed_emails()
+        woken_snoozed = _woken(_graph_actions_mod.wake_snoozed_emails().get("back") or [])
     except Exception:
-        woken_snoozed = {"woken": 0, "descriptions": [], "remaining": 0}
+        woken_snoozed = []
 
     # Scheduled sends due today
     try:
@@ -3409,8 +3425,8 @@ def run_full_daily(force_full: bool = False) -> dict:
     case_view = _case_view(open_obligations, mail=new_inbox)
     # Deterministic priority queue: ranking happens HERE, in code, so the
     # briefing leads with what needs doing instead of enumerating.
-    for mail in (needs_resp_delta, dropped_delta, deadlines, pending_rsvps):
-        _mark_keep(mail)
+    _mark_keep(deadlines)
+    _mark_keep(pending_rsvps)
     today_top, everything_else = build_today_top(
         *_case_surface.without(case_view, needs_resp_delta, dropped_delta, deadlines,
                                pending_rsvps, open_obligations), load_vip_senders())
@@ -3523,7 +3539,7 @@ def run_full_daily(force_full: bool = False) -> dict:
         # --- Automated bookkeeping (no LLM tool calls needed) ---
         "resurrected_follow_ups": resurrected[:10],
         "stale_obligations": stale[:15],
-        "woken_snoozed": woken_snoozed.get("descriptions", []),
+        "woken_snoozed": woken_snoozed,
         "scheduled_sends_due_today": sends_due_today,
         # Recent Slack messages from user's EA channel (last 24h)
         "recent_chat_messages": chat_summary,
@@ -3776,7 +3792,7 @@ def run_full_weekly() -> dict:
     scheduling = gate.items(detect_scheduling_requests(inbox, sent, gate=gate))
     needs_resp = gate.items(suppress_closed_conversations(
         detect_needs_response(inbox, sent), "needs_response"))
-    travel = _without_kept_subjects(detect_unreimbursed_travel(inbox, sent, past_calendar), inbox)
+    travel = _mark_receipts(detect_unreimbursed_travel(inbox, sent, past_calendar), inbox)
     group_threads = gate.strip(detect_noisy_group_threads(inbox))
     deadlines = gate.items(detect_deadlines(inbox, sent))
     pending_rsvps = gate.items(detect_pending_rsvps(inbox))

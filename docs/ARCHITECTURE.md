@@ -1002,8 +1002,8 @@ times and people) and writes it into the row's metadata through
 `ledger.set_metadata`, so a room reads `ledger.py get` and needs no mail
 read; the briefing's hand-offs carry the same brief in the prompt. The
 same step, and each preprocess run, writes the level the privacy rules give
-each open row on it (`sync_levels`, docs/llm-lanes.md), for the lanes that
-cannot read the rules. A
+each row on it, open or closed (`sync_levels`, docs/llm-lanes.md), for the
+lanes that cannot read the rules. A
 thread is fetched again when mail arrives in it or when the user sends in
 it (the tick keeps `sent_threads`, his latest send per conversation, from
 Sent Items). For the keep levels and for `sent_threads`, a message is his

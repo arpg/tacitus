@@ -1590,6 +1590,14 @@ def _row_kept(o: dict) -> bool:
     return keep_gate.kept(keep_gate.label_level(o))
 
 
+def _tail_words(e) -> str:
+    """What the tail calls a row or a message that came back: its
+    description, or code's fixed name for a kept one."""
+    if isinstance(e, dict):
+        e = keep_gate.KEPT_NAME if _row_kept(e) else e.get("description")
+    return _clean(e, 120)
+
+
 def outlook_links(convs: list[str], *, runner=None) -> dict[str, str]:
     """{conversation id: the Outlook link of its newest message}, looked up
     now (graph_actions web-links, as the close card does); {} on any
@@ -1968,9 +1976,9 @@ def render_morning(b: dict, cands: dict[str, dict], plan: dict, *, now: datetime
     for f in b.get("resurrected_follow_ups") or []:
         if f.get("id") in shown or f.get("id") in hide:
             continue    # a row the post already names is named once; the review hid it
-        tail.append(f":alarm_clock: Follow-up due: {_clean(f.get('description'), 120)}")
+        tail.append(f":alarm_clock: Follow-up due: {_tail_words(f)}")
     for d in b.get("woken_snoozed") or []:
-        tail.append(f":email: Snoozed email returned: {_clean(d, 120)}")
+        tail.append(f":email: Snoozed email returned: {_tail_words(d)}")
     for s in b.get("scheduled_sends_due_today") or []:
         tail.append(f":alarm_clock: *Scheduled send today:* {_clean(s.get('description'), 120)}")
     if tail:

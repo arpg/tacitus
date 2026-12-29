@@ -2226,6 +2226,17 @@ def rows_for_lane(entries: list, *, records=None) -> list:
 BRIEFING_AS_IS = ("owner_decisions",)
 
 
+def _open_receipts(entry: dict) -> dict:
+    """A travel finding less the subjects of the receipts kept below
+    Summary (preprocess._mark_receipts); any other entry as it is."""
+    if "receipt_subjects" not in entry:
+        return entry
+    out = {k: v for k, v in entry.items() if k != "receipt_levels"}
+    out["receipt_subjects"] = [s for s, lv in zip(entry["receipt_subjects"] or [], entry.get("receipt_levels") or [])
+                               if _keep.may_hand_off(lv)]
+    return out
+
+
 def briefing_view(data: dict, *, records=None) -> dict:
     """The preprocessor's output as a lane that runs on its own may read it
     (briefing_copy writes it into the resident's space): in every top-level
@@ -2258,7 +2269,7 @@ def briefing_view(data: dict, *, records=None) -> dict:
             lv = _keep.stricter(own.get(str(id(e)), "full"),
                                 by_id.get(str(e.get("id") or e.get("ledger_id") or ""), "full"),
                                 by_conv.get(str(e.get("conversation_id") or ""), "full"))
-            shown.append(entry_view(e, lv, lv) if lv in ("local", "facts") else e)
+            shown.append(entry_view(e, lv, lv) if lv in ("local", "facts") else _open_receipts(e))
         out[k] = shown
     return out
 
