@@ -1,10 +1,10 @@
 {
- "release": "mac-helper-5cfe18003a57",
- "sha256": "588ee7e425f57be8313732172f6ac3486e051ebf7cb91275f2e9ad1aef37d36d",
- "size": 263729,
+ "release": "mac-helper-5be3fffe9225",
+ "sha256": "8aa1dbd24d62f7e33f26af99e36d76454a3ac05e4583f60431ca77b81d354e2a",
+ "size": 267105,
  "cdhash": {
-  "arm64": "25d90f2d113a68a40e10cc581f6dbf7017fbb4d1",
-  "x86_64": "adf1548fe6910958f2b113ea7f8a3b8559b209a0"
+  "arm64": "dfc982feab2d48f80985ed1b840e1460056d1478",
+  "x86_64": "85cd394f15470e633c78b9003e35a4bd8b84c51c"
  },
- "source": "5cfe18003a5700fe655a47221dfe7621405f7724"
+ "source": "5be3fffe922551c96d4eebe171a9f193388b50f4"
 }
