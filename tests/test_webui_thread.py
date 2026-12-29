@@ -17,6 +17,7 @@ tests/test_webui.py holds the checks that need no browser.
 """
 import re
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -464,14 +465,14 @@ def test_a_stream_that_died_without_a_word_is_opened_again(app):
 def test_a_press_on_a_dead_stream_finds_out_at_once(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector("html[data-placed]", state="attached")
+    open_thread(page, "Draft a reply")
     expect(page.locator("#live.on")).to_be_attached()
     wait_for(lambda: page.evaluate("Boolean(S.es && S.es.expect)"))
     page.evaluate("connect.answer = 300")
     n = len(stub.streams)
     stub.freeze_streams()
-    page.evaluate("S.es.expect()")  # what a pressed card calls (act)
-    wait_for(lambda: len(stub.streams) == n + 1)
+    page.locator("#messages .card .card-actions button").first.click()
+    wait_for(lambda: (len(stub.clicks), len(stub.streams)), equals=(1, n + 1))
     expect(page.locator("#live.on")).to_be_attached()
     assert not errors, errors
 
@@ -512,6 +513,110 @@ def test_a_routine_reopen_reads_reconnecting_and_only_a_long_drop_not_connected(
     page.evaluate("__hide(false)")
     expect(page.locator("#live.on")).to_be_attached()
     assert not [e for e in errors if "EventSource" not in e and "503" not in e], errors
+
+
+def test_a_press_on_a_live_stream_keeps_that_stream(app):
+    """The bot says `acted` on the stream before it answers the press, and a
+    button that opens a window brings nothing after it: the page's one stream
+    stays."""
+    from playwright.sync_api import expect
+    page, stub, errors = app()
+    open_thread(page, "Draft a reply")
+    expect(page.locator("#live.on")).to_be_attached()
+    wait_for(lambda: stub.streams and page.evaluate("Boolean(S.es && S.es.expect)"))
+    page.evaluate("connect.answer = 1500")
+    stub.change = lambda *a, **k: None  # the card says nothing after the press
+    click = stub.click
+
+    def answered_late(*a):
+        got = click(*a)
+        time.sleep(0.4)  # the event is there before the answer
+        return got
+    stub.click = answered_late
+    n = len(stub.streams)
+    page.locator("#messages .card .card-actions button").first.click()
+    expect(page.locator("#messages .card .card-note").first).to_contain_text("Received.")
+    page.wait_for_timeout(2000)
+    wait_for(lambda: (len(stub.clicks), len(stub.streams)), equals=(1, n))
+    assert not errors, errors
+
+
+# GET /me answers as __me says: with `hang` a call never does, with `fail` it is refused after a moment.
+# __back() is the network's return, with the stream silent for too long.
+SLOW_ME = """() => {
+  const real = DIRECT.api;
+  window.__me = { tries: 0, now: 0, most: 0, hang: false, fail: false };
+  DIRECT.api = async (method, path, body) => {
+    if (path !== '/me') return real(method, path, body);
+    __me.tries += 1;
+    if (__me.hang) return new Promise(() => {});
+    __me.now += 1; __me.most = Math.max(__me.most, __me.now);
+    await new Promise((done) => { setTimeout(done, 100); });
+    __me.now -= 1;
+    if (__me.fail) throw new Error('offline');
+    return real(method, path, body);
+  };
+  window.__quiet = (back) => { connect.quiet = -1; back(); connect.quiet = 45000; };
+  window.__back = () => __quiet(() => window.dispatchEvent(new Event('online')));
+}"""
+
+
+def test_returns_to_the_page_while_offline_make_one_recovery(app):
+    """Each return tries again at once and takes the place of the try to
+    come; two events of one return make one try, and one stream opens when
+    the bot answers."""
+    from playwright.sync_api import expect
+    page, stub, errors = app()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    expect(page.locator("#live.on")).to_be_attached()
+    wait_for(lambda: page.evaluate("Boolean(S.es && S.es.check)"))
+    n = len(stub.streams)
+    page.evaluate(SLOW_ME)
+    page.evaluate("__me.fail = true")
+    wait_for(lambda: page.evaluate("() => { if (!__me.tries) { __back(); __back(); } return __me.tries; }"))
+    # Each of these fails before the next return, and the try it leaves behind would come 2 s later.
+    page.evaluate("""async () => {
+      for (let i = 0; i < 8; i++) {
+        S.retry = 1; __back(); __back();
+        do await new Promise((done) => { setTimeout(done, 200); }); while (__me.now);
+      }
+      __me.returned = __me.tries;
+    }""")
+    page.wait_for_timeout(3500)
+    # One try comes after the last return, and on a slow machine the next: not one for each return.
+    wait_for(lambda: 1 <= page.evaluate("__me.tries - __me.returned") <= 2)
+    page.evaluate("__me.fail = false")
+    wait_for(lambda: len(stub.streams) == n + 1, 20)
+    expect(page.locator("#live.on")).to_be_attached()
+    page.wait_for_timeout(1500)
+    wait_for(lambda: (len(stub.streams), page.evaluate("__me.most")), equals=(n + 1, 1))
+    assert not errors, errors
+
+
+def test_a_return_to_the_page_does_not_wait_for_a_try_that_hangs(app):
+    """A phone tries as it is unlocked, on a connection that is dead, and its
+    network comes a second later: that return opens the stream, not the end
+    of the first try."""
+    from playwright.sync_api import expect
+    page, stub, errors = app()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    expect(page.locator("#live.on")).to_be_attached()
+    wait_for(lambda: page.evaluate("Boolean(S.es && S.es.check)"))
+    n = len(stub.streams)
+    page.evaluate(FAKE_HIDDEN)
+    page.evaluate(SLOW_ME)
+    page.evaluate("__me.hang = true; S.retry = 5")
+    # back on the screen finds the stream dead, and this try never hears from the bot
+    wait_for(lambda: page.evaluate("""() => {
+      if ($('live').classList.contains('on')) { __hide(true); __quiet(() => __hide(false)); }
+      return $('live').classList.contains('wait') && __me.tries;
+    }"""))
+    page.wait_for_timeout(1000)
+    wait_for(lambda: len(stub.streams), equals=n)
+    page.evaluate("__me.hang = false; __back()")
+    wait_for(lambda: len(stub.streams) == n + 1, 3)
+    expect(page.locator("#live.on")).to_be_attached()
+    assert not errors, errors
 
 
 def test_a_send_the_host_refuses_goes_again_with_the_same_nonce(app):

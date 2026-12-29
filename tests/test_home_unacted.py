@@ -165,7 +165,7 @@ def test_gone_request_line_carries_the_press(monkeypatch):
     src.listed = {"shown": [], "held": [], "done": []}
     src.requests = {"waiting": [], "done": [{"id": "w90", "kind": "status", "text": "Sent.", "waiting": False,
                                               "posted_at": NOW - 60, "updated_at": NOW - 30}]}
-    for tick in (1, 2):
+    for tick in (1, 61):
         src.now = NOW + tick
         got = R.shown_changes(src, state, extras=extras)
     assert [(p["key"], x["change"], x.get("pressed")) for p, _s, _r, x in got] == \

@@ -924,12 +924,14 @@ def shadow(src, state: dict, *, now: float | None = None, path: Path | None = No
 #   day    the first look of a new day finds it still listed: one showing
 #          a day, as a briefing post is one, so the outcomes join gives a
 #          long-listed item a window every day
-#   gone   it has been off Home for GONE_TICKS looks in a row
+#   gone   it has been off Home for GONE_TICKS looks in a row, GONE_S
+#          seconds or more after the first of them
 # Three places: one finished item above another moves it one place, and
 # two in a row two; three or more changes what the first screen of a phone
-# shows (about five lines). Two looks: a choice on Home hides its item for
-# its 30-second undo, and an Undo brings it back before a second look, so
-# an undone choice records nothing. A key on two lines is recorded at its
+# shows (about five lines). Two looks and a minute: a choice on Home hides
+# its item for its 30-second undo, and a ledger write brings a look within
+# seconds, so two looks alone can fall inside the undo; with the minute, an
+# undone choice records nothing. A key on two lines is recorded at its
 # first (left before held before done). Each record names the look's mode
 # (normal, travel, vacation) and shape (day, evening). A look whose ledger read failed
 # records nothing. At most SHOWN_DAY_MAX records a day (the expected day is
@@ -938,6 +940,7 @@ def shadow(src, state: dict, *, now: float | None = None, path: Path | None = No
 SHOWN_SURFACE = "home"
 RANK_STEP = 3
 GONE_TICKS = 2
+GONE_S = 60.0
 SHOWN_DAY_MAX = 1500
 
 
@@ -1045,6 +1048,7 @@ def shown_changes(src, state: dict, *, now: float | None = None,
                 change = "day"
             else:
                 was["miss"] = 0
+                was.pop("off", None)
                 continue
         parts = _parts(key, x, by_key.get(key), snap)
         have[key] = {"section": section, "rank": rank, "since": since, "parts": parts, "miss": 0,
@@ -1054,7 +1058,8 @@ def shown_changes(src, state: dict, *, now: float | None = None,
     for key in [k for k in have if k not in current]:
         rec = have[key]
         rec["miss"] = int(rec.get("miss") or 0) + 1
-        if rec["miss"] >= GONE_TICKS:
+        off = float(rec.setdefault("off", now))  # the first look without it
+        if rec["miss"] >= GONE_TICKS and now - off >= GONE_S:
             parts = rec.get("parts") or {"key": key}
             press = pressed(src, str(rec.get("ref") or ""))
             out.append((parts, str(rec.get("section") or ""), None,

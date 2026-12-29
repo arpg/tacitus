@@ -4,7 +4,8 @@ home_items.Acts, item_work.outcomes; docs/ARCHITECTURE.md, The work
 record).
 
 Here: a `shown` record when an item appears, changes section, moves three
-places or more, is still listed on a new day, or has been gone two looks;
+places or more, is still listed on a new day, or has been gone two looks
+and a minute;
 nothing when nothing changed (and no items built then); the day's bound;
 a look whose reads failed; the state kept across a restart; the tick
 never slowed or broken by it, and nothing written with the record off or
@@ -139,9 +140,11 @@ def test_an_item_is_recorded_when_it_appears_moves_or_leaves_and_never_when_noth
     assert _changes(_src("abcde"), state) == []
     # Not done moves d to Open, not now: one record, its old section named
     assert _changes(_src("abce", held="d"), state) == [("row:task-d", "held", 1, "moved", "left")]
-    # c leaves: after two looks, not one
-    assert _changes(_src("abe", held="d"), state) == []
-    assert _changes(_src("abe", held="d"), state) == [("row:task-c", "left", None, "gone", None)]
+    # c leaves: after two looks a minute apart, not one
+    left = _src("abe", held="d")
+    assert _changes(left, state) == []
+    left.now += R.GONE_S
+    assert _changes(left, state) == [("row:task-c", "left", None, "gone", None)]
     assert "row:task-c" not in state["items"]
 
 
@@ -151,6 +154,19 @@ def test_a_choice_hidden_for_its_undo_and_undone_records_nothing():
     assert _changes(_src("ac"), state) == []           # b is hidden while its undo runs
     assert _changes(_src("abc"), state) == []          # undone before a second look
     assert state["items"]["row:task-b"]["miss"] == 0
+
+
+def test_looks_seconds_apart_inside_the_undo_record_nothing():
+    """Each ledger write brings a look within seconds: an item off Home at two
+    of them and back after the Undo never left. One that stays off is recorded
+    once, a minute after the first look without it, and an earlier absence
+    does not count toward that minute."""
+    state, t0 = {}, _src("abc").now
+    _changes(_src("abc", now=t0), state)
+    for at, order in ((2, "ac"), (4, "ac"), (35, "abc"), (50, "ac"), (70, "ac"), (109, "ac")):
+        assert _changes(_src(order, now=t0 + at), state) == [], at
+    assert _changes(_src("ac", now=t0 + 110), state) == [("row:task-b", "left", None, "gone", None)]
+    assert _changes(_src("ac", now=t0 + 112), state) == []
 
 
 def test_a_new_day_records_each_item_still_listed_once_and_a_failed_read_records_nothing():

@@ -1945,8 +1945,9 @@ section, `was` the old one), `rank` (three places or more from the rank
 last recorded: one finished item above moves the rest one place, and
 three changes the first screen of a phone), `day` (the first look of a
 new day finds it still listed, so a long-listed item has a showing a day,
-as a briefing post is one) and `gone` (off Home two looks in a row, so a
-choice hidden for its 30-second undo and undone records nothing). A look
+as a briefing post is one) and `gone` (off Home two looks in a row and a
+minute or more after the first of them, so a choice hidden for its
+30-second undo and undone records nothing, however close the looks). A look
 where nothing changed builds no items. A look whose ledger read failed
 records nothing. The last look is kept in Home's store (`work-shown`), so
 a restart records nothing again. A key on two lines is recorded at its

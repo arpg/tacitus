@@ -407,3 +407,23 @@ def test_the_rows_buttons_act_without_opening_it(app):
     other.locator("[data-part='row']").get_by_role("button", name="No reply needed").click()
     expect(other.locator(".h-said")).to_have_text("No reply needed. It is off your list.")
     assert not errors, errors
+
+
+def test_with_one_list_off_a_draft_thrown_away_leaves_no_word_of_it(app):
+    from playwright.sync_api import expect
+    page, stub, errors, state = one_list_app(app, {"one_list": False})
+    ref = "reply:response-r1"
+    pane = opened(page, ref)
+    expect(pane.locator("[data-part='choices'] .btn").first).to_have_text("Draft")
+    page.evaluate("(ref) => { S.homeSaid.set(ref, { text: 'Drafting the reply.', goto: '#/x/y' }); drawItem(ref); }", ref)
+    send = F.request("w61", "send", "Send email", "Re: Seminar date", "To Sam Rivera", dm=W.DM)
+    send["card"]["actions"][0]["value"] = '{"conversation_id": "conv-r1", "draft_id": "d1"}'
+    state["requests"] = {"waiting": [send], "done": []}
+    stub.set_home(stub.real_payload())
+    expect(pane.locator("[data-part='req'] .card .card-actions button")).to_have_text(["Send"])
+    state["requests"] = {"waiting": [], "done": []}
+    stub.set_home(stub.real_payload())
+    expect(pane.locator("[data-part='choices'] .btn").first).to_have_text("Draft")  # the item's own choices are back
+    expect(pane.locator("[data-part='req']")).to_have_count(0)
+    expect(pane.get_by_text("Drafting the reply.")).to_have_count(0)
+    assert not errors, errors
