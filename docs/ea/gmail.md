@@ -29,7 +29,9 @@ A forward (`mail_actions.py create-forward --provider gmail --message-id
 <id> --to <addr> --body-file <f>`) carries the whole thread, newest
 first, without any unsent draft on it. It does not carry the thread's
 attachments: the result lists them in `attachments_not_carried`; add
-each one the user wants with `attach-file`.
+each one the user wants with `attach-file`. A number there in place of
+names means that the files stay on the user's machine: say how many, and
+that the user can add them in Gmail.
 
 The Send card warns when a draft still has a redirect link (a
 `google.com/url?q=` or SafeLinks address). Such a link usually comes from
