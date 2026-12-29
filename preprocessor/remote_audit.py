@@ -158,9 +158,8 @@ def _closed(keep_records=None) -> list[dict]:
     """The rows closed in the last seven days, each with the keep level of
     its whole row: the list itself holds no label and no person."""
     found = _ledger.get_recently_closed(7)
-    whole = _ledger.records([r["id"] for r in found], (), naming=False)["rows"]
-    at = keep_gate.levels(whole.values(), records=keep_records)
-    return [{**r, "keep_level": at.get(r["id"], "local")} for r in found]
+    at = keep_gate.row_levels([r["id"] for r in found], records=keep_records)
+    return [{**r, "keep_level": at.get(str(r["id"]), "local")} for r in found]
 
 
 def _closure_numbers() -> dict:

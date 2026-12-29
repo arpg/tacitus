@@ -1532,6 +1532,8 @@ def tick(*, graph=None, chat=None, now: datetime | None = None) -> dict:
                                         own_sent=st.get("sent_threads") or {})
         except Exception as e:
             out["briefs"] = {"error": str(e)[:200]}
+    else:
+        out["labels"] = sync_levels()
     if chat is None:
         # Home's stored briefings: a row whose thread just got a new message,
         # or a row written since (from chat too), gets its briefing again on
@@ -4692,11 +4694,13 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
     until then, unless the new one is kept closer. A thread with no record
     left gets a brief with no messages. With `shut` the owner has just made
     the thread of these rows private again: one with no record at all gets
-    that brief too, at `local`, since nobody knows its level. Owner process;
-    a no-op unless mail is enforced."""
+    that brief too, at `local`, since nobody knows its level. Then each row
+    gets its privacy label (sync_levels). Owner process; no brief is written
+    unless mail is enforced, the labels are."""
     cfg = remote_llm.config()
+    given, put = rows, write
     if not remote_llm.enforcing("mail", cfg):
-        return {"skipped": "mail switch is not enforce or sealed"}
+        return {"skipped": "mail switch is not enforce or sealed", "labels": sync_levels(given, put)}
     import ledger as ledger_mod
     rows = rows if rows is not None else ledger_mod.get_open_entries()
     write = write or ledger_mod.set_metadata
@@ -4799,6 +4803,38 @@ def sync_briefs(*, graph=None, chat=None, cap: int = SEAL_INLINE_CAP, now: datet
         except Exception as e:
             out["errors"] += 1
             print(f"mail_privacy.sync_briefs: {conv[-12:]}: {str(e)[:120]}", file=sys.stderr)
+    out["labels"] = sync_levels(given, put)
+    return out
+
+
+def sync_levels(rows: list[dict] | None = None, write=None) -> dict:
+    """Write onto every open ledger row (a plugin's too) the level the
+    owner's privacy rules, his keep list and the mail's records give it
+    (keep_gate.label_changes: `rule_level`), and take it off a row nothing
+    holds any more. A resident process reads none of those, so its ledger
+    reads go by this label (ledger.shown_kept). It holds with the mail
+    switch off too: a rule needs no mail check. Owner process: elsewhere
+    nothing is read or written. Never raises."""
+    out = {"rows": 0, "written": 0, "errors": 0}
+    if not privacy_rules.owner():
+        return {"skipped": "not an owner process"}
+    try:
+        import keep_gate
+        import ledger as ledger_mod
+        rows = rows if rows is not None else ledger_mod.get_open_entries(include_plugins=True)
+        write = write or ledger_mod.set_metadata
+        changes = keep_gate.label_changes(rows)
+    except Exception as e:
+        print(f"mail_privacy.sync_levels: {str(e)[:120]}", file=sys.stderr)
+        return {**out, "errors": 1}
+    out["rows"] = len(rows)
+    for rid, level in changes.items():
+        try:
+            write(rid, **{keep_gate.ROW_KEY: level or ledger_mod.DROP})
+            out["written"] += 1
+        except Exception as e:
+            out["errors"] += 1
+            print(f"mail_privacy.sync_levels: write {rid}: {str(e)[:120]}", file=sys.stderr)
     return out
 
 

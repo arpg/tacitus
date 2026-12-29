@@ -63,6 +63,12 @@ _LIST_KEYS = ("to", "cc", "bcc")
 _NAME_KEYS = ("from_name", "who")
 # Who asked on a row before the person it names now (preprocess's reopen).
 _EARLIER_KEY = "earlier_senders"
+# The label an owner process keeps on each open ledger row (mail_privacy.
+# sync_levels): the level the owner's rules, his keep list and the mail's
+# records give it. A resident process reads none of those, so this is how
+# its ledger reads know. It is code's alone and follows the rules: a level
+# the row states itself (`keep_level`, a keep label) is another key.
+ROW_KEY = "rule_level"
 
 # The note the reply queue records for an item kept from hosted models
 # that needs more than a reply (the remote briefing's Answer needed pick).
@@ -170,12 +176,17 @@ def _said(obj: dict) -> str:
 def label_level(item: dict) -> str:
     """The strictest level the item, its metadata and its thread brief
     state; `full` when none states one. Code alone: no store is read."""
-    level = "full"
+    level = _row_label(item)
     for obj in (item, _meta(item), _brief(item)):
         said = _said(obj) if isinstance(obj, dict) else ""
         if said:
             level = privacy_rules.stricter(level, said)
     return level
+
+
+def _row_label(item: dict) -> str:
+    """The level the row's ROW_KEY label gives, `full` with none."""
+    return stricter(*(str(obj.get(ROW_KEY) or "") for obj in (item, _meta(item))))
 
 
 def _ids(item: dict) -> tuple[str, str]:
@@ -298,6 +309,31 @@ def _record_level(item: dict, cfg: dict, index: dict, ctx: dict) -> str:
     return level
 
 
+def _reader(records=None) -> tuple[Callable[[dict], str] | None, bool]:
+    """(the function from an item to its records' level, whether the rules
+    could be read); `records` as levels() takes it. Raises when the store
+    cannot be read."""
+    recs = _records() if records is None else (records or None)
+    if recs is None or callable(recs):
+        return recs, True
+    cfg, index, ctx = recs
+    return (lambda i: _record_level(i, cfg, index, ctx)), not ctx.get("unread")
+
+
+def _checked(item: dict, recs: Callable[[dict], str], strict: bool = False) -> str:
+    """The level the records give the item; when that check fails, `local`
+    for an item from mail (with `strict` the failure raises)."""
+    try:
+        found = recs(item)
+    except Exception:
+        if strict:
+            raise
+        found = None
+    if found in LEVELS:
+        return found
+    return "local" if _from_mail(item) else "full"
+
+
 def levels(items: Iterable[dict], *, key: Callable[[dict], str] | None = None,
            records=None, strict: bool = False) -> dict[str, str]:
     """{key(item): level} for each item, the strictest of label_level and
@@ -311,10 +347,7 @@ def levels(items: Iterable[dict], *, key: Callable[[dict], str] | None = None,
     items = [i for i in items if isinstance(i, dict)]
     out: dict[str, str] = {}
     try:
-        recs = _records() if records is None else (records or None)
-        if recs is not None and not callable(recs):
-            cfg, index, ctx = recs
-            recs = lambda i: _record_level(i, cfg, index, ctx)  # noqa: E731
+        recs, _read = _reader(records)
     except Exception as e:
         if strict:
             raise
@@ -326,16 +359,7 @@ def levels(items: Iterable[dict], *, key: Callable[[dict], str] | None = None,
     for i in items:
         level = label_level(i)
         if recs is not None and level != "local":
-            try:
-                found = recs(i)
-            except Exception:
-                if strict:
-                    raise
-                found = None
-            if found in LEVELS:
-                level = stricter(level, found)
-            elif _from_mail(i):
-                level = "local"
+            level = stricter(level, _checked(i, recs, strict))
         k = key(i)
         out[k] = privacy_rules.stricter(out.get(k, "full"), level) if k in out else level
     return out
@@ -349,6 +373,47 @@ def annotate(items: Iterable[dict], *, records=None, strict: bool = False) -> li
     for i in items:
         i["keep_level"] = found.get(str(id(i)), "local")
     return items
+
+
+def row_levels(ids: Iterable[str], *, records=None) -> dict[str, str]:
+    """{row id: level} for ledger rows a list names with a few of their
+    fields (closed lately, looks done): each is checked as the whole row,
+    since the list holds no label and no person. A row that cannot be read
+    is `local`. Owner process."""
+    ids = [str(i) for i in dict.fromkeys(ids) if i]
+    try:
+        import ledger
+        whole = ledger.records(ids, (), naming=False)["rows"] if ids else {}
+    except Exception as e:
+        print(f"keep_gate: the rows could not be read, they stay local: {str(e)[:120]}", file=sys.stderr)
+        whole = {}
+    found = levels(whole.values(), records=records)
+    return {i: found.get(i, "local") for i in ids}
+
+
+def label_changes(rows: Iterable[dict], *, records=None) -> dict[str, str]:
+    """{row id: the ROW_KEY label it should carry, '' for none} for each
+    row whose label is not the one the rules, the keep list and the records
+    give it now. What the row states itself does not count, so a label goes
+    when nothing holds it any more. While the rules or the records cannot
+    be read a label only gets stricter, and a row from mail gets one."""
+    try:
+        recs, read = _reader(records)
+        recs = recs or (lambda i: "full")
+    except Exception as e:
+        print(f"keep_gate: the keep check could not run, mail rows are labelled local: {str(e)[:120]}",
+              file=sys.stderr)
+        recs, read = (lambda i: ""), False
+    out: dict[str, str] = {}
+    for r in rows:
+        if not isinstance(r, dict) or not r.get("id"):
+            continue
+        was, now = _row_label(r), _checked(r, recs)
+        if not read:
+            now = stricter(was, now)
+        if now != was:
+            out[str(r["id"])] = "" if now == "full" else now
+    return out
 
 
 def mark_kept(rows: Iterable[dict], *, records=None) -> list[dict]:

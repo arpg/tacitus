@@ -2147,6 +2147,8 @@ PATCH_STEPS = {
 # so no event. A quiet write changes only the key its reason names.
 QUIET = {
     "thread_brief": "the mail sync rewrites the thread's brief whenever its mail moves",
+    "rule_level": "the mail sync labels an open row with the level the owner's privacy rules give "
+                  "it, and takes the label off when none holds it",
     "kept_received": "the kept-mail sync stamps the newest record of the thread it has read",
     "elsewhere": "the answered-elsewhere record's newest time, count and per-thread times move "
                  "with each further send in a thread it names; its start, its end and a new "
@@ -4599,7 +4601,7 @@ def get_open_entries(db_path: Path | None = None,
 def set_metadata(entry_id: str, db_path: Path | None = None, **fields) -> bool:
     """Merge fields into one row's metadata without touching updated_at,
     for owner-side writers (patch). False when the row is missing. A
-    refresh of one QUIET key (the thread brief, the kept-mail stamp) is
+    refresh of one QUIET key (the thread brief, the privacy label) is
     quiet; any other change is an event."""
     quiet = next(iter(fields)) if len(fields) == 1 and set(fields) <= QUIET_META else ""
     return _merge_meta(entry_id, db_path, fields, quiet=quiet)

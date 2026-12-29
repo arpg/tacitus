@@ -1109,13 +1109,15 @@ def build_pack(pid: str, conn=None, max_messages: int = 8,
         if tone:
             p["tone"] = tone
     try:
-        open_items = [dict(r) for r in conn.execute(
+        rows = [dict(r) for r in conn.execute(
             "SELECT l.id, l.type, l.status, l.description, l.deadline, "
-            "l.last_action FROM project_ledger pl JOIN ledger l "
+            "l.last_action, l.metadata FROM project_ledger pl JOIN ledger l "
             "ON l.id=pl.ledger_id WHERE pl.project_id=? "
             "AND l.status NOT IN ('completed','closed')", (pid,))]
     except sqlite3.OperationalError:
-        open_items = []  # ledger table not created yet (fresh install)
+        rows = []  # ledger table not created yet (fresh install)
+    # A row kept from this reader by its privacy label shows no words.
+    open_items = _ledger.shown_kept([{k: v for k, v in r.items() if k != "metadata"} for r in rows], rows)
     messages = [dict(r) for r in conn.execute(
         "SELECT subject, from_email, received, direction, gist "
         "FROM project_messages WHERE project_id=? "
@@ -1170,7 +1172,7 @@ def build_pack(pid: str, conn=None, max_messages: int = 8,
         lines += ["", "Open ledger items:"]
         for o in open_items:
             dl = f" (due {o['deadline']})" if o.get("deadline") else ""
-            lines.append(f"- {o['id']}: {o['description'][:100]}{dl}")
+            lines.append(f"- {o['id']}: {(o.get('description') or '')[:100]}{dl}")
     if events:
         lines += ["", "Journal:"]
         for e in reversed(events):
