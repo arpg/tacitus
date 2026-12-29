@@ -1469,7 +1469,7 @@ def check_backends(ea_dir: Path, owner: bool | None = None) -> None:
         stopped = accounts.unreadable_line(owner=owner)
         if stopped:
             rec("FAIL", "backend choice", f"{stopped} ({'; '.join(accounts.disagreements(cfg))})",
-                "run setup again, or python3 preprocessor/accounts.py set --mail <graph|gmail> "
+                "run setup again, or python3 preprocessor/accounts.py set --mail <graph|gmail|macos> "
                 "[--mail-account <address>] --calendar <graph|google|macos>")
             return
         b = dict(_backends(ea_dir))
@@ -1485,7 +1485,7 @@ def check_backends(ea_dir: Path, owner: bool | None = None) -> None:
     if diffs:
         warn("backend choice", "; ".join(diffs),
              "write the same choice to both copies: python3 preprocessor/accounts.py set "
-             "--mail <graph|gmail> [--mail-account <address>] (the owner's copy), then the "
+             "--mail <graph|gmail|macos> [--mail-account <address>] (the owner's copy), then the "
              "same values in ~/.ea/config/ea-config.json")
     elif owner:
         ok("backend choice", "ea-config.json and the owner's copy agree")

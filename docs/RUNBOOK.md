@@ -490,7 +490,7 @@ job takes the default then, since the default may be another account.
 
 **Fix:** `python3 scripts/ea-doctor.py`. Its `backend choice` row names the file
 and the reason. Run setup again, or `python3 preprocessor/accounts.py set
---mail <graph|gmail> [--mail-account <address>] --calendar <graph|google|macos>`.
+--mail <graph|gmail|macos> [--mail-account <address>] --calendar <graph|google|macos>`.
 
 **Detection:** the status light, with or without the sentinel; Home says it
 where today's calendar is.
