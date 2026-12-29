@@ -67,8 +67,6 @@ LEFT_ALONE = {
         "the deferred send: its signature check and the library gate are Graph's",
     ("scripts/install/user_init.py", "graph_sign_in"):
         "the Microsoft sign-in at install",
-    ("preprocessor/mail_actions.py", "_attachment_source"):
-        "the --provider outlook branch of the unified CLI; the provider is named per call",
     ("preprocessor/availability.py", "_graph_fetch"):
         "other people's free/busy, which availability.provider picks, not calendar.backend",
     ("preprocessor/calendar_people.py", "LiveCalendars.parts.outlook"):
@@ -86,6 +84,9 @@ LEFT_ALONE = {
 # graph_client imports made after the seam, each listed above: they were
 # no site before it.
 NEW_GRAPH_SITES = {("preprocessor/outlook_signin.py", "_graph")}
+# A site that takes the client graph_actions reads mail with
+# (graph_actions.mail_client), so it holds neither the import nor a seam call.
+THROUGH_THE_CLI = {("preprocessor/mail_actions.py", "_attachment_source")}
 
 
 def _key(site):
@@ -115,7 +116,6 @@ def _fresh_config():
 @pytest.mark.parametrize("doc", [
     None,
     {"mail": {"backend": "graph"}, "calendar": {"backend": "graph"}},
-    {"mail": {"backend": "macos"}, "calendar": {"backend": "graph"}},
     {"mail": {"backend": "bogus"}, "calendar": "not a block"},
 ])
 def test_both_calls_return_the_graph_client_module(doc):
@@ -191,7 +191,7 @@ def test_configured_reports_the_value_and_what_is_wired():
     _write_config({"mail": {"backend": "gmail"}, "calendar": {"backend": "macos"}})
     assert accounts.configured("mail") == "gmail"
     assert accounts.configured("calendar") == "macos"
-    assert accounts.WIRED == {"mail": ("graph", "gmail"), "calendar": ("graph", "google", "macos")}
+    assert accounts.WIRED == {"mail": ("graph", "gmail", "macos"), "calendar": ("graph", "google", "macos")}
     assert set(accounts.KNOWN["mail"]) == set(ea_config.BACKEND_CHOICES["mail"][1])
     assert set(accounts.KNOWN["calendar"]) == set(ea_config.BACKEND_CHOICES["calendar"][1])
 
@@ -229,11 +229,13 @@ SPLIT = {("preprocessor/preprocess.py", "<module>", "calendar")}
 # directory reads the owner's people list with the mail sign-in; the
 # free/busy provider takes the calendars on this Mac from the seam; the
 # lookup of meetings with someone and the calendar commands take the
-# calendars on this Mac from the seam (Google and Outlook as before).
+# calendars on this Mac from the seam (Google and Outlook as before), and
+# the mail commands take the mail on this Mac.
 ADDED = {("preprocessor/availability.py", "_native_calendar", "calendar"),
          ("preprocessor/calendar_people.py", "LiveCalendars.parts.mac", "calendar"),
          ("preprocessor/calendar_people.py", "LiveCalendars.get", "calendar"),
          ("preprocessor/graph_actions.py", "_event_client", "calendar"),
+         ("preprocessor/graph_actions.py", "mail_client", "mail"),
          ("preprocessor/thread_keys.py", "_client", "mail"),
          ("preprocessor/scheduling_engine.py", "cmd_reschedule_brief", "mail"),
          ("preprocessor/mail_routes.py", "gmail_client_or_none", "mail"),
@@ -245,11 +247,11 @@ ADDED = {("preprocessor/availability.py", "_native_calendar", "calendar"),
          ("preprocessor/teams_directory.py", "_fetch", "mail")}
 NOW_ROUTED = [s for s in NOW["accounts"]
               if (s["file"], s["scope"], s["kind"]) not in SPLIT | ADDED]
-ROUTED = [s for s in BEFORE if _key(s) not in LEFT_ALONE]
+ROUTED = [s for s in BEFORE if _key(s) not in LEFT_ALONE.keys() | THROUGH_THE_CLI]
 
 
 def test_every_site_before_the_seam_is_routed_or_listed():
-    before = sorted(_key(s) for s in BEFORE)
+    before = sorted(_key(s) for s in BEFORE if _key(s) not in THROUGH_THE_CLI)
     after = sorted([_key(s) for s in NOW_ROUTED] + [_key(s) for s in NOW["graph_client"]
                                                     if _key(s) not in NEW_GRAPH_SITES])
     assert after == before
@@ -463,7 +465,7 @@ def test_the_other_clients_gaps_are_reported():
 
 # ── 5. the doctor ─────────────────────────────────────────────────────
 
-def test_the_doctor_passes_graph_and_fails_what_is_not_wired():
+def test_the_doctor_passes_what_is_wired_and_fails_what_is_not(monkeypatch):
     rows = {r["name"]: r for r in accounts.doctor_rows(
         {"mail": "graph", "calendar": "graph", "availability": "graph"})}
     assert rows["mail backend"]["status"] == "PASS"
@@ -472,8 +474,13 @@ def test_the_doctor_passes_graph_and_fails_what_is_not_wired():
         {"mail": "gmail", "calendar": "google", "availability": "none"})}
     assert rows["mail backend"]["status"] == rows["calendar backend"]["status"] == "PASS"
     assert rows["mail backend"]["detail"] == "gmail: Gmail"
-    rows = {r["name"]: r for r in accounts.doctor_rows(
-        {"mail": "macos", "calendar": "macos", "availability": "owa"})}
+    on_mac = {"mail": "macos", "calendar": "macos", "availability": "owa"}
+    rows = {r["name"]: r for r in accounts.doctor_rows(on_mac)}
+    for kind in ("mail", "calendar"):
+        assert rows[f"{kind} backend"]["status"] == "PASS"
+        assert rows[f"{kind} backend"]["detail"] == "macos: this Mac's own accounts"
+    monkeypatch.setitem(accounts.WIRED, "mail", ("graph", "gmail"))
+    rows = {r["name"]: r for r in accounts.doctor_rows(on_mac)}
     mail, cal = rows["mail backend"], rows["calendar backend"]
     assert mail["status"] == "FAIL"
     assert mail["detail"] == ('mail.backend is "macos", but Tacitus cannot read mail from this Mac\'s '
@@ -495,11 +502,14 @@ def _doctor():
     return mod
 
 
-def test_the_doctor_records_a_fail_for_a_mac_config_and_still_checks_the_graph_sign_in(tmp_path, monkeypatch):
-    """The config that used to pass (mail and calendar on macos, free/busy
-    from outlook-web-auth) gets a FAIL for the mail backend, and the Graph
-    sign-in is checked, since intake reads Outlook whatever the value. The
-    calendar is read from the Mac."""
+@pytest.mark.parametrize("wired", [True, False])
+def test_the_doctor_asks_for_a_microsoft_sign_in_when_the_mail_is_not_read_from_the_mac(
+        tmp_path, monkeypatch, wired):
+    """Mail and calendar on macos, free/busy from outlook-web-auth: with both
+    wired the Graph sign-in is not needed. A mail value that is not wired
+    fails, and the sign-in is checked, since that install reads Outlook."""
+    if not wired:
+        monkeypatch.setitem(accounts.WIRED, "mail", ("graph", "gmail"))
     doc = _doctor()
     ea = tmp_path / "ea"
     (ea / "config").mkdir(parents=True)
@@ -512,8 +522,11 @@ def test_the_doctor_records_a_fail_for_a_mac_config_and_still_checks_the_graph_s
     doc.check_backends(ea)
     doc.check_auth(ea, env={})
     rows = {r["name"]: r for r in doc.RESULTS}
-    assert rows["mail backend"]["status"] == "FAIL"
+    assert rows["mail backend"]["status"] == ("PASS" if wired else "FAIL")
     assert rows["calendar backend"]["status"] == "PASS"
+    if wired:
+        assert "auth: msal_token_cache.json" not in rows
+        return
     assert "auth: graph and google tokens" not in rows
     assert rows["auth: msal_token_cache.json"]["status"] == "FAIL"
 
@@ -906,12 +919,14 @@ def test_the_plain_line_hook_is_set_once_and_keeps_the_exit_status(monkeypatch, 
     assert e.value.code == 1
 
 
-def test_the_macs_native_accounts_block_is_the_owner_copy_when_there_is_no_accounts_json(private):
+def test_the_macs_native_accounts_block_is_the_owner_copy_when_there_is_no_accounts_json(private, monkeypatch):
     p = private / "native-accounts.json"
     p.write_text(json.dumps({"backend": {"mail": "macos", "calendar": "macos"}}))
     os.chmod(p, 0o600)
     assert accounts.configured("mail", owner=True) == "macos"
-    assert accounts.mail() is graph_client  # macos is not wired
+    import native_accounts
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    assert isinstance(accounts.mail(), native_accounts.NativeMailClient)
 
 
 def test_disagreements_name_each_difference(private):

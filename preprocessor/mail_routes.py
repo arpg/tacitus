@@ -1,5 +1,5 @@
-"""Which of the assistant's Outlook mail verbs work on a Gmail install, and
-what it is told for each one that does not.
+"""Which of the assistant's Outlook mail verbs work on a Gmail install or on
+a Mac's own mail, and what it is told for each one that does not.
 
 The assistant reaches mail through two CLIs: graph_actions.py (Outlook)
 and mail_actions.py --provider outlook|gmail, which runs graph_actions or
@@ -27,6 +27,14 @@ Every other graph_actions verb runs as before: the calendar verbs follow
 calendar.backend, and the bot's own verbs (send-draft, request-confirm,
 draft-states, get-gmail-draft, send-gmail-draft, web-links, ...) are its
 business. On an Outlook install nothing here answers.
+
+On a Mac's own mail (mail.backend "macos") graph_actions reads mail through
+the Mail app and nothing writes, sends or moves it. ON_MAC lists the verbs
+that run; each other one, one added later too, is refused with one plain
+sentence (mac_refusal). The entry point asks before the call leaves, from
+the caller's record of the choice. graph_actions.run_verb asks again in the
+process that would run the verb, which in an owner process reads the
+owner's record, and before a one-time approval is spent.
 """
 from __future__ import annotations
 
@@ -83,6 +91,18 @@ OUTLOOK_ONLY = {
 ON_GMAIL = ("archive-message", "archive-conversation")
 
 
+# graph_actions verbs that run on a Mac's own mail: the reads of mail,
+# the calendar verbs (they follow calendar.backend), the approval step and
+# the Gmail draft verbs of an account beside it.
+ON_MAC = frozenset({
+    "search-mail", "list-mail", "get-message", "get-conversation", "get-attachments",
+    "download-attachment", "scan-attachments",
+    "calendar-view", "get-event", "events-with", "check-tie", "create-event", "update-event",
+    "delete-event", "clear-hold",
+    "request-confirm", "get-gmail-draft", "send-gmail-draft",
+})
+
+
 def mail_backend() -> str:
     """The mail backend this process reads (accounts.configured). A record
     of it that cannot be read is accounts.AccountsUnreadable, and the verb
@@ -133,6 +153,27 @@ def refuse_on_gmail(argv: list[str]) -> None:
     answer = gmail_answer(_verb(argv))
     if answer is not None:
         print(json.dumps(answer, indent=2))
+        raise SystemExit(2)
+
+
+def mac_refusal(verb: str, *, gmail: bool = False) -> str:
+    """Why `verb` does not run on a Mac's own mail, in one plain sentence,
+    or "" when it runs (any verb on another install). `gmail`: the call
+    names a Gmail account (draft-states --email), so it reads that one."""
+    if verb in ON_MAC or (verb == "draft-states" and gmail) or mail_backend() != "macos":
+        return ""
+    try:
+        import native_accounts
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import native_accounts
+    return native_accounts.no_mail_writes_line()
+
+
+def refuse_on_mac(verb: str, *, gmail: bool = False) -> None:
+    """End here with mac_refusal's sentence (exit 2) when there is one."""
+    line = mac_refusal(verb, gmail=gmail)
+    if line:
+        print(json.dumps({"status": "unsupported", "error": line}, indent=2))
         raise SystemExit(2)
 
 

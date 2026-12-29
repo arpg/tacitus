@@ -627,6 +627,14 @@ def test_run_turns_a_locate_need_into_a_need_record_not_the_chat_threads_convers
     assert rec["status"] == "need" and "Which thread" in rec["need"] and rec["error"] == rec["need"]
     assert rec["steps"][0]["step"] == "locate" and "need" not in rec["steps"][0]
 
+def test_mail_that_was_not_read_is_never_a_missing_thread():
+    """A search that answers with an error says that sentence."""
+    closed = "Your mail was not read. Open Mail on your Mac."
+    unread = lambda cmd: (0, json.dumps({"error": closed}), "")  # noqa: E731
+    rec = sp.run("Follow up with Sol with times", today=TODAY, user=USER, prompts=PROMPTS, llm=_llm(INTENT, PICK),
+                 runner=unread, job={"run_id": "r", "thread_ts": ""}, record=False)
+    assert rec["status"] == "need" and rec["need"] == closed
+
 
 # ── the invite time is the one the other side agreed to ───────────────
 

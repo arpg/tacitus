@@ -917,7 +917,8 @@ class NativeMailClient(_Scoped):
     def _shaped(self, recs: list, boxes: list[dict], *, full: bool = False) -> list:
         """The records of one read of `boxes` as Graph messages. A message
         without a Message-ID that makes a handle is left out: it could not be
-        told from another one. The log gets how many, and nothing about them."""
+        told from another one. stderr says how many, and nothing about them: a
+        verb's caller sees it beside the list, a scheduled run in its log."""
         roles = {(b["account"], b["mailbox"]): b["role"] for b in boxes}
         out, skipped = [], 0
         for r in recs:
@@ -928,7 +929,8 @@ class NativeMailClient(_Scoped):
                 continue
             out.append(self._message(r, roles.get((r.get("account"), r.get("mailbox")), ""), full=full))
         if skipped:
-            print(f"native mail: {skipped} message(s) left out, no usable Message-ID", file=sys.stderr)
+            print(f"Not in this list: {skipped} message(s) in Mail that have no id to tell them apart.",
+                  file=sys.stderr)
         return out
 
     def _ask(self, verb: str, args: dict, boxes: list[dict] | None = None) -> tuple[list, bool]:
@@ -1785,6 +1787,8 @@ _MAIL_NOT_READ = {
 _MAIL_NOT_READ_ELSE = "{product} could not read the mail on your Mac ({why})."
 NO_WRITES = ("{product} can read the calendars on your Mac but cannot add, move or delete events "
              "there. Make the change in the Calendar app.")
+NO_MAIL_WRITES = ("{product} can read the mail on your Mac but cannot write, send or move mail there yet. "
+                  "Do it in Mail.")
 
 
 def _product() -> str:
@@ -1803,7 +1807,10 @@ def not_read_line(exc) -> str | None:
 
 
 def mail_not_read_line(exc) -> str | None:
-    """not_read_line for a read of the mail: what was not read says nothing."""
+    """not_read_line for a read of the mail: what was not read says nothing.
+    A thing Mail has no part for ("unsupported") says so in its own words."""
+    if isinstance(exc, NativeError) and exc.code == "unsupported":
+        return str(exc).split(": ", 1)[-1]
     return _line(exc, _MAIL_NOT_READ, _MAIL_NOT_READ_ELSE,
                  "Your mail was not read, so nothing is known to be missing or answered.")
 
@@ -1818,6 +1825,11 @@ def _line(exc, lines: dict, other: str, means: str) -> str | None:
 def no_writes_line() -> str:
     """The refusal of every change to a calendar on this Mac."""
     return NO_WRITES.format(product=_product())
+
+
+def no_mail_writes_line() -> str:
+    """The refusal of every mail verb that does more than read, on a Mac."""
+    return NO_MAIL_WRITES.format(product=_product())
 
 
 class NativeCalendarClient(_Scoped):
@@ -2510,6 +2522,9 @@ def doctor_rows(*, config_path=None, scope: NativeScope | None = None, scope_fil
                 "python3 preprocessor/native_accounts.py request-access, then answer the prompt")
         else:
             row("FAIL", name, state, _PERMISSION_FIX[what])
+    if "mail" in native and not scope.accounts:
+        row("FAIL", "native accounts: Mail accounts", "no Mail account in the scope: no mail is read",
+            "python3 preprocessor/native_accounts.py accounts, then name one in the scope file")
     if "mail" in native and perms.get("mail") == "authorized":
         try:
             have = {a["name"]: a for a in helper.call("mail-status").get("accounts") or []}

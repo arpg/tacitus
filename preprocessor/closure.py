@@ -247,6 +247,23 @@ THREAD_EVIDENCE = (THREAD_REPLY_SIGNALS | ARCHIVE_SIGNALS | MAIL_DONE_SIGNALS
 LAPSE_SIGNALS = frozenset({"lapsed"})
 
 
+def on_macs_mail(signal: str) -> bool:
+    """An acknowledgement received on a Mac's own mail. It asks the user on
+    every row and closes none: tier() never calls it decisive and
+    hill_move() never promotes it. A choice of mail that cannot be read
+    counts as the Mac's."""
+    if not str(signal or "").startswith("inbound_ack"):
+        return False
+    try:
+        import accounts
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import accounts
+    try:
+        return accounts.configured("mail") == "macos"
+    except accounts.AccountsUnreadable:
+        return True
+
+
 def is_plugin_row(entry: dict) -> bool:
     """A plugin's row: the one predicate's other side (ledger.is_core_row)."""
     return not _ledger.is_core_row(entry)
@@ -255,6 +272,8 @@ def is_plugin_row(entry: dict) -> bool:
 def tier(signal: str, entry: dict, *, plain: bool = False) -> str:
     """What `signal` may do to `entry`: DECISIVE closes, PROPOSAL proposes.
     `plain`: as if no new message had reopened the row."""
+    if on_macs_mail(signal):
+        return PROPOSAL
     if is_plugin_row(entry):
         # A plugin owns its rows' lifecycle (docs/plugin-architecture.md);
         # its close is recorded, not second-guessed.
@@ -953,7 +972,7 @@ def hill_move(signal: str, entry: dict, actor: str, base: str) -> str:
     row's own mail. A quiet signal closes no high-stakes row, and on a row
     a new message reopened only evidence that would close the row without
     that message."""
-    if is_plugin_row(entry) or cases.is_case_row(entry):
+    if is_plugin_row(entry) or cases.is_case_row(entry) or on_macs_mail(signal):
         return ""
     if (mail_completion.non_email_work(entry)
             and signal in REPLY_SIGNALS | ARCHIVE_SIGNALS | LINKED_SIGNALS):
