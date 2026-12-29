@@ -92,12 +92,12 @@
   },
   "gmail": {
    "guides_only": {
-    "chars": 21225,
-    "sha256": "5c0b3b5cb398809dc0dfa8d2abad2a83d20e9f4d1186ec1030912590bddd3aca"
+    "chars": 21362,
+    "sha256": "eadc94ea19e444ab20fa7e95abd758d3927dfa14d458accacfbf5bbc0f6492ea"
    },
    "instructions": {
-    "chars": 45831,
-    "sha256": "7d2d6d0a409c32c3fac2199079503dcf4378c2693b4fd5bb709f7b46a501dcb6"
+    "chars": 45968,
+    "sha256": "c170b3263c1a839bda471554c20f7468a713729648cc4e7f5ab5ae2443952b6d"
    },
    "modules": [
     "drafting",
