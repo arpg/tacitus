@@ -75,6 +75,7 @@ import json
 import os
 import random
 import re
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -4814,7 +4815,8 @@ def sync_levels(rows: list[dict] | None = None, write=None) -> dict:
     give it (keep_gate.label_changes: `rule_level`), and take it off a row
     nothing holds any more; then the same for the mail filed to a project
     (project_store.label_filed_mail). A resident process reads none of
-    those, so its reads go by this label (ledger.shown_kept). It holds with
+    those, so its reads go by this label (ledger.shown_kept). A new
+    install with no ledger table yet has no rows. It holds with
     the mail switch off too: a rule needs no mail check. With `rows`, those
     alone. Owner process: elsewhere nothing is read or written. Never
     raises."""
@@ -4825,7 +4827,12 @@ def sync_levels(rows: list[dict] | None = None, write=None) -> dict:
         import keep_gate
         import ledger as ledger_mod
         given = rows is not None
-        rows = rows if given else ledger_mod.get_all_entries()
+        try:
+            rows = rows if given else ledger_mod.get_all_entries()
+        except sqlite3.OperationalError as e:
+            if "no such table: ledger" not in str(e):
+                raise
+            rows = []
         write = write or ledger_mod.set_metadata
         changes = keep_gate.label_changes(rows)
     except Exception as e:

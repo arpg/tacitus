@@ -100,6 +100,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
@@ -572,6 +573,29 @@ def change(mutator):
     write_view(data)
     reset()
     return result
+
+
+# How long a changed rule waits for the items' labels (relabel): well under
+# the time the owner's step after a chat turn gives the whole command.
+RELABEL_S = 20
+
+
+def relabel() -> None:
+    """Give every item the level the rules in force give it now
+    (mail_privacy.sync_levels), for the commands that change a rule: a
+    label then follows the rule at once, also where no mail tick runs.
+    Never raises, and waits RELABEL_S at most, so a busy ledger does not
+    make a saved rule read as a failed command: the next mail tick or
+    preprocess run writes what is left."""
+    def work():
+        try:
+            import mail_privacy
+            mail_privacy.sync_levels()
+        except Exception as e:
+            print(f"privacy_rules.relabel: {str(e)[:120]}", file=sys.stderr)
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(RELABEL_S)
 
 
 def _opened(data: dict | None) -> set[str]:

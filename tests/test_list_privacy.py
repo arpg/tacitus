@@ -9,6 +9,7 @@ import json
 import runpy
 import sqlite3
 import sys
+import threading
 import types
 from datetime import datetime
 from pathlib import Path
@@ -115,6 +116,68 @@ def test_a_scheduled_runs_ledger_reads_hold_the_rules(rows, monkeypatch):
     _rule(None)
     mp.sync_levels()
     assert _label("row-kim") is None and _get(monkeypatch, "row-kim")["notes"] == "Notes of row-kim"
+
+
+def _change(capsys, *argv, tool="preferences"):
+    """One command that changes a rule, run in the owner's process, and its answer."""
+    import onboarding
+    import preferences as prefs
+    capsys.readouterr()
+    assert {"preferences": prefs.main, "onboarding": onboarding.main}[tool](list(argv)) == 0
+    return json.loads(capsys.readouterr().out.splitlines()[0])
+
+
+def _add_kim(capsys):
+    return _change(capsys, "add", "--kind", "instruction", "--scope", "privacy", "--text",
+                   "Mail from Kim stays private.", "--match", f"person:{KIM}", "--level", "local",
+                   "--quote", "keep Kim private")["added"]["id"]
+
+
+def test_a_changed_rule_labels_the_rows_with_no_tick(rows, monkeypatch, capsys):
+    _rule(None)
+    rid = _add_kim(capsys)
+    assert _label("row-kim") == "local" and _label("row-lee") is None
+    assert _change(capsys, "retire", "--id", rid)["retired"]["id"] == rid
+    assert _label("row-kim") is None and _get(monkeypatch, "row-kim")["notes"] == "Notes of row-kim"
+
+
+def test_a_privacy_answer_labels_the_rows_with_no_tick(rows, store, tmp_path, monkeypatch, capsys):  # noqa: F811
+    import onboarding
+    import owner_trust
+    # The question is the academic pack's, whichever copy this process reads.
+    owner_trust.write_owner_file(store / "pack-choice.json", '{"pack": "academic"}', mode=0o600)
+    (tmp_path / "ea" / "config" / "pack-choice.json").write_text('{"pack": "academic"}')
+    monkeypatch.setattr(onboarding, "EA_DIR", tmp_path / "ea")
+    seen = []
+    monkeypatch.setattr(mp, "sync_levels", lambda: seen.append([r["id"] for r in pr.read_store()["rules"]]))
+    rid = _change(capsys, "answer", "--id", "applicant-mail", "--text", "2", tool="onboarding")["recorded"]["id"]
+    assert len(seen) == 1 and rid in seen[0]
+
+
+@pytest.mark.parametrize("why", ["fails", "waits"])
+def test_a_rule_is_saved_when_the_label_step_does_not_end_well(rows, monkeypatch, capsys, why):
+    """The answer is the same, and it does not wait for a busy ledger."""
+    let_go, ended = threading.Event(), []
+    monkeypatch.setattr(pr, "RELABEL_S", 0.05 if why == "waits" else 30)
+    monkeypatch.setattr(mp, "sync_levels", lambda: ended.append(let_go.wait(5) if why == "waits" else 1 / 0))
+    try:
+        rid = _add_kim(capsys)
+        assert rid in [r["id"] for r in pr.read_store()["rules"] if r["status"] == "active"]
+        assert not ended
+        pr.relabel()
+        assert ("privacy_rules.relabel: division by zero" in capsys.readouterr().err) == (why == "fails")
+    finally:
+        let_go.set()
+
+
+def test_a_new_install_with_no_ledger_yet_has_no_error(store, tmp_path, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setattr(ledger, "DB_PATH", tmp_path / "ledger.db")
+    assert mp.sync_levels() == {"rows": 0, "written": 0, "errors": 0, "filed": 0}
+    assert capsys.readouterr().err == ""
+    # Any other fault of the store is still one.
+    monkeypatch.setattr(ledger, "get_all_entries", lambda: (_ for _ in ()).throw(
+        sqlite3.OperationalError("database is locked")))
+    assert mp.sync_levels()["errors"] == 1 and "locked" in capsys.readouterr().err
 
 
 def test_a_closed_row_and_a_plugins_row_hold_the_rules(rows, monkeypatch):

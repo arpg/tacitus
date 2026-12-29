@@ -387,6 +387,7 @@ def record_answer(qid: str, text: str, ea_dir=None, now: datetime | None = None,
         if not privacy_rules.owner():
             raise Staged(qid)
         rule = privacy_rules.change(mutate)
+        privacy_rules.relabel()
     else:
         rule = _prefs.update(mutate, prefs_file(ea_dir))
     stamp = _now(now)

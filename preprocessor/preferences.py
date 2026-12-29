@@ -1443,6 +1443,7 @@ def _cmd_add(args, argv: list | None = None) -> int:
                 return _stage_privacy(argv or [])
             taken = {r.get("id") for r in load()["rules"]}
             rule = pr.change(lambda d: make(d, taken))
+            pr.relabel()
             print(json.dumps({"added": rule, "file": str(pr.store_path())}, ensure_ascii=False))
             return 0
         rule = update(make)
@@ -1508,6 +1509,7 @@ def _cmd_retire(args, argv: list | None = None) -> int:
                                      "add --quote \"<their words>\"")
                 return _stage_privacy(argv or [])
             rule = pr.shown({"rules": [pr.change(lambda d: retire_rule(d, args.id, args.note or ""))]})["rules"][0]
+            pr.relabel()
         else:
             rule = update(lambda d: retire_rule(d, args.id, args.note or ""))
     except (KeyError, ValueError) as e:

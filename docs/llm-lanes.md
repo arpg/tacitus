@@ -495,7 +495,8 @@ reads the ledger itself, and it cannot read the owner's rules. So the
 owner's tick and each preprocess run (`mail_privacy.sync_levels`) check
 every row, open or closed, against the rules, the keep list and the mail's
 record (`keep_gate.label_changes`) and write the level on the row as
-`rule_level`. The mail filed to a project carries the same label
+`rule_level`. A command that changes a rule does the same at once
+(`privacy_rules.relabel`). The mail filed to a project carries the same label
 (`project_store.label_filed_mail`). What the ledger's verbs print and a
 project's pack go by it (`ledger.shown_kept`). The label goes when no rule
 holds the row any more. While the rules cannot be read, or the check of one
