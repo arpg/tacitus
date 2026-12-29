@@ -125,6 +125,13 @@ func service(_ name: String) -> String {
     return "\(unsafeBitCast(symbol, to: LookUp.self)(bootstrap_port, name, &port))"
 }
 
+/// A device file system on the helper's folder, taken away again.
+func mounted() -> String {
+    let result = name(mount("devfs", folder, 0, nil) != 0)
+    if result == "ok" { unmount(folder, 0) }
+    return result
+}
+
 /// What the kernel says of an operation of this process: "allowed" or
 /// "denied".
 func allowed(_ operation: String) -> String {
@@ -187,6 +194,8 @@ let report = [
     "keychain secret": keychain(),
     "keychain service": service("com.apple.SecurityServer"),
     "download service": service("com.apple.nsurlsessiond"),
+    "mount": mounted(),
+    "disk service": service("com.apple.DiskArbitration.diskarbitrationd"),
     "open apps": allowed("lsopen"),
     "make launchd jobs": allowed("job-creation"),
     "save a preference": preference(),
