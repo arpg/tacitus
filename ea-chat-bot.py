@@ -980,7 +980,7 @@ from preprocessor.chatbot.replies import (  # noqa: E402,F401
     _turn_items, _note_turn_items, _dispatch_reply_draft, REPLY_WRITING, REPLY_STILL,
     _REPLY_TURNS, _REPLY_TURNS_LOCK, _REPLY_CLAIMED, REPLY_STILL_S, REPLY_REFRESH_S,
     REPLY_TURN_LIMIT_S, REPLY_TICK_S, REPLY_GONE_CHECK_S, REPLY_RESTART_GRACE_S,
-    _REPLY_PROCESS_START, _REPLY_TICKS, REPLY_ENDED_WORDS, _reply_taps_only, _reply_tagged,
+    _REPLY_PROCESS_START, _REPLY_TICKS, REPLY_ENDED_WORDS, _cards_come, _reply_taps_only, _reply_tagged,
     _one_push, _load_reply_turns, _save_reply_turns, _reply_turn_of, _reply_claim, _reply_unclaim,
     _reply_status, _reply_writing_line, _reply_begin, _reply_failed, _reply_end, _reply_link,
     _reply_drafted_line, _reply_live_send, _reply_record, _reply_turn_text, _strip_slack_markup,

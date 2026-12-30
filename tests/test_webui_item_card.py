@@ -343,7 +343,7 @@ def test_a_redraw_keeps_the_field_a_person_is_using_in_an_items_card_and_on_a_th
     ref = "reply:response-r1"
     wait_for(lambda: page.evaluate(f"(S.home.left.find((x) => x.id === {ref!r}) || {{}}).kind"), equals="request")
     block = opened(page, ref)
-    field = block.locator("[data-part='req'] .card input.card-ask")
+    field = block.locator("[data-part='req'] .card textarea.card-ask")
     field.click()
     field.type("Bring the projector")
     stub.set_home(stub.real_payload())  # Home read again
@@ -358,4 +358,36 @@ def test_a_redraw_keeps_the_field_a_person_is_using_in_an_items_card_and_on_a_th
     expect(block.locator("[data-part='req'] .card")).to_contain_text("The draft is up to date.")
     expect(field).to_have_value("Bring the projector")
     expect(field).to_be_focused()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("size", [(414, 582), (1187, 857)], ids=["phone", "desktop"])
+def test_words_typed_on_a_waiting_draft_change_it_and_the_new_card_stays_in_the_item(app, size):
+    """The owner's report: his words were cut, the open item did not show the
+    Send card, and with the card there he had no box to change the draft.
+    The box stays under the card, takes all he writes, and the revised
+    draft's new card takes the old one's place in the open item."""
+    from playwright.sync_api import expect
+    state: dict = {}
+    page, stub, errors = item_app(app, size, state)
+    ref = "reply:response-r1"
+    block, box = opened(page, ref), page.locator("#item-text")
+    expect(box).to_be_visible()
+    old = drafted(page, stub, state)
+    expect(block.locator("[data-part='req'] .card-body")).to_contain_text("Thursday March 12 works.")  # no refresh
+    expect(box).to_be_visible()
+    expect(box).to_have_attribute("placeholder", "Tell Tacitus what to change in this draft")
+    words = "Say that she led two projects.\n\n" + "She is careful and kind. " * 60
+    box.fill(words)
+    wait_for(lambda: box.evaluate("(t) => t.getBoundingClientRect().bottom <= innerHeight"))
+    page.locator("#item-send").click()
+    wait_for(lambda: [n[1] for n in stub.note_presses], equals=[words.strip()])
+    wait_for(lambda: stub.note_presses[0][0]["draft"]["id"], equals=VALUE["draft_id"])
+    new = _request(stub, "Confirm send", fields=[{"label": "To", "value": "sam.rivera@example.org"}],
+                   body="Hi Sam,\n\nShe led two projects.\n\nBest", actions=SEND_ACTS)
+    state["requests"] = {"waiting": [card_block(stub, new)["req"]], "done": []}
+    stub.change(old, "status", kind="status", text="The new Send card is below.")
+    stub.set_home(stub.real_payload())
+    expect(page.locator("#item .card-body").last).to_contain_text("She led two projects.")
+    expect(page.locator("#item-meta .st-done")).to_have_count(0)  # it never says it is done
     assert not errors, errors

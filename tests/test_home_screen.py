@@ -505,6 +505,8 @@ def test_home_moves_when_the_ledger_is_written_and_not_when_it_is_read(tmp_path,
     conn.close()
     home.moved()
     assert not home.moved()
+    _fe.store.card_seq = 7  # a card came or changed
+    assert home.moved() and not home.moved()
 
 
 def test_each_payload_word_is_plain():

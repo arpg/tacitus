@@ -425,10 +425,10 @@ def test_draft_it_takes_a_line_of_the_owners_words():
     assert (draft.label, draft.ask) == (":pencil2: Draft", "what the reply must say")
     assert [a.ask for a in calls["cards"][0].actions[1:]] == ["The day it comes back", ""]
     ns["handle_reply_draft"](_ev(draft.value, "m1", "t1",
-                                 text="  Say yes,\nbut not before the 20th.  " + "x" * 400))
+                                 text="  Say yes,\nbut not before the 20th.  " + "x" * 2400))
     prompt = calls["turns"][0][3]
     assert 'The owner wrote this line on the card: "Say yes, but not before the 20th. xxx' in prompt
-    assert "x" * 300 not in prompt                          # one line, 300 characters at most
+    assert "x" * 1900 in prompt and "x" * 2000 not in prompt  # one line, 2,000 characters at most
     assert "the owner's instruction for this reply and for nothing else" in prompt
     assert "a decline too: the draft waits for the owner's Send" in prompt
     assert "note-reply --id response-ann" in prompt

@@ -1466,6 +1466,8 @@ class WebStore:
         # it answers True, Action requests and its count leave out the cards
         # Home holds (action_requests.listed, HOME_KINDS).
         self.gated_only: Callable[[], bool] | None = None
+        # The event of the last card that came or changed (home_screen.Home.moved).
+        self.card_seq = 0
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         fresh = not self.path.exists()
         self._lock = threading.RLock()
@@ -2577,6 +2579,8 @@ class WebStore:
                                  "VALUES (?,?,?,?,?)", (time.time(), typ, channel, mid, text))
         seq = int(cur.lastrowid)
         self._pending.append((seq, typ, text))
+        if typ in ("card", "status"):
+            self.card_seq = seq
         return seq
 
     def _transaction(self, fn: Callable[[], Any]) -> Any:
@@ -4163,6 +4167,12 @@ class WebFrontend(ChatFrontend):
         On Home (home_screen.card_place). Never in shadow mode, where the
         primary's DM holds the cards."""
         return self.home is not None and self.inbound is None
+
+    @property
+    def item_talk(self) -> bool:  # type: ignore[override]
+        """An item has one conversation and a box for the owner's words, in
+        shadow mode too (ShadowFrontend.web_message posts them there)."""
+        return self.home is not None
 
     @property
     def cards_in_thread(self) -> bool:  # type: ignore[override]

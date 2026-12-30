@@ -456,7 +456,7 @@ th { background: var(--code-bg); font-weight: 600; }
 .card-quoted { margin: 8px 0; }
 .card-quoted summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.card-actions .card-ask { flex: 1 1 100%; min-width: 0; min-height: 36px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); font-size: 16px; }
+.card-actions .card-ask { flex: 1 1 100%; min-width: 0; min-height: 36px; max-height: 40vh; field-sizing: content; resize: vertical; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); font-size: 16px; }
 .card-actions select {
   min-height: 36px;
   max-width: 100%;
@@ -531,7 +531,7 @@ a.file-link .file-name { color: var(--accent); }
 #item-chips .answer-pick { flex: none; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #item-chips[hidden], #item-box[hidden] { display: none; }
 body.low #item-title { -webkit-line-clamp: 1; } /* under 480px tall the header is the title's one line and its marks */
-#item-text { flex: 1; min-width: 0; min-height: 44px; max-height: 160px; resize: none; padding: 10px 16px; border: 1px solid var(--border);
+#item-text { flex: 1; min-width: 0; min-height: 44px; max-height: max(160px, 40vh); resize: none; padding: 10px 16px; border: 1px solid var(--border);
   border-radius: 22px; background: var(--bg); color: inherit; font: inherit; font-size: 16px; line-height: 22px; }
 #item-text:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 #item-text::placeholder { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

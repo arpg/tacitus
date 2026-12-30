@@ -1080,7 +1080,7 @@ def test_a_card_click_carries_the_owners_line_only_for_an_action_that_asks(fe):
     for body, want in [
             ({"action_id": "approve_send", "text": "  Say yes,\n after the 20th. "},
              "Say yes, after the 20th."),
-            ({"action_id": "approve_send", "text": "x" * 500}, "x" * 300),
+            ({"action_id": "approve_send", "text": "x" * 2500}, "x" * 2000),
             ({"action_id": "approve_send"}, ""),
             ({"action_id": "approve_send", "text": ["not", "a", "line"]}, ""),
             ({"action_id": "pick", "text": "this action takes no line"}, "")]:

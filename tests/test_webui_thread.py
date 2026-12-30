@@ -194,9 +194,9 @@ def test_an_action_that_asks_takes_a_line_of_the_owners_words(app):
     tk = stub.messages[0]["thread_key"]
     first = _reply_card(stub, tk)
     box = page.locator(".card[data-kind='replies']")
-    field = box.locator(".card-actions input.card-ask:not([type='date'])")
+    field = box.locator(".card-actions textarea.card-ask")
     expect(field).to_have_attribute("placeholder", "What the reply must say (optional)")
-    wait_for(lambda: field.get_attribute("maxlength"), equals="300")
+    wait_for(lambda: field.get_attribute("maxlength"), equals="2000")
     field.fill("  Say yes, after the 20th.  ")
     field.press("Enter")
     wait_for(lambda: stub.clicks)
@@ -213,7 +213,7 @@ def test_an_action_that_asks_takes_a_line_of_the_owners_words(app):
                               "text": ""}
     expect(page.locator(".card.status:has-text('Done: reply_draft')")).to_have_count(2)
     third = _reply_card(stub, tk)
-    box.locator("input.card-ask:not([type='date'])").fill("words for another action")
+    box.locator("textarea.card-ask").fill("words for another action")
     box.locator("button:has-text('No reply needed')").click()
     wait_for(lambda: len(stub.clicks) == 3)
     assert stub.clicks[2] == {"channel": third["channel"], "id": third["id"],

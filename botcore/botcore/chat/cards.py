@@ -158,7 +158,7 @@ CODE_RE = re.compile(
 # word of CODE_TEXT_WORDS words at most.
 CODE_TOKEN_RE = re.compile(r"^([A-HJ-NP-Z2-9]{4,6})[:,.!]?$", re.IGNORECASE)
 CODE_TEXT_WORDS = 4
-ACTION_TEXT_CHARS = 300
+ACTION_TEXT_CHARS = 2000
 
 DEFAULT_MAX_AGE_S = 7 * 86400
 

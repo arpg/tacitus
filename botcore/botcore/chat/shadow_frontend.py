@@ -292,6 +292,11 @@ class ShadowFrontend(ChatFrontend):
         return False
 
     @property
+    def item_talk(self) -> bool:
+        """The web side's item page takes the owner's words here too."""
+        return self.shadow_off is None and bool(getattr(self.shadow, "item_talk", False))
+
+    @property
     def cards_in_thread(self) -> bool:
         """The primary's DM holds every card, as on Slack."""
         return False
@@ -997,6 +1002,26 @@ class ShadowFrontend(ChatFrontend):
         into the shadow under the primary id, then hand it to the core.
         `marks` are the shadow's `tap` and `typed` marks, which the core
         reads from the message's `raw` (owner_words)."""
+        ref, msg = self._post_owner(channel, text, thread_key, files, marks)
+        try:
+            self._dispatch_message(msg)
+        except Exception:
+            log.exception("shadow: the core failed on a web message in %s", ref.channel)
+        return ref
+
+    def web_message(self, channel: str, text: str, thread_key: str | None,
+                    *, tap: bool = False) -> tuple[dict, Callable[[], Any]]:
+        """WebFrontend.web_message for the core (the owner's note on a Home
+        item): his words posted in both, and the dispatch the caller runs or
+        leaves."""
+        _ref, msg = self._post_owner(channel, text, thread_key, [], {"tap": True} if tap else None)
+        return ({"id": msg.msg_id, "channel": msg.channel, "thread_key": msg.thread_key},
+                lambda: self._dispatch_message(msg))
+
+    def _post_owner(self, channel: str, text: str, thread_key: str | None,
+                    files: list, marks: dict | None = None) -> tuple[MessageRef, InboundMessage]:
+        """The owner's web message in the primary and the shadow, and the
+        message the core gets, not dispatched yet."""
         if not channel:
             raise ChatError("a web message names no channel")
         p = self.primary
@@ -1025,16 +1050,11 @@ class ShadowFrontend(ChatFrontend):
             for _, _, _, tmp in local:
                 if tmp:
                     shutil.rmtree(tmp, ignore_errors=True)
-        msg = InboundMessage(
+        return ref, InboundMessage(
             channel=ref.channel, msg_id=ref.id, text=text, user_id=str(p.owner_id),
             posted_at=ref.posted_at or time.time(), thread_key=ref.thread_key,
             is_reply=bool(thread_key), is_dm=self._is_dm(ref.channel),
             subtype="file_share" if sent else "", files=sent, raw={"source": "web", **(marks or {})})
-        try:
-            self._dispatch_message(msg)
-        except Exception:
-            log.exception("shadow: the core failed on a web message in %s", ref.channel)
-        return ref
 
     def _web_rename(self, channel: str, name: str) -> bool:
         """The owner renamed a room on the web: rename it on the primary
