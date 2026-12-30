@@ -586,6 +586,9 @@ OWNER_FILE_PREFIX = "owner-"
 HOME_TICK_KEY = "home_tick"
 # The meta key of the store's own default for Where you answer
 # (WebStore.cards_default), written once when the store first opens.
+# A conversation done this long, by the owner, a rule or the judge, holds no
+# unread message: an answer of today still counts until it is looked at.
+DONE_READ_S = 24 * 3600
 CARDS_DEFAULT_KEY = "cards_default"
 HOME_TICK_S = 60.0
 # How often Home is asked, between two ticks, if its sources moved
@@ -1783,7 +1786,8 @@ class WebStore:
         (`reads`), the thread's read mark (`thread_reads`) and the owner's
         last live message in the thread. A history row (copied from the
         primary's past) counts neither as unread nor as the owner's last
-        message. The bot's messages above the floor come from the
+        message. A conversation done for DONE_READ_S with nothing new since
+        counts nothing. The bot's messages above the floor come from the
         `messages_author` index; the owner's last message is a walk back
         through its thread (`messages_thread`) to the first one."""
         row = self._one("SELECT seq FROM reads WHERE channel=?", (channel,))
@@ -1796,7 +1800,9 @@ class WebStore:
             "AND m.seq > COALESCE((SELECT o.seq FROM messages o INDEXED BY messages_thread "
             "WHERE o.channel=m.channel AND o.thread_key=m.thread_key AND o.author=? "
             "AND o.history=0 ORDER BY o.seq DESC LIMIT 1), 0) "
-            "GROUP BY m.thread_key", (channel, BOT, floor, OWNER))
+            "AND m.seq > COALESCE((SELECT s.judged_seq FROM thread_state s WHERE s.channel=m.channel "
+            "AND s.thread_key=m.thread_key AND s.state='done' AND s.at < ?), 0) "
+            "GROUP BY m.thread_key", (channel, BOT, floor, OWNER, time.time() - DONE_READ_S))
 
     def channels(self) -> list[dict]:
         rows = self._all("SELECT * FROM channels ORDER BY CASE kind WHEN 'dm' THEN 0 "
