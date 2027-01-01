@@ -4311,8 +4311,10 @@ event does in every other open app.
 Rendering: the markdown subset above, escaped first; reaction chips
 after the message, one per emoji with its count, the bot's marks and the
 owner's own together, the owner's highlighted; cards as a bordered block with title, fields
-(label: value), the body in a scrollable monospace block, the quoted
-thread collapsed under a toggle, buttons for actions (the primary one
+(label: value), the body in a scrollable block, the quoted
+thread collapsed under a toggle (a field's value, the body and the quoted
+mail in the app's own typeface at the size of its text: a draft reads as a
+letter, and only code is monospace), buttons for actions (the primary one
 emphasised, cancel plain) and a dropdown per select; a `status` card
 shows its final line and no buttons. Files render as a link with the
 name and size, images inline.

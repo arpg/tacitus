@@ -119,6 +119,21 @@ def test_the_renderers_build_elements_and_keep_text_as_text(app):
     assert not errors, errors
 
 
+def test_a_send_card_reads_in_the_apps_own_typeface(app):
+    """A draft is a letter, not code: the values of To and Subject, the body
+    and the quoted mail are in the typeface and size of the page's text."""
+    from playwright.sync_api import expect
+    page, stub, errors = app()
+    open_thread(page, "Draft a reply")
+    box = page.locator(".card").first
+    expect(box.locator(".card-fields dd")).to_have_count(2)
+    expect(box.locator(".card-body")).to_have_count(2)  # the body, and the quoted mail under its toggle
+    faces = """(box) => { const face = (el) => { const s = getComputedStyle(el); return `${s.fontFamily} ${s.fontSize}`; };
+        return [...new Set([...box.querySelectorAll('.card-fields code, .card-body')].map(face))].map((f) => f === face(document.body)); }"""
+    wait_for(lambda: box.evaluate(faces), equals=[True])  # one face for all four, and it is the page's
+    assert not errors, errors
+
+
 def test_card_buttons_post_to_the_actions_route(app):
     from playwright.sync_api import expect
     page, stub, errors = app()

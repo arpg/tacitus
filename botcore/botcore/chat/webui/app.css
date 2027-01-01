@@ -449,10 +449,10 @@ th { background: var(--code-bg); font-weight: 600; }
 .card-fields dt { color: var(--muted); font-size: 13px; font-weight: 500; }
 .card-fields dt::after { content: ":"; }
 .card-fields dd { margin: 0; min-width: 0; }
-.card-fields code.inert { background: none; padding: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.card-fields code.inert { background: none; padding: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; } /* a field's value and the body: the app's own typeface */
 .card-line { margin: 4px 0; }
 .card-label { margin-top: 12px; font-weight: 600; color: var(--muted); font-size: 13px; }
-.card-body { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
+.card-body { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; font: inherit; }
 .card-quoted { margin: 8px 0; }
 .card-quoted summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
