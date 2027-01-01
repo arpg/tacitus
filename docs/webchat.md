@@ -4547,7 +4547,9 @@ rows under a heading per kind (Places, To-dos, People, Conversations,
 Messages), five of each; a chip shows that kind alone, up to 30. A to-do
 carries its state (Open, Waiting, Closed). The bot is asked 150 ms after
 typing stops, and the places show at once. With nothing typed the box
-lists the places and the conversations the app holds. The arrows move, Enter or a click opens the row, Escape or Close
+lists the places and the conversations the app holds, those of Recent
+first and in Recent's order once the app has read it (`recents`),
+whatever list it read first. The arrows move, Enter or a click opens the row, Escape or Close
 ends it; opened again, the box holds the words of the last look,
 selected. On a phone the box is the whole screen.
 

@@ -8,3 +8,6 @@
   open item, your phone's own Back goes on to the place before. It no
   longer opens the conversation or the item you just left. From a link or
   a notification, Back shows the list as before.
+- **Find opens on the conversations you worked in last.** With nothing
+  typed, its conversations start with the ones Recent shows, in the same
+  order, also when the app opened in a project or from a notification.

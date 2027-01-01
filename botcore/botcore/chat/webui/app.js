@@ -3807,7 +3807,7 @@ function findPlaces(q) {
 }
 
 // The rows on screen, in the order of FIND_KINDS, and how many each kind has. With nothing typed: the places and
-// the conversations at hand.
+// the conversations at hand, Recent's first in Recent's order.
 function findRows() {
   const q = F.q, g = F.got || {}, rows = [], counts = {}, cap = F.scope === 'all' ? 5 : 30;
   const add = (kind, list, n) => {
@@ -3818,7 +3818,7 @@ function findRows() {
     const shown = (c) => c && !c.archived && !backstage(c);
     add('places', S.channels.filter((c) => shown(c) && c.kind !== 'dm').sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9)
       || channelName(a).localeCompare(channelName(b))).map(findPlace));
-    add('conversations', [...new Map([...S.threads.values()].flatMap((t) => t.list)
+    add('conversations', [...new Map([...recents(), ...[...S.threads.values()].flatMap((t) => t.list)]
       .filter((r) => shown(chan(r.channel)) && conversation(r, chan(r.channel)))
       .map((r) => [tkey(r.channel, threadOf(r)), { title: threadTitle(r), detail: channelName(chan(r.channel)),
         go: () => goTo(hashFor(r.channel, threadOf(r))) }])).values()]);
