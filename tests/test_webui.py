@@ -372,7 +372,7 @@ def test_one_orange_one_ground_and_no_raised_box():
     assert {sel for sel, body in rules if "var(--wait" in body} == WAITS
     assert "'data-undo': c.undo === true" in read("app.js")  # the bot's mark for a note that does not wait
     mixes = re.findall(r"color-mix\(in srgb, ([^;]*?)\)[;,]", css)
-    assert len(mixes) == css.count("color-mix(") and all("transparent" in m or "--room-color" in m for m in mixes), mixes
+    assert len(mixes) == css.count("color-mix(") and all("transparent" in m or m.startswith("var(--room-color) ") for m in mixes), mixes
     assert "--shadow" not in css
     for sel, body in rules:
         for shadow in re.findall(r"box-shadow: ([^;]+);", body):

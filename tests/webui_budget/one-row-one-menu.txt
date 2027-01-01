@@ -3,3 +3,5 @@
 -113  the chips leave the top bar (their order, the fit in three passes, the first-words cut, the long press and the right-click, Projects +N, the brand link, the Chat tab and its link); what stays is one control that names the list on show and opens the Projects menu, with Everything as its first row and the picked row marked
 -172  the project tag and its list beside the box, the two scrims behind it, the Recent strip above the box with its narrowing, and the list's own filter leave; a list has no header of its own, Recent is read once at the start for Find, and a message for a project is written with the project picked
 -26  an open conversation's header is one row at every width (Back as an arrow with its spoken label, the project's square, the title, Claude and Done), with no second line for its name; on a phone it is the only row, as an item's thread is; the tag's last line of state goes too
+-1  route's flag for the list's search, which nothing read
++2  the menu opens with the picked row in view, and the install line leaves an open conversation on a phone

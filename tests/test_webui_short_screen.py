@@ -121,11 +121,10 @@ def talk_fills(b, height) -> bool:
 @pytest.mark.parametrize("width,height,kb", KEYBOARD)
 def test_with_the_keyboard_up_the_conversation_takes_all_the_keyboard_leaves(app, width, height, kb, resize):
     """The box focused and the keyboard up, at the foldable's sizes and a
-    phone's: the conversation takes the whole visible area, its header one
-    row above the box, the box at the visual viewport's foot and the
-    messages in between; no top bar, colours or Home behind it, and no
-    line for Today over the box. The keyboard down, the screen's own
-    layout comes back."""
+    phone's: the list takes the whole visible area with no header of its
+    own, the box at the visual viewport's foot and the rows in between; no
+    top row or Home behind it, and no line for Today over the box. The
+    keyboard down, the screen's own layout comes back."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, width, height)
     talk_open(page)

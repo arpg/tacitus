@@ -10,9 +10,10 @@ class, at every window size the app meets.
     scroller (the conversation under its header, a list under a popover)
     or under its scroller's own sticky header (a dialog's title bar);
   - clipped: a control is cut by its scroll container only along an axis
-    that container scrolls (a row that scrolls sideways may cut a button
-    at its end, and may not cut one taller than it at its foot; a list
-    scrolls a picture taller than what the keyboard leaves);
+    that container scrolls and has room to show it (a row that scrolls
+    sideways may cut a button at its end; a row a button is taller than
+    may not cut it at its foot; a list scrolls a linked picture taller
+    than what the keyboard leaves);
   - overlay: an element drawn over a scroller (a header, a popover, a
     sticky heading) is opaque and drawn above it, so nothing that scrolls
     under it shows through;
@@ -461,7 +462,8 @@ RULES = r"""() => {
       vis = part;
       for (const [side, d, ax] of [['left', ir.l - v.l, 'x'], ['right', v.r - ir.r, 'x'], ['top', ir.t - v.t, 'y'], ['bottom', v.b - ir.b, 'y']]) {
         if (d <= 1.5) continue;
-        if (!scrollsOn(a, ax)) cuts.push(`${label(el)} is cut at its ${side} by ${label(a)}`); // along an axis it scrolls, a scroll shows the rest
+        const room = ax === 'x' ? a.clientWidth >= r.r - r.l - 1 : a.clientHeight >= r.b - r.t - 1; // it can show the whole control
+        if (!(scrollsOn(a, ax) && (room || el.matches('a:has(> img)')))) cuts.push(`${label(el)} is cut at its ${side} by ${label(a)}`); // a picture taller than what the keyboard leaves: the list scrolls it
       }
     }
     vis = cut(vis, VW);

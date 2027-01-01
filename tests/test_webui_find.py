@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import home_fixtures as F  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    PHONE, SIDEWAYS, SMALL_TARGETS, app, browser, pick, stub_factory, wait_for,
+    PHONE, SIDEWAYS, SMALL_TARGETS, app, browser, stub_factory, wait_for,
 )
 
 

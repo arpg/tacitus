@@ -99,6 +99,24 @@ def test_chrome_offers_an_install_button(app):
     assert not errors, errors
 
 
+def test_on_a_phone_an_open_conversation_has_no_install_line_over_its_header(app):
+    """On a phone the install line stands over the list. An open
+    conversation is one row, its own header at the top of the screen: the
+    line is hidden there and is back with the list."""
+    from playwright.sync_api import expect
+    page, stub, errors = app(viewport={"width": 382, "height": 678}, context={"has_touch": True, "is_mobile": True}, home=_home())
+    page.wait_for_selector("html[data-placed]", state="attached")
+    line = page.locator("#install")
+    page.evaluate(FAKE_PROMPT)  # the browser's offer: the line shows
+    expect(line).to_be_visible()
+    open_thread(page, "Draft a reply")
+    expect(line).to_be_hidden()
+    wait_for(lambda: page.evaluate("Math.round($('thread').querySelector('.bar').getBoundingClientRect().top)"), equals=0)
+    page.click("#to-channel")
+    expect(line).to_be_visible()
+    assert not errors, errors
+
+
 # What a browser says it is (navigator.userAgent): Safari and Firefox on a Mac.
 MAC_SAFARI = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) "
               "Version/17.5 Safari/605.1.15")

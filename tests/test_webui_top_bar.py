@@ -78,11 +78,13 @@ def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_stat
     status = {"level": "ok", "line": "All good", "conditions": [], "history": [], "news": 0, "as_of": time.time()}
     page, stub, errors = app(debug=False, status=status)
     page.wait_for_selector("html[data-placed]", state="attached")
-    room = page.locator(f'#ex-list .ex-row[data-room="{W.HEALTH}"]')
-    page.click("#all-rooms")
-    expect(page.locator("#ex-list .ex-row.room").first).to_be_visible()
-    expect(room).to_have_count(0)
-    page.keyboard.press("Escape")
+    def no_row():  # the menu opened again each time: a closed one keeps the rows of its last opening
+        page.click("#all-rooms")
+        expect(page.locator("#ex-list .ex-row.room").first).to_be_visible()
+        expect(page.locator(f'#ex-list .ex-row[data-room="{W.HEALTH}"]')).to_have_count(0)
+        page.keyboard.press("Escape")
+        expect(page.locator("#explorer")).to_be_hidden()
+    no_row()
     shown = lambda: int((re.match(r"\((\d+)\)", page.title()) or [0, 0])[1])  # noqa: E731
     before = shown()
     page.locator("#open-settings").click()
@@ -95,9 +97,9 @@ def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_stat
     expect(box).to_be_checked()  # at the click, before the save reaches the bot
     wait_for(lambda: stub.debug_posts == [{"on": True}])
     expect(box).to_be_enabled()  # the save answered: a tap before then is one the switch ignores
-    expect(room).to_have_count(0)  # still no colour, and no count in the title
     expect(page).to_have_title(re.compile(rf"^\({before}\) (.+ · )?Tacitus$" if before else r"^(?!\()(.+ · )?Tacitus$"))
     page.locator("#settings-close").click()
+    no_row()  # still no project, and no count in the title
     page.locator("#light-nav").click()
     offer = page.locator("#status-health")
     expect(offer).to_be_visible()
@@ -105,7 +107,7 @@ def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_stat
     expect(page.locator("#status")).to_be_hidden()
     expect(page).to_have_url(re.compile(f"#/{W.HEALTH}$"))
     expect(page.locator("#messages")).to_contain_text("Reconcile: 12 rows in 3 groups.")
-    expect(room).to_have_count(0)
+    no_row()
     page.locator("#open-settings").click()
     row.click()
     expect(box).not_to_be_checked()
@@ -114,7 +116,7 @@ def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_stat
     page.locator("#light-nav").click()
     expect(page.locator("#status-health")).to_be_hidden()
     page.keyboard.press("Escape")
-    expect(room).to_have_count(0)
+    no_row()
     expect(page).to_have_title(re.compile(rf"^\({before}\) (.+ · )?Tacitus$" if before else r"^(?!\()(.+ · )?Tacitus$"))
     # the menu opened again reads the switch from the bot
     stub.debug = True

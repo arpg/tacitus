@@ -87,6 +87,7 @@ def test_the_digests_menu_on_to_read_mutes_and_unmutes_them(app, width, scheme):
     sheet = page.locator("#room-menu")
     expect(sheet.locator("h2")).to_have_text("Mail digests")
     expect(sheet).not_to_contain_text("Rename")
+    expect(sheet.locator(".sheet-note")).to_have_text("Muted: its new messages show no dot and leave the count in the title alone.")
     sheet.get_by_role("button", name="Unmute").click()
     wait_for(lambda: stub.room_changes[-1], equals={"id": W.DIGEST, "muted": False})
     expect(sheet).to_be_hidden()

@@ -1352,7 +1352,7 @@ const newIn = (list, but = () => false) => [...S.unread.keys()].some((key) => {
   return list !== EVERY ? ch === list : everyPlace(c)
     && (c.kind !== 'sched' || ((S.threads.get(EVERY) || {}).list || []).some((p) => sameRow(p, ch, tk) && waitsOn(p)));
 });
-// The rows a list has read, and whether a thread below them has a new message: Show earlier says so, and the list's chip.
+// The rows a list has read, and whether a thread below them has a new message: Show earlier says so, and the top row's control.
 const rowsRead = (key) => { const th = S.threads.get(key) || {}, floor = th.more ? th.floor || 0 : 0; return (th.list || []).filter((p) => (p.seq || 0) >= floor); };
 const earlierNew = (key) => { const th = S.threads.get(key), rows = rowsRead(key);
   return Boolean(th && th.more && !th.loading) && newIn(key, (ch, tk) => rows.some((p) => sameRow(p, ch, tk))); };
@@ -1371,7 +1371,7 @@ function talkHead() {
   const name = !c || c.kind === 'main' ? CHAT : channelName(c), away = open && Boolean(c) && c.kind === 'room' && !room;
   const place = placeNow(), here = !place || place.kind === 'main' ? 'Everything' : channelName(place);
   const ctl = $('all-rooms'), sq = Boolean(place) && place.kind === 'room', m = mainChannel();
-  $('talk-name').textContent = here;
+  Object.assign($('talk-name'), { textContent: here, title: sq ? here : '' }); // a long name is cut: the whole of it on a pointer
   ctl.classList.toggle('room', sq); ctl.style.setProperty('--room-color', (sq && place.color) || '');
   if (sq) ctl.dataset.room = place.id; else delete ctl.dataset.room;
   $('thread').classList.toggle('in-thread', open);
@@ -2766,7 +2766,6 @@ async function route() {
   if (S.placed && !inThread() && tk && tk !== NEW_THREAD) keepPlace(ch, tk);
   S.placed = true;
   document.documentElement.dataset.placed = ''; // <html data-placed>: the first conversation is on its way
-  const left = S.channel !== ch;
   S.channel = ch;
   S.thread = tk === NEW_THREAD ? '' : tk; // `#/<place>/+`, an older app's new topic, is the channel
   // The picked colour: a place names its own (a project's, else Everything); a thread keeps the one that holds it
@@ -4070,15 +4069,15 @@ function fitViewport() {
   shape();
 }
 
-// An item's thread or an open conversation on a phone, and a chat field with the keyboard up, take the whole
-// visual viewport: no top row and no line for Today over them. A phone on its side keeps Today beside chat.
+// An item's thread, an open conversation on a touch screen where Today is a tray, and a chat field with the keyboard up take the whole
+// visual viewport: no top row and no line for Today over them. A phone on its side keeps Today beside chat; a computer keeps its top row.
 function shape() {
   if (S.halted) return; // the refusal took the page
   const b = document.body.classList;
   // A phone on its side, 760px wide and up (the Duo open in landscape too): Today beside chat, as on a computer.
   const side = homeOn() && !WIDE.matches && window.innerWidth >= 760 && bare > 0 && bare < window.innerWidth;
   if (side !== b.contains('side')) { b.toggle('side', side); if (S.ready) placeToday(); }
-  const full = wasKeyboard && Boolean(lastField && $('thread').contains(lastField)) || !docked() && (Boolean(S.item) || inThread());
+  const full = wasKeyboard && Boolean(lastField && $('thread').contains(lastField)) || !docked() && (Boolean(S.item) || inThread() && phoneHere());
   [['low', bare > 0 && bare < 480], ['kb', wasKeyboard], ['talk-full', full]].forEach(([c, on]) => b.toggle(c, on));
 }
 
@@ -5754,7 +5753,7 @@ function exDraw() {
   const counts = Object.fromEntries(EX_BY.map(([k]) => [k, places.filter((c) => exState(c) === k).length]));
   $('ex-by').hidden = !EX_BY.some(([k]) => k !== 'active' && counts[k]);
   $('ex-by').replaceChildren(...EX_BY.filter(([k]) => k === 'active' || counts[k]).map(([k, label]) => h('button', { type: 'button',
-    class: 'chip-f' + (EX.by === k ? ' on' : ''), 'aria-pressed': String(EX.by === k), onclick: () => { EX.by = k; EX.at = 0; exDraw(); $('ex-q').focus(); } },
+    class: 'chip-f' + (EX.by === k ? ' on' : ''), 'aria-pressed': String(EX.by === k), onclick: () => { EX.by = k; EX.at = 0; exDraw(); if (!phoneHere()) $('ex-q').focus(); } },
   label, h('span', { class: 'n' }, String(counts[k])))));
   EX.rows = places.filter((c) => exState(c) === EX.by && (!terms.length || fits(terms, `${channelName(c)} ${roomSlug(c)}`)))
     .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || waitingIn(b) - waitingIn(a) || (b.last_at || 0) - (a.last_at || 0));
@@ -5772,7 +5771,7 @@ function exDraw() {
     return [head, h('li', { id: `ex-${i}`, role: 'option', class: 'f-row ex-row' + (room ? ' room' : '') + (i === EX.at ? ' on' : ''), 'aria-selected': String(i === EX.at),
       'data-room': room ? c.id : null, 'aria-current': c === here ? 'true' : null,
       css: c.color ? { '--room-color': c.color } : null, onclick: (e) => { if (!e.target.closest('button')) exGo(c); } },
-    h('span', { class: 'f-main' }, h('span', { class: 'f-title' }, name, newIn(room ? c.id : EVERY) ? newDot() : null), meta ? h('span', { class: 'f-detail' }, meta) : null),
+    h('span', { class: 'f-main' }, h('span', { class: 'f-title', title: name }, name, newIn(room ? c.id : EVERY) ? newDot() : null), meta ? h('span', { class: 'f-detail' }, meta) : null),
     w ? h('span', { class: 'badge', 'aria-label': `${w} waiting` }, String(w)) : null,
     !room || c.archived ? null : h('button', { type: 'button', class: 'icon ex-pin' + (c.pinned ? ' on' : ''), 'aria-pressed': String(Boolean(c.pinned)),
       'aria-label': c.pinned ? `Unpin ${name}` : `Pin ${name} to the top of the list`, onclick: () => exPin(c) }, c.pinned ? '★' : '☆'),
@@ -5783,7 +5782,7 @@ function exDraw() {
 function exGo(c) { $('explorer').close(); goTo(hashFor(c.id)); }
 async function exPin(c) {
   try { apply('channel', await call('PATCH', `/channels/${enc(c.id)}`, { pinned: !c.pinned })); } catch (e) { toast(`Not changed: ${e.message}`); return; }
-  exDraw();
+  exDraw(); $('ex-list').querySelector(`[data-room="${CSS.escape(c.id)}"] .ex-pin`)?.focus({ preventScroll: phoneHere() }); // every row is new: the focus stays on this one's pin
 }
 function openExplorer() {
   if (!$('explorer')) {
@@ -5801,17 +5800,18 @@ function openExplorer() {
         EX.at = (EX.at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
         exDraw();
         $(`ex-${EX.at}`).scrollIntoView({ block: 'nearest' });
-      } else if (e.key === 'Enter' && !e.isComposing && EX.rows[EX.at]) { e.preventDefault(); exGo(EX.rows[EX.at]); }
+      } else if (e.key === 'Enter' && !e.isComposing && EX.rows[EX.at]) { e.preventDefault(); exGo(EX.rows[EX.at]); } else if (e.key === 'Escape') { e.preventDefault(); dlg.close(); } // as Find: not the field's own clear
     });
     document.body.append(dlg);
   }
-  $('ex-new').hidden = !roomsOn();
+  $('ex-new').parentNode.hidden = !roomsOn();
   Object.assign(EX, { by: 'active', at: 0 });
   $('ex-q').value = '';
   exDraw();
   EX.at = Math.max(0, EX.rows.indexOf(placeNow())); // the cursor starts on the picked row
   exDraw();
   if (!$('explorer').open) $('explorer').showModal();
+  $(`ex-${EX.at}`)?.scrollIntoView({ block: 'nearest' }); // a long list: the picked row in view
   if (!phoneHere()) $('ex-q').focus();
 }
 
@@ -5838,7 +5838,7 @@ function roomMenu(id, mode = 'menu') {
       return [...(c.kind !== 'room' ? [mute] : c.archived ? [item('Bring back', () => roomDo(c, 'unarchive'))]
         : [colors, item('Rename', () => roomMenu(id, 'rename')), mute, item('Archive', () => roomMenu(id, 'archive'), 'danger')]),
       ...(c.kind === 'room' && c.archived ? [] : [h('p', { class: 'sheet-note' }, c.muted
-        ? 'Muted: its new messages show a grey count and leave the count in the title alone.'
+        ? 'Muted: its new messages show no dot and leave the count in the title alone.'
         : 'Mute it to keep its new messages out of the count in the title.')]), error, cancel];
     },
   }[mode]();
@@ -5932,7 +5932,7 @@ const tapsOnly = (main = mainChannel()) => [`Here you only tap buttons. To ask $
 
 // New project: the owner's own words to the bot ("open a room for ..."), in a
 // new topic in the EA channel, which then opens; the bot answers there and the
-// room arrives as a channel event, a new colour at the top.
+// room arrives as a channel event, a new row in the Projects menu.
 function roomError(text) {
   $('room-error').textContent = text;
   $('room-name').setAttribute('aria-invalid', String(Boolean(text)));

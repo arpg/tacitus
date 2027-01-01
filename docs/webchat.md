@@ -568,7 +568,9 @@ device the relay lets chat may take it, and a device that only reads may
 search (a GET). The relay client forwards PATCH and DELETE for that
 (`relay_client.METHODS`).
 
-**Search** (`WebStore.search`, `GET /api/search`). With FTS5
+**Search** (`WebStore.search`, `GET /api/search`). The app does not call
+this route: Find or ask reads `/api/find`; the route stays for other
+readers. With FTS5
 (`fts5_available`, a probe on the store's connection when it opens, kept as
 `WebStore.search_mode`, which the route answers as `mode`) the query is
 split into words of letters and digits, each matched as the start of a
@@ -2910,7 +2912,8 @@ swipe down, Close or Escape closes; the focus then goes back to the
 control, also after a row's options or New project, which replace the
 menu. With a mouse or a keyboard its search field has the focus and
 narrows the rows by either name of a project; on a touch screen the
-focus is on Close, so no keyboard rises until the field is tapped.
+focus is on Close, so no keyboard rises until the field is tapped, and a
+tap on a filter leaves the field alone.
 Filters by the store's status
 (`project_store`'s `active`, `dormant`, `closed`, `completed`, on the
 room's `project` as `status`): Open (the default: not put away), Dormant, Closed
@@ -2923,14 +2926,20 @@ name, a dot for a new message (none for a muted one), when it last
 moved, the number of what waits on the owner there, a pin (☆, ★ pinned:
 "Pin <name> to the top of the list", "Unpin <name>"; `PATCH
 /api/channels/{id}` with `{"pinned"}`, kept on the room's row where its
-colour is, sent as a `channel` event) and its options (⋯). The row of
-the list on show is marked (`aria-current`) and tinted with its colour,
-and the cursor starts on it. Pinned ones first, then waiting ones, then
+colour is, sent as a `channel` event; the focus stays on the row's pin
+when the rows are drawn again) and its options (⋯). A name too long for
+its row ends in an ellipsis and carries the whole of it as its `title`,
+as the control's does. The row of
+the list on show is marked (`aria-current`) and tinted with its colour
+(Everything's, which has none, takes the wash), the cursor starts on it
+and a long list opens with it in view. With a mouse the row under the
+pointer takes the wash. Pinned ones first, then waiting ones, then
 the most recent; grouped by the store's
 domain (`domain`) when the rows use more than one, the ones with none
 last as Other, a pinned one first in its group. A tap or Enter picks the row (Home narrows, the
 conversation switches) and closes the menu; the arrows move; Escape
-closes. New project is at its foot. An open menu is drawn again when a
+closes, with words in the field too. New project is at its foot, and
+with no way to make a project the menu has no foot. An open menu is drawn again when a
 project changes (a `channel` event), not at each new message.
 
 **A project's own conversation is its room.** The room (kind `room`) is
@@ -2996,14 +3005,15 @@ third pane would leave each under 400px; at 1440px a thread beside the
 channel would give each about 440px beside Home. One pane keeps one box
 on screen, so where a message goes is never in doubt.
 
-**An open conversation on a phone** (any screen where Today is a tray:
-under 900 px and not a phone on its side) takes the whole screen, as an
-item's thread does (`shape`, `body.talk-full`): one row, its own header,
-and no top row and no line for Today over it. Back returns to the list,
-where the top row (the control, Find or ask, the light, Settings) and
-the line are. A link to Home and a notification still bring Today over
-an open conversation. On a computer, and on a phone on its side, the top
-row stays above the conversation's header.
+**An open conversation on a phone** (any touch screen where Today is a
+tray: under 900 px and not a phone on its side) takes the whole screen, as
+an item's thread does (`shape`, `body.talk-full`): one row, its own header,
+and no top row, no line for Today and no install line over it. Back
+returns to the list, where the top row (the control, Find or ask, the
+light, Settings) and the lines are. A link to Home and a notification
+still bring Today over an open conversation. On a computer, at every
+width of its window, and on a phone on its side, the top row and the line
+for Today stay above the conversation's header.
 
 **Everything.** With Everything picked, the conversation beside Home is
 one list of the threads of every conversation the owner has, so a thread
@@ -3209,11 +3219,14 @@ screen) in every state a person reaches, on data that reaches the edges
 scrolled halfway): no two controls share pixels and none is partly under
 another element, save one scrolling under an overlay above its scroller;
 a control is cut only along an axis its container scrolls and has room to
-show it whole; whatever is drawn over a scroller is opaque and above it;
+show it whole (a linked picture taller than its list scrolls); whatever is drawn over a scroller is opaque and above it;
 a popover lies inside the screen, has an edge a person can see, keeps its
-parts apart and, covering most of a pane, dims the rest; exactly one
-colour looks picked and it is in view (`tests/test_webui_no_overlap*.py`,
-one file per area of the grid).
+parts apart and, covering most of a pane, dims the rest; the top row's
+control is whole inside its row with room for a word of its name, a
+picked project's colour shows under the row, and the open Projects menu
+marks the row the control names; an open conversation's header is one row
+with each part inside it and room for the title's words
+(`tests/test_webui_no_overlap*.py`, one file per area of the grid).
 Each popover and menu is opened and let go by Escape, by a press outside
 and by opening another, and each docked sheet by a tap on the dim and a
 swipe down (`tests/test_webui_popovers.py`). `WEBUI_FONT="DejaVu Sans"` runs the layout tests with another machine's font (the CI runners' is wider), the way a break that shows only there is found.

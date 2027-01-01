@@ -135,7 +135,7 @@ body.lensed #channels { box-shadow: inset 0 -3px 0 var(--lens); }
   white-space: nowrap; text-overflow: ellipsis; }
 .logo { border-radius: 7px; margin-right: 8px; vertical-align: -5px; }
 
-.live { width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; color: var(--muted); background: currentColor;
+.live { flex: none; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; color: var(--muted); background: currentColor;
   box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 22%, transparent); }
 .live.on { color: var(--ok); }
 .live.off { color: var(--warn); }
@@ -184,6 +184,7 @@ button, select, textarea, input { font: inherit; color: inherit; }
 :is(.h-list .h-block:not(.sel), :is(#find, #explorer) .f-row):active:not(:has(button:active)), #all-rooms:active, .trow:active:not(:has(:is(.card, button):active)) .rline { background: var(--hover); transition: background-color .15s, border-color .15s; } /* under a finger, as a button; nothing at rest */
 .trow:active:not(:has(:is(.card, button):active)) .rline { border-color: var(--border-strong); } /* on the page's own ground that tint is faint: the line's edge too */
 .icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+body.talk-full #thread.in-thread > .install { display: none; } /* one row over an open conversation: the line is back with the list */
 /* A list has no header of its own: the top row names it. */
 #thread:not(.in-thread) > .bar { display: none; }
 body.talk-full #thread:not(.in-thread) { padding-top: env(safe-area-inset-top); } /* the keyboard up: no top row over it */
@@ -926,7 +927,7 @@ button.chip { cursor: pointer; }
 
 @media (hover: hover) {
   .strip-emoji:hover, .msg-act:hover { background: var(--hover); }
-  #find .f-row:hover { background: var(--hover); }
+  :is(#find, #explorer) .f-row:hover { background: var(--hover); }
 }
 @media (pointer: coarse) {
   /* A finger long-presses a message for the strip (Copy is there), so the phone selects no text but code. */
@@ -1139,7 +1140,7 @@ body.kb :is(#ex-by, .ex-foot) { display: none; } /* the keyboard up: the field a
 :is(#find, #explorer) .f-head { padding: 10px 10px 4px; color: var(--muted); font-size: 12px; font-weight: 700; }
 :is(#find, #explorer) .f-row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 10px; border-radius: var(--r-m); cursor: pointer; }
 :is(#find, #explorer) .f-row.on { background: var(--hover); }
-#explorer .ex-row[aria-current] { background: color-mix(in srgb, var(--room-color, var(--text)) 16%, var(--panel)); }
+#explorer .ex-row[aria-current] { background: var(--hover); } #explorer .ex-row[aria-current][style*="--room-color"] { background: color-mix(in srgb, var(--room-color) 16%, var(--panel)); }
 :is(#find, #explorer) .f-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 :is(#find, #explorer) :is(.f-title, .f-detail) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :is(#find, #explorer) .f-title { font-weight: 600; } #find .f-messages .f-title { font-weight: 400; }

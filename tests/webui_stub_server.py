@@ -205,9 +205,10 @@ Find or ask: GET /api/find answers as the bot does (`find_or_ask`), ranked by
 the bot's own rule (botcore.chat.find) over `finds`, the conversations'
 first messages and the search's hits.
 
-The owner's own actions: GET /api/search finds the messages that hold
-every word of `q` (any case, anywhere in the text), newest first, with
-the bot's row shape; POST /api/messages/<ch>/<id>/react toggles one of the
+The owner's own actions (the app calls no /api/search, so the stub has no
+such route: `search` is Find or ask's read of the messages that hold every
+word of `q`, any case, anywhere in the text, newest first, with the bot's
+row shape): POST /api/messages/<ch>/<id>/react toggles one of the
 owner's five reactions (`owner_reactions`, apart from the bot's marks);
 PATCH and DELETE /api/messages/<ch>/<id> edit and remove the owner's own
 text message in its first 15 minutes, as the bot does. Each is recorded in
@@ -1735,18 +1736,14 @@ class Stub:
             threading.Timer(0.3, receipts).start()
         return self.view(first)
 
-    def search(self, q: str, limit: int = 50, channel: str | None = None) -> list[dict]:
-        """Every message that holds each word of `q`, newest first; with
-        `channel`, only that place's messages, as the server's `channel`
-        parameter does."""
+    def search(self, q: str, limit: int = 50) -> list[dict]:
+        """Every message that holds each word of `q`, newest first."""
         words = q.lower().split()
-        self.owner_actions.append({"verb": "search", "q": q, "channel": channel})
+        self.owner_actions.append({"verb": "search", "q": q})
         out = []
         for m in sorted(self.messages, key=lambda m: -m["posted_at"]):
             text = m["text"] or ""
             if m["deleted"] or not words or not all(w in text.lower() for w in words):
-                continue
-            if channel and m["channel"] != channel:
                 continue
             first = self.thread(m["channel"], m["thread_key"])[0]
             at = max(0, text.lower().find(words[0]) - 50)
@@ -2053,12 +2050,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, s.requests(int(q.get("limit", ["40"])[0])))
         if parts == ["recent"]:
             return self._json(200, s.recent(int(q.get("limit", ["20"])[0])))
-        if parts == ["search"]:
-            text = q.get("q", [""])[0].strip()
-            if not text:
-                return self._json(400, {"error": "q is required"})
-            return self._json(200, {"results": s.search(text, int(q.get("limit", ["50"])[0]),
-                                                        q.get("channel", [""])[0] or None), "mode": "like"})
         if parts == ["find"]:
             text = q.get("q", [""])[0].strip()
             if not text:

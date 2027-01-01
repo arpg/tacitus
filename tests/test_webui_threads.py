@@ -165,7 +165,8 @@ def test_on_a_phone_an_open_conversation_is_one_row_and_on_a_computer_the_top_ro
     names the list it opens), the title, Claude and Done. On a phone it is
     the only row: the top row and the line for Today are hidden, as with
     the keyboard up, and Back brings them back with the list. On a
-    computer the top row stays above it."""
+    computer the top row and the line stay above it, in a narrow window
+    too."""
     from playwright.sync_api import expect
     import home_fixtures as F
     import webui_stub_server as W
@@ -194,4 +195,11 @@ def test_on_a_phone_an_open_conversation_is_one_row_and_on_a_computer_the_top_ro
     wait_for(lambda: wide.evaluate(rows), equals=[53, 53])
     expect(wide.locator("#all-rooms")).to_be_visible()
     expect(wide.locator("#talk-name")).to_have_text("Everything")  # the list Back opens
-    assert not errors and not errors2, (errors, errors2)
+    narrow, _stub, errors3 = app(viewport={"width": 820, "height": 1000}, home=F.payload("normal", dm=W.DM, main=W.MAIN),
+                                 home_src=lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN))  # a computer's window, taller than wide
+    _talk(narrow)
+    narrow.locator(f'#messages .trow[data-thread="{W.WEEKLY}"] .rline').click()
+    expect(narrow.locator("#thread-title")).to_contain_text("Weekly plan")
+    wait_for(lambda: narrow.evaluate(rows), equals=[53, 53])
+    expect(narrow.locator("#today-peek")).to_be_visible()
+    assert not errors and not errors2 and not errors3, (errors, errors2, errors3)
