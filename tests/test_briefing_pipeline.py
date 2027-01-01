@@ -154,6 +154,39 @@ def test_parse_deadline_dates():
     assert rolled is not None and rolled > now - timedelta(days=95)
 
 
+def test_a_date_with_no_year_is_placed_near_today(monkeypatch):
+    """A date written with no year is at most 90 days back, else ahead. In
+    the first days of January a December date is last year's, so it is
+    overdue and not due next December."""
+    from preprocessor import preprocess as pp
+
+    def at(year, month, day):
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(year, month, day, 12, tzinfo=tz)
+        monkeypatch.setattr(pp, "datetime", Clock)
+
+    def ymd(text):
+        d = pp._parse_deadline_date(text)
+        return (d.year, d.month, d.day)
+
+    at(2027, 1, 1)
+    assert ymd("December 30") == (2026, 12, 30)
+    assert ymd("12/30") == (2026, 12, 30)
+    assert ymd("Dec 31.") == (2026, 12, 31)
+    assert ymd("January 5") == (2027, 1, 5)
+    assert ymd("March 3") == (2027, 3, 3)
+    assert ymd("December 30, 2027") == (2027, 12, 30)   # a written year stands
+    at(2027, 2, 1)
+    assert ymd("December 15") == (2026, 12, 15)
+    assert ymd("9/1") == (2027, 9, 1)
+    at(2026, 11, 15)
+    assert ymd("January 5") == (2027, 1, 5)
+    assert ymd("October 1") == (2026, 10, 1)
+    assert ymd("12/30") == (2026, 12, 30)
+
+
 def test_today_top_ranks_overdue_deadline_first():
     yesterday = datetime.now(timezone.utc) - timedelta(days=1)
     deadlines = [{"message_id": "d1", "subject": "Camera ready",
