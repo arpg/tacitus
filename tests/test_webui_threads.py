@@ -90,6 +90,9 @@ def test_back_in_a_conversation_leaves_history_as_the_phones_own_back_does(app):
     _talk(page)
     page.locator("#channel-list .chip.room", has_text="Example project").click()
     expect(page.locator("#talk-name")).to_have_text("Example project")
+    room = page.evaluate("S.pick")
+    page.evaluate("goTo(location.hash)")  # the address already on show makes no entry: this one keeps what it holds
+    wait_for(lambda: page.evaluate("history.state.pick"), equals=room)
     page.locator("#messages .trow .rline").first.click()  # Chat, then the project's list, then its conversation
     expect(page.locator("#to-channel")).to_have_text("Example project")
     page.evaluate("$('to-channel').click(); $('to-channel').click()")  # two taps before the page moves

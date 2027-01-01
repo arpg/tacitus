@@ -3268,7 +3268,7 @@ function goTo(hash, swap = false) {
   if (from && location.hash !== was) try { history.replaceState({ from }, ''); } catch { /* Back moves on, as from a link */ }
   swapDraft();
 }
-const goBack = (to) => { if ((history.state || {}).from !== to || history.length < 2) goTo(to); else if (!S.leaving && !S.halted) { S.leaving = to; history.back(); swapDraft(); } };
+const goBack = (to) => { if ((history.state || {}).from !== to) goTo(to); else if (!S.leaving) { S.leaving = to; history.back(); swapDraft(); } };
 
 // The files waiting for Send, a chip each: its name, its size, and a cross
 // that takes it off. An edit hides them: they wait for the draft's send.
