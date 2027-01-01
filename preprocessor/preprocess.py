@@ -362,6 +362,18 @@ _MONTHS = {m.lower(): i for i, m in enumerate(
      "August", "September", "October", "November", "December"], 1)}
 
 
+def _place_in_year(d: datetime, now: datetime) -> datetime:
+    """The year of a date that was written with none: the one that puts it
+    at most 90 days back, else ahead. "January 5" seen in November is next
+    year; "December 30" seen on January 2 was three days ago, not a date
+    next December."""
+    if (now - d).days > 90:
+        return d.replace(year=d.year + 1)
+    if (d - now).days > 275:
+        return d.replace(year=d.year - 1)
+    return d
+
+
 def _parse_deadline_date(text: str) -> "datetime | None":
     """Best-effort parse of extracted deadline strings ('August 15',
     'Aug 15, 2026', '8/15', '8/15/26'). Returns tz-aware UTC or None."""
@@ -377,10 +389,7 @@ def _parse_deadline_date(text: str) -> "datetime | None":
             year = int(m.group(3)) if m.group(3) else now.year
             try:
                 d = datetime(year, month, int(m.group(2)), tzinfo=timezone.utc)
-                # Bare "January 5" seen in November means next year.
-                if not m.group(3) and (now - d).days > 90:
-                    d = d.replace(year=year + 1)
-                return d
+                return d if m.group(3) else _place_in_year(d, now)
             except ValueError:
                 return None
     m = re.match(r"(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?$", t)
@@ -393,9 +402,7 @@ def _parse_deadline_date(text: str) -> "datetime | None":
         try:
             d = datetime(year, int(m.group(1)), int(m.group(2)),
                          tzinfo=timezone.utc)
-            if not m.group(3) and (now - d).days > 90:
-                d = d.replace(year=year + 1)
-            return d
+            return d if m.group(3) else _place_in_year(d, now)
         except ValueError:
             return None
     return None
