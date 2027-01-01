@@ -714,7 +714,9 @@ def _left_all(src: Sources) -> list[dict]:
     """What waits for the owner, most urgent first.
 
     - The Action requests that wait for a tap (a decision the draft gate
-      or the review made is one, with its answer buttons there).
+      or the review made is one, with its answer buttons there), but a
+      Replies card, whose replies are listed one by one, and a close card
+      with no open row left.
     - The replies owed a day or more (the ladder's first rung): a reply an
       earlier run turned into a decision is that question (a reply the
       pre-send review held is one); one it found needs none, or the owner
@@ -788,6 +790,12 @@ def _left_all(src: Sources) -> list[dict]:
         if not r.get("waiting", True):
             continue
         ids, convs = _card_keys(r.get("card"))
+        batch = (r.get("card") if isinstance(r.get("card"), dict) else {}).get("kind") if ids else ""
+        # The number on Today counts things, not cards: each reply of a
+        # Replies card is an item below, and a close card whose rows are all
+        # closed by now asks nothing.
+        if batch == "replies" or (batch == "close" and src.open_ids is not None and not set(ids) & src.open_ids):
+            continue
         # a Send card names its mail thread alone; a row card its row
         drafted = (r.get("card") if isinstance(r.get("card"), dict) else {}).get("kind") in DRAFT_KINDS
         one = (src.one_list or drafted) and (len(ids) == 1 or (not ids and len(convs) == 1))

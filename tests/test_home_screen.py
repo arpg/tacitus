@@ -90,6 +90,25 @@ def test_a_request_at_work_is_not_left_for_the_owner():
     assert "Planning call" not in [x["title"] for x in H.left(src)]
 
 
+def test_the_count_is_of_things_not_of_cards_that_gather_them():
+    src = F.sources()
+    before = len(H.left(src))
+    first = src.replies[0]["id"]
+
+    def card(rid, kind, action, ids):
+        return {"id": rid, "waiting": True, "what": rid, "card": {"kind": kind, "actions": [
+            {"id": action, "label": "One by one", "value": {"batch": "b", "rows": ids, "ledger_ids": ids}}]}}
+    # A Replies card's replies are listed one by one, never hidden behind it.
+    src.requests["waiting"].append(card("rep", "replies", "review_replies", [first]))
+    assert len(H.left(src)) == before
+    # A close card counts while a row of its is open, and no longer.
+    src.requests["waiting"].append(card("shut", "close", "review_proposed", ["row-shut"]))
+    src.open_ids = {*(src.open_ids or src.rows or ()), "row-shut"}
+    assert "request:shut" in [x["id"] for x in H.left(src)]
+    src.open_ids.discard("row-shut")
+    assert "request:shut" not in [x["id"] for x in H.left(src)]
+
+
 # ── what got done ────────────────────────────────────────────────────
 
 def test_done_says_whose_doing_each_was_and_counts_a_conversation_once():
