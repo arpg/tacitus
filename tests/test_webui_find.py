@@ -67,6 +67,28 @@ def test_the_box_names_each_kind_and_opens_a_message_at_its_hit(app):
     assert not errors, errors
 
 
+def test_with_nothing_typed_the_conversations_come_in_recents_order(app):
+    """With nothing typed the box lists first the conversations the owner
+    worked in, in Recent's own order, whatever list the app read first:
+    here a project's, on a page that opened there."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = app(**PHONE)
+    page.wait_for_selector("html[data-placed]", state="attached")
+    base = page.url.split("#")[0]
+    page.goto("about:blank")
+    page.goto(base + "#/" + W.ROOM)  # a fresh page on a project: its list is the first one the app reads
+    expect(page.locator("#talk-name")).to_have_text("Example project")
+    page.locator("#channel-list .chip", has_text="Everything").click()
+    recent = ["Here is the figure.", "Draft a reply to the budget question from the example lab."]
+    expect(page.locator("#recent .rc")).to_have_text(recent)
+    page.click("#search-open")
+    found = page.locator("#find-list .f-conversations .f-title")
+    for i, title in enumerate([*recent, "Project notes live here."]):  # then the project's own, the list read first
+        expect(found.nth(i)).to_have_text(title)
+    assert not errors, errors
+
+
 def test_a_typing_error_still_finds_and_a_state_word_filters(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
