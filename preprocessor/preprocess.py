@@ -2732,6 +2732,10 @@ def update_ledger_from_analysis(
     # Load all tracked message IDs once (any status, any entry type)
     # so we don't re-add emails already tracked by priority/scheduling checks
     all_tracked_msgs = _ledger_mod.get_all_source_message_ids()
+    # A thread with an unfinished row has its row already: a new message
+    # there neither adds one nor reopens an old one.
+    open_threads = {e["conversation_id"] for e in _ledger_mod.get_open_entries()
+                    if e.get("conversation_id")}
 
     # --- Needs response items ---
     for item in (needs_response or []):
@@ -2740,7 +2744,7 @@ def update_ledger_from_analysis(
         if not msg_id:
             continue
         # Skip if this message is already tracked under any entry ID
-        if msg_id in all_tracked_msgs:
+        if msg_id in all_tracked_msgs or conv_id in open_threads:
             continue
         # Use last 12 chars of conversation_id (unique suffix; first 12 is shared mailbox GUID)
         key = conv_id if conv_id else msg_id
@@ -2768,7 +2772,7 @@ def update_ledger_from_analysis(
         conv_id = item.get("conversation_id", "")
         if not msg_id:
             continue
-        if msg_id in all_tracked_msgs:
+        if msg_id in all_tracked_msgs or conv_id in open_threads:
             continue
         key = conv_id if conv_id else msg_id
         entry_id = f"sched-{key[-12:]}"
@@ -2785,7 +2789,7 @@ def update_ledger_from_analysis(
     # --- Dropped threads ---
     for thread in dropped_threads:
         msg_id = thread.get("message_id", "")
-        if msg_id and msg_id in all_tracked_msgs:
+        if (msg_id and msg_id in all_tracked_msgs) or thread.get("conversation_id") in open_threads:
             continue
         key = thread.get("conversation_id", msg_id)
         entry_id = f"thread-{key[-12:]}"
@@ -3125,7 +3129,8 @@ def run_full_daily(force_full: bool = False) -> dict:
         "dropped_threads"))
     all_needs_resp = gate.items(suppress_closed_conversations(
         detect_needs_response(inbox, sent), "needs_response"))
-    all_scheduling = gate.items(detect_scheduling_requests(inbox, sent, gate=gate))
+    all_scheduling = gate.items(suppress_closed_conversations(
+        detect_scheduling_requests(inbox, sent, gate=gate), "scheduling"))
     travel = _mark_receipts(detect_unreimbursed_travel(inbox, sent, calendar), inbox)
 
     # Filter to delta: only surface items never shown to the user before.
@@ -3165,26 +3170,14 @@ def run_full_daily(force_full: bool = False) -> dict:
 
     # ── Loop closure: filter out items already handled ────────────────
     # Cross-check delta items against ledger + sent mail to prevent
-    # surfacing items the user or bot already acted on.
-    closed_convs = _ledger_mod.get_closed_conversation_ids()
+    # surfacing items the user or bot already acted on. By message, not by
+    # thread: suppress_closed_conversations keeps what came after a close.
     closed_msgs = _ledger_mod.get_closed_source_message_ids()
 
     pre_filter = len(needs_resp_delta)
-    needs_resp_delta = [
-        r for r in needs_resp_delta
-        if r.get("conversation_id") not in closed_convs
-        and r.get("message_id") not in closed_msgs
-    ]
-    dropped_delta = [
-        d for d in dropped_delta
-        if d.get("conversation_id") not in closed_convs
-        and d.get("message_id") not in closed_msgs
-    ]
-    scheduling_delta = [
-        s for s in scheduling_delta
-        if s.get("conversation_id") not in closed_convs
-        and s.get("message_id") not in closed_msgs
-    ]
+    needs_resp_delta = [r for r in needs_resp_delta if r.get("message_id") not in closed_msgs]
+    dropped_delta = [d for d in dropped_delta if d.get("message_id") not in closed_msgs]
+    scheduling_delta = [s for s in scheduling_delta if s.get("message_id") not in closed_msgs]
     filtered_out = pre_filter - len(needs_resp_delta)
     if filtered_out:
         print(f"  Loop closure: filtered {filtered_out} already-handled items",
