@@ -1991,6 +1991,32 @@ nothing showed on the right and the item did not leave the list.
   whatever the item's read says meanwhile. The thread stays on the item
   with its outcome until the owner moves on; once Home no longer lists it,
   it says so and offers the next item ("Next: <title>").
+- **A swipe on a touch screen.** In Today's list (the tray on a phone,
+  the column beside chat on a wide touch screen) a swipe to the right on
+  a row makes Done, and a swipe to the left makes Later until tomorrow
+  (`rowSwipe` in app.js). A row moves only toward a choice its menu has:
+  one with no Done does not move right, one with no Later does not move
+  left, and a letter, a card that waits for Send, the row whose item is
+  open and the rows folded under Open, not now do not swipe at all. The
+  row follows the finger, and the word of the choice shows in the gap it
+  leaves ("Done" at the left, "Later" at the right), in the muted
+  colour until the row has come a third of its width and in the text's
+  colour from there. Let go past a third, or with a flick (0.5 px a
+  millisecond or more once it has come 40 px; a finger that rested before
+  it let go did not flick), and the row slides off and the choice is made
+  exactly as a tap on its button makes it (`choose`, then `POST
+  /api/home/act`; a left swipe sends Later with `tomorrow`): the row is
+  its line with Undo. Until the bot answers, the row stays off and the
+  word keeps its place, each row of several swiped one after the other
+  (`S.swiped`); a refusal brings the row back and a toast says
+  the bot's words. A shorter swipe springs back and sends nothing. After
+  a left swipe the line offers Later's other near day beside Undo
+  ("Monday", on the days Later has it): a tap takes the choice back and
+  makes Later with that day. A drag up or down scrolls the list and never
+  swipes (the first move of the touch decides), the 24 px at the screen's
+  left edge never start a swipe (the phone's own back swipe is there), a
+  tap still opens the row, and the mouse does not swipe. Nothing on the
+  bot changes.
 - **What a send leaves open says so.** A row a send moved on but did not
   close (one that closes on a submission or an event: `ledger.send_finishes`)
   carries `after` on Home's list, in code's words: "Sent 11:34. Still open:
@@ -2783,11 +2809,32 @@ Today is read it says "Today". It is the one control that opens Today
 there: tap it or pull it up to open the tray. The top bar has no Today
 button. The keyboard up, or an item open, hides the line. Close the tray
 with its close
-button, Escape, a tap outside, or a downward swipe from the top. A row
+button, Escape, a tap outside, or a drag down. A row
 opens its item thread in chat. Back in that thread returns to Today at
 the previous scroll position. Closing the tray reveals the conversation
 and its unsent draft. The top bar's product name returns to chat.
 Links to Home and its briefings open Today.
+
+**The tray follows the finger** (`trayPull` in app.js). While a finger
+pulls the line up, the tray's top edge is under the finger and the dim
+deepens with it. Let go, the tray opens when a quarter of its height
+shows, or with a flick up, and falls back otherwise. A drag down that
+starts on the tray's head, or on its list while the list is at its top,
+moves the tray with the finger the same way: it closes past a quarter of
+its height or with a flick down, and goes back up otherwise. A list that
+is scrolled scrolls. A flick is the finger's speed as it lifts (0.3 px a
+millisecond or more); a finger that rested before it let go did not
+flick. A tap on the line, the close button, a tap on the dim, Escape and
+a route change move the tray in or out in 0.3 s with the app's easing
+(`--ease`), and so does the end of a pull or a drag, from where the
+finger left it. The tray's state changes at once (a closed tray is
+closed while it slides out, and takes no tap); only the picture takes
+the 0.3 s. The touch that opens the tray never closes it. With reduced
+motion nothing slides: a tap or a pull opens the whole tray at once, and
+it closes at once. The slide is the stylesheet's (`@starting-style` on
+the way in, a transition of `overlay` and `display` on the way out): a
+browser without the first opens the tray at once, and one without
+`overlay` drops the dim at once while the tray slides out.
 
 **A phone on its side.** A screen 760 to 899 px wide and wider than tall
 (`body.side`: a phone turned, the folded phone open in landscape as an
@@ -3137,7 +3184,8 @@ dimmed backdrop that starts there, and with Escape (a Settings page goes
 back to its menu first). One where words were typed (a rename, a card's
 form) keeps them: only Escape or its own buttons close it. A sheet docked
 at a phone's foot closes with a swipe down too, from its top or with its
-list scrolled to the top. Closing gives the focus back to the control
+list scrolled to the top (Today's tray follows the finger instead: Home
+beside the conversation). Closing gives the focus back to the control
 that opened the dialog.
 
 The conversation's header is opaque: nothing that scrolls under it shows

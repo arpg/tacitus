@@ -1810,13 +1810,43 @@ function drawPeek() {
   Object.assign(c, { hidden: !n, textContent: n ? String(n) : '' });
   $('today-peek-text').textContent = n ? `${n === 1 ? 'waits' : 'wait'} on you` : S.home ? 'Nothing waits on you' : 'Today'; // Today: not read yet
 }
-function peekPull() {
-  const peek = $('today-peek');
-  let from = null;
+// One finger's drag on `el`: its start, each move (which may take the touch from the browser's scroll) and its end or cancel.
+const onTouch = (el, start, move, end) => { el.addEventListener('touchstart', start, { passive: true }); el.addEventListener('touchmove', move, { passive: false });
+  ['touchend', 'touchcancel'].forEach((n) => el.addEventListener(n, end)); };
+// The tray follows the finger. The line pulled up brings the tray's top edge up under the finger; a drag down that starts
+// on the tray's head, or on its list at the top, takes it down. Let go, it opens when it is a quarter of the way up (it
+// closes when it is a quarter of the way down) or with a flick that way, and goes back where it was otherwise; the
+// stylesheet slides it there. With reduced motion nothing slides: a pull opens it at once.
+function trayPull() {
+  const tray = $('today-tray'), peek = $('today-peek'), calm = matchMedia('(prefers-reduced-motion: reduce)');
+  let g = null; // the touch under way: from the line (up) or on the tray, where it began; once it pulls, the tray's height (h), how far down it is (off) and its speed (v)
+  const draw = (off) => { const on = off !== null && !calm.matches;
+    tray.classList.toggle('pull', on); tray.style.transform = on ? `translateY(${off}px)` : ''; tray.style.setProperty('--pull', on ? off / g.h : ''); };
+  const start = (up) => (e) => { const t = e.touches[0];
+    g = e.touches.length === 1 && (up || e.target.closest('#today-head') || $('thread-list').scrollTop <= 0) ? { up, x: t.clientX, y0: t.clientY, y: t.clientY, t: e.timeStamp, v: 0 } : null; };
+  const move = (e) => {
+    if (!g) return;
+    const { clientX: x, clientY: y } = e.touches[0];
+    if (!g.h) { // the first move says what the touch is: the line goes up, the tray goes down, and the list's own scroll is not ours
+      if (g.up ? y >= g.y0 : y - g.y0 <= Math.abs(x - g.x) || !e.cancelable) { if (!g.up) g = null; return; }
+      if (g.up) openToday();
+      tray.classList.add('pull'); // measured at rest, not on its way in
+      Object.assign(g, { h: tray.offsetHeight, top: g.up ? tray.getBoundingClientRect().top : g.y0 });
+    }
+    if (e.cancelable) e.preventDefault();
+    Object.assign(g, { off: Math.max(0, Math.min(g.h, y - g.top)), v: (y - g.y) / Math.max(1, e.timeStamp - g.t), y, t: e.timeStamp });
+    draw(g.off);
+  };
+  const end = (e) => {
+    const s = g, v = s && e.timeStamp - s.t <= 100 ? s.v : 0; // a finger that rested before it let go did not flick
+    g = null;
+    if (!s || !s.h) return;
+    draw(null);
+    if (!(e.type === 'touchend' ? (calm.matches && s.up) || v < -.3 || (v <= .3 && s.off < s.h * (s.up ? .75 : .25)) : !s.up)) closeToday();
+  };
   peek.addEventListener('click', openToday);
-  peek.addEventListener('touchstart', (e) => { from = e.touches[0].clientY; }, { passive: true });
-  peek.addEventListener('touchmove', (e) => { if (from !== null && from - e.touches[0].clientY > 24) { from = null; openToday(); } }, { passive: true });
-  peek.addEventListener('touchend', () => { from = null; }, { passive: true });
+  onTouch(peek, start(true), move, end);
+  onTouch(tray, start(false), move, end);
 }
 
 function closeToday() {
@@ -1825,6 +1855,42 @@ function closeToday() {
     S.todayScroll = $('thread-list').scrollTop;
     tray.close();
   }
+}
+
+// A row of Today's list answers a sideways swipe on a touch screen (docs/webchat.md, The action list and the item's
+// thread): to the right Done, to the left Later until tomorrow, each only where the row's menu has it. The row follows
+// the finger over the word of the choice. Let go past a
+// third of its width, or with a flick, and it slides off and the choice is made as its button makes it (choose); a
+// shorter swipe springs back. A drag up or down scrolls, and the screen's left 24 px are the phone's own back swipe.
+function rowSwipe() {
+  let g = null; // the touch under way: its row (li), its item and the choice each way; once it swipes, the row's width (w), how far it is (dx) and its speed (v)
+  const lean = (li, dx, word, cls) => { li.className = li.className.replace(/ (swipe|drag|past|off|left)\b/g, '') + cls; li.dataset.swipe = word; li.style.setProperty('--dx', dx); };
+  onTouch($('thread-list'), (e) => {
+    const { clientX: x, clientY: y } = e.touches[0], li = e.touches.length === 1 && x > 24 && e.target.closest('.h-list .h-block.has-menu'), it = li && listed(li.dataset.ref);
+    const pick = (...ids) => ids.map((id) => rowActs(it).find((c) => c.id === id)).find(Boolean);
+    g = it ? { li, it, x0: x, y0: y, x, t: e.timeStamp, v: 0, right: pick('done'), left: pick('later') } : null;
+  }, (e) => {
+    if (!g) return;
+    const { clientX: x, clientY: y } = e.touches[0], dx = x - g.x0, c = dx > 0 ? g.right : g.left;
+    if (!g.w && (!c || Math.abs(dx) < 1.5 * Math.abs(y - g.y0))) { g = null; return; } // the first move: up or down scrolls, and a row goes only toward a choice it has
+    Object.assign(g, { w: g.li.offsetWidth, c, dx: c ? dx : 0, v: (x - g.x) / Math.max(1, e.timeStamp - g.t), x, t: e.timeStamp });
+    lean(g.li, `${g.dx}px`, c ? c.label : '', ` swipe drag${Math.abs(g.dx) > g.w / 3 ? ' past' : ''}${dx < 0 ? ' left' : ''}`);
+  }, (e) => {
+    const s = g, v = s && e.timeStamp - s.t <= 100 ? s.v : 0; // a finger that rested before it let go did not flick
+    g = null;
+    if (!s || !s.w) return;
+    const ref = refOf(s.it), left = s.dx < 0, go = e.type === 'touchend' && s.c && Math.abs(s.dx) > (v * s.dx > 0 && Math.abs(v) > .5 ? 40 : s.w / 3);
+    if (go) S.swiped.set(ref, { word: s.c.label, cls: ` swipe past off${left ? ' left' : ''}` }); // before what waited draws: a row made again is drawn off
+    letGo(); // no click follows a swipe: what waited for one draws now
+    if (itemLi(ref) === s.li) lean(s.li, `${go ? (left ? -s.w : s.w) : 0}px`, s.c ? s.c.label : '', ` swipe${go ? ' past' : ''}${left ? ' left' : ''}`);
+    drawLater(async () => { // once it has slid: the choice, as a tap on it (a left swipe is Later's Tomorrow), and the row as it is now
+      const out = go ? await choose(s.it, s.c, left ? 'tomorrow' : undefined) : null, a = S.homeActed.get(ref);
+      if (out && out.ok && left && a) a.day = (s.c.options || []).find((o) => o.arg === 'monday'); // beside Undo: Later's other near day
+      S.swiped.delete(ref);
+      drawItem(ref);
+      if (out && !out.ok) toast(out.said || 'That did not work.');
+    }, 180);
+  });
 }
 
 const oneList = () => homeOn() && Boolean(S.me.one_list); // Home is the one place to act (docs/webchat.md, One list)
@@ -1878,18 +1944,20 @@ const askAbout = (text) => newTopic(text);
 const itemHash = (ref) => `#/item/${enc(ref)}`;
 const busyOn = (it, x) => it.state === 'working' || ((x.note || {}).last || {}).state === 'working' || Boolean((S.homeActed.get(refOf(it)) || {}).busy);
 const pushNamed = (it) => Boolean(S.named) && [...S.named].some((n) => refOf(it) === n || refOf(it).endsWith(`:${n}`));
+const rowActs = (it, x = S.homeCards.get(refOf(it)) || it) => (x.pending ? [] : x.acts || it.acts || []);
 const homeItem = (it) => {
   const ref = refOf(it), a = S.homeActed.get(ref), sel = S.item === ref, row = DONE_KINDS.has(it.kind);
-  if (a && !a.back) { // its line in its place, Undo while the window runs
+  if (a && !a.back) { // its line in its place, Undo while the window runs (and Later's other near day, after a swipe to tomorrow)
     undoTick();
     return h('li', { class: 'h-block h-gone', 'data-ref': ref }, h('p', { class: 'h-said', role: 'status' }, a.said),
       a.undo ? h('p', { class: 'h-undo' }, h('button', { type: 'button', class: 'btn small', 'data-key': `${ref}/undo`, onclick: () => undoItem(ref, a.undo) }, 'Undo'),
+        a.day ? h('button', { type: 'button', class: 'btn small', 'data-key': `${ref}/day`, onclick: () => undoItem(ref, a.undo).then(() => a.back && homeAct(a.it, 'later', a.day.arg)) }, a.day.label) : null,
         h('span', { class: 'h-quiet', 'data-end': a.end }, undoWords(a.end))) : null);
   }
-  const x = S.homeCards.get(ref) || it, busy = busyOn(it, x), c = projOf(it);
+  const x = S.homeCards.get(ref) || it, busy = busyOn(it, x), c = projOf(it), off = S.swiped.get(ref); // swiped off: out of sight until the bot answers
   // The open item draws its own buttons (actsPart), so its row shows no menu while it is open.
-  const acts = !x.pending ? x.acts || it.acts || [] : [], menu = acts.length > 0 && !row && !sel, open = menu && S.rowMenu === ref;
-  return h('li', { class: `${row ? '' : `req u-${it.urgency || 'calm'} `}h-block${sel ? ' sel' : ''}${pushNamed(it) ? ' named' : ''}${menu ? ' has-menu' : ''}`, 'data-ref': ref },
+  const acts = rowActs(it, x), menu = acts.length > 0 && !row && !sel, open = menu && S.rowMenu === ref;
+  return h('li', { class: `${row ? '' : `req u-${it.urgency || 'calm'} `}h-block${sel ? ' sel' : ''}${pushNamed(it) ? ' named' : ''}${menu ? ' has-menu' : ''}${off ? off.cls : ''}`, 'data-ref': ref, 'data-swipe': off && off.word },
     h('a', { class: row ? 'h-row' : 'req-head h-item', href: itemHash(ref), 'aria-current': sel ? 'true' : null, title: row ? null : it.title,
       'data-key': `${ref}/head`, 'data-pane': 'head', onclick: (e) => { e.preventDefault(); openItem(ref); } },
     ...(row ? [h('span', { class: `h-by by-${it.by}` }, it.by === 'you' ? 'You' : B.assistant), h('span', { class: 'h-title' }, it.title), h('time', {}, hm(it.at))]
@@ -2089,7 +2157,7 @@ function lensHome(box, x, room) {
 // A choice acts at once (POST /api/home/act) and the card says what the bot did; one it can take back
 // offers Undo, counting down to the end of the bot's window (`undo_until`). The item holds its place from the tap until
 // then, though Home read again lacks it. No choice sends: Send is the request's card, opened in its item.
-Object.assign(S, { homeOpen: '', homeCards: new Map(), homeActed: new Map(), homeSaid: new Map(), homeIn: null, itemSeq: {}, undoMs: 30000,
+Object.assign(S, { homeOpen: '', homeCards: new Map(), homeActed: new Map(), homeSaid: new Map(), swiped: new Map(), homeIn: null, itemSeq: {}, undoMs: 30000,
   homeTop: {}, homeMore: new Set(), homeNotes: {} });
 const ready = (x) => Boolean(x && x.deeper && x.deeper.state === 'ready' && !x.deeper.stale);
 // The milliseconds left of the bot's Undo window ending at `until` (its clock's seconds); a clock far from the bot's reads its whole window.
@@ -3549,7 +3617,7 @@ function dialogs() {
     });
     // The swipe: a finger that starts on a docked sheet scrolled to its top and goes 80px down, not sideways.
     const atTop = (t) => { for (let a = t; a && a !== d.parentElement; a = a.parentElement) if (a.scrollTop > 0) return false; return true; };
-    const start = (x, y, t) => { const r = d.getBoundingClientRect(); swipe = r.bottom >= innerHeight - 2 && r.top > 8 && atTop(t) ? { x, y } : null; };
+    const start = (x, y, t) => { const r = d.getBoundingClientRect(); swipe = d.id !== 'today-tray' && r.bottom >= innerHeight - 2 && r.top > 8 && atTop(t) ? { x, y } : null; }; // Today's tray follows the finger (trayPull)
     const end = (x, y) => { if (swipe && y - swipe.y > 80 && Math.abs(x - swipe.x) < y - swipe.y) d.close(); swipe = null; };
     d.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') start(e.clientX, e.clientY, e.target); });
     d.addEventListener('pointerup', (e) => { if (e.pointerType === 'touch') end(e.clientX, e.clientY); });
@@ -6488,7 +6556,8 @@ async function init() {
   }, true));
   if ($('logo').complete && !$('logo').naturalWidth) $('logo').dispatchEvent(new Event('error'));
   window.addEventListener('hashchange', () => { S.leaving = ''; if (!S.halted) route(); }); // a stopped app renders nothing
-  peekPull();
+  trayPull();
+  rowSwipe();
   $('today-close').addEventListener('click', closeToday);
   $('thread-list').addEventListener('scroll', () => {
     if (todayVisible()) S.todayScroll = $('thread-list').scrollTop;

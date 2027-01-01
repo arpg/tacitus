@@ -788,11 +788,16 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
   #today-peek:not([hidden]) { display: flex; }
   body.side #today-close { display: none; }
   body:is(.kb, .talk-full) #today-peek { display: none; }
-  #today-tray[open] { position: fixed; inset: auto 0 0; display: flex; width: 100%; max-width: none;
+  /* The tray slides up from the foot as it opens and back down as it closes; under a finger it follows (app.js, trayPull). */
+  #today-tray { position: fixed; inset: auto 0 0; width: 100%; max-width: none;
     height: min(calc(var(--app-h, 100dvh) * .8), 760px); max-height: none; margin: 0; padding: 0;
     border: 1px solid var(--border-strong); border-bottom: 0; border-radius: var(--r-xl) var(--r-xl) 0 0;
-    background: var(--bg); color: var(--text); }
-  #today-tray::backdrop { background: var(--scrim); }
+    background: var(--bg); color: var(--text); z-index: 30; transform: translateY(100%); pointer-events: none;
+    transition: transform .3s var(--ease), overlay .3s allow-discrete, display .3s allow-discrete; }
+  #today-tray[open] { display: flex; transform: none; pointer-events: auto; }
+  #today-tray::backdrop { background: var(--scrim); opacity: 0; transition: opacity .3s var(--ease), overlay .3s allow-discrete, display .3s allow-discrete; }
+  #today-tray[open]::backdrop { opacity: calc(1 - var(--pull, 0)); } #today-tray.pull, #today-tray.pull::backdrop { transition: none; }
+  @starting-style { #today-tray[open] { transform: translateY(100%); } #today-tray[open]::backdrop { opacity: 0; } }
   #today-tray #threads { flex: 1; border: 0; }
   body.kb #today-tray[open] { height: var(--app-h, 100dvh); border-radius: 0; }
   #today-close { display: inline-flex; }
@@ -834,7 +839,7 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
    Today its slim column at the right, wherever the fold falls (docs/webchat.md, Today beside chat). */
 
 /* Give the composer all of the visual viewport while the keyboard is up. */
-body.talk-full #channels, body.talk-full #threads { display: none; }
+body.talk-full #channels, body.talk-full > #threads { display: none; }
 body.talk-full #thread { grid-area: 1 / 1 / -1 / -1; }
 body.talk-full #thread > .bar { flex-wrap: nowrap; padding: max(4px, env(safe-area-inset-top)) 8px 4px; }
 body.talk-full .t-heads { flex-basis: auto; }
@@ -1160,7 +1165,14 @@ a.h-row .h-title { text-decoration: underline; text-underline-offset: 2px; }
 .h-list-head { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 4px 16px; }
 .h-list-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 14px; }
 .h-list > .h-items { gap: 0; }
-.h-list .h-block { border-width: 1px 0 0 6px; border-radius: 0; box-shadow: none; }
+.h-list .h-block { border-width: 1px 0 0 6px; border-radius: 0; box-shadow: none; touch-action: pan-y; }
+/* A row under a sideways swipe (app.js, rowSwipe) moves by --dx, a length the browser can slide; the word of the choice shows in the gap it leaves. */
+@property --dx { syntax: "<length-percentage>"; inherits: true; initial-value: 0px; }
+.h-block.swipe { overflow: visible; transform: translateX(var(--dx)); transition: --dx .18s var(--ease); } .h-block.swipe.drag { transition: none; }
+.h-block.swipe.off { --dx: 100%; } .h-block.swipe.off.left { --dx: -100%; } .h-block.swipe.off::before { width: calc(100% + 6px); } /* off until the bot answers: its whole place, its edge too */
+.h-block.swipe::before { content: attr(data-swipe); position: absolute; inset: -1px calc(100% + 6px) 0 auto; display: flex; align-items: center; box-sizing: border-box;
+  width: max(var(--dx), -1 * var(--dx)); padding: 0 16px; overflow: hidden; background: var(--hover); color: var(--muted); font-weight: 600; white-space: nowrap; }
+.h-block.swipe.left::before { inset-inline: 100% auto; justify-content: flex-end; } .h-block.swipe.past::before { color: var(--text); }
 :is(.h-list, .h-peek) .h-block.has-menu { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 :is(.h-list, .h-peek) .h-block > .h-acts { grid-column: 1 / -1; padding: 0 12px 8px; }
 :is(.h-list, .h-peek) .h-acts .btn { padding: 4px 12px; font-size: 14px; }

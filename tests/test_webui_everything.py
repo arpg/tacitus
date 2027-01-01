@@ -79,7 +79,7 @@ def open_at(app, width, height, **kw):
 
 def talk(page):
     from playwright.sync_api import expect
-    if page.locator("#today-tray").is_visible():
+    if page.evaluate("$('today-tray').open"):
         page.locator("#today-close").click()
     expect(page.locator("#messages .trow").first).to_be_visible()
     settled(page)
