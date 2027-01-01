@@ -4536,6 +4536,14 @@ lists the places and the conversations the app holds. The arrows move, Enter or 
 ends it; opened again, the box holds the words of the last look,
 selected. On a phone the box is the whole screen.
 
+A press shows. A touch screen has no hover, so what is under a finger
+answers while the finger is down: a button, an icon and a menu's row, and
+the things tapped most, which take the same pressed ground (`--hover`): a
+row of Today, of Find and of Projects, a colour that is not picked, a
+Recent button, and a conversation's row on its reply line, which shows
+its edge too since it lies on the page's own ground. Nothing changes at
+rest, and a press on a card or a button inside a row moves only that.
+
 The owner's own actions. On a message, "..." beside its time
 (with a mouse, on hover or focus) or a long press (500 ms, held still, on
 a touch screen) opens a strip: the five reactions, pressed when they are

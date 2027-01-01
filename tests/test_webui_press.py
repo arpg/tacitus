@@ -3,8 +3,9 @@ finger up (a stream event, Home's read, a timer that draws), and a browser
 drops the click of a control replaced meanwhile: a tap on Send that sends
 nothing. The app holds what would draw until the press is over (PRESS in
 app.js), then draws it. Beside it: a search cleared as a conversation opens
-never paints the list over it, and `wait_for` lets a test's own request
-handlers run. Made-up data only."""
+never paints the list over it, `wait_for` lets a test's own request
+handlers run, and on a phone a row or a chip shows that it is pressed.
+Made-up data only."""
 from __future__ import annotations
 
 import sys
@@ -110,6 +111,50 @@ def test_a_press_on_a_row_of_find_counts_when_the_answer_comes_before_the_finger
         expect(page.locator("#text")).to_have_value("weekly")
     finally:
         let.set()
+    assert not errors, errors
+
+
+def test_on_a_phone_a_row_or_a_chip_under_a_finger_shows_it_is_pressed(app):
+    """A phone has no hover, so the things a person taps most answer the
+    press itself: a row of Today, a conversation's row, a colour that is
+    not picked, a Recent button, a row of Find and a row of Projects take
+    the pressed ground while the finger is down, and their own again when
+    it slides off. A conversation's row shows it on its reply line, with
+    the line's edge."""
+    from playwright.sync_api import expect
+    page, stub, errors = item_app(app, (382, 678), {})
+    for name in ("First field project", "Second field project", "Third field project"):
+        stub.add_room(name)
+    wait_for(lambda: page.evaluate("S.lastSeq") >= stub.eseq)
+    token = page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--hover').trim()")  # a constant of the stylesheet
+    hover = "rgb({}, {}, {})".format(*(int(token[i:i + 2], 16) for i in (1, 3, 5)))
+
+    def answers(under, painted=None, edge=False):
+        painted = painted or under
+        ground = lambda: painted.evaluate("(el) => getComputedStyle(el).backgroundColor")  # noqa: E731
+        wait_for(lambda: ground() != hover)  # at rest it has its own ground
+        held_down(page, under)
+        wait_for(ground, equals=hover)
+        if edge:
+            wait_for(lambda: painted.evaluate("(el) => getComputedStyle(el).borderTopColor.includes('rgba(0, 0, 0, 0)')"), equals=False)
+        page.mouse.move(5, 5)
+        page.mouse.up()
+        wait_for(lambda: ground() != hover)
+
+    today = page.locator(".h-list .h-block:not(.sel)").nth(1)
+    answers(today.locator("> a"), today)
+    page.click("#today-close")
+    row = page.locator(f'#messages .trow[data-thread="{W.WEEKLY}"]')
+    answers(row.locator(".msg .text").first, row.locator(".rline"), edge=True)
+    answers(page.locator("#channel-list .chip.room:not(.on)").first)
+    answers(page.locator("#recent .rc").first)
+    page.click("#search-open")
+    answers(page.locator("#find-list .f-row:not(.on)").first)
+    page.keyboard.press("Escape")
+    page.click("#all-rooms")
+    project = page.locator("#ex-list .ex-row:not(.on)").first
+    answers(project.locator(".f-title"), project)
+    expect(page.locator("dialog#explorer")).to_be_visible()  # a finger that slid off picked nothing
     assert not errors, errors
 
 
