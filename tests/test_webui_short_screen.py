@@ -2,9 +2,9 @@
 foldable phone on its side (867x587 open, 951 in Safari, 669 and 594 wide)
 and any phone with its keyboard up. Home and the conversation side by side
 on a phone on its side; with the keyboard up the pane that holds the field
-takes all the keyboard leaves, its header one row and its box at the
-visual viewport's foot; under 480px tall an open conversation takes the
-screen; Earlier and the dialogs fit what the
+takes all the keyboard leaves, an open conversation's header one row and
+its box at the visual viewport's foot; on a phone an open conversation
+takes the screen; Earlier and the dialogs fit what the
 screen shows, and so does the status sheet with its history. The keyboard
 comes two ways: the window shrinks with it (iOS 27), or only the visual
 viewport does (older iOS). Made-up data only.
@@ -234,10 +234,16 @@ def test_under_480px_tall_chat_keeps_the_composer_and_today_available(app):
     page, stub, errors = open_at(app, 594, 360)
     expect(page.locator("#messages")).to_be_visible()
     expect(page.locator("#composer")).to_be_in_viewport(ratio=1)
+    open_today(page)
+    expect(page.locator("#today-tray")).to_be_in_viewport(ratio=1)
+    page.locator("#today-close").click()
     page.locator("#messages .trow .rline").last.click()
     expect(page.locator("#to-channel")).to_be_visible()
     expect(page.locator("#thread-state")).to_be_visible()
-    open_today(page)
+    expect(page.locator("#channels, #today-peek")).to_have_count(2)
+    expect(page.locator("#channels")).to_be_hidden()  # an open conversation has the screen: one row, its own
+    expect(page.locator("#today-peek")).to_be_hidden()
+    page.evaluate("goTo('#/home')")  # a link to Home still brings Today over it
     expect(page.locator("#today-tray")).to_be_in_viewport(ratio=1)
     page.locator("#today-close").click()
     expect(page.locator("#thread-state")).to_be_visible()

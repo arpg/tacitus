@@ -70,7 +70,7 @@ def test_a_link_to_a_thread_opens_it_over_its_channel_and_back_goes_to_the_chann
     page.goto(page.url.split("#")[0] + link)
     expect(page.locator("#thread-title")).to_contain_text("Weekly plan")
     expect(page.locator(f"#messages .msg[data-id='{weekly[1]['id']}']")).to_have_class(re.compile(r"\bhit\b"))
-    expect(page.locator("#to-channel")).to_have_text("Chat")
+    expect(page.locator("#to-channel")).to_have_attribute("aria-label", "Back to Everything")
     page.click("#to-channel")
     expect(page.locator(f"#messages .trow[data-thread='{W.WEEKLY}']")).to_be_visible()
     expect(page.locator("#thread-title")).to_be_hidden()
@@ -94,7 +94,7 @@ def test_back_in_a_conversation_leaves_history_as_the_phones_own_back_does(app):
     page.evaluate("goTo(location.hash)")  # the address already on show makes no entry: this one keeps what it holds
     wait_for(lambda: page.evaluate("history.state.pick"), equals=room)
     page.locator("#messages .trow .rline").first.click()  # Chat, then the project's list, then its conversation
-    expect(page.locator("#to-channel")).to_have_text("Example project")
+    expect(page.locator("#to-channel")).to_have_attribute("aria-label", "Back to Example project")
     page.evaluate("$('to-channel').click(); $('to-channel').click()")  # two taps before the page moves
     expect(page.locator("#to-channel")).to_be_hidden()
     expect(page.locator("#talk-name")).to_have_text("Example project")  # one step back, not two
@@ -158,3 +158,40 @@ def test_earlier_threads_come_as_the_scroll_reaches_the_top(app):
     expect(page.locator("#messages > .more")).to_have_count(0)
     wait_for(lambda: abs(top.bounding_box()["y"] - at) < 2)  # the earlier ones above it: nothing moved under the finger
     assert not errors, errors
+
+
+def test_on_a_phone_an_open_conversation_is_one_row_and_on_a_computer_the_top_row_stays(app):
+    """An open conversation's header is one row: Back (an arrow, its label
+    names the list it opens), the title, Claude and Done. On a phone it is
+    the only row: the top row and the line for Today are hidden, as with
+    the keyboard up, and Back brings them back with the list. On a
+    computer the top row stays above it."""
+    from playwright.sync_api import expect
+    import home_fixtures as F
+    import webui_stub_server as W
+    rows = "[...document.querySelectorAll('#channels, #thread > .bar')].map((e) => Math.round(e.getBoundingClientRect().height))"
+    page, stub, errors = app(**PHONE, home=F.payload("normal", dm=W.DM, main=W.MAIN), home_src=lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN))
+    _talk(page)
+    wait_for(lambda: page.evaluate(rows), equals=[53, 0])  # a list: the top row, and no header of its own
+    expect(page.locator("#today-peek")).to_be_visible()
+    page.locator(f'#messages .trow[data-thread="{W.WEEKLY}"] .rline').click()
+    expect(page.locator("#thread-title")).to_contain_text("Weekly plan")
+    wait_for(lambda: page.evaluate(rows), equals=[0, 53])
+    back = page.locator("#to-channel")
+    expect(back).to_have_attribute("aria-label", "Back to Everything")
+    expect(back).to_have_text("")  # the arrow alone
+    expect(page.locator("#channels")).to_be_hidden()
+    expect(page.locator("#today-peek")).to_be_hidden()
+    wait_for(lambda: page.evaluate("(r => [Math.round(r.top), $('thread-title').clientWidth >= 60])($('thread').querySelector('.bar').getBoundingClientRect())"),
+             equals=[0, True])
+    back.click()
+    expect(page.locator("#all-rooms")).to_be_visible()
+    expect(page.locator("#today-peek")).to_be_visible()
+    wide, _stub, errors2 = app()
+    _talk(wide)
+    wide.locator(f'#messages .trow[data-thread="{W.WEEKLY}"] .rline').click()
+    expect(wide.locator("#thread-title")).to_contain_text("Weekly plan")
+    wait_for(lambda: wide.evaluate(rows), equals=[53, 53])
+    expect(wide.locator("#all-rooms")).to_be_visible()
+    expect(wide.locator("#talk-name")).to_have_text("Everything")  # the list Back opens
+    assert not errors and not errors2, (errors, errors2)

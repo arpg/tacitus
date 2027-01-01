@@ -85,6 +85,7 @@ def test_with_nothing_typed_the_conversations_come_in_recents_order(app):
     wait_for(lambda: stub.recent_gets > reads)  # Recent is read at the start, whatever list is on show
     recent = ["Here is the figure.", "Draft a reply to the budget question from the example lab."]
     wait_for(lambda: page.evaluate("recents().map(threadTitle)"), equals=recent)
+    expect(page.locator("#messages .trow", has_text="Project notes live here.")).to_be_visible()  # the project's list is read
     page.click("#search-open")
     found = page.locator("#find-list .f-conversations .f-title")
     for i, title in enumerate([*recent, "Project notes live here."]):  # then the project's own, the list read first
@@ -203,6 +204,8 @@ def test_on_a_phone_the_box_is_the_whole_screen(app):
     page.locator(".f-row.f-messages").click()
     expect(page.locator("#thread")).to_be_visible()
     expect(page.locator("#messages .msg.hit")).to_have_count(1)
+    expect(page.locator("#search-open")).to_be_hidden()  # an open conversation has the screen: its own row alone
+    page.click("#to-channel")
     page.click("#search-open")
     page.click("dialog#find >> text=Close")
     expect(page.locator("dialog#find")).to_be_hidden()

@@ -335,7 +335,7 @@ def test_a_row_opens_its_thread_in_place_and_back_finds_the_list_where_it_was(ap
     proj = page.locator("#thread-proj")
     expect(proj).to_have_text("Example project")
     expect(proj).to_have_attribute("aria-label", "Go to Example project")
-    expect(page.locator("#to-channel")).to_have_text("Chat")
+    expect(page.locator("#to-channel")).to_have_attribute("aria-label", "Back to Everything")
     expect(page.locator("#text")).to_have_attribute("placeholder", "Reply")
     page.fill("#text", "Add the week to the plan")
     page.press("#text", "Enter")
@@ -452,7 +452,7 @@ def test_links_to_a_project_s_thread_open_it_from_everything_and_from_the_projec
     expect(page.locator("#thread-title")).to_contain_text("Draft the abstract")
     expect(page.locator("#all-rooms")).to_have_attribute("data-room", c['room'])
     expect(page.locator("#thread-proj")).to_be_hidden()
-    expect(page.locator("#to-channel")).to_have_text("Ocean sensors paper")
+    expect(page.locator("#to-channel")).to_have_attribute("aria-label", "Back to Ocean sensors paper")
     # From another project, a link moves the pick to the thread's own.
     notes = next(m for m in stub.messages if m["text"] == "Project notes live here.")
     other = "#/" + W.ROOM + "/" + notes["thread_key"]

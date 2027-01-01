@@ -29,3 +29,10 @@
 - **The list's own search is gone.** Find or ask searches every place at
   once. It cannot be held to one project, and it shows five results of a
   kind, or thirty when you pick one kind.
+- **An open conversation has one row at its top.** Back is an arrow at
+  the left, then the conversation's title, Claude and Done. A
+  conversation you opened from Everything shows its project as a square
+  in its colour (with its name beside it where there is room); tap it to
+  pick the project. On a phone the open conversation takes the whole
+  screen: the top row and the line that opens Today come back when you
+  tap Back. On a computer the top row stays.

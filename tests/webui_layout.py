@@ -22,7 +22,9 @@ class, at every window size the app meets.
     overlap, and one that covers most of a pane dims the rest of it;
   - place: the top row's control is whole inside its row with room for a
     word of its name, a picked project's colour shows under the row, and
-    the open Projects menu marks the row the control names.
+    the open Projects menu marks the row the control names;
+  - header: an open conversation's header is one row, each part inside
+    it, with room for the title's words.
 
 `SIZES` is the grid: the computer's windows, the phones' screens (the
 owner's foldable among them) and the keyboard-up sizes of the short-screen
@@ -571,6 +573,15 @@ RULES = r"""() => {
     if (c.l < b.l - 1 || c.r > b.r + 1 || c.t < b.t - 1 || c.b > b.b + 1 || c.r > VW.r + 1) say('place', `${label(ctl)} is not whole inside the top row`);
     if (name.clientWidth < 40) say('place', `the control's name is ${name.clientWidth}px wide`);
     if (document.body.classList.contains('lensed') && !/inset/.test(cs(bar).boxShadow)) say('place', 'a project is picked and the top row has no line in its colour');
+  }
+  // An open conversation's header: one row, each part of it inside the row, and room for the title's words.
+  const head = document.querySelector('#thread > .bar'), title = document.getElementById('thread-title');
+  if (head && seen(head) && !none(R(head), 1)) {
+    const hr = R(head);
+    if (hr.b - hr.t > 60) say('header', `the conversation's header is ${Math.round(hr.b - hr.t)}px high, more than one row`);
+    for (const kid of head.children) { const k = R(kid);
+      if (!none(k, 1) && seen(kid) && (k.l < hr.l - 1 || k.r > hr.r + 1 || k.t < hr.t - 1 || k.b > hr.b + 1)) say('header', `${label(kid)} runs out of the conversation's header`); }
+    if (title.clientWidth < 60) say('header', `the conversation's title is ${title.clientWidth}px wide`);
   }
   const menu = document.getElementById('explorer');
   if (menu && menu.open && name) {

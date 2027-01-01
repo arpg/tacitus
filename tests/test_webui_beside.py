@@ -603,6 +603,8 @@ def test_a_message_in_a_picked_project_goes_to_its_conversation(app, width):
     expect(page.locator("#room")).to_be_hidden()
     wait_for(lambda: page.evaluate("S.channels.some((c) => channelName(c) === 'Spring workshop')"), 10)  # its project, once bound
     talk_open(page)
+    if width < 900:  # the request's conversation has a phone's screen: back to the list, where the top row is
+        page.click("#to-channel")
     expect(project_row(page, name="Spring workshop")).to_be_visible()
     assert not errors, errors
 

@@ -173,6 +173,8 @@ def test_new_project_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(a
     # The bot answers there, and the project arrives in the Projects menu.
     expect(page.locator("#messages .msg.bot")).to_contain_text("Opened #ea-spring-tour")
     wait_for(lambda: page.evaluate("S.channels.some((c) => channelName(c) === 'spring-tour')"))
+    if size == "phone":  # the request's conversation has the screen: back to the list, where the top row is
+        page.click("#to-channel")
     expect(project_row(page, name="spring-tour").locator(".f-title")).to_have_text("spring-tour")
     page.keyboard.press("Escape")
     if size == "phone":

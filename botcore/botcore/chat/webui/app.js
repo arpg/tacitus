@@ -87,7 +87,6 @@ const S = {
   sending: false,
   push: undefined,      // {reg, key, sub} once the toggle is ready
   states: new Map(),    // channel + thread key -> {state, by, reason, at, stale}
-  tag: '',              // the project a new message is tagged with: a room id, or none
   offers: new Map(),    // channel + thread key -> the room a new topic's words named (the bot's `suggest`)
   card: 0,              // the welcome's card on show
   welcomed: false,      // the welcome had its chance on this page
@@ -125,7 +124,7 @@ function useBrand(b, keep = true) {
 }
 // The window names where you are (Chat, a project, a thread or an item), then the app; first how many items wait on the owner.
 const pageTitle = () => `${waitingAll() ? `(${waitingAll()}) ` : ''}${S.where ? `${S.where} · ` : ''}${B.product}`;
-const CHAT = 'Chat'; // the main conversation's name in its header, its tab and the window
+const CHAT = 'Chat'; // the main conversation's name in the window's title (the top row's control says Everything)
 // The names in the page's own markup (each [data-brand] element, the title, the labels and Settings' foot).
 function drawBrand() {
   if (S.halted) return; // the refusal took the page
@@ -1375,10 +1374,8 @@ function talkHead() {
   $('talk-name').textContent = here;
   ctl.classList.toggle('room', sq); ctl.style.setProperty('--room-color', (sq && place.color) || '');
   if (sq) ctl.dataset.room = place.id; else delete ctl.dataset.room;
-  $('channel-back-name').textContent = room ? channelName(room) : backHash() === hashFor(S.channel) ? name : CHAT;
   $('thread').classList.toggle('in-thread', open);
   // A project's thread opened from Everything: the project in the header, a tap that picks it.
-  $('thread').classList.toggle('away', away);
   const pj = $('thread-proj');
   pj.hidden = !away;
   if (away && pj.dataset.room !== `${c.id}\n${channelName(c)}\n${c.color}`) {
@@ -1397,6 +1394,7 @@ function talkHead() {
   // Something new in the list the way back opens, beside the thread on screen.
   $('back-new').hidden = !open || !newIn(room ? S.pick : m && everyPlace(c) ? EVERY : S.channel, (ch, tk) => ch === S.channel && tk === S.thread);
   ctl.setAttribute('aria-label', `Project: ${here}${$('all-new').hidden ? '' : ', new messages'}`);
+  $('to-channel').setAttribute('aria-label', `Back to ${here}${$('back-new').hidden ? '' : ', new messages'}`);
 }
 
 // The channel's rows: each thread once, as its first message, then the cards in it that wait for a tap (so nothing
@@ -2779,6 +2777,7 @@ async function route() {
   else if (!inThread()) S.pick = projectRoom(c) ? ch : '';
   else if (S.pick && S.pick !== ch) S.pick = projectRoom(c) ? ch : '';
   if (kept !== S.pick) try { history.replaceState({ ...(history.state || {}), pick: S.pick }, ''); } catch { /* the pick lasts this page */ }
+  shape();
   composerView();
   swapDraft();
   stateShown();
@@ -4071,15 +4070,15 @@ function fitViewport() {
   shape();
 }
 
-// An item thread on a phone and a chat field with the keyboard up use the full visual viewport; a phone on its side
-// keeps Today beside chat.
+// An item's thread or an open conversation on a phone, and a chat field with the keyboard up, take the whole
+// visual viewport: no top row and no line for Today over them. A phone on its side keeps Today beside chat.
 function shape() {
   if (S.halted) return; // the refusal took the page
   const b = document.body.classList;
   // A phone on its side, 760px wide and up (the Duo open in landscape too): Today beside chat, as on a computer.
   const side = homeOn() && !WIDE.matches && window.innerWidth >= 760 && bare > 0 && bare < window.innerWidth;
   if (side !== b.contains('side')) { b.toggle('side', side); if (S.ready) placeToday(); }
-  const full = wasKeyboard && Boolean(lastField && $('thread').contains(lastField)) || !docked() && Boolean(S.item);
+  const full = wasKeyboard && Boolean(lastField && $('thread').contains(lastField)) || !docked() && (Boolean(S.item) || inThread());
   [['low', bare > 0 && bare < 480], ['kb', wasKeyboard], ['talk-full', full]].forEach(([c, on]) => b.toggle(c, on));
 }
 

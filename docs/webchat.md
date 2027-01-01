@@ -2809,7 +2809,8 @@ you", "1 waits on you"), and a caret at the right. With nothing waiting
 it says "Nothing waits on you" in the muted colour, with no badge; until
 Today is read it says "Today". It is the one control that opens Today
 there: tap it or pull it up to open the tray. The top bar has no Today
-button. The keyboard up, or an item open, hides the line. Close the tray
+button. The keyboard up, an item open, or a conversation open hides the
+line (An open conversation on a phone, below). Close the tray
 with its close
 button, Escape, a tap outside, or a drag down. A row
 opens its item thread in chat. Back in that thread returns to Today at
@@ -2845,8 +2846,8 @@ line and no tray. Turned upright, Today goes back into the tray.
 **A short screen.** A phone on its side below 760 px (the folded phone
 closed, in landscape) uses the Today tray and its line, so chat keeps
 the width. With the
-keyboard up, the chat composer sits at the foot of the visible viewport
-and the chat header fits on one row. The Today tray and dialogs fit in
+keyboard up, the chat composer sits at the foot of the visible viewport;
+an open conversation keeps its one-row header and a list has none. The Today tray and dialogs fit in
 the space the keyboard leaves. Below 560 px, a topic's Claude and Done
 buttons return when the keyboard goes down. With the keyboard up the
 top row is hidden, so the project is changed with the keyboard down.
@@ -2966,9 +2967,11 @@ the row (each row of `GET /api/channels/{ch}/threads` carries `last`, the
 newest reply, and `cards`, the cards that wait: `WebStore.threads`). A
 thread the owner named carries the name over its row. A tap on a row or
 its reply line opens the thread in the same pane (`#/<place>/<thread>`):
-a row back to the channel over its title, Claude (while Claude is set up on
-the computer) and Done in its header,
-and its own box, which replies in it. The channel's box starts a new
+its header is one row at every width, with Back (an arrow alone, whose
+label says where it goes: "Back to Everything", "Back to <project>"),
+the thread's project when it was opened from Everything, the thread's
+title on one line, Claude (while Claude is set up on the computer) and
+Done; and its own box, which replies in it. The channel's box starts a new
 top-level message, a stored thread of its own; the channel stays on show
 with the new row at its foot, where the reply line shows the answer
 coming. There is no New topic and no Earlier: the channel's scroll is the
@@ -2991,9 +2994,16 @@ The thread opens in the conversation's pane at every width. The owner's
 window (about 1187px) splits Home and the conversation at its centre, so a
 third pane would leave each under 400px; at 1440px a thread beside the
 channel would give each about 440px beside Home. One pane keeps one box
-on screen, so where a message goes is never in doubt. With a one-row
-header (the keyboard up, a screen under 480px tall) the way back and the
-thread's title share the row.
+on screen, so where a message goes is never in doubt.
+
+**An open conversation on a phone** (any screen where Today is a tray:
+under 900 px and not a phone on its side) takes the whole screen, as an
+item's thread does (`shape`, `body.talk-full`): one row, its own header,
+and no top row and no line for Today over it. Back returns to the list,
+where the top row (the control, Find or ask, the light, Settings) and
+the line are. A link to Home and a notification still bring Today over
+an open conversation. On a computer, and on a phone on its side, the top
+row stays above the conversation's header.
 
 **Everything.** With Everything picked, the conversation beside Home is
 one list of the threads of every conversation the owner has, so a thread
@@ -3029,7 +3039,8 @@ the row he left.
 A row opens its thread in place, with Everything still picked and Home
 not narrowed; the header names the thread's project in its colour, and a
 tap on it picks the project (the control, Home and its list), as its
-row in the Projects menu would. The row back reads the assistant's name and goes to Everything's
+row in the Projects menu would (in a narrow pane and on a phone the
+project shows as its square alone, its name in the label). Back goes to Everything's
 list, where the row he opened is where it was on screen. The thread's box
 replies in it. Under Everything the box starts a thread in the EA channel
 ("Message <assistant>"); with a project picked the list is the project's
@@ -3073,11 +3084,11 @@ when its transcript passes `rooms.rotate_bytes`
 until twice that), and the new one starts from the pack and the journal.
 A `#tmp-` room mirrors one session the same way.
 
-**Done** is a thread's: on its row and in its header once open. The
-channel's header keeps the conversation's name (in its colour in a
-project) and the search. No number stands in it: the way back carries a
+**Done** is a thread's: on its row and in its header once open. A list
+has no header; the top row's control names it. No number stands in an
+open conversation's header: Back carries a
 dot when the list it opens has something new in another conversation (One
-number).
+number), and its label then ends ", new messages".
 
 **A message for a project** is written with the project picked: the box
 then says "Message <project>" and starts a thread in that project's
@@ -4336,7 +4347,7 @@ key, a route, an event name) or on its short `NOT_SHOWN` list is
 skipped. Text the bot sends (messages, cards, its error answers, the
 Settings rows) is the bot's. The app names the fixed channels by kind,
 not by the bot's names, where it shows one (the top row's control and
-the row back): "Everything" (`main`; the box and the messages say the
+Back's label): "Everything" (`main`; the box and the messages say the
 assistant's own name), "Action
 requests" (`dm`), "Scheduling" (`sched`) and "Mail digests" (`digest`),
 and the rooms each by its name without the `ea-` prefix. The links keep

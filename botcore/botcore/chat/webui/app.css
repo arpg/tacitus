@@ -129,18 +129,10 @@ body.lensed #channels { box-shadow: inset 0 -3px 0 var(--lens); }
   background: var(--panel);
 }
 /* The conversation scrolls under its header, which is opaque: nothing that scrolls beneath it shows through its
-   words. The header names the conversation (the assistant, or the project in its colour) over its topic. */
+   words. One row: Back, the project's square when the thread was opened from Everything, the title, Claude and Done. */
 #thread > .bar { position: relative; z-index: 2; flex: none; padding-top: 4px; }
-.bar h1, .bar h2 {
-  flex: 1;
-  margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -.01em;
-  overflow: hidden; overflow-wrap: anywhere; /* a long name wraps to a second line before it is cut */
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-}
+#thread-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; color: var(--muted); font-size: 13px; font-weight: 500; line-height: 1.2;
+  white-space: nowrap; text-overflow: ellipsis; }
 .logo { border-radius: 7px; margin-right: 8px; vertical-align: -5px; }
 
 .live { width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; color: var(--muted); background: currentColor;
@@ -192,18 +184,10 @@ button, select, textarea, input { font: inherit; color: inherit; }
 :is(.h-list .h-block:not(.sel), :is(#find, #explorer) .f-row):active:not(:has(button:active)), #all-rooms:active, .trow:active:not(:has(:is(.card, button):active)) .rline { background: var(--hover); transition: background-color .15s, border-color .15s; } /* under a finger, as a button; nothing at rest */
 .trow:active:not(:has(:is(.card, button):active)) .rline { border-color: var(--border-strong); } /* on the page's own ground that tint is faint: the line's edge too */
 .icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.t-heads { flex: 1; min-width: 0; display: grid; line-height: 1.25; }
-.bar #thread-title { overflow: hidden; color: var(--muted); font-size: 13px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; display: block; }
-/* A list has no header of its own: the top row names it. An open thread's header: a row back to the channel over
-   the thread's title, then Claude and Done. */
+/* A list has no header of its own: the top row names it. */
 #thread:not(.in-thread) > .bar { display: none; }
 body.talk-full #thread:not(.in-thread) { padding-top: env(safe-area-inset-top); } /* the keyboard up: no top row over it */
-#to-channel { display: inline-flex; align-items: center; gap: 2px; min-height: 28px; margin-left: -6px; padding: 0 6px 0 0; border: 0; border-radius: var(--r-s);
-  background: none; color: var(--accent); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#to-channel[hidden] { display: none; } #to-channel svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-#channel-back-name { overflow: hidden; text-overflow: ellipsis; }
-@media (pointer: coarse) { #to-channel { min-height: 44px; } }
-body.lensed #channel-back-name::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: var(--lens); }
+#to-channel { position: relative; margin-left: -6px; color: var(--accent); } #to-channel .new-dot { position: absolute; top: 9px; right: 7px; }
 /* A thread's row in its channel: the first message, the cards in it that wait for a tap, and its reply line. */
 .trow { max-width: 760px; margin: 0 auto; padding: 2px 0 6px; cursor: pointer; }
 .trow + .trow { border-top: 1px solid var(--border); }
@@ -219,17 +203,13 @@ body.lensed #channel-back-name::before { content: ""; display: inline-block; wid
 /* Everything (docs/webchat.md, Everything): a row's project as a small tag in its first message's line; an open
    thread's project in its header, a tap that picks it. */
 .r-proj { min-width: 0; max-width: 55%; overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
-#thread-proj { display: inline-flex; align-items: center; justify-self: start; min-width: 0; max-width: 100%; min-height: 28px; padding: 0 10px;
+#thread-proj { display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0; max-width: 35%; min-height: 28px; padding: 0 10px;
   border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text); font-size: 13px; font-weight: 600; text-decoration: none; }
 #thread-proj span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #thread-proj[hidden] { display: none; }
-#thread.away .t-heads { grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; } #thread.away #thread-title { grid-column: 1 / -1; }
 @media (pointer: coarse) { #thread-proj { min-height: 44px; } }
-/* A narrow conversation (a pane beside Home under 460px wide, a phone): its name on a line of its own over its buttons. */
-@container talk (max-width: 459px) {
-  #thread > .bar { position: relative; height: auto; flex-wrap: wrap; row-gap: 2px; } .t-heads { flex-basis: calc(100% - 56px); }
-  #messages { padding-top: 4px; }
-}
+/* A narrow conversation (a pane beside Home under 460px wide, a phone): the project is its square alone. */
+@container talk (max-width: 459px) { #thread-proj { border-color: transparent; } #thread-proj span { display: none; } #thread-proj::before { margin-right: 0; } #messages { padding-top: 4px; } }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -752,10 +732,9 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
 #today-peek svg { flex: none; width: 20px; height: 20px; margin-inline-start: auto; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 @media (min-width: 900px) { #today-peek { display: none; } #threads .h-list .h-item { padding-block: 8px; } }
 
-/* phone: the conversation's name on a line of its own over its buttons; the fields and buttons stacked */
+/* phone: the fields and buttons stacked */
 
 @media (max-width: 599px) {
-  #thread > .bar { position: relative; height: auto; flex-wrap: wrap; row-gap: 2px; } .t-heads { flex-basis: calc(100% - 56px); }
   #messages { padding: 4px 8px 12px; }
   .msg { margin-top: 10px; }
   .card-fields { grid-template-columns: minmax(0, 1fr); gap: 0; } /* each label above its value */
@@ -774,14 +753,10 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
 /* A folded screen open on its side or a window spanned over two screens keeps the same split: chat takes the width,
    Today its slim column at the right, wherever the fold falls (docs/webchat.md, Today beside chat). */
 
-/* Give the composer all of the visual viewport while the keyboard is up. */
+/* Give the conversation all of the visual viewport while the keyboard is up, and on a phone while one is open. */
 body.talk-full #channels, body.talk-full > #threads { display: none; }
 body.talk-full #thread { grid-area: 1 / 1 / -1 / -1; }
-body.talk-full #thread > .bar { flex-wrap: nowrap; padding: max(4px, env(safe-area-inset-top)) 8px 4px; }
-body.talk-full .t-heads { flex-basis: auto; }
-/* One row: an open thread's way back and its title side by side. */
-body.talk-full #thread.in-thread .t-heads { display: flex; align-items: center; gap: 6px; } body.talk-full #to-channel { flex: 0 1 auto; min-width: 0; max-width: 45%; }
-body.talk-full #thread-title { flex: 1; min-width: 0; } body.talk-full #thread-proj { flex: 0 1 auto; max-width: 35%; }
+body.talk-full #thread > .bar { padding: max(4px, env(safe-area-inset-top)) 8px 4px; }
 html:has(> body.talk-full) { background: var(--panel); }
 body.kb #composer { padding-bottom: 8px; } /* the keyboard covers the home bar's inset */
 @media (max-width: 559px) { body.kb.talk-full :is(#to-claude, #thread-state) { display: none; } } /* back once the keyboard is down */
