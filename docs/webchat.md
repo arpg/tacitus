@@ -1472,8 +1472,8 @@ What the post carried, and where it is now:
 **The app.** `#/home` is Today; `#/home/morning-briefing` and
 `#/home/afternoon-catchup` open that report on it; `#/today/<names>` (a
 push about some items: A push names its items, below) opens Today with the
-rows it names marked and in view. On a phone upright the handle above the
-composer and the top bar's Today button open it. On a computer and a phone
+rows it names marked and in view. On a phone upright the line above the
+composer opens it. On a computer and a phone
 on its side Today is a slim column at the right of chat (Home beside the
 conversation). Over chat sit the date and the count line; in the tray on
 a phone the list's head says the count line too. A row
@@ -2823,10 +2823,15 @@ folded phone's open screen is one surface with no gap, so on it and on a
 window spanned over two screens chat simply takes the width, wherever
 the hinge falls.
 
-On screens below 900 px, chat and its composer fill the screen. A
-handle sits above the composer: a grip, Today, and how many items wait.
-Tap it or pull it up to open the tray; **Today** in the top bar opens it
-too. Close it with its close
+On screens below 900 px, chat and its composer fill the screen. One
+line sits directly above the composer, as wide as the screen, with a
+hairline over it: the count in its badge, then "wait on you" ("3 wait on
+you", "1 waits on you"), and a caret at the right. With nothing waiting
+it says "Nothing waits on you" in the muted colour, with no badge; until
+Today is read it says "Today". It is the one control that opens Today
+there: tap it or pull it up to open the tray. The top bar has no Today
+button. The keyboard up, or an item open, hides the line. Close the tray
+with its close
 button, Escape, a tap outside, or a downward swipe from the top. A row
 opens its item thread in chat. Back in that thread returns to Today at
 the previous scroll position. Closing the tray reveals the conversation
@@ -2836,10 +2841,10 @@ Links to Home and its briefings open Today.
 **A phone on its side.** A screen 760 to 899 px wide and wider than tall
 (`body.side`: a phone turned, the folded phone open in landscape as an
 app at 867 px) keeps Today beside chat, as a computer does, with no
-handle and no tray. Turned upright, Today goes back into the tray.
+line and no tray. Turned upright, Today goes back into the tray.
 
 **A short screen.** A phone on its side below 760 px (the folded phone
-closed, in landscape) uses the Today tray and its handle, so chat keeps
+closed, in landscape) uses the Today tray and its line, so chat keeps
 the width.
 Under 480 px tall, the sky gives the conversation more room. With the
 keyboard up, the chat composer sits at the foot of the visible viewport
@@ -3347,7 +3352,7 @@ file the plain line).
 A number in a badge means one thing: how many things wait on the owner,
 the items Today lists. Red is for that number alone.
 
-- **Today.** The Today button and the handle of Today on a phone show the
+- **Today.** The line above the composer on a phone shows the
   whole count (`S.home.left`), and the page's title starts with the same
   number, "(6)" (`waitingAll`). A `home` event reads Home again behind
   other windows too, so the title keeps up there, and the page reads it

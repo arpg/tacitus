@@ -73,12 +73,12 @@ def test_chat_opens_first_with_today_available_at_every_width(app, width, scheme
 
         expected = min(400, max(300, width * .30))  # a slim column for one-line rows; chat takes the rest
         wait_for(columns_fit)
-        expect(page.locator("#today-open")).to_be_hidden()
+        expect(page.locator("#today-peek")).to_be_hidden()
     else:
         expect(page.locator("#threads")).to_be_hidden()
         expect(page.locator("#search-open .long")).to_be_hidden()
         open_today(page)
-        expect(page.locator("#today-open")).to_have_attribute("aria-expanded", "true")
+        expect(page.locator("#today-peek")).to_have_attribute("aria-expanded", "true")
         page.get_by_role("button", name="Close Today").click()
         expect(page.locator("#today-tray")).to_be_hidden()
         expect(page.locator("#messages")).to_be_visible()
@@ -90,16 +90,30 @@ def test_chat_opens_first_with_today_available_at_every_width(app, width, scheme
 
 
 @pytest.mark.parametrize("width", [382, 669])
-def test_the_handle_above_the_box_pulls_today_up(app, width):
-    """On a phone in portrait the handle above the composer says how many
-    items wait; a tap or a pull up opens the Today tray."""
+def test_the_line_above_the_box_pulls_today_up(app, width):
+    """On a phone in portrait one line above the composer says how many
+    things wait, and it is the one control that opens Today: a tap or a
+    pull up opens the tray. It is a plain line, as wide as the screen,
+    with its number in the badge at the left and a caret at the right."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, width)
-    peek = page.locator("#today-peek")
+    peek, n = page.locator("#today-peek"), len(stub.home["left"])
     expect(peek).to_be_visible()
-    expect(page.locator("#today-peek-count")).to_have_text(str(len(stub.home["left"])))  # the bot's count, once read
-    wait_for(lambda: abs(sum((b := peek.bounding_box())[k] for k in ("y", "height"))
-                         - page.locator("#composer").bounding_box()["y"]) <= 1)  # right on top of the box
+    expect(page.locator("#today-peek-count")).to_have_text(str(n))  # the bot's count, once read
+    expect(peek).to_have_text(f"{n} wait on you")
+    expect(page.locator("[aria-controls='today-tray']")).to_have_count(1)  # no Today button in the top bar
+    expect(page.locator("#channels").get_by_text("Today", exact=True)).to_have_count(0)
+
+    def placed():
+        """Right on top of the box, edge to edge, 44 to 48px high, square, the badge left of the words and the caret last."""
+        line, box, mark, words, caret = (page.locator(sel).bounding_box() for sel in (
+            "#today-peek", "#composer", "#today-peek-count", "#today-peek-text", "#today-peek svg"))
+        return (abs(line["y"] + line["height"] - box["y"]) <= 1 and line["x"] == 0 and line["width"] == width
+                and 44 <= line["height"] <= 48 and mark["x"] + mark["width"] <= words["x"]
+                and words["x"] + words["width"] <= caret["x"] and caret["x"] > width - 60)
+    wait_for(placed)
+    expect(peek).to_have_css("border-top-left-radius", "0px")
+    expect(peek).to_have_css("border-top-width", "1px")
     peek.click()
     expect(page.locator("#today-tray")).to_be_visible()
     page.get_by_role("button", name="Close Today").click()
@@ -110,6 +124,36 @@ def test_the_handle_above_the_box_pulls_today_up(app, width):
       el.dispatchEvent(new TouchEvent('touchmove', { touches: [t(r.y - 30)], bubbles: true }));
       el.dispatchEvent(new TouchEvent('touchend', { touches: [], bubbles: true })); }""")
     expect(page.locator("#today-tray")).to_be_visible()
+    assert not errors, errors
+
+
+# A colour of the theme as the browser computes it.
+COLOUR_OF = """(name) => { const el = document.body.appendChild(document.createElement('i')); el.style.color = `var(${name})`;
+  const c = getComputedStyle(el).color; el.remove(); return c; }"""
+
+
+@pytest.mark.parametrize("waiting,words", [(0, "Nothing waits on you"), (1, "1 waits on you"), (3, "3 wait on you")])
+def test_the_line_says_how_many_wait_in_words(app, waiting, words):
+    """The line reads "3 wait on you" and "1 waits on you", the number in
+    its badge; with nothing waiting it says so in the quiet colour, with no
+    badge. A change on Home changes the line."""
+    from playwright.sync_api import expect
+    p = home()
+    p["left"] = [{**p["left"][0], "key": f"thing-{i}"} for i in range(waiting)]
+    page, stub, errors = open_at(app, 382, home=p)
+    peek, count, text = (page.locator(sel) for sel in ("#today-peek", "#today-peek-count", "#today-peek-text"))
+    expect(peek).to_have_text(words)
+    ink, muted = (page.evaluate(COLOUR_OF, name) for name in ("--text", "--muted"))
+    if waiting:
+        expect(count).to_be_visible()
+        expect(count).to_have_text(str(waiting))
+        expect(text).to_have_css("color", ink)
+    else:
+        expect(count).to_be_hidden()
+        expect(text).to_have_css("color", muted)
+        stub.set_home({**p, "left": home()["left"][:1]})
+        expect(peek).to_have_text("1 waits on you")
+        expect(count).to_be_visible()
     assert not errors, errors
 
 
@@ -125,7 +169,6 @@ def test_a_phone_on_its_side_keeps_today_beside_chat(app, size):
     wait_for(lambda: page.evaluate("document.body.classList.contains('side')"))
     expect(page.locator("body > #threads")).to_be_visible()
     expect(page.locator("#today-peek")).to_be_hidden()
-    expect(page.locator("#today-open")).to_be_hidden()
     def beside():
         chat, today = (page.locator(sel).bounding_box() for sel in ("#thread", "#threads"))
         return abs(chat["x"] + chat["width"] - today["x"]) <= 1 and abs(today["width"] - min(320, max(280, width * .33))) <= 1
@@ -618,7 +661,7 @@ def test_without_home_the_conversation_takes_the_screen(app):
     expect(page.locator("body")).to_have_class("no-home")
     expect(page.locator("#threads")).to_be_hidden()
     expect(page.locator("#messages .trow").last).to_contain_text("notes.pdf")
-    expect(page.locator("#today-open")).to_be_hidden()
+    expect(page.locator("#today-peek")).to_be_hidden()
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors
 
