@@ -120,7 +120,8 @@ def test_on_a_phone_a_row_or_a_chip_under_a_finger_shows_it_is_pressed(app):
     not picked, a Recent button, a row of Find and a row of Projects take
     the pressed ground while the finger is down, and their own again when
     it slides off. A conversation's row shows it on its reply line, with
-    the line's edge."""
+    the line's edge. A press on a button or a card inside a row moves the
+    row not at all."""
     from playwright.sync_api import expect
     page, stub, errors = item_app(app, (382, 678), {})
     for name in ("First field project", "Second field project", "Third field project"):
@@ -141,11 +142,25 @@ def test_on_a_phone_a_row_or_a_chip_under_a_finger_shows_it_is_pressed(app):
         page.mouse.up()
         wait_for(lambda: ground() != hover)
 
+    def spared(inside):
+        """The row's own ground stays while the press is on `inside`: one look
+        at both, since news held by a long press draws the row again."""
+        held_down(page, inside)
+        wait_for(lambda: inside.evaluate("""(el, hover) => { const row = el.closest('.trow, .h-block'), on = row.querySelector('.rline') || row;
+            return el.matches(':active') && getComputedStyle(on).backgroundColor !== hover && !on.getAnimations().length
+                && (on === row || getComputedStyle(on).borderTopColor.includes('rgba(0, 0, 0, 0)')); }""", hover))
+        page.mouse.move(5, 5)
+        page.mouse.up()
+
     today = page.locator(".h-list .h-block:not(.sel)").nth(1)
     answers(today.locator("> a"), today)
+    spared(page.locator(".h-list .h-block:not(.sel) .h-menu").first)
     page.click("#today-close")
     row = page.locator(f'#messages .trow[data-thread="{W.WEEKLY}"]')
     answers(row.locator(".msg .text").first, row.locator(".rline"), edge=True)
+    waits = page.locator("#messages .trow:has(.card)").first
+    spared(waits.locator(".reactions button.chip").first)
+    spared(waits.locator(".card .card-title").first)
     answers(page.locator("#channel-list .chip.room:not(.on)").first)
     answers(page.locator("#recent .rc").first)
     page.click("#search-open")
