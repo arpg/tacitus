@@ -226,7 +226,10 @@ def test_on_a_phone_back_from_an_item_leaves_history_as_the_phones_own_back_does
     page.get_by_role("button", name="Close Today").click()
     page.locator(f'#messages .trow[data-thread="{W.WEEKLY}"] .rline').click()  # Chat's list, then a conversation
     expect(page.locator("#thread-title")).to_contain_text("Weekly plan")
-    open_item(page, REF)  # Today over the conversation, then the item
+    expect(page.locator("#today-peek")).to_be_hidden()  # an open conversation has the screen: no line for Today
+    page.evaluate("openToday()")  # Today over the conversation, as a link to it or a notification brings it
+    expect(tray).to_be_visible()
+    open_item(page, REF)  # then the item
     page.evaluate("openItem('reply:response-r2')")  # another item in its place
     expect(page.locator("#item .i-ctx[data-item='reply:response-r2']")).to_be_visible()
     page.evaluate("$('item-back').click(); $('item-back').click()")  # two taps before the page moves

@@ -23,10 +23,7 @@
 </head>
 <body>
 <nav id="channels" aria-label="Top">
-  <a class="brand" href="#/home" aria-label="Tacitus, go to Home"><img id="logo" class="logo" src="favicon.svg" alt="" width="24" height="24">
-    <span data-brand="product">Tacitus</span></a>
-  <div id="chips"><div id="channel-list" role="group" aria-label="Projects"></div>
-    <button type="button" id="all-rooms" class="chip" aria-haspopup="dialog" hidden>Projects</button></div>
+  <button type="button" id="all-rooms" aria-haspopup="dialog" aria-label="Project: Everything" disabled><span id="talk-name">Everything</span><span id="all-new" class="new-dot" role="img" aria-label="new messages" hidden></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
   <button type="button" id="search-open" aria-keyshortcuts="/ Control+K Meta+K" aria-haspopup="dialog" aria-label="Find or ask"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg>
     <span class="long">Find or ask</span></button>
   <span class="light-wrap"><button type="button" id="light-nav" class="icon light-btn" aria-haspopup="dialog" aria-describedby="light-nav-tip" hidden></button>
@@ -36,20 +33,14 @@
     <span id="settings-hint" class="c-hint" title="Notifications off" hidden></span></button>
 </nav>
 
-<div id="scrim" class="scrim" hidden></div>
-
 <main id="thread" aria-label="Conversation">
   <header class="bar">
-    <div class="t-heads"><a id="to-main" class="tab" href="#/" hidden>Chat</a><span id="talk-name" class="tab"></span>
-      <button type="button" id="to-channel" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span id="channel-back-name"></span><span id="back-new" class="new-dot" role="img" aria-label="new messages" hidden></span></button>
-      <a id="thread-proj" class="room" href="#/" hidden></a>
-      <h2 id="thread-title" hidden></h2></div>
-    <input id="talk-q" type="search" placeholder="Search this conversation" autocomplete="off" aria-label="Search this conversation">
-    <button type="button" id="talk-find" class="icon" aria-label="Search this conversation" aria-expanded="false" aria-controls="talk-q"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg></button>
+    <button type="button" id="to-channel" class="icon" aria-label="Back" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span id="back-new" class="new-dot" role="img" aria-label="new messages" hidden></span></button>
+    <a id="thread-proj" class="room" href="#/" hidden></a>
+    <h2 id="thread-title" hidden></h2>
     <button type="button" id="to-claude" class="btn small" hidden aria-label="Make a file to talk this over in the Claude app">Claude</button>
     <button type="button" id="thread-state" class="btn small" hidden>Done</button>
   </header>
-  <div id="talk-scrim" class="scrim" hidden></div>
   <section id="item" aria-labelledby="item-title" hidden>
     <header id="item-head"><button type="button" id="item-back" aria-label="Back to chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span id="item-back-name">Chat</span></button>
       <div class="i-heads"><h2 id="item-title" tabindex="-1"></h2><p id="item-meta"></p></div></header>
@@ -60,19 +51,15 @@
       <p id="item-off" hidden></p></form>
   </section>
   <div id="messages" class="scroll" aria-live="polite"></div>
-  <div id="recent" role="group" aria-label="Recent" hidden></div>
   <button type="button" id="today-peek" aria-haspopup="dialog" aria-controls="today-tray" aria-expanded="false" hidden><span id="today-peek-count" class="badge" hidden></span>
     <span id="today-peek-text">Today</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
   <form id="composer" autocomplete="off">
     <div id="editing" hidden><span>Editing your message</span>
       <button type="button" id="edit-cancel" class="btn small plain">Cancel</button></div>
     <div id="pending" role="group" aria-label="Files to send" hidden></div>
-    <div id="tag-box" role="dialog" aria-label="Which project" hidden></div>
     <button type="button" id="attach" class="icon" aria-label="Attach files">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>
     </button>
-    <button type="button" id="tag" class="icon" aria-label="Project: none. Pick one" aria-haspopup="dialog" aria-expanded="false" aria-controls="tag-box" hidden>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7l9 9-7 7-9-9z"/><circle cx="8.5" cy="8.5" r="1.5"/></svg></button>
     <input type="file" id="file" multiple hidden>
     <textarea id="text" rows="1" placeholder="Reply" aria-label="Message" enterkeyhint="send"></textarea>
     <button type="submit" id="send" class="icon send" aria-label="Send">
@@ -306,7 +293,7 @@
 
 <dialog id="welcome" aria-label="Welcome to Tacitus" tabindex="-1">
   <form method="dialog">
-    <p class="w-hello">Welcome to <span data-brand="product">Tacitus</span></p>
+    <p class="w-hello"><img id="logo" class="logo" src="favicon.svg" alt="" width="24" height="24">Welcome to <span data-brand="product">Tacitus</span></p>
     <div id="welcome-cards" aria-live="polite">
       <section class="on">
         <h2>Ask in plain words</h2>
@@ -322,7 +309,7 @@
       </section>
       <section>
         <h2>Home and your projects</h2>
-        <p><strong>Home</strong> lists what waits for you, with the conversation beside it (on a phone, the bar at the bottom). A colour at the top shows one project: its list and its own conversation.</p>
+        <p><strong>Home</strong> lists what waits for you, with the conversation beside it (on a phone, the line above the message box). The name at the top left picks one project: its list and its own conversation.</p>
         <p>The light at the top stays grey while everything works. Tap it to see what needs a look.</p>
         <div class="w-sample" aria-hidden="true"><span>Budget question</span><span class="sticker st-needs_you">Needs you</span></div>
       </section>
@@ -341,7 +328,7 @@
     <label for="room-name">What is the project called?</label>
     <input id="room-name" autocomplete="off" enterkeyhint="go" aria-describedby="room-hint room-error">
     <p id="room-error" class="error" aria-live="polite"></p>
-    <p id="room-hint">A project gets a colour at the top and a conversation of its own, which keeps its people, mail and decisions together. Most people never need one on day one.</p>
+    <p id="room-hint">A project gets a colour and a conversation of its own, which keeps its people, mail and decisions together. Most people never need one on day one.</p>
     <div class="dialog-actions"><button type="button" id="room-cancel" class="btn">Cancel</button>
       <button type="submit" id="room-open" class="btn primary">Make it</button></div>
   </form>
@@ -359,7 +346,7 @@
 </div>
 <div id="pair" class="gate" hidden>
   <form id="pair-form">
-    <h2>Sign in</h2>
+    <h2><img class="logo" src="favicon.svg" alt="" width="24" height="24">Sign in</h2>
     <p>On the computer where <span data-brand="product">Tacitus</span> runs, open Settings, then Pair a browser, or run <code>python3 scripts/webchat-pair.py</code>, and scan the code it shows. Or paste the sign-in code from the file <code>webchat-pair.token</code> in <span data-brand="product">Tacitus</span>'s private folder.</p>
     <input id="pair-token" type="password" autocomplete="off" spellcheck="false" aria-label="Sign-in code">
     <button type="submit" class="btn primary">Sign in</button>

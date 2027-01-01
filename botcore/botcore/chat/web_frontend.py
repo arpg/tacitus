@@ -530,7 +530,7 @@ _TERM_RE = re.compile(r"[^\W_]+")
 # keeps a channel of that kind out of what its model reads.
 KINDS = ("main", "sched", "dm", "room", "digest")
 # The kinds a new channel of starts muted: it shows no dot for a new message
-# in the top bar and does not rise there. The owner mutes or unmutes any
+# in the Projects menu and does not rise there. The owner mutes or unmutes any
 # channel but the EA channel and the DM (MUTE_FIXED) from its menu.
 MUTED_KINDS = frozenset({"digest"})
 MUTE_FIXED = frozenset({"main", "dm"})
@@ -1499,7 +1499,7 @@ class WebStore:
                 # A store from before room colors: each room gets one at start (color_rooms).
                 _add_column(self._conn, "channels", "color TEXT")
             if "pinned" not in cols:
-                # A store from before pins: no room is pinned to the top bar.
+                # A store from before pins: no room is pinned (first in the Projects menu).
                 _add_column(self._conn, "channels", "pinned INT DEFAULT 0")
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(pair_codes)")}
             for col, typ in (("minted", "REAL"), ("mono_from", "REAL"), ("mono_until", "REAL"),
@@ -3068,7 +3068,7 @@ class WebStore:
         return self._transaction(run)
 
     def set_pinned(self, cid: str, pinned: bool) -> dict | None:
-        """Pin a room to the top bar, or let it go; a `channel` event when it
+        """Pin a room (first in the Projects menu), or let it go; a `channel` event when it
         changed. None when there is no such channel."""
         def run() -> dict | None:
             row = self._conn.execute("SELECT * FROM channels WHERE id=?", (cid,)).fetchone()
@@ -5222,7 +5222,7 @@ class WebFrontend(ChatFrontend):
 
     def projects_of_rooms(self) -> dict[str, dict]:
         """{room id: {"id", "name", "status", "domain"}} from the host
-        (room_projects): the project explorer filters by the status and
+        (room_projects): the Projects menu filters by the status and
         groups by the domain; {} without one or when it fails (logged)."""
         if self.room_projects is None:
             return {}
@@ -6942,7 +6942,7 @@ class WebFrontend(ChatFrontend):
         return self.store.set_color(channel, color) or ch
 
     def web_pin(self, channel: str, pinned: Any) -> dict:
-        """Pin a room to the top bar (the project explorer's pin), or let it
+        """Pin a room to the top of the Projects menu (its row's pin), or let it
         go: its row, sent to every open app as a `channel` event. Kept where
         the room's color is, this app's alone."""
         ch = self.store.channel(channel)

@@ -331,13 +331,12 @@ def test_the_colours_meet_wcag_aa_in_both_themes():
              ("accent-text", "danger"), ("danger", "bg"), ("danger", "panel"), ("danger", "hover")]
     # The orange, as a word's ground and as a mark on the ground and the wash.
     text += [("wait-text", "wait"), ("wait", "bg"), ("wait", "panel"), ("wait", "hover")]
-    # The stickers (Needs you, Waiting, Working and Done), New topic, and the picked colour Everything.
-    text += [("warn-text", "warn-soft"), ("warn-text", "panel"), ("accent", "accent-soft"), ("panel", "text")]
+    # The stickers (Needs you, Waiting, Working and Done) and New topic.
+    text += [("warn-text", "warn-soft"), ("warn-text", "panel"), ("accent", "accent-soft")]
     for rule in (".st-needs_you { background: var(--wait); color: var(--wait-text);",
                  ".st-waiting { background: var(--warn-soft); color: var(--warn-text); }",
                  "background: var(--hover); color: var(--muted);",  # the sticker's own, for Working and Done
-                 "#new-thread { border-color: transparent; border-radius: 999px; background: var(--accent-soft); color: var(--accent);",
-                 "#chips .chip.on:not(.room) { border-color: var(--text); background: var(--text); color: var(--panel); }"):
+                 "#new-thread { border-color: transparent; border-radius: 999px; background: var(--accent-soft); color: var(--accent);"):
         assert rule in css, rule
     marks = [(a, s) for a in ("ok", "warn", "border-strong", "u-calm") for s in ("panel", "hover")]
     for theme, v in _theme_colours().items():
@@ -373,7 +372,7 @@ def test_one_orange_one_ground_and_no_raised_box():
     assert {sel for sel, body in rules if "var(--wait" in body} == WAITS
     assert "'data-undo': c.undo === true" in read("app.js")  # the bot's mark for a note that does not wait
     mixes = re.findall(r"color-mix\(in srgb, ([^;]*?)\)[;,]", css)
-    assert len(mixes) == css.count("color-mix(") and all("transparent" in m or "--room-color" in m for m in mixes), mixes
+    assert len(mixes) == css.count("color-mix(") and all("transparent" in m or m.startswith("var(--room-color) ") for m in mixes), mixes
     assert "--shadow" not in css
     for sel, body in rules:
         for shadow in re.findall(r"box-shadow: ([^;]+);", body):
@@ -656,9 +655,27 @@ def test_the_teaching_copy_is_plain():
         assert not JARGON.search(text), text
     assert "room" not in _visible_text(welcome).lower()
     assert "Type what you want done, the way you would text an assistant." in welcome
-    assert ("A project gets a colour at the top and a conversation of its own, which keeps its people, mail and "
+    assert ("A project gets a colour and a conversation of its own, which keeps its people, mail and "
             "decisions together. Most people never need one on day one.") in room
     assert "`open a room for ${name}`" in teach  # the bot's own words for it (ea-chat-bot.py, _ROOM_VERB)
+
+
+def test_the_chips_the_tag_the_strip_and_the_list_s_filter_are_gone():
+    """One top row and one menu (docs/webchat.md, One top row): the page
+    holds no row of chips, no brand link, no Chat tab, no project tag, no
+    Recent strip, no filter of the list and no scrim, and the script none
+    of the code that drew them. Recent itself stays, read at the start."""
+    html, js, css = read("index.html"), read("app.js"), read("app.css")
+    for gone in ('id="chips"', 'id="channel-list"', 'class="brand"', 'id="to-main"', 'id="tag"', 'id="tag-box"', 'id="recent"',
+                 'id="talk-q"', 'id="talk-find"', 'class="scrim"'):
+        assert gone not in html, gone
+    for gone in ("chipOrder", "wordFit", "tagPick", "setTag", "fitTag", "fitScrim", "drawRecent", "stripMoves", "recentOnly", "talkFind",
+                 "talkSearchSoon", "TALKQ", "S.tag", "newRooms"):
+        assert gone not in js, gone
+    for gone in ("#chips", "#channel-list", "#tag", "#recent", "#talk-q", "#talk-find", ".scrim", "body.popped"):
+        assert gone not in css, gone
+    assert 'id="all-rooms" aria-haspopup="dialog" aria-label="Project: Everything" disabled><span id="talk-name">Everything</span>' in html
+    assert "  route();\n  recentSoon();\n" in js and "if (!S.threads.has(RECENT)) loadRecent(); // the read at the start failed" in js
 
 
 # A regex literal may follow these characters or words; after anything else a slash divides.
@@ -890,7 +907,7 @@ def test_the_settings_menu_is_in_the_top_bar():
     assert "$('notify-kinds').hidden = T.relay || !shown.notify;" in js
     assert "$('go-routing').hidden = T.relay || !shown.routing;" in js
     assert "disabled: !r.allowed.includes(v)" in js  # a floor locks a value
-    assert ".seg label, #chips .chip { min-height: 44px; }" in read("app.css")  # a finger's 44px
+    assert ".seg label { min-height: 44px; }" in read("app.css")  # a finger's 44px
 
 
 def test_the_relay_transport_takes_only_its_own_answers():

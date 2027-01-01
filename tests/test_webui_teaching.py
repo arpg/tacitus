@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, app, browser, stub_factory, wait_for,
+    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, app, browser, pick, project_row, talk, stub_factory, wait_for,
 )
 from plain_words import JARGON  # noqa: E402
 
@@ -52,8 +52,8 @@ def test_the_welcome_shows_once_and_again_from_settings(app, size):
     expect(page.locator("#welcome-dots")).to_have_attribute("aria-label", "Card 2 of 3")
     page.keyboard.press("ArrowRight")
     expect(card.locator("h2")).to_have_text("Home and your projects")
-    expect(card).to_contain_text("Home lists what waits for you, with the conversation beside it (on a phone, the bar "
-                                 "at the bottom). A colour at the top shows one project: its list and its own conversation.")
+    expect(card).to_contain_text("Home lists what waits for you, with the conversation beside it (on a phone, the line "
+                                 "above the message box). The name at the top left picks one project: its list and its own conversation.")
     expect(card).to_contain_text("The light at the top stays grey while everything works.")  # the colour it has
     expect(page.locator("#welcome-next")).to_have_text("Done")
     expect(page.locator("#welcome-skip")).to_be_hidden()
@@ -103,22 +103,22 @@ def test_an_example_fills_the_composer_in_the_ea_channel(app, size):
 
 def test_no_new_project_in_a_mode_without_rooms(app):
     """The assistant mode has one chat and no project rooms: /api/me says
-    rooms false, the top bar has no colours and no Projects, and the box has
-    no project tag. With rooms, the tag's list offers New project."""
+    rooms false, and with no project the top row's control is a name that
+    cannot be pressed. With rooms, the Projects menu offers New project."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = app(rooms=False)
     page.wait_for_selector("html[data-placed]", state="attached")
-    stub.channels.pop(W.ROOM)
+    for cid in (W.ROOM, W.OLD):  # no project, open or archived
+        stub.channels.pop(cid)
     page.reload()
     page.wait_for_selector("html[data-placed]", state="attached")
-    expect(page.locator("#chips")).to_be_hidden()
-    expect(page.locator("#all-rooms")).to_be_hidden()
-    expect(page.locator("#tag")).to_be_hidden()
+    expect(page.locator("#all-rooms")).to_be_disabled()
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     page2, _stub2, _ = app(rooms=True)
     page2.wait_for_selector("html[data-placed]", state="attached")
-    page2.click("#tag")
-    expect(page2.locator("#tag-box").get_by_role("button", name="New project")).to_be_visible()
+    page2.click("#all-rooms")
+    expect(page2.locator("#explorer").get_by_role("button", name="New project")).to_be_visible()
     assert not errors, errors
 
 
@@ -130,16 +130,16 @@ def test_new_project_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(a
     page.wait_for_selector("html[data-placed]", state="attached")
     def open_new():
         if not page.evaluate("talkShown()"):
-            page.click("#thread > .bar")
-        page.click("#tag")
-        page.locator("#tag-box").get_by_role("button", name="New project").click()
+            talk(page)
+        page.click("#all-rooms")
+        page.click("#ex-new")
     open_new()
     dlg, name = page.locator("#room"), page.locator("#room-name")
     expect(dlg).to_be_visible()
     expect(page.locator("#room-title")).to_have_text("New project")
     expect(name).to_be_focused()
     expect(page.locator("label[for=room-name]")).to_have_text("What is the project called?")
-    expect(page.locator("#room-hint")).to_have_text("A project gets a colour at the top and a conversation of its own, "
+    expect(page.locator("#room-hint")).to_have_text("A project gets a colour and a conversation of its own, "
                                                     "which keeps its people, mail and decisions together. Most people "
                                                     "never need one on day one.")
     if size == "phone":
@@ -170,9 +170,13 @@ def test_new_project_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(a
     expect(page).to_have_url(re.compile(re.escape("#/stream%3A9/" + key) + "$"))
     expect(dlg).to_be_hidden()
     expect(page.locator("#messages .msg.own")).to_contain_text("open a room for Spring tour")
-    # The bot answers there, and the project's colour arrives at the top.
+    # The bot answers there, and the project arrives in the Projects menu.
     expect(page.locator("#messages .msg.bot")).to_contain_text("Opened #ea-spring-tour")
-    expect(page.locator("#channel-list .c-name", has_text=re.compile("^spring-tour$"))).to_have_count(1)
+    wait_for(lambda: page.evaluate("S.channels.some((c) => channelName(c) === 'spring-tour')"))
+    if size == "phone":  # the request's conversation has the screen: back to the list, where the top row is
+        page.click("#to-channel")
+    expect(project_row(page, name="spring-tour").locator(".f-title")).to_have_text("spring-tour")
+    page.keyboard.press("Escape")
     if size == "phone":
         wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors
@@ -197,7 +201,7 @@ def test_a_first_topic_offers_an_example_and_an_empty_project_says_how_to_start(
     page.evaluate("location.hash = '#/r1'")
     expect(page.locator("#messages .empty")).to_have_text("Nothing here yet. Write below to start.")
     expect(page.locator("#text")).to_have_attribute("placeholder", "Message Example project")
-    page.locator("#channel-list .chip").first.click()
+    pick(page)
     if size == "phone":
         wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
     empty.locator(".example", has_text="Find 30 minutes").click()

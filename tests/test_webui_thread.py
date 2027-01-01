@@ -23,7 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    FAKE_HIDDEN, FAKE_VIEWPORT, NEW, WATCH_LIVE, app, browser, first_drawn, open_thread, reply_quiet, stub_factory,
+    FAKE_HIDDEN, FAKE_VIEWPORT, NEW, WATCH_LIVE, app, browser, first_drawn, open_thread, reply_quiet, pick, project_row, stub_factory,
     wait_for,
 )
 
@@ -31,7 +31,7 @@ from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
 def test_a_thread_renders_and_markup_in_text_stays_text(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
-    expect(page.locator("#talk-name")).to_have_text("Chat")
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     open_thread(page, "Draft a reply")
     expect(page.locator("#messages .msg")).to_have_count(3)
     expect(page.locator(".msg.own .chip")).to_have_count(2)
@@ -58,13 +58,13 @@ def test_the_app_names_each_place_in_plain_words(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
     page.wait_for_selector("html[data-placed]", state="attached")
-    chips = page.locator("#channel-list .chip")
-    expect(chips.locator(".c-name")).to_have_text(["Everything", "Example project"])
-    wait_for(lambda: [chips.nth(i).get_attribute("href") for i in range(2)], equals=["#/stream%3A9", "#/r1"])
+    page.click("#all-rooms")
+    expect(page.locator("#ex-list .ex-row .f-title")).to_have_text(["Everything", "Example project"])
+    page.keyboard.press("Escape")
     expect(page.locator("#new-thread")).to_have_count(0)  # the box starts a thread: no button for it
     expect(page.locator("#channels")).to_have_attribute("aria-label", "Top")
-    expect(page.locator("#channel-list")).to_have_attribute("aria-label", "Projects")
-    for where, title, box in (("stream%3A9", "Chat", "Message Tacitus"),
+    expect(page.locator("#all-rooms")).to_have_attribute("aria-label", "Project: Everything")
+    for where, title, box in (("stream%3A9", "Everything", "Message Tacitus"),
                               ("stream%3A11", "Scheduling", "Message Scheduling"),
                               ("r1", "Example project", "Message Example project")):
         page.evaluate(f"location.hash = '#/{where}/%2B'")
@@ -382,15 +382,17 @@ def test_a_thread_read_on_one_device_clears_its_count_on_the_other(browser, stub
         open_thread(here, "Weekly plan")
         expect(weekly).to_have_count(0)
         wait_for(lambda: W.WEEKLY in [p["thread_key"] for p in stub.read_posts])
-        # A message in a room: its colour's dot, until it is read here.
+        # A message in a room: the dot on its row in the Projects menu, until it is read here.
         room = next(m for m in stub.messages if m["channel"] == W.ROOM)["thread_key"]
         stub.emit_bot(W.ROOM, "The budget table is in.", thread_key=room)
-        chip = there.locator("#channel-list .chip.room .new-dot")
-        expect(chip).to_have_count(1)
-        here.click("#channel-list .chip.room")
+        wait_for(lambda: there.evaluate(f"newIn({W.ROOM!r})"))
+        expect(project_row(there, room=W.ROOM).locator(".new-dot")).to_have_count(1)
+        there.keyboard.press("Escape")
+        pick(here, room=W.ROOM)
         here.locator(f"#messages .trow[data-thread='{room}'] .rline").click()
         expect(here.locator("#messages .msg").last).to_contain_text("The budget table is in.")
-        expect(chip).to_have_count(0)
+        wait_for(lambda: there.evaluate(f"newIn({W.ROOM!r})"), equals=False)
+        expect(project_row(there, room=W.ROOM).locator(".new-dot")).to_have_count(0)
         assert not errors, errors
     finally:
         for page in pages:

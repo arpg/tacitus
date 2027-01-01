@@ -645,7 +645,7 @@ def test_the_conversations_name_what_they_are_about(threads):
     assert set(rows) == {"t3", "t4", "t5"}
     assert rows["t3"]["_convs"] == ["conv-r2"] and rows["t4"]["_ids"] == ["lc-1"]
     assert rows["t4"]["_room"] == "lab-budget" and "task-s2" in rows["t5"]["_ids"]
-    # a project room's conversation names its project, as the top bar's colour does
+    # a project room's conversation names its project, as the top row's control does
     fe.projects_of_rooms = lambda: {"r1": {"id": "lab-budget", "name": "Lab budget 2027"}}
     assert {r["thread_key"]: r for r in H._needs(fe)}["t4"]["_room"] == "Lab budget 2027"
     fe.projects_of_rooms = lambda: 1 / 0  # unreadable: the room's own name

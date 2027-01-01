@@ -3338,7 +3338,7 @@ def test_the_requests_route_gives_each_request_its_block_and_urgency(fe):
     out = json.loads(owner(fe, "GET", "/api/requests")[2])
     assert {j["id"]: j["project"] for j in out["waiting"]}[over.id] == "grant"  # the room still names it
     assert {j["id"]: j["urgency"] for j in out["waiting"]}[over.id] == "calm"  # no deadline known
-    # a project room names its project by the project's name, as the top bar's colour does
+    # a project room names its project by the project's name, as the top row's control does
     fe.room_projects = lambda: {room: {"id": "grant-2027", "name": "Grant report 2027"}}
     out = json.loads(owner(fe, "GET", "/api/requests")[2])
     assert {j["id"]: j["project"] for j in out["waiting"]}[over.id] == "Grant report 2027"

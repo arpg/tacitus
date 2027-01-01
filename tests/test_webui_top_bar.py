@@ -42,13 +42,13 @@ def test_a_phone_gets_44px_targets_and_never_scrolls_sideways(app):
 
 def test_a_logo_that_fails_loads_again_and_never_shows_a_broken_image(app):
     """A logo that fails (the proxy in front of the bot answers 502 while
-    the bot restarts) is hidden, so the top bar shows the name alone,
+    the bot restarts) is hidden, so the welcome shows the name alone,
     never the browser's broken-image mark, and loads once more a moment
     later. One that fails again stays hidden, with no third try."""
     from playwright.sync_api import expect
-    page, stub, errors = app(context={"service_workers": "block"},
+    page, stub, errors = app(context={"service_workers": "block"}, welcome=True,
                              setup=lambda stub: stub.files_down.update({"favicon.svg": 502}))
-    logo, name = page.locator("#logo"), page.locator("#channels .brand [data-brand=product]")
+    logo, name = page.locator("#logo"), page.locator("#welcome .w-hello [data-brand=product]")
     expect(logo).to_be_hidden()
     expect(name).to_have_text("Tacitus")
     expect(name).to_be_visible()
@@ -67,8 +67,8 @@ def test_a_logo_that_fails_loads_again_and_never_shows_a_broken_image(app):
 
 
 def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_status_sheet(app):
-    """The health room is no project: in either mode the top bar leaves its
-    colour out, and its unread report changes nothing in the title. The Debug
+    """The health room is no project: in either mode the Projects menu leaves
+    it out, and its unread report changes nothing in the title. The Debug
     mode switch in the Settings menu shows the bot's answer when the menu
     opens and saves at once; with it on, the status sheet offers Open the
     health room, which opens the room's list; turning the switch off takes
@@ -78,9 +78,13 @@ def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_stat
     status = {"level": "ok", "line": "All good", "conditions": [], "history": [], "news": 0, "as_of": time.time()}
     page, stub, errors = app(debug=False, status=status)
     page.wait_for_selector("html[data-placed]", state="attached")
-    room = page.locator(f'#channel-list .chip[data-room="{W.HEALTH}"]')
-    expect(page.locator("#channel-list .chip .c-name").first).to_be_visible()
-    expect(room).to_have_count(0)
+    def no_row():  # the menu opened again each time: a closed one keeps the rows of its last opening
+        page.click("#all-rooms")
+        expect(page.locator("#ex-list .ex-row.room").first).to_be_visible()
+        expect(page.locator(f'#ex-list .ex-row[data-room="{W.HEALTH}"]')).to_have_count(0)
+        page.keyboard.press("Escape")
+        expect(page.locator("#explorer")).to_be_hidden()
+    no_row()
     shown = lambda: int((re.match(r"\((\d+)\)", page.title()) or [0, 0])[1])  # noqa: E731
     before = shown()
     page.locator("#open-settings").click()
@@ -93,9 +97,9 @@ def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_stat
     expect(box).to_be_checked()  # at the click, before the save reaches the bot
     wait_for(lambda: stub.debug_posts == [{"on": True}])
     expect(box).to_be_enabled()  # the save answered: a tap before then is one the switch ignores
-    expect(room).to_have_count(0)  # still no colour, and no count in the title
     expect(page).to_have_title(re.compile(rf"^\({before}\) (.+ · )?Tacitus$" if before else r"^(?!\()(.+ · )?Tacitus$"))
     page.locator("#settings-close").click()
+    no_row()  # still no project, and no count in the title
     page.locator("#light-nav").click()
     offer = page.locator("#status-health")
     expect(offer).to_be_visible()
@@ -103,7 +107,7 @@ def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_stat
     expect(page.locator("#status")).to_be_hidden()
     expect(page).to_have_url(re.compile(f"#/{W.HEALTH}$"))
     expect(page.locator("#messages")).to_contain_text("Reconcile: 12 rows in 3 groups.")
-    expect(room).to_have_count(0)
+    no_row()
     page.locator("#open-settings").click()
     row.click()
     expect(box).not_to_be_checked()
@@ -112,7 +116,7 @@ def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_stat
     page.locator("#light-nav").click()
     expect(page.locator("#status-health")).to_be_hidden()
     page.keyboard.press("Escape")
-    expect(room).to_have_count(0)
+    no_row()
     expect(page).to_have_title(re.compile(rf"^\({before}\) (.+ · )?Tacitus$" if before else r"^(?!\()(.+ · )?Tacitus$"))
     # the menu opened again reads the switch from the bot
     stub.debug = True

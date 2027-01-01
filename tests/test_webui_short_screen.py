@@ -2,9 +2,9 @@
 foldable phone on its side (867x587 open, 951 in Safari, 669 and 594 wide)
 and any phone with its keyboard up. Home and the conversation side by side
 on a phone on its side; with the keyboard up the pane that holds the field
-takes all the keyboard leaves, its header one row and its box at the
-visual viewport's foot; under 480px tall an open conversation takes the
-screen; the project tag's list, Earlier and the dialogs fit what the
+takes all the keyboard leaves, an open conversation's header one row and
+its box at the visual viewport's foot; on a phone an open conversation
+takes the screen; Earlier and the dialogs fit what the
 screen shows, and so does the status sheet with its history. The keyboard
 comes two ways: the window shrinks with it (iOS 27), or only the visual
 viewport does (older iOS). Made-up data only.
@@ -24,7 +24,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_layout as L  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    FAKE_VIEWPORT, SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, frames, open_today, settled, stub_factory,
+    FAKE_VIEWPORT, SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, frames, open_today, settled, room_menu, stub_factory,
     wait_for,
 )
 
@@ -40,7 +40,7 @@ BOXES = """() => {
     return r.width && r.height ? [r.top, r.bottom, r.left, r.right] : null; };
   const vv = window.visualViewport;
   return { thread: box('#thread'), bar: box('#thread > .bar'), composer: box('#composer'), messages: box('#messages'),
-    home: box('#threads'), top: box('#channels'), chips: box('#channel-list'), tag: box('#tag-box'), find: box('#tag-box input'),
+    home: box('#threads'), top: box('#channels'), chips: box('#all-rooms'),
     seen: [vv.offsetTop, vv.offsetTop + vv.height], buttons: [...document.querySelectorAll('#thread > .bar button')]
       .filter((b) => b.getBoundingClientRect().width).map((b) => b.getBoundingClientRect().top),
     classes: document.body.className };
@@ -49,7 +49,7 @@ BOXES = """() => {
 
 def open_at(app, width, height, **kw):
     """The app on Home on a touch screen at width x height, with eight
-    projects (the tag's list has its search field) and a visual viewport
+    projects and a visual viewport
     the test moves as a keyboard does."""
     import webui_stub_server as W
 
@@ -102,29 +102,29 @@ def holds(page, check, *args):
 
 
 def one_row(b) -> bool:
-    """The conversation's header is one row and its buttons sit in it."""
-    return b["bar"] is not None and b["bar"][1] - b["bar"][0] <= 60 and all(abs(t - b["buttons"][0]) <= 2 for t in b["buttons"])
+    """An open conversation's header is one row and its buttons sit in it; a list has no header."""
+    return b["bar"] is None or (b["bar"][1] - b["bar"][0] <= 60 and all(abs(t - b["buttons"][0]) <= 2 for t in b["buttons"]))
 
 
 def talk_fills(b, height) -> bool:
     """The conversation fills what the keyboard leaves: no top bar and no
-    Home, its header above its box (never over it), the box's foot at the
-    visual viewport's foot, the messages every pixel between."""
+    Home, an open conversation's header above its box (never over it), the
+    box's foot at the visual viewport's foot, the messages every pixel
+    between; a list has no header, and its rows start at the top."""
     bar, composer, messages, thread = b["bar"], b["composer"], b["messages"], b["thread"]
     return (b["top"] is None and b["home"] is None and thread is not None and abs(thread[0]) <= 1
-            and bar[1] <= composer[0] + 0.5 and abs(composer[1] - b["seen"][1]) <= 1 and abs(b["seen"][1] - height) <= 1
-            and messages[0] <= bar[1] and abs(messages[1] - composer[0]) <= 1 and one_row(b))
+            and (bar is None or bar[1] <= composer[0] + 0.5) and abs(composer[1] - b["seen"][1]) <= 1 and abs(b["seen"][1] - height) <= 1
+            and messages[0] <= (bar[1] if bar else thread[0] + 1) and abs(messages[1] - composer[0]) <= 1 and one_row(b))
 
 
 @pytest.mark.parametrize("resize", [True, False], ids=["window-shrinks", "viewport-only"])
 @pytest.mark.parametrize("width,height,kb", KEYBOARD)
 def test_with_the_keyboard_up_the_conversation_takes_all_the_keyboard_leaves(app, width, height, kb, resize):
     """The box focused and the keyboard up, at the foldable's sizes and a
-    phone's: the conversation takes the whole visible area, its header one
-    row above the box, the box at the visual viewport's foot and the
-    messages in between; no top bar, colours or Home behind it, and no
-    line for Today over the box. The keyboard down, the screen's own
-    layout comes back."""
+    phone's: the list takes the whole visible area with no header of its
+    own, the box at the visual viewport's foot and the rows in between; no
+    top row or Home behind it, and no line for Today over the box. The
+    keyboard down, the screen's own layout comes back."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, width, height)
     talk_open(page)
@@ -133,45 +133,16 @@ def test_with_the_keyboard_up_the_conversation_takes_all_the_keyboard_leaves(app
     keyboard(page, width, kb, resize=resize)
     holds(page, talk_fills, kb)
     expect(peek).to_be_hidden()
-    expect(page.locator("#channel-list")).to_be_hidden()
+    expect(page.locator("#all-rooms")).to_be_hidden()
     expect(page.locator("#text")).to_be_focused()
     if width < 560:  # the topic's state buttons wait for the keyboard to go down
         expect(page.locator("#thread-state")).to_be_hidden()
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     keyboard_down(page, width, height)
     wait_for(lambda: "talk-full" not in page.evaluate("document.body.className"))
-    expect(page.locator("#channel-list")).to_be_visible()
+    expect(page.locator("#all-rooms")).to_be_visible()
     expect(peek).to_be_visible(visible=tray)
     expect(page.locator("#messages")).to_be_visible()
-    assert not errors, errors
-
-
-@pytest.mark.parametrize("resize", [True, False], ids=["window-shrinks", "viewport-only"])
-@pytest.mark.parametrize("width,height,kb", [(867, 587, 241), (951, 400, 230), (669, 380, 220), (382, 678, 306)])
-def test_the_project_tag_list_fits_above_the_box_with_its_search_field(app, width, height, kb, resize):
-    """With the keyboard up the project tag's list opens above the box and
-    inside what the screen shows: its search field at its top, in view and
-    focused, and the projects scrolling under it; it never covers the box.
-    A word in the field narrows the list."""
-    from playwright.sync_api import expect
-    page, stub, errors = open_at(app, width, height)
-    talk_open(page)
-    keyboard(page, width, kb, resize=resize)
-    wait_for(lambda: "talk-full" in page.evaluate("document.body.className"))
-    page.click("#tag")
-    find = page.locator("#tag-box input")
-    expect(find).to_be_focused()
-    expect(find).to_be_in_viewport(ratio=1)
-
-    def fits(b):
-        return (b["tag"] is not None and b["tag"][0] >= b["seen"][0] - 0.5 and b["tag"][1] <= b["composer"][0] + 0.5
-                and b["find"][0] >= b["tag"][0] and b["find"][1] <= b["tag"][1])
-    holds(page, fits)
-    wait_for(lambda: page.evaluate("(l => l.scrollHeight > l.clientHeight)(document.querySelector('#tag-box .tag-list'))"))
-    find.fill("lidar")
-    expect(page.locator("#tag-box .tag-list .sheet-item")).to_have_text(["No project", "Lidar dataset", "New project"])
-    page.click("#tag-box .sheet-item >> text=Lidar dataset")
-    expect(page.locator("#tag")).to_have_attribute("aria-label", "Project: Lidar dataset. Change it")
     assert not errors, errors
 
 
@@ -262,10 +233,16 @@ def test_under_480px_tall_chat_keeps_the_composer_and_today_available(app):
     page, stub, errors = open_at(app, 594, 360)
     expect(page.locator("#messages")).to_be_visible()
     expect(page.locator("#composer")).to_be_in_viewport(ratio=1)
+    open_today(page)
+    expect(page.locator("#today-tray")).to_be_in_viewport(ratio=1)
+    page.locator("#today-close").click()
     page.locator("#messages .trow .rline").last.click()
     expect(page.locator("#to-channel")).to_be_visible()
     expect(page.locator("#thread-state")).to_be_visible()
-    open_today(page)
+    expect(page.locator("#channels, #today-peek")).to_have_count(2)
+    expect(page.locator("#channels")).to_be_hidden()  # an open conversation has the screen: one row, its own
+    expect(page.locator("#today-peek")).to_be_hidden()
+    page.evaluate("goTo('#/home')")  # a link to Home still brings Today over it
     expect(page.locator("#today-tray")).to_be_in_viewport(ratio=1)
     page.locator("#today-close").click()
     expect(page.locator("#thread-state")).to_be_visible()
@@ -293,7 +270,7 @@ def test_with_the_keyboard_up_a_dialog_sits_in_what_the_keyboard_leaves(app, wid
     inside = ("(sel) => { const r = document.querySelector(sel).getBoundingClientRect(), v = window.visualViewport;"
               " return r.top >= v.offsetTop - 1 && r.bottom <= v.offsetTop + v.height + 1; }")
     page, stub, errors = open_at(app, width, height)
-    page.click("#channel-list .chip.room", button="right")
+    room_menu(page, name="Example project")
     page.click("#room-menu .sheet-item >> text=Rename")
     keyboard(page, width, kb, field="#room-menu-name", resize=False)
     wait_for(lambda: page.evaluate(inside, "#room-menu") and page.evaluate(inside, "#room-menu-name"))

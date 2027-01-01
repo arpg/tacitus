@@ -10,9 +10,10 @@ class, at every window size the app meets.
     scroller (the conversation under its header, a list under a popover)
     or under its scroller's own sticky header (a dialog's title bar);
   - clipped: a control is cut by its scroll container only along an axis
-    that container scrolls and has room to show it (a row of chips that
-    scrolls sideways may cut a chip at its end; a row a chip is taller
-    than may not cut it at its foot);
+    that container scrolls and has room to show it (a row that scrolls
+    sideways may cut a button at its end; a row a button is taller than
+    may not cut it at its foot; a list scrolls a linked picture taller
+    than what the keyboard leaves);
   - overlay: an element drawn over a scroller (a header, a popover, a
     sticky heading) is opaque and drawn above it, so nothing that scrolls
     under it shows through;
@@ -20,8 +21,11 @@ class, at every window size the app meets.
     an edge a person can see (a border that stands out from it, or a scrim
     behind it), its parts (a search field, filters, a list) do not
     overlap, and one that covers most of a pane dims the rest of it;
-  - chip: exactly one project colour at the top looks picked, and it is
-    in view.
+  - place: the top row's control is whole inside its row with room for a
+    word of its name, a picked project's colour shows under the row, and
+    the open Projects menu marks the row the control names;
+  - header: an open conversation's header is one row, each part inside
+    it, with room for the title's words.
 
 `SIZES` is the grid: the computer's windows, the phones' screens (the
 owner's foldable among them) and the keyboard-up sizes of the short-screen
@@ -40,7 +44,7 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
-from webui_browser import FAKE_VIEWPORT, echoed, first_drawn, settled, wait_for  # noqa: E402
+from webui_browser import FAKE_VIEWPORT, echoed, first_drawn, settled, talk, wait_for  # noqa: E402,F401
 
 # (width, height, how): a computer's window, a phone's screen (touch), or a
 # phone with its keyboard up (touch; the third number is the height the
@@ -55,7 +59,7 @@ AREAS = {"windows": [(1187, 857, 0), (1440, 900, 0)], "short windows": [(1024, 7
          "phones": [(w, h, 0) for w, h in PHONES], "keyboard": list(KEYBOARD)}
 TOUCH = {"has_touch": True, "is_mobile": True, "device_scale_factor": 2}
 
-LONG_PROJECT = "A project whose name runs on well past what any chip at the top can hold"
+LONG_PROJECT = "A project whose name runs on well past what the control at the top can hold"
 LONG_TITLE = ("Plan the spring review with every session, room, speaker and coffee break written out on one "
               "long line so the header has to cut it somewhere")
 LONG_ASK = "Summarise the field notes"
@@ -122,7 +126,7 @@ def seed(stub) -> None:
     stub.add(W.ROOM, "\n\n".join(f"Note {i}: the sensor on the north ridge read a steady value through the "
                                  f"night and the battery held." for i in range(1, 41)), thread_key=ask["thread_key"])
     stub.add(W.DIGEST, ":newspaper: Your morning digest: two worth a look.")
-    # Everything's list holds the long project's thread, woken by a reply: its tag, the header's and Recent's.
+    # Everything's list holds the long project's thread, woken by a reply: its tag and the header's.
     import time
     long_room = room_of(stub, LONG_PROJECT)
     woke = stub.add(long_room, LONG_ASK + " for the long project", author="owner", at=time.time() - 2 * 86400)
@@ -171,15 +175,6 @@ def go(page, hash_: str) -> None:
     settled(page)
 
 
-def talk(page) -> None:
-    """Bring chat into view if Today was opened."""
-    from playwright.sync_api import expect
-    if page.evaluate("$('today-tray').open"):  # one on its way out is closed
-        page.locator("#today-close").click()
-    expect(page.locator("#composer")).to_be_visible()
-    settled(page)
-
-
 def keyboard_up(page, size, field="#text") -> None:
     """The keyboard comes up for `field`, a field a person can see and tap:
     the window shrinks with it, as on iOS 27. A state with no such field
@@ -218,7 +213,6 @@ def reset(page) -> None:
     the page's own calls (closing them is what test_webui_popovers checks)."""
     page.evaluate("""() => { document.querySelectorAll('dialog[open]').forEach((d) => d.close());
         if (typeof popClose === 'function') popClose(false);
-        if (!document.getElementById('tag-box').hidden) setTag(S.tag);
         closeStrip(); }""")
     page.mouse.move(1, 1)
     settled(page)
@@ -240,7 +234,7 @@ def states(page, stub, size):
 
     def hovered():
         main_talk()
-        page.hover("#channel-list .chip.room >> nth=0")
+        page.hover("#all-rooms")
 
     def main_talk():
         go(page, f"#/{W.MAIN}")
@@ -273,23 +267,6 @@ def states(page, stub, size):
         talk(page)
         page.wait_for_selector("#thread-proj:not([hidden])")
 
-    def recent():  # where the screen shows it (not under 480px tall)
-        main_talk()
-        if page.evaluate("Boolean($('recent-all')) && getComputedStyle($('recent')).display !== 'none'"):
-            page.click("#recent-all")
-            page.wait_for_selector("#recent-all[aria-pressed='true']")
-
-    def search():
-        project()
-        page.click("#talk-find")
-        page.fill("#talk-q", "week 1")
-        page.wait_for_selector("#messages .trow")
-
-    def tag():
-        main_talk()
-        page.click("#tag")
-        page.wait_for_selector("#tag-box .sheet-item")
-
     def more():
         main_talk()
         page.click("#all-rooms")
@@ -301,8 +278,8 @@ def states(page, stub, size):
         page.wait_for_selector("#explorer[open] .ex-row")
 
     def colour():
-        main_talk()
-        page.locator("#channel-list .chip.room >> nth=0").click(button="right")
+        more()
+        page.click("#explorer .ex-row.room .ex-menu >> nth=0")
         page.wait_for_selector("#room-menu[open] .swatches")
 
     def to_read():
@@ -363,19 +340,18 @@ def states(page, stub, size):
         return [("conversation", keyed(main_talk)), ("a project's thread from everything", keyed(from_everything)),
                 ("long title", keyed(long_title)),
                 ("long project", keyed(project_long)), ("a project's threads", keyed(project)),
-                ("long reply halfway", keyed(notes_half)), ("project tag", keyed(tag)),
+                ("long reply halfway", keyed(notes_half)),
                 ("the project explorer", keyed(more, "#ex-q")), ("an item's thread", keyed(item, "#item-text"))]
     states = [("home", home), ("conversation", main_talk), ("long title", long_title),
               ("long project", project_long), ("a project's threads", project), ("long reply halfway", notes_half),
-              ("a project's thread from everything", from_everything), ("recent, narrowed", recent),
-              ("search in a conversation", search), ("project tag", tag),
+              ("a project's thread from everything", from_everything),
               ("the project explorer", more), ("the explorer, searched", more_found), ("a colour's menu", colour), ("to read's menu", to_read),
               ("settings", settings()), ("settings: notifications", settings("notify")),
               ("settings: home", settings("home")), ("settings: models", settings("routing")),
               ("settings: transcripts", settings("transcripts")), ("find", find),
               ("an item's thread", item), ("an item's thread halfway", item_half), ("the parts under the list unfolded", folds_open)]
     if hover:
-        states += [("a colour hovered", hovered), ("message options", strip)]
+        states += [("the control hovered", hovered), ("message options", strip)]
     states.append(("the move offer", offer))  # last: its topic becomes the newest
     return states
 
@@ -487,7 +463,7 @@ RULES = r"""() => {
       for (const [side, d, ax] of [['left', ir.l - v.l, 'x'], ['right', v.r - ir.r, 'x'], ['top', ir.t - v.t, 'y'], ['bottom', v.b - ir.b, 'y']]) {
         if (d <= 1.5) continue;
         const room = ax === 'x' ? a.clientWidth >= r.r - r.l - 1 : a.clientHeight >= r.b - r.t - 1; // it can show the whole control
-        if (!(scrollsOn(a, ax) && room)) cuts.push(`${label(el)} is cut at its ${side} by ${label(a)}`);
+        if (!(scrollsOn(a, ax) && (room || el.matches('a:has(> img)')))) cuts.push(`${label(el)} is cut at its ${side} by ${label(a)}`); // a picture taller than what the keyboard leaves: the list scrolls it
       }
     }
     vis = cut(vis, VW);
@@ -533,7 +509,7 @@ RULES = r"""() => {
   for (const s of scrollers) {
     const box = cut(inner(s), VW);
     for (const e of lifted) {
-      if (e.contains(s) || (s.contains(e) && cs(e).position !== 'sticky') || e.classList.contains('scrim')) continue; // a sticky heading in it counts; a scrim dims by design
+      if (e.contains(s) || (s.contains(e) && cs(e).position !== 'sticky')) continue; // a sticky heading in it counts
       const o = clippers(e).reduce((v, a) => cut(v, inner(a)), cut(R(e), box)); // the part its own scroller shows
       if (none(o, 2)) continue;
       const hit = document.elementFromPoint((o.l + o.r) / 2, (o.t + o.b) / 2);
@@ -549,7 +525,7 @@ RULES = r"""() => {
   }
 
   // Popovers and dialogs.
-  const pops = [...document.querySelectorAll('dialog[open], #tag-box, #msg-strip, .popover')].filter((p) => !p.hidden && seen(p) && !none(R(p), 1));
+  const pops = [...document.querySelectorAll('dialog[open], #msg-strip, .popover')].filter((p) => !p.hidden && seen(p) && !none(R(p), 1));
   for (const p of pops) {
     const r = R(p);
     for (const [side, d] of [['left', VW.l - r.l], ['right', r.r - VW.r], ['top', VW.t - r.t], ['bottom', r.b - VW.b]])
@@ -557,8 +533,7 @@ RULES = r"""() => {
     const s = cs(p), bg = under(p);
     const edge = ['Top', 'Right', 'Bottom', 'Left'].some((k) => parseFloat(s[`border${k}Width`]) >= 1
       && contrast(parse(s[`border${k}Color`]), bg) >= 1.25 && parse(s[`border${k}Color`])[3] > 0.5);
-    const scrim = modal(p) ? parse(cs(p, '::backdrop').backgroundColor)[3] >= 0.15
-      : [...document.querySelectorAll('.scrim')].some((x) => !x.hidden && seen(x) && !none(R(x)));
+    const scrim = modal(p) && parse(cs(p, '::backdrop').backgroundColor)[3] >= 0.15;
     if (!edge && !scrim) say('popover', `${label(p)} has no edge a person can see (no border that stands out, no scrim)`);
     if (!opaque(p) && !(p.children.length === 1 && opaque(p.children[0]))) say('popover', `${label(p)} is see-through`);
     let parts = [...p.children];
@@ -591,19 +566,31 @@ RULES = r"""() => {
     }
   }
 
-  // The colours at the top: exactly one looks picked, and it is in view.
-  const row = document.getElementById('channel-list');
-  const rowAt = row && cut(R(row), VW), rowHit = rowAt && !none(rowAt) && document.elementFromPoint((rowAt.l + rowAt.r) / 2, (rowAt.t + rowAt.b) / 2);
-  if (row && seen(row) && rowHit && row.contains(rowHit) || rowHit === row) { // the row as a person sees it, not under a dialog
-    const base = under(row);
-    const chips = [...row.querySelectorAll('.chip')].filter((c) => !none(R(c)));
-    const picked = chips.filter((c) => { const f = fill(c), sh = cs(c).boxShadow;
-      return (f[3] > 0.05 && contrast(f, base) >= 1.04) || /inset/.test(sh); });
-    if (picked.length !== 1) say('chip', `${picked.length} colours look picked: ${picked.map(label).join(', ') || 'none'}`);
-    const on = row.querySelector('.chip.on, .chip[aria-current="true"]');
-    if (on && !picked.includes(on)) say('chip', `the picked colour ${label(on)} does not look picked`);
-    if (on) { const a = R(on), ir = cut(inner(row), VW);
-      if (a.l < ir.l - 1 || a.r > ir.r + 1) say('chip', `the picked colour ${label(on)} is out of view`); }
+  // The top row's control: whole inside its row and the screen, its name with room for a word; a picked project's
+  // colour under the row; in the open Projects menu at most one row is marked, and it is the one the control names.
+  const ctl = document.getElementById('all-rooms'), bar = document.getElementById('channels'), name = document.getElementById('talk-name');
+  const ctlAt = ctl && cut(R(ctl), VW), ctlHit = ctlAt && !none(ctlAt) && document.elementFromPoint((ctlAt.l + ctlAt.r) / 2, (ctlAt.t + ctlAt.b) / 2);
+  if (ctl && seen(ctl) && ctlHit && ctl.contains(ctlHit)) { // the control as a person sees it, not under a dialog
+    const c = R(ctl), b = R(bar);
+    if (c.l < b.l - 1 || c.r > b.r + 1 || c.t < b.t - 1 || c.b > b.b + 1 || c.r > VW.r + 1) say('place', `${label(ctl)} is not whole inside the top row`);
+    if (name.clientWidth < 40) say('place', `the control's name is ${name.clientWidth}px wide`);
+    if (document.body.classList.contains('lensed') && !/inset/.test(cs(bar).boxShadow)) say('place', 'a project is picked and the top row has no line in its colour');
+  }
+  // An open conversation's header: one row, each part of it inside the row, and room for the title's words.
+  const head = document.querySelector('#thread > .bar'), title = document.getElementById('thread-title');
+  if (head && seen(head) && !none(R(head), 1)) {
+    const hr = R(head);
+    if (hr.b - hr.t > 60) say('header', `the conversation's header is ${Math.round(hr.b - hr.t)}px high, more than one row`);
+    for (const kid of head.children) { const k = R(kid);
+      if (!none(k, 1) && seen(kid) && (k.l < hr.l - 1 || k.r > hr.r + 1 || k.t < hr.t - 1 || k.b > hr.b + 1)) say('header', `${label(kid)} runs out of the conversation's header`); }
+    if (title.clientWidth < 60) say('header', `the conversation's title is ${title.clientWidth}px wide`);
+  }
+  const menu = document.getElementById('explorer');
+  if (menu && menu.open && name) {
+    const titles = (sel) => [...menu.querySelectorAll(sel)].map((r) => r.querySelector('.f-title').firstChild.textContent);
+    const cur = titles('.ex-row[aria-current]');
+    if (cur.length > 1 || (cur.length === 1 && cur[0] !== name.textContent) || (!cur.length && titles('.ex-row').includes(name.textContent)))
+      say('place', `the menu marks ${JSON.stringify(cur)} while the control says "${name.textContent}"`);
   }
   return [...out];
 }"""

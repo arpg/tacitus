@@ -99,6 +99,24 @@ def test_chrome_offers_an_install_button(app):
     assert not errors, errors
 
 
+def test_on_a_phone_an_open_conversation_has_no_install_line_over_its_header(app):
+    """On a phone the install line stands over the list. An open
+    conversation is one row, its own header at the top of the screen: the
+    line is hidden there and is back with the list."""
+    from playwright.sync_api import expect
+    page, stub, errors = app(viewport={"width": 382, "height": 678}, context={"has_touch": True, "is_mobile": True}, home=_home())
+    page.wait_for_selector("html[data-placed]", state="attached")
+    line = page.locator("#install")
+    page.evaluate(FAKE_PROMPT)  # the browser's offer: the line shows
+    expect(line).to_be_visible()
+    open_thread(page, "Draft a reply")
+    expect(line).to_be_hidden()
+    wait_for(lambda: page.evaluate("Math.round($('thread').querySelector('.bar').getBoundingClientRect().top)"), equals=0)
+    page.click("#to-channel")
+    expect(line).to_be_visible()
+    assert not errors, errors
+
+
 # What a browser says it is (navigator.userAgent): Safari and Firefox on a Mac.
 MAC_SAFARI = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) "
               "Version/17.5 Safari/605.1.15")
@@ -175,7 +193,7 @@ def test_permalinks_stay_in_the_app_and_other_links_open_outside(app):
     page.evaluate("""(s) => { const d = h('div', { id: 'probe', css: { position: 'fixed', top: '0', left: '0', 'z-index': '99' } });
         d.append(markdown(s)); document.body.append(d); }""", f"[weekly]({base}#/stream%3A9)")  # where no redraw reaches
     page.click("#probe a:has-text('weekly')")
-    expect(page.locator("#talk-name")).to_have_text("Chat")
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     assert len(page.context.pages) == 1
     assert not errors, errors
 
@@ -205,7 +223,7 @@ def test_a_link_to_the_bots_own_address_routes_in_place(app):
     expect(link).to_have_attribute("href", route)
     wait_for(lambda: link.get_attribute("target") is None)
     link.click()
-    expect(page.locator("#talk-name")).to_have_text("Chat")
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     expect(page.locator("#messages h3")).to_have_text("Monday")
     assert page.url == base + route
     page.wait_for_timeout(200)
@@ -261,7 +279,7 @@ def test_a_tapped_notification_routes_the_open_window(app):
     for away in ("https://e.example/chat/#/stream%3A9", base + "api/files/f1#/stream%3A9", 42):
         page.evaluate(post, away)
     page.wait_for_timeout(100)
-    expect(page.locator("#talk-name")).to_have_text("Chat")
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     page.evaluate(post, base + "#/stream%3A11")
     expect(page.locator("#talk-name")).to_have_text("Scheduling")
     assert page.url == base + "#/stream%3A11"  # the place's conversation

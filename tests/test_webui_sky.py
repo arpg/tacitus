@@ -22,7 +22,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from test_sky import NOON, K, state, tile, weather  # noqa: E402
-from webui_browser import SIDEWAYS, app, browser, open_today, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
+from webui_browser import SIDEWAYS, app, browser, open_today, settled, pick, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
 
 CLOCK = {"timezone_id": "America/Denver"}
 PHONE_CTX = {**CLOCK, "has_touch": True, "is_mobile": True}
@@ -58,9 +58,9 @@ def opened(app, sky, width=382, **ctx):
     return page, stub, errors
 
 
-# Where the conversation's header starts under the top of its pane, and everything drawn that the picture, the date, the
+# Where the conversation starts under the top of its pane, and everything drawn that the picture, the date, the
 # place label or the old words over chat were made of.
-OVER_CHAT = """() => { const t = $('thread').getBoundingClientRect(), b = document.querySelector('#thread > .bar').getBoundingClientRect();
+OVER_CHAT = """() => { const t = $('thread').getBoundingClientRect(), b = $('messages').getBoundingClientRect();
   return [Math.round(b.top - t.top), document.querySelectorAll('#chat-sky, .h-scene, .h-sky, .h-day, .h-hello.scene, .sky-words, #thread .h-fore, svg use[href*="sky"], svg use[href*="scenery"]').length]; }"""
 # Today's first words: the class of the first thing in its list's column, and whether the line ends above the count line.
 TOP = """() => { const main = document.querySelector('#thread-list .h-main'), f = main.querySelector('.h-fore'), c = main.querySelector('.h-count-head');
@@ -162,7 +162,7 @@ def test_a_long_line_wraps_inside_today(app, width):
 def test_a_projects_today_has_the_line_at_its_top_and_no_date(app):
     from playwright.sync_api import expect
     page, stub, errors = opened(app, RAIN)
-    page.locator("#channel-list .chip.room", has_text="Example project").click()
+    pick(page, "Example project")
     open_today(page)
     expect(page.locator(".h-lens .h-greet")).to_have_text("Example project")
     expect(page.locator(".h-lens .h-hello > :first-child")).to_have_text("Rain 3 to 5 pm")

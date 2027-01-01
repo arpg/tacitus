@@ -4,7 +4,7 @@ drops the click of a control replaced meanwhile: a tap on Send that sends
 nothing. The app holds what would draw until the press is over (PRESS in
 app.js), then draws it. Beside it: a search cleared as a conversation opens
 never paints the list over it, `wait_for` lets a test's own request
-handlers run, and on a phone a row or a chip shows that it is pressed.
+handlers run, and on a phone a row or the control shows that it is pressed.
 Made-up data only."""
 from __future__ import annotations
 
@@ -114,10 +114,10 @@ def test_a_press_on_a_row_of_find_counts_when_the_answer_comes_before_the_finger
     assert not errors, errors
 
 
-def test_on_a_phone_a_row_or_a_chip_under_a_finger_shows_it_is_pressed(app):
+def test_on_a_phone_a_row_or_the_control_under_a_finger_shows_it_is_pressed(app):
     """A phone has no hover, so the things a person taps most answer the
-    press itself: a row of Today, a conversation's row, a colour that is
-    not picked, a Recent button, a row of Find and a row of Projects take
+    press itself: a row of Today, a conversation's row, the top row's
+    control, a row of Find and a row of Projects take
     the pressed ground while the finger is down, and their own again when
     it slides off. A conversation's row shows it on its reply line, with
     the line's edge. A press on a button or a card inside a row moves the
@@ -161,8 +161,7 @@ def test_on_a_phone_a_row_or_a_chip_under_a_finger_shows_it_is_pressed(app):
     waits = page.locator("#messages .trow:has(.card)").first
     spared(waits.locator(".reactions button.chip").first)
     spared(waits.locator(".card .card-title").first)
-    answers(page.locator("#channel-list .chip.room:not(.on)").first)
-    answers(page.locator("#recent .rc").first)
+    answers(page.locator("#all-rooms"))
     page.click("#search-open")
     answers(page.locator("#find-list .f-row:not(.on)").first)
     page.keyboard.press("Escape")
@@ -199,23 +198,6 @@ def test_a_press_on_a_conversation_counts_when_its_row_is_drawn_again(app, part)
     held_down(page, page.locator(f'#messages .trow[data-thread="{W.WEEKLY}"] {part}').first)
     stub.add(W.MAIN, "One more line.", thread_key=W.WEEKLY, event="message")
     heard(page, stub)
-    page.mouse.up()
-    wait_for(lambda: page.evaluate("S.thread"), equals=W.WEEKLY)
-    assert not errors, errors
-
-
-def test_a_press_on_a_conversation_counts_when_the_search_draws_the_list(app):
-    """The filter's timer draws the list with no call when its words were
-    looked up before, so nothing but the timer itself waits for the press."""
-    page, _stub, errors = item_app(app, SIZE, {})
-    L.go(page, f"#/{W.MAIN}")
-    L.talk(page)
-    page.click("#talk-find")
-    page.fill("#talk-q", "weekly")
-    wait_for(lambda: page.evaluate("[...TALKQ.hit.keys()].some((k) => k.endsWith('weekly'))"))
-    held_down(page, page.locator(f'#messages .trow[data-thread="{W.WEEKLY}"] .rline'))
-    page.evaluate("talkSearchSoon()")
-    page.wait_for_timeout(400)  # nothing draws while the press is down: the timer runs 200 ms after the last key
     page.mouse.up()
     wait_for(lambda: page.evaluate("S.thread"), equals=W.WEEKLY)
     assert not errors, errors
@@ -261,26 +243,6 @@ def test_a_press_that_is_no_tap_lets_the_news_draw(app, end):
     page.mouse.up()
     settled(page)
     wait_for(lambda: stub.clicks, equals=[])
-    assert not errors, errors
-
-
-def test_a_search_cleared_as_a_conversation_opens_leaves_it_on_show(app):
-    """The search looks its words up a moment after the last key. Cleared
-    in that moment, it draws the list again, and never over a conversation
-    opened meanwhile."""
-    from playwright.sync_api import expect
-    page, stub, errors = item_app(app, SIZE, {})
-    L.go(page, f"#/{W.MAIN}")
-    L.talk(page)
-    page.click("#talk-find")
-    page.evaluate("""(tk) => { const q = $('talk-q');
-        q.value = 'weekly plan'; q.dispatchEvent(new Event('input'));
-        q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-        document.querySelector(`#messages .trow[data-thread="${tk}"] .rline`).click(); }""", W.WEEKLY)
-    expect(page.locator("#thread-title")).to_contain_text("Weekly plan")
-    page.wait_for_timeout(500)  # nothing draws: the look-up would come 200 ms after the last key
-    expect(page.locator("#messages .trow")).to_have_count(0)
-    expect(page.locator("#messages .msg")).to_have_count(3)
     assert not errors, errors
 
 

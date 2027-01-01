@@ -235,9 +235,9 @@ def test_needs_you_is_part_of_home_with_one_count(app):
     pane = opened(page, block.evaluate("(e) => e.dataset.ref"))
     expect(page.locator("#item-send")).to_be_disabled()                                     # the note's, empty
     pane.get_by_role("link", name="Open it there").click()
-    expect(page.locator("#talk-name")).to_have_text("Example project")       # its room, its thread
+    expect(page.locator("#thread-proj")).to_have_text("Example project")     # its room, its thread, opened from Everything
     page.evaluate("location.hash = '#/needs'")
-    expect(page.locator("#talk-name")).to_have_text("Example project")       # no Needs you place: the conversation stays
+    expect(page.locator("#thread-proj")).to_have_text("Example project")     # no Needs you place: the conversation stays
     expect(page.locator(".h-page")).to_be_visible()
     assert not errors, errors
 

@@ -1,14 +1,14 @@
 """Nothing on the web app's screen collides, as a class (tests/webui_layout.py,
 RULES): at every size of the grid (a computer's windows, the phones'
 screens, the keyboard up) and in every state a person reaches (Home,
-Everything's list and Recent narrowed, a project's thread opened from
+Everything's list, a project's thread opened from
 Everything, a project picked, its threads and one open, each popover, menu and dialog
 open, a long title, a long project name, thirty projects, a long reply
 scrolled halfway, a card that waits on its thread's row), no two
 controls share pixels, no control is cut where it cannot scroll into view,
 nothing scrolls through a header, each popover has an edge and keeps its
-parts apart, and the one picked colour at the top looks picked and is in
-view. Made-up data only.
+parts apart, and the top row's control is whole, with the row it names marked
+in the Projects menu. Made-up data only.
 
 The grid runs by area, a file each (webui_layout.AREAS), so no file nears
 the wall's soft limit: this file holds a computer's windows at full height
@@ -54,7 +54,7 @@ def test_nothing_collides_in_the_dark(app, scheme):
     page, stub, errors = L.open_app(app, size, scheme=scheme)
     found = []
     for name, step in [(n, s) for n, s in L.states(page, stub, size)
-                       if n in ("home", "conversation", "project tag", "the project explorer", "long reply halfway")]:
+                       if n in ("home", "conversation", "the project explorer", "long reply halfway")]:
         L.reset(page)
         step()
         found += [f"[{name}] {v}" for v in L.violations(page)]

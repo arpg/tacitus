@@ -264,7 +264,7 @@ def test_a_room_post_names_each_thread_once(conn):
     assert ":leaves: Flex" not in k["text"]
 
 
-# ── the post's name (the Recent row and the room's thread list) ────────
+# ── the post's name (Recent and the room's thread list) ────────
 
 def _entry(section, title, line=""):
     return {"ref": title[:4], "section": section, "line": line or f"*{title}*", "ledger_id": "",
