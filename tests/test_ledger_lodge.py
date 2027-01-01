@@ -432,6 +432,33 @@ def test_intake_writes_the_rows_it_always_wrote(led):
     assert all(len(adds(rid)) == 1 for rid in made)
 
 
+def test_a_reply_after_the_close_brings_the_thread_back_once(led):
+    """A new message on a finished thread reopens its row, unless an
+    unfinished row is on the thread already."""
+    def item(n, conv):
+        return {"message_id": n, "conversation_id": conv, "subject": "Seminar", "from": "pat@example.org",
+                "received": "2099-01-01T00:00:00Z", "body_preview": "Did you book it?"}
+    convs = ["AAAAAAAAAAAAconv-z1-0001", "AAAAAAAAAAAAconv-z2-0002"]
+    rows = [f"response-{c[-12:]}" for c in convs]
+    preprocess.update_ledger_from_analysis([], [], [], needs_response=[item(f"old-{c}", c) for c in convs])
+    db = ledger._get_db()
+    db.execute("UPDATE ledger SET status = 'completed', closed_at = '2026-11-01T00:00:00Z'")
+    db.commit()
+    db.close()
+    ledger.add_entry("mine-z2", "task", "Book the seminar", conversation_id=convs[1])
+    new = [item(f"new-{c}", c) for c in convs]
+    kept = preprocess.suppress_closed_conversations(new, "needs_response")
+    assert [i["message_id"] for i in kept] == [i["message_id"] for i in new]
+    preprocess.update_ledger_from_analysis([], [], [], needs_response=kept)
+    assert [stored(r)["status"] for r in rows] == ["open", "completed"]
+    assert stored(rows[0])["source_message_id"] == f"new-{convs[0]}"
+
+
+def test_the_daily_run_has_no_filter_by_closed_thread():
+    import inspect
+    assert "get_closed_conversation_ids" not in inspect.getsource(preprocess.run_full_daily)
+
+
 def test_the_scheduling_and_priority_detectors_name_themselves(led, monkeypatch):
     monkeypatch.setattr(preprocess._ledger_mod, "get_all_source_message_ids", lambda: set())
     new = preprocess.register_new_scheduling_requests([
