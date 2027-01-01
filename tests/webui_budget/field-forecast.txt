@@ -1,1 +1,1 @@
--68  the sky picture, the date, the place label and the sun line leave the page (the scene's layers, masks and tiling, the band over chat, the Scenery, cities and Still scenery rows of Settings); what stays is one forecast line at the top of Today and Weather as one switch
+-72  the sky picture, the date, the place label and the sun line leave the page (the scene's layers, masks and tiling, the band over chat, the Scenery, cities and Still scenery rows of Settings); what stays is one forecast line at the top of Today and Weather as one switch

@@ -44,12 +44,12 @@ ASKS = tile(NOON, state(), TRAVEL, device_zone="Europe/Lisbon")  # a trip with n
 def home_with(sky) -> dict:
     import webui_stub_server as W
     p = F.payload("normal", dm=W.DM, main=W.MAIN)
-    p["sky"] = sky
+    p["forecast"] = sky
     return p
 
 
 def opened(app, sky, width=382, **ctx):
-    """The app with Home's `sky`, at a phone's width (touch) or a computer's, once Home is read."""
+    """The app with Home's `forecast`, at a phone's width (touch) or a computer's, once Home is read."""
     phone = width < 1000
     page, stub, errors = app(home=home_with(sky), viewport={"width": width, "height": 678 if phone else 800},
                              context={**(PHONE_CTX if phone else CLOCK), **ctx})
@@ -238,7 +238,8 @@ def test_settings_home_has_weather_as_one_switch_with_the_units_follow_and_the_h
     from playwright.sync_api import expect
     note = "No forecast until you save your home place, or your phone says where it is."
     page, stub, errors = app(home=home_with(None), viewport={"width": 390, "height": 844},
-                             context={**PHONE_CTX, "permissions": ["geolocation"], "geolocation": HERE})
+                             context={**PHONE_CTX, "permissions": ["geolocation"], "geolocation": HERE,
+                                      "service_workers": "block"})  # the failed save below is routed
     page.click("#open-settings")
     page.click("#go-home")
     rows = page.locator("#sky-rows")
@@ -287,7 +288,15 @@ def test_settings_home_has_weather_as_one_switch_with_the_units_follow_and_the_h
       .filter((el) => !el.hidden && el.getBoundingClientRect().height < 44).map((el) => el.textContent)"""), equals=[])
     wait_for(lambda: page.evaluate("[document.documentElement.scrollWidth - innerWidth, $('settings').scrollWidth - $('settings').clientWidth]"),
              equals=[0, 0])
-    assert [e for e in errors if "status of 400" not in e] == []  # the refused place, as the browser logs it
+    # a save of Off that fails: the switch goes back on, so its rows and the reason still show
+    page.route("**/api/settings/sky", lambda route: route.fulfill(status=503, json={"error": "Tacitus could not write its settings file."})
+               if route.request.method == "POST" else route.continue_())
+    weather_on.click()
+    expect(page.locator("#sky-note")).to_have_text("Not saved: Tacitus could not write its settings file.")
+    expect(page.locator("#sky-note")).to_be_visible()
+    expect(weather_on).to_be_checked()
+    wait_for(lambda: page.evaluate(SHOWN), equals=[True, True, True, True])
+    assert [e for e in errors if "status of 400" not in e and "status of 503" not in e] == []  # the refused saves, as the browser logs them
 
 
 def test_a_save_on_its_way_never_erases_what_the_owner_types_next(app):

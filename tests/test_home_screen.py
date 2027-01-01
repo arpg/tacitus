@@ -210,7 +210,7 @@ def test_the_parts_that_decided_for_him_are_gone_and_nothing_reads_them():
     p = F.payload()
     assert set(p) == {"as_of", "stale_after", "date", "heading", "left", "held", "done", "calendar",
                       "calendar_not_read",
-                      "reports", "sky", "commute"}
+                      "reports", "forecast", "commute"}
     assert not set(GONE) & set(p)
     src = (REPO / "preprocessor" / "home_screen.py").read_text()
     for name in ("def leads(", "def next_gap(", "def evening(", "def for_now(", "def since(", "def greeting_prompt(",

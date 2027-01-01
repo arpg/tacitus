@@ -1835,7 +1835,7 @@ async function loadHome(visit = false) {
   try { S.home = await call('GET', `/home?tz=${enc(homeZone())}${document.hidden ? '' : `&dev=${enc(devKey())}`}`); S.homeGot = Date.now(); } catch { return; }
   if (visit) S.homeAt = Date.now();
   S.homeStale = false;
-  if ((S.home.sky || {}).want) followHere();
+  if ((S.home.forecast || {}).want) followHere();
   if (S.ready) { renderThreads(); renderChannels(); drawItem(S.homeOpen); } // the open block kept, its line new; Everything's count
   const c = S.homeCards.get(S.homeOpen) || {}, o = S.homeOpen && listOf(S.homeOpen) && listed(S.homeOpen); // a deeper briefing the stream missed, or an item that
   if (o && ((c.deeper || {}).state === 'working' || (c.kind && !c.pending && (o.kind !== c.kind || o.detail !== c.detail)))) loadItem(S.homeOpen); // turned (written, now its Send card)
@@ -1870,11 +1870,6 @@ function newTopic(text = '', pick = [text.length, text.length]) {
 }
 const askAbout = (text) => newTopic(text);
 
-const svgEl = (tag, attrs, ...kids) => {
-  const el = document.createElementNS($('search-open').querySelector('svg').namespaceURI, tag);
-  Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
-  el.append(...kids); return el;
-};
 // A row of Today (docs/webchat.md, Today): its title on one line, and under it the plain reason it sits where it does
 // (or what a send did and what still waits), its project's colour and Working; its edge by urgency. A tap opens it in
 // chat, in its own thread (#/item/<ref>); the row never opens in place. Its quick choices that need no model (Done,
@@ -2012,7 +2007,7 @@ function renderHome(box) {
   const rows = withActed(x.left, 'left'), marked = rows.filter(pushNamed);
   if ([...marked, rows.find((it) => refOf(it) === S.item)].some((it) => it && rows.indexOf(it) >= FOLD_AT)) S.listAll = true; // a row a push named, or the one open, is never under the fold
   const cut = S.listAll || rows.length <= FOLD_AT + 2 ? rows.length : FOLD_AT;
-  const main = [foreLine(x.sky), h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head h-count-head' }, h('h2', {}, x.heading)),
+  const main = [foreLine(x.forecast), h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head h-count-head' }, h('h2', {}, x.heading)),
     S.named && !marked.length ? h('p', { class: 'h-quiet h-gone-named', role: 'status' }, 'What that notification named is off your list now.') : null,
     rows.length ? h('ul', { class: 'h-items', 'aria-label': 'Today' }, rows.slice(0, cut).map(homeItem)) : null,
     rows.length > cut ? h('button', { type: 'button', id: 'list-more', class: 'btn plain h-more',
@@ -2070,7 +2065,7 @@ function lensHome(box, x, room) {
   const mine = (list) => (list || []).filter((it) => inLens(it, room) || it.urgency === 'overdue'), main = mainChannel();
   const left = x.left.filter((it) => inLens(it, room)), late = x.left.filter((it) => !inLens(it, room) && it.urgency === 'overdue');
   const out = waitingOut(room), done = mine(x.done), held = mine(x.held);
-  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page h-lens' }, h('header', { class: 'h-hello' }, foreLine(x.sky),
+  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page h-lens' }, h('header', { class: 'h-hello' }, foreLine(x.forecast),
     h('h1', { class: 'h-greet room-title', css: room.color ? { '--room-color': room.color } : null }, channelName(room))),
   h('div', { class: 'h-main' }, out && main ? h('p', { class: 'h-shape' }, `${out} ${out === 1 ? 'thing waits' : 'things wait'} outside this project. `,
     h('a', { href: hashFor(main.id) }, 'Show everything')) : null,
@@ -5619,6 +5614,7 @@ async function saveSky(body) {
   $('sky-note').textContent = ''; // "Saved." is this save's word, never the last one's
   try { renderSky(await call('POST', '/settings/sky', body), false); $('sky-note').textContent = 'Saved.'; S.homeStale = true; } catch (err) {
     $('sky-note').textContent = `Not saved: ${err.message}`;
+    if (body.weather === false) $('sky-rows').querySelector('[name="weather"]').checked = true; // still on: its rows, this note among them, show
   }
 }
 

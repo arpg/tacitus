@@ -520,7 +520,7 @@ subset and escapes everything else; it never injects HTML from text.
 | GET | `/api/relay/status` | `{"enabled": bool, ...}`: the relay client's state (`connected`, `install_id`, `bot_public`, `client_key`, `sign_public`, `devices`, `pending`, ...), how a phone can pair (`pair_own`, `pair_relay`, and `bundle`, the bundle hash or null), and `handoff` (a code for a computer would work now) with `hosted_app` (where that computer opens the app, "" when off) |
 | GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"briefing", "answers"}`, `answers` `"thread"` or `"home"`; for `week` (This week, only read; Home, This week): `{"lines": [...], "patterns": [...]}`; for `transcripts` (Meeting transcripts, docs/transcripts.md): `{"folders": [{"path", "problem"}], "auto_import": bool, "max"}`; for `opened` (Models, the private threads the owner opened): `{"threads": [{"id", "title", "who", "at"}], "label"}`; 404 for a page the host did not register |
 | POST | `/api/settings/{name}` | for `routing`, `{"tasks": {"<task>": "local" \| "hosted" \| "auto"}}`, or the pick at the top alone, `{"hosted_default": "claude" \| "codex"}`, → the page's data with `"saved": true`; the bot writes the owner-private `routing.json`, never `ea-config.json`. 400 with the reason for an unknown task or value or a value under a floor. For `notify`, the keys to change, any of `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}` → the page's data with `"saved": true`; the bot merges them over the web block's `notify_push` in the owner-private `chat.json` (every other key kept, mode 0600; `preprocessor/web_notify_settings.py`) and pushes by them at once. 400 with the reason for an unknown key, a switch that is not true or false, another `quiet`, an empty body, or a process that is not the owner's. For `debug`, `{"on": bool}` → `{"on": bool, "saved": true}`; the bot writes the chat block's `diagnostics` into the owner-private `chat.json` the same way and sends the health room's row with its `hidden` mark as a `channel` event; 400 "Debug mode takes on or off." for any other body. For `home`, any of `{"tone": "breezy" \| "dry" \| "facts", "push": "gentle" \| "plain" \| "push", "briefing": "home" \| "post", "answers": "thread" \| "home", "evening": "short" \| "whole"}` → the page's data with `"saved": true`, written as the web block's `home` the same way (`"answers": "requests"` from an older copy of the app saves as `"home"`); 400 with the reason for anything else. For `transcripts`, one change, `{"add": "<folder>"}`, `{"remove": "<folder>"}` or `{"auto": bool}` → the page's data with `"saved": true`, applied in the bot's process as the owner's shell would (`transcript_watch.WebSettings`); 400 with the folder check's own sentence ("That is a hidden folder. ...").  Every page: 403 for a relayed request (settings change only in the owner's own web chat) |
-| GET | `/api/home?tz=<zone>` | Today as the app draws it (Home): `{"as_of", "stale_after", "date", "heading", "left": [item] (the one list, in its order), "held": [item] (Open, not now), "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "calendar": [{"title", "start", "end", "all_day", "past"}], "reports": [{"kind", "title", "text", "at"}] (where the briefing goes to Home alone), "sky": {"line", "ask", "want"?} \| null (the forecast line, Weather), "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "again": {"n", "file", "button"} \| null, "next": {"n", "file", "button", "copied"} \| null, "wait", "copied", "sheet": {"line", "copy", "close"}, "not_today", "started"} \| null}` (the commute card, The commute: a line's `file` is its text in the web store, fetched and copied for the Claude app; null where it does not show, and for a device that may not open its text); an item is `{"id", "ref", "kind": "request" \| "reply" \| "item" \| ..., "label", "title", "detail", "why", "why_kind", "urgency", "due", "fire", "href"? \| "ask"?, "project"?, "after"?, "acts"?}`. Every word is the bot's; the app draws them. `tz` is the device's IANA zone (another is ignored); an older copy's `checkin` and `full` change nothing. Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
+| GET | `/api/home?tz=<zone>` | Today as the app draws it (Home): `{"as_of", "stale_after", "date", "heading", "left": [item] (the one list, in its order), "held": [item] (Open, not now), "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "calendar": [{"title", "start", "end", "all_day", "past"}], "reports": [{"kind", "title", "text", "at"}] (where the briefing goes to Home alone), "forecast": {"line", "ask", "want"?} \| null (the forecast line, Weather), "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "again": {"n", "file", "button"} \| null, "next": {"n", "file", "button", "copied"} \| null, "wait", "copied", "sheet": {"line", "copy", "close"}, "not_today", "started"} \| null}` (the commute card, The commute: a line's `file` is its text in the web store, fetched and copied for the Claude app; null where it does not show, and for a device that may not open its text); an item is `{"id", "ref", "kind": "request" \| "reply" \| "item" \| ..., "label", "title", "detail", "why", "why_kind", "urgency", "due", "fire", "href"? \| "ask"?, "project"?, "after"?, "acts"?}`. Every word is the bot's; the app draws them. `tz` is the device's IANA zone (another is ignored); an older copy's `checkin` and `full` change nothing. Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
 | GET | `/api/status` | `{"level": "ok" \| "warn" \| "problem", "line", "conditions": [{"id", "level", "title", "line", "todo", "todo_away"?, "since", "until"?, "action"?, "read"}], "history": [{"key", "id", "level": "ok" \| "warn" \| "problem" \| "info", "title", "line", "since", "until": null \| t, "how": "" \| "fixed" \| "read" \| "event", "changes": [{"at", "what": "back" \| "changed", "level", "title"}], "details"?}], "news", "as_of", "details": bool}`: the status light (Status light); `details` says whether this device may open a condition's details; 404 where the bot runs no light |
 | GET | `/api/status/{id}` | `{"id", "detail", "log": [...], "log_from"}`: one condition's technical detail and the log lines of its part, bounded and masked, by a condition's id or a history entry's `key` (a report's or a notice's own text, or a past condition's words, times and log lines) (Status light); 404 for neither; 403 "Details show only in Tacitus on your own network." for a relayed request |
 | POST | `/api/status/{id}/read` | `{}` → the summary as `GET /api/status` gives it: the owner read a notice, which ends in the history as read; 404 for an id that is no notice on the light; 403 for a relayed request, as above |
@@ -1149,7 +1149,7 @@ me, rather just prioritize order."
 | Today's calendar (`calendar`) | today's events from the briefing, each placed by its own start (a declined or cancelled one left out; one that ended `past`). When the calendars on this Mac were not read, or the record of which calendar is yours cannot be, the reason stands in place of "Nothing on your calendar today." (`calendar_not_read`) |
 | The briefing (`reports`) | today's text only where the briefing goes to Home alone (`home.briefing` "home"); with "both" (the default) it is in chat and Today shows nothing of it |
 | The commute card (`commute`) | where the web block's `home.commute` is "on", Claude is set up on the computer and the card shows (its own morning window, `commute.card`), on a normal day; drawn folded to its one line |
-| The forecast line (`sky`) | `sky.tile`, with the travel and vacation reading of the day (`mode`: an all-day vacation or out-of-office block, a trip or conference block, travel mode or a device in another zone) for the place of its forecast alone |
+| The forecast line (`forecast`) | `sky.tile`, with the travel and vacation reading of the day (`mode`: an all-day vacation or out-of-office block, a trip or conference block, travel mode or a device in another zone) for the place of its forecast alone |
 
 `stale_after` is midnight or an event's start or end: the app reads Today
 again then, for "Due today" and the calendar.
@@ -1551,9 +1551,12 @@ temperature beside the line, no time of the reading and no sunrise or
 sunset time, at any width. The line is in the tray on a phone and in the
 column beside chat on a wide window, and in a project's Today too.
 
-**The bot's side** (`preprocessor/sky.py`). Home's payload carries `sky`
+**The bot's side** (`preprocessor/sky.py`). Home's payload carries `forecast`
 (`sky.tile`, one call in `home_screen.build`): `{"line", "ask"}`, or
-`null` with weather off. `line` is the forecast, built in code from the
+`null` with weather off. The payload has no `sky` key: a copy of the app
+from before the line draws a picture from that key and cannot draw Today
+from a line, so such a copy, still open after an update, shows Today with
+no line until it is updated. `line` is the forecast, built in code from the
 hourly forecast (`sky._line`); no model is asked. `ask` is "Where am I?"
 on a trip with no place, else empty. The first match wins:
 
@@ -1602,7 +1605,9 @@ tzdata's `zone.tab`; no forecast is asked for it). While Home's mode is
 travel or vacation: the place "Where am I?" set on this trip (in the same
 time zone, younger than `home.sky.trip_days` days, 14 by default; it is
 not used once he is home); else today's trip block on the calendar when
-its location has coordinates, or a city tzdata names; else, in another
+its location has coordinates, or a city tzdata names (the address's city,
+else the first words of a location typed by hand: "Zurich", "Tokyo,
+Japan"); else, in another
 time zone (the device's, or travel mode's), that zone's city, with no
 forecast. The line's place then holds a button: "No forecast for this trip
 yet. Where am I?" reads this device's location on that tap alone (the
@@ -1624,7 +1629,7 @@ kept only while Weather is on:
 - The place, once he allowed it: when the browser already may tell where
   it is (`navigator.permissions` says "granted"), Home asks for it at
   most every `home.sky.follow_hours` (12 by default, twice a day) and at once after a
-  zone change (the payload's `sky.want`, which the front end adds while
+  zone change (the payload's `forecast.want`, which the front end adds while
   weather is on, with or without a line), and the page sends it rounded
   on the device to 0.1 degree (about 10 km; `POST /api/home/here` with
   `auto`), which the bot rounds so again (`sky.note_place`). The
@@ -1641,7 +1646,9 @@ is within `home.sky.trip_km` (80 km by default) of home; else the newest
 place younger than the follow hours, from any device, is a trip's place
 when it is farther than that from home, and home when it is nearer
 (with no home place set, home is only the zone's city, so the forecast is
-then for the device's own place, with no name before it);
+then for the device's own place, with no name before it; and on a day
+that is no trip that place is home however far from the zone's city it
+is, so a home far from that city is not named as a trip every day);
 else, away, today's trip block or the zone's city as before; else the
 newest zone seen, when it is not home's, places him roughly at its
 city from the zone table shipped with Tacitus (`preprocessor/sky_places.bin`,
@@ -1658,7 +1665,9 @@ What is kept: each device's last zone and its last rounded place, with
 their times, in `sky.json`, at most 8 devices. None of it leaves the
 machine; the weather request sends only the rounded place the forecast is
 for. Turning Follow where I am off, or Weather off, stops every report and
-deletes what was kept, and the trip's place with it.
+deletes what was kept, and the trip's place with it. An install that was
+off before the reports stopped with Weather may still hold some: the next
+read of Home deletes them (`sky.read`).
 
 Not the IP address: the phone reaches Tacitus through the owner's
 tailnet or the relay, so the bot never sees the phone's public address;
@@ -1676,7 +1685,9 @@ country of the home time zone (°F and mph in the US); Follow where I am
 "Follow this device" tap; the home place, a name with a latitude and longitude, which "Use
 this device's location" fills from the browser's location on a tap (the
 boxes only: Save place sends them, to the owner's own Tacitus alone).
-With Weather off the page shows its switch alone. The page's data is
+With Weather off the page shows its switch alone; when turning it off
+is not saved, the switch goes back on, so "Not saved: ..." shows under the
+home place. The page's data is
 `{"weather", "temp", "wind", "follow", "following", "place", "note"}`, and
 a save takes the same names. Only
 the owner's own web chat saves them, as for every settings page. Enter in
@@ -1687,7 +1698,7 @@ the home place it saves the place.
 quiet line (13 px, the muted colour), the first thing in Today's pane
 above the count line, and the first thing in a project's Today above its
 name; with `ask` it is a button a finger high that holds the line's words
-and "Where am I?". With no line and no ask, or with `sky` null, nothing is
+and "Where am I?". With no line and no ask, or with `forecast` null, nothing is
 drawn and no room is kept. A long line wraps inside the pane. The page
 holds no picture, no stylesheet and no file for the sky.
 

@@ -28,7 +28,7 @@ DENIED = ("Object.defineProperty(navigator, 'permissions', { configurable: true,
 def home_asking(want=True) -> dict:
     import webui_stub_server as W
     p = F.payload("normal", dm=W.DM, main=W.MAIN)
-    p["sky"] = {**tile(NOON, state(place=None)), "want": want}  # weather on, and no line yet: no place is known
+    p["forecast"] = {**tile(NOON, state(place=None)), "want": want}  # weather on, and no line yet: no place is known
     return p
 
 

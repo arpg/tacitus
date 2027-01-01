@@ -360,7 +360,7 @@ def test_the_tick_reads_the_weather_and_the_new_line_tells_the_apps(monkeypatch,
     assert fake.asked == [(40.0, -105.3)] and changed == [1]
     assert st["weather"] == {}  # this read had none yet; the next read has it
     src.sky = K.read(src)
-    assert H.build(src)["sky"] == {"line": "Rain all day", "ask": ""}
+    assert H.build(src)["forecast"] == {"line": "Rain all day", "ask": ""}
 
 
 # ── where he is ──────────────────────────────────────────────────────
@@ -417,6 +417,10 @@ def test_todays_trip_block_on_the_calendar_gives_its_place():
     block["location"] = {"displayName": "Somewhere", "address": {"city": "Chicago"}}
     by_city = place(NOON, state(), md, briefing={"todays_events": [block]})
     assert by_city["label"] == "Chicago" and by_city["exact"]  # a city tzdata names: its point
+    for typed, town in (("Chicago", "Chicago"), ("Tokyo, Japan", "Tokyo")):  # a location typed by hand, as every Google block has it
+        block["location"] = {"displayName": typed}
+        by_name = place(NOON, state(), md, briefing={"todays_events": [block]})
+        assert (by_name["label"], by_name["exact"], by_name["ask"]) == (town, True, False), typed
     block["location"] = {"displayName": "Room 4"}
     unnamed = place(NOON, state(), md, briefing={"todays_events": [block]})
     assert unnamed["label"] == "near Denver" and unnamed["ask"]  # nothing is looked up anywhere
@@ -502,15 +506,16 @@ def test_the_line_names_the_place_only_when_the_forecast_is_not_for_home():
 def test_home_carries_the_line_and_nothing_of_a_picture_a_date_a_place_or_the_sun():
     src = F.sources()
     p = H.build(src)
-    assert p["sky"] is None  # no weather read (a test, a resident): no line
+    assert p["forecast"] is None  # no weather read (a test, a resident): no line
+    assert "sky" not in p  # a copy of the app from before the line draws a picture from that key, and fails on a line
     assert "day" not in p  # no date for the app to draw ("Tuesday, March 24")
     src.now = NOON
     src.sky = state(w=weather(NOON, 63, 7.0, rows=[(63, 7), (3, 6)]))
-    assert H.build(src)["sky"] == {"line": "Rain until 3 pm", "ask": ""}  # no label, temp, say, scenery or layers
+    assert H.build(src)["forecast"] == {"line": "Rain until 3 pm", "ask": ""}  # no label, temp, say, scenery or layers
     src.sky = state(w=weather(NOON, 63, 7.0, age=K.STALE_S + 60))
-    assert H.build(src)["sky"] == {"line": "", "ask": ""}  # an old reading: no sunset time in its place
+    assert H.build(src)["forecast"] == {"line": "", "ask": ""}  # an old reading: no sunset time in its place
     src.sky = state("off", w=weather(NOON, 63, 7.0, rows=[(63, 7), (3, 6)]))
-    assert H.build(src)["sky"] is None
+    assert H.build(src)["forecast"] is None
     for gone in ("moon", "band", "body", "scene", "sceneries", "scenery_for", "MOON_NAMES"):
         assert not hasattr(K, gone), gone
 
@@ -523,7 +528,7 @@ def test_the_home_event_does_not_go_out_as_the_minutes_pass():
     a.now, b.now = NOON, NOON + 60
     a.sky, b.sky = state(w=w), state(w=w)
     pa, pb = H.build(a), H.build(b)
-    assert pa["sky"] == pb["sky"] == {"line": "Dry today, high 54°", "ask": ""}
+    assert pa["forecast"] == pb["forecast"] == {"line": "Dry today, high 54°", "ask": ""}
     assert H.signature(pa)
 
 

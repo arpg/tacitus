@@ -1,5 +1,5 @@
 """Today in the web app, as a person sees it (docs/webchat.md, Home): the app
-opens beside it, the date and the count line, the one list in the bot's
+opens beside it, the count line, the one list in the bot's
 order with each row's reason (each item opens in its thread:
 tests/test_webui_home_cards.py), the fold after a screen, what got done,
 the briefing where it goes to Home alone, the empty list, a trip and a

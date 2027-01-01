@@ -93,7 +93,7 @@ def home(commute=None, now=None) -> dict:
     src.commute = commute or {}
     src.cases = []  # no work cases: the case store is not read
     p = H.build(src)
-    p["sky"] = tile(NOON, state())
+    p["forecast"] = tile(NOON, state())
     return p
 
 

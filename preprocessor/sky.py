@@ -5,7 +5,7 @@ One line for the rest of the day or the night, from an hourly forecast:
 "Rain from 3 pm", "Rain 3 to 5 pm", "Dry today, high 44°", "Clear tonight,
 19°"; with the place before it only when the forecast is not for home
 ("Near Lisbon: rain from 3 pm"). Home's payload carries it ready to show
-(`sky`, tile()). No picture, no date, no place beside it and no sun time.
+(`forecast`, tile()). No picture, no date, no place beside it and no sun time.
 No model is asked anywhere here.
 
 The settings, in the owner-private `sky.json` (Settings, Home, Weather, or
@@ -123,22 +123,22 @@ LABEL_MAX = 18
 WINDY_KMH = 39.0
 NEAR_KM = 100.0             # a trip's place this close to a zone's city is "near" it
 
-# WMO weather code (Open-Meteo's weather_code) -> (cover, what falls, the word).
+# WMO weather code (Open-Meteo's weather_code) -> (cover, what falls).
 # cover: clear, few (mostly clear), part (partly cloudy), over (overcast),
 # fog, wet (a cloud with something falling), dark (heavy, a storm).
 WMO = {
-    0: ("clear", "", "Clear"), 1: ("few", "", "Mostly clear"), 2: ("part", "", "Partly cloudy"),
-    3: ("over", "", "Cloudy"), 45: ("fog", "", "Fog"), 48: ("fog", "", "Fog"),
-    51: ("wet", "drizzle", "Drizzle"), 53: ("wet", "drizzle", "Drizzle"), 55: ("wet", "drizzle", "Drizzle"),
-    56: ("wet", "sleet", "Freezing drizzle"), 57: ("wet", "sleet", "Freezing drizzle"),
-    61: ("wet", "rain", "Light rain"), 63: ("wet", "rain", "Rain"), 65: ("dark", "rain-heavy", "Heavy rain"),
-    66: ("wet", "sleet", "Freezing rain"), 67: ("dark", "sleet", "Freezing rain"),
-    71: ("wet", "snow", "Light snow"), 73: ("wet", "snow", "Snow"), 75: ("dark", "snow-heavy", "Heavy snow"),
-    77: ("wet", "snow", "Snow"),
-    80: ("wet", "rain", "Showers"), 81: ("wet", "rain", "Showers"), 82: ("dark", "rain-heavy", "Heavy showers"),
-    85: ("wet", "snow", "Snow showers"), 86: ("dark", "snow-heavy", "Heavy snow showers"),
-    95: ("dark", "storm", "Thunderstorm"), 96: ("dark", "storm", "Thunderstorm with hail"),
-    99: ("dark", "storm", "Thunderstorm with hail"),
+    0: ("clear", ""), 1: ("few", ""), 2: ("part", ""),
+    3: ("over", ""), 45: ("fog", ""), 48: ("fog", ""),
+    51: ("wet", "drizzle"), 53: ("wet", "drizzle"), 55: ("wet", "drizzle"),
+    56: ("wet", "sleet"), 57: ("wet", "sleet"),
+    61: ("wet", "rain"), 63: ("wet", "rain"), 65: ("dark", "rain-heavy"),
+    66: ("wet", "sleet"), 67: ("dark", "sleet"),
+    71: ("wet", "snow"), 73: ("wet", "snow"), 75: ("dark", "snow-heavy"),
+    77: ("wet", "snow"),
+    80: ("wet", "rain"), 81: ("wet", "rain"), 82: ("dark", "rain-heavy"),
+    85: ("wet", "snow"), 86: ("dark", "snow-heavy"),
+    95: ("dark", "storm"), 96: ("dark", "storm"),
+    99: ("dark", "storm"),
 }
 # What falls, as the line names it.
 FALL_WORD = {"drizzle": "Drizzle", "rain": "Rain", "rain-heavy": "Heavy rain", "sleet": "Sleet",
@@ -815,8 +815,9 @@ def _travel_block(e: dict) -> bool:
 def calendar_place(src) -> dict | None:
     """The place of today's trip block on the calendar (an all-day event
     whose title says travel, as Home's mode reads it): its location's
-    coordinates, or its city when tzdata names a zone after it. None
-    otherwise; nothing is looked up anywhere."""
+    coordinates, or its city (the address's, else the first words of a
+    typed location) when tzdata names a zone after it. None otherwise;
+    nothing is looked up anywhere."""
     today = datetime.fromtimestamp(src.now, src.zone).date().isoformat()
     for e in (src.briefing or {}).get("todays_events") or []:
         if not isinstance(e, dict) or not e.get("isAllDay") or e.get("isCancelled") or not _travel_block(e):
@@ -827,12 +828,11 @@ def calendar_place(src) -> dict | None:
             continue
         loc = e.get("location") if isinstance(e.get("location"), dict) else {}
         addr = loc.get("address") if isinstance(loc.get("address"), dict) else {}
-        town = _plain_name(addr.get("city"))
+        town = _plain_name(addr.get("city")) or _plain_name(loc.get("displayName")).split(",")[0].strip()
         co = loc.get("coordinates") if isinstance(loc.get("coordinates"), dict) else {}
         lat, lon = _num(co.get("latitude")), _num(co.get("longitude"))
         if lat is not None and lon is not None and (lat or lon) and -90 <= lat <= 90 and -180 <= lon <= 180:
-            name = town or _plain_name(loc.get("displayName")).split(",")[0]
-            return {"lat": lat, "lon": lon, "tz": here_zone(src, src.zone.key), "label": _label(name or "Your trip"),
+            return {"lat": lat, "lon": lon, "tz": here_zone(src, src.zone.key), "label": _label(town or "Your trip"),
                     "exact": True, "ask": False}
         if town:
             hit = next((z for z in zones() if city(z).lower() == town.lower()), "")
@@ -852,7 +852,8 @@ def where(src, md: dict | None, st: dict) -> dict | None:
     in the zone he is in, younger than the trip days), until a place his
     phone sends after it says he is home; the phone's place (followed())
     when it is farther than TRIP_KM from home; home, when it is nearer (with
-    no home place set, the phone's own place, named by the zone's city);
+    no home place set, the phone's own place, and on a day that is no trip
+    that place is home however far from the zone's city it is);
     away, today's trip block on the calendar or the zone's city; a time
     zone alone that is not home's, roughly at its city; else home."""
     home = src.zone.key
@@ -866,7 +867,8 @@ def where(src, md: dict | None, st: dict) -> dict | None:
     at_home = False
     if fol and not fol["rough"]:
         point = _home_point(st, home)
-        if point is not None and _km(fol["lat"], fol["lon"], *point) <= st.get("trip_km", TRIP_KM):
+        if point is not None and (_km(fol["lat"], fol["lon"], *point) <= st.get("trip_km", TRIP_KM)
+                                  or not st.get("place") and kind == "normal"):
             at_home = True
             if manual and fol["at"] >= (manual.get("at") or 0):
                 manual = None  # home again: the place "Where am I?" set is done
@@ -979,7 +981,7 @@ def _line(w: dict, now: float, sun: dict, zone: ZoneInfo, unit: str, wind_unit: 
 
 
 def tile(src, md: dict | None) -> dict | None:
-    """Home's `sky`, the one line at the top of Today: {"line", "ask"}.
+    """Home's `forecast`, the one line at the top of Today: {"line", "ask"}.
     `line` is the forecast (_line) for where he is (where()), with the
     place before it only when that is not home ("Near Lisbon: rain from 3
     pm"), and only while the reading kept is for that place and younger
@@ -1028,7 +1030,9 @@ def read(src=None, on_new: Callable[[], None] | None = None) -> dict:
         st["follow_hours"] = _setting("home.sky.follow_hours", FOLLOW_HOURS)
         st["trip_km"] = _setting("home.sky.trip_km", TRIP_KM)
         if st["sky"] == "off":
-            return st
+            if st["devices"] or st["trip"]:  # what a version before this one kept while off
+                _save(lambda data: (data.pop("devices", None), data.pop("trip", None)))
+            return {**st, "devices": {}, "trip": None}
         st["weather"] = _read_json(CACHE_FILE)
         if src is not None and _looking(src):
             H = _home_screen()
@@ -1049,7 +1053,8 @@ def following(st: dict, now: float, home: str) -> str:
     if fol["rough"]:
         return f"Roughly placed from your phone's time zone: near {city(fol['tz'])}." if fol["tz"] != home else ""
     point = _home_point(st, home)
-    if point is not None and _km(fol["lat"], fol["lon"], *point) <= _setting("home.sky.trip_km", TRIP_KM):
+    if point is not None and (_km(fol["lat"], fol["lon"], *point) <= _setting("home.sky.trip_km", TRIP_KM)
+                              or not st.get("place") and (fol["tz"] or home) == home):  # no home place saved: as where()
         return "Following where you are: at home."
     zone, km = nearest(fol["lat"], fol["lon"])
     return f"Following where you are: near {city(zone)}." if zone and km <= NEAR_KM else "Following where you are: away."

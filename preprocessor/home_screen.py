@@ -1578,8 +1578,9 @@ def build(src: Sources) -> dict:
         # the briefing's text only where it went to Home alone: else it is in chat
         "reports": [{"kind": r["kind"], "title": REPORTS[r["kind"]], "text": r["text"], "at": r["at"]}
                     for r in reps],
-        # The forecast line at the top of Today (sky.tile), or None with weather off.
-        "sky": _sky.tile(src, md),
+        # The forecast line at the top of Today (sky.tile), or None with weather off. Not under
+        # `sky`: a copy of the app from before the line draws a picture from that key.
+        "forecast": _sky.tile(src, md),
         # The commute card where it is on and shows (commute.card: its own
         # morning window), on a normal day (no commute on a trip or a
         # vacation), drawn folded to its line.

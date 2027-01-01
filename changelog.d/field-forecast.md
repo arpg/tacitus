@@ -31,6 +31,15 @@
 - **With Weather off, Tacitus keeps nothing about where your phone is.**
   Your phone's time zone and place are recorded only while Weather is on
   and Follow where I am is on. Turning either off deletes what was kept.
+  On an install where Weather was already off, what an earlier version
+  kept is deleted the next time Today is read.
+- **On a trip, the forecast is for the city your all-day calendar block names.**
+  An all-day block today whose title says trip, travel, flight or
+  conference and whose location is "Zurich" or "Tokyo, Japan" gives
+  "Zurich: rain from 3 pm". Until now only a location picked from the
+  calendar's own list counted, so a location typed by hand, and every
+  block on a Google calendar, gave "No forecast for this trip yet." A
+  location that names no city Tacitus knows still asks "Where am I?".
 - **On a computer the count line heads Today's list.**
   "7 things. 2 due today, 1 overdue." stood above chat; it now stands at
   the top of the list in Today's column, as it does in the tray on a

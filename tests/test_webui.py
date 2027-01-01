@@ -76,7 +76,7 @@ def test_the_app_ships_no_picture_of_the_sky_no_date_and_no_band_over_chat():
         for gone in ("sky.css", "sky.svg", "scenery", "chat-sky", "h-scene", "h-day", "sky-words", "Sun and moon"):
             assert gone not in text, (name, gone)
     app = read("app.js")
-    assert "x.day" not in app and app.count("foreLine(x.sky)") == 2  # Today's top, and a project's
+    assert "x.day" not in app and app.count("foreLine(x.forecast)") == 2  # Today's top, and a project's
 
 
 def test_the_page_loads_its_files_by_relative_path():

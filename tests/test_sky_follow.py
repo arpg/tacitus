@@ -111,6 +111,14 @@ def test_with_no_home_place_set_the_phones_own_place_gets_the_forecast_not_the_z
     assert (got["lat"], got["lon"], got["label"], got["exact"], got["home"]) == (*here, "near Denver", True, True)
     assert line(NOON, st) == "Rain from 3 pm"
     assert line(NOON, state(place=None, w=st["weather"])) == ""  # without the phone's place: the zone's city, no forecast
+    # a home far from the zone's city: on a day that is no trip the phone's place is still home, with no name
+    far = K.rounded(*ahead(*here, 300))
+    st = report(state(place=None, w=weather(NOON, 2, 12.0, rows=RAIN, place=at_place(far))), PHONE,
+                tz="America/Denver", at=NOON - 600, pos=far)
+    assert line(NOON, st) == "Rain from 3 pm" and place(NOON, st)["home"]
+    assert K.following(st, NOON, "America/Denver") == "Following where you are: at home."
+    away = line(NOON, st, {"kind": "travel", "until": "", "why": "calendar"})
+    assert away != "Rain from 3 pm" and away.endswith(": rain from 3 pm")  # on a trip that place has a name
 
 
 def test_a_place_holds_past_the_follow_hours_while_no_device_changed_time_zone():
@@ -200,6 +208,16 @@ def test_weather_off_stops_the_reports_and_deletes_what_was_kept(private):
     with pytest.raises(ValueError):
         K.note_place(PHONE, 38.72, -9.14, "Europe/Lisbon", now=NOON + 60)
     assert K.load()["devices"] == {}
+    kept = report(state("off"), PHONE, tz="Europe/Lisbon", at=NOON - 600, pos=LISBON)
+    assert K.followed(kept, NOON) is None and K.following(kept, NOON, "America/Denver") == ""  # off: a report still on disk places nobody
+    # a file from a version that kept the reports while off: the next read of Home deletes them
+    old = {"sky": "off", "devices": {PHONE: {"tz": "Europe/Lisbon", "seen": NOON - 60, "pos": list(LISBON),
+                                              "pos_at": NOON - 60, "pos_tz": "Europe/Lisbon"}},
+           "trip": {"lat": 38.7, "lon": -9.1, "tz": "Europe/Lisbon", "at": NOON - 60}}
+    (private / K.STATE_FILE).write_text(json.dumps(old))
+    got = K.read(src_at(NOON, {}, device_zone="America/Denver"))
+    assert got["sky"] == "off" and got["devices"] == {} and got["trip"] is None
+    assert json.loads((private / K.STATE_FILE).read_text()) == {"sky": "off"}
     K.save({"weather": True})
     assert K.note_zone(K.device_state(), PHONE, "Europe/Lisbon", NOON + 120) is True  # on again: the reports too
     assert K.wants_place(K.device_state(), PHONE, "Europe/Lisbon", NOON + 120) is True
@@ -240,7 +258,7 @@ class FollowHome:
         self.zones, self.places, self.heres = [], [], []
 
     def payload(self, tz="", checkin=False, full=""):
-        return {"heading": "Nothing waits for you.", "sky": {"line": "", "ask": ""}}  # weather on, no line yet
+        return {"heading": "Nothing waits for you.", "forecast": {"line": "", "ask": ""}}  # weather on, no line yet
 
     def here(self, lat, lon, tz=""):
         self.heres.append((lat, lon, tz))
@@ -289,7 +307,7 @@ def served(tmp_path):
 def test_only_the_owners_own_devices_report_where_they_are(served):
     body = {"lat": 38.7, "lon": -9.1, "tz": "Europe/Lisbon", "auto": True, "dev": PHONE}
     status, _h, raw = owner(served, "GET", f"/api/home?tz=Europe/Lisbon&dev={PHONE}")
-    assert status == 200 and json.loads(raw)["sky"] == {"line": "", "ask": "", "want": True}  # his own web chat
+    assert status == 200 and json.loads(raw)["forecast"] == {"line": "", "ask": "", "want": True}  # his own web chat
     assert served.home.zones == [(PHONE, "Europe/Lisbon")]
     assert owner(served, "POST", "/api/home/here", body)[0] == 200
     own = {"X-Tacitus-Relay": "0000000000000a01", "X-Tacitus-Relay-Cards": "allow"}
@@ -299,15 +317,15 @@ def test_only_the_owners_own_devices_report_where_they_are(served):
                     {"X-Tacitus-Relay": "0000000000000a01"}):  # its relay did not say it may
         assert owner(served, "POST", "/api/home/here", body, headers)[0] == 403
         status, _h, raw = owner(served, "GET", f"/api/home?tz=Europe/Lisbon&dev={PHONE}", None, headers)
-        assert status == 200 and "want" not in json.loads(raw)["sky"]
+        assert status == 200 and "want" not in json.loads(raw)["forecast"]
     assert served.home.places == [(PHONE, 38.7, -9.1, "Europe/Lisbon")] * 2 and len(served.home.zones) == 1
     manual = {"lat": 38.72, "lon": -9.14, "tz": "Europe/Lisbon"}
     assert owner(served, "POST", "/api/home/here", manual, {"X-Tacitus-Relay": "0000000000000b01"})[0] == 200
     assert served.home.heres == [(38.72, -9.14, "Europe/Lisbon")]  # "Where am I?" as before
     assert owner(served, "POST", "/api/home/here", {**body, "dev": 5})[0] == 400
-    served.home.payload = lambda tz="", checkin=False, full="": {"heading": "Nothing waits for you.", "sky": None}
+    served.home.payload = lambda tz="", checkin=False, full="": {"heading": "Nothing waits for you.", "forecast": None}
     status, _h, raw = owner(served, "GET", f"/api/home?tz=Europe/Lisbon&dev={PHONE}")
-    assert status == 200 and json.loads(raw)["sky"] is None  # weather off: the phone is not asked where it is
+    assert status == 200 and json.loads(raw)["forecast"] is None  # weather off: the phone is not asked where it is
 
 
 if __name__ == "__main__":

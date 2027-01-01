@@ -7725,7 +7725,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         zone, which the owner's own Tacitus keeps for this trip. A chat
         action like a reaction, so a phone away from home can send it. With
         {"auto": true, "dev"} it is Follow where I am: the place Home asked
-        for (its sky's `want`), rounded on the device, from a device that
+        for (its forecast's `want`), rounded on the device, from a device that
         may report (_may_follow); `GET /api/home` with `dev` keeps that
         device's time zone.
 
@@ -7749,8 +7749,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             got = home.payload(tz)
             if got.get("commute") and not self._relay_cards_allowed():
                 got = {**got, "commute": None}  # its file opens only where a choice may be made (_file)
-            if follows and got.get("sky"):
-                got = {**got, "sky": {**got["sky"], "want": home.wants_place(device, tz)}}
+            if follows and got.get("forecast"):
+                got = {**got, "forecast": {**got["forecast"], "want": home.wants_place(device, tz)}}
             self._json(200, got)
             return None
         if method == "GET" and rest == ["item"]:
