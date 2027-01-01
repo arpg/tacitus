@@ -57,6 +57,10 @@ follow_up_after, plugin-sourced) are not adjudicated at all: the system
 itself moved that mail out of the inbox, so its absence carries no
 information about the user.
 
+A row that waits on someone (type `waiting`) comes back to the do-list when
+anyone but the user writes on its thread after the wait began
+(wake_waiting), as a `response_needed` row.
+
 A check that meets HTTP 429 from Graph makes the next three checks skip
 (retry_policy.TickBackoff, state in ~/.ea/state/tick-backoff.json).
 
@@ -1192,14 +1196,74 @@ def _inbox_id(backoff, before) -> tuple[str, dict]:
         return "", out
 
 
+def _wrote_since(row: dict, since: datetime, own: set) -> tuple[datetime, str] | None:
+    """(when, who) of the newest message on the row's thread that someone
+    other than the user wrote after `since`; None with none, or when the
+    thread cannot be read. An automatic reply is no answer."""
+    from email.utils import parseaddr, parsedate_to_datetime
+
+    import own_mail
+    got = []
+    if row.get("conversation_id"):
+        for m in _graph().get_conversation_fields(
+                row["conversation_id"], ("subject", "from", "isDraft", "receivedDateTime"), top=50):
+            who = (m.get("from") or {}).get("emailAddress") or {}
+            if not m.get("isDraft"):
+                got.append((_parse_ts(m.get("receivedDateTime")), who.get("name") or "", who.get("address") or "",
+                            m.get("subject") or ""))
+    elif row.get("gmail_thread_id"):
+        import closure_scrubber
+        import gmail_client
+        for account in closure_scrubber._load_user_gmail_accounts():
+            for m in gmail_client.get_thread(account, row["gmail_thread_id"]).get("messages") or []:
+                if "DRAFT" not in (m.get("label_ids") or []):
+                    got.append((parsedate_to_datetime(m["date"]) if m.get("date") else None,
+                                *parseaddr(m.get("from") or ""), m.get("subject") or ""))
+    news = [(at, name or addr) for at, name, addr, subject in got
+            if at and at > since and addr and addr.lower() not in own
+            and not own_mail.automatic({"subject": subject})]
+    return max(news) if news else None
+
+
+def wake_waiting(db_path: Path | None = None) -> list[str]:
+    """Make each waiting row somebody has answered since the wait began a
+    `response_needed` row, so it is on the do-list again; the ids. The wait
+    began at the row's last change when the check first met it waiting
+    (`waiting_since`)."""
+    import institution
+    own = institution.owner_addresses()
+    if not own:
+        return []  # nothing says which messages are the user's
+    woke = []
+    for row in ledger_mod.get_open_entries(db_path):
+        if not ledger_mod.is_waiting(row) or row.get("status") != "open":
+            continue
+        if not row.get("waiting_since"):
+            # Fixed now, since a later edit of the row would move it past
+            # an answer.
+            row["waiting_since"] = row.get("updated_at")
+            ledger_mod.set_metadata(row["id"], db_path, waiting_since=row["waiting_since"])
+        since = _parse_ts(row["waiting_since"])
+        try:
+            got = _wrote_since(row, since, own) if since else None
+        except Exception as e:
+            print(f"ledger_sync: the thread of waiting row {row['id']} was not read: {type(e).__name__}",
+                  file=sys.stderr)
+            continue
+        if not got:
+            continue
+        said = f"{_day(got[0])}: {got[1]} wrote on the thread, so it waits on you again."
+        ledger_mod.patch(row["id"], {"type": "response_needed",
+                                     "last_action": lambda old, said=said: f"{said} Before: {old or ''}".strip()},
+                         {"waiting_since": ledger_mod.DROP},
+                         actor="code:ledger_sync", verb="wake", note="answered", db_path=db_path)
+        woke.append(row["id"])
+    return woke
+
+
 def cmd_check(args):
     """Check inbox state for all active ledger items with message IDs."""
     _load_env()
-
-    close_on = _close_on()
-    if not close_on:
-        print(json.dumps({"skipped": True, "reason": "inbox_as_completion disabled"}))
-        return
 
     backoff = _backoff()
     left = backoff.take()
@@ -1208,6 +1272,14 @@ def cmd_check(args):
                           "reason": f"Graph throttled a recent check ({left - 1} more to skip)"}))
         return
     before = _throttled_calls()
+    woke = wake_waiting()
+
+    close_on = _close_on()
+    if not close_on:
+        _note_throttle(backoff, before)
+        print(json.dumps({"skipped": True, "reason": "inbox_as_completion disabled",
+                          **({"woke": woke} if woke else {})}))
+        return
 
     # Candidate set: see CANDIDATE_WHERE for every guard and why it exists.
     db = ledger_mod._get_db()
@@ -1218,7 +1290,7 @@ def cmd_check(args):
         # The sentinel reads the mail sign-in's state from this line, so a run
         # with no row still asks for the inbox.
         _, bad = _inbox_id(backoff, before)
-        print(json.dumps(bad or {"checked": 0, "closed": 0}))
+        print(json.dumps(bad or {"checked": 0, "closed": 0, **({"woke": woke} if woke else {})}))
         return
 
     # How this run reads: every row (per-row, shadow, a listing run's full
@@ -1269,6 +1341,8 @@ def cmd_check(args):
         seen[row[0]] = (state, live_id, outcome, writes, _REQUESTS[0] - mark)
 
     out = t.report()
+    if woke:
+        out["woke"] = woke
     if _note_throttle(backoff, before):
         out["backoff"] = f"Graph answered HTTP 429; skipping the next {backoff.skips} checks"
 

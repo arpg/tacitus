@@ -256,6 +256,8 @@ def test_conversation_fields(world):
          "receivedDateTime": want["m-sent"]["receivedDateTime"],
          "sentDateTime": want["m-sent"]["sentDateTime"]}]
     assert svc.calls[-1]["format"] == "metadata"
+    who = b.get_conversation_fields("thread-m-ask", ["from", "subject"], top=50)
+    assert who == [{k: want[m][k] for k in ("from", "subject")} for m in ("m-ask", "m-sent")]
     assert b.get_conversation_fields("thread-none", ["id"]) == []
 
 

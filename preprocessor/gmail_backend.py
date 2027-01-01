@@ -377,8 +377,13 @@ def _fields(msg: dict, fields) -> dict:
         "isRead": "UNREAD" not in labels,
         "receivedDateTime": received,
     }
+    headers = _headers(msg.get("payload") or {})
     if "sentDateTime" in fields:
-        have["sentDateTime"] = _iso_header(_headers(msg.get("payload") or {}).get("date", "")) or received
+        have["sentDateTime"] = _iso_header(headers.get("date", "")) or received
+    if "from" in fields:
+        have["from"] = _one(headers.get("from", ""))
+    if "subject" in fields:
+        have["subject"] = headers.get("subject", "")
     return {f: have[f] for f in fields if f in have}
 
 
@@ -641,8 +646,10 @@ class GmailBackend:
     def get_conversation_fields(self, conversation_id: str, fields, top: int = 25) -> list:
         fields = list(fields)
         kw = {"userId": "me", "id": conversation_id, "format": "minimal"}
-        if "sentDateTime" in fields:
-            kw.update(format="metadata", metadataHeaders=["Date"])
+        wanted = [h for f, h in (("sentDateTime", "Date"), ("from", "From"), ("subject", "Subject"))
+                  if f in fields]
+        if wanted:
+            kw.update(format="metadata", metadataHeaders=wanted)
         try:
             thread = self._execute(self._svc().users().threads().get(**kw))
         except _http_error_class() as e:
