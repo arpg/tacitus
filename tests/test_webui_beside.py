@@ -157,6 +157,18 @@ def test_the_line_says_how_many_wait_in_words(app, waiting, words):
     assert not errors, errors
 
 
+def test_until_today_is_read_the_line_says_today(app):
+    """Before the first read of Today the line claims no count: it says
+    "Today" in the quiet colour, then the count once it is read."""
+    from playwright.sync_api import expect
+    page, stub, errors = open_at(app, 382, setup=lambda stub: stub.slow.update({"GET /home": [4.0]}))
+    peek = page.locator("#today-peek")
+    expect(peek).to_have_text("Today")
+    expect(page.locator("#today-peek-text")).to_have_css("color", page.evaluate(COLOUR_OF, "--muted"))
+    expect(peek).to_have_text(f"{len(stub.home['left'])} wait on you", timeout=15000)
+    assert not errors, errors
+
+
 @pytest.mark.parametrize("size", [(867, 587), (844, 390)])
 def test_a_phone_on_its_side_keeps_today_beside_chat(app, size):
     """A phone on its side 760px wide and up (the folded phone open in

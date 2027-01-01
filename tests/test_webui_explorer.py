@@ -168,10 +168,10 @@ def test_the_explorer_finds_filters_pins_and_picks_by_mouse_and_keys(app):
     assert not errors, errors
 
 
-def test_the_waiting_counts_of_the_bar_the_explorer_and_the_handle_are_one_number(app):
+def test_the_waiting_counts_of_the_bar_the_explorer_and_the_line_are_one_number(app):
     """What waits on the owner is Home's list, counted one way: a project's
     count and the count outside it add up to the list, the explorer row
-    shows the project's count, and the handle shows the whole list."""
+    shows the project's count, and the line shows the whole list."""
     import webui_stub_server as W
     page, stub, errors = app(viewport={"width": 1187, "height": 857}, setup=_rooms(4), context={"timezone_id": F.ZONE_NAME},
                              home=F.payload("normal", dm=W.DM, main=W.MAIN), home_src=lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN))
